@@ -478,7 +478,7 @@ export interface RunResultV2Request {
 	timeoutSeconds?: number;
 	/** The limits the run was given (SPEC 6.9); the envelope carries them as `limits` when any is set. */
 	limits?: RunLimitsV2["requested"];
-	/** `--exit-code` (SPEC C19): a declared completion `partly_done` or `not_done` exits 1. */
+	/** `--exit-code` (SPEC C19): a completion assessed `partly_done` or `not_done` exits 1. */
 	exitCode?: true;
 	/** `--full-usage`: each usage scope as the read model folded it, in place of the compact form (R2-F21). */
 	fullUsage?: true;

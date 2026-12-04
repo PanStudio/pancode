@@ -122,8 +122,12 @@ function resolveScratchRoots(
 			dropped.push({ root, reason: `resolves to ${canonical ?? root}, which ${linkProblem}` });
 			continue;
 		}
-		if (canonicalWorkspace === null || isSameOrDescendant(canonicalWorkspace, canonical)) {
-			dropped.push({ root, reason: `contains the workspace ${canonicalWorkspace ?? workspace}` });
+		if (canonicalWorkspace === null) {
+			dropped.push({ root, reason: `cannot be checked because workspace ${workspace} cannot be resolved` });
+			continue;
+		}
+		if (isSameOrDescendant(canonicalWorkspace, canonical)) {
+			dropped.push({ root, reason: `contains the workspace ${canonicalWorkspace}` });
 			continue;
 		}
 		roots.add(canonical);

@@ -441,6 +441,8 @@ function tokenSourcesReport(
 	const settled = new Map<string, TelemetryRecord<"call.settled">>();
 	const sideCalls: TelemetryRecord<"call.settled">[] = [];
 	const startedAt = new Map<string, string>();
+	const PURPOSE_CONFLICT = Symbol("purpose-conflict");
+	const startedPurpose = new Map<string, string | undefined | typeof PURPOSE_CONFLICT>();
 	const snapshots: TelemetryRecord<"context.snapshotted">[] = [];
 	const compiles: TelemetryRecord<"prompt.compiled">[] = [];
 	for (const record of records) {
@@ -450,8 +452,12 @@ function tokenSourcesReport(
 			settled.set(record.data.attemptId, record);
 			settled.set(record.data.callId, record);
 			if (isSideRole(record.ctx.agent.role)) sideCalls.push(record);
-		} else if (record.k === "call.started") startedAt.set(record.data.attemptId, record.t);
-		else if (record.k === "context.snapshotted") snapshots.push(record);
+		} else if (record.k === "call.started") {
+			startedAt.set(record.data.attemptId, record.t);
+			const id = record.data.attemptId;
+			if (!startedPurpose.has(id)) startedPurpose.set(id, record.data.purpose);
+			else if (startedPurpose.get(id) !== record.data.purpose) startedPurpose.set(id, PURPOSE_CONFLICT);
+		} else if (record.k === "context.snapshotted") snapshots.push(record);
 		else if (record.k === "prompt.compiled") compiles.push(record);
 	}
 	// Whatever role a record in a dispatched run's journal names, the call belongs to the worker the session dispatched.
@@ -536,13 +542,21 @@ function tokenSourcesReport(
 			unsplitCalls: split ? 0 : charge.calls,
 		});
 	};
-	const sideCharge = (record: TelemetryRecord<"call.settled">): SideCharge => ({
-		role: record.ctx.agent.role as SideRole,
-		...(record.data.purpose !== undefined ? { purpose: record.data.purpose } : {}),
-		usage: journalUsage(record),
-		invoked: record.data.disposition !== "never_sent",
-		calls: 1,
-	});
+	const sideCharge = (record: TelemetryRecord<"call.settled">): SideCharge => {
+		const id = record.data.attemptId;
+		const keepalive =
+			record.ctx.agent.role === "prewarm" &&
+			record.data.purpose === "keepalive" &&
+			(!startedPurpose.has(id) || startedPurpose.get(id) === "keepalive");
+		const role: SideRole = keepalive ? "keepalive" : (record.ctx.agent.role as SideRole);
+		return {
+			role,
+			...(record.data.purpose !== undefined ? { purpose: record.data.purpose } : {}),
+			usage: journalUsage(record),
+			invoked: record.data.disposition !== "never_sent",
+			calls: 1,
+		};
+	};
 	// A checkpoint's calls are charged to the turn whose prompt it ran ahead of, or to the open turn when it ran inside
 	// one; the next ledger message says which. A call journaled with the turn it served goes there instead, which is how a
 	// /compact between turns lands on the turn before it and a discarded compaction on its own turn rather than by time.

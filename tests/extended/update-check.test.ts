@@ -36,7 +36,7 @@ test("the beta channel knows its version only when both tags answered or are con
 });
 
 async function fixture(kind: Installation["kind"] = "npm") {
-	const home = makeScratchHome("pancode-update-check-");
+	const home = makeScratchHome("pancode-update-check-", { writeSettings: false });
 	const root = join(home.dir, "package");
 	const cacheDir = join(home.dir, "cache");
 	const entry = join(root, "dist/cli/index.js");

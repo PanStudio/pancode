@@ -25,7 +25,7 @@ import {
 	renderUpperBound,
 	unreportedCacheReadWords,
 } from "../core/telemetry/render.js";
-import { economyTotalKnown } from "../core/views/usage-words.js";
+import { creditCost, economyTotalKnown, usageUnmeasured } from "../core/views/usage-words.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { fleetRootStepRunIds } from "../domains/dispatch/fleet-root-seal.js";
 import { explain } from "../domains/telemetry/read-model.js";
@@ -33,6 +33,7 @@ import { cacheReport } from "../domains/telemetry/read-model-cache.js";
 import {
 	costReport,
 	fleetRootCostReport,
+	groupCostEconomy,
 	repoCostReport,
 	runCostReport,
 } from "../domains/telemetry/read-model-cost.js";
@@ -335,7 +336,19 @@ export function economyLines(economy: EconomyProjection): string[] {
 	];
 }
 
-function printCost(dto: CostReportV1): string {
+function unmeasuredUsd(usd: Quantity): boolean {
+	return usd.display === COST_NOT_MEASURED && usageUnmeasured(usd);
+}
+
+function unmeasuredGroupKeys(dto: CostReportV1): string[] {
+	return dto.groups.filter((group) => unmeasuredUsd(group.usd)).map((group) => group.key);
+}
+
+function costDisplay(usd: Quantity, economy: Pick<EconomyQuantities, "seatCredits" | "display"> | undefined): string {
+	return unmeasuredUsd(usd) ? (creditCost(economy) ?? usd.display) : usd.display;
+}
+
+function printCost(dto: CostReportV1, groupEconomy?: ReadonlyMap<string, EconomyQuantities>): string {
 	const scope =
 		"sessionId" in dto.scope
 			? `session ${dto.scope.sessionId}`
@@ -344,10 +357,15 @@ function printCost(dto: CostReportV1): string {
 				: "fleetRootId" in dto.scope
 					? `fleet root ${dto.scope.fleetRootId} (${dto.scope.runIds.length} run scopes)`
 					: `${dto.scope.repo === "all" ? "every repository" : `repo ${dto.scope.repo}`} over ${dto.scope.days} d`;
-	return `${scope} · ${show(dto.total.calls)} calls · ${show(dto.total.tokens)} tokens · ${show(dto.total.usd)}\n\n${formatColumns(
+	return `${scope} · ${show(dto.total.calls)} calls · ${show(dto.total.tokens)} tokens · ${costDisplay(dto.total.usd, dto.economy.total)}\n\n${formatColumns(
 		[
 			[dto.groupBy, "calls", "tokens", "cost"],
-			...dto.groups.map((group) => [group.key, show(group.calls), show(group.tokens), show(group.usd)]),
+			...dto.groups.map((group) => [
+				group.key,
+				show(group.calls),
+				show(group.tokens),
+				costDisplay(group.usd, groupEconomy?.get(group.key)),
+			]),
 		],
 	)}\n${economyLines(dto.economy).join("\n")}\n`;
 }
@@ -593,19 +611,15 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 			}
 			// A fleet root settles no run itself; its spend is its step runs' (an imported install has no root records).
 			const steps = imported === undefined && args.command !== "calls" ? fleetRootStepRunIds(runId, stateDir) : null;
-			const rollup = (by: "role" | "model" | "turn") =>
-				fleetRootCostReport(
-					runId,
-					new Map([
-						[runId, args.command === "cost" ? run : loadRunCallsTelemetrySource(stateDir, runId)],
-						...(steps ?? []).map((id) => [id, loadRunCallsTelemetrySource(stateDir, id)] as const),
-					]),
-					by,
-				);
+			const rollupRuns = () =>
+				new Map([
+					[runId, args.command === "cost" ? run : loadRunCallsTelemetrySource(stateDir, runId)],
+					...(steps ?? []).map((id) => [id, loadRunCallsTelemetrySource(stateDir, id)] as const),
+				]);
 			if (args.command === "inspect") {
 				const dto = runTelemetry(runId, run, {}, loadRunScopeFiles(stateDir, runId));
 				if (steps === null) return emit(dto, args.json, printRun);
-				const { total } = rollup("model");
+				const { total } = fleetRootCostReport(runId, rollupRuns(), "model");
 				const fleetRoot = { runIds: steps, calls: total.calls, tokens: total.tokens, usd: total.usd };
 				return emit({ ...dto, fleetRoot }, args.json, (shown) => printRun(shown, fleetRoot));
 			}
@@ -615,7 +629,18 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 					printError(`--by does not accept ${by}`);
 					return 2;
 				}
-				return emit(steps === null ? runCostReport(runId, run, by) : rollup(by), args.json, printCost);
+				const runs = steps === null ? null : rollupRuns();
+				const dto = runs === null ? runCostReport(runId, run, by) : fleetRootCostReport(runId, runs, by);
+				const groupEconomy = !args.json
+					? groupCostEconomy(
+							runs === null
+								? { kind: "run", runId, source: run }
+								: { kind: "repo", source: { owner: runId, sessions: [], runs } },
+							by,
+							unmeasuredGroupKeys(dto),
+						)
+					: undefined;
+				return emit(dto, args.json, (shown) => printCost(shown, groupEconomy));
 			}
 		}
 		if (args.command === "cost" && (args.values.has("repo") || args.values.has("days"))) {
@@ -641,7 +666,11 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 			const { repo } = await usageWindow(stateDir, repoPath === undefined ? null : cwdHash(repoPath), days, now);
 			// The same window `usage report` folds, so its fees and economy match this report's.
 			const window = { from: now - days * 24 * 60 * 60 * 1000, to: now };
-			return emit(repoCostReport(repo, { repo: repoPath ?? "all", days }, by, { ...pools, window }), args.json, printCost);
+			const dto = repoCostReport(repo, { repo: repoPath ?? "all", days }, by, { ...pools, window });
+			const groupEconomy = !args.json
+				? groupCostEconomy({ kind: "repo", source: repo }, by, unmeasuredGroupKeys(dto), { ...pools, window })
+				: undefined;
+			return emit(dto, args.json, (shown) => printCost(shown, groupEconomy));
 		}
 		if (target === undefined && args.command !== "calls") {
 			printError(`${args.command} needs a session id or directory`);
@@ -683,7 +712,11 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 					printError(`--by does not accept ${by}`);
 					return 2;
 				}
-				return emit(costReport(session, by), args.json, printCost);
+				const dto = costReport(session, by);
+				const groupEconomy = !args.json
+					? groupCostEconomy({ kind: "session", source: session }, by, unmeasuredGroupKeys(dto))
+					: undefined;
+				return emit(dto, args.json, (shown) => printCost(shown, groupEconomy));
 			}
 			case "cache":
 				return emit(cacheReport(session), args.json, printCache);

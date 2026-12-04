@@ -101,13 +101,19 @@ export interface ScratchHome {
 	cleanup: () => void;
 }
 
+export interface MakeScratchHomeOptions {
+	/** Write a minimal settings.yaml disabling remote hub index fetches (default true). */
+	writeSettings?: boolean;
+}
+
 /**
  * Child-process isolation: make a fresh scratch home and return its dir, the
  * PANCODE_* env to hand a spawned binary (including PANCODE_REQUIRE_HOME_PREFIX), and a
  * cleanup. Does not touch process.env — the child reads env fresh.
  */
-export function makeScratchHome(prefix = "pancode-e2e-"): ScratchHome {
+export function makeScratchHome(prefix = "pancode-e2e-", options: MakeScratchHomeOptions = {}): ScratchHome {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
+	if (options.writeSettings !== false) writeOfflineHubIndexSettings(join(dir, "config"));
 	return {
 		dir,
 		env: scratchPancodeEnvVars(dir, { requireHomePrefix: true }),

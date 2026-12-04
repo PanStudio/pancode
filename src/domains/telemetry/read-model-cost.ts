@@ -3,7 +3,12 @@
 import type { CallFilter, CostReportV1, SessionTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { Quantity } from "../../core/telemetry/dto-quantities.js";
 import type { FactMetric, ParsedFactRef } from "../../core/telemetry/dto-refs.js";
-import { callEconomicsOf, type EconomyProjection, runEconomicsOf } from "../../core/telemetry/economy.js";
+import {
+	callEconomicsOf,
+	type EconomyProjection,
+	type EconomyQuantities,
+	runEconomicsOf,
+} from "../../core/telemetry/economy.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import {
 	type FreeRule,
@@ -273,6 +278,37 @@ export function economyReport(
 			? selectRepo(source, undefined, "repo")
 			: select({ session: source }, { scope: "session", owner: source.sessionId, metric: "usd" });
 	return foldEconomy(economyContributions(selection?.parts ?? []), options);
+}
+
+/** Per-group economy totals folded from the exact selection each `CostReportV1` group summed, for text credit fallback. */
+export function groupCostEconomy(
+	target:
+		| { kind: "session"; source: SessionSource }
+		| { kind: "repo"; source: RepoSource }
+		| { kind: "run"; runId: string; source: JournalSource },
+	groupBy: GroupBy,
+	keys: readonly string[],
+	options: EconomyFoldOptions = {},
+): Map<string, EconomyQuantities> {
+	if (keys.length === 0) return new Map();
+	const view: View =
+		target.kind === "repo"
+			? { repo: target.source }
+			: target.kind === "session"
+				? { session: target.source }
+				: { run: analyzeRun(target.runId, target.source) };
+	const base =
+		target.kind === "repo"
+			? { scope: "repo" as const, owner: target.source.owner }
+			: target.kind === "session"
+				? { scope: "session" as const, owner: target.source.sessionId }
+				: { scope: "run" as const, owner: target.runId };
+	return new Map(
+		keys.map((key) => {
+			const selection = select(view, { ...base, metric: "usd", group: { by: groupBy, key } });
+			return [key, foldEconomy(economyContributions(selection?.parts ?? []), options).total];
+		}),
+	);
 }
 
 /** A token field over many runs, each run's calls its contributions (#434 §11.3). */

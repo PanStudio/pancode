@@ -86,7 +86,7 @@ Flags:
   --fail-on-verify          exit 1 (cause verify_failed) when a --verify check failed or timed out, also one the
                             run's starting commit fails the same way (not_implicated); a check a cancellation or
                             the deadline skipped never counts
-  --exit-code               exit 1 when the run ends 0 but the agent declared completion partly_done or not_done;
+  --exit-code               exit 1 when the run ends 0 but completion is assessed partly_done or not_done;
                             done and an undeclared run keep 0, and without the flag every such run exits 0
   --on-permission deny|fail deny (default) refuses an ask a headless run cannot approve and lets the turn go on;
                             fail ends the run at the first one: exit 3, cause permission_required. An ask the

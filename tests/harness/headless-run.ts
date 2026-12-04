@@ -8,7 +8,7 @@
  */
 import { ok, strictEqual } from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { copyFileSync, cpSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,7 @@ import { resetXdgCache } from "../../src/core/xdg.js";
 import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
 import { readRunJournal } from "./run-journal.js";
-import { dropGeneratedToolEnv, scratchPancodeEnvVars } from "./scratch-env.js";
+import { dropGeneratedToolEnv, scratchPancodeEnvVars, writeOfflineHubIndexSettings } from "./scratch-env.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CLI = join(ROOT, "dist", "cli", "index.js");
@@ -82,11 +82,13 @@ export function headlessScratch(prefix: string): HeadlessScratch {
 export function initializeScratchHome(root: string): void {
 	const homeEnv = scratchPancodeEnvVars(root, { requireHomePrefix: true });
 	const previous = new Map(Object.keys(homeEnv).map((key) => [key, process.env[key]]));
+	const hadSettings = existsSync(join(root, "config", "settings.yaml"));
 	try {
 		// No await: the temporary environment cannot overlap another test's turn.
 		Object.assign(process.env, homeEnv);
 		resetXdgCache();
 		initializePancodeHome();
+		if (!hadSettings) writeOfflineHubIndexSettings(join(root, "config"));
 	} finally {
 		for (const [key, value] of previous) {
 			if (value === undefined) Reflect.deleteProperty(process.env, key);

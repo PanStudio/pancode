@@ -232,9 +232,18 @@ export function verifyAttemptReceipts(input: {
 	inheritedRecords?: ReadonlyArray<ReceiptJournalRecord>;
 }): ReceiptVerification {
 	const { entries, records } = input;
-	const started = new Set(
-		records.filter((record) => record.k === "call.started").map((record) => (record.data as { callId: string }).callId),
-	);
+	const started = new Set<string>();
+	const PURPOSE_CONFLICT = Symbol("purpose-conflict");
+	const startedPurpose = new Map<string, string | undefined | typeof PURPOSE_CONFLICT>();
+	for (const record of records) {
+		if (record.k !== "call.started") continue;
+		const data = record.data as { callId: string; attemptId?: string; purpose?: string };
+		started.add(data.callId);
+		if (data.attemptId !== undefined) {
+			if (!startedPurpose.has(data.attemptId)) startedPurpose.set(data.attemptId, data.purpose);
+			else if (startedPurpose.get(data.attemptId) !== data.purpose) startedPurpose.set(data.attemptId, PURPOSE_CONFLICT);
+		}
+	}
 	const settled = records.filter((record) => record.k === "call.settled");
 	const elements = elementLists(settled.map((record) => record.data as CallSettled));
 	const attempts: AttemptVerdict[] = [];
@@ -245,9 +254,15 @@ export function verifyAttemptReceipts(input: {
 	for (const record of settled) {
 		const call = record.data as CallSettled;
 		if (call.disposition === "never_sent") continue;
-		const role = record.ctx?.agent.role ?? "unknown";
+		const rawRole = record.ctx?.agent.role ?? "unknown";
+		const keepalive =
+			rawRole === "prewarm" &&
+			call.purpose === "keepalive" &&
+			(!startedPurpose.has(call.attemptId) || startedPurpose.get(call.attemptId) === "keepalive");
+		const role = keepalive ? "keepalive" : rawRole;
 		if (!started.has(call.callId)) verdict(record, role, { status: "external" });
-		else if (role === "prewarm") verdict(record, role, { status: "not-verifiable", reason: "prewarm" });
+		else if (role === "prewarm" || role === "keepalive")
+			verdict(record, role, { status: "not-verifiable", reason: role });
 		else if (role === "compaction") verdict(record, role, { status: "not-verifiable", reason: "summary call" });
 		else if (role === "worker") verdict(record, role, { status: "not-verifiable", reason: "worker history" });
 		else if (role !== "main") verdict(record, role, { status: "not-verifiable", reason: `${role} side call` });

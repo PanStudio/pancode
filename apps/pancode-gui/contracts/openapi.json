@@ -25529,7 +25529,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a9eeb2f3"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_66e07b45"
 								}
 							}
 						},
@@ -26625,7 +26625,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a9eeb2f3"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_66e07b45"
 								}
 							}
 						},
@@ -26720,7 +26720,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a9eeb2f3"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_66e07b45"
 								}
 							}
 						},
@@ -26961,7 +26961,7 @@
 								"schema": {
 									"type": "array",
 									"items": {
-										"$ref": "#/components/schemas/Object_config_contextWork_fleet_a9eeb2f3"
+										"$ref": "#/components/schemas/Object_config_contextWork_fleet_66e07b45"
 									}
 								}
 							}
@@ -27537,7 +27537,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a9eeb2f3"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_66e07b45"
 								}
 							}
 						},
@@ -31893,12 +31893,6 @@
 				},
 				"maxItems": 32
 			},
-			"Array_1c0632c7": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_admission_agent_attempt_d058c892"
-				}
-			},
 			"Array_2784344f": {
 				"type": "array",
 				"items": {
@@ -32046,12 +32040,6 @@
 				},
 				"minItems": 1,
 				"maxItems": 64
-			},
-			"Array_5c205c98": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_calls_role_tokens_b6fb4009"
-				}
 			},
 			"Array_605e9bdc": {
 				"type": "array",
@@ -32376,6 +32364,12 @@
 				},
 				"maxItems": 64
 			},
+			"Array_cee698f6": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_calls_role_tokens_d85d6e9b"
+				}
+			},
 			"Array_d049869d": {
 				"type": "array",
 				"items": {
@@ -32406,6 +32400,12 @@
 					"maxLength": 4096
 				},
 				"maxItems": 64
+			},
+			"Array_d87ed409": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_admission_agent_attempt_b8afd528"
+				}
 			},
 			"Array_dccae6b5": {
 				"type": "array",
@@ -32737,7 +32737,7 @@
 							"roles": {
 								"type": "array",
 								"items": {
-									"$ref": "#/components/schemas/Enum_3bf738aa"
+									"$ref": "#/components/schemas/Enum_8e58e9a0"
 								}
 							},
 							"dispositions": {
@@ -32771,7 +32771,7 @@
 						"additionalProperties": false
 					},
 					"calls": {
-						"$ref": "#/components/schemas/Array_1c0632c7"
+						"$ref": "#/components/schemas/Array_d87ed409"
 					},
 					"matched": {
 						"type": "integer",
@@ -32871,21 +32871,6 @@
 			},
 			"Enum_385988be": {
 				"enum": ["pancode", "validator", "reviewer", "operator", "runtime", "external_system", "unknown"]
-			},
-			"Enum_3bf738aa": {
-				"enum": [
-					"main",
-					"coordinator",
-					"worker",
-					"compaction",
-					"memory",
-					"system-one",
-					"safety-judge",
-					"prewarm",
-					"btw",
-					"handoff",
-					"helper"
-				]
 			},
 			"Enum_3c35908c": {
 				"enum": ["file", "settings-ui", "slash-command", "keybinding", "acp", "gui"]
@@ -33069,6 +33054,22 @@
 					"stalled",
 					"denied_by_policy",
 					"worker_failed"
+				]
+			},
+			"Enum_8e58e9a0": {
+				"enum": [
+					"main",
+					"coordinator",
+					"worker",
+					"compaction",
+					"memory",
+					"system-one",
+					"safety-judge",
+					"prewarm",
+					"keepalive",
+					"btw",
+					"handoff",
+					"helper"
 				]
 			},
 			"Enum_8e9d5d1a": {
@@ -33304,7 +33305,7 @@
 										"minimum": 1
 									},
 									"telemetry": {
-										"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_372f426f"
+										"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_892a19a9"
 									}
 								},
 								"additionalProperties": false
@@ -35550,7 +35551,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_admission_agent_attempt_d058c892": {
+			"Object_admission_agent_attempt_b8afd528": {
 				"type": "object",
 				"required": [
 					"callId",
@@ -35579,7 +35580,7 @@
 					"economics"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_20e3d0ff"
+					"$ref": "#/components/schemas/Shape_8b5aac95"
 				},
 				"additionalProperties": false
 			},
@@ -36031,7 +36032,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_agent_at_attemptId_b0d42aa1": {
+			"Object_agent_at_attemptId_5574fc17": {
 				"type": "object",
 				"required": [
 					"kind",
@@ -36051,7 +36052,7 @@
 					"cacheVerdict"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_aa3109db"
+					"$ref": "#/components/schemas/Shape_a1c30395"
 				},
 				"additionalProperties": false
 			},
@@ -37074,10 +37075,10 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_autonomy_budget_commandsRevision_372f426f": {
+			"Object_autonomy_budget_commandsRevision_892a19a9": {
 				"type": "object",
 				"properties": {
-					"$ref": "#/components/schemas/Shape_030c98f2"
+					"$ref": "#/components/schemas/Shape_398f82ec"
 				},
 				"additionalProperties": false
 			},
@@ -37874,11 +37875,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_calls_role_tokens_b6fb4009": {
+			"Object_calls_role_tokens_d85d6e9b": {
 				"type": "object",
 				"required": ["role", "calls", "tokens", "usd"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_f62c3fae"
+					"$ref": "#/components/schemas/Shape_7f525560"
 				},
 				"additionalProperties": false
 			},
@@ -38518,7 +38519,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_config_contextWork_fleet_a9eeb2f3": {
+			"Object_config_contextWork_fleet_66e07b45": {
 				"type": "object",
 				"required": [
 					"id",
@@ -38535,7 +38536,7 @@
 					"health"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_2d2ab0ef"
+					"$ref": "#/components/schemas/Shape_ae60e5f5"
 				},
 				"additionalProperties": false
 			},
@@ -38790,11 +38791,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_context_session_turn_3010185a": {
+			"Object_context_session_turn_6885bf9c": {
 				"type": "object",
 				"required": ["turn", "session"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_975dd06f"
+					"$ref": "#/components/schemas/Shape_c27d8f75"
 				},
 				"additionalProperties": false
 			},
@@ -39999,12 +40000,12 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_id_role_c46a0a00": {
+			"Object_id_role_c2969b16": {
 				"type": "object",
 				"required": ["role", "id"],
 				"properties": {
 					"role": {
-						"$ref": "#/components/schemas/Enum_3bf738aa"
+						"$ref": "#/components/schemas/Enum_8e58e9a0"
 					},
 					"id": {
 						"type": "string",
@@ -41986,7 +41987,7 @@
 						"items": {
 							"anyOf": [
 								{
-									"$ref": "#/components/schemas/Object_agent_at_attemptId_b0d42aa1"
+									"$ref": "#/components/schemas/Object_agent_at_attemptId_5574fc17"
 								},
 								{
 									"$ref": "#/components/schemas/Object_at_event_kind_cc2d5730"
@@ -42273,7 +42274,7 @@
 					"transport"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_8e977c61"
+					"$ref": "#/components/schemas/Shape_7d0bbecb"
 				},
 				"additionalProperties": false
 			},
@@ -42315,45 +42316,6 @@
 				},
 				"windows": {
 					"$ref": "#/components/schemas/Array_a697789d"
-				}
-			},
-			"Shape_030c98f2": {
-				"autonomy": {
-					"$ref": "#/components/schemas/Object_level_modes_source_c5f9dc23"
-				},
-				"eggs": {
-					"$ref": "#/components/schemas/Array_9e16c3c4"
-				},
-				"memory": {
-					"$ref": "#/components/schemas/Object_state_e373222f"
-				},
-				"usage": {
-					"$ref": "#/components/schemas/Object_context_session_turn_3010185a"
-				},
-				"plan": {
-					"$ref": "#/components/schemas/Object_cancelled_entries_title_39c51394"
-				},
-				"workspace": {
-					"$ref": "#/components/schemas/Object_ahead_behind_branch_2d2287ca"
-				},
-				"trust": {
-					"$ref": "#/components/schemas/Object_ignored_b2c77e98"
-				},
-				"budget": {
-					"$ref": "#/components/schemas/Object_ceilingDisplay_ceilingUsd_contextTokens_ca3e1846"
-				},
-				"memoryCapture": {
-					"$ref": "#/components/schemas/Object_action_captureId_kind_096abb54"
-				},
-				"notices": {
-					"$ref": "#/components/schemas/Array_7aa99c38"
-				},
-				"commandsRevision": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"readouts": {
-					"$ref": "#/components/schemas/Object_autonomy_retry_skills_c940d2cd"
 				}
 			},
 			"Shape_0335476e": {
@@ -42723,93 +42685,6 @@
 					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
 				}
 			},
-			"Shape_20e3d0ff": {
-				"callId": {
-					"type": "string",
-					"pattern": "^cal_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-				},
-				"attemptId": {
-					"type": "string",
-					"pattern": "^att_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-				},
-				"attempt": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"agent": {
-					"$ref": "#/components/schemas/Object_id_role_c46a0a00"
-				},
-				"owner": {
-					"$ref": "#/components/schemas/Object_runId_sessionId_turnId_6e913239"
-				},
-				"startedAt": {
-					"type": "string",
-					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
-				},
-				"settledAt": {
-					"$ref": "#/components/schemas/Union_9d36f13d"
-				},
-				"connection": {
-					"$ref": "#/components/schemas/Object_api_connectionId_reportedModel_ce35f63a"
-				},
-				"roundKind": {
-					"$ref": "#/components/schemas/Enum_413aacec"
-				},
-				"toolChoice": {
-					"type": "string",
-					"maxLength": 4096
-				},
-				"disposition": {
-					"$ref": "#/components/schemas/Union_f0839e51"
-				},
-				"stop": {
-					"$ref": "#/components/schemas/Union_a3b2704f"
-				},
-				"usage": {
-					"$ref": "#/components/schemas/Union_d25f5705"
-				},
-				"usd": {
-					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				},
-				"pricedBy": {
-					"$ref": "#/components/schemas/Enum_500084aa"
-				},
-				"stages": {
-					"$ref": "#/components/schemas/Union_a498a47f"
-				},
-				"timing": {
-					"$ref": "#/components/schemas/Object_admissionWait_harness_modelTime_6d8a929a"
-				},
-				"admission": {
-					"$ref": "#/components/schemas/Union_6872feba"
-				},
-				"transport": {
-					"$ref": "#/components/schemas/Object_connectionReused_continuation_kind_936f9623"
-				},
-				"cache": {
-					"$ref": "#/components/schemas/Object_breakUsd_expectedColdReasons_firstDivergentSection_fe6edefb"
-				},
-				"quota": {
-					"$ref": "#/components/schemas/Union_6838a905"
-				},
-				"responseId": {
-					"anyOf": [
-						{
-							"type": "string",
-							"maxLength": 4096
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"billing": {
-					"$ref": "#/components/schemas/Union_1795e506"
-				},
-				"economics": {
-					"$ref": "#/components/schemas/Object_additive_comparison_funding_e34b6b15"
-				}
-			},
 			"Shape_2199785f": {
 				"cacheRead": {
 					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
@@ -43150,66 +43025,6 @@
 					"$ref": "#/components/schemas/Array_049df995"
 				}
 			},
-			"Shape_2d2ab0ef": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"workspaceId": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"state": {
-					"$ref": "#/components/schemas/Union_5f624b4c"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"timeline": {
-					"$ref": "#/components/schemas/Array_729f68c8"
-				},
-				"timelineTruncated": {
-					"type": "boolean"
-				},
-				"turns": {
-					"$ref": "#/components/schemas/Array_93501967"
-				},
-				"recoveredOrphan": {
-					"type": "boolean"
-				},
-				"label": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"config": {
-					"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
-				},
-				"telemetry": {
-					"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_372f426f"
-				},
-				"contextWork": {
-					"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
-				},
-				"permissions": {
-					"$ref": "#/components/schemas/Array_bb0442ec"
-				},
-				"fleet": {
-					"$ref": "#/components/schemas/Array_fdb8a333"
-				},
-				"health": {
-					"$ref": "#/components/schemas/Array_b2602db8"
-				},
-				"jobs": {
-					"$ref": "#/components/schemas/Array_9ab3cd63"
-				}
-			},
 			"Shape_2f0f2be2": {
 				"key": {
 					"type": "string",
@@ -43307,6 +43122,45 @@
 				},
 				"latency": {
 					"$ref": "#/components/schemas/Object_measured_missing_p50_96e99361"
+				}
+			},
+			"Shape_398f82ec": {
+				"autonomy": {
+					"$ref": "#/components/schemas/Object_level_modes_source_c5f9dc23"
+				},
+				"eggs": {
+					"$ref": "#/components/schemas/Array_9e16c3c4"
+				},
+				"memory": {
+					"$ref": "#/components/schemas/Object_state_e373222f"
+				},
+				"usage": {
+					"$ref": "#/components/schemas/Object_context_session_turn_6885bf9c"
+				},
+				"plan": {
+					"$ref": "#/components/schemas/Object_cancelled_entries_title_39c51394"
+				},
+				"workspace": {
+					"$ref": "#/components/schemas/Object_ahead_behind_branch_2d2287ca"
+				},
+				"trust": {
+					"$ref": "#/components/schemas/Object_ignored_b2c77e98"
+				},
+				"budget": {
+					"$ref": "#/components/schemas/Object_ceilingDisplay_ceilingUsd_contextTokens_ca3e1846"
+				},
+				"memoryCapture": {
+					"$ref": "#/components/schemas/Object_action_captureId_kind_096abb54"
+				},
+				"notices": {
+					"$ref": "#/components/schemas/Array_7aa99c38"
+				},
+				"commandsRevision": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"readouts": {
+					"$ref": "#/components/schemas/Object_autonomy_retry_skills_c940d2cd"
 				}
 			},
 			"Shape_39fec1f7": {
@@ -44550,6 +44404,79 @@
 					]
 				}
 			},
+			"Shape_7d0bbecb": {
+				"v": {
+					"type": "number",
+					"const": 1
+				},
+				"foldVersion": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"generatedAt": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+				},
+				"kind": {
+					"type": "string",
+					"const": "session"
+				},
+				"sessionId": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 512
+				},
+				"modes": {
+					"type": "array",
+					"items": {
+						"enum": ["standard", "research"]
+					}
+				},
+				"journal": {
+					"$ref": "#/components/schemas/Object_conflictingAttempts_damaged_droppedRecords_48ebcd87"
+				},
+				"lifetime": {
+					"$ref": "#/components/schemas/Object_closed_firstRecordAt_lastRecordAt_a4ab1107"
+				},
+				"lineage": {
+					"$ref": "#/components/schemas/Object_parent_totals_unreadableAncestors_38efb4d1"
+				},
+				"own": {
+					"$ref": "#/components/schemas/Object_cost_counts_tokens_656cba05"
+				},
+				"byRole": {
+					"$ref": "#/components/schemas/Array_cee698f6"
+				},
+				"runs": {
+					"$ref": "#/components/schemas/Object_apiCalls_count_tokens_1eb467c8"
+				},
+				"totals": {
+					"$ref": "#/components/schemas/Object_tokens_usd_83421b47"
+				},
+				"context": {
+					"$ref": "#/components/schemas/Object_cache_free_groups_673f5f72"
+				},
+				"overhead": {
+					"$ref": "#/components/schemas/Object_bookkeepingRounds_harness_model_a12b87f9"
+				},
+				"transport": {
+					"$ref": "#/components/schemas/Union_1873e253"
+				}
+			},
+			"Shape_7f525560": {
+				"role": {
+					"$ref": "#/components/schemas/Enum_8e58e9a0"
+				},
+				"calls": {
+					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
+				},
+				"tokens": {
+					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
+				},
+				"usd": {
+					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
+				}
+			},
 			"Shape_7ff493fe": {
 				"ledger": {
 					"type": "string",
@@ -44657,63 +44584,91 @@
 					"$ref": "#/components/schemas/Object_catalog_connection-rates_free_7d2fe779"
 				}
 			},
-			"Shape_8e977c61": {
-				"v": {
-					"type": "number",
-					"const": 1
+			"Shape_8b5aac95": {
+				"callId": {
+					"type": "string",
+					"pattern": "^cal_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 				},
-				"foldVersion": {
+				"attemptId": {
+					"type": "string",
+					"pattern": "^att_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+				},
+				"attempt": {
 					"type": "integer",
-					"minimum": 1
+					"minimum": 0
 				},
-				"generatedAt": {
+				"agent": {
+					"$ref": "#/components/schemas/Object_id_role_c2969b16"
+				},
+				"owner": {
+					"$ref": "#/components/schemas/Object_runId_sessionId_turnId_6e913239"
+				},
+				"startedAt": {
 					"type": "string",
 					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
 				},
-				"kind": {
+				"settledAt": {
+					"$ref": "#/components/schemas/Union_9d36f13d"
+				},
+				"connection": {
+					"$ref": "#/components/schemas/Object_api_connectionId_reportedModel_ce35f63a"
+				},
+				"roundKind": {
+					"$ref": "#/components/schemas/Enum_413aacec"
+				},
+				"toolChoice": {
 					"type": "string",
-					"const": "session"
+					"maxLength": 4096
 				},
-				"sessionId": {
-					"type": "string",
-					"minLength": 1,
-					"maxLength": 512
+				"disposition": {
+					"$ref": "#/components/schemas/Union_f0839e51"
 				},
-				"modes": {
-					"type": "array",
-					"items": {
-						"enum": ["standard", "research"]
-					}
+				"stop": {
+					"$ref": "#/components/schemas/Union_a3b2704f"
 				},
-				"journal": {
-					"$ref": "#/components/schemas/Object_conflictingAttempts_damaged_droppedRecords_48ebcd87"
+				"usage": {
+					"$ref": "#/components/schemas/Union_d25f5705"
 				},
-				"lifetime": {
-					"$ref": "#/components/schemas/Object_closed_firstRecordAt_lastRecordAt_a4ab1107"
+				"usd": {
+					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
 				},
-				"lineage": {
-					"$ref": "#/components/schemas/Object_parent_totals_unreadableAncestors_38efb4d1"
+				"pricedBy": {
+					"$ref": "#/components/schemas/Enum_500084aa"
 				},
-				"own": {
-					"$ref": "#/components/schemas/Object_cost_counts_tokens_656cba05"
+				"stages": {
+					"$ref": "#/components/schemas/Union_a498a47f"
 				},
-				"byRole": {
-					"$ref": "#/components/schemas/Array_5c205c98"
+				"timing": {
+					"$ref": "#/components/schemas/Object_admissionWait_harness_modelTime_6d8a929a"
 				},
-				"runs": {
-					"$ref": "#/components/schemas/Object_apiCalls_count_tokens_1eb467c8"
-				},
-				"totals": {
-					"$ref": "#/components/schemas/Object_tokens_usd_83421b47"
-				},
-				"context": {
-					"$ref": "#/components/schemas/Object_cache_free_groups_673f5f72"
-				},
-				"overhead": {
-					"$ref": "#/components/schemas/Object_bookkeepingRounds_harness_model_a12b87f9"
+				"admission": {
+					"$ref": "#/components/schemas/Union_6872feba"
 				},
 				"transport": {
-					"$ref": "#/components/schemas/Union_1873e253"
+					"$ref": "#/components/schemas/Object_connectionReused_continuation_kind_936f9623"
+				},
+				"cache": {
+					"$ref": "#/components/schemas/Object_breakUsd_expectedColdReasons_firstDivergentSection_fe6edefb"
+				},
+				"quota": {
+					"$ref": "#/components/schemas/Union_6838a905"
+				},
+				"responseId": {
+					"anyOf": [
+						{
+							"type": "string",
+							"maxLength": 4096
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"billing": {
+					"$ref": "#/components/schemas/Union_1795e506"
+				},
+				"economics": {
+					"$ref": "#/components/schemas/Object_additive_comparison_funding_e34b6b15"
 				}
 			},
 			"Shape_906a0e23": {
@@ -44825,17 +44780,6 @@
 					"$ref": "#/components/schemas/Object_data_kind_version_faaa767e"
 				}
 			},
-			"Shape_975dd06f": {
-				"context": {
-					"$ref": "#/components/schemas/Object_compactionAuto_compactionThreshold_contextWindow_fb814a10"
-				},
-				"turn": {
-					"$ref": "#/components/schemas/Union_c93180bf"
-				},
-				"session": {
-					"$ref": "#/components/schemas/Union_c6d0123c"
-				}
-			},
 			"Shape_9c1b08b0": {
 				"type": {
 					"type": "string",
@@ -44875,6 +44819,57 @@
 				},
 				"problem": {
 					"$ref": "#/components/schemas/Problem"
+				}
+			},
+			"Shape_a1c30395": {
+				"kind": {
+					"type": "string",
+					"const": "call"
+				},
+				"at": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+				},
+				"endAt": {
+					"$ref": "#/components/schemas/Union_9d36f13d"
+				},
+				"callId": {
+					"type": "string",
+					"pattern": "^cal_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+				},
+				"attemptId": {
+					"type": "string",
+					"pattern": "^att_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+				},
+				"agent": {
+					"$ref": "#/components/schemas/Object_id_role_c2969b16"
+				},
+				"turnId": {
+					"$ref": "#/components/schemas/Union_21b008c5"
+				},
+				"runId": {
+					"$ref": "#/components/schemas/Union_21b008c5"
+				},
+				"disposition": {
+					"$ref": "#/components/schemas/Union_f0839e51"
+				},
+				"failure": {
+					"$ref": "#/components/schemas/Union_abe74ea1"
+				},
+				"stages": {
+					"$ref": "#/components/schemas/Union_a498a47f"
+				},
+				"timing": {
+					"$ref": "#/components/schemas/Object_admissionWait_modelTime_settle_f5a8a237"
+				},
+				"tokens": {
+					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
+				},
+				"usd": {
+					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
+				},
+				"cacheVerdict": {
+					"enum": ["hot", "partial", "cold", "small", "unknown"]
 				}
 			},
 			"Shape_a20d11ab": {
@@ -45039,57 +45034,6 @@
 					"$ref": "#/components/schemas/Union_818736ae"
 				}
 			},
-			"Shape_aa3109db": {
-				"kind": {
-					"type": "string",
-					"const": "call"
-				},
-				"at": {
-					"type": "string",
-					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
-				},
-				"endAt": {
-					"$ref": "#/components/schemas/Union_9d36f13d"
-				},
-				"callId": {
-					"type": "string",
-					"pattern": "^cal_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-				},
-				"attemptId": {
-					"type": "string",
-					"pattern": "^att_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-				},
-				"agent": {
-					"$ref": "#/components/schemas/Object_id_role_c46a0a00"
-				},
-				"turnId": {
-					"$ref": "#/components/schemas/Union_21b008c5"
-				},
-				"runId": {
-					"$ref": "#/components/schemas/Union_21b008c5"
-				},
-				"disposition": {
-					"$ref": "#/components/schemas/Union_f0839e51"
-				},
-				"failure": {
-					"$ref": "#/components/schemas/Union_abe74ea1"
-				},
-				"stages": {
-					"$ref": "#/components/schemas/Union_a498a47f"
-				},
-				"timing": {
-					"$ref": "#/components/schemas/Object_admissionWait_modelTime_settle_f5a8a237"
-				},
-				"tokens": {
-					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				},
-				"usd": {
-					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				},
-				"cacheVerdict": {
-					"enum": ["hot", "partial", "cold", "small", "unknown"]
-				}
-			},
 			"Shape_abb5a769": {
 				"type": {
 					"type": "string",
@@ -45127,6 +45071,66 @@
 				},
 				"audience": {
 					"$ref": "#/components/schemas/Union_f872c97d"
+				}
+			},
+			"Shape_ae60e5f5": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"workspaceId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"state": {
+					"$ref": "#/components/schemas/Union_5f624b4c"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"timeline": {
+					"$ref": "#/components/schemas/Array_729f68c8"
+				},
+				"timelineTruncated": {
+					"type": "boolean"
+				},
+				"turns": {
+					"$ref": "#/components/schemas/Array_93501967"
+				},
+				"recoveredOrphan": {
+					"type": "boolean"
+				},
+				"label": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"config": {
+					"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
+				},
+				"telemetry": {
+					"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_892a19a9"
+				},
+				"contextWork": {
+					"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
+				},
+				"permissions": {
+					"$ref": "#/components/schemas/Array_bb0442ec"
+				},
+				"fleet": {
+					"$ref": "#/components/schemas/Array_fdb8a333"
+				},
+				"health": {
+					"$ref": "#/components/schemas/Array_b2602db8"
+				},
+				"jobs": {
+					"$ref": "#/components/schemas/Array_9ab3cd63"
 				}
 			},
 			"Shape_ae9e0d84": {
@@ -45575,6 +45579,17 @@
 				"discrepancy": {
 					"type": "string",
 					"const": "free-route"
+				}
+			},
+			"Shape_c27d8f75": {
+				"context": {
+					"$ref": "#/components/schemas/Object_compactionAuto_compactionThreshold_contextWindow_fb814a10"
+				},
+				"turn": {
+					"$ref": "#/components/schemas/Union_c93180bf"
+				},
+				"session": {
+					"$ref": "#/components/schemas/Union_e211989a"
 				}
 			},
 			"Shape_c2a7663c": {
@@ -46459,20 +46474,6 @@
 					"minimum": 0
 				}
 			},
-			"Shape_f62c3fae": {
-				"role": {
-					"$ref": "#/components/schemas/Enum_3bf738aa"
-				},
-				"calls": {
-					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				},
-				"tokens": {
-					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				},
-				"usd": {
-					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				}
-			},
 			"Shape_fa4ddc88": {
 				"level": {
 					"$ref": "#/components/schemas/Union_0657f444"
@@ -46656,7 +46657,7 @@
 						"items": {
 							"anyOf": [
 								{
-									"$ref": "#/components/schemas/Object_agent_at_attemptId_b0d42aa1"
+									"$ref": "#/components/schemas/Object_agent_at_attemptId_5574fc17"
 								},
 								{
 									"type": "object",
@@ -49781,16 +49782,6 @@
 					}
 				]
 			},
-			"Union_c6d0123c": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/SessionTelemetryV1"
-					},
-					{
-						"type": "null"
-					}
-				]
-			},
 			"Union_c7a0a864": {
 				"anyOf": [
 					{
@@ -50056,6 +50047,16 @@
 				"anyOf": [
 					{
 						"$ref": "#/components/schemas/Object_exitCode_failureMessage_hostVerification_b15663a9"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
+			"Union_e211989a": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/SessionTelemetryV1"
 					},
 					{
 						"type": "null"
@@ -50561,7 +50562,7 @@
 						]
 					},
 					"lastCalls": {
-						"$ref": "#/components/schemas/Array_1c0632c7"
+						"$ref": "#/components/schemas/Array_d87ed409"
 					},
 					"workerStops": {
 						"type": "array",
