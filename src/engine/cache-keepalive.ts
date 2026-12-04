@@ -177,26 +177,28 @@ function copilotDiscountFactor(billing: CopilotListingBilling): number {
 	return base * promoFactor;
 }
 
-/** Resolve the active Copilot listing billing tier (default vs long_context above cutoff), or null when unknown. */
-export function copilotBillingTier(
-	model: Model<Api>,
-	promptTokens: number,
-): { billing: CopilotListingBilling; tier: NonNullable<CopilotListingBilling["tokenPrices"]> } | null {
+export type CopilotBillingTierResult =
+	| { kind: "ok"; billing: CopilotListingBilling; tier: NonNullable<CopilotListingBilling["tokenPrices"]> }
+	| { kind: "missing" }
+	| { kind: "indeterminate" };
+
+/** Resolve the active Copilot listing billing tier, distinguishing an absent listing from an indeterminate long-context cutoff. */
+export function copilotBillingTier(model: Model<Api>, promptTokens: number): CopilotBillingTierResult {
 	const billing =
 		(model as Model<Api> & { copilotListingBilling?: CopilotListingBilling }).copilotListingBilling ??
 		cachedCopilotModelBilling(model.id);
 	const prices = billing?.tokenPrices;
-	if (!billing || !prices) return null;
+	if (!billing || !prices) return { kind: "missing" };
 	// Live billing (2026-12-03, claude-haiku-5.5): prompts within default `maxPromptTokens` bill at the default tier
 	// even on a `long_context` connection; `longContext` rates apply only above that cutoff.
 	const longTier = prices.longContext;
 	let tier = prices;
 	if (copilotContextTierFor(model) === "long_context" && longTier !== undefined) {
 		const cutoff = prices.maxPromptTokens ?? prices.contextMax;
-		if (typeof cutoff !== "number" || !Number.isFinite(cutoff) || cutoff <= 0) return null;
+		if (typeof cutoff !== "number" || !Number.isFinite(cutoff) || cutoff <= 0) return { kind: "indeterminate" };
 		if (!(promptTokens <= cutoff)) tier = longTier;
 	}
-	return { billing, tier };
+	return { kind: "ok", billing, tier };
 }
 
 function copilotNanoAiuRates(
@@ -204,7 +206,7 @@ function copilotNanoAiuRates(
 	promptTokens: number,
 ): { input: number; output: number; cacheRead: number; cacheWrite: number } | null {
 	const resolved = copilotBillingTier(model, promptTokens);
-	if (!resolved) return null;
+	if (resolved.kind !== "ok") return null;
 	const { billing, tier } = resolved;
 	const batch = billing.tokenPrices?.batchSize;
 	const unit = billing.priceUnit;

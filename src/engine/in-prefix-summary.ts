@@ -98,7 +98,8 @@ interface PrefixPricing {
 function hostedPricing(model: Model<Api>, promptTokens: number): PrefixPricing | null {
 	if (model.api === "copilot-sdk") {
 		const resolved = copilotBillingTier(model, promptTokens);
-		if (resolved !== null) {
+		if (resolved.kind === "indeterminate") return null;
+		if (resolved.kind === "ok") {
 			const input = resolved.tier.inputPrice;
 			const cacheRead = resolved.tier.cacheReadPrice ?? resolved.tier.cachePrice;
 			const cacheWrite = resolved.tier.cacheWritePrice;
@@ -114,6 +115,7 @@ function hostedPricing(model: Model<Api>, promptTokens: number): PrefixPricing |
 					typeof cacheWrite === "number" && Number.isFinite(cacheWrite) && cacheWrite > 0 ? cacheWrite / input : 1;
 				return { read: cacheRead / input, write, slack: 0 };
 			}
+			return null;
 		}
 		if (model.cost.input > 0 && model.cost.cacheRead > 0) {
 			const write = model.cost.cacheWrite > 0 ? model.cost.cacheWrite / model.cost.input : 1;
