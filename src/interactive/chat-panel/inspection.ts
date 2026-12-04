@@ -11,10 +11,9 @@ import { stripTerminalSequences, truncateToWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import { holdUnresolvedStrings, holdUnresolvedUserinfo, redactSecretString } from "../../lib/secrets/redaction.js";
 import type { ViewArtifact } from "../../session-control/view-artifacts.js";
-import { finishedCall, shownArgs } from "../chat-tool-rows.js";
+import { finishedCall, renderToolSegmentLines, shownArgs } from "../chat-tool-rows.js";
 import { providerErrorEvidence } from "../renderers/provider-error.js";
 import { renderRetryStatus } from "../renderers/retry-status.js";
-import type { ToolExecutionFinished } from "../renderers/tool-call-model.js";
 import { renderToolExecution } from "../renderers/tool-execution.js";
 import { isChangeOrCheckCall } from "../renderers/tool-fold.js";
 import { settledStatus, toolRowTitle } from "../renderers/tool-subline.js";
@@ -74,6 +73,7 @@ export function collectInspectionArtifacts(scope: ChatPanelScope): ViewArtifact[
 	const firstRow = (rows: readonly string[]): string =>
 		rows.map((row) => stripTerminalSequences(row).trim()).find((row) => row.length > 0) ?? "";
 	const standard = transcriptDetail("standard");
+	const detailed = transcriptDetail("detailed");
 	for (const entry of transcript) {
 		if (entry.role === "assistant") {
 			for (const seg of entry.segments) {
@@ -90,28 +90,31 @@ export function collectInspectionArtifacts(scope: ChatPanelScope): ViewArtifact[
 				if (seg.kind === "tool") {
 					// Titled by its row as the transcript states it; inspected in full,
 					// every argument included, whatever card sits under it.
-					const call: ToolExecutionFinished = {
-						...finishedCall(seg),
-						result: seg.result ?? holdUnresolvedStrings(seg.partialResult),
-						cardAttached: undefined,
-					};
 					const row = seg.finished
 						? finishedCall(seg)
 						: { toolCallId: seg.id, toolName: seg.name, args: shownArgs(seg), cardAttached: seg.cardAttached };
-					add(
-						toolRowTitle(row),
-						seg.at,
-						() => renderToolExecution(call, 120, { unbounded: true, diffStyle: "plain" }),
-						(width) => renderToolExecution(call, width, { unbounded: true, diffStyle: "plain" }),
-						{
-							toolName: seg.name,
-							searchText: [seg.name, seg.id],
-							...(isChangeOrCheckCall(row) ? { category: "changes" as const } : {}),
-							// The title is the row without its outcome tail, so a failed call wears the list's own mark: without
-							// it a failed read listed like a good one and was found only by opening entries one at a time.
-							...(seg.finished && settledStatus(finishedCall(seg)) === "error" ? { tone: "error" as const } : {}),
-						},
-					);
+					// A call still running reads as the transcript draws it, live with its output so far: drawn as settled,
+					// a 20 s `sleep` read `ran … ✓ · exit 0 · (no output)` a second in.
+					const body = (width: number): string[] =>
+						seg.finished
+							? renderToolExecution(
+									{
+										...finishedCall(seg),
+										result: seg.result ?? holdUnresolvedStrings(seg.partialResult),
+										cardAttached: undefined,
+									},
+									width,
+									{ unbounded: true, diffStyle: "plain" },
+								)
+							: renderToolSegmentLines(seg, width, scope.now(), true, detailed, options.getTerminalRows?.() ?? 40);
+					add(toolRowTitle(row), seg.at, () => body(120), body, {
+						toolName: seg.name,
+						searchText: [seg.name, seg.id],
+						...(isChangeOrCheckCall(row) ? { category: "changes" as const } : {}),
+						// The title is the row without its outcome tail, so a failed call wears the list's own mark: without
+						// it a failed read listed like a good one and was found only by opening entries one at a time.
+						...(seg.finished && settledStatus(finishedCall(seg)) === "error" ? { tone: "error" as const } : {}),
+					});
 				}
 			}
 		} else if (entry.role === "retryStatus" && entry.status.errorMessage) {
@@ -145,7 +148,6 @@ export function collectInspectionArtifacts(scope: ChatPanelScope): ViewArtifact[
 				{ searchText: [state.agentId, state.runId] },
 			);
 		} else if (entry.role === "replayBlock") {
-			const detailed = transcriptDetail("detailed");
 			const title = firstRow(entry.renderBlock(120, standard, false));
 			if (title.length === 0) continue;
 			add(
