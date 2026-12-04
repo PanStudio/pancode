@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
+import { argText } from "../../core/views/tool-words.js";
 import { visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { CLASS_NOUNS, type ToolClass } from "../../tools/presentation.js";
@@ -26,7 +28,7 @@ import {
 	toolMeta,
 	truncate,
 } from "./tool-call-model.js";
-import { isTruncatedResult, offloadPathOf, skillLoadFacts } from "./tool-facts.js";
+import { boardCountFact, isTruncatedResult, offloadPathOf, skillLoadFacts } from "./tool-facts.js";
 import { changeStat } from "./tool-result-text.js";
 import { classMark, resolveRow, rowObject, styledVerb } from "./tool-subline.js";
 
@@ -46,8 +48,15 @@ export function isChangeOrCheckCall(wire: ToolExecutionStart | ToolExecutionFini
 	return toolClass === "mutate" || toolClass === "execute";
 }
 
-/** Which Compact fold a settled call can join: explorations, knowledge lookups, or changes. */
-export type ToolFoldFamily = "explore" | "knowledge" | "mutate";
+/**
+ * Which fold a settled call can join: explorations, knowledge lookups or changes in Compact, and a run of task-board
+ * calls of one action (`tasks:drop`) in Compact and Standard.
+ */
+export type ToolFoldFamily = "explore" | "knowledge" | "mutate" | `tasks:${string}`;
+
+export function isTaskFold(family: ToolFoldFamily): family is `tasks:${string}` {
+	return family.startsWith("tasks:");
+}
 
 /**
  * The fold a settled call joins in Compact, by class. Observations and
@@ -61,7 +70,13 @@ export function toolFoldFamily(wire: ToolExecutionFinished): ToolFoldFamily | nu
 	if (call.isError || call.outcome !== undefined || call.evictedReason !== undefined || call.autoApproved !== undefined)
 		return null;
 	if (isTruncatedResult(call) || offloadPathOf(call) !== null || skillLoadFacts(call) !== null) return null;
-	const toolClass = resolveRow(call).spec.class;
+	const row = resolveRow(call);
+	// Board housekeeping on one task: seven `dropped task tN` rows with their notes took 21 rows between two answers.
+	if (row.toolName === ToolNames.Tasks) {
+		const action = argText(row.args, "action");
+		return action !== null && argText(row.args, "id") !== null ? `tasks:${action}` : null;
+	}
+	const toolClass = row.spec.class;
 	if (toolClass === "observe" || toolClass === "search") return "explore";
 	if (toolClass === "knowledge") return "knowledge";
 	if (toolClass === "mutate") return "mutate";
@@ -83,6 +98,27 @@ function countNouns(calls: readonly ToolExecutionFinished[]): string {
 }
 
 /**
+ * A run of task-board calls of one action as one row: `◆ dropped 7 tasks · t2, t3 · 1/8 done ✓`. Each call restates
+ * the board, so the count is the last call's. The notes stay in Detailed and `/view`.
+ */
+function renderTaskRun(calls: readonly ToolExecutionFinished[], width: number): string[] {
+	const rows = calls.map((wire) => resolveRow(presentedCall(wire)));
+	const first = rows[0];
+	const last = calls.at(-1);
+	if (first === undefined || last === undefined) return [];
+	const verb = (first.spec.verbsFor?.(first.args, null) ?? first.spec.verbs)[1];
+	const ids = rows.flatMap((row) => argText(row.args, "id") ?? []).join(", ");
+	const facts = [
+		`${calls.length} tasks`,
+		sanitizeCallTargetText(ids),
+		boardCountFact(detailsOf(presentedCall(last).result)),
+	].filter((fact): fact is string => fact !== null);
+	const summary = theme.fg("toolSummary", joinFacts(facts, toolMeta));
+	const head = `${classMark(first.spec.class)}${styledVerb(verb)} ${summary} ${green(STATUS_OK_GLYPH)}`;
+	return cardHead(head, "", width);
+}
+
+/**
  * A run of settled calls of one fold family, in Compact: one row that counts
  * them, and their targets nested beneath it. Changes keep each file's change
  * facts, since those are what a change is. Durations and byte counts stay in
@@ -94,6 +130,7 @@ export function renderFoldedGroup(
 	width: number,
 	maxRows: number,
 ): string[] {
+	if (isTaskFold(family)) return renderTaskRun(calls, width);
 	const targets: string[] = [];
 	let added = 0;
 	let removed = 0;
