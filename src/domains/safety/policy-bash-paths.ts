@@ -13,7 +13,7 @@ import { normalizeCallPaths } from "./action-classifier.js";
 import { extractFilteredFindDeleteRoots } from "./check-command-shape.js";
 import { extractCommandDeleteTargets, extractCommandWriteTargets } from "./command-path-walks.js";
 import { heredocDataText } from "./heredoc-data.js";
-import { scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { scanCredentialHeredocTokens, scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import type { FlowSourceCall } from "./information-flow.js";
 import type { CompiledPathPolicy, PathPolicyDecision, PathPolicyOperation } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
@@ -84,9 +84,14 @@ function stripPresenceChecks(command: string): string | null {
  * expansion and globs), never against a list of reader binaries: a
  * zero-access path appearing anywhere in the command is the signal.
  */
-export function bashPathTokenCandidates(
-	command: string,
-): Array<{ token: string; unquotedBrace: boolean; braceToken?: string; nodeEval?: true; start?: number }> {
+export function bashPathTokenCandidates(command: string): Array<{
+	token: string;
+	unquotedBrace: boolean;
+	braceToken?: string;
+	nodeEval?: true;
+	heredocBody?: true;
+	start?: number;
+}> {
 	// C-22: a here-document the parsed call proves is data names no file (row 287).
 	const original = command;
 	command = heredocDataText(command) ?? withoutDataHeredocBodies(command, "stdin-only", "rails");
@@ -97,10 +102,11 @@ export function bashPathTokenCandidates(
 	if (inner !== null && inner !== command) {
 		for (const { start: _innerOffset, ...child } of bashPathTokenCandidates(inner)) candidates.push(child);
 	}
-	const topLevel = scanShellLike(command);
+	const split = command.includes("<<") ? scanCredentialHeredocTokens(command) : null;
+	const topLevel = split ? split.tokens.slice(0, split.topLevelCount) : scanShellLike(command);
 	const mayContainNodeEval =
 		command.includes("node") && !topLevel.some((token) => token.operator && token.value === "|");
-	const deepTokens = scanShellLikeDeep(command);
+	const deepTokens = split ? split.tokens : scanShellLikeDeep(command);
 	let segmentStart = 0;
 	for (const [index, scanned] of deepTokens.entries()) {
 		if (scanned.operator) {
@@ -132,6 +138,7 @@ export function bashPathTokenCandidates(
 			token,
 			unquotedBrace,
 			...(nodeEval ? { nodeEval: true } : {}),
+			...(split !== null && index >= split.bodyStart ? { heredocBody: true } : {}),
 			...(braceToken !== undefined ? { braceToken } : {}),
 			...(start !== undefined ? { start } : {}),
 		};

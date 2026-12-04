@@ -166,6 +166,8 @@ interface HeredocBody {
 interface ShellScan {
 	tokens: ReadonlyArray<ShellToken>;
 	bodies: ReadonlyArray<HeredocBody>;
+	heads?: ReadonlyArray<ShellToken>;
+	outside?: string;
 }
 
 /** The most recent scans, each keyed by its mode and text, so the many readers of one call's command tokenize it once (x6-7). */
@@ -245,6 +247,8 @@ function insideArithmetic(tokens: ReadonlyArray<ShellToken>, operatorIndex: numb
 	return false;
 }
 
+export const locateHeredocScan = (command: string): ShellScan => scanSkippingHeredocBodies(command, false);
+
 /**
  * {@link scanShellLike} with here-document bodies skipped. A body starts on the line after its head and ends at the
  * line that is exactly its word (tabs stripped first for `<<-`), or at the end of the command, as in bash; an unquoted
@@ -253,7 +257,7 @@ function insideArithmetic(tokens: ReadonlyArray<ShellToken>, operatorIndex: numb
  * ({@link heredocFeedsShell}), or a command that may redefine what reads it (a function, alias or PATH change) leaves
  * that body and every later one read as commands.
  */
-function scanSkippingHeredocBodies(command: string): ShellScan {
+function scanSkippingHeredocBodies(command: string, requireNonShell = true): ShellScan {
 	const bodies: HeredocBody[] = [];
 	const heads = new Set<number>();
 	const shifts = new Set<number>();
@@ -285,7 +289,11 @@ function scanSkippingHeredocBodies(command: string): ShellScan {
 					word = tokens[index + 2];
 				}
 			}
-			if (word === undefined || word.operator || heredocFeedsShell(tokens, index)) {
+			if (
+				!word ||
+				word.operator ||
+				(requireNonShell ? heredocFeedsShell(tokens, index) : word.ansiCQuoted || word.hiddenContent)
+			) {
 				readable = false;
 				break;
 			}
@@ -331,8 +339,9 @@ function scanSkippingHeredocBodies(command: string): ShellScan {
 		cursor = body.end;
 	}
 	outside += command.slice(cursor);
-	if (/\bPATH=|\balias\b|\bfunction\b|\(\s*\)/u.test(outside)) return cachedShellScan(command, false);
-	return { tokens: scanShellText(command, bodies).filter((token) => !heads.has(token.start)), bodies };
+	if (requireNonShell && /\bPATH=|\balias\b|\bfunction\b|\(\s*\)/u.test(outside)) return cachedShellScan(command, false);
+	const withHeads = scanShellText(command, bodies);
+	return { tokens: withHeads.filter((token) => !heads.has(token.start)), heads: withHeads, bodies, outside };
 }
 
 export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody> = []): ShellToken[] {

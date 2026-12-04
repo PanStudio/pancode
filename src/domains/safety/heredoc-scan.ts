@@ -7,11 +7,14 @@ import { readOnlyInspectionStep } from "./read-only-steps.js";
 import type { ShellToken } from "./shell-scan.js";
 import {
 	cachedShellScan,
+	heredocFeedsShell,
+	locateHeredocScan,
 	SHELL_REDIRECTIONS,
 	SHELL_WRITE_REDIRECTIONS,
 	scanShellLike,
 	scanShellText,
 	shellCommandArguments,
+	shellCommandWords,
 	splitSegments,
 } from "./shell-scan.js";
 import { INNER_SHELL_MAX_DEPTH, SHELL_SETUP_STEPS, segmentShellScript, shellSteps } from "./shell-segments.js";
@@ -372,13 +375,68 @@ export function decodedLocaleQuoting(command: string): string | null {
 	return same ? decoded : null;
 }
 
+const HEREDOC_BARE_WILDCARD_READERS = new Set(["python", "python3", "node", "ruby", "perl", "cat"]);
+
+function heredocAllowsBareWildcards(command: string, scan: ReturnType<typeof locateHeredocScan>): boolean {
+	const heads = scan.heads ?? scan.tokens;
+	if (scan.tokens.some((t) => (t.operator ? t.value === "|" || t.value === "<<" : t.value === "{" || t.value === "}")))
+		return false;
+	if (heads.some((t, i) => t.operator && t.value === "<<" && heredocFeedsShell(heads, i))) return false;
+	if (scan.bodies.some((b) => /\\\r?\n/u.test(command.slice(b.start, b.end)))) return false;
+	if (!heredocDataTrusted(scan.outside ?? command, [])) return false;
+	return splitSegments(heads).every((seg) => {
+		if (!seg.some((t) => t.operator && t.value === "<<")) return true;
+		const head = shellCommandWords(seg).find((t) => !/^[A-Za-z_]\w*\+?=/u.test(command.slice(t.start, t.end)));
+		if (!head || head.quoted || head.value.includes("/") || !HEREDOC_BARE_WILDCARD_READERS.has(head.value)) return false;
+		return !seg.some(
+			(op, j) =>
+				op.operator &&
+				SHELL_WRITE_REDIRECTIONS.has(op.value) &&
+				seg[j + 1]?.value !== "/dev/null" &&
+				!(op.value === ">&" && /^(?:\d+-?|-)$/u.test(seg[j + 1]?.value ?? "")),
+		);
+	});
+}
+
+/** Split recognized heredoc bodies from outer tokens; tokens at `>= bodyStart` are inert non-shell body words. */
+export function scanCredentialHeredocTokens(
+	command: string,
+): { tokens: ShellToken[]; topLevelCount: number; bodyStart: number } | null {
+	const scan = locateHeredocScan(command);
+	if (scan.bodies.length === 0) return null;
+	const inertGlobs = heredocAllowsBareWildcards(command, scan);
+	const outer = scanShellLikeDeep("", 0, false, scan.tokens);
+	const inert: ShellToken[] = [];
+	for (const body of scan.bodies) {
+		let text = command.slice(body.start, body.end);
+		for (const sub of body.substitutions) {
+			const at = sub.start - body.start;
+			text = `${text.slice(0, at)}${" ".repeat(sub.text.length)}${text.slice(at + sub.text.length)}`;
+		}
+		for (const chunk of inertGlobs ? text.split("\n") : [text]) {
+			const top = scanShellText(chunk);
+			for (const [i, token] of scanShellLikeDeep("", 0, false, top).entries()) {
+				if (token.operator) continue;
+				if (inertGlobs && i < top.length && !token.substitutions?.length) inert.push(token);
+				else outer.push(token);
+			}
+		}
+	}
+	return { tokens: outer.concat(inert), topLevelCount: scan.tokens.length, bodyStart: outer.length };
+}
+
 /**
  * FX-9: with `skipInertHeredocBodies`, a quoted here-document body no shell may read (`python3 - <<'EOF'`) is input
  * text, not commands, as for the redirect reading ({@link heredocInertRedirectTokens}).
  */
-export function scanShellLikeDeep(command: string, depth = 0, skipInertHeredocBodies = false): ShellToken[] {
-	const inert = skipInertHeredocBodies ? heredocInertRedirectTokens(command) : null;
-	const tokens = inert === null ? scanShellLike(command) : [...inert];
+export function scanShellLikeDeep(
+	command: string,
+	depth = 0,
+	skipInertHeredocBodies = false,
+	initial?: ReadonlyArray<ShellToken>,
+): ShellToken[] {
+	const inert = initial === undefined && skipInertHeredocBodies ? heredocInertRedirectTokens(command) : null;
+	const tokens = initial !== undefined ? [...initial] : inert === null ? scanShellLike(command) : [...inert];
 	if (depth >= INNER_SHELL_MAX_DEPTH) return tokens;
 	const inner = tokens.flatMap((token) =>
 		(token.substitutions ?? []).flatMap((script) => [
@@ -389,10 +447,8 @@ export function scanShellLikeDeep(command: string, depth = 0, skipInertHeredocBo
 	for (const segment of splitSegments(tokens)) {
 		const script = segmentShellScript(shellCommandArguments(segment));
 		if (typeof script === "string") {
-			inner.push(
-				{ value: ";", operator: true, quoted: false, start: 0, end: 0 },
-				...scanShellLikeDeep(script, depth + 1, skipInertHeredocBodies),
-			);
+			inner.push({ value: ";", operator: true, quoted: false, start: 0, end: 0 });
+			for (const nested of scanShellLikeDeep(script, depth + 1, skipInertHeredocBodies)) inner.push(nested);
 		}
 	}
 	return [...tokens, ...inner];

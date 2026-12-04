@@ -491,6 +491,11 @@ function unsafeStepInsideConfigDir(
 	return false;
 }
 
+// A glob carrying only `/` and wildcard characters (no identifying literal segment).
+function isBareWildcardGlob(token: string): boolean {
+	return /^[/*?]+$/u.test(token) && /[*?]/u.test(token);
+}
+
 /**
  * Reads of PanCode's own credential store are floor at both autonomy levels:
  * no task needs PanCode's provider tokens. Typed
@@ -676,8 +681,10 @@ function credentialReadHit(
 	};
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
-	for (const { token, unquotedBrace, braceToken, nodeEval, start } of bashPathTokenCandidates(command)) {
-		const moveCount = !unquotedBrace ? (moveTargetCounts.get(token) ?? 0) : 0;
+	for (const { token, unquotedBrace, braceToken, nodeEval, heredocBody, start } of bashPathTokenCandidates(command)) {
+		if (heredocBody && isBareWildcardGlob(token)) continue;
+		const moveCount =
+			!unquotedBrace && !heredocBody && !isBareWildcardGlob(token) ? (moveTargetCounts.get(token) ?? 0) : 0;
 		if (moveCount > 0) {
 			moveTargetCounts.set(token, moveCount - 1);
 			continue;
