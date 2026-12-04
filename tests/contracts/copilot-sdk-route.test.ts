@@ -400,6 +400,23 @@ class FakeSession {
 			this.emit("session.idle", {});
 			return;
 		}
+		if (prompt.includes("op:scout-repair") && !prompt.includes("<conversation-history>")) {
+			// Reads CHAMPIONS.md then emits non-JSON prose so result-contract repair fires on the next round.
+			this.usage({ model: "fake-model", apiCallId: "rep-0", inputTokens: 50, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 1 });
+			this.emit("assistant.message", { messageId: "r0", apiCallId: "rep-0", content: "", toolRequests: [{ toolCallId: "call_rep_read", name: "read", arguments: { path: "CHAMPIONS.md" } }] });
+			const result = await this.tools.get("read").handler({ path: "CHAMPIONS.md" }, { toolCallId: "call_rep_read", sessionId: this.sessionId, toolName: "read", arguments: {}, signal: new AbortController().signal });
+			state.toolResults.push({ ...result, injectedBefore: [] });
+			this.usage({ model: "fake-model", apiCallId: "rep-1", inputTokens: 60, outputTokens: 5, cacheReadTokens: 50, cacheWriteTokens: 0, initiator: "agent", cost: 1 });
+			this.emit("assistant.message", { messageId: "r1", apiCallId: "rep-1", content: "not valid json" });
+			this.emit("session.idle", {});
+			return;
+		}
+		if (prompt.includes("result contract") && !prompt.includes("<conversation-history>")) {
+			this.usage({ model: "fake-model", apiCallId: "rep-2", inputTokens: 80, outputTokens: 10, cacheReadTokens: 60, cacheWriteTokens: 0, cost: 1 });
+			this.emit("assistant.message", { messageId: "r2", apiCallId: "rep-2", content: JSON.stringify({ findings: [{ claim: "names the champions", path: "CHAMPIONS.md", line: 1 }], needsSplit: false, proposedSubtasks: [] }) });
+			this.emit("session.idle", {});
+			return;
+		}
 		if (prompt.includes("op:finish") && !prompt.includes("<conversation-history>")) {
 			this.usage({ model: "fake-model", apiCallId: "finish-1", inputTokens: 40, outputTokens: 8, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 1 });
 			this.emit("assistant.message_delta", { messageId: "f1", deltaContent: "Done." });
@@ -3047,6 +3064,38 @@ test("a locked Copilot scout round keeps pancode_submit_result declared, so the 
 		strictEqual(events.filter((event) => event.type === "pancode_helper_result").length, 1);
 	} finally {
 		disposeCopilotConversations("m31-scout");
+	}
+});
+
+test("a Copilot worker result-contract repair continues the live SDK session instead of reseeding", async () => {
+	const sessionsBefore = fake().sessions.length;
+	const sendsBefore = (fake().sends ?? []).length;
+	const events: Array<{ type: string }> = [];
+	try {
+		const worker = await runCopilotWorker(
+			{
+				agentId: "scout",
+				sessionId: "repair-delta-scout",
+				systemPrompt: "Read then report.",
+				task: "op:scout-repair: read CHAMPIONS.md, then report.",
+				wireModelId: "fake-model",
+				thinkingLevel: "off",
+				modelCapabilities: { contextWindow: 64000, maxTokens: 4096, tools: true },
+				allowedTools: ["read"],
+				helperResult: true,
+				resultContract: { kind: "scout-report" },
+			},
+			(event) => events.push(event),
+		);
+		strictEqual(worker.exitCode, 0);
+		strictEqual(fake().sessions.length, sessionsBefore + 1, "repair must reuse the live Copilot SDK session");
+		const sends = (fake().sends ?? []).slice(sendsBefore);
+		strictEqual(sends.length, 2);
+		strictEqual(sends[1]?.sessionId, sends[0]?.sessionId);
+		ok(!sends[1]?.prompt.includes("<conversation-history>"), "repair sends a delta user message, not a full reseed");
+		strictEqual(events.filter((event) => event.type === "pancode_helper_result").length, 1);
+	} finally {
+		disposeCopilotConversations("repair-delta-scout");
 	}
 });
 

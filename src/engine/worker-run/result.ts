@@ -263,18 +263,25 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			: scope.helperForcedChoiceAvailable && !revisionToolsAvailable
 				? `${reason} Work tools remain disabled. Repair the result by calling ${INTERNAL_HELPER_RESULT_TOOL} exactly once, alone, with the complete result object. Do not emit prose.`
 				: reason;
-		for (const message of resultContractRepairMessages(
-			{
-				contract: input.resultContract,
-				reason: instruction,
-				attempt: scope.resultContractRepairsQueued,
-				anchors: observedReadAnchors(contractCwd, scope.observedReadRanges),
-				toolsAvailable: revisionToolsAvailable,
-			},
-			{ provider: model.provider, api: model.api, model: model.id },
-		)) {
+		const repairInput = {
+			contract: input.resultContract,
+			reason: instruction,
+			attempt: scope.resultContractRepairsQueued,
+			anchors: observedReadAnchors(contractCwd, scope.observedReadRanges),
+			toolsAvailable: revisionToolsAvailable,
+		};
+		// Copilot SDK sessions reject a synthetic assistant tool call in fresh history (pool.ts),
+		// so deliver repairs as a user message there while keeping the paired exchange on native routes.
+		const repairMessages =
+			model.api === "copilot-sdk"
+				? [resultContractRepairUserMessage(repairInput)]
+				: resultContractRepairMessages(repairInput, { provider: model.provider, api: model.api, model: model.id });
+		for (const message of repairMessages) {
 			const repairMessage =
-				scope.helperForcedChoiceAvailable && !mutationResult && !revisionToolsAvailable && message.role === "toolResult"
+				scope.helperForcedChoiceAvailable &&
+				!mutationResult &&
+				!revisionToolsAvailable &&
+				(message.role === "toolResult" || (model.api === "copilot-sdk" && message.role === "user"))
 					? {
 							...message,
 							content: [
@@ -489,9 +496,10 @@ export function createWorkerResult(scope: WorkerRunScope) {
 						anchors: observedReadAnchors(contractCwd, scope.observedReadRanges),
 						toolsAvailable: revisionToolsAvailable,
 					};
-					const repair = revisionToolsAvailable
-						? resultContractRepairMessages(repairInput, { provider: model.provider, api: model.api, model: model.id })
-						: [resultContractRepairUserMessage(repairInput)];
+					const repair =
+						revisionToolsAvailable && model.api !== "copilot-sdk"
+							? resultContractRepairMessages(repairInput, { provider: model.provider, api: model.api, model: model.id })
+							: [resultContractRepairUserMessage(repairInput)];
 					for (const message of repair) scope.agent.followUp(message as unknown as AgentMessage);
 				} else if (phase.sealedBy === null) {
 					phase.seal(`result contract failed after ${RESULT_CONTRACT_REPAIR_LIMIT} bounded repair rounds: ${violation}`);
