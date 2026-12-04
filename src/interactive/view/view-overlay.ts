@@ -429,6 +429,7 @@ function viewFooterHint(
 	filtered: boolean,
 	innerWidth?: number,
 	openInEditorLabel?: string,
+	hasPath = false,
 ): string {
 	const listEsc = filtered ? "clear filter" : "close";
 	// One pane at a time needs an explicit Enter and Escape route in the hint;
@@ -472,7 +473,8 @@ function viewFooterHint(
 			{ key: "g/G", verb: "top/bottom" },
 			...(canVerify ? [{ key: "v", verb: "verify" }] : []),
 			{ key: "i", verb: "detail" },
-			{ key: "o", verb: openInEditorLabel ? `open in ${openInEditorLabel}` : "path" },
+			// A result with no file behind it has nothing for `o` to open or name.
+			...(hasPath ? [{ key: "o", verb: openInEditorLabel ? `open in ${openInEditorLabel}` : "path" }] : []),
 		],
 		"back to list",
 	);
@@ -579,7 +581,14 @@ export class ViewOverlayView implements Component {
 	getHint(innerWidth?: number): string {
 		const selected = this.selectedArtifact();
 		const openLabel = this.options.openInEditor && selected?.path ? (this.options.editorName ?? "editor") : undefined;
-		return viewFooterHint(this.focus, !!selected?.verify, this.escClearsFilter(), innerWidth, openLabel);
+		return viewFooterHint(
+			this.focus,
+			!!selected?.verify,
+			this.escClearsFilter(),
+			innerWidth,
+			openLabel,
+			!!selected?.path,
+		);
 	}
 
 	private filteredArtifacts(): ViewArtifact[] {
