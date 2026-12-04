@@ -102,7 +102,6 @@ test("compact and standard footers keep immediate controls and safety mode at th
 	state.session.activeSkills = [];
 	state.notices = [];
 	state.keyContext = "idle";
-	state.demoHint = "learn a shortcut";
 	for (const autonomy of ["default", "yolo"]) {
 		state.session.autonomy = autonomy;
 		for (const style of ["compact", "standard"] as const) {

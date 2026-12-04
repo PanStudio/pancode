@@ -153,7 +153,6 @@ export interface FooterDashboardRenderState {
 	workspaceLine?: string | null;
 	quota?: QuotaProviders;
 	quotaRoute?: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "node">;
-	demoHint?: string | null;
 	/** What a long silence owes the operator, widest form first; the row shows the first that fits. */
 	silenceNotes?: readonly string[] | null;
 	/** The effective `fleet.permissions.mode` is `deny` (a project that keeps workers off), so no tip teaches dispatch, loops or task boards. */
@@ -464,7 +463,6 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			now,
 			welcomeVisible,
 			...(settings?.fleet.permissions.mode === "deny" ? { fleetDenied: true } : {}),
-			demoHint: null,
 			deckOpen,
 			readiness: cachedReadiness,
 			compactKeysDoor,

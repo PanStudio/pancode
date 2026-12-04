@@ -210,7 +210,6 @@ test("a compact notice takes its own row above the status bar, then leaves when 
 test("rotating Tip banners are retired and operational notices render on the alert row", () => {
 	const input = state();
 	input.notices = [];
-	input.demoHint = "Explore /help · guidance in /settings";
 	const rows = renderCompactDashboard(input, 80).map(stripTerminalSequences);
 	strictEqual(rows.length, 2);
 	doesNotMatch(rows.join("\n"), /Tip/u);
@@ -220,7 +219,6 @@ test("rotating Tip banners are retired and operational notices render on the ale
 	match(plain(renderCompactDashboard(input, 80)), /Permission needed/);
 	doesNotMatch(plain(renderCompactDashboard(input, 80)), /Tip/);
 	input.notices = [];
-	input.demoHint = null;
 	doesNotMatch(renderCompactDashboard(input, 80).map(stripTerminalSequences).join("\n"), /Tip/);
 });
 
@@ -511,7 +509,6 @@ test("the compact footer shows the most severe live notice with its level glyph 
 test("the footer preserves operational notices and omits retired Tip banners", () => {
 	const input = state();
 	input.welcomeVisible = true;
-	input.demoHint = "Explore /help";
 	const idle = renderCompactDashboard(input, 100).map(stripTerminalSequences)[1] ?? "";
 	doesNotMatch(idle, /Tip|Explore/iu);
 	input.notices = [
@@ -527,6 +524,5 @@ test("the footer preserves operational notices and omits retired Tip banners", (
 	match(plain(renderCompactDashboard(input, 100)), /Permission needed/u);
 	input.notices = [];
 	input.welcomeVisible = false;
-	input.demoHint = null;
 	match(renderCompactDashboard(input, 100).map(stripTerminalSequences)[1] ?? "", /\? keys|deck/iu);
 });
