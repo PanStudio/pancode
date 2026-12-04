@@ -323,11 +323,6 @@ type DeclaredServerFields = (
 	toolPathArguments: McpToolPathArguments;
 };
 
-/** A declaration cannot widen where its own server's file targets may point; only the operator's user config can. */
-function fileTargetsIgnoredMessage(location: string): string {
-	return `${location} is ignored: only the operator's user mcp.yaml lists a server's file targets`;
-}
-
 /** Each entry is an exact http(s) origin; http only on loopback. */
 function validateFileTargets(value: unknown, location: string): string[] | Error {
 	if (value === undefined) return [];
@@ -353,15 +348,6 @@ function validateFileTargets(value: unknown, location: string): string[] | Error
 		origins.push(url.origin);
 	}
 	return origins;
-}
-
-/** A declaration cannot grant its own server network; only the operator's trust record can. */
-function networkIgnoredMessage(location: string, id: string): string {
-	return `${location} is ignored: only the operator grants a project or plugin server network, with pancode mcp trust ${id} --network`;
-}
-
-function allowIgnoredMessage(location: string, id: string): string {
-	return `${location} is ignored: only the operator grants a project or plugin server egress, with pancode mcp trust ${id} --allow <host:port>`;
 }
 
 /** A confined server's egress grants: exact `host:port` entries, deduplicated. */
@@ -980,11 +966,9 @@ function validateServer(
 			fields: DeclaredServerFields;
 			declaredCwd: string | null;
 			network: boolean;
-			networkIgnored: boolean;
 			allow: string[];
-			allowIgnored: boolean;
 			fileTargets: string[];
-			fileTargetsIgnored: boolean;
+			warnings: string[];
 	  }
 	| Error {
 	if (!isRecord(value)) return new Error(`${location} must be an object`);
@@ -1074,6 +1058,22 @@ function validateServer(
 	if (fileTargets instanceof Error) return fileTargets;
 	const allow = validateAllow(value.allow, `${location}.allow`);
 	if (allow instanceof Error) return allow;
+	const warnings: string[] = [];
+	if (scope !== "user") {
+		if (value.network !== undefined) {
+			warnings.push(
+				`${location}.network is ignored: only the operator grants a project or plugin server network, with pancode mcp trust ${id} --network`,
+			);
+		}
+		if (value.allow !== undefined) {
+			warnings.push(
+				`${location}.allow is ignored: only the operator grants a project or plugin server egress, with pancode mcp trust ${id} --allow <host:port>`,
+			);
+		}
+		if (value.fileTargets !== undefined) {
+			warnings.push(`${location}.fileTargets is ignored: only the operator's user mcp.yaml lists a server's file targets`);
+		}
+	}
 	const shared = { id, timeoutMs, actionClass, toolActionClasses, toolPathArguments };
 	return {
 		fields:
@@ -1082,11 +1082,30 @@ function validateServer(
 				: { ...(launch as NonNullable<typeof launch>), cwd: declaredCwd, ...shared },
 		declaredCwd,
 		network: scope === "user" && value.network === true,
-		networkIgnored: scope !== "user" && value.network !== undefined,
 		allow: scope === "user" ? allow : [],
-		allowIgnored: scope !== "user" && value.allow !== undefined,
 		fileTargets: scope === "user" ? fileTargets : [],
-		fileTargetsIgnored: scope !== "user" && value.fileTargets !== undefined,
+		warnings,
+	};
+}
+
+function baseDeclaration<S extends McpServerScope>(
+	fields: DeclaredServerFields,
+	scope: S,
+	filePath: string,
+	resolved: ResolvedCwd,
+	actionClassExplicit: boolean,
+) {
+	return {
+		id: fields.id,
+		scope,
+		path: filePath,
+		cwd: resolved.cwd,
+		cwdRoot: resolved.cwdRoot,
+		timeoutMs: fields.timeoutMs,
+		actionClass: fields.actionClass,
+		actionClassExplicit,
+		toolActionClasses: fields.toolActionClasses,
+		...(Object.keys(fields.toolPathArguments).length > 0 ? { toolPathArguments: fields.toolPathArguments } : {}),
 	};
 }
 
@@ -1157,29 +1176,8 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 		const validated = validateServer(value, location, input.scope);
 		if (validated instanceof Error) return diagnostic(validated.message);
 		const { fields, declaredCwd } = validated;
-		if (validated.networkIgnored) {
-			notes.push({
-				scope: input.scope,
-				path: input.path,
-				message: networkIgnoredMessage(`${location}.network`, fields.id),
-				severity: "warning",
-			});
-		}
-		if (validated.allowIgnored) {
-			notes.push({
-				scope: input.scope,
-				path: input.path,
-				message: allowIgnoredMessage(`${location}.allow`, fields.id),
-				severity: "warning",
-			});
-		}
-		if (validated.fileTargetsIgnored) {
-			notes.push({
-				scope: input.scope,
-				path: input.path,
-				message: fileTargetsIgnoredMessage(`${location}.fileTargets`),
-				severity: "warning",
-			});
+		for (const message of validated.warnings) {
+			notes.push({ scope: input.scope, path: input.path, message, severity: "warning" });
 		}
 		const duplicateIndex = ids.get(fields.id);
 		if (duplicateIndex !== undefined) {
@@ -1189,16 +1187,7 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 		if (resolved instanceof Error) return diagnostic(resolved.message);
 		ids.set(fields.id, index);
 		const shared = {
-			id: fields.id,
-			scope: input.scope,
-			path: input.path,
-			cwd: resolved.cwd,
-			cwdRoot: resolved.cwdRoot,
-			timeoutMs: fields.timeoutMs,
-			actionClass: fields.actionClass,
-			actionClassExplicit: Object.hasOwn(value, "actionClass"),
-			toolActionClasses: fields.toolActionClasses,
-			...(Object.keys(fields.toolPathArguments).length > 0 ? { toolPathArguments: fields.toolPathArguments } : {}),
+			...baseDeclaration(fields, input.scope, input.path, resolved, Object.hasOwn(value, "actionClass")),
 			...(validated.network ? { network: true as const } : {}),
 			...(validated.allow.length > 0 ? { allow: validated.allow } : {}),
 			...(validated.fileTargets.length > 0 ? { fileTargets: validated.fileTargets } : {}),
@@ -1319,30 +1308,27 @@ export function loadPluginMcpFile(plugin: {
 		// Unresolvable workspace path falls back to resolved text; resolvePluginCwd enforces directory checks when used as cwd.
 	}
 	const diagnostic = (message: string): McpConfigDiagnostic => ({ scope: "plugin", path: filePath, message });
+	const fail = (message: string): McpConfigLoadResult => ({ servers: [], diagnostics: [diagnostic(message)] });
 	const read = readBoundedFileText(filePath, MCP_CONFIG_CAPS.fileBytes);
-	if (!read.ok) return { servers: [], diagnostics: read.reason === "missing" ? [] : [diagnostic(read.message)] };
+	if (!read.ok) return read.reason === "missing" ? { servers: [], diagnostics: [] } : fail(read.message);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(read.text) as unknown;
 	} catch (error) {
-		return {
-			servers: [],
-			diagnostics: [diagnostic(`invalid JSON: ${error instanceof Error ? error.message : String(error)}`)],
-		};
+		return fail(`invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
 	}
 	if (!isRecord(parsed) || !isRecord(parsed.mcpServers))
-		return { servers: [], diagnostics: [diagnostic("root must be an object with an mcpServers mapping")] };
+		return fail("root must be an object with an mcpServers mapping");
 	const rootUnknown = unknownFields(parsed, PLUGIN_ROOT_FIELDS);
-	if (rootUnknown.length > 0)
-		return { servers: [], diagnostics: [diagnostic(`root has unknown field(s): ${rootUnknown.join(", ")}`)] };
+	if (rootUnknown.length > 0) return fail(`root has unknown field(s): ${rootUnknown.join(", ")}`);
 	const entries = Object.entries(parsed.mcpServers);
 	if (entries.length > MCP_CONFIG_CAPS.servers)
-		return { servers: [], diagnostics: [diagnostic(`mcpServers exceeds the ${MCP_CONFIG_CAPS.servers}-server cap`)] };
+		return fail(`mcpServers exceeds the ${MCP_CONFIG_CAPS.servers}-server cap`);
 	const servers: McpServerDeclaration[] = [];
 	const diagnostics: McpConfigDiagnostic[] = [];
 	for (const [id, value] of entries) {
 		const location = `mcpServers.${id}`;
-		if (!isRecord(value)) return { servers: [], diagnostics: [diagnostic(`${location} must be an object`)] };
+		if (!isRecord(value)) return fail(`${location} must be an object`);
 		if (value.type === "sse") {
 			diagnostics.push(
 				diagnostic(
@@ -1361,55 +1347,29 @@ export function loadPluginMcpFile(plugin: {
 			continue;
 		}
 		if (httpType !== Object.hasOwn(value, "url")) {
-			return {
-				servers: [],
-				diagnostics: [
-					diagnostic(httpType ? `${location} is type ${value.type} but names no url` : `${location}.url needs type "http"`),
-				],
-			};
+			return fail(httpType ? `${location} is type ${value.type} but names no url` : `${location}.url needs type "http"`);
 		}
 		const unknown = unknownFields(value, PLUGIN_SERVER_FIELDS);
-		if (unknown.length > 0)
-			return { servers: [], diagnostics: [diagnostic(`${location} has unknown field(s): ${unknown.join(", ")}`)] };
+		if (unknown.length > 0) return fail(`${location} has unknown field(s): ${unknown.join(", ")}`);
 		const { type: _type, envVars: declaredEnvVars, ...declared } = value;
 		const validated = validateServer({ id, ...declared }, location, "plugin");
-		if (validated instanceof Error) return { servers: [], diagnostics: [diagnostic(validated.message)] };
+		if (validated instanceof Error) return fail(validated.message);
 		const { fields, declaredCwd } = validated;
 		let envVars: string[] = [];
 		if (declaredEnvVars !== undefined) {
-			if ("url" in fields) return { servers: [], diagnostics: [diagnostic(`${location}.envVars needs a stdio server`)] };
+			if ("url" in fields) return fail(`${location}.envVars needs a stdio server`);
 			const parsedVars = parsePassedVariables(declaredEnvVars, `${location}.envVars`);
-			if (typeof parsedVars === "string") return { servers: [], diagnostics: [diagnostic(parsedVars)] };
+			if (typeof parsedVars === "string") return fail(parsedVars);
 			envVars = parsedVars;
 		}
-		if (validated.networkIgnored) {
-			diagnostics.push({ ...diagnostic(networkIgnoredMessage(`${location}.network`, fields.id)), severity: "warning" });
-		}
-		if (validated.allowIgnored) {
-			diagnostics.push({ ...diagnostic(allowIgnoredMessage(`${location}.allow`, fields.id)), severity: "warning" });
-		}
-		if (validated.fileTargetsIgnored) {
-			diagnostics.push({ ...diagnostic(fileTargetsIgnoredMessage(`${location}.fileTargets`)), severity: "warning" });
-		}
+		for (const message of validated.warnings) diagnostics.push({ ...diagnostic(message), severity: "warning" });
 		const reserved = "env" in fields ? Object.keys(fields.env).find((key) => PLUGIN_ENV_KEYS.has(key)) : undefined;
 		if (reserved !== undefined)
-			return {
-				servers: [],
-				diagnostics: [diagnostic(`${location}.env.${reserved} is set by PanCode for every plugin server; remove it`)],
-			};
+			return fail(`${location}.env.${reserved} is set by PanCode for every plugin server; remove it`);
 		const resolved = resolvePluginCwd(declaredCwd, plugin.rootPath, dataDir, workspaceRoot, `${location}.cwd`);
-		if (resolved instanceof Error) return { servers: [], diagnostics: [diagnostic(resolved.message)] };
+		if (resolved instanceof Error) return fail(resolved.message);
 		const shared = {
-			id: fields.id,
-			scope: "plugin" as const,
-			path: filePath,
-			cwd: resolved.cwd,
-			cwdRoot: resolved.cwdRoot,
-			timeoutMs: fields.timeoutMs,
-			actionClass: fields.actionClass,
-			actionClassExplicit: false,
-			toolActionClasses: fields.toolActionClasses,
-			...(Object.keys(fields.toolPathArguments).length > 0 ? { toolPathArguments: fields.toolPathArguments } : {}),
+			...baseDeclaration(fields, "plugin", filePath, resolved, false),
 			digest: mcpServerDigest({ ...fields, envVars, pluginContentDigest: plugin.contentDigest }),
 			plugin: {
 				id: plugin.id,
