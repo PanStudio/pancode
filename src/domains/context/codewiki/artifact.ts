@@ -38,7 +38,12 @@ export function compareCodewikiEdges(a: CodewikiEdge, b: CodewikiEdge): number {
 	return left.localeCompare(right);
 }
 
-export const CODEWIKI_SIG_KINDS = new Set<CodewikiSymbolKind>(["func", "class", "method", "type"]);
+export const CODEWIKI_SIG_KINDS: ReadonlySet<CodewikiSymbolKind> = new Set<CodewikiSymbolKind>([
+	"func",
+	"class",
+	"method",
+	"type",
+]);
 function normalizeSymbol(symbol: CodewikiSymbol): CodewikiSymbol {
 	const sig = CODEWIKI_SIG_KINDS.has(symbol.kind) ? symbol.sig?.trim().slice(0, 240) : undefined;
 	return {

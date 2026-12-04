@@ -108,8 +108,8 @@ function parseEntry(value: unknown, kind: TaskMemoryEntry["kind"]): TaskMemoryEn
 }
 
 function isEvidenceSource(value: unknown): value is { path: string; quote: string } {
-	if (!isRecord(value)) return false;
-	const { path, quote } = value;
+	if (value === null || typeof value !== "object") return false;
+	const { path, quote } = value as { path?: unknown; quote?: unknown };
 	return (
 		typeof path === "string" &&
 		path.length > 0 &&

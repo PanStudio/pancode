@@ -516,7 +516,7 @@ export function createContextBundle(
 			activeOperation.controller.abort();
 			return true;
 		},
-		async runBootstrap(input) {
+		runBootstrap(input) {
 			return runTrackedOperation(input, {
 				kind: "context-init",
 				failureMessage: "context init failed",
@@ -562,7 +562,7 @@ export function createContextBundle(
 			}
 			return result;
 		},
-		async runContextClear(input) {
+		runContextClear(input) {
 			return runTrackedOperation(input, {
 				kind: "context-clear",
 				failureMessage: "context clear failed",
@@ -588,7 +588,7 @@ export function createContextBundle(
 				},
 			});
 		},
-		async runContextRefresh(input) {
+		runContextRefresh(input) {
 			return runTrackedOperation(input, {
 				kind: "context-refresh",
 				failureMessage: "context refresh failed",

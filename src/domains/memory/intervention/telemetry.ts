@@ -66,21 +66,20 @@ export function emitTelemetry(
 	} catch {
 		// Observability must never steer or block the memory policy.
 	}
-	scope.activity.unshift(
-		taskMemoryActivityFromStep(
-			{
-				triggerReasons,
-				tier,
-				bankDelta,
-				decision,
-				reason,
-				citedEntries: citedEntriesCount,
-				latencyMs,
-				...(operations.resumeAt === undefined ? {} : { resumeAt: operations.resumeAt }),
-			},
-			new Date().toISOString(),
-		),
+	const event = taskMemoryActivityFromStep(
+		{
+			triggerReasons,
+			tier,
+			bankDelta,
+			decision,
+			reason,
+			citedEntries: citedEntriesCount,
+			latencyMs,
+		},
+		new Date().toISOString(),
 	);
+	if (operations.resumeAt !== undefined) event.resumeAt = operations.resumeAt;
+	scope.activity.unshift(event);
 	if (scope.activity.length > MEMORY_INTERVENTION_ACTIVITY_LIMIT)
 		scope.activity.length = MEMORY_INTERVENTION_ACTIVITY_LIMIT;
 }
