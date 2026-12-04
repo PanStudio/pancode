@@ -573,8 +573,8 @@ test("a declared not_done or partly_done keeps exit 0, rides the envelope, and -
 });
 
 test("host --verify reconciles sealedCompletion: passing clears unvalidated_mutation and failing yields failed_check", () => {
-	const check = (id: string, passed: boolean) => ({
-		id,
+	const check = (passed: boolean) => ({
+		id: "run-acceptance",
 		command: passed ? "true" : "exit 1",
 		exitCode: passed ? 0 : 1,
 		passed,
@@ -583,27 +583,33 @@ test("host --verify reconciles sealedCompletion: passing clears unvalidated_muta
 		ranAfterLastEdit: false,
 		confinement: "host" as const,
 	});
-	const verdict = (
-		sealed: {
-			declared: boolean;
-			claimed: "done" | "partly_done" | "not_done" | null;
-			assessed: "done" | "partly_done" | "not_done" | "unknown";
-			facts: Array<"unvalidated_mutation" | "failed_check" | "open_task">;
-			limitations: [];
-			unverified: string[];
-		},
-		verify: Array<ReturnType<typeof check>> | null,
-		requestedCount = verify?.length ?? 0,
-	) =>
+	type Sealed = {
+		declared: boolean;
+		claimed: "done" | "partly_done" | "not_done" | null;
+		assessed: "done" | "partly_done" | "not_done" | "unknown";
+		facts: Array<"unvalidated_mutation" | "failed_check" | "open_task">;
+		limitations: [];
+		unverified: string[];
+	};
+	const makeSealed = (patch: Partial<Sealed> = {}): Sealed => ({
+		declared: true,
+		claimed: "done",
+		assessed: "partly_done",
+		facts: ["unvalidated_mutation"],
+		limitations: [],
+		unverified: [],
+		...patch,
+	});
+	const verdict = (sealed: Sealed, verify: Array<ReturnType<typeof check>> | null, requested = verify?.length ?? 0) =>
 		resolveHeadlessTerminalVerdict({
 			chat: { lastTurnCompletion: () => sealed } as never,
 			mode: "json",
 			options: {
 				prompt: "fix it",
-				...(requestedCount > 0
+				...(requested > 0
 					? {
 							verify: {
-								checks: Array.from({ length: requestedCount }, (_, i) => ({
+								checks: Array.from({ length: requested }, (_, i) => ({
 									id: i === 0 ? "run-acceptance" : `run-acceptance-${i + 1}`,
 									command: "true",
 								})),
@@ -643,63 +649,20 @@ test("host --verify reconciles sealedCompletion: passing clears unvalidated_muta
 			unscriptedStop: null,
 		}).sealedCompletion;
 
-	const unvalidatedDone = {
-		declared: true,
-		claimed: "done" as const,
-		assessed: "partly_done" as const,
-		facts: ["unvalidated_mutation" as const],
-		limitations: [] as [],
-		unverified: [] as string[],
-	};
-	// Passing --verify clears unvalidated_mutation and restores assessed=done, while keeping other facts intact.
-	deepStrictEqual(verdict(unvalidatedDone, [check("run-acceptance", true)]), {
-		declared: true,
-		claimed: "done",
-		assessed: "done",
-		facts: [],
-		limitations: [],
-		unverified: [],
-	});
-	deepStrictEqual(
-		verdict({ ...unvalidatedDone, facts: ["open_task", "unvalidated_mutation"] }, [check("run-acceptance", true)]),
-		{
-			declared: true,
-			claimed: "done",
-			assessed: "partly_done",
-			facts: ["open_task"],
-			limitations: [],
-			unverified: [],
-		},
-	);
-	// Never upgrades a claimed partly_done above partly_done.
-	deepStrictEqual(verdict({ ...unvalidatedDone, claimed: "partly_done" }, [check("run-acceptance", true)]), {
-		declared: true,
-		claimed: "partly_done",
-		assessed: "partly_done",
-		facts: [],
-		limitations: [],
-		unverified: [],
-	});
-	// Failing --verify replaces unvalidated_mutation with failed_check and lowers a clean done claim.
-	deepStrictEqual(verdict(unvalidatedDone, [check("run-acceptance", false)]), {
-		declared: true,
-		claimed: "done",
-		assessed: "partly_done",
-		facts: ["failed_check"],
-		limitations: [],
-		unverified: [],
-	});
-	deepStrictEqual(verdict({ ...unvalidatedDone, assessed: "done", facts: [] }, [check("run-acceptance", false)]), {
-		declared: true,
-		claimed: "done",
-		assessed: "partly_done",
-		facts: ["failed_check"],
-		limitations: [],
-		unverified: [],
-	});
-	// Absent or shutdown-truncated --verify leaves unvalidated_mutation untouched.
-	deepStrictEqual(verdict(unvalidatedDone, null), unvalidatedDone);
-	deepStrictEqual(verdict(unvalidatedDone, [check("run-acceptance", true)], 2), unvalidatedDone);
+	const cases: Array<[Partial<Sealed>, Array<ReturnType<typeof check>> | null, number | undefined, Partial<Sealed>]> = [
+		[{}, [check(true)], undefined, { assessed: "done", facts: [] }],
+		[{ facts: ["open_task", "unvalidated_mutation"] }, [check(true)], undefined, { facts: ["open_task"] }],
+		[{ claimed: "partly_done" }, [check(true)], undefined, { facts: [] }],
+		[{}, [check(false)], undefined, { facts: ["failed_check"] }],
+		[{ assessed: "done", facts: [] }, [check(false)], undefined, { assessed: "partly_done", facts: ["failed_check"] }],
+		[{}, null, undefined, {}],
+		[{}, [check(true)], 2, {}],
+	];
+	for (const [patch, verify, requested, expected] of cases) {
+		const sealed = makeSealed(patch);
+		const want = makeSealed({ ...patch, ...expected });
+		deepStrictEqual(verdict(sealed, verify, requested), want);
+	}
 });
 
 test("a no-runner limitation stays in completion.limitations without failing the run; a blocked one still fails (row 382)", async (t) => {
