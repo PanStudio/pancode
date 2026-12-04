@@ -12,6 +12,8 @@ import { observeSession } from "./observe.js";
 import { outboxEntry, updateOutbox } from "./outbox.js";
 import {
 	composeReportDraft,
+	detectHostReportTransport,
+	hostReportSendDeps,
 	planHeadline,
 	planReport,
 	REPORT_THANKS,
@@ -21,7 +23,7 @@ import {
 	relatedLine,
 	reportHostProbes,
 	reportRows,
-	runHostReportSend,
+	runReportSend,
 	sentLine,
 } from "./plan.js";
 import { type ReportMask, SECRET_MASK_ID } from "./scrub.js";
@@ -190,25 +192,30 @@ export function createReportDialogHost(deps: ReportDialogDeps): ReportDialogHost
 			const who = await identity();
 			const plan = planReport(draft, { identity: who, transport: { kind: "file" }, stateDir: deps.stateDir });
 			if (plan.gates.length > 0) return { status: "blocked", draftId, state: "draft", reasons: plan.gates };
+			const transport = await detectHostReportTransport(deps, env, findGh);
 			let duplicate: Extract<ReportDialogSent, { status: "duplicates" }> | null = null;
-			const outcome = await runHostReportSend(draft, plan.rendered, {
-				deps,
-				env,
-				identity: who,
-				findGh,
-				choices,
-				includeReplyCheck: true,
-				onDuplicate: (verdict, allowed, number) => {
-					duplicate = {
-						status: "duplicates",
-						draftId,
-						state: "draft",
-						related: "issue" in verdict ? relatedLine(verdict.issue) : "",
-						comment: allowed.includes("comment") ? number : null,
-						allowNew: allowed.includes("new"),
-					};
-				},
-			});
+			const outcome = await runReportSend(
+				draft,
+				plan.rendered,
+				hostReportSendDeps({
+					deps,
+					env,
+					identity: who,
+					transport,
+					choices,
+					includeReplyCheck: true,
+					onDuplicate: (verdict, allowed, number) => {
+						duplicate = {
+							status: "duplicates",
+							draftId,
+							state: "draft",
+							related: "issue" in verdict ? relatedLine(verdict.issue) : "",
+							comment: allowed.includes("comment") ? number : null,
+							allowNew: allowed.includes("new"),
+						};
+					},
+				}),
+			);
 			if (outcome.kind === "stopped")
 				return duplicate ?? { status: "blocked", draftId, state: "draft", reasons: ["Nothing was sent."] };
 			const result = outcome.result;

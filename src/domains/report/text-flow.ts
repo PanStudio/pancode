@@ -14,7 +14,9 @@ import { observeSession } from "./observe.js";
 import { outboxEntry, updateOutbox } from "./outbox.js";
 import {
 	composeReportDraft,
+	detectHostReportTransport,
 	forgetReport,
+	hostReportSendDeps,
 	planReport,
 	REPORT_THANKS,
 	type ReportHostDeps,
@@ -22,7 +24,7 @@ import {
 	relatedLine,
 	reportHostProbes,
 	reportRows,
-	runHostReportSend,
+	runReportSend,
 	sentLine,
 } from "./plan.js";
 import { readReportDraft, saveReportDraft } from "./store.js";
@@ -216,27 +218,33 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 			}
 			const built = bundles.get(draftId);
 			if (built !== undefined) saveBuiltBundle(deps.stateDir, draft, built, deps.now?.());
+			const transport = await detectHostReportTransport(deps, env, findGh);
 			let matches: string[] = [];
-			const outcome = await runHostReportSend(draft, plan.rendered, {
-				deps,
-				env,
-				identity: who,
-				findGh,
-				choices,
-				onDuplicate: (verdict, allowed, number) => {
-					matches = [
-						"This may already be reported:",
-						`  ${"issue" in verdict ? relatedLine(verdict.issue) : ""}`,
-						...(verdict.kind === "upgrade"
-							? [`  You are on ${verdict.installed}; the latest is ${verdict.latest}. Upgrading first may fix it.`]
-							: []),
-						"Nothing was sent. Choose one:",
-						...(allowed.includes("comment") ? [`  /report send ${draftId} --comment ${number}`] : []),
-						...(allowed.includes("new") ? [`  /report send ${draftId} --new`] : []),
-						"  or do nothing",
-					];
-				},
-			});
+			const outcome = await runReportSend(
+				draft,
+				plan.rendered,
+				hostReportSendDeps({
+					deps,
+					env,
+					identity: who,
+					transport,
+					choices,
+					includeReplyCheck: false,
+					onDuplicate: (verdict, allowed, number) => {
+						matches = [
+							"This may already be reported:",
+							`  ${"issue" in verdict ? relatedLine(verdict.issue) : ""}`,
+							...(verdict.kind === "upgrade"
+								? [`  You are on ${verdict.installed}; the latest is ${verdict.latest}. Upgrading first may fix it.`]
+								: []),
+							"Nothing was sent. Choose one:",
+							...(allowed.includes("comment") ? [`  /report send ${draftId} --comment ${number}`] : []),
+							...(allowed.includes("new") ? [`  /report send ${draftId} --new`] : []),
+							"  or do nothing",
+						];
+					},
+				}),
+			);
 			if (outcome.kind === "stopped")
 				return { level: "warn", text: matches.join("\n"), report: { draftId: outcome.draft.id, state: "draft" } };
 			const result = outcome.result;

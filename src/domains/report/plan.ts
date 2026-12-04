@@ -360,31 +360,35 @@ export function relatedLine(issue: RelatedIssue): string {
 	return `#${issue.number}  ${issue.state}  ${issue.title}${fixed}`;
 }
 
-/** Shared transport detection and duplicate-choice dispatch for dialog and text report hosts. */
-export async function runHostReportSend(
-	draft: ReportDraft,
-	rendered: RenderedReport,
-	options: {
-		deps: ReportHostDeps;
-		env: NodeJS.ProcessEnv;
-		identity: LocalIdentity;
-		findGh: () => Promise<string | null>;
-		choices: { replyCheck?: boolean; duplicate?: { comment: number } | "new" };
-		includeReplyCheck?: boolean;
-		onDuplicate: (verdict: RelatedVerdict, allowed: DuplicateChoice[], number: number | null) => void;
-	},
-): Promise<ReportFlowOutcome> {
-	const { deps, env } = options;
-	const gh = await options.findGh();
-	const transport = await (deps.detect ?? ((e) => detectTransport(e, { findGh: () => gh })))(env).catch(
+/** Shared transport detection for dialog and text report hosts. */
+export async function detectHostReportTransport(
+	deps: Pick<ReportHostDeps, "detect">,
+	env: NodeJS.ProcessEnv,
+	findGh: () => Promise<string | null>,
+): Promise<ReportTransport> {
+	const gh = await findGh();
+	return (deps.detect ?? ((e) => detectTransport(e, { findGh: () => gh })))(env).catch(
 		(): ReportTransport => ({ kind: "file" }),
 	);
-	return runReportSend(draft, rendered, {
+}
+
+/** Shared `runReportSend` options and duplicate-choice dispatch for dialog and text report hosts. */
+export function hostReportSendDeps(options: {
+	deps: ReportHostDeps;
+	env: NodeJS.ProcessEnv;
+	identity: LocalIdentity;
+	transport: ReportTransport;
+	choices: { replyCheck?: boolean; duplicate?: { comment: number } | "new" };
+	includeReplyCheck: boolean;
+	onDuplicate: (verdict: RelatedVerdict, allowed: DuplicateChoice[], number: number | null) => void;
+}): ReportFlowDeps {
+	const { deps, env } = options;
+	return {
 		stateDir: deps.stateDir,
 		identity: options.identity,
-		transport,
+		transport: options.transport,
 		env,
-		...(options.includeReplyCheck === true && options.choices.replyCheck === true ? { replyCheck: true } : {}),
+		...(options.includeReplyCheck && options.choices.replyCheck === true ? { replyCheck: true } : {}),
 		...(deps.run !== undefined ? { run: deps.run } : {}),
 		...(deps.open !== undefined ? { open: deps.open } : {}),
 		...(deps.now !== undefined ? { now: deps.now } : {}),
@@ -401,7 +405,7 @@ export async function runHostReportSend(
 			options.onDuplicate(verdict, allowed, number);
 			return "stop";
 		},
-	});
+	};
 }
 
 interface ReportFlowDeps extends SendDeps {
