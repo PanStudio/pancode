@@ -103,14 +103,11 @@ export async function verifyFleetProject(
 				reason: "matching clean checkout; mutations require an isolated task worktree and SSH return",
 			};
 		}
-		let remoteHead = "";
-		for (let i = lines.length - 1; i >= 0; i--) {
-			const line = lines[i];
-			if (line?.startsWith("head=")) {
-				remoteHead = line.slice("head=".length);
-				break;
-			}
-		}
+		const remoteHead =
+			lines
+				.filter((line) => line.startsWith("head="))
+				.at(-1)
+				?.slice("head=".length) ?? "";
 		if (
 			head &&
 			roots?.exitCode === 0 &&
