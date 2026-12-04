@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { workerData } from "node:worker_threads";
 import { restrictNetwork } from "../network-policy.js";
-import { closeNodes, readNodeEndpoints, readNodes } from "../pancode/adapters/nodes.js";
+import { closeHosts, readHostEndpoints, readHosts } from "../pancode/adapters/hosts.js";
 import { programsAdapter } from "../pancode/adapters/programs.js";
 import { runtimeInfo } from "../pancode/adapters/runtime.js";
 import { listSessionHistory, readStoredTranscript, sessionWorkspaces } from "../pancode/adapters/sessions.js";
@@ -21,8 +21,8 @@ const fixture =
 const adapter = programsAdapter(fixture?.fixtureOptions(settings));
 const traces = new TraceAdapter();
 serveWorker(async (call) => {
-	if (call.method === "nodes.list") return readNodes(call.params.cwd);
-	if (call.method === "nodes.endpoints") return readNodeEndpoints(call.params.cwd);
+	if (call.method === "hosts.list") return readHosts(call.params.cwd);
+	if (call.method === "hosts.endpoints") return readHostEndpoints(call.params.cwd);
 	if (call.method === "runtime.info" && process.env.NODE_ENV === "test") return runtimeInfo(import.meta.url);
 	if (call.method === "system.read" || call.method === "interop.read") {
 		const { inspectSystem, inspectInterop } = await import("../pancode/adapters/system.js");
@@ -91,4 +91,4 @@ serveWorker(async (call) => {
 		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, settings.readDelayMs);
 	if (settings.fixture && settings.crashRead) process.exit(7);
 	return adapter.list();
-}, closeNodes);
+}, closeHosts);

@@ -9,8 +9,8 @@ import {
 import type { SessionOverviewItem, SessionWorkerRun } from "../../contracts/session-overview.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
 
-type WorkerSummary = { active: number; queued: number; complete: boolean; nodes: string[]; runs: SessionWorkerRun[] };
-const NO_WORKERS: WorkerSummary = { active: 0, queued: 0, complete: true, nodes: [], runs: [] };
+type WorkerSummary = { active: number; queued: number; complete: boolean; hosts: string[]; runs: SessionWorkerRun[] };
+const NO_WORKERS: WorkerSummary = { active: 0, queued: 0, complete: true, hosts: [], runs: [] };
 /** The overview names this many live runs; the counts above still cover every one. */
 const LISTED_RUNS = 64;
 
@@ -19,7 +19,7 @@ const ENDED_RUNS = 1024;
 
 /** Live ownership outlives the bounded event feed; a quiet worker must not disappear when that feed rolls over. */
 export class SessionWorkers {
-	private readonly runs = new Map<string, { agentId: string | null; lifecycle: RunLifecycle; node: string | null }>();
+	private readonly runs = new Map<string, { agentId: string | null; lifecycle: RunLifecycle; host: string | null }>();
 	private readonly ended = new Map<string, RunLifecycle>();
 	private complete = true;
 	observe(fact: { type: string; payload: unknown }) {
@@ -45,7 +45,7 @@ export class SessionWorkers {
 		this.runs.set(event.runId, {
 			agentId: typeof payload.agentId === "string" ? payload.agentId.slice(0, 128) : (previous?.agentId ?? null),
 			lifecycle,
-			node: typeof payload.node === "string" && payload.node ? payload.node.slice(0, 256) : (previous?.node ?? null),
+			host: typeof payload.host === "string" && payload.host ? payload.host.slice(0, 256) : (previous?.host ?? null),
 		});
 	}
 	get hasWork() {
@@ -54,19 +54,19 @@ export class SessionWorkers {
 	summary(): WorkerSummary {
 		let active = 0;
 		let queued = 0;
-		const nodes = new Set<string>();
+		const hosts = new Set<string>();
 		const listed: SessionWorkerRun[] = [];
 		const waiting: SessionWorkerRun[] = [];
 		for (const [runId, run] of this.runs) {
 			const state = run.lifecycle.phase === "queued" ? "queued" : "active";
 			if (state === "active") active++;
 			else queued++;
-			if (run.node && nodes.size < 128) nodes.add(run.node);
+			if (run.host && hosts.size < 128) hosts.add(run.host);
 			const rows = state === "active" ? listed : waiting;
-			if (rows.length < LISTED_RUNS) rows.push({ runId, agentId: run.agentId, state, node: run.node });
+			if (rows.length < LISTED_RUNS) rows.push({ runId, agentId: run.agentId, state, host: run.host });
 		}
 		const runs = [...listed, ...waiting].slice(0, LISTED_RUNS);
-		return { active, queued, complete: this.complete, nodes: [...nodes], runs };
+		return { active, queued, complete: this.complete, hosts: [...hosts], runs };
 	}
 }
 
@@ -133,7 +133,7 @@ export function projectSessionOverview(
 		queuedWorkers: held ? workers.queued : 0,
 		workersComplete: held ? workers.complete : true,
 		activeJobs,
-		nodes: held ? workers.nodes : [],
+		hosts: held ? workers.hosts : [],
 		runs: held ? workers.runs : [],
 		recoveredOrphan: snapshot.recoveredOrphan,
 		untouched:

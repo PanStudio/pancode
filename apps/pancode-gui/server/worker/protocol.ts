@@ -6,8 +6,8 @@ import type { CollectivesReadRequest } from "../../contracts/collectives.js";
 import type { Problem } from "../../contracts/common.js";
 import type { EvidenceRequest } from "../../contracts/evidence.js";
 import type { FleetRequest } from "../../contracts/fleet.js";
+import type { Host, HostMutation } from "../../contracts/hosts.js";
 import type { HubPlanRequest } from "../../contracts/hub.js";
-import type { Node, NodeMutation } from "../../contracts/nodes.js";
 import type {
 	ProblemReportBundleRequest,
 	ProblemReportChoices,
@@ -31,8 +31,8 @@ export type WorkerSettings = {
 	crashRead?: boolean;
 };
 export type RawProgram = Program;
-/** A registered node's SSH destination, as the attach supervisor needs it; unset fields are null. */
-export type NodeEndpoint = {
+/** A registered host's SSH destination, as the attach supervisor needs it; unset fields are null. */
+export type HostEndpoint = {
 	id: string;
 	host: string;
 	user: string | null;
@@ -43,9 +43,9 @@ export type NodeEndpoint = {
 };
 export type RuntimeInfo = { entry: string; packageRoot: string; execArgv: string[]; threadId: number };
 export interface Methods {
-	"nodes.list": { params: { cwd: string }; result: Node[] };
-	"nodes.endpoints": { params: { cwd: string }; result: NodeEndpoint[] };
-	"nodes.mutate": { params: { cwd: string; mutation: NodeMutation }; result: { id: string; message: string } };
+	"hosts.list": { params: { cwd: string }; result: Host[] };
+	"hosts.endpoints": { params: { cwd: string }; result: HostEndpoint[] };
+	"hosts.mutate": { params: { cwd: string; mutation: HostMutation }; result: { id: string; message: string } };
 	"setup.status": { params: { cwd?: string }; result: unknown };
 	"runtime.info": { params: Record<string, never>; result: RuntimeInfo };
 	"system.read": { params: Record<string, never>; result: unknown };

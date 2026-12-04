@@ -16,8 +16,8 @@ import { connectionsRoutes } from "./http/routes-connections.js";
 import { controlGuard, controlRoutes } from "./http/routes-control.js";
 import { evidenceRoutes } from "./http/routes-evidence.js";
 import { fleetRoutes } from "./http/routes-fleet.js";
+import { type HostAttachmentsApi, hostsRoutes } from "./http/routes-hosts.js";
 import { hubRoutes } from "./http/routes-hub.js";
-import { type NodeAttachmentsApi, nodesRoutes } from "./http/routes-nodes.js";
 import { reportRoutes } from "./http/routes-reports.js";
 import { researchRoutes } from "./http/routes-research.js";
 import { reviewRoutes } from "./http/routes-review.js";
@@ -38,8 +38,8 @@ import type { ConnectionsService } from "./services/connections-cli.js";
 import type { EventHub } from "./services/event-hub.js";
 import type { EvidenceService } from "./services/evidence.js";
 import type { FleetService } from "./services/fleet.js";
+import type { HostsService } from "./services/hosts.js";
 import type { HubService } from "./services/hub.js";
-import type { NodesService } from "./services/nodes.js";
 import type { OperationRegistry } from "./services/operations.js";
 import { AppProblem } from "./services/problem.js";
 import type { ProblemReportsService } from "./services/problem-reports.js";
@@ -75,9 +75,9 @@ export function createApp(options: {
 	setup: SetupService;
 	connections: ConnectionsService;
 	fleet: FleetService;
-	machines?: NodesService;
-	/** Attachments to registered nodes' own GUIs, proxied under /m/<id>/api. */
-	attachments?: NodeAttachmentsApi;
+	machines?: HostsService;
+	/** Attachments to registered hosts' own GUIs, proxied under /m/<id>/api. */
+	attachments?: HostAttachmentsApi;
 	system: SystemService;
 	hubService: HubService;
 	/** Project trust and pending memory lessons. */
@@ -176,7 +176,7 @@ export function createApp(options: {
 	settingsRoutes(app, hub, options.settings);
 	connectionsRoutes(app, hub, options.connections, options.setup);
 	fleetRoutes(app, hub, options.fleet, artifacts);
-	nodesRoutes(app, hub, options.machines, options.attachments);
+	hostsRoutes(app, hub, options.machines, options.attachments);
 	systemRoutes(app, hub, options.system);
 	hubRoutes(app, hub, options.hubService, options.sessions.supervisor);
 	reviewRoutes(app, hub, options.review);

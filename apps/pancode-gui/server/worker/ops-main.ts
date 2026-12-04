@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { workerData } from "node:worker_threads";
 import { restrictNetwork } from "../network-policy.js";
+import { closeHosts, mutateHost } from "../pancode/adapters/hosts.js";
 import { hubActionsAdapter } from "../pancode/adapters/hub-actions.js";
-import { closeNodes, mutateNode } from "../pancode/adapters/nodes.js";
 import { programDownloader, programsAdapter } from "../pancode/adapters/programs.js";
 import { runtimeInfo } from "../pancode/adapters/runtime.js";
 import { recoverSession } from "../pancode/adapters/sessions.js";
@@ -21,7 +21,7 @@ const fixture =
 const adapter = programsAdapter(fixture?.fixtureOptions(settings) ?? { fetcher: programDownloader(download) });
 const hub = hubActionsAdapter();
 serveWorker(async (call, progress) => {
-	if (call.method === "nodes.mutate") return mutateNode(call.params.cwd, call.params.mutation);
+	if (call.method === "hosts.mutate") return mutateHost(call.params.cwd, call.params.mutation);
 	if (call.method === "runtime.info" && process.env.NODE_ENV === "test") return runtimeInfo(import.meta.url);
 	if (call.method === "sessions.recover")
 		return recoverSession(call.params.cwd, call.params.sessionId, call.params.pid, call.params.birth);
@@ -51,4 +51,4 @@ serveWorker(async (call, progress) => {
 		if (call.method === "reports.offer") return reportDialog.offer(call.params.cwd, call.params.sessionId);
 	}
 	throw new AppProblem("unsupported", "Method is not available in the ops worker.");
-}, closeNodes);
+}, closeHosts);
