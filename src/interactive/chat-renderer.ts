@@ -893,6 +893,17 @@ function replayEntries(
 			}
 		};
 	};
+	// A compaction's split-turn checkpoint keeps an answer and hides the prompt it answered, so the replay would open
+	// on a reply to nothing. One notice says the session is older than what is drawn.
+	const firstMessage = selected.find(
+		(entry) => entry.kind === "message" && (entry.role === "user" || entry.role === "assistant"),
+	);
+	if (
+		firstMessage?.kind === "message" &&
+		firstMessage.role === "assistant" &&
+		selected.some((entry) => entry.kind === "compactionSummary")
+	)
+		appendReplayNotice(chatPanel, `earlier turns were summarized ${GLYPH.sep} /tree shows them`);
 	for (const entry of selected) {
 		// What this entry appends carries the time the ledger recorded it.
 		chatPanel.replayAt?.(timestampMillis(entry.timestamp));
