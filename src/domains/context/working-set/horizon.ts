@@ -83,8 +83,8 @@ function isIncompleteStep(entry: SessionEntry | undefined): boolean {
 /**
  * Narrow `protectLastSteps` to the trailing steps whose projected tokens fit inside `budgetTokens`,
  * for a pre-summary retry when large reads fill the whole step horizon. Always keeps at least the
- * newest completed step (plus any trailing aborted or errored steps), and returns null when the
- * token bound would not advance the protection cutoff past `horizon`.
+ * newest tool-bearing and completed steps (plus any trailing aborted or errored steps). Returns
+ * null when the token bound would not advance the protection cutoff past `horizon`.
  */
 export function tokenBoundedProtectLastSteps(input: {
 	entries: ReadonlyArray<SessionEntry>;
@@ -97,14 +97,27 @@ export function tokenBoundedProtectLastSteps(input: {
 	const maxSteps = Math.max(1, Math.floor(horizon.protectLastSteps));
 	if (maxSteps <= 1 || !(budgetTokens > 0)) return null;
 	const stepStarts: number[] = [];
+	let newestToolStep: number | undefined;
 	for (let i = 0; i < entries.length; i += 1) {
 		const entry = entries[i];
-		if (entry !== undefined && isStepStart(entry)) stepStarts.push(i);
+		if (entry?.kind !== "message") continue;
+		if (entry.role === "assistant") {
+			stepStarts.push(i);
+			if (
+				isRecord(entry.payload) &&
+				Array.isArray(entry.payload.content) &&
+				entry.payload.content.some((block: unknown) => isRecord(block) && block.type === "toolCall")
+			) {
+				newestToolStep = stepStarts.length - 1;
+			}
+		} else if (stepStarts.length > 0 && (entry.role === "tool_call" || entry.role === "tool_result")) {
+			newestToolStep = stepStarts.length - 1;
+		}
 	}
 	if (stepStarts.length <= 1) return null;
 	let tail = stepStarts.length - 1;
 	while (tail >= 0 && isIncompleteStep(entries[stepStarts[tail] as number])) tail -= 1;
-	const minSteps = tail < 0 ? stepStarts.length : stepStarts.length - tail;
+	const minSteps = stepStarts.length - Math.max(0, Math.min(tail, newestToolStep ?? tail));
 	if (minSteps >= maxSteps || minSteps >= stepStarts.length) return null;
 
 	const projected = projectWorkingSet(entries, view);
