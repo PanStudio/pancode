@@ -179,7 +179,7 @@ export function workerFailureHeadline(detail: string | null | undefined): string
 }
 
 /** What a settled run's own record says about how it finished, beside its outcome. */
-export interface CompletedRunFacts {
+interface CompletedRunFacts {
 	trust?: Pick<TrustSummaryProjection, "verdict" | "axes">;
 	/** The result contract's conformance: `fail` means the answer came back in a shape PanCode could not read. */
 	contract?: string;

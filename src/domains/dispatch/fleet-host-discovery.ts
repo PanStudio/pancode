@@ -3,7 +3,7 @@
 import { isIP } from "node:net";
 import { runCommandVector } from "../../core/safe-exec.js";
 
-export interface TailscaleHostCandidate {
+interface TailscaleHostCandidate {
 	id: string;
 	name: string;
 	magicDns: string | null;

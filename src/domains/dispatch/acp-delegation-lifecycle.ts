@@ -75,7 +75,7 @@ interface AcpDelegationLifecycleStage {
 	autonomy: AutonomyLevel;
 }
 
-export interface AcpDelegationLifecycleScope {
+interface AcpDelegationLifecycleScope {
 	agents: AgentsContract;
 	safety: SafetyContract;
 	projectContext: ContextContract | undefined;

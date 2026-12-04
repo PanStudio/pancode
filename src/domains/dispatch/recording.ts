@@ -18,7 +18,7 @@ const RECORDING_MAX_DURATION_MS = 60 * 60 * 1000;
 export interface RecordingReference {
 	manifestPath: string;
 }
-export interface RecordingManifest {
+interface RecordingManifest {
 	version: 1;
 	sourceKind: "worker-display";
 	captureMethod: "asciicast-v2-side-channel";

@@ -246,7 +246,7 @@ export function captureWorkspaceSnapshot(root: string): WorkspaceSnapshot {
 	};
 }
 
-export interface WorkspaceChange {
+interface WorkspaceChange {
 	path: string;
 	before: string;
 	after: string;
@@ -416,7 +416,7 @@ export interface WriteBoundaryVerdict {
 	digest: string;
 }
 
-export interface EnforceWriteBoundaryInput {
+interface EnforceWriteBoundaryInput {
 	snapshot: WorkspaceSnapshot;
 	window: string;
 	stepIds: ReadonlyArray<string>;

@@ -581,7 +581,7 @@ export function claimLeaseCacheLane(
 	});
 }
 
-export interface ClaimMainCacheLaneInput {
+interface ClaimMainCacheLaneInput {
 	key: string;
 	conversation: string;
 	nowMs?: number;

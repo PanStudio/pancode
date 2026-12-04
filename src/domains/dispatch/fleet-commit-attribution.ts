@@ -7,7 +7,7 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import type { ExecutionPlan, ExecutionPlanCodeStep } from "./execution-plan.js";
 import { testRunExecutes } from "./verify-test-files.js";
 
-export interface FleetCommitPriorResult {
+interface FleetCommitPriorResult {
 	succeeded: boolean;
 	integrityValid: boolean;
 	runDigest: string;

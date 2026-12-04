@@ -15,7 +15,7 @@
 import type { RunHash } from "../../core/telemetry/run-schemas.js";
 import type { RunHashCanonicalization, RunHashSubject } from "../../core/telemetry/run-vocabulary.js";
 
-export interface RunHashDeclaration {
+interface RunHashDeclaration {
 	label: "commitment" | "resolvable";
 	function: "sha256";
 	canonicalization: RunHashCanonicalization;

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 
-export interface RunCancelRequest {
+interface RunCancelRequest {
 	version: 1;
 	runId: string;
 	requestedAt: string;
@@ -86,7 +86,7 @@ export function clearRunCancelRequest(runId: string): void {
  * and between waves for the rest of the root's life, so no later wave starts, and removes it only when it seals. It
  * lives in its own subdirectory so the per-run reconciler, which takes requests by run id, never takes it.
  */
-export interface RootCancelRequest {
+interface RootCancelRequest {
 	version: 1;
 	rootId: string;
 	requestedAt: string;

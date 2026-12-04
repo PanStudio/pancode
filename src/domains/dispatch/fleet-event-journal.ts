@@ -182,7 +182,7 @@ export function createFleetEventJournal(
 	};
 }
 
-export interface FleetEventJournalRead {
+interface FleetEventJournalRead {
 	lines: FleetEventLine[];
 	/** Byte offset after the last complete line read; pass it back to read only what follows. */
 	offset: number;
@@ -249,7 +249,7 @@ export function readFleetEventJournal(
 	return { lines, offset, broken, verified, sealed };
 }
 
-export type FleetInFlightStep = Extract<FleetEventLine, { type: "step_dispatched" }>;
+type FleetInFlightStep = Extract<FleetEventLine, { type: "step_dispatched" }>;
 
 /**
  * The steps a fleet root has dispatched and not yet settled, oldest first, as its journal records them. A code step

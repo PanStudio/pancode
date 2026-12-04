@@ -44,7 +44,7 @@ import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
 import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker } from "./worker-spawn.js";
 
-export interface CapturedRefusedPackageCheck {
+interface CapturedRefusedPackageCheck {
 	command: string;
 	eligible: { argv: string[]; targetPath: string; rawCwd?: string } | null;
 	ineligibleReason?: string;

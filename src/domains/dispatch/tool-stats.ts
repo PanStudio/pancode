@@ -35,7 +35,7 @@ export interface ToolFinishPayload {
 	notExecuted?: string | undefined;
 }
 
-export interface ToolStartPayload {
+interface ToolStartPayload {
 	tool?: string;
 }
 

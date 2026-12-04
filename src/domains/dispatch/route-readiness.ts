@@ -39,7 +39,7 @@ export type ReadinessGap =
 /** The p95 shadow-decision budget at the configured universe bound. */
 const DECISION_LATENCY_BUDGET_MS = 10;
 
-export interface RouteReadinessInput {
+interface RouteReadinessInput {
 	estimate: RouteEstimate;
 	posture: RoutingPosture;
 	/**

@@ -9,13 +9,13 @@ import { buildSshArgs } from "./transport.js";
 
 /** Tools the remote PanCode client installs with its own `programs install`, including the optional runtime SDKs. */
 export const FLEET_TOOLS = ["asciinema", "copilot-sdk", "claude-sdk"] as const;
-export type FleetTool = (typeof FLEET_TOOLS)[number];
+type FleetTool = (typeof FLEET_TOOLS)[number];
 
 export function isFleetTool(value: string): value is FleetTool {
 	return (FLEET_TOOLS as ReadonlyArray<string>).includes(value);
 }
 
-export interface FleetToolInstallPlan {
+interface FleetToolInstallPlan {
 	host: FleetHostSettings;
 	connectionHash: string;
 	tool: FleetTool;

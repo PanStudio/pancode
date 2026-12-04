@@ -50,7 +50,7 @@ export type ReservationTopology =
 	| "review"
 	| "compete"
 	| "council";
-export type ReservationMemberStatus = "held" | "consumed" | "released";
+type ReservationMemberStatus = "held" | "consumed" | "released";
 export type ReservationStatus = "active" | "released" | "rolled_back" | "expired";
 
 /**
@@ -62,7 +62,7 @@ export type ReservationStatus = "active" | "released" | "rolled_back" | "expired
  * (`assertRouteWithinApprovedEnvelope`); pinning them here made a
  * plan-approved dispatch unable to fail over at all.
  */
-export interface ReservationPlanTask {
+interface ReservationPlanTask {
 	memberId: string;
 	wave: number;
 	hostId: string;
@@ -100,14 +100,14 @@ export interface ReservationCapacitySnapshot {
 	budget: { currentUsd: number; ceilingUsd: number };
 }
 
-export interface ReservationAllocation {
+interface ReservationAllocation {
 	globalSlots: number;
 	hostSlots: Readonly<Record<string, number>>;
 	endpointSlots: Readonly<Record<string, number>>;
 	budgetUsd: number;
 }
 
-export type ReservationPlanResult = { ok: true; allocation: ReservationAllocation } | { ok: false; reason: string };
+type ReservationPlanResult = { ok: true; allocation: ReservationAllocation } | { ok: false; reason: string };
 
 function hostNote(host: { note?: string }): string {
 	return host.note === undefined ? "" : `: ${host.note}`;

@@ -100,15 +100,15 @@ export interface GateDecisionArtifact {
  */
 export type GateCheck = VerifierCheck;
 
-export type ReviewGateResult = VerifierResult;
+type ReviewGateResult = VerifierResult;
 
-export interface CompeteGateResult {
+interface CompeteGateResult {
 	/** 1-based candidate ordinal, validated against the enumerated subjects. */
 	winner: number;
 	checks: ReadonlyArray<GateCheck>;
 }
 
-export type GateResultParse<T> = { ok: true; result: T } | { ok: false; reason: string };
+type GateResultParse<T> = { ok: true; result: T } | { ok: false; reason: string };
 
 /** Parse a reviewer answer under its review-verdict contract, or a Hoare verifier report a playbook check may return. */
 function parseReviewGateResult(output: string): GateResultParse<ReviewGateResult> {
@@ -145,7 +145,7 @@ export function reviewerInspectionOf(run: {
 	return { obligationUnmet: run.outcomeCode === "obligation_unmet" && run.verdict?.obligation === "cited-evidence" };
 }
 
-export interface ReviewGateDecisionInput {
+interface ReviewGateDecisionInput {
 	group: string;
 	cycle: number;
 	/** True when this cycle is the configured bound, so a failure is terminal. */
@@ -327,7 +327,7 @@ export type GateDecisionVerification = { ok: true } | { ok: false; reason: strin
  * settles. At this point the decider receipt may still be finalizing, so the
  * run id is durable but its receipt digest is intentionally not guessed.
  */
-export interface PendingGateOutputDraft {
+interface PendingGateOutputDraft {
 	telemetry?: TelemetryContext;
 	group: string;
 	topology: "review" | "compete";
@@ -342,7 +342,7 @@ export interface PendingGateOutputDraft {
 	createdAt?: string;
 }
 
-export interface PendingGateOutputRecord {
+interface PendingGateOutputRecord {
 	telemetry: TelemetryContext;
 	version: 1;
 	kind: "output";
@@ -364,7 +364,7 @@ export interface PendingGateOutputRecord {
  * already has its final id and digest, making replay safe when a process dies
  * after the artifact rename but before pending-file removal.
  */
-export interface PendingGateArtifactRecord {
+interface PendingGateArtifactRecord {
 	telemetry: TelemetryContext;
 	version: 1;
 	kind: "decision";
@@ -384,7 +384,7 @@ export interface PendingGateDecisionHandle {
 	stateDir: string;
 }
 
-export interface PendingGateDecisionReadResult {
+interface PendingGateDecisionReadResult {
 	records: PendingGateDecisionHandle[];
 	/** `runIds` are read leniently from a damaged record so it can still be attributed to its owner. */
 	errors: Array<{ path: string; message: string; runIds: string[] }>;
@@ -395,9 +395,9 @@ export interface PendingGateDecisionReadResult {
  * for a run it cannot see (evicted, or written by a process after this one
  * opened its ledger).
  */
-export type PendingGateRunOwnership = (runId: string) => boolean | null;
+type PendingGateRunOwnership = (runId: string) => boolean | null;
 
-export interface PendingGateDecisionRecoveryOptions {
+interface PendingGateDecisionRecoveryOptions {
 	/**
 	 * Recover only records this session owns. The journal is machine-wide, and
 	 * without this filter every dispatch call in every session recovered every
@@ -409,14 +409,14 @@ export interface PendingGateDecisionRecoveryOptions {
 	ownsRun?: PendingGateRunOwnership;
 }
 
-export interface PendingGateDecisionRecoveryPlan {
+interface PendingGateDecisionRecoveryPlan {
 	/** Resolved records that passed final-artifact collision checks but are not materialized yet. */
 	ready: PendingGateDecisionHandle[];
 	/** Output-first records need the caller's protocol/policy parser and receipt digest. */
 	unresolved: PendingGateDecisionHandle[];
 }
 
-export interface StagePendingGateDecisionOptions {
+interface StagePendingGateDecisionOptions {
 	telemetry?: TelemetryContext;
 	/** Exact final assistant output, retained until the artifact is durable. */
 	finalOutput?: string;

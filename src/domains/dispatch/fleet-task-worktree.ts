@@ -26,7 +26,7 @@ import {
 	type WorktreeRootSetting,
 } from "../../tools/worktree-root.js";
 
-export interface FleetTaskWorktreeInput {
+interface FleetTaskWorktreeInput {
 	/** The operator's checkout the run was started in. */
 	workspaceRoot: string;
 	fleetRootId: string;

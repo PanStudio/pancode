@@ -15,12 +15,12 @@ export const PREFIX_HOLD_CAP_MS = 15_000;
  */
 export const PREFIX_HOLD_FLOOR_TOKENS = 20_000;
 
-export type PrefixHold =
+type PrefixHold =
 	| { role: "leader"; group: DispatchPrefixGroup }
 	| { role: "follower"; leaderRunId: string; heldMs: number }
 	| null;
 
-export type PrefixClaim = { role: "leader" | "follower"; group: DispatchPrefixGroup } | null;
+type PrefixClaim = { role: "leader" | "follower"; group: DispatchPrefixGroup } | null;
 
 /**
  * Within one batch, the first native run of a prefix key leads and starts at once; a later run of the same key

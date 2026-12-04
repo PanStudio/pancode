@@ -94,7 +94,7 @@ function recordedOwner(value: unknown): OwnerIdentity | null {
 // Owner record
 // ---------------------------------------------------------------------------
 
-export interface RunOwnerRecord {
+interface RunOwnerRecord {
 	v: typeof RECORD_VERSION;
 	runId: string;
 	owner: OwnerIdentity;
@@ -173,7 +173,7 @@ export interface GrantRequestRecord extends GrantRecordBinding {
 	lastRefusal?: { at: string; reason: string };
 }
 
-export interface GrantAnswerRecord extends GrantRecordBinding {
+interface GrantAnswerRecord extends GrantRecordBinding {
 	v: typeof RECORD_VERSION;
 	decision: "approve" | "deny";
 	answeredBy: OwnerIdentity;

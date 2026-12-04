@@ -429,7 +429,7 @@ export function finishedDetachedBatchIds(
 }
 
 /** A batch this session dispatched that a fork of it collected first, which this session has not been told about. */
-export interface CollectedElsewhereView {
+interface CollectedElsewhereView {
 	id: string;
 	collectedBy: string;
 	/**
@@ -506,7 +506,7 @@ export function collectedElsewhereLine(view: CollectedElsewhereView): string {
 	);
 }
 
-export interface CreateDetachedDispatchNudgeRegistrationOptions {
+interface CreateDetachedDispatchNudgeRegistrationOptions {
 	/**
 	 * Live view of open detached batches; see openDetachedBatchViews. With `only`, the named batches and every
 	 * uncollected fleet root, read without the machine-wide scan.

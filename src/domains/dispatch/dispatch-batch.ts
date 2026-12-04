@@ -19,7 +19,7 @@ import { type BatchVerificationGate, createBatchVerificationGate } from "./host-
 import type { RunResult } from "./types.js";
 
 /** What a batch dispatch reads from the dispatch bundle; createDispatchBundle passes its own. */
-export interface DispatchBatchScope {
+interface DispatchBatchScope {
 	getEffectiveSettings: () => EffectiveSettings;
 	dispatch: (
 		req: DispatchRequest,

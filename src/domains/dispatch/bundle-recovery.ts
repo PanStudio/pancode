@@ -13,7 +13,7 @@ import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetr
 import type { RunRegistry } from "./state.js";
 import { reapRemoteOrphan } from "./transport.js";
 
-export interface StartupRecoveryDeps {
+interface StartupRecoveryDeps {
 	readonly options: DispatchBundleOptions | undefined;
 	trackDurableWrite<T>(operation: Promise<T>): Promise<T>;
 }

@@ -89,7 +89,7 @@ export interface CapabilityMismatch {
 	detail: string;
 }
 
-export interface CapabilityMismatchInput {
+interface CapabilityMismatchInput {
 	agentId: string;
 	capabilityClass: AgentCapabilityClass;
 	task: string;

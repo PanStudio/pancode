@@ -89,7 +89,7 @@ export interface SshHostEndpoint {
 	labels?: ReadonlyArray<string>;
 }
 
-export interface SshTransportOptions {
+interface SshTransportOptions {
 	/** ssh client binary; contract tests substitute a fake shim. */
 	sshBinary?: string;
 	shutdownGraceMs?: number;

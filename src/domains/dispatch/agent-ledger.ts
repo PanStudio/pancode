@@ -57,7 +57,7 @@ export interface LedgerAssignment {
 	scopeSource?: RunLedgerProjection["scopeSource"];
 }
 
-export interface LedgerReceiptFindings {
+interface LedgerReceiptFindings {
 	runId: string;
 	agentId: string;
 	findings: ReadonlyArray<{ claim: string; path?: string; line?: number }>;

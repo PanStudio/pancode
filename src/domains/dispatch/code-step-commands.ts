@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { readJsonObjectFile } from "../../core/json-file.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 
-export interface CodeStepCommand {
+interface CodeStepCommand {
 	readonly argv: ReadonlyArray<string>;
 	readonly cwd: string;
 }

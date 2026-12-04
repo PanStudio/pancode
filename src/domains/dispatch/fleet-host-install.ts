@@ -14,7 +14,7 @@ import { fleetHost } from "./fleet-hosts.js";
 import { fleetConnectionHash } from "./fleet-preflight.js";
 import { buildSshArgs } from "./transport.js";
 
-export interface FleetHostInstallPlan {
+interface FleetHostInstallPlan {
 	host: FleetHostSettings;
 	connectionHash: string;
 	version: string;

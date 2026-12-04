@@ -33,16 +33,16 @@ const BACKSLASH_PATH_RE = /\b[A-Za-z_.-][\w.-]*\\(?:(?:[\w.-]+\\)+[\w.-]+|[\w-]+
 const DOUBLE_SEPARATOR_PATH_RE = /\b[\w.-]+\/\/[\w./-]+/gu;
 const PARENT_PREFIX_RE = /^(?:\.\.\/)+/u;
 
-export type DispatchPathProvenanceKind = "declared" | "derived" | "inferred";
-export type DispatchPathConfidence = "certain" | "high" | "medium" | "low";
-export type DispatchPathProvenanceSource =
+type DispatchPathProvenanceKind = "declared" | "derived" | "inferred";
+type DispatchPathConfidence = "certain" | "high" | "medium" | "low";
+type DispatchPathProvenanceSource =
 	| "intent.read_roots"
 	| "intent.write_roots"
 	| "intent.relevant_paths"
 	| "writeRoots"
 	| "task"
 	| "briefing";
-export type DispatchPathProvenanceReason =
+type DispatchPathProvenanceReason =
 	| "explicit_intent"
 	| "request_write_roots"
 	| "task_path_token"
@@ -88,7 +88,7 @@ export interface DispatchPathScope {
 	provenance: DispatchPathScopeProvenance;
 }
 
-export interface InferredScopeParentTokenNotice {
+interface InferredScopeParentTokenNotice {
 	code: "inferred_scope_parent_tokens";
 	level: "warning";
 	paths: ReadonlyArray<{
@@ -101,7 +101,7 @@ export interface InferredScopeParentTokenNotice {
 	message: string;
 }
 
-export type DispatchPathScopeInferenceErrorCode = "scope_path_absolute" | "scope_path_malformed";
+type DispatchPathScopeInferenceErrorCode = "scope_path_absolute" | "scope_path_malformed";
 
 /** How a task reaches a directory outside the workspace; the refusals that meet an absolute path teach it (#433). */
 export const OUTSIDE_READ_FORMS =

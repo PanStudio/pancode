@@ -28,14 +28,14 @@ const WRITE_ROOT_LIMITATION_REASON = "write-root";
 /** The `tool` a write-root request carries in the grant broker and its views. */
 export const WRITE_ROOTS_GRANT_TOOL = "write_roots";
 
-export interface WriteRootRequest {
+interface WriteRootRequest {
 	/** Why the worker needs the paths, in its own words. */
 	scope: string;
 	/** Run-cwd-relative boundary entries the worker asked for. */
 	paths: string[];
 }
 
-export type WriteRootResolution = { ok: true; request: WriteRootRequest } | { ok: false; reason: string };
+type WriteRootResolution = { ok: true; request: WriteRootRequest } | { ok: false; reason: string };
 
 /**
  * The write-root request in a run's tool-call feed, merged across calls, or
@@ -208,7 +208,7 @@ function writeRootUnansweredDetail(
 	return `the worker's request for write roots ${request.paths.join(", ")} ${outcome}, so it changed nothing and the assignment was not done`;
 }
 
-export type WriteRootGrantVerdict =
+type WriteRootGrantVerdict =
 	| { kind: "grant" }
 	| { kind: "ask-operator"; reason: string }
 	| { kind: "deny"; reason: string };
@@ -249,7 +249,7 @@ export function writeRootOutcomeMessage(outcome: MainGrantOutcome): MainGrantOut
 }
 
 /** What the park needs of a finished attempt. */
-export interface ParkableRun {
+interface ParkableRun {
 	runId: string;
 	agentId: string;
 	req: DispatchRequest;
@@ -258,7 +258,7 @@ export interface ParkableRun {
 
 export type WriteRootContinuation = Pick<DispatchRequest, "writeRoots" | "intent" | "briefing">;
 
-export interface WriteRootParkDeps<Run extends ParkableRun, Receipt> {
+interface WriteRootParkDeps<Run extends ParkableRun, Receipt> {
 	broker: Pick<GrantBroker, "open" | "markExecution" | "revokeRun">;
 	now(): number;
 	/** How long a request may wait for a decision. */

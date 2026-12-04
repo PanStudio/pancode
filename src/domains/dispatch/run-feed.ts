@@ -560,14 +560,14 @@ export function readRunFeedLine(raw: string): RunFeedLine | null {
 	return body === null ? null : { v: RUN_FEED_VERSION, seq: value.seq as number, at: value.at, ...body };
 }
 
-export interface ReadRunFeedOptions {
+interface ReadRunFeedOptions {
 	stateDir?: string;
 	/** Keep at most this many lines, newest last. */
 	maxLines?: number;
 	tailBytes?: number;
 }
 
-export interface RunFeedRead {
+interface RunFeedRead {
 	path: string;
 	present: boolean;
 	bytes: number;

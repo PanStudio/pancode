@@ -76,14 +76,14 @@ type WorkerProfileMap = Record<string, WorkerConnectionConfig>;
 
 type WorkerAgentBindingMap = Record<string, string>;
 
-export interface WorkerConnections {
+interface WorkerConnections {
 	workerDefault: WorkerConnectionConfig | null;
 	workerProfiles: WorkerProfileMap;
 	agentBindings: WorkerAgentBindingMap;
 	connectionOrder: string[];
 }
 
-export interface ExplicitProfileBinding {
+interface ExplicitProfileBinding {
 	profileName: string;
 	connection: string | null;
 	model: string | null;
