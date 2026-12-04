@@ -45,24 +45,14 @@ import {
 	RUN_SCRIPT_CAPS,
 	RUN_SCRIPT_DEFAULT_INTERPRETER_ARGS,
 	RUN_SCRIPT_INTERPRETERS,
-	RUN_SCRIPT_TOOL_NAME,
 	type RunScriptInterpreter,
-	runScriptSafetyProjection,
 	runScriptToolSurface,
 } from "./run-script-surface.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 import { formatSize } from "./truncate.js";
 import { byteLength } from "./truncate-utf8.js";
 
-export {
-	prepareRunScriptArguments,
-	RUN_SCRIPT_CAPS,
-	RUN_SCRIPT_INTERPRETERS,
-	RUN_SCRIPT_TOOL_NAME,
-	type RunScriptInterpreter,
-	runScriptSafetyProjection,
-	runScriptToolSurface,
-};
+export type { RunScriptInterpreter };
 
 /**
  * The run_script tool: observable scientific processing. One explicit

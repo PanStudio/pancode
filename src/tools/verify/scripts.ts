@@ -1278,4 +1278,4 @@ export async function runScriptCheck(
 	);
 }
 
-export { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot, extractNumericPayloadText };
+export { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot };

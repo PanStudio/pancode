@@ -47,8 +47,6 @@ import type { DispatchPlanTopology, RunPlanProvenance } from "../domains/dispatc
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "../domains/dispatch/validation.js";
 import { prepareDispatchArguments } from "./dispatch-arguments.js";
 
-export type { DispatchPlanTopology };
-
 /**
  * A fleet plan's origin: a Scout split it continues, a batch whose tasks named their own dependencies, or a
  * playbook whose card (`DispatchPlanView.fleetRun`) lists its steps; `planHash` is that card's approval identity.

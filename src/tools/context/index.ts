@@ -8,6 +8,7 @@ import type { CatalogRanker, PrecomputedRanking } from "../../core/precomputed-r
 import type { RouteProvenance } from "../../core/route-provenance.js";
 import { settingsAwareness } from "../../core/settings-awareness.js";
 import { SKILL_SUGGESTION_ANCHOR, type SkillLoadRefusal, type SkillRefusalKind } from "../../core/skill-activation.js";
+import type { ContextRecalledPayload } from "../../core/telemetry/live-events.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { BudgetProvider } from "../../domains/context/budget/inspection.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
@@ -54,12 +55,6 @@ import type { ToolInvokeOptions } from "../registry/contract.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import { truncateHead } from "../truncate.js";
 import { listDocsCorpus, searchDocs } from "./docs-engine.js";
-import type { ContextSemanticDeps } from "./semantic.js";
-import { runSemanticScope, semanticUnavailable } from "./semantic.js";
-
-export type { ContextSemanticRequest } from "./semantic.js";
-
-import type { ContextRecalledPayload } from "../../core/telemetry/live-events.js";
 import {
 	type ContextMcpSkillDeps,
 	contextSkillLoadInput,
@@ -69,6 +64,8 @@ import {
 	type McpSkillActivation,
 	mcpSkillConfirmation,
 } from "./mcp-skills.js";
+import type { ContextSemanticDeps } from "./semantic.js";
+import { runSemanticScope, semanticUnavailable } from "./semantic.js";
 import { createContextToolSurface } from "./surface.js";
 
 /**

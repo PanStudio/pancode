@@ -87,7 +87,7 @@ export type NumericFailureReason =
  * "undefined" in a deviation (a relative deviation against zero, a ulp
  * distance to a non-finite value). So a non-finite value is written by name,
  * the protobuf JSON convention, and a serialized report reads back with every
- * distinction intact. `reportedNumberValue` restores the number.
+ * distinction intact.
  */
 export type ReportedNumber = number | "NaN" | "Infinity" | "-Infinity";
 
@@ -96,11 +96,6 @@ function reportedNumber(value: number): ReportedNumber {
 	if (value === Number.POSITIVE_INFINITY) return "Infinity";
 	if (value === Number.NEGATIVE_INFINITY) return "-Infinity";
 	return value;
-}
-
-/** The number a `ReportedNumber` names. */
-export function reportedNumberValue(value: ReportedNumber): number {
-	return typeof value === "number" ? value : Number(value);
 }
 
 export interface NumericDeviation {
