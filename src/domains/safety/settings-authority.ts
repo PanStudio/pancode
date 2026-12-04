@@ -4,7 +4,7 @@ import path from "node:path";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { commandAssignments, setsVariablesAtRunTime } from "./command-pins.js";
-import { scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { heredocInertRedirectTokens, scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { COMMAND_SEPARATORS, type ShellToken, scanShellLike } from "./shell-scan.js";
 import { inlineShellScript } from "./shell-segments.js";
 
@@ -318,7 +318,9 @@ export function settingsMutationMatch(
 				? withoutDataHeredocBodies(script, "all", "trust")
 				: script;
 		const sameSource = script === command && scanned === command;
-		const topLevelCount = sameSource ? scanShellLike(scanned).length : 0;
+		const topLevelCount = sameSource
+			? ((staysData ? heredocInertRedirectTokens(scanned) : null) ?? scanShellLike(scanned)).length
+			: 0;
 		const deepTokens = scanShellLikeDeep(scanned, 0, staysData);
 		// FX-9 / F1: a quoted or inert unquoted prose here-document body no shell can run is data, not a launch.
 		for (let i = 0; i < deepTokens.length; i += 1) {

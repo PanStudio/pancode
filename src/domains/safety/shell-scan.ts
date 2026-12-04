@@ -613,7 +613,9 @@ function matchingParen(command: string, open: number): number {
 		}
 		if (char === "\\") index += 1;
 		else if (char === "'" || char === '"') quote = char;
-		else if (char === "(") depth += 1;
+		else if (char === "#" && (index === open + 1 || /[ \t\n;&|()<>]/.test(command[index - 1] ?? ""))) {
+			while (index + 1 < command.length && command[index + 1] !== "\n") index += 1;
+		} else if (char === "(") depth += 1;
 		else if (char === ")") {
 			depth -= 1;
 			if (depth === 0) return index;

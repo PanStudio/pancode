@@ -140,6 +140,7 @@ export interface YoloFloorHit {
 export function yoloFloorCommandText(command: string): string {
 	const text = withoutDataHeredocBodies(command, "all", "rails");
 	if (text !== command) return extractCommandPathWalks(command).length === 1 ? text : command;
+	if (/<<-?\s*[^\s<;&|]*['"\\]/u.test(command)) return command;
 	return withoutDataHeredocBodies(command, "all", "trust");
 }
 

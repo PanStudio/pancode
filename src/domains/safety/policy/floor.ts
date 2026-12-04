@@ -532,7 +532,13 @@ function credentialReadHit(
 			...(at !== undefined ? { offset: at } : {}),
 		};
 	};
-	const lands = (raw: string, wholeDirectory: boolean, base = callCwd, allowBrace = true): boolean => {
+	const lands = (
+		raw: string,
+		wholeDirectory: boolean,
+		base = callCwd,
+		allowBrace = true,
+		encodedBraces = false,
+	): boolean => {
 		const normalized = normalizeProcPath(raw);
 		const procRoot = PROC_ROOT_PREFIX.exec(normalized);
 		const rewritten = procRoot === null ? raw : normalized.slice(procRoot[0].length).replace(/^\/(?=\$)/u, "") || "/";
@@ -557,8 +563,8 @@ function credentialReadHit(
 			globSuffix = slash < 0 ? target : target.slice(slash + 1);
 			target = slash < 0 ? "." : slash === 0 ? "/" : target.slice(0, slash);
 		}
-		// Restore quoted brace sentinels in the fixed directory prefix so symlinks whose names carry `{` resolve on disk.
-		target = restoreQuotedBraceSentinels(target);
+		// Restore quoted brace sentinels only on scanner-encoded tokens so symlinked dirs holding `{` resolve on disk.
+		if (encodedBraces) target = restoreQuotedBraceSentinels(target);
 		const lexical = path.resolve(base, target);
 		const real = canonicalizeRawPath(target, base, memo);
 		const resolvedRoots = [lexical, ...(real === null ? [] : [real])];
@@ -571,9 +577,13 @@ function credentialReadHit(
 		if (hasGlob) {
 			storeTargets = [...files, ...(wholeDirectory ? dirs : [])].map((entry) => entry.replaceAll("\\", "/"));
 			const suffix = globSuffix.replaceAll("\\", "/");
-			globMatchers = resolvedRoots.map((root) =>
-				compileSafeGlob(`${root.replaceAll("\\", "/").replace(/\/+$/u, "")}/${suffix}`, allowBrace),
-			);
+			const encodeRoot = (root: string): string => {
+				const cleanRoot = root.replaceAll("\\", "/").replace(/\/+$/u, "");
+				return allowBrace
+					? cleanRoot.replaceAll("{", "\ue003").replaceAll("}", "\ue004").replaceAll(",", "\ue005")
+					: cleanRoot;
+			};
+			globMatchers = resolvedRoots.map((root) => compileSafeGlob(`${encodeRoot(root)}/${suffix}`, allowBrace));
 			if (globMatchers.some((matcher) => storeTargets.some((candidate) => matcher.match(candidate)))) return true;
 		}
 		if (wholeDirectory) {
@@ -682,10 +692,11 @@ function credentialReadHit(
 		judged.add(key);
 		const normalized = normalizeProcPath(token);
 		if (!listsOnly && isDangerousProcGlob(normalized)) return hit(token, start);
-		const landsInput = unquotedBrace && braceToken !== undefined ? braceToken : token;
+		const encodedBraces = unquotedBrace && braceToken !== undefined;
+		const landsInput = encodedBraces ? braceToken : token;
 		if (bases === null) {
 			if (
-				lands(landsInput, !listsOnly, callCwd, unquotedBrace) ||
+				lands(landsInput, !listsOnly, callCwd, unquotedBrace, encodedBraces) ||
 				(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, getLinkNames, dirs, unquotedBrace, braceToken))
 			) {
 				return hit(token, start);
@@ -693,7 +704,7 @@ function credentialReadHit(
 			continue;
 		}
 		if (
-			bases.some((base) => lands(landsInput, !listsOnly, base, unquotedBrace)) ||
+			bases.some((base) => lands(landsInput, !listsOnly, base, unquotedBrace, encodedBraces)) ||
 			(/^\/proc\/.*\/root(?=\/|\$)/u.test(normalized) &&
 				storeNames.has(path.posix.basename(normalized.replace(/\/+$/u, ""))))
 		) {

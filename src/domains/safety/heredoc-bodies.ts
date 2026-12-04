@@ -64,7 +64,12 @@ export function heredocDataOutputs(
 	if (rejectIncomingPipe) {
 		let prev = start - 1;
 		while (prev >= 0 && tokens[prev]?.operator && tokens[prev]?.value === ";") prev -= 1;
-		if (tokens[prev]?.value === "|" || (tokens[prev]?.value === "&" && tokens[prev - 1]?.value === "|")) return null;
+		if (
+			tokens[prev]?.operator === true &&
+			(tokens[prev]?.value === "|" ||
+				(tokens[prev]?.value === "&" && tokens[prev - 1]?.operator === true && tokens[prev - 1]?.value === "|"))
+		)
+			return null;
 	}
 	const argv = shellCommandArguments(segment);
 	const commandIndex = commandTokenIndex(argv);
