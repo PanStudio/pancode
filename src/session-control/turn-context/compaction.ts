@@ -40,7 +40,6 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		overflowFitTokens,
 		persistContextSnapshot,
 		pinOverflowFit,
-		projectedOverflowTokens,
 		reconciledHistoryTokens,
 		refreshLiveBudget,
 		resetCacheCallBaseline,
@@ -100,9 +99,8 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		state,
 		liveContextEstimate: (runtime, pendingUserText, replayMessages) =>
 			liveContextEstimate(runtime, pendingUserText, replayMessages),
-		overflowFitTokens: (runtime, pendingUserText) => overflowFitTokens(runtime, pendingUserText),
-		projectedOverflowTokens: (runtime, replayMessages, pendingUserText) =>
-			projectedOverflowTokens(runtime, replayMessages, pendingUserText),
+		overflowFitTokens: (runtime, pendingUserText, replayMessages) =>
+			overflowFitTokens(runtime, pendingUserText, 0, undefined, replayMessages),
 		pinOverflowFit: (runtime, pendingUserText) => pinOverflowFit(runtime, pendingUserText),
 		reconciledHistoryTokens: (runtime, commit) => reconciledHistoryTokens(runtime, undefined, commit),
 		evictionAnchor: (runtime, historyTokens, tokensRemoved) => evictionAnchor(runtime, historyTokens, tokensRemoved),

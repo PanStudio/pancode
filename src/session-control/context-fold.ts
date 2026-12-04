@@ -73,12 +73,10 @@ interface ContextFoldPort {
 		replayMessages?: ReadonlyArray<AgentMessage>,
 	): LiveContextEstimate;
 	/** The overflow path's one count (A4): the live estimate or Pi's chars/3.5 count, whichever is larger. */
-	overflowFitTokens(agentRuntime: AgentRuntime, pendingUserText?: string): number;
-	/** Unmeasured A4 count over a hypothetical post-eviction replay before appending it to the ledger. */
-	projectedOverflowTokens(
+	overflowFitTokens(
 		agentRuntime: AgentRuntime,
-		replayMessages: ReadonlyArray<AgentMessage>,
 		pendingUserText?: string,
+		replayMessages?: ReadonlyArray<AgentMessage>,
 	): number;
 	/** Whether the request now fits on the A4 count; a fit pins that count for the next main request. */
 	pinOverflowFit(agentRuntime: AgentRuntime, pendingUserText?: string): boolean;
@@ -338,7 +336,7 @@ function retryWithTokenHorizon(params: {
 	activeLeafTurnId: string | null;
 	port: Pick<
 		ContextFoldPort,
-		"liveContextEstimate" | "projectedOverflowTokens" | "reconciledHistoryTokens" | "evictionAnchor"
+		"liveContextEstimate" | "overflowFitTokens" | "reconciledHistoryTokens" | "evictionAnchor"
 	>;
 	effectiveWindow: number;
 	yieldLimit: number | undefined;
@@ -365,7 +363,7 @@ function retryWithTokenHorizon(params: {
 			continuity: continuityContextFromSession(session),
 		});
 		return requiredFit
-			? port.projectedOverflowTokens(agentRuntime, projectedMessages, pendingUserText)
+			? port.overflowFitTokens(agentRuntime, pendingUserText, projectedMessages)
 			: port.liveContextEstimate(agentRuntime, pendingUserText, projectedMessages).tokens;
 	};
 	const carriedReconciledTokens = (plan: EvictionPlan): number => {

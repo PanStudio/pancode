@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { isHostPolicyMessage } from "../core/host-policy-message.js";
 import type { SandboxAvailability } from "../core/sandbox/types.js";
 import type { SuccessfulMemoryContextCommit } from "../domains/memory/commit-state.js";
 import type { MemoryInterventionRegistration } from "../domains/memory/intervention/types.js";
@@ -74,7 +73,7 @@ import { createTurnContextBudget } from "./turn-context/budget.js";
 import { createTurnContextCache } from "./turn-context/cache.js";
 import { createTurnContextCompaction } from "./turn-context/compaction.js";
 import { createTurnContextFit } from "./turn-context/fit.js";
-import { memoryOrigin } from "./turn-context/helpers.js";
+import { memoryOrigin, visibleMessages } from "./turn-context/helpers.js";
 import { createTurnContextMemory } from "./turn-context/memory.js";
 import { createTurnContextPrompt } from "./turn-context/prompt.js";
 import { createTurnContextProvider } from "./turn-context/provider.js";
@@ -439,9 +438,7 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 	const historyFold = createMessageListFold();
 	/** The next request's history, folded: only messages appended since the last publication are serialized. */
 	const observeHistory = (agentRuntime: AgentRuntime): MessageListDigests =>
-		historyFold.observe(
-			agentRuntime.agent.state.messages.filter((message) => message.role !== "system" || isHostPolicyMessage(message)),
-		);
+		historyFold.observe(visibleMessages(agentRuntime.agent.state.messages));
 	const overflowPinArmed = (): boolean =>
 		shared.overflowInputPin !== null && shared.overflowInputPin.sessionId === deps.session?.current()?.id;
 	const pendingPolicyText = (): string | null => {
@@ -522,9 +519,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		},
 		get overflowFitTokens() {
 			return fitting.overflowFitTokens;
-		},
-		get projectedOverflowTokens() {
-			return fitting.projectedOverflowTokens;
 		},
 		get pinOverflowFit() {
 			return fitting.pinOverflowFit;

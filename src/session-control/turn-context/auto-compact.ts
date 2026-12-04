@@ -5,7 +5,6 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { ContextOperationFact } from "../../core/context-operation.js";
 import { CONTEXT_OPERATION_CUSTOM_TYPE, createContextOperation } from "../../core/context-operation.js";
 import { formatCount } from "../../core/format-time.js";
-import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import type { CallMessageObserver } from "../../core/telemetry/producer.js";
@@ -37,6 +36,7 @@ import { buildModelReplayAgentMessagesFromTurns, continuityContextFromSession } 
 import { resolveFitOutputReserve, resolveSummaryOutputCap } from "../output-reserve.js";
 import type { LiveContextEstimate } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
+import { visibleMessages } from "./helpers.js";
 import { sha256Json, type TurnContextScope } from "./scope.js";
 
 const AUTO_COMPACT_FAILURE_LIMIT = 3;
@@ -364,9 +364,7 @@ export function createTurnContextAutoCompact(
 							.filter((entry) => entry.kind !== "custom" || entry.customType !== CONTEXT_OPERATION_CUSTOM_TYPE),
 						context: {
 							systemPrompt: engineInitialSystemPrompt(agentRuntime.agent),
-							messages: agentRuntime.agent.state.messages.filter(
-								(message) => message.role !== "system" || isHostPolicyMessage(message),
-							),
+							messages: visibleMessages(agentRuntime.agent.state.messages),
 							tools: agentRuntime.agent.state.tools,
 							model: agentRuntime.agent.state.model,
 							thinkingLevel: agentRuntime.agent.state.thinkingLevel,
