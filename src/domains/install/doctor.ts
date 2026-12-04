@@ -167,7 +167,6 @@ function installMethodFinding(installation: Installation): DoctorFinding {
 	} catch {
 		// The settings row reports an unreadable file; the policy falls back to the default.
 	}
-	const cache = resolvePancodeDirs().cache;
 	if (!isInstaller) {
 		const off =
 			process.env.PANCODE_AUTO_UPDATE === "0"
@@ -177,6 +176,7 @@ function installMethodFinding(installation: Installation): DoctorFinding {
 					: deferredUpdateTarget(installation, "0.0.0") === null
 						? "prefix not user-writable"
 						: null;
+		const cache = resolvePancodeDirs().cache;
 		const pending = readDeferredResult(deferredResultPath(installation, cache));
 		const last = pending?.deferred ? null : (pending ?? readLastBackgroundUpdate(installation, cache));
 		const lastText = formatLastBackgroundUpdate(last, true);
@@ -194,7 +194,7 @@ function installMethodFinding(installation: Installation): DoctorFinding {
 	const stale = record.current !== installation.prefix ? `; the launcher now runs ${record.current}` : "";
 	const foreignNode = process.execPath !== record.node ? `; this process runs ${process.execPath} instead` : "";
 	const tracking = `; ${describeTracking(installation, { autoUpdate: nativeAutoUpdatePolicy(installation, autoUpdate) })}`;
-	const last = readLastBackgroundUpdate(installation, cache);
+	const last = readLastBackgroundUpdate(installation, resolvePancodeDirs().cache);
 	return {
 		ok: true,
 		...(stale || foreignNode || (last && !last.ok) ? { level: "warn" as const } : {}),
@@ -465,7 +465,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	const stateRead = readStateInfoResult();
 	const state = stateRead.info;
 	// A dev build never rewrites the recorded version (see initializePancodeHome), so an older release record is expected.
-	const stateCurrent = Boolean(state && (state.version === version.pancode || isDevVersion(version.pancode)));
+	const devBuild = isDevVersion(version.pancode);
+	const stateCurrent = Boolean(state && (state.version === version.pancode || devBuild));
 	const stateStamps = state
 		? [
 				state.installedAt ? `installed ${state.installedAt}` : null,
