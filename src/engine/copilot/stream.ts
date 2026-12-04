@@ -38,13 +38,16 @@ import type { EngineRegisteredApiProvider } from "../api-registry.js";
 import type { PinnedPromptPrefix } from "../apis/anthropic-system-split.js";
 import type { AgentMessage } from "../types.js";
 import { holdCopilotClient } from "./client.js";
-import { type ContextTier, type Conversation, readMetrics, stepShare } from "./stream/conversation.js";
+import { type Conversation, readMetrics, stepShare } from "./stream/conversation.js";
+import { bindCopilotKeepalive, clearDisabledCopilotKeepalive } from "./stream/keepalive.js";
 import {
 	CopilotOpenCanceled,
+	copilotContextTierFor,
 	declareTools,
 	openConversation,
 	pinnedSystemBlocks,
 	type ReasoningEffort,
+	reasoningEffortFor,
 } from "./stream/open.js";
 import {
 	conversations,
@@ -75,15 +78,11 @@ import {
 	toolsSignature,
 } from "./stream/transcript.js";
 
-/** The tier a copilot-sdk connection runs on, stamped on its synthesized model. */
-function copilotContextTierFor(model: Model<Api>): ContextTier {
-	return (model as { copilotContextTier?: unknown }).copilotContextTier === "long_context" ? "long_context" : "default";
-}
-
 const COPILOT_SDK_API = "copilot-sdk";
 
 /** Dispose every Copilot conversation bound to a PanCode session, settling its parked handlers. */
 export function disposeCopilotConversations(sessionId: string): void {
+	clearDisabledCopilotKeepalive(sessionId);
 	for (const conversation of [...conversations]) {
 		if (conversation.key === sessionId)
 			remove(conversation, "The PanCode session ended; its Copilot conversation was closed");
@@ -124,6 +123,7 @@ export async function settleCopilotTerminalTurn(
 		resultPrints.push(print);
 	}
 	active.busy = true;
+	active.keepalive?.abort();
 	const release = holdCopilotClient();
 	try {
 		const closed = await active.closePendingTools();
@@ -140,37 +140,6 @@ export async function settleCopilotTerminalTurn(
 	} finally {
 		active.busy = false;
 		release();
-	}
-}
-
-/** The levels the runtime's listing names for this model, carried on the model by the copilot-sdk probe. */
-function listedLevelsOf(model: Model<Api>): readonly string[] | undefined {
-	return (model as Model<Api> & { pancode?: { reasoningLevels?: readonly string[] } }).pancode?.reasoningLevels;
-}
-
-/**
- * The `reasoningEffort` for the resolved thinking level. The level was already mapped onto the listed set, so
- * each passes through by name, minimal as itself where the listing names it. Off sends `none` only where the listing
- * offers it; elsewhere the effort is omitted, and a caller that wants the least reasoning names that level (the
- * memory route does, C-2).
- */
-function reasoningEffortFor(model: Model<Api>, options: SimpleStreamOptions | undefined): string | undefined {
-	if (!model.reasoning) return undefined;
-	switch (options?.reasoning) {
-		case "minimal":
-			return listedLevelsOf(model)?.includes("minimal") ? "minimal" : "low";
-		case "low":
-			return "low";
-		case "medium":
-			return "medium";
-		case "high":
-			return "high";
-		case "xhigh":
-			return "xhigh";
-		case "max":
-			return "max";
-		default:
-			return listedLevelsOf(model)?.includes("off") ? "none" : undefined;
 	}
 }
 
@@ -317,6 +286,7 @@ async function runStep(
 		}
 		const active = conversation;
 		active.busy = true;
+		active.keepalive?.abort();
 		// A side call that seeded its session (a new one or a spare) leaves a spare for the next one (PV-2).
 		if (key === "default" && !continued)
 			openSpare(base, () => request({ request: "createSession", spare: true, ...session }));
@@ -355,6 +325,7 @@ async function runStep(
 				active.pendingToolCallIds = toolCallIds;
 				// Only an idle conversation can be continued elsewhere; one waiting on tool results ends with its process.
 				if (stop === "stop") persist(active);
+				else bindCopilotKeepalive(step.message.usage, active);
 			} else {
 				// After an abort or error the Copilot run's state is not PanCode's; the next call seeds afresh.
 				remove(active, "The Copilot step ended without a result; its conversation was closed");
@@ -399,6 +370,7 @@ async function runStep(
 			await active.session.setTools(declareTools(() => active, tools));
 			if (step.isFinished) return;
 			active.toolsHash = toolsHash;
+			active.tools = tools;
 		}
 
 		if (reused && active.state === "awaiting-tools") {

@@ -217,6 +217,111 @@ export async function removeCopilotSessionRecords(sessionId: string): Promise<vo
 	await rm(target, { recursive: true, force: true });
 	sessionIdentities.delete(target);
 	closedSessions.add(target);
+	keepaliveRecords.delete(sessionId);
+}
+
+const keepaliveRecords = new Set<string>();
+let keepaliveExitInstalled = false;
+
+/**
+ * Clone a live session's persisted `events.jsonl` up to strictly before its last `assistant.turn_start` into a
+ * throwaway session directory for prompt-cache keepalive replay. Fails closed with a reason on any missing file,
+ * symlink escape, malformed JSON line, or unexpected event layout so keepalive never resumes a corrupt history.
+ */
+export async function cloneCopilotSessionEventsForKeepalive(
+	sourceSessionId: string,
+	targetSessionId: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+	let root: string;
+	let raw: string;
+	let sourceDir: string | null;
+	try {
+		root = await trustedRoot();
+		sourceDir = await walkDirectories(root, sessionParts(sourceSessionId), false);
+		if (sourceDir === null) return { ok: false, reason: "source session directory is absent" };
+		await verifySession(root, sourceDir);
+		const eventsPath = join(sourceDir, "events.jsonl");
+		const info = await lstat(eventsPath).catch(() => null);
+		if (!info || info.isSymbolicLink() || !info.isFile()) return { ok: false, reason: "events.jsonl is absent" };
+		const handle = await open(eventsPath, constants.O_RDONLY | NO_FOLLOW);
+		try {
+			raw = await handle.readFile("utf8");
+		} finally {
+			await handle.close();
+		}
+	} catch (error) {
+		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+	}
+	const lines = raw
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
+	if (lines.length === 0) return { ok: false, reason: "events.jsonl is empty" };
+	const events: Array<Record<string, unknown>> = [];
+	let cut = -1;
+	for (const line of lines) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(line);
+		} catch {
+			return { ok: false, reason: "events.jsonl contains invalid JSON" };
+		}
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+			return { ok: false, reason: "events.jsonl line is not a JSON object" };
+		const record = parsed as Record<string, unknown>;
+		if (typeof record.type !== "string" || record.type.length === 0)
+			return { ok: false, reason: "events.jsonl entry is missing a string type" };
+		if (record.type === "assistant.turn_start") cut = events.length;
+		events.push(record);
+	}
+	const first = events[0];
+	const firstData =
+		first && typeof first.data === "object" && first.data !== null && !Array.isArray(first.data)
+			? (first.data as Record<string, unknown>)
+			: null;
+	if (first?.type !== "session.start" || firstData?.sessionId !== sourceSessionId) {
+		return { ok: false, reason: "events.jsonl does not start with a matching session.start record" };
+	}
+	if (cut <= 0) return { ok: false, reason: "events.jsonl has no assistant.turn_start boundary" };
+	const prefix = events.slice(0, cut);
+	if (!prefix.some((event) => event.type === "user.message" || event.type === "tool.execution_complete"))
+		return { ok: false, reason: "cloned prefix has no user.message or tool.execution_complete" };
+	prefix[0] = { ...first, data: { ...firstData, sessionId: targetSessionId } };
+	const payload = `${prefix.map((event) => JSON.stringify(event)).join("\n")}\n`;
+	try {
+		const targetDir = join(sourceDir, "..", validSessionId(targetSessionId));
+		await verifySession(root, sourceDir);
+		mkdirSync(targetDir, { mode: 0o700 });
+		keepaliveRecords.add(targetSessionId);
+		if (!keepaliveExitInstalled) {
+			keepaliveExitInstalled = true;
+			process.once("exit", () => {
+				for (const id of keepaliveRecords) {
+					try {
+						removeCopilotSessionRecordsSync(id);
+					} catch {
+						// The orphan sweep covers records that cannot be removed at exit.
+					}
+				}
+			});
+		}
+		await anchorSession(targetDir);
+		await verifySession(root, targetDir);
+		const handle = await open(
+			join(targetDir, "events.jsonl"),
+			constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_FOLLOW,
+			0o600,
+		);
+		try {
+			await handle.writeFile(payload, "utf8");
+		} finally {
+			await handle.close();
+		}
+	} catch (error) {
+		if (keepaliveRecords.has(targetSessionId)) await removeCopilotSessionRecords(targetSessionId).catch(() => {});
+		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+	}
+	return { ok: true };
 }
 
 /** At process exit only synchronous work runs; the same rules as removeCopilotSessionRecords. */
