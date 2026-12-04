@@ -632,23 +632,14 @@ export function removeUnknownProjectSettingsKeys(
 		const beforeText = beforeSurface.files[0]?.text;
 		if (beforeText === null || beforeText === undefined) return { removed: [], skipped: [] };
 		if (beforeSurface.verdict === "trusted") assertOperatorTrustWriter();
-		// A project layer may set fleet.defaultHost to a host declared in user settings.yaml; carry valid user hosts
-		// into candidate validation so renaming fleet.defaultNode -> fleet.defaultHost is not falsely rejected.
+		// A project layer inherits user fleet.hosts only when it omits fleet.hosts (runtime arrays replace,
+		// settings-layers.ts); carry valid user hosts into validation only in that case.
 		const userHosts = inheritedUserFleetHosts();
 		const validateProjectLayer = (doc: unknown): ReturnType<typeof validateSettings> => {
-			if (userHosts.length === 0 || !isRecord(doc) || !isRecord(doc.fleet)) return validateSettings(doc);
-			const rawHosts = doc.fleet.hosts;
-			if (rawHosts !== undefined && !Array.isArray(rawHosts)) return validateSettings(doc);
-			const ownIds = new Set(
-				(Array.isArray(rawHosts) ? rawHosts : [])
-					.filter((entry): entry is Record<string, unknown> => isRecord(entry) && typeof entry.id === "string")
-					.map((entry) => entry.id),
-			);
-			const mergedHosts = [
-				...(Array.isArray(rawHosts) ? rawHosts : []),
-				...userHosts.filter((host) => !ownIds.has(host.id)),
-			];
-			return validateSettings({ ...doc, fleet: { ...doc.fleet, hosts: mergedHosts } });
+			if (userHosts.length === 0 || !isRecord(doc) || !isRecord(doc.fleet) || "hosts" in doc.fleet) {
+				return validateSettings(doc);
+			}
+			return validateSettings({ ...doc, fleet: { ...doc.fleet, hosts: userHosts } });
 		};
 		const { written, settingsUnchanged, ...result } = removeUnknownKeysFromText(
 			file,

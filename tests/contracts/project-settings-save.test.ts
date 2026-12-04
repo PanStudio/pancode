@@ -305,3 +305,33 @@ test("doctor fleet key repair renames dotted profile pin in place instead of del
 		home.restore();
 	}
 });
+
+test("project fleet repair inherits user hosts only when the project omits fleet.hosts", async () => {
+	const home = await isolatePancodeEnv("pancode-doctor-project-hosts-replace-");
+	try {
+		const workspace = join(home.dir, "workspace");
+		const configDir = join(workspace, ".pancode");
+		mkdirSync(configDir, { recursive: true });
+		writeFileSync(settingsPath(), "fleet:\n  hosts:\n    - id: blade\n      host: blade.lan\n");
+
+		// Explicit empty fleet.hosts replaces user hosts at runtime, so defaultNode: blade must be rejected, not written.
+		const teamFile = join(configDir, "settings.yaml");
+		const replacedText = "fleet:\n  hosts: []\n  defaultNode: blade\n";
+		writeFileSync(teamFile, replacedText);
+		const rejected = removeUnknownProjectSettingsKeys(workspace, undefined, { renameSuggested: true });
+		strictEqual(rejected.renamed?.length ?? 0, 0);
+		strictEqual(rejected.removed.length, 0);
+		ok(rejected.skipped.includes("fleet.defaultNode"));
+		strictEqual(readFileSync(teamFile, "utf8"), replacedText);
+
+		// When the project omits fleet.hosts, user hosts are inherited and defaultNode: blade renames cleanly.
+		writeFileSync(teamFile, "fleet:\n  defaultNode: blade\n");
+		const accepted = removeUnknownProjectSettingsKeys(workspace, undefined, { renameSuggested: true });
+		strictEqual(accepted.renamed?.length, 1);
+		strictEqual(accepted.renamed?.[0]?.from, "fleet.defaultNode");
+		strictEqual(accepted.renamed?.[0]?.to, "fleet.defaultHost");
+		strictEqual(readFileSync(teamFile, "utf8"), "fleet:\n  defaultHost: blade\n");
+	} finally {
+		home.restore();
+	}
+});
