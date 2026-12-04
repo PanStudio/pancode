@@ -123,7 +123,7 @@ export interface WorkerEnvelope {
 	/** Host facts of the placement that runs the worker, computed once by the host (M6, M7). */
 	/**
 	 * `unconfined`: no usable OS sandbox where the worker runs and the operator allowed its commands to run without
-	 * one there (`safety.sandboxUnconfinedLocalWorkers`, a fleet node's `allowUnsandboxed`). Absent, a worker with no
+	 * one there (`safety.sandboxUnconfinedLocalWorkers`, a fleet host's `allowUnsandboxed`). Absent, a worker with no
 	 * backend refuses its commands. `workerIsolation: process` (D14): the worker process itself runs under bwrap with
 	 * no network and no provider credential, its model calls going through the host's model route.
 	 */

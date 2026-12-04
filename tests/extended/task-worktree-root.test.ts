@@ -161,7 +161,7 @@ describe("task worktree root", () => {
 		for (const setting of ["tmpfs", "auto", join(scratch, "elsewhere")]) {
 			const resolved = resolveWorktreeRoot({ setting, projectRoot: root, remoteEligible: true, facts: facts() });
 			strictEqual(resolved.parent, diskWorktreeParent(root), setting);
-			match(resolved.notice ?? "", /fleet nodes are configured/u);
+			match(resolved.notice ?? "", /fleet hosts are configured/u);
 		}
 	});
 

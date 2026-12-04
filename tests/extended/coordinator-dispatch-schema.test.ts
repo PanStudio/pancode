@@ -187,7 +187,7 @@ describe("compact coordinator dispatch contract", () => {
 		const canonical = buildDispatchParameters();
 		const compact = coordinatorDispatchParameters();
 		const ordinary = {
-			node: "local",
+			host: "local",
 			list: false,
 			agent: "coder",
 			task: "one assignment",
@@ -221,7 +221,7 @@ describe("compact coordinator dispatch contract", () => {
 		for (const intent of [ordinary.intent, { relevant_paths: ["src/x.ts"], verification: [{ check: "test" }] }]) {
 			for (const args of [
 				{ intent },
-				{ tasks: [{ task: "assignment", agent: "scout", node: "mini", briefing: "evidence", intent }] },
+				{ tasks: [{ task: "assignment", agent: "scout", host: "mini", briefing: "evidence", intent }] },
 			]) {
 				ok(Value.Check(canonical, args));
 				ok(Value.Check(compact, { task: "", ...args }));
@@ -237,8 +237,8 @@ describe("compact coordinator dispatch contract", () => {
 			{ tasks: [{ task: false }] },
 			{ tasks: "assignment" },
 			{ agent: [] },
-			{ node: [] },
-			{ tasks: [{ task: "assignment", node: false }] },
+			{ host: [] },
+			{ tasks: [{ task: "assignment", host: false }] },
 			{ task: {} },
 			{ list: "yes" },
 			{ briefing: [] },

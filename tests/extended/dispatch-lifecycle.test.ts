@@ -19,7 +19,7 @@ describe("dispatch assignment lifecycle", () => {
 			runId: "run-root",
 			attempt: 0,
 			outcome: "failed",
-			node: { id: "local", kind: "local" },
+			host: { id: "local", kind: "local" },
 			runDigest: "digest-0",
 			retryReason: "worker-runtime",
 		});
@@ -27,7 +27,7 @@ describe("dispatch assignment lifecycle", () => {
 			runId: "run-root",
 			attempt: 0,
 			outcome: "failed",
-			node: null,
+			host: null,
 			runDigest: "duplicate",
 			retryReason: null,
 		});
@@ -35,7 +35,7 @@ describe("dispatch assignment lifecycle", () => {
 			runId: "run-retry",
 			attempt: 1,
 			outcome: "succeeded",
-			node: { id: "mini", kind: "ssh", host: "mini.lan" },
+			host: { id: "mini", kind: "ssh", host: "mini.lan" },
 			runDigest: "digest-1",
 			retryReason: null,
 		});

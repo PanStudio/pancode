@@ -320,7 +320,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			runId: run.runId,
 			attempt: run.lineage.attempt,
 			outcome,
-			node: run.node,
+			host: run.host,
 			runDigest: receipt.digest,
 			retryReason,
 		});

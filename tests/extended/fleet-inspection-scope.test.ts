@@ -295,8 +295,8 @@ test("fleet status answers from its leaf with and without ledger rows (CLI-P11)"
 		strictEqual(rows.code, 0, rows.stderr);
 		const running = (JSON.parse(rows.stdout) as { running: Array<Record<string, unknown>> }).running;
 		deepStrictEqual(
-			running.map(({ runId, heartbeat, node, budget: envelope }) => ({ runId, heartbeat, node, envelope })),
-			[{ runId: row.id, heartbeat: "alive", node: "local", envelope: budget }],
+			running.map(({ runId, heartbeat, host, budget: envelope }) => ({ runId, heartbeat, host, envelope })),
+			[{ runId: row.id, heartbeat: "alive", host: "local", envelope: budget }],
 		);
 		const text = await leaf([]);
 		const first = running[0] as { elapsed: { display: string }; usd: { display: string } };
@@ -304,14 +304,14 @@ test("fleet status answers from its leaf with and without ledger rows (CLI-P11)"
 			code: 0,
 			stdout: [
 				`${header}admission: open\nrunning:\n`,
-				`  ${row.id}  agent  node=local  alive  attempt=0 depth=0  ${first.elapsed.display}  ${first.usd.display}\n`,
+				`  ${row.id}  agent  host=local  alive  attempt=0 depth=0  ${first.elapsed.display}  ${first.usd.display}\n`,
 				`    recipe policy: ${formatBudgetPolicy(budget)}\n`,
 				`    requested envelope: ${formatBudgetRequest(budget)}\n`,
 				`    effective envelope: ${formatEffectiveBudget(budget)}\n`,
 				`    clamp or escalation reason: ${formatBudgetReasons(budget)}\n`,
 				retrying,
 				"runs (1, newest first; fleet view <run id> reads one):\n",
-				`  ${row.id}  agent  running  node=local  ${row.startedAt}  ${first.elapsed.display}  ${first.usd.display}\n`,
+				`  ${row.id}  agent  running  host=local  ${row.startedAt}  ${first.elapsed.display}  ${first.usd.display}\n`,
 				totalsLine(rows.stdout),
 			].join(""),
 			stderr: "",

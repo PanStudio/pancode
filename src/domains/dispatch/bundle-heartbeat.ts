@@ -18,11 +18,11 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	const { fleetRegistry, heartbeatIntervalMs, heartbeatSpec, monotonicNow, now } = rt.core;
 	let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
-	/** Reap dead-node runs through the retryable stall path. */
-	function reapRunsOnDeadNode(nodeId: string, excludeRunId: string): void {
+	/** Reap dead-host runs through the retryable stall path. */
+	function reapRunsOnDeadHost(hostId: string, excludeRunId: string): void {
 		for (const other of rt.runs.active.values()) {
 			if (other.runId === excludeRunId) continue;
-			if (other.node?.id !== nodeId || other.aborted || other.stallKilled) continue;
+			if (other.host?.id !== hostId || other.aborted || other.stallKilled) continue;
 			other.stallKilled = true;
 			other.heartbeatStatus = "dead";
 			emitHeartbeatStatus(other, "dead");
@@ -35,25 +35,25 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	}
 
 	/**
-	 * Per-run channel verdict feeding node classification. Completing the
+	 * Per-run channel verdict feeding host classification. Completing the
 	 * protocol (even with a failing exit code) proves the channel; stalls,
 	 * spawn failures, and ssh exit 255 count against it. Operator cancels and
 	 * policy denials are neutral.
 	 */
-	function recordNodeChannelOutcome(
+	function recordHostChannelOutcome(
 		run: ActiveRun,
 		outcome: RunOutcome,
 		failureClass: FailureClass,
 		detail: string | null,
 	): void {
-		if (!fleetRegistry || run.node === null || run.node.kind !== "ssh") return;
-		if (failureClass === "node-channel") {
-			const state = fleetRegistry.recordChannelFailure(run.node.id, detail ?? outcome);
-			if (state === "offline") reapRunsOnDeadNode(run.node.id, run.runId);
+		if (!fleetRegistry || run.host === null || run.host.kind !== "ssh") return;
+		if (failureClass === "host-channel") {
+			const state = fleetRegistry.recordChannelFailure(run.host.id, detail ?? outcome);
+			if (state === "offline") reapRunsOnDeadHost(run.host.id, run.runId);
 			return;
 		}
 		if (outcome === "succeeded" || isInfrastructureFailure(failureClass)) {
-			fleetRegistry.recordChannelSuccess(run.node.id);
+			fleetRegistry.recordChannelSuccess(run.host.id);
 		}
 	}
 
@@ -181,9 +181,9 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 				heartbeatAt: heartbeatIso(run.heartbeatAt),
 			};
 			rt.runs.ledger.update(run.runId, patch);
-			// Node staleness display feeds off the freshest worker heartbeat.
-			if (status === "alive" && run.node !== null && run.node.kind === "ssh") {
-				fleetRegistry?.seen(run.node.id);
+			// Host staleness display feeds off the freshest worker heartbeat.
+			if (status === "alive" && run.host !== null && run.host.kind === "ssh") {
+				fleetRegistry?.seen(run.host.id);
 			}
 			if (status === run.heartbeatStatus) continue;
 			run.heartbeatStatus = status;
@@ -277,7 +277,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	return {
 		effectiveHeartbeatMonotonic,
 		heartbeatIso,
-		recordNodeChannelOutcome,
+		recordHostChannelOutcome,
 		startHeartbeatWatchdog,
 		stopHeartbeatWatchdog,
 		watchAssignmentDeadline,

@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * `pancode session list|terminate`: see and end open sessions on a shared
- * state dir from any node (#439). The persisted-session leaves
+ * state dir from any host (#439). The persisted-session leaves
  * (`history|show|export|artifacts|rename|fork|remove|compact`) live in session-history.ts.
  *
  * Every open session keeps `live/<id>.json` fresh (lib/heartbeat/heartbeat.ts).
  * A terminate request is a file the owner reads on its next beat; a signal is
  * sent only to a process on this host whose birth token still matches, because
- * a pid means nothing on another node. `--force` releases a session whose
+ * a pid means nothing on another host. `--force` releases a session whose
  * owner cannot answer: a stale heartbeat, or a pid provably gone on this host.
  * The release fences the old owner first, so a stopped process that wakes
  * later shuts down without writing the ledger, and then frees only records
@@ -434,7 +434,7 @@ async function releaseSession(view: LiveSessionView, reason: string): Promise<Re
 		endedAtStamped: false,
 		failed: [],
 	};
-	// The view may be stale by now: a node that resumed the session owns a fresh record.
+	// The view may be stale by now: a host that resumed the session owns a fresh record.
 	if (!liveRecordNames(record.id, owner)) {
 		result.refused = `live record for ${record.id} no longer names pid ${record.pid} on ${record.host}; it was resumed or released meanwhile, so nothing was released`;
 		return result;

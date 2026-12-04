@@ -39,8 +39,8 @@ interface RouteConnection {
 }
 
 interface WorkerConnection extends RouteConnection {
-	/** Optional fleet node pin: workers routed through this profile run on that node. */
-	node?: string;
+	/** Optional fleet host pin: workers routed through this profile run on that host. */
+	host?: string;
 }
 
 type WorkerProfiles = Record<string, WorkerConnection>;
@@ -526,18 +526,18 @@ interface ExternalAgentsSettings {
 /**
  * Residency posture a remote worker launches with. "observe" (the default)
  * forbids the worker from evicting or swapping any model resident on its
- * node; "manage" is an explicit per-node opt-in to the normal reconciler.
+ * host; "manage" is an explicit per-host opt-in to the normal reconciler.
  */
-type FleetNodeResidency = "observe" | "manage";
+type FleetHostResidency = "observe" | "manage";
 
 /**
- * One SSH-reachable worker node. The implicit `local` node always exists and
- * is never declared here. Nodes become dispatch-eligible only after the
+ * One SSH-reachable worker host. The implicit `local` host always exists and
+ * is never declared here. Hosts become dispatch-eligible only after the
  * doctor fleet preflight verifies reachability, a version-matched pancode, and
  * path parity for the project root (shared-filesystem assumption).
  */
-export interface FleetNodeSettings {
-	/** Stable node id used in placement, receipts, and operator surfaces. */
+export interface FleetHostSettings {
+	/** Stable host id used in placement, receipts, and operator surfaces. */
 	id: string;
 	/** SSH destination host (name or address). */
 	host: string;
@@ -550,11 +550,11 @@ export interface FleetNodeSettings {
 	pancodeVersionCommand?: string;
 	/** Advisory routing labels (e.g. gpu, high-memory). */
 	labels?: string[];
-	/** Per-node concurrent worker cap. */
+	/** Per-host concurrent worker cap. */
 	maxWorkers: number;
-	residency?: FleetNodeResidency;
+	residency?: FleetHostResidency;
 	/**
-	 * Admit native workers here when the node reports no OS sandbox; their commands then run unsandboxed.
+	 * Admit native workers here when the host reports no OS sandbox; their commands then run unsandboxed.
 	 * Ignored when `safety.sandbox` is `required`.
 	 */
 	allowUnsandboxed?: boolean;
@@ -620,10 +620,10 @@ interface FleetWorktreesSettings {
 }
 
 export interface FleetSettings extends FleetRouteSettings {
-	/** Standing worker node preference; null leaves unpinned work local and permits a session question. */
-	defaultNode: string | null;
+	/** Standing worker host preference; null leaves unpinned work local and permits a session question. */
+	defaultHost: string | null;
 	/** Experimental worker prewarm. After a turn reading predicts a dispatch, the `workerPrepare` site is asked which recipe it would name first, and only a measured build's answer starts a worker; off by default. */
-	nodes: FleetNodeSettings[];
+	hosts: FleetHostSettings[];
 	adaptiveRouting: RoutingActivationSettings;
 	permissions: FleetPermissionsSettings;
 	concurrency: "auto" | number;
@@ -874,7 +874,7 @@ export interface SafetySettings {
 	sandboxUnixSockets: UnixSocketMode;
 	/**
 	 * Lets a dispatched worker on this host run its commands with no OS sandbox when none is usable here under
-	 * `sandbox: auto`. Off refuses such a worker at admission; `required` ignores it. Fleet nodes keep their own
+	 * `sandbox: auto`. Off refuses such a worker at admission; `required` ignores it. Fleet hosts keep their own
 	 * `allowUnsandboxed`. Read only from the operator's own settings file.
 	 */
 	sandboxUnconfinedLocalWorkers: boolean;
@@ -1067,7 +1067,7 @@ export const DEFAULT_SETTINGS = {
 		} as SteeringSettings,
 	} as ChatSettings,
 	fleet: {
-		defaultNode: null as string | null,
+		defaultHost: null as string | null,
 		default: {
 			connection: null as string | null,
 			model: null as string | null,
@@ -1082,7 +1082,7 @@ export const DEFAULT_SETTINGS = {
 		 * ahead of the call and holds it until a matching dispatch adopts it or the
 		 * turn settles. Off, no recipe question is asked and nothing is held.
 		 */
-		nodes: [] as FleetNodeSettings[],
+		hosts: [] as FleetHostSettings[],
 		adaptiveRouting: {
 			roles: [] as ActiveRoutingRole[],
 			postures: [] as ActiveRoutingPosture[],

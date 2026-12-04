@@ -415,7 +415,7 @@ const OPAQUE_SETTINGS_PATHS = new Set([
 	"connections",
 	"integrations.providerPackages",
 	"integrations.externalAgents.entries",
-	"fleet.nodes",
+	"fleet.hosts",
 	"chat.modelPicker.cycleSet",
 	"interface.keybindings",
 ]);

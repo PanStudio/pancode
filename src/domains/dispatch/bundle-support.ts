@@ -19,7 +19,7 @@ import { recordRunTimingBestEffort } from "./phase-timing.js";
 import type { RouteDecisionV1 } from "./route-decision.js";
 import { type RunCallUsage, unobservedRunUsageFacts } from "./run-call-usage.js";
 import type { RunRegistry } from "./state.js";
-import type { DispatchRequestOrigin, RunNodeIdentity, RunPhaseMarks, RunResultDraft } from "./types.js";
+import type { DispatchRequestOrigin, RunHostIdentity, RunPhaseMarks, RunResultDraft } from "./types.js";
 import { buildDynamicPromptMessages } from "./worker-dynamic-prompt.js";
 
 /** How long after a long-lived surface asks for it route history warming begins. */
@@ -70,13 +70,13 @@ export function withoutDelegationStandInModel(req: DispatchRequest, agentId: str
 	return rest;
 }
 /**
- * Where the worker process ran when no fleet placement chose a node. This is the
+ * Where the worker process ran when no fleet placement chose a host. This is the
  * worker's own host, never the host serving the model: a run against a remote
- * connection from this machine is still a local node. Emitted on every run so a
- * receipt has one node shape, rather than carrying the block only on the paths
+ * connection from this machine is still a local host. Emitted on every run so a
+ * receipt has one host shape, rather than carrying the block only on the paths
  * that happened to have a placement object.
  */
-export const LOCAL_RUN_NODE: RunNodeIdentity = { id: "local", kind: "local" };
+export const LOCAL_RUN_HOST: RunHostIdentity = { id: "local", kind: "local" };
 
 /** v21 receipt fields; call ids are omitted, never empty, when no call telemetry reached the host (#434). */
 export function runSettlementReceiptFields(
@@ -160,12 +160,12 @@ export function fleetBoardFields(
 	req: Pick<DispatchRequest, "gate" | "council" | "reroutes">,
 	lifecycle: Pick<DispatchLifecycleStage, "budgetEnvelope" | "connection">,
 	endpoint: { key: string; label: string; limit: number } | null,
-	placement: { node: { id: string } } | null | undefined,
+	placement: { host: { id: string } } | null | undefined,
 ) {
 	return {
 		budget: lifecycle.budgetEnvelope,
 		...(endpoint !== null ? { endpoint: { key: endpoint.key, label: endpoint.label, limit: endpoint.limit } } : {}),
-		...(placement !== undefined && placement !== null ? { node: placement.node.id } : {}),
+		...(placement !== undefined && placement !== null ? { host: placement.host.id } : {}),
 		...(req.gate !== undefined ? { gate: { role: req.gate.role, cycle: req.gate.cycle } } : {}),
 		...(req.council !== undefined ? { council: req.council } : {}),
 		...(req.reroutes !== undefined && req.reroutes.length > 0 ? { rerouteCount: req.reroutes.length } : {}),

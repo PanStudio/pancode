@@ -19,7 +19,7 @@ import {
 	resolveLocalConcurrency,
 	WORKER_MEMORY_ESTIMATE_BYTES,
 } from "../../src/domains/scheduling/local-capacity.js";
-import { fleetNodeRows } from "../../src/interactive/overlays/settings-connection-rows.js";
+import { fleetHostRows } from "../../src/interactive/overlays/settings-connection-rows.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
@@ -228,10 +228,10 @@ describe("fleet.concurrency auto placement surfaces", () => {
 		).contract;
 	}
 
-	it("clamps only the local node; SSH nodes and the global pool keep their limits", () => {
+	it("clamps only the local host; SSH hosts and the global pool keep their limits", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.fleet.concurrency = "auto";
-		settings.fleet.nodes = [{ id: "blade", host: "blade.lan", maxWorkers: 6 }];
+		settings.fleet.hosts = [{ id: "blade", host: "blade.lan", maxWorkers: 6 }];
 		const scheduling = schedulingFor(settings);
 		strictEqual(scheduling.maxWorkers(), AUTO_MAX_WORKERS);
 		const local = scheduling.fleet?.get("local");
@@ -240,13 +240,13 @@ describe("fleet.concurrency auto placement surfaces", () => {
 		const blade = scheduling.fleet?.get("blade");
 		strictEqual(blade?.maxWorkers, 6);
 		strictEqual(blade?.capacityBound, null);
-		const rows = fleetNodeRows(scheduling.fleet?.list() ?? []);
+		const rows = fleetHostRows(scheduling.fleet?.list() ?? []);
 		const text = (index: number) => (rows[index]?.valueSegments ?? []).map((segment) => segment.text).join("");
 		match(text(0), /0\/2 busy · cpu-bound at 2/u);
 		strictEqual(text(1).includes("bound"), false);
 	});
 
-	it("keeps a numeric setting for both the local node and the global pool", () => {
+	it("keeps a numeric setting for both the local host and the global pool", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.fleet.concurrency = 5;
 		const scheduling = schedulingFor(settings);
@@ -255,8 +255,8 @@ describe("fleet.concurrency auto placement surfaces", () => {
 		strictEqual(scheduling.fleet?.get("local")?.capacityBound, "configured");
 	});
 
-	it("names the local worker limit and its binding input on fleet node rows", () => {
-		const rows = fleetNodeRows([
+	it("names the local worker limit and its binding input on fleet host rows", () => {
+		const rows = fleetHostRows([
 			{
 				id: "local",
 				kind: "local",
@@ -270,8 +270,8 @@ describe("fleet.concurrency auto placement surfaces", () => {
 		match(text, /1\/2 busy · memory-bound at 2/u);
 	});
 
-	it("names the built-in cap cleanly on fleet node rows without repeating cap", () => {
-		const rows = fleetNodeRows([
+	it("names the built-in cap cleanly on fleet host rows without repeating cap", () => {
+		const rows = fleetHostRows([
 			{
 				id: "local",
 				kind: "local",
@@ -291,11 +291,11 @@ describe("dispatch capacity under auto", () => {
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
 
-	it("admits SSH work past a clamped local node without shrinking the global pool", async () => {
+	it("admits SSH work past a clamped local host without shrinking the global pool", async () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.safety.autonomy = "yolo";
 		settings.fleet.concurrency = "auto";
-		settings.fleet.nodes = [{ id: "blade", host: "blade.lan", maxWorkers: 3 }];
+		settings.fleet.hosts = [{ id: "blade", host: "blade.lan", maxWorkers: 3 }];
 		const bundle = makeDispatchBundle(
 			dispatchStubContext({
 				settings,
@@ -321,8 +321,8 @@ describe("dispatch capacity under auto", () => {
 			});
 			ok(preview);
 			const { endpoint: _endpoint, ...resolution } = preview;
-			const on = (nodeId: string, kind: "local" | "ssh") => ({ ...resolution, node: { id: nodeId, kind } });
-			// A plan wider than the node runs as waves (M8); only a council, whose roster runs at once, is refused.
+			const on = (hostId: string, kind: "local" | "ssh") => ({ ...resolution, host: { id: hostId, kind } });
+			// A plan wider than the host runs as waves (M8); only a council, whose roster runs at once, is refused.
 			const waved = reservations.prepare({
 				topology: "parallel",
 				tasks: [
@@ -343,7 +343,7 @@ describe("dispatch capacity under auto", () => {
 							{ memberId: "b", wave: 0, resolution: on("local", "local") },
 						],
 					}),
-				/node 'local' capacity exceeded \(2\/1\): memory-bound at 1 from host available memory; set fleet\.concurrency to pin it/u,
+				/host 'local' capacity exceeded \(2\/1\): memory-bound at 1 from host available memory; set fleet\.concurrency to pin it/u,
 			);
 			const remote = reservations.prepare({
 				topology: "parallel",

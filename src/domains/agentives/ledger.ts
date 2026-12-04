@@ -38,7 +38,7 @@ const LEDGER_COLLECTIVE_MAX_BYTES = 1024 * 1024;
 
 /** How a proposal arrived; it, not the payload, names the principal (spec 4). */
 export type LedgerIngress =
-	| { principal: "member"; collective: string; member: string; attempt: string; run: string; node?: string }
+	| { principal: "member"; collective: string; member: string; attempt: string; run: string; host?: string }
 	| { principal: "main" | "operator" }
 	| { principal: "acp-client" };
 
@@ -208,7 +208,7 @@ export class AgentLedger {
 						principal: "member",
 						member: ingress.member,
 						run: ingress.run,
-						...(ingress.node === undefined ? {} : { node: ingress.node }),
+						...(ingress.host === undefined ? {} : { host: ingress.host }),
 					}
 				: { principal: ingress.principal };
 		const refs = (proposal.refs ?? []).map((id) => this.entry(id) as LedgerEntry);

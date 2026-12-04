@@ -8,7 +8,8 @@ import { gitVia } from "../../core/internal-git-run.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { shellQuote } from "../../core/shell-quote.js";
-import { buildSshArgs, type SshNodeEndpoint } from "./transport.js";
+import type { SshHostEndpoint } from "./transport.js";
+import { buildSshArgs } from "./transport.js";
 
 export interface FleetProjectVerification {
 	kind: "shared" | "independent" | "unverified";
@@ -30,7 +31,7 @@ const REMOTE_FILTER_CHECK = [
 
 /** A transient client-side challenge proves shared files; independent trees require matching clean Git history. */
 export async function verifyFleetProject(
-	node: SshNodeEndpoint,
+	host: SshHostEndpoint,
 	root: string,
 	sharedProbe = false,
 	readOnly = false,
@@ -66,7 +67,7 @@ export async function verifyFleetProject(
 				: "echo shared=no",
 			`echo "head=$(${remoteGit(["rev-parse", "HEAD"])} 2>/dev/null)" && echo "roots=$(${remoteGit(["rev-list", "--max-parents=0", "HEAD"])} 2>/dev/null | sort | tr '\\n' ',')" && if status=$(${remoteGit(["status", "--porcelain", "--untracked-files=all"])} 2>/dev/null) && [ -z "$status" ] && ${remoteGit(["rev-parse", "--git-dir"])} >/dev/null 2>&1; then echo clean=yes; else echo clean=no; fi`,
 		].join("; ");
-		const remote = await runCommandVector("ssh", buildSshArgs(node, command), {
+		const remote = await runCommandVector("ssh", buildSshArgs(host, command), {
 			timeoutMs: 15_000,
 			maxOutputBytes: 64_000,
 		});
@@ -102,7 +103,7 @@ export async function verifyFleetProject(
 					return {
 						kind: "unverified",
 						head,
-						reason: `project files are not verified: remote checkout is clean at ${remoteHead.slice(0, 8)}, local is at ${localShort}; the node checkout must be at ${localShort} with a clean tree${localNote}`,
+						reason: `project files are not verified: remote checkout is clean at ${remoteHead.slice(0, 8)}, local is at ${localShort}; the host checkout must be at ${localShort} with a clean tree${localNote}`,
 					};
 				}
 			}
@@ -126,6 +127,6 @@ export function assertFleetProjectAuthority(
 	if (project.kind === "unverified") throw new Error(`dispatch: admission denied: ${project.reason}`);
 	if (project.kind === "independent" && !readOnly && !isolatedWorktree)
 		throw new Error(
-			"dispatch: admission denied: this node has an independent checkout; mutating workers require worktree: true for verified SSH change return. Use an isolated task worktree, a read-only worker or node 'local'.",
+			"dispatch: admission denied: this host has an independent checkout; mutating workers require worktree: true for verified SSH change return. Use an isolated task worktree, a read-only worker or host 'local'.",
 		);
 }

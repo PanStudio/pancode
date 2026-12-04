@@ -24,7 +24,7 @@ export type SandboxOutcome = "available" | "partial" | "lost" | "missing" | "off
 /**
  * One host's sandbox state, the single answer `pancode version --sandbox`,
  * doctor, the welcome and worker diagnostics read. The first four keys are
- * the line a fleet node has always printed; the rest were added after it.
+ * the line a fleet host has always printed; the rest were added after it.
  */
 export interface SandboxStatus {
 	available: boolean;

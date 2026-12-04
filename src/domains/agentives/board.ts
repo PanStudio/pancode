@@ -299,8 +299,8 @@ function authorHeading(entry: BoardEntry, joins: ReadonlyMap<string, BodyOf<"mem
 	}
 	if (author.principal !== "member") return `${author.principal}:`;
 	const agent = joins.get(`${entry.collective}/${author.member}`)?.agent ?? author.member ?? "member";
-	const node = author.node === undefined ? "" : `, node ${author.node}`;
-	return `${agent} (${author.member}, run ${author.run ?? "?"}${node}):`;
+	const host = author.host === undefined ? "" : `, host ${author.host}`;
+	return `${agent} (${author.member}, run ${author.run ?? "?"}${host}):`;
 }
 
 function headingKey(entry: BoardEntry): string {

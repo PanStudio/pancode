@@ -58,7 +58,7 @@ export interface GateDecisionRef {
  */
 export type GateDecisionCorrelation = Pick<
 	GateRouteCorrelation,
-	"agent" | "connection" | "modelFamily" | "runtime" | "node" | "independent"
+	"agent" | "connection" | "modelFamily" | "runtime" | "host" | "independent"
 >;
 
 export interface GateDecisionArtifact {
@@ -493,7 +493,7 @@ function isSafeDecisionId(value: unknown): value is string {
 
 function isCorrelation(value: unknown): value is GateDecisionCorrelation {
 	if (!isRecord(value)) return false;
-	const fields = ["agent", "connection", "modelFamily", "runtime", "node", "independent"] as const;
+	const fields = ["agent", "connection", "modelFamily", "runtime", "host", "independent"] as const;
 	if (Object.keys(value).some((key) => !(fields as ReadonlyArray<string>).includes(key))) return false;
 	if (!fields.every((field) => typeof value[field] === "boolean")) return false;
 	// The independence rule is part of the sealed fact, not the writer's opinion:

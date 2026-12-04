@@ -89,7 +89,7 @@ type DelegationRoute = Pick<DispatchRequest, "delegationAgentId" | "model" | "th
  * the call names, the fleet profile it names, then the profile bound to its agent) and returned as that connection's
  * delegation, or null when the route is not an Antigravity connection. The fleet default never routes to agy: it would
  * take every unbound agent, and the native resolver refuses an ACP connection there. agy runs on this machine
- * under its owner's login, so a profile pinning a fleet node is refused; thinking `off` leaves agy its own default.
+ * under its owner's login, so a profile pinning a fleet host is refused; thinking `off` leaves agy its own default.
  */
 function antigravityConnectionRoute(req: DispatchRequest, settings: EffectiveSettings): DelegationRoute | null {
 	if (!settings || req.workerRuntime !== undefined) return null;
@@ -97,7 +97,7 @@ function antigravityConnectionRoute(req: DispatchRequest, settings: EffectiveSet
 	const profileName = req.workerProfile ?? fleet.agentProfiles[req.agentId];
 	const named = profileName === undefined ? undefined : fleet.profiles[profileName];
 	let connection: string | null | undefined;
-	let route: { model?: string | null; thinkingLevel?: string; node?: string } | undefined;
+	let route: { model?: string | null; thinkingLevel?: string; host?: string } | undefined;
 	if (req.connection !== undefined) {
 		// A dispatch plan pins the preview's `delegation:<id>` connection.
 		connection = req.connection.startsWith("delegation:") ? req.connection.slice("delegation:".length) : req.connection;
@@ -107,9 +107,9 @@ function antigravityConnectionRoute(req: DispatchRequest, settings: EffectiveSet
 		route = named;
 	}
 	if (connection == null || !isAntigravityConnection(settings, connection)) return null;
-	if (route?.node !== undefined && route.node !== "local") {
+	if (route?.host !== undefined && route.host !== "local") {
 		throw new Error(
-			`dispatch: fleet profile '${profileName}' pins node '${route.node}', but connection '${connection}' runs Antigravity (agy) on this machine under its owner's sign-in; drop the node pin or bind '${req.agentId}' to a native profile`,
+			`dispatch: fleet profile '${profileName}' pins host '${route.host}', but connection '${connection}' runs Antigravity (agy) on this machine under its owner's sign-in; drop the host pin or bind '${req.agentId}' to a native profile`,
 		);
 	}
 	const model = req.model ?? route?.model ?? settings.connections.find((entry) => entry.id === connection)?.defaultModel;

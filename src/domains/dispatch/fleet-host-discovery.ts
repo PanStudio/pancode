@@ -3,7 +3,7 @@
 import { isIP } from "node:net";
 import { runCommandVector } from "../../core/safe-exec.js";
 
-export interface TailscaleNodeCandidate {
+export interface TailscaleHostCandidate {
 	id: string;
 	name: string;
 	magicDns: string | null;
@@ -13,7 +13,7 @@ export interface TailscaleNodeCandidate {
 }
 
 /** Tailscale reports peers, never SSH access, installed runtimes or project readiness. */
-export async function discoverTailscaleNodes(): Promise<TailscaleNodeCandidate[]> {
+export async function discoverTailscaleHosts(): Promise<TailscaleHostCandidate[]> {
 	const result = await runCommandVector("tailscale", ["status", "--json"], {
 		timeoutMs: 10_000,
 		maxOutputBytes: 1_000_000,
@@ -21,7 +21,7 @@ export async function discoverTailscaleNodes(): Promise<TailscaleNodeCandidate[]
 	if (result.exitCode !== 0) {
 		throw new Error(
 			result.exitCode === null || result.exitCode === 127
-				? "Tailscale CLI is unavailable. Install/sign in to Tailscale if you want discovery, or set up an SSH node with 'fleet nodes setup <id> --host <host>'."
+				? "Tailscale CLI is unavailable. Install/sign in to Tailscale if you want discovery, or set up an SSH host with 'fleet hosts setup <id> --host <host>'."
 				: "Tailscale status failed. Check that its daemon is running and signed in, or add an SSH host directly. Tailscale is optional.",
 		);
 	}

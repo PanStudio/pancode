@@ -493,7 +493,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	[
 		"fleet",
 		async (subArgs) => {
-			if (subArgs[0] === "nodes") return (await import("./fleet-nodes.js")).runFleetNodes(subArgs.slice(1));
+			if (subArgs[0] === "hosts") return (await import("./fleet-hosts.js")).runFleetHosts(subArgs.slice(1));
 			if (subArgs[0] === "land") return (await import("./fleet-land.js")).runFleetLand(subArgs.slice(1));
 			// The group help answers from a leaf, before fleet.js and its domain graph load.
 			const help = (await import("./fleet-help.js")).answerFleetHelp(subArgs);

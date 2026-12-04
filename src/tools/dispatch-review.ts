@@ -238,7 +238,7 @@ export async function runReviewGated(
 					run: builder.receipt.runId,
 					agent: builder.receipt.agentId,
 					role: "builder",
-					node: builder.receipt.node?.id ?? "local",
+					host: builder.receipt.host?.id ?? "local",
 					connection: builder.receipt.connectionId ?? "default",
 					model: builder.receipt.wireModelId ?? "default",
 				});
@@ -308,7 +308,7 @@ export async function runReviewGated(
 					text: normalizedAssistantText(builder.summary),
 				},
 				...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
-				...(review.node !== undefined ? { node: review.node } : {}),
+				...(review.host !== undefined ? { host: review.host } : {}),
 				...(review.model !== undefined ? { model: review.model } : {}),
 				...(review.connection !== undefined ? { connection: review.connection } : {}),
 				...(base.plan !== undefined ? { plan: base.plan } : {}),

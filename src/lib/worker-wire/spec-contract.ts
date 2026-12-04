@@ -68,7 +68,7 @@ import {
  * Version 8 carries parent-approved source rules so worker reads add flow labels.
  * Version 9 carries the session's extension tool hooks (`extensionHooks`); a
  * version 8 worker would run every call unhooked. Only a spec that carries
- * them is version 9, so a node one release behind still serves hook-free
+ * them is version 9, so a host one release behind still serves hook-free
  * dispatch; a worker reads both.
  * Versions 10 and 11 replace allowedTools, readOnly and writeRoots with the sealed capability envelope (`envelope`,
  * fleet M7): the worker reads its tools, write mode and roots from it alone, so an older worker refuses the document.
@@ -98,8 +98,8 @@ export function workerSpecVersionFor(spec: { extensionHooks?: ReadonlyArray<unkn
 /**
  * A worker's refusal of a spec version it does not read, in this release's
  * wording and in the wording of releases before it ("is unsupported"),
- * matched on the lowercased diagnostic. The dispatching session and the node
- * run different builds, so another node may serve the same spec.
+ * matched on the lowercased diagnostic. The dispatching session and the host
+ * run different builds, so another host may serve the same spec.
  */
 export const WORKER_SPEC_VERSION_SKEW = /workerspec version \S+ is (?:unsupported|not one this worker reads)\b/;
 const WORKER_RUNTIME_DESCRIPTOR_VERSION = 2;
@@ -1386,7 +1386,7 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 	const version = spec.specVersion;
 	if (typeof version !== "number" || !WORKER_SPEC_VERSIONS.includes(version)) {
 		throw new Error(
-			`WorkerSpec version ${String(version)} is not one this worker reads (it reads ${WORKER_SPEC_VERSIONS.join(" and ")}). The dispatching session and this node run different PanCode builds; upgrade the older one, or dispatch to another node.`,
+			`WorkerSpec version ${String(version)} is not one this worker reads (it reads ${WORKER_SPEC_VERSIONS.join(" and ")}). The dispatching session and this host run different PanCode builds; upgrade the older one, or dispatch to another host.`,
 		);
 	}
 	if (version === WORKER_SPEC_HOOKLESS_VERSION && spec.extensionHooks !== undefined) {

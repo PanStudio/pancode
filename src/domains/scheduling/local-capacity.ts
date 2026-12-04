@@ -4,12 +4,12 @@
  * The one resolver for `fleet.concurrency`.
  *
  * A numeric setting is the exact worker limit for both the global pool and the
- * local node. `auto` sizes only the local node from host facts: usable CPUs
+ * local host. `auto` sizes only the local host from host facts: usable CPUs
  * (capped by a cgroup CPU quota), available memory, and a cgroup memory limit
  * when one is set, so a job inside a batch allocation or container is not sized
  * from the whole machine. Cgroup headroom counts
  * the working set, not reclaimable page cache. The global pool under
- * `auto` resolves to the upper cap, because SSH nodes carry their own
+ * `auto` resolves to the upper cap, because SSH hosts carry their own
  * `maxWorkers` and a small orchestrator host must not shrink remote work.
  *
  * Memory held by PanCode's own running local workers is added back so the limit
@@ -80,7 +80,7 @@ function workersFor(bytes: number, reserveBytes = OS_MEMORY_RESERVE_BYTES): numb
 }
 
 /**
- * Local node limit for a `fleet.concurrency` setting. `pancodeHeldBytes` is memory
+ * Local host limit for a `fleet.concurrency` setting. `pancodeHeldBytes` is memory
  * PanCode's running local workers held when the facts were sampled; it is added
  * back so admitted workers do not count against their own fleet.
  */
@@ -123,7 +123,7 @@ const REFUSAL_SOURCES: Partial<Record<LocalCapacityBound, string>> = {
 };
 
 /**
- * The limit that binds an `auto` local node, for a capacity refusal, so the model
+ * The limit that binds an `auto` local host, for a capacity refusal, so the model
  * dispatches fewer at once instead of retrying the same fan-out; null when the
  * limit is the configured number or the cap.
  */
@@ -259,7 +259,7 @@ export function observeHostCapacityFacts(probe: HostCapacityProbe = {}): HostCap
 
 export interface LocalCapacitySamplerOptions {
 	observe?: () => HostCapacityFacts;
-	/** PanCode workers currently leased on the local node. */
+	/** PanCode workers currently leased on the local host. */
 	activeLocalWorkers: () => number;
 	monotonicNow?: () => number;
 	intervalMs?: number;

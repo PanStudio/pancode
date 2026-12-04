@@ -2485,7 +2485,7 @@ describe("process isolation admission", () => {
 		match(facts(cloudRuntime({ id: "claude-sdk", kind: "sdk" })) ?? "", /SDK runtime that holds its own credential/u);
 		match(facts(cloudRuntime({ kind: "subprocess" })) ?? "", /CLI peer/u);
 		match(facts(cloudRuntime({ auth: "claude-cli" })) ?? "", /CLI peer/u);
-		match(facts(cloudRuntime(), { localPlacement: false }) ?? "", /fleet node/u);
+		match(facts(cloudRuntime(), { localPlacement: false }) ?? "", /fleet host/u);
 		match(facts(cloudRuntime({ tier: "local-native" })) ?? "", /residency control/u);
 		match(facts(cloudRuntime({}, "google-generative-ai")) ?? "", /speaks google-generative-ai/u);
 		match(facts(cloudRuntime({ auth: "none" })) ?? "", /needs no credential/u);

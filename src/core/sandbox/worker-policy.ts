@@ -136,7 +136,7 @@ export interface WorkerSandboxReceipt {
 	backend: SandboxBackend | null;
 	/**
 	 * Availability of the OS sandbox where the worker runs (this host's probe for a local worker,
-	 * the node's recorded probe for an SSH worker). Null when the mode is off.
+	 * the host's recorded probe for an SSH worker). Null when the mode is off.
 	 */
 	available: boolean | null;
 	reason?: string;

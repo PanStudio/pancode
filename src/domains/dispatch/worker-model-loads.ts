@@ -17,20 +17,20 @@ import { isLoopbackUrl } from "../../core/project-connection-urls.js";
 import { adoptWorkerLoadedModel } from "../../engine/apis/residency.js";
 import type { WorkerModelLoad } from "../../lib/worker-wire/protocol.js";
 import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index.js";
-import type { RunNodeIdentity } from "./types.js";
+import type { RunHostIdentity } from "./types.js";
 
 export interface WorkerModelLoadRoute {
 	connection: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
-	node: RunNodeIdentity;
+	host: RunHostIdentity;
 }
 
 /**
  * Adopt one worker report for the route the orchestrator admitted. Returns
  * false, adopting nothing, when the report names another connection or model than
  * the admitted route, or when this process cannot reach the server the worker
- * loaded on: a loopback URL on a remote fleet node resolves to that node, not
+ * loaded on: a loopback URL on a remote fleet host resolves to that host, not
  * to this host.
  */
 export function adoptWorkerModelLoad(load: WorkerModelLoad, route: WorkerModelLoadRoute): boolean {
@@ -45,7 +45,7 @@ export function adoptWorkerModelLoad(load: WorkerModelLoad, route: WorkerModelLo
 		return false;
 	}
 	if (!baseUrl) return false;
-	if (route.node.kind !== "local" && isLoopbackUrl(baseUrl)) return false;
+	if (route.host.kind !== "local" && isLoopbackUrl(baseUrl)) return false;
 	return adoptWorkerLoadedModel(
 		{ runtimeId: route.runtime.id, baseUrl, headers },
 		{ modelId: load.modelId, aliasIds: [...load.aliasIds] },

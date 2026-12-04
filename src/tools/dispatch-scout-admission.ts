@@ -177,7 +177,7 @@ export function prepareScoutContinuation(input: {
 					? {
 							connection: input.source.run.facts.route.connectionId,
 							model: input.source.run.facts.route.wireModelId,
-							node: input.source.run.facts.node?.id ?? "local",
+							host: input.source.run.facts.host?.id ?? "local",
 						}
 					: {}),
 			},
@@ -257,9 +257,9 @@ export function prepareScoutContinuation(input: {
 			task: step.task,
 			connection: proposal.resolution.connectionId,
 			model: proposal.resolution.wireModelId,
-			node: proposal.resolution.node.id,
-			nodeKind: proposal.resolution.node.kind,
-			...(proposal.resolution.node.host === undefined ? {} : { nodeHost: proposal.resolution.node.host }),
+			host: proposal.resolution.host.id,
+			hostKind: proposal.resolution.host.kind,
+			...(proposal.resolution.host.host === undefined ? {} : { sshHost: proposal.resolution.host.host }),
 			routingIntent: { ...proposal.routingIntent, maxCostUsd: explicitCostCeiling, deadlineMs, failover: "none" },
 			failover: "none",
 			routeApproval: null,

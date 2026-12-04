@@ -481,7 +481,7 @@ export function runTimeline(runId: string, source: JournalSource, options: ReadO
 						connectionId: record.data.executed.connectionId,
 						modelId: record.data.executed.modelId,
 						runtimeId: record.data.executed.runtimeId,
-						nodeId: record.data.executed.nodeId,
+						hostId: record.data.executed.hostId,
 					},
 					differs: record.data.verdict.differs,
 					executedAdmissible: record.data.verdict.executedAdmissible,

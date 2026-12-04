@@ -3,7 +3,7 @@
 /**
  * Admission checks that a run's runtime can honor what its request and permit ask for: main-agent grants,
  * permission mode, write roots, deny lists, tool and schema support, protected artifacts, flow handoffs and
- * planned node identity, plus the limitations each runtime declares.
+ * planned host identity, plus the limitations each runtime declares.
  */
 
 import {
@@ -20,7 +20,7 @@ import { mainGrantsUnavailable, type WorkerPermit } from "../safety/worker-permi
 import type { ResolvedConnection } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import { envelopeToolNames, type WorkerEnvelope, waivedRequirements } from "./envelope.js";
-import type { RunKind, RunNodeIdentity } from "./types.js";
+import type { RunHostIdentity, RunKind } from "./types.js";
 import type { WorkerPermissionMode } from "./worker-dynamic-prompt.js";
 
 export function runtimeLimitations(runtimeKind: RunKind, runtimeId: string): string[] {
@@ -62,15 +62,15 @@ export function assertMainGrantRoutable(
 	req: DispatchRequest,
 	runtime: RuntimeDescriptor,
 	permit: WorkerPermit,
-	node?: RunNodeIdentity | null,
+	host?: RunHostIdentity | null,
 ): void {
 	if (!mainGrantsUnavailable(permit.allowance)) return;
 	const route = req.mainGrantRoute;
 	const why =
 		runtime.kind !== "http"
 			? `runtime '${runtime.id}' has no live grant path; claude-sdk, ACP and subprocess workers cannot park an ask for the main agent yet`
-			: node !== undefined && node !== null && node.kind !== "local"
-				? `node '${node.id}' is remote, and remote workers cannot receive a bound grant yet`
+			: host !== undefined && host !== null && host.kind !== "local"
+				? `host '${host.id}' is remote, and remote workers cannot receive a bound grant yet`
 				: route?.kind === "refused"
 					? `this dispatch cannot yield to the main agent: ${route.reason}`
 					: req.ownerSessionId === undefined || req.ownerSessionId === null
@@ -181,13 +181,13 @@ export function assertFlowHandoffMediated(path: string, restrictions: FlowRestri
 	if (refusal !== null) throw new Error(refusal);
 }
 
-export function assertPlannedNodeIdentity(req: DispatchRequest, actual: RunNodeIdentity): void {
-	const planned = req.plannedNode;
+export function assertPlannedHostIdentity(req: DispatchRequest, actual: RunHostIdentity): void {
+	const planned = req.plannedHost;
 	if (planned === undefined) return;
 	if (planned.id === actual.id && planned.kind === actual.kind && (planned.host ?? null) === (actual.host ?? null))
 		return;
 	throw new Error(
-		`dispatch: approved node identity drifted: planned ${planned.id}/${planned.kind}/${planned.host ?? "-"}, resolved ${actual.id}/${actual.kind}/${actual.host ?? "-"}`,
+		`dispatch: approved host identity drifted: planned ${planned.id}/${planned.kind}/${planned.host ?? "-"}, resolved ${actual.id}/${actual.kind}/${actual.host ?? "-"}`,
 	);
 }
 

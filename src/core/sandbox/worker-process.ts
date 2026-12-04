@@ -60,7 +60,7 @@ let socketFallbackReported = false;
 /**
  * Install this worker's sandbox policy and the host's word on whether it confines the worker's writes, which the
  * envelope sealed (`sandbox.confinesWrites`, fleet M7). The worker never re-derives that fact; a spec that expects a
- * backend this node lacks is refused before any command runs.
+ * backend this host lacks is refused before any command runs.
  */
 export function configureWorkerProcessSandbox(spec: WorkerSandboxSpec | undefined, confinesWrites = false): void {
 	active = spec ?? null;

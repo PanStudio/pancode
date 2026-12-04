@@ -53,7 +53,7 @@
 				"host": "<host>",
 				"user": "<user>"
 			},
-			"node": {
+			"host": {
 				"id": "local",
 				"kind": "local"
 			},
@@ -602,7 +602,7 @@
 					"connectionId": "default",
 					"modelId": "gpt-4o",
 					"runtimeId": "openai",
-					"nodeId": "local",
+					"hostId": "local",
 					"thinkingLevel": "off",
 					"toolSignature": "<sha256>",
 					"promptCompositionHash": "<sha256>",
@@ -639,7 +639,7 @@
 							"connectionId": "default",
 							"modelId": "gpt-4o",
 							"runtimeId": "openai",
-							"nodeId": "local",
+							"hostId": "local",
 							"thinkingLevel": "off",
 							"toolSignature": "<sha256>",
 							"promptCompositionHash": "<sha256>",
@@ -706,7 +706,7 @@
 										"connectionId": "default",
 										"modelId": "gpt-4o",
 										"runtimeId": "openai",
-										"nodeId": "local",
+										"hostId": "local",
 										"thinkingLevel": "off",
 										"toolSignature": "<sha256>",
 										"promptCompositionHash": "<sha256>",
@@ -740,7 +740,7 @@
 					"connectionId": "default",
 					"modelId": "gpt-4o",
 					"runtimeId": "openai",
-					"nodeId": "local",
+					"hostId": "local",
 					"thinkingLevel": "off",
 					"toolSignature": "<sha256>",
 					"promptCompositionHash": "<sha256>",
@@ -980,7 +980,7 @@
 				"host": "<host>",
 				"user": "<user>"
 			},
-			"node": {
+			"host": {
 				"id": "local",
 				"kind": "local"
 			},
@@ -1628,7 +1628,7 @@
 				"host": "<host>",
 				"user": "<user>"
 			},
-			"node": {
+			"host": {
 				"id": "local",
 				"kind": "local"
 			},
@@ -2016,7 +2016,7 @@
 				"host": "<host>",
 				"user": "<user>"
 			},
-			"node": {
+			"host": {
 				"id": "local",
 				"kind": "local"
 			},
@@ -2481,7 +2481,7 @@
 					"connectionId": "delegation:golden-peer",
 					"modelId": "golden-peer",
 					"runtimeId": "acp",
-					"nodeId": "local",
+					"hostId": "local",
 					"toolSignature": "acp:unobservable",
 					"promptCompositionHash": "<sha256>",
 					"endpointIdentityHash": "<sha256>",
@@ -2498,7 +2498,7 @@
 							"connectionId": "delegation:golden-peer",
 							"modelId": "golden-peer",
 							"runtimeId": "acp",
-							"nodeId": "local",
+							"hostId": "local",
 							"toolSignature": "acp:unobservable",
 							"promptCompositionHash": "<sha256>",
 							"endpointIdentityHash": "<sha256>",
@@ -2579,7 +2579,7 @@
 										"connectionId": "delegation:golden-peer",
 										"modelId": "golden-peer",
 										"runtimeId": "acp",
-										"nodeId": "local",
+										"hostId": "local",
 										"toolSignature": "acp:unobservable",
 										"promptCompositionHash": "<sha256>",
 										"endpointIdentityHash": "<sha256>",
@@ -2610,7 +2610,7 @@
 					"connectionId": "delegation:golden-peer",
 					"modelId": "golden-peer",
 					"runtimeId": "acp",
-					"nodeId": "local",
+					"hostId": "local",
 					"toolSignature": "acp:unobservable",
 					"promptCompositionHash": "<sha256>",
 					"endpointIdentityHash": "<sha256>",
@@ -2840,7 +2840,7 @@
 				"host": "<host>",
 				"user": "<user>"
 			},
-			"node": {
+			"host": {
 				"id": "local",
 				"kind": "local"
 			},
@@ -3424,7 +3424,7 @@
 				"host": "<host>",
 				"user": "<user>"
 			},
-			"node": {
+			"host": {
 				"id": "local",
 				"kind": "local"
 			},

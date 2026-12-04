@@ -1263,7 +1263,7 @@ describe("dispatch member controls", () => {
 		});
 	}
 
-	it("fails a pinned dispatch at once when its node does not read the spec version", async (context) => {
+	it("fails a pinned dispatch at once when its host does not read the spec version", async (context) => {
 		const timers = holdRetries(context);
 		const f = await fixture(2);
 		const scheduled = deferred<"retry">();
@@ -1277,7 +1277,7 @@ describe("dispatch member controls", () => {
 				"[worker] fatal: WorkerSpec version 9 is unsupported (expected version 8). Re-dispatch the request to generate a valid attested, budget-bearing worker specification.",
 		});
 		const settled = await Promise.race([handle.finalPromise, scheduled.promise]);
-		ok(settled !== "retry", "a pinned node that cannot read the spec must not be retried");
+		ok(settled !== "retry", "a pinned host that cannot read the spec must not be retried");
 		strictEqual(settled.outcome, "failed");
 		strictEqual(timers.callbacks.size, 0);
 		strictEqual(f.workers.length, 1);

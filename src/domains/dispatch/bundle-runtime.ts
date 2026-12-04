@@ -96,15 +96,15 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 	const projectContext = context.getContract("context");
 	const spawnWorker = options?.spawnWorker ?? spawnNativeWorker;
 	const fleetRegistry = scheduling.fleet;
-	const resolveNode =
-		options?.resolveNode ??
+	const resolveHost =
+		options?.resolveHost ??
 		createFleetPlacementResolver({
 			getSettings: getEffectiveSettings,
 			getSessionId: options?.getSessionId,
 			fleet: fleetRegistry,
 		});
-	const previewNode =
-		options?.previewNode ??
+	const previewHost =
+		options?.previewHost ??
 		createFleetPlacementPreviewResolver({
 			getSettings: getEffectiveSettings,
 			getSessionId: options?.getSessionId,
@@ -210,13 +210,13 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		middleware,
 		monotonicNow,
 		now,
-		previewNode,
+		previewHost,
 		projectContext,
 		prompts,
 		providers,
 		recordConnectionOutcome,
 		recordingJournal,
-		resolveNode,
+		resolveHost,
 		routeObserver,
 		safety,
 		scheduling,

@@ -90,7 +90,7 @@ describe("D2 detached batches on the agent ledger", () => {
 				run: "run-1",
 				agent: "scout",
 				role: "worker",
-				node: "local",
+				host: "local",
 				route: { connection: "openai-codex", model: "gpt-6-luna" },
 				capabilities: SUBPROCESS_MEMBER_CAPABILITIES,
 			});

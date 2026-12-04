@@ -27,7 +27,7 @@ import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { isDispatchIntent, normalizeDispatchIntent } from "../../src/domains/dispatch/intent.js";
 import { resolveDispatchPathScope } from "../../src/domains/dispatch/path-scope.js";
-import type { RunNodeIdentity } from "../../src/domains/dispatch/types.js";
+import type { RunHostIdentity } from "../../src/domains/dispatch/types.js";
 import {
 	confineGrantOnlyWriters,
 	overlappingWriteRootsWarning,
@@ -94,8 +94,8 @@ async function sharedProject(root: string, id: string): Promise<string> {
 	return project;
 }
 
-const SSH_NODE: RunNodeIdentity = { id: "gpu", kind: "ssh", host: "gpu.example" };
-const SSH_NODE_SANDBOX = { available: true, backend: "bwrap" as const, reason: null, network: null };
+const SSH_HOST: RunHostIdentity = { id: "gpu", kind: "ssh", host: "gpu.example" };
+const SSH_HOST_SANDBOX = { available: true, backend: "bwrap" as const, reason: null, network: null };
 
 describe("store tag grants", () => {
 	it("a worker scope holding granted tag directories stays a subset of the workspace scope", () =>
@@ -284,8 +284,8 @@ describe("store tag grants", () => {
 		}));
 });
 
-/** What the receiving node checks, run with the node's own roots in place. */
-async function verifyOnNode(shared: string, grant: SharedStoreGrant, mounted: string): Promise<void> {
+/** What the receiving host checks, run with the host's own roots in place. */
+async function verifyOnHost(shared: string, grant: SharedStoreGrant, mounted: string): Promise<void> {
 	const dirs = await verifySharedStoreGrant(shared, grant);
 	ok(dirs.length === 2 && dirs.every((dir) => dir.startsWith(`${mounted}/`)), JSON.stringify(dirs));
 	await rejects(verifySharedStoreGrant(shared, { ...grant, projectKey: "0000000000000000" }), /project id/u);
@@ -297,7 +297,7 @@ async function verifyOnNode(shared: string, grant: SharedStoreGrant, mounted: st
 	};
 	await rejects(
 		verifySharedStoreGrant(shared, foreign),
-		new RegExp(`root default id ${unknown} not found on this node`, "u"),
+		new RegExp(`root default id ${unknown} not found on this host`, "u"),
 	);
 	const elsewhere: SharedStoreGrant = {
 		...grant,
@@ -308,24 +308,24 @@ async function verifyOnNode(shared: string, grant: SharedStoreGrant, mounted: st
 	await rejects(verifySharedStoreGrant(shared, elsewhere), /tag results resolves elsewhere/u);
 }
 
-// Constructed: scratch checkouts with tracked settings, an SSH node identity and the node's root under a second path.
-describe("store grants to SSH nodes", () => {
-	it("preview refuses tags for an SSH node without store.projectId, naming it, and admits them with one", () =>
+// Constructed: scratch checkouts with tracked settings, an SSH host identity and the host's root under a second path.
+describe("store grants to SSH hosts", () => {
+	it("preview refuses tags for an SSH host without store.projectId, naming it, and admits them with one", () =>
 		withWorkspace(async (root) => {
 			await (await openStoreBackend(root)).getOrCreateTag("results");
 			const shared = await sharedProject(root, "preview-proof");
 			const bundle = makeDispatchBundle(dispatchStubContext(), {
-				previewNode: () => ({ node: SSH_NODE, sandbox: SSH_NODE_SANDBOX }),
+				previewHost: () => ({ host: SSH_HOST, sandbox: SSH_HOST_SANDBOX }),
 			});
 			await bundle.extension.start();
 			try {
 				const preview = bundle.contract.preview;
 				ok(preview);
 				const writer = { agentId: "coder", task: "t", executionRole: "builder" as const, storeTags: ["results"] };
-				throws(() => preview({ ...writer, cwd: root }), /node 'gpu' is remote.*store\.projectId/u);
+				throws(() => preview({ ...writer, cwd: root }), /host 'gpu' is remote.*store\.projectId/u);
 				const admitted = preview({ ...writer, cwd: shared });
 				ok(
-					admitted.checkedAtRun?.some((line) => /checked at run and by the node/u.test(line)),
+					admitted.checkedAtRun?.some((line) => /checked at run and by the host/u.test(line)),
 					JSON.stringify(admitted.checkedAtRun),
 				);
 			} finally {
@@ -337,8 +337,8 @@ describe("store grants to SSH nodes", () => {
 		withWorkspace(async (root) => {
 			const shared = await sharedProject(root, "run-proof");
 			const bundle = makeDispatchBundle(dispatchStubContext(), {
-				previewNode: () => ({ node: SSH_NODE, sandbox: SSH_NODE_SANDBOX }),
-				resolveNode: () => ({ node: SSH_NODE, sandbox: SSH_NODE_SANDBOX }),
+				previewHost: () => ({ host: SSH_HOST, sandbox: SSH_HOST_SANDBOX }),
+				resolveHost: () => ({ host: SSH_HOST, sandbox: SSH_HOST_SANDBOX }),
 				spawnWorker: () => {
 					throw new Error("fixture launch reached");
 				},
@@ -378,19 +378,19 @@ describe("store grants to SSH nodes", () => {
 			strictEqual(grant.projectKey, key);
 		}));
 
-	it("the node refuses a wrong project key, an unknown root id and a tag that resolves elsewhere, and admits its root at another path", () =>
+	it("the host refuses a wrong project key, an unknown root id and a tag that resolves elsewhere, and admits its root at another path", () =>
 		withWorkspace(async (root) => {
-			const shared = await sharedProject(root, "node-proof");
+			const shared = await sharedProject(root, "host-proof");
 			const grant = await prepareSharedStoreGrant(shared, ["results"], () => "unverified", "gpu");
-			// The node mounts the same root at another path and names it differently; its settings are its own.
-			const mounted = join(root, "..", "node-mount");
+			// The host mounts the same root at another path and names it differently; its settings are its own.
+			const mounted = join(root, "..", "host-mount");
 			symlinkSync(storeRoot(), mounted);
 			provideStoreSettings(() => ({
 				roots: [{ name: "shared", path: mounted, durable: true, purge: null }],
 				placement: { byTag: {}, byClass: {} },
 			}));
 			try {
-				await verifyOnNode(shared, grant, mounted);
+				await verifyOnHost(shared, grant, mounted);
 			} finally {
 				provideStoreSettings(() => {
 					const { roots, placement } = validateSettingsFile().settings.store;

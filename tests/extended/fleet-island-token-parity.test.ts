@@ -29,7 +29,7 @@ test("the island's input counts cache reads, so ↑ plus ↓ is the card's proce
 			startedAt: new Date().toISOString(),
 			elapsedMs: 55_000,
 			spend: unobservedRunUsageFacts(),
-			node: null,
+			host: null,
 		} as DispatchSnapshot["running"][number],
 	];
 	const projection = createTelemetryProjection(bus, {

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Doctor fleet preflight: durable per-node eligibility evidence.
+ * Doctor fleet preflight: durable per-host eligibility evidence.
  *
- * A remote node is dispatch-eligible for a project only after one preflight
- * pass proved, over the node's real SSH channel: reachability, a
+ * A remote host is dispatch-eligible for a project only after one preflight
+ * pass proved, over the host's real SSH channel: reachability, a
  * version-matched pancode on the remote invocation path, path parity for the
  * project root (shared storage or a matching clean checkout), and a writable remote state
  * dir. Results persist under the state dir so `pancode doctor` (a separate
@@ -33,16 +33,17 @@ import {
 	WORKER_SPEC_VERSIONS,
 } from "../../lib/worker-wire/spec-contract.js";
 import type { FleetProjectVerification } from "./fleet-project-verification.js";
-import {
-	evaluateRouteFacts,
-	type FactState,
-	type NodeConnectionFact,
-	type NodeResourceFact,
-	type RouteFactEvaluationOptions,
-	type RouteFactRequirement,
-	type RouteFactVerdict,
+import type {
+	FactState,
+	HostConnectionFact,
+	HostResourceFact,
+	RouteFactEvaluationOptions,
+	RouteFactRequirement,
+	RouteFactVerdict,
 } from "./route-facts.js";
-import { buildSshArgs, type SshNodeEndpoint } from "./transport.js";
+import { evaluateRouteFacts } from "./route-facts.js";
+import type { SshHostEndpoint } from "./transport.js";
+import { buildSshArgs } from "./transport.js";
 
 export interface FleetPreflightChecks {
 	reachable: boolean;
@@ -52,7 +53,7 @@ export interface FleetPreflightChecks {
 	stateDirWritable: boolean;
 }
 
-/** Connections to probe from the node, resolved from settings by the caller. */
+/** Connections to probe from the host, resolved from settings by the caller. */
 export interface FleetPreflightConnection {
 	id: string;
 	url?: string;
@@ -65,7 +66,7 @@ export interface FleetPreflightConnection {
 
 /**
  * Which build of PanCode a machine runs. Two builds of one `-dev` version share a
- * version string, so the package version alone cannot prove a node runs the
+ * version string, so the package version alone cannot prove a host runs the
  * code this client would send it.
  */
 export interface FleetBuildIdentity {
@@ -77,22 +78,22 @@ export interface FleetBuildIdentity {
 }
 
 /**
- * The OS sandbox the node's own worker would start, as its `pancode version --sandbox` reported it. Dispatch seals
+ * The OS sandbox the host's own worker would start, as its `pancode version --sandbox` reported it. Dispatch seals
  * a remote worker's envelope backend from this, as it does from the local probe for a local worker.
  */
-export interface FleetNodeSandbox {
+export interface FleetHostSandbox {
 	available: boolean;
 	backend: SandboxBackend | null;
-	/** Why the node has no sandbox, or a caveat when it has one. */
+	/** Why the host has no sandbox, or a caveat when it has one. */
 	reason: string | null;
-	/** Null when the node's bubblewrap can also isolate the network, which a network-off command needs; else why not. */
+	/** Null when the host's bubblewrap can also isolate the network, which a network-off command needs; else why not. */
 	network: string | null;
-	/** The node's bubblewrap runs without its seccomp baseline, and why; `required` refuses such a node. */
+	/** The host's bubblewrap runs without its seccomp baseline, and why; `required` refuses such a host. */
 	degraded?: string;
 }
 
 export interface FleetPreflightRecord {
-	nodeId: string;
+	hostId: string;
 	connectionHash?: string;
 	project?: FleetProjectVerification;
 	host: string;
@@ -106,31 +107,31 @@ export interface FleetPreflightRecord {
 	localBuild?: FleetBuildIdentity;
 	remoteBuild?: FleetBuildIdentity | null;
 	/**
-	 * Salted hash of the node's machine id; null when the node did not report one.
-	 * Two node entries for one machine would double its worker capacity.
+	 * Salted hash of the host's machine id; null when the host did not report one.
+	 * Two host entries for one machine would double its worker capacity.
 	 */
 	machine?: string | null;
 	/** Worker spec versions this install wrote at check time; a different set invalidates the record. */
 	localWorkerSpecs?: number[];
 	/**
-	 * Spec versions the node's worker reported reading; null when it did not
+	 * Spec versions the host's worker reported reading; null when it did not
 	 * report them, which counts as reading the hook-free version only.
 	 */
 	remoteWorkerSpecs?: number[] | null;
 	detail: string | null;
-	/** What a passing node cannot run, such as hooked dispatches on a build that predates the spec report. */
+	/** What a passing host cannot run, such as hooked dispatches on a build that predates the spec report. */
 	note?: string;
 	checks: FleetPreflightChecks;
 	/**
-	 * Per-connection facts observed from this node. A `localhost` endpoint means a
-	 * different machine on every node, so these are the only endpoint facts that
-	 * may decide whether this node can serve that connection.
+	 * Per-connection facts observed from this host. A `localhost` endpoint means a
+	 * different machine on every host, so these are the only endpoint facts that
+	 * may decide whether this host can serve that connection.
 	 */
-	connections: NodeConnectionFact[];
-	/** Bounded resource facts for this node; unknown values stay null. */
-	resources: NodeResourceFact | null;
-	/** The node's OS sandbox; null when the node was not reached. */
-	sandbox: FleetNodeSandbox | null;
+	connections: HostConnectionFact[];
+	/** Bounded resource facts for this host; unknown values stay null. */
+	resources: HostResourceFact | null;
+	/** The host's OS sandbox; null when the host was not reached. */
+	sandbox: FleetHostSandbox | null;
 }
 
 interface FleetPreflightStoreFile {
@@ -144,6 +145,7 @@ function storePath(): string {
 
 function hasValidConnectionFacts(record: unknown): record is FleetPreflightRecord {
 	if (typeof record !== "object" || record === null) return false;
+	if (typeof (record as { hostId?: unknown }).hostId !== "string") return false;
 	const connections = (record as { connections?: unknown }).connections;
 	return (
 		Array.isArray(connections) &&
@@ -171,15 +173,15 @@ export function readFleetPreflightRecords(): FleetPreflightRecord[] {
 }
 
 /**
- * Upsert records keyed by (nodeId, projectRoot). `nodes test --record` and `doctor --fix`
+ * Upsert records keyed by (hostId, projectRoot). `hosts test --record` and `doctor --fix`
  * write: plain doctor stays observation-only, and dispatch admission fails
- * closed on a node that has no stored passing record.
+ * closed on a host that has no stored passing record.
  */
 export function recordFleetPreflight(records: ReadonlyArray<FleetPreflightRecord>): void {
 	withStateFileLockSync(storePath(), () => {
 		const merged = new Map<string, FleetPreflightRecord>();
 		for (const record of [...readFleetPreflightRecords(), ...records]) {
-			merged.set(`${record.nodeId}\0${record.projectRoot}`, record);
+			merged.set(`${record.hostId}\0${record.projectRoot}`, record);
 		}
 		const file: FleetPreflightStoreFile = { version: 6, records: [...merged.values()] };
 		safeResourceWrite(storePath(), JSON.stringify(file, null, 2), { mode: 0o600 });
@@ -189,15 +191,15 @@ export function recordFleetPreflight(records: ReadonlyArray<FleetPreflightRecord
 /** A day bounds stale access/runtime evidence while keeping explicit checks practical. */
 export const FLEET_PREFLIGHT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-export function fleetConnectionHash(node: SshNodeEndpoint): string {
+export function fleetConnectionHash(host: SshHostEndpoint): string {
 	return sha256Hex(
 		JSON.stringify({
-			host: node.host,
-			user: node.user ?? null,
-			port: node.port ?? null,
-			identityFile: node.identityFile ?? null,
-			pancodeEntry: node.pancodeEntry ?? "pancode worker",
-			pancodeVersionCommand: node.pancodeVersionCommand ?? null,
+			host: host.host,
+			user: host.user ?? null,
+			port: host.port ?? null,
+			identityFile: host.identityFile ?? null,
+			pancodeEntry: host.pancodeEntry ?? "pancode worker",
+			pancodeVersionCommand: host.pancodeVersionCommand ?? null,
 			clientVersion: readPancodeVersion(),
 		}),
 	);
@@ -214,25 +216,25 @@ export interface FleetPreflightVerdict {
  * that names the fix.
  */
 export function fleetPreflightVerdict(
-	node: SshNodeEndpoint,
+	host: SshHostEndpoint,
 	projectRoot: string,
 	records: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
 ): FleetPreflightVerdict {
 	const deny = (reason: string): FleetPreflightVerdict => ({ ok: false, reason });
-	const record = records.find((entry) => entry.nodeId === node.id && entry.projectRoot === projectRoot);
+	const record = records.find((entry) => entry.hostId === host.id && entry.projectRoot === projectRoot);
 	if (!record)
-		return deny(`node '${node.id}' has not passed the fleet preflight for ${projectRoot}; run 'pancode doctor --fix'`);
-	if (record.host !== node.host)
+		return deny(`host '${host.id}' has not passed the fleet preflight for ${projectRoot}; run 'pancode doctor --fix'`);
+	if (record.host !== host.host)
 		return deny(
-			`node '${node.id}' preflight was recorded for host '${record.host}' but the node now points at '${node.host}'; run 'pancode doctor --fix'`,
+			`host '${host.id}' preflight was recorded for host '${record.host}' but the host now points at '${host.host}'; run 'pancode doctor --fix'`,
 		);
 	if (record.localWorkerSpecs?.join(" ") !== WORKER_SPEC_VERSIONS.join(" "))
 		return deny(
-			`node '${node.id}' preflight predates this build's worker spec versions (${WORKER_SPEC_VERSIONS.join(", ")}); run 'pancode doctor --fix'`,
+			`host '${host.id}' preflight predates this build's worker spec versions (${WORKER_SPEC_VERSIONS.join(", ")}); run 'pancode doctor --fix'`,
 		);
 	if (record.localVersion !== readPancodeVersion())
 		return deny(
-			`node '${node.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${readPancodeVersion()}); run 'pancode fleet nodes setup ${node.id} --yes'`,
+			`host '${host.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${readPancodeVersion()}); run 'pancode fleet hosts setup ${host.id} --yes'`,
 		);
 	if (
 		isDevVersion(record.localVersion) &&
@@ -240,34 +242,34 @@ export function fleetPreflightVerdict(
 		sameFleetBuild(record.localBuild, localFleetBuild()) === false
 	)
 		return deny(
-			`node '${node.id}' preflight predates a local rebuild of ${record.localVersion}; run 'pancode fleet nodes setup ${node.id} --yes'`,
+			`host '${host.id}' preflight predates a local rebuild of ${record.localVersion}; run 'pancode fleet hosts setup ${host.id} --yes'`,
 		);
-	if (record.connectionHash !== fleetConnectionHash(node))
+	if (record.connectionHash !== fleetConnectionHash(host))
 		return deny(
-			`node '${node.id}' connection or worker entry changed; run 'pancode fleet nodes test ${node.id} --record'`,
+			`host '${host.id}' connection or worker entry changed; run 'pancode fleet hosts test ${host.id} --record'`,
 		);
 	const age = Date.now() - Date.parse(record.checkedAt);
 	if (!Number.isFinite(age) || age < 0 || age > FLEET_PREFLIGHT_MAX_AGE_MS)
 		return deny(
-			`node '${node.id}' preflight expired (checks last one day); run 'pancode fleet nodes test ${node.id} --record'`,
+			`host '${host.id}' preflight expired (checks last one day); run 'pancode fleet hosts test ${host.id} --record'`,
 		);
 	if (!record.ok)
-		return deny(`node '${node.id}' failed its last fleet preflight: ${record.detail ?? "see pancode doctor"}`);
+		return deny(`host '${host.id}' failed its last fleet preflight: ${record.detail ?? "see pancode doctor"}`);
 	return { ok: true, reason: null };
 }
 
 /**
- * Route-admission view of the stored node-local facts. Every fact is keyed by
- * the node that observed it, so a requirement for node B is never satisfied by
- * evidence node A produced.
+ * Route-admission view of the stored host-local facts. Every fact is keyed by
+ * the host that observed it, so a requirement for host B is never satisfied by
+ * evidence host A produced.
  */
 export function routeFactVerdict(
 	requirement: RouteFactRequirement,
 	records: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
 	options?: RouteFactEvaluationOptions,
 ): RouteFactVerdict {
-	const connections: NodeConnectionFact[] = [];
-	const resources: NodeResourceFact[] = [];
+	const connections: HostConnectionFact[] = [];
+	const resources: HostResourceFact[] = [];
 	for (const record of records) {
 		connections.push(...record.connections);
 		if (record.resources !== null) resources.push(record.resources);
@@ -275,19 +277,19 @@ export function routeFactVerdict(
 	return evaluateRouteFacts(connections, resources, requirement, options);
 }
 
-/** The sandbox the placed node recorded for this project, or null when it has no record. */
-export function fleetNodeSandbox(
-	nodeId: string,
+/** The sandbox the placed host recorded for this project, or null when it has no record. */
+export function fleetHostSandbox(
+	hostId: string,
 	projectRoot: string,
 	records: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
-): FleetNodeSandbox | null {
-	return records.find((entry) => entry.nodeId === nodeId && entry.projectRoot === projectRoot)?.sandbox ?? null;
+): FleetHostSandbox | null {
+	return records.find((entry) => entry.hostId === hostId && entry.projectRoot === projectRoot)?.sandbox ?? null;
 }
 
-/** The node's sandbox as an availability answer, the shape the prompt line and the receipt read for a local worker. */
-export function fleetNodeSandboxAvailability(sandbox: FleetNodeSandbox | null, network = false): SandboxAvailability {
+/** The host's sandbox as an availability answer, the shape the prompt line and the receipt read for a local worker. */
+export function fleetHostSandboxAvailability(sandbox: FleetHostSandbox | null, network = false): SandboxAvailability {
 	if (sandbox === null)
-		return { available: false, backend: null, executable: null, reason: "the node has no recorded sandbox check" };
+		return { available: false, backend: null, executable: null, reason: "the host has no recorded sandbox check" };
 	const available = sandbox.available && sandbox.backend !== null;
 	if (available && !network && sandbox.network !== null) {
 		return { available: false, backend: null, executable: null, reason: sandbox.network };
@@ -301,8 +303,8 @@ export function fleetNodeSandboxAvailability(sandbox: FleetNodeSandbox | null, n
 	};
 }
 
-/** `sandbox=bwrap`, or `sandbox=none (why)`, for node reports. */
-export function fleetNodeSandboxSummary(sandbox: FleetNodeSandbox | null): string {
+/** `sandbox=bwrap`, or `sandbox=none (why)`, for host reports. */
+export function fleetHostSandboxSummary(sandbox: FleetHostSandbox | null): string {
 	if (sandbox === null) return "sandbox=unknown";
 	if (!sandbox.available || sandbox.backend === null) return `sandbox=none (${sandbox.reason ?? "no backend"})`;
 	const caveats = [
@@ -312,7 +314,7 @@ export function fleetNodeSandboxSummary(sandbox: FleetNodeSandbox | null): strin
 	return `sandbox=${sandbox.backend}${caveats.length > 0 ? ` (${caveats.join("; ")})` : ""}`;
 }
 
-/** The build this client would install on a node: the completed build on disk. */
+/** The build this client would install on a host: the completed build on disk. */
 function localFleetBuild(): FleetBuildIdentity {
 	const provenance = readBuildProvenance();
 	return { id: installedBuildId(), commit: provenance?.commit ?? null, dirty: provenance?.dirty ?? false };
@@ -337,7 +339,7 @@ function lineValue(lines: ReadonlyArray<string>, prefix: string): string | null 
 }
 
 let localMachine: string | null | undefined;
-/** This client's own fingerprint, so a node that is this machine is named as such. */
+/** This client's own fingerprint, so a host that is this machine is named as such. */
 function localMachineFingerprint(): string | null {
 	if (localMachine === undefined) localMachine = observeMachineFingerprintSync();
 	return localMachine;
@@ -349,21 +351,21 @@ const PREFLIGHT_MARKER = "pancode-preflight/1";
  * The CLI the worker invocation resolves to: the entry without its trailing `worker` subcommand. Null for a custom
  * entry, which has no CLI to ask.
  */
-function pancodeEntryCliBase(node: SshNodeEndpoint): string | null {
+function pancodeEntryCliBase(host: SshHostEndpoint): string | null {
 	const entry =
-		node.pancodeEntry !== undefined && node.pancodeEntry.trim().length > 0 ? node.pancodeEntry.trim() : "pancode worker";
+		host.pancodeEntry !== undefined && host.pancodeEntry.trim().length > 0 ? host.pancodeEntry.trim() : "pancode worker";
 	return entry.endsWith(" worker") ? entry.slice(0, -" worker".length) : null;
 }
 
 /**
  * One remote probe script, one SSH round trip. Marker lines keep parsing
  * order-independent and tolerant of login-shell noise. XDG_STATE_HOME
- * mirrors the local xdg resolution's Linux default; per-node PANCODE_* dir
+ * mirrors the local xdg resolution's Linux default; per-host PANCODE_* dir
  * overrides are not visible over this channel and are unsupported.
  */
-function buildPreflightScript(node: SshNodeEndpoint, projectRoot: string): string {
-	const cliBase = pancodeEntryCliBase(node);
-	const versionCommand = node.pancodeVersionCommand ?? (cliBase !== null ? `${cliBase} --version` : null);
+function buildPreflightScript(host: SshHostEndpoint, projectRoot: string): string {
+	const cliBase = pancodeEntryCliBase(host);
+	const versionCommand = host.pancodeVersionCommand ?? (cliBase !== null ? `${cliBase} --version` : null);
 	// Builds older than these flags print their version line, which parses as unreported.
 	const cliProbes =
 		cliBase !== null
@@ -392,18 +394,18 @@ function buildPreflightScript(node: SshNodeEndpoint, projectRoot: string): strin
 	].join("; ");
 }
 
-/** The node's `version --sandbox` line; anything else is a node that cannot say, which counts as no sandbox. */
-function parseNodeSandbox(lines: ReadonlyArray<string>, customEntry: boolean): FleetNodeSandbox {
-	const unreported = (reason: string): FleetNodeSandbox => ({ available: false, backend: null, reason, network: null });
+/** The host's `version --sandbox` line; anything else is a host that cannot say, which counts as no sandbox. */
+function parseHostSandbox(lines: ReadonlyArray<string>, customEntry: boolean): FleetHostSandbox {
+	const unreported = (reason: string): FleetHostSandbox => ({ available: false, backend: null, reason, network: null });
 	if (customEntry) return unreported("a custom worker entry does not report its OS sandbox");
 	const raw = lineValue(lines, "sandbox=") ?? "";
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
-		return unreported("the node's PanCode does not report its OS sandbox");
+		return unreported("the host's PanCode does not report its OS sandbox");
 	}
-	const value = parsed as Partial<Record<keyof FleetNodeSandbox, unknown>> | null;
+	const value = parsed as Partial<Record<keyof FleetHostSandbox, unknown>> | null;
 	const backend = value?.backend;
 	if (
 		typeof value?.available !== "boolean" ||
@@ -412,7 +414,7 @@ function parseNodeSandbox(lines: ReadonlyArray<string>, customEntry: boolean): F
 		(value.reason !== null && typeof value.reason !== "string") ||
 		(value.network !== null && typeof value.network !== "string")
 	)
-		return unreported("the node's PanCode does not report its OS sandbox");
+		return unreported("the host's PanCode does not report its OS sandbox");
 	return {
 		available: value.available,
 		backend,
@@ -431,7 +433,7 @@ export interface FleetPreflightRunOptions {
 	sshBinary?: string;
 	timeoutMs?: number;
 	now?: () => Date;
-	/** Connections to probe from this node; omitted means node health only. */
+	/** Connections to probe from this host; omitted means host health only. */
 	connections?: ReadonlyArray<FleetPreflightConnection>;
 }
 
@@ -476,15 +478,15 @@ const fs = require('node:fs');
 `;
 
 async function probeConnections(
-	node: SshNodeEndpoint,
+	host: SshHostEndpoint,
 	connections: ReadonlyArray<FleetPreflightConnection>,
 	sshBinary: string,
 	checkedAt: string,
-): Promise<NodeConnectionFact[]> {
+): Promise<HostConnectionFact[]> {
 	if (connections.length === 0) return [];
 	const result = await runCommandVector(
 		sshBinary,
-		buildSshArgs(node, `node -e ${shellQuote(CONNECTION_PROBE_SCRIPT)}`),
+		buildSshArgs(host, `node -e ${shellQuote(CONNECTION_PROBE_SCRIPT)}`),
 		{
 			input: JSON.stringify(connections),
 			timeoutMs: 15_000,
@@ -511,7 +513,7 @@ async function probeConnections(
 	return connections.map((connection) => {
 		const observation = observations.find((item) => item.id === connection.id);
 		return {
-			nodeId: node.id,
+			hostId: host.id,
 			connectionId: connection.id,
 			reachable: observation?.reachable ?? "unknown",
 			modelAvailable: observation?.modelAvailable ?? "unknown",
@@ -527,9 +529,9 @@ async function probeConnections(
 	});
 }
 
-/** Run the preflight against one node and return the (not yet persisted) record. */
-export async function runFleetNodePreflight(
-	node: SshNodeEndpoint,
+/** Run the preflight against one host and return the (not yet persisted) record. */
+export async function runFleetHostPreflight(
+	host: SshHostEndpoint,
 	projectRoot: string,
 	options?: FleetPreflightRunOptions,
 ): Promise<FleetPreflightRecord> {
@@ -546,9 +548,9 @@ export async function runFleetNodePreflight(
 	};
 	const connections = options?.connections ?? [];
 	const record: FleetPreflightRecord = {
-		nodeId: node.id,
-		connectionHash: fleetConnectionHash(node),
-		host: node.host,
+		hostId: host.id,
+		connectionHash: fleetConnectionHash(host),
+		host: host.host,
 		projectRoot,
 		ok: false,
 		checkedAt,
@@ -565,7 +567,7 @@ export async function runFleetNodePreflight(
 		resources: null,
 		sandbox: null,
 	};
-	const result = await runCommandVector(sshBinary, buildSshArgs(node, buildPreflightScript(node, projectRoot)), {
+	const result = await runCommandVector(sshBinary, buildSshArgs(host, buildPreflightScript(host, projectRoot)), {
 		timeoutMs,
 		maxOutputBytes: 128_000,
 	});
@@ -576,10 +578,10 @@ export async function runFleetNodePreflight(
 	}
 	checks.reachable = true;
 	const lines = result.stdout.split("\n").map((line) => line.trim());
-	record.connections = await probeConnections(node, connections, sshBinary, checkedAt);
+	record.connections = await probeConnections(host, connections, sshBinary, checkedAt);
 	record.resources = {
-		nodeId: node.id,
-		labels: [...(node.labels ?? [])],
+		hostId: host.id,
+		labels: [...(host.labels ?? [])],
 		cpuCount: parseUnknownableNumber(lines, "cpu="),
 		totalMemoryBytes: parseUnknownableNumber(lines, "memkb=", 1024),
 		gpuCount: parseUnknownableNumber(lines, "gpu="),
@@ -587,10 +589,10 @@ export async function runFleetNodePreflight(
 		observedAt: checkedAt,
 	};
 	record.machine = machineFingerprintFromRaw((lineValue(lines, "machine=") ?? "").trim());
-	record.sandbox = parseNodeSandbox(lines, pancodeEntryCliBase(node) === null);
+	record.sandbox = parseHostSandbox(lines, pancodeEntryCliBase(host) === null);
 	const notes: string[] = [];
 	if (record.machine !== null && record.machine === localMachineFingerprint())
-		notes.push("this node is the machine running this client, so its workers share local CPU, memory and models");
+		notes.push("this host is the machine running this client, so its workers share local CPU, memory and models");
 	checks.pathParity = lines.includes("cwd=ok");
 	checks.stateDirWritable = lines.includes("state=ok") || lines.includes("state=creatable");
 	const pancodeValue = lineValue(lines, "pancode=") ?? "missing";
@@ -606,8 +608,8 @@ export async function runFleetNodePreflight(
 			dirty: buildMatch?.[2] !== undefined,
 		};
 	}
-	// A node reporting worker specs must read every version this build writes; an older build that
-	// omits the report counts as hook-free only and hooked dispatches fail over to another node.
+	// A host reporting worker specs must read every version this build writes; an older build that
+	// omits the report counts as hook-free only and hooked dispatches fail over to another host.
 	const specValue = lineValue(lines, "workerSpecs=") ?? "";
 	let specMismatch: string | null = null;
 	if (specValue !== "unverified-entry") {
@@ -616,17 +618,17 @@ export async function runFleetNodePreflight(
 		record.remoteWorkerSpecs = remoteSpecs;
 		if (remoteSpecs !== null) {
 			if (!WORKER_SPEC_VERSIONS.every((version) => remoteSpecs.includes(version)))
-				specMismatch = `worker spec mismatch (this build writes versions ${WORKER_SPEC_VERSIONS.join(" and ")}, the node's worker reads ${remoteSpecs.join(" and ")})`;
+				specMismatch = `worker spec mismatch (this build writes versions ${WORKER_SPEC_VERSIONS.join(" and ")}, the host's worker reads ${remoteSpecs.join(" and ")})`;
 		} else {
 			notes.push(
-				`the node's worker does not report the spec versions it reads (a build older than this one), so it counts as reading version ${WORKER_SPEC_HOOKLESS_VERSION} only; dispatches carrying extension hooks (version ${WORKER_SPEC_VERSION}) will not run on this node and go to another node`,
+				`the host's worker does not report the spec versions it reads (a build older than this one), so it counts as reading version ${WORKER_SPEC_HOOKLESS_VERSION} only; dispatches carrying extension hooks (version ${WORKER_SPEC_VERSION}) will not run on this host and go to another host`,
 			);
 		}
 	}
 	if (notes.length > 0) record.note = notes.join("; ");
 	const packageMatch = checks.versionMatch;
 	if (specMismatch !== null) checks.versionMatch = false;
-	// A `-dev` version names a moving tree, so the node must run this exact build.
+	// A `-dev` version names a moving tree, so the host must run this exact build.
 	let buildMismatch: string | null = null;
 	if (packageMatch && isDevVersion(localVersion) && record.remoteBuild && record.localBuild) {
 		if (sameFleetBuild(record.localBuild, record.remoteBuild) === false) {
@@ -637,20 +639,20 @@ export async function runFleetNodePreflight(
 					...(build.commit !== null ? [`${build.commit}${build.dirty ? "-dirty" : ""}`] : []),
 					...(build.commit === null || sameCommit ? [`build ${build.id?.slice(0, 8) ?? "unknown"}`] : []),
 				].join(" ");
-			buildMismatch = `the node runs another build of ${localVersion} (remote ${describe(record.remoteBuild)}, local ${describe(record.localBuild)})`;
+			buildMismatch = `the host runs another build of ${localVersion} (remote ${describe(record.remoteBuild)}, local ${describe(record.localBuild)})`;
 			checks.versionMatch = false;
 		}
 	}
 	const failures: string[] = [];
 	if (!checks.pathParity)
 		failures.push(
-			`project root ${projectRoot} missing on node (provide shared storage or a matching clean checkout at this path)`,
+			`project root ${projectRoot} missing on host (provide shared storage or a matching clean checkout at this path)`,
 		);
 	if (pancodeValue === "unverified-entry")
 		failures.push("custom worker entry needs pancodeVersionCommand printing its exact PanCode version");
 	else if (!checks.pancodePresent)
 		failures.push(
-			`pancode not found on the node's SSH PATH (run 'pancode fleet nodes setup ${node.id} --yes', or set fleet.nodes[].pancodeEntry)`,
+			`pancode not found on the host's SSH PATH (run 'pancode fleet hosts setup ${host.id} --yes', or set fleet.hosts[].pancodeEntry)`,
 		);
 	else if (!packageMatch) {
 		failures.push(

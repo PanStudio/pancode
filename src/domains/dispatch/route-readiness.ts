@@ -52,7 +52,7 @@ export interface RouteReadinessInput {
 	integrityFailures: number;
 	/** Conservative cost ceiling, or null when the route has never completed work. */
 	costUpperBoundUsd: number | null;
-	/** Node, endpoint, resource, capacity, and settings facts are all current. */
+	/** Host, endpoint, resource, capacity, and settings facts are all current. */
 	factsFresh: boolean;
 	/** Measured p95 resolver duration at the configured universe bound. */
 	decisionP95Ms: number;

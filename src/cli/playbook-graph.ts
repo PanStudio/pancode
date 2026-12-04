@@ -30,7 +30,7 @@ export type PlaybookGraphRouteResolver = (
 	step: Parameters<NonNullable<FleetRunPreviewInput["resolveRoute"]>>[0],
 ) => FleetRunPreviewRoute | null;
 
-type GraphRoute = { connectionId: string; model: string; nodeId: string } | { unresolved: string };
+type GraphRoute = { connectionId: string; model: string; hostId: string } | { unresolved: string };
 
 function graphRoute(step: ExecutionPlanStep, resolveRoute: PlaybookGraphRouteResolver | undefined): GraphRoute | null {
 	if (resolveRoute === undefined || step.kind !== "agent") return null;
@@ -44,7 +44,7 @@ function graphRoute(step: ExecutionPlanStep, resolveRoute: PlaybookGraphRouteRes
 			...(step.profile !== undefined ? { profile: step.profile } : {}),
 		});
 		if (route === null) return { unresolved: "no dispatch route preview in this process" };
-		return { connectionId: route.connectionId, model: route.wireModelId, nodeId: route.nodeId };
+		return { connectionId: route.connectionId, model: route.wireModelId, hostId: route.hostId };
 	} catch (error) {
 		return { unresolved: error instanceof Error ? error.message : String(error) };
 	}

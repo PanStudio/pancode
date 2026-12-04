@@ -251,7 +251,7 @@ describe("dispatch admission boundary", () => {
 
 	it("pins the connection and the failover envelope under the connection key only", () => {
 		const request = { agentId: "scout", task: "Inspect the source" };
-		const candidate = { agentId: "scout", connection: "mini", model: "gemma", node: "local" };
+		const candidate = { agentId: "scout", connection: "mini", model: "gemma", host: "local" };
 		const validated = validateJobSpec({
 			...request,
 			connection: "mini",
@@ -267,7 +267,7 @@ describe("dispatch admission boundary", () => {
 			validateJobSpec({ ...request, failover: "approved", allowedCandidates: [{ ...oldCandidate, target: connection }] }),
 			{
 				ok: false,
-				errors: ["allowedCandidates must be a non-empty array of exact {agentId, connection, model, node} tuples"],
+				errors: ["allowedCandidates must be a non-empty array of exact {agentId, connection, model, host} tuples"],
 			},
 		);
 	});
@@ -379,7 +379,7 @@ describe("dispatch admission boundary", () => {
 	it("refuses a same-endpoint foreground deadlock without spending the queue timeout", () => {
 		const detail = foregroundEndpointBlock({
 			endpointKey: "http://127.0.0.1:1234/v1",
-			limits: { global: 4, nodes: {}, endpoints: { "http://127.0.0.1:1234/v1": 1 } },
+			limits: { global: 4, hosts: {}, endpoints: { "http://127.0.0.1:1234/v1": 1 } },
 			usage: {
 				endpoints: { "http://127.0.0.1:1234/v1": 1 },
 				endpointHolders: {
@@ -394,7 +394,7 @@ describe("dispatch admission boundary", () => {
 		strictEqual(
 			foregroundEndpointBlock({
 				endpointKey: "endpoint",
-				limits: { global: 4, nodes: {}, endpoints: { endpoint: 1 } },
+				limits: { global: 4, hosts: {}, endpoints: { endpoint: 1 } },
 				usage: {
 					endpoints: { endpoint: 1 },
 					endpointHolders: { endpoint: { leases: 1, reservations: 0, foregroundStreams: 0 } },
@@ -408,7 +408,7 @@ describe("dispatch admission boundary", () => {
 		const check = (holders: { leases: number; reservations: number; foregroundStreams: number }) =>
 			foregroundEndpointBlock({
 				endpointKey: "endpoint",
-				limits: { global: 4, nodes: {}, endpoints: { endpoint: 2 } },
+				limits: { global: 4, hosts: {}, endpoints: { endpoint: 2 } },
 				usage: { endpoints: { endpoint: 2 }, endpointHolders: { endpoint: holders } },
 			});
 		strictEqual(check({ leases: 1, reservations: 0, foregroundStreams: 1 }), null);
@@ -425,7 +425,7 @@ describe("dispatch admission boundary", () => {
 			birthToken: (pid) => (pid === peer.pid ? (peerAlive ? peer.token : null) : processBirthToken(pid)),
 			tokenProvesDeath: true,
 		};
-		const limits = { global: 4, nodes: { local: 4 }, endpoints: {} };
+		const limits = { global: 4, hosts: { local: 4 }, endpoints: {} };
 		const asPeer = { ownerPid: peer.pid, processBirthToken: peer.token, probe };
 		// Another process's main session holds lane 0; this process's sessions take the next lanes and keep them.
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "peer-session", ...asPeer }), 0);
@@ -433,8 +433,8 @@ describe("dispatch admission boundary", () => {
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1, "a held lane is kept");
 		strictEqual(claimMainCacheLane({ key: "other head", conversation: "elsewhere", probe }), 0);
 		// Workers take lanes on their leases, and no capacity reader counts a main session's lane.
-		const peerLease = acquireCapacityLease({ assignmentId: "peer-worker", nodeId: "local", limits, ...asPeer });
-		const ownLease = acquireCapacityLease({ assignmentId: "own-worker", nodeId: "local", limits, probe });
+		const peerLease = acquireCapacityLease({ assignmentId: "peer-worker", hostId: "local", limits, ...asPeer });
+		const ownLease = acquireCapacityLease({ assignmentId: "own-worker", hostId: "local", limits, probe });
 		strictEqual(await claimLeaseCacheLane(peerLease.leaseId, "worker head", { probe }), 0);
 		strictEqual(await claimLeaseCacheLane(ownLease.leaseId, "worker head", { probe }), 1);
 		deepStrictEqual(readCapacityStateUnsafe().leases.find((lease) => lease.leaseId === ownLease.leaseId)?.cacheLane, {
@@ -445,7 +445,7 @@ describe("dispatch admission boundary", () => {
 		// The peer dies: its lease and its main lane are reaped by owner pid and birth token, and both lanes free.
 		peerAlive = false;
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "next", probe }), 0);
-		const later = acquireCapacityLease({ assignmentId: "later-worker", nodeId: "local", limits, probe });
+		const later = acquireCapacityLease({ assignmentId: "later-worker", hostId: "local", limits, probe });
 		strictEqual(await claimLeaseCacheLane(later.leaseId, "worker head", { probe }), 0);
 		// A released conversation resumed in another process takes its old lane back while it is free.
 		releaseMainCacheLanes(undefined);
@@ -1638,14 +1638,14 @@ describe("dispatch admission boundary", () => {
 		match(refusal.message, /host commits worktree tasks/);
 	});
 
-	it("refuses a network-off native worker on an SSH node whose sandbox lacks network isolation, and admits when network or opt-in allows it", async () => {
+	it("refuses a network-off native worker on an SSH host whose sandbox lacks network isolation, and admits when network or opt-in allows it", async () => {
 		const netBrokenSandbox = {
 			available: true,
 			backend: "bwrap" as const,
 			reason: null,
 			network: "bubblewrap cannot isolate the network here: Operation not permitted",
 		};
-		const node = { id: "netbox", kind: "ssh" as const, host: "netbox.invalid" };
+		const host = { id: "netbox", kind: "ssh" as const, host: "netbox.invalid" };
 		const previewWith = async (
 			mutate: (settings: typeof DEFAULT_SETTINGS) => void,
 			req: Parameters<NonNullable<ReturnType<typeof makeDispatchBundle>["contract"]["preview"]>>[0],
@@ -1658,10 +1658,10 @@ describe("dispatch admission boundary", () => {
 			} = netBrokenSandbox,
 		) => {
 			const settings = structuredClone(DEFAULT_SETTINGS);
-			settings.fleet.nodes = [{ id: "netbox", host: "netbox.invalid", maxWorkers: 1 }];
+			settings.fleet.hosts = [{ id: "netbox", host: "netbox.invalid", maxWorkers: 1 }];
 			mutate(settings);
 			const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
-				previewNode: () => ({ node, sandbox }),
+				previewHost: () => ({ host, sandbox }),
 			});
 			await bundle.extension.start();
 			try {
@@ -1672,7 +1672,7 @@ describe("dispatch admission boundary", () => {
 				await bundle.extension.stop?.();
 			}
 		};
-		// Default network-off native worker (verifier has no web_fetch): refused naming the node and network reason.
+		// Default network-off native worker (verifier has no web_fetch): refused naming the host and network reason.
 		await rejects(
 			() =>
 				previewWith(() => {}, {
@@ -1681,26 +1681,26 @@ describe("dispatch admission boundary", () => {
 					task: "Verify tests pass.",
 					cwd: tmpdir(),
 				}),
-			/node 'netbox'.*bubblewrap cannot isolate the network here/u,
+			/host 'netbox'.*bubblewrap cannot isolate the network here/u,
 		);
 		// Operator opt-in under auto admits it (commands unsandboxed); required still refuses it.
 		const optedIn = await previewWith(
 			(s) => {
-				if (s.fleet.nodes[0]) s.fleet.nodes[0].allowUnsandboxed = true;
+				if (s.fleet.hosts[0]) s.fleet.hosts[0].allowUnsandboxed = true;
 			},
 			{ agentId: "verifier", executionRole: "checker", task: "Verify tests pass.", cwd: tmpdir() },
 		);
-		strictEqual(optedIn.node.id, "netbox");
+		strictEqual(optedIn.host.id, "netbox");
 		await rejects(
 			() =>
 				previewWith(
 					(s) => {
 						s.safety.sandbox = "required";
-						if (s.fleet.nodes[0]) s.fleet.nodes[0].allowUnsandboxed = true;
+						if (s.fleet.hosts[0]) s.fleet.hosts[0].allowUnsandboxed = true;
 					},
 					{ agentId: "verifier", executionRole: "checker", task: "Verify tests pass.", cwd: tmpdir() },
 				),
-			/node 'netbox'.*safety\.sandbox is required/u,
+			/host 'netbox'.*safety\.sandbox is required/u,
 		);
 		// With safety.egress.workers.mode open, non-Hoare workers do not need --unshare-net, so required admits them.
 		const withNet = await previewWith(
@@ -1710,14 +1710,14 @@ describe("dispatch admission boundary", () => {
 			},
 			{ agentId: "verifier", executionRole: "checker", task: "Verify tests pass.", cwd: tmpdir() },
 		);
-		strictEqual(withNet.node.id, "netbox");
+		strictEqual(withNet.host.id, "netbox");
 		// A Hoare verifier still forces network off even when safety.egress.workers.mode is open, so it is refused.
 		await rejects(
 			() =>
 				previewWith(
 					(s) => {
 						s.safety.egress.workers.mode = "open";
-						if (s.fleet.nodes[0]) s.fleet.nodes[0].allowUnsandboxed = true;
+						if (s.fleet.hosts[0]) s.fleet.hosts[0].allowUnsandboxed = true;
 					},
 					{
 						agentId: "verifier",
@@ -1727,7 +1727,7 @@ describe("dispatch admission boundary", () => {
 						resultContractOverride: { kind: "verifier-report", assurance: "mechanized" },
 					},
 				),
-			/node 'netbox'.*assurance level needs one/u,
+			/host 'netbox'.*assurance level needs one/u,
 		);
 		// Holding web_fetch no longer brings shell network, so a default coder still needs --unshare-net and is refused,
 		// and a proxied worker needs it too, since its only route out is the bridge into the namespace.
@@ -1738,28 +1738,28 @@ describe("dispatch admission boundary", () => {
 						(s) => {
 							s.safety.sandbox = "required";
 							s.safety.egress.workers.mode = mode;
-							if (s.fleet.nodes[0]) s.fleet.nodes[0].allowUnsandboxed = true;
+							if (s.fleet.hosts[0]) s.fleet.hosts[0].allowUnsandboxed = true;
 						},
 						{ agentId: "coder", executionRole: "builder", task: "Inspect files.", cwd: tmpdir() },
 					),
-				/node 'netbox'/u,
+				/host 'netbox'/u,
 			);
 		}
-		// A node whose bwrap runs without its seccomp baseline is partial: auto admits it, required refuses it.
+		// A host whose bwrap runs without its seccomp baseline is partial: auto admits it, required refuses it.
 		const partial = { ...netBrokenSandbox, network: null, degraded: "bubblewrap did not load the seccomp filter" };
 		const checker = { agentId: "verifier", executionRole: "checker" as const, task: "Verify tests pass.", cwd: tmpdir() };
-		strictEqual((await previewWith(() => {}, checker, partial)).node.id, "netbox");
+		strictEqual((await previewWith(() => {}, checker, partial)).host.id, "netbox");
 		await rejects(
 			() =>
 				previewWith(
 					(s) => {
 						s.safety.sandbox = "required";
-						if (s.fleet.nodes[0]) s.fleet.nodes[0].allowUnsandboxed = true;
+						if (s.fleet.hosts[0]) s.fleet.hosts[0].allowUnsandboxed = true;
 					},
 					checker,
 					partial,
 				),
-			/node 'netbox'.*its OS sandbox is partial: bubblewrap did not load the seccomp filter\) and safety\.sandbox is required/u,
+			/host 'netbox'.*its OS sandbox is partial: bubblewrap did not load the seccomp filter\) and safety\.sandbox is required/u,
 		);
 	});
 
@@ -3154,11 +3154,11 @@ describe("dispatch admission boundary", () => {
 		// A merge card waits on the operator after its worker exited; it releases the
 		// slot before waiting so other dispatches are not queued behind it.
 		const controller = createCapacityAdmissionController({
-			limits: () => ({ global: 1, nodes: { local: 1 }, endpoints: {} }),
+			limits: () => ({ global: 1, hosts: { local: 1 }, endpoints: {} }),
 		});
 		try {
-			await controller.admit({ assignmentId: "holder", nodeId: "local" });
-			const next = controller.admit({ assignmentId: "next", nodeId: "local" });
+			await controller.admit({ assignmentId: "holder", hostId: "local" });
+			const next = controller.admit({ assignmentId: "next", hostId: "local" });
 			strictEqual(controller.releaseAssignment("holder"), true);
 			const admitted = await next;
 			strictEqual(admitted.lease.assignmentId, "next");
@@ -3175,16 +3175,16 @@ describe("dispatch admission boundary", () => {
 		const beat = captureHeartbeat(t);
 		const lost: string[] = [];
 		const controller = createCapacityAdmissionController({
-			limits: () => ({ global: 2, nodes: { local: 2 }, endpoints: {} }),
+			limits: () => ({ global: 2, hosts: { local: 2 }, endpoints: {} }),
 			heartbeatMs: CAPTURED_HEARTBEAT_MS,
 			onLeaseLost: (lease) => lost.push(lease.leaseId),
 		});
 		const gate = gateNextCapacityStoreWrite();
 		try {
-			const first = await controller.admit({ assignmentId: "member", nodeId: "local" });
+			const first = await controller.admit({ assignmentId: "member", hostId: "local" });
 			const releasing = controller.releaseAssignmentAsync("member");
 			await gate.reached;
-			const second = await controller.admit({ assignmentId: "member", nodeId: "local" });
+			const second = await controller.admit({ assignmentId: "member", hostId: "local" });
 			ok(second.lease.leaseId !== first.lease.leaseId, "the re-admitted assignment holds a fresh lease");
 			deepStrictEqual(storedLeaseIds(), [second.lease.leaseId], "the grant deleted the let-go lease");
 			gate.open();
@@ -3193,7 +3193,7 @@ describe("dispatch admission boundary", () => {
 			// A second release after the re-grant frees the new lease, not the settled one.
 			strictEqual(await controller.releaseAssignmentAsync("member"), true);
 			deepStrictEqual(storedLeaseIds(), []);
-			const third = await controller.admit({ assignmentId: "member", nodeId: "local" });
+			const third = await controller.admit({ assignmentId: "member", hostId: "local" });
 			beat();
 			await controller.stop();
 			deepStrictEqual(lost, [], "no heartbeat loses the live lease");
@@ -3209,19 +3209,19 @@ describe("dispatch admission boundary", () => {
 		const lost: string[] = [];
 		const releaseErrors: string[] = [];
 		const controller = createCapacityAdmissionController({
-			limits: () => ({ global: 1, nodes: { local: 1 }, endpoints: {} }),
+			limits: () => ({ global: 1, hosts: { local: 1 }, endpoints: {} }),
 			heartbeatMs: CAPTURED_HEARTBEAT_MS,
 			onLeaseLost: (lease) => lost.push(lease.leaseId),
 			onReleaseError: (leaseId) => releaseErrors.push(leaseId),
 		});
 		const failRename = failNextCapacityStoreRename();
 		try {
-			const a = await controller.admit({ assignmentId: "a", nodeId: "local" });
+			const a = await controller.admit({ assignmentId: "a", hostId: "local" });
 			failRename.arm();
 			strictEqual(await controller.releaseAssignmentAsync("a"), false, "the durable release failed");
 			deepStrictEqual(releaseErrors, [a.lease.leaseId]);
 			deepStrictEqual(storedLeaseIds(), [a.lease.leaseId], "the dead lease still fills the only slot");
-			const b = await controller.admit({ assignmentId: "b", nodeId: "local" });
+			const b = await controller.admit({ assignmentId: "b", hostId: "local" });
 			deepStrictEqual(storedLeaseIds(), [b.lease.leaseId], "the grant deleted the dead lease");
 			beat();
 			await controller.stop();
@@ -3238,16 +3238,16 @@ describe("dispatch admission boundary", () => {
 		const beat = captureHeartbeat(t);
 		const lost: string[] = [];
 		const controller = createCapacityAdmissionController({
-			limits: () => ({ global: 2, nodes: { local: 2 }, endpoints: {} }),
+			limits: () => ({ global: 2, hosts: { local: 2 }, endpoints: {} }),
 			heartbeatMs: CAPTURED_HEARTBEAT_MS,
 			onLeaseLost: (lease) => lost.push(lease.leaseId),
 		});
 		const failRename = failNextCapacityStoreRename();
 		try {
-			const first = await controller.admit({ assignmentId: "member", nodeId: "local" });
+			const first = await controller.admit({ assignmentId: "member", hostId: "local" });
 			failRename.arm();
 			strictEqual(await controller.releaseAssignmentAsync("member"), false);
-			const second = await controller.admit({ assignmentId: "member", nodeId: "local" });
+			const second = await controller.admit({ assignmentId: "member", hostId: "local" });
 			ok(second.lease.leaseId !== first.lease.leaseId, "the stored dead lease is not renewed for the new attempt");
 			deepStrictEqual(storedLeaseIds(), [second.lease.leaseId]);
 			beat();
@@ -3263,17 +3263,17 @@ describe("dispatch admission boundary", () => {
 	it("keeps a re-granted assignment's plan slot when its earlier release lands late", async () => {
 		const releaseErrors: string[] = [];
 		const controller = createCapacityAdmissionController({
-			limits: () => ({ global: 4, nodes: { local: 4 }, endpoints: {} }),
+			limits: () => ({ global: 4, hosts: { local: 4 }, endpoints: {} }),
 			reservedPlanPeak: () => 1,
 			onReleaseError: (leaseId) => releaseErrors.push(leaseId),
 		});
 		const gate = gateNextCapacityStoreWrite();
 		try {
-			await controller.admit({ assignmentId: "member", nodeId: "local", planId: "plan" });
+			await controller.admit({ assignmentId: "member", hostId: "local", planId: "plan" });
 			const releasing = controller.releaseAssignmentAsync("member");
 			await gate.reached;
-			const second = await controller.admit({ assignmentId: "member", nodeId: "local", planId: "plan" });
-			const sibling = controller.admit({ assignmentId: "sibling", nodeId: "local", planId: "plan" });
+			const second = await controller.admit({ assignmentId: "member", hostId: "local", planId: "plan" });
+			const sibling = controller.admit({ assignmentId: "sibling", hostId: "local", planId: "plan" });
 			gate.open();
 			strictEqual(await releasing, false);
 			strictEqual(await settledWithin(sibling, 4), false, "the plan's one slot stays with the re-granted member");
@@ -3299,16 +3299,16 @@ describe("dispatch admission boundary", () => {
 		t.mock.method(performance, "now", () => elapsed);
 		t.mock.timers.enable({ apis: ["setTimeout"] });
 		const controller = createCapacityAdmissionController({
-			limits: () => ({ global: 1, nodes: { local: 1 }, endpoints: {} }),
+			limits: () => ({ global: 1, hosts: { local: 1 }, endpoints: {} }),
 			now: () => wallClock,
 		});
 		try {
-			const holder = await controller.admit({ assignmentId: "holder", nodeId: "local" });
+			const holder = await controller.admit({ assignmentId: "holder", hostId: "local" });
 			strictEqual(holder.queuedAt, wallClock);
 			strictEqual(holder.admittedAt, wallClock);
 			for (const jump of [-60_000, 120_000]) {
 				const deadlineAt = wallClock + 1000;
-				const pending = controller.admit({ assignmentId: "late", nodeId: "local", deadlineAt });
+				const pending = controller.admit({ assignmentId: "late", hostId: "local", deadlineAt });
 				const rejected = rejects(pending, (error: unknown) => {
 					ok(error instanceof AdmissionTimedOutError);
 					strictEqual(error.code, "admission_timed_out");
@@ -3326,7 +3326,7 @@ describe("dispatch admission boundary", () => {
 				await rejected;
 			}
 			await rejects(
-				controller.admit({ assignmentId: "overdue", nodeId: "local", deadlineAt: wallClock - 1000 }),
+				controller.admit({ assignmentId: "overdue", hostId: "local", deadlineAt: wallClock - 1000 }),
 				(error: unknown) => error instanceof AdmissionTimedOutError && error.code === "admission_timed_out",
 			);
 		} finally {
@@ -3335,14 +3335,14 @@ describe("dispatch admission boundary", () => {
 	});
 	it("keeps the event loop running while admission and lease renewal wait on a peer's capacity lock", async () => {
 		const controller = createCapacityAdmissionController({
-			limits: () => ({ global: 1, nodes: { local: 1 }, endpoints: {} }),
+			limits: () => ({ global: 1, hosts: { local: 1 }, endpoints: {} }),
 			heartbeatMs: 5,
 		});
 		const releasePeer = holdCapacityLockAsPeer();
 		try {
 			// A synchronous wait would hold this loop until the 20 s acquisition
 			// budget expired; these timers could not fire and the peer could not let go.
-			const waiting = controller.admit({ assignmentId: "behind-peer", nodeId: "local" });
+			const waiting = controller.admit({ assignmentId: "behind-peer", hostId: "local" });
 			let turns = 0;
 			for (; turns < 10; turns += 1) await sleep(5);
 			strictEqual(turns, 10);
@@ -3372,17 +3372,17 @@ describe("dispatch admission boundary", () => {
 
 	it("never grants or leaks a lease for requests canceled, signaled or drained behind a peer's lock", async () => {
 		const controller = createCapacityAdmissionController({
-			limits: () => ({ global: 4, nodes: { local: 4 }, endpoints: {} }),
+			limits: () => ({ global: 4, hosts: { local: 4 }, endpoints: {} }),
 		});
 		const releasePeer = holdCapacityLockAsPeer();
 		try {
-			const canceled = controller.admit({ assignmentId: "cancel-me", nodeId: "local" });
+			const canceled = controller.admit({ assignmentId: "cancel-me", hostId: "local" });
 			const abort = new AbortController();
 			// Fleet members share their root's assignment and wait together.
-			const signaled = controller.admit({ assignmentId: "shared", nodeId: "local", signal: abort.signal });
+			const signaled = controller.admit({ assignmentId: "shared", hostId: "local", signal: abort.signal });
 			const siblings = [
-				controller.admit({ assignmentId: "shared", nodeId: "local" }),
-				controller.admit({ assignmentId: "shared", nodeId: "local" }),
+				controller.admit({ assignmentId: "shared", hostId: "local" }),
+				controller.admit({ assignmentId: "shared", hostId: "local" }),
 			];
 			strictEqual(controller.cancel("cancel-me"), true);
 			await rejects(canceled, AdmissionCanceledError);
@@ -3400,9 +3400,9 @@ describe("dispatch admission boundary", () => {
 
 			const releaseAgain = holdCapacityLockAsPeer();
 			const drained = [
-				controller.admit({ assignmentId: "drained", nodeId: "local" }),
-				controller.admit({ assignmentId: "drained", nodeId: "local" }),
-				controller.admit({ assignmentId: "other", nodeId: "local" }),
+				controller.admit({ assignmentId: "drained", hostId: "local" }),
+				controller.admit({ assignmentId: "drained", hostId: "local" }),
+				controller.admit({ assignmentId: "other", hostId: "local" }),
 			];
 			// Stop settles every queued request, repeated assignments included, and
 			// joins the pump's lock wait before it resolves.
@@ -3433,7 +3433,7 @@ describe("dispatch admission boundary", () => {
 		// could never share a heartbeat timestamp.
 		let clock = Date.now();
 		const controller = createCapacityAdmissionController({
-			limits: () => ({ global: 3, nodes: { local: 3 }, endpoints: {} }),
+			limits: () => ({ global: 3, hosts: { local: 3 }, endpoints: {} }),
 			now: () => {
 				clock += 1;
 				return clock;
@@ -3445,7 +3445,7 @@ describe("dispatch admission boundary", () => {
 		try {
 			const held: CapacityLease[] = [];
 			for (const assignmentId of ["a", "b", "c"])
-				held.push((await controller.admit({ assignmentId, nodeId: "local" })).lease);
+				held.push((await controller.admit({ assignmentId, hostId: "local" })).lease);
 			strictEqual(new Set(held.map((lease) => lease.heartbeatAt)).size, 3);
 			strictEqual(beats.length, 1);
 			// safeResourceWrite commits the state file with one rename onto its path;

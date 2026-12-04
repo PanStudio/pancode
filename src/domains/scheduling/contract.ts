@@ -58,13 +58,13 @@ export interface SchedulingContract {
 	/** Configured global worker capacity; durable leases own active usage. */
 	maxWorkers(): number;
 	/**
-	 * Worker limit for the implicit local node and the input that bound it.
+	 * Worker limit for the implicit local host and the input that bound it.
 	 * Under `auto` this follows host CPU and memory; optional so minimal
 	 * scheduling stubs remain valid, and dispatch then uses `maxWorkers`.
 	 */
 	localCapacity?(): LocalCapacity;
 	/**
-	 * Fleet node registry backing multi-node placement: per-node states,
+	 * Fleet host registry backing multi-host placement: per-host states,
 	 * capacity accounting, and channel-failure classification. Optional so
 	 * minimal scheduling stubs remain valid; dispatch treats absence as a
 	 * local-only fleet.

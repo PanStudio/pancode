@@ -99,7 +99,7 @@ it("installs a runtime member under a directory whose name starts with ..", asyn
 
 it("previews explicit user-level SSH provisioning and rejects changed connections before remote execution", async () => {
 	updateSettings((settings) => {
-		settings.fleet.nodes.push({
+		settings.fleet.hosts.push({
 			id: "seven",
 			host: "fixture.invalid",
 			maxWorkers: 1,
@@ -112,8 +112,8 @@ it("previews explicit user-level SSH provisioning and rejects changed connection
 	equal(plan.command.includes("sudo"), false);
 	match(describeFleetToolInstall(plan), /GPL-3.0-or-later/);
 	updateSettings((settings) => {
-		const node = settings.fleet.nodes.find((node) => node.id === "seven");
-		if (node) node.host = "changed.invalid";
+		const host = settings.fleet.hosts.find((host) => host.id === "seven");
+		if (host) host.host = "changed.invalid";
 	});
 	await rejects(executeFleetToolInstall(plan), /configuration changed/);
 });

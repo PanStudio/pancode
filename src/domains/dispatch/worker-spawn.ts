@@ -126,7 +126,7 @@ export interface SpawnedWorkerResult {
 	/**
 	 * The control operation whose write could not reach the worker. Present only
 	 * when the channel failed, so failure classification attributes it to the
-	 * node rather than to the connection or the model.
+	 * host rather than to the connection or the model.
 	 */
 	channelFailure?: WorkerChannelFailure["operation"];
 	/** Local process ownership outcome; an SSH child cannot attest remote cleanup. */
@@ -159,7 +159,7 @@ export interface SpawnedWorker {
 	send?(value: unknown): boolean;
 	/** The most recent typed control-channel failure, if any. */
 	lastChannelFailure?(): WorkerChannelFailure | null;
-	/** Route and node identity the worker attested, once it has announced. */
+	/** Route and host identity the worker attested, once it has announced. */
 	attestation?(): WorkerAttestation | null;
 	/** Current and peak bulk-lane retention, for capacity diagnostics. */
 	bulkLaneStats?(): WorkerBulkLaneStats;

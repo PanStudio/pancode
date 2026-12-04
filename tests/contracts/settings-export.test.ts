@@ -80,9 +80,9 @@ test("config export builds strictly from the allowlist and strips every excluded
 			steering: { triage: { enabled: true, connection: "gw", model: "corp-private-model" } },
 		},
 		fleet: {
-			defaultNode: "gpu1",
+			defaultHost: "gpu1",
 			default: { connection: "gw", model: "corp-private-model", thinkingLevel: "medium" },
-			profiles: { fast: { connection: "gw", model: "corp-private-model", thinkingLevel: "low", node: "gpu1" } },
+			profiles: { fast: { connection: "gw", model: "corp-private-model", thinkingLevel: "low", host: "gpu1" } },
 			rosters: {
 				council: {
 					members: [
@@ -92,7 +92,7 @@ test("config export builds strictly from the allowlist and strips every excluded
 				},
 			},
 			agentProfiles: { coder: "fast" },
-			nodes: [
+			hosts: [
 				{
 					id: "gpu1",
 					host: "10.99.0.42",
@@ -251,7 +251,7 @@ test("config import rejects every disallowed key, path, secret and schema error 
 		disallowed("version", 2),
 		disallowed("connections", [{ id: "gw", runtime: "openai-compat", url: "http://127.0.0.1:4000" }]),
 		disallowed("funding", { lab: {} }),
-		disallowed("fleet.nodes", [{ id: "n1", host: "10.0.0.1", maxWorkers: 2 }]),
+		disallowed("fleet.hosts", [{ id: "n1", host: "10.0.0.1", maxWorkers: 2 }]),
 		["worktrees path", base(nested("fleet.worktrees.root", "/mnt/worktrees")), /fleet\.worktrees\.root must be disk/u],
 		disallowed("safety.scratchRoots", ["/var/tmp/x"]),
 		disallowed("safety.egress.main.allow", ["example.com:443"]),

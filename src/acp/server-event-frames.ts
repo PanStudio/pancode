@@ -130,8 +130,8 @@ export const dispatchIdentity = (payload: {
 	runId: string;
 	agentId: string;
 	task?: string | undefined;
-	node?: string | undefined;
-}): { runId: string; agentId: string; taskPreview: string | null; node: string | null } | null => {
+	host?: string | undefined;
+}): { runId: string; agentId: string; taskPreview: string | null; host: string | null } | null => {
 	const runId = safeStoredIdentifier(payload.runId, ACP_MAX_DISPATCH_ID_BYTES);
 	const agentId = safeStoredIdentifier(payload.agentId, ACP_MAX_DISPATCH_ID_BYTES);
 	if (runId === null || agentId === null) return null;
@@ -141,7 +141,7 @@ export const dispatchIdentity = (payload: {
 		runId,
 		agentId,
 		taskPreview: preview.length === 0 ? null : preview,
-		node: safeStoredIdentifier(payload.node, ACP_MAX_DISPATCH_ID_BYTES),
+		host: safeStoredIdentifier(payload.host, ACP_MAX_DISPATCH_ID_BYTES),
 	};
 };
 

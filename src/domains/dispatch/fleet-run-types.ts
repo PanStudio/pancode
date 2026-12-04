@@ -89,7 +89,7 @@ export interface ExecuteFleetRunInput {
 	 */
 	settings?: Readonly<
 		Pick<PancodeSettings, "safety" | "connections"> & {
-			fleet?: Pick<PancodeSettings["fleet"], "limits"> & Partial<Pick<PancodeSettings["fleet"], "worktrees" | "nodes">>;
+			fleet?: Pick<PancodeSettings["fleet"], "limits"> & Partial<Pick<PancodeSettings["fleet"], "worktrees" | "hosts">>;
 		}
 	>;
 	/** Cancel the fleet, including queued and running proposals. */
@@ -120,7 +120,7 @@ export interface ExecuteFleetRunInput {
 	intent?: DispatchIntent;
 	/**
 	 * Routes sealed on the approval card per step id. When present, preflight and step dispatch refuse any route
-	 * drift instead of silently running a step on a different connection, model, or node.
+	 * drift instead of silently running a step on a different connection, model, or host.
 	 */
 	approvedRoutes?: ReadonlyMap<string, FleetRunPreviewRoute>;
 	/**

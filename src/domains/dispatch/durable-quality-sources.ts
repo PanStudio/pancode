@@ -79,7 +79,7 @@ function durableRun(run: SettledRunFacts): DurableRunSource {
 			wireModelId: settled.route.wireModelId,
 			runtimeId: settled.route.runtimeId,
 		},
-		node: settled.node ? { id: settled.node.id } : null,
+		host: settled.host ? { id: settled.host.id } : null,
 		quality: settled.quality,
 		settled,
 	};

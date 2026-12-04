@@ -51,7 +51,7 @@ export interface RunViewModel {
 	agentId: string;
 	model: string;
 	connection: string;
-	node: string;
+	host: string;
 	phase: string;
 	startedAt: string;
 	telemetry?: RunTelemetryV1;
@@ -393,7 +393,7 @@ export function loadRunViewModel(runId: string, options: LoadRunViewOptions = {}
 		agentId: run.agentId,
 		model: run.wireModelId,
 		connection: run.connectionId,
-		node: run.node?.id ?? "local",
+		host: run.host?.id ?? "local",
 		phase: run.outcome ?? run.status,
 		startedAt: run.startedAt,
 		task: task.length > 0 ? task : undefined,

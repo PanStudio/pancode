@@ -40,7 +40,7 @@ export interface RouteQualityRun {
 	digest: string;
 	agentId: string;
 	route: { connectionId: string; wireModelId: string; runtimeId: string };
-	node: { id: string } | null;
+	host: { id: string } | null;
 	quality: {
 		typedValidations: ReadonlyArray<{ passed: boolean }>;
 		resultContract: { quality: "pass" | "fail" | "unmeasured" } | null;
@@ -54,7 +54,7 @@ export function routeQualityRun(result: RunResult): RouteQualityRun {
 		digest: result.digest,
 		agentId: result.agentId,
 		route: { connectionId: result.connectionId, wireModelId: result.wireModelId, runtimeId: result.runtimeId },
-		node: result.node ? { id: result.node.id } : null,
+		host: result.host ? { id: result.host.id } : null,
 		quality: result.quality,
 	};
 }
@@ -108,7 +108,7 @@ function correlationFacts(run: RouteQualityRun): Parameters<typeof gateRouteCorr
 		connectionId: run.route.connectionId,
 		wireModelId: run.route.wireModelId,
 		runtimeId: run.route.runtimeId,
-		nodeId: run.node?.id ?? "local",
+		hostId: run.host?.id ?? "local",
 	};
 }
 

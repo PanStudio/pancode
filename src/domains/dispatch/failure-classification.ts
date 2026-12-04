@@ -30,9 +30,9 @@ export type FailureClass =
 	| "connection-rate-limit"
 	| "connection-transient"
 	| "capacity"
-	| "node-channel"
-	| "node-version"
-	| "node-resource"
+	| "host-channel"
+	| "host-version"
+	| "host-resource"
 	| "worker-runtime"
 	| "internal";
 
@@ -43,9 +43,9 @@ const FAILURE_CLASS_WORDS: Partial<Record<FailureClass, string>> = {
 	"connection-rate-limit": "the provider rate-limited it",
 	"connection-transient": "the provider was unavailable",
 	capacity: "the route ran out of capacity",
-	"node-channel": "its node stopped answering",
-	"node-version": "its node runs an incompatible version",
-	"node-resource": "its node ran out of resources",
+	"host-channel": "its host stopped answering",
+	"host-version": "its host runs an incompatible version",
+	"host-resource": "its host ran out of resources",
 	"worker-runtime": "the worker failed to run",
 };
 
@@ -54,7 +54,7 @@ export function failureClassWords(failureClass: string): string {
 	return FAILURE_CLASS_WORDS[failureClass as FailureClass] ?? failureClass;
 }
 
-export type RoutePart = "agent" | "connection" | "model" | "node" | "runtime";
+export type RoutePart = "agent" | "connection" | "model" | "host" | "runtime";
 
 export interface RetryDecision {
 	retry: boolean;
@@ -125,40 +125,40 @@ function resultText(result: SpawnedWorkerResult | null, providerError?: string |
 }
 
 // A released 0.6.2 worker refuses a spec version it does not read with advice
-// to re-dispatch, which earns the same refusal from the same node.
+// to re-dispatch, which earns the same refusal from the same host.
 const RELEASED_SPEC_VERSION_REFUSAL =
 	/WorkerSpec version (\S+) is unsupported \(expected version (\S+)\)\. Re-dispatch the request[^\n]*/g;
 
 /**
  * A worker's version-skew refusal as the operator should read it. The wording
- * of a released 0.6.2 node is replaced by the build skew it actually reports;
+ * of a released 0.6.2 host is replaced by the build skew it actually reports;
  * any other text is returned unchanged.
  */
 export function honestWorkerSpecSkewText(text: string): string {
 	return text.replace(
 		RELEASED_SPEC_VERSION_REFUSAL,
 		(_match, sent: string, reads: string) =>
-			`WorkerSpec version ${sent} is not one this worker reads (it reads ${reads}). The dispatching session and this node run different PanCode builds; upgrade the older one, or dispatch to another node.`,
+			`WorkerSpec version ${sent} is not one this worker reads (it reads ${reads}). The dispatching session and this host run different PanCode builds; upgrade the older one, or dispatch to another host.`,
 	);
 }
 
-// The worker words this remedy for its own machine: the client command it names does not reach the node.
+// The worker words this remedy for its own machine: the client command it names does not reach the host.
 const COMPONENT_REMEDY =
 	/Run: pancode programs install (copilot-sdk|claude-sdk)\. This installs a separate component at ([^;]+);/g;
 
-/** A remote worker's missing-component remedy, reworded to the client command that installs it on that node. */
-export function nodeComponentRemedy(text: string, nodeId: string): string {
+/** A remote worker's missing-component remedy, reworded to the client command that installs it on that host. */
+export function hostComponentRemedy(text: string, hostId: string): string {
 	return text.replace(
 		COMPONENT_REMEDY,
 		(_match, tool: string, path: string) =>
-			`Install it on node '${nodeId}' from this client: pancode fleet nodes programs install ${nodeId} ${tool} --yes. This installs a separate component at ${path} on that node;`,
+			`Install it on host '${hostId}' from this client: pancode fleet hosts programs install ${hostId} ${tool} --yes. This installs a separate component at ${path} on that host;`,
 	);
 }
 
-/** A relayed worker frame with every string's missing-component remedy reworded for the node; the input is not mutated. */
-export function nodeComponentRemedyEvent<T>(event: T, nodeId: string): T {
+/** A relayed worker frame with every string's missing-component remedy reworded for the host; the input is not mutated. */
+export function hostComponentRemedyEvent<T>(event: T, hostId: string): T {
 	const rewrite = (value: unknown): unknown => {
-		if (typeof value === "string") return nodeComponentRemedy(value, nodeId);
+		if (typeof value === "string") return hostComponentRemedy(value, hostId);
 		if (Array.isArray(value)) return value.map(rewrite);
 		if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
 			return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, rewrite(inner)]));
@@ -216,18 +216,18 @@ export function classifyFailure(
 	// #425: an unrepaired result can be retried, but its shape says nothing about endpoint health.
 	if (code === "result_contract_invalid") return "model-quality";
 	if (evidence.qualityGateFailure === true) return "model-quality";
-	// A node whose worker does not read this spec's version runs another
-	// build. The spec is sound and another node may read it, so the attempt
-	// moves off this node; the node itself stays usable for specs it reads.
-	if (WORKER_SPEC_VERSION_SKEW.test(resultText(result, providerError))) return "node-version";
-	// A typed control-channel failure is node evidence on its own. It is checked
+	// A host whose worker does not read this spec's version runs another
+	// build. The spec is sound and another host may read it, so the attempt
+	// moves off this host; the host itself stays usable for specs it reads.
+	if (WORKER_SPEC_VERSION_SKEW.test(resultText(result, providerError))) return "host-version";
+	// A typed control-channel failure is host evidence on its own. It is checked
 	// before the diagnostic text so a stderr tail that happens to mention a
 	// connection error cannot reclassify a channel that demonstrably failed.
 	// A lost hook answer is not one: the worker decides the call by the hook's
 	// own policy and the run goes on, so the run's end classifies by its own evidence.
-	if (result?.channelFailure !== undefined && result.channelFailure !== "hook_result") return "node-channel";
+	if (result?.channelFailure !== undefined && result.channelFailure !== "hook_result") return "host-channel";
 	if (evidence.stallKilled || outcome === "stalled" || outcome === "spawn_failed" || result?.exitCode === 255) {
-		return "node-channel";
+		return "host-channel";
 	}
 	// #425: an output gap left because this host read the worker's stdout too
 	// slowly says nothing about the route, so it retries unchanged and charges
@@ -316,8 +316,8 @@ export function classifyFailure(
 	if (/\b(?:401|403)\b|unauthorized|forbidden|invalid api key|authentication/.test(message)) return "connection-auth";
 	if (/\b429\b|rate[ -]?limit|too many requests|^antigravity quota exhausted\b/m.test(message))
 		return "connection-rate-limit";
-	if (/\bvram\b|\bgpu\b|\bcuda\b|\boom\b|out of memory/.test(message)) return "node-resource";
-	// Anthropic's overloaded_error is the provider's own load, not this node's capacity.
+	if (/\bvram\b|\bgpu\b|\bcuda\b|\boom\b|out of memory/.test(message)) return "host-resource";
+	// Anthropic's overloaded_error is the provider's own load, not this host's capacity.
 	if (/overloaded_error/.test(message)) return "connection-transient";
 	if (/capacity|overloaded|queue full/.test(message)) return "capacity";
 	if (evidence.timedOut || outcome === "timed_out" || TRANSIENT_CONNECTION_TEXT.test(message)) {
@@ -359,12 +359,12 @@ export function decideRetry(failureClass: FailureClass, attempt: number, maxRetr
 				kind: "model-quality",
 				allowAgentChange: true,
 			});
-		case "node-channel":
-			return base(["node"], "retry-node-channel");
-		case "node-version":
-			return base(["node"], "retry-node-version");
-		case "node-resource":
-			return base(["node"], "retry-node-resource");
+		case "host-channel":
+			return base(["host"], "retry-host-channel");
+		case "host-version":
+			return base(["host"], "retry-host-version");
+		case "host-resource":
+			return base(["host"], "retry-host-resource");
 		case "connection-auth":
 			return base(["connection"], "retry-connection-auth");
 		case "connection-rate-limit": {
@@ -374,7 +374,7 @@ export function decideRetry(failureClass: FailureClass, attempt: number, maxRetr
 		case "connection-transient":
 			return base(["connection"], "retry-connection-transient");
 		case "capacity":
-			return base(["node"], "retry-capacity");
+			return base(["host"], "retry-capacity");
 		case "worker-runtime":
 			return base(["runtime"], "retry-worker-runtime");
 		case "internal":
@@ -391,15 +391,15 @@ export function affectsConnectionBreaker(failureClass: FailureClass): boolean {
 	);
 }
 
-function affectsNodeBreaker(failureClass: FailureClass): boolean {
-	return failureClass === "node-channel" || failureClass === "node-resource" || failureClass === "capacity";
+function affectsHostBreaker(failureClass: FailureClass): boolean {
+	return failureClass === "host-channel" || failureClass === "host-resource" || failureClass === "capacity";
 }
 
 export function isInfrastructureFailure(failureClass: FailureClass): boolean {
 	return (
 		affectsConnectionBreaker(failureClass) ||
-		affectsNodeBreaker(failureClass) ||
-		failureClass === "node-version" ||
+		affectsHostBreaker(failureClass) ||
+		failureClass === "host-version" ||
 		failureClass === "internal"
 	);
 }

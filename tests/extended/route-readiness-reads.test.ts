@@ -40,7 +40,7 @@ const ROUTE: RouteCandidate = {
 	connectionId: "local",
 	modelId: "model-a",
 	runtimeId: "openai",
-	nodeId: "local",
+	hostId: "local",
 	thinkingLevel: "off",
 	toolSignature: sha256Hex("tools"),
 	promptCompositionHash: sha256Hex("prompt"),

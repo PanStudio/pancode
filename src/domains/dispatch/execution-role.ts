@@ -4,7 +4,7 @@
  * Semantic execution roles and the gate-route policy that depends on them.
  *
  * A route identity is not just a tuple of agent, connection, model, runtime, and
- * node. The same Coder on the same connection is a different statistical population
+ * host. The same Coder on the same connection is a different statistical population
  * depending on what it was asked to do: producing work, reviewing someone
  * else's work, judging between candidates, or recovering from a failed attempt.
  * Mixing those samples makes every estimator lie, so the role is a required,
@@ -297,7 +297,7 @@ export interface RouteCorrelationFacts {
 	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
-	nodeId: string;
+	hostId: string;
 }
 
 /** Project a trusted run envelope into the bounded gate-correlation identity. */
@@ -306,14 +306,14 @@ export function routeCorrelationFactsForRun(run: {
 	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
-	node?: { id: string } | null;
+	host?: { id: string } | null;
 }): RouteCorrelationFacts {
 	return {
 		agentId: run.agentId,
 		connectionId: run.connectionId,
 		wireModelId: run.wireModelId,
 		runtimeId: run.runtimeId,
-		nodeId: run.node?.id ?? "local",
+		hostId: run.host?.id ?? "local",
 	};
 }
 
@@ -322,10 +322,10 @@ export interface GateRouteCorrelation {
 	connection: boolean;
 	modelFamily: boolean;
 	runtime: boolean;
-	node: boolean;
+	host: boolean;
 	/**
 	 * True when the decider is not a proxy for its subject. A shared connection,
-	 * runtime, or node is an operational fact about a small fleet; a shared agent
+	 * runtime, or host is an operational fact about a small fleet; a shared agent
 	 * or model family is a shared failure mode, and only those two can make a
 	 * verdict self-confirming.
 	 */
@@ -355,20 +355,20 @@ export function gateRouteCorrelation(
 	const connection = subject.connectionId === decider.connectionId;
 	const sameModelFamily = sameModelLineage(subject.wireModelId, decider.wireModelId);
 	const runtime = subject.runtimeId === decider.runtimeId;
-	const node = subject.nodeId === decider.nodeId;
+	const host = subject.hostId === decider.hostId;
 	const dimensions = [
 		...(agent ? ["agent"] : []),
 		...(connection ? ["connection"] : []),
 		...(sameModelFamily ? ["model-family"] : []),
 		...(runtime ? ["runtime"] : []),
-		...(node ? ["node"] : []),
+		...(host ? ["host"] : []),
 	].sort();
 	return {
 		agent,
 		connection,
 		modelFamily: sameModelFamily,
 		runtime,
-		node,
+		host,
 		independent: !agent && !sameModelFamily,
 		dimensions,
 	};

@@ -86,7 +86,7 @@ export function coordinatorDispatchParameters() {
 		verification: Type.Optional(DispatchVerificationSchema),
 	});
 	return Type.Object({
-		node: Type.Optional(Type.String()),
+		host: Type.Optional(Type.String()),
 		connection: Type.Optional(Type.String()),
 		model: Type.Optional(Type.String()),
 		list: Type.Optional(Type.Boolean({ description: "List worker recipes and their tools." })),
@@ -125,7 +125,7 @@ export function coordinatorDispatchParameters() {
 				Type.Union([
 					Type.String(),
 					Type.Object({
-						node: Type.Optional(Type.String()),
+						host: Type.Optional(Type.String()),
 						agent: Type.Optional(Type.String()),
 						task: Type.String(),
 						briefing: Type.Optional(Type.String()),
@@ -322,7 +322,7 @@ function judgeSchema(composition: DispatchSchemaComposition) {
 			),
 			model: Type.Optional(Type.String()),
 			connection: Type.Optional(Type.String()),
-			node: Type.Optional(Type.String({ description: "Fleet node pin for the judge." })),
+			host: Type.Optional(Type.String({ description: "Fleet host pin for the judge." })),
 		},
 		{
 			description: both
@@ -435,7 +435,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 						budget: Type.Optional(DispatchBudgetSchema),
 						connection: Type.Optional(Type.String()),
 						model: Type.Optional(Type.String()),
-						node: Type.Optional(Type.String({ description: "Fleet node pin: local or a fleet.nodes id." })),
+						host: Type.Optional(Type.String({ description: "Fleet host pin: local or a fleet.hosts id." })),
 						worktree: Type.Optional(
 							Type.Boolean({ description: "true runs this writer in an isolated git worktree; false works in place." }),
 						),
@@ -541,7 +541,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 						max_cycles: Type.Optional(
 							Type.Number({ description: "Review/revise cycles before an operator decision (default 2, max 4)." }),
 						),
-						node: Type.Optional(Type.String({ description: "Fleet node pin for the reviewer." })),
+						host: Type.Optional(Type.String({ description: "Fleet host pin for the reviewer." })),
 						model: Type.Optional(Type.String({ description: "Model for the reviewer." })),
 						connection: Type.Optional(Type.String({ description: "Connection for the reviewer." })),
 					}),
@@ -623,7 +623,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 			}),
 		),
 		model: Type.Optional(Type.String({ description: "Default model override." })),
-		node: Type.Optional(Type.String({ description: "Default fleet node pin (omit for automatic placement)." })),
+		host: Type.Optional(Type.String({ description: "Default fleet host pin (omit for automatic placement)." })),
 		routing: Type.Optional(
 			Type.Object(
 				{
@@ -642,7 +642,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 				{
 					additionalProperties: false,
 					description: composition.adaptiveRouting
-						? "Advisory posture and hard routing bounds; exact connection, model, and node pins stay manual."
+						? "Advisory posture and hard routing bounds; exact connection, model, and host pins stay manual."
 						: "Hard routing bounds: cost ceiling, deadline, and required model capabilities.",
 				},
 			),

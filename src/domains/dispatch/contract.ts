@@ -38,7 +38,7 @@ import type { DispatchReservationRecord, ReservationTopology } from "./reservati
 import type { ApprovedAssignmentRoute } from "./route-approval.js";
 import type { RouteDecisionV1 } from "./route-decision.js";
 import type { RouteCandidateForecast } from "./route-policy.js";
-import type { DispatchRequestOrigin, RunEnvelope, RunLineage, RunNodeIdentity, RunResult, RunStatus } from "./types.js";
+import type { DispatchRequestOrigin, RunEnvelope, RunHostIdentity, RunLineage, RunResult, RunStatus } from "./types.js";
 import type { DispatchFailoverCandidate, JobSpec } from "./validation.js";
 import type { WorkerApprovalWindowView } from "./worker-approval-window.js";
 import type { WriteBoundaryAttribution } from "./write-boundary.js";
@@ -238,7 +238,7 @@ export interface DispatchRequest extends JobSpec {
 	 */
 	mainGrantRoute?: { kind: "yield" } | { kind: "refused"; reason: string };
 	/**
-	 * The arguments named no connection, model or node and no approval sealed the route, so admission chooses it. Set only
+	 * The arguments named no connection, model or host and no approval sealed the route, so admission chooses it. Set only
 	 * by the argument parser and dropped under an authenticated approval; absent means pinned.
 	 */
 	routeFree?: true;
@@ -346,7 +346,7 @@ export interface DispatchPlanTaskResolution {
 	runtimeId: string;
 	/** Canonical inference scheduler identity and its independent request-slot bound. */
 	endpoint?: { key: string; label: string; limit: number };
-	node: RunNodeIdentity;
+	host: RunHostIdentity;
 	/** Effective thinking control for this route; null when the runtime has none. */
 	thinkingLevel: string | null;
 	/** Effective tool surface after the runtime narrows it; part of route identity. */
@@ -424,8 +424,8 @@ export interface DispatchSnapshot {
 		elapsedMs: number;
 		/** The run's spend so far, as its call telemetry folds it; unknown until the first frame arrives (#434). */
 		spend: RunUsageFacts;
-		/** Fleet node this run was placed on; null means the local node. */
-		node: RunNodeIdentity | null;
+		/** Fleet host this run was placed on; null means the local host. */
+		host: RunHostIdentity | null;
 	}>;
 	retrying: Array<{ runId: string; agentId: string; task?: string; attempt: number; dueAt: string; reason: string }>;
 	/** Finalized and running runs together, one contribution per run. */
@@ -584,7 +584,7 @@ export interface DispatchContract {
 	ownsProgressBus?(bus: TelemetryHub | undefined): boolean;
 	/**
 	 * Resolve the effective route without launching or taking a slot. Callers pin it into the approved request, so a
-	 * later placement failure aborts rather than choosing an unapproved node.
+	 * later placement failure aborts rather than choosing an unapproved host.
 	 */
 	preview?(req: DispatchRequest): DispatchPlanTaskResolution;
 	/**

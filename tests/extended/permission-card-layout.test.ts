@@ -425,7 +425,7 @@ test("a dispatch card reads write roots against the workspace, and its every-fie
 						"dispatch plan: topology=parallel tasks=1",
 						"advisory session cost baseline: unavailable",
 						"deadline: none (advisory planning)",
-						'  1. agent=coder target=copilot model=gpt-6-luna node=local posture=balanced maxCostUsd=none deadlineMs=none minimumQuality=none locality=any task_bytes=14 task_sha256=00 task_preview="wait 5 ms here"',
+						'  1. agent=coder target=copilot model=gpt-6-luna host=local posture=balanced maxCostUsd=none deadlineMs=none minimumQuality=none locality=any task_bytes=14 task_sha256=00 task_preview="wait 5 ms here"',
 						"    limits: unpriced route: each response stops at 10m, and the run stops at its 30m wall clock; planned for about 150 tool calls",
 						`    writes: ${writes}`,
 					].join("\n"),
@@ -1040,9 +1040,9 @@ test("council same-model warning counts distinct debating seats without synthesi
 test("compete dispatch card verdict names candidates and judge instead of counting the judge as a candidate (153)", () => {
 	const plan = [
 		"dispatch plan: topology=compete tasks=3",
-		'  1. role=candidate#1 agent=coder target=copilot model=gpt-6-luna node=local task_preview="fix bug"',
-		'  2. role=candidate#2 agent=coder target=copilot model=gpt-6-luna node=local task_preview="fix bug"',
-		'  3. role=judge#1 agent=reviewer target=copilot model=gpt-6-luna node=local task_preview="fix bug"',
+		'  1. role=candidate#1 agent=coder target=copilot model=gpt-6-luna host=local task_preview="fix bug"',
+		'  2. role=candidate#2 agent=coder target=copilot model=gpt-6-luna host=local task_preview="fix bug"',
+		'  3. role=judge#1 agent=reviewer target=copilot model=gpt-6-luna host=local task_preview="fix bug"',
 	].join("\n");
 	const card = islandParts(
 		{

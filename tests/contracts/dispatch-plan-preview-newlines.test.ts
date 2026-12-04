@@ -30,9 +30,9 @@ test("a resolved parallel plan's card rows name each task's agent, not its task 
 	const summary = readDispatchPlan(
 		[
 			"dispatch plan: topology=parallel tasks=2",
-			'    1. role=task#1 agent=scout connection=openai-codex model=gpt-6-luna node=local task_preview="List the exports"',
+			'    1. role=task#1 agent=scout connection=openai-codex model=gpt-6-luna host=local task_preview="List the exports"',
 			"      route: connection named in the call",
-			'    2. role=task#2 agent=coder connection=openai-codex model=gpt-6-luna node=local task_preview="Add a test"',
+			'    2. role=task#2 agent=coder connection=openai-codex model=gpt-6-luna host=local task_preview="Add a test"',
 			"      route: connection named in the call",
 		].join("\n"),
 	);

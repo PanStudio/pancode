@@ -808,7 +808,7 @@ describe("vacuous loop checks", () => {
 				worktree: { changedPaths: ["tests/a.test.js"] },
 			};
 			const dispatch = {
-				preview: () => ({ costUpperBoundUsd: 0, node: { id: "local" } }),
+				preview: () => ({ costUpperBoundUsd: 0, host: { id: "local" } }),
 				reservations: {
 					prepare: () => ({ ownerId: "reservation" }),
 					release: () => null,

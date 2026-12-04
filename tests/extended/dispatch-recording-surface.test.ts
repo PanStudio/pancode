@@ -31,7 +31,7 @@ const parserOptions = { auto: { approvedAuthorities: ["read-only" as const], aut
 
 it("advertises and parses opt-in recording with shared defaults and per-task false overrides", () => {
 	const schema = buildDispatchParameters({ council: false, compete: false, adaptiveRouting: false });
-	const args = { record: true, tasks: ["first", { task: "second", record: false }, { task: "third", node: "seven" }] };
+	const args = { record: true, tasks: ["first", { task: "second", record: false }, { task: "third", host: "seven" }] };
 	equal(Value.Check(schema, args), true);
 	const parsed = dispatchRequestsFromArgs(args, parserOptions);
 	ok(parsed.ok);
