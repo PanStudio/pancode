@@ -43,7 +43,7 @@ export interface ResolvedLabel {
 	timestamp: string;
 }
 
-export interface SessionTreeFileBundle {
+interface SessionTreeFileBundle {
 	sessionId: string;
 	meta: SessionMeta;
 	nodes: SessionTreeNode[];

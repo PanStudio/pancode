@@ -23,7 +23,7 @@ import type { ProtectedArtifactProtectEvent } from "../safety/protected-artifact
 import type { SessionContract } from "./contract.js";
 import { protectedArtifactEntryFromArtifact } from "./protected-artifacts.js";
 
-export interface PendingProtectedArtifactRecord {
+interface PendingProtectedArtifactRecord {
 	version: 1;
 	id: string;
 	sessionId: string;
@@ -39,12 +39,12 @@ export interface PendingProtectedArtifactRecord {
 	integrity: { algorithm: "sha256"; digest: string };
 }
 
-export interface PendingProtectedArtifactHandle {
+interface PendingProtectedArtifactHandle {
 	record: PendingProtectedArtifactRecord;
 	path: string;
 }
 
-export interface PendingProtectedArtifactReadResult {
+interface PendingProtectedArtifactReadResult {
 	records: PendingProtectedArtifactHandle[];
 	errors: Array<{ path: string; message: string }>;
 }

@@ -74,7 +74,7 @@ export async function runHeadlessCompaction(
 }
 
 /** The context the next request replays: entry count on the active path after the latest checkpoint's cut. */
-export interface ReplayedContextSize {
+interface ReplayedContextSize {
 	entries: number;
 	/** The latest checkpoint on the active path, or null when the session was never compacted. */
 	checkpointTurnId: string | null;

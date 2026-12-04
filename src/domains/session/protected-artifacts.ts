@@ -3,7 +3,7 @@
 import type { ProtectedArtifact } from "../safety/protected-artifacts.js";
 import type { ProtectedArtifactEntry, ProtectedArtifactEntryArtifact } from "./entries.js";
 
-export interface ProtectedArtifactEntryContext {
+interface ProtectedArtifactEntryContext {
 	parentTurnId: string | null;
 	toolName?: string;
 	toolCallId?: string;
@@ -11,7 +11,7 @@ export interface ProtectedArtifactEntryContext {
 	correlationId?: string;
 }
 
-export type ProtectedArtifactEntryInput = Omit<ProtectedArtifactEntry, "turnId" | "timestamp"> & {
+type ProtectedArtifactEntryInput = Omit<ProtectedArtifactEntry, "turnId" | "timestamp"> & {
 	turnId?: string;
 	timestamp?: string;
 };

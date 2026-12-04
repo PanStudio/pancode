@@ -14,7 +14,7 @@ import type { ContextEvictionEntry, EvictionAnchor, SessionEntry } from "./entri
 const IMAGE_CHAR_ESTIMATE = 4800;
 const MESSAGE_OVERHEAD_TOKENS = 16;
 
-export interface AgentContextEstimateInput {
+interface AgentContextEstimateInput {
 	messages: ReadonlyArray<AgentMessage>;
 	systemPrompt?: string;
 	pendingUserText?: string;
@@ -242,7 +242,7 @@ export function extractReasoningTokens(usage: unknown): number | null {
  * `AgentMessage`s, session `MessageEntry`s, and pi-ai `Context` messages all
  * satisfy it without casting; `messageChars` duck-types every field anyway.
  */
-export interface MessageTokenEstimateInput {
+interface MessageTokenEstimateInput {
 	pancodeProviderCheckpoint?: { outputTokens: number; replayInputTokens?: number };
 	role?: unknown;
 	payload?: unknown;

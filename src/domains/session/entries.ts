@@ -44,7 +44,7 @@ import {
 	isHandoffTransactionEntry,
 } from "./continuity/validate.js";
 
-export interface SessionHeader {
+interface SessionHeader {
 	type: "session";
 	version: number;
 	id: string;
@@ -654,7 +654,7 @@ export interface DecisionRecord {
  * already unique on the active path, so the pair needs no third id. Run
  * envelopes, receipts, and commit trailers cite decisions by this string.
  */
-export type DecisionRef = string;
+type DecisionRef = string;
 
 export function decisionRef(interviewId: string, key: string): DecisionRef {
 	return `${interviewId}/${key}`;
