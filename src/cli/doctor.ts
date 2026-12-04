@@ -198,12 +198,17 @@ export function scratchRootFindings(
 	configured: ReadonlyArray<string> | undefined = readUserSettings()?.safety.scratchRoots,
 ): DoctorFinding[] {
 	if (configured === undefined) return [];
-	return droppedScratchRoots(configured, workspaceRoot).map(({ root, reason }) => ({
-		ok: true,
-		name: "safety.scratchRoots",
-		level: "warn",
-		detail: `${root} is not a scratch root in this workspace: it ${reason}`,
-	}));
+	return droppedScratchRoots(configured, workspaceRoot).map(({ root, reason }) => {
+		const fix = reason.startsWith("contains the workspace")
+			? "narrow safety.scratchRoots in user settings to a directory outside the workspace"
+			: "remove or replace it in safety.scratchRoots";
+		return {
+			ok: true,
+			name: "safety.scratchRoots",
+			level: "warn",
+			detail: `${root} is not a scratch root in this workspace: it ${reason}; ${fix} with \`pancode configure --settings\``,
+		};
+	});
 }
 
 /**
