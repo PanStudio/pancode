@@ -4,19 +4,9 @@ import { readSettings } from "../../../core/config.js";
 import type { DoctorFinding } from "../doctor.js";
 
 /**
- * Asynchronous doctor sweep: walks settings.connections and fingerprints any
- * protocol-compatible URL that responds as a known native server (LM Studio,
- * Ollama). Emits a WARN finding so the user knows to switch to the native
- * runtime for proper resident-model lifecycle management. Network-bound and
- * therefore not part of the synchronous `runDoctor()` core; CI calls the core,
- * the CLI optionally invokes this on top.
- */
-/**
- * Fleet preflight sweep: probes every configured fleet node over its real
- * SSH channel (reachability, version-matched pancode, path parity for the
- * current project root, writable remote state dir) and persists the verdicts
- * to the durable preflight store that dispatch placement consults. A failing
- * node is a WARN (ineligible for placement), never fatal.
+ * Fleet preflight sweep: probes every configured fleet node over SSH and, under
+ * `--fix`, persists the verdicts to the preflight store that dispatch consults.
+ * A failing node is a WARN (ineligible for placement), never fatal.
  */
 export async function runDoctorFleetChecks(
 	projectRoot: string = process.cwd(),

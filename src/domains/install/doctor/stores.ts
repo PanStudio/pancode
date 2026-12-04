@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, constants, type Dirent, existsSync, readdirSync, type Stats, statSync } from "node:fs";
 import { join } from "node:path";
-import type { readSettings } from "../../../core/config.js";
 import { readLayeredSettings } from "../../../core/settings-layers.js";
 import { shellQuote } from "../../../core/shell-quote.js";
 import type { CacheReportV1 } from "../../../core/telemetry/dto.js";
@@ -25,14 +24,6 @@ function describeNodeType(stats: Stats): string {
 	return "not a directory";
 }
 
-/**
- * One of PanCode's four roots. `existsSync` alone was reporting OK for anything at
- * the path, so `touch $PANCODE_CACHE_DIR` produced a green report and exit 0 while
- * `pancode doctor --fix` one command later died on "Expected directory". A root
- * has to be a directory PanCode can actually traverse and write, and the remedy
- * differs by failure: `--fix` creates a missing root but cannot move a file out
- * of the way or widen a mode, so the row says which one is needed.
- */
 // Roots holding transcripts, tool output and memory; config and cache are covered elsewhere or hold nothing private.
 export const PRIVATE_ROOT_ROLES = ["state", "data"] as const;
 const PRIVATE_ROOT_CONTENTS: Record<string, string> = {
@@ -66,6 +57,7 @@ export function privateRootFinding(
 	return { ok: true, level: "warn", name: `${name} mode`, detail: `${exposure} ${remedy}` };
 }
 
+/** Verify a PanCode root exists, is a directory, and is readable, writable and traversable. */
 export function directoryFinding(name: string, path: string): DoctorFinding {
 	let stats: Stats;
 	try {
@@ -112,22 +104,10 @@ export function directoryFinding(name: string, path: string): DoctorFinding {
 	return { ok: true, name, detail: path };
 }
 
-/** How many distinct damage messages a single row names before it summarizes the rest. */
 const SESSION_STORE_DAMAGE_DETAIL_LIMIT = 3;
-
-/** How many files a single repeated message names before it counts the rest. */
 const SESSION_STORE_DAMAGE_LOCATION_LIMIT = 2;
 
-/**
- * One clause per distinct damage message, with the files that carry it.
- *
- * The row used to hold one clause per damaged file, and the damage that
- * produces several at once produces the same damage in each: an interrupted
- * rewrite truncates every ledger it touched the same way. Three files, one
- * sentence, printed three times, 607 characters wide on a row that gets one
- * line. Grouping by the message says the same thing once and spends the width
- * on which files it happened to.
- */
+/** Group damaged ledgers by message so repeated truncation prints once per cause on a single row. */
 function summarizeSessionDamage(warnings: ReadonlyArray<SessionJsonlWarning>): string[] {
 	const byMessage = new Map<string, string[]>();
 	for (const warning of warnings) {
@@ -142,15 +122,7 @@ function summarizeSessionDamage(warnings: ReadonlyArray<SessionJsonlWarning>): s
 	});
 }
 
-/**
- * Collect every `current.jsonl` under the session store. The layout is
- * `sessions/<cwdHash>/<sessionId>/current.jsonl`, but the walk does not assume
- * a depth. Only that name is a session ledger: its siblings are diagnostics
- * with their own formats. Symlinks are not followed
- * (`Dirent.isDirectory()` is false for them), so the walk cannot loop or
- * wander outside the state root. A directory that cannot be listed is a
- * reported problem, not a silent zero.
- */
+/** Collect `current.jsonl` ledgers without following symlinks (`Dirent.isDirectory()` is false for them). */
 function collectSessionLedgers(dir: string, ledgers: string[], unlistable: string[]): void {
 	let entries: Dirent[];
 	try {
@@ -170,20 +142,7 @@ function collectSessionLedgers(dir: string, ledgers: string[], unlistable: strin
 	}
 }
 
-/**
- * The store holding every recorded session, checked the way the resume path
- * reads it. Without this row `pancode doctor` called a deleted store healthy: the
- * state metadata row said the install was on record, nothing looked at
- * `state/sessions`, and `pancode resume` then reported no sessions on a machine
- * that had run hundreds. Damage inside a ledger is the same silence one level
- * down, so each file is parsed by the reader that resume uses and the lines it
- * would skip are named here instead of being dropped into a warning stream
- * nobody is watching.
- *
- * Returns null on an install that was never initialized: the state metadata row
- * above already reports that, and a second failing row about a directory
- * `initializePancodeHome` creates would name no remedy of its own.
- */
+/** Check `state/sessions` and each `current.jsonl` via the resume reader; null on an uninitialized install. */
 export function sessionStoreFinding(stateDir: string, stateMetadataPresent: boolean): DoctorFinding | null {
 	const store = join(stateDir, "sessions");
 	const usable = directoryFinding("session store", store);
@@ -196,18 +155,16 @@ export function sessionStoreFinding(stateDir: string, stateMetadataPresent: bool
 	const unlistable: string[] = [];
 	collectSessionLedgers(store, ledgers, unlistable);
 
-	// One entry per damaged file, not per damaged line: a ledger truncated mid
-	// rewrite can warn on every line it holds, and the row is one line wide.
+	// One entry per damaged file, not per damaged line, since the row is one line wide.
 	const damaged: SessionJsonlWarning[] = [];
 	for (const ledger of ledgers) {
-		const first: SessionJsonlWarning[] = [];
+		let first: SessionJsonlWarning | undefined;
 		readSessionFileEntries(ledger, {
 			onWarning: (warning) => {
-				if (first.length === 0) first.push(warning);
+				first ??= warning;
 			},
 		});
-		const warning = first[0];
-		if (warning) damaged.push(warning);
+		if (first) damaged.push(first);
 	}
 
 	if (damaged.length === 0 && unlistable.length === 0) {
@@ -273,7 +230,8 @@ export function latestSessionCacheFinding(stateDir: string): DoctorFinding | nul
 		};
 	}
 	const counts = report.verdicts;
-	if (counts.hot + counts.partial + counts.cold + counts.small + counts.unknown === 0) {
+	const calls = counts.hot + counts.partial + counts.cold + counts.small + counts.unknown;
+	if (calls === 0) {
 		return {
 			// A session that made no cached model call has nothing to judge; no setting changes that, so no advice.
 			ok: true,
@@ -283,7 +241,6 @@ export function latestSessionCacheFinding(stateDir: string): DoctorFinding | nul
 		};
 	}
 	const top = [...report.byCause].sort((a, b) => b.breaks - a.breaks || a.cause.localeCompare(b.cause))[0];
-	const calls = counts.hot + counts.partial + counts.cold + counts.small + counts.unknown;
 	const share = report.share?.fact;
 	// C-05: a session that read under half its prompts from cache names what cost it the rest.
 	const value = share && !("kind" in share) && share.unknownCount === 0 ? share.measured + share.estimated : null;
@@ -344,7 +301,7 @@ export function reportsFinding(stateDir: string): DoctorFinding | null {
 /** The mode, the capture it yields here, and this workspace's consent, as a session in this directory sees them (#434). */
 export function telemetryModeFinding(stateDir: string, cwd: string): DoctorFinding {
 	const name = "telemetry";
-	let settings: ReturnType<typeof readSettings>;
+	let settings: ReturnType<typeof readLayeredSettings>["settings"];
 	try {
 		settings = readLayeredSettings(cwd).settings;
 	} catch (err) {
