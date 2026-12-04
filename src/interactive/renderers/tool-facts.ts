@@ -160,6 +160,7 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 			if (exitCode !== null) parts.push(`exit ${exitCode}`);
 			const lines = finished.isError ? 0 : resultLineCount(finished.result);
 			if (lines > 1) parts.push(`${lines} lines`);
+			else if (printedNothing(finished)) parts.push("no output");
 			else parts.push(...sizeFacts(finished));
 			break;
 		}
@@ -309,6 +310,11 @@ function abortedFact(cause: string | null, details: Record<string, unknown> | nu
 	const why = cause === null ? null : cause.trim().replace(/\.$/u, "");
 	const reason = why === null || why.length === 0 ? "stopped when the run ended" : `stopped: ${why}`;
 	return killed ? `${reason}, killed after it ignored the stop` : reason;
+}
+
+/** A command that succeeded and printed nothing: the row says so, and the model's `(no output)` body is not shown. */
+export function printedNothing(finished: ToolExecutionFinished): boolean {
+	return !finished.isError && detailsOf(finished.result)?.outputBytes === 0;
 }
 
 function sizeFacts(finished: ToolExecutionFinished): string[] {

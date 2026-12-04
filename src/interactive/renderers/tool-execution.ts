@@ -57,6 +57,7 @@ import {
 } from "./tool-call-model.js";
 import { renderChainExecution, renderChainPreview } from "./tool-chain.js";
 import {
+	printedNothing,
 	renderOutputFooter,
 	renderOutputMeta,
 	skillLoadFacts,
@@ -609,7 +610,7 @@ export function renderToolPreview(
 		const runId = row.toolName === "monitor" ? row.args.run_id : undefined;
 		if (typeof runId === "string" && text.startsWith(`${runId} ${UNICODE_GLYPH.sep} `))
 			text = text.slice(runId.length + 3);
-		if (text.trim().length > 0) {
+		if (text.trim().length > 0 && !(command && finished !== undefined && printedNothing(finished))) {
 			// A failed command's body is the command's own output, shown as it ran; a
 			// failed tool's body is the harness's error text, so its paths abbreviate.
 			const shownText = failure && !command ? displayEmbeddedPaths(text, row.context.cwd ?? process.cwd()) : text;
