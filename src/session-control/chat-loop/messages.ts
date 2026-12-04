@@ -95,29 +95,13 @@ export function nameMissingCredentialRemedy(
 			: `${missing[0]}. ${describeMissing({ kind: "credential", connection: missing[1], provider: missing[1] }).sentence}`;
 }
 
-export function extractText(message: AgentMessage | undefined): string {
-	if (
-		!message ||
-		typeof message !== "object" ||
-		message === null ||
-		!("role" in message) ||
-		message.role !== "assistant"
-	) {
-		return "";
-	}
-	const content = "content" in message && Array.isArray(message.content) ? message.content : [];
-	return content
-		.filter((item): item is { type: "text"; text: string } => item?.type === "text" && typeof item.text === "string")
-		.map((item) => item.text)
-		.join("");
+function isAssistantMessage(
+	message: AgentMessage | undefined,
+): message is Extract<AgentMessage, { role: "assistant" }> {
+	return !!message && typeof message === "object" && "role" in message && message.role === "assistant";
 }
 
-export function extractUserText(message: AgentMessage | undefined): string {
-	if (!message || typeof message !== "object" || message === null || !("role" in message) || message.role !== "user") {
-		return "";
-	}
-	const content = "content" in message ? message.content : "";
-	if (typeof content === "string") return content;
+function joinTextBlocks(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	return content
 		.filter((item): item is { type: "text"; text: string } => item?.type === "text" && typeof item.text === "string")
@@ -125,16 +109,19 @@ export function extractUserText(message: AgentMessage | undefined): string {
 		.join("");
 }
 
+export function extractText(message: AgentMessage | undefined): string {
+	if (!isAssistantMessage(message)) return "";
+	return "content" in message ? joinTextBlocks(message.content) : "";
+}
+
+export function extractUserText(message: AgentMessage | undefined): string {
+	if (!message || typeof message !== "object" || !("role" in message) || message.role !== "user") return "";
+	const content = "content" in message ? message.content : "";
+	return typeof content === "string" ? content : joinTextBlocks(content);
+}
+
 export function extractThinking(message: AgentMessage | undefined): string {
-	if (
-		!message ||
-		typeof message !== "object" ||
-		message === null ||
-		!("role" in message) ||
-		message.role !== "assistant"
-	) {
-		return "";
-	}
+	if (!isAssistantMessage(message)) return "";
 	const content = "content" in message && Array.isArray(message.content) ? message.content : [];
 	return content
 		.filter(
@@ -155,15 +142,7 @@ export interface TerminalAssistantFailure {
 export function terminalFailureFromAssistantMessage(
 	message: AgentMessage | undefined,
 ): TerminalAssistantFailure | null {
-	if (
-		!message ||
-		typeof message !== "object" ||
-		message === null ||
-		!("role" in message) ||
-		message.role !== "assistant"
-	) {
-		return null;
-	}
+	if (!isAssistantMessage(message)) return null;
 	const stopReason = (message as { stopReason?: unknown }).stopReason;
 	if (stopReason !== "error" && stopReason !== "aborted") return null;
 	const rawError = (message as { errorMessage?: unknown }).errorMessage;
@@ -231,14 +210,7 @@ export function isOperatorCancelReason(value: unknown): boolean {
 }
 
 export function isLengthStopAssistantMessage(message: AgentMessage | undefined): boolean {
-	return (
-		!!message &&
-		typeof message === "object" &&
-		message !== null &&
-		"role" in message &&
-		message.role === "assistant" &&
-		(message as { stopReason?: unknown }).stopReason === "length"
-	);
+	return isAssistantMessage(message) && (message as { stopReason?: unknown }).stopReason === "length";
 }
 
 /**
@@ -277,15 +249,7 @@ export function isContextGuardStop(message: unknown): boolean {
  * thinking belongs to the same durable assistant as any partial answer.
  */
 export function isEmptyAbortedAssistantMessage(message: AgentMessage | undefined): boolean {
-	if (
-		!message ||
-		typeof message !== "object" ||
-		message === null ||
-		!("role" in message) ||
-		message.role !== "assistant"
-	) {
-		return false;
-	}
+	if (!isAssistantMessage(message)) return false;
 	if ((message as { stopReason?: unknown }).stopReason !== "aborted") return false;
 	if (extractText(message).trim().length > 0) return false;
 	if (extractThinking(message).trim().length > 0) return false;
@@ -1073,12 +1037,13 @@ export function hasPersistableAssistantContent(
 	payload: Record<string, unknown>,
 	failure: TerminalAssistantFailure | null,
 ): boolean {
-	if (failure) return true;
-	if (payload.stopReason === "length") return true;
-	if (typeof payload.text === "string" && payload.text.trim().length > 0) return true;
-	if (typeof payload.thinking === "string" && payload.thinking.trim().length > 0) return true;
-	if (Array.isArray(payload.content) && payload.content.length > 0) return true;
-	return false;
+	return (
+		Boolean(failure) ||
+		payload.stopReason === "length" ||
+		(typeof payload.text === "string" && payload.text.trim().length > 0) ||
+		(typeof payload.thinking === "string" && payload.thinking.trim().length > 0) ||
+		(Array.isArray(payload.content) && payload.content.length > 0)
+	);
 }
 
 function textFromToolResultContent(content: unknown): string {
@@ -1086,8 +1051,7 @@ function textFromToolResultContent(content: unknown): string {
 	return content
 		.map((block) => {
 			const item = asRecord(block);
-			if (item?.type !== "text" || typeof item?.text !== "string") return "";
-			return item.text;
+			return item?.type === "text" && typeof item.text === "string" ? item.text : "";
 		})
 		.join("");
 }
@@ -1142,9 +1106,7 @@ export function runtimeSupportsTools(agentRuntime: RuntimeResolutionView): boole
 export function detectTerminalFailureFromState(agent: AgentStateView): TerminalAssistantFailure | null {
 	const msgs = agent.state.messages;
 	const tail = Array.isArray(msgs) ? msgs[msgs.length - 1] : undefined;
-	const failure = terminalFailureFromAssistantMessage(tail);
-	if (failure) return failure;
-	return null;
+	return terminalFailureFromAssistantMessage(tail);
 }
 
 /** Drop a trailing error/aborted assistant message so it never replays to the provider. */
@@ -1172,10 +1134,7 @@ export function detectOverflowFromState(agent: AgentStateView): ReturnType<typeo
 	const tail = Array.isArray(msgs) ? msgs[msgs.length - 1] : undefined;
 	if (tail && typeof tail === "object" && (tail as { stopReason?: unknown }).stopReason === "error") {
 		const em = (tail as { errorMessage?: unknown }).errorMessage;
-		if (typeof em === "string") {
-			const match = toContextOverflowError(em);
-			if (match) return match;
-		}
+		if (typeof em === "string") return toContextOverflowError(em);
 	}
 	return null;
 }

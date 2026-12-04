@@ -284,6 +284,16 @@ export function resolveHeadlessTerminalVerdict(params: {
 	// The answer a text run prints, computed once: stdout prints it and the result object stores it (C-12).
 	let answerMessage: string | null = null;
 	let answerState: RunResultOutput["state"] = "final";
+	const failed = (failureMessage: string, outcomeDetail?: string, exitCode = 1): HeadlessTerminalOutcome => ({
+		exitCode,
+		outcome: "failed",
+		status: "failed",
+		failureMessage,
+		...(outcomeDetail !== undefined ? { outcomeDetail } : {}),
+	});
+	const appendStderr = (line: string | null): void => {
+		if (line) stderrMessage = stderrMessage ? `${stderrMessage}\n${line}` : line;
+	};
 	if (termination.isShuttingDown()) {
 		// The turn did not fail; a signal ended it. Both this path and the drain
 		// hook read interruption from the coordinator, so whichever seals first
@@ -312,13 +322,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 		// The window, not the route, ended the run: its own cause (FX-22a). A refused model route names its own (row 384).
 		const detail =
 			limitDetail ?? result.modelRouteRefusal?.code ?? (result.contextOverflow !== null ? "context_overflow" : undefined);
-		terminal = {
-			exitCode: limitDetail !== undefined ? SESSION_COST_CEILING_EXIT_CODE : 1,
-			outcome: "failed",
-			status: "failed",
-			failureMessage: result.error,
-			...(detail !== undefined ? { outcomeDetail: detail } : {}),
-		};
+		terminal = failed(result.error, detail, limitDetail !== undefined ? SESSION_COST_CEILING_EXIT_CODE : 1);
 		// Text mode printed the refusal's notice as it arrived; saying it twice
 		// reads as two failures.
 		stderrMessage =
@@ -336,7 +340,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 		const failureMessage = result.thinkingOnlyLength
 			? `pancode run: ${THINKING_LENGTH_STOP_REASON}`
 			: "pancode run: output token limit reached (stopReason=length); generation incomplete. Consider resuming with a narrower task, lower reasoning effort, or a larger output budget.";
-		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage };
+		terminal = failed(failureMessage);
 		// Text mode printed the chat loop's notice for a thinking-only stop as it arrived.
 		stderrMessage = mode === "text" && result.thinkingOnlyLength ? null : failureMessage;
 		if (printedAnswer(result).length > 0) {
@@ -347,7 +351,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 		// Earlier chatter or a line of markup is not the answer the caller asked for, whatever it reads like.
 		// Any narration written beside a tool call goes to stderr for a reader of the log, never stdout.
 		const failureMessage = `pancode run: the turn ended without an answer. ${result.noAnswer}`;
-		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage, outcomeDetail: "no_answer" };
+		terminal = failed(failureMessage, "no_answer");
 		const narration = Array.from(settledAnswer(result.narration));
 		stderrMessage =
 			narration.length > 0
@@ -357,12 +361,12 @@ export function resolveHeadlessTerminalVerdict(params: {
 		// The prompt was only a remember or forget statement: it was stored (or refused) and no model was asked.
 		if (result.operatorMemory.refused) {
 			const failureMessage = `pancode run: ${result.operatorMemory.text}`;
-			terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage };
+			terminal = failed(failureMessage);
 			stderrMessage = mode === "text" ? null : failureMessage;
 		}
 	} else if (result.text.length === 0 && !result.sawTerminatingToolResult) {
 		const failureMessage = "pancode run: provider stream ended without an assistant response or terminal tool result";
-		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage };
+		terminal = failed(failureMessage);
 		stderrMessage = failureMessage;
 	} else {
 		// A normal provider stop does not erase an explicit limitation or a
@@ -375,13 +379,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 			const failureMessage = limited
 				? "pancode run: the agent recorded an explicit limitation; the task is incomplete"
 				: noopFailureMessage(runStats, options.failOnNoop === true);
-			terminal = {
-				exitCode: 1,
-				outcome: "failed",
-				status: "failed",
-				failureMessage,
-				outcomeDetail: limited ? "limitation" : "noop",
-			};
+			terminal = failed(failureMessage, limited ? "limitation" : "noop");
 			stderrMessage = failureMessage;
 		}
 		// CLI-13, schema v2 only: an answer that ends on calls it only wrote out did not finish (the turn-ending reading
@@ -389,30 +387,24 @@ export function resolveHeadlessTerminalVerdict(params: {
 		const callsNotRunFail = result.callsNotRun !== null && !result.sawTerminatingToolResult && runResultV2Active();
 		if (callsNotRunFail) {
 			const failureMessage = `pancode run: ${result.callsNotRun}`;
-			terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage, outcomeDetail: "no_answer" };
+			terminal = failed(failureMessage, "no_answer");
 			stderrMessage = failureMessage;
 		}
 		if (terminal.exitCode === 0 && settlement.undelivered.length > 0) {
 			const failureMessage = `pancode run: ${settlement.undelivered.length} dispatched worker(s) did not deliver: ${describeRuns(settlement.undelivered)}`;
-			terminal = {
-				exitCode: 1,
-				outcome: "failed",
-				status: "failed",
-				failureMessage,
-				outcomeDetail: "dispatched_worker_failed",
-			};
+			terminal = failed(failureMessage, "dispatched_worker_failed");
 			stderrMessage = failureMessage;
 		}
 		if (terminal.exitCode === 0 && options.failOnVerify === true && verify?.some((check) => !check.passed)) {
 			// The operator declared these checks as the run's acceptance gate, so a red one fails the run whoever broke it;
 			// the base comparison (CLI-4) only says it was already red at the start.
-			const failed = verify
+			const failedChecks = verify
 				.filter((check) => !check.passed)
 				.map((check) =>
 					verifyNotImplicated(check) ? `${check.command} (already failing at the run's start)` : check.command,
 				);
-			const failureMessage = `pancode run: --fail-on-verify: ${failed.length} check(s) did not pass: ${failed.join("; ")}`;
-			terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage, outcomeDetail: "verify_failed" };
+			const failureMessage = `pancode run: --fail-on-verify: ${failedChecks.length} check(s) did not pass: ${failedChecks.join("; ")}`;
+			terminal = failed(failureMessage, "verify_failed");
 			stderrMessage = failureMessage;
 		}
 		// The printed answer is the turn's replies; `finish` closes them without replacing them.
@@ -422,66 +414,49 @@ export function resolveHeadlessTerminalVerdict(params: {
 		// reaches stdout or `-o`. A match prints the validated JSON alone.
 		if (structuredVerdict !== null && !structuredVerdict.ok) {
 			const failureMessage = schemaMismatchMessage(structuredVerdict.errors);
-			terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage, outcomeDetail: "schema_mismatch" };
+			terminal = failed(failureMessage, "schema_mismatch");
 			stderrMessage = failureMessage;
 			answerMessage = null;
 		} else if (structuredVerdict?.ok === true && terminal.exitCode === 0) {
 			answerMessage = structuredVerdict.json;
 		}
-		if (terminal.exitCode === 0 && !runStats.changeAsked) {
-			const notice = blockedCallsNotice(runStats);
-			if (notice !== null) stderrMessage = [stderrMessage, notice].filter(Boolean).join("\n");
-		}
+		if (terminal.exitCode === 0 && !runStats.changeAsked) appendStderr(blockedCallsNotice(runStats));
 		// The answer stands, so the run still succeeds; the caller still learns that its last calls never ran.
 		if (result.callsNotRun !== null && !result.sawTerminatingToolResult && !callsNotRunFail) {
-			stderrMessage = [stderrMessage, `pancode run: ${result.callsNotRun}`].filter(Boolean).join("\n");
+			appendStderr(`pancode run: ${result.callsNotRun}`);
 		}
 		// ns:61: a worker the run canceled through steer did not fail it, but stderr still names it.
 		if (settlement.canceled.length > 0) {
-			const note = `pancode run: ${settlement.canceled.length} dispatched worker(s) canceled through steer: ${describeRuns(settlement.canceled)}`;
-			stderrMessage = [stderrMessage, note].filter(Boolean).join("\n");
+			appendStderr(
+				`pancode run: ${settlement.canceled.length} dispatched worker(s) canceled through steer: ${describeRuns(settlement.canceled)}`,
+			);
 		}
 	}
 	// A yolo pause ends the run on purpose, whatever the cancelled turn left behind; a signal still outranks it.
 	const halt = terminal.exitCode !== 0 && !termination.isShuttingDown() ? (options.autonomyHalt?.() ?? null) : null;
 	if (halt !== null) {
 		const failureMessage = `pancode run: ${headlessHaltNotice(halt, options.autonomy?.() ?? null)}`;
-		terminal = {
-			exitCode:
-				halt.kind === "judge"
-					? AUTONOMY_JUDGE_STREAK_EXIT_CODE
-					: halt.kind === "exploration"
-						? EXPLORATION_STALLED_EXIT_CODE
-						: AUTONOMOUS_CAP_EXIT_CODE,
-			outcome: "failed",
-			status: "failed",
+		terminal = failed(
 			failureMessage,
-			outcomeDetail: autonomyHaltReason(halt),
-		};
+			autonomyHaltReason(halt),
+			halt.kind === "judge"
+				? AUTONOMY_JUDGE_STREAK_EXIT_CODE
+				: halt.kind === "exploration"
+					? EXPLORATION_STALLED_EXIT_CODE
+					: AUTONOMOUS_CAP_EXIT_CODE,
+		);
 		stderrMessage = failureMessage;
 	}
 	// The run stopped on a question nobody scripted, whatever the stopped turn left behind; a signal still outranks it.
 	if (permissionStop !== null && !termination.isShuttingDown()) {
-		terminal = {
-			exitCode: PERMISSION_REQUIRED_EXIT_CODE,
-			outcome: "failed",
-			status: "failed",
-			failureMessage: permissionStop,
-			outcomeDetail: "permission_required",
-		};
+		terminal = failed(permissionStop, "permission_required", PERMISSION_REQUIRED_EXIT_CODE);
 		stderrMessage = permissionStop;
 		answerMessage = null;
 	}
 	const unscripted = scripted !== undefined && !termination.isShuttingDown() ? scripted.unscripted() : null;
 	if (scripted !== undefined && unscripted !== null) {
 		const failureMessage = unscriptedRunMessage(scripted, unscripted);
-		terminal = {
-			exitCode: UNSCRIPTED_EXIT_CODE,
-			outcome: "failed",
-			status: "failed",
-			failureMessage,
-			outcomeDetail: "unscripted",
-		};
+		terminal = failed(failureMessage, "unscripted", UNSCRIPTED_EXIT_CODE);
 		// The stop's own notice already told the operator, so the closing line does not say it again.
 		stderrMessage = unscriptedStop?.told === true && unscriptedStop.text === failureMessage ? null : failureMessage;
 		answerMessage = null;
@@ -495,8 +470,8 @@ export function resolveHeadlessTerminalVerdict(params: {
 	if (terminal.exitCode === 0 && sealedCompletion.facts.includes("missing_output")) {
 		const missing = sealedCompletion.unverified.filter((line) => line.startsWith("missing output: "));
 		const failureMessage = `pancode run: ${missing.length > 0 ? missing.join("; ") : "missing output"}`;
-		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage, outcomeDetail: "missing_output" };
-		stderrMessage = [stderrMessage, failureMessage].filter(Boolean).join("\n");
+		terminal = failed(failureMessage, "missing_output");
+		appendStderr(failureMessage);
 	}
 	return { terminal, stderrMessage, answerMessage, answerState, sealedCompletion };
 }

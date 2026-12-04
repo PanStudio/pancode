@@ -170,21 +170,20 @@ export function normalizeToolResultDisposition(
 	hardMaxBytes: number,
 	requested: ToolResultDisposition | undefined = spec.metadata?.resultDisposition,
 ): NormalizedToolResultDisposition | null {
-	const declared = requested;
-	if (declared === undefined) return null;
+	if (requested === undefined) return null;
 	const hardCap = positiveByteCap(hardMaxBytes, 1);
-	const presentationCap = Math.min(positiveByteCap(declared.presentation.maxBytes, hardCap), hardCap);
-	const contextCap = Math.min(positiveByteCap(declared.context.maxBytes, hardCap), hardCap);
+	const presentationCap = Math.min(positiveByteCap(requested.presentation.maxBytes, hardCap), hardCap);
+	const contextCap = Math.min(positiveByteCap(requested.context.maxBytes, hardCap), hardCap);
 	return {
 		presentation: {
-			foldDefault: declared.presentation.foldDefault,
-			showDiffWhenFolded: declared.presentation.showDiffWhenFolded,
-			failureExcerpt: declared.presentation.failureExcerpt,
+			foldDefault: requested.presentation.foldDefault,
+			showDiffWhenFolded: requested.presentation.showDiffWhenFolded,
+			failureExcerpt: requested.presentation.failureExcerpt,
 			maxBytes: presentationCap,
-			...(declared.presentation.overflow === undefined ? {} : { overflow: declared.presentation.overflow }),
+			...(requested.presentation.overflow === undefined ? {} : { overflow: requested.presentation.overflow }),
 		},
-		context: { ...declared.context, maxBytes: contextCap },
-		...(declared.fallback === undefined ? {} : { fallback: declared.fallback }),
+		context: { ...requested.context, maxBytes: contextCap },
+		...(requested.fallback === undefined ? {} : { fallback: requested.fallback }),
 	};
 }
 
@@ -221,10 +220,6 @@ function essentialFacts(details: ToolResultDetails | undefined): Record<string, 
 	const observation = isRecord(details.observation) ? details.observation : null;
 	if (observation !== null && observation.next !== undefined) facts.next = observation.next;
 	return Object.keys(facts).length > 0 ? facts : null;
-}
-
-function capUtf8(text: string, maxBytes: number): string {
-	return utf8Prefix(text, maxBytes);
 }
 
 function capDigestUtf8(text: string, maxBytes: number): string {
@@ -356,14 +351,6 @@ function normalizeNewlines(text: string): string {
 	return text.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n");
 }
 
-/** The trimmed nonempty lines that carry a text's content, in source order. */
-function contentLines(text: string): string[] {
-	return normalizeNewlines(text)
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0);
-}
-
 /**
  * The non-diagnostic summary strategy: every nonempty line, trimmed, in order.
  * Redaction is applied here too, so `redact` is honored whichever strategy the
@@ -372,7 +359,11 @@ function contentLines(text: string): string[] {
 function deterministicHeadTailSummary(text: string, redact = true): ToolResultSummarySelection {
 	const tally = createRedactionTally();
 	const safeText = redact ? redactSecretsText(text, tally) : text;
-	return { text: contentLines(safeText).join("\n"), redactions: tally.count, complete: tally.count === 0 };
+	const lines = normalizeNewlines(safeText)
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
+	return { text: lines.join("\n"), redactions: tally.count, complete: tally.count === 0 };
 }
 
 function renderSummarySection(label: string, lines: ReadonlyArray<string>): string {
@@ -441,14 +432,13 @@ export function deterministicDiagnosticSummary(
 	// Preserve all three signal classes under pressure. The middle allocation is
 	// deliberately largest because those error-like lines are the summary's
 	// value over an ordinary head/tail excerpt.
-	const weights = diagnostics.length > 0 ? [0.25, 0.45, 0.3] : [0.4, 0, 0.6];
+	const weights = diagnostics.length > 0 ? [0.25, 0.45, 0.3] : [0.4, 0.6];
 	const boundedSections: string[] = [];
 	for (const [index, section] of sections.entries()) {
-		const weight = diagnostics.length > 0 ? (weights[index] ?? 0) : index === 0 ? 0.4 : 0.6;
-		const budget = Math.floor(maxBytes * weight);
-		if (budget > 0) boundedSections.push(boundedToolResultExcerpt(section ?? "", budget));
+		const budget = Math.floor(maxBytes * (weights[index] ?? 0));
+		if (budget > 0) boundedSections.push(boundedToolResultExcerpt(section, budget));
 	}
-	return { text: capUtf8(boundedSections.join("\n"), maxBytes), redactions: tally.count, complete: false };
+	return { text: utf8Prefix(boundedSections.join("\n"), maxBytes), redactions: tally.count, complete: false };
 }
 
 export function formatUnstoredToolResultRetrieval(followUpHint: string, offloadError?: string): string {
@@ -497,21 +487,11 @@ function joinHeaderAndBody(
 	maxBytes: number,
 	bias: ToolResultExcerptBias = "head-tail",
 ): { text: string; body: string } {
-	if (body.length === 0) return { text: capUtf8(header, maxBytes), body: "" };
-	const separator = "\n";
+	if (body.length === 0) return { text: utf8Prefix(header, maxBytes), body: "" };
 	const headerBytes = byteLength(header);
-	const separatorBytes = byteLength(separator);
-	if (headerBytes + separatorBytes >= maxBytes) return { text: capUtf8(header, maxBytes), body: "" };
-	const bodyBudget = maxBytes - headerBytes - separatorBytes;
-	const excerpt = rawResultExcerpt(body, bodyBudget, bias);
-	return { text: `${header}${separator}${excerpt}`, body: excerpt };
-}
-
-function fullTrailer(input: ProjectToolResultContextInput): string {
-	const facts = essentialFacts(input.details);
-	const lines: string[] = [];
-	if (facts !== null) lines.push(`facts=${stableJson(facts)}`);
-	return lines.length === 0 ? "" : `[tool-result metadata]\n${lines.join("\n")}`;
+	if (headerBytes + 1 >= maxBytes) return { text: utf8Prefix(header, maxBytes), body: "" };
+	const excerpt = rawResultExcerpt(body, maxBytes - headerBytes - 1, bias);
+	return { text: `${header}\n${excerpt}`, body: excerpt };
 }
 
 const NUL = "\u0000";
@@ -542,8 +522,8 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 	// bytes the operator surface still holds. Either way content is omitted.
 	const capturedTextIsComplete = input.capturedBytes <= byteLength(input.text) && sanitized.stripped === 0;
 	if (requestedMode === "full") {
-		const trailer = fullTrailer(input);
-		const candidate = trailer.length === 0 ? body : `${body}\n\n${trailer}`;
+		const facts = essentialFacts(input.details);
+		const candidate = facts === null ? body : `${body}\n\n[tool-result metadata]\nfacts=${stableJson(facts)}`;
 		if (capturedTextIsComplete && byteLength(candidate) <= maxBytes) {
 			return { projection: { text: candidate, appliedMode: "full", truncated: false }, body };
 		}
@@ -562,7 +542,7 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 	if (requestedMode === "metadata-only") {
 		return {
 			projection: {
-				text: capUtf8(contextHeader(input, "metadata-only", input.capturedBytes > 0), maxBytes),
+				text: utf8Prefix(contextHeader(input, "metadata-only", input.capturedBytes > 0), maxBytes),
 				appliedMode: "metadata-only",
 				truncated: input.capturedBytes > 0,
 			},

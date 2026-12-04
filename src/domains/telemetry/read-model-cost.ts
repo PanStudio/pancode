@@ -105,6 +105,17 @@ function costGroups(view: View, base: Omit<ParsedFactRef, "metric">, keys: reado
 /** A cost report's read options: the header's clock and the declared funding pools its economy adds fees for. */
 export type CostReadOptions = ReadOptions & EconomyFoldOptions;
 
+const costTotal = (
+	view: View,
+	base: Omit<ParsedFactRef, "metric">,
+	parts: readonly Part[] = select(view, { ...base, metric: "usd" })?.parts ?? [],
+) => ({
+	calls: quantity(view, { ...base, metric: "calls" }),
+	tokens: quantity(view, { ...base, metric: "total" }),
+	usd: quantity(view, { ...base, metric: "usd" }),
+	pricedBy: pricedByCounts(parts),
+});
+
 export function costReport(
 	source: SessionSource,
 	groupBy: GroupBy = "role",
@@ -118,12 +129,7 @@ export function costReport(
 		kind: "cost",
 		scope: { sessionId: source.sessionId },
 		groupBy,
-		total: {
-			calls: quantity(view, { ...base, metric: "calls" }),
-			tokens: quantity(view, { ...base, metric: "total" }),
-			usd: quantity(view, { ...base, metric: "usd" }),
-			pricedBy: pricedByCounts(select(view, { ...base, metric: "usd" })?.parts ?? []),
-		},
+		total: costTotal(view, base),
 		groups: costGroups(view, base, groupKeys([...analysis.runs.values()], analysis.attempts, groupBy), groupBy),
 		economy: economyReport(source, economyOptions(options)),
 	};
@@ -153,12 +159,7 @@ export function repoCostReport(
 		kind: "cost",
 		scope: { repo: scope.repo, days: scope.days },
 		groupBy,
-		total: {
-			calls: quantity(view, { ...base, metric: "calls" }),
-			tokens: quantity(view, { ...base, metric: "total" }),
-			usd: quantity(view, { ...base, metric: "usd" }),
-			pricedBy: pricedByCounts(select(view, { ...base, metric: "usd" })?.parts ?? []),
-		},
+		total: costTotal(view, base),
 		groups: costGroups(view, base, groupKeys([...runs.values()], attempts, groupBy), groupBy),
 		economy: economyReport(repo, economyOptions(options)),
 	};
@@ -291,18 +292,12 @@ export function groupCostEconomy(
 	options: EconomyFoldOptions = {},
 ): Map<string, EconomyQuantities> {
 	if (keys.length === 0) return new Map();
-	const view: View =
+	const [view, base]: [View, Omit<ParsedFactRef, "metric">] =
 		target.kind === "repo"
-			? { repo: target.source }
+			? [{ repo: target.source }, { scope: "repo", owner: target.source.owner }]
 			: target.kind === "session"
-				? { session: target.source }
-				: { run: analyzeRun(target.runId, target.source) };
-	const base =
-		target.kind === "repo"
-			? { scope: "repo" as const, owner: target.source.owner }
-			: target.kind === "session"
-				? { scope: "session" as const, owner: target.source.sessionId }
-				: { scope: "run" as const, owner: target.runId };
+				? [{ session: target.source }, { scope: "session", owner: target.source.sessionId }]
+				: [{ run: analyzeRun(target.runId, target.source) }, { scope: "run", owner: target.runId }];
 	return new Map(
 		keys.map((key) => {
 			const selection = select(view, { ...base, metric: "usd", group: { by: groupBy, key } });
@@ -365,7 +360,6 @@ export function runsCost(pricings: readonly PricingSum[]): { fact: FactSum; disp
 	return { fact: sum.usd, display: renderPricingSum(sum) };
 }
 
-/** A repository window's token fields: the session view's token quantities over the `repo` scope (#434 §11.1). */
 /**
  * One quantity over a process journal: the calls its process made with no session or run, such as System One outside a
  * session or a startup warm (#434).
@@ -374,6 +368,7 @@ export function processQuantity(processId: string, source: JournalSource, metric
 	return quantity({ process: analyzeRun(processId, source) }, { scope: "process", owner: processId, metric });
 }
 
+/** A repository window's token fields: the session view's token quantities over the `repo` scope (#434 §11.1). */
 export function repoTokenQuantities(repo: RepoSource): SessionTelemetryV1["own"]["tokens"] {
 	return tokenQuantities({ repo }, { scope: "repo", owner: repo.owner });
 }
@@ -396,29 +391,14 @@ export function runCostReport(
 	const run = analyzeRun(runId, source);
 	const view: View = { run };
 	const base = { scope: "run" as const, owner: runId };
-	const keys = new Set<string>(reportsAggregateOnly(run) ? groupKeys([run], [], groupBy) : []);
-	for (const attempt of run.attempts)
-		keys.add(
-			groupBy === "role"
-				? attempt.agent.role
-				: groupBy === "model"
-					? modelKey(attempt.settled?.connection ?? attempt.started.connection)
-					: groupBy === "connection"
-						? (attempt.settled?.connection ?? attempt.started.connection).connectionId
-						: (attempt.ctx?.turnId ?? "-"),
-		);
+	const parts: readonly Part[] = [{ run, gap: runGap(run) }];
 	return {
 		...header(options),
 		kind: "cost",
 		scope: { runId },
 		groupBy,
-		total: {
-			calls: quantity(view, { ...base, metric: "calls" }),
-			tokens: quantity(view, { ...base, metric: "total" }),
-			usd: quantity(view, { ...base, metric: "usd" }),
-			pricedBy: pricedByCounts([{ run, gap: runGap(run) }]),
-		},
-		groups: costGroups(view, base, [...keys].sort(), groupBy),
-		economy: foldEconomy(economyContributions([{ run, gap: runGap(run) }]), economyOptions(options)),
+		total: costTotal(view, base, parts),
+		groups: costGroups(view, base, groupKeys(reportsAggregateOnly(run) ? [run] : [], run.attempts, groupBy), groupBy),
+		economy: foldEconomy(economyContributions(parts), economyOptions(options)),
 	};
 }

@@ -393,13 +393,12 @@ export function createAgentEventHandler(
 				state.activeInterruptReason === null
 			) {
 				const thinking = assistantEvent.type === "thinking_delta";
+				const key = thinking ? "thinking" : "text";
 				const streamed = thinking ? extractThinking(assistantEvent.partial) : extractText(assistantEvent.partial);
 				// A replacement-style diffusion frame can shorten the text; measure growth from what it now holds.
-				if (thinking) repetitionCheck.thinking = Math.min(repetitionCheck.thinking, streamed.length);
-				else repetitionCheck.text = Math.min(repetitionCheck.text, streamed.length);
-				if (shouldAssessRepetition(streamed.length, thinking ? repetitionCheck.thinking : repetitionCheck.text)) {
-					if (thinking) repetitionCheck.thinking = streamed.length;
-					else repetitionCheck.text = streamed.length;
+				repetitionCheck[key] = Math.min(repetitionCheck[key], streamed.length);
+				if (shouldAssessRepetition(streamed.length, repetitionCheck[key])) {
+					repetitionCheck[key] = streamed.length;
 					const repetition = assessRepetition(streamed);
 					const drafting = thinking && repetition.kind === "ok" ? assessDraftLoop(streamed) : repetition;
 					// Reasoning only: no text or call yet, on a route whose server enforces no thinking budget (bt-25).
@@ -500,7 +499,7 @@ export function createAgentEventHandler(
 							apiMs: Math.round(Math.max(0, eventClock - scope.apiCallStartedAt)),
 						}
 					: null;
-			const correlationId = event.type === "message_end" ? handle.requestCorrelationId(event.message) : undefined;
+			const correlationId = handle.requestCorrelationId(enrichedEvent.message);
 			const persistedId = persistence.appendAssistantTurn(enrichedEvent.message, timing, correlationId);
 			await deps.continuity?.response(persistedId, correlationId);
 			if (!scope.currentRun()) return;

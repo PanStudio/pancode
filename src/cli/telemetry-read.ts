@@ -340,12 +340,32 @@ function unmeasuredUsd(usd: Quantity): boolean {
 	return usd.display === COST_NOT_MEASURED && usageUnmeasured(usd);
 }
 
-function unmeasuredGroupKeys(dto: CostReportV1): string[] {
-	return dto.groups.filter((group) => unmeasuredUsd(group.usd)).map((group) => group.key);
-}
-
 function costDisplay(usd: Quantity, economy: Pick<EconomyQuantities, "seatCredits" | "display"> | undefined): string {
 	return unmeasuredUsd(usd) ? (creditCost(economy) ?? usd.display) : usd.display;
+}
+
+function parseCostGroupBy(value: string | undefined, fallback: "role" | "model"): "role" | "model" | "turn" | null {
+	const by = value ?? fallback;
+	if (by === "role" || by === "model" || by === "turn") return by;
+	printError(`--by does not accept ${by}`);
+	return null;
+}
+
+function emitCost(
+	dto: CostReportV1,
+	target: Parameters<typeof groupCostEconomy>[0],
+	json: boolean,
+	options?: Parameters<typeof groupCostEconomy>[3],
+): number {
+	const groupEconomy = json
+		? undefined
+		: groupCostEconomy(
+				target,
+				dto.groupBy,
+				dto.groups.filter((group) => unmeasuredUsd(group.usd)).map((group) => group.key),
+				options,
+			);
+	return emit(dto, json, (shown) => printCost(shown, groupEconomy));
 }
 
 function printCost(dto: CostReportV1, groupEconomy?: ReadonlyMap<string, EconomyQuantities>): string {
@@ -624,24 +644,24 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 				return emit({ ...dto, fleetRoot }, args.json, (shown) => printRun(shown, fleetRoot));
 			}
 			if (args.command === "cost") {
-				const by = args.values.get("by") ?? "model";
-				if (by !== "role" && by !== "model" && by !== "turn") {
-					printError(`--by does not accept ${by}`);
-					return 2;
-				}
+				const by = parseCostGroupBy(args.values.get("by"), "model");
+				if (by === null) return 2;
 				const runs = steps === null ? null : rollupRuns();
 				const dto = runs === null ? runCostReport(runId, run, by) : fleetRootCostReport(runId, runs, by);
-				const groupEconomy = !args.json
-					? groupCostEconomy(
-							runs === null
-								? { kind: "run", runId, source: run }
-								: { kind: "repo", source: { owner: runId, sessions: [], runs } },
-							by,
-							unmeasuredGroupKeys(dto),
-						)
-					: undefined;
-				return emit(dto, args.json, (shown) => printCost(shown, groupEconomy));
+				return emitCost(
+					dto,
+					runs === null
+						? { kind: "run", runId, source: run }
+						: { kind: "repo", source: { owner: runId, sessions: [], runs } },
+					args.json,
+				);
 			}
+			const filter = callFilter(args);
+			if (typeof filter === "string") {
+				printError(filter);
+				return 2;
+			}
+			return emit(runCallsReport(runId, run, filter), args.json, printCalls);
 		}
 		if (args.command === "cost" && (args.values.has("repo") || args.values.has("days"))) {
 			if (target !== undefined || runId !== undefined) {
@@ -654,11 +674,8 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 				printError("a repository window needs --days <n>, a positive whole number of days");
 				return 2;
 			}
-			const by = args.values.get("by") ?? "role";
-			if (by !== "role" && by !== "model" && by !== "turn") {
-				printError(`--by does not accept ${by}`);
-				return 2;
-			}
+			const by = parseCostGroupBy(args.values.get("by"), "role");
+			if (by === null) return 2;
 			// The window usage report folds, attributed the same way, so the two print the same spend (#434 §11.1).
 			const repoArg = args.values.get("repo");
 			const repoPath = repoArg === undefined ? undefined : resolve(repoArg);
@@ -667,10 +684,7 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 			// The same window `usage report` folds, so its fees and economy match this report's.
 			const window = { from: now - days * 24 * 60 * 60 * 1000, to: now };
 			const dto = repoCostReport(repo, { repo: repoPath ?? "all", days }, by, { ...pools, window });
-			const groupEconomy = !args.json
-				? groupCostEconomy({ kind: "repo", source: repo }, by, unmeasuredGroupKeys(dto), { ...pools, window })
-				: undefined;
-			return emit(dto, args.json, (shown) => printCost(shown, groupEconomy));
+			return emitCost(dto, { kind: "repo", source: repo }, args.json, { ...pools, window });
 		}
 		if (target === undefined && args.command !== "calls") {
 			printError(`${args.command} needs a session id or directory`);
@@ -683,16 +697,8 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 			return 2;
 		}
 		if (target === undefined) {
-			if (runId === undefined) {
-				printError("calls needs a session, or --run <run-id>");
-				return 2;
-			}
-			const run = loadRunCallsTelemetrySource(stateDir, runId);
-			if (!run.present) {
-				printError(`no run journal for ${runId}`);
-				return 1;
-			}
-			return emit(runCallsReport(runId, run, filter), args.json, printCalls);
+			printError("calls needs a session, or --run <run-id>");
+			return 2;
 		}
 		const session = loadSession(stateDir, target);
 		if (!session) {
@@ -707,16 +713,9 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 			case "calls":
 				return emit(callsReport(session, filter), args.json, printCalls);
 			case "cost": {
-				const by = args.values.get("by") ?? "role";
-				if (by !== "role" && by !== "model" && by !== "turn") {
-					printError(`--by does not accept ${by}`);
-					return 2;
-				}
-				const dto = costReport(session, by);
-				const groupEconomy = !args.json
-					? groupCostEconomy({ kind: "session", source: session }, by, unmeasuredGroupKeys(dto))
-					: undefined;
-				return emit(dto, args.json, (shown) => printCost(shown, groupEconomy));
+				const by = parseCostGroupBy(args.values.get("by"), "role");
+				if (by === null) return 2;
+				return emitCost(costReport(session, by), { kind: "session", source: session }, args.json);
 			}
 			case "cache":
 				return emit(cacheReport(session), args.json, printCache);

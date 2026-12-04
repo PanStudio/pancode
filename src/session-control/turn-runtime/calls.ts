@@ -42,10 +42,13 @@ const SHUTDOWN_STOP_REASON = "[PanCode] stopped the request because PanCode shut
  * What can give a connection with no credential one: nothing for a runtime that reads no key, else the project file its
  * entry came from when configure (user settings) cannot reach it.
  */
-function noCredentialRemedy(connection: object, runtimeAuth: string): { keyless?: true; projectFile?: string } {
-	if (runtimeAuth !== "api-key") return { keyless: true };
+function noCredentialRemedy(
+	connection: object,
+	runtimeAuth: string,
+): { noCredential: true; keyless?: true; projectFile?: string } {
+	if (runtimeAuth !== "api-key") return { noCredential: true, keyless: true };
 	const file = projectConnectionOrigin(connection)?.file;
-	return file !== undefined ? { projectFile: file } : {};
+	return file !== undefined ? { noCredential: true, projectFile: file } : { noCredential: true };
 }
 
 export type CallTelemetry = ReturnType<typeof createCallTelemetry>;
@@ -197,7 +200,6 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		// including a stream that settles after its run ended (#434).
 		const turnId = owner?.turnId;
 		if (turnId) scope.rt.turnCalls.set(turnId, [...(scope.rt.turnCalls.get(turnId) ?? []), facts]);
-		if (!scope.currentRun()) return;
 	};
 	const INTERRUPT_ABORT_CAUSE: Readonly<Record<TurnAbortSource, FailureCause>> = {
 		stream_cancel: "operator_cancel",
@@ -380,8 +382,8 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 					: harnessCause !== undefined
 						? { ...failure, stage: "harness", errorClass: harnessCause }
 						: failure,
+			callInvoked: failure.invoked,
 		});
-		Object.assign(message, { callInvoked: failure.invoked });
 		// The harness, not the route, stopped this reply: it carries the harness's reason and names no route.
 		// A shutdown (a `run --timeout` deadline, a signal, quitting) aborts the stream through dispose.
 		const harnessStop =
@@ -401,12 +403,11 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 				failure.errorClass === "usage_limit_reached"
 					? parseProviderQuotaExhaustion(terminal.errorMessage, scope.callTracking?.rateLimitResetAt())
 					: null;
+			const { connection, runtime } = scope.localRuntime.runtimeResolution;
 			Object.assign(message, {
 				failureRoute: {
 					connectionId: scope.localRuntime.connectionId,
-					...(scope.localRuntime.runtimeResolution.connection.url !== undefined
-						? { url: scope.localRuntime.runtimeResolution.connection.url }
-						: {}),
+					...(connection.url !== undefined ? { url: connection.url } : {}),
 					// What the failure was and what reached the screen decide the remedy, and a replay has only this record.
 					stage: failure.stage,
 					errorClass: failure.errorClass,
@@ -414,13 +415,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 					...(quota !== null
 						? { quotaKind: quota.kind, ...(quota.resetAt !== undefined ? { quotaResetAt: quota.resetAt } : {}) }
 						: {}),
-					...(failure.stage === "auth" && scope.placeholderKeySent ? { noCredential: true } : {}),
-					...(failure.stage === "auth" && scope.placeholderKeySent
-						? noCredentialRemedy(
-								scope.localRuntime.runtimeResolution.connection,
-								scope.localRuntime.runtimeResolution.runtime.auth,
-							)
-						: {}),
+					...(failure.stage === "auth" && scope.placeholderKeySent ? noCredentialRemedy(connection, runtime.auth) : {}),
 				},
 			});
 		}
