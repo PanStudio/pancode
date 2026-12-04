@@ -4,6 +4,7 @@ import { type Dirent, lstatSync, readdirSync, readFileSync, realpathSync, statSy
 import path from "node:path";
 import { HOME_SECRET_RELATIVE_PATHS, WORKSPACE_SECRET_PATHS } from "../../lib/secrets/secret-paths.js";
 import { gitExecFileSync } from "../internal-git-run.js";
+import { realpathOrNull } from "../path-canonical.js";
 import { isStrictDescendant } from "../path-containment.js";
 import type { SandboxMaskedPath } from "./types.js";
 
@@ -594,14 +595,6 @@ function cachedScan(root: string, workspace: boolean, exclude: ReadonlySet<strin
 	return scan;
 }
 
-function physicalPath(entry: string): string | null {
-	try {
-		return realpathSync(entry);
-	} catch {
-		return null;
-	}
-}
-
 /**
  * Drop cached workspace scans when one of PanCode's own tools may have written
  * in the workspace, so a secret the agent just created is never served from a
@@ -610,7 +603,7 @@ function physicalPath(entry: string): string | null {
  * nested under one of them is cleared while sibling checkouts stay cached.
  */
 export function invalidateWorkspaceSecretScans(roots?: ReadonlyArray<string>): void {
-	const targets = roots?.map((entry) => physicalPath(entry) ?? path.resolve(entry));
+	const targets = roots?.map((entry) => realpathOrNull(entry) ?? path.resolve(entry));
 	for (const [key, cached] of scanCache) {
 		if (
 			cached.workspace &&
@@ -708,8 +701,8 @@ export function discoverSecretMasks(
 	existing: ReadonlyArray<SandboxMaskedPath> = [],
 	now: number = Date.now(),
 ): SecretMaskScan {
-	const workspaceRoots = [...new Set(roots.workspaceRoots.map(physicalPath).filter((root) => root !== null))];
-	const scratchRoots = [...new Set((roots.scratchRoots ?? []).map(physicalPath).filter((root) => root !== null))];
+	const workspaceRoots = [...new Set(roots.workspaceRoots.map(realpathOrNull).filter((root) => root !== null))];
+	const scratchRoots = [...new Set((roots.scratchRoots ?? []).map(realpathOrNull).filter((root) => root !== null))];
 	// Task worktrees nested in a workspace are full checkouts: walked as part
 	// of it they use up its budget before its own secrets, so each is a root
 	// of its own, where the git listing is cheap.
@@ -719,7 +712,7 @@ export function discoverSecretMasks(
 	}
 	const existingDirs = existing
 		.filter((mask) => mask.kind === "directory")
-		.map((mask) => physicalPath(mask.path) ?? path.resolve(mask.path));
+		.map((mask) => realpathOrNull(mask.path) ?? path.resolve(mask.path));
 	const cappedRoots: string[] = [];
 	const cappedWorkspaceRoots: string[] = [];
 	const candidates: SecretCandidate[] = [];
@@ -745,7 +738,7 @@ export function discoverSecretMasks(
 	const directories = existing.filter((mask) => mask.kind === "directory").map((mask) => mask.path);
 	const masks: SandboxMaskedPath[] = [];
 	for (const candidate of candidates) {
-		const target = physicalPath(candidate.path);
+		const target = realpathOrNull(candidate.path);
 		if (target === null || taken.has(target)) continue;
 		if (directories.some((dir) => isStrictDescendant(target, dir))) continue;
 		let isDirectory: boolean;

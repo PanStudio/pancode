@@ -16,7 +16,7 @@ function errorCode(error: unknown): string | undefined {
 	return (error as NodeJS.ErrnoException | null)?.code;
 }
 
-function isDirectorySync(path: string): boolean {
+export function isDirectorySync(path: string): boolean {
 	try {
 		return statSync(path).isDirectory();
 	} catch {

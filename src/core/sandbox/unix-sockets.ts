@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Dirent, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { type Dirent, lstatSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { realpathOrNull } from "../path-canonical.js";
 import { isSameOrDescendant } from "../path-containment.js";
 import { sandboxFilterFile, sandboxFilterProgram } from "./seccomp.js";
 import type { SandboxAvailability, SandboxInvocationSpec, SandboxMaskedPath, UnixSocketMode } from "./types.js";
@@ -74,14 +75,6 @@ interface UnixSocketMaskScan {
 	masks: SandboxMaskedPath[];
 	/** True when the walk ran out of budget or more than the mask limit were found. */
 	capped: boolean;
-}
-
-function physical(entry: string): string | null {
-	try {
-		return realpathSync(entry);
-	} catch {
-		return null;
-	}
 }
 
 interface SocketWalk {
@@ -180,7 +173,7 @@ function scanSockets(
 	uid: number,
 ): UnixSocketMaskScan {
 	const unique = (entries: ReadonlyArray<string>): string[] => [
-		...new Set(entries.map(physical).filter((entry): entry is string => entry !== null)),
+		...new Set(entries.map(realpathOrNull).filter((entry): entry is string => entry !== null)),
 	];
 	const workspaceRoots = unique(roots.workspaceRoots);
 	const scratchRoots = unique(roots.scratchRoots ?? []);

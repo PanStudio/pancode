@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { workerSecretPaths } from "../../lib/secrets/secret-paths.js";
 import { PANCODE_ARTIFACT_DIR, PANCODE_PROJECT_DIR } from "../artifact-paths.js";
+import { isDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
 import { pancodeConfigPath } from "../xdg.js";
@@ -602,7 +603,7 @@ type SandboxedSpawnPlan =
 export function workerOwnSecretRoots(policy: WorkerSandboxSpec | null = active): string[] | undefined {
 	if (policy === null) return undefined;
 	const roots = [
-		...policy.writableRoots.filter((root) => root.endsWith("/") || isDirectoryPath(root)),
+		...policy.writableRoots.filter((root) => root.endsWith("/") || isDirectorySync(root)),
 		...policy.readableRoots,
 	];
 	return [...new Set(roots)].filter((root) => !root.split(path.sep).includes(".git"));
@@ -685,7 +686,7 @@ function classifyWorkerSiblingWorktrees(
 	const ownRoots = workerOwnSecretRoots(policy) ?? [];
 	const ownPhysical = new Set(ownRoots.map(normalizeSandboxPath));
 	const normCwd = normalizeSandboxPath(physCwd);
-	if (isDirectoryPath(normCwd) && !normCwd.split(path.sep).includes(".git")) ownPhysical.add(normCwd);
+	if (isDirectorySync(normCwd) && !normCwd.split(path.sep).includes(".git")) ownPhysical.add(normCwd);
 	const ownPhysicalList = [...ownPhysical];
 	const keptRoots = [
 		...new Set(
@@ -722,7 +723,7 @@ function classifyWorkerSiblingWorktrees(
 		entry.split(path.sep).includes(".git") || commonDirs.some((commonDir) => isSameOrDescendant(entry, commonDir));
 	const exposedToScan = ancestorExposed.filter(
 		(entry) =>
-			isDirectoryPath(entry) && !isGitOrCommonDir(entry) && !ownPhysicalList.some((own) => isSameOrDescendant(entry, own)),
+			isDirectorySync(entry) && !isGitOrCommonDir(entry) && !ownPhysicalList.some((own) => isSameOrDescendant(entry, own)),
 	);
 	const keptToScan = [...new Set([...keptExact, ...exposedToScan])];
 	return { disjoint, ancestors, ancestorExposed, keptToScan, keptRoots };
@@ -819,14 +820,6 @@ function linkedWorktrees(commonDir: string): string[] {
 		}
 	}
 	return trees;
-}
-
-function isDirectoryPath(entry: string): boolean {
-	try {
-		return statSync(entry).isDirectory();
-	} catch {
-		return false;
-	}
 }
 
 /** Secret files under the worker's own trees, on top of home credential masks and whole-directory sibling hides. */
