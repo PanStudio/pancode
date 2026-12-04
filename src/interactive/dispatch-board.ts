@@ -167,7 +167,8 @@ function boardFactLines(
 			[
 				cardUnitsLine(
 					theme,
-					"connection",
+					// `connection` is one cell wider than the key column and pushed its value out of line.
+					"route",
 					[
 						theme.fg("footerIdentity", formatRowRoute(row)),
 						...(row.host === undefined || row.host === "local" ? [] : [theme.fg("body", `on host ${row.host}`)]),

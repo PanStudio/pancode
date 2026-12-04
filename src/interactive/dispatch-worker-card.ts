@@ -334,7 +334,7 @@ export function dispatchCardBody(
 
 	// The model id is user data and can outrun the card; mark the cut with `…`
 	// rather than hard-clipping it mid-token into a string that reads whole.
-	const connectionKey = cardKvKey(theme, "connection");
+	const connectionKey = cardKvKey(theme, "route");
 	// The route is the connection and model. Enter adds how the worker reached it only when that is not the ordinary model
 	// call, because `http runtime` is a transport name that tells a person nothing they can act on.
 	const routeLabel = formatConnectionLabel(row.connectionId, row.wireModelId, { abbreviate: false });
@@ -487,7 +487,7 @@ export function dispatchCardBody(
 			? [
 					...(phaseCell === null ? [] : [cardUnitsLine(theme, "step", [theme.fg("info", phaseCell)], contentWidth)]),
 					...(options.expanded === true
-						? cardWrappedValueLines(theme, "connection", theme.fg("body", route), contentWidth)
+						? cardWrappedValueLines(theme, "route", theme.fg("body", route), contentWidth)
 						: [connectionLine]),
 					cardUnitsLine(
 						theme,
