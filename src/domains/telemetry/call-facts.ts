@@ -102,12 +102,11 @@ function transportFacts(raw: Record<string, unknown>, sent: boolean): CallSettle
 	// seen (`src/engine/copilot/stream/step.ts`). The SDK runs its own runtime as PanCode's child process; what that runtime
 	// does on the wire to GitHub (connection reuse, SSE or WebSocket) it does not report.
 	const copilotSession = COPILOT_SESSION_ORIGINS.find((value) => value === raw.copilotSession);
-	const copilotContinuation =
-		raw.copilotContinuation === "delta" || raw.copilotContinuation === "full" ? raw.copilotContinuation : undefined;
+	const copilotContinuation = raw.copilotContinuation;
 	const continuation =
 		codex.request === "delta" || codex.request === "full"
 			? codex.request
-			: copilotSession !== undefined && copilotContinuation !== undefined
+			: copilotSession !== undefined && (copilotContinuation === "delta" || copilotContinuation === "full")
 				? copilotContinuation
 				: thread === undefined
 					? undefined
