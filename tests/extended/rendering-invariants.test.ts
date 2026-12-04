@@ -2789,7 +2789,7 @@ describe("transcript block grammar", () => {
 		const pending = panel.render(60);
 		ok(pending.every((row) => stripTerminalSequences(row).startsWith(`${GLYPH.userBar} `)));
 		ok(!pending.join("\n").includes("\u001b[1m"));
-		match(stripTerminalSequences(pending.join("\n")), /· preparing/u);
+		match(stripTerminalSequences(pending.join("\n")), /· sending/u);
 		status = "committed";
 		panel.invalidate();
 		const committed = panel.render(60);
