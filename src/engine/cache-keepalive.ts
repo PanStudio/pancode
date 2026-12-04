@@ -163,14 +163,14 @@ function copilotDiscountFactor(billing: CopilotListingBilling): number {
 	const nowMs = Date.now();
 	const discount = (percent: number | undefined) =>
 		percent === undefined || percent <= 0 ? 1 : Math.max(0, 1 - Math.min(percent, 100) / 100);
+	const base = discount(billing.discountPercent);
 	const promo = billing.promo;
-	const promoFactor =
-		promo?.discountPercent !== undefined &&
-		!(promo.discountPercent <= 0) &&
-		(promo.endsAt === undefined || Date.parse(promo.endsAt) > nowMs)
-			? discount(promo.discountPercent)
-			: 1;
-	return discount(billing.discountPercent) * promoFactor;
+	let promoFactor = 1;
+	if (promo?.discountPercent !== undefined && !(promo.discountPercent <= 0)) {
+		const ends = promo.endsAt === undefined ? undefined : Date.parse(promo.endsAt);
+		if (ends === undefined || (Number.isFinite(ends) && ends > nowMs)) promoFactor = discount(promo.discountPercent);
+	}
+	return base * promoFactor;
 }
 
 function copilotNanoAiuRates(
@@ -194,11 +194,12 @@ function copilotNanoAiuRates(
 		return null;
 	// Live billing (2026-12-03, claude-haiku-5.5): prompts within default `maxPromptTokens` bill at the default tier
 	// even on a `long_context` connection; `longContext` rates apply only above that cutoff.
+	const longTier = prices.longContext;
 	let tier = prices;
-	if (copilotContextTierFor(model) === "long_context" && prices.longContext !== undefined) {
+	if (copilotContextTierFor(model) === "long_context" && longTier !== undefined) {
 		const cutoff = prices.maxPromptTokens ?? prices.contextMax;
 		if (typeof cutoff !== "number" || !Number.isFinite(cutoff) || cutoff <= 0) return null;
-		if (!(promptTokens <= cutoff)) tier = prices.longContext;
+		if (!(promptTokens <= cutoff)) tier = longTier;
 	}
 	const factor = ((unit === "nano_aiu" ? 1 : 1e9) * copilotDiscountFactor(billing)) / batch;
 	const rate = (price: number | undefined): number | null =>

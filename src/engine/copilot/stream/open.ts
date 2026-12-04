@@ -92,15 +92,15 @@ export function openConversation(
 	const opening = openConversationHeld(input);
 	return new Promise<Conversation>((resolve, reject) => {
 		let settled = false;
-		const claim = (): boolean => {
+		const claim = (detach: boolean): boolean => {
 			if (settled) return false;
 			settled = true;
-			signal?.removeEventListener("abort", onAbort);
+			if (detach) signal?.removeEventListener("abort", onAbort);
 			release();
 			return true;
 		};
 		const onAbort = () => {
-			if (!claim()) return;
+			if (!claim(false)) return;
 			reject(new CopilotOpenCanceled());
 			void opening.then(
 				(late) => late.dispose("The Copilot step was cancelled before its session was used."),
@@ -116,10 +116,10 @@ export function openConversation(
 		signal?.addEventListener("abort", onAbort, { once: true });
 		opening.then(
 			(conversation) => {
-				if (claim()) resolve(conversation);
+				if (claim(true)) resolve(conversation);
 			},
 			(error: unknown) => {
-				if (claim()) reject(error);
+				if (claim(true)) reject(error);
 			},
 		);
 	});

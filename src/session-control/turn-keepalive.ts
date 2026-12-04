@@ -242,9 +242,15 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 	return {
 		noteRequest(runtime, request, stream) {
 			stop("turn-settled");
-			if (sessionDisabled) return stop("disabled");
+			if (sessionDisabled) {
+				stopped = "disabled";
+				return;
+			}
 			const route = cacheKeepaliveRoute(request);
-			if (!route.ok) return stop(route.reason);
+			if (!route.ok) {
+				stopped = route.reason;
+				return;
+			}
 			const startedAt = now();
 			const current: Run = {
 				runtime,
