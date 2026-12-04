@@ -441,6 +441,7 @@ function tokenSourcesReport(
 	const settled = new Map<string, TelemetryRecord<"call.settled">>();
 	const sideCalls: TelemetryRecord<"call.settled">[] = [];
 	const startedAt = new Map<string, string>();
+	const startedPurpose = new Map<string, string | undefined>();
 	const snapshots: TelemetryRecord<"context.snapshotted">[] = [];
 	const compiles: TelemetryRecord<"prompt.compiled">[] = [];
 	for (const record of records) {
@@ -450,8 +451,10 @@ function tokenSourcesReport(
 			settled.set(record.data.attemptId, record);
 			settled.set(record.data.callId, record);
 			if (isSideRole(record.ctx.agent.role)) sideCalls.push(record);
-		} else if (record.k === "call.started") startedAt.set(record.data.attemptId, record.t);
-		else if (record.k === "context.snapshotted") snapshots.push(record);
+		} else if (record.k === "call.started") {
+			startedAt.set(record.data.attemptId, record.t);
+			startedPurpose.set(record.data.attemptId, record.data.purpose);
+		} else if (record.k === "context.snapshotted") snapshots.push(record);
 		else if (record.k === "prompt.compiled") compiles.push(record);
 	}
 	// Whatever role a record in a dispatched run's journal names, the call belongs to the worker the session dispatched.
@@ -537,10 +540,12 @@ function tokenSourcesReport(
 		});
 	};
 	const sideCharge = (record: TelemetryRecord<"call.settled">): SideCharge => {
-		const role: SideRole =
-			record.ctx.agent.role === "prewarm" && record.data.purpose === "keepalive"
-				? "keepalive"
-				: (record.ctx.agent.role as SideRole);
+		const id = record.data.attemptId;
+		const keepalive =
+			record.ctx.agent.role === "prewarm" &&
+			record.data.purpose === "keepalive" &&
+			(!startedPurpose.has(id) || startedPurpose.get(id) === "keepalive");
+		const role: SideRole = keepalive ? "keepalive" : (record.ctx.agent.role as SideRole);
 		return {
 			role,
 			...(record.data.purpose !== undefined ? { purpose: record.data.purpose } : {}),

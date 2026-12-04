@@ -232,9 +232,14 @@ export function verifyAttemptReceipts(input: {
 	inheritedRecords?: ReadonlyArray<ReceiptJournalRecord>;
 }): ReceiptVerification {
 	const { entries, records } = input;
-	const started = new Set(
-		records.filter((record) => record.k === "call.started").map((record) => (record.data as { callId: string }).callId),
-	);
+	const started = new Set<string>();
+	const startedPurpose = new Map<string, string | undefined>();
+	for (const record of records) {
+		if (record.k !== "call.started") continue;
+		const data = record.data as { callId: string; attemptId?: string; purpose?: string };
+		started.add(data.callId);
+		if (data.attemptId !== undefined) startedPurpose.set(data.attemptId, data.purpose);
+	}
 	const settled = records.filter((record) => record.k === "call.settled");
 	const elements = elementLists(settled.map((record) => record.data as CallSettled));
 	const attempts: AttemptVerdict[] = [];
@@ -246,7 +251,11 @@ export function verifyAttemptReceipts(input: {
 		const call = record.data as CallSettled;
 		if (call.disposition === "never_sent") continue;
 		const rawRole = record.ctx?.agent.role ?? "unknown";
-		const role = rawRole === "prewarm" && call.purpose === "keepalive" ? "keepalive" : rawRole;
+		const keepalive =
+			rawRole === "prewarm" &&
+			call.purpose === "keepalive" &&
+			(!startedPurpose.has(call.attemptId) || startedPurpose.get(call.attemptId) === "keepalive");
+		const role = keepalive ? "keepalive" : rawRole;
 		if (!started.has(call.callId)) verdict(record, role, { status: "external" });
 		else if (role === "prewarm" || role === "keepalive")
 			verdict(record, role, { status: "not-verifiable", reason: role });

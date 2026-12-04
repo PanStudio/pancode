@@ -358,7 +358,12 @@ function printCost(dto: CostReportV1, turnEconomy?: ReadonlyMap<string, EconomyQ
 				group.key,
 				show(group.calls),
 				show(group.tokens),
-				costDisplay(group.usd, economyGroups?.get(group.key)),
+				costDisplay(
+					group.usd,
+					"runId" in dto.scope && dto.groupBy === "role" && group.key === "worker"
+						? dto.economy.total
+						: economyGroups?.get(group.key),
+				),
 			]),
 		],
 	)}\n${economyLines(dto.economy).join("\n")}\n`;
@@ -605,19 +610,15 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 			}
 			// A fleet root settles no run itself; its spend is its step runs' (an imported install has no root records).
 			const steps = imported === undefined && args.command !== "calls" ? fleetRootStepRunIds(runId, stateDir) : null;
-			const rollup = (by: "role" | "model" | "turn") =>
-				fleetRootCostReport(
-					runId,
-					new Map([
-						[runId, args.command === "cost" ? run : loadRunCallsTelemetrySource(stateDir, runId)],
-						...(steps ?? []).map((id) => [id, loadRunCallsTelemetrySource(stateDir, id)] as const),
-					]),
-					by,
-				);
+			const rollupRuns = () =>
+				new Map([
+					[runId, args.command === "cost" ? run : loadRunCallsTelemetrySource(stateDir, runId)],
+					...(steps ?? []).map((id) => [id, loadRunCallsTelemetrySource(stateDir, id)] as const),
+				]);
 			if (args.command === "inspect") {
 				const dto = runTelemetry(runId, run, {}, loadRunScopeFiles(stateDir, runId));
 				if (steps === null) return emit(dto, args.json, printRun);
-				const { total } = rollup("model");
+				const { total } = fleetRootCostReport(runId, rollupRuns(), "model");
 				const fleetRoot = { runIds: steps, calls: total.calls, tokens: total.tokens, usd: total.usd };
 				return emit({ ...dto, fleetRoot }, args.json, (shown) => printRun(shown, fleetRoot));
 			}
@@ -627,20 +628,14 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 					printError(`--by does not accept ${by}`);
 					return 2;
 				}
-				const dto = steps === null ? runCostReport(runId, run, by) : rollup(by);
+				const runs = steps === null ? null : rollupRuns();
+				const dto = runs === null ? runCostReport(runId, run, by) : fleetRootCostReport(runId, runs, by);
 				const turnEconomy =
 					!args.json && by === "turn"
 						? turnCostEconomy(
-								steps === null
+								runs === null
 									? { kind: "run", runId, source: run }
-									: {
-											kind: "repo",
-											source: {
-												owner: runId,
-												sessions: [],
-												runs: new Map(steps.map((id) => [id, loadRunTelemetrySource(stateDir, id)])),
-											},
-										},
+									: { kind: "repo", source: { owner: runId, sessions: [], runs } },
 								dto.groups.map((group) => group.key),
 							)
 						: undefined;
