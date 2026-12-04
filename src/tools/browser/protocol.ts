@@ -66,7 +66,7 @@ export interface BrowserLookRequest {
 	fullPage: boolean;
 }
 
-export interface BrowserCloseRequest {
+interface BrowserCloseRequest {
 	op: "close";
 	id: number;
 	page?: string;
@@ -85,7 +85,7 @@ export interface BrowserServeRequest {
 	timeoutMs: number;
 }
 
-export interface BrowserCancelRequest {
+interface BrowserCancelRequest {
 	op: "cancel";
 	id: number;
 	target: number;

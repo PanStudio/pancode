@@ -73,7 +73,7 @@ export function isMcpSkill(skill: Skill): skill is McpSkill {
 	return skill.mcp !== undefined;
 }
 
-export interface McpSkillLoadInput {
+interface McpSkillLoadInput {
 	skill: McpSkill;
 	includeTree: boolean;
 	/** Lines the body opens with: the pending task and the execution frame. */
@@ -85,7 +85,7 @@ export interface McpSkillLoadInput {
 	onLoaded: (name: string) => void;
 }
 
-export interface McpSkillFileInput {
+interface McpSkillFileInput {
 	name: string;
 	file: string;
 	reservation: ObservationReservation;

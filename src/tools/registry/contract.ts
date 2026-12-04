@@ -674,10 +674,10 @@ export interface PermissionRequiredMeta {
 	egressOriginCount?: number;
 }
 
-export type ReadRootApproval = { requestId: string; requestedBy: string } | { refused: string };
+type ReadRootApproval = { requestId: string; requestedBy: string } | { refused: string };
 
 /** The dispatched task an external read-root approval serves. */
-export interface DispatchReadRootTask {
+interface DispatchReadRootTask {
 	text: string;
 	position: number;
 	count: number;

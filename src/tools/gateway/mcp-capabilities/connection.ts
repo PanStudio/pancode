@@ -54,7 +54,7 @@ async function listEventsOf(state: ServerState, client: McpClient, signal?: Abor
 	}
 }
 
-export type InstallMcpListingScope = BuildMcpToolSpecScope &
+type InstallMcpListingScope = BuildMcpToolSpecScope &
 	Pick<McpCapabilityScope, "registry" | "cachedCatalog" | "catalogIdentity" | "isClosed" | "ownerOf" | "resourceHost">;
 
 export function installMcpListing(scope: InstallMcpListingScope, state: ServerState, listing: McpToolListing): void {
@@ -138,7 +138,7 @@ export function listSkillsFor(
 	return state.skillsListing;
 }
 
-export type ConnectionScope = InstallMcpListingScope &
+type ConnectionScope = InstallMcpListingScope &
 	Pick<
 		McpCapabilityScope,
 		| "elicitationHost"

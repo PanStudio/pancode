@@ -49,9 +49,9 @@ const MAX_INVOCATION = 200;
 /** How much of an echoed argument comes back in the payload header. */
 const MAX_ECHO = 120;
 
-export type HubRowKind = HubComponentKind | "plugin";
+type HubRowKind = HubComponentKind | "plugin";
 
-export interface HubScopeDeps {
+interface HubScopeDeps {
 	getCwd(): string;
 	/**
 	 * False on every native worker registry. A worker has skill discovery

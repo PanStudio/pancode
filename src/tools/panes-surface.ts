@@ -25,7 +25,7 @@ import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
  * terminally even if a pane appears during an async yield, and pins execution to
  * the exact target identity the operator approved.
  */
-export type BoundKeyboardAdmission =
+type BoundKeyboardAdmission =
 	| { kind: "focus"; target: BoundFocusTarget }
 	| { kind: "zoom"; target: BoundZoomTarget; zoomMode: "on" | "off" }
 	| { kind: "refused"; message: string };

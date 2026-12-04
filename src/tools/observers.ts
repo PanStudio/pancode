@@ -42,7 +42,7 @@ export function createSkillActivationObserver(sink: (activation: SkillActivation
 	};
 }
 
-export interface FileMutationEvent {
+interface FileMutationEvent {
 	paths: ReadonlyArray<string>;
 	toolName: string;
 }

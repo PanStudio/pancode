@@ -15,7 +15,7 @@ import { createDataTool } from "../../src/tools/gateway/data-tool.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
 import { limitationTool } from "../../src/tools/limitation.js";
 import { createRegistry } from "../../src/tools/registry.js";
-import { RUN_SCRIPT_TOOL_NAME, runScriptToolSurface } from "../../src/tools/run-script.js";
+import { RUN_SCRIPT_TOOL_NAME, runScriptToolSurface } from "../../src/tools/run-script-surface.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("gateway correction contracts", () => {

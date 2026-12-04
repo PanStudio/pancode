@@ -32,7 +32,7 @@ import {
 } from "./mcp-store-references.js";
 
 /** One file a call names: a host path PanCode reads, or a store blob it reads through a cache copy. */
-export type McpFileSource =
+type McpFileSource =
 	| { kind: "path"; named: McpNamedFile; path: string; spellings: string[] }
 	| { kind: "store"; named: McpNamedFile; reference: StoreReference };
 
@@ -130,7 +130,7 @@ export function mcpOutboundFiles(
 }
 
 /** The server's files settings and whether this run may make out-of-band transfers. */
-export interface McpFileSendingPolicy {
+interface McpFileSendingPolicy {
 	upload: boolean;
 	maxInlineBytes: number;
 	transfers: boolean;

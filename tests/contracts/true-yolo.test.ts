@@ -61,7 +61,8 @@ import { bashTool } from "../../src/tools/bash.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
 import type { RegistryDeps, ToolInvokeOptions, ToolRegistry } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
-import { createRunScriptTool, runScriptSafetyProjection } from "../../src/tools/run-script.js";
+import { createRunScriptTool } from "../../src/tools/run-script.js";
+import { runScriptSafetyProjection } from "../../src/tools/run-script-surface.js";
 import { writeTool } from "../../src/tools/write.js";
 import { isolatePancodeEnv, isolatePancodeEnvForTest, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 

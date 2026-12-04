@@ -35,9 +35,9 @@ import { byteLength } from "./truncate-utf8.js";
  */
 
 export type ObservationUnit = "lines" | "matches" | "paths" | "entries" | "results" | "sections";
-export type ObservationFormat = "text" | "json";
+type ObservationFormat = "text" | "json";
 
-export interface ObservationBudgetDetails {
+interface ObservationBudgetDetails {
 	limitBytes: number;
 	usedBeforeBytes: number;
 	exhausted: boolean;
@@ -95,7 +95,7 @@ function sourceReserveBytes(limitBytes: number): number {
 }
 
 /** What a reserving call is: a read of a workspace source or test file draws on the source reserve. */
-export interface ObservationScope {
+interface ObservationScope {
 	source?: boolean;
 }
 
@@ -729,7 +729,7 @@ export function observationBudgetExhausted(input: {
 	return { kind: "ok", output, details: { observation, notExecuted: OBSERVATION_BUDGET_NOT_EXECUTED } };
 }
 
-export interface ObservationInput {
+interface ObservationInput {
 	images?: ImageContent[];
 	withheldPaths?: number;
 	tool: string;

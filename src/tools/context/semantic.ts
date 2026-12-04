@@ -18,7 +18,7 @@ export type ContextSemanticRequest = Pick<SemanticFilters, "kinds" | "runId" | "
 	limit: number;
 };
 
-export type ContextSemanticSearch = (
+type ContextSemanticSearch = (
 	request: ContextSemanticRequest,
 	context: { cwd: string; signal?: AbortSignal; allowsPath?: (path: string) => boolean },
 ) => Promise<SemanticSearchResult>;

@@ -25,7 +25,7 @@ import type { measureDeclaredCheck } from "./verify/measure.js";
 
 export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | "council";
 
-export interface DispatchCouncilMember {
+interface DispatchCouncilMember {
 	label: string;
 	connection?: string;
 	model?: string;
@@ -107,7 +107,7 @@ export interface DispatchEnvelopeSummary {
 }
 
 /** Immutable execution authority captured before an ordinary call can be parked. */
-export interface DispatchRunExecutionSnapshot {
+interface DispatchRunExecutionSnapshot {
 	readonly kind: "dispatch";
 	readonly planView: DispatchPlanView;
 	readonly requests: ReadonlyArray<DispatchRequest>;
@@ -139,7 +139,7 @@ export interface DispatchApplyWinnerExecutionSnapshot {
 	readonly cwd: string;
 }
 
-export interface DispatchListExecutionSnapshot {
+interface DispatchListExecutionSnapshot {
 	readonly kind: "list";
 }
 

@@ -103,7 +103,7 @@ const FILTER_ONLY_KEYS = ["criterion", "source", "items", "path", "chunkLines", 
 type FilterSource = (typeof SOURCES)[number];
 
 /** One capability a filter may score: its name is the id that comes back. */
-export interface ConsultCapability {
+interface ConsultCapability {
 	readonly name: string;
 	readonly description: string;
 }

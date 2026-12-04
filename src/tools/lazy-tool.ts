@@ -4,7 +4,7 @@ import { incompleteInstallationAdvice } from "../core/incomplete-installation.js
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
 export type ToolSurface = Omit<ToolSpec, "run">;
-export type ToolLoader = () => Promise<ToolSpec>;
+type ToolLoader = () => Promise<ToolSpec>;
 
 function surfaceSnapshot(spec: ToolSurface | ToolSpec): string {
 	return JSON.stringify({

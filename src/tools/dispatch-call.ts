@@ -29,3 +29,31 @@ export function sessionLedgerId(
 	const session = sessionId ?? dispatchOwnerOf(dispatch).sessionId;
 	return session === null ? newGateGroupId("ledger") : normalizeLedgerId(session);
 }
+
+/**
+ * Abort active dispatch runs on operator cancellation or a whole-dispatch
+ * timeout. The timer carries a timeout cause so each killed run's receipt names it.
+ */
+export function createDispatchAbortGuard(
+	dispatch: Pick<DispatchToolDeps["dispatch"], "abort">,
+	getRunIds: () => Iterable<string>,
+	timeoutMs: number | undefined,
+	signal: AbortSignal | undefined,
+): { isExpired(): boolean; dispose(): void } {
+	let expired = false;
+	const abort = (bySignal: boolean): void => {
+		expired = true;
+		const reason = bySignal ? PARENT_CANCEL : ({ cause: "timeout", detail: `timed out after ${timeoutMs}ms` } as const);
+		for (const runId of getRunIds()) dispatch.abort(runId, reason);
+	};
+	const onSignalAbort = (): void => abort(true);
+	const timer = timeoutMs !== undefined ? setTimeout(() => abort(false), timeoutMs) : null;
+	signal?.addEventListener("abort", onSignalAbort, { once: true });
+	return {
+		isExpired: () => expired,
+		dispose: () => {
+			if (timer !== null) clearTimeout(timer);
+			signal?.removeEventListener("abort", onSignalAbort);
+		},
+	};
+}

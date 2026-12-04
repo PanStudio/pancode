@@ -45,24 +45,14 @@ import {
 	RUN_SCRIPT_CAPS,
 	RUN_SCRIPT_DEFAULT_INTERPRETER_ARGS,
 	RUN_SCRIPT_INTERPRETERS,
-	RUN_SCRIPT_TOOL_NAME,
 	type RunScriptInterpreter,
-	runScriptSafetyProjection,
 	runScriptToolSurface,
 } from "./run-script-surface.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 import { formatSize } from "./truncate.js";
 import { byteLength } from "./truncate-utf8.js";
 
-export {
-	prepareRunScriptArguments,
-	RUN_SCRIPT_CAPS,
-	RUN_SCRIPT_INTERPRETERS,
-	RUN_SCRIPT_TOOL_NAME,
-	type RunScriptInterpreter,
-	runScriptSafetyProjection,
-	runScriptToolSurface,
-};
+export type { RunScriptInterpreter };
 
 /**
  * The run_script tool: observable scientific processing. One explicit
@@ -421,7 +411,7 @@ const SYSTEM_SCHEDULER: RunScriptScheduler = {
 	clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 };
 
-export interface RunScriptProgressController {
+interface RunScriptProgressController {
 	/** Publish the initial snapshot. */
 	start(): void;
 	/** Fold one chunk of a stream into the live tails and schedule a bounded update. */
@@ -430,7 +420,7 @@ export interface RunScriptProgressController {
 	settle(): void;
 }
 
-export interface RunScriptProgressInput {
+interface RunScriptProgressInput {
 	onUpdate: (partial: ToolResult) => void;
 	/** One line naming the run, for example `python3 -u scripts/fit.py`. */
 	label: string;
@@ -685,7 +675,7 @@ function tailSection(name: "stdout" | "stderr", text: string): string[] {
 	return [`--- ${name} tail ---`, text.length > 0 ? text : "(empty)"];
 }
 
-export interface RunScriptToolDeps {
+interface RunScriptToolDeps {
 	/** The workspace root every path resolves against; defaults to the process working directory. */
 	getWorkspaceRoot?: () => string;
 	scheduler?: RunScriptScheduler;

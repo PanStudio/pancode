@@ -70,7 +70,7 @@ export interface CandidateWorktree {
 	provenance?: RunGateWorktreeProvenance;
 }
 
-export type CompeteGroupState = "active" | "cleanup-ready" | "winner-preserved";
+type CompeteGroupState = "active" | "cleanup-ready" | "winner-preserved";
 
 /** Proof that this exact directory was claimed as one compete transaction. */
 export interface CompeteGroupOwnership {
@@ -83,13 +83,13 @@ export interface CompeteGroupOwnership {
 	winnerMember?: number;
 }
 
-export interface CompeteRecoveryResult {
+interface CompeteRecoveryResult {
 	cleaned: string[];
 	preserved: string[];
 	failed: Array<{ group: string; message: string }>;
 }
 
-export interface CompeteRecoveryOptions {
+interface CompeteRecoveryOptions {
 	/** Keep these quiesced active groups until their pending judge output is resolved. */
 	preserveActiveGroups?: ReadonlySet<string>;
 	/** Fail-closed journal fallback: quiesce, but retain, every abandoned active group. */
@@ -118,7 +118,7 @@ interface CompeteRunLease {
 	processGroup: boolean;
 }
 
-export interface CompeteRunAdmission {
+interface CompeteRunAdmission {
 	runId: string;
 	pid: number | null;
 	runtimeKind: RunKind;

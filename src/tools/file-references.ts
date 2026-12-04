@@ -160,7 +160,7 @@ async function readHandleBounded(
 	return { ok: true, bytes: chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks, total) };
 }
 
-export type BoundedRegularFileRead =
+type BoundedRegularFileRead =
 	| { ok: true; bytes: Buffer }
 	| { ok: false; reason: "not-file" | "too-large" | "aborted"; size?: number };
 

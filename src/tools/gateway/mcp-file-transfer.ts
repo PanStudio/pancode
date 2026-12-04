@@ -51,7 +51,7 @@ export interface McpHeldFile {
 }
 
 /** What a transfer is checked against beyond the target rules. */
-export interface McpTransferPolicy {
+interface McpTransferPolicy {
 	context: McpFileTransferContext;
 	/** The information-flow verdict for a storage URL outside the server's own origin; null admits it. */
 	admitTarget: ((url: string) => string | null) | undefined;
@@ -312,7 +312,7 @@ export async function transferMcpUploads(
 }
 
 /** A file a result offered, saved under the session's scratch directory. */
-export interface McpSavedDownload {
+interface McpSavedDownload {
 	path: string;
 	name: string;
 	mimeType: string;

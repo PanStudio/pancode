@@ -25,7 +25,7 @@ import type { GatewayMcpServer, McpCapabilitySourceOptions, ServerState } from "
 /** Where one stdio server's process runs, or why it may not start at all. */
 export type McpLaunchDecision = OptInLaunch;
 
-export interface McpLaunchPlanner {
+interface McpLaunchPlanner {
 	/** The decision for a local stdio server; null for a remote one, which PanCode does not launch. */
 	decide(declaration: GatewayMcpServer): McpLaunchDecision | null;
 	/** What the approval card says about where the server runs, or null when PanCode does not launch it. */

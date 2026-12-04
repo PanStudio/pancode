@@ -59,7 +59,7 @@ import {
  * observed about them lives in the records (`packages/store/src/records.ts`).
  */
 
-export interface StoreToolDeps {
+interface StoreToolDeps {
 	getCwd?: () => string;
 	/** False in a worker: the dispatching session puts results. */
 	writable: boolean;

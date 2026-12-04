@@ -39,14 +39,16 @@ import { findExecutableOnPath } from "../../src/lib/programs/resolve.js";
 import {
 	createRunScriptProgressController,
 	createRunScriptTool,
+	type RunScriptScheduler,
+	resolveWorkspaceVenvPython,
+} from "../../src/tools/run-script.js";
+import {
 	prepareRunScriptArguments,
 	RUN_SCRIPT_CAPS,
 	RUN_SCRIPT_INTERPRETERS,
-	type RunScriptScheduler,
-	resolveWorkspaceVenvPython,
 	runScriptSafetyProjection,
 	runScriptToolSurface,
-} from "../../src/tools/run-script.js";
+} from "../../src/tools/run-script-surface.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
 
 const roots: string[] = [];

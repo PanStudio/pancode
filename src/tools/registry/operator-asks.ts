@@ -25,7 +25,7 @@ import { CONTAINED_YOLO_ALLOWED_BY, NO_PARK_LISTENER_REASON, PARK_ABORT_REASON }
 const DENY_HINT = "Denying is remembered until this session ends or restarts.";
 
 /** A call parked on the approval queue for an ask only the operator answers. */
-export interface OperatorAskEntry {
+interface OperatorAskEntry {
 	call: ClassifierCall;
 	decision: SafetyDecision;
 	meta: PermissionRequiredMeta;

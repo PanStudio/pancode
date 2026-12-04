@@ -9,7 +9,7 @@ import type { ToolPresentationPolicy } from "./presentation.js";
 import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
 import { byteLength, fitsUtf8Bytes, utf8Prefix, utf8Suffix } from "./truncate-utf8.js";
 
-export type ToolResultExcerptBias = "head-tail" | "tail";
+type ToolResultExcerptBias = "head-tail" | "tail";
 
 /** How much of a captured tool result is inserted into the model conversation. */
 export type ToolResultContextDisposition =
@@ -19,7 +19,7 @@ export type ToolResultContextDisposition =
 	| { mode: "metadata-only"; maxBytes: number };
 
 /** Operator-facing policy for one result, independent of its model projection. */
-export interface ToolResultPresentationDisposition extends ToolPresentationPolicy {
+interface ToolResultPresentationDisposition extends ToolPresentationPolicy {
 	/** Registry display backstop. Overflow is retained in scratch when possible. */
 	maxBytes?: number;
 	/** Which edge of textual overflow the canonical shaper preserves. */
@@ -47,9 +47,9 @@ export interface ToolResultDisposition {
 	fallback?: ToolResultDispositionFallback;
 }
 
-export type AppliedToolResultContextMode = ToolResultContextDisposition["mode"];
+type AppliedToolResultContextMode = ToolResultContextDisposition["mode"];
 
-export interface ToolResultSummaryProvenance {
+interface ToolResultSummaryProvenance {
 	producer: "code";
 	algorithm: "sha256-head-tail-v1" | "sha256-diagnostic-v1";
 	sourceSha256: string;
@@ -107,7 +107,7 @@ export interface NormalizedToolResultDisposition {
 	fallback?: ToolResultDispositionFallback;
 }
 
-export interface ToolResultContextProjection {
+interface ToolResultContextProjection {
 	text: string;
 	appliedMode: AppliedToolResultContextMode;
 	/**
@@ -120,7 +120,7 @@ export interface ToolResultContextProjection {
 	summaryProvenance?: ToolResultSummaryProvenance;
 }
 
-export interface ProjectToolResultContextInput {
+interface ProjectToolResultContextInput {
 	text: string;
 	kind: ToolResult["kind"];
 	details: ToolResultDetails | undefined;
@@ -337,7 +337,7 @@ const SUMMARY_LINE_MAX_BYTES = 768;
  * line survived verbatim. `complete` is the input to the retrieval decision;
  * it is false whenever any line was dropped, cut, or redacted.
  */
-export interface ToolResultSummarySelection {
+interface ToolResultSummarySelection {
 	text: string;
 	redactions: number;
 	complete: boolean;

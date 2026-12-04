@@ -102,7 +102,7 @@ interface RenderedLine {
  * absolute path. A worker's result contract counts them as observed, because a
  * line quoted in a match is a line the model saw, exactly as a read span is.
  */
-export type GrepObservedLines = Record<string, number[]>;
+type GrepObservedLines = Record<string, number[]>;
 
 function observedGrepLines(lines: ReadonlyArray<RenderedLine>): GrepObservedLines | undefined {
 	const observed: GrepObservedLines = {};

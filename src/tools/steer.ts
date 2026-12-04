@@ -45,7 +45,7 @@ const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted", "stale"
 /** The dispatching session asked for this cancel, so its run settles canceled, not undelivered (ns:61). */
 const STEER_CANCEL: AbortReason = { cause: "steer", detail: "canceled through steer by the dispatching session" };
 
-export interface SteerToolDeps {
+interface SteerToolDeps {
 	dispatch: DispatchContract;
 	/** Agent specs used when admitting a member's `graph.propose` into a live collective. */
 	getAgentSpecs?: () => ReadonlyArray<AgentSpec>;

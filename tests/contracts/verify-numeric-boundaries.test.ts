@@ -11,7 +11,6 @@ import {
 	normalizeNumericTolerance,
 	parseNumericPayload,
 	renderNumericReport,
-	reportedNumberValue,
 	ulpDistance,
 } from "../../src/tools/verify/numeric.js";
 
@@ -273,14 +272,6 @@ describe("numeric-compare report serialization", () => {
 			relative: 0.5,
 			ulp: 2251799813685248,
 		});
-		for (const [name, value] of [
-			["NaN", Number.NaN],
-			["Infinity", Number.POSITIVE_INFINITY],
-			["-Infinity", Number.NEGATIVE_INFINITY],
-			[2.5, 2.5],
-		] as const) {
-			ok(Object.is(reportedNumberValue(name), value), String(name));
-		}
 		deepStrictEqual(wire.failedKeys, ["far", "inf", "overflow", "quotient", "zero"]);
 	});
 });

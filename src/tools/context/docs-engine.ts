@@ -640,7 +640,7 @@ function resultPayload(index: DocsIndex, plan: QueryPlan, scored: ReadonlyArray<
 	};
 }
 
-export type DocsCorpusOutcome =
+type DocsCorpusOutcome =
 	| { ok: true; payload: Record<string, unknown>; fileCount: number }
 	| { ok: false; message: string };
 
@@ -668,7 +668,7 @@ export function listDocsCorpus(): DocsCorpusOutcome {
 	return { ok: true, payload, fileCount: index.files.length };
 }
 
-export type DocsSearchOutcome =
+type DocsSearchOutcome =
 	| {
 			ok: true;
 			payload: Record<string, unknown>;
