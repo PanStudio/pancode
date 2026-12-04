@@ -140,7 +140,19 @@ export async function withRunFailureReporting(
 	exitCodeFlag = false,
 ): Promise<number> {
 	runCompletion = undefined;
-	return output === undefined ? run() : withOutputLastMessage(output, run, exitCodeFlag);
+	if (output !== undefined) return withOutputLastMessage(output, run, exitCodeFlag);
+	if (!exitCodeFlag) return run();
+	// Coordinated shutdown calls process.exit before run() returns, so --exit-code maps exit 0 on that path too.
+	const onExit = (rawExitCode: number): void => {
+		const exitCode = completionExitCode(rawExitCode, true);
+		if (exitCode !== rawExitCode) process.exitCode = exitCode;
+	};
+	process.once("exit", onExit);
+	try {
+		return await run();
+	} finally {
+		process.off("exit", onExit);
+	}
 }
 
 /** The answer text mode printed on stdout, the validated structured JSON when there is one; `-o` holds it (CLI-P22). */
@@ -667,7 +679,7 @@ function exitFacts(code: number, seen: SeenFrames, state: RunFailureState, reque
 	];
 	switch (code) {
 		case 0:
-			return [];
+			return completionExitCode(code, request.exitCode === true) === 1 ? [{ code: "incomplete" }] : [];
 		case 124:
 			return [
 				{
@@ -776,7 +788,6 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			...(seen.firstTokenMs !== undefined ? { firstTokenMs: seen.firstTokenMs } : {}),
 		};
 		const limits = runLimitsV2(request.limits, usage, mainRunNote.unpricedRoutes);
-		const exitCode = completionExitCode(resolution.exitCode, request.exitCode === true);
 		const envelope: RunResultEnvelopeV2 = {
 			type: "run_end",
 			schemaVersion: RUN_RESULT_SCHEMA_VERSION,
@@ -793,7 +804,7 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			startedAt,
 			endedAt: new Date().toISOString(),
 			durationMs: Date.now() - started,
-			exitCode,
+			exitCode: resolution.exitCode,
 			outcome: previewed ? "previewed" : resolution.outcome,
 			...(resolution.causes[0] !== undefined ? { outcomeDetail: resolution.causes[0].code } : {}),
 			causes: resolution.causes,
@@ -864,7 +875,7 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 						cwd: process.cwd(),
 					})
 				: "";
-		return { lines: pending + (heldSteer ?? []).join("") + serializeJsonLine(envelope), exitCode };
+		return { lines: pending + (heldSteer ?? []).join("") + serializeJsonLine(envelope), exitCode: resolution.exitCode };
 	};
 	// `-o` is written once, by temp file and rename, only for a run that ends exit 0; any other end leaves no file.
 	let outputSettled = false;

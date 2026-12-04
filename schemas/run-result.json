@@ -45,7 +45,7 @@
 			"items": { "$ref": "#/$defs/cause" }
 		},
 		"completion": {
-			"description": "How the run ended as the host sealed it, never read from the answer text. A main run: the claim its agent declared through finish and the host's assessment; --exit-code maps a partly_done or not_done state on an exit-0 run to 1. With --agent: read from the worker's sealed receipt, where a done over a refused execute call that left the run unverified is partly_done (fact refused_check); --exit-code does not read it.",
+			"description": "How the run ended as the host sealed it, never read from the answer text. A main run: the claim its agent declared through finish and the host's assessment; --exit-code maps a partly_done or not_done state on an exit-0 run to exit 1 with outcome failed and cause incomplete. With --agent: read from the worker's sealed receipt, where a done over a refused execute call that left the run unverified is partly_done (fact refused_check); --exit-code does not read it.",
 			"type": "object",
 			"required": ["declared", "claimed", "assessed", "state", "limitations", "unverified"],
 			"properties": {
@@ -251,6 +251,7 @@
 				"canceled",
 				"worker_failed",
 				"output_write_failed",
+				"incomplete",
 				"run_failed"
 			]
 		},

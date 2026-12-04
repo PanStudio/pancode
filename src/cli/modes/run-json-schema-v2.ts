@@ -40,6 +40,7 @@ export const RUN_RESULT_SCHEMA_VERSION = 3;
  * model; `served_model_mismatch` is a response refused because the provider reported serving another model (row 384).
  * `missing_output` is a run whose session named an output (`output: <path>`, `--output`) that does not exist at the seal
  * (M-4).
+ * `incomplete` is a run that ended 0 under `--exit-code` whose sealed completion state is `partly_done` or `not_done`.
  */
 const CAUSE_ORDER = [
 	"interrupted",
@@ -82,6 +83,7 @@ const CAUSE_ORDER = [
 	"canceled",
 	"worker_failed",
 	"output_write_failed",
+	"incomplete",
 	"run_failed",
 ] as const;
 
@@ -491,8 +493,9 @@ export interface RunResultEnvelopeV2 {
 	notRetried?: string;
 	/**
 	 * Fleet design 4.3: how the main agent declared the run ended through its `finish` tool, never read from the
-	 * answer text. `declared: false` with state `unknown` when it declared nothing. `run --exit-code` maps a declared
-	 * `partly_done` or `not_done` on an exit-0 run to 1. Present once a main run settles. A `run --agent` run carries
+	 * answer text. `declared: false` with state `unknown` when it declared nothing. `run --exit-code` maps an assessed
+	 * `partly_done` or `not_done` on an exit-0 run to exit 1 with outcome `failed` and cause `incomplete`. Present once a
+	 * main run settles. A `run --agent` run carries
 	 * the same object read from its sealed receipt (CLI-P58); `--exit-code` does not read that one.
 	 */
 	completion?: RunCompletionV2;

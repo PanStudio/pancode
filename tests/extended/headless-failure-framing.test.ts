@@ -533,8 +533,8 @@ test("a declared not_done or partly_done keeps exit 0, rides the envelope, and -
 	const mapped = await writtenCallRun("json", declining, undefined, { exitCode: true, declared: notDone });
 	strictEqual(mapped.code, 1, mapped.stderr);
 	strictEqual(last(mapped.stdout).exitCode, 1);
-	strictEqual(last(mapped.stdout).outcome, "succeeded");
-	deepStrictEqual(last(mapped.stdout).causes, []);
+	strictEqual(last(mapped.stdout).outcome, "failed");
+	deepStrictEqual(last(mapped.stdout).causes, [{ code: "incomplete" }]);
 	const partly = await writtenCallRun("json", declining, undefined, {
 		exitCode: true,
 		declared: { state: "partly_done" },

@@ -3,7 +3,7 @@
 import { parseRunCliArgs } from "./args.js";
 
 export const RUN_USAGE =
-	'usage: pancode run [--cwd <dir>] [--connection <id>] [--model <wireId>] [--thinking <level>] [--autonomy <level>] [--systemone <engine|off>] [--read-only] [--record] [--output-format text|json|stream-json] [--resume <id|prefix|name>|--continue] [--fork] [--name <text>] [--fail-on-noop] [--timeout <duration>] [--verify "<cmd>" [--verify-timeout <duration>]] [--max-cost-usd <N>] [--max-requests <N>] [--max-tool-calls <N>] [--sandbox required] [--require-priced] [--answers <file.yaml>] [--agent <recipe-id> [--continue <runId>] [--review <runId|pancode/task/<runId>>]] [--] "<task>" [-]\n   or: pancode run [flags] -\n   or: pancode run --task-file <path|-> [--trust-task-file] [flags]\n';
+	'usage: pancode run [--cwd <dir>] [--connection <id>] [--model <wireId>] [--thinking <level>] [--autonomy <level>] [--systemone <engine|off>] [--read-only] [--record] [--output-format text|json|stream-json] [--output <path>] [--resume <id|prefix|name>|--continue] [--fork] [--name <text>] [--fail-on-noop] [--timeout <duration>] [--verify "<cmd>" [--verify-timeout <duration>]] [--fail-on-verify] [--exit-code] [--max-cost-usd <N>] [--max-requests <N>] [--max-tool-calls <N>] [--sandbox required] [--require-priced] [--answers <file.yaml>] [--agent <recipe-id> [--continue <runId>] [--review <runId|pancode/task/<runId>>]] [--] "<task>" [-]\n   or: pancode run [flags] -\n   or: pancode run --task-file <path|-> [--trust-task-file] [flags]\n';
 
 export const RUN_HELP = `pancode run [flags] [--] "<task>"
 
@@ -86,8 +86,8 @@ Flags:
   --fail-on-verify          exit 1 (cause verify_failed) when a --verify check failed or timed out, also one the
                             run's starting commit fails the same way (not_implicated); a check a cancellation or
                             the deadline skipped never counts
-  --exit-code               exit 1 when the run ends 0 but completion is assessed partly_done or not_done;
-                            done and an undeclared run keep 0, and without the flag every such run exits 0
+  --exit-code               exit 1 (cause incomplete) when the run ends 0 but completion is assessed partly_done or
+                            not_done; done and an undeclared run keep 0, and without the flag every such run exits 0
   --on-permission deny|fail deny (default) refuses an ask a headless run cannot approve and lets the turn go on;
                             fail ends the run at the first one: exit 3, cause permission_required. An ask the
                             safety judge allowed or blocked is settled and never reaches either (see --autonomy)

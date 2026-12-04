@@ -616,29 +616,35 @@ export function mcpCommandOutput(
 		const allow: string[] = [];
 		const flags = [...rest];
 		if (flags.length && command !== "trust") return fail(2, "--action-class, --network and --allow apply only to trust");
+		const acceptedTrustFlags = `--action-class <${MCP_TRUST_ACTION_CLASSES.join("|")}>, --network, and --allow <host:port>`;
 		while (flags.length) {
-			const flag = flags.shift();
-			if (flag === "--network" && !network) {
+			const flag = flags.shift() as string;
+			if (flag === "--network") {
+				if (network) return fail(2, `--network may be passed at most once; trust takes ${acceptedTrustFlags}`);
 				network = true;
 				continue;
 			}
-			const value = flags.shift();
 			if (flag === "--allow") {
-				const parsed = value === undefined ? "a value is required" : parseEgressAllowEntry(value);
-				if (typeof parsed === "string") return fail(2, `--allow ${value ?? ""}: ${parsed}`);
-				allow.push((value as string).trim());
+				const value = flags.shift();
+				if (value === undefined) return fail(2, `--allow requires a value; trust takes ${acceptedTrustFlags}`);
+				const parsed = parseEgressAllowEntry(value);
+				if (typeof parsed === "string") return fail(2, `--allow ${value}: ${parsed}`);
+				allow.push(value.trim());
 				continue;
 			}
-			if (
-				flag !== "--action-class" ||
-				actionClass !== undefined ||
-				!MCP_TRUST_ACTION_CLASSES.includes(value as McpTrustActionClass)
-			)
-				return fail(
-					2,
-					`trust takes --action-class <${MCP_TRUST_ACTION_CLASSES.join("|")}> and --network, each at most once`,
-				);
-			actionClass = value as McpTrustActionClass;
+			if (flag === "--action-class") {
+				const value = flags.shift();
+				if (actionClass !== undefined)
+					return fail(2, `--action-class may be passed at most once; trust takes ${acceptedTrustFlags}`);
+				if (!MCP_TRUST_ACTION_CLASSES.includes(value as McpTrustActionClass))
+					return fail(
+						2,
+						`invalid --action-class${value !== undefined ? ` '${value}'` : ""}; trust takes ${acceptedTrustFlags}`,
+					);
+				actionClass = value as McpTrustActionClass;
+				continue;
+			}
+			return fail(2, `unknown flag ${flag}; trust takes ${acceptedTrustFlags}`);
 		}
 		const declared = resolveMcpServers(options).servers.find((entry) => entry.id === id);
 		if (command === "trust") {
@@ -905,10 +911,11 @@ async function mcpTestOutput(id: string, calls: ReadonlyArray<McpTestCall>): Pro
 				: []),
 			...(latestInfo.instructions !== null ? instructionsLines(latestInfo.instructions) : []),
 			...(skills?.lines ?? []),
-			...results.map(
-				(result) =>
-					`call ${String(result.tool)}: ${"error" in result ? "failed" : result.refused === true ? "refused" : result.isError === true ? "error" : "ok"} ${boundedCallText(String(result.error ?? result.text))}`,
-			),
+			...results.map((result) => {
+				const detail = String(result.error ?? result.text);
+				const shown = result.refused === true ? detail.replace(/^refused:\s*/u, "") : detail;
+				return `call ${String(result.tool)}: ${"error" in result ? "failed" : result.refused === true ? "refused" : result.isError === true ? "error" : "ok"} ${boundedCallText(shown)}`;
+			}),
 		];
 		return { code: data.ok ? 0 : 1, text: lines.join("\n"), data };
 	} catch (error) {
@@ -1329,7 +1336,7 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 	if (argv[0] === "login") return emit(await mcpLoginOutput(withoutJson));
 	const interactive = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
 	const agentTrustRefusal = (sub: string): number => {
-		const message = `mcp ${sub}: MCP trust changes are operator-only and cannot run from a PanCode agent shell; use /mcp trust in the session or run pancode mcp ${sub} from your own terminal`;
+		const message = `mcp ${sub}: MCP trust changes are operator-only and cannot run from a PanCode agent shell, even in a relocated home; use /mcp trust in the session or run pancode mcp ${sub} from your own terminal`;
 		return emit({ code: 1, text: message, data: { ok: false, message } });
 	};
 	if ((argv[0] === "trust" || argv[0] === "untrust") && argv.includes("--skill")) {
