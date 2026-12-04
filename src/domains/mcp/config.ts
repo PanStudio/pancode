@@ -578,11 +578,8 @@ function realDirectory(candidate: string, location: string): string | Error {
 function cwdTextRefusal(raw: string | null, location: string): Error | null {
 	if (raw === null) return null;
 	if (raw.length === 0) return new Error(`${location} must be a non-empty path when given`);
-	if (raw.includes("\0")) return new Error(`${location} must not contain a NUL byte`);
-	if (utf8Bytes(raw) > MCP_CONFIG_CAPS.cwdBytes) {
-		return new Error(`${location} exceeds the ${MCP_CONFIG_CAPS.cwdBytes}-byte cap`);
-	}
-	return null;
+	const valid = validateBoundedString(raw, MCP_CONFIG_CAPS.cwdBytes, location);
+	return valid instanceof Error ? valid : null;
 }
 
 /**
@@ -626,13 +623,6 @@ const PLUGIN_VARIABLE = /\$\{(PLUGIN_ROOT|PLUGIN_DATA|WORKSPACE_ROOT)\}/gu;
 const PLUGIN_ENV_KEYS = new Set(["PLUGIN_ROOT", "PLUGIN_DATA", "WORKSPACE_ROOT"]);
 const NAMES_PLUGIN_VARIABLE = /\$\{(?:PLUGIN_(?:ROOT|DATA)|WORKSPACE_ROOT)\}/u;
 const ANCHORED_PLUGIN_CWD = /^\$\{(PLUGIN_ROOT|PLUGIN_DATA|WORKSPACE_ROOT)\}(?:\/(.*))?$/su;
-
-/** `${PLUGIN_ROOT}`, `${PLUGIN_DATA}` and `${WORKSPACE_ROOT}` replaced in one pass; any other `${...}` stays as written. */
-function expandPluginVariables(value: string, root: string, dataDir: string, workspaceRoot: string): string {
-	return value.replace(PLUGIN_VARIABLE, (_match, name: string) =>
-		name === "PLUGIN_ROOT" ? root : name === "PLUGIN_DATA" ? dataDir : workspaceRoot,
-	);
-}
 
 /**
  * A plugin server's cwd: relative to the plugin root, or `${PLUGIN_ROOT}`,
@@ -818,36 +808,34 @@ function validateToolPathArguments(value: unknown, location: string): McpToolPat
 	return declared;
 }
 
-/** A remote server's sign-in settings; see McpOAuthSettings. */
 function validateOAuth(value: unknown, location: string): McpOAuthSettings | Error {
 	if (!isRecord(value)) return new Error(`${location} must be a mapping`);
 	const unknown = unknownFields(value, OAUTH_FIELDS);
 	if (unknown.length > 0) return new Error(`${location} has unknown field(s): ${unknown.join(", ")}`);
 	const settings: McpOAuthSettings = {};
-	if (value.issuer !== undefined) {
-		if (typeof value.issuer !== "string" || utf8Bytes(value.issuer) > MCP_CONFIG_CAPS.urlBytes) {
-			return new Error(`${location}.issuer must be the authorization server's issuer URL`);
-		}
-		const endpoint = mcpRemoteEndpoint(value.issuer);
-		if (typeof endpoint === "string" || endpoint.search !== "") {
-			return new Error(`${location}.issuer ${typeof endpoint === "string" ? endpoint : "must not carry a query"}`);
-		}
-		settings.issuer = value.issuer;
-	}
-	if (value.authServerMetadataUrl !== undefined) {
-		const raw = value.authServerMetadataUrl;
+	const checkUrl = (raw: unknown, field: string, label: string): { raw: string; endpoint: URL } | Error => {
 		if (typeof raw !== "string" || utf8Bytes(raw) > MCP_CONFIG_CAPS.urlBytes) {
-			return new Error(`${location}.authServerMetadataUrl must be the authorization server metadata URL`);
+			return new Error(`${location}.${field} must be the authorization server${label}`);
 		}
 		const endpoint = mcpRemoteEndpoint(raw);
-		if (typeof endpoint === "string") return new Error(`${location}.authServerMetadataUrl ${endpoint}`);
-		const published = mcpWellKnownIssuer(endpoint);
+		return typeof endpoint === "string" ? new Error(`${location}.${field} ${endpoint}`) : { raw, endpoint };
+	};
+	if (value.issuer !== undefined) {
+		const checked = checkUrl(value.issuer, "issuer", "'s issuer URL");
+		if (checked instanceof Error) return checked;
+		if (checked.endpoint.search !== "") return new Error(`${location}.issuer must not carry a query`);
+		settings.issuer = checked.raw;
+	}
+	if (value.authServerMetadataUrl !== undefined) {
+		const checked = checkUrl(value.authServerMetadataUrl, "authServerMetadataUrl", " metadata URL");
+		if (checked instanceof Error) return checked;
+		const published = mcpWellKnownIssuer(checked.endpoint);
 		if (published !== null && settings.issuer !== undefined && settings.issuer.replace(/\/+$/u, "") !== published) {
 			return new Error(
 				`${location}.issuer ${settings.issuer} is not ${published}, the issuer ${location}.authServerMetadataUrl is published for (RFC 8414 3.3)`,
 			);
 		}
-		settings.authServerMetadataUrl = endpoint.href;
+		settings.authServerMetadataUrl = checked.endpoint.href;
 	}
 	if (value.clientId !== undefined) {
 		if (typeof value.clientId !== "string" || !/^[\x21-\x7e]{1,256}$/u.test(value.clientId)) {
@@ -1359,7 +1347,10 @@ export function loadPluginMcpFile(plugin: {
 				...(plugin.core === true ? { core: true as const } : {}),
 			},
 		};
-		const expand = (value: string): string => expandPluginVariables(value, plugin.rootPath, dataDir, workspaceRoot);
+		const expand = (value: string): string =>
+			value.replace(PLUGIN_VARIABLE, (_match, name: string) =>
+				name === "PLUGIN_ROOT" ? plugin.rootPath : name === "PLUGIN_DATA" ? dataDir : workspaceRoot,
+			);
 		servers.push(
 			"url" in fields
 				? { ...shared, url: fields.url, headers: fields.headers }
