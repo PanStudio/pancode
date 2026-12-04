@@ -45,7 +45,7 @@ const DEFAULT_HOOK_BUDGET_THRESHOLD = 3;
  */
 export const HOOK_BUDGET_STALL_FACTOR = 10;
 
-export type HookBudgetMap = Record<MiddlewareHook, number>;
+type HookBudgetMap = Record<MiddlewareHook, number>;
 
 /** Rolling-window statistics attached to a budget outcome for observability. */
 export interface HookBudgetStats {
@@ -80,7 +80,7 @@ export interface HookBudgetTracker {
 	record(registrationId: string, hook: MiddlewareHook, elapsedMs: number, warmupGrace?: boolean): HookBudgetOutcome;
 }
 
-export interface HookBudgetTrackerOptions {
+interface HookBudgetTrackerOptions {
 	/** Per-phase budget overrides merged onto the defaults. */
 	budgets?: Partial<HookBudgetMap>;
 	/** Invocations per key that never warn (default 1). 0 disables the grace. */

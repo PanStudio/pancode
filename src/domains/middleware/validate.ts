@@ -10,12 +10,12 @@ import {
 	type MiddlewareEffect,
 } from "./types.js";
 
-export interface MiddlewareValidationIssue {
+interface MiddlewareValidationIssue {
 	path: string;
 	message: string;
 }
 
-export type MiddlewareEffectValidationResult =
+type MiddlewareEffectValidationResult =
 	| {
 			valid: true;
 			effect: DeclarableMiddlewareEffect;

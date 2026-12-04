@@ -14,7 +14,7 @@ export interface MuxSubscribeOptions {
 	onResync?: (snapshot: MuxSnapshot) => void;
 }
 
-export interface MuxSubscriberDeps {
+interface MuxSubscriberDeps {
 	socketPath: string;
 	connectTimeoutMs: number;
 	log: MuxLog;

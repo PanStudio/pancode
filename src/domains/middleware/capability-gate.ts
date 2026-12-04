@@ -247,7 +247,7 @@ function rankCapabilitiesLexically(
 		.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 }
 
-export interface CapabilityGateOptions {
+interface CapabilityGateOptions {
 	/** The workspace whose project store a capability ranking consults; the process cwd by default. */
 	readonly cwd?: () => string;
 }

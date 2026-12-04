@@ -29,7 +29,7 @@ import {
 	userHookToRegistration,
 } from "../../src/domains/middleware/hooks.js";
 import { buildUserHookRegistrations, readHookSources } from "../../src/domains/middleware/hooks-io.js";
-import { BUILTIN_MIDDLEWARE_RULE_IDS } from "../../src/domains/middleware/rules.js";
+import { listMiddlewareRules } from "../../src/domains/middleware/rules.js";
 import {
 	type MiddlewareDiagnostic,
 	type MiddlewareHookRegistration,
@@ -1025,7 +1025,7 @@ describe("middleware generation-owned registrations", () => {
 		const diagnostics: MiddlewareDiagnostic[] = [];
 		const middleware = ownedBundle(diagnostics);
 		middleware.registerHook(emitting("host.x"));
-		const builtinId = BUILTIN_MIDDLEWARE_RULE_IDS[0] as string;
+		const builtinId = listMiddlewareRules()[0]?.id as string;
 		const report = middleware.replaceRegistrations("user-hooks", 1, [
 			emitting(builtinId, "owned-builtin"),
 			emitting(FIXED_RULE_ID, "owned-fixed"),

@@ -211,7 +211,7 @@ export function runCostCeilingUsd(input: { spentUsd: number; runMaxUsd: number; 
 	return input.configuredUsd > 0 ? Math.min(input.configuredUsd, run) : run;
 }
 
-export interface BudgetState {
+interface BudgetState {
 	ceilingUsd: number;
 	checkCeiling(currentUsd: number, route?: RouteCostFunding): BudgetVerdict;
 	raise(newCeilingUsd: number): void;

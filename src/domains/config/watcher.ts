@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { settingsPath } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 
-export type WatcherCallback = (raw: { at: number }) => void;
+type WatcherCallback = (raw: { at: number }) => void;
 
 export interface ConfigWatcher {
 	stop(): void;

@@ -13,7 +13,7 @@ import {
 	reporter,
 } from "./context.js";
 
-export interface MuxDockAndAdoptOps {
+interface MuxDockAndAdoptOps {
 	adoptPane(request: { purpose: MuxPanePurpose; label: string; dock?: DockSlot }): Promise<MuxPaneRef | null>;
 	docks(): ReadonlyArray<DockState>;
 	dockVisibility(slot: DockSlot): "visible" | "hidden" | "closed";

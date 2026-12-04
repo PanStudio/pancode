@@ -34,16 +34,16 @@ export interface YaziProfile {
 	stamp: Readonly<YaziProfileStamp>;
 }
 
-export type YaziProfileState = "current" | "stale" | "missing" | "generation-failed";
+type YaziProfileState = "current" | "stale" | "missing" | "generation-failed";
 
-export interface YaziProfileInspection {
+interface YaziProfileInspection {
 	dir: string;
 	userConfigDir: string;
 	state: YaziProfileState;
 	stamp: Readonly<YaziProfileStamp>;
 }
 
-export interface YaziProfileOptions {
+interface YaziProfileOptions {
 	yaPath: string;
 	profileDir?: string;
 	assetDir?: string;
@@ -54,7 +54,7 @@ export interface YaziProfileOptions {
 	keymapToml?: string;
 }
 
-export interface EnsureYaziProfileOptions extends YaziProfileOptions {
+interface EnsureYaziProfileOptions extends YaziProfileOptions {
 	yaziPath: string;
 }
 

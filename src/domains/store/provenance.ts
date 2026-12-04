@@ -138,7 +138,7 @@ export function putHashObservation(stored: StoreBlobPut): HashObservation {
 	return stored.bytes > RUN_FILE_HASH_MAX_BYTES ? { sha256: null, hashOmitted: "too-large" } : { sha256: stored.sha256 };
 }
 
-export interface PutRecordInput {
+interface PutRecordInput {
 	backend: StoreBackend;
 	cwd: string;
 	tag: string;

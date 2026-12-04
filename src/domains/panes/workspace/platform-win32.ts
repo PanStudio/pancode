@@ -53,7 +53,7 @@ interface RestoreStdin {
 	pause(): unknown;
 }
 
-export interface Win32HostOptions {
+interface Win32HostOptions {
 	/** PanCode's state root; the managed config lives under `<state>/mux/<hash>`. */
 	stateDir?: () => string;
 	stdout?: Pick<NodeJS.WriteStream, "write">;

@@ -148,7 +148,7 @@ export interface UserHookSource {
 	extension?: UserHookExtensionSource;
 }
 
-export interface NormalizedCommandHook {
+interface NormalizedCommandHook {
 	kind: "command";
 	argv: string[];
 	cwd?: string;
@@ -161,18 +161,18 @@ export interface NormalizedCommandHook {
 	dialect?: UserHookDialect;
 }
 
-export interface NormalizedPromptHook {
+interface NormalizedPromptHook {
 	kind: "prompt";
 	message: string;
 	severity: MiddlewareReminderSeverity;
 }
 
-export interface NormalizedEffectHook {
+interface NormalizedEffectHook {
 	kind: "effect";
 	effect: DeclarableMiddlewareEffect;
 }
 
-export type NormalizedUserHookSpec = NormalizedCommandHook | NormalizedPromptHook | NormalizedEffectHook;
+type NormalizedUserHookSpec = NormalizedCommandHook | NormalizedPromptHook | NormalizedEffectHook;
 
 export interface NormalizedUserHook {
 	id: string;
@@ -186,12 +186,12 @@ export interface NormalizedUserHook {
 	spec: NormalizedUserHookSpec;
 }
 
-export interface NormalizeUserHookOptions {
+interface NormalizeUserHookOptions {
 	/** Absolute workspace root; a command `cwd` must resolve under it. */
 	workspaceRoot: string;
 }
 
-export interface NormalizeUserHookResult {
+interface NormalizeUserHookResult {
 	hook?: NormalizedUserHook;
 	issues: string[];
 }
@@ -489,7 +489,7 @@ export type UserHookCommandRunner = (
 	},
 ) => UserHookCommandResult;
 
-export interface UserHookRegistrationDeps {
+interface UserHookRegistrationDeps {
 	recordReceipt: HookReceiptSink;
 	/** Synchronous command runner. Injected so tests need no real subprocess. */
 	runCommand: UserHookCommandRunner;

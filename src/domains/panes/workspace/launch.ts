@@ -123,7 +123,7 @@ export interface WorkspaceLaunchOptions {
 	notice?: (line: string) => void;
 }
 
-export type WorkspaceLaunchResult =
+type WorkspaceLaunchResult =
 	/**
 	 * The terminal was handed to the workspace and has come back. `exitSummary`
 	 * is the summary the PanCode in the pane printed on a clean quit, for the

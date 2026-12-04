@@ -23,7 +23,7 @@ export interface MuxDetection {
 	reason: string;
 }
 
-export interface DetectMuxOptions {
+interface DetectMuxOptions {
 	env?: NodeJS.ProcessEnv;
 	pingTimeoutMs?: number;
 	log?: MuxLog;

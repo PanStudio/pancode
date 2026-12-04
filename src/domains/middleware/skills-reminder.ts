@@ -24,7 +24,7 @@ export function skillsReminderMessage(installed: number, installable = 0, modelA
 	return `[Skills] ${counts}. ${discovery}${activation}${installable > 0 ? " Marketplace installation requires operator approval." : ""}`;
 }
 
-export interface SkillsReminderDeps {
+interface SkillsReminderDeps {
 	/** Pre-turn advice from the shared gate; a host without it gets the once-per-session count-only reminder. */
 	rankSkills?(task: string): ReadonlyArray<CapabilityMatch>;
 	/** The ranked matches still fit to show a model; the unchanged-list check keys on what it returns. */

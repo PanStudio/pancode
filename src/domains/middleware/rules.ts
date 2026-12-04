@@ -16,8 +16,6 @@ const BUILTIN_MIDDLEWARE_RULE_DEFINITIONS: ReadonlyArray<MiddlewareRuleDefinitio
 	INJECTION_SCREEN_RULE,
 ];
 
-export const BUILTIN_MIDDLEWARE_RULE_IDS = BUILTIN_MIDDLEWARE_RULE_DEFINITIONS.map((definition) => definition.rule.id);
-
 export function listMiddlewareRuleDefinitions(): MiddlewareRuleDefinition[] {
 	return BUILTIN_MIDDLEWARE_RULE_DEFINITIONS.map(cloneRuleDefinition);
 }

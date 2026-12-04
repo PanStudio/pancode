@@ -30,7 +30,7 @@ interface UserTasksFile {
 	tasks: UserTask[];
 }
 
-export interface UserTasksStoreDeps {
+interface UserTasksStoreDeps {
 	cwd: string;
 	now?: () => Date;
 	exists?: (path: string) => boolean;

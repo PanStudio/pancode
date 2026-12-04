@@ -229,7 +229,7 @@ export function registrationFromRuleDefinition(definition: MiddlewareRuleDefinit
 	return registration;
 }
 
-export interface RunMiddlewareRegistrationsOptions {
+interface RunMiddlewareRegistrationsOptions {
 	/** Receives isolation and budget diagnostics. Defaults to the stderr writer. */
 	onDiagnostic?: MiddlewareDiagnosticSink;
 	/** Millisecond clock, injectable for budget tests. */

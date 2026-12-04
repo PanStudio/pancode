@@ -36,7 +36,7 @@ export interface MiddlewareRegistrationConflict {
 
 export type ReplaceRegistrationsRejection = "stale" | "unknown-owner";
 
-export type RegistrationConflictDiagnostic = Extract<MiddlewareDiagnostic, { kind: "registration_conflict" }>;
+type RegistrationConflictDiagnostic = Extract<MiddlewareDiagnostic, { kind: "registration_conflict" }>;
 
 export interface ReplaceRegistrationsReport {
 	applied: boolean;
@@ -88,7 +88,7 @@ export type PrepareRegistrationReplacementResult =
 			activeGeneration: number;
 	  };
 
-export interface MiddlewareRegistrationTable {
+interface MiddlewareRegistrationTable {
 	/** The current frozen evaluation list. Capture once per evaluation. */
 	list(): ReadonlyArray<MiddlewareHookRegistration>;
 	registerHook(registration: MiddlewareHookRegistration): void;
@@ -120,7 +120,7 @@ interface TableState {
 	list: ReadonlyArray<MiddlewareHookRegistration>;
 }
 
-export interface MiddlewareRegistrationTableOptions {
+interface MiddlewareRegistrationTableOptions {
 	fixed: ReadonlyArray<MiddlewareHookRegistration>;
 	/** Resolved per emission so the composition root can swap the sink later. */
 	diagnosticSink: () => MiddlewareDiagnosticSink;

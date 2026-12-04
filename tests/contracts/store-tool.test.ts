@@ -8,7 +8,7 @@ import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { storeBlobPath, storeProjectDir, storeWriteTarget } from "../../src/core/store-paths.js";
-import { withStoreLock } from "../../src/domains/store/index.js";
+import { openStoreBackend } from "../../src/domains/store/index.js";
 import { createStoreTool } from "../../src/tools/store/store-tool.js";
 import { prepareStoreAdmissionArguments, prepareStoreArguments } from "../../src/tools/store/surface.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -160,7 +160,7 @@ describe("store tool", () => {
 			const file = join(storeProjectDir(root), "locks", `${digest}.lock`);
 			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(file, deadOwner(key, dead));
-			strictEqual(await withStoreLock(root, key, async () => "ran"), "ran");
+			strictEqual(await (await openStoreBackend(root)).withLock(key, async () => "ran"), "ran");
 			strictEqual(existsSync(file), false);
 		}));
 
@@ -179,7 +179,7 @@ describe("store tool", () => {
 					Array.from({ length: 16 }, async (_, i) => {
 						// Staggered starts spread the dead verdicts across the takeover of the first writer.
 						await new Promise((resolve) => setTimeout(resolve, i % 4));
-						await withStoreLock(root, key, async () => {
+						await (await openStoreBackend(root)).withLock(key, async () => {
 							holders++;
 							most = Math.max(most, holders);
 							await new Promise((resolve) => setTimeout(resolve, 5));

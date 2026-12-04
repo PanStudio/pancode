@@ -110,7 +110,7 @@ export function readBoardSelection(file: string): BoardSelection | null {
 	return { version: 1, seq, session, request, dir, views: list };
 }
 
-export type BoardViewFileRead =
+type BoardViewFileRead =
 	| { status: "missing" }
 	| { status: "unchanged" }
 	| { status: "invalid"; reason: string }
