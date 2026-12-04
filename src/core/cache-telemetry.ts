@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { cacheBreakLoss } from "./telemetry/cache-break.js";
+import type { CacheReadField } from "./token-split.js";
 import type { BackendCacheVerdict } from "./views/usage-words.js";
 
 export type { BackendCacheVerdict };
@@ -32,6 +33,57 @@ export function uncachedPrefillTokens(backend: BackendCompletionTimings | null |
 		return null;
 	}
 	return backend.promptTokens - backend.cachedTokens;
+}
+
+function classifyCacheUsage(
+	uncachedPrefill: number,
+	cacheRead: number,
+	rePrefilled?: number | null,
+): BackendCacheVerdict {
+	if (cacheRead > 0) {
+		if (rePrefilled !== undefined && rePrefilled !== null) {
+			return cacheBreakLoss(rePrefilled, cacheRead + rePrefilled) ? "partial" : "hot";
+		}
+		return uncachedPrefill >= 2000 ? "partial" : "hot";
+	}
+	return uncachedPrefill >= 2000 ? "cold" : "small";
+}
+
+/**
+ * Classify one API call's provider-reported usage. When normalized provider
+ * usage reports no cache read but the serving backend supplies cache_n, use
+ * that direct observation instead. This is the single definition of a cache
+ * verdict; the ledger, the overlay, and any forensics reader all consume the
+ * persisted value rather than reclassifying. Uncached prefill is normalized
+ * input plus cacheWrite, which already includes the 1h write bucket. When
+ * `rePrefilled` is known, a call with `cacheRead > 0` is `hot` while its
+ * re-prefill stays within the cache-break band (`cacheBreakLoss`), whatever
+ * new tokens were appended, and `partial` past that band:
+ *   hot      cacheRead > 0  and rePrefilled within cache-break band (or uncached < 2000 when unknown)
+ *   partial  cacheRead > 0  and rePrefilled past cache-break band (or uncached >= 2000 when unknown)
+ *   cold     reported cacheRead == 0 and uncached >= 2000
+ *   unknown  no cache-read count was supplied on the wire
+ *   small    cacheRead == 0 and uncached < 2000   (too small to judge)
+ */
+export function backendCacheVerdict(
+	input: number,
+	cacheRead: number,
+	cacheWrite: number,
+	backend?: BackendCompletionTimings | null,
+	cacheReadField?: CacheReadField,
+	rePrefilled?: number | null,
+): BackendCacheVerdict {
+	if (
+		cacheRead === 0 &&
+		cacheReadField !== "sent" &&
+		backend?.cachedTokens !== null &&
+		backend?.cachedTokens !== undefined
+	) {
+		const backendInput = uncachedPrefillTokens(backend);
+		if (backendInput !== null) return classifyCacheUsage(backendInput, backend.cachedTokens, rePrefilled);
+	}
+	if (cacheRead === 0 && cacheReadField === "omitted") return "unknown";
+	return classifyCacheUsage(input + cacheWrite, cacheRead, rePrefilled);
 }
 
 /** A request's cacheable structure, kept as digests so the journal can compare calls without holding text (#434). */

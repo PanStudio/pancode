@@ -4,12 +4,14 @@ import { cacheBreakLoss } from "../../../core/telemetry/cache-break.js";
 import type { Fact, FactSum } from "../../../core/telemetry/fact.js";
 import { type Attempt, byStart, edit, invoked, routeOf, unknownSum, unobserved } from "./primitives.js";
 
+/** Side and worker calls carry no main-loop prefix baseline, so they neither infer unknown-re-prefill breaks nor teach engine floors. */
+const isMainAttempt = (attempt: Attempt): boolean => attempt.ctx === null || attempt.ctx.agent.role === "main";
+
 /**
  * A cache break re-prefilled what the cache had served past the shared band: more than 1,024 tokens and a tenth of the
  * previous request's prefix, which is what this call read plus what it prefilled again. A server whose usage omits
- * its read but whose timings measured the uncached prefill read the prompt less that prefill. An unknown re-prefill
- * breaks on a call whose verdict says the cache missed. `partial` also labels an ordinary call that appended a tool
- * result to a warm prefix, and the band absorbs the tokens such an append loses at cache boundaries (#423, #434).
+ * its read can report it in its timings instead. An unknown re-prefill breaks only on a main call whose verdict
+ * says the cache missed (#423, #434).
  */
 export function isBreak(attempt: Attempt): boolean {
 	const settled = attempt.settled;
@@ -21,10 +23,16 @@ export function isBreak(attempt: Attempt): boolean {
 		const prompt = known(settled.usage?.input);
 		const uncached = known(settled.cache.uncachedPrefillTokens);
 		const served =
-			known(settled.usage?.cacheRead) ?? (prompt !== null && uncached !== null ? Math.max(0, prompt - uncached) : 0);
+			known(settled.usage?.cacheRead) ??
+			settled.cache.timedReadTokens ??
+			(prompt !== null && uncached !== null ? Math.max(0, prompt - uncached) : 0);
 		return cacheBreakLoss(re.value, served + re.value);
 	}
-	return re.kind === "unknown" && (settled.cache.verdict === "cold" || settled.cache.verdict === "partial");
+	return (
+		re.kind === "unknown" &&
+		isMainAttempt(attempt) &&
+		(settled.cache.verdict === "cold" || settled.cache.verdict === "partial")
+	);
 }
 
 export function coldKeys(attempt: Attempt): string[] {
@@ -53,12 +61,14 @@ const knownCount = (fact: Fact<number> | undefined): number | null =>
 export function promptParts(attempt: Attempt): { read: number; write: number; input: number } | null {
 	const settled = attempt.settled;
 	if (!invoked(attempt) || !settled?.usage) return null;
+	const read = knownCount(settled.usage.cacheRead);
+	const uncached = knownCount(settled.cache.uncachedPrefillTokens);
+	if (read === null && uncached !== null && settled.cache.timedReadTokens !== undefined)
+		return { read: settled.cache.timedReadTokens, write: 0, input: uncached };
 	const input = knownCount(settled.usage.input);
 	if (input === null) return null;
 	const write = knownCount(settled.usage.cacheWrite) ?? 0;
-	const read = knownCount(settled.usage.cacheRead);
 	if (read !== null) return { read, write, input };
-	const uncached = knownCount(settled.cache.uncachedPrefillTokens);
 	return uncached === null || uncached > input ? null : { read: input - uncached, write, input: uncached };
 }
 
@@ -157,7 +167,7 @@ export function noteCache(state: CacheState, before: Attempt | undefined, after:
 		[before, -1],
 		[after, 1],
 	] as const) {
-		const read = attempt ? (promptParts(attempt)?.read ?? 0) : 0;
+		const read = attempt && isMainAttempt(attempt) ? (promptParts(attempt)?.read ?? 0) : 0;
 		if (!attempt || read <= 0 || !Number.isSafeInteger(read)) continue;
 		const route = routeOf(attempt);
 		const slots = state.reads.get(route) ?? [];
@@ -233,9 +243,9 @@ export function cacheBreaks(state: CacheState): readonly Attempt[] {
 	return attempts;
 }
 
-/** A partial call that read whole blocks and fell short by under two of them hit the engine's floor, not a break. */
+/** A partial main call that read whole blocks and fell short by under two of them hit the engine's floor, not a break. */
 function floorGranularity(attempt: Attempt, floors: ReadonlyMap<string, number>): number | null {
-	if (attempt.settled?.cache.verdict !== "partial") return null;
+	if (!isMainAttempt(attempt) || attempt.settled?.cache.verdict !== "partial") return null;
 	const granularity = floors.get(routeOf(attempt));
 	const parts = promptParts(attempt);
 	if (granularity === undefined || !parts || parts.read <= 0 || parts.read % granularity !== 0) return null;

@@ -6,7 +6,7 @@
  * model call and its journal lease, and the harness cause of a clean stop.
  */
 
-import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
+import { type BackendCompletionTimings, backendCacheVerdict } from "../../core/cache-telemetry.js";
 import { classifyCallFailure } from "../../core/call-failure.js";
 import { rememberMessageCalls } from "../../core/message-accounting.js";
 import { projectConnectionOrigin } from "../../core/project-connection-urls.js";
@@ -31,7 +31,7 @@ import {
 import type { TelemetrySessionLease } from "../../domains/telemetry/session-journals.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { type AttemptReceipt, carriedCheckpoints } from "../attempt-receipt.js";
-import { backendCacheVerdict, extractText, type TerminalAssistantFailure } from "../chat-loop/messages.js";
+import { extractText, type TerminalAssistantFailure } from "../chat-loop/messages.js";
 import type { ExpectedColdReason } from "../turn-context.js";
 import type { AgentBuildScope } from "./scope.js";
 
@@ -96,10 +96,10 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			// A request PanCode cannot digest leaves its cache facts unobserved; telemetry never fails the call (#434).
 		}
 		const backend = (message as { backendTimings?: BackendCompletionTimings }).backendTimings;
-		// A server whose usage omits cache reads its own timings report is judged by those timings (#434).
-		const timed = serverTimedUsage(settlement, backend);
+		const timed = settlement.cache.timedReadTokens === undefined ? undefined : serverTimedUsage(settlement, backend);
+		const effectiveUsage = timed ?? settlement.usage;
 		const physics = cachePhysics({
-			settlement: timed ? { ...settlement, usage: timed } : settlement,
+			settlement: { disposition: settlement.disposition, usage: effectiveUsage },
 			structure,
 			previous: scope.rt.cacheBaselines.get(key),
 			pricing: resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId),
@@ -130,15 +130,19 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 						checkpoints: carriedCheckpoints(request.context),
 					}
 				: undefined;
-		const usage = (message as { usage?: Record<string, unknown> }).usage ?? {};
+		const rePrefilled =
+			physics.cache.rePrefilledTokens.kind === "measured" ? physics.cache.rePrefilledTokens.value : undefined;
 		const verdict =
-			settlement.disposition === "settled" && typeof usage.input === "number" && typeof usage.cacheRead === "number"
+			settlement.disposition === "settled" &&
+			effectiveUsage?.input.kind === "measured" &&
+			effectiveUsage.cacheRead.kind === "measured"
 				? backendCacheVerdict(
-						usage.input,
-						usage.cacheRead,
-						typeof usage.cacheWrite === "number" ? usage.cacheWrite : 0,
-						backend,
-						usage.cacheReadField === "sent" || usage.cacheReadField === "omitted" ? usage.cacheReadField : undefined,
+						effectiveUsage.input.value,
+						effectiveUsage.cacheRead.value,
+						effectiveUsage.cacheWrite.kind === "measured" ? effectiveUsage.cacheWrite.value : 0,
+						undefined,
+						undefined,
+						rePrefilled,
 					)
 				: "unknown";
 		return {
@@ -146,7 +150,6 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			cache: {
 				...settlement.cache,
 				...physics.cache,
-				...(timed ? { uncachedPrefillTokens: timed.input } : {}),
 				expectedColdReasons: sent ? reasons : [],
 				verdict,
 				...(journaled ? { structure: journaled } : {}),

@@ -140,7 +140,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		wireEffort: "token",
 		responseId: "id",
 		cache: {
-			...keep("expectedColdReasons", "rePrefilledTokens", "uncachedPrefillTokens", "verdict", "bill"),
+			...keep("expectedColdReasons", "rePrefilledTokens", "uncachedPrefillTokens", "timedReadTokens", "verdict", "bill"),
 			// Digests of the request's text: a short message could be guessed from its digest.
 			structure: "drop",
 			// Ledger row ids, owner ids and checkpoint digests of one session's request.

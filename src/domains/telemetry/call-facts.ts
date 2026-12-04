@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import {
+	type BackendCompletionTimings,
+	backendCacheVerdict,
+	uncachedPrefillTokens,
+} from "../../core/cache-telemetry.js";
 import { responseModelIdObservationFromRecord } from "../../core/response-model-id.js";
 import { wireEffortFact } from "../../core/telemetry/call-effort.js";
 import { providerChargeEconomics } from "../../core/telemetry/economy.js";
@@ -23,6 +28,13 @@ const record = (value: unknown): Record<string, unknown> =>
 	value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 const amount = (value: unknown): number | null =>
 	typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+const backendTimingsFrom = (value: unknown): BackendCompletionTimings | null => {
+	const raw = record(value);
+	if (!Number.isSafeInteger(raw.promptTokens) || !Number.isSafeInteger(raw.cachedTokens)) {
+		return null;
+	}
+	return raw as unknown as BackendCompletionTimings;
+};
 
 /** A requested model is not evidence that the provider served that model (#434). */
 export function reportedModelFromMessage(message: unknown): Fact<string> {
@@ -381,8 +393,39 @@ export function callSettlementFromMessage(
 		!neverSent && !terminal && !observed && interruptedInput && interruptedOutput
 			? { input: interruptedInput, output: interruptedOutput }
 			: undefined;
+	const disposition = neverSent
+		? "never_sent"
+		: !terminal
+			? "sent_unsettled"
+			: observed
+				? "settled"
+				: "settled_no_usage";
+	const backend = backendTimingsFrom(raw.backendTimings);
+	const hasTotalTokens =
+		counts.input.kind === "measured" ||
+		counts.output.kind === "measured" ||
+		counts.cacheRead.kind === "measured" ||
+		counts.cacheWrite.kind === "measured" ||
+		counts.total?.kind === "measured";
+	const backendEvaluated =
+		disposition === "settled" && hasTotalTokens && usage.cacheReadField !== "sent" && counts.cacheRead.kind !== "measured"
+			? uncachedPrefillTokens(backend)
+			: null;
+	const useBackendTiming = backendEvaluated !== null && backend !== null;
+	const verdict: CallSettled["cache"]["verdict"] =
+		disposition === "settled"
+			? useBackendTiming
+				? backendCacheVerdict(0, 0, 0, backend)
+				: counts.input.kind === "measured" && counts.cacheRead.kind === "measured"
+					? backendCacheVerdict(
+							counts.input.value,
+							counts.cacheRead.value,
+							counts.cacheWrite.kind === "measured" ? counts.cacheWrite.value : 0,
+						)
+					: "unknown"
+			: "unknown";
 	return {
-		disposition: neverSent ? "never_sent" : !terminal ? "sent_unsettled" : observed ? "settled" : "settled_no_usage",
+		disposition,
 		stop: {
 			reason,
 			...((reason === "aborted" || reason === "error") && failureCode ? { failure: failureCode } : {}),
@@ -403,12 +446,15 @@ export function callSettlementFromMessage(
 			uncachedPrefillTokens:
 				neverSent || !terminal
 					? unobserved
-					: counts.cacheRead.kind === "measured"
-						? counts.input.kind === "measured" && counts.cacheWrite.kind === "measured"
-							? { ...counts.input, value: counts.input.value + counts.cacheWrite.value }
-							: counts.input
-						: { kind: "unknown", reason: "provider-omitted" },
-			verdict: "unknown",
+					: useBackendTiming
+						? { kind: "measured", value: backendEvaluated, source: "provider" }
+						: counts.cacheRead.kind === "measured"
+							? counts.input.kind === "measured" && counts.cacheWrite.kind === "measured"
+								? { ...counts.input, value: counts.input.value + counts.cacheWrite.value }
+								: counts.input
+							: { kind: "unknown", reason: "provider-omitted" },
+			...(useBackendTiming ? { timedReadTokens: backend.promptTokens - backendEvaluated } : {}),
+			verdict,
 		},
 		...(typeof raw.responseId === "string" ? { responseId: raw.responseId } : {}),
 		...(neverSent ? {} : wireEffortFact(raw)),

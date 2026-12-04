@@ -321,6 +321,8 @@ export const CallSettledSchema = Type.Object(
 				 */
 				rePrefilledTokens: factSchema(count),
 				uncachedPrefillTokens: factSchema(count),
+				/** Server-timed reads when provider usage omitted its cache read. */
+				timedReadTokens: Type.Optional(count),
 				/** rePrefilledTokens priced at the input rate less the cache-read rate, fixed at settle, so also an upper bound (#434). */
 				bill: Type.Optional(PricingSchema),
 				verdict: vocabulary(CACHE_VERDICTS),

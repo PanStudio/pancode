@@ -332,20 +332,6 @@ function sourceLineCount(text: string): number {
 	return lines;
 }
 
-function summaryProvenance(
-	text: string,
-	algorithm: ToolResultSummaryProvenance["algorithm"] = "sha256-head-tail-v1",
-	redactions = 0,
-): ToolResultSummaryProvenance {
-	return {
-		producer: "code",
-		algorithm,
-		sourceSha256: sha256Hex(text),
-		sourceLines: sourceLineCount(text),
-		...(redactions > 0 ? { redactions } : {}),
-	};
-}
-
 const ERROR_LIKE_LINE =
 	/(?:\b(?:abort(?:ed)?|assert(?:ion)?|error|exception|fail(?:ed|ure)?|fatal|killed|panic|signal|timed?\s*out|timeout)\b|\bnot ok\b|\bERR!\b)/iu;
 const SUMMARY_LINE_MAX_BYTES = 768;
@@ -482,10 +468,11 @@ function contextHeader(
 	appliedMode: AppliedToolResultContextMode,
 	truncated: boolean,
 	provenance?: ToolResultSummaryProvenance,
+	displayedBytes = input.displayedBytes,
 ): string {
 	const lines = [
 		`[tool-result ${appliedMode}]`,
-		`kind=${input.kind} capturedBytes=${input.capturedBytes} displayedBytes=${input.displayedBytes} truncated=${String(truncated)}`,
+		`kind=${input.kind} capturedBytes=${input.capturedBytes} displayedBytes=${displayedBytes} truncated=${String(truncated)}`,
 		...(truncated
 			? [
 					retrievalLine(input.offloadPath, input.followUpHint, input.offloadError),
@@ -509,14 +496,15 @@ function joinHeaderAndBody(
 	body: string,
 	maxBytes: number,
 	bias: ToolResultExcerptBias = "head-tail",
-): string {
-	if (body.length === 0) return capUtf8(header, maxBytes);
+): { text: string; body: string } {
+	if (body.length === 0) return { text: capUtf8(header, maxBytes), body: "" };
 	const separator = "\n";
 	const headerBytes = byteLength(header);
 	const separatorBytes = byteLength(separator);
-	if (headerBytes + separatorBytes >= maxBytes) return capUtf8(header, maxBytes);
+	if (headerBytes + separatorBytes >= maxBytes) return { text: capUtf8(header, maxBytes), body: "" };
 	const bodyBudget = maxBytes - headerBytes - separatorBytes;
-	return `${header}${separator}${rawResultExcerpt(body, bodyBudget, bias)}`;
+	const excerpt = rawResultExcerpt(body, bodyBudget, bias);
+	return { text: `${header}${separator}${excerpt}`, body: excerpt };
 }
 
 function fullTrailer(input: ProjectToolResultContextInput): string {
@@ -542,8 +530,10 @@ function stripNulForContext(text: string): { text: string; stripped: number } {
 	return { text: parts.join(""), stripped: parts.length - 1 };
 }
 
-/** Build the deterministic model projection for a normalized disposition. */
-export function projectToolResultContext(input: ProjectToolResultContextInput): ToolResultContextProjection {
+function projectToolResultContextWithBody(input: ProjectToolResultContextInput): {
+	projection: ToolResultContextProjection;
+	body: string;
+} {
 	const requestedMode = input.disposition.context.mode;
 	const maxBytes = input.disposition.context.maxBytes;
 	const sanitized = stripNulForContext(input.text);
@@ -555,57 +545,94 @@ export function projectToolResultContext(input: ProjectToolResultContextInput): 
 		const trailer = fullTrailer(input);
 		const candidate = trailer.length === 0 ? body : `${body}\n\n${trailer}`;
 		if (capturedTextIsComplete && byteLength(candidate) <= maxBytes) {
-			return { text: candidate, appliedMode: "full", truncated: false };
+			return { projection: { text: candidate, appliedMode: "full", truncated: false }, body };
 		}
 		const header = contextHeader(input, "bounded", true);
+		const joined = joinHeaderAndBody(header, body, maxBytes, input.disposition.context.downgradeExcerpt);
 		return {
-			text: joinHeaderAndBody(header, body, maxBytes, input.disposition.context.downgradeExcerpt),
-			appliedMode: "bounded",
-			truncated: true,
-			downgrade: { from: "full", to: "bounded", reason: "hard-budget" },
+			projection: {
+				text: joined.text,
+				appliedMode: "bounded",
+				truncated: true,
+				downgrade: { from: "full", to: "bounded", reason: "hard-budget" },
+			},
+			body: joined.body,
 		};
 	}
 	if (requestedMode === "metadata-only") {
 		return {
-			text: capUtf8(contextHeader(input, "metadata-only", input.capturedBytes > 0), maxBytes),
-			appliedMode: "metadata-only",
-			truncated: input.capturedBytes > 0,
+			projection: {
+				text: capUtf8(contextHeader(input, "metadata-only", input.capturedBytes > 0), maxBytes),
+				appliedMode: "metadata-only",
+				truncated: input.capturedBytes > 0,
+			},
+			body: "",
 		};
 	}
 	if (requestedMode === "summary") {
 		const diagnostic = input.disposition.context.strategy === "diagnostic";
-		const algorithm = diagnostic ? "sha256-diagnostic-v1" : "sha256-head-tail-v1";
+		const provenance: ToolResultSummaryProvenance = {
+			producer: "code",
+			algorithm: diagnostic ? "sha256-diagnostic-v1" : "sha256-head-tail-v1",
+			sourceSha256: sha256Hex(input.text),
+			sourceLines: sourceLineCount(input.text),
+		};
 		const redact = input.disposition.context.redact !== false;
 		// Budget against the truncated header, which adds the retrieve and followUp
 		// lines; a complete selection drops them below, so this only ever over-reserves.
-		const budgetHeader = contextHeader(input, "summary", true, summaryProvenance(input.text, algorithm));
+		const budgetHeader = contextHeader(input, "summary", true, provenance);
 		const bodyBudget = Math.max(0, maxBytes - byteLength(budgetHeader) - 1);
 		const selected = diagnostic
 			? deterministicDiagnosticSummary(body, bodyBudget, redact)
 			: deterministicHeadTailSummary(body, redact);
-		const provenance = summaryProvenance(input.text, algorithm, selected.redactions);
+		const summaryBytes = byteLength(selected.text);
+		if (selected.redactions > 0) provenance.redactions = selected.redactions;
 		// "Nothing omitted" is only true if the whole selection also survives the
 		// header it would then render, so the claim can never itself be truncated.
-		const completeHeader = contextHeader(input, "summary", false, provenance);
-		const fits = byteLength(completeHeader) + 1 + byteLength(selected.text) <= maxBytes;
+		const completeHeader = contextHeader(input, "summary", false, provenance, summaryBytes);
+		const fits = byteLength(completeHeader) + 1 + summaryBytes <= maxBytes;
 		const truncated = input.capturedBytes > 0 && !(capturedTextIsComplete && selected.complete && fits);
-		const header = contextHeader(input, "summary", truncated, provenance);
+		const provisional = joinHeaderAndBody(
+			contextHeader(input, "summary", truncated, provenance, summaryBytes),
+			selected.text,
+			maxBytes,
+		);
+		const emittedBytes = byteLength(provisional.body);
+		const joined =
+			emittedBytes === summaryBytes
+				? provisional
+				: joinHeaderAndBody(
+						contextHeader(input, "summary", truncated, provenance, emittedBytes),
+						provisional.body,
+						maxBytes,
+					);
 		return {
-			text: joinHeaderAndBody(header, selected.text, maxBytes),
-			appliedMode: "summary",
-			truncated,
-			summaryProvenance: provenance,
+			projection: {
+				text: joined.text,
+				appliedMode: "summary",
+				truncated,
+				summaryProvenance: provenance,
+			},
+			body: joined.body,
 		};
 	}
 	const completeHeader = contextHeader(input, "bounded", false);
 	const truncated = byteLength(completeHeader) + 1 + byteLength(body) > maxBytes || !capturedTextIsComplete;
 	const header = contextHeader(input, "bounded", truncated);
-	const text = joinHeaderAndBody(header, body, maxBytes, input.disposition.context.excerpt);
+	const joined = joinHeaderAndBody(header, body, maxBytes, input.disposition.context.excerpt);
 	return {
-		text,
-		appliedMode: "bounded",
-		truncated,
+		projection: {
+			text: joined.text,
+			appliedMode: "bounded",
+			truncated,
+		},
+		body: joined.body,
 	};
+}
+
+/** Build the deterministic model projection for a normalized disposition. */
+export function projectToolResultContext(input: ProjectToolResultContextInput): ToolResultContextProjection {
+	return projectToolResultContextWithBody(input).projection;
 }
 
 const DIGEST_FACT_KEYS = [
@@ -628,19 +655,6 @@ function digestFactText(details: ToolResultDetails | undefined): string {
 		if (details[key] !== undefined) facts.push(`${key}=${stableJson(details[key])}`);
 	}
 	return facts.join(" ");
-}
-
-function projectionBody(input: ProjectToolResultContextInput, projection: ToolResultContextProjection): string {
-	if (projection.appliedMode === "metadata-only") return "";
-	if (projection.appliedMode === "full") {
-		const trailer = fullTrailer(input);
-		return trailer.length > 0 && projection.text.endsWith(`\n\n${trailer}`)
-			? projection.text.slice(0, -(trailer.length + 2))
-			: projection.text;
-	}
-	const header = contextHeader(input, projection.appliedMode, projection.truncated, projection.summaryProvenance);
-	const prefix = `${header}\n`;
-	return projection.text.startsWith(prefix) ? projection.text.slice(prefix.length) : "";
 }
 
 function digestText(
@@ -674,7 +688,7 @@ export function deterministicToolResultDigest(
 	input: ProjectToolResultContextInput,
 	maxBytes = TOOL_RESULT_DIGEST_MAX_BYTES,
 ): ToolResultDigest {
-	const projection = projectToolResultContext(input);
+	const { projection, body } = projectToolResultContextWithBody(input);
 	const status = [
 		`kind=${input.kind}`,
 		`mode=${projection.appliedMode}`,
@@ -686,7 +700,7 @@ export function deterministicToolResultDigest(
 	const digest = digestText(
 		status,
 		digestFactText(input.details),
-		projectionBody(input, projection),
+		body,
 		projection.summaryProvenance?.redactions ?? 0,
 		Math.max(1, Math.floor(maxBytes)),
 	);

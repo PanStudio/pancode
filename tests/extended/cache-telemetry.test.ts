@@ -4,6 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { Type } from "typebox";
 import {
+	backendCacheVerdict,
 	buildCacheCallObservation,
 	type CacheCallBaseline,
 	type CacheRequestStructure,
@@ -32,7 +33,6 @@ import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import type { TelemetryContract } from "../../src/domains/telemetry/contract.js";
 import { createSessionJournals } from "../../src/domains/telemetry/session-journals.js";
 import { type ReceiptJournalRecord, verifyAttemptReceipts } from "../../src/session-control/attempt-receipt.js";
-import { backendCacheVerdict } from "../../src/session-control/chat-loop/messages.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { type CaptureScript, chatHarness, startCaptureServer, wireElements } from "../harness/context-capture.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -200,6 +200,46 @@ test("cache writes count as uncached prefill (XR-42)", () => {
 		{ verdict: "cold", prefill: measured(79_241) },
 		{ verdict: "hot", prefill: measured(1_004) },
 	]);
+});
+
+test("warm appends with rePrefilled inside the cache-break band classify as hot", () => {
+	// Appending 17,716 new tool-result tokens onto a 34,106-token cached prefix with rePrefilled=0 is hot.
+	strictEqual(backendCacheVerdict(17_716, 34_106, 0, null, "sent", 0), "hot");
+	// Boundary loss within the band (2,049 of 113,236 = 1.8% <= 10%) stays hot.
+	strictEqual(backendCacheVerdict(3_464, 111_187, 0, null, "sent", 2_049), "hot");
+	// Re-prefill past the band (>1,024 and >10% of previous prefix) is partial.
+	strictEqual(backendCacheVerdict(15_000, 30_000, 0, null, "sent", 12_000), "partial");
+});
+
+test("callSettlementFromMessage computes verdict on measured usage and keeps omitted usage unknown", () => {
+	const workerMeasured = callSettlementFromMessage(
+		{ role: "assistant", stopReason: "stop", usage: { input: 2_361, cacheRead: 4_106, cacheWrite: 2_401 } },
+		"free",
+	);
+	strictEqual(workerMeasured.cache.verdict, "partial");
+	const compactionCold = callSettlementFromMessage(
+		{ role: "assistant", stopReason: "stop", usage: { input: 4, cacheRead: 0, cacheWrite: 44_051 } },
+		"free",
+	);
+	strictEqual(compactionCold.cache.verdict, "cold");
+	const readOmitted = callSettlementFromMessage(
+		{
+			role: "assistant",
+			stopReason: "stop",
+			usage: { input: 2_361, cacheRead: 0, cacheWrite: 0, cacheReadField: "omitted" },
+		},
+		"free",
+	);
+	strictEqual(readOmitted.cache.verdict, "unknown");
+	const writeOmitted = callSettlementFromMessage(
+		{
+			role: "assistant",
+			stopReason: "stop",
+			usage: { input: 2_361, cacheRead: 4_106, cacheWrite: 0, cacheWriteField: "omitted" },
+		},
+		"free",
+	);
+	strictEqual(writeOmitted.cache.verdict, "unknown");
 });
 
 test("an omitted cache read leaves the shortfall unknown and is never a break (#434)", () => {

@@ -8,7 +8,6 @@ import { messageCallsForAccounting, messageUsageForAccounting } from "../../core
 import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
-import type { CacheReadField } from "../../core/token-split.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { callSettlementFromMessage, type InterruptedUsageEstimate } from "../../domains/telemetry/call-facts.js";
@@ -23,11 +22,6 @@ import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
 
 import { randomUUID } from "node:crypto";
 import { assistantOutputChars } from "../../core/assistant-output.js";
-import {
-	type BackendCacheVerdict,
-	type BackendCompletionTimings,
-	uncachedPrefillTokens,
-} from "../../core/cache-telemetry.js";
 import { settingsPath } from "../../core/config.js";
 import {
 	addResponseModelIdObservationCount,
@@ -963,41 +957,6 @@ export function sumRunUsage(messages: ReadonlyArray<AgentMessage>): RunUsageSumm
 		summary.lastDifferingResponseModelId = differingResponseModelId(record.model, record.responseModel);
 	}
 	return { ...summary, totals, cost: sumPricing(pricings) };
-}
-
-export type { BackendCacheVerdict } from "../../core/cache-telemetry.js";
-
-function classifyCacheUsage(uncachedPrefill: number, cacheRead: number): BackendCacheVerdict {
-	if (cacheRead > 0) return uncachedPrefill >= 2000 ? "partial" : "hot";
-	return uncachedPrefill >= 2000 ? "cold" : "small";
-}
-
-/**
- * Classify one API call's provider-reported usage. When normalized provider
- * usage reports no cache read but the serving backend supplies cache_n, use
- * that direct observation instead. This is the single definition of a cache
- * verdict; the ledger, the overlay, and any forensics reader all consume the
- * persisted value rather than reclassifying. Uncached prefill is normalized
- * input plus cacheWrite, which already includes the 1h write bucket:
- *   hot      cacheRead > 0  and prefill < 2000   (prefix reused, prefill ≈ user text)
- *   partial  cacheRead > 0  and prefill >= 2000  (prefix reused up to a divergence point)
- *   cold     reported cacheRead == 0 and prefill >= 2000
- *   unknown  no cache-read count was supplied on the wire
- *   small    cacheRead == 0 and prefill < 2000   (too small to judge)
- */
-export function backendCacheVerdict(
-	input: number,
-	cacheRead: number,
-	cacheWrite: number,
-	backend?: BackendCompletionTimings | null,
-	cacheReadField?: CacheReadField,
-): BackendCacheVerdict {
-	if (cacheRead === 0 && backend?.cachedTokens !== null && backend?.cachedTokens !== undefined) {
-		const backendInput = uncachedPrefillTokens(backend);
-		if (backendInput !== null) return classifyCacheUsage(backendInput, backend.cachedTokens);
-	}
-	if (cacheRead === 0 && cacheReadField === "omitted") return "unknown";
-	return classifyCacheUsage(input + cacheWrite, cacheRead);
 }
 
 /** Native stream-invocation latency, measured on one monotonic clock. */
