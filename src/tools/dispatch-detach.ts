@@ -304,57 +304,14 @@ async function runDetachedCollective(
 		openedHandle === undefined ? null : { ledger: openedHandle.ledgerId, collective: openedHandle.collectiveId };
 	const batchId =
 		collectiveRef !== null ? `${collectiveRef.ledger}/${collectiveRef.collective}` : `batch-${Date.now().toString(36)}`;
-	await deps.dispatch.assignments?.flushWrites?.();
-	try {
-		await detached.register({
-			batchId,
-			runs,
-			sessionId,
-			cwd: dispatchOwnerOf(deps.dispatch, sessionId).cwd,
-			...(collectiveRef !== null ? { collective: collectiveRef } : {}),
-		});
-	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		return {
-			kind: "error",
-			message: `dispatch: detached assignments started (batch=${batchId}, assignments=${assignmentIds.join(", ")}) but the durable batch record failed: ${message}`,
-			details: { mode: "detached", batchId, assignmentIds },
-		};
-	}
-	const collectiveTag = collectiveRef === null ? "" : ` collective=${collectiveRef.collective}`;
-	const lines = [
-		`dispatch (detached) batch=${batchId}${collectiveTag} started ${runs.length} run(s)`,
-		...runs.map((run, index) => {
-			const withheld = deps.dispatch.getRun(run.runId)?.projection?.withheld ?? [];
-			const stepId = initialStepIds[index] ?? `task-${index + 1}`;
-			return `- ${run.assignmentId} task=${stepId} agent=${run.agentId}${withheld.length > 0 ? ` [withheld: ${withheld.map((entry) => entry.capability).join(", ")}]` : ""}`;
-		}),
-		...(runs.some((run) =>
-			(deps.dispatch.getRun(run.runId)?.projection?.withheld ?? []).some(
-				(entry) => entry.reason === "write-roots-unconfined",
-			),
-		)
-			? [CHECKS_WITHHELD_DETACHED]
-			: []),
-		"",
-		detachedNextStep(batchId),
-	];
-	return {
-		kind: "ok",
-		output: lines.join("\n"),
-		details: {
-			mode: "detached",
-			batchId,
-			...(collectiveRef === null ? {} : { ledgerId: collectiveRef.ledger, collectiveId: collectiveRef.collective }),
-			assignmentIds,
-			runs: runs.map((run, index) => ({
-				runId: run.runId,
-				assignmentId: run.assignmentId,
-				agentId: run.agentId,
-				stepId: initialStepIds[index] ?? `task-${index + 1}`,
-			})),
-		},
-	};
+	return registerAndFormatDetachedBatch(deps, detached, {
+		batchId,
+		runs,
+		assignmentIds,
+		sessionId,
+		collective: collectiveRef,
+		stepIds: initialStepIds,
+	});
 }
 
 /**
@@ -399,6 +356,28 @@ export async function runDetached(
 	const collective = peers ?? lone;
 	const batchId = collective !== null ? `${collective.ledger}/${collective.collective}` : handle.batchId;
 	if (collective !== null) closeWhenSettled(collective, registered.completion);
+	return registerAndFormatDetachedBatch(deps, detached, {
+		batchId,
+		runs,
+		assignmentIds: [...handle.assignmentIds],
+		sessionId,
+		collective: collective !== null ? { ledger: collective.ledger, collective: collective.collective } : null,
+	});
+}
+
+async function registerAndFormatDetachedBatch(
+	deps: RegisteredDispatchToolDeps,
+	detached: NonNullable<RegisteredDispatchToolDeps["dispatch"]["detached"]>,
+	input: {
+		batchId: string;
+		runs: Array<{ runId: string; assignmentId: string; agentId: string }>;
+		assignmentIds: string[];
+		sessionId: string | null;
+		collective: { ledger: string; collective: string } | null;
+		stepIds?: ReadonlyArray<string>;
+	},
+): Promise<ToolResult> {
+	const { batchId, runs, assignmentIds, sessionId, collective, stepIds } = input;
 	// The runs are live; make their assignment records durable before returning
 	// so an immediate collect resolves the logical assignment (and any queued
 	// retry) instead of falling back to a bare, possibly-failed first attempt.
@@ -409,7 +388,7 @@ export async function runDetached(
 			runs,
 			sessionId,
 			cwd: dispatchOwnerOf(deps.dispatch, sessionId).cwd,
-			...(collective !== null ? { collective: { ledger: collective.ledger, collective: collective.collective } } : {}),
+			...(collective !== null ? { collective } : {}),
 		});
 	} catch (err) {
 		// The runs are already live; report the durability gap instead of
@@ -417,15 +396,17 @@ export async function runDetached(
 		const message = err instanceof Error ? err.message : String(err);
 		return {
 			kind: "error",
-			message: `dispatch: detached assignments started (batch=${batchId}, assignments=${handle.assignmentIds.join(", ")}) but the durable batch record failed: ${message}`,
-			details: { mode: "detached", batchId, assignmentIds: [...handle.assignmentIds] },
+			message: `dispatch: detached assignments started (batch=${batchId}, assignments=${assignmentIds.join(", ")}) but the durable batch record failed: ${message}`,
+			details: { mode: "detached", batchId, assignmentIds },
 		};
 	}
+	const collectiveTag = stepIds !== undefined && collective !== null ? ` collective=${collective.collective}` : "";
 	const lines = [
-		`dispatch (detached) batch=${batchId} started ${runs.length} run(s)`,
-		...runs.map((run) => {
+		`dispatch (detached) batch=${batchId}${collectiveTag} started ${runs.length} run(s)`,
+		...runs.map((run, index) => {
 			const withheld = deps.dispatch.getRun(run.runId)?.projection?.withheld ?? [];
-			return `- ${run.assignmentId} agent=${run.agentId}${withheld.length > 0 ? ` [withheld: ${withheld.map((entry) => entry.capability).join(", ")}]` : ""}`;
+			const stepTag = stepIds === undefined ? "" : ` task=${stepIds[index] ?? `task-${index + 1}`}`;
+			return `- ${run.assignmentId}${stepTag} agent=${run.agentId}${withheld.length > 0 ? ` [withheld: ${withheld.map((entry) => entry.capability).join(", ")}]` : ""}`;
 		}),
 		...(runs.some((run) =>
 			(deps.dispatch.getRun(run.runId)?.projection?.withheld ?? []).some(
@@ -443,8 +424,16 @@ export async function runDetached(
 		details: {
 			mode: "detached",
 			batchId,
-			assignmentIds: [...handle.assignmentIds],
-			runs: runs.map((run) => ({ runId: run.runId, assignmentId: run.assignmentId, agentId: run.agentId })),
+			...(stepIds !== undefined && collective !== null
+				? { ledgerId: collective.ledger, collectiveId: collective.collective }
+				: {}),
+			assignmentIds,
+			runs: runs.map((run, index) => ({
+				runId: run.runId,
+				assignmentId: run.assignmentId,
+				agentId: run.agentId,
+				...(stepIds === undefined ? {} : { stepId: stepIds[index] ?? `task-${index + 1}` }),
+			})),
 		},
 	};
 }
