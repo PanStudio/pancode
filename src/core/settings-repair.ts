@@ -160,10 +160,17 @@ function mapHasKey(map: YAMLMap<unknown, unknown>, key: string): boolean {
 	return map.items.some((pair) => scalarKeyText(pair.key) === key);
 }
 
-interface DoctorRenameTarget {
-	targetPath: string;
-	targetLeaf: string;
-	parent: YAMLMap<unknown, unknown> | null;
+function addParentTarget(
+	targetsByParent: Map<YAMLMap<unknown, unknown>, Set<string>>,
+	parent: YAMLMap<unknown, unknown>,
+	leaf: string,
+): void {
+	let targets = targetsByParent.get(parent);
+	if (targets === undefined) {
+		targets = new Set();
+		targetsByParent.set(parent, targets);
+	}
+	targets.add(leaf);
 }
 
 /**
@@ -175,46 +182,33 @@ function doctorKeyRenameTarget(
 	doc: ReturnType<typeof parseDocument>,
 	issuePath: string,
 	hit: { parent: YAMLMap<unknown, unknown>; pair: Pair<unknown, unknown> } | null,
-): DoctorRenameTarget | undefined {
+): string | undefined {
 	if (doc.errors.length === 0) {
 		const fleetNode = mapValueByKey(doc.contents, "fleet");
 		if (isMap(fleetNode)) {
-			if (hit !== null) {
-				const leaf = scalarKeyText(hit.pair.key);
-				if (hit.parent === fleetNode) {
-					if (leaf === "nodes") return { targetPath: "fleet.hosts", targetLeaf: "hosts", parent: fleetNode };
-					if (leaf === "defaultNode") {
-						return { targetPath: "fleet.defaultHost", targetLeaf: "defaultHost", parent: fleetNode };
-					}
-				}
-				const profilesNode = mapValueByKey(fleetNode, "profiles");
-				if (isMap(profilesNode)) {
-					for (const profilePair of profilesNode.items) {
-						if (isMap(profilePair.value) && hit.parent === profilePair.value && leaf === "node") {
-							const profileName = scalarKeyText(profilePair.key);
-							if (profileName.length > 0) {
-								return { targetPath: `fleet.profiles.${profileName}.host`, targetLeaf: "host", parent: profilePair.value };
-							}
-						}
-					}
-				}
-				return undefined;
+			const leaf = hit !== null && isScalar(hit.pair.key) ? String(hit.pair.key.value) : null;
+			if (hit !== null && hit.parent === fleetNode) {
+				if (leaf === "nodes") return "fleet.hosts";
+				if (leaf === "defaultNode") return "fleet.defaultHost";
 			}
 			const profilesNode = mapValueByKey(fleetNode, "profiles");
 			if (isMap(profilesNode)) {
 				for (const profilePair of profilesNode.items) {
 					const profileName = scalarKeyText(profilePair.key);
-					if (profileName.length > 0 && issuePath === `fleet.profiles.${profileName}.node`) {
-						return { targetPath: `fleet.profiles.${profileName}.host`, targetLeaf: "host", parent: null };
-					}
+					if (profileName.length === 0) continue;
+					const matched =
+						hit !== null
+							? isMap(profilePair.value) && hit.parent === profilePair.value && leaf === "node"
+							: issuePath === `fleet.profiles.${profileName}.node`;
+					if (matched) return `fleet.profiles.${profileName}.host`;
 				}
 			}
+			if (hit !== null) return undefined;
 		}
 	}
 	if (hit === null) {
-		if (issuePath === "fleet.nodes") return { targetPath: "fleet.hosts", targetLeaf: "hosts", parent: null };
-		if (issuePath === "fleet.defaultNode")
-			return { targetPath: "fleet.defaultHost", targetLeaf: "defaultHost", parent: null };
+		if (issuePath === "fleet.nodes") return "fleet.hosts";
+		if (issuePath === "fleet.defaultNode") return "fleet.defaultHost";
 	}
 	return undefined;
 }
@@ -227,14 +221,9 @@ function reserveDoctorRenameTargets(
 	if (doc.errors.length > 0) return reserved;
 	for (const issue of unknowns) {
 		const hit = findYamlTarget(doc.contents, issue.path)?.pair ?? null;
-		const doctorTarget = doctorKeyRenameTarget(doc, issue.path, hit);
-		if (doctorTarget === undefined || doctorTarget.parent === null) continue;
-		let targets = reserved.get(doctorTarget.parent);
-		if (targets === undefined) {
-			targets = new Set();
-			reserved.set(doctorTarget.parent, targets);
-		}
-		targets.add(doctorTarget.targetLeaf);
+		if (hit === null) continue;
+		const targetPath = doctorKeyRenameTarget(doc, issue.path, hit);
+		if (targetPath !== undefined) addParentTarget(reserved, hit.parent, keyLeafName(targetPath));
 	}
 	return reserved;
 }
@@ -266,12 +255,7 @@ function claimRenameTarget(
 	) {
 		return undefined;
 	}
-	let claimedInParent = claimed.get(hit.parent);
-	if (claimedInParent === undefined) {
-		claimedInParent = new Set();
-		claimed.set(hit.parent, claimedInParent);
-	}
-	claimedInParent.add(targetLeaf);
+	addParentTarget(claimed, hit.parent, targetLeaf);
 	return suggestedKey;
 }
 
@@ -292,11 +276,11 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 			const hit = doc.errors.length === 0 ? (findYamlTarget(doc.contents, issue.path)?.pair ?? null) : null;
 			const doctorTarget = doctorKeyRenameTarget(doc, issue.path, hit);
 			if (doctorTarget !== undefined) {
-				const suggestedKey = claimRenameTarget(issue.path, doctorTarget.targetPath, hit, doc, claimed);
+				const suggestedKey = claimRenameTarget(issue.path, doctorTarget, hit, doc, claimed);
 				return {
 					path: issue.path,
 					...(issue.line !== undefined ? { line: issue.line } : {}),
-					...(suggestedKey !== undefined ? { suggestedKey } : { blockedRenameTo: doctorTarget.targetPath }),
+					...(suggestedKey !== undefined ? { suggestedKey } : { blockedRenameTo: doctorTarget }),
 				};
 			}
 			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, hit, doc, claimed, reserved);
@@ -445,7 +429,7 @@ function spliceUnknownKeyEdits(
 		for (const entry of entries) {
 			const hit = { parent, pair: entry.pair };
 			const doctorTarget = doctorKeyRenameTarget(document, entry.issue.path, hit);
-			const candidate = doctorTarget?.targetPath ?? entry.issue.suggestedKey;
+			const candidate = doctorTarget ?? entry.issue.suggestedKey;
 			const target = renameSuggested
 				? claimRenameTarget(entry.issue.path, candidate, hit, document, claimed, doctorTarget ? undefined : reserved)
 				: undefined;
