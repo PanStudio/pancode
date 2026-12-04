@@ -3924,9 +3924,24 @@ describe("compaction trigger output reservation", () => {
 		deepStrictEqual(accepted.outcomes, []);
 
 		// Tiny 1,800-token window where half-window (900) is smaller than runSummaryRequest's 1,024 floor:
-		// an ~850-token proposed request would pass half-window + 64 (1,814? ~780+900+64=1,744 <= 1,800)
-		// without summaryHardInputLimit (1,800 - 1,024 = 776), and must be declined as no-fit.
-		const tiny = runOffer(1_800, 4_096, "m".repeat(2_800));
+		// size the offer so proposedTokens lies strictly in (776, 836], passing half-window + 64 (<= 1,800)
+		// and failing only summaryHardInputLimit (1,800 - 1,024 = 776).
+		const { buildUserText } = await import("../../src/domains/memory/compaction-prompts.js");
+		const { buildUserMessage } = await import("../../src/domains/memory/compaction/summary-stream.js");
+		const { estimateAgentContextTokens } = await import("../../src/domains/session/index.js");
+		const priceOffer = (offerText: string) =>
+			estimateAgentContextTokens({
+				systemPrompt: "summarize",
+				messages: [buildUserMessage(buildUserText(offerText, undefined, "", undefined, undefined))],
+			});
+		const baseTokens = priceOffer("");
+		const tinyOffer = "m".repeat(Math.max(0, (800 - baseTokens) * 4));
+		const tinyProposed = priceOffer(tinyOffer);
+		ok(
+			tinyProposed > 776 && tinyProposed <= 836,
+			`tiny fixture must isolate summaryHardInputLimit: expected proposedTokens in (776, 836], got ${tinyProposed}`,
+		);
+		const tiny = runOffer(1_800, 4_096, tinyOffer);
 		strictEqual(tiny.fold.memoryOffer, null, "offer exceeding summaryHardInputLimit is declined");
 		deepStrictEqual(tiny.outcomes, [{ kind: "declined", reason: "no-fit" }]);
 	});

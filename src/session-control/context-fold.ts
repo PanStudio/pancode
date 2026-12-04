@@ -20,7 +20,7 @@ import { withinRearmBand } from "../domains/context/working-set/checkpoint.js";
 import type { EvictionPlan, PolicyInput, WorkingSetPolicy } from "../domains/context/working-set/contract.js";
 import { buildEvictionFields } from "../domains/context/working-set/engine.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
-import { isTurnStart } from "../domains/context/working-set/horizon.js";
+import { isTurnStart, protectionCutoffIndex } from "../domains/context/working-set/horizon.js";
 import {
 	type FoldPlan,
 	planFold,
@@ -36,12 +36,13 @@ import {
 import { selectVisibleEntries } from "../domains/context/working-set/visible.js";
 import type { ContextCompactionVerdict } from "../domains/session/compaction/auto.js";
 import { DEFAULT_KEEP_RECENT_TOKENS } from "../domains/session/compaction/defaults.js";
-import { createTokenEstimator } from "../domains/session/compaction/tokens.js";
+import { createTokenEstimator, estimateTokens } from "../domains/session/compaction/tokens.js";
 import type { ContextSnapshot } from "../domains/session/context-accounting.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CompactionTrigger, EvictionAnchor, EvictionTrigger, SessionEntry } from "../domains/session/entries.js";
 import { activePath } from "../domains/session/tree/active-path.js";
 import { replaceEngineMessages } from "../engine/agent.js";
+import type { AgentMessage } from "../engine/types.js";
 import { renderEvictionSkipLine } from "./compaction-lines.js";
 import type { ContinuityReductionHooks } from "./continuity-controller.js";
 import {
@@ -70,9 +71,19 @@ interface ContextFoldPort {
 		"session" | "readSessionEntries" | "planEviction" | "bus" | "emitNotice" | "middleware" | "hostInserts"
 	>;
 	state: TurnContextState;
-	liveContextEstimate(agentRuntime: AgentRuntime, pendingUserText?: string): LiveContextEstimate;
+	liveContextEstimate(
+		agentRuntime: AgentRuntime,
+		pendingUserText?: string,
+		replayMessages?: ReadonlyArray<AgentMessage>,
+	): LiveContextEstimate;
 	/** The overflow path's one count (A4): the live estimate or Pi's chars/3.5 count, whichever is larger. */
 	overflowFitTokens(agentRuntime: AgentRuntime, pendingUserText?: string): number;
+	/** Unmeasured A4 count over a hypothetical post-eviction replay before appending it to the ledger. */
+	projectedOverflowTokens(
+		agentRuntime: AgentRuntime,
+		replayMessages: ReadonlyArray<AgentMessage>,
+		pendingUserText?: string,
+	): number;
 	/** Whether the request now fits on the A4 count; a fit pins that count for the next main request. */
 	pinOverflowFit(agentRuntime: AgentRuntime, pendingUserText?: string): boolean;
 	/** `commit` seeds a live anchor from a replayed usage when none exists, so the carry has a figure (§4 Commit). */
@@ -262,9 +273,11 @@ function evictionSkipMessage(
 	visibleEntries: ReadonlyArray<SessionEntry>,
 	workingSet: Readonly<{ protectLastTurns: number; protectLastSteps: number; policy: string }>,
 	policyId: string,
-	allProtected: boolean,
+	recencyBlocked: boolean,
 ): string {
 	const turns = visibleEntries.filter(isTurnStart).length;
+	// Only claim every visible turn/step sits inside the window when the cutoff is literally zero.
+	const allProtected = recencyBlocked && protectionCutoffIndex(visibleEntries, workingSet) === 0;
 	return renderEvictionSkipLine({
 		reason: allProtected ? "all-protected" : "nothing-evictable",
 		turns,
@@ -275,17 +288,65 @@ function evictionSkipMessage(
 }
 
 /**
+ * Shared retained-suffix token budget used by both S2 (`keepRecentTokens` / `retainedTargetTokens`)
+ * and S1's pre-summary token-horizon retry. History space is measured below the automatic trigger,
+ * shrinking the suffix share down to 10% as a cumulative checkpoint grows (bt-18).
+ */
+export function computeRetainedSuffixBudget(input: {
+	estimate: LiveContextEstimate;
+	knownWindow: boolean;
+	compactionWindow: number;
+	compactionThreshold: number;
+	ceilingTokens: number;
+	fitOutputReserve: number;
+	triggerTokens: number;
+	activeEntries: ReadonlyArray<SessionEntry>;
+}): { keepRecentTokens: number; retainedTargetTokens: number } {
+	const { estimate, knownWindow, compactionWindow, compactionThreshold, ceilingTokens, fitOutputReserve } = input;
+	const inputTarget = knownWindow
+		? Math.min(compactionWindow * compactionThreshold, estimate.contextWindow - fitOutputReserve)
+		: ceilingTokens;
+	const staticTokens = estimate.breakdown.systemPromptTokens + estimate.breakdown.toolSchemaTokens;
+	const calibration = Math.max(
+		0,
+		estimate.tokens - staticTokens - estimate.breakdown.messageTokens - estimate.breakdown.pendingUserTokens,
+	);
+	const fixedTokens = staticTokens + estimate.breakdown.pendingUserTokens + calibration;
+	const belowTrigger = Math.min(inputTarget, input.triggerTokens) - fixedTokens;
+	const historyBudget = belowTrigger > 0 ? belowTrigger : inputTarget - fixedTokens;
+	let checkpoint: SessionEntry | undefined;
+	for (let i = input.activeEntries.length - 1; i >= 0; i -= 1) {
+		if (input.activeEntries[i]?.kind === "compactionSummary") {
+			checkpoint = input.activeEntries[i];
+			break;
+		}
+	}
+	const checkpointShare = checkpoint && historyBudget > 0 ? estimateTokens(checkpoint) / historyBudget : 0.3;
+	const suffixShare = Math.min(0.3, Math.max(0.1, 0.6 - checkpointShare));
+	return {
+		keepRecentTokens: Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyBudget * suffixShare))),
+		retainedTargetTokens: Math.floor(historyBudget * 0.6),
+	};
+}
+
+/**
  * Pre-summary retry when large reads fill `protectLastSteps`: narrow the step horizon to the trailing
- * steps fitting S2's recent-suffix token budget, and accept that plan only if it clears the checkpoint.
+ * steps fitting S2's retained-suffix token budget, and accept that plan only if it clears the checkpoint
+ * on the post-eviction counting basis without falling through to S2.
  */
 function retryWithTokenHorizon(params: {
 	folded: FoldPlan;
 	policy: WorkingSetPolicy | null;
 	supersededCandidates: ReadonlyArray<SupersededCandidate>;
 	policyInput: PolicyInput;
+	entries: ReadonlyArray<SessionEntry>;
+	activeLeafTurnId: string | null;
+	session: SessionContract;
 	planner: TurnContextDeps["planEviction"];
+	port: Pick<ContextFoldPort, "liveContextEstimate" | "projectedOverflowTokens">;
 	agentRuntime: AgentRuntime;
 	estimate: LiveContextEstimate;
+	pendingUserText: string | undefined;
 	effectiveWindow: number;
 	compactionWindow: number;
 	compactionThreshold: number;
@@ -294,36 +355,56 @@ function retryWithTokenHorizon(params: {
 	triggerFraction: (tokens: number) => number;
 	shouldCompact: (tokens: number) => ContextCompactionVerdict;
 }): { folded: FoldPlan; recencyBlocked: boolean; relaxedInsufficient: EvictionPlan | null } {
-	const { folded, policy, supersededCandidates, policyInput, planner, agentRuntime, estimate } = params;
-	const { effectiveWindow, compactionWindow, compactionThreshold, requiredFit, yieldLimit } = params;
+	const { folded, policy, supersededCandidates, policyInput, entries, activeLeafTurnId, session, planner, port } =
+		params;
+	const { agentRuntime, estimate, pendingUserText, effectiveWindow, compactionWindow, compactionThreshold } = params;
+	const { requiredFit, yieldLimit } = params;
+	const clearsCheckpoint = (plan: EvictionPlan): boolean => {
+		if (yieldLimit !== undefined && plan.tokensAfter > yieldLimit) return false;
+		const pendingTurnId = `pending-eviction-${entries.length}`;
+		const pendingEntry: SessionEntry = {
+			...buildEvictionFields(plan, { trigger: "pressure", pressureBefore: null, snapshotIdBefore: null }),
+			turnId: pendingTurnId,
+			parentTurnId: activeLeafTurnId ?? entries.at(-1)?.turnId ?? null,
+			timestamp: "",
+		};
+		const projectedMessages = buildModelReplayAgentMessagesFromTurns([...entries, pendingEntry], {
+			activeLeafTurnId: pendingTurnId,
+			continuity: continuityContextFromSession(session),
+		});
+		const postTokens = requiredFit
+			? Math.max(plan.tokensAfter, port.projectedOverflowTokens(agentRuntime, projectedMessages, pendingUserText))
+			: Math.max(plan.tokensAfter, port.liveContextEstimate(agentRuntime, pendingUserText, projectedMessages).tokens);
+		return requiredFit
+			? requestFits(postTokens, resolveFitOutputReserve(agentRuntime, postTokens), effectiveWindow)
+			: !params.shouldCompact(postTokens).shouldCompact;
+	};
+	// If S0 alone already clears the checkpoint, S1 had no pressure left to act on (not recency-blocked).
+	if (folded.plan !== null && clearsCheckpoint(folded.plan)) {
+		return { folded, recencyBlocked: false, relaxedInsufficient: null };
+	}
 	const s0Excluded = folded.plan !== null ? new Set(folded.plan.items.map((item) => item.ref.entry)) : undefined;
 	const pinRecalledTwice =
 		policy !== null &&
 		"pinRecalledTwice" in policy &&
 		(policy as { pinRecalledTwice?: unknown }).pinRecalledTwice === true;
 	const recencyBlocked = recencyBlockedEligibleUnits(policyInput, pinRecalledTwice, s0Excluded);
-	const clearsCheckpoint = (plan: EvictionPlan): boolean => {
-		if (yieldLimit !== undefined && plan.tokensAfter > yieldLimit) return false;
-		return requiredFit
-			? requestFits(plan.tokensAfter, resolveFitOutputReserve(agentRuntime, plan.tokensAfter), effectiveWindow)
-			: !params.shouldCompact(plan.tokensAfter).shouldCompact;
-	};
-	if (!recencyBlocked || !(effectiveWindow > 0) || (folded.plan !== null && clearsCheckpoint(folded.plan))) {
+	// Only composed structural policies enforce all absolute protection predicates on newly exposed steps.
+	if (!recencyBlocked || !(effectiveWindow > 0) || policy === null || policy.id === "age-horizon") {
 		return { folded, recencyBlocked, relaxedInsufficient: null };
 	}
-	const fitCeiling = effectiveWindow - resolveFitOutputReserve(agentRuntime, estimate.tokens);
-	const inputTarget = Math.min(compactionWindow * compactionThreshold, fitCeiling);
-	const staticTokens = estimate.breakdown.systemPromptTokens + estimate.breakdown.toolSchemaTokens;
-	const calibration = Math.max(
-		0,
-		estimate.tokens - staticTokens - estimate.breakdown.messageTokens - estimate.breakdown.pendingUserTokens,
-	);
-	const fixedTokens = staticTokens + estimate.breakdown.pendingUserTokens + calibration;
-	const triggerTokens = Math.floor(params.triggerFraction(estimate.tokens) * compactionWindow);
-	const belowTrigger = Math.min(inputTarget, triggerTokens) - fixedTokens;
-	const historyRoom = belowTrigger > 0 ? belowTrigger : Math.max(0, inputTarget - fixedTokens);
-	const recentTokenBudget = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyRoom * 0.3)));
-	const relaxedSteps = relaxedProtectLastSteps(policyInput, recentTokenBudget);
+	const active = activePath(entries, activeLeafTurnId ?? undefined);
+	const { keepRecentTokens } = computeRetainedSuffixBudget({
+		estimate,
+		knownWindow: true,
+		compactionWindow,
+		compactionThreshold,
+		ceilingTokens: compactionWindow,
+		fitOutputReserve: resolveFitOutputReserve(agentRuntime, estimate.tokens),
+		triggerTokens: Math.floor(params.triggerFraction(estimate.tokens) * compactionWindow),
+		activeEntries: active,
+	});
+	const relaxedSteps = relaxedProtectLastSteps(policyInput, keepRecentTokens);
 	if (relaxedSteps === null) return { folded, recencyBlocked, relaxedInsufficient: null };
 	const relaxed = planFold({
 		policy,
@@ -339,6 +420,52 @@ function retryWithTokenHorizon(params: {
 		return { folded, recencyBlocked, relaxedInsufficient: relaxed.plan };
 	}
 	return { folded, recencyBlocked, relaxedInsufficient: null };
+}
+
+function createFoldDecision(bus: TurnContextDeps["bus"], input: FoldDecisionInput): FoldDecision {
+	const { modelTier, promptCaching } = input.agentRuntime.runtimeResolution;
+	const route: ContextFoldPayload["route"] = {
+		...(modelTier !== undefined ? { modelTier } : {}),
+		...(promptCaching !== undefined ? { promptCaching } : {}),
+	};
+	const stages: FoldStageEntry[] = [];
+	let tokensBefore: number | null = null;
+	let tokensAfter = 0;
+	let reported: { tokensBefore: number; tokensAfter: number } | null = null;
+	let closed = false;
+	const figure = (tokens: number): number => Math.max(0, Math.round(tokens));
+	return {
+		stage: (entry) => {
+			stages.push(entry);
+		},
+		measure: (tokens) => {
+			tokensBefore ??= figure(tokens);
+			tokensAfter = figure(tokens);
+		},
+		committed: (tokens) => {
+			reported = {
+				tokensBefore: reported?.tokensBefore ?? figure(tokens.tokensBefore),
+				tokensAfter: figure(tokens.tokensAfter),
+			};
+		},
+		close: () => {
+			if (closed || stages.length === 0) return;
+			closed = true;
+			const cause = stages.filter((entry) => entry.outcome === "committed").at(-1)?.stage;
+			const coldReason = cause === undefined ? undefined : COMMIT_CAUSE[cause];
+			bus?.emit(
+				"context.fold",
+				{
+					checkpoint: input.checkpoint,
+					route,
+					stages,
+					...(reported ?? { tokensBefore: tokensBefore ?? tokensAfter, tokensAfter }),
+					...(coldReason !== undefined ? { cause: coldReason } : {}),
+				} satisfies ContextFoldPayload,
+				sessionTelemetryContext(input.sessionId),
+			);
+		},
+	};
 }
 
 export function createContextFold(port: ContextFoldPort): ContextFold {
@@ -393,51 +520,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		return refreshedEntries;
 	};
 
-	const beginDecision = (input: FoldDecisionInput): FoldDecision => {
-		const { modelTier, promptCaching } = input.agentRuntime.runtimeResolution;
-		const route: ContextFoldPayload["route"] = {
-			...(modelTier !== undefined ? { modelTier } : {}),
-			...(promptCaching !== undefined ? { promptCaching } : {}),
-		};
-		const stages: FoldStageEntry[] = [];
-		let tokensBefore: number | null = null;
-		let tokensAfter = 0;
-		let reported: { tokensBefore: number; tokensAfter: number } | null = null;
-		let closed = false;
-		const figure = (tokens: number): number => Math.max(0, Math.round(tokens));
-		return {
-			stage: (entry) => {
-				stages.push(entry);
-			},
-			measure: (tokens) => {
-				tokensBefore ??= figure(tokens);
-				tokensAfter = figure(tokens);
-			},
-			committed: (tokens) => {
-				reported = {
-					tokensBefore: reported?.tokensBefore ?? figure(tokens.tokensBefore),
-					tokensAfter: figure(tokens.tokensAfter),
-				};
-			},
-			close: () => {
-				if (closed || stages.length === 0) return;
-				closed = true;
-				const cause = stages.filter((entry) => entry.outcome === "committed").at(-1)?.stage;
-				const coldReason = cause === undefined ? undefined : COMMIT_CAUSE[cause];
-				deps.bus?.emit(
-					"context.fold",
-					{
-						checkpoint: input.checkpoint,
-						route,
-						stages,
-						...(reported ?? { tokensBefore: tokensBefore ?? tokensAfter, tokensAfter }),
-						...(coldReason !== undefined ? { cause: coldReason } : {}),
-					} satisfies ContextFoldPayload,
-					sessionTelemetryContext(input.sessionId),
-				);
-			},
-		};
-	};
+	const beginDecision = (input: FoldDecisionInput): FoldDecision => createFoldDecision(deps.bus, input);
 
 	/** The request's superseded results, read over the render `refreshAgentMessagesFromSession` builds. */
 	const supersededIn = (
@@ -664,9 +747,14 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 					policy,
 					supersededCandidates,
 					policyInput,
+					entries,
+					activeLeafTurnId: state.lastTurnId,
+					session,
 					planner: deps.planEviction,
+					port,
 					agentRuntime,
 					estimate,
+					pendingUserText,
 					effectiveWindow,
 					compactionWindow,
 					compactionThreshold,
@@ -699,7 +787,8 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		if (!planned) {
 			if (!structural) return { acted: false, committed: false, fit: false, skipNotice };
 			if (relaxedInsufficient !== null) {
-				if (autoGated)
+				// Keep the C-3 minimum-yield hold strictly tied to an actual yield miss.
+				if (autoGated && yieldLimit !== undefined && relaxedInsufficient.tokensAfter > yieldLimit)
 					autoHold = {
 						leaf: state.lastTurnId ?? null,
 						key: autoHoldIdentity(pendingUserText).key,
@@ -718,7 +807,8 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		}
 		if (yieldLimit !== undefined && planned.tokensAfter > yieldLimit) {
 			// Until the context grows past the rearm band, the next automatic checkpoint skips this stage (C-3).
-			if (autoGated && (folded.structural || relaxedInsufficient !== null))
+			const relaxedMissedYield = relaxedInsufficient !== null && relaxedInsufficient.tokensAfter > yieldLimit;
+			if (autoGated && (folded.structural || relaxedMissedYield))
 				autoHold = {
 					leaf: state.lastTurnId ?? null,
 					key: autoHoldIdentity(pendingUserText).key,

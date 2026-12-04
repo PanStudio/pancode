@@ -249,6 +249,19 @@ export function createTurnContextFit(
 		return Math.max(floor, live.tokens, pi);
 	};
 
+	/** The unmeasured A4 count for a hypothetical post-eviction replay before appending it to the ledger. */
+	const projectedOverflowTokens = (
+		agentRuntime: AgentRuntime,
+		replayMessages: ReadonlyArray<AgentMessage>,
+		pendingUserText?: string,
+	): number => {
+		const live = liveContextEstimate(agentRuntime, pendingUserText, replayMessages);
+		const pending = pendingMessages(pendingUserText);
+		const filtered = replayMessages.filter((message) => message.role !== "system" || isHostPolicyMessage(message));
+		const pi = estimateEngineRequestTokens(agentRuntime.agent, [...filtered, ...pending]);
+		return Math.max(live.tokens, pi);
+	};
+
 	/**
 	 * The part of the next request no compaction removes, on the A4 terms: the system prompt, tool schemas and pending
 	 * ask, at the larger of PanCode's estimate and Pi's chars/3.5 count.
@@ -463,6 +476,7 @@ export function createTurnContextFit(
 	return {
 		liveContextEstimate,
 		overflowFitTokens,
+		projectedOverflowTokens,
 		fixedRequestTokens,
 		anchoredInputTokens,
 		pinOverflowFit,

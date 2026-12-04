@@ -123,6 +123,11 @@ export interface TurnContextScope {
 		floor?: number,
 		history?: MessageListDigests,
 	) => number;
+	readonly projectedOverflowTokens: (
+		agentRuntime: AgentRuntime,
+		replayMessages: ReadonlyArray<AgentMessage>,
+		pendingUserText?: string,
+	) => number;
 	readonly pinOverflowFit: (agentRuntime: AgentRuntime, pendingUserText?: string) => boolean;
 	readonly liveBudgetInput: (
 		pendingUserText?: string,
