@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { mainSessionShellSandboxed } from "../core/sandbox/main-session.js";
+import type { SandboxAvailability } from "../core/sandbox/types.js";
 import { isRecord } from "../core/type-guards.js";
+import type { SessionPromptInputs } from "../domains/prompts/compiler.js";
 import type { SessionEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -94,4 +97,22 @@ export function effectivePosture(
 		}
 	}
 	return { autonomy, yoloConfinement };
+}
+
+/** Replace frozen confinement and sandbox flags on base prompt inputs with live values for a posture delta. */
+export function livePostureInputs(
+	base: SessionPromptInputs,
+	autonomy: AutonomyLevel,
+	confinement: YoloConfinement,
+	sandboxSetting: Parameters<typeof mainSessionShellSandboxed>[2],
+	sandboxAvailability: (() => SandboxAvailability) | undefined,
+): SessionPromptInputs {
+	const { yoloConfinement: _frozenConfinement, sandbox: _frozenSandbox, ...rest } = base;
+	return {
+		...rest,
+		...(confinement === "unconfined" ? { yoloConfinement: "unconfined" as const } : {}),
+		...(sandboxAvailability && mainSessionShellSandboxed(autonomy, confinement, sandboxSetting, sandboxAvailability())
+			? { sandbox: true }
+			: {}),
+	};
 }

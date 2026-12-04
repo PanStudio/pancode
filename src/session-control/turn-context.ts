@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { mainSessionShellSandboxed } from "../core/sandbox/main-session.js";
 import type { SandboxAvailability } from "../core/sandbox/types.js";
 import type { SuccessfulMemoryContextCommit } from "../domains/memory/commit-state.js";
 import type { MemoryInterventionRegistration } from "../domains/memory/intervention/types.js";
@@ -11,6 +10,7 @@ import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import type { ContinuityReductionHooks } from "./continuity-controller.js";
 import type { MessageListDigests } from "./message-list-digest.js";
 import { createMessageListFold } from "./message-list-digest.js";
+import { livePostureInputs } from "./posture-policy.js";
 import type { ReasoningDrops } from "./reasoning-drops.js";
 /**
  * Turn context ownership: the session-prompt compile cache, context-snapshot
@@ -457,15 +457,13 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		const cacheKey = shared.pendingPosture.freezeConfinement ? `${autonomy}:${confinement}` : autonomy;
 		let text = shared.pendingPosture.rendered.get(cacheKey);
 		if (text === undefined) {
-			const { yoloConfinement: _frozenConfinement, sandbox: _frozenSandbox, ...baseInputs } = shared.pendingPosture.inputs;
-			const liveInputs = {
-				...baseInputs,
-				...(confinement === "unconfined" ? { yoloConfinement: "unconfined" as const } : {}),
-				...(deps.sandboxAvailability &&
-				mainSessionShellSandboxed(autonomy, confinement, settings.safety.sandbox, deps.sandboxAvailability())
-					? { sandbox: true }
-					: {}),
-			};
+			const liveInputs = livePostureInputs(
+				shared.pendingPosture.inputs,
+				autonomy,
+				confinement,
+				settings.safety.sandbox,
+				deps.sandboxAvailability,
+			);
 			text = deps.prompts.renderSessionPostureUpdate(autonomy, liveInputs);
 			shared.pendingPosture.rendered.set(cacheKey, text);
 		}

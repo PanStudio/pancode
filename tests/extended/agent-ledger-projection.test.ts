@@ -396,6 +396,7 @@ test("members of one board batch share their prompt prefix, so the stagger holds
 		assert.equal(sharedPrefixSignature("head", briefing, { ...request("t"), ...forkedContext(8) }), null);
 		// Fork siblings sharing one seed match even when per-member briefings differ, while distinct seeds stay separate.
 		const shared = forkedContext();
+		assert.ok(shared.contextSeed);
 		const otherSeed = {
 			contextSeed: {
 				...shared.contextSeed,

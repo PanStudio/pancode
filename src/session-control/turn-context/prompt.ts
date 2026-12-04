@@ -2,11 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { firstChangedSection } from "../../core/cache-telemetry.js";
-import { mainSessionShellSandboxed } from "../../core/sandbox/main-session.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import { appendEnginePolicyMessage, engineInitialSystemPrompt } from "../../engine/agent.js";
 import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
-import { effectivePosture, POSTURE_GENERATION, POSTURE_UPDATE } from "../posture-policy.js";
+import { effectivePosture, livePostureInputs, POSTURE_GENERATION, POSTURE_UPDATE } from "../posture-policy.js";
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import type { TurnContextScope } from "./scope.js";
@@ -48,15 +47,13 @@ export function createTurnContextPrompt(
 			const confinementChanged =
 				pending.freezeConfinement && effective.yoloConfinement !== undefined && effective.yoloConfinement !== confinement;
 			if (!autonomyChanged && !confinementChanged) return;
-			const { yoloConfinement: _frozenConfinement, sandbox: _frozenSandbox, ...baseInputs } = pending.inputs;
-			const liveInputs = {
-				...baseInputs,
-				...(confinement === "unconfined" ? { yoloConfinement: "unconfined" as const } : {}),
-				...(deps.sandboxAvailability &&
-				mainSessionShellSandboxed(autonomy, confinement, settings.safety.sandbox, deps.sandboxAvailability())
-					? { sandbox: true }
-					: {}),
-			};
+			const liveInputs = livePostureInputs(
+				pending.inputs,
+				autonomy,
+				confinement,
+				settings.safety.sandbox,
+				deps.sandboxAvailability,
+			);
 			const text = deps.prompts.renderSessionPostureUpdate(autonomy, liveInputs);
 			const entry = deps.session.appendEntry({
 				kind: "custom",
