@@ -106,7 +106,7 @@ const correlation = Type.Object(
 		connection: Type.Boolean(),
 		modelFamily: Type.Boolean(),
 		runtime: Type.Boolean(),
-		node: Type.Boolean(),
+		host: Type.Boolean(),
 		independent: Type.Boolean(),
 	},
 	closed,
