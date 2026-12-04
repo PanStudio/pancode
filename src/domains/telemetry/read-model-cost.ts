@@ -3,7 +3,12 @@
 import type { CallFilter, CostReportV1, SessionTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { Quantity } from "../../core/telemetry/dto-quantities.js";
 import type { FactMetric, ParsedFactRef } from "../../core/telemetry/dto-refs.js";
-import { callEconomicsOf, type EconomyProjection, runEconomicsOf } from "../../core/telemetry/economy.js";
+import {
+	callEconomicsOf,
+	type EconomyProjection,
+	type EconomyQuantities,
+	runEconomicsOf,
+} from "../../core/telemetry/economy.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import {
 	type FreeRule,
@@ -185,7 +190,7 @@ const runContribution = (run: Run, economics: EconomyContribution["economics"]):
 	cut: { role: "worker", model: runModelKey(run), connection: runConnectionKey(run) },
 });
 
-function attemptContribution(attempt: Attempt): EconomyContribution {
+function attemptContribution(attempt: Attempt, roleOverride?: string): EconomyContribution {
 	const connection = attempt.settled?.connection ?? attempt.started.connection;
 	return {
 		ref: { kind: "attempt", attemptId: attempt.started.attemptId, callId: attempt.started.callId },
@@ -193,7 +198,7 @@ function attemptContribution(attempt: Attempt): EconomyContribution {
 		settled: attempt.settled !== null,
 		economics: callEconomicsOf(attempt.settled),
 		...(attempt.settled?.billing ? { reportedNanoAiu: attempt.settled.billing.nanoAiu } : {}),
-		cut: { role: attempt.agent.role, model: modelKey(connection), connection: connection.connectionId },
+		cut: { role: roleOverride ?? attempt.agent.role, model: modelKey(connection), connection: connection.connectionId },
 	};
 }
 
@@ -204,12 +209,13 @@ function attemptContribution(attempt: Attempt): EconomyContribution {
  * not-captured share for the rest. A run whose calls were already counted adds nothing; a missing journal or an unreadable stretch of one is an
  * unobserved share.
  */
-function economyContributions(parts: readonly Part[]): EconomyContribution[] {
+function economyContributions(parts: readonly Part[], runRoleAsWorker = false): EconomyContribution[] {
 	const counted = new Set<string>();
 	for (const part of parts)
 		for (const attempt of part.attempts ?? (part.run?.fold.source === "calls" ? part.run.attempts : []))
 			counted.add(attempt.started.callId);
 	const contributions: EconomyContribution[] = [];
+	const runAttempt = (attempt: Attempt) => attemptContribution(attempt, runRoleAsWorker ? "worker" : undefined);
 	parts.forEach((part, index) => {
 		for (let gap = 0; gap < part.gap; gap += 1)
 			contributions.push({
@@ -221,7 +227,7 @@ function economyContributions(parts: readonly Part[]): EconomyContribution[] {
 			});
 		const run = part.run;
 		if (!run) {
-			contributions.push(...(part.attempts ?? []).map(attemptContribution));
+			contributions.push(...(part.attempts ?? []).map((attempt) => attemptContribution(attempt)));
 			return;
 		}
 		if (!run.source.present) {
@@ -229,7 +235,7 @@ function economyContributions(parts: readonly Part[]): EconomyContribution[] {
 			return;
 		}
 		if (run.fold.source === "calls") {
-			contributions.push(...run.attempts.map(attemptContribution));
+			contributions.push(...run.attempts.map(runAttempt));
 			return;
 		}
 		// A settlement its own calls contradict is not trusted as an aggregate: its calls count, and the rest is unknown.
@@ -240,7 +246,7 @@ function economyContributions(parts: readonly Part[]): EconomyContribution[] {
 			contributions.push(runContribution(run, recorded));
 			return;
 		}
-		contributions.push(...run.attempts.map(attemptContribution), runContribution(run, runEconomicsOf({})));
+		contributions.push(...run.attempts.map(runAttempt), runContribution(run, runEconomicsOf({})));
 	});
 	return contributions;
 }
@@ -259,20 +265,49 @@ export function economyReport(
 		const analysis = analyze(source);
 		// A run filter reads that referenced run's calls alone, whatever role its journal gave them.
 		const run = filter.runId === undefined ? undefined : analysis.runs.get(filter.runId);
-		const attempts =
+		const contributions =
 			filter.runId !== undefined
-				? (run?.attempts.filter((attempt) => matches(attempt, filter)) ?? [])
+				? (run?.attempts.filter((attempt) => matches(attempt, filter)) ?? []).map((attempt) => attemptContribution(attempt))
 				: [
-						...sessionAttemptsMatching(analysis, filter),
-						...runAttemptsMatching(analysis, filter).map(({ attempt }) => attempt),
+						...sessionAttemptsMatching(analysis, filter).map((attempt) => attemptContribution(attempt)),
+						...runAttemptsMatching(analysis, filter).map(({ attempt }) => attemptContribution(attempt, "worker")),
 					];
-		return foldEconomy(attempts.map(attemptContribution), options);
+		return foldEconomy(contributions, options);
 	}
 	const selection =
 		"owner" in source
 			? selectRepo(source, undefined, "repo")
 			: select({ session: source }, { scope: "session", owner: source.sessionId, metric: "usd" });
-	return foldEconomy(economyContributions(selection?.parts ?? []), options);
+	return foldEconomy(economyContributions(selection?.parts ?? [], true), options);
+}
+
+/** Per-turn economy totals for `telemetry cost --by turn` text printing, where `EconomyProjection.groups` has no turn cut. */
+export function turnCostEconomy(
+	target:
+		| { kind: "session"; source: SessionSource }
+		| { kind: "repo"; source: RepoSource }
+		| { kind: "run"; runId: string; source: JournalSource },
+	keys: readonly string[],
+	options: EconomyFoldOptions = {},
+): Map<string, EconomyQuantities> {
+	const view: View =
+		target.kind === "repo"
+			? { repo: target.source }
+			: target.kind === "session"
+				? { session: target.source }
+				: { run: analyzeRun(target.runId, target.source) };
+	const base =
+		target.kind === "repo"
+			? { scope: "repo" as const, owner: target.source.owner }
+			: target.kind === "session"
+				? { scope: "session" as const, owner: target.source.sessionId }
+				: { scope: "run" as const, owner: target.runId };
+	return new Map(
+		keys.map((key) => {
+			const selection = select(view, { ...base, metric: "usd", group: { by: "turn", key } });
+			return [key, foldEconomy(economyContributions(selection?.parts ?? [], target.kind !== "run"), options).total];
+		}),
+	);
 }
 
 /** A token field over many runs, each run's calls its contributions (#434 §11.3). */
