@@ -112,7 +112,12 @@ interface InPrefixRoute {
 }
 
 /** Routes whose request is the whole transcript re-sent, so an appended message extends the cached prefix. */
-const PREFIX_APIS: ReadonlySet<string> = new Set(["anthropic-messages", "openai-responses", "openai-completions"]);
+const PREFIX_APIS: ReadonlySet<string> = new Set([
+	"anthropic-messages",
+	"openai-responses",
+	"openai-codex-responses",
+	"openai-completions",
+]);
 
 /**
  * The request-level half of `prepareInPrefixSummary`: whether the last request this route sent can carry an
@@ -203,6 +208,8 @@ export async function prepareInPrefixSummary(
 			const { signal: _turn, maxTokens: _cap, fetch: _fetch, apiKey: _key, ...shape } = last.request.options ?? {};
 			const requested: SimpleStreamOptions = {
 				...shape,
+				// Never consume or overwrite server-side continuation state (Codex WS or Anthropic threads).
+				disableContinuation: true,
 				...(apiKey !== undefined ? { apiKey } : {}),
 				...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
 				...(options.signal !== undefined ? { signal: options.signal } : {}),
