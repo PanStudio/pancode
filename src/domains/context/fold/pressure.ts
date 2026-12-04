@@ -15,7 +15,7 @@ export interface FoldTriggerReserveInput {
 	window: number;
 	/** The summary's output reserve; it shares the window with the context it reads. */
 	summaryReserve: () => number;
-	/** The turn's own output reserve, the one admission checks. */
+	/** The turn's output reserve at the input size being checked; physical fit may count less under A5. */
 	turnReserve: () => number;
 	/** The local fit line the trigger must sit below on every known window so automatic passes precede overflow. */
 	fit: { triggerWindow: number; fitReserve: () => number };
@@ -25,13 +25,9 @@ export interface FoldTriggerReserveInput {
 const MAX_FIT_LEAD_TOKENS = 10_000;
 
 /**
- * The reserve the trigger counts: on a known window the larger of the summary's
- * and the turn's, so the trigger fires before admission would refuse the next
- * request; on an unknown window the summary's alone. The turn reserve is read
- * only when the window is known. On a known window the summary's share is
- * bounded at half the window, as the turn reserve is: a reasoning route's 26K
- * summary reserve put a 28K window's trigger at 1,786 tokens, below the static
- * prefix, so a summary fired nearly every round (bt-47 cf1j-b, ContextFold A1).
+ * On an unknown window only the summary reserve counts. On a known one, take the larger of the turn reserve
+ * and the summary reserve capped at half the window, then enforce the lead below the local fit line. The cap
+ * keeps a reasoning route's summary reserve from crowding out the fixed prompt on small windows (ContextFold A1).
  */
 export function foldTriggerReserve(input: FoldTriggerReserveInput): number {
 	if (!(input.window > 0)) return input.summaryReserve();
@@ -64,13 +60,10 @@ export interface EvictionPressureInput {
 }
 
 /**
- * S1's threshold and target. Whenever the automatic trigger sits below S1's own gate, S1 takes the trigger's
- * fraction and scales its target by the same ratio, as notice and prepare do (0.75 x the trigger at the defaults),
- * so the age rung acts before the fold falls through to a summary (bt-47 tui-cf1 D6, cf1h-D5, ContextFold A3).
- * A nonpositive trigger or one already filled by the fixed prefix has no history band to scale.
- *
- * That ratio applies to the history below the trigger, not to the static prefix S1 cannot evict: counted over the
- * whole trigger, an 8K prefix left the 40K route's history about half its space (bt-18 item 8).
+ * On any known window, an automatic trigger below S1's own gate can make the age rung wait until after a summary
+ * would run. Use the trigger as S1's gate and preserve the target-to-threshold ratio over the evictable history,
+ * not the static prefix (ContextFold A3, bt-18 item 8). A nonpositive trigger or one at or below the prefix has
+ * no history band to scale.
  */
 export function evictionPressure(input: EvictionPressureInput): { threshold: number; target: number } {
 	if (!input.automatic || !(input.window > 0) || !(input.threshold > 0))
