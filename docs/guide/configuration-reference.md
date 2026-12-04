@@ -293,7 +293,7 @@ settings file; see [Coding Agent Interoperability](interop.md).
 
 Only a version-2 `settings.yaml` is read. A version-1 file fails validation and is not converted: move it aside and the next `pancode` run writes a short version-2 file that sets no keys, so every key keeps its built-in default.
 
-A key outside the current schema is an unknown key and fails validation; `pancode doctor --fix` never removes one, and after showing them it renames only `fleet.nodes`, `fleet.defaultNode` and `fleet.profiles.<name>.node` to `fleet.hosts`, `fleet.defaultHost` and `fleet.profiles.<name>.host` in place, keeping values (when the new key already exists, it reports both and changes neither). `doctor --fix` rewrites YAML 1.1 `on` and `off` booleans written where a field takes the strings `on` or `off`.
+A key outside the current schema is an unknown key and fails validation. `pancode doctor --fix` shows unknown keys and, after confirmation, removes them or renames a suggested typo; it renames `fleet.nodes`, `fleet.defaultNode` and `fleet.profiles.<name>.node` to `fleet.hosts`, `fleet.defaultHost` and `fleet.profiles.<name>.host` in place, keeping values, and leaves both alone when the new key already exists. `doctor --fix` also rewrites YAML 1.1 `on` and `off` booleans written where a field takes the strings `on` or `off`.
 
 ## Project files
 
