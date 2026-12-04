@@ -22,7 +22,7 @@
 
 import { telemetryHub } from "./telemetry/hub.js";
 import { setTerminationPhase, type TerminationPhase, terminationPhase } from "./termination-phase.js";
-import { clampTimerDelayMs } from "./timers.js";
+import { clampTimerDelayMs, MAX_TIMER_DELAY_MS } from "./timers.js";
 
 export type Hook = (signal: AbortSignal) => void | Promise<void>;
 interface RegisteredHook {
@@ -34,7 +34,7 @@ interface RegisteredHook {
 function registeredHook(hook: Hook, options?: { timeoutMs: number }): RegisteredHook {
 	if (
 		options &&
-		(!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0 || options.timeoutMs > 2 ** 31 - 1)
+		(!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0 || options.timeoutMs > MAX_TIMER_DELAY_MS)
 	) {
 		throw new RangeError("shutdown hook timeout must be a positive 32-bit timer delay");
 	}

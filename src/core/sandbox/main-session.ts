@@ -23,6 +23,7 @@ import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
 import { renderCount } from "../telemetry/render.js";
 import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
+import { isRecord } from "../type-guards.js";
 import {
 	assertPancodeDirLayout,
 	pancodeCachePath,
@@ -306,16 +307,13 @@ export function serializeMainSandboxPolicy(policy: MainSandboxPolicy): Serialize
 	};
 }
 
-const isPolicyRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
-
 const isPolicyStringArray = (value: unknown): value is string[] =>
 	Array.isArray(value) && value.every((entry) => typeof entry === "string");
 
 /** Restore a {@link SerializedMainSandboxPolicy}, validating required fields and reconstructing `egress.grants` Sets. */
 export function deserializeMainSandboxPolicy(raw: unknown): MainSandboxPolicy | null {
 	if (
-		!isPolicyRecord(raw) ||
+		!isRecord(raw) ||
 		!isPolicyStringArray(raw.writableRoots) ||
 		!isPolicyStringArray(raw.readOnlyPaths) ||
 		!isPolicyStringArray(raw.absentGitHooks) ||
@@ -324,10 +322,10 @@ export function deserializeMainSandboxPolicy(raw: unknown): MainSandboxPolicy | 
 		typeof raw.network !== "boolean" ||
 		typeof raw.unixSockets !== "string" ||
 		!(UNIX_SOCKET_MODES as ReadonlyArray<string>).includes(raw.unixSockets) ||
-		!isPolicyRecord(raw.secretRoots) ||
+		!isRecord(raw.secretRoots) ||
 		typeof raw.secretRoots.workspace !== "string" ||
 		!isPolicyStringArray(raw.secretRoots.scratchRoots) ||
-		!isPolicyRecord(raw.env) ||
+		!isRecord(raw.env) ||
 		!isPolicyStringArray(raw.env.passEnv) ||
 		!isPolicyStringArray(raw.env.secretNames)
 	) {
@@ -335,7 +333,7 @@ export function deserializeMainSandboxPolicy(raw: unknown): MainSandboxPolicy | 
 	}
 	const { egress: rawEgress, ...rest } = raw;
 	if (rawEgress === undefined) return rest as unknown as MainSandboxPolicy;
-	if (!isPolicyRecord(rawEgress) || typeof rawEgress.denyHint !== "string" || !isPolicyRecord(rawEgress.grants)) {
+	if (!isRecord(rawEgress) || typeof rawEgress.denyHint !== "string" || !isRecord(rawEgress.grants)) {
 		return null;
 	}
 	const { origins, session } = rawEgress.grants;

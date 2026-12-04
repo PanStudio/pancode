@@ -68,36 +68,25 @@ export function readBuildProvenance(): BuildProvenance | null {
 	};
 }
 
+/** What `ps -o args=` and `/proc/<pid>/cmdline` show for a running PanCode, so a build can be verified from outside. */
+export function pancodeProcessTitle(): string {
+	const version = readPancodeVersion();
+	const build = readBuildProvenance();
+	return build === null ? `pancode ${version}` : `pancode ${version}@${build.commit}${build.dirty ? "-dirty" : ""}`;
+}
+
 /**
+ * The version for display: banner, `--version`, doctor and the ACP handshake.
  * `0.6.0-dev (unreleased · 03923cf-dirty)` for a development version, the plain
  * version for everything else. A release build from a tagged commit carries no
  * `-dev`, so it never grows a suffix even though its commit is recorded.
  */
-function describeVersion(version: string, build: BuildProvenance | null = readBuildProvenance()): string {
+export function readPancodeVersionLabel(): string {
+	const version = readPancodeVersion();
 	if (!isDevVersion(version)) return version;
+	const build = readBuildProvenance();
 	const commit = build === null ? " · source" : ` · ${build.commit}${build.dirty ? "-dirty" : ""}`;
 	return `${version} (unreleased${commit})`;
-}
-
-/**
- * `0.8.0-dev@67b3247` (`-dirty` when the tree was), or the plain version when the
- * bundle records no commit: short enough for a process title and a footer.
- */
-function pancodeBuildLabel(
-	version = readPancodeVersion(),
-	build: BuildProvenance | null = readBuildProvenance(),
-): string {
-	return build === null ? version : `${version}@${build.commit}${build.dirty ? "-dirty" : ""}`;
-}
-
-/** What `ps -o args=` and `/proc/<pid>/cmdline` show for a running PanCode, so a build can be verified from outside. */
-export function pancodeProcessTitle(): string {
-	return `pancode ${pancodeBuildLabel()}`;
-}
-
-/** The version for display: banner, `--version`, doctor and the ACP handshake. */
-export function readPancodeVersionLabel(): string {
-	return describeVersion(readPancodeVersion());
 }
 
 /**
