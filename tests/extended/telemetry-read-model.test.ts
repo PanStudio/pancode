@@ -1216,6 +1216,25 @@ test("C-05: an omitted read leaves the cached share a lower bound, and whole-blo
 	strictEqual(report.share?.display, "≥55.5% (1 call unknown)");
 });
 
+test("a cold compaction call counts under verdicts.cold without creating an unattributed break", () => {
+	const nextCall = orderedCalls("cache-compaction-side");
+	const report = cacheReport(
+		sessionOf("cache-compaction-side", [
+			...nextCall({
+				role: "compaction",
+				usage: { input: 4, cacheRead: 0, cacheWrite: 44_051 },
+				cache: {
+					verdict: "cold",
+					rePrefilledTokens: { kind: "unknown", reason: "not-observed" },
+					uncachedPrefillTokens: { kind: "measured", value: 44_055, source: "provider" },
+				},
+			}),
+		]),
+		now,
+	);
+	deepStrictEqual([report.verdicts.cold, report.verdicts.unknown, report.breaks.length], [1, 0, 0]);
+});
+
 test("a cause's re-prefill counts only its breaks, not the calls that fell short of the engine floor", () => {
 	const nextCall = orderedCalls("cache-floor-cause");
 	const call = (cacheRead: number, input: number, verdict: CallSettled["cache"]["verdict"], rePrefilled: number) =>

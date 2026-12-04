@@ -295,7 +295,10 @@ export function observeExternalWorkerRun(
 					const attemptId = newAttemptId();
 					const charge = observed.coverage === "complete" ? peerCharge(input, reported.pricing) : null;
 					const settlement = callSettlementFromMessage(
-						{ stopReason: "stop", usage: { ...observed.usage, pancodeExternal: { tokenUsage: "provider-reported" } } },
+						{
+							stopReason: observed.coverage === "complete" ? "stop" : "aborted",
+							usage: { ...observed.usage, pancodeExternal: { tokenUsage: "provider-reported" } },
+						},
 						"none",
 					);
 					telemetryHub().emit(

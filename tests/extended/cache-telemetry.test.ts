@@ -211,6 +211,37 @@ test("warm appends with rePrefilled inside the cache-break band classify as hot"
 	strictEqual(backendCacheVerdict(15_000, 30_000, 0, null, "sent", 12_000), "partial");
 });
 
+test("callSettlementFromMessage computes verdict on measured usage and keeps omitted usage unknown", () => {
+	const workerMeasured = callSettlementFromMessage(
+		{ role: "assistant", stopReason: "stop", usage: { input: 2_361, cacheRead: 4_106, cacheWrite: 2_401 } },
+		"free",
+	);
+	strictEqual(workerMeasured.cache.verdict, "partial");
+	const compactionCold = callSettlementFromMessage(
+		{ role: "assistant", stopReason: "stop", usage: { input: 4, cacheRead: 0, cacheWrite: 44_051 } },
+		"free",
+	);
+	strictEqual(compactionCold.cache.verdict, "cold");
+	const readOmitted = callSettlementFromMessage(
+		{
+			role: "assistant",
+			stopReason: "stop",
+			usage: { input: 2_361, cacheRead: 0, cacheWrite: 0, cacheReadField: "omitted" },
+		},
+		"free",
+	);
+	strictEqual(readOmitted.cache.verdict, "unknown");
+	const writeOmitted = callSettlementFromMessage(
+		{
+			role: "assistant",
+			stopReason: "stop",
+			usage: { input: 2_361, cacheRead: 4_106, cacheWrite: 0, cacheWriteField: "omitted" },
+		},
+		"free",
+	);
+	strictEqual(writeOmitted.cache.verdict, "unknown");
+});
+
 test("an omitted cache read leaves the shortfall unknown and is never a break (#434)", () => {
 	const omitted = buildCacheCallObservation({ input: 10_000, cacheRead: null, cacheWrite: 0 }, baseline, [], 60_000);
 	strictEqual(omitted.shortfallTokens, null);

@@ -227,7 +227,7 @@ The Codex backend reuses its cache at input-item granularity, so a changed leadi
 
 ### What each call records
 
-Every main-loop call's `call.settled` record carries a cache block, computed at settle from the request as sent and the usage the provider reported ([cache-physics.ts](../../src/domains/telemetry/cache-physics.ts), [turn-runtime.ts](../../src/session-control/turn-runtime.ts)). Side calls, worker calls and System One calls record an unknown verdict and an unknown re-prefill and bill, so a session with side calls reads its re-prefill and bill totals as lower bounds. In research mode each attempt also journals `prompt.prefix_captured`: the request's prefix as one SHA-256 commitment per system section, tool set and message, so a break can be placed on the block that moved ([prefix-blocks.ts](../../src/session-control/prefix-blocks.ts)).
+Every main-loop call's `call.settled` record carries a cache block, computed at settle from the request as sent and the usage the provider reported ([cache-physics.ts](../../src/domains/telemetry/cache-physics.ts), [turn-runtime.ts](../../src/session-control/turn-runtime.ts)). Side calls, worker calls and System One calls classify `verdict` from their measured usage when reported, while leaving re-prefill and bill unknown (they carry no main-loop prefix baseline), so a session with side calls reads its re-prefill and bill totals as lower bounds and never counts them as breaks on unknown re-prefill. In research mode each attempt also journals `prompt.prefix_captured`: the request's prefix as one SHA-256 commitment per system section, tool set and message, so a break can be placed on the block that moved ([prefix-blocks.ts](../../src/session-control/prefix-blocks.ts)).
 
 | Fact | Meaning |
 | --- | --- |

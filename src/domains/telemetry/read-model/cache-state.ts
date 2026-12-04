@@ -24,7 +24,11 @@ export function isBreak(attempt: Attempt): boolean {
 			known(settled.usage?.cacheRead) ?? (prompt !== null && uncached !== null ? Math.max(0, prompt - uncached) : 0);
 		return cacheBreakLoss(re.value, served + re.value);
 	}
-	return re.kind === "unknown" && (settled.cache.verdict === "cold" || settled.cache.verdict === "partial");
+	return (
+		re.kind === "unknown" &&
+		(attempt.ctx === null || attempt.ctx.agent.role === "main") &&
+		(settled.cache.verdict === "cold" || settled.cache.verdict === "partial")
+	);
 }
 
 export function coldKeys(attempt: Attempt): string[] {
