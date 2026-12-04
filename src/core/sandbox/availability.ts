@@ -17,6 +17,15 @@ import type {
 } from "./types.js";
 
 const PROBE_TIMEOUT_MS = 5000;
+const APPARMOR_RESTRICT_USERNS_PATH = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+
+function apparmorRestrictsUnprivilegedUserns(): boolean {
+	try {
+		return readFileSync(APPARMOR_RESTRICT_USERNS_PATH, "utf8").trim() === "1";
+	} catch {
+		return false;
+	}
+}
 
 let cached: SandboxAvailability | null = null;
 let cachedNetIsolation: string | null | undefined;
@@ -260,11 +269,15 @@ function bwrapVerdict(bwrap: string): Detected {
 				timedOut: true,
 			};
 		}
-		// EPERM is policy, not a broken install: bwrap's own line (often
-		// `pivot_root: Operation not permitted` in a container) does not say so.
-		const cause = /Operation not permitted/u.test(failure)
-			? " (the kernel or an enclosing container forbids the namespaces or mounts bubblewrap needs)"
-			: "";
+		// EPERM/EACCES is policy, not a broken install: bwrap's own line (often
+		// `pivot_root: Operation not permitted` in a container, or `setting up uid map:
+		// Permission denied` under Ubuntu 24.04 AppArmor userns restrictions) does not say so.
+		const cause =
+			apparmorRestrictsUnprivilegedUserns() && /Permission denied|Operation not permitted/u.test(failure)
+				? ` (AppArmor restricts unprivileged user namespaces; add an AppArmor profile granting userns to ${bwrap}, e.g. \`profile bwrap ${bwrap} flags=(unconfined) { userns, }\`, and load it with \`apparmor_parser -r\`)`
+				: /Operation not permitted/u.test(failure)
+					? " (the kernel or an enclosing container forbids the namespaces or mounts bubblewrap needs)"
+					: "";
 		return {
 			availability: {
 				available: false,
@@ -315,7 +328,7 @@ function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: s
 		if (!("path" in found)) {
 			const reason =
 				found.skipped.length === 0
-					? "bubblewrap (bwrap) is not installed"
+					? "bubblewrap (bwrap) is not installed; install it with your package manager (e.g. `apt install bubblewrap`)"
 					: `no trusted bubblewrap (bwrap): ${found.skipped.join("; ")}`;
 			return { availability: { available: false, backend: null, executable: null, reason }, timedOut: false };
 		}

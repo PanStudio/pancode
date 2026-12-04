@@ -7,7 +7,7 @@ import { INTERNAL_GIT_BASE_OPTIONS } from "../../core/internal-git.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { shellQuote } from "../../core/shell-quote.js";
+import { shellJoin, shellQuote } from "../../core/shell-quote.js";
 import { buildSshArgs, type SshNodeEndpoint } from "./transport.js";
 
 export interface FleetProjectVerification {
@@ -101,6 +101,34 @@ export async function verifyFleetProject(
 				kind: "independent",
 				head,
 				reason: "matching clean checkout; mutations require an isolated task worktree and SSH return",
+			};
+		}
+		const remoteHead =
+			lines
+				.filter((line) => line.startsWith("head="))
+				.at(-1)
+				?.slice("head=".length) ?? "";
+		if (
+			head &&
+			roots?.exitCode === 0 &&
+			roots.stdout.trim().length > 0 &&
+			remote.exitCode === 0 &&
+			/^[0-9a-f]{7,64}$/iu.test(remoteHead) &&
+			remoteHead !== head &&
+			lines.includes(`roots=${identity}`) &&
+			lines.includes("clean=yes")
+		) {
+			const pull = shellJoin(["git", "-C", root, "pull", "--ff-only"]);
+			const localNote =
+				status?.exitCode === 0
+					? status.stdout.trim() === ""
+						? ""
+						: " (local tree also has uncommitted changes)"
+					: " (local working tree status could not be verified)";
+			return {
+				kind: "unverified",
+				head,
+				reason: `project files are not verified: remote checkout is clean at commit ${remoteHead.slice(0, 8)}, local is at ${head.slice(0, 8)}${localNote}; run \`${pull}\` on the node`,
 			};
 		}
 		return {

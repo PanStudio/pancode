@@ -18,6 +18,7 @@ import { readPancodeVersion } from "../../core/package-root.js";
 import { REDECLARED_CONNECTION_FIX_LEAD } from "../../core/project-connection-urls.js";
 import { formatSettingsIssues } from "../../core/settings-issues.js";
 import { repairSettingsCoercions, type SettingsRepairResult } from "../../core/settings-repair.js";
+import { shellJoin } from "../../core/shell-quote.js";
 import { pancodeDirLayoutProblems, removablePancodeRootProblem, resolvePancodeDirs } from "../../core/xdg.js";
 import { type MemoryStoreRepair, repairMemoryStore } from "../memory/index.js";
 import { openAuthStorage } from "../providers/auth/index.js";
@@ -604,19 +605,23 @@ export function withDoctorCommand(finding: DoctorFinding): DoctorFinding {
 	)
 		return finding;
 	const name = finding.name;
-	const command = /^(?:settings|credentials|repair|state metadata|.* dir$|installation files)/.test(name)
-		? "pancode doctor --fix"
-		: /^(?:chat|connection |model |tools |cache |system one.*engine)/.test(name)
-			? "pancode configure"
-			: name.startsWith("interop")
-				? "pancode configure --interop"
-				: name.startsWith("harness")
-					? "pancode agents validate"
-					: name.startsWith("GUI")
-						? "pancode gui background status"
-						: /^(?:install method|engine runtime|node version)/.test(name)
-							? "pancode upgrade"
-							: "pancode config inspect --json";
+	const fleetNodeId = name.startsWith("fleet node ") ? name.slice("fleet node ".length).trim() : "";
+	const command =
+		fleetNodeId.length > 0 && !fleetNodeId.startsWith("-")
+			? shellJoin(["pancode", "fleet", "nodes", "setup", fleetNodeId])
+			: /^(?:settings|credentials|repair|state metadata|.* dir$|installation files)/.test(name)
+				? "pancode doctor --fix"
+				: /^(?:chat|connection |model |tools |cache |system one.*engine)/.test(name)
+					? "pancode configure"
+					: name.startsWith("interop")
+						? "pancode configure --interop"
+						: name.startsWith("harness")
+							? "pancode agents validate"
+							: name.startsWith("GUI")
+								? "pancode gui background status"
+								: /^(?:install method|engine runtime|node version)/.test(name)
+									? "pancode upgrade"
+									: "pancode config inspect --json";
 	// A detail that ends its sentence loses the period, so the join never reads `.; next:`.
 	return { ...finding, detail: `${finding.detail.replace(/\.$/u, "")}; next: \`${command}\`` };
 }
