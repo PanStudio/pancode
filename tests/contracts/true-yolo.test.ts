@@ -664,6 +664,8 @@ test("the yolo floor blocks every family it names, and only at the operator's yo
 		'B=$TMPDIR/base; rm -rf "$B" 2>/dev/null; mkdir -p "$B"',
 		'cd -- "$TMPDIR" && rm -rf probe-rows',
 		'B=$TMPDIR/a; rm -rf "$B"; B=$TMPDIR/b; rm -rf "$B"',
+		// F4 (2uwy46ekpom8): closed quoted heredoc in scratch setup lets direct mktemp cleanup stay scratch without LLM judge stall.
+		`T=$(mktemp -d) && cp src/core/ordering.ts "$T/ordering.ts" && cat > "$T/check.ts" <<'EOF'\nimport { compareCodepoints as c } from "./ordering.ts";\nconst env = process.env.TMPDIR;\nEOF\nnode "$T/check.ts"; echo "exit=$?"; rm -rf "$T"; git diff --stat`,
 	]) {
 		const decision = engine.evaluate(bash(command), "default", { ...atDefault, snapshots: false });
 		strictEqual(decision.kind, "allow", `${command}: ${decision.reasonCode} ${decision.reasons.join("; ")}`);
@@ -966,6 +968,12 @@ test("the yolo floor blocks every family it names, and only at the operator's yo
 		// Neon round: a locale string bash translates through TEXTDOMAIN names no fixed cd landing or mktemp.
 		`${textDomain}cd $"${temp}/safe" && rm -rf foo`,
 		`${textDomain}D=$($"mktemp" -d "$TMPDIR/a.XXX") && rm -rf "$D"`,
+		// F4 bypasses: unquoted heredoc, unclosed quoted heredoc, deeper path after quoted heredoc, and stdin-mutating builtin stay refused.
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
+		'T=$(mktemp -d) && cat > "$T/check.ts" <<EOF\n${T:=/etc}\nEOF\nrm -rf "$T"',
+		'T=$(mktemp -d) && cat > "$T/check.ts" <<\'EOF\' && rm -rf "$T"\nhello',
+		'T=$(mktemp -d) && cat > "$T/check.ts" <<\'EOF\'\nhello\nEOF\nrm -rf "$T/sub"',
+		"T=$(mktemp -d); read T <<'EOF'\n/etc\nEOF\nrm -rf \"$T\"",
 	]) {
 		strictEqual(verdict(command), "block/damage-control:delete-outside-workspace", command);
 		strictEqual(verdict(command, "yolo"), "allow/yolo-admitted:damage-control:delete-outside-workspace", command);

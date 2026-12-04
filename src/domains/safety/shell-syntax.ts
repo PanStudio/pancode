@@ -30,6 +30,8 @@ export interface ShellHeredoc {
 	delimiter: string;
 	/** Any quote or backslash in the delimiter word: the body is read as written, with no expansion. */
 	quoted: boolean;
+	/** True when a matching closing delimiter line was seen before end of input. */
+	closed: boolean;
 	stripTabs: boolean;
 	body: string;
 	/** The body's lines and its delimiter line, as offsets into the source. */
@@ -170,18 +172,23 @@ class Parser {
 	private readBody(doc: PendingHeredoc): void {
 		const bodyStart = this.pos;
 		const lines: string[] = [];
+		let closed = false;
 		while (!this.atEnd()) {
 			const newline = this.src.indexOf("\n", this.pos);
 			const lineEnd = newline === -1 ? this.src.length : newline;
 			const raw = this.src.slice(this.pos, lineEnd);
 			const line = doc.stripTabs ? raw.replace(/^\t+/u, "") : raw;
 			this.pos = newline === -1 ? this.src.length : newline + 1;
-			if (line === doc.delimiter) break;
+			if (line === doc.delimiter) {
+				closed = true;
+				break;
+			}
 			lines.push(line);
 		}
 		const heredoc: ShellHeredoc = {
 			delimiter: doc.delimiter,
 			quoted: doc.quoted,
+			closed,
 			stripTabs: doc.stripTabs,
 			body: lines.length === 0 ? "" : `${lines.join("\n")}\n`,
 			bodyStart,
