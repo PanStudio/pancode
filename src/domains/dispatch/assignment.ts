@@ -16,7 +16,7 @@ import {
 import type { DispatchRequest } from "./contract.js";
 import { withAttemptRole } from "./execution-role.js";
 import { type RouteDecisionV1, routeCandidateKey } from "./route-decision.js";
-import type { RunNodeIdentity, RunOutcome, RunResult } from "./types.js";
+import type { RunHostIdentity, RunOutcome, RunResult } from "./types.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "./validation.js";
 
 declare const assignmentIdBrand: unique symbol;
@@ -32,7 +32,7 @@ export interface AttemptRef {
 	runId: string;
 	attempt: number;
 	outcome: RunOutcome;
-	node: RunNodeIdentity | null;
+	host: RunHostIdentity | null;
 	runDigest: string;
 	retryReason: string | null;
 }
@@ -99,7 +99,7 @@ export function applyActiveRouteSelection(req: DispatchRequest, decision: RouteD
 			agentId: candidate.agentId,
 			connection: candidate.connectionId,
 			model: candidate.modelId,
-			node: candidate.nodeId,
+			host: candidate.hostId,
 		}),
 	);
 	const selected: DispatchRequest = {
@@ -109,7 +109,7 @@ export function applyActiveRouteSelection(req: DispatchRequest, decision: RouteD
 		connection: decision.selected.connectionId,
 		model: decision.selected.modelId,
 		workerRuntime: decision.selected.runtimeId,
-		node: decision.selected.nodeId,
+		host: decision.selected.hostId,
 		failover: "approved",
 		allowedCandidates: envelope,
 	};
@@ -233,7 +233,7 @@ export class AssignmentRegistry {
 	recordAttempt(id: AssignmentId, attempt: AttemptRef): void {
 		const assignment = this.#require(id);
 		if (assignment.attempts.some((entry) => entry.runId === attempt.runId)) return;
-		assignment.attempts.push({ ...attempt, node: attempt.node ? { ...attempt.node } : null });
+		assignment.attempts.push({ ...attempt, host: attempt.host ? { ...attempt.host } : null });
 	}
 
 	/** Mark cancellation immediately so retry scheduling observes it. */
@@ -303,7 +303,7 @@ export class AssignmentRegistry {
 			},
 			attempts: assignment.attempts.map((attempt) => ({
 				...attempt,
-				node: attempt.node ? { ...attempt.node } : null,
+				host: attempt.host ? { ...attempt.host } : null,
 			})),
 			status: assignment.status,
 			terminalReceipt: assignment.terminalReceipt,

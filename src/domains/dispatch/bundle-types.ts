@@ -35,7 +35,7 @@ import type { AbortReason, DispatchPreparationOptions, DispatchRequest } from ".
 import type { WorkerEnvelope } from "./envelope.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import type { RetryDecision } from "./failure-classification.js";
-import type { FleetNodeSandbox } from "./fleet-preflight.js";
+import type { FleetHostSandbox } from "./fleet-preflight.js";
 import type { HeartbeatSpec, HeartbeatStamp, HeartbeatStatus } from "./heartbeat.js";
 import type { RunRole } from "./obligation.js";
 import type { DispatchPathScope } from "./path-scope.js";
@@ -45,10 +45,10 @@ import type { RouteObserver } from "./route-observer.js";
 import type {
 	DispatchRequestOrigin,
 	RunBriefingProvenance,
+	RunHostIdentity,
+	RunHostReroute,
 	RunKind,
 	RunLineage,
-	RunNodeIdentity,
-	RunNodeReroute,
 	RunPersonaOverride,
 	RunPhaseMarks,
 	RunPipelineProvenance,
@@ -105,8 +105,8 @@ export interface ActiveRun {
 	task: string;
 	budget?: RunToolBudgetEnvelope;
 	cwd: string;
-	/** Fleet node this run was placed on; null when no placement resolved it. */
-	node: RunNodeIdentity | null;
+	/** Fleet host this run was placed on; null when no placement resolved it. */
+	host: RunHostIdentity | null;
 	aborted: boolean;
 	/** Non-operator abort cause (e.g. a dispatch timeout); null for operator cancels. */
 	abortDetail: string | null;
@@ -149,18 +149,18 @@ export interface ActiveRun {
 export interface PendingCapacityAdmission {
 	identity: DispatchRunIdentity & { requestOrigin: DispatchRequestOrigin };
 	timing: RunPhaseMarks;
-	node: RunNodeIdentity | null;
+	host: RunHostIdentity | null;
 }
 
 /** One resolved fleet placement: where the worker runs and how to launch it there. */
-export interface DispatchNodePlacement {
-	node: RunNodeIdentity;
+export interface DispatchHostPlacement {
+	host: RunHostIdentity;
 	/** Transport launch; absent for local placements, which use the bundle's spawnWorker. */
 	spawn?: (spec: WorkerSpec, opts?: WorkerSpawnOptions) => SpawnedWorker;
 	/** Failover hops that preceded this placement, oldest first. */
-	reroutes?: ReadonlyArray<RunNodeReroute>;
-	/** An SSH node's recorded OS sandbox, null when it has none; absent for local placement. */
-	sandbox?: FleetNodeSandbox | null;
+	reroutes?: ReadonlyArray<RunHostReroute>;
+	/** An SSH host's recorded OS sandbox, null when it has none; absent for local placement. */
+	sandbox?: FleetHostSandbox | null;
 }
 
 export interface DispatchBundleOptions {
@@ -168,10 +168,10 @@ export interface DispatchBundleOptions {
 	/** `--no-mcp`: a worker of this run is offered no MCP capability or MCP skill, whatever its recipe names. */
 	noMcp?: boolean;
 	spawnWorker?: (spec: WorkerSpec, opts?: WorkerSpawnOptions) => SpawnedWorker;
-	/** Resolve the attested node and transport before capacity admission; absent means local. */
-	resolveNode?: (req: DispatchRequest) => DispatchNodePlacement | null;
-	/** Side-effect-free companion to resolveNode, primarily for alternate fleet backends and deterministic tests. */
-	previewNode?: (req: DispatchRequest) => FleetPlacementPreview;
+	/** Resolve the attested host and transport before capacity admission; absent means local. */
+	resolveHost?: (req: DispatchRequest) => DispatchHostPlacement | null;
+	/** Side-effect-free companion to resolveHost, primarily for alternate fleet backends and deterministic tests. */
+	previewHost?: (req: DispatchRequest) => FleetPlacementPreview;
 	startAcpDelegationRun?: (input: AcpDelegationRunInput) => AcpDelegationRunHandle;
 	heartbeatSpec?: HeartbeatSpec;
 	heartbeatIntervalMs?: number;
@@ -294,7 +294,7 @@ export interface ProbeClaim {
 /** The next route a refused retry moves to, given the routes refused so far, or null when none is left. */
 export type NextRetryRoute = (
 	refused: ReadonlyArray<{ connection: string; model: string }>,
-) => { connection: string; model: string; agentId?: string; node?: string } | null;
+) => { connection: string; model: string; agentId?: string; host?: string } | null;
 
 export type PeerPromptComposition = Pick<
 	DispatchLifecycleStage,

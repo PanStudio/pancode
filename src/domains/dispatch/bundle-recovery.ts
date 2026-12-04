@@ -56,19 +56,19 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			});
 			// Reap any abandoned remote SSH workers whose orchestrator died before settling them (219b).
 			if (recovery.remoteOrphans.length > 0) {
-				let configuredNodes: ReturnType<typeof readSettings>["fleet"]["nodes"] = [];
+				let configuredHosts: ReturnType<typeof readSettings>["fleet"]["hosts"] = [];
 				try {
-					configuredNodes = (options?.getSettings?.() ?? readSettings()).fleet.nodes;
+					configuredHosts = (options?.getSettings?.() ?? readSettings()).fleet.hosts;
 				} catch {
 					// Unreadable settings skips remote orphan reaping rather than failing boot.
 				}
 				const queue = recovery.remoteOrphans.flatMap((orphan) => {
-					const node = configuredNodes.find((entry) => entry.id === orphan.nodeId);
-					return node ? [{ node, orphan }] : [];
+					const host = configuredHosts.find((entry) => entry.id === orphan.hostId);
+					return host ? [{ host, orphan }] : [];
 				});
 				const runNext = async (): Promise<void> => {
 					for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-						const err = await reapRemoteOrphan(next.node, next.orphan);
+						const err = await reapRemoteOrphan(next.host, next.orphan);
 						if (err !== null) reportDispatchDiagnostic(`reap remote orphan ${next.orphan.runId}`, new Error(err));
 					}
 				};

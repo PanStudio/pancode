@@ -15,7 +15,7 @@ import {
 	attemptEventIdentity,
 	budgetExemptRoute,
 	fleetBoardFields,
-	LOCAL_RUN_NODE,
+	LOCAL_RUN_HOST,
 	rootOriginFields,
 	routeMoveFields,
 	runProvenanceFields,
@@ -25,7 +25,7 @@ import { connectionToolCapability } from "./connection-resolution.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { startDispatchEventPump } from "./event-pump.js";
 import { withAttemptRole } from "./execution-role.js";
-import { nodeComponentRemedyEvent } from "./failure-classification.js";
+import { hostComponentRemedyEvent } from "./failure-classification.js";
 import { runLedgerProjection } from "./path-scope.js";
 import { publishedLineage } from "./run-finish.js";
 import { malformedWorkerStdoutLineCount } from "./run-outcome-detail.js";
@@ -111,7 +111,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		});
 		if (req.record === true)
 			runRegistryRef.update(envelope.id, {
-				recording: recordingJournal.start(envelope.id, placement?.node ?? LOCAL_RUN_NODE),
+				recording: recordingJournal.start(envelope.id, placement?.host ?? LOCAL_RUN_HOST),
 			});
 		attempt.runIdForPermissionAudit = envelope.id;
 		if (grantAttempt !== undefined)
@@ -134,7 +134,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 				role: lifecycle.runRole,
 				run: envelope.id,
 				...(queuedAs === envelope.id ? {} : { alias: queuedAs }),
-				node: placed.id,
+				host: placed.id,
 				route: { connection: lifecycle.connection.connection.id, model: lifecycle.connection.wireModelId },
 				capabilities,
 				...(req.candidateWorktree !== undefined || req.taskWorktree?.runId === envelope.id ? { worktree: true } : {}),
@@ -179,7 +179,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			pid: worker.pid,
 			lineage: publishedLineage(attempt.lineage, hostRun),
 			identity,
-			node: attempt.node,
+			host: attempt.host,
 			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
 			...runProvenanceFields(req, lifecycle),
 			...(heartbeatAt ? { heartbeatAt: rt.heartbeat.heartbeatIso(heartbeatAt) } : {}),
@@ -196,7 +196,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		// A failed write leaves the row dirty for the terminal persist (#428).
 		runningRowPersisted = rt.runs.persistLedgerInBackground(runRegistryRef, envelope.id);
 
-		// Fleet-visibility facts for the board: node placement, gate role,
+		// Fleet-visibility facts for the board: host placement, gate role,
 		// reroute lineage depth, and the model context window for the
 		// per-worker meter. All optional so consumers degrade to local/plain.
 		const fleetIdentity = {
@@ -333,8 +333,8 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		task: req.task,
 		budget: lifecycle.budgetEnvelope,
 		cwd: lifecycle.cwd,
-		// Preserve null when no fleet node was placed so no-fleet retries never record fromNode:"local".
-		node: placement?.node !== undefined ? attempt.node : null,
+		// Preserve null when no fleet host was placed so no-fleet retries never record fromHost:"local".
+		host: placement?.host !== undefined ? attempt.host : null,
 		aborted: false,
 		abortDetail: null,
 		abortCause: null,
@@ -387,10 +387,10 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 				? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
 				: {}),
 			onEvent: (workerEvent) => {
-				// A node worker words its missing-component remedy for its own machine.
+				// A host worker words its missing-component remedy for its own machine.
 				const event =
-					placement?.node && placement.node.kind !== "local"
-						? nodeComponentRemedyEvent(workerEvent, placement.node.id)
+					placement?.host && placement.host.kind !== "local"
+						? hostComponentRemedyEvent(workerEvent, placement.host.id)
 						: workerEvent;
 				context.bus.emit("run.progressed", {
 					...attemptEventIdentity(envelope.id, req, lifecycle),
