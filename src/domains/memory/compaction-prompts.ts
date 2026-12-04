@@ -19,7 +19,7 @@ export const COMPACTION_SYSTEM_PROMPT = [
 ].join(" ");
 
 const DELIVERABLE_EVIDENCE_RULE =
-	'Keep compact per-item facts for pending deliverables or replies from recalls and prior checkpoints (never cite replaced notes); cut narration before constraints, decisions, or checks. Full-read markers keep no facts; note needed gaps and narrow recovery, not "no re-read".';
+	'Keep compact per-item facts within room from fresh tool results, recalls, and prior checkpoints (not replaced notes); cut narration before constraints, decisions, or pending verification. Full-read markers keep no facts; note needed gaps and narrow recovery, not "no re-read".';
 
 export const COMPACTION_USER_PROMPT_TEMPLATE = `The messages above are a conversation to summarize. Create a structured context checkpoint another LLM will use to continue the work.
 
