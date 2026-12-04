@@ -5,7 +5,7 @@
  *
  * A routing decision selects an admissible execution system, not a difficulty
  * label for a prompt. The selectable object is the whole tuple of agent,
- * connection, model, runtime, node, and operational composition, and the operator
+ * connection, model, runtime, host, and operational composition, and the operator
  * chooses the operating point on the cost-quality-latency frontier by naming a
  * posture.
  *
@@ -57,7 +57,7 @@ function routeCorrelationFacts(candidate: RouteCandidate): RouteCorrelationFacts
 		connectionId: candidate.connectionId,
 		wireModelId: candidate.modelId,
 		runtimeId: candidate.runtimeId,
-		nodeId: candidate.nodeId,
+		hostId: candidate.hostId,
 	};
 }
 
@@ -74,7 +74,7 @@ export interface RouteCandidate {
 	connectionId: string;
 	modelId: string;
 	runtimeId: string;
-	nodeId: string;
+	hostId: string;
 	thinkingLevel?: string;
 	toolSignature: string;
 	promptCompositionHash: string;
@@ -137,7 +137,7 @@ function decisionRouteCandidate(value: unknown): value is RouteCandidate {
 		"connectionId",
 		"modelId",
 		"runtimeId",
-		"nodeId",
+		"hostId",
 		"toolSignature",
 		"promptCompositionHash",
 		"endpointIdentityHash",
@@ -409,7 +409,7 @@ export interface RouteDecisionInput {
  * keys are the same route for the purpose of accumulating quality evidence.
  *
  * Editing the session prompt or an unrelated settings key must not restart the
- * evidence count for an unchanged agent, model, runtime, and node. Measured on
+ * evidence count for an unchanged agent, model, runtime, and host. Measured on
  * real history, prompt-composition edits alone sharded 28 observations into
  * buckets no larger than four, which no posture floor can ever clear.
  */
@@ -421,7 +421,7 @@ export function routeCapabilityKey(candidate: RouteCandidate): string {
 		candidate.connectionId,
 		candidate.modelId,
 		candidate.runtimeId,
-		candidate.nodeId,
+		candidate.hostId,
 		candidate.thinkingLevel ?? "",
 	].join("\u0000");
 }
@@ -485,7 +485,7 @@ export function routeCandidateKey(candidate: RouteCandidate): string {
 		candidate.connectionId,
 		candidate.modelId,
 		candidate.runtimeId,
-		candidate.nodeId,
+		candidate.hostId,
 		candidate.thinkingLevel ?? "",
 		candidate.toolSignature,
 		candidate.promptCompositionHash,
@@ -505,7 +505,7 @@ export interface RouteIdentityInput {
 	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
-	nodeId: string;
+	hostId: string;
 	thinkingLevel: string | null;
 	toolSignature: string;
 	endpointIdentityHash: string;
@@ -552,7 +552,7 @@ export function toRouteCandidate(identity: RouteIdentityInput, role: RouteRoleIn
 		connectionId: identity.connectionId,
 		modelId: identity.wireModelId,
 		runtimeId: identity.runtimeId,
-		nodeId: identity.nodeId,
+		hostId: identity.hostId,
 		...(identity.thinkingLevel !== null ? { thinkingLevel: identity.thinkingLevel } : {}),
 		toolSignature: identity.toolSignature,
 		promptCompositionHash: promptCompositionIdentity(identity, role),
@@ -648,7 +648,7 @@ function routeDecisionHash(input: RouteDecisionInput): string {
 					input.independenceSubject.connectionId,
 					input.independenceSubject.wireModelId,
 					input.independenceSubject.runtimeId,
-					input.independenceSubject.nodeId,
+					input.independenceSubject.hostId,
 				];
 	return sha256Hex(
 		JSON.stringify([

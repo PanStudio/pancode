@@ -22,7 +22,7 @@ export interface RoutingIntent {
 export interface RoutingPins {
 	connection?: string;
 	model?: string;
-	node?: string;
+	host?: string;
 }
 
 export type RoutingIntentResult = { ok: true; intent: RoutingIntent } | { ok: false; errors: ReadonlyArray<string> };
@@ -66,13 +66,13 @@ export function parseRoutingIntent(value: unknown, pins: RoutingPins = {}): Rout
 	if (value !== undefined && !isRecord(value)) return { ok: false, errors: ["routing must be an object"] };
 	const input = value === undefined ? {} : value;
 	for (const key of Object.keys(input)) if (!KEYS.has(key)) errors.push(`routing unknown key: ${key}`);
-	const pinned = pins.connection !== undefined || pins.model !== undefined || pins.node !== undefined;
+	const pinned = pins.connection !== undefined || pins.model !== undefined || pins.host !== undefined;
 	const posture = input.posture ?? (pinned ? "manual" : "balanced");
 	if (typeof posture !== "string" || !POSTURES.has(posture as RoutingPosture)) {
 		errors.push("routing.posture must be one of: manual|quality|balanced|latency|economy");
 	}
 	if (pinned && posture !== "manual")
-		errors.push("exact connection, model, or node pins require routing.posture manual");
+		errors.push("exact connection, model, or host pins require routing.posture manual");
 	const positive = (key: "maxCostUsd" | "deadlineMs"): number | null => {
 		const candidate = input[key];
 		if (candidate === undefined) return null;
@@ -146,7 +146,7 @@ export function routingIntentRejection(input: {
 	if (intent.minimumQuality !== null && input.qualityLowerBound < intent.minimumQuality) return "minimum-quality";
 	if (intent.maxCostUsd !== null && input.costUpperBoundUsd > intent.maxCostUsd) return "max-cost";
 	if (intent.deadlineMs !== null && input.endToEndUpperBoundMs > intent.deadlineMs) return "deadline";
-	if (intent.locality === "local-only" && input.candidate.nodeId !== "local") return "local-only";
+	if (intent.locality === "local-only" && input.candidate.hostId !== "local") return "local-only";
 	if (intent.requiredCapabilities.some((capability) => !input.capabilities.includes(capability))) {
 		return "required-capabilities";
 	}
@@ -189,7 +189,7 @@ function safeIdentity(candidate: RouteCandidate): RouteCandidate {
 		connectionId: safe(candidate.connectionId),
 		modelId: safe(candidate.modelId),
 		runtimeId: safe(candidate.runtimeId),
-		nodeId: safe(candidate.nodeId),
+		hostId: safe(candidate.hostId),
 		...(candidate.thinkingLevel !== undefined ? { thinkingLevel: safe(candidate.thinkingLevel) } : {}),
 		toolSignature: safe(candidate.toolSignature),
 		promptCompositionHash: safe(candidate.promptCompositionHash),

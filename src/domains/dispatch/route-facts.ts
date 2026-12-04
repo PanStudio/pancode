@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Node-connection route facts and their admission evaluation.
+ * Host-connection route facts and their admission evaluation.
  *
- * A fact is always scoped to the node it was observed from. A `localhost`
- * endpoint means a different machine on every node, so an orchestrator-local
- * probe can never stand in for a fact about a remote node: `evaluateRouteFacts`
- * looks up the exact node-connection tuple and refuses when the store has no fact
+ * A fact is always scoped to the host it was observed from. A `localhost`
+ * endpoint means a different machine on every host, so an orchestrator-local
+ * probe can never stand in for a fact about a remote host: `evaluateRouteFacts`
+ * looks up the exact host-connection tuple and refuses when the store has no fact
  * for it.
  *
  * Truth here has three states, not two. `false` is a proven negative, `true` a
@@ -18,16 +18,16 @@
 /** Explicit tri-state. Unknown is never coerced toward either verdict. */
 export type FactState = "true" | "false" | "unknown";
 
-/** Facts one node observed about one connection endpoint. */
-export interface NodeConnectionFact {
-	nodeId: string;
+/** Facts one host observed about one connection endpoint. */
+export interface HostConnectionFact {
+	hostId: string;
 	connectionId: string;
-	/** The endpoint answered from this node. */
+	/** The endpoint answered from this host. */
 	reachable: FactState;
 	/** Successful listing access is distinct from a server answering HTTP. */
 	authentication?: FactState;
 	httpStatus?: number | null;
-	/** The node's runtime can speak this connection's API family. */
+	/** The host's runtime can speak this connection's API family. */
 	runtimeCompatible: FactState;
 	/** The requested wire model is servable by this endpoint. */
 	modelAvailable: FactState;
@@ -40,9 +40,9 @@ export interface NodeConnectionFact {
 	probeDurationMs: number;
 }
 
-/** Bounded resource facts a node attested, in the same tri-state discipline. */
-export interface NodeResourceFact {
-	nodeId: string;
+/** Bounded resource facts a host attested, in the same tri-state discipline. */
+export interface HostResourceFact {
+	hostId: string;
 	labels: ReadonlyArray<string>;
 	cpuCount: number | null;
 	totalMemoryBytes: number | null;
@@ -51,9 +51,9 @@ export interface NodeResourceFact {
 	observedAt: string;
 }
 
-/** What a route demands of the node-connection tuple it wants to run on. */
+/** What a route demands of the host-connection tuple it wants to run on. */
 export interface RouteFactRequirement {
-	nodeId: string;
+	hostId: string;
 	connectionId: string;
 	wireModelId: string | null;
 	endpointIdentityHash: string;
@@ -86,13 +86,13 @@ export interface RouteFactEvaluationOptions {
 }
 
 /**
- * Evaluate one node-connection tuple against a route's hard requirements. Returns
+ * Evaluate one host-connection tuple against a route's hard requirements. Returns
  * the unmet unknowns alongside the verdict so a shadow decision can report
  * exactly what evidence activation still needs.
  */
 export function evaluateRouteFacts(
-	facts: ReadonlyArray<NodeConnectionFact>,
-	resources: ReadonlyArray<NodeResourceFact>,
+	facts: ReadonlyArray<HostConnectionFact>,
+	resources: ReadonlyArray<HostResourceFact>,
 	requirement: RouteFactRequirement,
 	options?: RouteFactEvaluationOptions,
 ): RouteFactVerdict {
@@ -100,14 +100,14 @@ export function evaluateRouteFacts(
 	const unknowns: string[] = [];
 
 	const fact = facts.find(
-		(entry) => entry.nodeId === requirement.nodeId && entry.connectionId === requirement.connectionId,
+		(entry) => entry.hostId === requirement.hostId && entry.connectionId === requirement.connectionId,
 	);
 	if (!fact) {
 		const unknowns = ["reachable", "runtimeCompatible", "modelAvailable"];
 		if (requirement.mode === "shadow") return { ok: true, unknowns };
 		return {
 			ok: false,
-			reason: `no probe fact for connection '${requirement.connectionId}' on node '${requirement.nodeId}'; run 'pancode doctor --fix'`,
+			reason: `no probe fact for connection '${requirement.connectionId}' on host '${requirement.hostId}'; run 'pancode doctor --fix'`,
 			unknowns,
 		};
 	}
@@ -115,7 +115,7 @@ export function evaluateRouteFacts(
 	if (fact.endpointIdentityHash !== requirement.endpointIdentityHash) {
 		return {
 			ok: false,
-			reason: `node '${requirement.nodeId}' endpoint identity for connection '${requirement.connectionId}' does not match settings`,
+			reason: `host '${requirement.hostId}' endpoint identity for connection '${requirement.connectionId}' does not match settings`,
 			unknowns,
 		};
 	}
@@ -131,21 +131,21 @@ export function evaluateRouteFacts(
 		if (state === "false") {
 			return {
 				ok: false,
-				reason: `node '${requirement.nodeId}' proved ${name}=false for connection '${requirement.connectionId}'`,
+				reason: `host '${requirement.hostId}' proved ${name}=false for connection '${requirement.connectionId}'`,
 				unknowns,
 			};
 		}
 		if (state === "unknown" && requirement.mode === "active") {
 			return {
 				ok: false,
-				reason: `node '${requirement.nodeId}' has no ${name} evidence for connection '${requirement.connectionId}'`,
+				reason: `host '${requirement.hostId}' has no ${name} evidence for connection '${requirement.connectionId}'`,
 				unknowns,
 			};
 		}
 		if (!fresh && requirement.mode === "active") {
 			return {
 				ok: false,
-				reason: `node '${requirement.nodeId}' ${name} evidence for connection '${requirement.connectionId}' is stale (probed ${fact.probedAt})`,
+				reason: `host '${requirement.hostId}' ${name} evidence for connection '${requirement.connectionId}' is stale (probed ${fact.probedAt})`,
 				unknowns,
 			};
 		}
@@ -158,12 +158,12 @@ export function evaluateRouteFacts(
 	) {
 		return {
 			ok: false,
-			reason: `node '${requirement.nodeId}' model evidence names '${fact.wireModelId}', not '${requirement.wireModelId}'`,
+			reason: `host '${requirement.hostId}' model evidence names '${fact.wireModelId}', not '${requirement.wireModelId}'`,
 			unknowns,
 		};
 	}
 
-	const resource = resources.find((entry) => entry.nodeId === requirement.nodeId);
+	const resource = resources.find((entry) => entry.hostId === requirement.hostId);
 	const resourceChecks: Array<[string, number | null, number | null | undefined]> = [
 		["gpuCount", requirement.requireGpuCount, resource?.gpuCount],
 		["vramBytes", requirement.requireVramBytes, resource?.vramBytes],
@@ -174,7 +174,7 @@ export function evaluateRouteFacts(
 			if (required !== null && requirement.mode === "active") {
 				return {
 					ok: false,
-					reason: `node '${requirement.nodeId}' reports unknown ${name}; a declared fit requirement cannot be satisfied by unknown`,
+					reason: `host '${requirement.hostId}' reports unknown ${name}; a declared fit requirement cannot be satisfied by unknown`,
 					unknowns,
 				};
 			}
@@ -183,7 +183,7 @@ export function evaluateRouteFacts(
 		if (required !== null && observed < required) {
 			return {
 				ok: false,
-				reason: `node '${requirement.nodeId}' ${name} ${observed} is below the declared requirement ${required}`,
+				reason: `host '${requirement.hostId}' ${name} ${observed} is below the declared requirement ${required}`,
 				unknowns,
 			};
 		}

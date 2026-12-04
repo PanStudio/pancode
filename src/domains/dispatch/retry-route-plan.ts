@@ -117,7 +117,7 @@ export function routeAroundCoolingConnection(
 		connection: next.connection,
 		model: next.model,
 		failover: mode,
-		...(mode === "approved" ? { node: next.node } : {}),
+		...(mode === "approved" ? { host: next.host } : {}),
 		routeMove: {
 			fromConnectionId: resolved.connectionId,
 			fromModelId: resolved.wireModelId,
@@ -127,7 +127,7 @@ export function routeAroundCoolingConnection(
 					: `one probe run is testing ${resolved.connectionId} after ${failureClassWords(cooling.reason)}`,
 		},
 	};
-	if (rerouted.plannedNode !== undefined && rerouted.plannedNode.id !== next.node) delete rerouted.plannedNode;
+	if (rerouted.plannedHost !== undefined && rerouted.plannedHost.id !== next.host) delete rerouted.plannedHost;
 	return rerouted;
 }
 
@@ -183,7 +183,7 @@ export function eligibleAlternateRoute(
 			agentId: req.agentId,
 			connection: route.connectionId,
 			model: route.modelId,
-			node: req.node ?? "local",
+			host: req.host ?? "local",
 		};
 		if (allowed !== undefined && !allowed(candidate)) {
 			return { candidate, unavailable: "route is outside the approved failover envelope" };
@@ -253,7 +253,7 @@ export function eligibleAlternateRoute(
  * recorded before admission stamped the tuple, lets that default move the
  * one retry to the first eligible route with a different wire model on any
  * connection. A model the caller named is a pin too, though only a connection or
- * node pin turns the request's failover to none; a route the domain moved
+ * host pin turns the request's failover to none; a route the domain moved
  * around a cooling connection is not. An approved plan moves only inside its
  * envelope, in envelope order. Requests bound via `workerProfile` or
  * `fleet.agentProfiles` stay on their bound profile rather than switching models.
@@ -290,7 +290,7 @@ export function planObligationRetry(
 	if ((mode === "none" && run.req.routeFree !== true) || callerPin) {
 		return unmet(`the route is explicitly pinned to ${failedRoute}`);
 	}
-	const node = run.node?.id ?? "local";
+	const host = run.host?.id ?? "local";
 	if (mode === "approved") {
 		let candidates: DispatchFailoverCandidate[] = [];
 		try {
@@ -305,7 +305,7 @@ export function planObligationRetry(
 	}
 	if (profileBinding !== null) {
 		return {
-			routes: [{ agentId: run.agentId, connection: run.connectionId, model: run.wireModelId, node }],
+			routes: [{ agentId: run.agentId, connection: run.connectionId, model: run.wireModelId, host }],
 			otherModelFallThrough: false,
 		};
 	}
@@ -319,7 +319,7 @@ export function planObligationRetry(
 	);
 	return route !== null
 		? {
-				routes: [{ agentId: route.agentId, connection: route.connection, model: route.model, node }],
+				routes: [{ agentId: route.agentId, connection: route.connection, model: route.model, host }],
 				otherModelFallThrough: true,
 			}
 		: unmet(`there is no other eligible model (${failedRoute} left it unmet)`);
@@ -371,7 +371,7 @@ export function planOverflowRetry(
 			settlementDetail: `context overflow not retried because the context window of ${failedRoute} is unknown`,
 		};
 	}
-	const node = run.node?.id ?? "local";
+	const host = run.host?.id ?? "local";
 	const envelope = run.req.allowedCandidates ?? [];
 	const route = eligibleAlternateRoute(
 		{ agents, getEffectiveSettings, providers, connectionCooldownReason },
@@ -379,7 +379,7 @@ export function planOverflowRetry(
 		run.req,
 		failedWindow,
 		mode === "approved"
-			? (candidate) => envelope.some((entry) => recovery.sameFailoverCandidate(entry, { ...candidate, node }))
+			? (candidate) => envelope.some((entry) => recovery.sameFailoverCandidate(entry, { ...candidate, host }))
 			: undefined,
 	);
 	if (route === null) {
@@ -388,7 +388,7 @@ export function planOverflowRetry(
 		};
 	}
 	return {
-		route: { agentId: route.agentId, connection: route.connection, model: route.model, node },
+		route: { agentId: route.agentId, connection: route.connection, model: route.model, host },
 		reason: `${CONTEXT_OVERFLOW_RETRY}: ${failedWindow} -> ${route.contextWindow} on ${route.connection}/${route.model}`,
 	};
 }
