@@ -91,8 +91,9 @@ export function createContinuation(scope: AgentBuildScope) {
 				messages: [...scope.localRuntime.agent.state.messages],
 				tools: [...scope.localRuntime.agent.state.tools],
 			};
-			if (!restored && update !== undefined) return tail ? { ...update, context: messages } : update;
-			return contextChanged || restored || tail ? { context: messages } : undefined;
+			const folded = update !== undefined && !handoffChanged && !continued && !requirementChanged ? { folded: true } : {};
+			if (!restored && update !== undefined) return { ...(tail ? { ...update, context: messages } : update), ...folded };
+			return contextChanged || restored || tail ? { context: messages, ...folded } : undefined;
 		} finally {
 			scope.stallSuspendDepth -= 1;
 			scope.lastActivityAt = performance.now();

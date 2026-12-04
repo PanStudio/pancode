@@ -440,22 +440,28 @@ async function runTurns(
 	let context = initialContext;
 	let lastTurn: AgentTurnContext | undefined;
 	let explicitContinuation = false;
+	let fromToolBatch = false;
 	// The operator may have typed while the run was being set up.
 	let pending = await config.steering();
 	for (;;) {
 		let moreToolCalls = true;
 		while (moreToolCalls || pending.length > 0) {
 			let prepared: AgentMessage[] = [];
+			let folded = false;
 			if (lastTurn) {
 				const update = await config.prepareNextTurn?.(lastTurn);
 				if (update) {
 					context = update.context ?? context;
 					prepared = update.messages ?? [];
+					folded = update.folded === true;
 				}
 				// Preparing can take long (a compaction). Pick up steering queued meanwhile.
 				pending.push(...(await config.steering()));
 				await emit({ type: "turn_start" });
 			}
+			// Request-bound provenance: only a confirmed post-tool-batch fold with a previously accepted request
+			// and no pending operator input at the final poll opts a full Copilot reseed out of PRU billing.
+			const nonBillableReseed = fromToolBatch && folded && pending.length === 0 && prepared.length === 0;
 			for (const message of declareToolChanges(context, [...prepared, ...pending])) {
 				await emit({ type: "message_start", message });
 				await emit({ type: "message_end", message });
@@ -463,7 +469,8 @@ async function runTurns(
 				newMessages.push(message);
 			}
 			pending = [];
-			const message = await streamAssistantResponse(context, config, signal, emit, stream);
+			fromToolBatch = false;
+			const message = await streamAssistantResponse(context, config, signal, emit, stream, nonBillableReseed);
 			newMessages.push(message);
 			if (message.stopReason === "error" || message.stopReason === "aborted") {
 				lastTurn = { message, toolResults: [], context, newMessages };
@@ -498,7 +505,9 @@ async function runTurns(
 			explicitContinuation = decision?.action === "continue";
 			pending = await config.steering();
 			if (moreToolCalls || pending.length > 0) explicitContinuation = false;
+			fromToolBatch = moreToolCalls && toolResults.length > 0;
 		}
+		fromToolBatch = false;
 		const followUps = await config.followUps();
 		if (followUps.length > 0) {
 			explicitContinuation = false;
@@ -572,6 +581,7 @@ async function streamAssistantResponse(
 	signal: AbortSignal,
 	emit: Emit,
 	stream: StreamFn,
+	nonBillableReseed = false,
 ): Promise<AssistantMessage> {
 	let messages = context.messages;
 	if (config.transformContext) messages = await config.transformContext(messages, signal);
@@ -582,6 +592,7 @@ async function streamAssistantResponse(
 		...config.request,
 		...(config.reasoning !== undefined ? { reasoning: config.reasoning } : {}),
 		...(apiKey !== undefined ? { apiKey } : {}),
+		...(nonBillableReseed ? { pancodeCopilotBillable: false } : {}),
 		identity: pancodeClientIdentity(),
 		signal,
 	});
