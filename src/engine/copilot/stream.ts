@@ -38,7 +38,7 @@ import type { EngineRegisteredApiProvider } from "../api-registry.js";
 import type { PinnedPromptPrefix } from "../apis/anthropic-system-split.js";
 import type { AgentMessage } from "../types.js";
 import { holdCopilotClient } from "./client.js";
-import { type Conversation, readMetrics, stepShare } from "./stream/conversation.js";
+import { type Conversation, settleMetrics } from "./stream/conversation.js";
 import { bindCopilotKeepalive, clearDisabledCopilotKeepalive } from "./stream/keepalive.js";
 import {
 	CopilotOpenCanceled,
@@ -297,18 +297,7 @@ async function runStep(
 			if (active.activeStep === finished) active.activeStep = null;
 			active.retire(finished);
 		};
-		step.settle = async (finished) => {
-			const reading = await readMetrics(active);
-			const newest = reading !== null && reading.seq === active.metricsSeq;
-			const own = finished.usageComplete;
-			const premiumRequests = stepShare(active.boundaries.premiumRequests, reading?.premium ?? null, own, newest);
-			const nanoAiu = stepShare(active.boundaries.nanoAiu, reading?.nano ?? null, own, newest);
-			if (reading === null) {
-				active.boundaries.premiumRequests.valid = false;
-				active.boundaries.nanoAiu.valid = false;
-			}
-			return { premiumRequests, nanoAiu };
-		};
+		step.settle = (finished) => settleMetrics(active, finished.usageComplete);
 		const declared = new Set(tools.map((tool) => tool.name));
 		step.onFinish = ({ stop, toolCallIds, toolNames }) => {
 			active.busy = false;

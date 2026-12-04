@@ -236,7 +236,11 @@ export class Conversation {
 			if (event.type === "session.idle") resolveIdle?.();
 		});
 		try {
-			const aborted = await completedWithin(Promise.all([this.session.abort(), idle]), DISPOSE_RPC_TIMEOUT_MS);
+			const aborted = await completedWithin(
+				Promise.all([this.session.abort(), idle]).then(() => true),
+				DISPOSE_RPC_TIMEOUT_MS,
+				false,
+			);
 			if (!aborted || this.disposed) return false;
 			this.delivered.clear();
 			return true;
@@ -266,8 +270,8 @@ export class Conversation {
 		const sessionId = this.session.sessionId;
 		// An idle or closed session has nothing to abort, and an exited runtime took it with it. A runtime that is alive
 		// but never answers must not keep the hold, or a one-shot command would never exit.
-		await completedWithin(this.session.abort(), DISPOSE_RPC_TIMEOUT_MS);
-		await completedWithin(this.session.disconnect(), DISPOSE_RPC_TIMEOUT_MS);
+		await completedWithin(this.session.abort(), DISPOSE_RPC_TIMEOUT_MS, undefined);
+		await completedWithin(this.session.disconnect(), DISPOSE_RPC_TIMEOUT_MS, undefined);
 		// The runtime wrote this session's records only through PanCode's sessionFs, so removing them is the delete;
 		// the SDK's deleteSession looks in COPILOT_HOME and finds nothing there. A resumable conversation keeps them
 		// for the next process that continues its PanCode session (bt-10).
@@ -285,67 +289,61 @@ export class Conversation {
 /** How long dispose and terminal-turn close wait on each session RPC before releasing the runtime anyway. */
 const DISPOSE_RPC_TIMEOUT_MS = 3_000;
 
-function completedWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
-	let timer: NodeJS.Timeout | undefined;
-	const expired = new Promise<boolean>((resolve) => {
-		timer = setTimeout(() => resolve(false), ms);
-		timer.unref();
+export function completedWithin<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expired = new Promise<T>((resolve) => {
+		timer = setTimeout(() => resolve(fallback), ms);
+		timer.unref?.();
 	});
-	return Promise.race([
-		work.then(
-			() => true,
-			() => false,
-		),
-		expired,
-	]).finally(() => clearTimeout(timer));
+	return Promise.race([work.catch(() => fallback), expired]).finally(() => clearTimeout(timer));
 }
 
-/** The runtime's totals, read once per step; null when it does not answer in time. Never retried. */
-export async function readMetrics(
-	conversation: Conversation,
-): Promise<{ seq: number; premium: number | null; nano: number | null } | null> {
-	conversation.metricsSeq += 1;
-	const seq = conversation.metricsSeq;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const late = new Promise<null>((resolve) => {
-		timer = setTimeout(() => resolve(null), SETTLE_METRICS_MS);
-	});
-	try {
-		const metrics = await Promise.race([conversation.session.rpc.usage.getMetrics().catch(() => null), late]);
-		if (metrics === null) return null;
-		const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
-		return { seq, premium: number(metrics.totalPremiumRequestCost), nano: number(metrics.totalNanoAiu) };
-	} finally {
-		clearTimeout(timer);
-	}
+export function nonNegativeFinite(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** The runtime's cumulative totals for one SDK session; null when it does not answer in time. Never retried. */
+export async function readSessionMetrics(
+	session: CopilotSession,
+): Promise<{ premium: number | null; nano: number | null } | null> {
+	const metrics = await completedWithin(session.rpc.usage.getMetrics(), SETTLE_METRICS_MS, null);
+	if (metrics === null) return null;
+	return {
+		premium: nonNegativeFinite(metrics.totalPremiumRequestCost) ?? null,
+		nano: nonNegativeFinite(metrics.totalNanoAiu) ?? null,
+	};
 }
 
 /**
- * A step's share of one cumulative total: the growth since the last boundary, when that boundary is valid and
- * this step's own usage is complete. The reading becomes the next boundary only when it is the newest one taken;
- * a quantity the reading omits, a failed reading or a late one leaves its boundary invalid.
+ * Read the runtime's totals once and advance each cumulative boundary when this reading is still the newest.
+ * With `own`, returns the step's share since the last valid boundary; with `own = false`, establishes the first
+ * boundary without attributing prior growth. A failed or partial reading leaves its boundary invalid.
  */
-export function stepShare(
-	boundary: MetricsBoundary,
-	reading: number | null,
+export async function settleMetrics(
+	conversation: Conversation,
 	own: boolean,
-	newest: boolean,
-): number | null {
-	if (!newest) return null;
+): Promise<{ premiumRequests: number | null; nanoAiu: number | null }> {
+	const seq = ++conversation.metricsSeq;
+	const reading = await readSessionMetrics(conversation.session);
 	if (reading === null) {
-		boundary.valid = false;
-		return null;
+		conversation.boundaries.premiumRequests.valid = false;
+		conversation.boundaries.nanoAiu.valid = false;
+		return { premiumRequests: null, nanoAiu: null };
 	}
-	const share = boundary.valid && own && reading >= boundary.value ? reading - boundary.value : null;
-	boundary.value = reading;
-	boundary.valid = true;
-	return share;
-}
-
-/** The first boundary of a new session, read before its first send under the same one-second rule. */
-export async function acquireBoundaries(conversation: Conversation): Promise<void> {
-	const reading = await readMetrics(conversation);
-	const newest = reading !== null && reading.seq === conversation.metricsSeq;
-	stepShare(conversation.boundaries.premiumRequests, reading?.premium ?? null, false, newest);
-	stepShare(conversation.boundaries.nanoAiu, reading?.nano ?? null, false, newest);
+	const newest = seq === conversation.metricsSeq;
+	const share = (boundary: MetricsBoundary, value: number | null): number | null => {
+		if (!newest) return null;
+		if (value === null) {
+			boundary.valid = false;
+			return null;
+		}
+		const delta = boundary.valid && own && value >= boundary.value ? value - boundary.value : null;
+		boundary.value = value;
+		boundary.valid = true;
+		return delta;
+	};
+	return {
+		premiumRequests: share(conversation.boundaries.premiumRequests, reading.premium),
+		nanoAiu: share(conversation.boundaries.nanoAiu, reading.nano),
+	};
 }

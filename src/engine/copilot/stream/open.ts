@@ -21,7 +21,7 @@ import {
 } from "../client.js";
 import { copilotAccountScope } from "../quota.js";
 import { type CopilotConversationRecord, createCopilotSessionFs, removeCopilotSessionRecords } from "../session-fs.js";
-import { acquireBoundaries, type ContextTier, Conversation } from "./conversation.js";
+import { type ContextTier, Conversation, settleMetrics } from "./conversation.js";
 import { hash, toolsSignature } from "./transcript.js";
 
 export type ReasoningEffort = NonNullable<SessionConfig["reasoningEffort"]>;
@@ -194,7 +194,7 @@ export async function openConversationHeld(input: {
 		opened.synced = [...input.resume.synced];
 		for (const id of input.resume.policies) opened.policiesSent.add(id);
 	}
-	await acquireBoundaries(opened);
+	await settleMetrics(opened, false);
 	// Warm the in-memory billing cache from the already-connected runtime when a disk-cached probe skipped listModels.
 	if (cachedCopilotModelBilling(input.model.id) === undefined) void listHeldCopilotModels().catch(() => undefined);
 	return opened;

@@ -11,10 +11,9 @@ import type { CacheKeepaliveReply } from "../../cache-keepalive.js";
 import { zeroUsage } from "../../types.js";
 import { holdCopilotClient } from "../client.js";
 import { cloneCopilotSessionEventsForKeepalive, removeCopilotSessionRecords } from "../session-fs.js";
-import type { Conversation } from "./conversation.js";
+import { type Conversation, completedWithin, nonNegativeFinite, readSessionMetrics } from "./conversation.js";
 import { copilotSessionConfig, copilotTools } from "./open.js";
 
-const KEEPALIVE_METRICS_TIMEOUT_MS = 1_000;
 const KEEPALIVE_RPC_TIMEOUT_MS = 3_000;
 const KEEPALIVE_CALL_TIMEOUT_MS = 30_000;
 
@@ -62,30 +61,6 @@ function errorReply(
 		usage: emptyUsage(),
 		...(disabled ? { copilotKeepaliveDisabled: true } : {}),
 	};
-}
-
-function completedWithin<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const expired = new Promise<T>((resolve) => {
-		timer = setTimeout(() => resolve(fallback), ms);
-		timer.unref?.();
-	});
-	return Promise.race([work.catch(() => fallback), expired]).finally(() => clearTimeout(timer));
-}
-
-async function readCloneMetrics(
-	session: CopilotSession,
-): Promise<{ premium: number | null; nano: number | null } | null> {
-	const metrics = await completedWithin(session.rpc.usage.getMetrics(), KEEPALIVE_METRICS_TIMEOUT_MS, null);
-	if (metrics === null) return null;
-	return {
-		premium: finiteCount(metrics.totalPremiumRequestCost) ?? null,
-		nano: finiteCount(metrics.totalNanoAiu) ?? null,
-	};
-}
-
-function finiteCount(value: unknown): number | undefined {
-	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 export async function replayCopilotCacheKeepalive(
@@ -156,7 +131,7 @@ export async function replayCopilotCacheKeepalive(
 		}
 		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
 
-		const before = await readCloneMetrics(clone);
+		const before = await readSessionMetrics(clone);
 		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
 		if (before?.premium == null) {
 			disableSession(key, "could not verify premium request baseline before keepalive refresh");
@@ -185,10 +160,10 @@ export async function replayCopilotCacheKeepalive(
 		const unsubscribe = clone.on((event: SessionEvent) => {
 			if ((event as { agentId?: string }).agentId) return;
 			if (event.type === "assistant.usage" && !event.data.parentToolCallId) {
-				const inputTokens = finiteCount(event.data.inputTokens);
-				const outTokens = finiteCount(event.data.outputTokens);
-				const cacheRead = finiteCount(event.data.cacheReadTokens);
-				const cacheWrite = finiteCount(event.data.cacheWriteTokens);
+				const inputTokens = nonNegativeFinite(event.data.inputTokens);
+				const outTokens = nonNegativeFinite(event.data.outputTokens);
+				const cacheRead = nonNegativeFinite(event.data.cacheReadTokens);
+				const cacheWrite = nonNegativeFinite(event.data.cacheWriteTokens);
 				if (inputTokens !== undefined) usage.input += Math.max(0, inputTokens - (cacheRead ?? 0) - (cacheWrite ?? 0));
 				usage.output += outTokens ?? 0;
 				usage.cacheRead += cacheRead ?? 0;
@@ -200,12 +175,12 @@ export async function replayCopilotCacheKeepalive(
 				if (cacheRead !== undefined) fieldReports.cacheRead += 1;
 				if (cacheWrite !== undefined) fieldReports.cacheWrite += 1;
 				if (inputTokens !== undefined && outTokens !== undefined) fieldReports.totalTokens += 1;
-				const reasoning = finiteCount(event.data.reasoningTokens);
+				const reasoning = nonNegativeFinite(event.data.reasoningTokens);
 				if (reasoning !== undefined) {
 					reasoningReports += 1;
 					reasoningSum += reasoning;
 				}
-				const nano = finiteCount(event.data.copilotUsage?.totalNanoAiu);
+				const nano = nonNegativeFinite(event.data.copilotUsage?.totalNanoAiu);
 				if (nano !== undefined) {
 					nanoReports += 1;
 					nanoSum += nano;
@@ -239,7 +214,7 @@ export async function replayCopilotCacheKeepalive(
 			unsubscribe();
 		}
 
-		const after = await readCloneMetrics(clone);
+		const after = await readSessionMetrics(clone);
 		const delta = (from: number | null, to: number | null | undefined): number | null =>
 			from !== null && to != null && to >= from ? to - from : null;
 		const premiumDelta = delta(before.premium, after?.premium);
