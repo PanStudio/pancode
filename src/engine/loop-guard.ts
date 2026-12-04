@@ -47,6 +47,9 @@ export { stripDeadToolCallMarkup };
 
 const LOOP_GUARD_REGISTRATION_ID = "guard.loop";
 
+/** Total identical calls admitted on one armed operator-repeat turn; the fourth still blocks. */
+const OPERATOR_REPEAT_MAX_ATTEMPTS = 3;
+
 /**
  * Loop blocks tolerated per user turn before the turn is interrupted. Combined
  * with the detector's identical-call threshold, a runaway turn is bounded to a
@@ -214,6 +217,12 @@ interface LoopGuardRegistration extends MiddlewareHookRegistration {
 	turnMeter(settledSinceSubmit: number, fallbackBudget: number): { toolCalls: number; budget: number };
 	/** The turn's parent-workspace mutation epoch, which the registry's denial memory keys on. */
 	mutationEpoch(turnId: string): number;
+	/**
+	 * Arm or clear the one live operator-authored turn that asked for an extra
+	 * identical attempt (three total; the fourth blocks). Cleared on turn
+	 * settlement, cancel, or session reset; workers never call this.
+	 */
+	setOperatorRepeatTurn(turnId: string | null): void;
 }
 
 export function createLoopGuardRegistration(options: CreateLoopGuardRegistrationOptions): LoopGuardRegistration {
@@ -235,6 +244,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 	const lockout = createLoopGuardLockout(options, INTERACTIVE_LOOP_BLOCK_BUDGET, evidence.priorFailure);
 	const readCoverage = createLoopGuardReadCoverage(options, lockout);
 	clearReadCoverage = readCoverage.clearReadCoverage;
+	let operatorRepeatTurnId: string | null = null;
 	let count = 0;
 
 	return {
@@ -246,6 +256,9 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 		callCount: () => count,
 		turnMeter: turnBudget.turnMeter,
 		mutationEpoch: evidence.mutationEpoch,
+		setOperatorRepeatTurn: (turnId) => {
+			operatorRepeatTurnId = turnId;
+		},
 		evaluate(hookInput): ReadonlyArray<MiddlewareEffect> {
 			if (hookInput.hook === "on_compaction") {
 				// A fold removed results whose lines coverage counts as shown, so a
@@ -445,7 +458,9 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 					input.metadata?.toolIdempotent === false
 				);
 				const verdict = repeatCandidate ? options.safety.observeLoop(repeatKey, now) : null;
-				if (verdict?.looping === true) {
+				const operatorRepeatArmed =
+					operatorRepeatTurnId !== null && input.turnId !== undefined && input.turnId === operatorRepeatTurnId;
+				if (verdict?.looping === true && (!operatorRepeatArmed || verdict.count > OPERATOR_REPEAT_MAX_ATTEMPTS)) {
 					const tool = input.toolName ?? "unknown";
 					const priorSuccesses = evidence.priorSuccessCount(fingerprint);
 					return lockout.blockAsLoop(

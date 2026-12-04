@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
+import { operatorRequestsCommandRepeat } from "../../core/operator-repeat.js";
+import { requestProse } from "../../core/request-prose.js";
 import type { ChatLoop, ChatSubmitOptions } from "../chat-loop.js";
 import type { ChatLoopSubmitState } from "../turn-state.js";
 import { isWorkerShareNote } from "../worker-share.js";
@@ -94,6 +96,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 
 		owner = new AbortController();
 		loop.submitOwner?.abort();
+		deps.loopGuard?.setOperatorRepeatTurn(null);
 		loop.submitOwner = owner;
 		if (options.flushQueue === true) queues.flushOnNextPrompt();
 		// A continuation or a machine turn is PanCode's own and no message anyone sent.
@@ -187,6 +190,18 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 				committed;
 			// Capture the turn id stamped onto parked calls when this run begins, before assistant entries advance state.lastTurnId.
 			const startTurnId = userTurnId ?? state.lastTurnId;
+			// Strip fenced examples and any framed <file>/<stdin> tail so piped or pasted payloads cannot arm the guard.
+			const operatorRepeatText =
+				typedWords === null || options.constraints?.mode === "answer"
+					? null
+					: requestProse(typedWords.split(/<file\b|<stdin>/iu)[0] ?? "");
+			const armOperatorRepeat =
+				admissionCurrent() &&
+				loop.submitOwner === owner &&
+				userTurnId !== null &&
+				operatorRepeatText !== null &&
+				operatorRequestsCommandRepeat(operatorRepeatText);
+			if (loop.submitOwner === owner) deps.loopGuard?.setOperatorRepeatTurn(armOperatorRepeat ? userTurnId : null);
 			try {
 				await runSubmittedTurn(loop, state, turn, {
 					options,
@@ -198,6 +213,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 					images,
 				});
 			} finally {
+				if (loop.submitOwner === owner) deps.loopGuard?.setOperatorRepeatTurn(null);
 				const superseded = await settleSubmittedTurn(loop, state, turn, {
 					options,
 					owner,

@@ -827,6 +827,10 @@ export interface CreateChatLoopDeps {
 		replace(state: ProtectedArtifactState): void;
 		markDegraded(reason: string): void;
 	};
+	/** Live-turn operator repeat allowance on the orchestrator's loop guard; workers never wire this. */
+	loopGuard?: {
+		setOperatorRepeatTurn(turnId: string | null): void;
+	};
 	/**
 	 * Shared event bus. When wired, `cancel()` emits `turn.aborted` with
 	 * `source: "stream_cancel"`, journaled in the session for every
@@ -1361,6 +1365,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		dispose(): void {
 			loop.disposed = true;
 			loop.submitOwner?.abort();
+			deps.loopGuard?.setOperatorRepeatTurn(null);
 			loop.pendingPreTurnRead?.abort();
 			loop.machineHostDisposed = true;
 			sessionResetListeners.clear();

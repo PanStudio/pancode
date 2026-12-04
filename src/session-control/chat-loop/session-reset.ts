@@ -89,6 +89,7 @@ export function createChatLoopSessionReset(
 			// The turn the reset cut off never reaches its turn_end hook: what its requests carried settles with it now.
 			outcomeCollector.closeSession();
 			middlewareToolChoice.reset();
+			deps.loopGuard?.setOperatorRepeatTurn(null);
 			state.lastTurnId = leafTurnId;
 			state.lastRunSnapshot = null;
 			// In place before the context resets, so it republishes on the history of the leaf arrived at.
