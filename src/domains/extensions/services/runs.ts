@@ -39,7 +39,7 @@ export interface ExtensionRunCeilings {
 	commands?: true;
 }
 
-export interface ExtensionRunPlace {
+interface ExtensionRunPlace {
 	cwd: string;
 	workspaceRoot: string;
 	/** The env allowlist read at this place, for a place whose settings are its own (`{ path }`). */

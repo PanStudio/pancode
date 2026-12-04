@@ -231,7 +231,7 @@ function providedResources(value: unknown, name: string, diagnostics: string[]):
  * project and `--catalog` indexes keep today's looser rules, and their tier is
  * never honoured because trust follows the origin there.
  */
-export type HubIndexMode = "bundled" | "remote" | "operator";
+type HubIndexMode = "bundled" | "remote" | "operator";
 
 /** Licences a `verified` row may carry. */
 export const HUB_VERIFIED_LICENSES: ReadonlySet<string> = new Set([
@@ -319,7 +319,7 @@ function hubRowProblems(item: Record<string, unknown>, mode: HubIndexMode): stri
 	return problems;
 }
 
-export interface HubCatalogReadOptions {
+interface HubCatalogReadOptions {
 	mode?: HubIndexMode;
 	/** Where a relative sourceUrl resolves; defaults to the index file's directory. */
 	packsRoot?: string;

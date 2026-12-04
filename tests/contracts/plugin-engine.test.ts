@@ -37,7 +37,6 @@ import {
 	recordPluginEgressPresetsAdded,
 	reloadPluginResources,
 	removePlugin,
-	updatePlugin,
 } from "../../src/domains/plugins/index.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -304,7 +303,7 @@ describe("agent plugin engine", () => {
 		rewriteManifest(root, (manifest) => {
 			manifest.version = "1.1.0";
 		});
-		strictEqual(updatePlugin("research-kit", { cwd: project }).plugin?.version, "1.1.0");
+		strictEqual(installPlugin(root, { cwd: project, force: true }).plugin?.version, "1.1.0");
 		const installed = listInstalledPlugins(project)[0];
 		ok(installed);
 		writeFileSync(join(installed.rootPath, "notes.txt"), "operator edits");
@@ -335,7 +334,7 @@ describe("agent plugin engine", () => {
 		rewriteManifest(root, (manifest) => {
 			manifest.version = "1.1.0";
 		});
-		const result = updatePlugin("research-kit", { cwd: project });
+		const result = installPlugin(root, { cwd: project, force: true });
 		strictEqual(result.plugin?.version, "1.1.0");
 		strictEqual(result.plugin?.enabled, false);
 		deepStrictEqual(enabledPluginResourceRoots("skills", project), []);
@@ -418,7 +417,7 @@ describe("agent plugin engine", () => {
 		rewriteManifest(validRoot, (manifest) => {
 			manifest.version = "1.1.0";
 		});
-		strictEqual(updatePlugin("research-kit", { cwd: project }).plugin?.version, "1.1.0");
+		strictEqual(installPlugin(validRoot, { cwd: project, force: true }).plugin?.version, "1.1.0");
 		deepStrictEqual(readPluginInstallRecord("research-kit", { cwd: project, scope: "user" })?.egressPresetsAdded, [
 			"pypi",
 		]);

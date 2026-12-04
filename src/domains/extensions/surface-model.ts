@@ -13,7 +13,7 @@ import type {
 import type { ExtensionWorkspaceDeclaration, OutputOrigin } from "@pancode/sdk/pack";
 
 /** What one api 2 extension last asked the host to keep on screen. */
-export interface ExtensionSurfaceEntry {
+interface ExtensionSurfaceEntry {
 	/** Bumps on every change to this entry; renderers key their caches on it. */
 	readonly version: number;
 	readonly status?: ExtensionStatus;
@@ -48,7 +48,7 @@ export type ExtensionSurfaceEvent =
 	| { kind: "workspace"; previous: ActiveExtensionWorkspace | null; active: ActiveExtensionWorkspace | null };
 
 /** `null` means only persistent state changed. */
-export type ExtensionSurfaceListener = (event: ExtensionSurfaceEvent | null) => void;
+type ExtensionSurfaceListener = (event: ExtensionSurfaceEvent | null) => void;
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 const REGIONS: ReadonlyArray<WorkspaceRegion> = ["header", "board", "rail", "footer"];

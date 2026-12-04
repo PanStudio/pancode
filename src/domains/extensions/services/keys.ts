@@ -30,7 +30,7 @@ export interface ExtensionKeyBinding {
 	label: string;
 }
 
-export interface ExtensionKeyRefusal {
+interface ExtensionKeyRefusal {
 	extensionId: string;
 	key: string;
 	reason: string;

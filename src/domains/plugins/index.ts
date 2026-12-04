@@ -11,7 +11,6 @@ export {
 export { passDerived, withPluginDiscoveryPass } from "./discovery-pass.js";
 export {
 	clipAtWord,
-	HUB_PLUGIN_BACKED_KINDS,
 	type HubAuditState,
 	type HubCategory,
 	type HubComponentKind,
@@ -26,7 +25,6 @@ export {
 } from "./hub-types.js";
 export { pluginContentDigest } from "./integrity.js";
 export { pluginDataDir } from "./paths.js";
-export { pluginPromptNames } from "./prompt-names.js";
 export {
 	clearPluginSnapshots,
 	committedPluginResourceRoots,
@@ -54,7 +52,6 @@ export {
 	recordPluginEgressPresetsAdded,
 	removePlugin,
 	repairPluginInstallRecords,
-	updatePlugin,
 	withPluginScopeLock,
 } from "./state.js";
 export type {
@@ -70,5 +67,4 @@ export type {
 	PluginResourceKind,
 	PluginScope,
 	PluginSnapshot,
-	PluginState,
 } from "./types.js";

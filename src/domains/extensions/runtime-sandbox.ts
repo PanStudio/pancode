@@ -63,7 +63,7 @@ export interface ExtensionSandboxReport {
 	reason?: string;
 }
 
-export interface ExtensionLaunchRoots {
+interface ExtensionLaunchRoots {
 	workspace: string;
 	/** The private package copy; its parent is the per-runtime temporary directory. */
 	packageCopy: string;
@@ -77,7 +77,7 @@ export interface ExtensionLaunchRoots {
 	grants?: ReadonlyArray<ResolvedPathGrant>;
 }
 
-export interface ExtensionLaunch {
+interface ExtensionLaunch {
 	file: string;
 	args: string[];
 	report: ExtensionSandboxReport;

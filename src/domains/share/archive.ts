@@ -31,9 +31,9 @@ import { installExtension } from "../extensions/state.js";
 import type { ExtensionScope } from "../extensions/types.js";
 
 export type ShareScope = "project" | "user";
-export type ShareEntryType = "project-context" | "prompt" | "skill" | "agent" | "playbook" | "settings" | "extension";
+type ShareEntryType = "project-context" | "prompt" | "skill" | "agent" | "playbook" | "settings" | "extension";
 
-export interface ShareArchiveFile {
+interface ShareArchiveFile {
 	type: ShareEntryType;
 	scope: ShareScope;
 	archivePath: string;
@@ -53,7 +53,7 @@ export interface ShareArchiveManifestFile {
 	size: number;
 }
 
-export interface ShareArchiveManifest {
+interface ShareArchiveManifest {
 	format: "pancode.share.v1";
 	pancodeVersion: string;
 	createdAt: string;
@@ -92,7 +92,7 @@ export interface ShareImportOptions {
 	force?: boolean;
 }
 
-export interface ShareImportAction {
+interface ShareImportAction {
 	action: "write" | "overwrite" | "skip" | "settings";
 	type: ShareEntryType;
 	scope: ShareScope;
@@ -106,7 +106,7 @@ export interface ShareImportPlan {
 	recovery?: ShareImportRecovery;
 }
 
-export interface ShareImportRecovery {
+interface ShareImportRecovery {
 	written: string[];
 	backups: string[];
 	failed?: string;

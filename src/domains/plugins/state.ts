@@ -785,36 +785,6 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 	});
 }
 
-export function updatePlugin(id: string, options: PluginInstallOptions = {}): PluginMutationResult {
-	if (!isPluginId(id)) return { diagnostics: [{ type: "error", message: "invalid plugin id" }] };
-	try {
-		const scope = selectedScope(id, options);
-		const installed = readPluginInstallRecord(id, { ...options, scope });
-		if (!installed) throw new Error(`plugin ${id} is not installed`);
-		if (isForeignPluginOrigin(installed.origin))
-			throw new Error("interop packs require a new reviewed adoption; remove the installed copy and adopt it again");
-		const current = listInstalledPlugins(options.cwd ?? process.cwd(), { scope, all: true }).find(
-			(entry) => entry.id === id,
-		);
-		if (!options.force && !current?.valid)
-			throw new Error(
-				`plugin ${id} has changed or unverifiable content; use --force to preserve a recovery copy and replace it`,
-			);
-		if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(installed.source))
-			throw new Error("remote plugin updates must resolve a verified hub catalog source");
-		return installPlugin(installed.source, {
-			...options,
-			scope,
-			force: true,
-			expectedId: id,
-			origin: installed.origin ?? installed.source,
-			publisher: installed.publisher,
-		});
-	} catch (error) {
-		return { diagnostics: [{ type: "error", message: error instanceof Error ? error.message : String(error) }] };
-	}
-}
-
 function setEnabled(id: string, enabled: boolean, options: PluginMutationOptions): PluginMutationResult {
 	if (!isPluginId(id)) return { diagnostics: [{ type: "error", message: "invalid plugin id" }] };
 	const cwd = options.cwd ?? process.cwd();

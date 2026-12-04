@@ -17,7 +17,7 @@ export interface PeerModeCapability {
 	connectionIds?: ReadonlyArray<string>;
 }
 
-export interface PeerModeContext {
+interface PeerModeContext {
 	configuredAcp: boolean;
 	configuredConnections: ReadonlyArray<{ id: string; runtime: string }>;
 	/** null means a static inspector cannot observe the current interactive pane host. */

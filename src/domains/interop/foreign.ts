@@ -24,7 +24,7 @@ import { inventoryText } from "./inventory.js";
 import { type ProjectedResource, projectAgent, projectPrompt, projectSkill, safeName, tree } from "./projection.js";
 
 /** A manifest-bearing vendor plugin. A bare skill has no manifest to normalize and takes its own route. */
-export type ForeignPluginFormat = Exclude<ForeignPackFormat, "portable" | "agent-skill">;
+type ForeignPluginFormat = Exclude<ForeignPackFormat, "portable" | "agent-skill">;
 
 const FOREIGN_MANIFESTS: ReadonlyArray<{ format: ForeignPackFormat; path: string }> = [
 	{ format: "portable", path: "plugin.json" },
@@ -127,7 +127,7 @@ export interface ForeignResourceOutcome {
 	omittedFiles?: string[];
 }
 
-export interface ForeignPluginProjection {
+interface ForeignPluginProjection {
 	format: ForeignPluginFormat;
 	manifestPath: string;
 	id: string;

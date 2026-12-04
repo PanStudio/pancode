@@ -31,7 +31,7 @@ const SLOT = "extension" as const;
 const PANE_ROWS_MAX = 24;
 const TITLE_MAX = 40;
 
-export type ExtensionPaneKey = "tap" | "double";
+type ExtensionPaneKey = "tap" | "double";
 
 export interface ExtensionPaneOwner {
 	extensionId: string;
@@ -45,7 +45,7 @@ export interface ExtensionPaneOwner {
 	confine?: (argv: ReadonlyArray<string>, cwd: string) => { argv: string[]; release: () => void } | { refused: string };
 }
 
-export interface ExtensionPaneOpen {
+interface ExtensionPaneOpen {
 	binary: string;
 	args: string[];
 	env: Record<string, string>;
@@ -72,7 +72,7 @@ export interface ExtensionPaneHost {
 	dispose(): Promise<void>;
 }
 
-export interface ExtensionPaneHostDeps {
+interface ExtensionPaneHostDeps {
 	mux: () => MuxContract | null;
 	/** Press a package action, as a tap or key gate classified it. */
 	press: (extensionId: string, action: { id: string; source: "dock" | "key"; key: ExtensionPaneKey }) => void;

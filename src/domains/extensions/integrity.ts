@@ -16,12 +16,12 @@ import {
 import path from "node:path";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 
-export interface ExtensionContentDigestOptions {
+interface ExtensionContentDigestOptions {
 	/** Root-relative regular files whose exact hashed bytes should be returned. */
 	capture?: ReadonlyArray<string>;
 }
 
-export interface ExtensionContentDigestResult {
+interface ExtensionContentDigestResult {
 	digest: string;
 	captured: ReadonlyMap<string, Buffer>;
 }

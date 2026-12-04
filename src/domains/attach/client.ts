@@ -19,7 +19,7 @@ import {
 	looksLikeSlashCommand,
 } from "./protocol.js";
 
-export interface AttachClientView {
+interface AttachClientView {
 	clientId: string | null;
 	sessionId: string | null;
 	role: AttachRole | null;
@@ -139,7 +139,7 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 	}
 }
 
-export type AttachInput = { command: AttachCommand } | { quit: true } | { problem: string } | { nothing: true };
+type AttachInput = { command: AttachCommand } | { quit: true } | { problem: string } | { nothing: true };
 
 /** What one typed line means for this client. Nothing a client may not send is turned into a command. */
 export function attachInputCommand(line: string, view: AttachClientView): AttachInput {
