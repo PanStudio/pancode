@@ -183,6 +183,8 @@ export function callJournalFolder(callIds?: ReadonlySet<string>, options: FoldOp
 	const seen = new Map<string, TelemetryRecord>();
 	const starts = new Map<string, { agent: TelemetryAgent; started: CallStarted }>();
 	const settlements = new Map<string, CallSettled>();
+	const PURPOSE_CONFLICT = Symbol("purpose-conflict");
+	const purposes = new Map<string, string | undefined | typeof PURPOSE_CONFLICT>();
 	const conflicts = new Set<string>();
 	const references = new Set<string>();
 	const coverage = {
@@ -194,7 +196,8 @@ export function callJournalFolder(callIds?: ReadonlySet<string>, options: FoldOp
 	};
 	const attempt = ({ agent, started }: { agent: TelemetryAgent; started: CallStarted }): FoldedAttempt => {
 		const settled = conflicts.has(started.attemptId) ? null : (settlements.get(started.attemptId) ?? null);
-		const keepalive = !conflicts.has(started.attemptId) && agent.role === "prewarm" && started.purpose === "keepalive";
+		const keepalive =
+			!conflicts.has(started.attemptId) && agent.role === "prewarm" && purposes.get(started.attemptId) === "keepalive";
 		return {
 			agent: keepalive ? { ...agent, role: "keepalive" } : agent,
 			started,
@@ -237,6 +240,8 @@ export function callJournalFolder(callIds?: ReadonlySet<string>, options: FoldOp
 			const data = record.data;
 			if (callIds && !callIds.has(data.callId)) return touched;
 			touched.push(data.attemptId);
+			if (!purposes.has(data.attemptId)) purposes.set(data.attemptId, data.purpose);
+			else if (purposes.get(data.attemptId) !== data.purpose) purposes.set(data.attemptId, PURPOSE_CONFLICT);
 			const started = {
 				agent: record.ctx.agent,
 				started: {
@@ -246,7 +251,6 @@ export function callJournalFolder(callIds?: ReadonlySet<string>, options: FoldOp
 					// A response model is learned at settlement; it is not part of the request identity (#434).
 					connection: { ...data.connection, reportedModel: { kind: "unknown", reason: "not-observed" } },
 					roundKind: data.roundKind,
-					...(data.purpose !== undefined ? { purpose: data.purpose } : {}),
 					toolChoice: data.toolChoice,
 				} satisfies CallStarted,
 			};
