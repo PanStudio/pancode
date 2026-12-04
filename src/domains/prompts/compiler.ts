@@ -1115,7 +1115,7 @@ function estimatePromptTokens(text: string): number {
  * guaranteed stable across every runtime input; stablePrefix measures that
  * exact UTF-8 prefix. Everything through harness-awareness depends only on the
  * install, autonomy and tool surface, so two projects on one install share it
- * as a cache prefix (`PROMPT_SECTION_LAYER`). The whole system prompt precedes
+ * as a cache prefix. The whole system prompt precedes
  * the history, so any byte that moves re-bills every message behind it: memory
  * is frozen per session, a resume included, and later memory changes and
  * path-scoped rules ride the turn reminder (bt-10). Changing a tool surface or
@@ -1153,44 +1153,6 @@ const SESSION_PROMPT_SECTION_ORDER_V2: ReadonlyArray<string> = [
 
 const V2_HEADLESS_APPROVAL =
 	"Nobody is attached to this run: a call that would need approval is denied, so use recognized commands and typed checks and report what could not run.";
-
-/**
- * How long a compiled section's bytes stay unchanged, which decides how much
- * of the prompt a provider's prefix cache can reuse:
- * - pinned: fixed by the install, autonomy level and admitted tool surface;
- *   shared by every session and project on this install.
- * - session: captured once per session (workspace, project handbook, model,
- *   operator profile, the memory frozen at its first compile, unconditional
- *   project rules); stable across that session's turns and its resumes.
- * - turn: may change between turns of one session (the fleet inventory).
- * Anything a turn adds after the system prompt (reminders, skill bodies,
- * gateway results, memory updates, path-scoped project rules) is outside the
- * compiled prompt and has no layer here. An id missing from the table (a
- * future additional fragment) counts as turn, the conservative reading.
- */
-export type PromptSectionLayer = "pinned" | "session" | "turn";
-
-export const PROMPT_SECTION_LAYER: Readonly<Record<string, PromptSectionLayer>> = {
-	identity: "pinned",
-	"operating-contract": "pinned",
-	delegation: "pinned",
-	skills: "pinned",
-	safety: "pinned",
-	"tool-contract": "pinned",
-	"retrieval-hints": "session",
-	"harness-awareness": "session",
-	harness: "pinned",
-	operator: "pinned",
-	"project-context": "session",
-	memory: "session",
-	runtime: "session",
-	"context.workspace-root": "session",
-	"context.pancode-repo-awareness": "session",
-	"context.self-development-skills": "session",
-	"context.catalogs": "session",
-	"context.operator-profile": "session",
-	"context.project-rules": "session",
-};
 
 /**
  * Compile the session system prompt. Identity and the operating contract

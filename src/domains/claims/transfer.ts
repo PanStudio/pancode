@@ -101,7 +101,7 @@ function intactClaim(value: unknown): value is ClaimRecord {
 	return claimRecordId(value as unknown as ClaimRecord) === value.id;
 }
 
-export interface ClaimsImportResult {
+interface ClaimsImportResult {
 	imported: number;
 	/** Already imported here earlier. */
 	repeated: number;

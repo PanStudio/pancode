@@ -28,9 +28,7 @@ async function csvDelimiter(path: string, size: number): Promise<string> {
 	}
 }
 
-export type ProfileOutcome =
-	| { profile: DatasetProfile; bytes: number; note?: string }
-	| { bytes?: number; note: string };
+type ProfileOutcome = { profile: DatasetProfile; bytes: number; note?: string } | { bytes?: number; note: string };
 
 /** An Excel workbook's first sheet, read by the same reader the desktop preview uses; dates stay serial numbers. */
 async function profileWorkbook(path: string, stat: Stats): Promise<ProfileOutcome> {

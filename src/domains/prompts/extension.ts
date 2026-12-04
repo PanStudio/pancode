@@ -497,7 +497,7 @@ export function createPromptsBundle(
 }
 
 /** Fragments plus the provenance of which customization sources actually rendered. */
-export interface CustomizationFragmentsResult {
+interface CustomizationFragmentsResult {
 	fragments: RenderedPromptFragment[];
 	/** Rule ids (posix path under `.pancode/rules`) selected into `fragments`, in load order. */
 	activeRuleIds: string[];

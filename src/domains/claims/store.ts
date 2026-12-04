@@ -1127,7 +1127,7 @@ export async function appendInferred(
 }
 
 /** What a compaction kept, dropped and pruned. */
-export interface ClaimsCompaction {
+interface ClaimsCompaction {
 	path: string;
 	bytesBefore: number;
 	bytesAfter: number;
