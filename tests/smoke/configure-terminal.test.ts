@@ -116,7 +116,7 @@ function seed(home: ReturnType<typeof makeScratchHome>, url: string): string {
 
 describe("smoke/configure on a real terminal", { skip: process.platform === "win32" }, () => {
 	it("quick-connects a fresh home with one model, supports Back, and uses the shipped defaults", async () => {
-		const home = makeScratchHome("pancode-quick-tty-");
+		const home = makeScratchHome("pancode-quick-tty-", { writeSettings: false });
 		const server = createServer((request, response) => {
 			response.setHeader("content-type", "application/json");
 			if (request.url === "/api/version") response.end('{"version":"0.9.0"}');
@@ -174,7 +174,7 @@ describe("smoke/configure on a real terminal", { skip: process.platform === "win
 	});
 
 	it("quick-connects a keyed gateway without inheriting an unrelated key or saving a draft", async () => {
-		const home = makeScratchHome("pancode-quick-gateway-");
+		const home = makeScratchHome("pancode-quick-gateway-", { writeSettings: false });
 		mkdirSync(join(home.dir, "config"), { recursive: true });
 		const credentialsFile = join(home.dir, "config/credentials.yaml");
 		const originalCredentials = stringify({
@@ -259,7 +259,7 @@ describe("smoke/configure on a real terminal", { skip: process.platform === "win
 	});
 
 	it("offers a key for APIs whose model catalog is public", async () => {
-		const home = makeScratchHome("pancode-quick-public-");
+		const home = makeScratchHome("pancode-quick-public-", { writeSettings: false });
 		const server = createServer((request, response) => {
 			response.setHeader("content-type", "application/json");
 			if (request.url === "/v1/models") response.end(JSON.stringify({ data: [{ id: "solo" }] }));
@@ -564,7 +564,7 @@ describe("smoke/configure on a real terminal", { skip: process.platform === "win
 	});
 
 	it("backs out of new-user setup without creating settings or credentials", async () => {
-		const home = makeScratchHome("pancode-configure-tty-");
+		const home = makeScratchHome("pancode-configure-tty-", { writeSettings: false });
 		// A provider key in the developer's environment would be offered first; this walk starts from nothing found.
 		const registry = getRuntimeRegistry();
 		registerBuiltinRuntimes(registry);
@@ -587,7 +587,7 @@ describe("smoke/configure on a real terminal", { skip: process.platform === "win
 	});
 
 	it("a first launch in the home folder sets up a model before the folder question", async () => {
-		const home = makeScratchHome("pancode-first-launch-tty-");
+		const home = makeScratchHome("pancode-first-launch-tty-", { writeSettings: false });
 		const registry = getRuntimeRegistry();
 		registerBuiltinRuntimes(registry);
 		const noKeys = Object.fromEntries(

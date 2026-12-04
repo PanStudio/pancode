@@ -17,7 +17,7 @@ import { resetXdgCache } from "../../src/core/xdg.js";
 import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
 import { readRunJournal } from "./run-journal.js";
-import { dropGeneratedToolEnv, scratchPancodeEnvVars } from "./scratch-env.js";
+import { dropGeneratedToolEnv, scratchPancodeEnvVars, writeOfflineHubIndexSettings } from "./scratch-env.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CLI = join(ROOT, "dist", "cli", "index.js");
@@ -87,6 +87,7 @@ export function initializeScratchHome(root: string): void {
 		Object.assign(process.env, homeEnv);
 		resetXdgCache();
 		initializePancodeHome();
+		writeOfflineHubIndexSettings(join(root, "config"));
 	} finally {
 		for (const [key, value] of previous) {
 			if (value === undefined) Reflect.deleteProperty(process.env, key);
