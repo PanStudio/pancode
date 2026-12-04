@@ -85,7 +85,8 @@ function doingLines(theme: PancodeTheme, row: DispatchBoardRow, width: number, n
 		const failure = completedRunFailure(row);
 		const words =
 			failure === null ? theme.fg("body", "finished") : theme.fg(completedRunMark(failure).token, failure.words);
-		return [cardUnitsLine(theme, "doing", [words], width)];
+		// A run that ended is not doing anything: the same row states how it ended under its own word.
+		return [cardUnitsLine(theme, "ended", [words], width)];
 	}
 	const cell = live ? liveActivityCell(theme, row, undefined, null) : runActivityCell(theme, row, now);
 	const text = cell.text.length > 0 ? cell.text : "starting";
