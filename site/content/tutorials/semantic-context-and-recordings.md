@@ -74,14 +74,14 @@ A changed serving build, model file, projector, or preprocessing recipe needs a 
 ## Record a worker run
 
 ```sh
-pancode run --agent scout --record "Check the experiment on the worker node"
+pancode run --agent scout --record "Check the experiment on the worker host"
 ```
 
-In a session, the dispatch tool accepts `record: true` for a call or a single task, including work placed on an SSH node. PanCode writes a bounded display stream beside the worker's own protocol. It copies a redacted `.cast` into the run's evidence bundle with the run, node, timestamps, byte count, and SHA-256.
+In a session, the dispatch tool accepts `record: true` for a call or a single task, including work placed on an SSH host. PanCode writes a bounded display stream beside the worker's own protocol. It copies a redacted `.cast` into the run's evidence bundle with the run, host, timestamps, byte count, and SHA-256.
 
 A capture error or a partial run is labeled incomplete. The sealed run record, not the recording, decides whether the worker succeeded.
 
-Capture needs no extra program. For playback, `pancode programs install asciinema` installs a checksum-pinned asciinema. `pancode fleet nodes programs install <node> asciinema` previews the same user-level install on a worker node, and `--yes` performs it without sudo. asciinema is GPL-3.0-or-later, and its license and exact source ship with the pinned install.
+Capture needs no extra program. For playback, `pancode programs install asciinema` installs a checksum-pinned asciinema. `pancode fleet hosts programs install <host> asciinema` previews the same user-level install on a worker host, and `--yes` performs it without sudo. asciinema is GPL-3.0-or-later, and its license and exact source ship with the pinned install.
 
 ::: limits
 - Similarity finds candidates. It is not proof of a scientific result or of a worker's success, and run records and memory approval rules stay authoritative.

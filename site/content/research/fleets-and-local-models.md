@@ -15,7 +15,7 @@ The fleet features on this page have shipped. This page has no comparative resul
 
 These are facts about the design at this version. They are not study results.
 
-Compete runs 2 to 4 candidates in scratch worktrees with a read-only judge. A council runs two to five read-only members on the same task, with optional vote or judge synthesis. A review gate adds a read-only reviewer and a bounded revise loop. Workers can be routed per agent or per call, on the local machine or on SSH nodes.
+Compete runs 2 to 4 candidates in scratch worktrees with a read-only judge. A council runs two to five read-only members on the same task, with optional vote or judge synthesis. A review gate adds a read-only reviewer and a bounded revise loop. Workers can be routed per agent or per call, on the local machine or on SSH hosts.
 
 Each council member can run as a named agent, such as `coder` or `architect`, with its own connection, model and thinking level. The council stays read-only whatever the agent. `/poll` asks 2 to 5 participants one question as a one-round vote and shows the distribution; `--models` spreads them across models.
 
@@ -100,7 +100,7 @@ Record for each trial whether the suite passes with the original tests unchanged
 Open a GitHub issue with the model, the hardware, the table, and your sample size.
 :::
 
-Needs: one machine that can run a tool-calling model through a local server. A GPU helps but is not required for a small model. No keys. Extra SSH nodes are optional.
+Needs: one machine that can run a tool-calling model through a local server. A GPU helps but is not required for a small model. No keys. Extra SSH hosts are optional.
 
 ## How to join
 
@@ -109,7 +109,7 @@ Open a GitHub issue on [the repository](https://github.com/PanStudio/pancode/iss
 ::: limits Boundaries
 - One bug in one repository does not generalize, so report it as what it is.
 - Worker slots limit concurrency. They are not an allocation, and a login node is not a compute node.
-- A cloud model sends its input to that provider, including from a remote node.
+- A cloud model sends its input to that provider, including from a remote host.
 :::
 
 ::: next

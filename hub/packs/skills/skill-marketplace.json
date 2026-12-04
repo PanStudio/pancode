@@ -267,7 +267,7 @@
 				"work a PanCode lane brief or spec"
 			],
 			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-dev",
-			"version": "0.7.8",
+			"version": "0.7.9",
 			"audit": "pass",
 			"category": "meta"
 		},

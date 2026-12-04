@@ -1013,7 +1013,7 @@
 					"delay": 150
 				},
 				{
-					"wait": "❯ Add SSH node",
+					"wait": "❯ Add SSH host",
 					"timeout": 10,
 					"pause": 1
 				},

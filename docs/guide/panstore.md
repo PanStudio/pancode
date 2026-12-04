@@ -130,7 +130,7 @@ store:
 
 Each host lists the shared roots in its own `store.roots`; the mount paths may differ, since root ids match them. The primary must be shared as well, because it holds the records and the locks.
 
-A dispatch that grants tags to a worker on an SSH fleet node needs `store.projectId`; without one it is refused at admission, naming the setting. With one, the dispatcher refuses a root that is on a file system local to its host, and sends the worker the project key, the id of each root involved (the primary and the roots holding the granted tags) and each tag's directory relative to its root. Before it runs, the worker checks every name against its own configuration: its checkout must have the same project key, each root id must match exactly one of its roots, and each tag must resolve to the same directory. The grant also names the dispatcher's `store.backend`, and the worker refuses it unless its own is the same, because a `local` and a `shared` host take over locks by different rules. A shared grant also names the project's incarnation in the folder's log, and the worker refuses it when the project has been adopted or recreated since. The first mismatch refuses the grant, so a worker whose store is not the dispatcher's writes nothing.
+A dispatch that grants tags to a worker on an SSH fleet host needs `store.projectId`; without one it is refused at admission, naming the setting. With one, the dispatcher refuses a root that is on a file system local to its host, and sends the worker the project key, the id of each root involved (the primary and the roots holding the granted tags) and each tag's directory relative to its root. Before it runs, the worker checks every name against its own configuration: its checkout must have the same project key, each root id must match exactly one of its roots, and each tag must resolve to the same directory. The grant also names the dispatcher's `store.backend`, and the worker refuses it unless its own is the same, because a `local` and a `shared` host take over locks by different rules. A shared grant also names the project's incarnation in the folder's log, and the worker refuses it when the project has been adopted or recreated since. The first mismatch refuses the grant, so a worker whose store is not the dispatcher's writes nothing.
 
 ## Storing in a shared folder
 
@@ -151,7 +151,7 @@ Locks are leases in the log. The holder renews its lease every 10 seconds. A lea
 
 The folder must be on Linux, on a file system that links atomically: a local one, or NFS mounted with `lookupcache=positive` or `lookupcache=none`, so a host sees a name another host has just created. Anything else is refused as `unavailable` before the first write.
 
-Everything a local store does works on a shared one except the index: `adopt` (one change in the log), `put --link`, tag grants to a worker on an SSH node (whose host also sets `store.backend: shared`) and store references.
+Everything a local store does works on a shared one except the index: `adopt` (one change in the log), `put --link`, tag grants to a worker on an SSH host (which also sets `store.backend: shared`) and store references.
 
 ## Storing in an S3 bucket
 
@@ -184,7 +184,7 @@ An s3 store refuses, naming the limit:
 
 - a single put larger than 5 GiB (one request, no multipart upload);
 - `adopt`, which moves a project directory between local roots;
-- tag grants to a worker on an SSH node, which opens its own host's store;
+- tag grants to a worker on an SSH host, which opens its own store;
 - write store references from an MCP server, which has no local path to write to.
 
 There is no host-local index and no free-space figure; `put --link` copies.
@@ -203,9 +203,9 @@ A dispatched worker reads the store but does not write it, unless its dispatch g
 
 A grant is a permission to write those tags through the store. It does not narrow what else the worker may write, with one exception: in a parallel batch that would otherwise be refused because several writers declare no write roots, each writer that holds a grant and declares no write roots is confined to its granted tags' directories. An S3 grant has no such directories: declare disjoint `intent.write_roots` for parallel writers or dispatch them separately.
 
-A worker on an SSH fleet node opens its own host's store. It can be granted tags only when the project sets `store.projectId` and both hosts mount the store's roots, or its shared folder; see [Sharing a store across hosts](#sharing-a-store-across-hosts).
+A worker on an SSH fleet host opens its own store. It can be granted tags only when the project sets `store.projectId` and both hosts mount the store's roots, or its shared folder; see [Sharing a store across hosts](#sharing-a-store-across-hosts).
 
-To run several granted writers at once on the local node, check the worker limit first. `fleet.concurrency: auto` sizes the local node from free memory, and in a container from the cgroup headroom, so a small container can get one worker. A parallel dispatch reserves all its tasks before any of them starts, so such a node refuses the whole plan and no worker runs (`dispatch: reservation denied: node '<id>' capacity exceeded (3/1)`); a single dispatch past the limit is refused with `capacity reached (1/1)`. Set `fleet.concurrency` to the number of writers you dispatch, for example `3`, when the host has room for them ([Worker limits](fleet-dispatch.md#worker-limits-and-fleetconcurrency-auto)).
+To run several granted writers at once on the local host, check the worker limit first. `fleet.concurrency: auto` sizes the local host from free memory, and in a container from the cgroup headroom, so a small container can get one worker. A parallel dispatch reserves all its tasks before any of them starts, so such a host refuses the whole plan and no worker runs (`dispatch: reservation denied: host '<id>' capacity exceeded (3/1)`); a single dispatch past the limit is refused with `capacity reached (1/1)`. Set `fleet.concurrency` to the number of writers you dispatch, for example `3`, when the host has room for them ([Worker limits](fleet-dispatch.md#worker-limits-and-fleetconcurrency-auto)).
 
 ## MCP servers and store references
 
@@ -219,7 +219,7 @@ Admission judges each reference as the `store` call it stands for, so a referenc
 ## Limits
 
 - The store is exercised on Linux only until its conformance suite runs on the macOS and Windows runners.
-- On a local store, a root on a network file system is reported as `sharedFs: unverified`, and the backend still reports `multiNode: false`; a shared store reports `multiNode: true`. Two Linux hosts writing one root have been tested over NFS 4.2 (hard mounts) only; the store does not check which network file system a root is on. A worker on an SSH node gets a tag grant only as described in [Sharing a store across hosts](#sharing-a-store-across-hosts).
+- On a local store, a root on a network file system is reported as `sharedFs: unverified`, and the backend still reports `multiNode: false`; a shared store reports `multiNode: true`. Two Linux hosts writing one root have been tested over NFS 4.2 (hard mounts) only; the store does not check which network file system a root is on. A worker on an SSH host gets a tag grant only as described in [Sharing a store across hosts](#sharing-a-store-across-hosts).
 - On a local store, a `remote` or `unreadable` lock is never broken automatically: a host that crashed while writing blocks that blob or tag until an operator runs `locks break`.
 - The store keeps no blob versions and does no deduplication. A put replaces the blob's bytes; its records remain.
 - On a shared or s3 store, each change writes a new page listing every blob of its tag, so a change to a tag holding many blobs costs time and space in proportion to them, until `reclaim` deletes the old pages.

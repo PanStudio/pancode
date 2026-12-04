@@ -635,7 +635,7 @@ Runs a series of health sweeps across the environment:
 *   Asserts owner-only permissions on credentials (`0o600`) and warns when `settings.yaml` is wider than owner-only.
 *   Reports the installed PanCode, Node, platform, and engine package readiness.
 *   Checks config, data, state, cache, and state metadata freshness. It also warns when an OpenAI-compatible or Anthropic-compatible connection appears to be a native LM Studio or Ollama server that should be converted.
-*   *Recovery:* Run `pancode doctor --fix` to create missing directories and templates, repair credential and settings permissions, refresh install metadata, and record fleet preflight results. Settings are always validated against the current schema, which reports any key outside it as unknown. `--fix` rewrites YAML 1.1 `on`/`off` booleans in place; it never removes or renames keys, so an unknown key needs deliberate editing. The rows, levels and exit codes are in [Doctor](doctor.md).
+*   *Recovery:* Run `pancode doctor --fix` to create missing directories and templates, repair credential and settings permissions, refresh install metadata, and record fleet preflight results. Settings are always validated against the current schema, which reports any key outside it as unknown. `--fix` rewrites YAML 1.1 `on`/`off` booleans in place, shows unknown keys and, after confirmation, removes them or renames a suggested typo; it renames `fleet.nodes`, `fleet.defaultNode` and `fleet.profiles.<name>.node` to `fleet.hosts`, `fleet.defaultHost` and `fleet.profiles.<name>.host` in place, keeping values, and leaves both alone when the new key already exists. The rows, levels and exit codes are in [Doctor](doctor.md).
 
 ### B. Upgrades (`pancode upgrade`)
 Replaces the package, refreshes state metadata and runs the installation checks.
@@ -806,7 +806,7 @@ to check, then `brew upgrade pancode` or `winget upgrade --id PanCode.PanCode --
 and exits 1 with the same message. A local or unknown layout is told to use its
 original manager, and exits 1 the same way. A dry run prints the same advice and
 exits 0. Keep the original manager's global directory or
-prefix when updating or removing the package. On Windows, where npm, pnpm and npx are `.cmd` shims, PanCode starts them through `cmd.exe /d /s /c` and only with arguments `cmd.exe` cannot reinterpret; an update whose arguments would need quoting is refused instead of run. `doctor --fix` rebuilding a source checkout (`pnpm run build`) and `fleet nodes install` or `setup` packing this build (`npm pack`) launch them the same way. Package removal preserves PanCode's user configuration and
+prefix when updating or removing the package. On Windows, where npm, pnpm and npx are `.cmd` shims, PanCode starts them through `cmd.exe /d /s /c` and only with arguments `cmd.exe` cannot reinterpret; an update whose arguments would need quoting is refused instead of run. `doctor --fix` rebuilding a source checkout (`pnpm run build`) and `fleet hosts install` or `setup` packing this build (`npm pack`) launch them the same way. Package removal preserves PanCode's user configuration and
 sessions; the uninstall operation below deliberately removes those roots.
 
 After a successful upgrade, and when this state root owns the desktop app's
