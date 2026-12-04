@@ -267,12 +267,13 @@ test("the observer prepares only near a portable fold, stops after two declined 
 	const runtime = new MemoryRuntime();
 	const registration = runtime.createIntervention({});
 	registration.bindCommitScope(scope);
+	let observe: "on" | "off" = "on";
 	const units = () => observationSourceUnits(entries);
 	runtime.configure({
 		stateDir: () => dir,
 		dataDir: () => dir,
 		cwd: () => dir,
-		settings: () => ({ enabled: true, surfaces: { observe: "on" }, maxOutputTokens: 512, timeoutMs: 5000 }),
+		settings: () => ({ enabled: true, surfaces: { observe }, maxOutputTokens: 512, timeoutMs: 5000 }),
 		lessonSource: () => null,
 		source: () => ({ ...scope, checkpoint: null, units: units() }),
 		usableHistoryTokens: () => 100_000,
@@ -309,12 +310,20 @@ test("the observer prepares only near a portable fold, stops after two declined 
 			outcome: "summarized",
 			...(receipt ? { memoryReceipt: receipt as never } : {}),
 		});
+	const skipped: unknown[] = [];
 	const fitDeclines: Array<[unknown, string | null | undefined]> = [];
 	const stopObs = telemetryHub().subscribe("memory.observation_recorded", (p, ctx) => {
-		if (p.event === "offer-declined" && ctx?.sessionId === "sess-offer") fitDeclines.push([p.facts.reason, ctx.sessionId]);
+		if (p.event === "preparation-skipped") skipped.push(p.facts.reason);
+		if (p.event === "offer-declined" && ctx?.sessionId === "sess-offer")
+			fitDeclines.push([p.facts.reason, ctx.sessionId]);
 	});
 	try {
+		observe = "off";
+		strictEqual(runtime.pendingWork(), false);
+		await runtime.runIdleStep();
+		observe = "on";
 		fold.livePrefix = true;
+		strictEqual(runtime.pendingWork(), false);
 		await runtime.runIdleStep();
 		strictEqual(calls, 0, "a live-prefix fold prepares nothing");
 		fold.livePrefix = false;
@@ -370,6 +379,7 @@ test("the observer prepares only near a portable fold, stops after two declined 
 		turn(5);
 		await runtime.runIdleStep();
 		strictEqual(calls, 3, "the stop holds for the session");
+		deepStrictEqual(skipped, ["fold-live", "below-margin", "fold-none", "folds-declined"]);
 		const fitSlice = [message("f1", "assistant", { text: "detail ".repeat(8000), stopReason: "stop" })];
 		const runFit = (text: string) => {
 			const f = { memoryOffer: null as unknown, usage: null as unknown };

@@ -236,6 +236,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	#lastCommit: string | null = null;
 	#lastReceipt: string | null = null;
 	#lastReason: string | null = null;
+	#lastSkipReason: string | null = null;
 	#usage: TaskMemoryStepUsage | null = null;
 	#durationMs: number | null = null;
 	#reflection = false;
@@ -690,6 +691,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		this.#declinedFolds = 0;
 		this.#lastCommit = null;
 		this.#lastReceipt = null;
+		this.#lastSkipReason = null;
 		this.#retention = EMPTY_RETENTION;
 		this.#promptSelection = null;
 		this.#submittedSection = null;
@@ -701,7 +703,10 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const enabled = !!infra && infra.settings().enabled && infra.settings().surfaces.observe === "on";
 		if (this.#enabled && !enabled) this.#invalidate("disabled");
 		// Declines recorded while observing settle nothing once observation is off.
-		if (!enabled) this.#fold = null;
+		if (!enabled) {
+			this.#fold = null;
+			this.#lastSkipReason = null;
+		}
 		this.#enabled = enabled;
 		if (!infra || !enabled || this.#disposed) return null;
 		const source = infra.source();
@@ -754,18 +759,25 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		this.#event("artifacts-retired", { count: retired.size, reason: "capacity" });
 	}
 
+	#noteSkip(reason: string): void {
+		this.#lastReason = reason;
+		if (this.#lastSkipReason === reason) return;
+		this.#lastSkipReason = reason;
+		this.#event("preparation-skipped", { reason });
+	}
+
 	#work() {
 		const source = this.#source();
 		const infra = this.#infrastructure;
 		if (!source || !infra) return null;
 		const budgets = observationBudgets(this.#historyBudget().tokens);
 		if (budgets.source < 512) {
-			this.#lastReason = "insufficient-budget";
+			this.#noteSkip("insufficient-budget");
 			return null;
 		}
 		// Two folds in a row that declined the offer for no gain end preparation for the session.
 		if (this.#declinedFolds >= 2) {
-			this.#lastReason = "folds-declined";
+			this.#noteSkip("folds-declined");
 			return null;
 		}
 		// Null from a wired port means the live budget view is unavailable (before
@@ -779,11 +791,11 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		if (projection !== undefined && projection !== null) {
 			// A fold in the live prefix, a native one, or none declines every offer: no call can pay off.
 			if (projection.path !== "portable") {
-				this.#lastReason = `fold-${projection.path}`;
+				this.#noteSkip(`fold-${projection.path}`);
 				return null;
 			}
 			if (projection.pressure < projection.trigger * (1 - OBSERVATION_FOLD_MARGIN)) {
-				this.#lastReason = "below-margin";
+				this.#noteSkip("below-margin");
 				return null;
 			}
 		}
@@ -791,12 +803,12 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const ready = this.#ready(source);
 		// New preparation stops short of the cap; the reserved slots are for consolidation.
 		const hasRoom = this.#batches.length < OBSERVATION_MAX_BATCHES - OBSERVATION_RESERVED_ARTIFACTS;
+		let noGain = false;
 		if (hasRoom && projection !== null) {
 			const covered = new Set(ready.flatMap((batch) => batch.coverage.flatMap((unit) => unit.refs)));
 			// Half the source budget, between 256 and the ceiling: a small window
 			// still prepares its tool units, a large one no longer pays per turn.
 			const minimum = Math.min(OBSERVATION_MIN_GROUP_TOKENS, Math.max(256, Math.floor(budgets.source / 2)));
-			let noGain = false;
 			// A group that cannot gain or already used its attempts is passed over,
 			// so it never starves the groups after it. A group still under the
 			// minimum waits for more source rather than paying a call for little.
@@ -821,7 +833,6 @@ export class MemoryRuntime implements MemoryObservationCommands {
 				if ((this.#attempts.get(revision) ?? 0) >= 2) continue;
 				return { source, units: group.units, revision, inputs: [] as SessionObservation[] };
 			}
-			if (noGain) this.#lastReason = "no-plausible-gain";
 		}
 		// A captured reflection is prepared through this same one-in-flight lane,
 		// over one run of batches whose coverage is contiguous in the source. It is
@@ -835,8 +846,9 @@ export class MemoryRuntime implements MemoryObservationCommands {
 					return { source, units: inputs.flatMap((batch) => batch.coverage), revision: reflectionRevision, inputs };
 			}
 		}
-		if (projection === null) this.#lastReason = "pressure-unknown";
-		else if (!hasRoom) this.#lastReason = "artifact-limit";
+		if (projection === null) this.#noteSkip("pressure-unknown");
+		else if (!hasRoom) this.#noteSkip("artifact-limit");
+		else if (noGain) this.#noteSkip("no-plausible-gain");
 		return null;
 	}
 	#historyBudget(): { tokens: number; basis: "main" | "memory" | "unknown" } {
@@ -908,18 +920,21 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		try {
 			client = infra.client.getModelClient();
 		} catch {
-			this.#lastReason = "no-client";
+			this.#noteSkip("no-client");
 			return "unavailable";
 		}
-		if (!client) return "unavailable";
+		if (!client) {
+			this.#noteSkip("no-client");
+			return "unavailable";
+		}
 		if (infra.client.backgroundEndpointBusy()) {
-			this.#lastReason = "endpoint-busy";
+			this.#noteSkip("endpoint-busy");
 			return "yielded";
 		}
 		const settings = infra.settings();
 		const maxTokens = Math.min(settings.maxOutputTokens, infra.client.getModelMaxTokens(settings.maxOutputTokens));
 		if (maxTokens < 256) {
-			this.#lastReason = "output-budget";
+			this.#noteSkip("output-budget");
 			return "skipped";
 		}
 		const { systemPrompt, userPrompt } = work.inputs.length
@@ -1014,6 +1029,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			}
 			this.#batches.push(batch);
 			this.#lastReason = null;
+			this.#lastSkipReason = null;
 			this.#event(work.inputs.length ? "reflection-ready" : "batch-ready", {
 				batchId: batch.id,
 				digest: batch.digest,
@@ -1027,12 +1043,15 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		} catch (error) {
 			if (error instanceof TaskMemoryEndpointBusyError || error instanceof TaskMemoryEndpointPreemptedError) {
 				this.#attempts.set(work.revision, Math.max(0, (this.#attempts.get(work.revision) ?? 1) - 1));
-				this.#lastReason = "endpoint-busy";
+				// Preemption aborts a call already in flight; only a pre-call busy refusal is a no-work skip.
+				if (error instanceof TaskMemoryEndpointBusyError && isCurrent()) this.#noteSkip("endpoint-busy");
+				else this.#lastReason = "endpoint-busy";
 				return "yielded";
 			}
 			if (error instanceof TaskMemoryBudgetSkipError) {
 				this.#attempts.set(work.revision, Math.max(0, (this.#attempts.get(work.revision) ?? 1) - 1));
-				this.#lastReason = error.reason;
+				if (isCurrent()) this.#noteSkip(error.reason);
+				else this.#lastReason = error.reason;
 				return "skipped";
 			}
 			this.#lastReason = controller.signal.aborted ? "cancelled-or-timeout" : "invalid-or-unavailable";

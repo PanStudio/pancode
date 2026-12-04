@@ -147,6 +147,7 @@ export const MemoryObservationRecordedSchema = Type.Object(
 			"offer-used",
 			"preparation-failed",
 			"preparation-settled",
+			"preparation-skipped",
 			"reflection-ready",
 			"reminder-entries-submitted",
 			"reminder-outcomes",
