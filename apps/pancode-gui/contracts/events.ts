@@ -4,8 +4,8 @@ import { type Static, Type } from "typebox";
 import { ClientIdentity } from "./auth.js";
 import { Id } from "./common.js";
 import { ElicitationPrompt } from "./elicitation.js";
+import { HostAttachment } from "./hosts.js";
 import { InterviewRound } from "./interviews.js";
-import { NodeAttachment } from "./nodes.js";
 import { Operation, Progress } from "./operations.js";
 import { SessionDeltas } from "./sessions.js";
 import { QUEUE_MAX_ENTRIES, QueueEntry } from "./steering.js";
@@ -130,8 +130,8 @@ export const Event = Type.Union([
 			{ additionalProperties: false },
 		),
 	}),
-	/** This app's attachment to a node's own GUI changed state. */
-	Type.Object({ ...base, type: Type.Literal("node.attach"), payload: NodeAttachment }),
+	/** This app's attachment to a host's own GUI changed state. */
+	Type.Object({ ...base, type: Type.Literal("host.attach"), payload: HostAttachment }),
 	/** A launch found the app window open and asks it to show a page. The window the launcher focused takes it. */
 	Type.Object({
 		...base,

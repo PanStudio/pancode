@@ -147,7 +147,7 @@ function Run({ client, runId }: { client: Client; runId: string }) {
 						["Agent", trace.identity?.agentId],
 						["Model", trace.identity?.model],
 						["Connection", trace.identity?.connectionId],
-						["Node", trace.identity?.node],
+						["Host", trace.identity?.host],
 						["Session", trace.identity?.sessionId ?? trace.telemetry.sessionId],
 						["Started", formatTime(trace.identity?.startedAt ?? trace.telemetry.firstAt)],
 						["Settled", trace.telemetry.terminalReason?.replaceAll("_", " ")],

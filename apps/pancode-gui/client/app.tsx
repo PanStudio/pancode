@@ -117,7 +117,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 	});
 	// The launcher brought one window forward and named a page; only that window goes there.
 	const launched = useRef<(path: string) => void>(() => {});
-	// A launch names a page of this machine's app; a window showing a node stays where it is.
+	// A launch names a page of this machine's app; a window showing a host stays where it is.
 	launched.current = (path) =>
 		whenFocused(() => {
 			if (client.prefix === "" && path !== window.location.pathname) void navigate(path);

@@ -94,9 +94,9 @@ export function MissionControl({ client }: { client: Client }) {
 					<Icon name="evidence" />
 					<span>Evidence</span>
 				</Link>
-				<Link className="wb-icon wb-icon--text" to="/nodes" aria-label="Nodes">
+				<Link className="wb-icon wb-icon--text" to="/hosts" aria-label="Hosts">
 					<Icon name="system" />
-					<span>Nodes</span>
+					<span>Hosts</span>
 				</Link>
 				<button
 					type="button"
@@ -173,7 +173,7 @@ export function MissionControl({ client }: { client: Client }) {
 								value={searchBox.value}
 								maxLength={256}
 								onChange={searchBox.onChange}
-								placeholder="Find a session, project, model or node…"
+								placeholder="Find a session, project, model or host…"
 							/>
 						</label>
 						<label>
@@ -322,12 +322,12 @@ const SessionCard = memo(function SessionCard({
 				<p className="operator-note">No metrics in the retained 30-day sample.</p>
 			)}
 			{attention ? <p className="mission-card__attention">{attention} · Open to respond</p> : null}
-			{item.activeWorkers || item.queuedWorkers || item.nodes.length || !item.workersComplete ? (
+			{item.activeWorkers || item.queuedWorkers || item.hosts.length || !item.workersComplete ? (
 				<p className="mission-card__workers">
 					<Icon name="fleet" />
 					{item.workersComplete ? "" : "At least "}
 					{item.activeWorkers} working · {item.queuedWorkers} queued
-					{item.nodes.length ? <span title={item.nodes.join(", ")}>{item.nodes.join(", ")}</span> : null}
+					{item.hosts.length ? <span title={item.hosts.join(", ")}>{item.hosts.join(", ")}</span> : null}
 				</p>
 			) : null}
 			{item.activeJobs ? (

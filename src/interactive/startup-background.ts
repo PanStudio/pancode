@@ -120,7 +120,7 @@ export async function prepareWorkerConnections(input: StartupPreparation): Promi
 	let remaining = 4;
 	for (const route of routes) {
 		if (signal.aborted || isBusy()) return;
-		if (!route.connection || route.connection === settings.chat.connection || ("node" in route && route.node)) continue;
+		if (!route.connection || route.connection === settings.chat.connection || ("host" in route && route.host)) continue;
 		const status = providers.list().find((entry) => entry.connection.id === route.connection);
 		if (!status?.available || !status.runtime || status.runtime.kind !== "http") continue;
 		if (

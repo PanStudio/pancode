@@ -93,7 +93,7 @@ function toRow(
 		usage,
 		ttft,
 		...(entry.outcomeDetail !== undefined ? { outcomeDetail: entry.outcomeDetail } : {}),
-		...(entry.node !== undefined ? { node: entry.node } : {}),
+		...(entry.host !== undefined ? { host: entry.host } : {}),
 		...(entry.foreign === true ? { foreign: true as const } : {}),
 		...(entry.gate !== undefined ? { gate: { ...entry.gate } } : {}),
 		...(entry.council !== undefined ? { council: { ...entry.council } } : {}),

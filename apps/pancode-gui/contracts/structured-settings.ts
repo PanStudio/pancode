@@ -18,7 +18,7 @@ export const STRUCTURED_SETTINGS: Readonly<Record<string, StructuredSettingEdito
 			{ key: "connection", label: "Connection" },
 			{ key: "model", label: "Model" },
 			{ key: "thinkingLevel", label: "Thinking", choices: THINKING_LEVELS },
-			{ key: "node", label: "Worker node" },
+			{ key: "host", label: "Worker host" },
 		],
 	},
 	"fleet.agentProfiles": {
@@ -37,17 +37,17 @@ export const STRUCTURED_SETTINGS: Readonly<Record<string, StructuredSettingEdito
 			{ key: "color", label: "Member color" },
 		],
 	},
-	"fleet.nodes": {
+	"fleet.hosts": {
 		kind: "list",
-		name: "Worker node",
+		name: "Worker host",
 		fields: [
-			{ key: "id", label: "Node ID" },
+			{ key: "id", label: "Host ID" },
 			{ key: "host", label: "SSH host" },
 			{ key: "user", label: "SSH user" },
 			{ key: "port", label: "SSH port", kind: "number" },
 			{ key: "identityFile", label: "Identity file path" },
 			{ key: "pancodeEntry", label: "PanCode executable path" },
-			{ key: "labels", label: "Node labels", kind: "list" },
+			{ key: "labels", label: "Host labels", kind: "list" },
 			{ key: "maxWorkers", label: "Worker slots", kind: "number" },
 			{ key: "residency", label: "Residency", choices: ["observe", "manage"] },
 		],

@@ -4,17 +4,17 @@ import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { ArenaChoice, ArenaMatchId, ArenaNote, ArenaStartRequest } from "../contracts/arena.js";
 import { Id, Sha256 } from "../contracts/common.js";
-import { NodeAdd, NodeId } from "../contracts/nodes.js";
+import { HostAdd, HostId } from "../contracts/hosts.js";
 import { ResearchCampaignId, ResearchStartRequest } from "../contracts/research.js";
 import { MemoryDecision, MemoryId, TrustSurface } from "../contracts/review.js";
 import { AppProblem } from "./services/problem.js";
 
 const closed = { additionalProperties: false };
 export const CliCommand = Type.Union([
-	Type.Object({ kind: Type.Literal("nodes.list") }, closed),
-	Type.Object({ kind: Type.Literal("nodes.add"), machine: NodeAdd }, closed),
-	Type.Object({ kind: Type.Literal("nodes.remove"), id: NodeId }, closed),
-	Type.Object({ kind: Type.Literal("nodes.check"), id: NodeId }, closed),
+	Type.Object({ kind: Type.Literal("hosts.list") }, closed),
+	Type.Object({ kind: Type.Literal("hosts.add"), machine: HostAdd }, closed),
+	Type.Object({ kind: Type.Literal("hosts.remove"), id: HostId }, closed),
+	Type.Object({ kind: Type.Literal("hosts.check"), id: HostId }, closed),
 	Type.Object({ kind: Type.Literal("hub.agents") }, closed),
 	Type.Object({ kind: Type.Literal("hub.verifiers") }, closed),
 	Type.Object({ kind: Type.Literal("usage.report"), installation: Type.Optional(Type.Literal(true)) }, closed),
@@ -55,31 +55,31 @@ export function commandPlan(input: unknown, cwd?: string): { argv: string[]; out
 	if (!Value.Check(CliCommand, input))
 		throw new AppProblem("validation", "CLI command is outside the supported command table.");
 	switch (input.kind) {
-		case "nodes.list":
-			return { argv: ["fleet", "nodes", "list", "--json"], output: "json" };
-		case "nodes.add": {
-			const node = input.machine;
+		case "hosts.list":
+			return { argv: ["fleet", "hosts", "list", "--json"], output: "json" };
+		case "hosts.add": {
+			const host = input.machine;
 			return {
 				argv: [
 					"fleet",
-					"nodes",
+					"hosts",
 					"add",
-					node.id,
+					host.id,
 					"--host",
-					node.host,
+					host.host,
 					"--max-workers",
-					String(node.maxWorkers),
-					...(node.user ? ["--user", node.user] : []),
-					...(node.port !== undefined ? ["--port", String(node.port)] : []),
-					...(node.labels.length ? ["--labels", node.labels.join(",")] : []),
+					String(host.maxWorkers),
+					...(host.user ? ["--user", host.user] : []),
+					...(host.port !== undefined ? ["--port", String(host.port)] : []),
+					...(host.labels.length ? ["--labels", host.labels.join(",")] : []),
 				],
 				output: "exit",
 			};
 		}
-		case "nodes.remove":
-			return { argv: ["fleet", "nodes", "remove", input.id], output: "exit" };
-		case "nodes.check":
-			return { argv: ["fleet", "nodes", "test", input.id, "--record", "--json"], output: "json" };
+		case "hosts.remove":
+			return { argv: ["fleet", "hosts", "remove", input.id], output: "exit" };
+		case "hosts.check":
+			return { argv: ["fleet", "hosts", "test", input.id, "--record", "--json"], output: "json" };
 		case "hub.agents":
 			return { argv: ["agents", "--json"], output: "json" };
 		case "hub.verifiers":

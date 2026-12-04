@@ -18,7 +18,7 @@ export function problemCode(error: unknown): string | undefined {
 	return error instanceof ApiProblem ? error.problem.code : undefined;
 }
 /**
- * `prefix` is `/m/<id>` while this client drives a registered node's own GUI through the app on this
+ * `prefix` is `/m/<id>` while this client drives a registered host's own GUI through the app on this
  * machine, which proxies every call there; empty for this machine's own app. `credentials` is the
  * document's one holder, shared with the unprefixed client, because this app issues every credential
  * and ticket the browser holds, whichever server the call reaches.
@@ -35,7 +35,7 @@ export function createClient(
 		signedIn: credentials.available(),
 		prefix,
 		credentials,
-		/** The registered node this client addresses, or null for this machine. */
+		/** The registered host this client addresses, or null for this machine. */
 		machine: machinePrefix(prefix)?.id ?? null,
 		currentEpoch: () => epoch ?? null,
 		/** The event stream establishes which server may answer reads in this document (GUI-03). */

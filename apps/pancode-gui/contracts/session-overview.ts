@@ -25,7 +25,7 @@ export const SessionWorkerRun = Type.Object(
 		runId,
 		agentId: Type.Union([runId, Type.Null()]),
 		state: Type.Union([Type.Literal("active"), Type.Literal("queued")]),
-		node: Type.Union([Type.String({ maxLength: 256 }), Type.Null()]),
+		host: Type.Union([Type.String({ maxLength: 256 }), Type.Null()]),
 	},
 	closed,
 );
@@ -49,7 +49,7 @@ export const SessionOverviewItem = Type.Object(
 		queuedWorkers: Type.Integer({ minimum: 0 }),
 		workersComplete: Type.Boolean(),
 		activeJobs: Type.Integer({ minimum: 0 }),
-		nodes: Type.Array(Type.String({ maxLength: 256 }), { maxItems: 128 }),
+		hosts: Type.Array(Type.String({ maxLength: 256 }), { maxItems: 128 }),
 		/** The runs the server holds live, active first; outlives the snapshot's bounded fleet feed. */
 		runs: Type.Array(SessionWorkerRun, { maxItems: 64 }),
 		recoveredOrphan: Type.Boolean(),

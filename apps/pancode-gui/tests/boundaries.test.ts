@@ -33,7 +33,7 @@ const httpModules = new Map([
 		new Set(["renderCompactCount", "renderCount", "renderFact", "renderUsdLimit", "renderUsdSpend"]),
 	],
 	["src/core/running-build.ts", new Set(["registerRunningBuild", "pendingInstalledVersion"])],
-	// The exact loaded build, so a remote node's GUI is driven by this client only when both builds agree.
+	// The exact loaded build, so a remote host's GUI is driven by this client only when both builds agree.
 	["src/core/build-info.ts", new Set(["runningBuildId"])],
 	["src/acp/transport.ts", new Set(["createStdioTransport", "AcpJsonRpcTransport"])],
 	["src/acp/errors.ts", new Set(["AcpTimeoutError", "AcpProtocolError"])],

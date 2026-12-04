@@ -144,7 +144,7 @@ export async function startConfigureChild(env: NodeJS.ProcessEnv = process.env) 
 }
 
 /**
- * The command channel to a fleet node's own GUI: a fixed ssh argv in its own process group, the
+ * The command channel to a fleet host's own GUI: a fixed ssh argv in its own process group, the
  * launch token written to its stdin and the ready line read from its stdout. The ssh client is the
  * operator's own, found on PATH like every other tool this app runs.
  */
@@ -158,7 +158,7 @@ export function startSshCommand(endpoint: SshEndpoint, remoteCommand: string, en
 	return { child, birthToken: child.pid ? processBirthToken(child.pid) : "" };
 }
 
-/** The forward that carries proxied traffic to the node's GUI; it runs no remote command. */
+/** The forward that carries proxied traffic to the host's GUI; it runs no remote command. */
 export function startSshForward(
 	endpoint: SshEndpoint,
 	localPort: number,

@@ -95,7 +95,7 @@ const run = (over: Partial<TraceRun> = {}): TraceRun => ({
 		connectionId: "local",
 		model: "model-a",
 		runtimeId: "openai",
-		node: null,
+		host: null,
 		status: "completed",
 		outcome: "succeeded",
 		startedAt: "2026-09-20T10:00:00.000Z",

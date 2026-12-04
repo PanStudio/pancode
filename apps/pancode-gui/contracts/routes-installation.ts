@@ -2,57 +2,57 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { Empty, Id } from "./common.js";
-import { NodeAttachment, NodeAttachments, NodeId, NodeMutation, Nodes } from "./nodes.js";
+import { HostAttachment, HostAttachments, HostId, HostMutation, Hosts } from "./hosts.js";
 import { Accepted } from "./operations.js";
 import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
 import { SetupAnswer, SetupStart, SetupState, SetupStatus } from "./setup.js";
 import { Interop, InteropDecided, InteropDecision, InteropQuery, SystemReport } from "./system.js";
 
-/** Nodes, setup, the system report and interop decisions. */
+/** Hosts, setup, the system report and interop decisions. */
 export const installationRoutes = {
-	nodes: defineRoute({
+	hosts: defineRoute({
 		...get,
 		params: Type.Object({ id: Id }, { additionalProperties: false }),
-		response: Nodes,
-		summary: "Read registered SSH nodes and recorded project readiness without probing hosts.",
-		...runtimeRoutes.nodes,
+		response: Hosts,
+		summary: "Read registered SSH hosts and recorded project readiness without probing hosts.",
+		...runtimeRoutes.hosts,
 	}),
-	nodeMutation: defineRoute({
+	hostMutation: defineRoute({
 		...post,
 		params: Type.Object({ id: Id }, { additionalProperties: false }),
-		body: NodeMutation,
+		body: HostMutation,
 		response: Accepted,
-		summary: "Register, remove, or explicitly check an SSH node through a serial operation.",
-		...runtimeRoutes.nodeMutation,
+		summary: "Register, remove, or explicitly check an SSH host through a serial operation.",
+		...runtimeRoutes.hostMutation,
 	}),
-	installationNodes: defineRoute({
+	installationHosts: defineRoute({
 		...get,
-		response: Nodes,
-		summary: "Read the registered SSH nodes with no workspace open; readiness is not checked for any project.",
-		...runtimeRoutes.installationNodes,
+		response: Hosts,
+		summary: "Read the registered SSH hosts with no workspace open; readiness is not checked for any project.",
+		...runtimeRoutes.installationHosts,
 	}),
-	installationNodeMutation: defineRoute({
+	installationHostMutation: defineRoute({
 		...post,
 		params: Empty,
-		body: NodeMutation,
+		body: HostMutation,
 		response: Accepted,
-		summary: "Register or remove an SSH node with no workspace open; a readiness check needs a workspace.",
-		...runtimeRoutes.installationNodeMutation,
+		summary: "Register or remove an SSH host with no workspace open; a readiness check needs a workspace.",
+		...runtimeRoutes.installationHostMutation,
 	}),
-	nodeAttachments: defineRoute({
+	hostAttachments: defineRoute({
 		...get,
-		response: NodeAttachments,
-		summary: "Registered SSH nodes with the state of this app's attachment to each node's own GUI.",
-		...runtimeRoutes.nodeAttachments,
+		response: HostAttachments,
+		summary: "Registered SSH hosts with the state of this app's attachment to each host's own GUI.",
+		...runtimeRoutes.hostAttachments,
 	}),
-	nodeAttach: defineRoute({
+	hostAttach: defineRoute({
 		...post,
 		status: 200,
-		params: Type.Object({ id: NodeId }, { additionalProperties: false }),
-		response: NodeAttachment,
-		summary: "Start or resume this app's attachment to the node's own GUI over SSH, answering the current state.",
-		...runtimeRoutes.nodeAttach,
+		params: Type.Object({ id: HostId }, { additionalProperties: false }),
+		response: HostAttachment,
+		summary: "Start or resume this app's attachment to the host's own GUI over SSH, answering the current state.",
+		...runtimeRoutes.hostAttach,
 	}),
 	setupStatus: defineRoute({
 		...get,

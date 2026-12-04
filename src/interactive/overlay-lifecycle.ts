@@ -34,7 +34,7 @@ export type OverlayLifecycleApplicationDeps = Pick<
 	| "commitSetting"
 	| "dataDir"
 	| "dispatch"
-	| "getFleetNodes"
+	| "getFleetHosts"
 	| "getRouteBreakers"
 	| "getSessionId"
 	| "getSettings"
@@ -435,7 +435,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			? { moveWaitingRequest: () => deps.app.chat.moveWaitingRequest?.() ?? { kind: "idle" } }
 			: {}),
 		...(deps.app.onSetThinkingLevel ? { onSetThinkingLevel: deps.app.onSetThinkingLevel } : {}),
-		...(deps.app.getFleetNodes ? { getFleetNodes: deps.app.getFleetNodes } : {}),
+		...(deps.app.getFleetHosts ? { getFleetHosts: deps.app.getFleetHosts } : {}),
 		...(deps.app.getRouteBreakers ? { getRouteBreakers: deps.app.getRouteBreakers } : {}),
 		connectConnection: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
 		...(deps.app.interop ? { getInteropProposals: interopProposalsFor(deps.app.interop) } : {}),

@@ -18,9 +18,9 @@ import { platformLabel, recalledSystem, rememberedSystem, systemStatus } from ".
 import { countRender } from "../render/render-probe.js";
 import { chordHint } from "./chords.js";
 import { ExploreDrawer } from "./ExploreDrawer.js";
+import { HostSwitcher } from "./HostSwitcher.js";
 import { InlineRename } from "./InlineRename.js";
 import { Menu, MenuItem } from "./Menu.js";
-import { NodeSwitcher } from "./NodeSwitcher.js";
 import { PancodeEmptyMark, PancodeLogo, PancodePulse, PancodeWordmark, PULSE_SIZE } from "./PancodeMark.js";
 import { SettingsSidebar } from "./SettingsSidebar.js";
 import {
@@ -66,7 +66,7 @@ export function SessionSidebar({
 	onNavigate,
 }: {
 	client: Client;
-	/** The app on this machine, which lists the machines whichever node this window shows. */
+	/** The app on this machine, which lists the machines whichever host this window shows. */
 	local: Client;
 	remoteHost: string | undefined;
 	version: string | undefined;
@@ -170,7 +170,7 @@ export function SessionSidebar({
 				</button>
 			</div>
 
-			<NodeSwitcher local={local} current={client.machine} remoteHost={remoteHost} />
+			<HostSwitcher local={local} current={client.machine} remoteHost={remoteHost} />
 
 			<nav className="wb-side__discover" aria-label="Find and explore">
 				<button

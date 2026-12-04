@@ -18,7 +18,7 @@ import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js"
 import type { Component } from "../../engine/tui.js";
 import { visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "../theme/index.js";
-import { fleetNodeSettingsSubmenu } from "./fleet-node-settings.js";
+import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";
 import {
 	AUTO_PLACEMENT_CHOICE,
 	type BuildSettingItemsOptions,
@@ -34,7 +34,7 @@ import {
 	UNBIND_CHOICE,
 } from "./settings-center-model.js";
 import { formatThreshold, truncateProfileFact } from "./settings-change-plan.js";
-import { connectionRows, fleetEndpointRows, fleetNodeRows } from "./settings-connection-rows.js";
+import { connectionRows, fleetEndpointRows, fleetHostRows } from "./settings-connection-rows.js";
 import {
 	chainSubmenus,
 	delegationAgentsAffordance,
@@ -247,8 +247,8 @@ export function buildSettingItems(
 				: "(none)",
 			{},
 		),
-		...fleetNodeRows(
-			options?.getFleetNodes?.() ?? [],
+		...fleetHostRows(
+			options?.getFleetHosts?.() ?? [],
 			options?.onFleetSettingsChanged
 				? {
 						text: textInputSubmenu,
@@ -258,7 +258,7 @@ export function buildSettingItems(
 					}
 				: undefined,
 		),
-		...fleetNodeActionRows(settings, options),
+		...fleetHostActionRows(settings, options),
 		...fleetEndpointRows(options?.providers),
 		settingItem("interface.panes.layout", panes.layout, { values: ["off", "workers", "board", "cockpit"] }),
 		settingItem("interface.panes.inEditorTerminal", String(panes.inEditorTerminal), { values: ["false", "true"] }),
@@ -393,18 +393,18 @@ export function buildSettingItems(
 	return finalizeSettingItems(items, settings, live);
 }
 
-function fleetNodeActionRows(
+function fleetHostActionRows(
 	settings: Readonly<PancodeSettings>,
 	options: BuildSettingItemsOptions | undefined,
 ): SettingsCenterItem[] {
 	return [
 		...(options?.onFleetSettingsChanged
 			? [
-					settingItem("fleet.nodes.add", "Add SSH node", {
-						label: "Add SSH node",
-						description: "Add a remote worker node with guided SSH setup and project verification.",
+					settingItem("fleet.hosts.add", "Add SSH host", {
+						label: "Add SSH host",
+						description: "Add a remote worker host with guided SSH setup and project verification.",
 						presentationKind: "action",
-						submenu: fleetNodeSettingsSubmenu("add", {
+						submenu: fleetHostSettingsSubmenu("add", {
 							text: textInputSubmenu,
 							pick: selectListSubmenu,
 							refresh: () => options.requestRefresh?.(),
@@ -412,11 +412,11 @@ function fleetNodeActionRows(
 						}),
 						affordance: "opens guided setup",
 					}),
-					settingItem("fleet.nodes.discover", "Discover with Tailscale", {
+					settingItem("fleet.hosts.discover", "Discover with Tailscale", {
 						label: "Discover with Tailscale",
-						description: "Find Tailscale peers and review them before adding remote worker nodes.",
+						description: "Find Tailscale peers and review them before adding remote worker hosts.",
 						presentationKind: "action",
-						submenu: fleetNodeSettingsSubmenu("discover", {
+						submenu: fleetHostSettingsSubmenu("discover", {
 							text: textInputSubmenu,
 							pick: selectListSubmenu,
 							refresh: () => options.requestRefresh?.(),
@@ -426,14 +426,14 @@ function fleetNodeActionRows(
 					}),
 				]
 			: []),
-		settingItem("setting.fleet.defaultNode", settings.fleet.defaultNode ?? "(unset)", {
-			label: "Standing worker node preference",
+		settingItem("setting.fleet.defaultHost", settings.fleet.defaultHost ?? "(unset)", {
+			label: "Standing worker host preference",
 			description:
 				"Unpinned work stays local. Leave unset to allow PanCode's once-per-session placement question; explicit and profile pins take priority.",
-			submenu: selectListSubmenu("Standing worker node preference", [
+			submenu: selectListSubmenu("Standing worker host preference", [
 				{ value: "(unset)", label: "No standing preference (local until chosen)" },
 				{ value: "local", label: "Always prefer local" },
-				...settings.fleet.nodes.map((node) => ({ value: node.id, label: `${node.id} (${node.host})` })),
+				...settings.fleet.hosts.map((host) => ({ value: host.id, label: `${host.id} (${host.host})` })),
 			]),
 			affordance: "opens placement picker",
 		}),
@@ -636,7 +636,7 @@ function fleetProfileRows(
 			const thinking = thinkingChoices(providers, profile.connection, profile.model, profile.thinkingLevel);
 			const connection = profile.connection ?? "(unset)";
 			const model = profile.model ?? "(unset)";
-			const placement = profile.node ?? "auto";
+			const placement = profile.host ?? "auto";
 			const summary = `${connection}/${model}  ${thinking.display}  ${placement}`;
 			const compactThinking = truncateProfileFact(thinking.display, 7);
 			const compactPlacement = truncateProfileFact(placement, 7);
@@ -675,7 +675,7 @@ function profileWorkbenchSubmenu(
 			{ value: "connection", label: "Edit connection", presentationKind: "action" as const },
 			{ value: "model", label: "Edit model", presentationKind: "action" as const },
 			{ value: "thinkingLevel", label: "Edit thinking level", presentationKind: "action" as const },
-			{ value: "node", label: "Edit placement", presentationKind: "action" as const },
+			{ value: "host", label: "Edit placement", presentationKind: "action" as const },
 			{
 				value: "remove",
 				label: "Remove profile",
@@ -722,8 +722,8 @@ function profileWorkbenchSubmenu(
 				)(thinking.display, finish);
 				return;
 			}
-			active = selectListSubmenu(`Placement for profile ${name}`, profileNodeChoices(settings, options))(
-				profile.node ?? AUTO_PLACEMENT_CHOICE,
+			active = selectListSubmenu(`Placement for profile ${name}`, profileHostChoices(settings, options))(
+				profile.host ?? AUTO_PLACEMENT_CHOICE,
 				finish,
 			);
 		};
@@ -737,20 +737,20 @@ function profileWorkbenchSubmenu(
 	};
 }
 
-/** Pin choices: auto placement, never-remote local, then every declared node (with live state when known). */
-function profileNodeChoices(
+/** Pin choices: auto placement, never-remote local, then every declared host (with live state when known). */
+function profileHostChoices(
 	settings: Readonly<PancodeSettings>,
 	options: BuildSettingItemsOptions | undefined,
 ): Array<{ value: string; label: string }> {
-	const live = new Map(options?.getFleetNodes?.().map((node) => [node.id, node] as const) ?? []);
+	const live = new Map(options?.getFleetHosts?.().map((host) => [host.id, host] as const) ?? []);
 	return [
 		{ value: AUTO_PLACEMENT_CHOICE, label: "Let PanCode choose" },
 		{ value: "local", label: "local (never remote)" },
-		...settings.fleet.nodes.map((node) => {
-			const state = live.get(node.id);
+		...settings.fleet.hosts.map((host) => {
+			const state = live.get(host.id);
 			return {
-				value: node.id,
-				label: `${node.id} (${node.host}${state ? `, ${state.state}` : ""})`,
+				value: host.id,
+				label: `${host.id} (${host.host}${state ? `, ${state.state}` : ""})`,
 			};
 		}),
 	];

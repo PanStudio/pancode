@@ -348,5 +348,5 @@ type ProvenanceEntry = NonNullable<TimelineItem["provenance"]>[number];
 export function workerLabel(provenance: readonly ProvenanceEntry[] | undefined): string | null {
 	const last = provenance?.at(-1);
 	if (last === undefined || last.role !== "worker") return null;
-	return last.node == null ? last.agentId : `${last.agentId} · ${last.node}`;
+	return last.host == null ? last.agentId : `${last.agentId} · ${last.host}`;
 }
