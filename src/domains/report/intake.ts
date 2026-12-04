@@ -25,9 +25,9 @@ export const INTAKE_CLOSED_RETENTION_DAYS = 90;
 export const INTAKE_MAX_AGE_DAYS = 180;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export type IntakeStatus = "held" | "expired" | "forgotten";
+type IntakeStatus = "held" | "expired" | "forgotten";
 
-export interface IntakeIndexLine {
+interface IntakeIndexLine {
 	reportId: string;
 	shareId: string;
 	/** The issue whose block points at the bundle; null when the share named none. */
@@ -43,7 +43,7 @@ export interface IntakeIndexLine {
 	expiresOn: string | null;
 }
 
-export type IntakeOutcome =
+type IntakeOutcome =
 	| { kind: "stored"; line: IntakeIndexLine; acknowledgment: string }
 	| { kind: "indexed"; line: IntakeIndexLine }
 	| { kind: "excluded"; reportId: string }

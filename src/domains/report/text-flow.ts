@@ -9,7 +9,6 @@ import { sha256Hex } from "../../core/hash.js";
 import type { NoticeLevel } from "../../core/views/notice-words.js";
 import { rememberIdentity } from "./body.js";
 import { type BuiltBundle, buildBundle, type ConsentScopes, consentText, saveBuiltBundle } from "./bundle.js";
-import type { ReportCommandRunner } from "./command.js";
 import type { ReportSessionFacts } from "./environment.js";
 import { observeSession } from "./observe.js";
 import { outboxEntry, updateOutbox } from "./outbox.js";
@@ -18,16 +17,16 @@ import {
 	forgetReport,
 	planReport,
 	REPORT_THANKS,
+	type ReportHostDeps,
 	type ReportPlan,
 	relatedLine,
 	reportHostProbes,
 	reportRows,
-	runReportSend,
+	runHostReportSend,
 	sentLine,
 } from "./plan.js";
-import type { IdentitySettings } from "./scrub.js";
 import { readReportDraft, saveReportDraft } from "./store.js";
-import { detectTransport, type ReportTransport, routeFor } from "./transport.js";
+import { routeFor } from "./transport.js";
 import type { ReportKind } from "./vocabulary.js";
 
 export interface ReportTextReply {
@@ -53,19 +52,8 @@ export interface ReportTextHost {
 	forget(id: string): Promise<ReportTextReply>;
 }
 
-export interface ReportTextDeps {
-	stateDir: string;
-	cwd: () => string;
+export interface ReportTextDeps extends ReportHostDeps {
 	session?: () => { id: string; facts?: ReportSessionFacts } | null;
-	identitySettings?: () => IdentitySettings;
-	env?: NodeJS.ProcessEnv;
-	run?: ReportCommandRunner;
-	findGh?: () => string | null;
-	browserAvailable?: (env: NodeJS.ProcessEnv) => boolean;
-	detect?: (env: NodeJS.ProcessEnv) => Promise<ReportTransport>;
-	open?: (url: string) => boolean;
-	changelog?: string | null;
-	now?: () => Date;
 }
 
 /** Body lines a text preview shows, so the actions, gates and send line still fit an ACP command result. */
@@ -228,29 +216,14 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 			}
 			const built = bundles.get(draftId);
 			if (built !== undefined) saveBuiltBundle(deps.stateDir, draft, built, deps.now?.());
-			const gh = await findGh();
-			const transport = await (deps.detect ?? ((e) => detectTransport(e, { findGh: () => gh })))(env).catch(
-				(): ReportTransport => ({ kind: "file" }),
-			);
 			let matches: string[] = [];
-			const outcome = await runReportSend(draft, plan.rendered, {
-				stateDir: deps.stateDir,
-				identity: who,
-				transport,
+			const outcome = await runHostReportSend(draft, plan.rendered, {
+				deps,
 				env,
-				...(deps.run !== undefined ? { run: deps.run } : {}),
-				...(deps.open !== undefined ? { open: deps.open } : {}),
-				...(deps.now !== undefined ? { now: deps.now } : {}),
-				related: {
-					...(deps.changelog !== undefined ? { changelog: deps.changelog } : {}),
-					...(deps.now !== undefined ? { now: deps.now } : {}),
-				},
-				chooseDuplicate: async (verdict, options) => {
-					const allowed = options.map((option) => option.value);
-					const wanted = choices.duplicate;
-					const number = "issue" in verdict ? verdict.issue.number : null;
-					if (wanted === "new" && allowed.includes("new")) return "new";
-					if (typeof wanted === "object" && wanted.comment === number && allowed.includes("comment")) return "comment";
+				identity: who,
+				findGh,
+				...(choices.duplicate !== undefined ? { duplicate: choices.duplicate } : {}),
+				onDuplicate: (verdict, allowed, number) => {
 					matches = [
 						"This may already be reported:",
 						`  ${"issue" in verdict ? relatedLine(verdict.issue) : ""}`,
@@ -262,7 +235,6 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 						...(allowed.includes("new") ? [`  /report send ${draftId} --new`] : []),
 						"  or do nothing",
 					];
-					return "stop";
 				},
 			});
 			if (outcome.kind === "stopped")

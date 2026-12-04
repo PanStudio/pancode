@@ -10,7 +10,7 @@ import { reportOs } from "../vocabulary.js";
  * vocabularies only, so the maintainers' metrics can be derived without opening the archive. Operator tools collapse
  * into "other" and a model id that is anonymized or looks like a path counts as "anon".
  */
-export interface ShareDigest {
+interface ShareDigest {
 	v: 1;
 	os?: string;
 	install: string;

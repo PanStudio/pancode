@@ -38,7 +38,7 @@ const SHARE_PLAIN_FORMAT = "pancode.share.plain";
 const SHARE_SEALED_FORMAT = "pancode.share.sealed";
 const SHARE_ID = /^shr_[0-9a-f]{16}$/u;
 const SHARE_KINDS = ["report-bundle", "telemetry-share"] as const;
-export type ShareKind = (typeof SHARE_KINDS)[number];
+type ShareKind = (typeof SHARE_KINDS)[number];
 const HKDF_INFO = "pancode share v1";
 /** PKCS#8 DER prefix of an X25519 private key; the raw 32 bytes follow it. */
 const X25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b656e04220420", "hex");
@@ -99,7 +99,7 @@ function deriveKey(privateKey: KeyObject, publicKey: KeyObject, ephemeralRaw: Bu
 	return Buffer.from(hkdfSync("sha256", shared, Buffer.concat([ephemeralRaw, recipientRaw]), HKDF_INFO, 32));
 }
 
-export interface SealOptions {
+interface SealOptions {
 	/** Defaults to {@link SHARE_RECIPIENT}. A recipient without `notAfter` never expires. */
 	recipient?: { publicKey: string; notAfter?: string };
 	/** The clock the key's expiry is read against; now when absent. */
