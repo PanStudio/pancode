@@ -71,7 +71,6 @@ export function createInterventionEvidence(scope: InterventionScope) {
 	return {
 		...members,
 		sideLessonArmed,
-		idleLessonWorth,
 		observeDeclaration,
 		noteCheckOrChange,
 		noteFailedForFix,
@@ -92,10 +91,6 @@ export function createInterventionEvidence(scope: InterventionScope) {
 			scope.lessonPassTurn !== scope.turnSequence &&
 			scope.toolsSinceLessonPass >= MEMORY_INTERVENTION_TURN_END_MIN_TOOLS
 		);
-	}
-
-	function idleLessonWorth(): boolean {
-		return sideLessonArmed();
 	}
 
 	function lessonsMode(): MemoryLessonsMode {

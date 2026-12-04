@@ -174,7 +174,6 @@ export function createInterventionLifecycle(scope: InterventionScope) {
 		scope.currentTask = "(current task unavailable)";
 		scope.toolsSinceMemoryStep = 0;
 		scope.toolsSinceLessonPass = 0;
-		scope.shellStepsSinceLessonPass = 0;
 		scope.lastLaunchYielded = false;
 		scope.lastLaunchUnavailable = false;
 		scope.lastLaunchSkipped = false;

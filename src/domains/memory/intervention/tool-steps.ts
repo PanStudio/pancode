@@ -44,7 +44,6 @@ export function createInterventionToolSteps(scope: InterventionScope) {
 		scope.toolStep += 1;
 		scope.toolsSinceMemoryStep += 1;
 		scope.toolsSinceLessonPass += 1;
-		if (prepared.toolName === ToolNames.Bash) scope.shellStepsSinceLessonPass += 1;
 		const live = scope.settings();
 		// The model tiers of bank maintenance and correction run only when their surface says `model`; the rules tier below
 		// (failure entries, repeated-failure annotation and reminder) runs either way.
@@ -163,7 +162,6 @@ export function createInterventionToolSteps(scope: InterventionScope) {
 			const settled = child.admission.outcome === "ok" && child.admission.decision === "allowed" && details.kind === "ok";
 			const label = `${scope.toolStep}.${child.id}`;
 			if (child.capability === ToolNames.Bash && typeof child.args.command === "string") {
-				scope.shellStepsSinceLessonPass += 1;
 				// The same receipt rule a direct shell call meets.
 				const succeeded = successfulShellReceipt(settled, details);
 				if (succeeded) scope.rememberSucceededCommand(child.args.command, child.args.cwd);

@@ -91,7 +91,7 @@ export function createInterventionLaunch(scope: InterventionScope) {
 		},
 		pendingWork(): boolean {
 			if (scope.disposed || !scope.settings().enabled) return false;
-			return scope.pendingTriggers.size > 0 || scope.idleLessonWorth();
+			return scope.pendingTriggers.size > 0 || scope.sideLessonArmed();
 		},
 		owesBoundaryStep(): boolean {
 			return (
@@ -111,7 +111,7 @@ export function createInterventionLaunch(scope: InterventionScope) {
 			// next tool boundary and run a lesson pass mid-turn.
 			if (scope.lastLaunchSkipped) return "skipped";
 			if (scope.pendingTriggers.size === 0) {
-				if (!scope.idleLessonWorth()) return "none";
+				if (!scope.sideLessonArmed()) return "none";
 				scope.pendingTriggers.add("idle_review");
 			}
 			if (scope.lastLaunchYielded && endpointStillBusy()) return "yielded";
@@ -137,14 +137,12 @@ export function createInterventionLaunch(scope: InterventionScope) {
 		scope.pendingTriggers.clear();
 		const priorToolsSinceMemoryStep = scope.toolsSinceMemoryStep;
 		const priorToolsSinceLessonPass = scope.toolsSinceLessonPass;
-		const priorShellStepsSinceLessonPass = scope.shellStepsSinceLessonPass;
 		const consolidates = triggers.includes("turn_end") || triggers.includes("idle_review");
 		const priorArms = scope.armsSinceLessonPass;
 		const priorLessonPassTurn = scope.lessonPassTurn;
 		scope.toolsSinceMemoryStep = 0;
 		if (consolidates) {
 			scope.toolsSinceLessonPass = 0;
-			scope.shellStepsSinceLessonPass = 0;
 			scope.armsSinceLessonPass = 0;
 			scope.lessonPassTurn = scope.turnSequence;
 		}
@@ -172,7 +170,6 @@ export function createInterventionLaunch(scope: InterventionScope) {
 					// not, so the cadence decides again instead of every tool step.
 					if (consolidates) {
 						scope.toolsSinceLessonPass += priorToolsSinceLessonPass;
-						scope.shellStepsSinceLessonPass += priorShellStepsSinceLessonPass;
 						scope.armsSinceLessonPass += priorArms;
 						scope.lessonPassTurn = priorLessonPassTurn;
 					}
@@ -193,7 +190,6 @@ export function createInterventionLaunch(scope: InterventionScope) {
 					scope.toolsSinceMemoryStep += priorToolsSinceMemoryStep;
 					if (consolidates) {
 						scope.toolsSinceLessonPass += priorToolsSinceLessonPass;
-						scope.shellStepsSinceLessonPass += priorShellStepsSinceLessonPass;
 						scope.armsSinceLessonPass += priorArms;
 						scope.lessonPassTurn = priorLessonPassTurn;
 					}

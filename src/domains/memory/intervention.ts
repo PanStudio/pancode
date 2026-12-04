@@ -71,7 +71,6 @@ export function createMemoryInterventionRegistration(deps: MemoryInterventionDep
 		currentTask: "(current task unavailable)",
 		toolsSinceMemoryStep: 0,
 		toolsSinceLessonPass: 0,
-		shellStepsSinceLessonPass: 0,
 		lastLaunchYielded: false,
 		lastLaunchUnavailable: false,
 		lastLaunchSkipped: false,
@@ -125,9 +124,6 @@ export function createMemoryInterventionRegistration(deps: MemoryInterventionDep
 		},
 		get sideLessonArmed() {
 			return sideLessonArmed;
-		},
-		get idleLessonWorth() {
-			return idleLessonWorth;
 		},
 		get observeDeclaration() {
 			return observeDeclaration;
@@ -256,7 +252,6 @@ export function createMemoryInterventionRegistration(deps: MemoryInterventionDep
 		noteEvidence,
 		sideArmCount,
 		sideLessonArmed,
-		idleLessonWorth,
 		observeDeclaration,
 		noteCheckOrChange,
 		noteFailedForFix,

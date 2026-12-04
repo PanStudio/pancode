@@ -147,7 +147,6 @@ export interface InterventionScope {
 	/** Evidence arms (fix pairs, verified declared `done`s) since the last side lesson pass, and in the whole scope. */
 	armsSinceLessonPass: number;
 	armsInScope: number;
-	/** A check passed in this operator turn: a declared `done` beside it is the third side arm (DESIGN 4.4, MD14). */
 	/**
 	 * The step of this operator turn's last passed check, and of the session's last change of the tree: a declared
 	 * `done` beside a check no change came after is the third side arm (DESIGN 4.4, MD14).
@@ -174,9 +173,6 @@ export interface InterventionScope {
 	// Counted apart from the maintenance cadence: an interval step that fired on
 	// a turn's last tools left nothing "since the last step" and starved the pass.
 	toolsSinceLessonPass: number;
-	// Shell steps since the last lesson pass. One shell command is enough for an
-	// idle lesson pass; reads alone need as many tools as the turn-end pass does.
-	shellStepsSinceLessonPass: number;
 	// The last launch yielded to occupancy. Until the endpoint has room, a new
 	// boundary keeps its triggers pending instead of recording another drop.
 	lastLaunchYielded: boolean;
@@ -242,7 +238,6 @@ export interface InterventionScope {
 	) => Array<{ fingerprint: string; firstStep: number; entryId: string }>;
 	readonly keptLessons: () => ReadonlyArray<KeptLesson>;
 	readonly sideLessonArmed: () => boolean;
-	readonly idleLessonWorth: () => boolean;
 	readonly observeDeclaration: (input: MiddlewareHookInput) => void;
 	readonly noteCheckOrChange: (
 		toolName: string,
