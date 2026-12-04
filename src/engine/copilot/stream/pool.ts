@@ -6,11 +6,13 @@
  * runtime-gone cleanup.
  */
 
+import { readSessionMeta } from "../../session.js";
 import { onCopilotRuntimeGone } from "../client.js";
 import {
 	type CopilotConversationRecord,
 	copilotConversationResumeAllowed,
 	copilotSessionRecordsExist,
+	peekCopilotConversationRecord,
 	readCopilotConversationRecord,
 	removeCopilotConversationRecord,
 	removeCopilotSessionRecordsSync,
@@ -126,6 +128,10 @@ export function persist(conversation: Conversation): void {
 			key,
 			sessionId: conversation.session.sessionId,
 			systemHash: conversation.systemHash,
+			toolsHash: conversation.toolsHash,
+			model: conversation.model,
+			...(conversation.reasoningEffort !== undefined ? { reasoningEffort: conversation.reasoningEffort } : {}),
+			contextTier: conversation.contextTier,
 			synced: conversation.synced,
 			policies: [...conversation.policiesSent],
 			updatedAt: Date.now(),
@@ -198,6 +204,83 @@ export function forgetStored(record: CopilotConversationRecord): void {
 		persistedByKey.delete(record.key);
 	}
 	removeCopilotSessionRecordsSafely(record.sessionId);
+}
+
+export type LeafForkSource =
+	| { kind: "live"; conversation: Conversation; synced: string[] }
+	| { kind: "stored"; record: CopilotConversationRecord; synced: string[] };
+
+/**
+ * Resolve an immutable settled-leaf parent source for a forked child session, read-only. Requires exact system,
+ * tool-surface, model, effort and tier parity, zero host policies, and an exact settled leaf prefix before trailing
+ * user messages. Never mutates or deletes the parent's record or files.
+ */
+export function leafForkSource(input: {
+	key: string;
+	systemHash: string;
+	toolsHash: string;
+	modelId: string;
+	reasoningEffort: string | undefined;
+	contextTier: ContextTier;
+	core: ReadonlyArray<CoreMessage>;
+	kept: ReadonlyArray<CoreMessage>;
+	prints: ReadonlyArray<string>;
+}): LeafForkSource | null {
+	if (!copilotConversationResumeAllowed() || input.key === "default") return null;
+	let parentId: string | null = null;
+	let parentTurnId: string | null = null;
+	try {
+		const meta = readSessionMeta(input.key) as { parentSessionId?: unknown; parentTurnId?: unknown };
+		if (typeof meta.parentSessionId === "string" && meta.parentSessionId.length > 0) parentId = meta.parentSessionId;
+		if (typeof meta.parentTurnId === "string" && meta.parentTurnId.length > 0) parentTurnId = meta.parentTurnId;
+	} catch {
+		// Synthetic or not-yet-written session keys have no fork lineage on disk.
+		return null;
+	}
+	if (!parentId || !parentTurnId || parentId === input.key) return null;
+	const matchesLeaf = (synced: ReadonlyArray<string>): boolean => {
+		if (synced.length === 0 || synced.length >= input.prints.length) return false;
+		if (!synced.every((print, index) => input.prints[index] === print)) return false;
+		const lastSeen = input.kept[synced.length - 1];
+		if (!lastSeen) return false;
+		const tailIndex = input.core.indexOf(lastSeen);
+		if (tailIndex < 0) return false;
+		return (
+			input.kept.slice(synced.length).every((message) => message.role === "user") &&
+			input.core.slice(tailIndex + 1).every((message) => message.role === "user")
+		);
+	};
+	const live = conversations.find(
+		(open) =>
+			open.key === parentId &&
+			!open.busy &&
+			!open.disposed &&
+			open.state === "idle" &&
+			open.pendingToolCallIds.length === 0 &&
+			open.activeStep === null &&
+			!open.hasParkedHandlers &&
+			open.systemHash === input.systemHash &&
+			open.toolsHash === input.toolsHash &&
+			open.model === input.modelId &&
+			open.reasoningEffort === input.reasoningEffort &&
+			open.contextTier === input.contextTier &&
+			open.policiesSent.size === 0 &&
+			matchesLeaf(open.synced),
+	);
+	if (live) return { kind: "live", conversation: live, synced: [...live.synced] };
+	const record = peekCopilotConversationRecord(parentId);
+	if (!record) return null;
+	if (conversations.some((open) => open.session.sessionId === record.sessionId)) return null;
+	const usable =
+		record.systemHash === input.systemHash &&
+		record.toolsHash === input.toolsHash &&
+		record.model === input.modelId &&
+		record.reasoningEffort === input.reasoningEffort &&
+		(record.contextTier ?? "default") === input.contextTier &&
+		record.policies.length === 0 &&
+		matchesLeaf(record.synced) &&
+		copilotSessionRecordsExist(record.sessionId);
+	return usable ? { kind: "stored", record, synced: [...record.synced] } : null;
 }
 
 interface Plan {

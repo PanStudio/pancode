@@ -19,6 +19,7 @@
  * the conversation is disposed (divergence, abort, PanCode session end) or when the process stops the runtime.
  */
 
+import { randomUUID } from "node:crypto";
 import type {
 	Api,
 	AssistantMessageEventStream,
@@ -38,7 +39,12 @@ import type { EngineRegisteredApiProvider } from "../api-registry.js";
 import type { PinnedPromptPrefix } from "../apis/anthropic-system-split.js";
 import type { AgentMessage } from "../types.js";
 import { holdCopilotClient } from "./client.js";
-import { type Conversation, settleMetrics } from "./stream/conversation.js";
+import {
+	type CopilotConversationRecord,
+	cloneCopilotSessionEventsForLeaf,
+	removeCopilotSessionRecords,
+} from "./session-fs.js";
+import { type Conversation, completedWithin, settleMetrics } from "./stream/conversation.js";
 import { bindCopilotKeepalive, clearDisabledCopilotKeepalive } from "./stream/keepalive.js";
 import {
 	CopilotOpenCanceled,
@@ -56,6 +62,8 @@ import {
 	forgetStored,
 	installExitCleanup,
 	installRuntimeGoneHandler,
+	type LeafForkSource,
+	leafForkSource,
 	openSpare,
 	persist,
 	persistedByKey,
@@ -80,6 +88,87 @@ import {
 } from "./stream/transcript.js";
 
 const COPILOT_SDK_API = "copilot-sdk";
+const FORK_SAVE_TIMEOUT_MS = 3_000;
+
+async function openLeafForkClone(input: {
+	forkSource: LeafForkSource;
+	key: string;
+	base: Parameters<typeof openConversation>[0];
+	session: Record<string, unknown>;
+	systemHash: string;
+	toolsHash: string;
+	modelId: string;
+	reasoningEffort: string | undefined;
+	contextTier: "default" | "long_context";
+	signal: AbortSignal | undefined;
+	isFinished: () => boolean;
+	request: (payload: Record<string, unknown>) => Promise<boolean>;
+}): Promise<Conversation | "aborted" | null> {
+	const { forkSource } = input;
+	const cloneId = randomUUID();
+	let clonedDir = false;
+	if (forkSource.kind === "live") {
+		const parent = forkSource.conversation;
+		const sameSynced = () =>
+			!parent.disposed &&
+			parent.state === "idle" &&
+			parent.pendingToolCallIds.length === 0 &&
+			parent.synced.length === forkSource.synced.length &&
+			parent.synced.every((print, index) => forkSource.synced[index] === print);
+		if (!parent.busy && sameSynced()) {
+			parent.busy = true;
+			try {
+				const saved = await completedWithin(
+					parent.client.rpc.sessions.save({ sessionId: parent.session.sessionId }).then(() => true),
+					FORK_SAVE_TIMEOUT_MS,
+					false,
+				);
+				if (saved && !input.isFinished() && sameSynced()) {
+					const cloned = await cloneCopilotSessionEventsForLeaf(parent.session.sessionId, cloneId);
+					clonedDir = cloned.ok;
+					if (clonedDir && (input.isFinished() || !sameSynced())) {
+						await removeCopilotSessionRecords(cloneId).catch(() => {});
+						clonedDir = false;
+					}
+				}
+			} finally {
+				parent.busy = false;
+			}
+		}
+	} else {
+		const cloned = await cloneCopilotSessionEventsForLeaf(forkSource.record.sessionId, cloneId);
+		clonedDir = cloned.ok;
+		if (clonedDir && input.isFinished()) {
+			await removeCopilotSessionRecords(cloneId).catch(() => {});
+			clonedDir = false;
+		}
+	}
+	if (!clonedDir) return null;
+	const cloneRecord: CopilotConversationRecord = {
+		version: 1,
+		key: input.key,
+		sessionId: cloneId,
+		systemHash: input.systemHash,
+		toolsHash: input.toolsHash,
+		model: input.modelId,
+		...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
+		contextTier: input.contextTier,
+		synced: [...forkSource.synced],
+		policies: [],
+		updatedAt: Date.now(),
+	};
+	if (!(await input.request({ request: "resumeSession", sessionId: cloneId, ...input.session }))) {
+		await removeCopilotSessionRecords(cloneId).catch(() => {});
+		return "aborted";
+	}
+	return openConversation({ ...input.base, resume: cloneRecord, allowTranscriptRecovery: false }, input.signal).catch(
+		async (error: unknown) => {
+			await removeCopilotSessionRecords(cloneId).catch(() => {});
+			if (error instanceof CopilotOpenCanceled) throw error;
+			return null;
+		},
+	);
+}
 
 /** JSON-RPC 2.0 InvalidParams (-32602): the runtime rejected request params before admitting the send. */
 function isRpcInvalidParams(error: unknown): boolean {
@@ -276,6 +365,7 @@ async function runStep(
 	const hostSummary = billableOption === "host-summary";
 	let conversation: Conversation | null = null;
 	let stored: ReturnType<typeof storedConversation> = null;
+	let forkSource: ReturnType<typeof leafForkSource> = null;
 	if (hostSummary) {
 		// Validate and reserve the exact idle host-summary delta before touching stale conversations, stored resume
 		// records (`storedConversation` deletes non-matching records), or opening any session.
@@ -321,16 +411,24 @@ async function runStep(
 			remove(stale, "PanCode's transcript moved past the calls this Copilot run waited on; its conversation was closed");
 		// No open conversation fits: one an earlier process left for this PanCode session may (bt-10).
 		stored = conversation ? null : storedConversation(key, systemHash, kept, prints);
+		if (!conversation && !stored && !sideCall && billableOption !== false && allPolicyIds.length === 0) {
+			forkSource = leafForkSource({
+				key,
+				systemHash,
+				toolsHash,
+				modelId: model.id,
+				reasoningEffort,
+				contextTier,
+				core,
+				kept,
+				prints,
+			});
+		}
 	}
 	const reused = conversation !== null;
 	// Whether the session already holds the transcript up to `fresh`, so only what follows is sent. A pooled spare
 	// holds nothing: it is reused, but everything goes.
 	let continued = reused && (conversation?.synced.length ?? 0) > 0;
-	// Everything after what the session has seen, in order, host framing (reminder-only messages) included:
-	// framing carries no transcript identity, but each request's own framing still reaches the model.
-	const syncedCount = conversation?.synced.length ?? stored?.synced.length ?? 0;
-	const lastSeen = syncedCount > 0 ? kept[syncedCount - 1] : undefined;
-	const fresh = lastSeen ? core.slice(core.indexOf(lastSeen) + 1) : core;
 
 	let bound = false;
 	let origin: CopilotSessionOrigin = continued ? "continued" : reused ? "spare" : "new";
@@ -380,6 +478,28 @@ async function runStep(
 					origin = "resumed";
 					opened.persisted = true;
 					persistedByKey.set(key, opened);
+				}
+			} else if (forkSource) {
+				const cloned = await openLeafForkClone({
+					forkSource,
+					key,
+					base,
+					session,
+					systemHash,
+					toolsHash,
+					modelId: model.id,
+					reasoningEffort,
+					contextTier,
+					signal,
+					isFinished: () => step.isFinished,
+					request,
+				});
+				if (cloned === "aborted") return;
+				if (cloned) {
+					// Provisional clone stays unpersisted until the child's own canonical turn settles.
+					opened = cloned;
+					continued = true;
+					origin = "resumed";
 				}
 			}
 			if (!opened && !(await request({ request: "createSession", ...session }))) return;
@@ -489,6 +609,11 @@ async function runStep(
 			active.toolsHash = toolsHash;
 			active.tools = tools;
 		}
+
+		// Everything after what the session has seen, in order, host framing (reminder-only messages) included:
+		// framing carries no transcript identity, but each request's own framing still reaches the model.
+		const lastSeen = active.synced.length > 0 ? kept[active.synced.length - 1] : undefined;
+		const fresh = lastSeen ? core.slice(core.indexOf(lastSeen) + 1) : core;
 
 		if (reused && active.state === "awaiting-tools") {
 			const results = fresh.filter(

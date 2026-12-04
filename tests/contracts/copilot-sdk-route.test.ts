@@ -73,6 +73,7 @@ import { normalizeContext } from "../../src/engine/context.js";
 import {
 	copilotSessionFsConfig,
 	createCopilotSessionFs,
+	peekCopilotConversationRecord,
 	removeCopilotSessionRecords,
 	removeCopilotSessionRecordsSync,
 } from "../../src/engine/copilot/session-fs.js";
@@ -81,6 +82,7 @@ import { getEngineEnvApiKey } from "../../src/engine/env-api-keys.js";
 import { type MainRequestRecord, prepareInPrefixSummary } from "../../src/engine/in-prefix-summary.js";
 import { MUTATION_HOLD_MESSAGE } from "../../src/engine/mutation-hold.js";
 import { getEngineOAuthProvider } from "../../src/engine/oauth.js";
+import { createSession, sessionPaths } from "../../src/engine/session.js";
 import { startWorkerRun } from "../../src/engine/worker-runtime.js";
 import { createSideRequestAdmission } from "../../src/entry/side-request-admission.js";
 import type { MemoryRouteText } from "../../src/lib/secrets/memory-route.js";
@@ -2285,6 +2287,93 @@ test("same-session branch navigation keeps settled idle Copilot conversations wh
 	// Ordinary session cleanup without branch-navigation intent still closes the idle conversation.
 	cleanupEngineSessionResources(key);
 	ok(await eventually(() => fake().disconnected.includes(tipSession.sessionId), 5_000));
+});
+
+test("settled leaf fork clones the parent Copilot SDK session for a delta send and rejects unproven boundaries", async () => {
+	const parentHandle = createSession({ cwd: process.cwd(), model: "fake-model", connection: "copilot" });
+	const childHandle = createSession({ cwd: process.cwd(), model: "fake-model", connection: "copilot" });
+	const midChildHandle = createSession({ cwd: process.cwd(), model: "fake-model", connection: "copilot" });
+	await Promise.all([parentHandle.writer.close(), childHandle.writer.close(), midChildHandle.writer.close()]);
+	const stampFork = (childMeta: typeof childHandle.meta, parentTurnId: string) => {
+		const metaPath = sessionPaths(childMeta).meta;
+		const parsed = JSON.parse(readFileSync(metaPath, "utf8")) as Record<string, unknown>;
+		writeFileSync(metaPath, JSON.stringify({ ...parsed, parentSessionId: parentHandle.meta.id, parentTurnId }));
+	};
+	stampFork(childHandle.meta, "turn-leaf");
+	stampFork(midChildHandle.meta, "turn-earlier");
+
+	const parentKey = parentHandle.meta.id;
+	const childKey = childHandle.meta.id;
+	const midKey = midChildHandle.meta.id;
+	const turn1 = await step({ messages: [user("parent one")] }, parentKey);
+	const turn2 = await step({ messages: [user("parent one"), turn1, user("parent two")] }, parentKey);
+	const parentSdk = fake().sessions.at(-1);
+	ok(parentSdk);
+	disposeCopilotConversations(parentKey);
+	ok(await eventually(() => fake().disconnected.includes(parentSdk.sessionId), 60_000));
+
+	// Write a realistic settled events.jsonl for the persisted parent session.
+	const sessionsRoot = join(resolvePancodeDirs().cache, "copilot-sdk", "sessions");
+	const parentEventsPath = join(sessionsRoot, parentSdk.sessionId, "events.jsonl");
+	const settledEvents = [
+		{ type: "session.start", data: { sessionId: parentSdk.sessionId } },
+		{ type: "user.message", data: { content: "parent one" } },
+		{ type: "system.message", data: { content: "You are PanCode." } },
+		{ type: "assistant.turn_start", data: {} },
+		{ type: "assistant.message", data: { content: "hello", toolRequests: [] } },
+		{ type: "assistant.turn_end", data: {} },
+		{ type: "session.usage_checkpoint", data: {} },
+		{ type: "session.shutdown", data: {} },
+	]
+		.map((event) => JSON.stringify(event))
+		.join("\n");
+	writeFileSync(parentEventsPath, `${settledEvents}\n`);
+	const parentRecordBefore = peekCopilotConversationRecord(parentKey);
+	ok(parentRecordBefore);
+
+	// Exact settled leaf fork resumes a unique cloned SDK session with allowTranscriptRecovery: false and sends a delta.
+	const childReply = await step(
+		{ messages: [user("parent one"), turn1, user("parent two"), turn2, user("child next")] },
+		childKey,
+	);
+	const childSdk = fake().sessions.at(-1);
+	ok(childSdk && childSdk.sessionId !== parentSdk.sessionId);
+	strictEqual(childSdk.resumed, true);
+	strictEqual(childSdk.config.allowTranscriptRecovery, false);
+	deepStrictEqual(childSdk.prompts, ["child next"]);
+	strictEqual((childReply as { copilotContinuation?: string }).copilotContinuation, "delta");
+	// Parent's record and events.jsonl stay completely untouched; child published its own record after settling.
+	deepStrictEqual(peekCopilotConversationRecord(parentKey), parentRecordBefore);
+	strictEqual(readFileSync(parentEventsPath, "utf8"), `${settledEvents}\n`);
+	strictEqual(peekCopilotConversationRecord(childKey)?.sessionId, childSdk.sessionId);
+	const clonedFirst = JSON.parse(
+		readFileSync(join(sessionsRoot, childSdk.sessionId, "events.jsonl"), "utf8").split("\n")[0] ?? "{}",
+	) as { data?: { sessionId?: string } };
+	strictEqual(clonedFirst.data?.sessionId, childSdk.sessionId);
+
+	// Unproven boundary (mid-history fork shorter than parent.synced, or tool-surface change) fails closed to full seed.
+	const dirsBeforeReject = new Set(readdirSync(sessionsRoot));
+	const midReply = await step({ messages: [user("parent one"), turn1, user("branched earlier")] }, midKey);
+	const midSdk = fake().sessions.at(-1);
+	ok(midSdk && midSdk.resumed !== true);
+	strictEqual((midReply as { copilotContinuation?: string }).copilotContinuation, "full");
+	match(midSdk.prompts[0] ?? "", /conversation-history[\s\S]*parent one/);
+
+	// Changed tool surface on a leaf fork also fails closed to full seed and leaves no stray clone dir.
+	disposeCopilotConversations(midKey);
+	const toolChanged = await step(
+		{ tools: [readTool], messages: [user("parent one"), turn1, user("parent two"), turn2, user("with tool")] },
+		midKey,
+	);
+	strictEqual((toolChanged as { copilotContinuation?: string }).copilotContinuation, "full");
+	strictEqual(fake().sessions.at(-1)?.resumed, undefined);
+	ok(
+		readdirSync(sessionsRoot).every(
+			(name) => dirsBeforeReject.has(name) || name === midSdk.sessionId || name === fake().sessions.at(-1)?.sessionId,
+		),
+	);
+	disposeCopilotConversations(childKey);
+	disposeCopilotConversations(midKey);
 });
 
 test("a finish-ended Copilot conversation settles idle, persists across processes, and keeps the diverged-transcript guard", async () => {

@@ -136,6 +136,8 @@ export async function openConversationHeld(input: {
 	contextTier: ContextTier;
 	/** An earlier process's conversation to continue instead of creating one. */
 	resume?: CopilotConversationRecord;
+	/** Explicit opt-out for provisional clones so the runtime never fabricates a recovered transcript. */
+	allowTranscriptRecovery?: boolean;
 }): Promise<Conversation> {
 	// The signed-in account is the authorization; a missing login fails here with `copilot login` named.
 	const account = await copilotAccount();
@@ -150,7 +152,10 @@ export async function openConversationHeld(input: {
 		"PanCode governs every tool call; Copilot built-in tools are disabled in this session.",
 	);
 	const session = await (input.resume
-		? client.resumeSession(sessionId, config)
+		? client.resumeSession(sessionId, {
+				...config,
+				...(input.allowTranscriptRecovery === false ? { allowTranscriptRecovery: false } : {}),
+			})
 		: client.createSession({ sessionId, ...config })
 	).catch(async (error: unknown) => {
 		await removeCopilotSessionRecords(sessionId).catch(() => {});

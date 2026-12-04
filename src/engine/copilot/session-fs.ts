@@ -242,13 +242,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Clone a live session's persisted `events.jsonl` up to strictly before its last `assistant.turn_start` into a
- * throwaway session directory for prompt-cache keepalive replay. Fails closed with a reason on any missing file,
- * symlink escape, malformed JSON line, or unexpected event layout so keepalive never resumes a corrupt history.
+ * Clone a session's persisted `events.jsonl` into a new session directory with `session.start.data.sessionId`
+ * rewritten. Fails closed with a reason on any missing file, symlink escape, malformed JSON line, or unexpected
+ * event layout so neither keepalive nor a leaf fork ever resumes a corrupt or unsettled history.
  */
-export async function cloneCopilotSessionEventsForKeepalive(
+async function cloneCopilotSessionEvents(
 	sourceSessionId: string,
 	targetSessionId: string,
+	mode: "keepalive" | "leaf",
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
 	let root: string;
 	let raw: string;
@@ -257,6 +258,7 @@ export async function cloneCopilotSessionEventsForKeepalive(
 		root = await trustedRoot();
 		sourceDir = await walkDirectories(root, sessionParts(sourceSessionId), false);
 		if (sourceDir === null) return { ok: false, reason: "source session directory is absent" };
+		if (mode === "leaf") await anchorSession(sourceDir);
 		await verifySession(root, sourceDir);
 		const eventsPath = join(sourceDir, "events.jsonl");
 		const info = await lstat(eventsPath).catch(() => null);
@@ -271,7 +273,9 @@ export async function cloneCopilotSessionEventsForKeepalive(
 		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
 	}
 	const events: Array<Record<string, unknown>> = [];
-	let cut = -1;
+	let lastTurnStart = -1;
+	let lastTurnEnd = -1;
+	let lastToolStart = -1;
 	for (const rawLine of raw.split("\n")) {
 		const line = rawLine.trim();
 		if (line.length === 0) continue;
@@ -284,7 +288,10 @@ export async function cloneCopilotSessionEventsForKeepalive(
 		if (!isRecord(parsed)) return { ok: false, reason: "events.jsonl line is not a JSON object" };
 		if (typeof parsed.type !== "string" || parsed.type.length === 0)
 			return { ok: false, reason: "events.jsonl entry is missing a string type" };
-		if (parsed.type === "assistant.turn_start") cut = events.length;
+		if (parsed.type === "assistant.turn_start") lastTurnStart = events.length;
+		if (parsed.type === "assistant.turn_end") lastTurnEnd = events.length;
+		if (parsed.type === "tool.execution_start" || parsed.type === "external_tool.requested")
+			lastToolStart = events.length;
 		events.push(parsed);
 	}
 	if (events.length === 0) return { ok: false, reason: "events.jsonl is empty" };
@@ -292,28 +299,50 @@ export async function cloneCopilotSessionEventsForKeepalive(
 	if (first?.type !== "session.start" || !isRecord(first.data) || first.data.sessionId !== sourceSessionId) {
 		return { ok: false, reason: "events.jsonl does not start with a matching session.start record" };
 	}
-	if (cut <= 0) return { ok: false, reason: "events.jsonl has no assistant.turn_start boundary" };
-	const prefix = events.slice(0, cut);
-	if (!prefix.some((event) => event.type === "user.message" || event.type === "tool.execution_complete"))
-		return { ok: false, reason: "cloned prefix has no user.message or tool.execution_complete" };
+	let prefix: Array<Record<string, unknown>>;
+	if (mode === "keepalive") {
+		if (lastTurnStart <= 0) return { ok: false, reason: "events.jsonl has no assistant.turn_start boundary" };
+		prefix = events.slice(0, lastTurnStart);
+		if (!prefix.some((event) => event.type === "user.message" || event.type === "tool.execution_complete"))
+			return { ok: false, reason: "cloned prefix has no user.message or tool.execution_complete" };
+	} else {
+		if (events.some((event) => event.type === "session.compaction_complete" || event.type === "session.truncation"))
+			return { ok: false, reason: "events.jsonl contains runtime compaction or truncation" };
+		let end = events.length;
+		while (end > 0 && events[end - 1]?.type === "session.shutdown") end -= 1;
+		if (lastTurnEnd <= 0 || lastTurnEnd >= end)
+			return { ok: false, reason: "events.jsonl has no settled assistant.turn_end boundary" };
+		if (lastTurnStart > lastTurnEnd || lastToolStart > lastTurnEnd)
+			return { ok: false, reason: "events.jsonl has an unsettled turn or pending tool after assistant.turn_end" };
+		prefix = events.slice(0, end);
+		const tail = prefix[prefix.length - 1]?.type;
+		if (tail !== "assistant.turn_end" && tail !== "session.usage_checkpoint")
+			return { ok: false, reason: "events.jsonl does not end on a settled turn boundary" };
+		if (!prefix.some((event) => event.type === "user.message"))
+			return { ok: false, reason: "events.jsonl has no user.message" };
+	}
 	prefix[0] = { ...first, data: { ...first.data, sessionId: targetSessionId } };
 	const payload = `${prefix.map((event) => JSON.stringify(event)).join("\n")}\n`;
+	let created = false;
 	try {
 		const targetDir = join(sourceDir, "..", validSessionId(targetSessionId));
 		await verifySession(root, sourceDir);
 		mkdirSync(targetDir, { mode: 0o700 });
-		keepaliveRecords.add(targetSessionId);
-		if (!keepaliveExitInstalled) {
-			keepaliveExitInstalled = true;
-			process.once("exit", () => {
-				for (const id of keepaliveRecords) {
-					try {
-						removeCopilotSessionRecordsSync(id);
-					} catch {
-						// The orphan sweep covers records that cannot be removed at exit.
+		created = true;
+		if (mode === "keepalive") {
+			keepaliveRecords.add(targetSessionId);
+			if (!keepaliveExitInstalled) {
+				keepaliveExitInstalled = true;
+				process.once("exit", () => {
+					for (const id of keepaliveRecords) {
+						try {
+							removeCopilotSessionRecordsSync(id);
+						} catch {
+							// The orphan sweep covers records that cannot be removed at exit.
+						}
 					}
-				}
-			});
+				});
+			}
 		}
 		await anchorSession(targetDir);
 		await verifySession(root, targetDir);
@@ -324,10 +353,26 @@ export async function cloneCopilotSessionEventsForKeepalive(
 			0o600,
 		);
 	} catch (error) {
-		if (keepaliveRecords.has(targetSessionId)) await removeCopilotSessionRecords(targetSessionId).catch(() => {});
+		if (created) await removeCopilotSessionRecords(targetSessionId).catch(() => {});
 		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
 	}
 	return { ok: true };
+}
+
+/** Clone a live session's `events.jsonl` strictly before its last `assistant.turn_start` for keepalive replay. */
+export async function cloneCopilotSessionEventsForKeepalive(
+	sourceSessionId: string,
+	targetSessionId: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+	return cloneCopilotSessionEvents(sourceSessionId, targetSessionId, "keepalive");
+}
+
+/** Clone a settled idle parent session's `events.jsonl` into a unique child SDK session directory for leaf forks. */
+export async function cloneCopilotSessionEventsForLeaf(
+	sourceSessionId: string,
+	targetSessionId: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+	return cloneCopilotSessionEvents(sourceSessionId, targetSessionId, "leaf");
 }
 
 /** At process exit only synchronous work runs; the same rules as removeCopilotSessionRecords. */
@@ -362,6 +407,11 @@ export interface CopilotConversationRecord {
 	/** The Copilot SDK session id, whose records stay under `sessions/<id>/` while this record names them. */
 	sessionId: string;
 	systemHash: string;
+	/** Tool-surface, model, effort and tier parity fields; optional for existing v1 records, required for leaf forks. */
+	toolsHash?: string;
+	model?: string;
+	reasoningEffort?: string;
+	contextTier?: "default" | "long_context";
 	/** Fingerprints of the PanCode messages the conversation already holds, in order. */
 	synced: string[];
 	/** Host policy updates (#423) the conversation was already sent, by id. */
@@ -421,6 +471,10 @@ function parseRecord(text: string): CopilotConversationRecord | null {
 		typeof parsed.sessionId !== "string" ||
 		!SESSION_ID_RE.test(parsed.sessionId) ||
 		typeof parsed.systemHash !== "string" ||
+		(parsed.toolsHash !== undefined && typeof parsed.toolsHash !== "string") ||
+		(parsed.model !== undefined && typeof parsed.model !== "string") ||
+		(parsed.reasoningEffort !== undefined && typeof parsed.reasoningEffort !== "string") ||
+		(parsed.contextTier !== undefined && parsed.contextTier !== "default" && parsed.contextTier !== "long_context") ||
 		!Array.isArray(parsed.synced) ||
 		!parsed.synced.every((print) => typeof print === "string") ||
 		!Array.isArray(parsed.policies) ||
@@ -431,8 +485,7 @@ function parseRecord(text: string): CopilotConversationRecord | null {
 	return parsed as CopilotConversationRecord;
 }
 
-/** The record a PanCode session left; null when there is none or it cannot be trusted (a corrupt one is removed). */
-export function readCopilotConversationRecord(key: string): CopilotConversationRecord | null {
+function loadCopilotConversationRecord(key: string, removeCorrupt: boolean): CopilotConversationRecord | null {
 	try {
 		const dir = directoryChainSync(CONVERSATIONS_PATH, false);
 		if (dir === null) return null;
@@ -440,11 +493,21 @@ export function readCopilotConversationRecord(key: string): CopilotConversationR
 		if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) return null;
 		const record = parseRecord(readFileSync(path, "utf8"));
 		if (record?.key === key) return record;
-		unlinkSync(path);
+		if (removeCorrupt) unlinkSync(path);
 		return null;
 	} catch {
 		return null;
 	}
+}
+
+/** The record a PanCode session left; null when there is none or it cannot be trusted (a corrupt one is removed). */
+export function readCopilotConversationRecord(key: string): CopilotConversationRecord | null {
+	return loadCopilotConversationRecord(key, true);
+}
+
+/** Nonmutating read of another session's record (e.g. a fork parent); never deletes or modifies parent files. */
+export function peekCopilotConversationRecord(key: string): CopilotConversationRecord | null {
+	return loadCopilotConversationRecord(key, false);
 }
 
 /** Written whole and renamed into place, never through a link. */
