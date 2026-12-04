@@ -126,12 +126,13 @@ export interface ContextRailForm {
 /**
  * The context unit after its `ctx` word: bar, the source qualifier with the pair or the percent, the percent and the
  * fill word (`▰▱▱▱▱▱ saved 16.8k/272k 6%`, `▰▰▰▰▰▱ saved 82% high`). Before the first measured turn it is the window
- * alone (`272k`), with no bar and no percent; with neither figure known it is empty.
+ * and its word (`272k window`), so the figure in the usage slot never reads as usage; with neither figure known it is
+ * empty.
  */
 function contextRailBody(context: ContextOccupancyFacts, theme: PancodeTheme, form: ContextRailForm): string {
 	const used = context.budget ? context.used : (context.ledger?.usedTokens ?? context.used);
 	const window = context.budget ? context.contextWindow : (context.ledger?.contextWindow ?? context.contextWindow);
-	if (used === null) return window ? theme.fg("counter", formatCount(window)) : "";
+	if (used === null) return window ? `${theme.fg("counter", formatCount(window))} ${theme.fg("annotation", "window")}` : "";
 	const percent = contextUsagePercent(context);
 	if (percent === null || !window) return theme.fg("counter", `${formatCount(used)} used`);
 	const role = contextPercentRole(percent);
@@ -155,7 +156,7 @@ function contextRailBody(context: ContextOccupancyFacts, theme: PancodeTheme, fo
 		.join(" ");
 }
 
-/** The whole context unit as the bottom rail states it: `ctx ▰▱▱▱▱▱ 6%`, `ctx 4%`, `ctx 272k`; empty when nothing is known. */
+/** The whole context unit as the bottom rail states it: `ctx ▰▱▱▱▱▱ 6%`, `ctx 4%`, `ctx 272k window`; empty when nothing is known. */
 export function contextRailUnit(context: ContextOccupancyFacts, theme: PancodeTheme, form: ContextRailForm): string {
 	const body = contextRailBody(context, theme, form);
 	if (!body) return "";
