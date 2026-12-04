@@ -340,7 +340,7 @@ export function Sessions({ client }: { client: Client }) {
 					<footer className="taskpage__scope">
 						<Link to="/sessions">All sessions</Link>
 						<span>·</span>
-						<Link to={`/nodes?workspace=${workspaceId}`}>Project nodes</Link>
+						<Link to={`/hosts?workspace=${workspaceId}`}>Project hosts</Link>
 						<span>·</span>
 						<span>Open sessions and saved history are shown together when available.</span>
 					</footer>

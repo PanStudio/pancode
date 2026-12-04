@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { RefObject } from "react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
-import type { Node, NodeAdd, NodeAttachment, NodeMutation } from "../../contracts/nodes.js";
+import type { Host, HostAdd, HostAttachment, HostMutation } from "../../contracts/hosts.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
 import { emptyInput } from "../api/client.js";
@@ -12,40 +12,40 @@ import { Icon } from "../design/icons.js";
 import { StatusMark } from "../design/status.js";
 import { setPageTitle } from "../interaction/announcer.js";
 import { Dialog } from "../interaction/Dialog.js";
-import { attachInstallCommand, attachmentStatus, openAction } from "../shell/node-switcher-model.js";
+import { attachInstallCommand, attachmentStatus, openAction } from "../shell/host-switcher-model.js";
 import { useMinuteClock } from "../shell/sessions.js";
-import { useNodeAttach } from "../shell/use-node-attach.js";
+import { useHostAttach } from "../shell/use-host-attach.js";
 import { liveSearchWith, searchWith, useSearchDraft } from "../shell/use-search-draft.js";
-import type { NodeDraft, NodeRequest } from "./nodes-model.js";
+import type { HostDraft, HostRequest } from "./hosts-model.js";
 import {
-	acceptNodeRequest,
-	emptyNodeDraft,
-	filterNodes,
-	NODE_FILTERS,
-	nodeAge,
-	nodeCheckLabels,
-	nodeDraft,
-	nodeSettingsInvalidations,
-	nodeStatus,
-	nodeSummary,
-	pollsNodeOperation,
-	settleNodeRequest,
-	settlingNodeOperation,
-} from "./nodes-model.js";
+	acceptHostRequest,
+	emptyHostDraft,
+	filterHosts,
+	HOST_FILTERS,
+	hostAge,
+	hostCheckLabels,
+	hostDraft,
+	hostSettingsInvalidations,
+	hostStatus,
+	hostSummary,
+	pollsHostOperation,
+	settleHostRequest,
+	settlingHostOperation,
+} from "./hosts-model.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
-import "./nodes.css";
+import "./hosts.css";
 import { freshMeta, metaQuery } from "../api/queries.js";
 
-type NodesDraft = {
-	draft: NodeDraft;
+type HostsDraft = {
+	draft: HostDraft;
 	adding: boolean;
-	request: NodeRequest | null;
+	request: HostRequest | null;
 	sending: boolean;
 	error: string | null;
 };
 const machineDrafts = new WeakMap<Client, ReturnType<typeof createMachinesDraft>>();
 function createMachinesDraft() {
-	let value: NodesDraft = { draft: emptyNodeDraft, adding: false, request: null, sending: false, error: null };
+	let value: HostsDraft = { draft: emptyHostDraft, adding: false, request: null, sending: false, error: null };
 	const listeners = new Set<() => void>();
 	return {
 		read: () => value,
@@ -55,7 +55,7 @@ function createMachinesDraft() {
 				listeners.delete(listener);
 			};
 		},
-		update: (change: (current: NodesDraft) => NodesDraft) => {
+		update: (change: (current: HostsDraft) => HostsDraft) => {
 			value = change(value);
 			for (const listener of listeners) listener();
 		},
@@ -72,7 +72,7 @@ function machinesDraft(client: Client) {
 	return draft;
 }
 
-function AddNode({
+function AddHost({
 	busy,
 	draft,
 	onDraft,
@@ -80,13 +80,13 @@ function AddNode({
 	inputRef,
 }: {
 	busy: boolean;
-	draft: NodeDraft;
-	onDraft: (draft: NodeDraft) => void;
-	onAdd: (machine: NodeAdd) => void;
+	draft: HostDraft;
+	onDraft: (draft: HostDraft) => void;
+	onAdd: (machine: HostAdd) => void;
 	inputRef: RefObject<HTMLInputElement | null>;
 }) {
 	const [error, setError] = useState("");
-	const field = (key: keyof NodeDraft, value: string) => {
+	const field = (key: keyof HostDraft, value: string) => {
 		setError("");
 		onDraft({ ...draft, [key]: value });
 	};
@@ -95,7 +95,7 @@ function AddNode({
 			className="machines-add"
 			onSubmit={(event) => {
 				event.preventDefault();
-				const result = nodeDraft(draft);
+				const result = hostDraft(draft);
 				if (result.error !== undefined) {
 					setError(result.error);
 					return;
@@ -107,7 +107,7 @@ function AddNode({
 			<p>Use an existing SSH alias or the address of a lab workstation or server. Registration saves user settings.</p>
 			<fieldset disabled={busy} className="machines-fields">
 				<label>
-					Node ID
+					Host ID
 					<input
 						ref={inputRef}
 						required
@@ -178,17 +178,17 @@ function AddNode({
 			</details>
 			<p className="machines-caption">
 				SSH uses the configuration and available keys on the machine running PanCode. Labels are your declarations, not
-				measured hardware. Adding a node does not connect to it.
+				measured hardware. Adding a host does not connect to it.
 			</p>
 			{error && <p role="alert">{error}</p>}
 			<button type="submit" className="machines-primary" disabled={busy}>
-				<Icon name="plus" /> Register node
+				<Icon name="plus" /> Register host
 			</button>
 		</form>
 	);
 }
 
-function NodeDetail({
+function HostDetail({
 	machine,
 	now,
 	projectRoot,
@@ -198,29 +198,29 @@ function NodeDetail({
 	opening,
 	onOpen,
 }: {
-	machine: Node;
+	machine: Host;
 	now: number;
 	/** Null with no workspace open: there is no project to check readiness for. */
 	projectRoot: string | null;
 	busy: boolean;
-	onAction: (mutation: NodeMutation) => void;
-	/** This app's attachment to the node's own GUI; undefined while the list has not answered. */
-	attachment: NodeAttachment | undefined;
+	onAction: (mutation: HostMutation) => void;
+	/** This app's attachment to the host's own GUI; undefined while the list has not answered. */
+	attachment: HostAttachment | undefined;
 	opening: boolean;
-	/** Absent while this window already shows a node, whose registry is not this machine's. */
+	/** Absent while this window already shows a host, whose registry is not this machine's. */
 	onOpen: ((id: string) => void) | undefined;
 }) {
 	const [confirm, setConfirm] = useState<"check" | "remove" | null>(null);
-	const status = nodeStatus(machine, now);
+	const status = hostStatus(machine, now);
 	const attachState = attachment?.state ?? "detached";
 	const open = openAction(attachState, opening);
 	const attachStatus = attachmentStatus(opening ? "connecting" : attachState);
 	const install = attachment ? attachInstallCommand(attachment) : null;
 	return (
-		<article className="machines-detail" aria-label={`Node ${machine.id}`}>
+		<article className="machines-detail" aria-label={`Host ${machine.id}`}>
 			<div className="machines-section-heading">
 				<div>
-					<span className="machines-kicker">Registered node</span>
+					<span className="machines-kicker">Registered host</span>
 					<h2>{machine.id}</h2>
 				</div>
 				<Icon name="system" />
@@ -247,7 +247,7 @@ function NodeDetail({
 				<div>
 					<dt>Last check</dt>
 					<dd>
-						{nodeAge(machine, now)}
+						{hostAge(machine, now)}
 						{machine.checkedAt && <time dateTime={machine.checkedAt}>{machine.checkedAt}</time>}
 					</dd>
 				</div>
@@ -256,7 +256,7 @@ function NodeDetail({
 				<div className="machines-evidence">
 					<span className="machines-kicker">Recorded project evidence</span>
 					<p className="machines-caption">
-						Readiness is recorded for one project. Open a workspace to see or check this node's readiness for it.
+						Readiness is recorded for one project. Open a workspace to see or check this host's readiness for it.
 					</p>
 				</div>
 			) : (
@@ -264,7 +264,7 @@ function NodeDetail({
 					<span className="machines-kicker">Recorded project evidence</span>
 					<p className="machines-path">{projectRoot}</p>
 					<div className="machines-checks">
-						{nodeCheckLabels.map(([key, label]) => (
+						{hostCheckLabels.map(([key, label]) => (
 							<div key={key} data-confirmed={machine.checks?.[key] === true}>
 								<Icon name={machine.checks?.[key] ? "success" : "unverified"} />
 								<span>
@@ -310,8 +310,8 @@ function NodeDetail({
 					<span className="machines-kicker">PanCode on the desktop</span>
 					<StatusMark tone={attachStatus.tone} label={attachStatus.label} live={attachStatus.tone === "running"} />
 					<p className="machines-caption">
-						Open starts PanCode on the node over SSH when it is not running, and this window moves to it: its projects, tasks,
-						settings and traces. The node must run this exact build.
+						Open starts PanCode on the host over SSH when it is not running, and this window moves to it: its projects, tasks,
+						settings and traces. The host must run this exact build.
 					</p>
 					{attachment?.detail ? <p className="machines-reason">{attachment.detail}</p> : null}
 					{install ? (
@@ -333,13 +333,13 @@ function NodeDetail({
 					</button>
 				)}
 				<button type="button" disabled={busy} onClick={() => setConfirm("remove")}>
-					Remove node
+					Remove host
 				</button>
 			</div>
 			{confirm !== null ? (
 				<Dialog
 					title={confirm === "check" ? "Check this project over SSH?" : `Remove ${machine.id}?`}
-					eyebrow="Node control"
+					eyebrow="Host control"
 					onClose={() => setConfirm(null)}
 				>
 					{confirm === "check" ? (
@@ -350,13 +350,13 @@ function NodeDetail({
 								temporary shared-storage marker in this workspace.
 							</p>
 							<p>
-								PanCode may send currently authorized credentials for model connections pinned to this node over SSH. This check
+								PanCode may send currently authorized credentials for model connections pinned to this host over SSH. This check
 								uses existing SSH access and does not install software.
 							</p>
 						</>
 					) : (
 						<p>
-							This removes the user registry entry. Remote files remain in place. PanCode refuses removal while the node is a
+							This removes the user registry entry. Remote files remain in place. PanCode refuses removal while the host is a
 							standing default or is pinned by a fleet profile.
 						</p>
 					)}
@@ -382,31 +382,31 @@ function NodeDetail({
 	);
 }
 
-export function NodesPage({ client, local }: { client: Client; local: Client }) {
+export function HostsPage({ client, local }: { client: Client; local: Client }) {
 	useEffect(() => {
-		setPageTitle("Nodes");
+		setPageTitle("Hosts");
 		return () => setPageTitle(null);
 	}, []);
 	const queries = useQueryClient();
-	// Open belongs to this machine's app; a window already showing a node lists that node's registry.
-	const attach = useNodeAttach(local, client.machine === null);
+	// Open belongs to this machine's app; a window already showing a host lists that host's registry.
+	const attach = useHostAttach(local, client.machine === null);
 	const selection = useWorkspaceSelection(client);
 	const { id } = selection;
 	const now = useMinuteClock();
 	const [search, setSearch] = useSearchParams();
-	const selectedId = search.get("node") ?? "";
+	const selectedId = search.get("host") ?? "";
 	const query = search.get("q") ?? "";
 	const searchBox = useSearchDraft(query, (value) => {
 		const next = liveSearchWith("q", value);
-		next.delete("node");
+		next.delete("host");
 		setSearch(next, { replace: true });
 	});
-	const filter = NODE_FILTERS.find((item) => item === search.get("status")) ?? "all";
+	const filter = HOST_FILTERS.find((item) => item === search.get("status")) ?? "all";
 	const set = (key: string, value: string) =>
 		setSearch(
 			(previous) => {
 				const next = searchWith(previous, key, value);
-				if (key !== "node") next.delete("node");
+				if (key !== "host") next.delete("host");
 				return next;
 			},
 			{ replace: true },
@@ -431,12 +431,12 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 	// With no workspace open the registry still lists and accepts machines; readiness needs a project.
 	const resolved = !selection.workspaces.isPending && !selection.missing;
 	const inventory = useQuery({
-		queryKey: ["nodes", id],
+		queryKey: ["hosts", id],
 		enabled: resolved,
 		queryFn: ({ signal }) =>
 			id
-				? client.call(routes.nodes, { ...emptyInput, params: { id } }, undefined, signal)
-				: client.call(routes.installationNodes, emptyInput, undefined, signal),
+				? client.call(routes.hosts, { ...emptyInput, params: { id } }, undefined, signal)
+				: client.call(routes.installationHosts, emptyInput, undefined, signal),
 		staleTime: 30_000,
 		retry: false,
 		meta: { errorSurface: "inline" },
@@ -446,7 +446,7 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 		enabled: operationScope !== null && !epochChanged,
 		queryFn: ({ signal }) =>
 			client.call(routes.operation, { ...emptyInput, params: { id: operationScope?.id ?? "" } }, undefined, signal),
-		refetchInterval: (query) => (pollsNodeOperation(query.state.data, epochChanged) ? 1000 : false),
+		refetchInterval: (query) => (pollsHostOperation(query.state.data, epochChanged) ? 1000 : false),
 		retry: false,
 	});
 	useEffect(() => {
@@ -470,7 +470,7 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 	}, [adding, saved.error, operation.data?.status]);
 	const mutation = useMutation({
 		meta: { errorSurface: "inline" },
-		mutationFn: async (sent: NodeRequest) => {
+		mutationFn: async (sent: HostRequest) => {
 			try {
 				// Read the epoch for every explicit attempt. A restart loses server idempotency records.
 				const currentMeta = await freshMeta(client, queries);
@@ -483,14 +483,14 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 				const accepted =
 					sent.workspaceId === null
 						? await client.call(
-								routes.installationNodeMutation,
+								routes.installationHostMutation,
 								{ ...emptyInput, body: sent.body },
 								sent.key,
 								undefined,
 								currentMeta.epoch,
 							)
 						: await client.call(
-								routes.nodeMutation,
+								routes.hostMutation,
 								{ ...emptyInput, params: { id: sent.workspaceId }, body: sent.body },
 								sent.key,
 								undefined,
@@ -498,7 +498,7 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 							);
 				store.update((current) => ({
 					...current,
-					request: acceptNodeRequest(current.request, sent.key, accepted.operationId),
+					request: acceptHostRequest(current.request, sent.key, accepted.operationId),
 				}));
 			} catch (error) {
 				store.update((current) => ({
@@ -515,25 +515,25 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 		retry: false,
 	});
 	useEffect(() => {
-		const settling = settlingNodeOperation(request, operation.data, epochChanged);
+		const settling = settlingHostOperation(request, operation.data, epochChanged);
 		if (!request || !settling) return;
 		// Registration is user-wide; readiness is scoped to the checked workspace.
-		void queries.invalidateQueries({ queryKey: ["nodes"] });
-		store.update((current) => settleNodeRequest(current, request, settling.status));
-		for (const key of nodeSettingsInvalidations(request, settling.status))
+		void queries.invalidateQueries({ queryKey: ["hosts"] });
+		store.update((current) => settleHostRequest(current, request, settling.status));
+		for (const key of hostSettingsInvalidations(request, settling.status))
 			void queries.invalidateQueries({ queryKey: [key] });
 	}, [operation.data, request, epochChanged, queries, store]);
 	const busy = saved.sending || (request !== null && !request.settled);
-	const machines = inventory.data?.nodes ?? [];
-	const shown = filterNodes(machines, query, filter, now);
+	const machines = inventory.data?.hosts ?? [];
+	const shown = filterHosts(machines, query, filter, now);
 	const selected = shown.find((machine) => machine.id === selectedId) ?? shown[0];
-	const summary = nodeSummary(machines, now);
-	const send = (sent: NodeRequest) => {
+	const summary = hostSummary(machines, now);
+	const send = (sent: HostRequest) => {
 		if (store.read().sending || sent.operationId !== null) return;
 		store.update((current) => ({ ...current, request: sent, sending: true, error: null }));
 		mutation.mutate(sent);
 	};
-	const act = (body: NodeMutation) => {
+	const act = (body: HostMutation) => {
 		const current = store.read();
 		if (!resolved || current.sending || (current.request && !current.request.settled)) return;
 		send({
@@ -550,8 +550,8 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 			<header className="machines-heading">
 				<div>
 					<span className="machines-kicker">Research infrastructure / SSH fleet</span>
-					<h1>Nodes</h1>
-					<p>A node is a machine PanCode can run workers on.</p>
+					<h1>Hosts</h1>
+					<p>A host is a machine PanCode can run workers on.</p>
 				</div>
 				<button
 					type="button"
@@ -560,7 +560,7 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 					aria-expanded={adding}
 					onClick={() => setAdding(!adding)}
 				>
-					<Icon name="plus" /> Add node
+					<Icon name="plus" /> Add host
 				</button>
 			</header>
 			<div className="machines-scope">
@@ -573,7 +573,7 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 			</div>
 			{inventory.error && (
 				<div className="machines-operation" role="alert">
-					<p>The saved node registry could not be read. {inventory.error.message}</p>
+					<p>The saved host registry could not be read. {inventory.error.message}</p>
 					<button type="button" disabled={inventory.isFetching} onClick={() => void inventory.refetch()}>
 						Retry registry
 					</button>
@@ -584,7 +584,7 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 				<div className="machines-operation" role="status" ref={recovery} tabIndex={-1}>
 					{saved.error ? <p role="alert">{saved.error}</p> : null}
 					<strong>
-						Original request: {request.body.action} {request.body.action === "add" ? request.body.node.id : request.body.id}
+						Original request: {request.body.action} {request.body.action === "add" ? request.body.host.id : request.body.id}
 					</strong>
 					<p>
 						Workspace:{" "}
@@ -625,7 +625,7 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 						(forgetConfirm ? (
 							<>
 								<p>
-									Only forget tracking after reviewing the saved node records. The earlier operation may have run; a new request
+									Only forget tracking after reviewing the saved host records. The earlier operation may have run; a new request
 									can repeat its effects.
 								</p>
 								<button
@@ -658,7 +658,7 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 						<button
 							type="button"
 							className="machines-operation__dismiss"
-							aria-label="Dismiss completed node operation"
+							aria-label="Dismiss completed host operation"
 							onClick={() =>
 								store.update((current) =>
 									current.request?.settled && current.request.key === request.key
@@ -671,7 +671,7 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 						</button>
 					) : null}
 					<strong>
-						Node {operationScope.action} · {operation.data?.status ?? "awaiting status"}
+						Host {operationScope.action} · {operation.data?.status ?? "awaiting status"}
 					</strong>
 					{(operationScope.workspaceId ?? "") !== id && (
 						<p>This operation belongs to the workspace selected when it was started.</p>
@@ -698,24 +698,24 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 			)}
 			{adding && (
 				<Dialog
-					title="Add an SSH node"
+					title="Add an SSH host"
 					eyebrow="Connect your research infrastructure"
 					size="wide"
 					className="machines-add-dialog"
 					initialFocus={addField}
 					onClose={() => setAdding(false)}
 				>
-					<AddNode
+					<AddHost
 						busy={busy}
 						draft={saved.draft}
 						onDraft={(draft) => store.update((current) => ({ ...current, draft }))}
-						onAdd={(node) => act({ action: "add", node })}
+						onAdd={(host) => act({ action: "add", host })}
 						inputRef={addField}
 					/>
 				</Dialog>
 			)}
 			{selection.missing ? null : !resolved || inventory.isPending ? (
-				<p role="status">Reading the saved node registry…</p>
+				<p role="status">Reading the saved host registry…</p>
 			) : (
 				inventory.data && (
 					<>
@@ -756,22 +756,22 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 							<div className="machines-toolbar">
 								<label className="machines-search">
 									<Icon name="search" />
-									<span className="sr-only">Search nodes</span>
+									<span className="sr-only">Search hosts</span>
 									<input
 										type="search"
 										value={searchBox.value}
 										maxLength={256}
 										onChange={searchBox.onChange}
-										placeholder="Search node, host or label…"
+										placeholder="Search host, SSH address or label…"
 									/>
 								</label>
 								<label>
-									<span className="sr-only">Filter node readiness</span>
+									<span className="sr-only">Filter host readiness</span>
 									<select
 										value={filter}
 										onChange={(event) => set("status", event.target.value === "all" ? "" : event.target.value)}
 									>
-										<option value="all">All nodes</option>
+										<option value="all">All hosts</option>
 										<option value="ready">Project ready</option>
 										<option value="attention">Needs attention</option>
 										<option value="unchecked">Not checked</option>
@@ -789,21 +789,21 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 										: "Register a workstation or server. Open a workspace to check that it can run PanCode for that project."}
 								</p>
 								<button type="button" disabled={busy} onClick={() => setAdding(true)}>
-									Add your first node
+									Add your first host
 								</button>
 							</div>
 						) : shown.length === 0 ? (
 							<div className="machines-empty">
 								<Icon name="search" />
-								<h2>No nodes match this view</h2>
-								<p>Try another name, host, label or readiness filter.</p>
+								<h2>No hosts match this view</h2>
+								<p>Try another name, SSH address, label or readiness filter.</p>
 								<button
 									type="button"
 									onClick={() =>
 										setSearch(
 											(previous) => {
 												const next = new URLSearchParams(previous);
-												for (const key of ["q", "status", "node"]) next.delete(key);
+												for (const key of ["q", "status", "host"]) next.delete(key);
 												return next;
 											},
 											{ replace: true },
@@ -815,16 +815,16 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 							</div>
 						) : (
 							<div className="machines-workbench">
-								<nav className="machines-list" aria-label="Registered nodes">
+								<nav className="machines-list" aria-label="Registered hosts">
 									{shown.map((machine) => {
-										const status = nodeStatus(machine, now);
+										const status = hostStatus(machine, now);
 										return (
 											<button
 												type="button"
 												className="machines-row"
 												key={machine.id}
 												aria-current={selected?.id === machine.id ? "true" : undefined}
-												onClick={() => set("node", machine.id)}
+												onClick={() => set("host", machine.id)}
 											>
 												<span className="machines-row-title">
 													<Icon name="system" />
@@ -835,13 +835,13 @@ export function NodesPage({ client, local }: { client: Client; local: Client }) 
 												</span>
 												<span className="machines-row-host">{machine.host}</span>
 												<StatusMark tone={status.tone} label={status.label} />
-												<span className="machines-row-age">{nodeAge(machine, now)}</span>
+												<span className="machines-row-age">{hostAge(machine, now)}</span>
 											</button>
 										);
 									})}
 								</nav>
 								{selected && (
-									<NodeDetail
+									<HostDetail
 										key={`${id}:${selected.id}`}
 										machine={selected}
 										now={now}

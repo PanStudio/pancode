@@ -303,7 +303,7 @@ const SETTINGS_SEGMENTS = new Set([
 	"research",
 	"arena",
 	"docs",
-	"nodes",
+	"hosts",
 	"skills",
 ]);
 
@@ -430,7 +430,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	{ id: "arena", label: "Arena", path: "/arena", icon: "arena", group: "activity", owns: ["/arena"] },
 	{ id: "system", label: "System", path: "/system", icon: "system", group: "capabilities", owns: ["/system"] },
 	{ id: "sessions", label: "Sessions", path: "/sessions", icon: "sessions", group: "activity", owns: ["/sessions"] },
-	{ id: "nodes", label: "Nodes", path: "/nodes", icon: "system", group: "capabilities", owns: ["/nodes"] },
+	{ id: "hosts", label: "Hosts", path: "/hosts", icon: "system", group: "capabilities", owns: ["/hosts"] },
 ];
 
 export function settingsDestination(path: string, workspaceId: string | null | undefined): string {

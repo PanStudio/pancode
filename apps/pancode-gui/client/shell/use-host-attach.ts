@@ -2,21 +2,21 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import type { NodeAttachment, NodeAttachments } from "../../contracts/nodes.js";
+import type { HostAttachment, HostAttachments } from "../../contracts/hosts.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, emptyInput } from "../api/client.js";
-import { attachmentsSettling, pendingOutcome } from "./node-switcher-model.js";
+import { attachmentsSettling, pendingOutcome } from "./host-switcher-model.js";
 
 /**
- * The attachments the app on this machine holds to registered nodes, and the way to open one. An
- * Open waits for its node to become ready, then leaves for the node's own view in this window.
+ * The attachments the app on this machine holds to registered hosts, and the way to open one. An
+ * Open waits for its host to become ready, then leaves for the host's own view in this window.
  */
-export function useNodeAttach(local: Client, enabled = true) {
+export function useHostAttach(local: Client, enabled = true) {
 	const queries = useQueryClient();
 	const [pending, setPending] = useState<string | null>(null);
 	const attachments = useQuery({
-		queryKey: ["node-attachments"],
-		queryFn: ({ signal }) => local.call(routes.nodeAttachments, emptyInput, undefined, signal),
+		queryKey: ["host-attachments"],
+		queryFn: ({ signal }) => local.call(routes.hostAttachments, emptyInput, undefined, signal),
 		enabled: enabled && local.signedIn,
 		staleTime: 5_000,
 		retry: false,
@@ -25,9 +25,9 @@ export function useNodeAttach(local: Client, enabled = true) {
 		meta: { errorSurface: "inline" },
 	});
 	const attach = useMutation({
-		mutationFn: (id: string) => local.call(routes.nodeAttach, { ...emptyInput, params: { id } }),
-		onSuccess: (attachment: NodeAttachment) => {
-			queries.setQueryData<NodeAttachments>(["node-attachments"], (current) =>
+		mutationFn: (id: string) => local.call(routes.hostAttach, { ...emptyInput, params: { id } }),
+		onSuccess: (attachment: HostAttachment) => {
+			queries.setQueryData<HostAttachments>(["host-attachments"], (current) =>
 				current
 					? {
 							attachments: current.attachments.some((row) => row.id === attachment.id)

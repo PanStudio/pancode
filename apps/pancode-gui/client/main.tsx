@@ -18,13 +18,13 @@ import "./render/markdown.css";
 // After App, so the bundle keeps the module where App's own imports place it.
 import { sessionQuery } from "./api/session-query.js";
 
-// Under /m/<id> every call goes to that node's own GUI through the app on this machine. The switcher
-// and Machines keep talking to this machine's app, so the window can always come back or move on.
+// Under /m/<id> every call goes to that host's own GUI through the app on this machine. The switcher
+// and Hosts keep talking to this machine's app, so the window can always come back or move on.
 const prefix = machinePrefix(location.pathname)?.prefix ?? "";
 const launch = launchSecret();
 listenForLaunchLink();
 // One client identity per window: both clients below speak for it, and the event stream's ticket
-// comes from this machine's app even while the window drives a node.
+// comes from this machine's app even while the window drives a host.
 const credentials = createCredentials(
 	launch,
 	fetch,
@@ -283,10 +283,10 @@ const router = createBrowserRouter([
 				},
 			},
 			{
-				path: "/nodes",
+				path: "/hosts",
 				lazy: async () => {
-					const { NodesPage } = await import("./pages/nodes.js");
-					return { element: <NodesPage client={client} local={local} /> };
+					const { HostsPage } = await import("./pages/hosts.js");
+					return { element: <HostsPage client={client} local={local} /> };
 				},
 			},
 			{

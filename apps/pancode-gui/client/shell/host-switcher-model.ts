@@ -1,31 +1,31 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// Decisions for the machine switcher and the Open action on Machines, kept free of React so
-// node:test can exercise every branch. A view of a registered node's own GUI lives under
+// Decisions for the machine switcher and the Open action on Hosts, kept free of React so
+// node:test can exercise every branch. A view of a registered host's own GUI lives under
 // `/m/<id>/`; switching is a document navigation, so nothing cached for one machine survives
 // into another.
 
-import type { NodeAttachment, NodeAttachmentState } from "../../contracts/nodes.js";
+import type { HostAttachment, HostAttachmentState } from "../../contracts/hosts.js";
 
 export type AttachTone = "neutral" | "running" | "success" | "warn" | "fail";
 
-export interface NodeChoice {
+export interface HostChoice {
 	readonly id: string;
 	readonly label: string;
 	readonly host: string;
-	readonly state: NodeAttachmentState | "local";
+	readonly state: HostAttachmentState | "local";
 	readonly detail: string | null;
 	readonly current: boolean;
 }
 
-/** The app on this machine first, then every registered node by id. */
-export function nodeChoices(attachments: readonly NodeAttachment[], current: string | null): NodeChoice[] {
+/** The app on this machine first, then every registered host by id. */
+export function hostChoices(attachments: readonly HostAttachment[], current: string | null): HostChoice[] {
 	return [
 		{ id: "local", label: "This machine", host: "", state: "local", detail: null, current: current === null },
 		...[...attachments]
 			.sort((a, b) => a.id.localeCompare(b.id))
 			.map(
-				(attachment): NodeChoice => ({
+				(attachment): HostChoice => ({
 					id: attachment.id,
 					label: attachment.id,
 					host: attachment.host,
@@ -37,7 +37,7 @@ export function nodeChoices(attachments: readonly NodeAttachment[], current: str
 	];
 }
 
-export function attachmentStatus(state: NodeAttachmentState | "local"): { label: string; tone: AttachTone } {
+export function attachmentStatus(state: HostAttachmentState | "local"): { label: string; tone: AttachTone } {
 	switch (state) {
 		case "local":
 			return { label: "Here", tone: "neutral" };
@@ -54,24 +54,24 @@ export function attachmentStatus(state: NodeAttachmentState | "local"): { label:
 	}
 }
 
-/** Where the app for a machine opens: the root for this machine, the node prefix for a registered node. */
-export function nodeDestination(id: string | null): string {
+/** Where the app for a machine opens: the root for this machine, the host prefix for a registered host. */
+export function hostDestination(id: string | null): string {
 	return id === null || id === "local" ? "/" : `/m/${encodeURIComponent(id)}/`;
 }
 
-/** What the switcher shows: a remote view always carries the node's own label from its meta. */
+/** What the switcher shows: a remote view always carries the host's own label from its meta. */
 export function switcherLabel(current: string | null, remoteHost: string | undefined): string {
 	if (current === null) return "This machine";
 	return remoteHost && remoteHost !== current ? `${current} · ${remoteHost}` : current;
 }
 
-/** The command that puts this build on a node that refused for its version; null in every other state. */
-export function attachInstallCommand(attachment: Pick<NodeAttachment, "id" | "state">): string | null {
-	return attachment.state === "version-mismatch" ? `pancode fleet nodes install ${attachment.id} --yes` : null;
+/** The command that puts this build on a host that refused for its version; null in every other state. */
+export function attachInstallCommand(attachment: Pick<HostAttachment, "id" | "state">): string | null {
+	return attachment.state === "version-mismatch" ? `pancode fleet hosts install ${attachment.id} --yes` : null;
 }
 
 /** Whether a list is still moving and worth re-reading on a short interval. */
-export function attachmentsSettling(attachments: readonly NodeAttachment[]): boolean {
+export function attachmentsSettling(attachments: readonly HostAttachment[]): boolean {
 	return attachments.some(
 		(attachment) => attachment.state === "connecting" || (attachment.state === "failed" && attachment.retryAt !== null),
 	);
@@ -82,19 +82,19 @@ export function attachmentsSettling(attachments: readonly NodeAttachment[]): boo
  * ready, stop waiting when it ended, keep waiting otherwise.
  */
 export function pendingOutcome(
-	attachments: readonly NodeAttachment[],
+	attachments: readonly HostAttachment[],
 	pending: string | null,
 ): { kind: "go"; destination: string } | { kind: "stop" } | { kind: "wait" } {
 	if (pending === null) return { kind: "stop" };
 	const row = attachments.find((attachment) => attachment.id === pending);
 	if (!row) return { kind: "wait" };
-	if (row.state === "ready") return { kind: "go", destination: nodeDestination(pending) };
+	if (row.state === "ready") return { kind: "go", destination: hostDestination(pending) };
 	if (row.state === "failed" || row.state === "version-mismatch" || row.state === "detached") return { kind: "stop" };
 	return { kind: "wait" };
 }
 
 /** The button for a machine: what it says and whether it can be pressed now. */
-export function openAction(state: NodeAttachmentState, pending: boolean): { label: string; disabled: boolean } {
+export function openAction(state: HostAttachmentState, pending: boolean): { label: string; disabled: boolean } {
 	if (pending || state === "connecting") return { label: "Connecting…", disabled: true };
 	if (state === "ready") return { label: "Open", disabled: false };
 	if (state === "failed" || state === "version-mismatch") return { label: "Try again", disabled: false };

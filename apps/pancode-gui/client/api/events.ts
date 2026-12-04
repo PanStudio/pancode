@@ -344,7 +344,7 @@ export function subscribe(
 				keys.add("session-board-figures");
 				refreshReads.set(event.payload.resource, keys);
 			}
-			if (event.type === "node.attach") invalidate.add("node-attachments");
+			if (event.type === "host.attach") invalidate.add("host-attachments");
 			if (event.type === "session.control") {
 				const { resource, controller } = event.payload;
 				const key = ["session-control", resource];
@@ -491,7 +491,7 @@ export function subscribe(
 			"operation.finished",
 			"programs.changed",
 			"board.changed",
-			"node.attach",
+			"host.attach",
 			"interview.changed",
 			"elicitation.changed",
 			"queue.changed",
