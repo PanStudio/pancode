@@ -654,6 +654,27 @@ export function approveMcpSurface(options: ApproveMcpSurfaceOptions): ApproveMcp
 	return withStateFileLockSync(mcpTrustPath(options.configDir), () => approveMcpSurfaceLocked(options));
 }
 
+function resolveTrustedServerForApproval(options: McpTrustOptions & { id: string }) {
+	const trust = readMcpTrustState(options.configDir);
+	if (trust.diagnostics.length > 0) {
+		return {
+			ok: false as const,
+			message: `trust state is unusable; repair or remove it first: ${trust.diagnostics.join("; ")}`,
+		};
+	}
+	const server = loadMcpServerConfig(options).servers.find((entry) => entry.id === options.id);
+	if (server === undefined) return { ok: false as const, message: `no declared MCP server with id '${options.id}'` };
+	const projectRoot = canonicalProjectRoot(options.cwd);
+	const status = trustStatusFor(server, projectRoot, trust.state);
+	if (status.status !== "trusted") {
+		return {
+			ok: false as const,
+			message: `server '${options.id}' is ${status.status} (${status.reason}); approve its launch first`,
+		};
+	}
+	return { ok: true as const, trust: trust.state, server, projectRoot };
+}
+
 function approveMcpSurfaceLocked(options: ApproveMcpSurfaceOptions): ApproveMcpSurfaceResult {
 	if (options.expectedDigest !== undefined && options.expectedDigest !== options.surface.digest) {
 		return {
@@ -661,28 +682,16 @@ function approveMcpSurfaceLocked(options: ApproveMcpSurfaceOptions): ApproveMcpS
 			message: `the tool surface of '${options.id}' changed since review: it serves ${options.surface.digest}, not ${options.expectedDigest}; inspect it again before approving`,
 		};
 	}
-	const trust = readMcpTrustState(options.configDir);
-	if (trust.diagnostics.length > 0) {
-		return { ok: false, message: `trust state is unusable; repair or remove it first: ${trust.diagnostics.join("; ")}` };
-	}
-	const loaded = loadMcpServerConfig(options);
-	const server = loaded.servers.find((entry) => entry.id === options.id);
-	if (server === undefined) return { ok: false, message: `no declared MCP server with id '${options.id}'` };
-	const projectRoot = canonicalProjectRoot(options.cwd);
-	const status = trustStatusFor(server, projectRoot, trust.state);
-	if (status.status !== "trusted") {
-		return {
-			ok: false,
-			message: `server '${options.id}' is ${status.status} (${status.reason}); approve its launch first`,
-		};
-	}
+	const resolved = resolveTrustedServerForApproval(options);
+	if (!resolved.ok) return resolved;
+	const { trust, server, projectRoot } = resolved;
 	const approved: McpApprovedSurface = {
 		digest: options.surface.digest,
 		tools: { ...options.surface.tools },
 		approvedAt: (options.now?.() ?? new Date()).toISOString(),
 	};
-	let records = trust.state.records;
-	let surfaces = trust.state.surfaces ?? [];
+	let records = trust.records;
+	let surfaces = trust.surfaces ?? [];
 	const onRecord = records.some(
 		(entry) => entry.projectRoot === projectRoot && entry.id === server.id && entry.digest === server.digest,
 	);
@@ -696,7 +705,7 @@ function approveMcpSurfaceLocked(options: ApproveMcpSurfaceOptions): ApproveMcpS
 			entry.projectRoot === projectRoot && entry.id === server.id ? { ...entry, surface: approved } : entry,
 		);
 	}
-	const refused = writeTrustState({ ...trust.state, records, surfaces }, options.configDir);
+	const refused = writeTrustState({ ...trust, records, surfaces }, options.configDir);
 	if (refused !== null) return { ok: false, message: refused };
 	return { ok: true, surface: approved };
 }
@@ -785,20 +794,9 @@ export function approveMcpSkill(options: ApproveMcpSkillOptions): ApproveMcpSkil
 }
 
 function approveMcpSkillLocked(options: ApproveMcpSkillOptions): ApproveMcpSkillResult {
-	const trust = readMcpTrustState(options.configDir);
-	if (trust.diagnostics.length > 0) {
-		return { ok: false, message: `trust state is unusable; repair or remove it first: ${trust.diagnostics.join("; ")}` };
-	}
-	const server = loadMcpServerConfig(options).servers.find((entry) => entry.id === options.id);
-	if (server === undefined) return { ok: false, message: `no declared MCP server with id '${options.id}'` };
-	const projectRoot = canonicalProjectRoot(options.cwd);
-	const status = trustStatusFor(server, projectRoot, trust.state);
-	if (status.status !== "trusted") {
-		return {
-			ok: false,
-			message: `server '${options.id}' is ${status.status} (${status.reason}); approve its launch first`,
-		};
-	}
+	const resolved = resolveTrustedServerForApproval(options);
+	if (!resolved.ok) return resolved;
+	const { trust, server, projectRoot } = resolved;
 	const root = skillApprovalRoot(server, projectRoot);
 	const approval: McpSkillApproval = {
 		...(root !== undefined ? { projectRoot: root } : {}),
@@ -812,12 +810,12 @@ function approveMcpSkillLocked(options: ApproveMcpSkillOptions): ApproveMcpSkill
 		approvedAt: (options.now?.() ?? new Date()).toISOString(),
 	};
 	const skills = [
-		...(trust.state.skills ?? []).filter(
+		...(trust.skills ?? []).filter(
 			(entry) => !(entry.id === server.id && entry.uri === approval.uri && entry.projectRoot === root),
 		),
 		approval,
 	];
-	const refused = writeTrustState({ ...trust.state, skills }, options.configDir);
+	const refused = writeTrustState({ ...trust, skills }, options.configDir);
 	if (refused !== null) return { ok: false, message: refused };
 	return { ok: true, approval };
 }
