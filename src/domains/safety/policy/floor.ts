@@ -17,6 +17,7 @@ import { resolveScratchDeleteOperands } from "../action-classifier.js";
 import { extractCommandPathWalks, shellCommandSteps } from "../command-path-walks.js";
 import { expandsOnlyParameters, pinnedPancodeCommand } from "../command-pins.js";
 import { SHELL_MOVES } from "../command-readings.js";
+import { type ReadWord, recursiveReadTargets } from "../credential-recursive-read.js";
 import type { DamageControlMatch } from "../damage-control.js";
 import { decodedLocaleQuoting } from "../heredoc-scan.js";
 import {
@@ -496,6 +497,76 @@ function isBareWildcardGlob(token: string): boolean {
 	return /^[/*?]+$/u.test(token) && /[*?]/u.test(token);
 }
 
+/** Quote-aware expansion of one shell word: expands only unquoted tilde/globs/braces and un-single-quoted vars. */
+function expandReadWord(raw: string, base: string, home: string, cfgDir: string) {
+	const vars: Record<string, string> = {
+		HOME: home,
+		PWD: base,
+		PANCODE_CONFIG_DIR: cfgDir,
+		XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME || path.join(home, ".config"),
+		...(process.env.PANCODE_HOME ? { PANCODE_HOME: process.env.PANCODE_HOME } : {}),
+	};
+	let out = "";
+	let glob = "";
+	let hasGlob = false;
+	let allowBrace = false;
+	let hasDynamic = false;
+	let dynamicCfg = false;
+	let q = "";
+	const lit = (s: string) => {
+		out += s;
+		glob += s.replace(/[*?[\]{},\\]/gu, (c) =>
+			c === "{" ? "\ue003" : c === "}" ? "\ue004" : c === "," ? "\ue005" : `\\${c}`,
+		);
+	};
+	let i = 0;
+	if (!/^['"\\]/u.test(raw) && raw.startsWith("~")) {
+		const head = raw.split("/", 1)[0] ?? "";
+		const exp = head === "~" ? home : head === "~+" ? base : accountHomeExpanded(head);
+		if (exp !== head) {
+			lit(exp);
+			i = head.length;
+		}
+	}
+	for (; i < raw.length; i += 1) {
+		const ch = raw[i] ?? "";
+		if (q === "'") {
+			if (ch === "'") q = "";
+			else lit(ch);
+		} else if (ch === "\\" && i + 1 < raw.length && (q !== '"' || '$`"\\\n'.includes(raw[i + 1] ?? ""))) {
+			if (raw[++i] !== "\n") lit(raw[i] ?? "");
+		} else if (ch === q) q = "";
+		else if (!q && (ch === "'" || ch === '"')) q = ch;
+		else if (ch === "$" || ch === "`") {
+			const m = ch === "$" ? /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/u.exec(raw.slice(i)) : null;
+			const v = m ? vars[m[1] ?? m[2] ?? ""] : undefined;
+			if (m && v !== undefined) {
+				lit(v);
+				i += m[0].length - 1;
+			} else {
+				hasDynamic = true;
+				dynamicCfg ||= m !== null && PANCODE_CONFIG_VARIABLE.test(m[0]);
+				lit(ch);
+			}
+		} else if (!q && ("*?[{".includes(ch) || (allowBrace && "},".includes(ch)))) {
+			if (ch === "{") allowBrace = true;
+			else if ("*?[".includes(ch)) hasGlob = true;
+			out += ch;
+			glob += ch;
+		} else if (!q) {
+			out += ch;
+			glob += ch;
+		} else lit(ch);
+	}
+	const norm = normalizeProcPath(out);
+	const pr = PROC_ROOT_PREFIX.exec(norm);
+	if (pr !== null) {
+		out = norm.slice(pr[0].length) || "/";
+		glob = glob.replace(PROC_ROOT_PREFIX, "") || "/";
+	}
+	return { out, glob, hasGlob: hasGlob || allowBrace, allowBrace, hasDynamic, dynamicCfg };
+}
+
 /**
  * Reads of PanCode's own credential store are floor at both autonomy levels:
  * no task needs PanCode's provider tokens. Typed
@@ -523,6 +594,29 @@ function credentialReadHit(
 	const primaryConfigDir = path.dirname(stores[0] as string);
 	const underConfigDir = (dir: string): boolean =>
 		[...dirs].some((root) => dir === root || dir.startsWith(`${root}${path.sep}`));
+	const ancestorDirs = new Set<string>();
+	for (const dir of dirs) {
+		for (
+			let cur = path.dirname(dir), prev = dir;
+			cur !== prev && !ancestorDirs.has(cur);
+			prev = cur, cur = path.dirname(cur)
+		) {
+			ancestorDirs.add(cur);
+		}
+	}
+	const linkCache = new Map<string, boolean>();
+	const reachesStoreIn = (dir: string, follow: boolean): boolean => {
+		if (dirs.has(dir)) return true;
+		const inCfg = underConfigDir(dir);
+		if (!inCfg && !follow) return false;
+		const key = `${inCfg ? "c" : "f"}\0${dir}`;
+		let cached = linkCache.get(key);
+		if (cached === undefined) {
+			cached = findCredentialLinks([dir], files, dirs, memo, inCfg ? 8 : 4, true, inCfg ? 4096 : 512).length > 0;
+			linkCache.set(key, cached);
+		}
+		return cached;
+	};
 	const hit = (spelled: string, tokenStart?: number): YoloFloorHit => {
 		const at = tokenStart !== undefined && command?.startsWith(spelled, tokenStart) === true ? tokenStart : undefined;
 		return {
@@ -666,6 +760,74 @@ function credentialReadHit(
 		unsafeStepInsideConfigDir(command, steps, isConfigDirTarget, isSafeOutsideConfigOperand)
 	) {
 		return hit(primaryConfigDir);
+	}
+	// Items 229 + 230: recursive reads whose root contains the credential store (or reaches it through a link) hit the floor.
+	if (!listsOnly) {
+		const resolveStepDir = (word: ReadWord, base: string, physical: boolean): string[] => {
+			const exp = expandReadWord(word.raw, base, home, primaryConfigDir);
+			if (exp.hasDynamic || exp.hasGlob) return [];
+			const lexical = path.resolve(base, exp.out);
+			const real = physical ? canonicalizeRawPath(exp.out, base, memo) : null;
+			return real !== null && real !== lexical ? [lexical, real] : [lexical];
+		};
+		const storeAndAncestors = [...dirs, ...ancestorDirs].map((e) => e.replaceAll("\\", "/"));
+		for (const { word, base, followsRootLink, followsInteriorLinks } of recursiveReadTargets(
+			command,
+			callCwd,
+			resolveStepDir,
+		)) {
+			const exp = expandReadWord(word.raw, base, home, primaryConfigDir);
+			if (exp.hasDynamic) {
+				if (exp.dynamicCfg) return hit(word.value);
+				continue;
+			}
+			const wildcard = exp.hasGlob ? exp.glob.search(exp.allowBrace ? /(?<!\\)[*?[{]/u : /(?<!\\)[*?[]/u) : -1;
+			if (wildcard >= 0) {
+				const slash = exp.glob.lastIndexOf("/", wildcard);
+				const suffix = slash < 0 ? exp.glob : exp.glob.slice(slash + 1);
+				const dirPart = restoreQuotedBraceSentinels(slash < 0 ? "." : slash === 0 ? "/" : exp.glob.slice(0, slash)).replace(
+					/\\([*?[\]\\])/gu,
+					"$1",
+				);
+				const lexical = path.resolve(base, dirPart);
+				const real = canonicalizeRawPath(dirPart, base, memo);
+				const roots = [lexical, ...(real !== null && real !== lexical ? [real] : [])];
+				const matchers = roots.map((r) => {
+					const clean = r.replaceAll("\\", "/").replace(/\/+$/u, "");
+					return compileSafeGlob(
+						`${exp.allowBrace ? clean.replaceAll("{", "\ue003").replaceAll("}", "\ue004").replaceAll(",", "\ue005") : clean}/${suffix}`,
+						exp.allowBrace,
+					);
+				});
+				if (matchers.some((m) => storeAndAncestors.some((c) => m.match(c)))) return hit(word.value);
+				const scanRoot = real ?? lexical;
+				const inCfg = underConfigDir(scanRoot);
+				const depth = suffix.includes("/") || suffix.includes("**") || followsInteriorLinks || inCfg ? (inCfg ? 8 : 4) : 0;
+				const scanPrefix = scanRoot.replaceAll("\\", "/").replace(/\/+$/u, "");
+				const linkMatch = findCredentialLinks([scanRoot], files, dirs, memo, depth, false, inCfg ? 4096 : 512).some(
+					({ full }) => {
+						const norm = full.replaceAll("\\", "/");
+						if ((followsRootLink || followsInteriorLinks || inCfg) && matchers.some((m) => m.match(norm))) return true;
+						if (!followsInteriorLinks && !inCfg) return false;
+						for (let cur = path.posix.dirname(norm); cur.length > scanPrefix.length; cur = path.posix.dirname(cur))
+							if (matchers.some((m) => m.match(cur))) return true;
+						return false;
+					},
+				);
+				if (linkMatch) return hit(word.value);
+				continue;
+			}
+			const lexical = path.resolve(base, exp.out);
+			const real =
+				followsRootLink || exp.out.endsWith("/")
+					? canonicalizeRawPath(exp.out, base, memo)
+					: ((p) => (p === null ? null : path.join(p, path.basename(lexical))))(
+							canonicalizePath(path.dirname(lexical), memo),
+						);
+			const candidates = real !== null && real !== lexical ? [lexical, real] : [lexical];
+			if (candidates.some((c) => dirs.has(c) || ancestorDirs.has(c) || reachesStoreIn(c, false))) return hit(word.value);
+			if (followsInteriorLinks && reachesStoreIn(real ?? lexical, true)) return hit(word.value);
+		}
 	}
 	// Drop `cd`/`pushd`/`env -C` move operands from the token scan once per occurrence (first walk only, never store files).
 	const moveTargetCounts = new Map<string, number>();

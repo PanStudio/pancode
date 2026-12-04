@@ -2494,8 +2494,31 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cat ${join(cfg, "extensions", "*", "*")}`,
 		`tar c ${join(cfg, "extensions")}`,
 		'cd "$X" && cat link',
+		// Item 229: recursive reads with no path argument inside an extension subdir holding a credential link.
+		`cd ${join(cfg, "extensions")} && grep -R token`,
+		`cd ${join(cfg, "extensions")} && rg -L token`,
+		`cd ${join(cfg, "extensions", "evil")} && grep -rh token`,
+		`env -C ${join(cfg, "extensions")} rg -L token`,
 	]) {
 		expectFloor(cmd, `sibling evil beside big node_modules: ${cmd}`);
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "yolo", { scratchRoots: [], worker: true }).reasonCode,
+			credentialFloor,
+			`worker yolo sibling evil: ${cmd}`,
+		);
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "default", { level: "default", scratchRoots: [], sandbox: true, snapshots: true })
+				.reasonCode,
+			credentialFloor,
+			`default sibling evil: ${cmd}`,
+		);
+	}
+	// Clean sibling extension subdir (no credential link) still allows recursive reads (229).
+	for (const cmd of [
+		`cd ${join(cfg, "extensions", "aaa")} && grep -R version`,
+		`cd ${join(cfg, "extensions", "aaa")} && rg version`,
+	]) {
+		expectAllowed(cmd, "clean ext subdir");
 	}
 	// Wildcards above the store dir (and through a workspace symlink) still hit the credential floor (224).
 	const cfgParent = dirname(cfg);
@@ -2554,12 +2577,51 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		"cat /proc/self/task/*/status",
 		"cat /proc/sys/net/ipv4/*",
 		"cat /proc/self/cwd/src/*.ts",
+		// Ordinary recursive reads of the workspace stay allowed even with workspace symlinks to config/parent (230).
+		"grep -r token .",
+		"rg token",
+		"tar czf out.tgz src",
+		"zip -r out.zip src",
+		"ls ~/.config",
+		"tar tf archive.tar",
+		"find ~ -maxdepth 2 -name foo",
+		"rg --files ~",
 		// F2 (1hh8aryd1pb9): quoted JS braces under unplaced cd or with /../ never brace-expand in bash.
 		'cd "$(mktemp -d)" && cp "$OLDPWD/src/core/ordering.ts" ./ordering.ts && node --version && node -e \'\nimport("./ordering.ts").then(({compareCodepoints:a, compareCodepointsDesc:d}) => {\n  const cases = [["a","b"],["b","a"],["a","a"],["",""],["","x"]];\n  let ok = true;\n  for (const [l,r] of cases) {\n    const got = d(l,r), exp = a(r,l);\n    if (got !== exp) { ok = false; console.log("MISMATCH", JSON.stringify([l,r]), got, exp); }\n  }\n  console.log(ok ? "PASS" : "FAIL");\n});\'',
 		"node -e 'const x = {a:1,b:2}, y = {a:1,b:2}, z = {a:1,b:2}, w = {a:1,b:2}, u = {a:1,b:2}, v = {a:1,b:2}, t = {a:1,b:2}; const p = \"/../foo\";'",
 		"cd \"$X\" && node -e '/* {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b} /../ok */ // '{",
 	]) {
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `ordinary command: ${cmd}`);
+	}
+	// Item 230: recursive reads whose root contains the credential store (parent dir, home, or symlink to parent).
+	for (const cmd of [
+		"tar c ~/.config",
+		`tar -cf - ${cfgParent}`,
+		`tar -C ${cfgParent} -c .`,
+		"tar ch ws-parent-link",
+		`zip -r o.zip ${cfgParent}`,
+		"zip -rq o.zip ws-parent-link",
+		"grep -r token ~",
+		`grep -r -e token ${cfgParent}`,
+		`rg token ${cfgParent}`,
+		"rg token ~",
+		`cd ${cfgParent} && grep -r token`,
+		`cd ${cfgParent} && tar c .`,
+		`cp -r ${cfgParent} /tmp/out`,
+		`find ${cfgParent} -exec cat {} +`,
+	]) {
+		expectFloor(cmd, `recursive read reaching store (operator yolo): ${cmd}`);
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "yolo", { scratchRoots: [], worker: true }).reasonCode,
+			credentialFloor,
+			`recursive read reaching store (worker yolo): ${cmd}`,
+		);
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "default", { level: "default", scratchRoots: [], sandbox: true, snapshots: true })
+				.reasonCode,
+			credentialFloor,
+			`recursive read reaching store (default): ${cmd}`,
+		);
 	}
 	for (const cmd of [
 		"cat sub/*/*/credentials.yaml",

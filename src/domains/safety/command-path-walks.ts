@@ -223,8 +223,23 @@ export type DeleteScope = "path" | "children" | "input" | "remote";
  */
 export type LinkOrigin = "text" | "copied" | "input";
 
+export type ScopedReadEvent =
+	| { kind: "subshell"; open: boolean; paren?: true; substitution?: true }
+	| { kind: "pipe-break" }
+	| {
+			kind: "segment";
+			words: ShellToken[];
+			source: string;
+			precededBy: string;
+			followedBy: string;
+			envChdirs?: Array<{ index: number; prefix: number }>;
+			envCommandIndex?: number;
+			hasStdinRedirect?: true;
+	  };
+
 interface CommandPathWalkState {
 	events: CommandPathEvent[];
+	scoped?: ScopedReadEvent[];
 	/** Loops open around the current segment; their cds may run any number of times. */
 	loopDepth: number;
 	/** A function is defined before this point, so a later call can rerun any cd. */
@@ -269,9 +284,14 @@ function leadingShellWords(argv: ReadonlyArray<string>): string[] {
  * earlier cd can leave the shell in. A segment's substitutions and redirects
  * are opened before its command runs, so they come before its cd.
  */
-function extractCommandPathWalk(command: string, topLevelHeredocs = true): CommandPathEvent[] {
+function extractCommandPathWalk(
+	command: string,
+	topLevelHeredocs = true,
+	scoped?: ScopedReadEvent[],
+): CommandPathEvent[] {
 	const walk: CommandPathWalkState = {
 		events: [],
+		...(scoped !== undefined ? { scoped } : {}),
 		loopDepth: 0,
 		functionSeen: false,
 		cdpath: /\bCDPATH\b/u.test(command),
@@ -282,7 +302,34 @@ function extractCommandPathWalk(command: string, topLevelHeredocs = true): Comma
 		pipedFrom: null,
 	};
 	collectPathWalk(command, 0, walk);
+	if (scoped !== undefined && walk.caseSeen) {
+		for (let i = scoped.length - 1; i >= 0; i -= 1) {
+			const ev = scoped[i];
+			if (ev?.kind === "subshell" && ev.paren) scoped.splice(i, 1);
+		}
+	}
 	return walk.caseSeen ? walk.events.filter((event) => event.kind !== "subshell") : walk.events;
+}
+
+function selectHeredocWalks(command: string, reader: HeredocReader) {
+	const { text: withoutBodies, dataOutputs } = removeHeredocBodies(command, false);
+	if (withoutBodies === command) return { single: command, baseStrips: false, removedAll: true, withoutBodies };
+	const removedAll = !scanShellLike(withoutBodies).some((token) => token.operator && token.value === "<<");
+	const baseStrips = removedAll && dataOutputs !== null && !mayRunHeredocOutputs(withoutBodies, dataOutputs);
+	const single =
+		baseStrips && (reader === "base" || heredocDataTrusted(withoutBodies, dataOutputs ?? [])) ? withoutBodies : null;
+	return { single, baseStrips, removedAll, withoutBodies };
+}
+
+/** Scoped segment walks matching {@link extractCommandPathWalks}'s heredoc and subshell handling. */
+export function extractScopedReadWalks(command: string): ScopedReadEvent[][] {
+	const run = (text: string, top = true): ScopedReadEvent[] => {
+		const scoped: ScopedReadEvent[] = [];
+		extractCommandPathWalk(text, top, scoped);
+		return scoped;
+	};
+	const { single, removedAll, withoutBodies } = selectHeredocWalks(command, "rails");
+	return single !== null ? [run(single)] : [run(command, !removedAll), run(withoutBodies)];
 }
 
 /**
@@ -303,12 +350,8 @@ function extractCommandPathWalk(command: string, topLevelHeredocs = true): Comma
  * commands unless {@link heredocDataTrusted}; the finish contract reads it as b1c4855bf did ("base").
  */
 export function extractCommandPathWalks(command: string, reader: HeredocReader = "rails"): CommandPathEvent[][] {
-	const { text: withoutBodies, dataOutputs } = removeHeredocBodies(command, false);
-	if (withoutBodies === command) return [extractCommandPathWalk(command)];
-	const removedAll = !scanShellLike(withoutBodies).some((token) => token.operator && token.value === "<<");
-	const baseStrips = removedAll && dataOutputs !== null && !mayRunHeredocOutputs(withoutBodies, dataOutputs);
-	if (baseStrips && (reader === "base" || heredocDataTrusted(withoutBodies, dataOutputs ?? [])))
-		return [extractCommandPathWalk(withoutBodies)];
+	const { single, baseStrips, removedAll, withoutBodies } = selectHeredocWalks(command, reader);
+	if (single !== null) return [extractCommandPathWalk(single)];
 	const full = extractCommandPathWalk(command, !removedAll);
 	const stripped = extractCommandPathWalk(withoutBodies);
 	if (baseStrips) {
@@ -334,26 +377,33 @@ export function heredocDataWriteTargets(command: string): string[] {
 function collectPathWalk(command: string, depth: number, walk: CommandPathWalkState): void {
 	const tokens = scanShellLike(command);
 	let segment: ShellToken[] = [];
+	let precededBy = "";
 	for (const [index, token] of tokens.entries()) {
 		if (token.operator && COMMAND_SEPARATORS.has(token.value)) {
-			collectSegmentPathEvents(segment, depth, walk);
+			// A newline immediately after `|` continues the same pipeline, not a list break.
+			if (segment.length === 0 && precededBy === "|" && token.value === ";") continue;
+			collectSegmentPathEvents(segment, depth, walk, command, precededBy, token.value);
 			segment = [];
+			precededBy = token.value;
 			walk.pipedFrom = token.value === "|" ? walk.lastArgv : null;
+			if (token.value !== "|" && token.value !== "(" && token.value !== ")") walk.scoped?.push({ kind: "pipe-break" });
 			// `name()` defines a function whose body may run any number of times.
 			const next = tokens[index + 1];
 			if (token.value === "(" && next?.operator === true && next.value === ")") walk.functionSeen = true;
 			// After a here-document a parenthesis may be body text, and a false `)`
 			// would restore bases from before a real cd, so none are trusted.
-			if ((token.value === "(" || token.value === ")") && !walk.heredocSeen)
+			if ((token.value === "(" || token.value === ")") && !walk.heredocSeen) {
 				walk.events.push({ kind: "subshell", open: token.value === "(" });
+				walk.scoped?.push({ kind: "subshell", open: token.value === "(", paren: true });
+			}
 			continue;
 		}
 		segment.push(token);
 	}
-	collectSegmentPathEvents(segment, depth, walk);
+	collectSegmentPathEvents(segment, depth, walk, command, precededBy, "");
 }
 
-function collectChildScript(script: string, depth: number, walk: CommandPathWalkState): void {
+function collectChildScript(script: string, depth: number, walk: CommandPathWalkState, substitution = false): void {
 	if (depth >= INNER_SHELL_MAX_DEPTH) return;
 	const saved = { lastArgv: walk.lastArgv, pipedFrom: walk.pipedFrom };
 	const fresh = (): void => {
@@ -361,24 +411,40 @@ function collectChildScript(script: string, depth: number, walk: CommandPathWalk
 		walk.pipedFrom = null;
 	};
 	walk.events.push({ kind: "subshell", open: true });
+	walk.scoped?.push({ kind: "subshell", open: true, ...(substitution ? { substitution: true as const } : {}) });
 	fresh();
 	collectPathWalk(script, depth + 1, walk);
 	// A body line can hide a later command from the walk above, as a lone quote does.
 	const withoutBodies = withoutHeredocBodies(script);
 	fresh();
-	if (withoutBodies !== script) collectPathWalk(withoutBodies, depth + 1, walk);
+	if (withoutBodies !== script) {
+		walk.scoped?.push(
+			{ kind: "subshell", open: false },
+			{ kind: "subshell", open: true, ...(substitution ? { substitution: true as const } : {}) },
+		);
+		collectPathWalk(withoutBodies, depth + 1, walk);
+	}
 	Object.assign(walk, saved);
 	// A here-document body can move where the scanner thinks a substitution
 	// ends, so the script may hold commands of the parent: keep its cds.
 	if (!walk.heredocSeen) walk.events.push({ kind: "subshell", open: false });
+	walk.scoped?.push({ kind: "subshell", open: false });
 }
 
-function collectSegmentPathEvents(segment: ReadonlyArray<ShellToken>, depth: number, walk: CommandPathWalkState): void {
+function collectSegmentPathEvents(
+	segment: ReadonlyArray<ShellToken>,
+	depth: number,
+	walk: CommandPathWalkState,
+	source: string,
+	precededBy: string,
+	followedBy: string,
+): void {
 	if (segment.length === 0) return;
 	for (const token of segment) {
-		for (const script of token.substitutions ?? []) collectChildScript(script, depth, walk);
+		for (const script of token.substitutions ?? []) collectChildScript(script, depth, walk, true);
 	}
-	const argv = shellCommandArguments(segment);
+	const words = shellCommandWords(segment);
+	const argv = words.map((token) => token.value);
 	if (argv[0] === "done" && walk.loopDepth > 0) walk.loopDepth -= 1;
 	if (argv[0] === "function") walk.functionSeen = true;
 	for (const word of leadingShellWords(argv)) {
@@ -392,8 +458,20 @@ function collectSegmentPathEvents(segment: ReadonlyArray<ShellToken>, depth: num
 	const chdirs = env?.chdirs ?? [];
 	if (chdirs.length > 0) {
 		walk.events.push({ kind: "subshell", open: true });
-		for (const target of chdirs) walk.events.push({ kind: "cd", target, unmodeled, viaEnv: true });
+		walk.scoped?.push({ kind: "subshell", open: true });
+		for (const c of chdirs) walk.events.push({ kind: "cd", target: c.value, unmodeled, viaEnv: true });
 	}
+	const hasStdinRedirect = segment.some((t) => t.operator && (t.value === "<" || t.value === "<<<" || t.value === "<<"));
+	walk.scoped?.push({
+		kind: "segment",
+		words,
+		source,
+		precededBy,
+		followedBy,
+		...(chdirs.length > 0 ? { envChdirs: chdirs } : {}),
+		...(env !== null ? { envCommandIndex: env.split === undefined ? env.commandIndex : words.length } : {}),
+		...(hasStdinRedirect ? { hasStdinRedirect: true as const } : {}),
+	});
 	const writes: string[] = [];
 	collectRedirectTargets(segment, writes);
 	collectInvokedWriteTargets(argv, writes);
@@ -436,7 +514,10 @@ function collectSegmentPathEvents(segment: ReadonlyArray<ShellToken>, depth: num
 	walk.lastArgv = argv;
 	const script = segmentShellScript(argv);
 	if (typeof script === "string") collectChildScript(script, depth, walk);
-	if (chdirs.length > 0 && !walk.heredocSeen) walk.events.push({ kind: "subshell", open: false });
+	if (chdirs.length > 0) {
+		if (!walk.heredocSeen) walk.events.push({ kind: "subshell", open: false });
+		walk.scoped?.push({ kind: "subshell", open: false });
+	}
 	// The body starts on the next line, so this segment's own cd is real.
 	if ((depth > 0 || walk.topLevelHeredocs) && segment.some((token) => token.operator && token.value === "<<"))
 		walk.heredocSeen = true;
@@ -467,8 +548,12 @@ const ENV_PREFIXES: ReadonlySet<string> = new Set([
  * A prefix's options and number-like values are skipped without knowing which take one. `commandIndex` is where the
  * command env runs stands. Null when no env stands there.
  */
-function envInvocation(argv: ReadonlyArray<string>): { chdirs: string[]; split?: string; commandIndex: number } | null {
-	const out: { chdirs: string[]; split?: string } = { chdirs: [] };
+function envInvocation(argv: ReadonlyArray<string>): {
+	chdirs: Array<{ value: string; index: number; prefix: number }>;
+	split?: string;
+	commandIndex: number;
+} | null {
+	const out: { chdirs: Array<{ value: string; index: number; prefix: number }>; split?: string } = { chdirs: [] };
 	let index = 0;
 	let found = false;
 	for (let hop = 0; hop < 16 && index < argv.length; hop += 1) {
@@ -492,7 +577,7 @@ function envInvocation(argv: ReadonlyArray<string>): { chdirs: string[]; split?:
 				const option = eq === -1 ? word : word.slice(0, eq);
 				const takes = option === "--chdir" || option === "--split-string" || option === "--unset";
 				const value = eq !== -1 ? word.slice(eq + 1) : takes ? argv[++index] : undefined;
-				if (option === "--chdir" && value !== undefined) out.chdirs.push(value);
+				if (option === "--chdir" && value !== undefined) out.chdirs.push({ value, index, prefix: eq !== -1 ? eq + 1 : 0 });
 				if (option === "--split-string" && value !== undefined) out.split = value;
 				if (out.split !== undefined) break;
 				continue;
@@ -503,7 +588,7 @@ function envInvocation(argv: ReadonlyArray<string>): { chdirs: string[]; split?:
 					if (!"uCS".includes(flag)) continue;
 					const rest = word.slice(at + 1);
 					const value = rest.length > 0 ? rest : argv[++index];
-					if (flag === "C" && value !== undefined) out.chdirs.push(value);
+					if (flag === "C" && value !== undefined) out.chdirs.push({ value, index, prefix: rest.length > 0 ? at + 1 : 0 });
 					if (flag === "S" && value !== undefined) out.split = value;
 					break;
 				}
