@@ -18,7 +18,10 @@ export const COMPACTION_SYSTEM_PROMPT = [
 	"Do NOT continue the conversation. Do NOT answer any questions in it.",
 ].join(" ");
 
-export const COMPACTION_USER_PROMPT_TEMPLATE = `The messages above are a conversation to summarize. Create a structured context checkpoint another LLM will use to continue the work. A tool result whose clip marker says the assistant read it in full needs no re-read advice; one clipped before the assistant read it may be re-read narrowly.
+const DELIVERABLE_EVIDENCE_RULE =
+	'Keep compact per-item facts for pending deliverables or replies from recalls and prior checkpoints (never cite replaced notes); cut narration before constraints, decisions, or checks. Full-read markers keep no facts; note needed gaps and narrow recovery, not "no re-read".';
+
+export const COMPACTION_USER_PROMPT_TEMPLATE = `The messages above are a conversation to summarize. Create a structured context checkpoint another LLM will use to continue the work.
 
 When a <previous-context> block is present, it is the canonical checkpoint and retained suffix from an earlier compaction. Produce one cumulative replacement checkpoint: preserve every still-relevant constraint, decision, active skill, unresolved task, exact identifier, and file-state detail from that block while incorporating the newer conversation.
 
@@ -57,6 +60,8 @@ For every decision (for example D-071), commit, or file this session authored, i
 
 Copy every literal the user stated verbatim into Constraints & Preferences or Critical Context: codewords, passphrases, names, numbers, versions, paths, URLs, identifiers, and decisions the user made. This holds even when the assistant declined to store the value as memory or called it conversation-only. A literal the user asked to be remembered is never droppable.
 
+${DELIVERABLE_EVIDENCE_RULE}
+
 A count or quantity the assistant worked out itself (helpers in a file, lines, matches, passing or failing tests) is its own tally, not a measurement: write it with "(unverified)" after it so the next turn recounts before relying on it. PanCode appends an <exact-facts> block of measured line counts and tool results after the checkpoint; do not write one yourself.`;
 
 export const COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE = `The messages above are the beginning of the currently active user turn. They will be removed from the live context because the retained suffix starts in the middle of that turn.
@@ -77,9 +82,11 @@ In addition to that carried-forward context, summarize ONLY the active-turn deta
 ## Next In This Turn
 1. [What should happen next]
 
+${DELIVERABLE_EVIDENCE_RULE}
+
 A count or quantity the assistant worked out itself (helpers in a file, lines, matches, passing or failing tests) is its own tally, not a measurement: write it with "(unverified)" after it so the next turn recounts before relying on it. PanCode appends an <exact-facts> block of measured line counts and tool results after the checkpoint; do not write one yourself.
 
-Do NOT answer the user. Do NOT summarize unrelated older history. A tool result whose clip marker says the assistant read it in full needs no re-read advice; one clipped before the assistant read it may be re-read narrowly.`;
+Do NOT answer the user. Do NOT summarize unrelated older history.`;
 
 function buildPreviousContextPrefix(previousContextText: string): string {
 	const trimmed = previousContextText.trim();

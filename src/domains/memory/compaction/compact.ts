@@ -63,8 +63,8 @@ import { addCompactionUsage, buildUserMessage, runSummaryStream, SummaryStallErr
 import type { CompactEmptyReason, CompactInput, CompactResult, FoldScope, LivePrefixSummary } from "./types.js";
 
 /** Skeletons of the over-cap code reads in `entries`, parsed by context's tree-sitter, loaded only when a read qualifies. */
-const codeReadSkeletonsOf = (entries: ReadonlyArray<SessionEntry>) =>
-	codeReadSkeletons(entries, TOOL_RESULT_MAX_CHARS, lazyCodeSkeleton);
+const codeReadSkeletonsOf = (entries: ReadonlyArray<SessionEntry>, sourceEntries: ReadonlyArray<SessionEntry>) =>
+	codeReadSkeletons(entries, TOOL_RESULT_MAX_CHARS, lazyCodeSkeleton, sourceEntries);
 
 /** The least room a checkpoint is asked to fit, so a large kept suffix never squeezes the summary to nothing. */
 const CHECKPOINT_ROOM_FLOOR = 1024;
@@ -233,7 +233,10 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 	// priced with it: at the fixed floor a read the model last saw whole reached the next summary as its head and tail
 	// alone (CTX-6). Message clipping stays on the slice.
 	// A code read that would be clipped goes in as its signatures instead (CTX-17); one that fits stays whole.
-	const skeletons = await codeReadSkeletonsOf([...previousContextEntries, ...slices.pre, ...slices.turnPrefix]);
+	const skeletons = await codeReadSkeletonsOf(
+		[...previousContextEntries, ...slices.pre, ...slices.turnPrefix],
+		input.entries,
+	);
 	let { represent, offersFailed } = createFoldOffers(
 		{
 			input,
