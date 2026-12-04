@@ -224,7 +224,7 @@ export interface WorkerSandboxSpec {
 	maskSettings?: true;
 	/**
 	 * The orchestrator found the backend usable where the worker runs: its own
-	 * probe for a local worker, the node's recorded check for a fleet node. A
+	 * probe for a local worker, the host's recorded check for a fleet host. A
 	 * worker whose own probe then fails refuses the command instead of running it direct.
 	 */
 	backendExpected?: true;
@@ -237,7 +237,7 @@ export interface WorkerSandboxSpec {
 	/**
 	 * Admission found no backend where the worker runs and the operator allowed
 	 * it to run unconfined: `safety.sandboxUnconfinedLocalWorkers` for a local
-	 * worker, `fleet.nodes[].allowUnsandboxed` for a fleet node. Without it a
+	 * worker, `fleet.hosts[].allowUnsandboxed` for a fleet host. Without it a
 	 * worker with no backend refuses its commands. Never set under `required`.
 	 */
 	unconfined?: true;

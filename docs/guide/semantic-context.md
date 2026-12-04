@@ -46,12 +46,12 @@ Supported ingestion in this beta is text/code, typed code map and wiki records, 
 ## Record dispatched work
 
 ```sh
-pancode run --agent coder --read-only --record "Check the experiment on the worker node"
+pancode run --agent coder --read-only --record "Check the experiment on the worker host"
 pancode programs install asciinema
-pancode fleet nodes programs install <node-id> asciinema
-pancode fleet nodes programs install <node-id> asciinema --yes
+pancode fleet hosts programs install <host-id> asciinema
+pancode fleet hosts programs install <host-id> asciinema --yes
 ```
 
-The agent-facing dispatch tool also accepts `record: true` on a call or individual task, including SSH placement. Native workers keep their `ssh -T` NDJSON protocol; PanCode writes a separate bounded asciicast v2 display stream. A recording reference appears in the dispatch result, and the redacted `.cast` is written to `<stateDir>/runs/<runId>/recording.cast` with a manifest naming the run, node, timestamps, byte count, and SHA-256. Capture errors and partial runs are labeled incomplete. The run's sealed `run.settled` record still determines worker outcome.
+The agent-facing dispatch tool also accepts `record: true` on a call or individual task, including SSH placement. Native workers keep their `ssh -T` NDJSON protocol; PanCode writes a separate bounded asciicast v2 display stream. A recording reference appears in the dispatch result, and the redacted `.cast` is written to `<stateDir>/runs/<runId>/recording.cast` with a manifest naming the run, host, timestamps, byte count, and SHA-256. Capture errors and partial runs are labeled incomplete. The run's sealed `run.settled` record still determines worker outcome.
 
-Native capture does not require an external executable. `asciinema` is useful for local playback and is installed only by the explicit checksum-pinned `programs install` command. The remote command first previews the node and version checks; `--yes` performs a user-level install through the node's PanCode program installer. No sudo or service is involved. The separately installed asciinema program is GPL-3.0-or-later, and its license, README, and exact release source accompany the pinned install.
+Native capture does not require an external executable. `asciinema` is useful for local playback and is installed only by the explicit checksum-pinned `programs install` command. The remote command first previews the host and version checks; `--yes` performs a user-level install through the host's PanCode program installer. No sudo or service is involved. The separately installed asciinema program is GPL-3.0-or-later, and its license, README, and exact release source accompany the pinned install.

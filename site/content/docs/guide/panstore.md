@@ -33,7 +33,7 @@ Dispatched workers read the store. They write only into the tags their dispatch 
 
 ## Limits
 
-- The store lives in PanCode's data directory on one host; `pancode store where` prints its folder. A worker on an SSH fleet node sees that node's own store.
+- The store lives in PanCode's data directory on one host; `pancode store where` prints its folder. A worker on an SSH fleet host sees that host's own store.
 - `put` copies bytes, and the store keeps no earlier versions of a blob.
 - `pancode reset --data`, `reset --all` and `uninstall` without `--keep-data` delete the store for good.
 - The store has been exercised on Linux only.

@@ -672,13 +672,13 @@ export interface DispatchRunIdentity {
 	endpoint?: { key: string; label: string; limit: number } | undefined;
 	/** Admitted invocation budget provenance for native workers. */
 	budget?: RunToolBudgetEnvelope | undefined;
-	/** Fleet node id the run was placed on; absent renders as the local node. */
-	node?: string | undefined;
+	/** Fleet host id the run was placed on; absent renders as the local host. */
+	host?: string | undefined;
 	/** Review/compete gate role and cycle, for fleet board badges. */
 	gate?: { role: string; cycle: number } | undefined;
 	/** Council group presentation data for the Fleet Runs board. */
 	council?: { group: string; label: string; color?: string; round: number } | undefined;
-	/** Dead-node failover hops recorded on this run's chain so far. */
+	/** Dead-host failover hops recorded on this run's chain so far. */
 	rerouteCount?: number | undefined;
 	/** Model context window in tokens, for the per-worker context meter. */
 	contextWindow?: number | undefined;

@@ -310,9 +310,9 @@ function applyEntrySettingChange(settings: PancodeSettings, id: string, value: s
 			profile.model = fieldValue === "(unset)" || fieldValue === "" ? null : fieldValue;
 		} else if (field === "thinkingLevel") {
 			profile.thinkingLevel = thinkingLevelFromChoiceLabel(fieldValue) ?? profile.thinkingLevel;
-		} else if (field === "node") {
-			if (fieldValue === AUTO_PLACEMENT_CHOICE || fieldValue === "") delete profile.node;
-			else profile.node = fieldValue;
+		} else if (field === "host") {
+			if (fieldValue === AUTO_PLACEMENT_CHOICE || fieldValue === "") delete profile.host;
+			else profile.host = fieldValue;
 		}
 		return true;
 	}
@@ -464,7 +464,7 @@ export function createSettingsChangePlan(
 
 /**
  * A selection of several model references is a set, not a destination.
- * Spelling it out produced `…-coder-model, node-b/example-…`, a left-chopped ref dump
+ * Spelling it out produced `…-coder-model, host-b/example-…`, a left-chopped ref dump
  * with the row label pushed off the front, so a multi-reference selection is
  * summarized by count and the note beneath the title carries the leaves.
  */
@@ -510,7 +510,7 @@ function humanizeChangePlanValue(plan: SettingsChangePlan): string {
 	const label =
 		head === "thinkingLevel"
 			? "thinking"
-			: head === "node"
+			: head === "host"
 				? "placement"
 				: head === "connection"
 					? "connection"

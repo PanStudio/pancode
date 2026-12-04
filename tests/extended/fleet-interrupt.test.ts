@@ -198,7 +198,7 @@ test("fleet interruption aborts pending step admission and closes dispatch befor
 		let shutdown: Promise<void> | undefined;
 		let drainStarted = false;
 		const dispatch = {
-			preview: () => ({ costUpperBoundUsd: 0, node: { id: "local" } }),
+			preview: () => ({ costUpperBoundUsd: 0, host: { id: "local" } }),
 			reservations: {
 				prepare: () => ({ ownerId: "reservation" }),
 				release: () => null,

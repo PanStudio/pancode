@@ -46,10 +46,10 @@ test("PanCode's settings, credential and trust CLI is recognized however it is l
 		"pancode interop adopt claude-code --kind mcp -y",
 		"pancode --skill ./draft interop adopt claude-code -y",
 		"pancode --skill ./draft configure --id gw --runtime openai",
-		"pancode fleet nodes add gpu --host gpu.local",
-		"pancode fleet nodes remove gpu",
-		"pancode fleet nodes setup gpu --host gpu.local --yes",
-		"pancode fleet nodes test gpu --record",
+		"pancode fleet hosts add gpu --host gpu.local",
+		"pancode fleet hosts remove gpu",
+		"pancode fleet hosts setup gpu --host gpu.local --yes",
+		"pancode fleet hosts test gpu --record",
 		"pancode verifiers add --id x --description y --command '[\"sh\"]' --yes",
 		"pancode verifiers --id x --description y --command '[\"sh\"]' add --yes",
 		"pancode systemone --scope project use jev",
@@ -80,8 +80,8 @@ test("PanCode's settings, credential and trust CLI is recognized however it is l
 		"pancode interop adopt claude-code",
 		"pancode interop adopt claude-code -y --dry-run",
 		"pancode interop adopt claude-code --yes --dry-run",
-		"pancode fleet nodes list --json",
-		"pancode fleet nodes test gpu",
+		"pancode fleet hosts list --json",
+		"pancode fleet hosts test gpu",
 		"pancode verifiers discover --json",
 		"pancode verifiers add --id x --description y --command '[\"sh\"]'",
 		"pancode doctor --json",
@@ -286,7 +286,7 @@ test("store.projectId is the tracked project file's alone: the user and local fi
 	);
 });
 
-test("fleet.nodes[].allowUnsandboxed is set only in user settings; project layers are stripped", async (t) => {
+test("fleet.hosts[].allowUnsandboxed is set only in user settings; project layers are stripped", async (t) => {
 	const home = await isolatePancodeEnv("pancode-fleet-allow-unsandboxed-authority-");
 	t.after(() => home.restore());
 	const workspace = join(home.dir, "workspace");
@@ -296,16 +296,16 @@ test("fleet.nodes[].allowUnsandboxed is set only in user settings; project layer
 	writeFileSync(join(home.dir, "config", "settings.yaml"), "version: 2\n");
 	writeFileSync(
 		join(projectDir, "settings.yaml"),
-		"fleet:\n  nodes:\n    - id: gpu\n      host: gpu.invalid\n      allowUnsandboxed: true\n",
+		"fleet:\n  hosts:\n    - id: gpu\n      host: gpu.invalid\n      allowUnsandboxed: true\n",
 	);
 	const snapshot = captureProjectSurface(workspace, "settings");
 	if (!snapshot.contentHash) throw new Error("missing project settings hash");
 	recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
 	const layered = readLayeredSettings(workspace);
-	strictEqual(layered.settings.fleet.nodes[0]?.id, "gpu");
-	strictEqual(layered.settings.fleet.nodes[0]?.allowUnsandboxed, undefined);
+	strictEqual(layered.settings.fleet.hosts[0]?.id, "gpu");
+	strictEqual(layered.settings.fleet.hosts[0]?.allowUnsandboxed, undefined);
 	const issue = layered.issues.find(
-		(item) => item.origin === "project" && item.path === "fleet.nodes[0].allowUnsandboxed",
+		(item) => item.origin === "project" && item.path === "fleet.hosts[0].allowUnsandboxed",
 	);
 	match(issue?.message ?? "", /allowUnsandboxed is set only in user settings/u);
 });

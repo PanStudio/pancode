@@ -446,7 +446,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 	 */
 	function attributeRunToToolCall(
 		parentToolCallId: string | undefined,
-		identity: { runId: string; agentId: string; node: string | null },
+		identity: { runId: string; agentId: string; host: string | null },
 	): void {
 		const active = scope.activePromptState;
 		if (active === null || scope.activeSessionId === null) return;
@@ -463,7 +463,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			role: "worker",
 			agentId: identity.agentId,
 			runId: identity.runId,
-			...(identity.node !== null ? { node: identity.node } : {}),
+			...(identity.host !== null ? { host: identity.host } : {}),
 		});
 		snapshot.agents = agents;
 		sendUpdate(

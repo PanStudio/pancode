@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// Decisions for reaching a registered fleet node's own GUI over SSH, kept free of processes and
+// Decisions for reaching a registered fleet host's own GUI over SSH, kept free of processes and
 // sockets so node:test can exercise every branch. The argv shapes follow the worker transport in
 // src/domains/dispatch/transport.ts, which is not a seam this app may import.
 
@@ -12,12 +12,12 @@ export interface SshEndpoint {
 	readonly port?: number | null;
 	readonly identityFile?: string | null;
 	readonly connectTimeoutSec?: number | null;
-	/** The node's worker entry; the CLI in front of its trailing `worker` word serves the GUI. */
+	/** The host's worker entry; the CLI in front of its trailing `worker` word serves the GUI. */
 	readonly pancodeEntry?: string | null;
 }
 
 const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 10;
-/** The node's GUI stops itself after this long without a request or open stream. */
+/** The host's GUI stops itself after this long without a request or open stream. */
 export const REMOTE_GUI_IDLE_MS = 10 * 60 * 1000;
 /** Consecutive failed connections before the attachment stays failed until the operator opens it again. */
 const RECONNECT_ATTEMPTS = 5;
@@ -30,7 +30,7 @@ function port(value: number, name: string): string {
 
 function destination(endpoint: SshEndpoint): string[] {
 	if (endpoint.host.trim() === "" || endpoint.host.startsWith("-") || /\s/u.test(endpoint.host))
-		throw new RangeError(`Fleet node ${endpoint.id} has no usable SSH host.`);
+		throw new RangeError(`Fleet host ${endpoint.id} has no usable SSH host.`);
 	const args: string[] = [];
 	if (endpoint.port !== undefined && endpoint.port !== null) args.push("-p", port(endpoint.port, "SSH port"));
 	if (endpoint.identityFile) args.push("-i", endpoint.identityFile);
@@ -92,8 +92,8 @@ export function sshForwardArgs(endpoint: SshEndpoint, localPort: number, remoteP
 }
 
 /**
- * What the node's login shell runs to serve its own GUI for this app. The registry's worker entry
- * names the installed CLI with a trailing `worker`; a node registered by hand runs the `pancode`
+ * What the host's login shell runs to serve its own GUI for this app. The registry's worker entry
+ * names the installed CLI with a trailing `worker`; a host registered by hand runs the `pancode`
  * on its PATH, which is what the worker transport assumes too.
  */
 export function remoteGuiCommand(entry: string | null | undefined, idleMs = REMOTE_GUI_IDLE_MS): string {
@@ -117,7 +117,7 @@ export interface BuildIdentity {
 }
 
 /**
- * Whether this app's client may drive the node's server. The client is built with the server it
+ * Whether this app's client may drive the host's server. The client is built with the server it
  * came from, so the package version must agree, and so must the exact build whenever both sides
  * know theirs; a source run reports no build and is trusted on its version alone.
  */
@@ -126,16 +126,16 @@ export function versionGate(
 	local: BuildIdentity,
 	remote: BuildIdentity,
 ): { ok: true } | { ok: false; detail: string } {
-	const install = `Install this build there with: pancode fleet nodes install ${id} --yes`;
+	const install = `Install this build there with: pancode fleet hosts install ${id} --yes`;
 	if (remote.pancode !== local.pancode)
 		return {
 			ok: false,
-			detail: `The node runs PanCode ${remote.pancode} and this machine runs ${local.pancode}. ${install}`,
+			detail: `The host runs PanCode ${remote.pancode} and this machine runs ${local.pancode}. ${install}`,
 		};
 	if (local.build !== null && remote.build !== null && local.build !== remote.build)
 		return {
 			ok: false,
-			detail: `The node runs a different build of PanCode ${remote.pancode} (${remote.build}, this machine runs ${local.build}). ${install}`,
+			detail: `The host runs a different build of PanCode ${remote.pancode} (${remote.build}, this machine runs ${local.build}). ${install}`,
 		};
 	return { ok: true };
 }

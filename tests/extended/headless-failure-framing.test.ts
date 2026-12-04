@@ -267,11 +267,11 @@ test("a dispatch whose worker started and failed is not reported as never starte
 		}
 
 		// c16-B: a dispatch refused before any worker ran keeps its wording and its exit 1 no-op.
-		const unstarted = await failedDispatchRun("dispatch: admission denied: unknown fleet node 'no-such-node'");
+		const unstarted = await failedDispatchRun("dispatch: admission denied: unknown fleet host 'no-such-host'");
 		strictEqual(unstarted.code, 1, unstarted.stderr);
 		match(
 			unstarted.stderr,
-			/no-op: the delegated task never started \(dispatch: admission denied: unknown fleet node 'no-such-node'\) and no write succeeded/u,
+			/no-op: the delegated task never started \(dispatch: admission denied: unknown fleet host 'no-such-host'\) and no write succeeded/u,
 		);
 	} finally {
 		env.restore();

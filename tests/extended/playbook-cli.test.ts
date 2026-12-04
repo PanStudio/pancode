@@ -203,13 +203,13 @@ describe("playbook CLI variables", () => {
 			runPlaybookGraph(["routed", "--json"], (step) => ({
 				connectionId: step.connection ?? "unrouted",
 				wireModelId: "fixture",
-				nodeId: "local",
+				hostId: "local",
 			})),
 		);
 		strictEqual(graph.code, 0, `${graph.stdout}${graph.stderr}`);
 		deepStrictEqual(
 			(JSON.parse(graph.stdout) as { waves: Array<{ steps: Array<{ route: unknown }> }> }).waves[0]?.steps[0]?.route,
-			{ connectionId: "project-route", model: "fixture", nodeId: "local" },
+			{ connectionId: "project-route", model: "fixture", hostId: "local" },
 		);
 	});
 	it("refuses shadow agents during playbook validation", () => {
@@ -572,7 +572,7 @@ describe("playbook CLI variables", () => {
 			resolveRoute: () => ({
 				connectionId: "conn-a",
 				wireModelId: "model-a",
-				nodeId: "local",
+				hostId: "local",
 			}),
 			load: () => ({
 				commands: null,

@@ -30,7 +30,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		const allowed = req.allowedCandidates ?? [];
 		if (!allowed.some((candidate) => recovery.sameFailoverCandidate(candidate, effective))) {
 			throw new Error(
-				`dispatch: admission denied: effective route agent=${effective.agentId} connection=${effective.connection} model=${effective.model} node=${effective.node} is outside the approved failover envelope`,
+				`dispatch: admission denied: effective route agent=${effective.agentId} connection=${effective.connection} model=${effective.model} host=${effective.host} is outside the approved failover envelope`,
 			);
 		}
 	}
@@ -41,7 +41,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				agentId: run.agentId,
 				connection: run.connectionId,
 				model: run.wireModelId,
-				node: run.node?.id ?? "local",
+				host: run.host?.id ?? "local",
 			},
 			allowed: run.req.allowedCandidates ?? [],
 			approval: run.req.routeApproval ?? null,
@@ -72,11 +72,11 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			rt.runs.releaseMemberCapacityDurably(rt.control.controlRootOf(run.runId, run.lineage.rootRunId));
 			return;
 		}
-		const excludesNode = decision.excludedRouteParts.includes("node");
-		// Record the failed node so placement can choose an eligible survivor.
+		const excludesHost = decision.excludedRouteParts.includes("host");
+		// Record the failed host so placement can choose an eligible survivor.
 		const rerouteHops =
-			excludesNode && run.node !== null
-				? [...(run.req.reroutes ?? []), { attempt, fromNode: run.node.id, toNode: "", reason }]
+			excludesHost && run.host !== null
+				? [...(run.req.reroutes ?? []), { attempt, fromHost: run.host.id, toHost: "", reason }]
 				: run.req.reroutes;
 		const retryReq: DispatchRequest = {
 			...run.req,
@@ -121,7 +121,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					retryReq.agentId = candidate.agentId;
 					retryReq.connection = candidate.connection;
 					retryReq.model = candidate.model;
-					retryReq.node = candidate.node;
+					retryReq.host = candidate.host;
 					if (otherModelFallThrough) {
 						// The envelope's later other-model candidates, in order, once each.
 						let index = 0;
@@ -146,7 +146,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 								agentId: candidate.agentId,
 								connection: candidate.connection,
 								model: candidate.model,
-								node: candidate.node,
+								host: candidate.host,
 								allowedCandidates: [candidate],
 							};
 							try {
@@ -184,19 +184,19 @@ export function createRetryRunner(rt: DispatchRuntime) {
 								connection: retryReq.connection,
 								model: retryReq.model,
 								agentId: retryReq.agentId,
-								...(retryReq.node !== undefined ? { node: retryReq.node } : {}),
+								...(retryReq.host !== undefined ? { host: retryReq.host } : {}),
 							};
 						};
 					}
 				}
-				delete retryReq.plannedNode;
+				delete retryReq.plannedHost;
 			} else {
 				// Exact mode freezes the effective first-attempt tuple.
 				if (rt.retry.failoverModeFor(run.req) === "none") {
 					retryReq.agentId = run.agentId;
 					retryReq.connection = run.connectionId;
 					retryReq.model = run.wireModelId;
-					retryReq.node = run.node?.id ?? "local";
+					retryReq.host = run.host?.id ?? "local";
 				}
 				const plannedRoute = plannedRoutes[0];
 				if (plannedRoute !== undefined) {
@@ -217,9 +217,9 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					}
 				}
 				// Automatic placement re-selects only the failed route component.
-				if (excludesNode) {
-					delete retryReq.node;
-					delete retryReq.plannedNode;
+				if (excludesHost) {
+					delete retryReq.host;
+					delete retryReq.plannedHost;
 				}
 				if (plannedRoute === undefined && decision.excludedRouteParts.includes("connection")) {
 					const alternate = eligibleAlternateRoute(
@@ -367,7 +367,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				retryReq.connection = next.connection;
 				retryReq.model = next.model;
 				if (next.agentId !== undefined) retryReq.agentId = next.agentId;
-				if (next.node !== undefined) retryReq.node = next.node;
+				if (next.host !== undefined) retryReq.host = next.host;
 				retryReq.runIdHint = newRunId();
 				retryReq.routeMove = {
 					fromConnectionId: run.connectionId,

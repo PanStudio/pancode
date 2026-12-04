@@ -38,8 +38,8 @@ import type { RunTelemetryJournal } from "./run-telemetry.js";
 import type { InFlightCall } from "./tool-stats.js";
 import type {
 	RunEnvelope,
+	RunHostIdentity,
 	RunLineage,
-	RunNodeIdentity,
 	RunOutcome,
 	RunOutcomeCode,
 	RunResult,
@@ -79,8 +79,8 @@ export interface NativeAttemptState {
 	/** Set by the ledger binding for a seated member: its steers go on record as directives (R2). */
 	directives?: DirectiveRecorder;
 	answerHook: ((frame: WorkerHookResultFrame) => boolean) | undefined;
-	/** Resolved node identity, initialized from placement and enriched once the worker announces. */
-	node: RunNodeIdentity;
+	/** Resolved host identity, initialized from placement and enriched once the worker announces. */
+	host: RunHostIdentity;
 	checkoutBaseline: CheckoutSnapshot | null;
 	worker: SpawnedWorker;
 	heldFollower: boolean;

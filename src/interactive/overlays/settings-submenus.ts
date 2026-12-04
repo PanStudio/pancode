@@ -166,7 +166,7 @@ export type SubmenuTitle = string | ((width: number) => string);
 /**
  * What the settings center reads from an open page to route Esc and draw the
  * rail. A single page is a SubmenuWrapper; a guided flow of several pages (the
- * SSH node setup) implements the same three members, so its steps back out one
+ * SSH host setup) implements the same three members, so its steps back out one
  * at a time under the shared Esc rule instead of dropping to the list.
  */
 export interface SubmenuSurface {

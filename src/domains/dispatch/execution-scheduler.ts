@@ -82,7 +82,7 @@ export interface ExecutionWriteBoundaryOutcome {
 export interface ExecutionPlanAdmission {
 	step: ExecutionPlanAgentStep;
 	costUpperBoundUsd: number;
-	nodeId: string;
+	hostId: string;
 }
 
 /**
@@ -421,7 +421,7 @@ async function runCodeStepWithSeat(
 			agent: `code ${step.commandId}`,
 			role: "code",
 			run: runId,
-			node: "local",
+			host: "local",
 			route: { connection: "code", model: step.commandId },
 			capabilities: {
 				hostFacts: false,

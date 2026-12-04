@@ -152,10 +152,10 @@ function RunNode({
 								<dd>{missingParent !== null ? `earlier run ${missingParent}` : parentAgent}</dd>
 							</div>
 						) : null}
-						{run.node === null ? null : (
+						{run.host === null ? null : (
 							<div>
-								<dt>Node</dt>
-								<dd>{run.node}</dd>
+								<dt>Host</dt>
+								<dd>{run.host}</dd>
 							</div>
 						)}
 						{run.attempt !== null && run.attempt > 1 ? (

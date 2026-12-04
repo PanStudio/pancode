@@ -2,27 +2,27 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { hostname } from "node:os";
 import type { Hono } from "hono";
-import type { NodeAttachment, NodeAttachmentState } from "../../contracts/nodes.js";
+import type { HostAttachment, HostAttachmentState } from "../../contracts/hosts.js";
 import { routes } from "../../contracts/routes.js";
 import { clientCredential, dropClientCredential, proxyRequest } from "../local-server.js";
 import type { EventHub } from "../services/event-hub.js";
-import type { NodesService } from "../services/nodes.js";
+import type { HostsService } from "../services/hosts.js";
 import { AppProblem, decodeRequestPath } from "../services/problem.js";
 import { requestClient } from "./auth.js";
 import { idempotencyKey, register } from "./validate.js";
 
-/** Where a node's GUI answers, once it does: the forward's local port, and the port the node listens on. */
-export type NodeRoute =
+/** Where a host's GUI answers, once it does: the forward's local port, and the port the host listens on. */
+export type HostRoute =
 	| { kind: "ready"; port: number; remotePort: number; token: string }
-	| { kind: "pending"; state: Exclude<NodeAttachmentState, "ready"> };
+	| { kind: "pending"; state: Exclude<HostAttachmentState, "ready"> };
 
 /** What the attach routes and the proxy need from the per-machine supervisor. */
-export interface NodeAttachmentsApi {
-	list(): Promise<NodeAttachment[]>;
-	attach(id: string): Promise<NodeAttachment>;
-	/** Null for a node this app has not attached; pending while it is not ready. */
-	route(id: string): NodeRoute | null;
-	/** Stop and drop the attachment of a node removed from the registry. */
+export interface HostAttachmentsApi {
+	list(): Promise<HostAttachment[]>;
+	attach(id: string): Promise<HostAttachment>;
+	/** Null for a host this app has not attached; pending while it is not ready. */
+	route(id: string): HostRoute | null;
+	/** Stop and drop the attachment of a host removed from the registry. */
 	forget(id: string): void;
 }
 
@@ -41,7 +41,7 @@ const UNFORWARDED_REQUEST_HEADERS = new Set([
 	"transfer-encoding",
 	"upgrade",
 ]);
-// The node names its own client for this hop; the browser is told the id this app knows it by.
+// The host names its own client for this hop; the browser is told the id this app knows it by.
 const UNFORWARDED_RESPONSE_HEADERS = new Set([
 	"connection",
 	"keep-alive",
@@ -51,43 +51,43 @@ const UNFORWARDED_RESPONSE_HEADERS = new Set([
 ]);
 const MACHINE_ID = /^(?!local$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-export function nodesRoutes(app: Hono, hub: EventHub, machines?: NodesService, attachments?: NodeAttachmentsApi) {
+export function hostsRoutes(app: Hono, hub: EventHub, machines?: HostsService, attachments?: HostAttachmentsApi) {
 	const service = () => {
-		if (!machines) throw new AppProblem("unsupported", "Node management is not enabled on this host.");
+		if (!machines) throw new AppProblem("unsupported", "Host management is not enabled on this host.");
 		return machines;
 	};
 	const attached = () => {
-		if (!attachments) throw new AppProblem("unsupported", "Node attachment is not enabled on this host.");
+		if (!attachments) throw new AppProblem("unsupported", "Host attachment is not enabled on this host.");
 		return attachments;
 	};
-	register(app, hub, routes.nodes, ({ params }) => service().list(params.id));
-	register(app, hub, routes.nodeMutation, async ({ params, body }, context) => ({
+	register(app, hub, routes.hosts, ({ params }) => service().list(params.id));
+	register(app, hub, routes.hostMutation, async ({ params, body }, context) => ({
 		operationId: await service().mutate(params.id, body, idempotencyKey(context)),
 	}));
-	register(app, hub, routes.installationNodes, () => service().list(null));
-	register(app, hub, routes.installationNodeMutation, async ({ body }, context) => ({
+	register(app, hub, routes.installationHosts, () => service().list(null));
+	register(app, hub, routes.installationHostMutation, async ({ body }, context) => ({
 		operationId: await service().mutate(null, body, idempotencyKey(context)),
 	}));
-	register(app, hub, routes.nodeAttachments, async () => ({ attachments: await attached().list() }));
-	register(app, hub, routes.nodeAttach, ({ params }) => attached().attach(params.id));
-	// The node's own API, through its forward. The local auth middleware has already checked this app's
+	register(app, hub, routes.hostAttachments, async () => ({ attachments: await attached().list() }));
+	register(app, hub, routes.hostAttach, ({ params }) => attached().attach(params.id));
+	// The host's own API, through its forward. The local auth middleware has already checked this app's
 	// origin and the browser client's credential; only machines that are registered and ready are
-	// reachable. Each local client is its own client on the node too, so the node attributes and
+	// reachable. Each local client is its own client on the host too, so the host attributes and
 	// arbitrates its sessions per window exactly as it would for its own windows.
 	app.all("/m/:id/api/*", async (context) => {
 		const id = context.req.param("id");
 		const route = MACHINE_ID.test(id) ? attached().route(id) : null;
-		if (!route) throw new AppProblem("not_found", `Node ${id} is not attached. Open it from Nodes first.`);
+		if (!route) throw new AppProblem("not_found", `Host ${id} is not attached. Open it from Hosts first.`);
 		if (route.kind === "pending")
 			throw new AppProblem(
 				"unavailable",
-				`Node ${id} is ${route.state.replace("-", " ")}; PanCode on it is not reachable yet.`,
+				`Host ${id} is ${route.state.replace("-", " ")}; PanCode on it is not reachable yet.`,
 			);
 		const url = new URL(context.req.url);
 		const path = url.pathname.slice(`/m/${id}`.length);
-		// Compare the path the node routes, decoded and without a trailing slash, so an encoded name cannot pass.
+		// Compare the path the host routes, decoded and without a trailing slash, so an encoded name cannot pass.
 		const routed = decodeRequestPath(path).replace(/\/+$/u, "");
-		// A browser's credentials and tickets belong to this app; the node issues its own.
+		// A browser's credentials and tickets belong to this app; the host issues its own.
 		if (
 			routed === routes.authClients.path ||
 			routed === routes.authChallenge.path ||
@@ -99,7 +99,7 @@ export function nodesRoutes(app: Hono, hub: EventHub, machines?: NodesService, a
 			throw new AppProblem("not_found", "Credentials and stream tickets are issued by this server, not through it.");
 		const client = requestClient(context);
 		const refused = () =>
-			new AppProblem("unavailable", `PanCode on node ${id} refused this window's credentials. Open the node again.`, 502);
+			new AppProblem("unavailable", `PanCode on host ${id} refused this window's credentials. Open the host again.`, 502);
 		let credential: string | null;
 		try {
 			credential = await clientCredential(
@@ -114,7 +114,7 @@ export function nodesRoutes(app: Hono, hub: EventHub, machines?: NodesService, a
 		}
 		if (credential === null) throw refused();
 		// The browser's ticket was spent here. This hop can carry a header, so even a stream travels on
-		// this app's bearer at the node.
+		// this app's bearer at the host.
 		url.searchParams.delete("token");
 		url.searchParams.delete("ticket");
 		const headers: Record<string, string> = {};
@@ -130,12 +130,12 @@ export function nodesRoutes(app: Hono, hub: EventHub, machines?: NodesService, a
 				signal: context.req.raw.signal,
 			});
 		} catch {
-			throw new AppProblem("unavailable", `Node ${id} did not answer through its SSH forward.`, 502);
+			throw new AppProblem("unavailable", `Host ${id} did not answer through its SSH forward.`, 502);
 		}
 		// A remote refusal must not read as this app refusing the browser's token, which the client would drop.
 		if (upstream.status === 401 || upstream.status === 421) {
 			await upstream.body.cancel().catch(() => {});
-			// The next request exchanges the node's launch token again rather than repeating the refusal.
+			// The next request exchanges the host's launch token again rather than repeating the refusal.
 			dropClientCredential(route.port, route.remotePort, route.token, client.clientId);
 			throw refused();
 		}

@@ -115,7 +115,7 @@ interface DispatchWorkerSpecInput {
 	/** The harness starts without its repository instruction files; their rules ride compiled in the prompt. */
 	skipRepositoryInstructions?: boolean;
 	budget: WorkerBudget;
-	/** The worker runs on this host, not a fleet node: only then does its spec carry the operator's upstream proxy. */
+	/** The worker runs on this host, not a fleet host: only then does its spec carry the operator's upstream proxy. */
 	localPlacement?: boolean;
 	/** Effective settings snapshot for this run; falls back to config.get(). */
 	settings?: Readonly<ReturnType<ConfigContract["get"]>>;
@@ -272,7 +272,7 @@ export async function workerSandboxForAsync(input: {
 		...(sharedDeps.sharedVenv ? { sharedVenv: true } : {}),
 	});
 	const spec = await withWorkerGitHookPathsAsync(policy, input.req.taskWorktree?.path ?? input.req.cwd ?? process.cwd());
-	// The envelope names a backend only where the placed host, this one or a fleet node, reported one.
+	// The envelope names a backend only where the placed host, this one or a fleet host, reported one.
 	return {
 		applies: true,
 		spec:
@@ -490,7 +490,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		capabilities: { ...resolutionSnapshot.capabilities, tools: connectionToolCapability(input.connection) },
 	};
 	if (input.connection.modelCapabilities) spec.modelCapabilities = input.connection.modelCapabilities;
-	// The worker prices and builds its model from the row main priced this route at; a remote node has no cache.
+	// The worker prices and builds its model from the row main priced this route at; a remote host has no cache.
 	const catalogRow = connectionCatalogRow(input.connection.connection, input.connection.wireModelId);
 	if (catalogRow) spec.catalogRow = catalogRow;
 	// Configured model ids with the role each serves, so the worker's empty
@@ -532,7 +532,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 			...hook,
 			...(hook.tools ? { tools: [...hook.tools] } : {}),
 		}));
-	// Only a hooked spec needs version 9, so a node one release behind still serves the rest.
+	// Only a hooked spec needs version 9, so a host one release behind still serves the rest.
 	spec.specVersion = workerSpecVersionFor(spec);
 	if (input.req.trustProjectCompatRoots !== undefined) {
 		spec.trustProjectCompatRoots = input.req.trustProjectCompatRoots;
@@ -623,7 +623,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		sandbox?.backendExpected === true && input.localPlacement === true ? probedSandboxBackend() : null;
 	if (sandbox !== undefined)
 		spec.sandbox = {
-			// The operator's upstream proxy, credentials and all, stays on this host: a fleet node's proxied worker dials directly.
+			// The operator's upstream proxy, credentials and all, stays on this host: a fleet host's proxied worker dials directly.
 			...(sandbox.egress !== undefined && upstreamProxy !== null && input.localPlacement === true
 				? { ...sandbox, egress: { ...sandbox.egress, upstreamProxy } }
 				: sandbox),

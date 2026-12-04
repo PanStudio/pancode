@@ -260,7 +260,7 @@ home is on.
   someone else's server are readable by them; answer no and connect your own.
 - **One home across nodes.** When the login node and compute nodes share one
   home, each host's workers are counted against that host's limits for the
-  local node and for local-port servers, and a plan running on one node is
+  local host and for local-port servers, and a plan running on one host is
   not cut short by PanCode starting on another. Slots held by a host that died
   free up five minutes after they expire, or at once with
   `pancode session terminate <id> --force` once that session has stopped
@@ -279,11 +279,11 @@ home is on.
   container its own `PANCODE_HOME`, or run it without `--pid` and
   `--containall` (the Apptainer default shares the host's pid namespace,
   which needs nothing).
-- **Workers on other nodes.** To run dispatched workers on another login
+- **Workers on other hosts.** To run dispatched workers on another login
   node or a workstation reachable over key-based SSH, register it with
-  `pancode fleet nodes setup <id> --host <host>`; see
-  [Node setup](fleet-dispatch.md#node-setup). A node that reports no OS
-  sandbox refuses native workers unless its `fleet.nodes` entry sets
+  `pancode fleet hosts setup <id> --host <host>`; see
+  [Host setup](fleet-dispatch.md#host-setup). A host that reports no OS
+  sandbox refuses native workers unless its `fleet.hosts` entry sets
   `allowUnsandboxed: true` in your user settings.
 
 ## Airgapped and mirrored sites

@@ -543,13 +543,13 @@ export function withDoctorCommand(finding: DoctorFinding): DoctorFinding {
 	)
 		return finding;
 	const name = finding.name;
-	const fleetNodeId = name.startsWith("fleet node ") ? name.slice("fleet node ".length) : null;
+	const fleetHostId = name.startsWith("fleet host ") ? name.slice("fleet host ".length) : null;
 	const command =
-		fleetNodeId !== null
-			? /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(fleetNodeId)
+		fleetHostId !== null
+			? /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(fleetHostId)
 				? finding.detail.startsWith("checks passed;")
-					? `pancode fleet nodes test ${fleetNodeId} --record`
-					: `pancode fleet nodes setup ${fleetNodeId}`
+					? `pancode fleet hosts test ${fleetHostId} --record`
+					: `pancode fleet hosts setup ${fleetHostId}`
 				: "pancode config inspect --json"
 			: /^(?:settings|credentials|repair|state metadata|.* dir$|installation files)/.test(name)
 				? "pancode doctor --fix"

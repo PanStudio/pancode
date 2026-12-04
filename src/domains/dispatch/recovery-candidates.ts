@@ -16,16 +16,16 @@ export function sameFailoverCandidate(left: DispatchFailoverCandidate, right: Di
 		left.agentId === right.agentId &&
 		left.connection === right.connection &&
 		left.model === right.model &&
-		left.node === right.node
+		left.host === right.host
 	);
 }
 
 export function retryDecisionWithinFailover(decision: RetryDecision, failover: DispatchFailoverMode): RetryDecision {
 	if (failover !== "none") return decision;
-	// A pinned route keeps its node, and a node that does not read the spec's
+	// A pinned route keeps its host, and a host that does not read the spec's
 	// version refuses every retry the same way, so the first refusal is final.
-	if (decision.retry && decision.excludedRouteParts.includes("node") && decision.reasonCode === "retry-node-version") {
-		return { retry: false, excludedRouteParts: [], qualityEscalation: null, reasonCode: "non-retryable-node-version" };
+	if (decision.retry && decision.excludedRouteParts.includes("host") && decision.reasonCode === "retry-host-version") {
+		return { retry: false, excludedRouteParts: [], qualityEscalation: null, reasonCode: "non-retryable-host-version" };
 	}
 	return { ...decision, excludedRouteParts: [], qualityEscalation: null };
 }
@@ -45,11 +45,11 @@ export function retryDecisionWithinFailover(decision: RetryDecision, failover: D
  */
 export function effectiveFailoverMode(req: {
 	failover?: DispatchFailoverMode;
-	node?: string;
+	host?: string;
 	connection?: string;
 }): DispatchFailoverMode {
 	if (req.failover !== undefined) return req.failover;
-	return req.node !== undefined || req.connection !== undefined ? "none" : "automatic";
+	return req.host !== undefined || req.connection !== undefined ? "none" : "automatic";
 }
 
 export function approvedEnvelopeRejection(approval: ApprovedAssignmentRoute, candidate: RouteCandidate): string | null {
@@ -95,7 +95,7 @@ export function selectApprovedRecoveryCandidates(input: {
 			if (part === "agent") return candidate.agentId !== input.current.agentId;
 			if (part === "connection") return candidate.connection !== input.current.connection;
 			if (part === "model") return candidate.model !== input.current.model;
-			if (part === "node") return candidate.node !== input.current.node;
+			if (part === "host") return candidate.host !== input.current.host;
 			return false;
 		});
 	});

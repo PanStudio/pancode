@@ -15,7 +15,7 @@ import { createCapacityAdmissionController } from "./admission.js";
 import { AdmissionCanceledError, AdmissionTimedOutError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { PendingCapacityAdmission } from "./bundle-types.js";
-import { capacityLeaseUsage, capacityLeaseUsageAsync, createNodeLeaseUsageReader } from "./capacity-lease.js";
+import { capacityLeaseUsage, capacityLeaseUsageAsync, createHostLeaseUsageReader } from "./capacity-lease.js";
 import type { DispatchContract, DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
@@ -30,7 +30,7 @@ import {
 	reservedPlanPeakSlots,
 	rollbackDispatchReservation,
 } from "./reservation-store.js";
-import type { DispatchRequestOrigin, RunLineage, RunNodeIdentity, RunOutcome, RunPhaseMarks } from "./types.js";
+import type { DispatchRequestOrigin, RunHostIdentity, RunLineage, RunOutcome, RunPhaseMarks } from "./types.js";
 
 export interface AdmissionOrderTicket {
 	waitTurn(signal?: AbortSignal): Promise<void>;
@@ -45,9 +45,9 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	const capacityAdmission = createCapacityAdmissionController({
 		limits: () => {
 			const settings = getEffectiveSettings();
-			const nodes: Record<string, number> = { local: configuredLocalCapacity(settings) };
-			for (const node of settings?.fleet?.nodes ?? []) nodes[node.id] = node.maxWorkers;
-			return { global: configuredGlobalCapacity(settings), nodes, endpoints: configuredEndpointLimits() };
+			const hosts: Record<string, number> = { local: configuredLocalCapacity(settings) };
+			for (const host of settings?.fleet?.hosts ?? []) hosts[host.id] = host.maxWorkers;
+			return { global: configuredGlobalCapacity(settings), hosts, endpoints: configuredEndpointLimits() };
 		},
 		now,
 		reservedPlanPeak: (planId) =>
@@ -67,7 +67,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		},
 	});
 	scheduling.fleet?.bindActiveWorkers(
-		createNodeLeaseUsageReader({
+		createHostLeaseUsageReader({
 			now,
 			onError: (error) => reportDispatchDiagnostic("read capacity lease usage", error),
 		}),
@@ -143,15 +143,15 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		const preflight = scheduling.preflight();
 		const localCapacity = scheduling.localCapacity?.();
 		const localNote = localCapacity === undefined ? null : describeLocalCapacityRefusal(localCapacity);
-		const nodes: Record<string, { active: number; limit: number; note?: string }> = {
+		const hosts: Record<string, { active: number; limit: number; note?: string }> = {
 			local: {
-				active: usage.nodes.local ?? 0,
+				active: usage.hosts.local ?? 0,
 				limit: localCapacity?.limit ?? configuredGlobalCapacity(settings),
 				...(localNote === null ? {} : { note: localNote }),
 			},
 		};
-		for (const node of settings?.fleet?.nodes ?? [])
-			nodes[node.id] = { active: usage.nodes[node.id] ?? 0, limit: node.maxWorkers };
+		for (const host of settings?.fleet?.hosts ?? [])
+			hosts[host.id] = { active: usage.hosts[host.id] ?? 0, limit: host.maxWorkers };
 		const endpoints = Object.fromEntries(
 			Object.entries(configuredEndpointLimits()).map(([key, limit]) => [
 				key,
@@ -165,7 +165,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		);
 		return {
 			global: { active: usage.global, limit: configuredGlobalCapacity(settings) },
-			nodes,
+			hosts,
 			endpoints,
 			budget: { currentUsd: preflight.currentUsd, ceilingUsd: preflight.ceilingUsd },
 		};
@@ -177,7 +177,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 			tasks: input.tasks.map((task) => ({
 				memberId: task.memberId,
 				wave: task.wave,
-				nodeId: task.resolution.node.id,
+				hostId: task.resolution.host.id,
 				...(task.resolution.endpoint !== undefined ? { endpointKey: task.resolution.endpoint.key } : {}),
 				costUpperBoundUsd: task.resolution.routeApproval?.totalCostUpperBoundUsd ?? task.resolution.costUpperBoundUsd,
 			})),
@@ -192,7 +192,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		return scheduling.maxWorkers?.() ?? resolveGlobalConcurrency(settings?.fleet.concurrency);
 	}
 
-	/** The local node alone follows host facts under `auto`; global and SSH limits do not. */
+	/** The local host alone follows host facts under `auto`; global and SSH limits do not. */
 	function configuredLocalCapacity(settings: EffectiveSettings): number {
 		return scheduling.localCapacity?.().limit ?? configuredGlobalCapacity(settings);
 	}
@@ -200,9 +200,9 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	function publishCapacityQueued(
 		identity: DispatchRunIdentity & { requestOrigin: DispatchRequestOrigin },
 		timing: RunPhaseMarks,
-		node: RunNodeIdentity | null,
+		host: RunHostIdentity | null,
 	): void {
-		pendingCapacity.set(identity.runId, { identity, timing, node });
+		pendingCapacity.set(identity.runId, { identity, timing, host });
 		context.bus.emit("run.enqueued", identity);
 	}
 
@@ -228,7 +228,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 
 	async function admitAssignmentCapacity(
 		req: DispatchRequest,
-		nodeId: string,
+		hostId: string,
 		timing: RunPhaseMarks,
 		endpoint?: EndpointCapacity | null,
 		signal?: AbortSignal,
@@ -267,7 +267,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		signal?.throwIfAborted();
 		const admitted = await capacityAdmission.admit({
 			assignmentId,
-			nodeId,
+			hostId,
 			...(endpoint !== null && endpoint !== undefined ? { endpointKey: endpoint.key } : {}),
 			...(deadlineAt === undefined ? {} : { deadlineAt }),
 			...plan,
@@ -334,7 +334,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	async function acquireDispatchLaunch(
 		req: DispatchRequest,
 		queuedIdentity: (DispatchRunIdentity & { requestOrigin: DispatchRequestOrigin }) | null,
-		node: RunNodeIdentity | null,
+		host: RunHostIdentity | null,
 		timing: RunPhaseMarks,
 		endpoint: EndpointCapacity | null,
 		signal: AbortSignal | undefined,
@@ -345,9 +345,9 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 			if (ticket !== undefined) await ticket.waitTurn(signal);
 			launchPromise = acquireLaunch({
 				admit: async () => {
-					if (queuedIdentity !== null) publishCapacityQueued(queuedIdentity, timing, node);
+					if (queuedIdentity !== null) publishCapacityQueued(queuedIdentity, timing, host);
 					try {
-						return await admitAssignmentCapacity(req, node?.id ?? "local", timing, endpoint, signal);
+						return await admitAssignmentCapacity(req, host?.id ?? "local", timing, endpoint, signal);
 					} catch (error) {
 						if (queuedIdentity !== null) publishCapacityAdmissionFailure(queuedIdentity, error, signal);
 						throw error;
@@ -371,7 +371,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 
 	async function rebindReservationSlot(
 		req: DispatchRequest,
-		nodeId: string,
+		hostId: string,
 		endpoint: EndpointCapacity | null,
 		costUsd: number,
 		settings: EffectiveSettings,
@@ -380,7 +380,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		const capacity = reservationCapacitySnapshot(settings, await capacityLeaseUsageAsync());
 		const rebind = {
 			...req.reservation,
-			nodeId,
+			hostId,
 			...(endpoint !== null ? { endpointKey: endpoint.key } : {}),
 			costUpperBoundUsd: Math.max(req.routeApproval?.totalCostUpperBoundUsd ?? 0, costUsd),
 			capacity,

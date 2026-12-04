@@ -8,7 +8,7 @@
 export const PAGE_PATHS = [
 	"/",
 	"/sessions",
-	"/nodes",
+	"/hosts",
 	"/sessions/:id",
 	"/workspaces/:workspaceId/sessions",
 	"/traces",
@@ -50,8 +50,8 @@ const matchers = PAGE_PATHS.map((pattern) => {
 });
 
 /**
- * `/m/<machine>` in front of a page addresses a registered node's own GUI through this app. The id
- * is a fleet node id, so `local` is never one.
+ * `/m/<machine>` in front of a page addresses a registered host's own GUI through this app. The id
+ * is a fleet host id, so `local` is never one.
  */
 const MACHINE_PREFIX = /^\/m\/((?!local(?:\/|$))[A-Za-z0-9][A-Za-z0-9_-]{0,63})(?=\/|$)/;
 export function machinePrefix(path: string): { id: string; prefix: string; rest: string } | null {
@@ -62,7 +62,7 @@ export function machinePrefix(path: string): { id: string; prefix: string; rest:
 	return { id, prefix, rest: path.slice(prefix.length) || "/" };
 }
 
-/** Whether a request path is a client page rather than an asset, on this machine or through a node prefix. */
+/** Whether a request path is a client page rather than an asset, on this machine or through a host prefix. */
 export const isPagePath = (path: string): boolean => {
 	const page = machinePrefix(path)?.rest ?? path;
 	return matchers.some((matcher) => matcher.test(page));

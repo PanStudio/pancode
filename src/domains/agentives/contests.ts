@@ -173,7 +173,7 @@ interface MemberJoinInput {
 	run: string;
 	agent: string;
 	role?: string;
-	node?: string;
+	host?: string;
 	connection?: string;
 	model?: string;
 }
@@ -275,7 +275,7 @@ function memberJoinBody(
 		agent: clampText(join.agent, 200, defaults.agent),
 		role: clampText(join.role ?? defaults.role, 64, defaults.role),
 		run: clampText(join.run, 128, attempt),
-		node: clampText(join.node ?? "local", 128, "local"),
+		host: clampText(join.host ?? "local", 128, "local"),
 		route: {
 			connection: clampText(join.connection ?? "default", 200, "default"),
 			model: clampText(join.model ?? "default", 200, "default"),

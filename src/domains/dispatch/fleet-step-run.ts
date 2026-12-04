@@ -27,7 +27,7 @@ export interface StepRun {
 	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
-	nodeId: string;
+	hostId: string;
 	changedPaths: ReadonlyArray<string>;
 	pricing: PricingSum;
 	inspection: ReviewerInspection;
@@ -45,7 +45,7 @@ export function stepRunOf(result: RunResult): StepRun {
 		connectionId: result.connectionId,
 		wireModelId: result.wireModelId,
 		runtimeId: result.runtimeId,
-		nodeId: result.node?.id ?? "local",
+		hostId: result.host?.id ?? "local",
 		changedPaths: [...(result.worktree?.changedPaths ?? []), ...(result.checkoutChanges?.changedPaths ?? [])],
 		pricing: sumRunSpend([result]),
 		inspection: reviewerInspectionOf(result),
@@ -77,7 +77,7 @@ function replayedStepRun(runId: string, digest: string): StepRun | null {
 		connectionId: settled.route.connectionId,
 		wireModelId: settled.route.wireModelId,
 		runtimeId: settled.route.runtimeId,
-		nodeId: settled.node?.id ?? "local",
+		hostId: settled.host?.id ?? "local",
 		changedPaths: [...(delivered?.worktree?.changedPaths ?? []), ...(delivered?.checkoutChanges?.changedPaths ?? [])],
 		pricing: {
 			usd: "unknownCount" in usd ? usd : sumFacts([usd]),
@@ -135,13 +135,13 @@ export function fleetGateCorrelation(subject: StepRun, decider: StepRun): GateDe
 		connectionId: run.connectionId,
 		wireModelId: run.wireModelId,
 		runtimeId: run.runtimeId,
-		nodeId: run.nodeId,
+		hostId: run.hostId,
 	});
-	const { agent, connection, modelFamily, runtime, node, independent } = gateRouteCorrelation(
+	const { agent, connection, modelFamily, runtime, host, independent } = gateRouteCorrelation(
 		facts(subject),
 		facts(decider),
 	);
-	return { agent, connection, modelFamily, runtime, node, independent };
+	return { agent, connection, modelFamily, runtime, host, independent };
 }
 
 /**

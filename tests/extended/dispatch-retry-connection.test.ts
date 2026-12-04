@@ -112,7 +112,7 @@ async function retryFleet(
 		const probedAt = new Date().toISOString();
 		recordFleetPreflight([
 			{
-				nodeId: "local",
+				hostId: "local",
 				host: "localhost",
 				projectRoot: process.cwd(),
 				ok: true,
@@ -122,7 +122,7 @@ async function retryFleet(
 				detail: null,
 				checks: { reachable: true, pancodePresent: true, versionMatch: true, pathParity: true, stateDirWritable: true },
 				connections: connectionIds.map((connectionId) => ({
-					nodeId: "local",
+					hostId: "local",
 					connectionId,
 					reachable: "true" as const,
 					runtimeCompatible: "true" as const,
@@ -296,7 +296,7 @@ describe("retry target selection", () => {
 					intent: scope.intent,
 					connection: "default",
 					model: "gpt-4o",
-					node: "local",
+					host: "local",
 					failover: "none",
 					routingIntent: defaultRoutingIntent(pins),
 					...(free ? { routeFree: true as const } : {}),
@@ -847,16 +847,16 @@ describe("context overflow retry", () => {
 		}
 	});
 
-	it("excludes failed reroute nodes in placement preview identically to placement launch", () => {
+	it("excludes failed reroute hosts in placement preview identically to placement launch", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.fleet.defaultNode = "nodea";
-		settings.fleet.nodes = [{ id: "nodea", host: "nodea.invalid", maxWorkers: 1 }];
+		settings.fleet.defaultHost = "hosta";
+		settings.fleet.hosts = [{ id: "hosta", host: "hosta.invalid", maxWorkers: 1 }];
 		const fleet = {
 			get: (id: string) =>
-				id === "nodea"
+				id === "hosta"
 					? {
-							id: "nodea",
-							host: "nodea.invalid",
+							id: "hosta",
+							host: "hosta.invalid",
 							state: "offline" as const,
 							stateReason: "ssh refused",
 							activeWorkers: 0,
@@ -868,31 +868,31 @@ describe("context overflow retry", () => {
 			getSettings: () => settings,
 			fleet,
 			preflightVerdict: () => ({ ok: true, reason: null }),
-			nodeSandbox: () => ({ available: false, backend: null, reason: "no bwrap", network: null }),
+			hostSandbox: () => ({ available: false, backend: null, reason: "no bwrap", network: null }),
 		};
 		const resolve = createFleetPlacementResolver(deps);
 		const preview = createFleetPlacementPreviewResolver(deps);
 		const failoverReq: DispatchRequest = {
 			...REQUEST,
-			reroutes: [{ attempt: 1, fromNode: "nodea", toNode: "", reason: "ssh refused" }],
+			reroutes: [{ attempt: 1, fromHost: "hosta", toHost: "", reason: "ssh refused" }],
 		};
-		strictEqual(preview(failoverReq).node.id, "local");
-		strictEqual(resolve(failoverReq)?.node.id, "local");
+		strictEqual(preview(failoverReq).host.id, "local");
+		strictEqual(resolve(failoverReq)?.host.id, "local");
 		const exhaustedReq: DispatchRequest = {
 			...REQUEST,
 			reroutes: [
-				{ attempt: 1, fromNode: "nodea", toNode: "local", reason: "ssh refused" },
-				{ attempt: 2, fromNode: "local", toNode: "", reason: "local failed" },
+				{ attempt: 1, fromHost: "hosta", toHost: "local", reason: "ssh refused" },
+				{ attempt: 2, fromHost: "local", toHost: "", reason: "local failed" },
 			],
 		};
-		throws(() => preview(exhaustedReq), /no eligible fleet node remains/u);
-		throws(() => resolve(exhaustedReq), /no eligible fleet node remains/u);
+		throws(() => preview(exhaustedReq), /no eligible fleet host remains/u);
+		throws(() => resolve(exhaustedReq), /no eligible fleet host remains/u);
 	});
 
-	it("does not exclude local on retry when no fleet nodes are configured (no-fleet node-channel regression)", async () => {
+	it("does not exclude local on retry when no fleet hosts are configured (no-fleet host-channel regression)", async () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.safety.sandbox = "off";
-		settings.fleet.nodes = [];
+		settings.fleet.hosts = [];
 		settings.fleet.retry.maxRetries = 1;
 		settings.connections = [{ id: "primary", runtime: "litellm", url: "http://127.0.0.1:1", defaultModel: "primary" }];
 		settings.fleet.default.connection = "primary";
@@ -903,11 +903,11 @@ describe("context overflow retry", () => {
 			getSettings: () => settings,
 			fleet: { get: () => undefined } as never,
 			preflightVerdict: () => ({ ok: true, reason: null }),
-			nodeSandbox: () => ({ available: false, backend: null, reason: "no bwrap", network: null }),
+			hostSandbox: () => ({ available: false, backend: null, reason: "no bwrap", network: null }),
 		};
 		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
-			previewNode: createFleetPlacementPreviewResolver(deps),
-			resolveNode: createFleetPlacementResolver(deps),
+			previewHost: createFleetPlacementPreviewResolver(deps),
+			resolveHost: createFleetPlacementResolver(deps),
 			spawnWorker: () => {
 				attempts += 1;
 				if (attempts === 1) {

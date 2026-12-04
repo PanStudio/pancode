@@ -55,7 +55,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 
 	try {
 		if (!judgeRouted)
-			assertMainGrantRoutable(req, lifecycle.connection.runtime, lifecycle.permit, placement?.node ?? null);
+			assertMainGrantRoutable(req, lifecycle.connection.runtime, lifecycle.permit, placement?.host ?? null);
 		if (grantAttempt !== undefined && placement?.spawn !== undefined && !judgeRouted) {
 			throw new Error(
 				"dispatch: fleet.permissions.mode=main routes worker asks to the main agent, but this placement launches through a remote transport, which cannot carry a bound grant yet; use fleet.permissions.mode escalate or deny for this work",
@@ -86,7 +86,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 				? launchCredential.profile
 				: undefined
 			: lifecycle.authProfile;
-		const localPlacement = placement === null || placement.node.kind === "local";
+		const localPlacement = placement === null || placement.host.kind === "local";
 		// D14: opened once per attempt, so a respawned spec names the same route; closed when the worker exits.
 		const isolation = lifecycle.settings?.safety.workerIsolation;
 		if (isolation === "process") {
@@ -224,7 +224,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			connection: lifecycle.connection.connection,
 			runtime: lifecycle.connection.runtime,
 			wireModelId: lifecycle.connection.wireModelId,
-			node: placed,
+			host: placed,
 		});
 	};
 	// A worker ask routed to the main agent enters the broker here, from the

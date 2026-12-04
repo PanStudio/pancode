@@ -61,7 +61,7 @@ get, set and unset address one setting by its dotted path, such as
 interface.exitSummary. See pancode config set --help for the paths it accepts.
 
 export writes a named portable YAML built strictly from the portable settings
-allowlist (never connections, credentials, paths, proxies, nodes, trust grants,
+allowlist (never connections, credentials, paths, proxies, hosts, trust grants,
 or acceptance records). import reads a file or a bundled preset (minimal,
 everyday, fleet), validates against the allowlist and schema, prints a unified
 diff, and writes user settings only after attended operator approval.
@@ -129,7 +129,7 @@ export const CONFIG_EXPORT_HELP = `pancode config export [--name <name>] [--desc
 Export portable user settings to YAML on stdout or to --out <file>.
 
 Only allowlisted portable toggles and profile values are exported. Connections,
-credentials, auth references, funding, node hosts, identity files, absolute
+credentials, auth references, funding, SSH hosts, identity files, absolute
 paths, egress allowlists, proxies, trust grants, yolo acceptance records, hub
 confirmedRemote, embedding fingerprints and schema version are always excluded.
 

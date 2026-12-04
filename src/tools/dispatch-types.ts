@@ -50,7 +50,7 @@ export interface DispatchCouncilSettings {
 export interface DispatchReviewSettings {
 	reviewer?: string;
 	maxCycles: number;
-	node?: string;
+	host?: string;
 	model?: string;
 	connection?: string;
 	/** Immutable per-cycle builder/reviewer pins expanded by plan admission. */
@@ -65,7 +65,7 @@ export interface DispatchCompeteSettings {
 	candidateRoutes?: ReadonlyArray<{ connection?: string; model?: string }>;
 	/** Host-measured scalar selection rule; exact ties fall back to the judge. */
 	select?: DispatchSelectRule;
-	judge?: { agent?: string; model?: string; connection?: string; node?: string };
+	judge?: { agent?: string; model?: string; connection?: string; host?: string };
 	/** Immutable per-candidate and judge pins expanded by plan admission. */
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
 }

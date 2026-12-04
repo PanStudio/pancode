@@ -6,18 +6,18 @@
  * One interface, one wire protocol: a WorkerSpec JSON line into the worker's
  * stdin, NDJSON events out of its stdout, stderr tail for diagnostics. The
  * `local` tier is today's subprocess fork; the `ssh` tier launches the same
- * worker entry on a remote node over an SSH-tunneled channel. Container and
+ * worker entry on a remote host over an SSH-tunneled channel. Container and
  * cloud tiers are future implementors of this same interface, not variations
  * of the protocol.
  *
  * SSH tier invariants:
  *   - The remote environment is a whitelist, never the orchestrator's
  *     process.env. Remote workers default to a user-managed connection lifecycle
- *     so a worker on a node that serves models for the operator can never
+ *     so a worker on a host that serves models for the operator can never
  *     evict a resident model.
- *   - The orchestrator cwd is entered on the remote node (shared-filesystem
+ *   - The orchestrator cwd is entered on the remote host (shared-filesystem
  *     assumption; path parity is a doctor preflight, and placement refuses
- *     nodes that have not passed it).
+ *     hosts that have not passed it).
  *   - Abort closes the channel (the worker's parent monitor aborts on stdin
  *     EOF) and escalates to a remote `kill` fallback using the pid the worker
  *     announced, so no remote process is stranded.
@@ -32,7 +32,7 @@ import { shellQuote } from "../../core/shell-quote.js";
 import type { WorkerAttestation } from "../../lib/worker-wire/protocol.js";
 import { validWorkerProcessId, type WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { RemoteOrphanTarget } from "./orphan-recovery.js";
-import type { RunNodeIdentity } from "./types.js";
+import type { RunHostIdentity } from "./types.js";
 import {
 	type SpawnedWorker,
 	type SpawnedWorkerResult,
@@ -48,19 +48,19 @@ export type WorkerTransportKind = "local" | "ssh";
  * than restated, because a restated subset is how a placed worker's
  * ledger callback went missing: this type once listed only cwd, both transports
  * forwarded exactly that, and every callback dispatch passed for a worker on a
- * fleet node was dropped at the seam. Assigning the wider option literal to the
+ * fleet host was dropped at the seam. Assigning the wider option literal to the
  * narrower parameter is legal, so nothing complained.
  */
 export type WorkerTransportSpawnOptions = Omit<WorkerProcessOptions, "env">;
 
 export interface WorkerTransport {
 	readonly kind: WorkerTransportKind;
-	readonly node: RunNodeIdentity;
+	readonly host: RunHostIdentity;
 	spawn(spec: WorkerSpec, opts?: WorkerTransportSpawnOptions): SpawnedWorker;
 }
 
-/** Connection facts for one SSH-reachable fleet node. */
-export interface SshNodeEndpoint {
+/** Connection facts for one SSH-reachable fleet host. */
+export interface SshHostEndpoint {
 	id: string;
 	host: string;
 	user?: string;
@@ -77,12 +77,12 @@ export interface SshNodeEndpoint {
 	/**
 	 * Residency posture projected into the remote worker's connection lifecycle.
 	 * Defaults to "observe": remote workers must never evict models resident on
-	 * their node. "manage" is an explicit per-node opt-in.
+	 * their host. "manage" is an explicit per-host opt-in.
 	 */
 	residency?: "observe" | "manage";
 	connectTimeoutSec?: number;
 	/**
-	 * Operator-declared capability labels for this node, exported to the remote
+	 * Operator-declared capability labels for this host, exported to the remote
 	 * worker so its announcement attests the configured labels alongside the
 	 * resource values it observes.
 	 */
@@ -99,10 +99,10 @@ export interface SshTransportOptions {
 	reconnectInitialDelayMs?: number;
 }
 
-export const LOCAL_NODE_ID = "local";
+export const LOCAL_HOST_ID = "local";
 
-export function localNodeIdentity(): RunNodeIdentity {
-	return { id: LOCAL_NODE_ID, kind: "local" };
+export function localHostIdentity(): RunHostIdentity {
+	return { id: LOCAL_HOST_ID, kind: "local" };
 }
 
 const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 10;
@@ -122,16 +122,16 @@ const SSH_LINK_LOSS_STDERR =
 /**
  * The env whitelist exported to the remote worker. Nothing from the
  * orchestrator's process.env crosses the wire; the WorkerSpec already carries
- * the resolved connection (whose URL resolves on the remote node, so a
- * localhost-served model plane is per-node by construction) and any
+ * the resolved connection (whose URL resolves on the remote host, so a
+ * localhost-served model plane is per-host by construction) and any
  * orchestrator-supplied credential.
  */
-function remoteEnvAssignments(node: SshNodeEndpoint): string {
+function remoteEnvAssignments(host: SshHostEndpoint): string {
 	// `$$` is the login shell's pid, and it leads the process group the remote
 	// command runs in. `exec` replaces that shell in place, so the worker
 	// inherits both the pid and the group leadership, and the value it announces
 	// is the group an abort must signal.
-	const labels = (node.labels ?? []).map((label) => label.trim()).filter((label) => label.length > 0);
+	const labels = (host.labels ?? []).map((label) => label.trim()).filter((label) => label.length > 0);
 	const labelAssignment = labels.length > 0 ? ` PANCODE_WORKER_LABELS=${shellQuote(labels.join(","))}` : "";
 	return `AI_AGENT=${AI_AGENT_NAME} PANCODE_WORKER_PGID=$$${labelAssignment}`;
 }
@@ -139,14 +139,14 @@ function remoteEnvAssignments(node: SshNodeEndpoint): string {
 type ConnectionLifecycle = NonNullable<WorkerSpec["connection"]["lifecycle"]>;
 
 export function resolveSshConnectionLifecycle(
-	residency: SshNodeEndpoint["residency"],
+	residency: SshHostEndpoint["residency"],
 	connectionLifecycle: WorkerSpec["connection"]["lifecycle"],
 ): ConnectionLifecycle {
 	return connectionLifecycle === "user-managed" || residency !== "manage" ? "user-managed" : "pancode-managed";
 }
 
-function workerSpecForSshNode(
-	node: SshNodeEndpoint,
+function workerSpecForSshHost(
+	host: SshHostEndpoint,
 	spec: WorkerSpec,
 	detach?: { runId: string; token: string },
 ): WorkerSpec {
@@ -157,21 +157,21 @@ function workerSpecForSshNode(
 		...(detach !== undefined ? { detach } : {}),
 		connection: {
 			...spec.connection,
-			lifecycle: resolveSshConnectionLifecycle(node.residency, spec.connection.lifecycle),
+			lifecycle: resolveSshConnectionLifecycle(host.residency, spec.connection.lifecycle),
 		},
 	};
 }
 
-function remoteWorkerEntry(node: SshNodeEndpoint): string {
-	return node.pancodeEntry?.trim() || DEFAULT_REMOTE_PANCODE_ENTRY;
+function remoteWorkerEntry(host: SshHostEndpoint): string {
+	return host.pancodeEntry?.trim() || DEFAULT_REMOTE_PANCODE_ENTRY;
 }
 
-function buildRemoteWorkerCommand(node: SshNodeEndpoint, cwd: string): string {
-	return `cd ${shellQuote(cwd)} && exec env ${remoteEnvAssignments(node)} ${remoteWorkerEntry(node)}`;
+function buildRemoteWorkerCommand(host: SshHostEndpoint, cwd: string): string {
+	return `cd ${shellQuote(cwd)} && exec env ${remoteEnvAssignments(host)} ${remoteWorkerEntry(host)}`;
 }
 
-export function buildSshArgs(node: SshNodeEndpoint, remoteCommand: string): string[] {
-	const connectTimeout = node.connectTimeoutSec ?? DEFAULT_SSH_CONNECT_TIMEOUT_SEC;
+export function buildSshArgs(host: SshHostEndpoint, remoteCommand: string): string[] {
+	const connectTimeout = host.connectTimeoutSec ?? DEFAULT_SSH_CONNECT_TIMEOUT_SEC;
 	const args: string[] = [
 		"-o",
 		"BatchMode=yes",
@@ -186,21 +186,21 @@ export function buildSshArgs(node: SshNodeEndpoint, remoteCommand: string): stri
 		// newlines and inject control sequences into the NDJSON stream.
 		"-T",
 	];
-	if (node.port !== undefined) args.push("-p", String(node.port));
-	if (node.identityFile) args.push("-i", node.identityFile);
-	if (node.user) args.push("-l", node.user);
-	args.push(node.host, "--", remoteCommand);
+	if (host.port !== undefined) args.push("-p", String(host.port));
+	if (host.identityFile) args.push("-i", host.identityFile);
+	if (host.user) args.push("-l", host.user);
+	args.push(host.host, "--", remoteCommand);
 	return args;
 }
 
 function runSshControl(
 	sshBinary: string,
-	node: SshNodeEndpoint,
+	host: SshHostEndpoint,
 	remoteCommand: string,
 	label: string,
 	input?: string,
 ): Promise<string | null> {
-	return runCommandVector(sshBinary, buildSshArgs(node, remoteCommand), {
+	return runCommandVector(sshBinary, buildSshArgs(host, remoteCommand), {
 		timeoutMs: 15_000,
 		maxOutputBytes: 4096,
 		killGraceMs: 200,
@@ -215,7 +215,7 @@ function runSshControl(
 
 /** Terminate a remote worker process group over SSH (TERM with bounded grace, then KILL). Returns null on verified exit. */
 export function killRemoteWorkerGroup(
-	node: SshNodeEndpoint,
+	host: SshHostEndpoint,
 	pid: number | null,
 	processGroupId: number | null,
 	sshBinary = "ssh",
@@ -235,31 +235,31 @@ export function killRemoteWorkerGroup(
 		`kill -KILL ${target} 2>/dev/null || { kill -0 ${target} 2>/dev/null && exit 1; exit 0; }`,
 		`sleep 1; kill -0 ${target} 2>/dev/null && exit 1; exit 0`,
 	].join("; ");
-	return runSshControl(sshBinary, node, command, "remote worker cleanup");
+	return runSshControl(sshBinary, host, command, "remote worker cleanup");
 }
 
 /** Reap an abandoned remote SSH worker through `pancode worker --reap` (verifies meta.json freshness, removes spool). */
 export function reapRemoteOrphan(
-	node: SshNodeEndpoint,
+	host: SshHostEndpoint,
 	orphan: RemoteOrphanTarget,
 	sshBinary = "ssh",
 ): Promise<string | null> {
 	const input = `${JSON.stringify({ type: "reap", runId: orphan.runId, pid: orphan.pid, processGroupId: orphan.processGroupId })}\n`;
-	return runSshControl(sshBinary, node, `exec ${remoteWorkerEntry(node)} --reap`, "remote orphan reap", input);
+	return runSshControl(sshBinary, host, `exec ${remoteWorkerEntry(host)} --reap`, "remote orphan reap", input);
 }
 
-export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransportOptions): WorkerTransport {
+export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransportOptions): WorkerTransport {
 	const sshBinary = opts?.sshBinary ?? "ssh";
-	const identity: RunNodeIdentity = { id: node.id, kind: "ssh", host: node.host };
+	const identity: RunHostIdentity = { id: host.id, kind: "ssh", host: host.host };
 	return {
 		kind: "ssh",
-		node: identity,
+		host: identity,
 		spawn(spec, spawnOpts) {
 			const cwd = spawnOpts?.cwd ?? process.cwd();
 			const detachRunId = spec.telemetryContext?.runId;
 			const detach =
 				detachRunId !== undefined ? { runId: detachRunId, token: randomBytes(16).toString("hex") } : undefined;
-			const sshSpec = workerSpecForSshNode(node, spec, detach);
+			const sshSpec = workerSpecForSshHost(host, spec, detach);
 			const reconnectBudgetMs = opts?.reconnectBudgetMs ?? DEFAULT_RECONNECT_BUDGET_MS;
 			const reconnectInitialDelayMs = opts?.reconnectInitialDelayMs ?? DEFAULT_RECONNECT_INITIAL_DELAY_MS;
 			let remoteAttestation: WorkerAttestation | null = null;
@@ -279,7 +279,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 				if (settled || remoteCleanup !== null) return;
 				cancellationRequested = true;
 				if (remoteAttestation === null) return;
-				remoteCleanup = killRemoteWorkerGroup(node, remoteAttestation.pid, remoteAttestation.processGroupId, sshBinary);
+				remoteCleanup = killRemoteWorkerGroup(host, remoteAttestation.pid, remoteAttestation.processGroupId, sshBinary);
 			};
 			const { cwd: _consumedCwd, onAnnounce, onForcedKill, onChannelFailure, ...forwarded } = spawnOpts ?? {};
 			const baseSpawnOpts = {
@@ -287,7 +287,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 				...forwarded,
 				env: process.env,
 			};
-			const worker = spawnWorkerProcess(sshBinary, buildSshArgs(node, buildRemoteWorkerCommand(node, cwd)), sshSpec, {
+			const worker = spawnWorkerProcess(sshBinary, buildSshArgs(host, buildRemoteWorkerCommand(host, cwd)), sshSpec, {
 				...baseSpawnOpts,
 				onFrame: (kind) => {
 					if (kind === "bulk") bulkSeq += 1;
@@ -356,7 +356,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 						attachReady = false;
 						const attachWorker = spawnWorkerProcess(
 							sshBinary,
-							buildSshArgs(node, `exec ${remoteWorkerEntry(node)} --attach`),
+							buildSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`),
 							sshSpec,
 							{
 								...baseSpawnOpts,
@@ -431,8 +431,8 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 				// After verified kill, remove the dead worker's spool via --reap (uses remote pancodeStateDir).
 				if (linkLost !== null && detach !== undefined && failure === null) {
 					await reapRemoteOrphan(
-						node,
-						{ runId: detach.runId, nodeId: node.id, pid: linkLost.pid, processGroupId: linkLost.processGroupId },
+						host,
+						{ runId: detach.runId, hostId: host.id, pid: linkLost.pid, processGroupId: linkLost.processGroupId },
 						sshBinary,
 					);
 				}
@@ -441,12 +441,12 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 				const [channelFailure, note] = isLinkLoss
 					? [
 							"ssh_link" as const,
-							`[worker] SSH link to node '${node.id}' (${node.host}) ${detach !== undefined ? "lost and reattach failed" : `lost (${cause})`}; ${failure === null ? "remote worker group terminated" : `${failure} (remote worker may still be running)`}`,
+							`[worker] SSH link to host '${host.id}' (${host.host}) ${detach !== undefined ? "lost and reattach failed" : `lost (${cause})`}; ${failure === null ? "remote worker group terminated" : `${failure} (remote worker may still be running)`}`,
 						]
 					: preStartFailure
 						? [
 								"ssh_connect" as const,
-								`[worker] SSH connection to node '${node.id}' (${node.host}) failed before worker started (${cause})`,
+								`[worker] SSH connection to host '${host.id}' (${host.host}) failed before worker started (${cause})`,
 							]
 						: [undefined, `[worker] ${failure}`];
 				return {

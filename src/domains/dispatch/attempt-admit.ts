@@ -44,7 +44,7 @@ import { routeAroundCoolingConnection } from "./retry-route-plan.js";
 import { type RouteRoleInput, toRouteCandidate } from "./route-decision.js";
 import type { RouteObservationHandle } from "./route-observer.js";
 import { reduceRouteQuality, routeQualityRun } from "./route-quality.js";
-import { assertPlannedNodeIdentity, assertResponseSchemaEnforceable } from "./runtime-enforceability.js";
+import { assertPlannedHostIdentity, assertResponseSchemaEnforceable } from "./runtime-enforceability.js";
 import { newRunId } from "./state.js";
 import type { RunPhaseMarks, RunResult, SafetyBlockedAttempt } from "./types.js";
 import { validateJobSpec } from "./validation.js";
@@ -235,9 +235,9 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		cooldownKey,
 		getEffectiveSettings,
 		now,
-		previewNode,
+		previewHost,
 		providers,
-		resolveNode,
+		resolveHost,
 		connectionBreaker,
 		connectionCooldownReason,
 		withLiveAutonomy,
@@ -296,7 +296,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		) ?? req;
 	const metadataDeadlineAt =
 		req.assignmentDeadlineAt ?? Date.parse(requestedAt) + (req.routingIntent?.deadlineMs ?? 60_000);
-	const admittedPlacement = previewNode(req);
+	const admittedPlacement = previewHost(req);
 	const lifecycle = await rt.lifecycle.resolveLifecycle(
 		req,
 		settings,
@@ -339,47 +339,47 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		preparation?.signal,
 	);
 
-	const placement = resolveNode(req) ?? null;
-	const actualNode = placement?.node ?? { id: "local", kind: "local" };
-	assertPlannedNodeIdentity(req, actualNode);
+	const placement = resolveHost(req) ?? null;
+	const actualHost = placement?.host ?? { id: "local", kind: "local" };
+	assertPlannedHostIdentity(req, actualHost);
 	if (
-		!isDeepStrictEqual(actualNode, admittedPlacement.node) ||
-		(actualNode.kind === "ssh" &&
+		!isDeepStrictEqual(actualHost, admittedPlacement.host) ||
+		(actualHost.kind === "ssh" &&
 			lifecycle.runtimeKind === "http" &&
 			(settings?.safety.sandbox !== "off" || isHoareResultContract(dispatchResultContract(req, lifecycle.recipe))) &&
 			!isDeepStrictEqual(placement?.sandbox ?? null, admittedPlacement.sandbox ?? null))
 	)
 		throw new Error(
-			`dispatch: node or sandbox changed after admission for '${admittedPlacement.node.id}'; request a fresh dispatch`,
+			`dispatch: host or sandbox changed after admission for '${admittedPlacement.host.id}'; request a fresh dispatch`,
 		);
-	const remoteStoreGrant = remoteStoreGrantRefusal(req, placement?.node ?? null);
+	const remoteStoreGrant = remoteStoreGrantRefusal(req, placement?.host ?? null);
 	if (remoteStoreGrant !== null) throw new Error(remoteStoreGrant);
-	const sharedStoreGrant = await sharedStoreGrantFor(req, placement?.node ?? null, lifecycle.readOnly);
+	const sharedStoreGrant = await sharedStoreGrantFor(req, placement?.host ?? null, lifecycle.readOnly);
 	let remoteReturn: FleetChangeReturn | undefined;
 
-	if (placement?.node.kind === "ssh") {
-		const node = settings?.fleet.nodes.find((item) => item.id === placement.node.id);
-		if (!node) throw new Error("dispatch: node configuration disappeared before project verification");
+	if (placement?.host.kind === "ssh") {
+		const host = settings?.fleet.hosts.find((item) => item.id === placement.host.id);
+		if (!host) throw new Error("dispatch: host configuration disappeared before project verification");
 		const project = await verifyFleetProject(
-			node,
+			host,
 			req.taskWorktree?.root ?? req.cwd ?? process.cwd(),
 			true,
 			lifecycle.readOnly,
 		);
 		assertFleetProjectAuthority(project, lifecycle.readOnly, req.taskWorktree !== undefined);
-		if (project.kind === "independent" && req.taskWorktree) remoteReturn = { node, worktree: req.taskWorktree };
+		if (project.kind === "independent" && req.taskWorktree) remoteReturn = { host, worktree: req.taskWorktree };
 	}
 	const effectiveRoute = {
 		agentId: req.agentId,
 		connection: lifecycle.connection.connection.id,
 		model: lifecycle.connection.wireModelId,
-		node: placement?.node?.id ?? "local",
+		host: placement?.host?.id ?? "local",
 	};
 	const endpoint = rt.capacity.endpointCapacityForConnection(lifecycle.connection.connection.id);
 	rt.retryRun.assertRouteWithinApprovedEnvelope(req, effectiveRoute);
 	await rt.capacity.rebindReservationSlot(
 		req,
-		effectiveRoute.node,
+		effectiveRoute.host,
 		endpoint,
 		conservativeRouteAdmissionEstimateUsd(
 			lifecycle.connection.effectivePricing,
@@ -392,14 +392,14 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	if (placement?.reroutes !== undefined && placement.reroutes.length > 0) {
 		req = { ...req, reroutes: [...placement.reroutes] };
 	}
-	const placed = placement?.node ?? { id: "local", kind: "local" };
+	const placed = placement?.host ?? { id: "local", kind: "local" };
 	attempt.routeObservation = approvedRouteObservation({
 		request: req,
 		active: activeRouteObservation,
 		actual: () => {
 			const role: RouteRoleInput = { executionRole: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0) };
 			if (req.systemPrompt !== undefined) role.personaPrompt = req.systemPrompt;
-			return toRouteCandidate({ ...rt.preview.previewFixed(req, settings, checkoutRoot), nodeId: placed.id }, role);
+			return toRouteCandidate({ ...rt.preview.previewFixed(req, settings, checkoutRoot), hostId: placed.id }, role);
 		},
 		shadow: () => rt.route.observeShadowRoute(req, placed, settings, checkoutRoot),
 	});
@@ -417,7 +417,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const launch = await rt.capacity.acquireDispatchLaunch(
 		req,
 		queuedIdentity,
-		placement?.node ?? null,
+		placement?.host ?? null,
 		timing,
 		endpoint,
 		preparation?.signal,
@@ -460,7 +460,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const judgeReachable =
 		judgeRouted &&
 		options?.workerAskJudge !== undefined &&
-		(placement === null || (placement.node.kind === "local" && placement.spawn === undefined));
+		(placement === null || (placement.host.kind === "local" && placement.spawn === undefined));
 
 	attempt.req = req;
 	attempt.remoteReturn = remoteReturn;

@@ -8,7 +8,8 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
-import { isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
+import { isMap, isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
+import type { PancodeSettings } from "./config.js";
 import {
 	settingsPath,
 	settingsReadPath,
@@ -23,6 +24,7 @@ import type { SettingsIssue, SettingsScalarRepair } from "./settings-issues.js";
 import { projectSettingsPath } from "./settings-layers.js";
 import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
+import { isRecord } from "./type-guards.js";
 import { assertOperatorTrustWriter, captureProjectSurface, recordProjectSurfaceTrust } from "./workspace-trust.js";
 
 export interface SettingsRepairResult {
@@ -35,6 +37,8 @@ export interface UnknownSettingsKeyEntry {
 	path: string;
 	line?: number;
 	suggestedKey?: string;
+	/** Set when a doctor-owned key rename cannot be applied safely (e.g. destination exists); never deleted. */
+	blockedRenameTo?: string;
 }
 
 export interface UnknownSettingsKeyRename {
@@ -140,22 +144,118 @@ function readIssuesForFile(file: string): SettingsIssue[] {
 	return validated.issues.length === 0 ? [] : attachSettingsIssueLocations(validated.issues, file, read.text);
 }
 
+function scalarKeyText(key: unknown): string {
+	return isScalar(key) ? String(key.value) : String(key);
+}
+
+function mapValueByKey(node: unknown, key: string): unknown {
+	if (!isMap(node)) return undefined;
+	for (const pair of node.items) {
+		if (scalarKeyText(pair.key) === key) return pair.value;
+	}
+	return undefined;
+}
+
+function mapHasKey(map: YAMLMap<unknown, unknown>, key: string): boolean {
+	return map.items.some((pair) => scalarKeyText(pair.key) === key);
+}
+
+function addParentTarget(
+	targetsByParent: Map<YAMLMap<unknown, unknown>, Set<string>>,
+	parent: YAMLMap<unknown, unknown>,
+	leaf: string,
+): void {
+	let targets = targetsByParent.get(parent);
+	if (targets === undefined) {
+		targets = new Set();
+		targetsByParent.set(parent, targets);
+	}
+	targets.add(leaf);
+}
+
+/**
+ * Explicit settings-key renames that `pancode doctor --fix` applies in place instead of deleting as unknown.
+ * Matches the parsed YAML parent map and key directly so dotted profile names (e.g. `gpu.prod`) resolve
+ * cleanly without matching deeper nested `.node` keys. Never applied at load time.
+ */
+function doctorKeyRenameTarget(
+	doc: ReturnType<typeof parseDocument>,
+	issuePath: string,
+	hit: { parent: YAMLMap<unknown, unknown>; pair: Pair<unknown, unknown> } | null,
+): string | undefined {
+	if (doc.errors.length === 0) {
+		const fleetNode = mapValueByKey(doc.contents, "fleet");
+		if (isMap(fleetNode)) {
+			const leaf = hit !== null && isScalar(hit.pair.key) ? String(hit.pair.key.value) : null;
+			if (hit !== null && hit.parent === fleetNode) {
+				if (leaf === "nodes") return "fleet.hosts";
+				if (leaf === "defaultNode") return "fleet.defaultHost";
+			}
+			const profilesNode = mapValueByKey(fleetNode, "profiles");
+			if (isMap(profilesNode)) {
+				for (const profilePair of profilesNode.items) {
+					const profileName = scalarKeyText(profilePair.key);
+					if (profileName.length === 0) continue;
+					const matched =
+						hit !== null
+							? isMap(profilePair.value) && hit.parent === profilePair.value && leaf === "node"
+							: issuePath === `fleet.profiles.${profileName}.node`;
+					if (matched) return `fleet.profiles.${profileName}.host`;
+				}
+			}
+			if (hit !== null) return undefined;
+		}
+	}
+	if (hit === null) {
+		if (issuePath === "fleet.nodes") return "fleet.hosts";
+		if (issuePath === "fleet.defaultNode") return "fleet.defaultHost";
+	}
+	return undefined;
+}
+
+function reserveDoctorRenameTargets(
+	doc: ReturnType<typeof parseDocument>,
+	unknowns: ReadonlyArray<SettingsIssue>,
+): Map<YAMLMap<unknown, unknown>, Set<string>> {
+	const reserved = new Map<YAMLMap<unknown, unknown>, Set<string>>();
+	if (doc.errors.length > 0) return reserved;
+	for (const issue of unknowns) {
+		const hit = findYamlTarget(doc.contents, issue.path)?.pair ?? null;
+		if (hit === null) continue;
+		const targetPath = doctorKeyRenameTarget(doc, issue.path, hit);
+		if (targetPath !== undefined) addParentTarget(reserved, hit.parent, keyLeafName(targetPath));
+	}
+	return reserved;
+}
+
 function claimRenameTarget(
 	issuePath: string,
 	suggestedKey: string | undefined,
+	hit: { parent: YAMLMap<unknown, unknown>; pair: Pair<unknown, unknown> } | null,
 	doc: ReturnType<typeof parseDocument>,
-	claimed: Set<string>,
+	claimed: Map<YAMLMap<unknown, unknown>, Set<string>>,
+	reserved?: Map<YAMLMap<unknown, unknown>, Set<string>>,
 ): string | undefined {
 	if (
 		suggestedKey === undefined ||
+		hit === null ||
 		!sameParentPath(issuePath, suggestedKey) ||
 		doc.errors.length > 0 ||
-		findYamlTarget(doc.contents, suggestedKey) !== null ||
-		claimed.has(suggestedKey)
+		pairHasAnchor(hit.pair) ||
+		!isScalar(hit.pair.key) ||
+		!Array.isArray(hit.pair.key.range)
 	) {
 		return undefined;
 	}
-	claimed.add(suggestedKey);
+	const targetLeaf = keyLeafName(suggestedKey);
+	if (
+		mapHasKey(hit.parent, targetLeaf) ||
+		claimed.get(hit.parent)?.has(targetLeaf) === true ||
+		reserved?.get(hit.parent)?.has(targetLeaf) === true
+	) {
+		return undefined;
+	}
+	addParentTarget(claimed, hit.parent, targetLeaf);
 	return suggestedKey;
 }
 
@@ -168,11 +268,22 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	const unknowns = readIssuesForFile(file).filter((issue) => issue.unknownKey === true);
 	if (unknowns.length === 0) return { file, keys: [] };
 	const doc = parseDocument(readFileSync(file, "utf8"));
-	const claimed = new Set<string>();
+	const reserved = reserveDoctorRenameTargets(doc, unknowns);
+	const claimed = new Map<YAMLMap<unknown, unknown>, Set<string>>();
 	return {
 		file,
 		keys: unknowns.map((issue) => {
-			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, doc, claimed);
+			const hit = doc.errors.length === 0 ? (findYamlTarget(doc.contents, issue.path)?.pair ?? null) : null;
+			const doctorTarget = doctorKeyRenameTarget(doc, issue.path, hit);
+			if (doctorTarget !== undefined) {
+				const suggestedKey = claimRenameTarget(issue.path, doctorTarget, hit, doc, claimed);
+				return {
+					path: issue.path,
+					...(issue.line !== undefined ? { line: issue.line } : {}),
+					...(suggestedKey !== undefined ? { suggestedKey } : { blockedRenameTo: doctorTarget }),
+				};
+			}
+			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, hit, doc, claimed, reserved);
 			return {
 				path: issue.path,
 				...(issue.line !== undefined ? { line: issue.line } : {}),
@@ -281,9 +392,11 @@ function spliceUnknownKeyEdits(
 	text: string,
 	unknowns: ReadonlyArray<SettingsIssue>,
 	renameSuggested = false,
+	allUnknowns: ReadonlyArray<SettingsIssue> = unknowns,
 ): { next: string; removed: UnknownSettingsKeyEntry[]; renamed: UnknownSettingsKeyRename[]; skipped: string[] } | null {
 	const document = parseDocument(text);
 	if (document.errors.length > 0) return null;
+	const reserved = renameSuggested ? reserveDoctorRenameTargets(document, allUnknowns) : undefined;
 	const byParent = new Map<YAMLMap<unknown, unknown>, Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }>>();
 	const skipped: string[] = [];
 	for (const issue of unknowns) {
@@ -299,22 +412,35 @@ function spliceUnknownKeyEdits(
 	let edits: TextEdit[] = [];
 	const removed: UnknownSettingsKeyEntry[] = [];
 	const renamed: UnknownSettingsKeyRename[] = [];
-	const claimed = new Set<string>();
+	const claimed = new Map<YAMLMap<unknown, unknown>, Set<string>>();
 	const flowRemovals: Array<{
 		parent: YAMLMap<unknown, unknown>;
 		range: [number, number, number];
 		removeEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }>;
 	}> = [];
 	for (const [parent, entries] of byParent) {
-		const renameEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown>; targetLeaf: string }> = [];
+		const renameEntries: Array<{
+			issue: SettingsIssue;
+			pair: Pair<unknown, unknown>;
+			target: string;
+			targetLeaf: string;
+		}> = [];
 		const removeEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }> = [];
 		for (const entry of entries) {
+			const hit = { parent, pair: entry.pair };
+			const doctorTarget = doctorKeyRenameTarget(document, entry.issue.path, hit);
+			const candidate = doctorTarget ?? entry.issue.suggestedKey;
 			const target = renameSuggested
-				? claimRenameTarget(entry.issue.path, entry.issue.suggestedKey, document, claimed)
+				? claimRenameTarget(entry.issue.path, candidate, hit, document, claimed, doctorTarget ? undefined : reserved)
 				: undefined;
 			const keyNode = entry.pair.key;
 			if (target !== undefined && isScalar(keyNode) && Array.isArray(keyNode.range)) {
-				renameEntries.push({ ...entry, targetLeaf: keyLeafName(target) });
+				renameEntries.push({ ...entry, target, targetLeaf: keyLeafName(target) });
+				continue;
+			}
+			if (renameSuggested && doctorTarget !== undefined) {
+				// Occupied target or non-editable key for a doctor-owned rename: leave both values alone instead of deleting.
+				skipped.push(entry.issue.path);
 				continue;
 			}
 			removeEntries.push(entry);
@@ -324,7 +450,7 @@ function spliceUnknownKeyEdits(
 			edits.push({ start: range[0], end: range[1], replacement: entry.targetLeaf });
 			renamed.push({
 				from: entry.issue.path,
-				to: entry.issue.suggestedKey as string,
+				to: entry.target,
 				...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}),
 			});
 		}
@@ -400,6 +526,13 @@ function spliceUnknownKeyEdits(
 	return { next, removed, renamed, skipped };
 }
 
+function inheritedUserFleetHosts(): PancodeSettings["fleet"]["hosts"] {
+	const read = readSettingsDocument(settingsReadPath());
+	if (read.kind !== "parsed" || !isRecord(read.document) || !isRecord(read.document.fleet)) return [];
+	if (!Array.isArray(read.document.fleet.hosts)) return [];
+	return validateSettings({ fleet: { hosts: read.document.fleet.hosts } }).settings.fleet.hosts;
+}
+
 function removeUnknownKeysFromText(
 	file: string,
 	text: string,
@@ -407,6 +540,7 @@ function removeUnknownKeysFromText(
 	mode?: number,
 	onlyPaths?: ReadonlySet<string>,
 	renameSuggested = false,
+	validate: (doc: unknown) => ReturnType<typeof validateSettings> = validateSettings,
 ): UnknownSettingsKeyRepairResult & { written?: string; settingsUnchanged?: boolean } {
 	let parsedBefore: unknown;
 	try {
@@ -414,14 +548,13 @@ function removeUnknownKeysFromText(
 	} catch {
 		return { removed: [], skipped: [] };
 	}
-	const beforeValidation = validateSettings(parsedBefore);
+	const beforeValidation = validate(parsedBefore);
 	const allBeforeIssues = [...beforeValidation.issues, ...extraIssues];
 	const located = attachSettingsIssueLocations(allBeforeIssues, file, text);
-	const unknowns = located.filter(
-		(issue) => issue.unknownKey === true && (onlyPaths === undefined || onlyPaths.has(issue.path)),
-	);
+	const allUnknowns = located.filter((issue) => issue.unknownKey === true);
+	const unknowns = onlyPaths === undefined ? allUnknowns : allUnknowns.filter((issue) => onlyPaths.has(issue.path));
 	if (unknowns.length === 0) return { removed: [], skipped: [] };
-	const spliced = spliceUnknownKeyEdits(text, unknowns, renameSuggested);
+	const spliced = spliceUnknownKeyEdits(text, unknowns, renameSuggested, allUnknowns);
 	if (spliced === null) return { removed: [], skipped: unknowns.map((issue) => issue.path) };
 	const { next, removed, renamed, skipped } = spliced;
 	if (removed.length === 0 && renamed.length === 0) return { removed: [], skipped };
@@ -435,7 +568,7 @@ function removeUnknownKeysFromText(
 	} catch {
 		return rejected;
 	}
-	const checked = validateSettings(parsedNext);
+	const checked = validate(parsedNext);
 	const touchedPaths = new Set([
 		...removed.map((entry) => entry.path),
 		...renamed.map((entry) => entry.from),
@@ -512,6 +645,15 @@ export function removeUnknownProjectSettingsKeys(
 		const beforeText = beforeSurface.files[0]?.text;
 		if (beforeText === null || beforeText === undefined) return { removed: [], skipped: [] };
 		if (beforeSurface.verdict === "trusted") assertOperatorTrustWriter();
+		// A project layer inherits user fleet.hosts only when it omits fleet.hosts (runtime arrays replace,
+		// settings-layers.ts); carry valid user hosts into validation only in that case.
+		const userHosts = inheritedUserFleetHosts();
+		const validateProjectLayer = (doc: unknown): ReturnType<typeof validateSettings> => {
+			if (userHosts.length === 0 || !isRecord(doc) || !isRecord(doc.fleet) || "hosts" in doc.fleet) {
+				return validateSettings(doc);
+			}
+			return validateSettings({ ...doc, fleet: { ...doc.fleet, hosts: userHosts } });
+		};
 		const { written, settingsUnchanged, ...result } = removeUnknownKeysFromText(
 			file,
 			beforeText,
@@ -519,6 +661,7 @@ export function removeUnknownProjectSettingsKeys(
 			undefined,
 			onlyPaths,
 			options?.renameSuggested === true,
+			validateProjectLayer,
 		);
 		if (written === undefined || beforeSurface.verdict !== "trusted") return result;
 		// Re-trust automatically only on pure removal where effective settings cannot change;

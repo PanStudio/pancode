@@ -27,7 +27,7 @@ Flags:
                             workspace, recorded as safety-judge:allow:operator-named under
                             safety.judgeAllowedAttempts, and blocks one it judges unsafe; only the asks it leaves
                             reach --on-permission. Operator-only asks skip the judge: a dispatch plan (two or more
-                            tasks, compete, council or a remote node) with a writer in it is refused at default and
+                            tasks, compete, council or a remote host) with a writer in it is refused at default and
                             runs at yolo; a plan whose every task is read-only runs at either
   --systemone <engine|off>  System One for this run: jev, memory, main, an engine, a connection, or off
   --read-only               refuse writes, edits and asks; shell commands run only in a read-only sandbox,

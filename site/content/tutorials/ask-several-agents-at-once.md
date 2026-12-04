@@ -68,7 +68,7 @@ fleet:
         - { label: tester, connection: openai-codex, model: gpt-6-luna, agent: tester }
 ```
 
-The roster is read on the next command, without a restart. `--roster <name>` picks another roster. A member whose connection runs on an SSH fleet node, or on an agent runtime that cannot enforce read-only tools, such as an ACP peer, is refused before you approve anything.
+The roster is read on the next command, without a restart. `--roster <name>` picks another roster. A member whose connection runs on an SSH fleet host, or on an agent runtime that cannot enforce read-only tools, such as an ACP peer, is refused before you approve anything.
 
 ## Ask the council, with a judge
 

@@ -146,10 +146,10 @@ reference data, and review define the acceptance criteria for a change.
 | Topic | Guide |
 | --- | --- |
 | Built-in worker agents, discovery, frontmatter, and admission | [Built-in Agents](guide/built-in-agents.md) |
-| Playbooks, local and multi-node fleet execution, placement, gates, and run records | [Fleet Dispatch](guide/fleet-dispatch.md) |
+| Playbooks, local and multi-host fleet execution, placement, gates, and run records | [Fleet Dispatch](guide/fleet-dispatch.md) |
 | Stretch a subscription seat with a quota reserve and a best-supported or cheapest-adequate route choice | [Seat stretch](guide/seat-stretch.md) |
 | The store: tags and blobs, `pancode store`, roots and placement, records, worker tag grants, MCP store references, and its limits | [The store](guide/panstore.md) |
-| Capacity leases, heartbeats, locks, and node drain control | [Capacity and Scheduling](architecture/capacity-and-scheduling.md) |
+| Capacity leases, heartbeats, locks, and host drain control | [Capacity and Scheduling](architecture/capacity-and-scheduling.md) |
 | Worker process protocol, watchdogs, exit mapping, the refusal limit and denial format, failure classification and retries, and route history labels | [Worker Dispatch Mechanics](architecture/worker-dispatch-mechanics.md) |
 | Worker context inheritance, fork, and splice modes | [Worker Context](architecture/worker-context.md) |
 | Typed dispatch intent and compatibility boundaries | [Dispatch Typed Intent](architecture/dispatch-typed-intent.md) |

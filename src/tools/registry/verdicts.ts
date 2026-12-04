@@ -443,7 +443,7 @@ export function sessionConsentParkDecision(
 
 /**
  * Plan-approval ask for a plan-scale dispatch call. The rejection detail IS
- * the plan artifact (topology, per-task agent/model/node), so the approval
+ * the plan artifact (topology, per-task agent/model/host), so the approval
  * overlay shows the operator exactly what one approval will launch.
  */
 export function toDispatchPlanAskDecision(

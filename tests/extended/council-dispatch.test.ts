@@ -239,7 +239,7 @@ test("a poll seat votes under the bounded voter prompt and no ballot example car
 				connectionId: request.connection,
 				wireModelId: "m",
 				runtimeId: "openai-compat",
-				node: { id: "local", kind: "local" },
+				host: { id: "local", kind: "local" },
 				routeApproval: null,
 			}),
 			costCeilingUsd: () => 0,
@@ -393,7 +393,7 @@ test("a seat whose target is down sits as a failed seat while the live seats del
 					connectionId: request.connection,
 					wireModelId: "m",
 					runtimeId: "openai-compat",
-					node: { id: "local", kind: "local" },
+					host: { id: "local", kind: "local" },
 					routeApproval: null,
 				};
 			},

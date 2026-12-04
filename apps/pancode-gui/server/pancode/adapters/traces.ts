@@ -51,7 +51,7 @@ function identityOf(row: ReturnType<typeof readDispatchHistory>["rows"][number])
 		connectionId: row.connectionId,
 		model: row.wireModelId,
 		runtimeId: row.runtimeId,
-		node: row.node?.id ?? null,
+		host: row.host?.id ?? null,
 		status: row.status,
 		outcome: row.outcome ?? null,
 		startedAt: row.startedAt,

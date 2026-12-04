@@ -73,7 +73,7 @@ export function createRegistryAdmission(reg: RegistryScope) {
 	} => {
 		const level = deps.autonomy?.() ?? DEFAULT_AUTONOMY_LEVEL;
 		const projectedCall = spec.safetyCall?.(call.args ?? {});
-		// Plan-scale dispatch calls (multi-task, compete, remote node) carry the
+		// Plan-scale dispatch calls (multi-task, compete, remote host) carry the
 		// plan flag so default routes them through one plan approval.
 		const dispatchPlan =
 			call.tool === ToolNames.Dispatch

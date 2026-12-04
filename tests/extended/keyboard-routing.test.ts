@@ -407,7 +407,7 @@ it("Alt+O cycles the tier from the plan review card and the card redraws at the 
 						agentId: "scout",
 						scope: "readonly",
 						writes: [],
-						route: { connectionId: "blade", wireModelId: "dynamo/qwopus", nodeId: "local" },
+						route: { connectionId: "blade", wireModelId: "dynamo/qwopus", hostId: "local" },
 					},
 				],
 			},
@@ -433,12 +433,12 @@ it("Alt+O cycles the tier from the plan review card and the card redraws at the 
 	};
 	const standard = frame();
 	assert.match(standard, /blade · dynamo\/qwopus/u, "no tier approves an unseen route");
-	assert.doesNotMatch(standard, /node local/u, "standard keeps the step facts off the card");
+	assert.doesNotMatch(standard, /host local/u, "standard keeps the step facts off the card");
 	const order = ["standard"];
 	for (let press = 0; press < 3; press++) {
 		f.terminal.send("\x1bo");
 		order.push(presentationTier());
-		if (presentationTier() === "detailed") assert.match(frame(), /node local/u, "the held card redraws");
+		if (presentationTier() === "detailed") assert.match(frame(), /host local/u, "the held card redraws");
 	}
 	assert.equal(f.counts.output, 3);
 	assert.deepEqual(new Set(order), new Set(["compact", "standard", "detailed"]));

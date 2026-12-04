@@ -168,7 +168,7 @@ function recordCouncilRoundOnBoard(
 			run: run.receipt.runId,
 			agent: run.receipt.agentId,
 			role: "council",
-			node: run.receipt.node?.id ?? "local",
+			host: run.receipt.host?.id ?? "local",
 			connection: run.receipt.connectionId ?? "default",
 			model: run.receipt.wireModelId ?? "default",
 		});
@@ -488,7 +488,7 @@ export async function runCouncil(
 				council: { group, label: "synthesis", round: council.rounds },
 				...(council.judge?.connection ? { connection: council.judge.connection } : {}),
 				...(council.judge?.model ? { model: council.judge.model } : {}),
-				...(council.judge?.node ? { node: council.judge.node } : {}),
+				...(council.judge?.host ? { host: council.judge.host } : {}),
 				...(base.plan ? { plan: base.plan } : {}),
 				...(base.parentToolCallId ? { parentToolCallId: base.parentToolCallId } : {}),
 				...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),

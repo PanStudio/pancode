@@ -49,7 +49,7 @@ import {
 	type WorkerEnvelope,
 } from "./envelope.js";
 import { dispatchResultContract } from "./execution-role.js";
-import { fleetNodeSandboxAvailability } from "./fleet-preflight.js";
+import { fleetHostSandboxAvailability } from "./fleet-preflight.js";
 import { effectiveWorkerPermissionMode, judgeWithheldCause } from "./grant-authority.js";
 import { assertWorkerIsolationAdmitted } from "./model-route-binding.js";
 import { requestedWriteNone, resolveRunRole } from "./obligation.js";
@@ -163,12 +163,12 @@ export function resolveDispatchEnvelopeStage(input: {
 	// D14: refused here, before the permit, so a preview names the same refusal a launch would.
 	const workerIsolation = input.settings?.safety.workerIsolation;
 	const isolationNet =
-		workerIsolation === "process" && input.placement.node.kind === "local" && sandbox.applies
+		workerIsolation === "process" && input.placement.host.kind === "local" && sandbox.applies
 			? sandboxNetworkIsolation(placedAvailability)
 			: null;
 	assertWorkerIsolationAdmitted(workerIsolation, {
 		connection,
-		localPlacement: input.placement.node.kind === "local",
+		localPlacement: input.placement.host.kind === "local",
 		sandbox: {
 			backend: sandbox.applies ? sandbox.backend : "none",
 			...(placedAvailability.degraded !== undefined ? { degraded: placedAvailability.degraded } : {}),
@@ -439,12 +439,12 @@ function sandboxKeepsHostNetwork(settings: EffectiveSettings, hoare: boolean): b
 }
 
 /**
- * The OS sandbox the placed worker starts: this host's probe for a local worker, the node's recorded
+ * The OS sandbox the placed worker starts: this host's probe for a local worker, the host's recorded
  * `pancode version --sandbox` answer for an SSH worker. Network-off runs also require network isolation,
  * matching `worker-process.ts:withNetworkIsolation`. The prompt line, the envelope and the receipt all read it.
  */
 function placementSandboxAvailability(placement: FleetPlacementPreview, network: boolean): SandboxAvailability {
-	if (placement.node.kind === "local") {
+	if (placement.host.kind === "local") {
 		const availability = sandboxAvailability();
 		if (network || !availability.available) return availability;
 		const { failure, timedOut } = sandboxNetworkIsolationProbe(availability);
@@ -458,31 +458,31 @@ function placementSandboxAvailability(placement: FleetPlacementPreview, network:
 					...(timedOut ? { timedOut: true } : {}),
 				};
 	}
-	return fleetNodeSandboxAvailability(placement.sandbox ?? null, network);
+	return fleetHostSandboxAvailability(placement.sandbox ?? null, network);
 }
 
 /**
  * A native worker with no usable OS sandbox where it runs would run its commands unconfined, so admission refuses it
- * unless the operator opted in for that host: `fleet.nodes[].allowUnsandboxed` for an SSH node,
+ * unless the operator opted in for that host: `fleet.hosts[].allowUnsandboxed` for an SSH host,
  * `safety.sandboxUnconfinedLocalWorkers` for this one. A required sandbox ignores both and also refuses a partial one.
  */
 function assertSandboxAdmitted(
-	node: FleetPlacementPreview["node"],
+	host: FleetPlacementPreview["host"],
 	availability: SandboxAvailability,
 	mode: "auto" | "required",
 	hoare: boolean,
 	settings: Readonly<ReturnType<ConfigContract["get"]>> | undefined,
 ): void {
 	if (sandboxUsable(mode, availability)) return;
-	const local = node.kind === "local";
+	const local = host.kind === "local";
 	const optedIn = local
 		? settings?.safety.sandboxUnconfinedLocalWorkers === true
-		: settings?.fleet.nodes.find((entry) => entry.id === node.id)?.allowUnsandboxed === true;
+		: settings?.fleet.hosts.find((entry) => entry.id === host.id)?.allowUnsandboxed === true;
 	if (mode === "auto" && optedIn) return;
 	if (availability.timedOut === true) {
 		const raw = availability.degraded ?? availability.reason ?? "ETIMEDOUT";
 		const detail = raw.replace(/^sandbox probe timed out:\s*/u, "");
-		const where = local ? "this host" : `node '${node.id}'`;
+		const where = local ? "this host" : `host '${host.id}'`;
 		throw new Error(
 			`dispatch: admission denied: sandbox probe timed out on ${where} (${detail}); retry when host load settles.`,
 		);
@@ -493,25 +493,25 @@ function assertSandboxAdmitted(
 			: (availability.reason ?? "no sandbox backend");
 	const lacking = local
 		? `dispatch: admission denied: this host has no OS sandbox for worker commands (${why})`
-		: `dispatch: admission denied: node '${node.id}' has no OS sandbox for worker commands (${why})`;
+		: `dispatch: admission denied: host '${host.id}' has no OS sandbox for worker commands (${why})`;
 	const fix = local
 		? "install bubblewrap with user namespaces and check it with 'pancode doctor'"
-		: `install bubblewrap with user namespaces on the node and run 'pancode fleet nodes test ${node.id} --record'`;
+		: `install bubblewrap with user namespaces on the host and run 'pancode fleet hosts test ${host.id} --record'`;
 	if (mode === "required")
 		throw new Error(
-			`${lacking} and ${hoare ? "a verifier report with an assurance level needs one" : "safety.sandbox is required"}; ${fix}, or place the worker on another node.`,
+			`${lacking} and ${hoare ? "a verifier report with an assurance level needs one" : "safety.sandbox is required"}; ${fix}, or place the worker on another host.`,
 		);
 	throw new Error(
 		local
 			? `${lacking}; ${fix}, or set safety.sandboxUnconfinedLocalWorkers: true in your user settings to run local worker commands unconfined.`
-			: `${lacking}; ${fix}, or set allowUnsandboxed: true on its fleet.nodes entry to run its commands unsandboxed.`,
+			: `${lacking}; ${fix}, or set allowUnsandboxed: true on its fleet.hosts entry to run its commands unsandboxed.`,
 	);
 }
 
 /**
  * The OS sandbox facts of the placement that runs the worker, sealed into the envelope (M6, M7); nothing else
  * decides them. Only the native HTTP runtime executes PanCode's command tools in the worker process. A local worker
- * reads this host's probe and an SSH worker its node's recorded one.
+ * reads this host's probe and an SSH worker its host's recorded one.
  * Bubblewrap bound to the roots confines every command, so a writer with file roots keeps its check tools.
  */
 function placementSandboxFacts(
@@ -524,7 +524,7 @@ function placementSandboxFacts(
 	const mode = hoare ? "required" : (settings?.safety.sandbox ?? "auto");
 	const applies = runtimeKind === "http" && mode !== "off";
 	const availability = placementSandboxAvailability(placement, network);
-	if (applies) assertSandboxAdmitted(placement.node, availability, mode, hoare, settings);
+	if (applies) assertSandboxAdmitted(placement.host, availability, mode, hoare, settings);
 	const backend =
 		applies && sandboxUsable(mode, availability) && availability.backend !== null ? availability.backend : "none";
 	return {

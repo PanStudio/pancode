@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "e5d80c21e75526b18e78b8f0d77c5ceae694550369695d0d118281967e27d4e2",
+		"sha256": "445e20eccfc740b1c18af2788091bc8c3506bfbe0d6926703c78e616544ad011",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -520,7 +520,7 @@
 			"kind": "skill",
 			"name": "pancode-dev",
 			"publisher": "pancode",
-			"version": "0.7.8",
+			"version": "0.7.9",
 			"description": "Develop PanCode inside its own repository: orient on the running build versus the workspace, trace owners, avoid the checks that fail landings, apply each edit the right way and hand the work back. Use before changing PanCode source, prompts, tools or the hub; pair with pancode-test for validation.",
 			"category": "meta",
 			"tier": "core",
@@ -528,7 +528,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-dev"
 			},
-			"sha256": "a867f72163883807eccf64132614ab1e287da5010006c53e060e86f0b9b0cdf9",
+			"sha256": "b460bc28e7f5bb7dddf60f349b836e3e7cf414f0c56e5e5c857352f26ba81158",
 			"install": "pancode hub install skill:pancode-dev"
 		},
 		{

@@ -1,32 +1,32 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Node, NodeAdd, NodeMutation } from "../../contracts/nodes.js";
+import type { Host, HostAdd, HostMutation } from "../../contracts/hosts.js";
 import type { Operation } from "../../contracts/operations.js";
 import { terminalOperation } from "../api/operation-request-model.js";
 import { matchesText } from "../design/text-match.js";
 
-export type NodeRequest = {
+export type HostRequest = {
 	readonly key: string;
 	/** Null when sent with no workspace open: registration only, no readiness check. */
 	readonly workspaceId: string | null;
-	readonly body: NodeMutation;
+	readonly body: HostMutation;
 	readonly epoch: string | null;
 	readonly operationId: string | null;
 	readonly settled: boolean;
 };
 
-export function acceptNodeRequest(current: NodeRequest | null, key: string, operationId: string): NodeRequest | null {
+export function acceptHostRequest(current: HostRequest | null, key: string, operationId: string): HostRequest | null {
 	return current?.key === key ? { ...current, operationId } : current;
 }
 
 /** Polling stops once the operation is over, or once a restart has made its id meaningless. */
-export function pollsNodeOperation(operation: Operation | undefined, epochChanged: boolean): boolean {
+export function pollsHostOperation(operation: Operation | undefined, epochChanged: boolean): boolean {
 	return !epochChanged && !(operation !== undefined && terminalOperation(operation));
 }
 
 /** The tracked request's operation once it is over and not yet settled; null while there is nothing to settle. */
-export function settlingNodeOperation(
-	request: NodeRequest | null,
+export function settlingHostOperation(
+	request: HostRequest | null,
 	operation: Operation | undefined,
 	epochChanged: boolean,
 ): Operation | null {
@@ -35,9 +35,9 @@ export function settlingNodeOperation(
 }
 
 /** A settled request closes the add form; a successful add also clears the draft it sent. */
-export function settleNodeRequest<T extends { request: NodeRequest | null; adding: boolean; draft: NodeDraft }>(
+export function settleHostRequest<T extends { request: HostRequest | null; adding: boolean; draft: HostDraft }>(
 	current: T,
-	request: NodeRequest,
+	request: HostRequest,
 	status: Operation["status"],
 ): T {
 	if (current.request?.key !== request.key) return current;
@@ -46,18 +46,18 @@ export function settleNodeRequest<T extends { request: NodeRequest | null; addin
 		...current,
 		request: { ...current.request, settled: true },
 		adding: add ? false : current.adding,
-		draft: status === "succeeded" && add ? emptyNodeDraft : current.draft,
+		draft: status === "succeeded" && add ? emptyHostDraft : current.draft,
 	};
 }
 
 /** The settings views a finished operation makes stale: a successful add or remove changes them, a check does not. */
-export function nodeSettingsInvalidations(request: NodeRequest, status: Operation["status"]): readonly string[] {
+export function hostSettingsInvalidations(request: HostRequest, status: Operation["status"]): readonly string[] {
 	return status === "succeeded" && request.body.action !== "check"
 		? ["settings-report", "settings-controls", "config-graph"]
 		: [];
 }
 
-export type NodeDraft = {
+export type HostDraft = {
 	id: string;
 	host: string;
 	user: string;
@@ -65,7 +65,7 @@ export type NodeDraft = {
 	maxWorkers: string;
 	labels: string;
 };
-export const emptyNodeDraft: NodeDraft = {
+export const emptyHostDraft: HostDraft = {
 	id: "",
 	host: "",
 	user: "",
@@ -74,7 +74,7 @@ export const emptyNodeDraft: NodeDraft = {
 	labels: "",
 };
 
-export function nodeDraft(draft: NodeDraft): { machine: NodeAdd; error?: never } | { error: string } {
+export function hostDraft(draft: HostDraft): { machine: HostAdd; error?: never } | { error: string } {
 	const id = draft.id.trim();
 	const host = draft.host.trim();
 	const user = draft.user.trim();
@@ -89,7 +89,7 @@ export function nodeDraft(draft: NodeDraft): { machine: NodeAdd; error?: never }
 		),
 	];
 	if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id) || id === "local")
-		return { error: "Use a node ID of up to 64 letters, numbers, underscores or hyphens. “local” is reserved." };
+		return { error: "Use a host ID of up to 64 letters, numbers, underscores or hyphens. “local” is reserved." };
 	if (host.length > 253 || !/^[A-Za-z0-9:][A-Za-z0-9._:-]*$/.test(host))
 		return { error: "Enter an SSH alias, hostname or address. Put the SSH user in its own field." };
 	if (user && (user.length > 64 || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(user)))
@@ -112,7 +112,7 @@ export function nodeDraft(draft: NodeDraft): { machine: NodeAdd; error?: never }
 	};
 }
 
-export function nodeAge(machine: Node, now: number): string {
+export function hostAge(machine: Host, now: number): string {
 	if (!machine.checkedAt) return "Never checked";
 	const checked = Date.parse(machine.checkedAt);
 	if (!Number.isFinite(checked) || checked > now) return "Check time unavailable";
@@ -123,7 +123,7 @@ export function nodeAge(machine: Node, now: number): string {
 	return `${Math.floor(minutes / 1440)} days ago`;
 }
 
-export function nodeStatus(machine: Node, now: number) {
+export function hostStatus(machine: Host, now: number) {
 	if (
 		machine.readiness === "ready for this project" &&
 		(!machine.checkedAt ||
@@ -143,32 +143,32 @@ export function nodeStatus(machine: Node, now: number) {
 	};
 }
 
-export function nodeSummary(machines: readonly Node[], now: number) {
+export function hostSummary(machines: readonly Host[], now: number) {
 	return machines.reduce(
 		(counts, machine) => {
-			counts[nodeStatus(machine, now).group]++;
+			counts[hostStatus(machine, now).group]++;
 			return counts;
 		},
 		{ ready: 0, attention: 0, unchecked: 0 },
 	);
 }
 
-export const NODE_FILTERS = ["all", "ready", "attention", "unchecked"] as const;
-export function filterNodes(
-	machines: readonly Node[],
+export const HOST_FILTERS = ["all", "ready", "attention", "unchecked"] as const;
+export function filterHosts(
+	machines: readonly Host[],
 	query: string,
-	filter: (typeof NODE_FILTERS)[number],
+	filter: (typeof HOST_FILTERS)[number],
 	now: number,
 ) {
 	return machines
 		.filter((machine) => {
-			if (filter !== "all" && nodeStatus(machine, now).group !== filter) return false;
+			if (filter !== "all" && hostStatus(machine, now).group !== filter) return false;
 			return matchesText(query, [machine.id, machine.host, machine.user, ...machine.labels]);
 		})
 		.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export const nodeCheckLabels = [
+export const hostCheckLabels = [
 	["reachable", "SSH reached"],
 	["pancodePresent", "PanCode found"],
 	["versionMatch", "Version matched"],

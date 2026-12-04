@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-/** Connection, fleet node and endpoint rows, with the route breaker words and health segments. */
+/** Connection, fleet host and endpoint rows, with the route breaker words and health segments. */
 import type { PancodeSettings } from "../../core/config.js";
 import { capacityLeaseUsage } from "../../domains/dispatch/capacity-lease.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
@@ -11,12 +11,12 @@ import {
 	endpointCapacityForStatus,
 	type ProvidersContract,
 } from "../../domains/providers/index.js";
-import type { FleetNodeSnapshot } from "../../domains/scheduling/cluster.js";
+import type { FleetHostSnapshot } from "../../domains/scheduling/cluster.js";
 import { describeLocalCapacity } from "../../domains/scheduling/local-capacity.js";
 import { clockLocal } from "../format-time.js";
 import { GLYPH } from "../theme/index.js";
-import type { FleetNodeSettingsUi } from "./fleet-node-settings.js";
-import { fleetNodeSettingsSubmenu } from "./fleet-node-settings.js";
+import type { FleetHostSettingsUi } from "./fleet-host-settings.js";
+import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";
 import type { BuildSettingItemsOptions, SettingsCenterItem, SettingsValueSegment } from "./settings-center-model.js";
 import { connectionActionsSubmenu } from "./settings-editors.js";
 import { settingItem } from "./settings-item-rows.js";
@@ -131,36 +131,36 @@ function connectionHealthSegment(status: ConnectionHealth["status"]): SettingsVa
 	}
 }
 
-/** Placement and node management share the live scheduler snapshot. */
-export function fleetNodeRows(nodes: ReadonlyArray<FleetNodeSnapshot>, ui?: FleetNodeSettingsUi): SettingsCenterItem[] {
-	return nodes.map((node) => {
+/** Placement and host management share the live scheduler snapshot. */
+export function fleetHostRows(hosts: ReadonlyArray<FleetHostSnapshot>, ui?: FleetHostSettingsUi): SettingsCenterItem[] {
+	return hosts.map((host) => {
 		const bound =
-			node.capacityBound === null ? null : describeLocalCapacity({ limit: node.maxWorkers, bound: node.capacityBound });
-		const busy = `${node.maxWorkers > 0 ? `${node.activeWorkers}/${node.maxWorkers} busy` : `${node.activeWorkers} busy`}${bound ? ` ${GLYPH.sep} ${bound}` : ""}`;
+			host.capacityBound === null ? null : describeLocalCapacity({ limit: host.maxWorkers, bound: host.capacityBound });
+		const busy = `${host.maxWorkers > 0 ? `${host.activeWorkers}/${host.maxWorkers} busy` : `${host.activeWorkers} busy`}${bound ? ` ${GLYPH.sep} ${bound}` : ""}`;
 		const readiness =
-			node.state === "offline"
+			host.state === "offline"
 				? "offline"
-				: node.kind === "local"
+				: host.kind === "local"
 					? "ready"
-					: node.verification?.ok
+					: host.verification?.ok
 						? "ready for this project"
-						: node.verification?.reason?.includes("has not passed")
+						: host.verification?.reason?.includes("has not passed")
 							? "not checked"
 							: "needs attention";
-		return settingItem(`fleet.nodes.${node.id}`, `${readiness} ${GLYPH.sep} ${busy}`, {
-			label: `node ${node.id}`,
-			description: `${node.kind} ${GLYPH.sep} ${node.host}${node.stateReason ? ` ${GLYPH.sep} ${node.stateReason}` : ""}${node.lastSeenAt ? ` ${GLYPH.sep} seen ${clockLocal(node.lastSeenAt)}` : ""}`,
+		return settingItem(`fleet.hosts.${host.id}`, `${readiness} ${GLYPH.sep} ${busy}`, {
+			label: `host ${host.id}`,
+			description: `${host.kind} ${GLYPH.sep} ${host.host}${host.stateReason ? ` ${GLYPH.sep} ${host.stateReason}` : ""}${host.lastSeenAt ? ` ${GLYPH.sep} seen ${clockLocal(host.lastSeenAt)}` : ""}`,
 			affordance:
-				node.kind === "ssh" && ui
+				host.kind === "ssh" && ui
 					? "open evidence, test, install or remove"
-					: (node.verification?.reason ?? "Local worker capacity"),
-			readOnly: node.kind === "local" || !ui,
-			...(node.kind === "ssh" && ui ? { submenu: fleetNodeSettingsSubmenu("manage", ui, node.id) } : {}),
+					: (host.verification?.reason ?? "Local worker capacity"),
+			readOnly: host.kind === "local" || !ui,
+			...(host.kind === "ssh" && ui ? { submenu: fleetHostSettingsSubmenu("manage", ui, host.id) } : {}),
 			presentationKind: "status",
 			valueSegments: [
 				{
-					text: `${node.state === "online" && (node.kind === "local" || node.verification?.ok) ? GLYPH.running : GLYPH.hollow} ${readiness}`,
-					tone: node.state === "online" && (node.kind === "local" || node.verification?.ok) ? "healthy" : "unhealthy",
+					text: `${host.state === "online" && (host.kind === "local" || host.verification?.ok) ? GLYPH.running : GLYPH.hollow} ${readiness}`,
+					tone: host.state === "online" && (host.kind === "local" || host.verification?.ok) ? "healthy" : "unhealthy",
 				},
 				{ text: ` ${GLYPH.sep} ${busy}`, tone: "neutral" },
 			],

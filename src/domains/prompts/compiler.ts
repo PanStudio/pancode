@@ -60,8 +60,8 @@ interface CapabilityMapEntry {
 }
 
 export interface SessionPromptInputs {
-	/** Fleet guidance is useful only when the operator configured SSH nodes. */
-	hasFleetNodes?: boolean;
+	/** Fleet guidance is useful only when the operator configured SSH hosts. */
+	hasFleetHosts?: boolean;
 	/** Descriptive view of host-enforced scope; never a source of authorization. */
 	turnConstraints?: TurnConstraints;
 	/** Ready, model-visible skills. Undefined means the inventory is unknown. */
@@ -1400,7 +1400,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 		["harness-awareness", harnessAwareness],
 		[
 			"delegation",
-			[delegation?.body, delegation && session.hasFleetNodes ? picker.pick("operating.fleet")?.body : undefined]
+			[delegation?.body, delegation && session.hasFleetHosts ? picker.pick("operating.fleet")?.body : undefined]
 				.filter(Boolean)
 				.join("\n\n"),
 		],

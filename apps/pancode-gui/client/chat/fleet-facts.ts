@@ -50,7 +50,7 @@ export interface FleetRun {
 	readonly agentId: string;
 	readonly state: FleetRunState;
 	readonly taskPreview: string | null;
-	readonly node: string | null;
+	readonly host: string | null;
 	readonly attempt: number | null;
 	/** How many progress events the worker sent, a liveness count that is neither steps nor calls. */
 	readonly progressCount: number;
@@ -128,7 +128,7 @@ function blank(runId: string, at: string): FleetRun {
 		agentId: "an unnamed agent",
 		state: "queued",
 		taskPreview: null,
-		node: null,
+		host: null,
 		attempt: null,
 		progressCount: 0,
 		progressTruncated: false,
@@ -193,7 +193,7 @@ function apply(
 				...base,
 				state: lifecycle.view === "queued" ? "queued" : "running",
 				taskPreview: text(payload.taskPreview) ?? base.taskPreview,
-				node: text(payload.node) ?? base.node,
+				host: text(payload.host) ?? base.host,
 				attempt: integer(payload.attempt) ?? base.attempt,
 			};
 		case "fleet.progress":
@@ -285,7 +285,7 @@ export function reconcileRuns(
 				...row,
 				agentId: run.agentId ?? row.agentId,
 				state: run.state === "active" ? "running" : "queued",
-				node: run.node,
+				host: run.host,
 			};
 		});
 	const reconciled = folded.map((run): FleetRun => {
@@ -313,7 +313,7 @@ export function fleetRunDetail(run: FleetRun): string {
 }
 
 export const fleetRunTitle = (run: FleetRun): string => run.taskPreview ?? "No task preview was reported.";
-export const fleetRunNote = (run: FleetRun): string | null => (run.node === null ? null : `node ${run.node}`);
+export const fleetRunNote = (run: FleetRun): string | null => (run.host === null ? null : `host ${run.host}`);
 
 export const fleetSummaryLabel = (runs: readonly FleetRun[]): string =>
 	`Fleet · ${runs.filter(isLiveRun).length} running of ${runs.length}`;
@@ -350,7 +350,7 @@ export function presentFleetFact(fact: { readonly type: string; readonly payload
 				label: "Run queued",
 				tone: "neutral",
 				known: true,
-				summary: `${text(payload.agentId) ?? "An unnamed agent"} was admitted${text(payload.node) === null ? "" : ` on node ${text(payload.node)}`}.`,
+				summary: `${text(payload.agentId) ?? "An unnamed agent"} was admitted${text(payload.host) === null ? "" : ` on host ${text(payload.host)}`}.`,
 			};
 		case "fleet.started":
 			return {

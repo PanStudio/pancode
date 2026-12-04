@@ -319,7 +319,7 @@ export function createRunTable(rt: DispatchRuntime) {
 				startedAt,
 				elapsedMs: 0,
 				spend: unobservedRunUsageFacts(),
-				node: pending.node === null ? null : { ...pending.node },
+				host: pending.host === null ? null : { ...pending.host },
 			});
 		}
 		for (const run of active.values()) {
@@ -353,7 +353,7 @@ export function createRunTable(rt: DispatchRuntime) {
 				startedAt: run.startedAt,
 				elapsedMs,
 				spend,
-				node: run.node !== null ? { ...run.node } : null,
+				host: run.host !== null ? { ...run.host } : null,
 			});
 			spends.push({ spend, spendSums: meterSums(run.meter) });
 			runtimeSeconds += elapsedMs / 1000;

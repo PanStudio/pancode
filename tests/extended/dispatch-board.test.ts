@@ -105,7 +105,7 @@ const IDENTITY: DispatchEnqueuedPayload = {
 		revision: false,
 	}),
 	task: "Inspect\n\u001b[31mthe parser\u001b[0m",
-	node: "node-a",
+	host: "host-a",
 	gate: { role: "reviewer", cycle: 2 },
 	endpoint: { key: "endpoint-key", label: "local endpoint", limit: 2 },
 	council: { group: "council", label: "Alpha", color: "blue", round: 2 },
@@ -326,7 +326,7 @@ describe("dispatch board uses the telemetry projection", () => {
 				runtimeId: row.runtimeId,
 				connection: row.connectionId,
 				model: row.wireModelId,
-				node: row.node,
+				host: row.host,
 				gate: row.gate,
 				council: row.council,
 				endpoint: row.endpoint,
@@ -335,7 +335,7 @@ describe("dispatch board uses the telemetry projection", () => {
 				contextTokens: row.lastContextTokens,
 				phase: row.phase,
 				receipt: row.runRecordId,
-				host: row.hostVerification,
+				hostVerification: row.hostVerification,
 				hops: row.failoverHops,
 				elapsed: row.elapsedMs,
 				usage: row.usage,
@@ -350,7 +350,7 @@ describe("dispatch board uses the telemetry projection", () => {
 				runtimeId: "native",
 				connection: "local",
 				model: "test-model",
-				node: "node-a",
+				host: "host-a",
 				gate: IDENTITY.gate,
 				council: IDENTITY.council,
 				endpoint: IDENTITY.endpoint,
@@ -359,7 +359,7 @@ describe("dispatch board uses the telemetry projection", () => {
 				contextTokens: 9,
 				phase: { wave: 3, stepId: "parser" },
 				receipt: IDENTITY.runId,
-				host: "verified",
+				hostVerification: "verified",
 				hops: 1,
 				elapsed: 1500,
 				// Tokens and cost are the telemetry read model's; without one the board says so (#434 §11.3).
@@ -445,7 +445,7 @@ describe("dispatch board uses the telemetry projection", () => {
 			startedAt: live.generatedAt,
 			elapsedMs: 50,
 			spend: measuredSpend({ input: 12, output: 3 }, 0.12, "catalog"),
-			node: null,
+			host: null,
 		});
 		board.reconcile();
 		deepStrictEqual(projection.snapshot().runs[0]?.spend.totalTokens, {

@@ -101,7 +101,7 @@ export interface FooterDashboardDeps {
 	getContextLedger?: () => ContextLedger;
 	getDispatchRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
-	/** Local node worker limit and its binding input; sampled only while workers are listed. */
+	/** Local host worker limit and its binding input; sampled only while workers are listed. */
 	getLocalCapacity?: () => LocalCapacity | null;
 	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
 	getContextActivity?: () => {
@@ -152,7 +152,7 @@ export interface FooterDashboardRenderState {
 	/** Active extension workspace leave chord, slotted into the bottom bar without adding an extra row. */
 	workspaceLine?: string | null;
 	quota?: QuotaProviders;
-	quotaRoute?: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "node">;
+	quotaRoute?: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "host">;
 	/** What a long silence owes the operator, widest form first; the row shows the first that fits. */
 	silenceNotes?: readonly string[] | null;
 	/** The effective `fleet.permissions.mode` is `deny` (a project that keeps workers off), so no tip teaches dispatch, loops or task boards. */

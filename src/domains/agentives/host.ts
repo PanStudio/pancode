@@ -171,7 +171,7 @@ export function joinSeat(ledger: AgentLedger, collective: string, join: SeatJoin
 		member: join.member,
 		attempt: join.attempt,
 		run: join.run,
-		node: join.node,
+		host: join.host,
 	};
 }
 

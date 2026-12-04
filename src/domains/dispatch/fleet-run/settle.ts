@@ -52,7 +52,7 @@ export async function decideFleetLoop(
 	}
 	const correlation =
 		subject === undefined
-			? { agent: false, connection: false, modelFamily: false, runtime: false, node: false, independent: true }
+			? { agent: false, connection: false, modelFamily: false, runtime: false, host: false, independent: true }
 			: fleetGateCorrelation(subject, decider);
 	const decided = decideReviewGate({
 		group: `${fleetRootId}:${loop.id}`,

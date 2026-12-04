@@ -65,7 +65,7 @@ export function settingsAwareness(
 		connection: value.connection ?? null,
 		model: value.model ?? null,
 		thinkingLevel: value.thinkingLevel,
-		...(value.node ? { node: value.node } : {}),
+		...(value.host ? { host: value.host } : {}),
 	});
 	// Active value, its source, and the saved route a session override hides (DF-7).
 	const sourced = (route: RouteName, value: Record<string, unknown>) => {

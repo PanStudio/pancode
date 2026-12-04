@@ -587,29 +587,29 @@ export function formatDispatchOutput(
 				: form === "compact"
 					? compactAnswer(answerText, receipt.runId, perRunOutputBytes)
 					: truncateUtf8(answerText, perRunOutputBytes, TRUNCATION_MARKER);
-		const sshNode = receipt.node?.kind === "ssh" ? receipt.node : null;
-		const sshNodeLabel =
-			sshNode === null
+		const sshHost = receipt.host?.kind === "ssh" ? receipt.host : null;
+		const sshHostLabel =
+			sshHost === null
 				? null
-				: sshNode.attestedHost !== undefined
-					? `${sshNode.id}(attested=${sshNode.attestedHost})`
-					: sshNode.host !== undefined
-						? `${sshNode.id}(configured=${sshNode.host})`
-						: sshNode.id;
+				: sshHost.attestedHost !== undefined
+					? `${sshHost.id}(attested=${sshHost.attestedHost})`
+					: sshHost.host !== undefined
+						? `${sshHost.id}(configured=${sshHost.host})`
+						: sshHost.id;
 		const rerouteSuffix =
 			receipt.reroutes && receipt.reroutes.length > 0
-				? ` rerouted=${receipt.reroutes.map((hop) => `${hop.fromNode}->${hop.toNode}`).join(",")}`
+				? ` rerouted=${receipt.reroutes.map((hop) => `${hop.fromHost}->${hop.toHost}`).join(",")}`
 				: "";
-		const nodeSuffix =
-			(sshNodeLabel !== null
-				? ` node=${sshNodeLabel}${sshNode?.hostMismatch === true ? ' node_mismatch="attested machine differs from preflight record"' : ""}`
+		const hostSuffix =
+			(sshHostLabel !== null
+				? ` host=${sshHostLabel}${sshHost?.hostMismatch === true ? ' host_mismatch="attested machine differs from preflight record"' : ""}`
 				: "") + rerouteSuffix;
 		return {
 			runId: receipt.runId,
 			outcome,
 			answered: answerText.length > 0,
 			lines: [
-				`- ${stepLabel}${receipt.runId} agent=${receipt.agentId} exit=${receipt.exitCode} connection=${receipt.connectionId} model=${receipt.wireModelId}${nodeSuffix} tokens=${renderFactField(receipt.spend.totalTokens)}${evidenceSuffix}${outcomeSuffix}${noteSuffix}${failure}${provenance}${routingSuffix}${placementSuffix}${uncommittedSuffix}${run.recording ? ` recording_manifest=${JSON.stringify(run.recording.manifestPath)}` : ""}`,
+				`- ${stepLabel}${receipt.runId} agent=${receipt.agentId} exit=${receipt.exitCode} connection=${receipt.connectionId} model=${receipt.wireModelId}${hostSuffix} tokens=${renderFactField(receipt.spend.totalTokens)}${evidenceSuffix}${outcomeSuffix}${noteSuffix}${failure}${provenance}${routingSuffix}${placementSuffix}${uncommittedSuffix}${run.recording ? ` recording_manifest=${JSON.stringify(run.recording.manifestPath)}` : ""}`,
 				`  ${workerTextLabel(trustStatus, view)}`,
 				...output.split("\n").map((line) => `  ${line}`),
 				...workerTextNonEvidenceNotices(view, trustStatus, answerText).map((notice) => `  ${notice}`),
@@ -822,7 +822,7 @@ export function dispatchDetails(
 				runId: receipt.runId,
 				agentId: receipt.agentId,
 				exitCode: receipt.exitCode,
-				...(receipt.node !== undefined ? { node: receipt.node } : {}),
+				...(receipt.host !== undefined ? { host: receipt.host } : {}),
 				...(receipt.reroutes !== undefined && receipt.reroutes.length > 0 ? { reroutes: receipt.reroutes } : {}),
 				...(recording !== undefined ? { recording } : {}),
 				eventCount: summary.count,

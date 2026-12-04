@@ -24,8 +24,8 @@ import type { DispatchReservationRecord } from "./reservation-store.js";
 export { processBirthToken } from "../../core/process-identity.js";
 
 const MAX_CAPACITY_LEASES = 1_000;
-/** `LOCAL_NODE_ID` in transport.ts; imported by value it would pull worker spawning into every admission reader. */
-const LOCAL_NODE_ID = "local";
+/** `LOCAL_HOST_ID` in transport.ts; imported by value it would pull worker spawning into every admission reader. */
+const LOCAL_HOST_ID = "local";
 // Admission waits and lease renewal yield while they wait for the lock, but
 // release, rename, reservation writes and the planners' usage reads still block
 // the event loop, and a blocked process cannot renew. If such a caller could
@@ -50,7 +50,7 @@ export interface CapacityLease {
 	 * the host, including other installed versions, which must keep reading each other's leases.
 	 */
 	assignmentId: string;
-	nodeId: string;
+	hostId: string;
 	/** Canonical inference endpoint; absent when the lease names none. */
 	endpointKey?: string;
 	/** Owner host. */
@@ -86,7 +86,7 @@ export interface MainCacheLaneRecord extends CacheLane {
 }
 export interface CapacityLimits {
 	global: number;
-	nodes: Readonly<Record<string, number>>;
+	hosts: Readonly<Record<string, number>>;
 	endpoints: Readonly<Record<string, number>>;
 }
 export interface CapacityDrain {
@@ -127,24 +127,24 @@ function isLoopbackEndpoint(endpointKey: string): boolean {
 /**
  * On a shared state dir, the global dispatch cap is per host: a lease or held
  * reservation counts toward this host's global cap only when this host took it,
- * including leases targeting a named node. The node `local` is a different
- * machine on every host, so its per-node slots also count only where they were
- * taken. A named node is the same machine from everywhere, so its per-node cap
+ * including leases targeting a named host. The host `local` is a different
+ * machine on every host, so its per-host slots also count only where they were
+ * taken. A named host is the same machine from everywhere, so its per-host cap
  * counts across hosts, and so does a shared provider endpoint. A loopback
  * endpoint is the server on the machine that runs the worker: each host's own
- * for `local`, the node itself for a named node.
+ * for `local`, the host itself for a named host.
  */
 export function countsInGlobalCap(host: string): boolean {
 	return onThisHost(host);
 }
-export function countsOnThisNode(host: string, nodeId: string): boolean {
-	return nodeId !== LOCAL_NODE_ID || onThisHost(host);
+export function countsOnThisHost(host: string, hostId: string): boolean {
+	return hostId !== LOCAL_HOST_ID || onThisHost(host);
 }
-export function countsOnThisEndpoint(host: string, nodeId: string, endpointKey: string): boolean {
-	return nodeId !== LOCAL_NODE_ID || !isLoopbackEndpoint(endpointKey) || onThisHost(host);
+export function countsOnThisEndpoint(host: string, hostId: string, endpointKey: string): boolean {
+	return hostId !== LOCAL_HOST_ID || !isLoopbackEndpoint(endpointKey) || onThisHost(host);
 }
 function leaseOnEndpoint(lease: CapacityLease, endpointKey: string): boolean {
-	return lease.endpointKey === endpointKey && countsOnThisEndpoint(lease.host, lease.nodeId, endpointKey);
+	return lease.endpointKey === endpointKey && countsOnThisEndpoint(lease.host, lease.hostId, endpointKey);
 }
 
 /** Whether the store exists, without creating the state root the way `pancodeStateDir` does; doctor must not. */
@@ -182,7 +182,7 @@ function valid(value: unknown): value is CapacityLease {
 	return (
 		typeof lease.leaseId === "string" &&
 		typeof lease.assignmentId === "string" &&
-		typeof lease.nodeId === "string" &&
+		typeof lease.hostId === "string" &&
 		(lease.endpointKey === undefined || typeof lease.endpointKey === "string") &&
 		typeof lease.host === "string" &&
 		Number.isInteger(lease.ownerPid) &&
@@ -235,7 +235,7 @@ export function validReservationRecord(value: unknown): value is DispatchReserva
 			(member) =>
 				typeof member.memberId === "string" &&
 				Number.isInteger(member.wave) &&
-				typeof member.nodeId === "string" &&
+				typeof member.hostId === "string" &&
 				(member.endpointKey === undefined || typeof member.endpointKey === "string") &&
 				typeof member.costUpperBoundUsd === "number" &&
 				Number.isFinite(member.costUpperBoundUsd) &&
@@ -724,19 +724,19 @@ function heldReservationUsage(
 	transferring?: { ownerId: string; memberId: string },
 ): {
 	global: number;
-	nodes: Record<string, number>;
+	hosts: Record<string, number>;
 	endpoints: Record<string, number>;
-	/** Foreign hosts holding counted reservation slots per node. */
-	foreignNodeHosts: Map<string, Set<string>>;
+	/** Foreign hosts holding counted reservation slots per host. */
+	foreignOwnersByHostId: Map<string, Set<string>>;
 	/** Foreign hosts holding counted reservation slots per endpoint. */
 	foreignEndpointHosts: Map<string, Set<string>>;
 	/** Whether this process owns any counted held global slot. */
 	ownHeld: boolean;
 } {
 	let global = 0;
-	const nodes: Record<string, number> = {};
+	const hosts: Record<string, number> = {};
 	const endpoints: Record<string, number> = {};
-	const foreignNodeHosts = new Map<string, Set<string>>();
+	const foreignOwnersByHostId = new Map<string, Set<string>>();
 	const foreignEndpointHosts = new Map<string, Set<string>>();
 	let ownHeld = false;
 	// Plans take capacity in the order they were reserved (DESIGN 4.5, fleet M8): a member of one plan waits only
@@ -775,7 +775,7 @@ function heldReservationUsage(
 		if (typeof record.host !== "string") throw new Error("dispatch capacity store has invalid reservation records");
 		const host = record.host;
 		const byWave = new Map<number, number>();
-		const byNodeWave = new Map<string, Map<number, number>>();
+		const byHostWave = new Map<string, Map<number, number>>();
 		const byEndpointWave = new Map<string, Map<number, number>>();
 		let transferringWave: number | undefined;
 		if (transferring !== undefined && record.ownerId === transferring.ownerId) {
@@ -791,12 +791,12 @@ function heldReservationUsage(
 		for (const raw of record.members) {
 			if (typeof raw !== "object" || raw === null)
 				throw new Error("dispatch capacity store has invalid reservation records");
-			const member = raw as { status?: unknown; wave?: unknown; nodeId?: unknown; endpointKey?: unknown };
+			const member = raw as { status?: unknown; wave?: unknown; hostId?: unknown; endpointKey?: unknown };
 			if (
 				typeof member.status !== "string" ||
 				!MEMBER_STATUSES.has(member.status) ||
 				!Number.isInteger(member.wave) ||
-				typeof member.nodeId !== "string"
+				typeof member.hostId !== "string"
 			)
 				throw new Error("dispatch capacity store has invalid reservation records");
 			if (member.status !== "held") continue;
@@ -810,37 +810,37 @@ function heldReservationUsage(
 			if (countsInGlobalCap(host)) {
 				byWave.set(wave, (byWave.get(wave) ?? 0) + 1);
 			}
-			if (countsOnThisNode(host, member.nodeId)) {
-				const nodeWaves = byNodeWave.get(member.nodeId) ?? new Map<number, number>();
-				nodeWaves.set(wave, (nodeWaves.get(wave) ?? 0) + 1);
-				byNodeWave.set(member.nodeId, nodeWaves);
+			if (countsOnThisHost(host, member.hostId)) {
+				const hostWaves = byHostWave.get(member.hostId) ?? new Map<number, number>();
+				hostWaves.set(wave, (hostWaves.get(wave) ?? 0) + 1);
+				byHostWave.set(member.hostId, hostWaves);
 			}
-			if (typeof member.endpointKey === "string" && countsOnThisEndpoint(host, member.nodeId, member.endpointKey)) {
+			if (typeof member.endpointKey === "string" && countsOnThisEndpoint(host, member.hostId, member.endpointKey)) {
 				const endpointWaves = byEndpointWave.get(member.endpointKey) ?? new Map<number, number>();
 				endpointWaves.set(wave, (endpointWaves.get(wave) ?? 0) + 1);
 				byEndpointWave.set(member.endpointKey, endpointWaves);
 			}
 		}
 		global += Math.max(0, ...byWave.values());
-		for (const [id, waves] of byNodeWave) {
-			nodes[id] = (nodes[id] ?? 0) + Math.max(0, ...waves.values());
+		for (const [id, waves] of byHostWave) {
+			hosts[id] = (hosts[id] ?? 0) + Math.max(0, ...waves.values());
 			if (!onThisHost(host)) {
-				const hosts = foreignNodeHosts.get(id) ?? new Set<string>();
-				hosts.add(host as string);
-				foreignNodeHosts.set(id, hosts);
+				const ownerHosts = foreignOwnersByHostId.get(id) ?? new Set<string>();
+				ownerHosts.add(host as string);
+				foreignOwnersByHostId.set(id, ownerHosts);
 			}
 		}
 		for (const [key, waves] of byEndpointWave) {
 			endpoints[key] = (endpoints[key] ?? 0) + Math.max(0, ...waves.values());
 			if (!onThisHost(host)) {
-				const hosts = foreignEndpointHosts.get(key) ?? new Set<string>();
-				hosts.add(host as string);
-				foreignEndpointHosts.set(key, hosts);
+				const ownerHosts = foreignEndpointHosts.get(key) ?? new Set<string>();
+				ownerHosts.add(host as string);
+				foreignEndpointHosts.set(key, ownerHosts);
 			}
 		}
 		if (byWave.size > 0 && record.ownerPid === process.pid) ownHeld = true;
 	}
-	return { global, nodes, endpoints, foreignNodeHosts, foreignEndpointHosts, ownHeld };
+	return { global, hosts, endpoints, foreignOwnersByHostId, foreignEndpointHosts, ownHeld };
 }
 
 /**
@@ -921,7 +921,7 @@ export function endpointCapacityRemedy(endpointKey: string, input?: { rosterFloo
 
 function assertCapacity(
 	file: CapacityStateFile,
-	nodeId: string,
+	hostId: string,
 	endpointKey: string | undefined,
 	limits: CapacityLimits,
 	transferring?: { ownerId: string; memberId: string },
@@ -938,14 +938,14 @@ function assertCapacity(
 			`dispatch: admission denied: global capacity reached (${globalUsed}/${limits.global}).${ownsSlots ? " Collect the runs already in flight before dispatching more; re-dispatching with a different agent or options does not free a slot." : ""}`,
 		);
 	}
-	const nodeLimit = limits.nodes[nodeId];
-	if (nodeLimit !== undefined) {
-		if (nodeLimit < 1) throw new Error(`dispatch: admission denied: node '${nodeId}' capacity unavailable`);
-		const onNode = file.leases.filter((lease) => lease.nodeId === nodeId && countsOnThisNode(lease.host, lease.nodeId));
-		const used = onNode.length + (held.nodes[nodeId] ?? 0);
-		if (used >= nodeLimit)
+	const hostLimit = limits.hosts[hostId];
+	if (hostLimit !== undefined) {
+		if (hostLimit < 1) throw new Error(`dispatch: admission denied: host '${hostId}' capacity unavailable`);
+		const onHost = file.leases.filter((lease) => lease.hostId === hostId && countsOnThisHost(lease.host, lease.hostId));
+		const used = onHost.length + (held.hosts[hostId] ?? 0);
+		if (used >= hostLimit)
 			throw new Error(
-				`dispatch: admission denied: node '${nodeId}' capacity reached (${used}/${nodeLimit})${foreignHoldersNote(onNode, held.foreignNodeHosts.get(nodeId))}`,
+				`dispatch: admission denied: host '${hostId}' capacity reached (${used}/${hostLimit})${foreignHoldersNote(onHost, held.foreignOwnersByHostId.get(hostId))}`,
 			);
 	}
 	if (endpointKey !== undefined) {
@@ -969,7 +969,7 @@ function assertCapacity(
 }
 export interface AcquireCapacityLeaseInput {
 	assignmentId: string;
-	nodeId: string;
+	hostId: string;
 	endpointKey?: string;
 	limits: CapacityLimits;
 	nowMs?: number;
@@ -1013,18 +1013,18 @@ export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): Ca
 	if (drain !== null) throw new Error(capacityDrainRefusal("admission", drain));
 	const existing = file.leases.find((lease) => lease.assignmentId === input.assignmentId);
 	if (existing) {
-		if (existing.nodeId !== input.nodeId || existing.endpointKey !== input.endpointKey) {
+		if (existing.hostId !== input.hostId || existing.endpointKey !== input.endpointKey) {
 			const without = { ...file, leases: file.leases.filter((lease) => lease !== existing) };
 			assertCapacity(
 				without,
-				input.nodeId,
+				input.hostId,
 				input.endpointKey,
 				input.limits,
 				existing.reservationOwnerId !== null && existing.reservationMemberId !== null
 					? { ownerId: existing.reservationOwnerId, memberId: existing.reservationMemberId }
 					: undefined,
 			);
-			existing.nodeId = input.nodeId;
+			existing.hostId = input.hostId;
 			if (input.endpointKey === undefined) delete existing.endpointKey;
 			else existing.endpointKey = input.endpointKey;
 		}
@@ -1033,14 +1033,14 @@ export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): Ca
 		return clone(existing);
 	}
 	input.onAcquiredUnderLock?.(file);
-	assertCapacity(file, input.nodeId, input.endpointKey, input.limits, input.reservation);
+	assertCapacity(file, input.hostId, input.endpointKey, input.limits, input.reservation);
 	const token = input.processBirthToken ?? processBirthToken(input.ownerPid ?? process.pid);
 	if (!token) throw new Error("dispatch: cannot establish process birth token");
 	const renewal = leaseRenewal(nowMs, input.ttlMs ?? LEASE_TTL_MS);
 	const lease: CapacityLease = {
 		leaseId: `lease-${nowMs.toString(36)}-${randomBytes(6).toString("hex")}`,
 		assignmentId: input.assignmentId,
-		nodeId: input.nodeId,
+		hostId: input.hostId,
 		...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
 		host: hostname(),
 		ownerPid: input.ownerPid ?? process.pid,
@@ -1158,7 +1158,7 @@ export function capacityDrain(nowMs = Date.now()): CapacityDrain | null {
 /** Synchronous usage read for admission planners whose host API cannot yield. */
 export function capacityLeaseUsage(options?: { nowMs?: number; probe?: LeaseOwnerProbe }): {
 	global: number;
-	nodes: Readonly<Record<string, number>>;
+	hosts: Readonly<Record<string, number>>;
 	endpoints: Readonly<Record<string, number>>;
 	endpointHolders: Readonly<Record<string, EndpointCapacityHolders>>;
 } {
@@ -1184,7 +1184,7 @@ export function capacityLeaseUsageUnsafe(options?: {
 	if (before !== file.leases.length) writeCapacityStateUnsafe(file);
 	const leases = file.leases;
 	let global = 0;
-	const nodes: Record<string, number> = {};
+	const hosts: Record<string, number> = {};
 	const foreground = foregroundStreamUsage();
 	const endpoints: Record<string, number> = { ...foreground };
 	const endpointHolders: Record<string, EndpointCapacityHolders> = Object.fromEntries(
@@ -1195,16 +1195,16 @@ export function capacityLeaseUsageUnsafe(options?: {
 	);
 	for (const lease of leases) {
 		if (countsInGlobalCap(lease.host)) global += 1;
-		if (countsOnThisNode(lease.host, lease.nodeId)) {
-			nodes[lease.nodeId] = (nodes[lease.nodeId] ?? 0) + 1;
+		if (countsOnThisHost(lease.host, lease.hostId)) {
+			hosts[lease.hostId] = (hosts[lease.hostId] ?? 0) + 1;
 		}
-		if (lease.endpointKey !== undefined && countsOnThisEndpoint(lease.host, lease.nodeId, lease.endpointKey)) {
+		if (lease.endpointKey !== undefined && countsOnThisEndpoint(lease.host, lease.hostId, lease.endpointKey)) {
 			endpoints[lease.endpointKey] = (endpoints[lease.endpointKey] ?? 0) + 1;
 			const holders = endpointHolders[lease.endpointKey] ?? { leases: 0, reservations: 0, foregroundStreams: 0 };
 			endpointHolders[lease.endpointKey] = { ...holders, leases: holders.leases + 1 };
 		}
 	}
-	return { global, nodes, endpoints, endpointHolders };
+	return { global, hosts, endpoints, endpointHolders };
 }
 
 /** Coherent current endpoint occupancy, including held reservation waves.
@@ -1226,36 +1226,36 @@ export function endpointCapacityUsage(): Readonly<Record<string, number>> {
 }
 
 /**
- * Per-node lease counts for display and for advisory placement spreading. Every
- * read takes the admission state lock, so a render loop or a multi-node
+ * Per-host lease counts for display and for advisory placement spreading. Every
+ * read takes the admission state lock, so a render loop or a multi-host
  * placement pass is coalesced into one read per tick. Admission never consults
  * this reader: it compares capacity under the lock it already holds.
  */
-export function createNodeLeaseUsageReader(options: {
+export function createHostLeaseUsageReader(options: {
 	now: () => number;
 	cacheMs?: number;
 	onError?: (error: unknown) => void;
-}): (nodeId: string) => number {
+}): (hostId: string) => number {
 	const cacheMs = options.cacheMs ?? 200;
-	let cache: { atMs: number; nodes: Readonly<Record<string, number>> } | null = null;
-	return (nodeId) => {
+	let cache: { atMs: number; hosts: Readonly<Record<string, number>> } | null = null;
+	return (hostId) => {
 		const atMs = options.now();
 		if (cache === null || atMs - cache.atMs >= cacheMs) {
 			try {
-				cache = { atMs, nodes: capacityLeaseUsage().nodes };
+				cache = { atMs, hosts: capacityLeaseUsage().hosts };
 			} catch (error) {
 				options.onError?.(error);
-				cache = { atMs, nodes: {} };
+				cache = { atMs, hosts: {} };
 			}
 		}
-		return cache.nodes[nodeId] ?? 0;
+		return cache.hosts[hostId] ?? 0;
 	};
 }
 /**
  * Drop every lease whose owner is exactly `owner` ({host, pid, birth}). Leases
  * from another host are reclaimed by `reclaim` only after a long grace, so a
- * node that died with a lease held pins its slots until then; `pancode session terminate
- * --force` calls this once that node's session heartbeat is stale (#439).
+ * host that died with a lease held pins its slots until then; `pancode session terminate
+ * --force` calls this once that host's session heartbeat is stale (#439).
  */
 export function releaseCapacityLeasesOwnedBy(owner: {
 	host: string;

@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
 import type { SchedulingContract } from "../scheduling/contract.js";
-import { sessionFleetNode } from "./fleet-placement-preference.js";
-import { fleetNodeSandboxSummary, fleetPreflightVerdict, readFleetPreflightRecords } from "./fleet-preflight.js";
+import { sessionFleetHost } from "./fleet-placement-preference.js";
+import { fleetHostSandboxSummary, fleetPreflightVerdict, readFleetPreflightRecords } from "./fleet-preflight.js";
 
 /** Stable observations keep worker activity and ticking ages out of the cached system prompt. */
 export function renderFleetInventory(
@@ -12,8 +12,8 @@ export function renderFleetInventory(
 	cwd: string,
 	sessionId: string,
 ): string {
-	const nodes = settings?.fleet.nodes ?? [];
-	if (nodes.length === 0) return "";
+	const hosts = settings?.fleet.hosts ?? [];
+	if (hosts.length === 0) return "";
 	const records = readFleetPreflightRecords();
 	const short = (value: string) =>
 		[...value]
@@ -22,23 +22,23 @@ export function renderFleetInventory(
 			.slice(0, 100);
 	const rows = [
 		"# Worker fleet observations",
-		`Placement: session=${sessionFleetNode(sessionId) ?? "unset"}; standing=${settings?.fleet.defaultNode ?? "unset"}; unpinned default=local.`,
+		`Placement: session=${sessionFleetHost(sessionId) ?? "unset"}; standing=${settings?.fleet.defaultHost ?? "unset"}; unpinned default=local.`,
 		`local: configured capacity=${settings?.fleet.concurrency ?? "unknown"}.`,
 	];
-	for (const node of nodes.slice(0, 8)) {
-		const record = records.find((item) => item.nodeId === node.id && item.projectRoot === cwd);
-		const verdict = fleetPreflightVerdict(node, cwd, records);
-		const snapshot = scheduling?.fleet?.get(node.id);
+	for (const host of hosts.slice(0, 8)) {
+		const record = records.find((item) => item.hostId === host.id && item.projectRoot === cwd);
+		const verdict = fleetPreflightVerdict(host, cwd, records);
+		const snapshot = scheduling?.fleet?.get(host.id);
 		const resources = record?.resources;
 		rows.push(
-			`${short(node.id)}: SSH ${short(node.host)}; readiness=${snapshot?.state === "offline" ? "offline" : verdict.ok ? "ready for this project" : record ? "needs attention" : "not checked"}; checkedAt=${short(record?.checkedAt ?? "never")}; capacity=${node.maxWorkers}; declared labels=${(node.labels ?? []).slice(0, 6).map(short).join(",") || "none"}; observed CPU=${resources?.cpuCount ?? "unknown"}, RAM bytes=${resources?.totalMemoryBytes ?? "unknown"}, GPUs=${resources?.gpuCount ?? "unknown"}, VRAM bytes=${resources?.vramBytes ?? "unknown"}; OS ${short(fleetNodeSandboxSummary(record?.sandbox ?? null))}; project=${record?.project?.kind ?? "unverified"}.`,
+			`${short(host.id)}: SSH ${short(host.host)}; readiness=${snapshot?.state === "offline" ? "offline" : verdict.ok ? "ready for this project" : record ? "needs attention" : "not checked"}; checkedAt=${short(record?.checkedAt ?? "never")}; capacity=${host.maxWorkers}; declared labels=${(host.labels ?? []).slice(0, 6).map(short).join(",") || "none"}; observed CPU=${resources?.cpuCount ?? "unknown"}, RAM bytes=${resources?.totalMemoryBytes ?? "unknown"}, GPUs=${resources?.gpuCount ?? "unknown"}, VRAM bytes=${resources?.vramBytes ?? "unknown"}; OS ${short(fleetHostSandboxSummary(record?.sandbox ?? null))}; project=${record?.project?.kind ?? "unverified"}.`,
 		);
 		for (const connection of (record?.connections ?? []).slice(0, 2))
 			rows.push(
 				`  connection=${short(connection.connectionId)}: network=${connection.reachable}; listing access=${connection.authentication ?? "unknown"}; catalog model=${connection.modelAvailable}; runtime=${connection.runtimeCompatible}; observed=${short(connection.probedAt)}.`,
 			);
 	}
-	if (nodes.length > 8) rows.push(`${nodes.length - 8} more nodes omitted; fleet nodes list shows all.`);
+	if (hosts.length > 8) rows.push(`${hosts.length - 8} more hosts omitted; fleet hosts list shows all.`);
 	rows.push(
 		"Delegated ACP peers are separate helpers, not SSH capacity or evidence of access to these files. Catalog presence does not prove generation support or model residency. Resource observations and checks may be stale.",
 	);

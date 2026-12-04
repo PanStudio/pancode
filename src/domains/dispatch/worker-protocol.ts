@@ -26,7 +26,7 @@ import {
 	type WorkerAttestation,
 } from "../../lib/worker-wire/protocol.js";
 
-/** Route and node identity the orchestrator approved before the spawn. */
+/** Route and host identity the orchestrator approved before the spawn. */
 export interface ApprovedWorkerIdentity {
 	specVersion: number;
 	settingsFingerprint: string;
@@ -134,10 +134,10 @@ function workerSpecDigestOf(spec: unknown): string {
 
 /**
  * A control write that could not reach the worker. Reported as a typed channel
- * failure so failure classification routes it to the node dimension instead of
+ * failure so failure classification routes it to the host dimension instead of
  * blaming the connection or the model.
  */
-/** The stdin write that failed. A lost `hook_result` is answered by the worker's own hook policy, not by the node. */
+/** The stdin write that failed. A lost `hook_result` is answered by the worker's own hook policy, not by the host. */
 export type WorkerChannelOperation =
 	| "steer"
 	| "permission_decision"
@@ -150,7 +150,7 @@ export type WorkerChannelOperation =
 	| "ssh_link";
 
 export class WorkerChannelFailure extends Error {
-	readonly failureClass = "node-channel" as const;
+	readonly failureClass = "host-channel" as const;
 	readonly operation: WorkerChannelOperation;
 	constructor(operation: WorkerChannelOperation, detail: string) {
 		super(`worker control channel failure during ${operation}: ${detail}`);

@@ -114,7 +114,7 @@ and launchers, and rebuilds incomplete source checkouts. Unknown settings keys
 and model IDs are changed only after confirmation: a terminal asks, and
 --fix --yes applies them without asking; sign-ins still require the operator.
 Plain doctor reports the proposed repairs and running builds that need a restart.
---fix also records the fleet preflight, which is what admits an SSH node to
+--fix also records the fleet preflight, which is what admits an SSH host to
 dispatch for the current project root; plain doctor only reports it.
 --fix also prunes the sandbox cache to safety.sandboxCacheMaxGiB, least recently
 used tool directory first, unless a running session may use it.
@@ -630,6 +630,11 @@ function formatUnknownKeyEntry(entry: UnknownSettingsKeyEntry): string {
 	return entry.suggestedKey !== undefined ? `${base} -> ${entry.suggestedKey}` : base;
 }
 
+function formatBlockedRenameEntry(entry: UnknownSettingsKeyEntry): string {
+	const base = entry.line !== undefined ? `${entry.path} (line ${entry.line})` : entry.path;
+	return entry.blockedRenameTo !== undefined ? `${base} -> ${entry.blockedRenameTo}` : base;
+}
+
 async function repairUnknownKeysInFile(
 	name: string,
 	listed: { file: string; keys: UnknownSettingsKeyEntry[] },
@@ -637,8 +642,22 @@ async function repairUnknownKeysInFile(
 	apply: (paths: ReadonlySet<string>) => UnknownSettingsKeyRepairResult,
 ): Promise<DoctorFinding[]> {
 	if (listed.keys.length === 0) return [];
-	const toRename = listed.keys.filter((entry) => entry.suggestedKey !== undefined);
-	const toRemove = listed.keys.filter((entry) => entry.suggestedKey === undefined);
+	const blocked = listed.keys.filter((entry) => entry.blockedRenameTo !== undefined);
+	const actionable = listed.keys.filter((entry) => entry.blockedRenameTo === undefined);
+	const blockedFindings: DoctorFinding[] =
+		blocked.length > 0
+			? [
+					{
+						ok: true,
+						level: "warn",
+						name: `${name} skipped`,
+						detail: `could not safely rename ${blocked.map(formatBlockedRenameEntry).join(", ")} in ${listed.file} (destination already exists or cannot be edited safely); leaving both values alone; edit the file directly`,
+					},
+				]
+			: [];
+	if (actionable.length === 0) return blockedFindings;
+	const toRename = actionable.filter((entry) => entry.suggestedKey !== undefined);
+	const toRemove = actionable.filter((entry) => entry.suggestedKey === undefined);
 	const renameSummary = toRename.map(formatUnknownKeyEntry).join(", ");
 	const removeSummary = toRemove.map(formatUnknownKeyEntry).join(", ");
 	const actionPhrase =
@@ -655,13 +674,14 @@ async function repairUnknownKeysInFile(
 				name,
 				detail: `confirmation required to ${actionPhrase}; run \`pancode doctor --fix --yes\``,
 			},
+			...blockedFindings,
 		];
 	}
 	const question = `${actionPhrase.charAt(0).toUpperCase()}${actionPhrase.slice(1)}?`;
 	if (!(await confirm(question))) {
-		return [];
+		return blockedFindings;
 	}
-	const result = apply(new Set(listed.keys.map((entry) => entry.path)));
+	const result = apply(new Set(actionable.map((entry) => entry.path)));
 	const out: DoctorFinding[] = [];
 	const renamed = result.renamed ?? [];
 	if (renamed.length > 0) {
@@ -696,7 +716,7 @@ async function repairUnknownKeysInFile(
 			detail: result.trustNotice,
 		});
 	}
-	return out;
+	return [...out, ...blockedFindings];
 }
 
 async function repairUnknownKeysForDoctor(
@@ -776,8 +796,8 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// state to inspect before PanCode has ever written anything. On a home PanCode has
 	// never touched, doctor keeps its promise to create nothing.
 	const interopChecks = untouched ? [] : await runDoctorInteropChecks();
-	// Fleet preflight probes each configured node over SSH and persists the
-	// per-node eligibility verdicts dispatch placement enforces.
+	// Fleet preflight probes each configured host over SSH and persists the
+	// per-host eligibility verdicts dispatch placement enforces.
 	const fleetChecks = untouched ? [] : await runDoctorFleetChecks(workspaceRoot, { fix });
 	// The harness sweep reads the workspace's recipes, skills and local settings
 	// and the catalog they bind against; it creates nothing, but discovery

@@ -61,7 +61,7 @@ const Author = Type.Object(
 		principal: Type.Enum(LEDGER_PRINCIPALS),
 		member: Type.Optional(SeatId),
 		run: Type.Optional(Text(128)),
-		node: Type.Optional(Text(128)),
+		host: Type.Optional(Text(128)),
 	},
 	Strict,
 );
@@ -190,7 +190,7 @@ const HOST_BODIES = {
 		agent: Text(200),
 		role: Text(64),
 		run: Text(128),
-		node: Text(128),
+		host: Text(128),
 		route: Type.Object({ connection: Text(200), model: Text(200) }, Strict),
 		capabilities: Type.Object(
 			{

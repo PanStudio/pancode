@@ -20,8 +20,8 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import {
 	classifyFailure,
 	honestWorkerSpecSkewText,
+	hostComponentRemedy,
 	isContextOverflowFailure,
-	nodeComponentRemedy,
 } from "./failure-classification.js";
 import { cleanupFleetChangeReturn } from "./fleet-change-return.js";
 import type { RunVerdict } from "./grading.js";
@@ -96,20 +96,20 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		attempt.outcomeCode,
 		attempt.providerErrorMessage,
 	);
-	// A released node's skew refusal asks for a re-dispatch that earns the
+	// A released host's skew refusal asks for a re-dispatch that earns the
 	// same refusal; the receipt reports the build skew instead.
 	let receiptResult =
-		failureClass === "node-version" && typeof result.stderrTail === "string"
+		failureClass === "host-version" && typeof result.stderrTail === "string"
 			? { ...result, stderrTail: honestWorkerSpecSkewText(result.stderrTail) }
 			: result;
-	// A node worker missing an SDK component names the install for its own
+	// A host worker missing an SDK component names the install for its own
 	// machine; the operator runs the client command that installs it there.
 	if (failureClass === "deterministic-task" && placed.kind !== "local") {
 		if (attempt.failureMessage !== undefined)
-			attempt.failureMessage = nodeComponentRemedy(attempt.failureMessage, placed.id);
-		if (settling.finalDetail !== null) settling.finalDetail = nodeComponentRemedy(settling.finalDetail, placed.id);
+			attempt.failureMessage = hostComponentRemedy(attempt.failureMessage, placed.id);
+		if (settling.finalDetail !== null) settling.finalDetail = hostComponentRemedy(settling.finalDetail, placed.id);
 		if (typeof receiptResult.stderrTail === "string")
-			receiptResult = { ...receiptResult, stderrTail: nodeComponentRemedy(receiptResult.stderrTail, placed.id) };
+			receiptResult = { ...receiptResult, stderrTail: hostComponentRemedy(receiptResult.stderrTail, placed.id) };
 	}
 	const receiptDraft = buildReceiptDraft(
 		receiptResult,
@@ -154,7 +154,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		receiptDraft.refusedPackageChecks = settling.refusedPackageChecks;
 	}
 	if (remoteReturn && worktreeReceipt) {
-		// The remote commit's byproducts stay on the node, so the local commit never saw them.
+		// The remote commit's byproducts stay on the host, so the local commit never saw them.
 		const remoteLeft = attempt.remoteImport?.leftUncommitted;
 		const localLeft = worktreeReceipt.leftUncommitted;
 		worktreeReceipt = {
@@ -372,7 +372,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		failureClass,
 	);
 	attempt.connectionOutcomeRecorded = true;
-	rt.heartbeat.recordNodeChannelOutcome(activeRun, settling.finalOutcome, failureClass, settling.finalDetail);
+	rt.heartbeat.recordHostChannelOutcome(activeRun, settling.finalOutcome, failureClass, settling.finalDetail);
 	if (result.remoteCleanupIncomplete === true) activeRun.remoteCleanupIncomplete = true;
 	rt.runs.accumulateFinalizedTotals(receipt);
 	// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.

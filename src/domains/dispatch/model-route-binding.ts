@@ -35,7 +35,7 @@ function unsupported(reason: string): string {
 
 interface IsolationFacts {
 	connection: Pick<ResolvedConnection, "connection" | "runtime" | "wireModelId">;
-	/** Null or a local node. */
+	/** Null or a local host. */
 	localPlacement: boolean;
 	/** The backend the run's sandbox placement resolved, and why its seccomp baseline or network namespace is missing, if either is. */
 	sandbox?: { backend: "bwrap" | "seatbelt" | "none"; degraded?: string; networkIsolation?: string };
@@ -62,7 +62,7 @@ export function workerIsolationRefusal(facts: IsolationFacts): string | null {
 	if (runtime.kind === "sdk") return unsupported(`${runtime.id} is an SDK runtime that holds its own credential`);
 	if (runtime.kind !== "http") return unsupported(`${runtime.id} is a CLI peer that owns its process and login`);
 	if (!facts.localPlacement)
-		return unsupported("this worker is placed on a fleet node, and only workers on this host are routed");
+		return unsupported("this worker is placed on a fleet host, and only workers on this host are routed");
 	if (facts.sandbox !== undefined && facts.sandbox.backend !== "bwrap")
 		return unsupported(
 			`${SETTING} runs the worker under bwrap, and this launch has none (safety.sandbox is off or no backend is available)`,

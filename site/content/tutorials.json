@@ -212,7 +212,7 @@
   {
     "slug": "work-from-a-laptop-with-remote-workers",
     "title": "Work from a laptop with remote workers",
-    "description": "Coordinate workers on other machines over SSH from your laptop, once each node has the same PanCode version and the project at the same path.",
+    "description": "Coordinate workers on other machines over SSH from your laptop, once each host has the same PanCode version and the project at the same path.",
     "category": "Workers and fleets",
     "time": "11 min",
     "author": "Anthony Kougkas",

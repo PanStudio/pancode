@@ -363,7 +363,7 @@ memory and compaction need PanCode's own loop, and shadow, read-only,
 verification and artifact-write recipes need guarantees or tools that never
 reach `agy`'s loop, so each is refused before `agy` starts with a message naming
 a native route. The connection cannot be the fleet default, which would take
-every unbound agent, and a profile pinning a fleet node is refused, because
+every unbound agent, and a profile pinning a fleet host is refused, because
 `agy` runs on this machine under its owner's sign-in. An agent that the
 `antigravity` entry's `roles` lists while `fleet.agentProfiles` binds it
 elsewhere is refused naming both bindings. `/run antigravity <task>` needs the

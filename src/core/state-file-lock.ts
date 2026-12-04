@@ -454,7 +454,7 @@ function lockFilesUnder(root: string, depth: number): string[] {
 /**
  * Remove every `*.lock` under `root` (two directory levels deep) whose recorded
  * owner is exactly `owner`. `tryAcquire` never adjudicates a foreign host, so
- * a lock left by a dead owner on another node blocks forever; this is the
+ * a lock left by a dead owner on another host blocks forever; this is the
  * release `pancode session terminate --force` runs once that owner's session
  * heartbeat is stale (#439). A record without a host or birth token is never
  * matched: only the full triple identifies the dead process.

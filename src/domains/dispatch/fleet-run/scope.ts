@@ -34,10 +34,10 @@ export function assertApprovedStepRoute(
 	if (
 		resolution.connectionId !== approved.connectionId ||
 		resolution.wireModelId !== approved.wireModelId ||
-		resolution.node.id !== approved.nodeId
+		resolution.host.id !== approved.hostId
 	) {
 		throw new Error(
-			`fleet step '${stepId}' route drifted from the approved card (approved=${approved.connectionId}/${approved.wireModelId}@${approved.nodeId} current=${resolution.connectionId}/${resolution.wireModelId}@${resolution.node.id})`,
+			`fleet step '${stepId}' route drifted from the approved card (approved=${approved.connectionId}/${approved.wireModelId}@${approved.hostId} current=${resolution.connectionId}/${resolution.wireModelId}@${resolution.host.id})`,
 		);
 	}
 }

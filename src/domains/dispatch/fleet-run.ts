@@ -86,7 +86,7 @@ function preflightAgentStep(
 	const resolution = input.dispatch.preview?.(request);
 	if (!resolution) throw new Error(`fleet preflight cannot resolve step '${step.id}'`);
 	assertApprovedStepRoute(input.approvedRoutes, step.id, resolution);
-	return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, nodeId: resolution.node.id };
+	return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, hostId: resolution.host.id };
 }
 
 /** The first builder in plan order owns the whole change, even if a later repair wrote a better report. */
@@ -128,7 +128,7 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 		...(input.settings?.fleet?.worktrees !== undefined
 			? { worktreeRootSetting: input.settings.fleet.worktrees.root }
 			: {}),
-		remoteEligible: (input.settings?.fleet?.nodes?.length ?? 0) > 0,
+		remoteEligible: (input.settings?.fleet?.hosts?.length ?? 0) > 0,
 		onNotice: (text, kind) => input.onNotice?.(text, kind),
 	});
 	const keptRun = { runId: worktree.runId, recordWritten: false, commitMessage: `fleet ${input.playbookName}` };

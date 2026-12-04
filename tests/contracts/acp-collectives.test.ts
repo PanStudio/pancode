@@ -75,7 +75,7 @@ function sampleCollective(): AcpCollectivesScopedSource {
 					agent: "worker-a",
 					role: "worker",
 					run: "run-1",
-					node: "local",
+					host: "local",
 					route: { connection: "openai", model: "gpt-5" },
 					capabilities: {
 						hostFacts: true,

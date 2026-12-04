@@ -34,7 +34,7 @@ export interface FleetTaskWorktreeInput {
 	resumeWorktree?: string;
 	/** `fleet.worktrees.root`; absent reads as `disk`. */
 	worktreeRootSetting?: WorktreeRootSetting;
-	/** True when fleet nodes are configured, as dispatch decides it for one task worktree. */
+	/** True when fleet hosts are configured, as dispatch decides it for one task worktree. */
 	remoteEligible: boolean;
 	onNotice?: (text: string, kind?: "progress") => void;
 }

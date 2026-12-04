@@ -29,7 +29,7 @@ export const TraceIdentity = Type.Object(
 		connectionId: text,
 		model: text,
 		runtimeId: text,
-		node: optionalText,
+		host: optionalText,
 		status: text,
 		outcome: optionalText,
 		startedAt: text,

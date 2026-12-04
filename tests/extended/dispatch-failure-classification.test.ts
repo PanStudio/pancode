@@ -13,7 +13,7 @@ import {
 	affectsConnectionBreaker,
 	classifyFailure,
 	decideRetry,
-	nodeComponentRemedy,
+	hostComponentRemedy,
 } from "../../src/domains/dispatch/failure-classification.js";
 import { grade } from "../../src/domains/dispatch/grading.js";
 import { OBLIGATION_RETRY_LIMIT, resolveObligation, resolveRunRole } from "../../src/domains/dispatch/obligation.js";
@@ -325,7 +325,7 @@ describe("dispatch failure classification", () => {
 		}
 	});
 
-	it("does not retry a missing runtime SDK component and names the node-side install", () => {
+	it("does not retry a missing runtime SDK component and names the host-side install", () => {
 		const message =
 			"The copilot-sdk runtime needs @github/copilot-sdk@1.0.26. Run: pancode programs install copilot-sdk. This installs a separate component at /home/u/.local/share/pancode/components/copilot-sdk/1.0.26; it does not change PanCode's installation.";
 		const failureClass = classifyTail(`[worker] agent ended with stopReason=error: ${message}`);
@@ -333,8 +333,8 @@ describe("dispatch failure classification", () => {
 		strictEqual(decideRetry(failureClass, 0, 2).retry, false);
 		strictEqual(affectsConnectionBreaker(failureClass), false);
 		match(
-			nodeComponentRemedy(message, "loop"),
-			/^The copilot-sdk runtime needs \S+\. Install it on node 'loop' from this client: pancode fleet nodes programs install loop copilot-sdk --yes\. This installs a separate component at \/home\/u\/\S+ on that node;/,
+			hostComponentRemedy(message, "loop"),
+			/^The copilot-sdk runtime needs \S+\. Install it on host 'loop' from this client: pancode fleet hosts programs install loop copilot-sdk --yes\. This installs a separate component at \/home\/u\/\S+ on that host;/,
 		);
 	});
 
@@ -357,7 +357,7 @@ describe("dispatch failure classification", () => {
 			'[worker] agent ended with stopReason=error: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
 		);
 		strictEqual(overloaded, "connection-transient", "overloaded_error");
-		strictEqual(decideRetry(overloaded, 0, 2).excludedRouteParts.includes("node"), false);
+		strictEqual(decideRetry(overloaded, 0, 2).excludedRouteParts.includes("host"), false);
 	});
 
 	it("treats bare 500s and connection failures as target-transient", () => {

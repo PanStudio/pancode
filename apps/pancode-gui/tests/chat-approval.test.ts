@@ -395,7 +395,7 @@ test("five events about one run fold into one row that carries every reported va
 			runId: "r1",
 			agentId: "reviewer",
 			taskPreview: "Check the diff",
-			node: "blade",
+			host: "blade",
 			attempt: 1,
 		}),
 		fact("fleet.started", { runId: "r1", agentId: "reviewer" }),
@@ -416,7 +416,7 @@ test("five events about one run fold into one row that carries every reported va
 	assert.equal(run.state, "done");
 	assert.equal(run.agentId, "reviewer");
 	assert.equal(run.taskPreview, "Check the diff");
-	assert.equal(run.node, "blade");
+	assert.equal(run.host, "blade");
 	assert.equal(run.attempt, 1);
 	assert.equal(run.progressCount, 7);
 	assert.equal(run.progressTruncated, true);
@@ -443,7 +443,7 @@ test("progress is a working run, not a phase of its own, and a failure carries i
 	const runs = foldFleetRuns([
 		fact("fleet.started", { runId: "r1", agentId: "builder" }),
 		fact("fleet.progress", { runId: "r1", agentId: "builder", progressCount: 2, truncated: false }),
-		fact("fleet.enqueued", { runId: "r2", agentId: "judge", taskPreview: null, node: null, attempt: null }),
+		fact("fleet.enqueued", { runId: "r2", agentId: "judge", taskPreview: null, host: null, attempt: null }),
 		fact("fleet.failed", { runId: "r3", agentId: "worker", outcome: null, reason: "spawn refused", durationMs: 12 }),
 	]);
 	assert.deepEqual(
@@ -520,8 +520,8 @@ test("the feed is checked against the server's live runs without inventing what 
 	const runs = reconcileRuns(
 		folded,
 		[
-			{ runId: "both", agentId: "builder", state: "active", node: null },
-			{ runId: "server-only", agentId: "scout", state: "queued", node: "blade" },
+			{ runId: "both", agentId: "builder", state: "active", host: null },
+			{ runId: "server-only", agentId: "scout", state: "queued", host: "blade" },
 		],
 		later,
 	);
@@ -535,7 +535,7 @@ test("the feed is checked against the server's live runs without inventing what 
 	assert.ok(lost && isLiveRun(lost));
 	assert.equal(lost.state, "queued");
 	assert.equal(lost.agentId, "scout");
-	assert.equal(lost.node, "blade");
+	assert.equal(lost.host, "blade");
 	assert.equal(lost.taskPreview, null);
 	const ended = byId.get("feed-only");
 	assert.ok(ended && !isLiveRun(ended));
@@ -555,7 +555,7 @@ test("the cap drops the oldest settled run first and never a live one", () => {
 	const items: FleetItemLike[] = [];
 	for (let index = 0; index < FLEET_RUN_CAP + 4; index += 1) {
 		const runId = `r${index}`;
-		items.push(fact("fleet.enqueued", { runId, agentId: "a", taskPreview: null, node: null, attempt: null }));
+		items.push(fact("fleet.enqueued", { runId, agentId: "a", taskPreview: null, host: null, attempt: null }));
 		// The first six settle; everything after stays live.
 		if (index < 6)
 			items.push(fact("fleet.completed", { runId, agentId: "a", outcome: "succeeded", durationMs: 1, tokenCount: 1 }));
@@ -700,8 +700,8 @@ const PLAN_FACTS = {
 			agent: "builder",
 			task: "Write the report",
 			role: "builder",
-			node: "lab-box",
-			nodeKind: "ssh" as const,
+			host: "lab-box",
+			hostKind: "ssh" as const,
 			worktree: true as const,
 			apply: "merge" as const,
 			dependencies: ["survey"],

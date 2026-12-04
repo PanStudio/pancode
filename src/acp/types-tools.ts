@@ -26,8 +26,8 @@ export interface AcpDispatchPlanMeta {
 		position?: number;
 		connection?: string;
 		model?: string;
-		node?: string;
-		nodeKind?: "local" | "ssh";
+		host?: string;
+		hostKind?: "local" | "ssh";
 		worktree?: true;
 		apply?: "merge" | "preserve";
 		stepId?: string;
@@ -118,8 +118,8 @@ export const AcpDispatchPlanFactsSchema = Type.Object(
 					position: Type.Optional(Type.Integer({ minimum: 0 })),
 					connection: Type.Optional(wirePermissionPlanField),
 					model: Type.Optional(wirePermissionPlanField),
-					node: Type.Optional(wirePermissionPlanField),
-					nodeKind: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("ssh")])),
+					host: Type.Optional(wirePermissionPlanField),
+					hostKind: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("ssh")])),
 					worktree: Type.Optional(Type.Literal(true)),
 					apply: Type.Optional(Type.Union([Type.Literal("merge"), Type.Literal("preserve")])),
 					stepId: Type.Optional(wirePermissionPlanField),

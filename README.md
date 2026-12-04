@@ -115,7 +115,7 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   runtime, settings and sessions, with background login services and native
   launchers on Linux, macOS (`~/Applications/PanCode.app`) and Windows. [Commands and modes](docs/guide/commands-and-modes.md) · [Desktop](docs/guide/gui.md)
 - **Panos and fleets of workers.** Panos dispatches bounded workers on this
-  machine or on SSH nodes you have verified, and `pancode fleet run` runs a
+  machine or on SSH hosts you have verified, and `pancode fleet run` runs a
   saved playbook as a fleet. [Fleet dispatch](docs/guide/fleet-dispatch.md)
 - **Routing across any provider.** `pancode configure` connects local servers,
   lab model routers, cloud API keys and subscriptions such as ChatGPT, Claude and

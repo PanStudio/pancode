@@ -136,7 +136,7 @@ export interface AutonomyMappingOptions {
 	executeRecognized?: boolean;
 	/**
 	 * Dispatch-class calls only: true when the call is a plan-scale dispatch
-	 * (multi-task fan-out, compete topology, remote node placement, or winner
+	 * (multi-task fan-out, compete topology, remote host placement, or winner
 	 * application). Default routes these through ONE plan approval;
 	 * approving the parked call approves the whole plan. Yolo skips the
 	 * stop (the dispatch tool logs the plan into the receipt chain instead).

@@ -10,7 +10,7 @@ import { joinAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
 	DEFAULT_ACP_STALL_TIMEOUT_MS,
-	LOCAL_RUN_NODE,
+	LOCAL_RUN_HOST,
 	rootOriginFields,
 	routeMoveFields,
 	runProvenanceFields,
@@ -84,7 +84,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			toolSignature: lifecycle.toolSignature,
 		});
 		if (req.record === true)
-			runRegistryRef.update(envelope.id, { recording: recordingJournal.start(envelope.id, LOCAL_RUN_NODE) });
+			runRegistryRef.update(envelope.id, { recording: recordingJournal.start(envelope.id, LOCAL_RUN_HOST) });
 		delegation.runIdForPermissionAudit = envelope.id;
 		lineage = rt.control.lineageFor(req, envelope.id);
 		const queuedAs = rt.capacity.adoptLaunchLease(req, launch, lineage);
@@ -97,7 +97,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 				role: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0),
 				run: envelope.id,
 				...(queuedAs === envelope.id ? {} : { alias: queuedAs }),
-				node: LOCAL_RUN_NODE.id,
+				host: LOCAL_RUN_HOST.id,
 				route: { connection: connectionId, model: wireModelId },
 				capabilities: acp.capabilities?.() ?? acpDelegationCapabilities(lifecycle.agentConfig),
 			});
@@ -109,7 +109,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			heartbeatAt: rt.heartbeat.heartbeatIso(acp.heartbeatAt),
 			lineage: publishedLineage(lineage, hostRun),
 			identity,
-			node: LOCAL_RUN_NODE,
+			host: LOCAL_RUN_HOST,
 			...runProvenanceFields(req, lifecycle),
 		});
 		observer?.onAdmitted({
@@ -230,7 +230,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		agentId: req.agentId,
 		task: req.task,
 		cwd: lifecycle.cwd,
-		node: null,
+		host: null,
 		aborted: false,
 		abortDetail: null,
 		abortCause: null,

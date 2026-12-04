@@ -77,8 +77,8 @@ skills:
     sha256: 63ccbd912d652bdf9a787d1b3911abf1d3d2233f8e8f3db835c615b3a0906faa
   - name: pancode-dev
     path: meta/pancode-dev
-    version: 0.7.8
-    sha256: ff7af05fef5dfdd26bcc28d645739f2dd1c40aaf442796b4ac0247a86a09bf3e
+    version: 0.7.9
+    sha256: c9e4231b6283598c5cb056349ee929bd6e83bd6613b40006522756bdafa8a591
   - name: pancode-test
     path: meta/pancode-test
     version: 0.5.5

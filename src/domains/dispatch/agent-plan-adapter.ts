@@ -69,9 +69,9 @@ export function materializeAgentPlanSelection(
 		connection: selected.connectionId,
 		model: selected.modelId,
 		workerRuntime: selected.runtimeId,
-		node: selected.nodeId,
+		host: selected.hostId,
 		allowedCandidates: [
-			{ agentId: selected.agentId, connection: selected.connectionId, model: selected.modelId, node: selected.nodeId },
+			{ agentId: selected.agentId, connection: selected.connectionId, model: selected.modelId, host: selected.hostId },
 		],
 	};
 	if (selected.thinkingLevel !== undefined) {

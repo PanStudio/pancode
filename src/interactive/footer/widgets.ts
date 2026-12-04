@@ -112,7 +112,7 @@ export interface AgentWorkFacts {
 	lastTurn: TurnSummary | null;
 	/** Session task board declared through the tasks tool; null before any plan. */
 	taskBoard?: TaskBoardSnapshot | null;
-	/** Local node worker limit and what bound it; null when unknown. */
+	/** Local host worker limit and what bound it; null when unknown. */
 	localCapacity?: LocalCapacity | null;
 }
 

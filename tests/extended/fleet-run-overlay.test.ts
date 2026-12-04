@@ -667,7 +667,7 @@ test("fleet-run overlay refuses drift between card and accept, throwing surfaces
 			preview: () => ({
 				connectionId: "conn-b",
 				wireModelId: "model-b",
-				node: { id: "local", kind: "local" },
+				host: { id: "local", kind: "local" },
 				costUpperBoundUsd: 0.01,
 				endpoint: { key: "conn-b:model-b", label: "conn-b", limit: 4 },
 			}),
@@ -688,7 +688,7 @@ test("fleet-run overlay refuses drift between card and accept, throwing surfaces
 				dispatch: driftedDispatch,
 				agents: { getSpec: (id) => agents.getSpec(id) },
 				attributionEnabled: false,
-				approvedRoutes: new Map([["survey", { connectionId: "conn-a", wireModelId: "model-a", nodeId: "local" }]]),
+				approvedRoutes: new Map([["survey", { connectionId: "conn-a", wireModelId: "model-a", hostId: "local" }]]),
 			});
 		} catch (error) {
 			caught = error;

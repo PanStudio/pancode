@@ -507,7 +507,7 @@ export interface PlanPreview {
 		readonly key: string;
 		readonly agent: string;
 		readonly task: string;
-		/** Connection, model and node where the agent reported them; null when it reported none. */
+		/** Connection, model and host where the agent reported them; null when it reported none. */
 		readonly placement: string | null;
 		readonly notes: readonly string[];
 	}>;
@@ -541,8 +541,8 @@ function planPreview(plan: DispatchPlanFacts): PlanPreview {
 	const runs = `${plan.taskCount} ${plan.taskCount === 1 ? "run" : "runs"}`;
 	const rows = plan.tasks.map((task, index) => {
 		const where = [task.connection, task.model].filter((value): value is string => value !== undefined);
-		if (task.node !== undefined && task.node !== "local")
-			where.push(`on ${task.node}${task.nodeKind === "ssh" ? " over SSH" : ""}`);
+		if (task.host !== undefined && task.host !== "local")
+			where.push(`on ${task.host}${task.hostKind === "ssh" ? " over SSH" : ""}`);
 		const notes: string[] = [];
 		if (task.role !== undefined && ROLE_WORDS[task.role] !== undefined) notes.push(ROLE_WORDS[task.role] as string);
 		if (task.worktree === true)

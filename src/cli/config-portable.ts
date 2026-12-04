@@ -7,7 +7,7 @@
  * Security rests on an explicit leaf allowlist rather than a denylist: only
  * portable behavioral toggles and numeric/enum profile values may enter an
  * exported document or be accepted on import. Connections, credentials, funding,
- * node hosts, identity files, absolute paths, egress allowlists, proxies, trust
+ * SSH hosts, identity files, absolute paths, egress allowlists, proxies, trust
  * grants, yolo acceptance records, hub remotes, embedding fingerprints and
  * schema version cannot cross the boundary by construction.
  */

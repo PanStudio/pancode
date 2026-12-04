@@ -356,7 +356,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		if (request.resolvedVerification?.length && resolution.runtimeId === "claude-code") {
 			throw new Error("verification_unsupported_runtime: claude-code subprocess dispatch cannot run host verification");
 		}
-		const pinned = request.node !== undefined || request.connection !== undefined || request.model !== undefined;
+		const pinned = request.host !== undefined || request.connection !== undefined || request.model !== undefined;
 		const approvedCandidates =
 			pinned || request.failover !== "approved"
 				? []
@@ -380,9 +380,9 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 				: {}),
 			connection: resolution.connectionId,
 			model: resolution.wireModelId,
-			node: resolution.node.id,
-			nodeKind: resolution.node.kind,
-			...(resolution.node.host !== undefined ? { nodeHost: resolution.node.host } : {}),
+			host: resolution.host.id,
+			hostKind: resolution.host.kind,
+			...(resolution.host.host !== undefined ? { sshHost: resolution.host.host } : {}),
 			routingIntent: request.routingIntent ?? defaultRoutingIntent(request),
 			failover,
 			routeApproval: resolution.routeApproval,

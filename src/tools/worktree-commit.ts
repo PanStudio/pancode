@@ -31,7 +31,7 @@ export interface GitIdent {
 
 /**
  * The author and committer a host commit at `cwd` would record, spelled out for
- * a commit made elsewhere (an SSH node's worktree) that lands in this
+ * a commit made elsewhere (an SSH host's worktree) that lands in this
  * checkout. Git resolves them with the `hostCommitIdentity` fill-ins, so
  * GIT_AUTHOR_* and GIT_COMMITTER_* environment, author.* and committer.*
  * config, and user.* config win exactly as they would for a local commit.

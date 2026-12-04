@@ -50,7 +50,7 @@ export interface GradeContract {
 export interface GradeFacts {
 	/** How the process ended, before any rule: `resolveRunOutcome`. */
 	termination: { outcome: RunOutcome; detail: string | null };
-	/** Why bringing a remote node's changes back failed; null when it did not run or succeeded. */
+	/** Why bringing a remote host's changes back failed; null when it did not run or succeeded. */
 	changeReturnFailure?: string | null;
 	/** The worker runtime's own typed outcome code and its reason. */
 	workerCode: { code: RunOutcomeCode | null; detail?: string };

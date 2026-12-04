@@ -128,7 +128,7 @@ test("a binding scoped quota is surfaced even when the primary group has headroo
 test("worker quota joins only known local credential owners and does not claim a per-worker share", () => {
 	match(workerQuotaLabel({ runtimeId: "anthropic-max" }, quotaRows([account])), /Shared anthropic-max.*96% used/);
 	match(
-		workerQuotaLabel({ runtimeId: "anthropic-max", node: "remote-1" }, quotaRows([account])),
+		workerQuotaLabel({ runtimeId: "anthropic-max", host: "remote-1" }, quotaRows([account])),
 		/unavailable for remote/,
 	);
 	match(workerQuotaLabel({ runtimeId: "openai-codex" }, quotaRows([{ ...account, providerId: "codex" }])), /not linked/);
@@ -216,7 +216,7 @@ test("weekly badges read the account's one weekly window and never infer another
 		"weekly 73% used",
 		"a scoped group is not the weekly window",
 	);
-	strictEqual(routeWeeklyQuota({ ...route, node: "remote" }, quotaRows([account])), null);
+	strictEqual(routeWeeklyQuota({ ...route, host: "remote" }, quotaRows([account])), null);
 	strictEqual(routeWeeklyQuota({ ...route, runtimeId: "litellm" }, quotaRows([account])), null);
 	strictEqual(
 		routeWeeklyQuota({ ...route, runtimeId: "openai-codex" }, quotaRows([{ ...account, providerId: "codex" }])),
@@ -338,11 +338,11 @@ test("the receipt leads with the binding window, keeps sub-cent digits and leave
 	const unread = bindingWindowPart({ ...binding, pct: null, used: "unknown", resetsAt: null }, now);
 	strictEqual(unread.unknown, true);
 	match(unread.text, /Weekly use unknown · reset unknown$/);
-	// A quota account links by the calls' runtime, whatever the target is called; a remote node's links none.
+	// A quota account links by the calls' runtime, whatever the target is called; a remote host's links none.
 	const cli = quotaRows([{ ...account, providerId: "codex-cli" }]);
 	strictEqual(linkedQuotaAccounts(cli, { connectionIds: ["my-codex"] }).length, 0);
 	strictEqual(linkedQuotaAccounts(cli, { runtimeIds: ["codex-cli"], connectionIds: ["my-codex"] }).length, 1);
-	strictEqual(linkedQuotaAccounts(cli, { runtimeIds: ["codex-cli"], node: "gpu-box" }).length, 0);
+	strictEqual(linkedQuotaAccounts(cli, { runtimeIds: ["codex-cli"], host: "gpu-box" }).length, 0);
 	// The seat debit the runtime reported wins over the listing estimate, and the evidence says whose word it is.
 	const seat = foldEconomy([
 		{

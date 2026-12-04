@@ -641,7 +641,7 @@ async function checkKeptCommit(report: { commitMessage?: string; summary?: strin
 			workspaceRoot: root,
 			fleetRootId: "fleet-worktree-contract",
 			dispatch: {
-				preview: () => ({ costUpperBoundUsd: 0, node: { id: "local" } }),
+				preview: () => ({ costUpperBoundUsd: 0, host: { id: "local" } }),
 				reservations: { prepare: () => ({ ownerId: "reservation" }), release: () => null },
 				dispatch: async ({
 					reservation,

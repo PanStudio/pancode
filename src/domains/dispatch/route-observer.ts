@@ -317,7 +317,7 @@ function routeTuple(candidate: RouteCandidate): RouteTuple {
 		connectionId: candidate.connectionId,
 		modelId: candidate.modelId,
 		runtimeId: candidate.runtimeId,
-		nodeId: candidate.nodeId,
+		hostId: candidate.hostId,
 	};
 }
 

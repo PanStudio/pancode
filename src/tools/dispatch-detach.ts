@@ -221,7 +221,7 @@ async function runDetachedCollective(
 			const request = byStep.get(step.id);
 			if (request === undefined) throw new Error(`detached plan step '${step.id}' has no request`);
 			const resolution = preview(request);
-			return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, nodeId: resolution.node.id };
+			return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, hostId: resolution.host.id };
 		},
 		reserve() {
 			if (providedOwnerId !== undefined && !providedOwnerUsed) {

@@ -27,10 +27,10 @@ function snapshot(state: SessionSnapshot["state"]): SessionSnapshot {
 
 test("the live worker set names each run the engine still holds, with its agent, and drops it when it settles", () => {
 	const workers = new SessionWorkers();
-	workers.observe({ type: "fleet.enqueued", payload: { runId: "r1", agentId: "scout", node: null } });
-	assert.deepEqual(workers.summary().runs, [{ runId: "r1", agentId: "scout", state: "queued", node: null }]);
+	workers.observe({ type: "fleet.enqueued", payload: { runId: "r1", agentId: "scout", host: null } });
+	assert.deepEqual(workers.summary().runs, [{ runId: "r1", agentId: "scout", state: "queued", host: null }]);
 	workers.observe({ type: "fleet.started", payload: { runId: "r1", agentId: "scout" } });
-	assert.deepEqual(workers.summary().runs, [{ runId: "r1", agentId: "scout", state: "active", node: null }]);
+	assert.deepEqual(workers.summary().runs, [{ runId: "r1", agentId: "scout", state: "active", host: null }]);
 	workers.observe({ type: "fleet.completed", payload: { runId: "r1", agentId: "scout", outcome: "succeeded" } });
 	assert.deepEqual(workers.summary().runs, []);
 	// A straggling progress or start frame for the ended run does not list it as live again.
@@ -42,11 +42,11 @@ test("the live worker set names each run the engine still holds, with its agent,
 
 test("an active run is listed before a queued one, and a run that never named its agent says so", () => {
 	const workers = new SessionWorkers();
-	workers.observe({ type: "fleet.enqueued", payload: { runId: "waiting", node: "blade" } });
+	workers.observe({ type: "fleet.enqueued", payload: { runId: "waiting", host: "blade" } });
 	workers.observe({ type: "fleet.started", payload: { runId: "working", agentId: "builder" } });
 	assert.deepEqual(workers.summary().runs, [
-		{ runId: "working", agentId: "builder", state: "active", node: null },
-		{ runId: "waiting", agentId: null, state: "queued", node: "blade" },
+		{ runId: "working", agentId: "builder", state: "active", host: null },
+		{ runId: "waiting", agentId: null, state: "queued", host: "blade" },
 	]);
 });
 
@@ -55,7 +55,7 @@ test("the overview carries the held session's live runs and none for a session n
 	workers.observe({ type: "fleet.started", payload: { runId: "r1", agentId: "scout" } });
 	const open = projectSessionOverview(snapshot("open"), 0, undefined, workers.summary());
 	assert.ok(Value.Check(SessionOverviewItem, open));
-	assert.deepEqual(open.runs, [{ runId: "r1", agentId: "scout", state: "active", node: null }]);
+	assert.deepEqual(open.runs, [{ runId: "r1", agentId: "scout", state: "active", host: null }]);
 	assert.equal(open.activeWorkers, 1);
 	const parked = projectSessionOverview(snapshot("parked"), 0, undefined, workers.summary());
 	assert.ok(Value.Check(SessionOverviewItem, parked));

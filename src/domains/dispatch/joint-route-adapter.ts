@@ -3,13 +3,13 @@
 /** Stateful evidence adapter for the pure joint route resolver. */
 
 import type { DispatchRequest } from "./contract.js";
-import {
-	emptyJointHardFilterVerdicts,
-	type JointAgentDimension,
-	type JointConnectionDimension,
-	type JointNodeDimension,
-	type JointRouteResolverInput,
+import type {
+	JointAgentDimension,
+	JointConnectionDimension,
+	JointHostDimension,
+	JointRouteResolverInput,
 } from "./joint-route-resolver.js";
+import { emptyJointHardFilterVerdicts } from "./joint-route-resolver.js";
 import { routeBoundaryRejections } from "./route-candidates.js";
 import type { RouteCandidate } from "./route-decision.js";
 import type { RouteReadinessEvidenceWindow } from "./route-observer.js";
@@ -22,7 +22,7 @@ export function adaptJointRouteInput(input: {
 	agents: JointRouteResolverInput["agents"];
 	agentSelection: JointRouteResolverInput["agentSelection"];
 	connections: ReadonlyArray<JointConnectionDimension>;
-	nodes: ReadonlyArray<JointNodeDimension>;
+	hosts: ReadonlyArray<JointHostDimension>;
 	intent: JointRouteResolverInput["intent"];
 	independenceSubject: JointRouteResolverInput["independenceSubject"];
 	settingsFingerprint: string;
@@ -30,7 +30,7 @@ export function adaptJointRouteInput(input: {
 	cooldown(connection: JointConnectionDimension): string | null;
 	facts(
 		connection: JointConnectionDimension,
-		node: JointNodeDimension,
+		host: JointHostDimension,
 	): {
 		ok: boolean;
 		reason?: string;
@@ -39,7 +39,7 @@ export function adaptJointRouteInput(input: {
 	preview(
 		agent: JointAgentDimension,
 		connection: JointConnectionDimension,
-		node: JointNodeDimension,
+		host: JointHostDimension,
 	): {
 		candidate: RouteCandidate;
 		capabilities: string[];
@@ -53,10 +53,10 @@ export function adaptJointRouteInput(input: {
 		agentSelection: input.agentSelection,
 		executedRoute: input.executedRoute,
 		connections: input.connections,
-		nodes: input.nodes,
+		hosts: input.hosts,
 		intent: input.intent,
 		independenceSubject: input.independenceSubject,
-		project(agent, connection, node) {
+		project(agent, connection, host) {
 			const hardFilters = emptyJointHardFilterVerdicts();
 			Object.assign(
 				hardFilters,
@@ -66,14 +66,14 @@ export function adaptJointRouteInput(input: {
 						agentId: agent.agentId,
 						connectionId: connection.connectionId,
 						modelId: connection.modelId,
-						nodeId: node.nodeId,
+						hostId: host.hostId,
 					},
 					input.exact,
 				),
 			);
 			const cooldown = input.cooldown(connection);
 			if (cooldown !== null) hardFilters.cooldown = cooldown;
-			const facts = input.facts(connection, node);
+			const facts = input.facts(connection, host);
 			if (!facts.ok) hardFilters["endpoint-reachability"] = facts.reason ?? "route facts unavailable";
 			let candidate: RouteCandidate = {
 				...input.executedRoute,
@@ -83,14 +83,14 @@ export function adaptJointRouteInput(input: {
 				connectionId: connection.connectionId,
 				modelId: connection.modelId,
 				runtimeId: connection.runtimeId,
-				nodeId: node.nodeId,
+				hostId: host.hostId,
 				endpointIdentityHash: connection.endpointIdentityHash,
 				settingsFingerprint: input.settingsFingerprint,
 			};
 			let capabilities: string[] = [];
 			let costUpperBoundUsd: number | null = null;
 			try {
-				const projected = input.preview(agent, connection, node);
+				const projected = input.preview(agent, connection, host);
 				candidate = projected.candidate;
 				capabilities = projected.capabilities;
 				costUpperBoundUsd = projected.costUpperBoundUsd;

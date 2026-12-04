@@ -116,7 +116,7 @@ export function formatSettingsValue(path: string, value: string): string {
 					: 0;
 			if (path === "turnControl.hooks") return `${count} enabled`;
 			if (path === "fleet.rosters") return count === 0 ? "No rosters" : `${count} rosters`;
-			if (path === "fleet.nodes") return count === 0 ? "No remote nodes" : `${count} remote nodes`;
+			if (path === "fleet.hosts") return count === 0 ? "No remote hosts" : `${count} remote hosts`;
 			if (path === "interface.keybindings")
 				return count === 0 ? "Default keys" : `${count} custom ${count === 1 ? "key" : "keys"}`;
 			if (path === "integrations.externalAgents.entries")
@@ -165,7 +165,7 @@ export function settingsPathLabel(path: string): string {
 				? "connection"
 				: field === "thinkingLevel"
 					? "thinking level"
-					: field === "node"
+					: field === "host"
 						? "placement"
 						: field;
 		return `Profile ${name ?? ""}${part ? ` ${part}` : ""}`;
@@ -373,7 +373,7 @@ export function clippedSettingValue(
 	if (item.presentationKind === "group-header" || isConnectionsCta(item) || item.connectionConsole) return null;
 	const shown = stripTerminalSequences(settingValueText(theme, item, state));
 	const { valueWidth } = valueRowLayout({ labelWidth, width });
-	// A row built from segments (a profile, a node) may arrive already
+	// A row built from segments (a profile, a host) may arrive already
 	// compacted by its builder; its `currentValue` still holds the whole fact.
 	const full =
 		item.valueSegments.length > 1 && !state.pending

@@ -27,7 +27,7 @@ export const SETTINGS_AREAS = [
 	{
 		id: "workers",
 		label: "Workers",
-		description: "Workers and agents: default worker, profiles, agent routes, nodes, limits, run history, and loops.",
+		description: "Workers and agents: default worker, profiles, agent routes, hosts, limits, run history, and loops.",
 	},
 	{
 		id: "context",
@@ -71,7 +71,7 @@ export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly stri
 		"Profiles",
 		"Agent routes",
 		"Automatic routing",
-		"Nodes",
+		"Hosts",
 		"Limits & retries",
 		"Run history",
 		"Loops",
@@ -106,7 +106,7 @@ interface SettingsPlacement {
  */
 const RAW_COLLECTIONS: ReadonlySet<string> = new Set([
 	"fleet.rosters",
-	"fleet.nodes",
+	"fleet.hosts",
 	"fleet.profiles",
 	"fleet.agentProfiles",
 	"fleet.adaptiveRouting.agentRoles",
@@ -169,7 +169,7 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 			return place("workspace", "Task copies");
 		case "fleet.concurrency":
 		case "fleet.staggerSharedPrefix":
-			return place("workers", "Nodes");
+			return place("workers", "Hosts");
 		case "fleet.limits.toolCallsPerRun":
 		case "fleet.limits.runTimeoutMs":
 		case "fleet.retry.maxRetries":
@@ -272,8 +272,8 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 	if (under(path, "fleet.agentProfiles")) return place("workers", "Agent routes");
 	if (under(path, "fleet.default")) return place("workers", "Default worker");
 	if (under(path, "fleet.profiles")) return place("workers", "Profiles");
-	if (path === "fleet.defaultNode" || under(path, "fleet.nodes") || under(path, "fleet.endpoints"))
-		return place("workers", "Nodes");
+	if (path === "fleet.defaultHost" || under(path, "fleet.hosts") || under(path, "fleet.endpoints"))
+		return place("workers", "Hosts");
 	if (under(path, "fleet.history")) return place("workers", "Run history");
 	if (under(path, "fleet.permissions")) return place("safety", "Worker approvals");
 	if (under(path, "safety.resources")) return place("safety", "Sandbox");

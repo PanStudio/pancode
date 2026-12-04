@@ -29,7 +29,7 @@ function diskBuild(root: string): { id: string; files: string[] } | null {
 
 /**
  * The id of the completed build on disk, which is what a newly spawned worker
- * or a node install from this package runs; null for a source run or an
+ * or a host install from this package runs; null for a source run or an
  * interrupted build. Fleet preflight compares it across machines because two
  * builds of one `-dev` version share a version string.
  */

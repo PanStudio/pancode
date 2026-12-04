@@ -174,7 +174,7 @@ test("projection survives run-row resume and renders an empty board and worker s
 			agent: "reviewer",
 			role: "explorer",
 			run: "sdk-run",
-			node: "local",
+			host: "local",
 			route: { connection: "t", model: "m" },
 			capabilities: {
 				hostFacts: false,
@@ -262,7 +262,7 @@ test("a joined seat is handed the messages addressed to it after its join, once 
 				agent: "scout",
 				role: "explorer",
 				run,
-				node: "local",
+				host: "local",
 				route: { connection: "t", model: "m" },
 				capabilities,
 			});
@@ -323,7 +323,7 @@ test("a retried attempt keeps its task's seat once the earlier attempt ended, an
 			agent: "coder",
 			role: "builder",
 			run: "run-1",
-			node: "local",
+			host: "local",
 			route: { connection: "t", model: "m" },
 			capabilities,
 		});
@@ -449,7 +449,7 @@ test("two collectives on one session ledger render apart, and a backgrounded one
 		const join = {
 			agent: "scout",
 			role: "explorer",
-			node: "local",
+			host: "local",
 			route: { connection: "t", model: "m" },
 			capabilities: {
 				hostFacts: false,
@@ -535,7 +535,7 @@ test("startup recovery ends a dead host's ledger attempts with their settled run
 		const join = {
 			agent: "scout",
 			role: "explorer",
-			node: "local",
+			host: "local",
 			route: { connection: "t", model: "m" },
 			capabilities: {
 				hostFacts: false,

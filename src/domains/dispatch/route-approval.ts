@@ -30,7 +30,7 @@ function routeCandidate(value: unknown): boolean {
 		"connectionId",
 		"modelId",
 		"runtimeId",
-		"nodeId",
+		"hostId",
 		"toolSignature",
 		"promptCompositionHash",
 		"endpointIdentityHash",
@@ -146,7 +146,7 @@ export function approvedRouteCandidates(value: ApprovedAssignmentRoute): Dispatc
 			agentId: candidate.agentId,
 			connection: candidate.connectionId,
 			model: candidate.modelId,
-			node: candidate.nodeId,
+			host: candidate.hostId,
 		}),
 	);
 }
@@ -163,7 +163,7 @@ export function assertApprovedRecoveryCapability(
 			candidate.connectionId === actual.connectionId &&
 			candidate.modelId === actual.modelId &&
 			candidate.runtimeId === actual.runtimeId &&
-			candidate.nodeId === actual.nodeId,
+			candidate.hostId === actual.hostId,
 	);
 	if (
 		approved === undefined ||
