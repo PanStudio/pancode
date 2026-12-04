@@ -217,26 +217,34 @@ function collectScriptSources(
 	return named;
 }
 
+/** File descriptor targeted by the redirection operator at `index` in `segment`. */
+function redirectFd(segment: ReadonlyArray<ShellToken>, index: number, operator: ShellToken): string {
+	const previous = segment[index - 1];
+	return previous !== undefined &&
+		!previous.operator &&
+		!previous.quoted &&
+		previous.end === operator.start &&
+		/^\d+$/u.test(previous.value)
+		? previous.value
+		: operator.value.startsWith("<")
+			? "0"
+			: "1";
+}
+
+/** True when `segment` redirects fd 0 (`<`, `<<`, `<<<`, `<&`), ignoring nonzero fds like `3<f`. */
+export function hasStandardInputRedirect(segment: ReadonlyArray<ShellToken>): boolean {
+	return segment.some(
+		(op, i) => op.operator && op.value.startsWith("<") && op.value !== "<>" && redirectFd(segment, i, op) === "0",
+	);
+}
+
 /** The word a segment's last redirect of descriptor 0 opens when that redirect is `< file`, else null. */
 function standardInputFile(segment: ReadonlyArray<ShellToken>): ShellToken | null {
 	let input: ShellToken | null = null;
-	for (let index = 0; index < segment.length; index += 1) {
-		const operator = segment[index];
-		if (operator === undefined || !operator.operator || !SHELL_REDIRECTIONS.has(operator.value)) continue;
-		const previous = segment[index - 1];
-		const fd =
-			previous !== undefined &&
-			!previous.operator &&
-			!previous.quoted &&
-			previous.end === operator.start &&
-			/^\d+$/u.test(previous.value)
-				? previous.value
-				: operator.value.startsWith("<")
-					? "0"
-					: "1";
-		if (fd !== "0") continue;
-		const target = segment[index + 1];
-		input = operator.value === "<" && target !== undefined && !target.operator ? target : null;
+	for (const [i, op] of segment.entries()) {
+		if (!op.operator || !SHELL_REDIRECTIONS.has(op.value) || redirectFd(segment, i, op) !== "0") continue;
+		const target = segment[i + 1];
+		input = op.value === "<" && target !== undefined && !target.operator ? target : null;
 	}
 	return input;
 }
