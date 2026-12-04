@@ -171,9 +171,11 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 	// it runs contained yolo, so a pancode it starts cannot take more autonomy or less confinement than it has.
 	setToolEnvAutonomy(resolveEffectiveAutonomy, unattendedYolo);
 	const skillDiscoveryEnabled = options.noSkills !== true && options.headless?.noSkills !== true;
-	let readySkillSnapshot: { key: string; count: number; skills: ReturnType<typeof suggestableSkills> } | undefined;
-	const getReadySkillCount = (): number => {
-		if (!resources) return 0;
+	let readySkillSnapshot:
+		| { key: string; count: number; ambientCount: number; skills: ReturnType<typeof suggestableSkills> }
+		| undefined;
+	const readReadySkills = (): { count: number; ambientCount: number } => {
+		if (!resources) return { count: 0, ambientCount: 0 };
 		const cwd = process.cwd();
 		// Skill loading reads and hashes the filesystem. Reuse the count across
 		// warm/real requests and reminders until the same source epoch that
@@ -182,8 +184,9 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 		// relevance ranker, so this reads verified trees, never the display listing.
 		if (!prompts) {
 			const skills = suggestableSkills(resources.skills(cwd).items);
-			readySkillSnapshot = { key: cwd, count: skills.length, skills };
-			return skills.length;
+			const ambientCount = skills.filter((skill) => skill.source !== "path").length;
+			readySkillSnapshot = { key: cwd, count: skills.length, ambientCount, skills };
+			return { count: skills.length, ambientCount };
 		}
 		const key = JSON.stringify([
 			cwd,
@@ -192,12 +195,18 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 			config?.get().integrations.hub.trustProjectImports === true,
 			options.skillPaths ?? options.headless?.skillPaths ?? [],
 		]);
-		if (readySkillSnapshot?.key === key) return readySkillSnapshot.count;
+		if (readySkillSnapshot?.key === key) {
+			return { count: readySkillSnapshot.count, ambientCount: readySkillSnapshot.ambientCount };
+		}
 		const skills = suggestableSkills(resources.skills(cwd).items);
 		const count = skills.length;
-		readySkillSnapshot = { key, count, skills };
-		return count;
+		const ambientCount = skills.filter((skill) => skill.source !== "path").length;
+		readySkillSnapshot = { key, count, ambientCount, skills };
+		return { count, ambientCount };
 	};
+	// Session prompt inputs count only ambient skills so adding/removing CLI `--skill` paths never recompiles `# Skills`.
+	const getReadySkillCount = (): number => readReadySkills().ambientCount;
+	const countAllVisibleSkills = (): number => readReadySkills().count;
 	// FW-1: task-ranked advice is cheap enough for attended and headless turns;
 	// it names loadable workflows directly and preserves the activation policy.
 	if (resources && skillDiscoveryEnabled) {
@@ -239,7 +248,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 					const spec = cells.toolRegistry.get(ToolNames.Context);
 					return spec ? surfaceSpecPlacement(spec, null) : "direct";
 				},
-				countModelVisibleSkills: getReadySkillCount,
+				countModelVisibleSkills: countAllVisibleSkills,
 				loadedSkillNames: () => (session?.current()?.skillActivations ?? []).map((activation) => activation.name),
 				rankCapabilities: rankReminderCapabilities,
 				rankSkills: rankReminderSkills,

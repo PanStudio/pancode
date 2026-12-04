@@ -13,6 +13,7 @@ import type { TurnConstraints } from "../../src/core/turn-constraints.js";
 import type { AgentsContract } from "../../src/domains/agents/contract.js";
 import { createContextBundle } from "../../src/domains/context/extension.js";
 import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import {
 	buildMemoryPromptSection,
 	memoryRecordStanding,
@@ -142,24 +143,36 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 		env.restore();
 	});
 
-	async function promptsBundle() {
+	async function promptsBundle(options: { explicitSkillPaths?: string[]; noSkills?: boolean } = {}) {
 		const bus = createTelemetryHub();
 		const config = { get: () => structuredClone(DEFAULT_SETTINGS), onChange: () => () => {} };
 		const agents = { revision: () => 1, listSpecs: () => [] } as unknown as AgentsContract;
+		const hub = {
+			skills: (cwd: string) =>
+				loadSkills({
+					cwd,
+					disableDiscovery: options.noSkills === true,
+					...(options.explicitSkillPaths ? { explicitSkillPaths: options.explicitSkillPaths } : {}),
+				}),
+		};
 		const domainContext: DomainContext = {
 			bus,
 			getContract(name) {
 				if (name === "config") return config as never;
 				if (name === "agents") return agents as never;
 				if (name === "context") return context.contract as never;
+				if (name === "hub") return hub as never;
 				return undefined;
 			},
 		};
 		const context = createContextBundle(domainContext, { memoryCount: () => 0 });
-		const prompts = createPromptsBundle(domainContext, { fleetInventory: renderFleetInventory });
+		const prompts = createPromptsBundle(domainContext, {
+			fleetInventory: renderFleetInventory,
+			...(options.noSkills ? { noSkills: true } : {}),
+		});
 		await context.extension.start();
 		await prompts.extension.start();
-		return { bus, prompts: prompts.contract };
+		return { bus, hub, prompts: prompts.contract };
 	}
 
 	async function chatFixture(
@@ -489,6 +502,71 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 		} finally {
 			unsupported.loop.dispose();
 		}
+	});
+
+	it("keeps explicit --skill paths out of compiled system catalogs and delivers them via the tail catalog even under --no-skills", async () => {
+		const skillDir = join(env.dir, "probe-skill");
+		mkdirSync(skillDir, { recursive: true });
+		writeFileSync(
+			join(skillDir, "SKILL.md"),
+			[
+				"---",
+				"name: probe-style",
+				"description: Format replies with the probe-style footer.",
+				"---",
+				"End replies with -- probe-style v1.",
+			].join("\n"),
+		);
+		const cwd = process.cwd();
+		const sessionInputs = {
+			coordinatorCapabilities: ["context"],
+			toolNames: ["context", "read"],
+			providerSupportsTools: true,
+		};
+		// Without --no-skills: adding --skill keeps systemPromptHash byte-identical and routes the skill to the tail catalog.
+		const withoutSkill = await promptsBundle();
+		const withSkill = await promptsBundle({ explicitSkillPaths: [skillDir] });
+		const basePrompt = await withoutSkill.prompts.compileSessionPrompt({
+			sessionId: "s-skill",
+			sessionInputs,
+			autonomy: "default",
+			cwd,
+		});
+		const explicitPrompt = await withSkill.prompts.compileSessionPrompt({
+			sessionId: "s-skill",
+			sessionInputs,
+			autonomy: "default",
+			cwd,
+		});
+		strictEqual(explicitPrompt.systemPromptHash, basePrompt.systemPromptHash);
+		strictEqual(explicitPrompt.systemPrompt, basePrompt.systemPrompt);
+		strictEqual(explicitPrompt.systemPrompt.includes("probe-style"), false);
+		ok(explicitPrompt.explicitSkillsCatalog?.includes("[Explicit skills]"));
+		ok(explicitPrompt.explicitSkillsCatalog?.includes("probe-style"));
+
+		// Under --no-skills --skill <path>: hub still discovers the explicit skill, system prompt stays identical to
+		// bare --no-skills, and the tail catalog still exposes it for context(scope="skills").
+		const noSkillsBare = await promptsBundle({ noSkills: true });
+		const noSkillsExplicit = await promptsBundle({ noSkills: true, explicitSkillPaths: [skillDir] });
+		ok(
+			noSkillsExplicit.hub.skills(cwd).items.some((skill) => skill.name === "probe-style" && skill.source === "path"),
+			"explicit skill remains discoverable through hub under --no-skills",
+		);
+		const bareNoSkillsPrompt = await noSkillsBare.prompts.compileSessionPrompt({
+			sessionId: "s-noskills",
+			sessionInputs,
+			autonomy: "default",
+			cwd,
+		});
+		const explicitNoSkillsPrompt = await noSkillsExplicit.prompts.compileSessionPrompt({
+			sessionId: "s-noskills",
+			sessionInputs,
+			autonomy: "default",
+			cwd,
+		});
+		strictEqual(explicitNoSkillsPrompt.systemPromptHash, bareNoSkillsPrompt.systemPromptHash);
+		strictEqual(explicitNoSkillsPrompt.systemPrompt.includes("probe-style"), false);
+		ok(explicitNoSkillsPrompt.explicitSkillsCatalog?.includes("probe-style"));
 	});
 
 	it("keeps the prefix when a /context recall fails and delivers the operation fact in the tail once", async () => {
