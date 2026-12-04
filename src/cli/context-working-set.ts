@@ -433,22 +433,15 @@ async function sessionPath(selector: string): Promise<string> {
 	throw new Error(`session not found: ${value}`);
 }
 
-async function readSessionMeta(source: string): Promise<{ pinnedLeaf: string | undefined; cwd: string | null }> {
+async function readSessionMetaString(source: string, key: "pinnedLeafTurnId" | "cwd"): Promise<string | undefined> {
 	try {
 		const raw = await readFile(join(dirname(source), "meta.json"), "utf8");
 		const value = JSON.parse(raw) as unknown;
-		if (typeof value !== "object" || value === null || Array.isArray(value)) {
-			return { pinnedLeaf: undefined, cwd: null };
-		}
-		const record = value as Record<string, unknown>;
-		const pinned = record.pinnedLeafTurnId;
-		const cwd = record.cwd;
-		return {
-			pinnedLeaf: typeof pinned === "string" && pinned.length > 0 ? pinned : undefined,
-			cwd: typeof cwd === "string" && cwd.length > 0 ? cwd : null,
-		};
+		if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+		const field = (value as Record<string, unknown>)[key];
+		return typeof field === "string" && field.length > 0 ? field : undefined;
 	} catch {
-		return { pinnedLeaf: undefined, cwd: null };
+		return undefined;
 	}
 }
 
@@ -575,8 +568,8 @@ export async function runContextWorkingSetCommand(args: string[]): Promise<numbe
 		const parsed = parseSessionEntries(raw, source);
 		if (parsed.errors.length > 0) throw new Error(parsed.errors.join("; "));
 		if (verify) return await verifySession(source, parsed.entries);
-		const { pinnedLeaf, cwd } = await readSessionMeta(source);
-		const entries = filterEntriesToActivePath(parsed.entries, pinnedLeaf);
+		const entries = filterEntriesToActivePath(parsed.entries, await readSessionMetaString(source, "pinnedLeafTurnId"));
+		const cwd = (await readSessionMetaString(source, "cwd")) ?? null;
 		const index = buildPathIndex(entries, { cwd });
 		process.stdout.write(
 			formatWorkingSet(
