@@ -16,9 +16,13 @@ export function positiveInteger(value: number | undefined, fallback: number): nu
 	return value !== undefined && Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+export function collapseWhitespace(value: string): string {
+	return value.replace(/\s+/gu, " ").trim();
+}
+
 /** Whitespace collapsed, then cut to `maxChars` with an ellipsis. */
 export function shortText(value: string, maxChars: number): string {
-	const normalized = value.replace(/\s+/gu, " ").trim();
+	const normalized = collapseWhitespace(value);
 	return normalized.length <= maxChars ? normalized : `${normalized.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
 }
 

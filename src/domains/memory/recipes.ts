@@ -36,6 +36,7 @@ import {
 import type { CommandRun, CompletedLessonSource } from "./history-review.js";
 import { commandRefKeys, commandSubject, type ExecutedFile, executedFile, readInsideRoot } from "./lesson-evidence.js";
 import { TASK_MEMORY_CONTENT_MAX_CHARS } from "./task-bank.js";
+import { shortText } from "./util.js";
 
 type RecipeRule = "trap_fix" | "read_run";
 
@@ -63,8 +64,9 @@ export function provenRecipes(
 			recipes.set(identity, {
 				command: run.command,
 				rule: "trap_fix",
-				content: bounded(
+				content: shortText(
 					`Run ${executed.file} as \`${run.command}\`; \`${trap.command}\` failed first: ${trap.diagnostic}`,
+					TASK_MEMORY_CONTENT_MAX_CHARS,
 				),
 			});
 			return;
@@ -73,8 +75,9 @@ export function provenRecipes(
 			recipes.set(identity, {
 				command: run.command,
 				rule: "read_run",
-				content: bounded(
+				content: shortText(
 					`Run ${executed.file} as \`${run.command}\`; ${executed.file} itself names the options ${executed.options.map((option) => `\`${option}\``).join(" ")}.`,
+					TASK_MEMORY_CONTENT_MAX_CHARS,
 				),
 			});
 	});
@@ -168,10 +171,3 @@ function readRunFile(
 }
 
 const ENV_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=(.+)$/u;
-
-function bounded(text: string): string {
-	const normalized = text.replace(/\s+/gu, " ").trim();
-	return normalized.length <= TASK_MEMORY_CONTENT_MAX_CHARS
-		? normalized
-		: `${normalized.slice(0, TASK_MEMORY_CONTENT_MAX_CHARS - 1).trimEnd()}…`;
-}

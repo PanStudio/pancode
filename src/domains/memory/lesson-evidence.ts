@@ -38,6 +38,7 @@ import {
 	trivialInvocation,
 } from "./command-evidence.js";
 import type { TaskMemoryEntry } from "./task-bank.js";
+import { collapseWhitespace } from "./util.js";
 
 type LessonEvidenceKind = "command" | "source";
 
@@ -77,12 +78,12 @@ export function lessonEvidence(entry: TaskMemoryEntry, input: LessonEvidenceInpu
 	if (source === undefined) return null;
 	const path = repositoryRelativePath(source.path, [input.workspaceRoot]);
 	if (path === null) return null;
-	const quote = collapse(source.quote);
-	if (quote.length === 0 || !collapse(entry.content).includes(quote)) return null;
+	const quote = collapseWhitespace(source.quote);
+	if (quote.length === 0 || !collapseWhitespace(entry.content).includes(quote)) return null;
 	const observed = input.observedReads.get(path) ?? [];
-	if (!observed.some((snippet) => collapse(snippet).includes(quote))) return null;
+	if (!observed.some((snippet) => collapseWhitespace(snippet).includes(quote))) return null;
 	const content = readInsideRoot(input.workspaceRoot, path);
-	return content !== null && collapse(content).includes(quote) ? "source" : null;
+	return content !== null && collapseWhitespace(content).includes(quote) ? "source" : null;
 }
 
 function simpleEvidenceCommand(command: string): boolean {
@@ -215,10 +216,6 @@ export function commandRefKeys(refs: readonly string[]): Set<string> {
 		if (hash !== null) keys.add(segmentKeyRef(hash) ? hash : `text:${hash}`);
 	}
 	return keys;
-}
-
-function collapse(value: string): string {
-	return value.replace(/\s+/gu, " ").trim();
 }
 
 /**

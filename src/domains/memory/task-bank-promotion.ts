@@ -31,6 +31,7 @@ import type { MemoryMutationOptions } from "./store.js";
 import { mutateMemoryRecords } from "./store.js";
 import type { TaskMemoryEntry } from "./task-bank.js";
 import type { MemoryRecord, MemoryRepositoryIdentity } from "./types.js";
+import { collapseWhitespace } from "./util.js";
 
 interface ProposeInjectedTaskMemoryInput {
 	/** Session the reminder was produced in. Without one there is no provenance to file under. */
@@ -172,7 +173,7 @@ function similarRepositoryLesson(
 	repository: MemoryRepositoryIdentity,
 	content: string,
 ): MemoryRecord | null {
-	const wanted = normalizeLesson(content);
+	const wanted = collapseWhitespace(content);
 	if (wanted.length === 0) return null;
 	return (
 		records.find(
@@ -180,7 +181,7 @@ function similarRepositoryLesson(
 				record.scope === "repo" &&
 				record.repository?.key === repository.key &&
 				record.provenance?.sourceEntryKind === "knowledge" &&
-				normalizeLesson(record.lesson) === wanted,
+				collapseWhitespace(record.lesson) === wanted,
 		) ?? null
 	);
 }
@@ -205,8 +206,4 @@ export function evidenceIdentity(entry: TaskMemoryEntry, commandVerified = false
 		);
 	if (entry.evidenceSource) refs.push(sourceEvidenceRef(entry.evidenceSource.path, entry.evidenceSource.quote));
 	return refs;
-}
-
-function normalizeLesson(value: string): string {
-	return value.replace(/\s+/gu, " ").trim();
 }

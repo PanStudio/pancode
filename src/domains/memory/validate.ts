@@ -642,15 +642,8 @@ function readOptionalIsoString(
 	path: string,
 	issues: MemoryValidationIssue[],
 ): string | undefined {
-	const key = fieldName(path);
-	if (!Object.hasOwn(record, key)) return undefined;
-	const value = record[key];
-	if (typeof value !== "string" || value.length === 0) {
-		issues.push({ path, message: "expected non-empty string" });
-		return undefined;
-	}
-	if (!isValidIsoTimestamp(value)) issues.push({ path, message: "expected ISO timestamp" });
-	return value;
+	if (!Object.hasOwn(record, fieldName(path))) return undefined;
+	return readIsoString(record, path, issues) ?? undefined;
 }
 
 function readStringArray(
@@ -680,23 +673,8 @@ function readOptionalStringArray(
 	path: string,
 	issues: MemoryValidationIssue[],
 ): string[] | undefined {
-	const key = fieldName(path);
-	if (!Object.hasOwn(record, key)) return undefined;
-	const value = record[key];
-	if (!Array.isArray(value)) {
-		issues.push({ path, message: "expected string array" });
-		return undefined;
-	}
-	const out: string[] = [];
-	for (let index = 0; index < value.length; index += 1) {
-		const item = value[index];
-		if (typeof item !== "string" || item.length === 0) {
-			issues.push({ path: `${path}[${index}]`, message: "expected non-empty string" });
-			continue;
-		}
-		out.push(item);
-	}
-	return out;
+	if (!Object.hasOwn(record, fieldName(path))) return undefined;
+	return readStringArray(record, path, issues) ?? undefined;
 }
 
 function readNumber(record: Record<string, unknown>, path: string, issues: MemoryValidationIssue[]): number | null {
