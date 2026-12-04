@@ -279,12 +279,12 @@ function singleCommand(command: string): boolean {
  * With `homes`, a launch its own prefix relocates out of the session's trees
  * ({@link relocatedLaunch}) is not one.
  */
-export function invokesSettingsMutation(command: string, homes: SettingsHomeScope | null = null): boolean {
+export function settingsMutationOffset(command: string, homes: SettingsHomeScope | null = null): number {
 	const inline = inlineShellScript(command);
 	const scripts = inline !== null && inline !== command ? [command, inline] : [command];
 	for (const script of scripts) {
 		let segment: ShellToken[] = [];
-		const check = (): boolean => {
+		const check = (): number => {
 			const index = segment.findIndex(isLauncher);
 			const mutationScope =
 				index >= 0
@@ -299,12 +299,17 @@ export function invokesSettingsMutation(command: string, homes: SettingsHomeScop
 					singleCommand(command) &&
 					relocatedLaunch(segment.slice(0, index), command, homes)
 				);
+			const launcher = segment[index];
 			segment = [];
-			return hit;
+			if (!hit || launcher === undefined) return -1;
+			return script === command ? launcher.start : Math.max(0, command.indexOf(launcher.value));
 		};
 		let redirectTarget = false;
 		const staysData = bodiesStayData(script);
-		const scanned = staysData ? withoutDataHeredocBodies(script, "all", "trust") : script;
+		const scanned =
+			staysData && withoutDataHeredocBodies(script, "all", "rails") === script
+				? withoutDataHeredocBodies(script, "all", "trust")
+				: script;
 		// FX-9 / F1: a quoted or inert unquoted prose here-document body no shell can run is data, not a launch.
 		for (const token of scanShellLikeDeep(scanned, 0, staysData)) {
 			if (token.operator && REDIRECT.test(token.value)) {
@@ -315,7 +320,8 @@ export function invokesSettingsMutation(command: string, homes: SettingsHomeScop
 			}
 			if (token.operator) {
 				redirectTarget = false;
-				if (check()) return true;
+				const offset = check();
+				if (offset >= 0) return offset;
 				continue;
 			}
 			if (redirectTarget) {
@@ -324,7 +330,12 @@ export function invokesSettingsMutation(command: string, homes: SettingsHomeScop
 			}
 			segment.push(token);
 		}
-		if (check()) return true;
+		const offset = check();
+		if (offset >= 0) return offset;
 	}
-	return false;
+	return -1;
+}
+
+export function invokesSettingsMutation(command: string, homes: SettingsHomeScope | null = null): boolean {
+	return settingsMutationOffset(command, homes) >= 0;
 }

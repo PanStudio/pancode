@@ -666,6 +666,7 @@ test("the yolo floor blocks every family it names, and only at the operator's yo
 		'B=$TMPDIR/a; rm -rf "$B"; B=$TMPDIR/b; rm -rf "$B"',
 		// F4 (2uwy46ekpom8): closed quoted heredoc in scratch setup lets direct mktemp cleanup stay scratch without LLM judge stall.
 		`T=$(mktemp -d) && cp src/core/ordering.ts "$T/ordering.ts" && cat > "$T/check.ts" <<'EOF'\nimport { compareCodepoints as c } from "./ordering.ts";\nconst env = process.env.TMPDIR;\nEOF\nnode "$T/check.ts"; echo "exit=$?"; rm -rf "$T"; git diff --stat`,
+		"T=$(mktemp -d); printf '%s' '%n'; rm -rf \"$T\"",
 	]) {
 		const decision = engine.evaluate(bash(command), "default", { ...atDefault, snapshots: false });
 		strictEqual(decision.kind, "allow", `${command}: ${decision.reasonCode} ${decision.reasons.join("; ")}`);
@@ -1881,6 +1882,7 @@ test("the raw-text reading covers every line with a substitution the shell runs,
 		"head <<'EOF'\n'\nEOF\n: \"$(wipefs -a /dev/sdz)\"",
 		": x\u00a0#$(wipefs -a /dev/sdz)",
 		"echo $\\\n$'a\\'$(wipefs -a /dev/sdz)''",
+		"cat <(cat <(echo $(wipefs -a /dev/sdz)))",
 	]) {
 		strictEqual(judge(command).kind, "block", command);
 	}
@@ -2338,6 +2340,8 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		`for i in 1 2; do bash devlog.txt; cat <<EOF > devlog.txt\n${body}\nEOF\ndone`,
 		`sleep 1 && bash devlog.txt & cat <<EOF > devlog.txt\n${body}\nEOF`,
 		`sleep 1 && bash devlog.txt | cat <<EOF > devlog.txt\n${body}\nEOF`,
+		`sleep 1 |\ncat <<EOF > devlog.txt\n${body}\nEOF`,
+		`./cat <<EOF > devlog.txt\n${body}\nEOF`,
 	];
 	for (const cmd of allow) assertProseAllowed(cmd);
 	for (const cmd of block) assertTrustRefusal(bashCall(cmd), cmd);
@@ -2605,6 +2609,8 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		"cd \"$X\" && cat {../credentials.yaml,'x\ny'}",
 		`cd "$X" && sh -c 'cat {../credentials.yaml,x}'`,
 		'cd "$X" && cat {../credentials.yaml,x}; cd "{../credentials.yaml,x}"',
+		'cd "$X" && cat {credentials.yaml,"a b"}',
+		`cat ${cfg}/plugins/{../credentials.yaml,'x\ny'}`,
 	]) {
 		expectFloor(cmd, `brace / proc / unplaced slash: ${cmd}`);
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo").reasonCode, credentialFloor, `worker yolo: ${cmd}`);

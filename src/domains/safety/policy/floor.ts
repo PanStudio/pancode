@@ -58,7 +58,7 @@ import {
 import type { ScriptLine } from "../script-shell.js";
 import { commandMoveBases } from "../script-shell.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
-import { invokesSettingsMutation, SETTINGS_AUTHORITY_REASON } from "../settings-authority.js";
+import { SETTINGS_AUTHORITY_REASON, settingsMutationOffset } from "../settings-authority.js";
 import { hasUnparsedShellScript, shellScriptSources } from "../shell-segments.js";
 import { mutationCandidates, skillMutationReason } from "../skill-authority.js";
 import type { YoloFloorHit } from "../yolo-floor.js";
@@ -139,6 +139,7 @@ function floorMatch(hit: YoloFloorHit, actionClass = "system_modify") {
 	return {
 		match: { ruleId: hit.ruleId, reason: hit.reason, actionClass, block: true } satisfies DamageControlMatch,
 		source: "builtin-classifier" as const,
+		...(hit.offset !== undefined ? { offset: hit.offset } : {}),
 	};
 }
 
@@ -165,7 +166,7 @@ function expandBracesPreservingNewlines(text: string): string[] {
  * so dot segments inside brace groups match (item 224). Over the bound, cuts at the last `/` before the first `{` and
  * appends `/**`, or matches everything when the suffix from that `/` holds a `.` or `..` segment.
  */
-function compileSafeGlob(pattern: string, allowBrace = true): Minimatch {
+function compileSafeGlob(pattern: string, allowBrace = true): { match(candidate: string): boolean } {
 	if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
 		return new Minimatch("**", { dot: true, nobrace: true });
 	}
@@ -174,12 +175,14 @@ function compileSafeGlob(pattern: string, allowBrace = true): Minimatch {
 	if (braceAt < 0) return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
 	const expanded = expandBracesPreservingNewlines(pattern);
 	if (expanded.length <= MAX_GLOB_BRACE_PRODUCT) {
-		return new Minimatch(
-			/[\r\n]/u.test(pattern)
-				? `{${expanded.map((entry) => entry.replaceAll("{", "\\{").replaceAll("}", "\\}")).join(",")}}`
-				: pattern,
-			{ dot: true, optimizationLevel: 2 },
+		if (!/[\r\n]/u.test(pattern)) return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
+		// Minimatch's brace expander skips patterns containing CR/LF; match each restored alternative directly with nobrace.
+		const matchers = expanded.map((arm) =>
+			arm.length > MAX_GLOB_PATTERN_LENGTH
+				? new Minimatch("**", { dot: true, nobrace: true })
+				: new Minimatch(arm, { dot: true, nobrace: true, optimizationLevel: 2 }),
 		);
+		return { match: (candidate) => matchers.some((matcher) => matcher.match(candidate)) };
 	}
 	const slash = pattern.lastIndexOf("/", braceAt);
 	if (/(?:^|[/{},])\.\.?(?:[/{},]|$)/u.test(pattern.slice(Math.max(0, slash)))) {
@@ -511,10 +514,14 @@ function credentialReadHit(
 	const primaryConfigDir = path.dirname(stores[0] as string);
 	const underConfigDir = (dir: string): boolean =>
 		[...dirs].some((root) => dir === root || dir.startsWith(`${root}${path.sep}`));
-	const hit = (spelled: string): YoloFloorHit => ({
-		ruleId: YOLO_FLOOR_RULE_IDS.pancodeCredentials,
-		reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeCredentials}: reads PanCode's own credential store (${spelled}), which no task needs`,
-	});
+	const hit = (spelled: string): YoloFloorHit => {
+		const at = command?.indexOf(spelled) ?? -1;
+		return {
+			ruleId: YOLO_FLOOR_RULE_IDS.pancodeCredentials,
+			reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeCredentials}: reads PanCode's own credential store (${spelled}), which no task needs`,
+			...(at >= 0 ? { offset: at } : {}),
+		};
+	};
 	const lands = (raw: string, wholeDirectory: boolean, base = callCwd, allowBrace = true): boolean => {
 		const normalized = normalizeProcPath(raw);
 		const procRoot = PROC_ROOT_PREFIX.exec(normalized);
@@ -546,7 +553,7 @@ function credentialReadHit(
 		if (resolvedRoots.some((landing) => files.has(landing) || (wholeDirectory && dirs.has(landing)))) {
 			return true;
 		}
-		let globMatchers: Minimatch[] = [];
+		let globMatchers: Array<{ match(candidate: string): boolean }> = [];
 		let storeTargets: string[] = [];
 		// Match wildcards above or across the store dir without path.join collapsing `{.,x}/..` (item 224).
 		if (hasGlob) {
@@ -683,30 +690,6 @@ function credentialReadHit(
 	return null;
 }
 
-function rawTextExcerptStart(ruleId: string, candidate: string, reason: string): number {
-	const cred = ruleId === YOLO_FLOOR_RULE_IDS.pancodeCredentials ? /\(([^)]+)\)/u.exec(reason)?.[1] : undefined;
-	const credAt = cred !== undefined ? candidate.indexOf(cred) : -1;
-	if (credAt >= 0) return Math.max(0, credAt - 30);
-	const anchors: Readonly<Record<string, RegExp>> = {
-		[YOLO_FLOOR_RULE_IDS.trustAuthority]: /\b(?:trust|config)\b/iu,
-		[YOLO_FLOOR_RULE_IDS.settingsAuthority]:
-			/(?:^|[\s/])(?:pancode(?:@\S*|\.cjs)?|dist\/cli\/index\.js|src\/cli\/index\.ts|bin\/pancode\.cjs)\s+(?:--api-key\b|(?:--?\S+\s+)*(?:configure|connections|auth|config|mcp|systemone|semantic|telemetry|interop|fleet|verifiers|doctor|programs|reset|uninstall|upgrade)\b)/iu,
-		[YOLO_FLOOR_RULE_IDS.pancodeCredentials]: /credentials(?:\.yaml)?/iu,
-		[YOLO_FLOOR_RULE_IDS.pancodeOwned]: /(?:PANCODE_|XDG_|settings\.yaml|credentials\.yaml)/iu,
-		[YOLO_FLOOR_RULE_IDS.workspaceGit]: /\.git\b/u,
-		[YOLO_FLOOR_RULE_IDS.blockDevice]:
-			/\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|loop|dm-|md|nbd|rbd|zram|sr|r?disk|mapper\/)/iu,
-		[YOLO_FLOOR_RULE_IDS.mkfs]: /\b(?:mkfs(?:\.[\w.-]+)?|mke2fs|newfs(?:_\w+)?)\b/u,
-		[YOLO_FLOOR_RULE_IDS.wipefs]: /\bwipefs\b/u,
-	};
-	const at = anchors[ruleId] !== undefined ? candidate.search(anchors[ruleId]) : -1;
-	const hit =
-		at >= 0 || ruleId !== YOLO_FLOOR_RULE_IDS.settingsAuthority
-			? at
-			: candidate.search(/(?:^|[\s/])pancode(?:@\S*|\.cjs)?(?=\s|$)/iu);
-	return Math.max(0, hit - 30);
-}
-
 export function createEngineFloor(
 	cwd: string,
 	ownedTrees: PancodeOwnedTrees,
@@ -765,10 +748,12 @@ export function createEngineFloor(
 		if (invokesTrustMutation(command, rawText)) {
 			return floorMatch(TRUST_AUTHORITY_FLOOR_HIT);
 		}
-		if (invokesSettingsMutation(command, homes)) {
+		const settingsOffset = settingsMutationOffset(command, homes);
+		if (settingsOffset >= 0) {
 			return floorMatch({
 				ruleId: YOLO_FLOOR_RULE_IDS.settingsAuthority,
 				reason: `matched ${YOLO_FLOOR_RULE_IDS.settingsAuthority}: ${SETTINGS_AUTHORITY_REASON}`,
+				offset: settingsOffset,
 			});
 		}
 		// A variable the command pins is judged by what it holds (CLI-H4, M-1).
@@ -863,7 +848,9 @@ export function createEngineFloor(
 				const floorCall =
 					reading === originalCommand ? baseCall : { ...baseCall, args: { ...baseCall.args, command: reading } };
 				const hit = credentialReadHit(floorCall, callCwd, reading, memo);
-				if (hit !== null) return hit;
+				if (hit !== null) {
+					return reading === baseCall.args?.command ? hit : { ruleId: hit.ruleId, reason: hit.reason };
+				}
 			}
 			return null;
 		};
@@ -892,7 +879,16 @@ export function createEngineFloor(
 				const remedy = YOLO_FLOOR_AUTHORITY_RULE_IDS.has(hit.match.ruleId)
 					? YOLO_FLOOR_AUTHORITY_DATA_REMEDY
 					: "write that text to a file with the write tool and pass the file";
-				let from = rawTextExcerptStart(hit.match.ruleId, candidate, hit.match.reason);
+				const hitOffset = "offset" in hit ? hit.offset : undefined;
+				const anchor =
+					hitOffset !== undefined && hitOffset < candidate.length
+						? hitOffset
+						: candidate.search(
+								hit.match.ruleId === YOLO_FLOOR_RULE_IDS.pancodeCredentials
+									? /credentials(?:\.yaml)?/iu
+									: /\b(?:trust|config)\b/iu,
+							);
+				let from = Math.max(0, anchor - 30);
 				if (from > 0 && candidate.charCodeAt(from) >= 0xdc00 && candidate.charCodeAt(from) <= 0xdfff) from += 1;
 				let to = Math.min(candidate.length, from + 120);
 				if (to < candidate.length && candidate.charCodeAt(to - 1) >= 0xd800 && candidate.charCodeAt(to - 1) <= 0xdbff)

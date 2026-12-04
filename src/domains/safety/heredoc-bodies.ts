@@ -59,11 +59,14 @@ export function heredocDataOutputs(
 	)
 		return [];
 	if (dataMode === "stdin-only") return null;
-	if (tokens[end]?.value === "|" || tokens[start - 1]?.value === "|") return null;
+	let prev = start - 1;
+	while (prev >= 0 && tokens[prev]?.operator && tokens[prev]?.value === ";") prev -= 1;
+	if (tokens[end]?.value === "|" || tokens[prev]?.value === "|") return null;
 	const argv = shellCommandArguments(segment);
 	const commandIndex = commandTokenIndex(argv);
 	if (commandIndex === null) return null;
-	const consumer = basenameToken(argv[commandIndex]);
+	const rawCommand = argv[commandIndex] ?? "";
+	const consumer = basenameToken(rawCommand);
 	if (!HEREDOC_DATA_CONSUMERS.has(consumer)) return null;
 	let stdout: string | null = null;
 	const otherWrites: string[] = [];
@@ -109,6 +112,19 @@ export function heredocDataOutputs(
  */
 export function withoutHeredocBodies(command: string, keepSubstitutions = false): string {
 	return removeHeredocBodies(command, keepSubstitutions).text;
+}
+
+/** True when the simple command owning `<<` at `operatorIndex` spells its command word with a `/`. */
+function hasPathSpelledHeredocCommand(tokens: ReadonlyArray<ShellToken>, operatorIndex: number): boolean {
+	const separator = (token: ShellToken | undefined): boolean =>
+		token?.operator === true && COMMAND_SEPARATORS.has(token.value);
+	let start = operatorIndex;
+	while (start > 0 && !separator(tokens[start - 1])) start -= 1;
+	let end = operatorIndex;
+	while (end < tokens.length && !separator(tokens[end])) end += 1;
+	const argv = shellCommandArguments(tokens.slice(start, end));
+	const commandIndex = commandTokenIndex(argv);
+	return commandIndex === null || (argv[commandIndex] ?? "").includes("/");
 }
 
 /** True when an unquoted here-document body can neither execute commands nor mutate shell variables or splice lines. */
@@ -160,7 +176,12 @@ export function removeHeredocBodies(
 				!word.quoted &&
 				!headHasContinuation &&
 				(stripTabs && text[word.start] === "-" ? /^-[A-Za-z_][\w-]*$/u : /^[A-Za-z_][\w-]*$/u).test(rawWord);
-			const outputs = word.quoted || plainUnquoted ? heredocDataOutputs(tokens, index, dataMode) : null;
+			const rawOutputs = word.quoted || plainUnquoted ? heredocDataOutputs(tokens, index, dataMode) : null;
+			// Unquoted data copies must name bare `cat`/`tee`, never a path-spelled executable such as `./cat`.
+			const outputs =
+				rawOutputs !== null && plainUnquoted && rawOutputs.length > 0 && hasPathSpelledHeredocCommand(tokens, index)
+					? null
+					: rawOutputs;
 			// One physical line can introduce several bodies. If one is unknown,
 			// none of that line's bodies may be dropped from the data projection.
 			if (dataMode !== undefined && outputs === null) return { text, dataOutputs: null, bodyHasShebang };

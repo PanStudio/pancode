@@ -417,13 +417,13 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 				}
 			}
 			if (quote === '"' && char === "$") {
-				if (command[index + 1] === "$") {
-					current += "$$";
-					index += 1;
-					continue;
-				}
 				let after = index + 1;
 				while (command[after] === "\\" && command[after + 1] === "\n") after += 2;
+				if (command[after] === "$") {
+					current += "$$";
+					index = after;
+					continue;
+				}
 				if (command[after] === "(") {
 					// ORCH-005: double quotes preserve the word but still execute $(...).
 					commandSubstitution = true;

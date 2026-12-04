@@ -893,11 +893,14 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 					continue;
 				}
 				if (SCRATCH_INERT_BUILTINS.has(name)) {
-					if (
-						name === "printf" &&
-						args.some((arg) => arg === null || arg.startsWith("-v") || /(?:^|[^%])(?:%%)*%[-+ #0'$\d.*hljztL]*n/u.test(arg))
-					)
-						return unchanged;
+					if (name === "printf") {
+						const fmt = args[0] === "--" ? args[1] : args[0];
+						if (
+							args.some((arg) => arg === null || arg.startsWith("-v")) ||
+							(fmt !== undefined && fmt !== null && /(?:^|[^%])(?:%%)*%[-+ #0'$\d.*hljztL]*n/u.test(fmt))
+						)
+							return unchanged;
+					}
 					continue;
 				}
 				if (BASH_BUILTINS.has(name)) return unchanged;

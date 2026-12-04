@@ -127,16 +127,19 @@ const FLOOR_EXECUTABLES: ReadonlyArray<{ id: string; description: string; matche
 export interface YoloFloorHit {
 	ruleId: string;
 	reason: string;
+	/** Optional character offset of the offending token in the judged command, for raw-text refusal excerpts. */
+	offset?: number;
 }
 
 /**
  * FX-25: a quoted heredoc copied to a file is write content, not shell text. Keep its redirects and surrounding
  * commands. If the path walk also reads the original body because it may run in this call, so does the floor.
+ * F1 (pnutvfixfu5y): when `rails` leaves an unquoted heredoc intact, still accept a closed inert prose heredoc
+ * proven data under `trust` mode.
  */
 export function yoloFloorCommandText(command: string): string {
 	const text = withoutDataHeredocBodies(command, "all", "rails");
-	if (text !== command && extractCommandPathWalks(command).length === 1) return text;
-	// F1 (pnutvfixfu5y): a closed inert unquoted prose heredoc followed by inert readers stays data on the floor.
+	if (text !== command) return extractCommandPathWalks(command).length === 1 ? text : command;
 	return withoutDataHeredocBodies(command, "all", "trust");
 }
 
@@ -735,20 +738,27 @@ function withoutNonShellQuotedHeredocs(command: string): string {
  * spellings assembled at run time (variables, commands piped into a second shell, interpreters, extglob or
  * same-command planted links) are stopped only by the sandbox.
  */
+function hasCommandSubstitution(tokens: ReadonlyArray<ReturnType<typeof scanShellLike>[number]>, depth = 0): boolean {
+	for (const token of tokens) {
+		if (token.commandSubstitution === true) return true;
+		if (
+			depth < 4 &&
+			(token.substitutions?.length ?? 0) > 0 &&
+			(token.substitutions ?? []).some((sub) => hasCommandSubstitution(scanShellLike(sub), depth + 1))
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
 	const effective = withoutNonShellQuotedHeredocs(command);
 	const rawSub = /\$(?:\\\n)*\(/u.test(effective);
 	const rawTick = effective.includes("`");
 	if (!rawSub && !rawTick) return null;
 	const tokens = scanShellLike(effective);
-	const hasSub = tokens.some(
-		(token) =>
-			token.unterminated === true ||
-			token.commandSubstitution === true ||
-			(token.substitutions ?? []).some((sub) =>
-				scanShellLike(sub).some((inner) => inner.commandSubstitution === true || inner.unterminated === true),
-			),
-	);
+	const hasSub = hasCommandSubstitution(tokens);
 	const hasHeredocOp = tokens.some((token) => token.operator && (token.value === "<<" || token.value === "<<<"));
 	const heredocBeside = hasHeredocOp && (rawSub || rawTick);
 	if (!heredocBeside && !hasSub) return null;

@@ -109,7 +109,7 @@ export function bashPathTokenCandidates(command: string): Array<{ token: string;
 		// path through a directory with a space in its name (`"a b/../.env"`), so
 		// it is tested whole. Flags are not paths unless they embed one
 		// (--file=~/.aws/credentials).
-		if (/\s/.test(token) && !token.includes("/")) continue;
+		if (/\s/.test(token) && !token.includes("/") && !scanned.unquotedBrace) continue;
 		if (token.startsWith("-") && !token.includes("/") && !token.includes("=")) continue;
 		const unquotedBrace = scanned.unquotedBrace === true;
 		candidates.push({ token, unquotedBrace });
