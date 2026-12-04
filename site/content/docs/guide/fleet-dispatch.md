@@ -51,11 +51,11 @@ A recipe names exact `mcp_<id>__<tool>` capabilities, and admission refuses an u
 
 ## Run workers on another machine
 
-Remote native workers use SSH and need the same PanCode version and the project at the same absolute path on each node. Add a node with `pancode fleet nodes add`, or in the terminal under `/settings fleet`, which opens the Workers area.
+Remote native workers use SSH and need the same PanCode version and the project at the same absolute path on each host. Add a host with `pancode fleet hosts add`, or in the terminal under `/settings fleet`, which opens the Workers area.
 
-A node receives work only after `pancode fleet nodes test <id> --record` passes for this project; the record lasts one day. Adding a node moves nothing by itself: unpinned work stays local.
+A host receives work only after `pancode fleet hosts test <id> --record` passes for this project; the record lasts one day. Adding a host moves nothing by itself: unpinned work stays local.
 
-Start locally with one worker. Use the full guide for remote-node configuration, capacity, recipes, and failure recovery.
+Start locally with one worker. Use the full guide for remote-host configuration, capacity, recipes, and failure recovery.
 
 ## When a worker stops or fails
 
@@ -69,4 +69,4 @@ Some failures retry automatically and some never do:
 - No attempt retries automatically after it ran a state-changing call, or when its records cannot prove the checkout unchanged.
 - Backoff starts at 500 ms, doubles, and stops at 60 seconds.
 
-A remote node that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that node, and each reroute is recorded on the run. Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](../architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
+A remote host that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that host, and each reroute is recorded on the run. Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](../architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.

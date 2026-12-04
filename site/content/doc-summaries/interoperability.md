@@ -23,7 +23,7 @@ The Antigravity CLI (`agy`) is a built-in ACP peer with the id `antigravity`. Si
 
 Since 0.9.6 `agy` is also a fleet connection, beside Copilot, Claude and Codex. Add it with `pancode configure`, **Add a connection**. Its models come live from your signed-in `agy`.
 
-Only workers that edit the workspace run on it: the role map binds tester, coder, documenter, wiki-writer and git-master, and you can bind wiki-repair or your own workspace-edit recipe by hand. Panos chat on `agy` comes in a later release, so set up a chat connection first. The connection is never the fleet default and never runs on a fleet node.
+Only workers that edit the workspace run on it: the role map binds tester, coder, documenter, wiki-writer and git-master, and you can bind wiki-repair or your own workspace-edit recipe by hand. Panos chat on `agy` comes in a later release, so set up a chat connection first. The connection is never the fleet default and never runs on a fleet host.
 
 Before it starts `agy`, PanCode resolves the profile folders and the recognized sign-in files in them, when present. Where the system has Unix user IDs, each must belong to you and no one else may write it; Windows has no user ID to compare, so that part does not run there. It reads metadata only and was verified on Linux. PanCode never reads `agy`'s credentials.
 
