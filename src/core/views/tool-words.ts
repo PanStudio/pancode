@@ -82,8 +82,10 @@ function askedQuestions(args: SubjectArgs): string | null {
 	if (questions.length > 1) return `${questions.length} questions`;
 	// The raw args, before prepareArguments turns a bare string into { question }.
 	if (typeof questions[0] === "string") return questions[0].trim() || null;
+	// The card titles a question by its header, and its record row names it the same way: a cut question body read
+	// as its first two words beside the answer.
 	const first = argRecord(questions[0]);
-	return first === null ? null : argText(first, "question");
+	return first === null ? null : (argText(first, "header") ?? argText(first, "question"));
 }
 
 /**

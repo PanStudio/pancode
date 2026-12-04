@@ -355,7 +355,7 @@ export function workspaceRelative(dir: string, cwd: string | undefined): string 
  * subdirectory, or an explicit `cwd` argument, reads as ` in <dir>`. A `cd`
  * anywhere else stays in the command, where it is a fact worth seeing.
  */
-function commandPlacement(
+export function commandPlacement(
 	args: ToolRowArgs,
 	context: ToolRowContext,
 ): { command: string | null; scope: string | null } {
