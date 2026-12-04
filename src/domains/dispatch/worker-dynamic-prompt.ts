@@ -54,22 +54,27 @@ export function promptHash(systemPrompt: string): string | null {
 const AGENT_BOARD_MESSAGE_ID = "dispatch-agent-ledger";
 
 /**
- * The prompt a batch's members can share in the provider's cache: the composition without the agent board, whose
- * roster names each member's peers as admitted so far. The shared-prefix stagger groups runs by it, so a head under
- * the hold floor has none. A forked seed's history follows the system prompt and the run's own assignment follows it,
- * so a fork's head is that history, counted by its estimate, and not the dynamic messages after the assignment.
+ * The prompt a batch's members can share in the provider's cache: for a fork,
+ * the system prompt plus the inherited fork seed (each member's assignment and
+ * dynamic messages follow that seed, finish.ts:74-79); for a non-fork, the
+ * system prompt plus the contiguous dynamic prefix before the per-member agent
+ * board. A head under the hold floor returns null.
  */
 export function sharedPrefixSignature(
 	systemPrompt: string,
 	messages: ReadonlyArray<WorkerPromptMessage>,
 	req: DispatchRequest,
 ): string | null {
-	const shared = messages
-		.filter((message) => message.id !== AGENT_BOARD_MESSAGE_ID)
-		.map((message) => message.body)
-		.join("\n\n");
 	const seed = req.contextSeed?.provenance;
-	const head = systemPrompt.length / 4 + (seed?.mode === "fork" ? seed.estimatedTokens : shared.length / 4);
+	if (seed?.mode === "fork") {
+		const head = systemPrompt.length / 4 + seed.estimatedTokens;
+		if (head < PREFIX_HOLD_FLOOR_TOKENS) return null;
+		return promptCompositionHash([systemPrompt, seed.contentHash]);
+	}
+	const boardIndex = messages.findIndex((message) => message.id === AGENT_BOARD_MESSAGE_ID);
+	const contiguous = boardIndex < 0 ? messages : messages.slice(0, boardIndex);
+	const shared = contiguous.map((message) => message.body).join("\n\n");
+	const head = systemPrompt.length / 4 + shared.length / 4;
 	if (head < PREFIX_HOLD_FLOOR_TOKENS) return null;
 	return promptCompositionHash([systemPrompt, shared, ...(seed ? [seed.contentHash] : [])]);
 }
@@ -627,19 +632,6 @@ export function buildDynamicPromptMessages(
 						.join("\n\n");
 		messages.push({ id: "dispatch-worker-context", body, contentHash: sha256Hex(body) });
 	}
-	if (dynamicContext.workspace) {
-		const body = renderWorkerWorkspaceContext(dynamicContext.workspace);
-		messages.push({ id: "dispatch-workspace", body, contentHash: sha256Hex(body) });
-	}
-	if (req.extraReadRoots !== undefined && req.extraReadRoots.length > 0) {
-		const body = [
-			"# Approved external read roots",
-			"The operator approved read-only access to these directories outside the workspace for this run:",
-			...req.extraReadRoots.map((root) => `- ${root}`),
-			"You may inspect files under these roots with read, grep, find, ls, or read-only shell commands. Never write to them.",
-		].join("\n");
-		messages.push({ id: "dispatch-external-read-roots", body, contentHash: sha256Hex(body) });
-	}
 	if (dynamicContext.projectContextTier === "bounded") {
 		const authored = dynamicContext.projectPrompt;
 		const support =
@@ -693,6 +685,19 @@ export function buildDynamicPromptMessages(
 		if (body.length > 0) {
 			messages.push({ id: "dispatch-project-context", body, contentHash: sha256Hex(body) });
 		}
+	}
+	if (dynamicContext.workspace) {
+		const body = renderWorkerWorkspaceContext(dynamicContext.workspace);
+		messages.push({ id: "dispatch-workspace", body, contentHash: sha256Hex(body) });
+	}
+	if (req.extraReadRoots !== undefined && req.extraReadRoots.length > 0) {
+		const body = [
+			"# Approved external read roots",
+			"The operator approved read-only access to these directories outside the workspace for this run:",
+			...req.extraReadRoots.map((root) => `- ${root}`),
+			"You may inspect files under these roots with read, grep, find, ls, or read-only shell commands. Never write to them.",
+		].join("\n");
+		messages.push({ id: "dispatch-external-read-roots", body, contentHash: sha256Hex(body) });
 	}
 	const autonomy = dynamicContext.autonomy;
 	if (autonomy) {

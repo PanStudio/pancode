@@ -394,7 +394,28 @@ test("members of one board batch share their prompt prefix, so the stagger holds
 		const briefing = [{ id: "dispatch-briefing", body: "n".repeat(4 * PREFIX_HOLD_FLOOR_TOKENS), contentHash: "" }];
 		assert.equal(typeof sharedPrefixSignature("head", briefing, request("t")), "string");
 		assert.equal(sharedPrefixSignature("head", briefing, { ...request("t"), ...forkedContext(8) }), null);
+		// Fork siblings sharing one seed match even when per-member briefings differ, while distinct seeds stay separate.
 		const shared = forkedContext();
+		const otherSeed = {
+			contextSeed: {
+				...shared.contextSeed,
+				provenance: { ...shared.contextSeed.provenance, contentHash: "b".repeat(64) },
+			},
+		};
+		const forkSigA = sharedPrefixSignature(
+			"head",
+			[{ id: "dispatch-briefing", body: "member A brief", contentHash: "" }],
+			{ ...request("a"), task: "Task A", ...shared },
+		);
+		const forkSigB = sharedPrefixSignature(
+			"head",
+			[{ id: "dispatch-briefing", body: "member B brief", contentHash: "" }],
+			{ ...request("b"), task: "Task B", ...shared },
+		);
+		const forkSigOther = sharedPrefixSignature("head", [], { ...request("c"), task: "Task C", ...otherSeed });
+		assert.equal(typeof forkSigA, "string");
+		assert.equal(forkSigA, forkSigB);
+		assert.notEqual(forkSigA, forkSigOther);
 		const batch = await bundle.contract.dispatchBatch(peers.tasks.map((task) => ({ ...request(task), ...shared })));
 		for (const member of spawned) member.finish();
 		await batch.finalPromise.catch(() => undefined);
@@ -437,6 +458,23 @@ test("the board roster rides after the shared prompt prefix, in each member's ow
 		// Only the board differs between members, and nothing shared follows it.
 		assert.deepEqual(ids, ["dispatch-memory", "dispatch-briefing", "dispatch-agent-ledger"]);
 		assert.notEqual(first.at(-1)?.body, second.at(-1)?.body);
+		// Shared project orientation and context precede per-run workspace (such as a task worktree root).
+		const ordered = buildDynamicPromptMessages(
+			{ agentId: "coder", executionRole: "builder", task: "Edit" },
+			{
+				projectContextTier: "bounded",
+				projectPrompt: {
+					text: "handbook",
+					pancodeMd: null,
+					warnings: [],
+					handbookFiles: ["PANCODE.md"],
+					handbookSources: [{ path: "PANCODE.md", source: "# Rules\nKeep diffs small." }],
+					supportFragments: ["<project-orientation>repo map</project-orientation>"],
+				},
+				workspace: { root: "/tmp/wt-1", checkout: "/repo", python: null, entries: ["src"], truncated: false },
+			},
+		).map((message) => message.id);
+		assert.deepEqual(ordered, ["dispatch-project-orientation", "dispatch-project-context", "dispatch-workspace"]);
 		assert.deepEqual(first.slice(0, -1), second.slice(0, -1));
 	} finally {
 		env.restore();
