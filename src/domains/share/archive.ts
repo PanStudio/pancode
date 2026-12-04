@@ -299,28 +299,17 @@ export function createShareArchive(options: ShareExportOptions = {}): PancodeSha
 		}
 	}
 
-	if (includes.includePrompts) {
+	const treeEntries: ReadonlyArray<readonly [boolean, ShareEntryType, string]> = [
+		[includes.includePrompts, "prompt", "prompts"],
+		[includes.includeSkills, "skill", "skills"],
+		[includes.includeAgents, "agent", "agents"],
+		[includes.includePlaybooks, "playbook", "playbooks"],
+	];
+	for (const [enabled, type, dir] of treeEntries) {
+		if (!enabled) continue;
 		for (const scope of scopes) {
-			const root = scope === "user" ? path.join(pancodeConfigDir(), "prompts") : path.join(cwd, ".pancode", "prompts");
-			addTree(files, "prompt", scope, root, `${scope}/prompts`);
-		}
-	}
-	if (includes.includeSkills) {
-		for (const scope of scopes) {
-			const root = scope === "user" ? path.join(pancodeConfigDir(), "skills") : path.join(cwd, ".pancode", "skills");
-			addTree(files, "skill", scope, root, `${scope}/skills`);
-		}
-	}
-	if (includes.includeAgents) {
-		for (const scope of scopes) {
-			const root = scope === "user" ? path.join(pancodeConfigDir(), "agents") : path.join(cwd, ".pancode", "agents");
-			addTree(files, "agent", scope, root, `${scope}/agents`);
-		}
-	}
-	if (includes.includePlaybooks) {
-		for (const scope of scopes) {
-			const root = scope === "user" ? path.join(pancodeConfigDir(), "playbooks") : path.join(cwd, ".pancode", "playbooks");
-			addTree(files, "playbook", scope, root, `${scope}/playbooks`);
+			const root = scope === "user" ? path.join(pancodeConfigDir(), dir) : path.join(cwd, ".pancode", dir);
+			addTree(files, type, scope, root, `${scope}/${dir}`);
 		}
 	}
 	if (includes.includeExtensions) {

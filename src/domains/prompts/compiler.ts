@@ -1164,6 +1164,18 @@ const V2_HEADLESS_APPROVAL =
  * Sections are laid down in `SESSION_PROMPT_SECTION_ORDER`, whose doc comment
  * states the volatility rule that fixes it.
  */
+function createSectionCollector() {
+	const parts: string[] = [];
+	const sections: PromptSection[] = [];
+	const push = (id: string, body: string): void => {
+		const trimmed = body.trim();
+		if (trimmed.length === 0) return;
+		parts.push(trimmed);
+		sections.push({ id, tokenEstimate: estimatePromptTokens(trimmed), contentHash: sha256Hex(trimmed) });
+	};
+	return { parts, sections, push };
+}
+
 export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSessionPrompt {
 	const posture = inputs.safety === SAFETY_DEFAULT_ID ? undefined : lookupFragment(table, inputs.safety, "safety");
 	const autonomyLevel =
@@ -1189,14 +1201,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 						: posture,
 				);
 
-	const parts: string[] = [];
-	const sections: PromptSection[] = [];
-	const push = (id: string, body: string): void => {
-		const trimmed = body.trim();
-		if (trimmed.length === 0) return;
-		parts.push(trimmed);
-		sections.push({ id, tokenEstimate: estimatePromptTokens(trimmed), contentHash: sha256Hex(trimmed) });
-	};
+	const { parts, sections, push } = createSectionCollector();
 
 	let harnessAwareness = "";
 	// Answering docs and settings questions and operator-control guidance serve
@@ -1279,7 +1284,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 					rendered.trim(),
 					...(attendedSelfAwareness && !docsRouting ? [attendedSelfAwareness.body.trim()] : []),
 					...(docsLookup && !docsRouting ? [docsLookup.body.trim()] : []),
-					...(docsRouting && !v2 ? [HARNESS_ROUTING_ROW] : []),
+					...(docsRouting ? [HARNESS_ROUTING_ROW] : []),
 					...(!docsRouting && attended && toolSurfaceHasTool(session.toolNames, "context") ? [SETTINGS_ROUTING_ROW] : []),
 				].join("\n\n");
 	}
@@ -1507,17 +1512,11 @@ export function compileWorker(table: FragmentTable, inputs: WorkerPromptInputs):
 				: picker.require("safety.worker-no-shell", "safety");
 	const readOnly = inputs.readOnly === true ? picker.require("dispatch.read-only", "read-only restriction") : undefined;
 
-	const parts: string[] = [];
-	const sections: PromptSection[] = [];
-	const push = (id: string, body: string): void => {
-		const trimmed = body.trim();
-		if (trimmed.length === 0) return;
-		parts.push(trimmed);
-		sections.push({ id, tokenEstimate: estimatePromptTokens(trimmed), contentHash: sha256Hex(trimmed) });
-	};
+	const { parts, sections, push } = createSectionCollector();
+	const workerOperating = renderWorkerOperatingContract(operatingContract, workerContract, decisions);
 
 	push("identity", identity.body);
-	push("operating-contract", renderWorkerOperatingContract(operatingContract, workerContract, decisions));
+	push("operating-contract", workerOperating);
 	if (steering) push("steering", steering.body);
 	push("tool-contract", renderWorkerToolContractBlock(inputs));
 	push("safety", renderWorkerSafetySection(safety, inputs));
@@ -1544,10 +1543,7 @@ export function compileWorker(table: FragmentTable, inputs: WorkerPromptInputs):
 
 	return {
 		systemPrompt,
-		stablePrefix: prefixIdentity(
-			identity.body,
-			renderWorkerOperatingContract(operatingContract, workerContract, decisions),
-		),
+		stablePrefix: prefixIdentity(identity.body, workerOperating),
 		systemPromptHash: sha256Hex(systemPrompt),
 		tokenEstimate: estimatePromptTokens(systemPrompt),
 		sections,
