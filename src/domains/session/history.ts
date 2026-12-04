@@ -325,7 +325,7 @@ export function endAbandonedSession(cwd: string, sessionId: string, owner: Panco
 			return false;
 		}
 		if (meta.id !== sessionId || meta.cwd !== cwd || meta.endedAt !== null) return false;
-		// A forced release names the dead owner; a session another node has reopened since is not its to end (#439).
+		// A forced release names the dead owner; a session another host has reopened since is not its to end (#439).
 		if (meta.owner?.host !== owner.host || meta.owner.pid !== owner.pid || meta.owner.birth !== owner.birth) return false;
 		let endedAt: string;
 		try {

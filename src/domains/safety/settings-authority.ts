@@ -178,7 +178,7 @@ function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "
 			return sub === "adopt" && !subArgs.includes("--dry-run") && hasConfirmFlag(subArgs) ? "project" : "none";
 		case "fleet":
 			return home(
-				sub === "nodes" &&
+				sub === "hosts" &&
 					(third === "test"
 						? subArgs.includes("--record")
 						: third !== undefined && ["add", "remove", "setup", "install", "programs"].includes(third)),

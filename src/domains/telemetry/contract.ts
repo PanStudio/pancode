@@ -70,7 +70,7 @@ export interface TelemetryRunSummary {
 	endpoint?: { key: string; label: string; limit: number };
 	taskSummary?: string;
 	budget?: RunToolBudgetEnvelope;
-	node?: string;
+	host?: string;
 	/** Another PanCode process on this state directory owns the run; this process follows it from the run's directory. */
 	foreign?: true;
 	gate?: { role: string; cycle: number };

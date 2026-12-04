@@ -102,7 +102,7 @@ export interface EnqueuedRun {
 	agentId: string;
 	connectionId: string;
 	wireModelId: string;
-	node: string | null;
+	host: string | null;
 }
 
 /** A run's newest enqueue record; a retry's can land in an ancestor run's journal, so every journal is read. */
@@ -113,8 +113,8 @@ export function runEnqueued(source: SessionSource, runId: string): EnqueuedRun |
 		for (const record of journal.records)
 			if (record.k === "run.enqueued" && record.data.runId === runId && record.t >= at) {
 				at = record.t;
-				const { agentId, connectionId, wireModelId, node } = record.data;
-				enqueued = { agentId, connectionId, wireModelId, node: node ?? null };
+				const { agentId, connectionId, wireModelId, host } = record.data;
+				enqueued = { agentId, connectionId, wireModelId, host: host ?? null };
 			}
 	return enqueued;
 }

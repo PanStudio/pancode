@@ -349,9 +349,9 @@ let schemaRegistry: ToolRegistry | undefined;
 
 /**
  * Digest of the model-facing parameter schemas behind a signed name list. The name signature cannot see a tool whose
- * name stayed while its parameters changed (another build on a fleet node), so the worker announces this beside it and
+ * name stayed while its parameters changed (another build on a fleet host), so the worker announces this beside it and
  * the orchestrator computes it from its own build for the names it approved. Only built-in specs from a bare worker
- * registry are read: they are fixed per build, unlike node-local extension and MCP capabilities, which sit behind
+ * registry are read: they are fixed per build, unlike host-local extension and MCP capabilities, which sit behind
  * `gateway`. A name without a registered spec, such as the helper result tool, hashes as null.
  */
 export function attestedToolSchemaSignature(names: ReadonlyArray<string>): string {

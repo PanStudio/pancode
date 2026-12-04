@@ -530,7 +530,7 @@ function oracleVerifiabilityLine(question: string, autonomy: AutonomyLevel): str
  * registry. That is the whole of it, and it is deliberate: a council is a
  * plan-scale dispatch, so supervised autonomy parks the call and the approval
  * overlay shows the same artifact it shows for a model-asked council, naming
- * every member's label, connection, model, node, round count, and synthesis mode.
+ * every member's label, connection, model, host, round count, and synthesis mode.
  * A private path would have had to reproduce that, and would eventually have
  * reproduced it wrongly.
  */

@@ -247,7 +247,7 @@ function applyRunIdentity(summary: RunEntry, id: Partial<DispatchRunIdentity>, c
 		agentAudience: parseAgentAudience(id.agentAudience, summary.agentAudience),
 		requestOrigin: parseRequestOrigin(id.requestOrigin, summary.requestOrigin),
 		rootRequestOrigin: parseRequestOrigin(id.rootRequestOrigin, summary.rootRequestOrigin),
-		node: parseNonEmptyString(id.node) ?? summary.node,
+		host: parseNonEmptyString(id.host) ?? summary.host,
 		endpoint: parseEndpointCapacity(id.endpoint) ?? summary.endpoint,
 		gate: parseGateBadge(id.gate) ?? summary.gate,
 		council: parseCouncilBadge(id.council) ?? summary.council,

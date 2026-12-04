@@ -25,7 +25,7 @@ import {
 	SessionCostCeilingError,
 	sessionCeilingReached,
 } from "./budget.js";
-import { createFleetRegistry, LOCAL_NODE_ID } from "./cluster.js";
+import { createFleetRegistry, LOCAL_HOST_ID } from "./cluster.js";
 import type { SchedulingContract } from "./contract.js";
 import {
 	createLocalCapacitySampler,
@@ -65,12 +65,12 @@ export function createSchedulingBundle(
 	let budget = createBudgetState(settings.safety.limits.sessionCostUsd);
 	const localCapacity = createLocalCapacitySampler({
 		...options.localCapacity,
-		activeLocalWorkers: () => fleet.activeWorkers(LOCAL_NODE_ID),
+		activeLocalWorkers: () => fleet.activeWorkers(LOCAL_HOST_ID),
 	});
-	const fleet = createFleetRegistry(() => config.get().fleet?.nodes ?? [], {
+	const fleet = createFleetRegistry(() => config.get().fleet?.hosts ?? [], {
 		localCapacity: () => localCapacity.resolve(config.get().fleet.concurrency),
 		onStateChange: (change) => {
-			telemetryHub().emit("node.state_changed", change);
+			telemetryHub().emit("host.state_changed", change);
 		},
 	});
 	const unsubscribes: Array<() => void> = [];
