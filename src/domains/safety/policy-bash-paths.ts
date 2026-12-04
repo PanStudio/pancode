@@ -92,10 +92,10 @@ function stripQuotes(token: string): string {
  * expansion and globs), never against a list of reader binaries: a
  * zero-access path appearing anywhere in the command is the signal.
  */
-export function bashPathTokenCandidates(command: string): string[] {
+export function bashPathTokenCandidates(command: string): Array<{ token: string; unquotedBrace: boolean }> {
 	// C-22: a here-document the parsed call proves is data names no file (row 287).
 	command = heredocDataText(command) ?? withoutDataHeredocBodies(command, "stdin-only", "rails");
-	const candidates: string[] = [];
+	const candidates: Array<{ token: string; unquotedBrace: boolean }> = [];
 	// `sh -c 'cat .env'` is one whitespace-bearing token below, skipped as prose,
 	// yet recognition judges exactly that inner script. Scan it as its own command.
 	const inner = inlineShellScript(command);
@@ -111,9 +111,10 @@ export function bashPathTokenCandidates(command: string): string[] {
 		// (--file=~/.aws/credentials).
 		if (/\s/.test(token) && !token.includes("/")) continue;
 		if (token.startsWith("-") && !token.includes("/") && !token.includes("=")) continue;
-		candidates.push(token);
+		const unquotedBrace = scanned.unquotedBrace === true;
+		candidates.push({ token, unquotedBrace });
 		const eq = token.indexOf("=");
-		if (eq > 0 && eq < token.length - 1) candidates.push(token.slice(eq + 1));
+		if (eq > 0 && eq < token.length - 1) candidates.push({ token: token.slice(eq + 1), unquotedBrace });
 	}
 	return candidates;
 }

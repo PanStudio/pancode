@@ -27,6 +27,8 @@ export interface ShellToken {
 	ansiCQuoted?: boolean;
 	/** The command ends inside this word's quote, so the shell reads the rest differently or not at all. */
 	unterminated?: true;
+	/** The word carries an unquoted, unescaped `{`, so bash can brace-expand it. */
+	unquotedBrace?: true;
 }
 
 /** Shells a bare wrapper may name: the bare name only, never a path. */
@@ -336,6 +338,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 	let quoted = false;
 	let hiddenContent = false;
 	let ansiCQuoted = false;
+	let unquotedBrace = false;
 	let quote: "'" | '"' | null = null;
 	let nextBody = 0;
 
@@ -347,12 +350,14 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		if (HOME_REFERENCE_START.test(command.slice(wordStart, end))) token.homeRelative = true;
 		if (hiddenContent) token.hiddenContent = true;
 		if (ansiCQuoted) token.ansiCQuoted = true;
+		if (unquotedBrace) token.unquotedBrace = true;
 		tokens.push(token);
 		current = "";
 		wordStart = null;
 		quoted = false;
 		hiddenContent = false;
 		ansiCQuoted = false;
+		unquotedBrace = false;
 		substitutions = [];
 	};
 	const appendBacktick = (open: number, inDouble = false): number | null => {
@@ -504,6 +509,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 			continue;
 		}
 		wordStart ??= index;
+		if (char === "{") unquotedBrace = true;
 		current += char;
 	}
 	const unterminated = quote !== null;

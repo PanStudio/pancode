@@ -2509,6 +2509,9 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		"cat /proc/self/task/*/status",
 		"cat /proc/sys/net/ipv4/*",
 		"cat /proc/self/cwd/src/*.ts",
+		// F2 (1hh8aryd1pb9): quoted JS braces under unplaced cd or with /../ never brace-expand in bash.
+		'cd "$(mktemp -d)" && cp "$OLDPWD/src/core/ordering.ts" ./ordering.ts && node --version && node -e \'\nimport("./ordering.ts").then(({compareCodepoints:a, compareCodepointsDesc:d}) => {\n  const cases = [["a","b"],["b","a"],["a","a"],["",""],["","x"]];\n  let ok = true;\n  for (const [l,r] of cases) {\n    const got = d(l,r), exp = a(r,l);\n    if (got !== exp) { ok = false; console.log("MISMATCH", JSON.stringify([l,r]), got, exp); }\n  }\n  console.log(ok ? "PASS" : "FAIL");\n});\'',
+		"node -e 'const x = {a:1,b:2}, y = {a:1,b:2}, z = {a:1,b:2}, w = {a:1,b:2}, u = {a:1,b:2}, v = {a:1,b:2}, t = {a:1,b:2}; const p = \"/../foo\";'",
 	]) {
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `ordinary command: ${cmd}`);
 	}
@@ -2555,6 +2558,12 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cat /proc/*/root${cfg}/*`,
 		`cat /proc/self/root/$HOME/.config/pancode/credentials.yaml`,
 		"cat ws-cfg-lin?/credentials.yaml",
+		// F2 bypasses: quoted literal store paths, partially quoted/multiline/shadowed active braces, and sh -c unquoted braces stay blocked.
+		'cd "$X" && cat "../credentials.yaml"',
+		'cd "$X" && cat "a b"/{../credentials.yaml,x}',
+		'cd "$X" && echo "{../credentials.yaml,x}" && cat {../credentials.yaml,x}',
+		"cd \"$X\" && cat {../credentials.yaml,'x\ny'}",
+		`cd "$X" && sh -c 'cat {../credentials.yaml,x}'`,
 	]) {
 		expectFloor(cmd, `brace / proc / unplaced slash: ${cmd}`);
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo").reasonCode, credentialFloor, `worker yolo: ${cmd}`);

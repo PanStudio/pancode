@@ -157,16 +157,18 @@ const MAX_GLOB_PATTERN_LENGTH = 65_536;
  * so dot segments inside brace groups match (item 224). Over the bound, cuts at the last `/` before the first `{` and
  * appends `/**`, or matches everything when the suffix from that `/` holds a `.` or `..` segment.
  */
-function compileSafeGlob(pattern: string): Minimatch {
+function compileSafeGlob(pattern: string, allowBrace = true): Minimatch {
 	if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
 		return new Minimatch("**", { dot: true, nobrace: true });
 	}
-	const braceAt = pattern.indexOf("{");
+	if (!allowBrace) return new Minimatch(pattern, { dot: true, nobrace: true, optimizationLevel: 2 });
+	const bracePattern = /[\r\n]/u.test(pattern) ? pattern.replace(/[\r\n]/gu, "\x01") : pattern;
+	const braceAt = bracePattern.indexOf("{");
 	if (
 		braceAt < 0 ||
-		braceExpand(pattern, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).length <= MAX_GLOB_BRACE_PRODUCT
+		braceExpand(bracePattern, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).length <= MAX_GLOB_BRACE_PRODUCT
 	) {
-		return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
+		return new Minimatch(bracePattern, { dot: true, optimizationLevel: 2 });
 	}
 	const slash = pattern.lastIndexOf("/", braceAt);
 	if (/(?:^|[/{},])\.\.?(?:[/{},]|$)/u.test(pattern.slice(Math.max(0, slash)))) {
@@ -304,10 +306,11 @@ function globHasLiteralStem(pattern: string): boolean {
 }
 
 /** Whether a filename or shell glob pattern could match any name in `names` (item 224). */
-function matchesCredentialName(pattern: string, names: ReadonlySet<string>): boolean {
+function matchesCredentialName(pattern: string, names: ReadonlySet<string>, allowBrace = true): boolean {
 	if (names.has(pattern)) return true;
-	if (!/[*?[{]/u.test(pattern) || !globHasLiteralStem(pattern)) return false;
-	const matcher = compileSafeGlob(pattern);
+	const globRe = allowBrace ? /[*?[{]/u : /[*?[]/u;
+	if (!globRe.test(pattern) || !globHasLiteralStem(pattern)) return false;
+	const matcher = compileSafeGlob(pattern, allowBrace);
 	for (const name of names) {
 		if (matcher.match(name)) return true;
 	}
@@ -317,16 +320,22 @@ function matchesCredentialName(pattern: string, names: ReadonlySet<string>): boo
 /**
  * Whether `token` could reach a credential store or symlink from an unplaced `cd` (`bases === null`), using the actual
  * store basenames from `pancodeCredentialStorePaths` rather than an inline regex (item 224). Brace-expands tokens
- * within `MAX_GLOB_BRACE_PRODUCT` (failing closed over the bound) so `{../credentials.yaml,x}` cannot split inside `{}`.
+ * carrying an unquoted `{` within `MAX_GLOB_BRACE_PRODUCT` (failing closed over the bound) so `{../credentials.yaml,x}`
+ * cannot split inside `{}` while quoted JS/code braces never trigger false positives.
  */
 function matchesUnplacedCredentialToken(
 	token: string,
 	storeNames: ReadonlySet<string>,
 	getLinkNames: () => ReadonlySet<string>,
 	dirs: ReadonlySet<string>,
+	allowBrace = true,
 ): boolean {
-	if (token.length > MAX_GLOB_PATTERN_LENGTH && /[*?[{]/u.test(token)) return true;
-	const candidates = token.includes("{") ? braceExpand(token, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }) : [token];
+	const globRe = allowBrace ? /[*?[{]/u : /[*?[]/u;
+	if (token.length > MAX_GLOB_PATTERN_LENGTH && globRe.test(token)) return true;
+	const candidates =
+		allowBrace && token.includes("{")
+			? braceExpand(token.replace(/[\r\n]/gu, "\x01"), { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 })
+			: [token];
 	if (candidates.length > MAX_GLOB_BRACE_PRODUCT) return true;
 	for (const candidate of candidates) {
 		const clean = candidate.replace(/^(?:~\+\/|\$\{PWD\}\/|\$PWD\/)/u, "");
@@ -334,7 +343,7 @@ function matchesUnplacedCredentialToken(
 		const rawDirPart = slash < 0 ? "" : clean.slice(0, slash);
 		const namePart = slash < 0 ? clean : clean.slice(slash + 1);
 		if (namePart === "") continue;
-		if (rawDirPart !== "" && !/[*?[{]/u.test(rawDirPart)) {
+		if (rawDirPart !== "" && !globRe.test(rawDirPart)) {
 			const trimmed = path.posix
 				.normalize(rawDirPart)
 				.replace(/^(?:\.\.?\/)+/u, "")
@@ -347,10 +356,10 @@ function matchesUnplacedCredentialToken(
 				(trimmed.includes("/") && [...dirs].some((dir) => dir.replaceAll("\\", "/").endsWith(`/${trimmed}`)));
 			if (!reachesConfig) continue;
 		}
-		if (matchesCredentialName(namePart, storeNames)) return true;
-		if (/[*?[{]/u.test(namePart) && !globHasLiteralStem(namePart)) continue;
+		if (matchesCredentialName(namePart, storeNames, allowBrace)) return true;
+		if (globRe.test(namePart) && !globHasLiteralStem(namePart)) continue;
 		const linkNames = getLinkNames();
-		if (linkNames.size > 0 && matchesCredentialName(namePart, linkNames)) return true;
+		if (linkNames.size > 0 && matchesCredentialName(namePart, linkNames, allowBrace)) return true;
 	}
 	return false;
 }
@@ -498,7 +507,7 @@ function credentialReadHit(
 		ruleId: YOLO_FLOOR_RULE_IDS.pancodeCredentials,
 		reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeCredentials}: reads PanCode's own credential store (${spelled}), which no task needs`,
 	});
-	const lands = (raw: string, wholeDirectory: boolean, base = callCwd): boolean => {
+	const lands = (raw: string, wholeDirectory: boolean, base = callCwd, allowBrace = true): boolean => {
 		const normalized = normalizeProcPath(raw);
 		const procRoot = PROC_ROOT_PREFIX.exec(normalized);
 		const rewritten = procRoot === null ? raw : normalized.slice(procRoot[0].length).replace(/^\/(?=\$)/u, "") || "/";
@@ -514,7 +523,7 @@ function credentialReadHit(
 					/^\$\{?(?:PANCODE_CONFIG_DIR|PANCODE_HOME\}?\/config|XDG_CONFIG_HOME\}?\/pancode)\}?\/?\*?$/u.test(rewritten))
 			);
 		}
-		const wildcard = target.search(/[*?[{]/u);
+		const wildcard = target.search(allowBrace ? /[*?[{]/u : /[*?[]/u);
 		const hasGlob = wildcard >= 0;
 		const nestedGlob = hasGlob && (target.slice(wildcard).includes("/") || target.includes("**"));
 		let globSuffix = "";
@@ -536,7 +545,7 @@ function credentialReadHit(
 			storeTargets = [...files, ...(wholeDirectory ? dirs : [])].map((entry) => entry.replaceAll("\\", "/"));
 			const suffix = globSuffix.replaceAll("\\", "/");
 			globMatchers = resolvedRoots.map((root) =>
-				compileSafeGlob(`${root.replaceAll("\\", "/").replace(/\/+$/u, "")}/${suffix}`),
+				compileSafeGlob(`${root.replaceAll("\\", "/").replace(/\/+$/u, "")}/${suffix}`, allowBrace),
 			);
 			if (globMatchers.some((matcher) => storeTargets.some((candidate) => matcher.match(candidate)))) return true;
 		}
@@ -635,27 +644,28 @@ function credentialReadHit(
 	};
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
-	for (const token of bashPathTokenCandidates(command)) {
+	for (const { token, unquotedBrace } of bashPathTokenCandidates(command)) {
 		const moveCount = moveTargetCounts.get(token) ?? 0;
 		if (moveCount > 0) {
 			moveTargetCounts.set(token, moveCount - 1);
 			continue;
 		}
-		if (judged.has(token)) continue;
-		judged.add(token);
+		const key = `${token}\0${unquotedBrace ? "1" : "0"}`;
+		if (judged.has(key)) continue;
+		judged.add(key);
 		const normalized = normalizeProcPath(token);
 		if (!listsOnly && isDangerousProcGlob(normalized)) return hit(token);
 		if (bases === null) {
 			if (
-				lands(token, !listsOnly) ||
-				(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, getLinkNames, dirs))
+				lands(token, !listsOnly, callCwd, unquotedBrace) ||
+				(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, getLinkNames, dirs, unquotedBrace))
 			) {
 				return hit(token);
 			}
 			continue;
 		}
 		if (
-			bases.some((base) => lands(token, !listsOnly, base)) ||
+			bases.some((base) => lands(token, !listsOnly, base, unquotedBrace)) ||
 			(/^\/proc\/.*\/root(?=\/|\$)/u.test(normalized) &&
 				storeNames.has(path.posix.basename(normalized.replace(/\/+$/u, ""))))
 		) {
