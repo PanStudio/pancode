@@ -63,7 +63,7 @@ import { summarizePortable } from "./summaries.js";
 import {
 	addCompactionUsage,
 	buildUserMessage,
-	LivePrefixFailClosedError,
+	LivePrefixPreSendRefusalError,
 	runSummaryStream,
 	SummaryStallError,
 } from "./summary-stream.js";
@@ -375,13 +375,13 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		const window = input.model.contextWindow;
 		// Under a cap the wire's clamp keeps its margin past the input too, and counts that input its own way (chars/3.5
 		// past the newest usage), so the fit takes the larger count (A4) and the output the request names is sent.
-		// Uncapped reasoning routes reserve the summary's own output reserve rather than the model's full output limit
-		// (matching the automatic trigger so 100K windows admit live-prefix compaction).
+		// On uncapped copilot-sdk routes, size fit by summaryOutputReserve rather than model.maxTokens so 100K windows qualify.
 		const margin = capped ? outputClampMargin(input.model.api) : 0;
 		const inputTokens = capped ? Math.max(port.inputTokens(tail), port.clampInputTokens(tail)) : port.inputTokens(tail);
-		const fitOutput = capped
-			? (budget.maxTokens ?? budget.summaryRoom)
-			: summaryOutputReserve(input.model, { summaryOnChatRoute: true, reserveTokens });
+		const fitOutput =
+			!capped && input.model.api === "copilot-sdk"
+				? summaryOutputReserve(input.model, { summaryOnChatRoute: true, reserveTokens })
+				: (budget.maxTokens ?? budget.summaryRoom);
 		const fits = !(window > 0) || inputTokens + fitOutput + margin <= window;
 		if (observationTracing())
 			traceObservation("compaction-route", {
@@ -443,9 +443,12 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 			input.signal?.throwIfAborted();
 			// A stalled live call means the route is wedged: the portable request goes to the same route and would only
 			// spend a second stall window before failing the same way (f-r-summary-stall).
-			// A fail-closed host-summary delta (missing RPC, -32602, or uncertain admission) must not fall through to
-			// portable compaction, which could bill an operator send or issue a duplicate summary model call.
-			if (error instanceof SummaryStallError || error instanceof LivePrefixFailClosedError) {
+			// A strict host-summary delta (Copilot SDK) permits portable fallback ONLY on an explicit clean pre-send refusal;
+			// missing RPC, -32602, tool use, output-bound abort, iterator throw, or any post-admission error fails closed.
+			if (
+				error instanceof SummaryStallError ||
+				(live.port.strictHostDelta === true && !(error instanceof LivePrefixPreSendRefusalError))
+			) {
 				offersFailed();
 				throw error;
 			}

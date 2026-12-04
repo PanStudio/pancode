@@ -1741,6 +1741,18 @@ test("pancodeCopilotBillable false rides session.rpc.send only on a fresh sessio
 			const actual = { stop: reply.stopReason, errorMessage: reply.errorMessage, ...routed() };
 			deepStrictEqual(actual, { stop, errorMessage, rpc: [false], sends, offered }, `code ${code}`);
 		}
+		// Non-copilot routes strip pancodeCopilotBillable; copilot-sdk strips invalid values such as true.
+		const other = { ...model, api: "openai-completions" } as unknown as Model<Api>;
+		for (const [target, billable, expected] of [
+			[other, false, "stripped"],
+			[other, "host-summary", "stripped"],
+			[model, true, "stripped"],
+		] as const) {
+			const seen: Record<string, unknown> = {};
+			const options: Record<string, unknown> = { sessionId: "s", pancodeCopilotBillable: billable };
+			instrumentProviderCall(target, options as SimpleStreamOptions, (e) => void Object.assign(seen, e) as never);
+			strictEqual("pancodeCopilotBillable" in seen ? seen.pancodeCopilotBillable : "stripped", expected);
+		}
 	} finally {
 		fake().rpcSendError = null;
 		for (const id of ["free-session", "free-32602", "free-32603"]) disposeCopilotConversations(id);
@@ -1859,17 +1871,11 @@ test("copilot-sdk in-prefix compaction fits a 100K reasoning window, validates s
 			),
 			"prefix-moved",
 		);
-		// Missing explicit copilotHostSummary fails closed before any send.
 		const admitted = await unpriced.livePrefix();
 		ok(admitted !== null);
 		const s0 = fake().sessions.length;
 		const r0 = (fake().rpcSends ?? []).length;
 		const b0 = (fake().sends ?? []).length;
-		const missingOptIn = await admitted.stream("Summarize now.", { maxTokens: 512 }).result();
-		strictEqual(missingOptIn.stopReason, "error");
-		strictEqual(fake().sessions.length, s0);
-		strictEqual((fake().rpcSends ?? []).length, r0);
-		strictEqual((fake().sends ?? []).length, b0);
 
 		// Unseen host policy message is refused at send time without sending or opening a session.
 		const policyReply = await engineMainStreamSimple(
@@ -1890,13 +1896,12 @@ test("copilot-sdk in-prefix compaction fits a 100K reasoning window, validates s
 		strictEqual((fake().rpcSends ?? []).length, r0);
 		strictEqual((fake().sends ?? []).length, b0);
 
-		// Pre-send state drift (conversation disposed) never deletes an existing stored resume record.
+		// Pre-send state drift (conversation disposed) preserves the stored resume record and marks a clean pre-send refusal.
 		ok(readCopilotConversationRecord("in-prefix-pricing") !== null);
 		disposeCopilotConversations("in-prefix-pricing");
-		const driftReply = await admitted
-			.stream("Summarize after dispose.", { maxTokens: 512, copilotHostSummary: true })
-			.result();
+		const driftReply = await admitted.stream("Summarize after dispose.", { maxTokens: 512 }).result();
 		strictEqual(driftReply.stopReason, "error");
+		strictEqual((driftReply as { copilotHostDeltaPreSendRefused?: boolean }).copilotHostDeltaPreSendRefused, true);
 		ok(
 			readCopilotConversationRecord("in-prefix-pricing") !== null,
 			"host-summary pre-send refusal preserves resume record",
@@ -1951,18 +1956,23 @@ test("copilot-sdk in-prefix compaction fits a 100K reasoning window, validates s
 			strictEqual((fake().sends ?? []).length, sendsBefore, `${scenario}: no billed session.send`);
 		}
 
-		// A summary tool call rejects the SDK handler immediately without parking a main run and falls back to portable.
+		// A summary tool call rejects the SDK handler immediately without parking, closes the live session, and fails closed
+		// without falling through to a second portable summary call.
 		const toolCase = await setup("in-prefix-tool", true);
+		const sessionsBeforeTool = fake().sessions.length;
+		const rpcBeforeTool = (fake().rpcSends ?? []).length;
 		const rejectedBefore = fake().rejected.length;
 		const sendsBeforeTool = (fake().sends ?? []).length;
-		const toolCompacted = await compact({
-			entries,
-			model: pricedModel,
-			keepRecentTokens: 100,
-			instructions: "park forever",
-			livePrefix: toolCase.livePrefix,
-		});
-		match(toolCompacted.summary, /Ship 7b\./);
+		await rejects(
+			compact({
+				entries,
+				model: pricedModel,
+				keepRecentTokens: 100,
+				instructions: "park forever",
+				livePrefix: toolCase.livePrefix,
+			}),
+			/called a tool/,
+		);
 		ok(
 			fake()
 				.rejected.slice(rejectedBefore)
@@ -1970,27 +1980,34 @@ test("copilot-sdk in-prefix compaction fits a 100K reasoning window, validates s
 			"summary tool handler rejected without parking",
 		);
 		ok(fake().disconnected.includes(toolCase.liveSession.sessionId), "live session closed instead of awaiting-tools");
-		strictEqual((fake().sends ?? []).length, sendsBeforeTool, "portable fallback stayed non-billable");
+		strictEqual(fake().sessions.length, sessionsBeforeTool, "no portable session after host tool call");
+		strictEqual((fake().rpcSends ?? []).length, rpcBeforeTool + 1, "no second summary send after host tool call");
+		strictEqual((fake().sends ?? []).length, sendsBeforeTool, "no billed session.send");
+
+		// A post-admission local output-bound abort also fails closed without falling through to portable.
+		const boundCase = await setup("in-prefix-bound");
+		const sessionsBeforeBound = fake().sessions.length;
+		const rpcBeforeBound = (fake().rpcSends ?? []).length;
+		const sendsBeforeBound = (fake().sends ?? []).length;
+		fake().replyText = "x".repeat(20_000);
+		await rejects(
+			compact({
+				entries,
+				model: { ...pricedModel, maxTokens: 1_500 },
+				keepRecentTokens: 100,
+				reserveTokens: 1_500,
+				livePrefix: boundCase.livePrefix,
+			}),
+			/output bound/,
+		);
+		strictEqual(fake().sessions.length, sessionsBeforeBound, "no portable session after output-bound abort");
+		strictEqual((fake().rpcSends ?? []).length, rpcBeforeBound + 1, "no duplicate send after output-bound abort");
+		strictEqual((fake().sends ?? []).length, sendsBeforeBound, "no billed session.send after output-bound abort");
 	} finally {
 		fake().rpcSendError = null;
 		fake().replyText = null;
 		for (const sid of sids) disposeCopilotConversations(sid);
 	}
-});
-
-test("pancodeCopilotBillable reaches only the copilot-sdk route, and only as false or host-summary", () => {
-	const other = { ...model, api: "openai-completions" } as unknown as Model<Api>;
-	for (const target of [other, model])
-		for (const pinned of [{}, { pancodePinnedPrefix: { chars: 1, hash: "0".repeat(64) } }])
-			for (const billable of [false, "host-summary", true, undefined]) {
-				const seen: Record<string, unknown> = {};
-				const options: Record<string, unknown> = { sessionId: "s", ...pinned, pancodeCopilotBillable: billable };
-				instrumentProviderCall(target, options as SimpleStreamOptions, (e) => void Object.assign(seen, e) as never);
-				const label = `${target.api} ${"pancodePinnedPrefix" in pinned ? "pinned" : "unpinned"} ${String(billable)}`;
-				const handed = "pancodeCopilotBillable" in seen ? seen.pancodeCopilotBillable : "stripped";
-				const allowed = billable === false || billable === "host-summary";
-				strictEqual(handed, target === model && allowed ? billable : "stripped", label);
-			}
 });
 
 test("a call to a tool Copilot was never given reseeds the next call instead of waiting on Copilot's own run", async () => {

@@ -180,6 +180,8 @@ export interface CompactInput extends SideCallAuth {
 export interface LivePrefixSummary {
 	/** The route the request goes to; a compaction resolved to any other model cannot use it. */
 	model: { id: string; provider: string };
+	/** True for strict host-owned deltas (Copilot SDK): portable fallback is permitted only on an explicit clean pre-send refusal. */
+	strictHostDelta?: true;
 	/** The turn's effective thinking level, which this request keeps; a capped request is sized for it (CTX-3). Absent reads as off. */
 	thinkingLevel?: ThinkingLevel;
 	/** Base-input-equivalent tokens the request costs before output, with `tail` as the appended message. */
@@ -193,7 +195,7 @@ export interface LivePrefixSummary {
 	clampInputTokens(tail: string): number;
 	stream(
 		tail: string,
-		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch; copilotHostSummary?: true },
+		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch },
 	): ReturnType<typeof streamSimple>;
 }
 

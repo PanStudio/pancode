@@ -91,8 +91,8 @@ function retainReportedUsage(previous: Record<string, unknown>, raw: unknown): R
 	return known;
 }
 
-/** A strict host-delta live summary failed closed (missing RPC, -32602, or uncertain admission); never fall back to portable. */
-export class LivePrefixFailClosedError extends Error {}
+/** A strict host-delta live summary was cleanly refused before any RPC check or send; safe to fall back to portable. */
+export class LivePrefixPreSendRefusalError extends Error {}
 
 /** The watchdog stopped a silent summary stream; the call journals it as a harness stall, the compaction as `provider`. */
 export class SummaryStallError extends Error {
@@ -307,8 +307,6 @@ async function runSummaryRequest(
 					...(maxTokens !== undefined ? { maxTokens } : {}),
 					signal: streamSignal,
 					fetch: tracking.fetch,
-					// Explicit host-only opt-in for Copilot non-billable live-prefix compaction.
-					copilotHostSummary: true,
 				})
 			: streamSimple(
 					input.model,
@@ -367,14 +365,11 @@ async function runSummaryRequest(
 				reported = retainReportedUsage(reported, usage);
 				outcome = event.error.stopReason === "aborted" ? "aborted" : "error";
 				const message = `compaction stream failed: ${event.error.errorMessage ?? "unknown error"}`;
-				if ((event.error as { copilotHostDeltaFailClosed?: boolean }).copilotHostDeltaFailClosed === true) {
-					throw new LivePrefixFailClosedError(message);
+				if ((event.error as { copilotHostDeltaPreSendRefused?: boolean }).copilotHostDeltaPreSendRefused === true) {
+					throw new LivePrefixPreSendRefusalError(message);
 				}
 				throw new Error(message);
 			}
-		}
-		if (prefix && input.model.api === "copilot-sdk") {
-			throw new LivePrefixFailClosedError("compaction stream ended without a terminal response");
 		}
 		throw new Error("compaction stream ended without a terminal response");
 	} catch (error) {

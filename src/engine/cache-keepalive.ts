@@ -177,25 +177,16 @@ function copilotDiscountFactor(billing: CopilotListingBilling): number {
 	return base * promoFactor;
 }
 
-function copilotNanoAiuRates(
+/** Resolve the active Copilot listing billing tier (default vs long_context above cutoff), or null when unknown. */
+export function copilotBillingTier(
 	model: Model<Api>,
 	promptTokens: number,
-): { input: number; output: number; cacheRead: number; cacheWrite: number } | null {
+): { billing: CopilotListingBilling; tier: NonNullable<CopilotListingBilling["tokenPrices"]> } | null {
 	const billing =
 		(model as Model<Api> & { copilotListingBilling?: CopilotListingBilling }).copilotListingBilling ??
 		cachedCopilotModelBilling(model.id);
 	const prices = billing?.tokenPrices;
-	const batch = prices?.batchSize;
-	const unit = billing?.priceUnit;
-	if (
-		!billing ||
-		!prices ||
-		(unit !== "ai_credits" && unit !== "nano_aiu") ||
-		typeof batch !== "number" ||
-		!Number.isFinite(batch) ||
-		batch <= 0
-	)
-		return null;
+	if (!billing || !prices) return null;
 	// Live billing (2026-12-03, claude-haiku-5.5): prompts within default `maxPromptTokens` bill at the default tier
 	// even on a `long_context` connection; `longContext` rates apply only above that cutoff.
 	const longTier = prices.longContext;
@@ -205,6 +196,25 @@ function copilotNanoAiuRates(
 		if (typeof cutoff !== "number" || !Number.isFinite(cutoff) || cutoff <= 0) return null;
 		if (!(promptTokens <= cutoff)) tier = longTier;
 	}
+	return { billing, tier };
+}
+
+function copilotNanoAiuRates(
+	model: Model<Api>,
+	promptTokens: number,
+): { input: number; output: number; cacheRead: number; cacheWrite: number } | null {
+	const resolved = copilotBillingTier(model, promptTokens);
+	if (!resolved) return null;
+	const { billing, tier } = resolved;
+	const batch = billing.tokenPrices?.batchSize;
+	const unit = billing.priceUnit;
+	if (
+		(unit !== "ai_credits" && unit !== "nano_aiu") ||
+		typeof batch !== "number" ||
+		!Number.isFinite(batch) ||
+		batch <= 0
+	)
+		return null;
 	const factor = ((unit === "nano_aiu" ? 1 : 1e9) * copilotDiscountFactor(billing)) / batch;
 	const rate = (price: number | undefined): number | null =>
 		price !== undefined && Number.isFinite(price) && price >= 0 ? price * factor : null;

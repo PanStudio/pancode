@@ -278,11 +278,11 @@ async function runStep(
 			expectTail: true,
 		});
 		if (!matched) {
+			step.message.copilotHostDeltaPreSendRefused = true;
 			step.finish("error", [], "Copilot host summary requires an idle live conversation with one summary message");
 			return;
 		}
 		if (typeof matched.session.rpc?.send !== "function") {
-			step.hostDeltaFailClosed = true;
 			step.finish("error", [], "Copilot host summary requires non-billable session.rpc.send");
 			return;
 		}
@@ -539,8 +539,6 @@ async function runStep(
 			let sent = false;
 			if (rpc !== null) {
 				if (!(await request({ request: "send", ...send, billable: false })) || step.isFinished) return;
-				// Once a host-summary RPC is attempted, any rejection (-32602 included) or stream failure fails closed.
-				if (hostSummary) step.hostDeltaFailClosed = true;
 				try {
 					await rpc.send({ ...send, billable: false });
 					sent = true;
@@ -551,10 +549,7 @@ async function runStep(
 				}
 			}
 			if (!sent) {
-				if (hostSummary) {
-					step.hostDeltaFailClosed = true;
-					throw new Error("Copilot host summary cannot fall back to a billable send");
-				}
+				if (hostSummary) throw new Error("Copilot host summary cannot fall back to a billable send");
 				if (!(await request({ request: "send", ...send })) || step.isFinished) return;
 				await active.session.send(send);
 			}

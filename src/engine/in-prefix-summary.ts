@@ -21,24 +21,15 @@
  * tokens on a slot cache) so the caller can weigh it against the portable request.
  */
 
-import {
-	type Api,
-	type AssistantMessageEventStream,
-	type Context,
-	createAssistantMessageEventStream,
-	type Model,
-	type SimpleStreamOptions,
-} from "@earendil-works/pi-ai";
+import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { engineMainStreamSimple } from "./api-registry.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
-import { type CacheKeepaliveRequest, cacheLifetimeMs } from "./cache-keepalive.js";
+import { type CacheKeepaliveRequest, cacheLifetimeMs, copilotBillingTier } from "./cache-keepalive.js";
 import { normalizeContext } from "./context.js";
-import { type CopilotListingBilling, cachedCopilotModelBilling } from "./copilot/client.js";
-import { copilotContextTierFor } from "./copilot/stream/open.js";
 import { hasIdleCopilotConversation } from "./copilot/stream.js";
 import type { CopilotBillableOption } from "./provider-diagnostics.js";
-import { type EngineAgent, zeroUsage } from "./types.js";
+import type { EngineAgent } from "./types.js";
 
 /** Anthropic's documented price multipliers on base input, used when the catalog row carries no cache prices. */
 const ANTHROPIC_CACHE_READ_WEIGHT = 0.1;
@@ -79,6 +70,8 @@ type InPrefixRefusal =
 interface InPrefixSummary {
 	/** The route the request goes to; a compaction resolved to any other model cannot use it. */
 	model: { id: string; provider: string };
+	/** True for strict host-owned deltas (Copilot SDK): portable fallback is permitted only on an explicit clean pre-send refusal. */
+	strictHostDelta?: true;
 	/** Base-input-equivalent tokens this request costs before output, with `tail` as the appended message. */
 	inputCost(tail: string): number;
 	/** Estimated input tokens of the whole request, for the window fit check. */
@@ -87,7 +80,7 @@ interface InPrefixSummary {
 	clampInputTokens(tail: string): number;
 	stream(
 		tail: string,
-		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch; copilotHostSummary?: true },
+		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch },
 	): AssistantMessageEventStream;
 }
 
@@ -104,20 +97,11 @@ interface PrefixPricing {
 
 function hostedPricing(model: Model<Api>, promptTokens: number): PrefixPricing | null {
 	if (model.api === "copilot-sdk") {
-		const billing =
-			(model as Model<Api> & { copilotListingBilling?: CopilotListingBilling }).copilotListingBilling ??
-			cachedCopilotModelBilling(model.id);
-		const prices = billing?.tokenPrices;
-		if (prices !== undefined) {
-			let tier = prices;
-			if (copilotContextTierFor(model) === "long_context" && prices.longContext !== undefined) {
-				const cutoff = prices.maxPromptTokens ?? prices.contextMax;
-				if (typeof cutoff !== "number" || !Number.isFinite(cutoff) || cutoff <= 0) return null;
-				if (!(promptTokens <= cutoff)) tier = prices.longContext;
-			}
-			const input = tier.inputPrice;
-			const cacheRead = tier.cacheReadPrice ?? tier.cachePrice;
-			const cacheWrite = tier.cacheWritePrice;
+		const resolved = copilotBillingTier(model, promptTokens);
+		if (resolved !== null) {
+			const input = resolved.tier.inputPrice;
+			const cacheRead = resolved.tier.cacheReadPrice ?? resolved.tier.cachePrice;
+			const cacheWrite = resolved.tier.cacheWritePrice;
 			if (
 				typeof input === "number" &&
 				Number.isFinite(input) &&
@@ -261,28 +245,11 @@ export async function prepareInPrefixSummary(
 	const { read, write, slack } = pricing;
 	return {
 		model: { id: last.request.model.id, provider: last.request.model.provider },
+		...(last.request.model.api === "copilot-sdk" ? { strictHostDelta: true as const } : {}),
 		inputCost: (tail) => read * cached + slack + write * appended(tail),
 		inputTokens: (tail) => cached + appended(tail),
 		clampInputTokens: (tail) => estimateContextTokens(context(tail).messages).tokens,
 		stream: (tail, options) => {
-			if (last.request.model.api === "copilot-sdk" && options.copilotHostSummary !== true) {
-				const refused = createAssistantMessageEventStream();
-				const error = {
-					role: "assistant" as const,
-					content: [],
-					api: last.request.model.api,
-					provider: last.request.model.provider,
-					model: last.request.model.id,
-					usage: zeroUsage(),
-					stopReason: "error" as const,
-					errorMessage: "Copilot in-prefix summary requires explicit host-summary intent",
-					copilotHostDeltaFailClosed: true,
-					timestamp: Date.now(),
-				};
-				refused.push({ type: "error", reason: "error", error });
-				refused.end(error);
-				return refused;
-			}
 			// The turn's signal, output cap and transport hooks belong to that turn; everything that shapes the
 			// prompt bytes is kept.
 			const { signal: _turn, maxTokens: _cap, fetch: _fetch, apiKey: _key, ...shape } = last.request.options ?? {};
