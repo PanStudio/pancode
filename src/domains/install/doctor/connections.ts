@@ -36,7 +36,7 @@ import { describeMissing } from "../setup-status.js";
 import { systemOneFindings } from "./system-one.js";
 
 export async function runDoctorRuntimeChecks(): Promise<DoctorFinding[]> {
-	let settings: ReturnType<typeof readSettings>;
+	let settings: PancodeSettings;
 	try {
 		settings = readSettings();
 	} catch {
@@ -70,10 +70,7 @@ interface ConfiguredModelRole {
 	path?: string;
 }
 
-function configuredModelRoles(
-	settings: ReturnType<typeof readSettings>,
-	connection: ConnectionDescriptor,
-): ConfiguredModelRole[] {
+function configuredModelRoles(settings: PancodeSettings, connection: ConnectionDescriptor): ConfiguredModelRole[] {
 	const roles: ConfiguredModelRole[] = [];
 	if (connection.defaultModel)
 		roles.push({
@@ -161,24 +158,23 @@ export interface DoctorProbeObservation {
 	cacheAdvisories: ReadonlyArray<string>;
 }
 
-/**
- * The passive row for an ACP agent connection (Antigravity): agy on PATH, a profile this user owns (metadata only),
- * the cached `session/new` model list, and the roles it serves. Never launches agy, whose every launch unpacks about
- * 1 GB.
- */
-async function acpAgentConnectionFinding(
+function inactiveFinding(name: string, active: boolean, detail: string): DoctorFinding {
+	return { ok: !active, ...(!active ? { level: "warn" as const } : {}), name, detail };
+}
+
+function formatModelRoles(roles: readonly ConfiguredModelRole[]): string {
+	return roles.map((entry) => `${entry.role} '${entry.model}'`).join(", ");
+}
+
+/** Passive row for an ACP agent connection (Antigravity); never launches agy, which unpacks ~1 GB. */
+function acpAgentConnectionFinding(
 	settings: Readonly<PancodeSettings>,
 	connection: ConnectionDescriptor,
 	active: boolean,
 	snapshot: { models: ReadonlyArray<string>; observedAt: string } | null,
-): Promise<DoctorFinding> {
+): DoctorFinding {
 	const name = `connection ${connection.id}`;
-	const failed = (detail: string): DoctorFinding => ({
-		ok: !active,
-		...(!active ? { level: "warn" as const } : {}),
-		name,
-		detail,
-	});
+	const failed = (detail: string): DoctorFinding => inactiveFinding(name, active, detail);
 	const agent = delegationAgentFor(settings, connection.id);
 	if (agent === undefined || !isAntigravityAcp(agent))
 		return failed(
@@ -251,19 +247,6 @@ async function probeAdvertisedModels(
 	return { probe, advertised, resident, cacheAdvisories: probe.cacheAdvisories ?? [] };
 }
 
-/**
- * Connection/model sweep: passive HTTP metadata checks run for configured connections.
- * Active routes fail on connection or credential errors; unused connections warn. The live
- * list wins when the connection answers; the `wireModels` list configure recorded
- * stands in when it does not, so an unreachable server still gets the
- * placeholder id it was saved with called out. A connection with neither list is
- * a WARN, not a pass, because nothing was verified. Network-bound like the
- * runtime sweep, so it is not part of the synchronous `runDoctor()` core.
- *
- * The same probe reports server settings that defeat prefix-cache reuse. Each
- * becomes a WARN row of its own, since the models can check out while every
- * returning prompt still pays for a restore the operator can switch off.
- */
 /** Catalog similarity suggests a choice; only an operator confirmation authorizes changing routing. */
 function nearestModelId(model: string, catalog: readonly string[]): string | null {
 	const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -286,7 +269,7 @@ function nearestModelId(model: string, catalog: readonly string[]): string | nul
 }
 
 /** Whether chat, memory or the fleet routes to the connection, which makes its failures errors instead of warnings. */
-export function connectionIsActive(settings: ReturnType<typeof readSettings>, id: string): boolean {
+export function connectionIsActive(settings: PancodeSettings, id: string): boolean {
 	return (
 		settings.chat.connection === id ||
 		settings.context.memory.connection === id ||
@@ -342,7 +325,7 @@ export async function runDoctorModelChecks(
 	} = {},
 ): Promise<DoctorFinding[]> {
 	const proposals: Array<{ row: DoctorFinding; repair: SettingsScalarRepair }> = [];
-	let settings: ReturnType<typeof readSettings>;
+	let settings: PancodeSettings;
 	let sources: Record<string, SettingsOrigin>;
 	let replacedConnections: DoctorFinding[];
 	try {
@@ -386,16 +369,18 @@ export async function runDoctorModelChecks(
 	// Kept per connection so each bound System One engine and the compaction-window check reuse the sweep.
 	const observations = new Map<string, DoctorProbeObservation | null>();
 	const snapshots = new Map<string, ConnectionModelSnapshot | null>();
+	const cacheDir = resolvePancodeDirs().cache;
 	const auth = openAuthStorage();
 	const results = await Promise.all(
 		settings.connections.map(async (connection): Promise<DoctorFinding[]> => {
+			const name = `connection ${connection.id}`;
 			const runtime = registry.get(connection.runtime);
 			if (!runtime) {
 				const replacement = closestRuntimeId(registry, connection.runtime);
 				return [
 					{
 						ok: false,
-						name: `connection ${connection.id}`,
+						name,
 						detail: `runtime '${connection.runtime}' is unknown; ${replacement ? `use '${replacement}' instead` : "choose a registered runtime from `pancode configure --list`"} in settings.yaml`,
 					},
 				];
@@ -458,19 +443,12 @@ export async function runDoctorModelChecks(
 						: {}),
 					...(componentState.state === "broken" ? { broken: componentState.error } : {}),
 				}).sentence;
-				return [
-					{
-						ok: !active,
-						...(!active ? { level: "warn" as const } : {}),
-						name: `connection ${connection.id}`,
-						detail: `${missingDetail}. ${credentialDetail}.`,
-					},
-				];
+				return [inactiveFinding(name, active, `${missingDetail}. ${credentialDetail}.`)];
 			}
 			// The project's URL gets no request until the variable it named is set, the passive check included.
 			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(auth, connection, runtime);
 			observations.set(connection.id, observation);
-			const snapshot = readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache });
+			const snapshot = readConnectionModelSnapshot(connection, { cacheDir });
 			snapshots.set(connection.id, snapshot);
 			const where = connection.url ?? `${runtime.displayName} provider endpoint`;
 			const unmediatedDetail = runtimeEnforcement(runtime).perCallMediation
@@ -484,19 +462,18 @@ export async function runDoctorModelChecks(
 						: " PanCode does not gate this CLI's tool calls; write workers require trustedUnmediated: true.";
 			const connectionFinding: DoctorFinding =
 				runtime.kind === "acp"
-					? await acpAgentConnectionFinding(settings, connection, active, snapshot)
+					? acpAgentConnectionFinding(settings, connection, active, snapshot)
 					: projectKeyUnset !== null
-						? {
-								ok: !active,
-								...(!active ? { level: "warn" as const } : {}),
-								name: `connection ${connection.id}`,
-								detail: `${credentialDetail}, so no request was sent. Set ${projectKeyUnset}, then rerun \`pancode doctor\`.`,
-							}
+						? inactiveFinding(
+								name,
+								active,
+								`${credentialDetail}, so no request was sent. Set ${projectKeyUnset}, then rerun \`pancode doctor\`.`,
+							)
 						: observation === null
 							? {
 									ok: credentialAvailable || !active,
 									...(credentialAvailable ? { level: "info" as const } : !active ? { level: "warn" as const } : {}),
-									name: `connection ${connection.id}`,
+									name,
 									detail: `${credentialDetail}; ${
 										runtime.kind !== "http" && typeof runtime.probe === "function"
 											? "standard doctor does not run this runtime’s subprocess check; endpoint reachability is not verified"
@@ -507,7 +484,7 @@ export async function runDoctorModelChecks(
 								? {
 										ok: credentialAvailable || !active,
 										...(!credentialAvailable && !active ? { level: "warn" as const } : {}),
-										name: `connection ${connection.id}`,
+										name,
 										detail: `${runtime.id === "alcf" ? "ALCF catalog reachable; configured inference URL not checked" : `${where} reachable`}${
 											observation.probe.latencyMs === undefined ? "" : ` in ${observation.probe.latencyMs}ms`
 										}; ${credentialDetail}; passive metadata only, no generation was attempted${
@@ -522,15 +499,14 @@ export async function runDoctorModelChecks(
 									? {
 											ok: true,
 											level: "warn" as const,
-											name: `connection ${connection.id}`,
+											name,
 											detail: `${where} was checked with the keychain closed and saw no login; ${copilotKeychainOnlyDetail(options.copilotKeychainLogin)}. This was a passive metadata check; no generation was attempted.`,
 										}
-									: {
-											ok: !active,
-											...(!active ? { level: "warn" as const } : {}),
-											name: `connection ${connection.id}`,
-											detail: `${where} was not verified: ${observation.probe.error ?? "no reply"}. ${credentialDetail}. This was a passive metadata check; no generation was attempted.`,
-										};
+									: inactiveFinding(
+											name,
+											active,
+											`${where} was not verified: ${observation.probe.error ?? "no reply"}. ${credentialDetail}. This was a passive metadata check; no generation was attempted.`,
+										);
 			const cache = (observation?.cacheAdvisories ?? []).map(
 				(detail): DoctorFinding => ({ ok: true, level: "warn", name: `cache ${connection.id}`, detail }),
 			);
@@ -560,7 +536,7 @@ export async function runDoctorModelChecks(
 						ok: true,
 						level: "warn",
 						name: `model ${connection.id}`,
-						detail: `${roles.map((entry) => `${entry.role} '${entry.model}'`).join(", ")} could not be checked: no live, cached, configured, or catalog model list is available; open Configure → Connections after the endpoint is up`,
+						detail: `${formatModelRoles(roles)} could not be checked: no live, cached, configured, or catalog model list is available; open Configure → Connections after the endpoint is up`,
 					},
 					...cache,
 				];
@@ -573,7 +549,7 @@ export async function runDoctorModelChecks(
 						ok: true,
 						...(live ? {} : { level: "info" as const }),
 						name: `model ${connection.id}`,
-						detail: `${roles.map((entry) => `${entry.role} '${entry.model}'`).join(", ")} found in ${source}`,
+						detail: `${formatModelRoles(roles)} found in ${source}`,
 					},
 					...cache,
 				];
@@ -582,13 +558,14 @@ export async function runDoctorModelChecks(
 			// as typed and the provider answers for it; proposing a repair would rewrite a working route.
 			if (runtime.servesUnlistedModels) {
 				const listed = roles.filter((entry) => advertised.includes(entry.model));
+				const pronoun = missing.length === 1 ? "it" : "them";
 				return [
 					connectionFinding,
 					{
 						ok: true,
 						level: "info",
 						name: `model ${connection.id}`,
-						detail: `${listed.length > 0 ? `${listed.map((entry) => `${entry.role} '${entry.model}'`).join(", ")} found in ${source}; ` : ""}${missing.map((entry) => `${entry.role} '${entry.model}'`).join(", ")} not listed in ${source}; ${runtime.displayName} serves models it does not list, so PanCode sends ${missing.length === 1 ? "it" : "them"} as typed and the provider answers for ${missing.length === 1 ? "it" : "them"}. No repair proposed.`,
+						detail: `${listed.length > 0 ? `${formatModelRoles(listed)} found in ${source}; ` : ""}${formatModelRoles(missing)} not listed in ${source}; ${runtime.displayName} serves models it does not list, so PanCode sends ${pronoun} as typed and the provider answers for ${pronoun}. No repair proposed.`,
 					},
 					...cache,
 				];
@@ -602,7 +579,7 @@ export async function runDoctorModelChecks(
 				ok: !active || !live,
 				...(!active || !live ? { level: "warn" as const } : {}),
 				name: `model ${connection.id}`,
-				detail: `${missing.map((entry) => `${entry.role} '${entry.model}'`).join(", ")} not found in ${source} (${advertised.length} ids). Resident instances: ${resident}.`,
+				detail: `${formatModelRoles(missing)} not found in ${source} (${advertised.length} ids). Resident instances: ${resident}.`,
 			};
 			for (const entry of missing) {
 				const to = nearestModelId(entry.model, advertised);
