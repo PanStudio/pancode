@@ -176,7 +176,8 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 		);
 		if (!economics.available) return stop("economics-unavailable");
 		if (economics.expectedSavingsUsd < CACHE_KEEPALIVE_MIN_SAVINGS_USD) return stop("below-threshold");
-		if (!deps.canSpend(economics.warmUsd)) return stop("budget");
+		// An entry the provider dropped early makes the refresh a full write, so the ceiling is checked at that cold price.
+		if (!deps.canSpend(economics.warmUsd + economics.missUsd)) return stop("budget");
 		const sentAt = now();
 		let message: CacheKeepaliveReply | null = null;
 		let error: string | null = null;
