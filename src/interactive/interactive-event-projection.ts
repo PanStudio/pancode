@@ -438,9 +438,6 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 			deps.appendTranscriptNotice(notice.level, notice.text, notice.source);
 			deps.requestRender();
 		}),
-		// The blocked call's row states the refusal and its body the rule that
-		// fired, live and on /resume; the policy source and scope pass through
-		// the footer's notice slot rather than a third, live-only transcript copy.
 		deps.bus.subscribe("safety.blocked", (payload) => {
 			const notice = safetyBlockedNotice(payload);
 			if (notice === null) return;
