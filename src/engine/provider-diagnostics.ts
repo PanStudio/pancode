@@ -62,16 +62,19 @@ export function instrumentProviderCall<T extends StreamOptions>(
 		options?.cacheRetention !== undefined || retention === undefined
 			? options
 			: ({ ...options, cacheRetention: retention } as T);
-	const { pancodePinnedPrefix, ...providerOptions } = (effective ?? {}) as T & {
+	const { pancodePinnedPrefix, pancodeCopilotBillable, ...providerOptions } = (effective ?? {}) as T & {
 		pancodePinnedPrefix?: PinnedPromptPrefix;
+		pancodeCopilotBillable?: boolean;
 	};
 	if (pancodePinnedPrefix !== undefined) {
+		const copilotBillable =
+			model.api === "copilot-sdk" && pancodeCopilotBillable === false ? { pancodeCopilotBillable: false as const } : {};
 		// PanCode's compiler metadata never reaches Pi or a provider option surface (#423). PanCode's own Copilot adapter
 		// builds the session's system message itself, so a main call hands it the boundary (row 335).
 		effective = (
 			scope === "main" && model.api === "copilot-sdk"
-				? { ...providerOptions, pancodeCopilotPinnedPrefix: pancodePinnedPrefix }
-				: providerOptions
+				? { ...providerOptions, ...copilotBillable, pancodeCopilotPinnedPrefix: pancodePinnedPrefix }
+				: { ...providerOptions, ...copilotBillable }
 		) as T;
 		const longRetention = effective?.cacheRetention === "long";
 		// Only the main thread splits; workers, side calls and any other API keep the request Pi built.
@@ -95,6 +98,8 @@ export function instrumentProviderCall<T extends StreamOptions>(
 				},
 			} as T;
 		}
+	} else if (pancodeCopilotBillable !== undefined && (model.api !== "copilot-sdk" || pancodeCopilotBillable !== false)) {
+		effective = providerOptions as T;
 	}
 	const path = process.env.PANCODE_PROVIDER_DUMP_PATH;
 	if (!path) return invoke(effective);
