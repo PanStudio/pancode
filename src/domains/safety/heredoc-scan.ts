@@ -118,11 +118,6 @@ const HEREDOC_REDEFINERS: ReadonlySet<string> = new Set([
 	"command",
 	"exec",
 	"trap",
-	"export",
-	"declare",
-	"typeset",
-	"readonly",
-	"local",
 	"read",
 	"mapfile",
 	"readarray",
@@ -252,12 +247,13 @@ export function heredocDataTrusted(
 	const written = new Set(outputs);
 	const names = new Set(outputs.map((output) => basenameToken(output)));
 	const tokens = scanShellLike(text);
-	if (tokens.some((token) => token.unterminated === true || token.hiddenContent === true)) return false;
+	const strictCopies = strictUnquoted && outputs.length > 0;
 	if (
 		tokens.some(
 			(token) =>
-				token.operator &&
-				(token.value === "(" || token.value === ")" || (strictUnquoted && outputs.length > 0 && token.value === "&")),
+				token.unterminated === true ||
+				token.hiddenContent === true ||
+				(token.operator && (token.value === "(" || token.value === ")" || (strictCopies && token.value === "&"))),
 		)
 	)
 		return false;
@@ -282,13 +278,13 @@ export function heredocDataTrusted(
 				continue;
 			}
 			if (raw(word) !== word.value || !HEREDOC_LEADING_WORDS.has(word.value)) break;
-			if (strictUnquoted && outputs.length > 0 && (word.value === "while" || word.value === "until")) return false;
+			if (strictCopies && (word.value === "while" || word.value === "until")) return false;
 		}
 		const head = words[at];
 		const args = words.slice(at + 1);
 		if (head !== undefined) {
 			if (raw(head) !== head.value || /[$`]/u.test(head.value)) return false;
-			if (strictUnquoted && outputs.length > 0 && (head.value === "for" || head.value === "select")) return false;
+			if (strictCopies && (head.value === "for" || head.value === "select")) return false;
 			if (HEREDOC_SETTERS.has(head.value)) {
 				for (const word of args) {
 					if (word.value.startsWith("-")) continue;
@@ -297,8 +293,7 @@ export function heredocDataTrusted(
 				}
 			} else if (HEREDOC_REDEFINERS.has(head.value)) return false;
 			if (head.value === "printf" && words.some((word) => word.value.startsWith("-v"))) return false;
-			if (strictUnquoted && outputs.length > 0 && head.value === "wc" && args.some((word) => word.value.startsWith("--f")))
-				return false;
+			if (strictCopies && head.value === "wc" && args.some((word) => word.value.startsWith("--f"))) return false;
 		}
 		const copies =
 			targets.some((target) => written.has(target)) ||

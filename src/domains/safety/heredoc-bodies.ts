@@ -163,19 +163,18 @@ export function removeHeredocBodies(
 			}
 			// `<<` with no word is a syntax error: bash runs nothing, so leave it as written.
 			if (word === undefined || word.operator) return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
+			const leadingDash = stripTabs && text[word.start] === "-";
 			const plainUnquoted =
 				allowUnquotedHere &&
 				!word.quoted &&
-				(stripTabs && text[word.start] === "-" ? /^-[A-Za-z_][\w-]*$/u : /^[A-Za-z_][\w-]*$/u).test(
-					text.slice(word.start, word.end),
-				);
+				/^[A-Za-z_][\w-]*$/u.test(text.slice(word.start + (leadingDash ? 1 : 0), word.end));
 			const outputs = word.quoted || plainUnquoted ? heredocDataOutputs(tokens, index, dataMode, plainUnquoted) : null;
 			// One physical line can introduce several bodies. If one is unknown,
 			// none of that line's bodies may be dropped from the data projection.
 			if (dataMode !== undefined && outputs === null) return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
 			if (plainUnquoted) hadUnquoted = true;
 			dataOutputs = outputs === null || dataOutputs === null ? null : [...dataOutputs, ...outputs];
-			const delimiter = stripTabs && text[word.start] === "-" ? word.value.slice(1) : word.value;
+			const delimiter = leadingDash ? word.value.slice(1) : word.value;
 			docs.push({ start: operator.start, end: word.end, word: delimiter, stripTabs, quoted: word.quoted });
 		}
 		let head = text;
