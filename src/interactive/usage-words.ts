@@ -8,10 +8,12 @@
 import { GLYPH } from "../core/glyphs.js";
 import type { EconomyProjection, EconomyQuantities, UnitTotal, UnitTotalRefusal } from "../core/telemetry/economy.js";
 import type { AgentRole } from "../core/telemetry/enums.js";
-import type { Fact, FactSum } from "../core/telemetry/fact.js";
+import type { FactSum } from "../core/telemetry/fact.js";
 import { factKnownValue } from "../core/telemetry/known.js";
+import { sumFacts } from "../core/telemetry/pricing.js";
 import { renderCountSum, renderUnitTotal, renderUsdSum } from "../core/telemetry/render.js";
 import { expandChainMessages } from "../core/tool-surface.js";
+import { countNoun } from "../core/views/count-words.js";
 import {
 	economyTotalKnown,
 	economyTotalUnknown,
@@ -29,8 +31,6 @@ import {
 	type VerifiedOutcomeCount,
 } from "../domains/evidence/verified-outcomes.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
-
-const count = (value: number): string => value.toLocaleString("en-US");
 
 /** Calls that reached the provider or may have; a never-sent attempt asked the model nothing. */
 const SENT_DISPOSITIONS = ["sent_unsettled", "settled_no_usage", "settled", "incomplete"] as const;
@@ -61,8 +61,8 @@ export function sentCallCount(view: TelemetryView, filter: { roles?: AgentRole[]
  */
 export function neverSentCallCount(view: TelemetryView, filter: { from?: string } = {}): number {
 	try {
-		const ids = (dispositions: NonNullable<Parameters<TelemetryView["calls"]>[0]>["dispositions"]) =>
-			new Set(view.calls({ ...filter, ...(dispositions ? { dispositions } : {}) }).calls.map((call) => call.callId));
+		const ids = (dispositions: NonNullable<NonNullable<Parameters<TelemetryView["calls"]>[0]>["dispositions"]>) =>
+			new Set(view.calls({ ...filter, dispositions }).calls.map((call) => call.callId));
 		const sent = ids([...SENT_DISPOSITIONS]);
 		return [...ids(["never_sent"])].filter((id) => !sent.has(id)).length;
 	} catch {
@@ -105,23 +105,6 @@ export function sentCallTime(
 	}
 	if (attemptIds.length === 0 && untimed === 0) return null;
 	return { time: view.attempts(attemptIds, "settle"), untimed };
-}
-
-/** A single fact as the one-contribution sum it is, so a share of it renders through the sum renderers. */
-function asSum(fact: Fact<number> | FactSum): FactSum {
-	if (isFactSum(fact)) return fact;
-	const value = fact.kind === "measured" || fact.kind === "estimated" ? fact.value : 0;
-	return {
-		measured: fact.kind === "measured" ? value : 0,
-		estimated: fact.kind === "estimated" ? value : 0,
-		unknownCount: fact.kind === "unknown" ? 1 : 0,
-		absentCount: fact.kind === "absent" ? 1 : 0,
-		coverage: {
-			measured: fact.kind === "measured" ? 1 : 0,
-			estimated: fact.kind === "estimated" ? 1 : 0,
-			unknown: fact.kind === "unknown" ? 1 : 0,
-		},
-	};
 }
 
 /** What a session's verified outcomes cost, in the words `/usage` and the exit card share. */
@@ -176,8 +159,7 @@ export const NO_VERIFIED_OUTCOME = "no judged outcome this session; command chec
 /** The session's seat credits split over its outcomes, or null when no call measured or estimated a debit. */
 function seatCreditShare(view: TelemetryView, outcomes: number): string | null {
 	const credits = view.economy().total.seatCredits;
-	if ("refused" in credits || !("unit" in credits)) return null;
-	if (credits.sum.coverage.measured + credits.sum.coverage.estimated === 0) return null;
+	if ("refused" in credits || !("unit" in credits) || !economyTotalKnown(credits)) return null;
 	return renderUnitTotal({ unit: credits.unit, sum: perVerifiedOutcome(credits.sum, outcomes) });
 }
 
@@ -189,29 +171,36 @@ function seatCreditShare(view: TelemetryView, outcomes: number): string | null {
 export function verifiedOutcomeWords(view: TelemetryView, outcomes: VerifiedOutcomeCount): VerifiedOutcomeWords {
 	if (outcomes.total <= 0) return { kind: "none", words: NO_VERIFIED_OUTCOME };
 	const totals = view.session().totals;
-	const tokenShare = perVerifiedOutcome(asSum(totals.tokens.fact), outcomes.total);
+	const tokenShare = perVerifiedOutcome(
+		isFactSum(totals.tokens.fact) ? totals.tokens.fact : sumFacts([totals.tokens.fact]),
+		outcomes.total,
+	);
 	const tokens = usageLineFigure({ fact: tokenShare, display: renderCountSum(tokenShare) });
 	const priced = view.cost("role").total.pricedBy;
 	// A spend every call of which was free reads the same per outcome; its display names the free rule.
 	const free = priced.free > 0 && priced.provider + priced["connection-rates"] + priced.catalog + priced.none === 0;
-	const costShare = perVerifiedOutcome(asSum(totals.usd.fact), outcomes.total);
+	const costShare = perVerifiedOutcome(
+		isFactSum(totals.usd.fact) ? totals.usd.fact : sumFacts([totals.usd.fact]),
+		outcomes.total,
+	);
 	const usdCost = free ? totals.usd.display : renderUsdSum(costShare, false);
 	// A seat route prices no USD but debits credits, and the cost line above states them, so the share divides those
 	// rather than read `cost not measured` under `cost 0.3792 credits` (bt2-6).
 	const cost = usdCost === USAGE_NOT_MEASURED ? (seatCreditShare(view, outcomes.total) ?? usdCost) : usdCost;
-	const plural = (n: number, one: string, many: string): string => `${count(n)} ${n === 1 ? one : many}`;
 	return {
 		kind: "counted",
-		count: count(outcomes.total),
+		count: outcomes.total.toLocaleString("en-US"),
 		parts: [
 			...(outcomes.checks > 0
-				? [plural(outcomes.checks, "reproduce or numeric-compare pass", "reproduce or numeric-compare passes")]
+				? [countNoun(outcomes.checks, "reproduce or numeric-compare pass", "reproduce or numeric-compare passes")]
 				: []),
-			...(outcomes.workers > 0 ? [plural(outcomes.workers, "worker run host-verified", "worker runs host-verified")] : []),
+			...(outcomes.workers > 0
+				? [countNoun(outcomes.workers, "worker run host-verified", "worker runs host-verified")]
+				: []),
 			...(outcomes.tasks > 0
-				? [plural(outcomes.tasks, "task done with a passing check", "tasks done with a passing check")]
+				? [countNoun(outcomes.tasks, "task done with a passing check", "tasks done with a passing check")]
 				: []),
-			...(outcomes.reviews > 0 ? [plural(outcomes.reviews, "review gate passed", "review gates passed")] : []),
+			...(outcomes.reviews > 0 ? [countNoun(outcomes.reviews, "review gate passed", "review gates passed")] : []),
 		],
 		tokens: usageSaysNothing(tokens) ? USAGE_NOT_MEASURED : tokens,
 		cost,

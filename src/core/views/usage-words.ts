@@ -28,8 +28,6 @@ export interface UsageQuantity {
 	display: string;
 }
 
-const count = (value: number): string => value.toLocaleString("en-US");
-
 /** Whether a quantity's fact is a sum of contributions rather than one fact. */
 export function isFactSum(fact: Fact<number> | FactSum): fact is FactSum {
 	return !("kind" in fact);
@@ -121,23 +119,20 @@ export function usageLineCoverage(
 	running = 0,
 ): string | null {
 	// A call still out has not reported yet, which is not the same as a call that never will.
-	const gaps = figures.map((entry) => ({ label: entry.label, gap: Math.max(0, usageGap(entry.quantity) - running) }));
+	const gaps = figures.map((entry) => ({
+		label: entry.label,
+		quantity: entry.quantity,
+		gap: Math.max(0, usageGap(entry.quantity) - running),
+	}));
 	const base = gaps[0]?.gap ?? 0;
-	const wider = gaps.filter((entry) => entry.gap > base && !usageUnmeasured(figureOf(figures, entry.label)));
+	const wider = gaps.filter((entry) => entry.gap > base && !usageUnmeasured(entry.quantity));
 	const lead = usageCoverage(base, data);
 	// `4 no out` read as a stray fragment beside the lead clause; the extra gap is a sentence of its own words.
-	const extra = wider.map((entry) => `${count(entry.gap)} had no ${entry.label} figure`);
+	const extra = wider.map((entry) => `${entry.gap.toLocaleString("en-US")} had no ${entry.label} figure`);
 	if (lead === null && extra.length === 0) return null;
 	if (lead === null)
 		return wider.map((entry) => `${countNoun(entry.gap, "call")} had no ${entry.label} figure`).join(", ");
 	return extra.length > 0 ? `${lead}, ${extra.join(", ")}` : lead;
-}
-
-function figureOf(
-	figures: ReadonlyArray<{ label: string; quantity: UsageQuantity | null | undefined }>,
-	label: string,
-): UsageQuantity | null | undefined {
-	return figures.find((entry) => entry.label === label)?.quantity;
 }
 
 /** `cache read, cache write or reasoning`. */
