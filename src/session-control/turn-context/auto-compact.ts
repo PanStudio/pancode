@@ -277,7 +277,7 @@ export function createTurnContextAutoCompact(
 			shared.summaryRearmSeededFor = originSession;
 			const latest = findLastEntry(
 				activeEntries(),
-				(entry) => entry.kind === "compactionSummary" || entry.kind === "contextEviction",
+				(entry) => (entry.kind === "compactionSummary" && entry.trigger !== "step") || entry.kind === "contextEviction",
 			);
 			if (shared.summaryRearm === null && latest?.kind === "compactionSummary" && latest.tokensAfter !== undefined)
 				shared.summaryRearm = { tokensAfter: latest.tokensAfter, band: rearmBand(latest.summary.length) };
