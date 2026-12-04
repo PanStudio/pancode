@@ -165,7 +165,7 @@ function routeMeta(theme: PancodeTheme, state: FooterDashboardRenderState, narro
 		const label = narrow && confinement === "contained" && osSandbox ? "YOLO" : readout.text;
 		return theme.style(readout.tone === "warning" ? "warning" : "yoloLabel", label, { bold: true });
 	}
-	return theme.fg("annotation", clean(autonomy));
+	return theme.fg("annotation", narrow ? clean(autonomy) : `autonomy ${clean(autonomy)}`);
 }
 
 function routeThinkingLine(
