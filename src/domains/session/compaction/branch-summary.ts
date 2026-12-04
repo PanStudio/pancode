@@ -258,40 +258,106 @@ export function serializeConversation(
 	return parts.join("\n\n");
 }
 
+function singleFileReadPath(name: unknown, args: unknown): string | undefined {
+	if (typeof name !== "string") return undefined;
+	const call = displayToolCall(name, args);
+	if (call.toolName !== "read") return undefined;
+	const callArgs = payloadObject(call.args);
+	if (Array.isArray(callArgs?.paths) && callArgs.paths.length > 0) return undefined;
+	const path = callArgs?.path;
+	return typeof path === "string" && path.length > 0 ? path : undefined;
+}
+
+function noteReadCall(paths: Map<string, string>, id: unknown, name: unknown, args: unknown): void {
+	if (typeof id !== "string") return;
+	const path = singleFileReadPath(name, args);
+	if (path !== undefined) paths.set(id, path);
+	else paths.delete(id);
+}
+
+function noteEntryReadCalls(paths: Map<string, string>, entry: SessionEntry): void {
+	if (entry.kind !== "message") return;
+	if (entry.role === "assistant") {
+		for (const block of assistantToolCalls(entry))
+			noteReadCall(paths, block.id, block.name, block.arguments ?? block.args ?? block.input);
+	} else if (entry.role === "tool_call") {
+		const obj = payloadObject(entry.payload);
+		if (obj) noteReadCall(paths, obj.toolCallId, obj.name ?? obj.toolName, toolCallArguments(obj));
+	}
+}
+
+function completeContextRecallRef(
+	payload: Record<string, unknown>,
+	details: Record<string, unknown> | null,
+): string | undefined {
+	const observation = payloadObject(details?.observation);
+	const isContextResult =
+		payload.toolName === "context" || (payload.toolName === "gateway" && observation?.tool === "context");
+	if (!isContextResult) return undefined;
+	const recall = payloadObject(details?.recall);
+	if (
+		recall === null ||
+		recall.trigger !== undefined ||
+		recall.notRecalled !== undefined ||
+		recall.offloadPath !== undefined ||
+		typeof recall.ref !== "string"
+	)
+		return undefined;
+	if (observation !== null) {
+		if (observation.truncated === true || observation.offloadPath !== undefined) return undefined;
+		if (observation.format !== undefined && observation.format !== "text") return undefined;
+		if (
+			typeof observation.shownBytes === "number" &&
+			typeof observation.totalBytes === "number" &&
+			observation.shownBytes < observation.totalBytes
+		)
+			return undefined;
+		if (
+			typeof observation.shownCount === "number" &&
+			typeof observation.totalCount === "number" &&
+			observation.shownCount < observation.totalCount
+		)
+			return undefined;
+		if (payloadObject(observation.budget)?.exhausted === true) return undefined;
+	}
+	return recall.ref;
+}
+
 /**
- * Skeletons of the code reads among `entries` whose body is longer than `minChars`, keyed by tool-result turn id, for
- * `serializeConversation`'s `skeletons`. A read is a `read` call, direct or through the gateway, whose path names a
- * language with a vendored grammar; any other result, and any read the parser cannot skeletonize, has no entry and
- * keeps the plain clip. `skeletonOf` is the caller's parser (context's lazy one), asked only when a read qualifies.
+ * Skeletons of the code reads (including complete recalled code reads) among `entries` whose body is longer than
+ * `minChars`, keyed by tool-result turn id, for `serializeConversation`'s `skeletons`. A read is a single-file `read`
+ * call, direct or through the gateway, whose path names a language with a vendored grammar; a complete
+ * `context(scope="recall")` result inherits its original read's path from `sourceEntries`, while partial or offloaded
+ * recalls keep plain clipping. Any other result, and any read the parser cannot skeletonize, has no entry and keeps
+ * the plain clip. `skeletonOf` is the caller's parser (context's lazy one), asked only when a read qualifies.
  */
 export async function codeReadSkeletons(
 	entries: ReadonlyArray<SessionEntry>,
 	minChars: number,
 	skeletonOf: (path: string, text: string) => Promise<CodeReadSkeleton | null>,
+	sourceEntries: ReadonlyArray<SessionEntry> = entries,
 ): Promise<ReadonlyMap<string, CodeReadSkeleton>> {
-	const paths = new Map<string, string>();
-	const note = (id: unknown, name: unknown, args: unknown) => {
-		if (typeof id !== "string" || typeof name !== "string") return;
-		const call = displayToolCall(name, args);
-		const path = payloadObject(call.args)?.path;
-		if (call.toolName === "read" && typeof path === "string" && path.length > 0) paths.set(id, path);
-	};
-	for (const entry of entries) {
-		if (entry.kind !== "message") continue;
-		if (entry.role === "assistant")
-			for (const block of assistantToolCalls(entry))
-				note(block.id, block.name, block.arguments ?? block.args ?? block.input);
-		if (entry.role === "tool_call") {
-			const obj = payloadObject(entry.payload);
-			if (obj) note(obj.toolCallId, obj.name ?? obj.toolName, toolCallArguments(obj));
-		}
+	const callPaths = new Map<string, string>();
+	const readPathsByTurnId = new Map<string, string>();
+	for (const entry of sourceEntries) {
+		noteEntryReadCalls(callPaths, entry);
+		if (entry.kind !== "message" || entry.role !== "tool_result") continue;
+		const payload = payloadObject(entry.payload);
+		if (payload === null || payload.isError === true) continue;
+		const directPath = typeof payload.toolCallId === "string" ? callPaths.get(payload.toolCallId) : undefined;
+		const details = directPath === undefined ? payloadObject(payloadObject(toolResultValue(payload))?.details) : null;
+		const recallRef = directPath === undefined ? completeContextRecallRef(payload, details) : undefined;
+		const path = directPath ?? (recallRef !== undefined ? readPathsByTurnId.get(recallRef) : undefined);
+		if (path !== undefined) readPathsByTurnId.set(entry.turnId, path);
 	}
-	const reads = entries.flatMap((entry) => {
-		if (entry.kind !== "message" || entry.role !== "tool_result") return [];
-		const path = paths.get(String(payloadObject(entry.payload)?.toolCallId));
+	const reads: Array<{ turnId: string; path: string; body: string }> = [];
+	for (const entry of entries) {
+		if (entry.kind !== "message" || entry.role !== "tool_result") continue;
+		const path = readPathsByTurnId.get(entry.turnId);
+		if (path === undefined) continue;
 		const body = toolResultText(entry).trim();
-		return path !== undefined && body.length > minChars ? [{ turnId: entry.turnId, path, body }] : [];
-	});
+		if (body.length > minChars) reads.push({ turnId: entry.turnId, path, body });
+	}
 	const skeletons = new Map<string, CodeReadSkeleton>();
 	if (reads.length === 0) return skeletons;
 	for (const read of reads) {
