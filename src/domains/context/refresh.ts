@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DecisionLedgerEntry } from "../session/entries.js";
 import { detectProjectType } from "../session/workspace/project-type.js";
+import { indexedSourceFileCount } from "./bootstrap-project.js";
 import type { BootstrapIo, BootstrapProgressSink } from "./bootstrap-types.js";
 import { coordinateCodewikiWrite } from "./codewiki/coordinator.js";
-import type { Codewiki } from "./codewiki/schema.js";
 import type { Fingerprint } from "./fingerprint.js";
 import { tryReadPancodeMd } from "./pancode-md.js";
 import { indexProgressSink } from "./progress.js";
@@ -50,10 +50,6 @@ export interface RunContextRefreshResult {
 	pancodeMd: PancodeMdCuration;
 	wiki?: RunWikiGenerateResult;
 	hint?: string;
-}
-
-function indexedSourceFileCount(codewiki: Codewiki): number {
-	return codewiki.files.filter((file) => file.lang !== "config").length;
 }
 
 const STALE_WIKI_REFRESH_HINT = "wiki is stale; run pancode context refresh --wiki or pancode context wiki --update";

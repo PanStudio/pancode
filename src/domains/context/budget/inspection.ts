@@ -38,14 +38,9 @@ export function liveHistoryBudget(budget: BudgetInspection): { usable: number; u
 		budget.view.outputReserveTokens === null
 	)
 		return null;
-	const view = budget.view;
+	const { breakdown, effectiveWindow, outputReserveTokens } = budget.view;
 	return {
-		usable:
-			(view.effectiveWindow ?? 0) -
-			(view.outputReserveTokens ?? 0) -
-			(view.breakdown?.systemPromptTokens ?? 0) -
-			(view.breakdown?.toolSchemaTokens ?? 0) -
-			64,
-		used: (view.breakdown?.messageTokens ?? 0) + (view.breakdown?.pendingUserTokens ?? 0),
+		usable: (effectiveWindow ?? 0) - outputReserveTokens - breakdown.systemPromptTokens - breakdown.toolSchemaTokens - 64,
+		used: breakdown.messageTokens + breakdown.pendingUserTokens,
 	};
 }

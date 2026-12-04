@@ -22,15 +22,15 @@ function uniqueSorted(values: Iterable<string>): string[] {
 	return [...new Set([...values].filter((item) => item.length > 0))].sort((a, b) => a.localeCompare(b));
 }
 
-function compareFiles(a: CodewikiFile, b: CodewikiFile): number {
+export function compareCodewikiFiles(a: CodewikiFile, b: CodewikiFile): number {
 	return a.path.localeCompare(b.path);
 }
-function compareSymbols(a: CodewikiSymbol, b: CodewikiSymbol): number {
+export function compareCodewikiSymbols(a: CodewikiSymbol, b: CodewikiSymbol): number {
 	return (
 		a.fileId.localeCompare(b.fileId) || a.line - b.line || a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind)
 	);
 }
-function compareEdges(a: CodewikiEdge, b: CodewikiEdge): number {
+export function compareCodewikiEdges(a: CodewikiEdge, b: CodewikiEdge): number {
 	const file = a.fileId.localeCompare(b.fileId);
 	if (file !== 0) return file;
 	const left = "toFileId" in a ? a.toFileId : `~${a.externalModule}`;
@@ -38,9 +38,9 @@ function compareEdges(a: CodewikiEdge, b: CodewikiEdge): number {
 	return left.localeCompare(right);
 }
 
-const SIG_KINDS = new Set<CodewikiSymbolKind>(["func", "class", "method", "type"]);
+export const CODEWIKI_SIG_KINDS = new Set<CodewikiSymbolKind>(["func", "class", "method", "type"]);
 function normalizeSymbol(symbol: CodewikiSymbol): CodewikiSymbol {
-	const sig = SIG_KINDS.has(symbol.kind) ? symbol.sig?.trim().slice(0, 240) : undefined;
+	const sig = CODEWIKI_SIG_KINDS.has(symbol.kind) ? symbol.sig?.trim().slice(0, 240) : undefined;
 	return {
 		name: symbol.name,
 		kind: symbol.kind,
@@ -67,9 +67,9 @@ function normalizeCodewiki(codewiki: Codewiki): Codewiki {
 				...(file.summary ? { summary: file.summary } : {}),
 				...(file.grammarMissing !== undefined ? { grammarMissing: file.grammarMissing } : {}),
 			}))
-			.sort(compareFiles),
-		symbols: codewiki.symbols.map(normalizeSymbol).sort(compareSymbols),
-		edges: [...codewiki.edges].sort(compareEdges),
+			.sort(compareCodewikiFiles),
+		symbols: codewiki.symbols.map(normalizeSymbol).sort(compareCodewikiSymbols),
+		edges: [...codewiki.edges].sort(compareCodewikiEdges),
 	};
 }
 

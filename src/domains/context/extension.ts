@@ -421,6 +421,80 @@ export function createContextBundle(
 		return { ...operation, signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal };
 	}
 
+	async function runTrackedOperation<T>(spec: {
+		kind: "context-init" | "context-clear" | "context-refresh";
+		cwd: string;
+		signal?: AbortSignal;
+		io?: { stdout: (text: string) => void; stderr: (text: string) => void };
+		onProgress?: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void;
+		failureMessage: string;
+		beforeTry?: (emitProgress: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void) => void;
+		run: (ctx: {
+			signal: AbortSignal;
+			io: { stdout: (text: string) => void; stderr: (text: string) => void };
+			emitProgress: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void;
+		}) => Promise<T>;
+		committed: (result: T) => boolean;
+		onSuccess: (
+			result: T,
+			ctx: {
+				operation: ReturnType<typeof beginOperation>;
+				warnings: string[];
+				emitProgress: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void;
+			},
+		) => void;
+	}): Promise<T> {
+		const operation = beginOperation(spec.kind, spec.cwd, spec.signal);
+		const warnings: string[] = [];
+		const io = {
+			stdout: (text: string) => spec.io?.stdout(text),
+			stderr: (text: string) => {
+				warnings.push(contextOperationWarning(boundedExternalDiagnostic(text, 1024)));
+				spec.io?.stderr(text);
+			},
+		};
+		const emitProgress = (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">): void => {
+			if (event.phase !== "done") operation.progress(event);
+			spec.onProgress?.(event);
+		};
+		spec.beforeTry?.(emitProgress);
+		try {
+			const result = await withPromptSourceBoundary(
+				spec.cwd,
+				() => spec.run({ signal: operation.signal, io, emitProgress }),
+				spec.committed,
+			);
+			contextState.invalidate(spec.cwd);
+			if (spec.cwd === lastCwd) startupHints = collectStartupHints(spec.cwd, options);
+			spec.onSuccess(result, { operation, warnings, emitProgress });
+			return result;
+		} catch (err) {
+			operation.finish(
+				err instanceof Error && err.name === "AbortError" ? "cancelled" : "failed",
+				err instanceof Error ? err.message : String(err),
+				{
+					warnings: warnings.slice(0, 8),
+					...(err instanceof ContextOperationAbortError
+						? {
+								facts: err.facts,
+								warnings: [
+									...warnings,
+									...(err.facts.length ? ["Earlier committed context changes were retained."] : []),
+								].slice(0, 8),
+							}
+						: {}),
+				},
+			);
+			emitProgress({
+				phase: "done",
+				status: "failed",
+				message: spec.failureMessage,
+				detail: err instanceof Error ? err.message : String(err),
+			});
+			throw err;
+		}
+	}
+
 	const contract: ContextContract = {
 		cancelOperation(sessionId, cwd, operationId) {
 			if (
@@ -433,67 +507,31 @@ export function createContextBundle(
 			activeOperation.controller.abort();
 			return true;
 		},
-		async runBootstrap(input) {
-			const operation = beginOperation("context-init", input?.cwd ?? process.cwd(), input?.signal);
-			const warnings: string[] = [];
-			const io = {
-				stdout: (text: string) => input?.io?.stdout(text),
-				stderr: (text: string) => {
-					warnings.push(contextOperationWarning(boundedExternalDiagnostic(text, 1024)));
-					input?.io?.stderr(text);
-				},
-			};
-			const emitProgress = (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">): void => {
-				if (event.phase !== "done") operation.progress(event);
-				input?.onProgress?.(event);
-			};
-			try {
-				const result = await withPromptSourceBoundary(
-					input?.cwd ?? process.cwd(),
-					() => runBootstrap({ ...input, signal: operation.signal, io, onProgress: emitProgress }),
-					(result) => result.summary.action !== "previewed",
-				);
-				const cwd = input?.cwd ?? process.cwd();
-				contextState.invalidate(cwd);
-				if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
-				if (result.summary.adoption.conflictCount)
-					warnings.push(`${result.summary.adoption.conflictCount} import conflicts detected.`);
-				if (result.preload.mode === "partial" || result.preload.mode === "synopsis")
-					warnings.push(`Project instructions: ${result.preload.label}`);
-				if (result.summary.action === "proposed" && result.summary.proposalPath)
-					warnings.push(
-						`Review the proposal, then write it with /context init --accept ${proposalId(result.summary.proposalPath)}.`,
-					);
-				operation.finish(result.summary.action === "previewed" ? "previewed" : "completed", "Context init finished", {
-					facts: bootstrapOperationFacts(result),
-					warnings: warnings.slice(0, 8),
-				});
-				return result;
-			} catch (err) {
-				operation.finish(
-					err instanceof Error && err.name === "AbortError" ? "cancelled" : "failed",
-					err instanceof Error ? err.message : String(err),
-					{
+		runBootstrap(input) {
+			return runTrackedOperation({
+				kind: "context-init",
+				cwd: input?.cwd ?? process.cwd(),
+				...(input?.signal ? { signal: input.signal } : {}),
+				...(input?.io ? { io: input.io } : {}),
+				...(input?.onProgress ? { onProgress: input.onProgress } : {}),
+				failureMessage: "context init failed",
+				run: ({ signal, io, emitProgress }) => runBootstrap({ ...input, signal, io, onProgress: emitProgress }),
+				committed: (result) => result.summary.action !== "previewed",
+				onSuccess: (result, { operation, warnings }) => {
+					if (result.summary.adoption.conflictCount)
+						warnings.push(`${result.summary.adoption.conflictCount} import conflicts detected.`);
+					if (result.preload.mode === "partial" || result.preload.mode === "synopsis")
+						warnings.push(`Project instructions: ${result.preload.label}`);
+					if (result.summary.action === "proposed" && result.summary.proposalPath)
+						warnings.push(
+							`Review the proposal, then write it with /context init --accept ${proposalId(result.summary.proposalPath)}.`,
+						);
+					operation.finish(result.summary.action === "previewed" ? "previewed" : "completed", "Context init finished", {
+						facts: bootstrapOperationFacts(result),
 						warnings: warnings.slice(0, 8),
-						...(err instanceof ContextOperationAbortError
-							? {
-									facts: err.facts,
-									warnings: [
-										...warnings,
-										...(err.facts.length ? ["Earlier committed context changes were retained."] : []),
-									].slice(0, 8),
-								}
-							: {}),
-					},
-				);
-				emitProgress({
-					phase: "done",
-					status: "failed",
-					message: "context init failed",
-					detail: err instanceof Error ? err.message : String(err),
-				});
-				throw err;
-			}
+					});
+				},
+			});
 		},
 		acceptProposal(input) {
 			const cwd = input?.cwd ?? process.cwd();
@@ -518,133 +556,63 @@ export function createContextBundle(
 			}
 			return result;
 		},
-		async runContextClear(input) {
-			const operation = beginOperation("context-clear", input?.cwd ?? process.cwd(), input?.signal);
-			const warnings: string[] = [];
-			const io = {
-				stdout: (text: string) => input?.io?.stdout(text),
-				stderr: (text: string) => {
-					warnings.push(contextOperationWarning(boundedExternalDiagnostic(text, 1024)));
-					input?.io?.stderr(text);
+		runContextClear(input) {
+			return runTrackedOperation({
+				kind: "context-clear",
+				cwd: input?.cwd ?? process.cwd(),
+				...(input?.signal ? { signal: input.signal } : {}),
+				...(input?.io ? { io: input.io } : {}),
+				failureMessage: "context clear failed",
+				beforeTry: (emitProgress) => {
+					emitProgress({ phase: "state", status: "started", message: "clearing accumulated project context" });
 				},
-			};
-			const emitProgress = (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">): void => {
-				if (event.phase !== "done") operation.progress(event);
-			};
-			emitProgress({ phase: "state", status: "started", message: "clearing accumulated project context" });
-			try {
-				const result = await withPromptSourceBoundary(
-					input?.cwd ?? process.cwd(),
-					() => runContextClear({ ...input, signal: operation.signal, io }),
-					(result) => result.action === "cleared",
-				);
-				const cwd = input?.cwd ?? process.cwd();
-				contextState.invalidate(cwd);
-				if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
-				emitProgress({
-					phase: "done",
-					status: "completed",
-					message: result.action === "cancelled" ? "context reset cancelled" : "context cleared",
-				});
-				operation.finish(
-					result.action === "cancelled" ? "cancelled" : "completed",
-					result.action === "cancelled" ? "Context reset cancelled" : "Context reset finished",
-					{
-						facts: clearOperationFacts(result),
-						warnings: warnings.slice(0, 8),
-					},
-				);
-				return result;
-			} catch (err) {
-				operation.finish(
-					err instanceof Error && err.name === "AbortError" ? "cancelled" : "failed",
-					err instanceof Error ? err.message : String(err),
-					{
-						warnings: warnings.slice(0, 8),
-						...(err instanceof ContextOperationAbortError
-							? {
-									facts: err.facts,
-									warnings: [
-										...warnings,
-										...(err.facts.length ? ["Earlier committed context changes were retained."] : []),
-									].slice(0, 8),
-								}
-							: {}),
-					},
-				);
-				emitProgress({
-					phase: "done",
-					status: "failed",
-					message: "context clear failed",
-					detail: err instanceof Error ? err.message : String(err),
-				});
-				throw err;
-			}
+				run: ({ signal, io }) => runContextClear({ ...input, signal, io }),
+				committed: (result) => result.action === "cleared",
+				onSuccess: (result, { operation, warnings, emitProgress }) => {
+					emitProgress({
+						phase: "done",
+						status: "completed",
+						message: result.action === "cancelled" ? "context reset cancelled" : "context cleared",
+					});
+					operation.finish(
+						result.action === "cancelled" ? "cancelled" : "completed",
+						result.action === "cancelled" ? "Context reset cancelled" : "Context reset finished",
+						{
+							facts: clearOperationFacts(result),
+							warnings: warnings.slice(0, 8),
+						},
+					);
+				},
+			});
 		},
-		async runContextRefresh(input) {
-			const operation = beginOperation("context-refresh", input?.cwd ?? process.cwd(), input?.signal);
-			const warnings: string[] = [];
-			const io = {
-				stdout: (text: string) => input?.io?.stdout(text),
-				stderr: (text: string) => {
-					warnings.push(contextOperationWarning(boundedExternalDiagnostic(text, 1024)));
-					input?.io?.stderr(text);
+		runContextRefresh(input) {
+			return runTrackedOperation({
+				kind: "context-refresh",
+				cwd: input?.cwd ?? process.cwd(),
+				...(input?.signal ? { signal: input.signal } : {}),
+				...(input?.io ? { io: input.io } : {}),
+				...(input?.onProgress ? { onProgress: input.onProgress } : {}),
+				failureMessage: "context refresh failed",
+				run: async ({ signal, io, emitProgress }) =>
+					runContextRefresh({
+						...input,
+						signal,
+						io,
+						...(input?.wiki ? { decisions: input.decisions ?? (await currentDecisions(_context)) } : {}),
+						onProgress: emitProgress,
+					}),
+				committed: () => true,
+				onSuccess: (result, { operation, warnings }) => {
+					operation.finish(
+						result.wiki?.status === "failed" ? "failed" : "completed",
+						result.wiki?.status === "failed" ? "Wiki refresh failed; index refreshed" : "Context refresh finished",
+						{
+							facts: refreshOperationFacts(result),
+							warnings: [...warnings, ...(result.hint ? [result.hint] : []), ...(result.wiki?.problems ?? [])].slice(0, 8),
+						},
+					);
 				},
-			};
-			const emitProgress = (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">): void => {
-				if (event.phase !== "done") operation.progress(event);
-				input?.onProgress?.(event);
-			};
-			try {
-				const result = await withPromptSourceBoundary(
-					input?.cwd ?? process.cwd(),
-					async () =>
-						runContextRefresh({
-							...input,
-							signal: operation.signal,
-							io,
-							...(input?.wiki ? { decisions: input.decisions ?? (await currentDecisions(_context)) } : {}),
-							onProgress: emitProgress,
-						}),
-					() => true,
-				);
-				const cwd = input?.cwd ?? process.cwd();
-				contextState.invalidate(cwd);
-				if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
-				operation.finish(
-					result.wiki?.status === "failed" ? "failed" : "completed",
-					result.wiki?.status === "failed" ? "Wiki refresh failed; index refreshed" : "Context refresh finished",
-					{
-						facts: refreshOperationFacts(result),
-						warnings: [...warnings, ...(result.hint ? [result.hint] : []), ...(result.wiki?.problems ?? [])].slice(0, 8),
-					},
-				);
-				return result;
-			} catch (err) {
-				operation.finish(
-					err instanceof Error && err.name === "AbortError" ? "cancelled" : "failed",
-					err instanceof Error ? err.message : String(err),
-					{
-						warnings: warnings.slice(0, 8),
-						...(err instanceof ContextOperationAbortError
-							? {
-									facts: err.facts,
-									warnings: [
-										...warnings,
-										...(err.facts.length ? ["Earlier committed context changes were retained."] : []),
-									].slice(0, 8),
-								}
-							: {}),
-					},
-				);
-				emitProgress({
-					phase: "done",
-					status: "failed",
-					message: "context refresh failed",
-					detail: err instanceof Error ? err.message : String(err),
-				});
-				throw err;
-			}
+			});
 		},
 		renderPromptContext: renderEffectivePromptContext,
 		contextState: contextState.read,
