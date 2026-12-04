@@ -153,10 +153,10 @@
 				}
 			}
 		},
-		"/api/workspaces/{id}/nodes": {
+		"/api/workspaces/{id}/hosts": {
 			"get": {
-				"operationId": "nodes",
-				"summary": "Read registered SSH nodes and recorded project readiness without probing hosts.",
+				"operationId": "hosts",
+				"summary": "Read registered SSH hosts and recorded project readiness without probing hosts.",
 				"security": [
 					{
 						"bearer": []
@@ -180,7 +180,7 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["workspaceId", "projectRoot", "observedAt", "nodes"],
+									"required": ["workspaceId", "projectRoot", "observedAt", "hosts"],
 									"properties": {
 										"workspaceId": {
 											"$ref": "#/components/schemas/Union_64e2ef54"
@@ -198,7 +198,7 @@
 										"observedAt": {
 											"type": "string"
 										},
-										"nodes": {
+										"hosts": {
 											"type": "array",
 											"items": {
 												"type": "object",
@@ -457,8 +457,8 @@
 				}
 			},
 			"post": {
-				"operationId": "nodeMutation",
-				"summary": "Register, remove, or explicitly check an SSH node through a serial operation.",
+				"operationId": "hostMutation",
+				"summary": "Register, remove, or explicitly check an SSH host through a serial operation.",
 				"security": [
 					{
 						"bearer": []
@@ -502,13 +502,13 @@
 								"anyOf": [
 									{
 										"type": "object",
-										"required": ["action", "node"],
+										"required": ["action", "host"],
 										"properties": {
 											"action": {
 												"type": "string",
 												"const": "add"
 											},
-											"node": {
+											"host": {
 												"type": "object",
 												"required": ["id", "host", "maxWorkers", "labels"],
 												"properties": {
@@ -636,10 +636,10 @@
 				}
 			}
 		},
-		"/api/nodes": {
+		"/api/hosts": {
 			"get": {
-				"operationId": "installationNodes",
-				"summary": "Read the registered SSH nodes with no workspace open; readiness is not checked for any project.",
+				"operationId": "installationHosts",
+				"summary": "Read the registered SSH hosts with no workspace open; readiness is not checked for any project.",
 				"security": [
 					{
 						"bearer": []
@@ -653,7 +653,7 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["workspaceId", "projectRoot", "observedAt", "nodes"],
+									"required": ["workspaceId", "projectRoot", "observedAt", "hosts"],
 									"properties": {
 										"workspaceId": {
 											"$ref": "#/components/schemas/Union_64e2ef54"
@@ -671,7 +671,7 @@
 										"observedAt": {
 											"type": "string"
 										},
-										"nodes": {
+										"hosts": {
 											"type": "array",
 											"items": {
 												"type": "object",
@@ -930,8 +930,8 @@
 				}
 			},
 			"post": {
-				"operationId": "installationNodeMutation",
-				"summary": "Register or remove an SSH node with no workspace open; a readiness check needs a workspace.",
+				"operationId": "installationHostMutation",
+				"summary": "Register or remove an SSH host with no workspace open; a readiness check needs a workspace.",
 				"security": [
 					{
 						"bearer": []
@@ -966,13 +966,13 @@
 								"anyOf": [
 									{
 										"type": "object",
-										"required": ["action", "node"],
+										"required": ["action", "host"],
 										"properties": {
 											"action": {
 												"type": "string",
 												"const": "add"
 											},
-											"node": {
+											"host": {
 												"type": "object",
 												"required": ["id", "host", "maxWorkers", "labels"],
 												"properties": {
@@ -1100,10 +1100,10 @@
 				}
 			}
 		},
-		"/api/nodes/attachments": {
+		"/api/hosts/attachments": {
 			"get": {
-				"operationId": "nodeAttachments",
-				"summary": "Registered SSH nodes with the state of this app's attachment to each node's own GUI.",
+				"operationId": "hostAttachments",
+				"summary": "Registered SSH hosts with the state of this app's attachment to each host's own GUI.",
 				"security": [
 					{
 						"bearer": []
@@ -1158,10 +1158,10 @@
 				}
 			}
 		},
-		"/api/nodes/{id}/attach": {
+		"/api/hosts/{id}/attach": {
 			"post": {
-				"operationId": "nodeAttach",
-				"summary": "Start or resume this app's attachment to the node's own GUI over SSH, answering the current state.",
+				"operationId": "hostAttach",
+				"summary": "Start or resume this app's attachment to the host's own GUI over SSH, answering the current state.",
 				"security": [
 					{
 						"bearer": []
@@ -11014,7 +11014,7 @@
 																"anyOf": [
 																	{
 																		"type": "object",
-																		"required": ["agent", "connection", "modelFamily", "runtime", "node", "independent"],
+																		"required": ["agent", "connection", "modelFamily", "runtime", "host", "independent"],
 																		"properties": {
 																			"agent": {
 																				"type": "boolean"
@@ -11028,7 +11028,7 @@
 																			"runtime": {
 																				"type": "boolean"
 																			},
-																			"node": {
+																			"host": {
 																				"type": "boolean"
 																			},
 																			"independent": {
@@ -11981,7 +11981,7 @@
 														"anyOf": [
 															{
 																"type": "object",
-																"required": ["agent", "connection", "modelFamily", "runtime", "node", "independent"],
+																"required": ["agent", "connection", "modelFamily", "runtime", "host", "independent"],
 																"properties": {
 																	"agent": {
 																		"type": "boolean"
@@ -11995,7 +11995,7 @@
 																	"runtime": {
 																		"type": "boolean"
 																	},
-																	"node": {
+																	"host": {
 																		"type": "boolean"
 																	},
 																	"independent": {
@@ -25529,7 +25529,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_66e07b45"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_45989eab"
 								}
 							}
 						},
@@ -26625,7 +26625,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_66e07b45"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_45989eab"
 								}
 							}
 						},
@@ -26720,7 +26720,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_66e07b45"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_45989eab"
 								}
 							}
 						},
@@ -26961,7 +26961,7 @@
 								"schema": {
 									"type": "array",
 									"items": {
-										"$ref": "#/components/schemas/Object_config_contextWork_fleet_66e07b45"
+										"$ref": "#/components/schemas/Object_config_contextWork_fleet_45989eab"
 									}
 								}
 							}
@@ -27039,7 +27039,7 @@
 													"queuedWorkers",
 													"workersComplete",
 													"activeJobs",
-													"nodes",
+													"hosts",
 													"runs",
 													"recoveredOrphan",
 													"untouched"
@@ -27171,14 +27171,14 @@
 														"type": "integer",
 														"minimum": 0
 													},
-													"nodes": {
+													"hosts": {
 														"$ref": "#/components/schemas/Array_8934e1f7"
 													},
 													"runs": {
 														"type": "array",
 														"items": {
 															"type": "object",
-															"required": ["runId", "agentId", "state", "node"],
+															"required": ["runId", "agentId", "state", "host"],
 															"properties": {
 																"runId": {
 																	"type": "string",
@@ -27207,7 +27207,7 @@
 																		}
 																	]
 																},
-																"node": {
+																"host": {
 																	"anyOf": [
 																		{
 																			"type": "string",
@@ -27537,7 +27537,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_66e07b45"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_45989eab"
 								}
 							}
 						},
@@ -28016,7 +28016,7 @@
 																	"connectionId",
 																	"model",
 																	"runtimeId",
-																	"node",
+																	"host",
 																	"status",
 																	"outcome",
 																	"startedAt",
@@ -28041,7 +28041,7 @@
 																	"runtimeId": {
 																		"type": "string"
 																	},
-																	"node": {
+																	"host": {
 																		"anyOf": [
 																			{
 																				"type": "string"
@@ -28217,7 +28217,7 @@
 														"connectionId",
 														"model",
 														"runtimeId",
-														"node",
+														"host",
 														"status",
 														"outcome",
 														"startedAt",
@@ -28242,7 +28242,7 @@
 														"runtimeId": {
 															"type": "string"
 														},
-														"node": {
+														"host": {
 															"anyOf": [
 																{
 																	"type": "string"
@@ -31919,6 +31919,13 @@
 				},
 				"maxItems": 256
 			},
+			"Array_3260a5ab": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_at_fact_id_3a52a5ff"
+				},
+				"maxItems": 128
+			},
 			"Array_345add3d": {
 				"type": "array",
 				"items": {
@@ -31933,6 +31940,12 @@
 					"$ref": "#/components/schemas/Object_description_id_name_8cbb3cb6"
 				},
 				"maxItems": 8
+			},
+			"Array_3884a116": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_admission_durationMs_id_a51cba0f"
+				}
 			},
 			"Array_38ab0338": {
 				"type": "array",
@@ -32075,19 +32088,6 @@
 					"$ref": "#/components/schemas/Object_capability_reason_remedy_c118c309"
 				},
 				"maxItems": 1024
-			},
-			"Array_721a7562": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_agentId_node_role_8797374a"
-				},
-				"maxItems": 16
-			},
-			"Array_729f68c8": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_admission_durationMs_id_6121acc1"
-				}
 			},
 			"Array_73bc71be": {
 				"type": "array",
@@ -32307,6 +32307,13 @@
 				},
 				"maxItems": 32
 			},
+			"Array_bcad48bc": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_agentId_host_role_78509b38"
+				},
+				"maxItems": 16
+			},
 			"Array_c194416e": {
 				"type": "array",
 				"items": {
@@ -32501,13 +32508,6 @@
 					"maximum": 9007199254740991
 				},
 				"maxItems": 8
-			},
-			"Array_fdb8a333": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_at_fact_id_cdcc8a27"
-				},
-				"maxItems": 128
 			},
 			"CacheReportV1": {
 				"type": "object",
@@ -33944,7 +33944,7 @@
 								"const": "turn.text"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_origin_provenance_resource_37ff8d15"
+								"$ref": "#/components/schemas/Object_origin_provenance_resource_2fe44bdf"
 							}
 						}
 					},
@@ -33972,7 +33972,7 @@
 								"const": "turn.thought"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_origin_provenance_resource_37ff8d15"
+								"$ref": "#/components/schemas/Object_origin_provenance_resource_2fe44bdf"
 							}
 						}
 					},
@@ -34000,7 +34000,7 @@
 								"const": "turn.user"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_origin_provenance_resource_37ff8d15"
+								"$ref": "#/components/schemas/Object_origin_provenance_resource_2fe44bdf"
 							}
 						}
 					},
@@ -34040,7 +34040,7 @@
 										"minimum": 1
 									},
 									"item": {
-										"$ref": "#/components/schemas/Object_admission_durationMs_id_6121acc1"
+										"$ref": "#/components/schemas/Object_admission_durationMs_id_a51cba0f"
 									}
 								},
 								"additionalProperties": false
@@ -34342,7 +34342,7 @@
 								"const": "fleet.loopBlocked"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_22904cc1"
+								"$ref": "#/components/schemas/Object_item_resource_revision_5d0661f9"
 							}
 						}
 					},
@@ -34370,7 +34370,7 @@
 								"const": "fleet.enqueued"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_22904cc1"
+								"$ref": "#/components/schemas/Object_item_resource_revision_5d0661f9"
 							}
 						}
 					},
@@ -34398,7 +34398,7 @@
 								"const": "fleet.started"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_22904cc1"
+								"$ref": "#/components/schemas/Object_item_resource_revision_5d0661f9"
 							}
 						}
 					},
@@ -34426,7 +34426,7 @@
 								"const": "fleet.progress"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_22904cc1"
+								"$ref": "#/components/schemas/Object_item_resource_revision_5d0661f9"
 							}
 						}
 					},
@@ -34454,7 +34454,7 @@
 								"const": "fleet.completed"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_22904cc1"
+								"$ref": "#/components/schemas/Object_item_resource_revision_5d0661f9"
 							}
 						}
 					},
@@ -34482,7 +34482,7 @@
 								"const": "fleet.failed"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_22904cc1"
+								"$ref": "#/components/schemas/Object_item_resource_revision_5d0661f9"
 							}
 						}
 					},
@@ -34510,7 +34510,7 @@
 								"const": "evidence.ready"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_item_resource_revision_22904cc1"
+								"$ref": "#/components/schemas/Object_item_resource_revision_5d0661f9"
 							}
 						}
 					},
@@ -35224,7 +35224,7 @@
 							},
 							"type": {
 								"type": "string",
-								"const": "node.attach"
+								"const": "host.attach"
 							},
 							"payload": {
 								"$ref": "#/components/schemas/Object_attempt_detail_host_85e8c3d2"
@@ -35592,11 +35592,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_admission_durationMs_id_6121acc1": {
+			"Object_admission_durationMs_id_a51cba0f": {
 				"type": "object",
 				"required": ["id", "turnId", "sequence", "kind", "text", "status", "origin"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_c2a7663c"
+					"$ref": "#/components/schemas/Shape_21e16602"
 				},
 				"additionalProperties": false
 			},
@@ -35750,9 +35750,9 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_agentId_attempt_node_66c67273": {
+			"Object_agentId_attempt_host_c477c85b": {
 				"type": "object",
-				"required": ["runId", "agentId", "taskPreview", "node", "origin", "attempt"],
+				"required": ["runId", "agentId", "taskPreview", "host", "origin", "attempt"],
 				"properties": {
 					"runId": {
 						"type": "string",
@@ -35773,7 +35773,7 @@
 							}
 						]
 					},
-					"node": {
+					"host": {
 						"anyOf": [
 							{
 								"type": "string",
@@ -35910,7 +35910,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_agentId_node_role_8797374a": {
+			"Object_agentId_host_role_78509b38": {
 				"type": "object",
 				"required": ["version", "role", "agentId"],
 				"properties": {
@@ -35934,7 +35934,7 @@
 							}
 						]
 					},
-					"node": {
+					"host": {
 						"anyOf": [
 							{
 								"type": "string"
@@ -36773,19 +36773,19 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_at_fact_id_3a52a5ff": {
+				"type": "object",
+				"required": ["id", "at", "sourceSequence", "fact"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_2d4c6113"
+				},
+				"additionalProperties": false
+			},
 			"Object_at_fact_id_af04e872": {
 				"type": "object",
 				"required": ["id", "at", "sourceSequence", "fact"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_18bf1d14"
-				},
-				"additionalProperties": false
-			},
-			"Object_at_fact_id_cdcc8a27": {
-				"type": "object",
-				"required": ["id", "at", "sourceSequence", "fact"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_0f2fda0b"
 				},
 				"additionalProperties": false
 			},
@@ -38519,7 +38519,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_config_contextWork_fleet_66e07b45": {
+			"Object_config_contextWork_fleet_45989eab": {
 				"type": "object",
 				"required": [
 					"id",
@@ -38536,7 +38536,7 @@
 					"health"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_ae60e5f5"
+					"$ref": "#/components/schemas/Shape_eb9e2763"
 				},
 				"additionalProperties": false
 			},
@@ -40047,11 +40047,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_item_resource_revision_22904cc1": {
+			"Object_item_resource_revision_5d0661f9": {
 				"type": "object",
 				"required": ["resource", "revision", "item"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_d2ae50e5"
+					"$ref": "#/components/schemas/Shape_4e536ffd"
 				},
 				"additionalProperties": false
 			},
@@ -40804,11 +40804,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_origin_provenance_resource_37ff8d15": {
+			"Object_origin_provenance_resource_2fe44bdf": {
 				"type": "object",
 				"required": ["resource", "revision", "turnId", "text", "origin"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_39fec1f7"
+					"$ref": "#/components/schemas/Shape_4f20278d"
 				},
 				"additionalProperties": false
 			},
@@ -40957,19 +40957,19 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_payload_type_360a2325": {
-				"type": "object",
-				"required": ["type", "payload"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_af3bc047"
-				},
-				"additionalProperties": false
-			},
 			"Object_payload_type_3d92112a": {
 				"type": "object",
 				"required": ["type", "payload"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_5fba29f6"
+				},
+				"additionalProperties": false
+			},
+			"Object_payload_type_52f04184": {
+				"type": "object",
+				"required": ["type", "payload"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_75de4e62"
 				},
 				"additionalProperties": false
 			},
@@ -40994,14 +40994,6 @@
 				"required": ["type", "payload"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_4fbca3d1"
-				},
-				"additionalProperties": false
-			},
-			"Object_payload_type_7f25e97c": {
-				"type": "object",
-				"required": ["type", "payload"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_f0cf5df2"
 				},
 				"additionalProperties": false
 			},
@@ -41042,6 +41034,14 @@
 				"required": ["type", "payload"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_9c1b08b0"
+				},
+				"additionalProperties": false
+			},
+			"Object_payload_type_de2c216d": {
+				"type": "object",
+				"required": ["type", "payload"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_0b7e27f7"
 				},
 				"additionalProperties": false
 			},
@@ -42482,23 +42482,13 @@
 					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
 				}
 			},
-			"Shape_0f2fda0b": {
-				"id": {
+			"Shape_0b7e27f7": {
+				"type": {
 					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+					"const": "fleet.enqueued"
 				},
-				"at": {
-					"type": "string"
-				},
-				"sourceSequence": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"fact": {
-					"$ref": "#/components/schemas/Union_9a136014"
-				},
-				"record": {
-					"$ref": "#/components/schemas/Object_contract_contractKind_elapsedMs_3cdbab98"
+				"payload": {
+					"$ref": "#/components/schemas/Object_agentId_attempt_host_c477c85b"
 				}
 			},
 			"Shape_11943715": {
@@ -42727,6 +42717,78 @@
 				},
 				"sources": {
 					"$ref": "#/components/schemas/Object_attempts_gaps_runs_75a5be51"
+				}
+			},
+			"Shape_21e16602": {
+				"id": {
+					"type": "string"
+				},
+				"turnId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"sequence": {
+					"type": "integer"
+				},
+				"kind": {
+					"$ref": "#/components/schemas/Union_c22e678b"
+				},
+				"text": {
+					"type": "string"
+				},
+				"status": {
+					"type": "string"
+				},
+				"origin": {
+					"$ref": "#/components/schemas/Union_e60bfcab"
+				},
+				"title": {
+					"type": "string"
+				},
+				"toolName": {
+					"type": "string"
+				},
+				"toolKind": {
+					"type": "string"
+				},
+				"toolCallId": {
+					"type": "string"
+				},
+				"locations": {
+					"$ref": "#/components/schemas/Array_752b64bf"
+				},
+				"rawInput": {
+					"type": "object",
+					"patternProperties": {
+						"^.*$": {}
+					}
+				},
+				"rawOutput": {
+					"type": "object",
+					"patternProperties": {
+						"^.*$": {}
+					}
+				},
+				"partialOutput": {
+					"type": "string",
+					"maxLength": 32768
+				},
+				"durationMs": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"admission": {
+					"type": "string",
+					"maxLength": 128
+				},
+				"images": {
+					"$ref": "#/components/schemas/Array_b103590f"
+				},
+				"imageLinks": {
+					"$ref": "#/components/schemas/Array_c4986126"
+				},
+				"provenance": {
+					"$ref": "#/components/schemas/Array_bcad48bc"
 				}
 			},
 			"Shape_233bb951": {
@@ -43025,6 +43087,25 @@
 					"$ref": "#/components/schemas/Array_049df995"
 				}
 			},
+			"Shape_2d4c6113": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"at": {
+					"type": "string"
+				},
+				"sourceSequence": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"fact": {
+					"$ref": "#/components/schemas/Union_31e5450c"
+				},
+				"record": {
+					"$ref": "#/components/schemas/Object_contract_contractKind_elapsedMs_3cdbab98"
+				}
+			},
 			"Shape_2f0f2be2": {
 				"key": {
 					"type": "string",
@@ -43161,29 +43242,6 @@
 				},
 				"readouts": {
 					"$ref": "#/components/schemas/Object_autonomy_retry_skills_c940d2cd"
-				}
-			},
-			"Shape_39fec1f7": {
-				"resource": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"turnId": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"text": {
-					"type": "string"
-				},
-				"origin": {
-					"$ref": "#/components/schemas/Union_e60bfcab"
-				},
-				"provenance": {
-					"$ref": "#/components/schemas/Array_721a7562"
 				}
 			},
 			"Shape_3c6ced13": {
@@ -43583,6 +43641,42 @@
 				},
 				"axes": {
 					"$ref": "#/components/schemas/Object_artifactIntegrity_completionEvidence_contextProvenance_c0499f8e"
+				}
+			},
+			"Shape_4e536ffd": {
+				"resource": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"item": {
+					"$ref": "#/components/schemas/Object_at_fact_id_3a52a5ff"
+				}
+			},
+			"Shape_4f20278d": {
+				"resource": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"turnId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"text": {
+					"type": "string"
+				},
+				"origin": {
+					"$ref": "#/components/schemas/Union_e60bfcab"
+				},
+				"provenance": {
+					"$ref": "#/components/schemas/Array_bcad48bc"
 				}
 			},
 			"Shape_4fbca3d1": {
@@ -44338,6 +44432,15 @@
 					"$ref": "#/components/schemas/Object_at_fact_id_af04e872"
 				}
 			},
+			"Shape_75de4e62": {
+				"type": {
+					"type": "string",
+					"const": "fleet.started"
+				},
+				"payload": {
+					"$ref": "#/components/schemas/Object_agentId_attempt_host_c477c85b"
+				}
+			},
 			"Shape_77471c2f": {
 				"count": {
 					"type": "integer",
@@ -45073,66 +45176,6 @@
 					"$ref": "#/components/schemas/Union_f872c97d"
 				}
 			},
-			"Shape_ae60e5f5": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"workspaceId": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"state": {
-					"$ref": "#/components/schemas/Union_5f624b4c"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"timeline": {
-					"$ref": "#/components/schemas/Array_729f68c8"
-				},
-				"timelineTruncated": {
-					"type": "boolean"
-				},
-				"turns": {
-					"$ref": "#/components/schemas/Array_93501967"
-				},
-				"recoveredOrphan": {
-					"type": "boolean"
-				},
-				"label": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"config": {
-					"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
-				},
-				"telemetry": {
-					"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_892a19a9"
-				},
-				"contextWork": {
-					"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
-				},
-				"permissions": {
-					"$ref": "#/components/schemas/Array_bb0442ec"
-				},
-				"fleet": {
-					"$ref": "#/components/schemas/Array_fdb8a333"
-				},
-				"health": {
-					"$ref": "#/components/schemas/Array_b2602db8"
-				},
-				"jobs": {
-					"$ref": "#/components/schemas/Array_9ab3cd63"
-				}
-			},
 			"Shape_ae9e0d84": {
 				"type": {
 					"type": "string"
@@ -45157,15 +45200,6 @@
 				},
 				"control": {
 					"$ref": "#/components/schemas/Object_controller_sessionId_ad59bd8d"
-				}
-			},
-			"Shape_af3bc047": {
-				"type": {
-					"type": "string",
-					"const": "fleet.enqueued"
-				},
-				"payload": {
-					"$ref": "#/components/schemas/Object_agentId_attempt_node_66c67273"
 				}
 			},
 			"Shape_b1913496": {
@@ -45592,78 +45626,6 @@
 					"$ref": "#/components/schemas/Union_e211989a"
 				}
 			},
-			"Shape_c2a7663c": {
-				"id": {
-					"type": "string"
-				},
-				"turnId": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"sequence": {
-					"type": "integer"
-				},
-				"kind": {
-					"$ref": "#/components/schemas/Union_c22e678b"
-				},
-				"text": {
-					"type": "string"
-				},
-				"status": {
-					"type": "string"
-				},
-				"origin": {
-					"$ref": "#/components/schemas/Union_e60bfcab"
-				},
-				"title": {
-					"type": "string"
-				},
-				"toolName": {
-					"type": "string"
-				},
-				"toolKind": {
-					"type": "string"
-				},
-				"toolCallId": {
-					"type": "string"
-				},
-				"locations": {
-					"$ref": "#/components/schemas/Array_752b64bf"
-				},
-				"rawInput": {
-					"type": "object",
-					"patternProperties": {
-						"^.*$": {}
-					}
-				},
-				"rawOutput": {
-					"type": "object",
-					"patternProperties": {
-						"^.*$": {}
-					}
-				},
-				"partialOutput": {
-					"type": "string",
-					"maxLength": 32768
-				},
-				"durationMs": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"admission": {
-					"type": "string",
-					"maxLength": 128
-				},
-				"images": {
-					"$ref": "#/components/schemas/Array_b103590f"
-				},
-				"imageLinks": {
-					"$ref": "#/components/schemas/Array_c4986126"
-				},
-				"provenance": {
-					"$ref": "#/components/schemas/Array_721a7562"
-				}
-			},
 			"Shape_c31c7fff": {
 				"runId": {
 					"type": "string",
@@ -45972,19 +45934,6 @@
 				},
 				"pricedBy": {
 					"$ref": "#/components/schemas/Object_catalog_connection-rates_free_7d2fe779"
-				}
-			},
-			"Shape_d2ae50e5": {
-				"resource": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"item": {
-					"$ref": "#/components/schemas/Object_at_fact_id_cdcc8a27"
 				}
 			},
 			"Shape_d40a5a12": {
@@ -46314,6 +46263,66 @@
 					"$ref": "#/components/schemas/Object_display_fact_0ca426bc"
 				}
 			},
+			"Shape_eb9e2763": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"workspaceId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"state": {
+					"$ref": "#/components/schemas/Union_5f624b4c"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"timeline": {
+					"$ref": "#/components/schemas/Array_3884a116"
+				},
+				"timelineTruncated": {
+					"type": "boolean"
+				},
+				"turns": {
+					"$ref": "#/components/schemas/Array_93501967"
+				},
+				"recoveredOrphan": {
+					"type": "boolean"
+				},
+				"label": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"config": {
+					"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
+				},
+				"telemetry": {
+					"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_892a19a9"
+				},
+				"contextWork": {
+					"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
+				},
+				"permissions": {
+					"$ref": "#/components/schemas/Array_bb0442ec"
+				},
+				"fleet": {
+					"$ref": "#/components/schemas/Array_3260a5ab"
+				},
+				"health": {
+					"$ref": "#/components/schemas/Array_b2602db8"
+				},
+				"jobs": {
+					"$ref": "#/components/schemas/Array_9ab3cd63"
+				}
+			},
 			"Shape_ec387842": {
 				"currencies": {
 					"$ref": "#/components/schemas/Array_8c587473"
@@ -46399,15 +46408,6 @@
 				},
 				"spread": {
 					"$ref": "#/components/schemas/Array_7f12a3db"
-				}
-			},
-			"Shape_f0cf5df2": {
-				"type": {
-					"type": "string",
-					"const": "fleet.started"
-				},
-				"payload": {
-					"$ref": "#/components/schemas/Object_agentId_attempt_node_66c67273"
 				}
 			},
 			"Shape_f0f9d69a": {
@@ -48069,6 +48069,31 @@
 					}
 				]
 			},
+			"Union_31e5450c": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_payload_type_9c8c851b"
+					},
+					{
+						"$ref": "#/components/schemas/Object_payload_type_de2c216d"
+					},
+					{
+						"$ref": "#/components/schemas/Object_payload_type_52f04184"
+					},
+					{
+						"$ref": "#/components/schemas/Object_payload_type_bea859f8"
+					},
+					{
+						"$ref": "#/components/schemas/Object_payload_type_2a4669a5"
+					},
+					{
+						"$ref": "#/components/schemas/Object_payload_type_543c28fc"
+					},
+					{
+						"$ref": "#/components/schemas/Object_payload_type_6db4c94e"
+					}
+				]
+			},
 			"Union_3205c42b": {
 				"anyOf": [
 					{
@@ -49285,31 +49310,6 @@
 					},
 					{
 						"type": "null"
-					}
-				]
-			},
-			"Union_9a136014": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_payload_type_9c8c851b"
-					},
-					{
-						"$ref": "#/components/schemas/Object_payload_type_360a2325"
-					},
-					{
-						"$ref": "#/components/schemas/Object_payload_type_7f25e97c"
-					},
-					{
-						"$ref": "#/components/schemas/Object_payload_type_bea859f8"
-					},
-					{
-						"$ref": "#/components/schemas/Object_payload_type_2a4669a5"
-					},
-					{
-						"$ref": "#/components/schemas/Object_payload_type_543c28fc"
-					},
-					{
-						"$ref": "#/components/schemas/Object_payload_type_6db4c94e"
 					}
 				]
 			},
