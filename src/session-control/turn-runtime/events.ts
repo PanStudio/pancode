@@ -516,23 +516,17 @@ export function createAgentEventHandler(
 				}
 			}
 			const usage = (enrichedEvent.message as { usage?: Usage }).usage;
-			if (isAssistant && scope.runFirstCallVerdict === null) {
+			if (isAssistant && usage && typeof usage === "object" && scope.runFirstCallVerdict === null) {
 				const settledVerdict = scope.settledAttempts.at(-1)?.cache.verdict;
-				if (settledVerdict !== undefined) {
-					scope.runFirstCallVerdict = settledVerdict;
-				} else if (usage && typeof usage === "object") {
-					const input = typeof usage.input === "number" ? usage.input : 0;
-					const cacheRead = typeof usage.cacheRead === "number" ? usage.cacheRead : 0;
-					const cacheWrite = typeof usage.cacheWrite === "number" ? usage.cacheWrite : 0;
-					const backendTimings = (enrichedEvent.message as { backendTimings?: BackendCompletionTimings }).backendTimings;
-					scope.runFirstCallVerdict = backendCacheVerdict(
-						input,
-						cacheRead,
-						cacheWrite,
-						backendTimings,
+				scope.runFirstCallVerdict =
+					settledVerdict ??
+					backendCacheVerdict(
+						typeof usage.input === "number" ? usage.input : 0,
+						typeof usage.cacheRead === "number" ? usage.cacheRead : 0,
+						typeof usage.cacheWrite === "number" ? usage.cacheWrite : 0,
+						(enrichedEvent.message as { backendTimings?: BackendCompletionTimings }).backendTimings,
 						usage.cacheReadField,
 					);
-				}
 			}
 			// The background memory budget sizes a local step's deadline from the
 			// speed this endpoint measured on the operator's own turns.

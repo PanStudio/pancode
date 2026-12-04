@@ -401,19 +401,23 @@ export function callSettlementFromMessage(
 				? "settled"
 				: "settled_no_usage";
 	const backend = backendTimingsFrom(raw.backendTimings);
-	const backendUncached =
-		disposition === "settled" && counts.cacheRead.kind !== "measured" ? uncachedPrefillTokens(backend) : null;
+	const backendEvaluated =
+		disposition === "settled" && counts.input.kind === "measured" ? uncachedPrefillTokens(backend) : null;
+	const useBackendTiming =
+		backendEvaluated !== null &&
+		backend !== null &&
+		(counts.cacheRead.kind !== "measured" ||
+			(counts.cacheRead.value === 0 && backend.promptTokens - backendEvaluated > 0));
 	const verdict: CallSettled["cache"]["verdict"] =
 		disposition === "settled"
-			? counts.input.kind === "measured" && counts.cacheRead.kind === "measured"
-				? backendCacheVerdict(
-						counts.input.value,
-						counts.cacheRead.value,
-						counts.cacheWrite.kind === "measured" ? counts.cacheWrite.value : 0,
-						backend,
-					)
-				: backendUncached !== null && backend
-					? backendCacheVerdict(0, 0, 0, backend)
+			? useBackendTiming
+				? backendCacheVerdict(0, 0, 0, backend)
+				: counts.input.kind === "measured" && counts.cacheRead.kind === "measured"
+					? backendCacheVerdict(
+							counts.input.value,
+							counts.cacheRead.value,
+							counts.cacheWrite.kind === "measured" ? counts.cacheWrite.value : 0,
+						)
 					: "unknown"
 			: "unknown";
 	return {
@@ -438,12 +442,12 @@ export function callSettlementFromMessage(
 			uncachedPrefillTokens:
 				neverSent || !terminal
 					? unobserved
-					: counts.cacheRead.kind === "measured"
-						? counts.input.kind === "measured" && counts.cacheWrite.kind === "measured"
-							? { ...counts.input, value: counts.input.value + counts.cacheWrite.value }
-							: counts.input
-						: backendUncached !== null
-							? { kind: "measured", value: backendUncached, source: "provider" }
+					: useBackendTiming
+						? { kind: "measured", value: backendEvaluated, source: "provider" }
+						: counts.cacheRead.kind === "measured"
+							? counts.input.kind === "measured" && counts.cacheWrite.kind === "measured"
+								? { ...counts.input, value: counts.input.value + counts.cacheWrite.value }
+								: counts.input
 							: { kind: "unknown", reason: "provider-omitted" },
 			verdict,
 		},

@@ -4,6 +4,9 @@ import { cacheBreakLoss } from "../../../core/telemetry/cache-break.js";
 import type { Fact, FactSum } from "../../../core/telemetry/fact.js";
 import { type Attempt, byStart, edit, invoked, routeOf, unknownSum, unobserved } from "./primitives.js";
 
+/** Side and worker calls carry no main-loop prefix baseline, so they neither infer unknown-re-prefill breaks nor teach engine floors. */
+const isMainAttempt = (attempt: Attempt): boolean => attempt.ctx === null || attempt.ctx.agent.role === "main";
+
 /**
  * A cache break re-prefilled what the cache had served past the shared band: more than 1,024 tokens and a tenth of the
  * previous request's prefix, which is what this call read plus what it prefilled again. A server whose usage omits
@@ -26,7 +29,7 @@ export function isBreak(attempt: Attempt): boolean {
 	}
 	return (
 		re.kind === "unknown" &&
-		(attempt.ctx === null || attempt.ctx.agent.role === "main") &&
+		isMainAttempt(attempt) &&
 		(settled.cache.verdict === "cold" || settled.cache.verdict === "partial")
 	);
 }
@@ -161,7 +164,7 @@ export function noteCache(state: CacheState, before: Attempt | undefined, after:
 		[before, -1],
 		[after, 1],
 	] as const) {
-		const read = attempt ? (promptParts(attempt)?.read ?? 0) : 0;
+		const read = attempt && isMainAttempt(attempt) ? (promptParts(attempt)?.read ?? 0) : 0;
 		if (!attempt || read <= 0 || !Number.isSafeInteger(read)) continue;
 		const route = routeOf(attempt);
 		const slots = state.reads.get(route) ?? [];
@@ -237,9 +240,9 @@ export function cacheBreaks(state: CacheState): readonly Attempt[] {
 	return attempts;
 }
 
-/** A partial call that read whole blocks and fell short by under two of them hit the engine's floor, not a break. */
+/** A partial main call that read whole blocks and fell short by under two of them hit the engine's floor, not a break. */
 function floorGranularity(attempt: Attempt, floors: ReadonlyMap<string, number>): number | null {
-	if (attempt.settled?.cache.verdict !== "partial") return null;
+	if (!isMainAttempt(attempt) || attempt.settled?.cache.verdict !== "partial") return null;
 	const granularity = floors.get(routeOf(attempt));
 	const parts = promptParts(attempt);
 	if (granularity === undefined || !parts || parts.read <= 0 || parts.read % granularity !== 0) return null;

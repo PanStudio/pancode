@@ -141,7 +141,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 						effectiveUsage.input.value,
 						effectiveUsage.cacheRead.value,
 						effectiveUsage.cacheWrite.kind === "measured" ? effectiveUsage.cacheWrite.value : 0,
-						timed ? undefined : backend,
+						undefined,
 						undefined,
 						rePrefilled,
 					)

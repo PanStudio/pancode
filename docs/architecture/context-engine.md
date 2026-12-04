@@ -294,7 +294,7 @@ On a llama.cpp connection, PanCode also keeps the server's own prefill accountin
 | `predictedMs` | `predicted_ms`, milliseconds spent generating. |
 | `source` | `llamacpp-timings` or `lmstudio-timings`. |
 
-The server's evaluated prompt is `promptTokens - cachedTokens`, taken only when both are present and consistent. It decides the verdict when the provider reported a zero cache read, and when the provider's usage omits the read it is the journal call's uncached prefill and decides its re-prefill. `/context` prints the server's own timing as `server prefill: N evaluated · M cached · X ms`, or `server prefill: N prompt · X ms` without a cache figure. LM Studio's OpenAI-compatible port returns no timing object, so `lmstudio-timings` is a shape PanCode accepts and has not observed.
+The server's evaluated prompt is `promptTokens - cachedTokens`, taken only when both are present and consistent. When the provider's usage carries no cache read above zero (either omitted or zero beside a positive server read), it decides the verdict, uncached prefill and re-prefill. `/context` prints the server's own timing as `server prefill: N evaluated · M cached · X ms`, or `server prefill: N prompt · X ms` without a cache figure. LM Studio's OpenAI-compatible port returns no timing object, so `lmstudio-timings` is a shape PanCode accepts and has not observed.
 
 ### Self-hosted prefix-cache contract
 
