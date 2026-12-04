@@ -171,33 +171,38 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 	// it runs contained yolo, so a pancode it starts cannot take more autonomy or less confinement than it has.
 	setToolEnvAutonomy(resolveEffectiveAutonomy, unattendedYolo);
 	const skillDiscoveryEnabled = options.noSkills !== true && options.headless?.noSkills !== true;
-	let readySkillSnapshot: { key: string; count: number; skills: ReturnType<typeof suggestableSkills> } | undefined;
-	const getReadySkillCount = (): number => {
-		if (!resources) return 0;
+	let readySkillSnapshot:
+		| { key: string; ambientCount: number; skills: ReturnType<typeof suggestableSkills> }
+		| undefined;
+	const getReadySkillSnapshot = () => {
+		if (!resources) return { ambientCount: 0, skills: [] as ReturnType<typeof suggestableSkills> };
 		const cwd = process.cwd();
-		// Skill loading reads and hashes the filesystem. Reuse the count across
+		// Skill loading reads and hashes the filesystem. Reuse the snapshot across
 		// warm/real requests and reminders until the same source epoch that
 		// invalidates prompt composition changes (/reload hub, config, etc.).
 		// Descriptions from here reach models through the [Skills] reminder and the
 		// relevance ranker, so this reads verified trees, never the display listing.
-		if (!prompts) {
-			const skills = suggestableSkills(resources.skills(cwd).items);
-			readySkillSnapshot = { key: cwd, count: skills.length, skills };
-			return skills.length;
-		}
-		const key = JSON.stringify([
-			cwd,
-			prompts.inputEpoch(),
-			skillDiscoveryEnabled,
-			config?.get().integrations.hub.trustProjectImports === true,
-			options.skillPaths ?? options.headless?.skillPaths ?? [],
-		]);
-		if (readySkillSnapshot?.key === key) return readySkillSnapshot.count;
-		const skills = suggestableSkills(resources.skills(cwd).items);
-		const count = skills.length;
-		readySkillSnapshot = { key, count, skills };
-		return count;
+		const key = prompts
+			? JSON.stringify([
+					cwd,
+					prompts.inputEpoch(),
+					skillDiscoveryEnabled,
+					config?.get().integrations.hub.trustProjectImports === true,
+					options.skillPaths ?? options.headless?.skillPaths ?? [],
+				])
+			: cwd;
+		if (readySkillSnapshot?.key === key) return readySkillSnapshot;
+		const list = resources.skills(cwd);
+		const skills = suggestableSkills(list.items);
+		// Session prompt inputs count only ambient skills so adding/removing CLI `--skill` paths never recompiles `# Skills`.
+		const ambientCount =
+			list.ambientItems !== undefined
+				? suggestableSkills(list.ambientItems).length
+				: skills.reduce((total, skill) => total + (skill.source !== "path" ? 1 : 0), 0);
+		readySkillSnapshot = { key, ambientCount, skills };
+		return readySkillSnapshot;
 	};
+	const getReadySkillCount = (): number => getReadySkillSnapshot().ambientCount;
 	// FW-1: task-ranked advice is cheap enough for attended and headless turns;
 	// it names loadable workflows directly and preserves the activation policy.
 	if (resources && skillDiscoveryEnabled) {
@@ -217,13 +222,12 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 				),
 			});
 		};
-		const rankReminderSkills = (task: string): ReadonlyArray<CapabilityMatch> => {
-			getReadySkillCount();
-			return capabilityGate.rank({
+		const rankReminderSkills = (task: string): ReadonlyArray<CapabilityMatch> =>
+			capabilityGate.rank({
 				kind: "skills",
 				task,
 				workspace: process.cwd(),
-				candidates: (readySkillSnapshot?.skills ?? []).map((skill) => ({
+				candidates: getReadySkillSnapshot().skills.map((skill) => ({
 					id: skill.name,
 					description: skill.description,
 					triggers: Array.isArray(skill.metadata.triggers)
@@ -231,7 +235,6 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 						: [],
 				})),
 			});
-		};
 		middlewareRegistrar.registerHook(
 			createSkillsReminderRegistration({
 				getTurnConstraints: () => cells.chat.currentTurnConstraints?.(),
@@ -239,7 +242,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 					const spec = cells.toolRegistry.get(ToolNames.Context);
 					return spec ? surfaceSpecPlacement(spec, null) : "direct";
 				},
-				countModelVisibleSkills: getReadySkillCount,
+				countModelVisibleSkills: () => getReadySkillSnapshot().skills.length,
 				loadedSkillNames: () => (session?.current()?.skillActivations ?? []).map((activation) => activation.name),
 				rankCapabilities: rankReminderCapabilities,
 				rankSkills: rankReminderSkills,
@@ -248,7 +251,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 				// skills' trees are walked. An unverifiable match is simply not offered.
 				verifyRankedSkills: (matches) => {
 					try {
-						const skills = readySkillSnapshot?.skills ?? [];
+						const skills = getReadySkillSnapshot().skills;
 						const shown = skills.filter((skill) => matches.some((match) => match.id === skill.name));
 						const verified = new Set(resources.skillsStillVerified(shown, process.cwd()).map((skill) => skill.name));
 						return matches.filter((match) => verified.has(match.id));

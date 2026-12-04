@@ -204,6 +204,8 @@ export interface SkillRoot {
 
 export interface SkillList {
 	items: Skill[];
+	/** Ambient winners without explicit CLI `--skill` paths, set when explicit paths were loaded so prompt catalogs stay cache-stable across collisions. */
+	ambientItems?: Skill[];
 	diagnostics: ResourceDiagnostic[];
 }
 
@@ -1221,10 +1223,11 @@ function loadSkillsInPass(input: LoadSkillsInput): SkillList {
 	const roots = input.roots ?? (input.disableDiscovery === true ? [] : defaultSkillRoots(input));
 	const diagnostics: ResourceDiagnostic[] = [];
 	const owners = explicitPathOwners(input);
-	const candidates = [
-		...roots.flatMap((root) => loadSkillRoot(root, diagnostics)),
-		...(input.explicitSkillPaths ?? []).flatMap((skillPath) => loadExplicitSkillPath(skillPath, diagnostics, owners)),
-	];
+	const ambientCandidates = roots.flatMap((root) => loadSkillRoot(root, diagnostics));
+	const explicitCandidates = (input.explicitSkillPaths ?? []).flatMap((skillPath) =>
+		loadExplicitSkillPath(skillPath, diagnostics, owners),
+	);
+	const candidates = [...ambientCandidates, ...explicitCandidates];
 	const deduped = dedupeCanonicalSkillPaths(candidates, diagnostics);
 	const resolved = resolveSkillCollisions(deduped);
 	const served =
@@ -1232,8 +1235,15 @@ function loadSkillsInPass(input: LoadSkillsInput): SkillList {
 			? mcpSkills(input, input.mcp, resolved.winners, diagnostics)
 			: [];
 	const winners = [...resolved.winners, ...served].sort((a, b) => a.name.localeCompare(b.name));
+	const ambientItems =
+		explicitCandidates.length === 0
+			? undefined
+			: [...resolveSkillCollisions(dedupeCanonicalSkillPaths(ambientCandidates, [])).winners, ...served].sort((a, b) =>
+					a.name.localeCompare(b.name),
+				);
 	return {
 		items: winners,
+		...(ambientItems !== undefined ? { ambientItems } : {}),
 		diagnostics: [...diagnostics, ...resolved.diagnostics, ...requiresDiagnostics(winners)],
 	};
 }

@@ -260,6 +260,12 @@ export interface CompiledSessionPrompt {
 	 */
 	scopedRules?: string[];
 	/**
+	 * Tail catalog of skills supplied via explicit CLI `--skill` paths. Kept out of
+	 * compiled `context.catalogs` so resuming with or without `--skill` keeps the
+	 * system prompt byte-identical while keeping explicit skills discoverable.
+	 */
+	explicitSkillsCatalog?: string;
+	/**
 	 * Repo-relative `.pancode/rules/**` ids selected into this compile, in
 	 * load order. Set only by `compileWorkerPrompt`, which owns rule
 	 * selection; the pure compiler and `compileSessionPrompt` leave it absent.

@@ -134,6 +134,7 @@ export function createPromptsBundle(
 	function captureCatalogs(cwd: string): CatalogSnapshot {
 		const snapshot: CatalogSnapshot = {
 			skills: [],
+			explicitSkills: [],
 			agents: [],
 			playbooks: [],
 			mcpServers: [],
@@ -142,8 +143,27 @@ export function createPromptsBundle(
 			bundledPacks: [],
 		};
 		try {
-			const skills = resourcesDomain()?.skills(cwd).items ?? [];
-			snapshot.skills = suggestableSkills(skills).map((skill) => ({ name: skill.name, purpose: skill.description }));
+			const list = resourcesDomain()?.skills(cwd);
+			if (list) {
+				const visible = suggestableSkills(list.items);
+				// Explicit CLI `--skill` paths ride a per-invocation tail catalog so resuming with or without `--skill`
+				// keeps compiled `context.catalogs` byte-identical, even when an explicit skill overrides an ambient one.
+				if (list.ambientItems !== undefined) {
+					snapshot.skills = suggestableSkills(list.ambientItems).map((skill) => ({
+						name: skill.name,
+						purpose: skill.description,
+					}));
+					for (const skill of visible) {
+						if (skill.source === "path") snapshot.explicitSkills.push({ name: skill.name, purpose: skill.description });
+					}
+				} else {
+					for (const skill of visible) {
+						const entry = { name: skill.name, purpose: skill.description };
+						if (skill.source === "path") snapshot.explicitSkills.push(entry);
+						else snapshot.skills.push(entry);
+					}
+				}
+			}
 		} catch {
 			// A skill catalog that cannot load lists nothing; context(scope="skills") reports why.
 		}
@@ -401,6 +421,7 @@ export function createPromptsBundle(
 				priorSessionFact: compiledPriorSessionFact(sources.sessionContext),
 				sessionContext: sources.sessionContext,
 				scopedRules: scopedRuleBodies(sources.customization, cwd, input.workingContextPaths ?? []),
+				explicitSkillsCatalog: explicitSkillsTailCatalog(sources.catalogs.explicitSkills, sessionInputs),
 			};
 		},
 		async compileWorkerPrompt(input: CompileWorkerPromptInput) {
@@ -721,6 +742,7 @@ interface CatalogEntry {
 
 interface CatalogSnapshot {
 	skills: CatalogEntry[];
+	explicitSkills: CatalogEntry[];
 	agents: CatalogEntry[];
 	playbooks: CatalogEntry[];
 	mcpServers: string[];
@@ -888,6 +910,15 @@ function catalogFragments(
 		...sections,
 	].join("\n");
 	return [{ id: "context.catalogs", relPath: "inline/catalogs", body, contentHash: sha256Hex(body), dynamic: true }];
+}
+
+function explicitSkillsTailCatalog(entries: ReadonlyArray<CatalogEntry>, inputs: SessionPromptInputs): string {
+	if (entries.length === 0 || inputs.providerSupportsTools === false || !sessionHasContext(inputs)) return "";
+	return [
+		"[Explicit skills]",
+		'Explicitly supplied for this invocation; load with context(scope="skills", name="<name>") when needed:',
+		...catalogLines(entries, isCompactPrompt(inputs)),
+	].join("\n");
 }
 
 function pancodeRepoAwarenessFragments(cwd: string): RenderedPromptFragment[] {

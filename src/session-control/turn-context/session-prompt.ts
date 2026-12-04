@@ -68,6 +68,20 @@ function collectBuiltinPromptCapabilities(toolRegistry: TurnContextScope["deps"]
 	};
 }
 
+const EXPLICIT_SKILLS_HEADER = "[Explicit skills]";
+const EXPLICIT_SKILLS_CLEAR = `${EXPLICIT_SKILLS_HEADER}\nNo explicit --skill paths are supplied for this invocation; any earlier [Explicit skills] entries are no longer available.`;
+
+function latestExplicitSkillsBlock(framed: ReadonlyArray<string>): string | undefined {
+	let latest: string | undefined;
+	for (const text of framed) {
+		for (const paragraph of text.split("\n\n")) {
+			const trimmed = paragraph.trim();
+			if (trimmed === EXPLICIT_SKILLS_HEADER || trimmed.startsWith(`${EXPLICIT_SKILLS_HEADER}\n`)) latest = trimmed;
+		}
+	}
+	return latest;
+}
+
 /**
  * Ensure the session system prompt is compiled and applied to the live
  * agent. Compiles only when the canonical live-input identity changes
@@ -348,6 +362,15 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			const framedBlock = neutralizeFraming(block);
 			return hostFramedTexts(agentRuntime.agent.state.messages).some((text) => text.includes(framedBlock)) ? "" : block;
 		};
+		const explicitSkillsDelta = (compiled: CompiledSessionPrompt | null): string => {
+			const current = compiled?.explicitSkillsCatalog ?? "";
+			const latest = latestExplicitSkillsBlock(hostFramedTexts(agentRuntime.agent.state.messages));
+			if (current.length > 0) return latest === neutralizeFraming(current) ? "" : current;
+			// Resuming without `--skill` after a turn that advertised explicit skills emits an explicit clear
+			// without rewriting historical turns, and does not repeat once cleared.
+			if (latest === undefined || latest === neutralizeFraming(EXPLICIT_SKILLS_CLEAR)) return "";
+			return EXPLICIT_SKILLS_CLEAR;
+		};
 		// bt-10: a rule a referenced file activates rides the tail once, like the session facts above.
 		const scopedRulesDelta = (compiled: CompiledSessionPrompt | null): string => {
 			const bodies = (compiled?.scopedRules ?? []).filter((body) => undelivered(body).length > 0);
@@ -359,6 +382,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 		const promptDelta = (compiled: CompiledSessionPrompt | null, memory: string): string =>
 			[
 				undelivered(compiled?.sessionContext ?? ""),
+				explicitSkillsDelta(compiled),
 				scopedRulesDelta(compiled),
 				undelivered(contextOperationUpdate),
 				memoryDelta(memory),

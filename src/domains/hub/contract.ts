@@ -4,7 +4,7 @@ import type { DomainContract } from "../../core/domain-loader.js";
 import type { PendingSkillRequest } from "../../core/skill-activation.js";
 import type { ResourceDiagnostic } from "./collision.js";
 import type { PromptTemplate, PromptTemplateExpansion, PromptTemplateExpansionOptions } from "./prompts/loader.js";
-import type { Skill, SkillExpansionOptions } from "./skills/loader.js";
+import type { Skill, SkillExpansionOptions, SkillList } from "./skills/loader.js";
 
 export interface ResourceList<T> {
 	items: T[];
@@ -12,7 +12,7 @@ export interface ResourceList<T> {
 }
 
 export interface HubContract extends DomainContract {
-	skills(cwd?: string): ResourceList<Skill>;
+	skills(cwd?: string): SkillList;
 	parsePendingSkillRequests(
 		text: string,
 		cwd?: string,
