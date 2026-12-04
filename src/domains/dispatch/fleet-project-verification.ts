@@ -103,6 +103,29 @@ export async function verifyFleetProject(
 				reason: "matching clean checkout; mutations require an isolated task worktree and SSH return",
 			};
 		}
+		const remoteHead =
+			lines
+				.filter((line) => line.startsWith("head="))
+				.at(-1)
+				?.slice("head=".length) ?? "";
+		if (
+			head &&
+			roots?.exitCode === 0 &&
+			remote.exitCode === 0 &&
+			/^[0-9a-f]{7,64}$/iu.test(remoteHead) &&
+			remoteHead !== head &&
+			lines.includes(`roots=${identity}`) &&
+			lines.includes("clean=yes")
+		) {
+			const localShort = head.slice(0, 8);
+			const localNote =
+				status?.exitCode === 0 && status.stdout.trim() !== "" ? "; local tree also has uncommitted changes" : "";
+			return {
+				kind: "unverified",
+				head,
+				reason: `project files are not verified: remote checkout is clean at ${remoteHead.slice(0, 8)}, local is at ${localShort}; the node checkout must be at ${localShort} with a clean tree${localNote}`,
+			};
+		}
 		return {
 			kind: "unverified",
 			head,

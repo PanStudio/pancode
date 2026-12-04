@@ -604,19 +604,27 @@ export function withDoctorCommand(finding: DoctorFinding): DoctorFinding {
 	)
 		return finding;
 	const name = finding.name;
-	const command = /^(?:settings|credentials|repair|state metadata|.* dir$|installation files)/.test(name)
-		? "pancode doctor --fix"
-		: /^(?:chat|connection |model |tools |cache |system one.*engine)/.test(name)
-			? "pancode configure"
-			: name.startsWith("interop")
-				? "pancode configure --interop"
-				: name.startsWith("harness")
-					? "pancode agents validate"
-					: name.startsWith("GUI")
-						? "pancode gui background status"
-						: /^(?:install method|engine runtime|node version)/.test(name)
-							? "pancode upgrade"
-							: "pancode config inspect --json";
+	const fleetNodeId = name.startsWith("fleet node ") ? name.slice("fleet node ".length) : null;
+	const command =
+		fleetNodeId !== null
+			? /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(fleetNodeId)
+				? finding.detail.startsWith("checks passed;")
+					? `pancode fleet nodes test ${fleetNodeId} --record`
+					: `pancode fleet nodes setup ${fleetNodeId}`
+				: "pancode config inspect --json"
+			: /^(?:settings|credentials|repair|state metadata|.* dir$|installation files)/.test(name)
+				? "pancode doctor --fix"
+				: /^(?:chat|connection |model |tools |cache |system one.*engine)/.test(name)
+					? "pancode configure"
+					: name.startsWith("interop")
+						? "pancode configure --interop"
+						: name.startsWith("harness")
+							? "pancode agents validate"
+							: name.startsWith("GUI")
+								? "pancode gui background status"
+								: /^(?:install method|engine runtime|node version)/.test(name)
+									? "pancode upgrade"
+									: "pancode config inspect --json";
 	// A detail that ends its sentence loses the period, so the join never reads `.; next:`.
 	return { ...finding, detail: `${finding.detail.replace(/\.$/u, "")}; next: \`${command}\`` };
 }

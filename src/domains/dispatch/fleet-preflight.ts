@@ -412,7 +412,7 @@ function buildPreflightScript(node: SshNodeEndpoint, projectRoot: string): strin
 		cliBase !== null ? `b=$(${cliBase} version --build 2>/dev/null | head -n 1); echo "build=$b"` : null;
 	// The node's own worker probes its own sandbox at run time; this asks the same probe ahead of dispatch.
 	const sandboxProbe =
-		cliBase !== null ? `s=$(${cliBase} version --sandbox 2>/dev/null | head -n 1); echo "sandbox=$s"` : null;
+		cliBase !== null ? `s=$(${cliBase} version --sandbox 2>/dev/null | head -n 1); printf 'sandbox=%s\\n' "$s"` : null;
 	const versionProbe =
 		versionCommand !== null
 			? `v=$(${versionCommand} 2>/dev/null | head -n 1); if [ -n "$v" ]; then echo "pancode=$v"; else echo pancode=missing; fi`
