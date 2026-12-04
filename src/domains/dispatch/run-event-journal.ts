@@ -112,11 +112,6 @@ export function configureRunEventJournal(enabled: boolean | undefined): void {
 	configuredEnabled = enabled;
 }
 
-/** Effective settings projection, then the shipped default. */
-function runEventJournalEnabled(): boolean {
-	return configuredEnabled ?? true;
-}
-
 // ---------------------------------------------------------------------------
 // Writer
 // ---------------------------------------------------------------------------
@@ -129,7 +124,7 @@ function runEventJournalEnabled(): boolean {
  */
 function createRunEventJournal(): RunEventJournalSink {
 	const forward = (runId: string, body: RunEventJournalBody, at?: string): void => {
-		if (!isSafeRunId(runId) || !runEventJournalEnabled() || stateRootRemoved()) return;
+		if (!isSafeRunId(runId) || configuredEnabled === false || stateRootRemoved()) return;
 		// The feed file numbers the row first, so the journal projection files it under the same seq (C-29).
 		const position = appendRunFeed(runId, body, at);
 		runTelemetryJournal(runId)?.feed(body, RUN_EVENT_JOURNAL_CAP_BYTES, position);

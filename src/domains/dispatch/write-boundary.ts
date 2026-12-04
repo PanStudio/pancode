@@ -459,10 +459,6 @@ function isOwnOutput(root: string, path: string, files: ReadonlyArray<BigIntStat
 	}
 }
 
-function canonicalVerdict(verdict: Omit<WriteBoundaryVerdict, "digest">): string {
-	return JSON.stringify(verdict);
-}
-
 /** Whether a directory was there when the snapshot was taken: in the baseline tree, untracked, or holding a dirty path. */
 function directoryExistedBefore(snapshot: WorkspaceSnapshot, dir: string): boolean {
 	if (snapshot.untrackedDirs.some((untracked) => dir === untracked || dir.startsWith(`${untracked}/`))) return true;
@@ -690,7 +686,7 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
 		reason: violations.length === 0 ? null : WRITE_BOUNDARY_VIOLATION_REASON,
 		detail: detail.length === 0 ? null : detail.join(" "),
 	};
-	return { ...body, digest: sha256Hex(canonicalVerdict(body)) };
+	return { ...body, digest: sha256Hex(JSON.stringify(body)) };
 }
 
 /**
@@ -815,12 +811,8 @@ function repoRelative(root: string, path: string): string | null {
  * not about one model run, so it has no receipt to be sealed inside; it carries
  * its own digest and names the baseline commit it was computed against.
  */
-function writeBoundaryDir(rootId: string): string {
-	return join(pancodeStateDir(), "write-boundaries", rootId);
-}
-
 function writeBoundaryVerdictPath(rootId: string, window: string): string {
-	return join(writeBoundaryDir(rootId), `${window.replace(/[^A-Za-z0-9._-]/gu, "_")}.json`);
+	return join(pancodeStateDir(), "write-boundaries", rootId, `${window.replace(/[^A-Za-z0-9._-]/gu, "_")}.json`);
 }
 
 export function writeWriteBoundaryVerdict(rootId: string, verdict: WriteBoundaryVerdict): string {

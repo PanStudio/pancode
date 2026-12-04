@@ -729,11 +729,6 @@ const REPORTABLE_OMITTED_PATH_RE =
 	/\.(?:[cm]?[jt]sx?|json|ya?ml|md|txt|py|go|rs|c|h|cc|cpp|hpp|java|rb|sh|toml|css|html|sql|lock)(?:\/|$)|\/$/u;
 const OMITTED_PATH_REPORT_CAP = 12;
 
-/** Omitted prose paths worth telling the operator about, capped for the transcript. */
-function reportableOmittedPaths(scope: DispatchPathScope): string[] {
-	return scope.inferredOnlyPaths.filter((path) => REPORTABLE_OMITTED_PATH_RE.test(path));
-}
-
 function renderOmittedPaths(paths: ReadonlyArray<string>): string {
 	if (paths.length <= OMITTED_PATH_REPORT_CAP) return paths.join(", ");
 	return `${paths.slice(0, OMITTED_PATH_REPORT_CAP).join(", ")} and ${paths.length - OMITTED_PATH_REPORT_CAP} more`;
@@ -742,7 +737,7 @@ function renderOmittedPaths(paths: ReadonlyArray<string>): string {
 /** Render the named diagnostic for the declared-scope replacement tradeoff. */
 export function declaredScopeReplacementDiagnostic(scope: DispatchPathScope): string | null {
 	if (scope.source !== "declared") return null;
-	const omitted = reportableOmittedPaths(scope);
+	const omitted = scope.inferredOnlyPaths.filter((path) => REPORTABLE_OMITTED_PATH_RE.test(path));
 	if (omitted.length === 0) return null;
 	return `typed_scope_replaced_inferred_paths: typed intent omitted prose-inferred paths ${renderOmittedPaths(
 		omitted,
