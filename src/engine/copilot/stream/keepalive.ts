@@ -189,7 +189,7 @@ export async function replayCopilotCacheKeepalive(
 			return errorReply(`Copilot keepalive layout check failed: ${cloned.reason}`, true);
 		}
 
-		clone = await active.client.resumeSession(cloneId, {
+		const opening = active.client.resumeSession(cloneId, {
 			createSessionFsProvider: () => createCopilotSessionFs(cloneId),
 			allowTranscriptRecovery: false,
 			model: active.model,
@@ -216,6 +216,12 @@ export async function replayCopilotCacheKeepalive(
 				feedback: "PanCode keepalive replay executes no Copilot tools.",
 			}),
 		});
+		clone = await completedWithin(opening, KEEPALIVE_RPC_TIMEOUT_MS, null);
+		if (!clone) {
+			// A late resume has not sent any messages and must not keep an SDK session attached.
+			void opening.then((late) => late.disconnect()).catch(() => undefined);
+			throw new Error("Could not resume throwaway Copilot keepalive session");
+		}
 		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
 
 		const before = await readCloneMetrics(clone);
