@@ -614,34 +614,35 @@ export function mcpCommandOutput(
 		let actionClass: McpTrustActionClass | undefined;
 		let network = false;
 		const allow: string[] = [];
-		const flags = [...rest];
-		if (flags.length && command !== "trust") return fail(2, "--action-class, --network and --allow apply only to trust");
-		const acceptedTrustFlags = `--action-class <${MCP_TRUST_ACTION_CLASSES.join("|")}>, --network, and --allow <host:port>`;
-		while (flags.length) {
-			const flag = flags.shift() as string;
+		if (rest.length > 0 && command !== "trust")
+			return fail(2, "--action-class, --network and --allow apply only to trust");
+		const acceptedTrustFlags = `--action-class <${MCP_TRUST_ACTION_CLASSES.join("|")}>, --network, and repeatable --allow <host:port>`;
+		for (let index = 0; index < rest.length; index += 1) {
+			const flag = rest[index];
+			if (flag === undefined) continue;
 			if (flag === "--network") {
 				if (network) return fail(2, `--network may be passed at most once; trust takes ${acceptedTrustFlags}`);
 				network = true;
 				continue;
 			}
 			if (flag === "--allow") {
-				const value = flags.shift();
-				if (value === undefined) return fail(2, `--allow requires a value; trust takes ${acceptedTrustFlags}`);
+				const value = rest[++index];
+				if (value === undefined || value.startsWith("-"))
+					return fail(2, `--allow requires a value; trust takes ${acceptedTrustFlags}`);
 				const parsed = parseEgressAllowEntry(value);
 				if (typeof parsed === "string") return fail(2, `--allow ${value}: ${parsed}`);
 				allow.push(value.trim());
 				continue;
 			}
 			if (flag === "--action-class") {
-				const value = flags.shift();
 				if (actionClass !== undefined)
 					return fail(2, `--action-class may be passed at most once; trust takes ${acceptedTrustFlags}`);
-				if (!MCP_TRUST_ACTION_CLASSES.includes(value as McpTrustActionClass))
-					return fail(
-						2,
-						`invalid --action-class${value !== undefined ? ` '${value}'` : ""}; trust takes ${acceptedTrustFlags}`,
-					);
-				actionClass = value as McpTrustActionClass;
+				const value = rest[++index];
+				if (value === undefined || value.startsWith("-"))
+					return fail(2, `--action-class requires a value; trust takes ${acceptedTrustFlags}`);
+				const matched = MCP_TRUST_ACTION_CLASSES.find((candidate) => candidate === value);
+				if (matched === undefined) return fail(2, `invalid --action-class '${value}'; trust takes ${acceptedTrustFlags}`);
+				actionClass = matched;
 				continue;
 			}
 			return fail(2, `unknown flag ${flag}; trust takes ${acceptedTrustFlags}`);

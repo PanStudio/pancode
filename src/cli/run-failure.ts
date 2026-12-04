@@ -130,31 +130,6 @@ export function startRunOutput(): void {
 	if (state) state.pending = false;
 }
 
-/**
- * A text-mode run (no `--output-format json|stream-json`, whose writer is withRunResultV2): `-o` keeps v2's semantics
- * (SPEC 6.6, CLI-P14, CLI-P22) and leaves every byte text mode prints as it was written.
- */
-export async function withRunFailureReporting(
-	run: () => Promise<number>,
-	output?: OutputLastMessageRequest,
-	exitCodeFlag = false,
-): Promise<number> {
-	runCompletion = undefined;
-	if (output !== undefined) return withOutputLastMessage(output, run, exitCodeFlag);
-	if (!exitCodeFlag) return run();
-	// Coordinated shutdown calls process.exit before run() returns, so --exit-code maps exit 0 on that path too.
-	const onExit = (rawExitCode: number): void => {
-		const exitCode = completionExitCode(rawExitCode, true);
-		if (exitCode !== rawExitCode) process.exitCode = exitCode;
-	};
-	process.once("exit", onExit);
-	try {
-		return await run();
-	} finally {
-		process.off("exit", onExit);
-	}
-}
-
 /** The answer text mode printed on stdout, the validated structured JSON when there is one; `-o` holds it (CLI-P22). */
 let textAnswer: string | undefined;
 
@@ -164,24 +139,28 @@ export function noteTextAnswer(text: string): void {
 }
 
 /**
- * SPEC 6.6 `-o` in text mode: the stale file goes at preflight, a missing directory is exit 2 before the run, and the
- * answer, what text mode printed, is written by temp file and rename only on exit 0; a failed write is exit 1.
+ * A text-mode run (no `--output-format json|stream-json`, whose writer is withRunResultV2): owns `--exit-code`
+ * completion mapping and optional SPEC 6.6 `-o` writing (stale file removed at preflight, missing directory exit 2,
+ * atomic write only on exit 0, failed write exit 1) on both return and coordinated-shutdown (`process.exit`) paths,
+ * leaving every byte text mode prints as it was written (CLI-P14, CLI-P22).
  */
-async function withOutputLastMessage(
-	output: OutputLastMessageRequest,
+export async function withRunFailureReporting(
 	run: () => Promise<number>,
-	exitCodeFlag: boolean,
+	output?: OutputLastMessageRequest,
+	exitCodeFlag = false,
 ): Promise<number> {
-	const resolved = resolveRunPath(output.path, output.cwd);
-	if (!prepareOutputTarget(resolved)) return 2;
-	structuredNote = undefined;
-	textAnswer = undefined;
-	// CLI-P22: a coordinated shutdown ends a successful run with process.exit before run() returns, as under v2; the
-	// file is still written then, synchronously, and a failed write still moves the exit code to 1. `--exit-code` decides
-	// success on that path too: an unfinished completion leaves no file and exits 1.
+	runCompletion = undefined;
+	const resolved = output !== undefined ? resolveRunPath(output.path, output.cwd) : undefined;
+	if (resolved !== undefined) {
+		if (!prepareOutputTarget(resolved)) return 2;
+		structuredNote = undefined;
+		textAnswer = undefined;
+	}
+	if (resolved === undefined && !exitCodeFlag) return run();
+	// CLI-P22: a coordinated shutdown calls process.exit before run() returns, so `--exit-code` and `-o` settle here too.
 	let settled = false;
 	const settle = (code: number): boolean => {
-		if (settled || code !== 0) return true;
+		if (resolved === undefined || settled || code !== 0) return true;
 		settled = true;
 		return writeOutputFile(resolved, `${textAnswer ?? ""}\n`);
 	};
@@ -193,12 +172,13 @@ async function withOutputLastMessage(
 		process.exitCode = 1;
 	};
 	process.once("exit", onExit);
-	let code: number;
+	let rawCode: number;
 	try {
-		code = await run();
+		rawCode = await run();
 	} finally {
 		process.off("exit", onExit);
 	}
+	const code = completionExitCode(rawCode, exitCodeFlag);
 	if (settle(code)) return code;
 	writeRunDiagnostic(`pancode run: --output-last-message could not be written: ${resolved}\n`);
 	return 1;
@@ -779,6 +759,8 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 		const skipReason = code === 124 ? "deadline" : signalForExitCode(code) !== null ? "interrupted" : "turn_failed";
 		const resolution = resolveRunExit([...exitFacts(code, seen, state, request), ...extra]);
 		const previewed = runPlan !== undefined && resolution.causes.length === 0;
+		const keepStructured =
+			resolution.exitCode === 0 || (resolution.causes.length === 1 && resolution.causes[0]?.code === "incomplete");
 		const session = seen.session;
 		const runId = session?.runId ?? mainRunNote.runId ?? seen.receipt?.runId;
 		const usage = mainRunNote.usage;
@@ -817,9 +799,7 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			result: {
 				text: settledAnswer(seen),
 				artifacts: [],
-				...(structuredNote?.structured !== undefined && resolution.exitCode === 0
-					? { structured: structuredNote.structured }
-					: {}),
+				...(structuredNote?.structured !== undefined && keepStructured ? { structured: structuredNote.structured } : {}),
 				...(structuredNote !== undefined ? { enforcedBy: structuredNote.enforcedBy } : {}),
 			},
 			...(session?.connection !== undefined || session?.model !== undefined
