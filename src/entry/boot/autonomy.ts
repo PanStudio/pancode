@@ -195,10 +195,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 		const list = resources.skills(cwd);
 		const skills = suggestableSkills(list.items);
 		// Session prompt inputs count only ambient skills so adding/removing CLI `--skill` paths never recompiles `# Skills`.
-		const ambientCount =
-			list.ambientItems !== undefined
-				? suggestableSkills(list.ambientItems).length
-				: skills.reduce((total, skill) => total + (skill.source !== "path" ? 1 : 0), 0);
+		const ambientCount = list.ambientItems !== undefined ? suggestableSkills(list.ambientItems).length : skills.length;
 		readySkillSnapshot = { key, ambientCount, skills };
 		return readySkillSnapshot;
 	};

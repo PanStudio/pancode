@@ -145,23 +145,19 @@ export function createPromptsBundle(
 		try {
 			const list = resourcesDomain()?.skills(cwd);
 			if (list) {
-				const visible = suggestableSkills(list.items);
 				// Explicit CLI `--skill` paths ride a per-invocation tail catalog so resuming with or without `--skill`
 				// keeps compiled `context.catalogs` byte-identical, even when an explicit skill overrides an ambient one.
+				const hasAmbient = list.ambientItems !== undefined;
+				for (const skill of suggestableSkills(list.items)) {
+					const entry = { name: skill.name, purpose: skill.description };
+					if (skill.source === "path") snapshot.explicitSkills.push(entry);
+					else if (!hasAmbient) snapshot.skills.push(entry);
+				}
 				if (list.ambientItems !== undefined) {
 					snapshot.skills = suggestableSkills(list.ambientItems).map((skill) => ({
 						name: skill.name,
 						purpose: skill.description,
 					}));
-					for (const skill of visible) {
-						if (skill.source === "path") snapshot.explicitSkills.push({ name: skill.name, purpose: skill.description });
-					}
-				} else {
-					for (const skill of visible) {
-						const entry = { name: skill.name, purpose: skill.description };
-						if (skill.source === "path") snapshot.explicitSkills.push(entry);
-						else snapshot.skills.push(entry);
-					}
 				}
 			}
 		} catch {

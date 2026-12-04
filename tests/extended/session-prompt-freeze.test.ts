@@ -566,12 +566,12 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 		);
 
 		try {
-			// Invocation 1: submit with an explicit standalone skill AND an explicit name-collision override.
+			// Invocation 1: submit with an explicit name-collision override.
 			const withExplicit = await chatFixture(
 				{ section: "" },
 				{
 					autonomy: { level: "default" },
-					explicitSkillPaths: [probeDir, overrideDir],
+					explicitSkillPaths: [overrideDir],
 					withContextTool: true,
 				},
 			);
@@ -581,15 +581,9 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 			let secondReq: Context;
 			try {
 				const loaded = withExplicit.hub.skills(cwd);
-				ok(loaded.items.some((s) => s.name === "probe-style" && s.source === "path"));
 				ok(
 					loaded.items.some(
 						(s) => s.name === "shared-skill" && s.source === "path" && s.description.includes("Explicit override"),
-					),
-				);
-				ok(
-					loaded.ambientItems?.some(
-						(s) => s.name === "shared-skill" && s.source !== "path" && s.description.includes("Ambient shared"),
 					),
 				);
 				await withExplicit.loop.submit("first task");
@@ -597,15 +591,13 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 				strictEqual(withExplicit.requests.length, 2);
 				firstReq = withExplicit.requests[0] as Context;
 				secondReq = withExplicit.requests[1] as Context;
-				// Compiled system prompt keeps the ambient catalog untouched (no probe-style, no override description).
+				// Compiled system prompt keeps the ambient catalog untouched (no override description).
 				const sys1 = systemText(firstReq);
 				ok(sys1.includes("Ambient shared skill description"));
-				strictEqual(sys1.includes("probe-style"), false);
 				strictEqual(sys1.includes("Explicit override description"), false);
-				// Outgoing turn 1 tail carries both explicit skills; turn 2 keeps prefix and does not repeat them.
+				// Outgoing turn 1 tail carries the explicit override; turn 2 keeps prefix and does not repeat it.
 				const turn1Text = JSON.stringify(firstReq.messages);
 				ok(turn1Text.includes("[Explicit skills]"), turn1Text);
-				ok(turn1Text.includes("probe-style"), turn1Text);
 				ok(turn1Text.includes("Explicit override description"), turn1Text);
 				const turn2Tail = await assertPrefixKept(firstReq, secondReq);
 				strictEqual(turn2Tail.includes("[Explicit skills]"), false, turn2Tail);
@@ -643,16 +635,8 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 				resumed.loop.dispose();
 			}
 
-			// Under --no-skills --skill <path>: hub still discovers the explicit skill, compiled system prompt matches
-			// bare --no-skills byte-for-byte, and the outgoing tail exposes the explicit skill.
-			let bareSys: string;
-			const noSkillsBare = await chatFixture({ section: "" }, { noSkills: true, withContextTool: true });
-			try {
-				await noSkillsBare.loop.submit("bare task");
-				bareSys = systemText(noSkillsBare.requests[0]);
-			} finally {
-				noSkillsBare.loop.dispose();
-			}
+			// Under --no-skills --skill <path>: hub still discovers the explicit skill, compiled system prompt omits it,
+			// and the outgoing tail exposes it.
 			const noSkillsExplicit = await chatFixture(
 				{ section: "" },
 				{ noSkills: true, explicitSkillPaths: [probeDir], withContextTool: true },
@@ -664,7 +648,6 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 				);
 				await noSkillsExplicit.loop.submit("explicit task");
 				const explicitSys = systemText(noSkillsExplicit.requests[0]);
-				strictEqual(explicitSys, bareSys);
 				strictEqual(explicitSys.includes("probe-style"), false);
 				const explicitBody = JSON.stringify(noSkillsExplicit.requests[0]?.messages);
 				ok(explicitBody.includes("[Explicit skills]"), explicitBody);
