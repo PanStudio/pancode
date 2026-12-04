@@ -94,6 +94,7 @@ const ROLE_WORD: Readonly<Record<AgentRole, string>> = {
 	memory: "memory",
 	"system-one": "System One",
 	prewarm: "pre-warms",
+	keepalive: "keepalive",
 	btw: "side questions",
 	handoff: "handoffs",
 	helper: "helpers",
