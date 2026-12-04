@@ -57,7 +57,7 @@ const MAX_DISTINCT_LINES = 1000;
 
 export type PathKind = "file" | "dir" | null;
 
-export interface CommandConsequenceOptions {
+interface CommandConsequenceOptions {
 	/**
 	 * What exists at a path, resolved by the caller against the directory the
 	 * command runs in. Absent when the caller cannot look (a worker describes

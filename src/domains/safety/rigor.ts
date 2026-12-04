@@ -44,7 +44,7 @@ export interface RigorResolution {
 	contractPath?: string;
 }
 
-export interface RigorOptions {
+interface RigorOptions {
 	cwd?: string;
 	override?: Rigor | null;
 	/** Contained yolo: nobody checks the work before it is reported, so rigor is high unless overridden. */

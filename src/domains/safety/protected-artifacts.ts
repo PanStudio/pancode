@@ -72,7 +72,7 @@ export type DestructiveCommandClassification =
 			matches: ProtectedArtifactCommandMatch[];
 	  };
 
-export type ValidationCommandDetection = { kind: "validation"; matched: string } | { kind: "none" };
+type ValidationCommandDetection = { kind: "validation"; matched: string } | { kind: "none" };
 
 /**
  * Which vocabulary of checking commands a caller wants recognized.

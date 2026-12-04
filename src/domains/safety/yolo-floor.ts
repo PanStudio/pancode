@@ -552,7 +552,7 @@ export function yoloFloorTrustGrant(command: string, rawText = false, depth = 0)
 }
 
 /** A script a command runs without naming a shell: a program run by path, or a file `source` or `.` reads. */
-export interface YoloFloorScriptRun {
+interface YoloFloorScriptRun {
 	path: string;
 	sourced: boolean;
 }

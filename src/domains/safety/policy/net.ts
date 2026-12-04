@@ -62,7 +62,7 @@ import { allowDecision, baseDecision, type DecisionBase, gateDecision, resolveVe
 import type { EnginePathPolicies } from "./paths.js";
 import type { createEngineResort, DefaultResort } from "./resort.js";
 
-export interface EngineNetDeps {
+interface EngineNetDeps {
 	cwd: string;
 	writeRootCwd: string;
 	writeRoots: ReadonlyArray<string>;

@@ -18,10 +18,10 @@ import { MAX_ULP_TOLERANCE } from "../../tools/verify/numeric.js";
  * until the project declares matching `.pancode/verifiers.yaml` entries.
  */
 
-export const VALIDATION_CONTRACT_VERSION = 1;
+const VALIDATION_CONTRACT_VERSION = 1;
 
 /** YAML contract paths in resolution order; the first that exists is the contract. */
-export const VALIDATION_CONTRACT_YAML_PATHS: ReadonlyArray<string> = [
+const VALIDATION_CONTRACT_YAML_PATHS: ReadonlyArray<string> = [
 	".pancode/validation.yaml",
 	".pancode/validation.yml",
 	"validation.yaml",
@@ -43,7 +43,7 @@ export const VALIDATION_CONTRACT_CAPS = Object.freeze({
 	mapKeyBytes: 256,
 });
 
-export type ValidationRuntimeKind = "local" | "slurm" | "mpi" | "other";
+type ValidationRuntimeKind = "local" | "slurm" | "mpi" | "other";
 
 const RUNTIME_KINDS: ReadonlyArray<ValidationRuntimeKind> = ["local", "slurm", "mpi", "other"];
 
@@ -55,7 +55,7 @@ export interface ValidationContractRuntime {
 	modules?: string[];
 }
 
-export interface ValidationNumericalTolerances {
+interface ValidationNumericalTolerances {
 	relative?: number;
 	absolute?: number;
 	ulp?: number;

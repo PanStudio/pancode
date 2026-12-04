@@ -26,7 +26,7 @@ export interface ShellWord {
 	end: number;
 }
 
-export interface ShellHeredoc {
+interface ShellHeredoc {
 	delimiter: string;
 	/** Any quote or backslash in the delimiter word: the body is read as written, with no expansion. */
 	quoted: boolean;
@@ -48,7 +48,7 @@ export interface ShellRedirect {
 	end: number;
 }
 
-export interface ShellAssignment {
+interface ShellAssignment {
 	name: string;
 	append: boolean;
 	value: ShellWord;
@@ -70,12 +70,12 @@ export interface ShellPipeline {
 }
 
 /** `pipelines[i]` runs after `ops[i - 1]` (`&&` or `||`) joins it to the one before. */
-export interface ShellAndOr {
+interface ShellAndOr {
 	pipelines: ShellPipeline[];
 	ops: Array<"&&" | "||">;
 }
 
-export interface ShellListItem {
+interface ShellListItem {
 	andOr: ShellAndOr;
 	background: boolean;
 }
@@ -568,7 +568,7 @@ export function parseShellScript(source: string, depth = 0): ShellScript | null 
 }
 
 /** A value for a parameter the caller vouches for, or undefined when its value is not known from the text. */
-export type ShellParamLookup = (name: string) => string | undefined;
+type ShellParamLookup = (name: string) => string | undefined;
 
 const NO_PARAMS: ShellParamLookup = () => undefined;
 

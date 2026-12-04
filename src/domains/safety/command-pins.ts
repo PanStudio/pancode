@@ -41,7 +41,7 @@ interface PinnedEntry extends PinValue {
 }
 
 /** The leading pins of a command, and the text they apply to. */
-export interface PancodePins {
+interface PancodePins {
 	/** The command with its pins applied: the fresh reading, then the one where a pinning `mktemp` failed. */
 	readings: string[];
 	/** The same pins applied to other text read from this command (its raw-text candidates). */

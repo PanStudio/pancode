@@ -406,7 +406,7 @@ function bashPathReasons(
 }
 
 /** Every reason a delete target produces starts with this; the policy engine hard-blocks on it. */
-export const DELETE_PATH_REASON_PREFIX = "delete-path-";
+const DELETE_PATH_REASON_PREFIX = "delete-path-";
 
 /**
  * Deletes a bash command would make outside the workspace, in its .git, or at a

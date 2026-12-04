@@ -26,7 +26,7 @@ import { writeEditTrustGrant } from "../yolo-floor.js";
 import type { EnginePathPolicies } from "./paths.js";
 
 /** A hard block from the authority and protected-path rails. */
-export interface AuthorityBlock {
+interface AuthorityBlock {
 	reasonCode: string;
 	reasons: string[];
 	policySource: SafetyPolicySource;

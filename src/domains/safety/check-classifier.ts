@@ -71,7 +71,7 @@ export interface CheckOutputReader {
 	outside(base: string): (target: string) => boolean;
 }
 
-export interface ClassifierContext {
+interface ClassifierContext {
 	/** The run's workspace. */
 	cwd: string;
 	/**
@@ -91,7 +91,7 @@ const NO_OUTPUT_TARGET: CheckOutputReader = Object.assign(() => () => false, {
 });
 
 /** What a bash command's own text says about the check it runs. */
-export interface ShellCheckReading {
+interface ShellCheckReading {
 	/**
 	 * False when the call's exit status is only a later command's ({@link shellExitSpeaksForCommand}). A write on an
 	 * earlier line leaves it true when the check's list ends the command ({@link finalListAfterPlainSteps}).
@@ -225,7 +225,7 @@ function commandOf(args: Record<string, unknown> | undefined): string | null {
 	return typeof command === "string" && command.length > 0 ? command : null;
 }
 
-export function mutationTargets(toolName: string, args: Record<string, unknown> | undefined): string[] {
+function mutationTargets(toolName: string, args: Record<string, unknown> | undefined): string[] {
 	if (toolName !== ToolNames.Bash) return toolMutationPaths(toolName, args);
 	const command = commandOf(args);
 	if (command === null) return [];
@@ -466,7 +466,7 @@ export function classifyCall(
 	};
 }
 
-export interface CheckCallSettlement {
+interface CheckCallSettlement {
 	/** The call counts as a workspace change, so no earlier pass stands on the tree it left. */
 	mutation: boolean;
 	/** Its check ran after its own change, so it judged the tree that change left. */

@@ -36,7 +36,7 @@ export interface ApprovedFlowPolicy {
 	readonly informationFlow: InformationFlowPolicyInput;
 }
 
-export type ApprovedFlowPolicyRecall =
+type ApprovedFlowPolicyRecall =
 	| { readonly kind: "absent" }
 	| { readonly kind: "approved"; readonly approved: ApprovedFlowPolicy }
 	| { readonly kind: "unavailable"; readonly reason: string };

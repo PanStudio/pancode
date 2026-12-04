@@ -221,7 +221,7 @@ export interface SafetyPolicyEngine {
 	flowRestrictionsFor(call: ClassifierCall): FlowRestrictionSet | null;
 }
 
-export interface SafetyPolicyEngineOptions {
+interface SafetyPolicyEngineOptions {
 	cwd?: string;
 	projectPolicy?: LoadedProjectSafetyPolicy;
 	/**

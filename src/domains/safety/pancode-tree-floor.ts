@@ -37,7 +37,7 @@ const MAX_BASES = 64;
 const MAX_SPELLINGS = 64;
 
 /** What one command writes or deletes beyond the general scan, and whether it deletes what its input names. */
-export interface PancodeFloorReading {
+interface PancodeFloorReading {
 	targets: Array<{ operation: PathPolicyOperation; path: string }>;
 	/** `xargs rm` and its kin remove names read from input, which no scanner places. */
 	fromInput: boolean;
