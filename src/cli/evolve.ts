@@ -4,13 +4,13 @@ import { resolve } from "node:path";
 import { pancodeStateDir } from "../core/xdg.js";
 import { listRunEvidence } from "../domains/evidence/index.js";
 import { printError, printOk } from "./argv.js";
-import type { ChangeManifestSummary, ManifestValidationIssue } from "./dev/evolution/index.js";
 import {
+	type ChangeManifestSummary,
 	createChangeManifestTemplate,
 	loadChangeManifestJson,
 	summarizeChangeManifest,
-	validateChangeManifest,
-} from "./dev/evolution/index.js";
+} from "./dev/evolution/manifest.js";
+import { type ManifestValidationIssue, validateChangeManifest } from "./dev/evolution/validate.js";
 
 const HELP = `pancode dev evolve manifest init
 pancode dev evolve manifest validate <path>
@@ -125,11 +125,14 @@ export async function runEvolveCommand(args: ReadonlyArray<string>): Promise<num
 	return 2;
 }
 
-async function runValidate(parsed: ParsedEvolveArgs): Promise<number> {
-	const manifestPath = parsed.path;
+async function loadValidatedManifest(
+	command: "validate" | "summarize",
+	manifestPath: string | undefined,
+	onInvalid: (issues: ReadonlyArray<ManifestValidationIssue>) => void,
+) {
 	if (manifestPath === undefined) {
-		printError("validate requires a path");
-		return 2;
+		printError(`${command} requires a path`);
+		return 2 as const;
 	}
 	let value: unknown;
 	const resolvedPath = resolve(manifestPath);
@@ -137,44 +140,35 @@ async function runValidate(parsed: ParsedEvolveArgs): Promise<number> {
 		value = await loadChangeManifestJson(resolvedPath);
 	} catch (error) {
 		printError(error instanceof Error ? error.message : String(error));
-		return 1;
+		return 1 as const;
 	}
 	const resolver = await loadEvidenceRefResolver();
 	const result = validateChangeManifest(value, { resolveEvidenceRef: resolver.resolveEvidenceRef });
 	if (!result.valid) {
-		renderInvalid(result.issues);
-		return 1;
+		onInvalid(result.issues);
+		return 1 as const;
 	}
-	const refCount = countEvidenceRefs(result.manifest.changes);
-	printOk(`manifest valid (${formatCount(result.manifest.changes.length, "change")})`);
-	reportRefResolution(refCount, resolver);
+	return { manifest: result.manifest, resolver };
+}
+
+async function runValidate(parsed: ParsedEvolveArgs): Promise<number> {
+	const loaded = await loadValidatedManifest("validate", parsed.path, renderInvalid);
+	if (typeof loaded === "number") return loaded;
+	const refCount = countEvidenceRefs(loaded.manifest.changes);
+	printOk(`manifest valid (${formatCount(loaded.manifest.changes.length, "change")})`);
+	reportRefResolution(refCount, loaded.resolver);
 	return 0;
 }
 
 async function runSummarize(parsed: ParsedEvolveArgs): Promise<number> {
-	const manifestPath = parsed.path;
-	if (manifestPath === undefined) {
-		printError("summarize requires a path");
-		return 2;
-	}
-	let value: unknown;
-	const resolvedPath = resolve(manifestPath);
-	try {
-		value = await loadChangeManifestJson(resolvedPath);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 1;
-	}
-	const resolver = await loadEvidenceRefResolver();
-	const result = validateChangeManifest(value, { resolveEvidenceRef: resolver.resolveEvidenceRef });
-	if (!result.valid) {
+	const loaded = await loadValidatedManifest("summarize", parsed.path, (issues) => {
 		printError("manifest invalid; cannot summarize");
-		renderIssues(result.issues);
-		return 1;
-	}
-	const refCount = countEvidenceRefs(result.manifest.changes);
-	renderSummary(summarizeChangeManifest(result.manifest));
-	reportRefResolution(refCount, resolver);
+		renderIssues(issues);
+	});
+	if (typeof loaded === "number") return loaded;
+	const refCount = countEvidenceRefs(loaded.manifest.changes);
+	renderSummary(summarizeChangeManifest(loaded.manifest));
+	reportRefResolution(refCount, loaded.resolver);
 	return 0;
 }
 
