@@ -22,6 +22,7 @@ import type { BashWriteOperand, BashZeroAccessHit } from "./policy-operand-roles
 import { bashOperandRoles, recursiveSearchHit } from "./policy-operand-roles.js";
 import { maskPrintedExitStatus } from "./policy-read-only-inspectors.js";
 import { readScopeSpellings } from "./read-scope.js";
+import { scanShellLike } from "./shell-scan.js";
 import { hasUnparsedShellScript, inlineShellScript } from "./shell-segments.js";
 
 /** Absolute path of PanCode's user skills, when resolvable. */
@@ -94,16 +95,28 @@ function stripQuotes(token: string): string {
  */
 export function bashPathTokenCandidates(
 	command: string,
-): Array<{ token: string; unquotedBrace: boolean; braceToken?: string; start: number }> {
+): Array<{ token: string; unquotedBrace: boolean; braceToken?: string; start?: number }> {
 	// C-22: a here-document the parsed call proves is data names no file (row 287).
+	const original = command;
 	command = heredocDataText(command) ?? withoutDataHeredocBodies(command, "stdin-only", "rails");
-	const candidates: Array<{ token: string; unquotedBrace: boolean; braceToken?: string; start: number }> = [];
+	const candidates: Array<{ token: string; unquotedBrace: boolean; braceToken?: string; start?: number }> = [];
 	// `sh -c 'cat .env'` is one whitespace-bearing token below, skipped as prose,
 	// yet recognition judges exactly that inner script. Scan it as its own command.
 	const inner = inlineShellScript(command);
-	if (inner !== null && inner !== command) candidates.push(...bashPathTokenCandidates(inner));
-	for (const scanned of scanShellLikeDeep(command)) {
-		if (scanned.operator) continue;
+	if (inner !== null && inner !== command) {
+		for (const child of bashPathTokenCandidates(inner)) {
+			candidates.push({
+				token: child.token,
+				unquotedBrace: child.unquotedBrace,
+				...(child.braceToken !== undefined ? { braceToken: child.braceToken } : {}),
+			});
+		}
+	}
+	const topLevelCount = command === original ? scanShellLike(command).length : 0;
+	const deepTokens = scanShellLikeDeep(command);
+	for (let index = 0; index < deepTokens.length; index += 1) {
+		const scanned = deepTokens[index];
+		if (scanned === undefined || scanned.operator) continue;
 		const token = scanned.value;
 		if (token.length === 0) continue;
 		// A token containing whitespace usually came from a quoted string of
@@ -115,11 +128,12 @@ export function bashPathTokenCandidates(
 		if (token.startsWith("-") && !token.includes("/") && !token.includes("=")) continue;
 		const unquotedBrace = scanned.unquotedBrace === true;
 		const braceToken = scanned.braceSafeValue;
+		const start = index < topLevelCount ? scanned.start : undefined;
 		candidates.push({
 			token,
 			unquotedBrace,
 			...(braceToken !== undefined ? { braceToken } : {}),
-			start: scanned.start,
+			...(start !== undefined ? { start } : {}),
 		});
 		const eq = token.indexOf("=");
 		if (eq > 0 && eq < token.length - 1) {
@@ -130,7 +144,7 @@ export function bashPathTokenCandidates(
 				token: token.slice(eq + 1),
 				unquotedBrace,
 				...(suffixBrace !== undefined ? { braceToken: suffixBrace } : {}),
-				start: scanned.start + eq + 1,
+				...(start !== undefined ? { start: start + eq + 1 } : {}),
 			});
 		}
 	}

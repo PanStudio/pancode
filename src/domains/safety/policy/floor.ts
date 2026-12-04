@@ -58,7 +58,7 @@ import {
 import type { ScriptLine } from "../script-shell.js";
 import { commandMoveBases } from "../script-shell.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
-import { SETTINGS_AUTHORITY_REASON, settingsMutationOffset } from "../settings-authority.js";
+import { SETTINGS_AUTHORITY_REASON, settingsMutationMatch } from "../settings-authority.js";
 import { hasUnparsedShellScript, shellScriptSources } from "../shell-segments.js";
 import { mutationCandidates, skillMutationReason } from "../skill-authority.js";
 import type { YoloFloorHit } from "../yolo-floor.js";
@@ -153,17 +153,19 @@ const MAX_GLOB_BRACE_PRODUCT = 64;
 /** `minimatch` throws `TypeError: pattern is too long` above 65,536 characters; longer patterns fail closed (item 275). */
 const MAX_GLOB_PATTERN_LENGTH = 65_536;
 
+function restoreQuotedBraceSentinels(text: string): string {
+	return text
+		.replaceAll("\ue001", "\r")
+		.replaceAll("\ue002", "\n")
+		.replaceAll("\ue003", "{")
+		.replaceAll("\ue004", "}")
+		.replaceAll("\ue005", ",");
+}
+
 function expandBracesPreservingNewlines(text: string): string[] {
-	const restore = (entry: string): string =>
-		entry
-			.replaceAll("\ue001", "\r")
-			.replaceAll("\ue002", "\n")
-			.replaceAll("\ue003", "{")
-			.replaceAll("\ue004", "}")
-			.replaceAll("\ue005", ",");
 	if (!/[\r\n\ue003-\ue005]/u.test(text)) return braceExpand(text, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 });
 	const encoded = text.replaceAll("\r", "\ue001").replaceAll("\n", "\ue002");
-	return braceExpand(encoded, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).map(restore);
+	return braceExpand(encoded, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).map(restoreQuotedBraceSentinels);
 }
 
 /**
@@ -361,7 +363,8 @@ function matchesUnplacedCredentialToken(
 		const rawDirPart = slash < 0 ? "" : clean.slice(0, slash);
 		const namePart = slash < 0 ? clean : clean.slice(slash + 1);
 		if (namePart === "") continue;
-		if (rawDirPart !== "" && !globRe.test(rawDirPart)) {
+		// Active braces are already expanded above; keep remaining `{` literal so quoted filename braces never re-expand.
+		if (rawDirPart !== "" && !/[*?[]/u.test(rawDirPart)) {
 			const trimmed = path.posix
 				.normalize(rawDirPart)
 				.replace(/^(?:\.\.?\/)+/u, "")
@@ -374,10 +377,10 @@ function matchesUnplacedCredentialToken(
 				(trimmed.includes("/") && [...dirs].some((dir) => dir.replaceAll("\\", "/").endsWith(`/${trimmed}`)));
 			if (!reachesConfig) continue;
 		}
-		if (matchesCredentialName(namePart, storeNames, allowBrace)) return true;
-		if (globRe.test(namePart) && !globHasLiteralStem(namePart)) continue;
+		if (matchesCredentialName(namePart, storeNames, false)) return true;
+		if (/[*?[]/u.test(namePart) && !globHasLiteralStem(namePart)) continue;
 		const linkNames = getLinkNames();
-		if (linkNames.size > 0 && matchesCredentialName(namePart, linkNames, allowBrace)) return true;
+		if (linkNames.size > 0 && matchesCredentialName(namePart, linkNames, false)) return true;
 	}
 	return false;
 }
@@ -554,6 +557,8 @@ function credentialReadHit(
 			globSuffix = slash < 0 ? target : target.slice(slash + 1);
 			target = slash < 0 ? "." : slash === 0 ? "/" : target.slice(0, slash);
 		}
+		// Restore quoted brace sentinels in the fixed directory prefix so symlinks whose names carry `{` resolve on disk.
+		target = restoreQuotedBraceSentinels(target);
 		const lexical = path.resolve(base, target);
 		const real = canonicalizeRawPath(target, base, memo);
 		const resolvedRoots = [lexical, ...(real === null ? [] : [real])];
@@ -756,12 +761,12 @@ export function createEngineFloor(
 		if (invokesTrustMutation(command, rawText)) {
 			return floorMatch(TRUST_AUTHORITY_FLOOR_HIT);
 		}
-		const settingsOffset = settingsMutationOffset(command, homes);
-		if (settingsOffset >= 0) {
+		const settingsHit = settingsMutationMatch(command, homes);
+		if (settingsHit !== null) {
 			return floorMatch({
 				ruleId: YOLO_FLOOR_RULE_IDS.settingsAuthority,
 				reason: `matched ${YOLO_FLOOR_RULE_IDS.settingsAuthority}: ${SETTINGS_AUTHORITY_REASON}`,
-				offset: settingsOffset,
+				...(settingsHit.offset !== undefined ? { offset: settingsHit.offset } : {}),
 			});
 		}
 		// A variable the command pins is judged by what it holds (CLI-H4, M-1).

@@ -279,16 +279,19 @@ function singleCommand(command: string): boolean {
  * With `homes`, a launch its own prefix relocates out of the session's trees
  * ({@link relocatedLaunch}) is not one.
  */
-export function settingsMutationOffset(command: string, homes: SettingsHomeScope | null = null): number {
+export function settingsMutationMatch(
+	command: string,
+	homes: SettingsHomeScope | null = null,
+): { offset?: number } | null {
 	const inline = inlineShellScript(command);
 	const scripts = inline !== null && inline !== command ? [command, inline] : [command];
 	for (const script of scripts) {
-		let segment: ShellToken[] = [];
-		const check = (sameSource: boolean): number => {
-			const index = segment.findIndex(isLauncher);
+		let segment: Array<{ token: ShellToken; topLevel: boolean }> = [];
+		const check = (sameSource: boolean): { offset?: number } | null => {
+			const index = segment.findIndex((entry) => isLauncher(entry.token));
 			const mutationScope =
 				index >= 0
-					? settingsMutationScope(segment.slice(index + 1).map((token) => token.value.replace(/^['"]|['"]$/gu, "")))
+					? settingsMutationScope(segment.slice(index + 1).map((entry) => entry.token.value.replace(/^['"]|['"]$/gu, "")))
 					: "none";
 			const hit =
 				mutationScope !== "none" &&
@@ -297,14 +300,16 @@ export function settingsMutationOffset(command: string, homes: SettingsHomeScope
 					homes !== null &&
 					script === command &&
 					singleCommand(command) &&
-					relocatedLaunch(segment.slice(0, index), command, homes)
+					relocatedLaunch(
+						segment.slice(0, index).map((entry) => entry.token),
+						command,
+						homes,
+					)
 				);
 			const launcher = segment[index];
 			segment = [];
-			if (!hit || launcher === undefined) return -1;
-			return sameSource && command.startsWith(launcher.value, launcher.start)
-				? launcher.start
-				: Math.max(0, command.indexOf(launcher.value));
+			if (!hit || launcher === undefined) return null;
+			return sameSource && launcher.topLevel ? { offset: launcher.token.start } : {};
 		};
 		let redirectTarget = false;
 		const staysData = bodiesStayData(script);
@@ -313,32 +318,36 @@ export function settingsMutationOffset(command: string, homes: SettingsHomeScope
 				? withoutDataHeredocBodies(script, "all", "trust")
 				: script;
 		const sameSource = script === command && scanned === command;
+		const topLevelCount = sameSource ? scanShellLike(scanned).length : 0;
+		const deepTokens = scanShellLikeDeep(scanned, 0, staysData);
 		// FX-9 / F1: a quoted or inert unquoted prose here-document body no shell can run is data, not a launch.
-		for (const token of scanShellLikeDeep(scanned, 0, staysData)) {
+		for (let i = 0; i < deepTokens.length; i += 1) {
+			const token = deepTokens[i];
+			if (token === undefined) continue;
 			if (token.operator && REDIRECT.test(token.value)) {
 				// `2>&1` and `>out.json` belong to the command: drop the fd number and the target word.
-				if (/^\d+$/u.test(segment.at(-1)?.value ?? "")) segment.pop();
+				if (/^\d+$/u.test(segment.at(-1)?.token.value ?? "")) segment.pop();
 				redirectTarget = true;
 				continue;
 			}
 			if (token.operator) {
 				redirectTarget = false;
-				const offset = check(sameSource);
-				if (offset >= 0) return offset;
+				const found = check(sameSource);
+				if (found !== null) return found;
 				continue;
 			}
 			if (redirectTarget) {
 				redirectTarget = false;
 				continue;
 			}
-			segment.push(token);
+			segment.push({ token, topLevel: i < topLevelCount });
 		}
-		const offset = check(sameSource);
-		if (offset >= 0) return offset;
+		const found = check(sameSource);
+		if (found !== null) return found;
 	}
-	return -1;
+	return null;
 }
 
 export function invokesSettingsMutation(command: string, homes: SettingsHomeScope | null = null): boolean {
-	return settingsMutationOffset(command, homes) >= 0;
+	return settingsMutationMatch(command, homes) !== null;
 }

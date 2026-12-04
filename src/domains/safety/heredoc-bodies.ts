@@ -64,13 +64,12 @@ export function heredocDataOutputs(
 	if (rejectIncomingPipe) {
 		let prev = start - 1;
 		while (prev >= 0 && tokens[prev]?.operator && tokens[prev]?.value === ";") prev -= 1;
-		if (tokens[prev]?.value === "|") return null;
+		if (tokens[prev]?.value === "|" || (tokens[prev]?.value === "&" && tokens[prev - 1]?.value === "|")) return null;
 	}
 	const argv = shellCommandArguments(segment);
 	const commandIndex = commandTokenIndex(argv);
 	if (commandIndex === null) return null;
-	const rawCommand = argv[commandIndex] ?? "";
-	const consumer = basenameToken(rawCommand);
+	const consumer = basenameToken(argv[commandIndex]);
 	if (!HEREDOC_DATA_CONSUMERS.has(consumer)) return null;
 	let stdout: string | null = null;
 	const otherWrites: string[] = [];

@@ -667,6 +667,7 @@ test("the yolo floor blocks every family it names, and only at the operator's yo
 		// F4 (2uwy46ekpom8): closed quoted heredoc in scratch setup lets direct mktemp cleanup stay scratch without LLM judge stall.
 		`T=$(mktemp -d) && cp src/core/ordering.ts "$T/ordering.ts" && cat > "$T/check.ts" <<'EOF'\nimport { compareCodepoints as c } from "./ordering.ts";\nconst env = process.env.TMPDIR;\nEOF\nnode "$T/check.ts"; echo "exit=$?"; rm -rf "$T"; git diff --stat`,
 		"T=$(mktemp -d); printf '%s' '%n'; rm -rf \"$T\"",
+		"T=$(mktemp -d); printf '%(%n)T' -1; rm -rf \"$T\"",
 	]) {
 		const decision = engine.evaluate(bash(command), "default", { ...atDefault, snapshots: false });
 		strictEqual(decision.kind, "allow", `${command}: ${decision.reasonCode} ${decision.reasons.join("; ")}`);
@@ -2344,6 +2345,7 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		`sleep 1 |\ncat <<EOF > devlog.txt\n${body}\nEOF`,
 		`./cat <<EOF > devlog.txt\n${body}\nEOF`,
 		`./cat <<EOF >/dev/null\n${body}\nEOF`,
+		`sleep 1 |& cat <<EOF >/dev/null\n${body}\nEOF`,
 	];
 	for (const cmd of allow) assertProseAllowed(cmd);
 	for (const cmd of block) assertTrustRefusal(bashCall(cmd), cmd);

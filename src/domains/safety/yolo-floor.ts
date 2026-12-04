@@ -738,15 +738,28 @@ function withoutNonShellQuotedHeredocs(command: string): string {
  * spellings assembled at run time (variables, commands piped into a second shell, interpreters, extglob or
  * same-command planted links) are stopped only by the sandbox.
  */
-function hasCommandSubstitution(tokens: ReadonlyArray<ReturnType<typeof scanShellLike>[number]>, depth = 0): boolean {
+function scanNestedSubstitutionFlags(
+	tokens: ReadonlyArray<ReturnType<typeof scanShellLike>[number]>,
+	depth = 0,
+): { hasSub: boolean; hasHeredocOp: boolean } {
+	let hasSub = false;
+	let hasHeredocOp = false;
 	for (const token of tokens) {
-		if (token.commandSubstitution === true) return true;
+		if (token.commandSubstitution === true) hasSub = true;
+		if (token.operator && (token.value === "<<" || token.value === "<<<")) hasHeredocOp = true;
 		if ((token.substitutions?.length ?? 0) > 0) {
-			if (depth >= 4) return true;
-			if ((token.substitutions ?? []).some((sub) => hasCommandSubstitution(scanShellLike(sub), depth + 1))) return true;
+			if (depth >= 4) {
+				hasSub = true;
+				continue;
+			}
+			for (const sub of token.substitutions ?? []) {
+				const nested = scanNestedSubstitutionFlags(scanShellLike(sub), depth + 1);
+				hasSub ||= nested.hasSub;
+				hasHeredocOp ||= nested.hasHeredocOp;
+			}
 		}
 	}
-	return false;
+	return { hasSub, hasHeredocOp };
 }
 
 export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
@@ -754,9 +767,7 @@ export function yoloFloorRawCandidates(command: string): { candidates: string[];
 	const rawSub = /\$(?:\\\n)*\(/u.test(effective);
 	const rawTick = effective.includes("`");
 	if (!rawSub && !rawTick) return null;
-	const tokens = scanShellLike(effective);
-	const hasSub = hasCommandSubstitution(tokens);
-	const hasHeredocOp = tokens.some((token) => token.operator && (token.value === "<<" || token.value === "<<<"));
+	const { hasSub, hasHeredocOp } = scanNestedSubstitutionFlags(scanShellLike(effective));
 	const heredocBeside = hasHeredocOp && (rawSub || rawTick);
 	if (!heredocBeside && !hasSub) return null;
 	const beside = heredocBeside || (hasSub && (effective.includes("<<") || (rawSub && effective.includes("#"))));
