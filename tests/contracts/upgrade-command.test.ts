@@ -463,7 +463,7 @@ test("init closes private state directories found group or world readable", {
 test("post-install integrity rejects malformed settings with useful details", async (t) => {
 	const f = installedFixture();
 	t.after(f.home.cleanup);
-	mkdirSync(join(f.home.dir, "config"));
+	mkdirSync(join(f.home.dir, "config"), { recursive: true });
 	writeFileSync(join(f.home.dir, "config/settings.yaml"), "broken: [\n");
 	const result = await f.call(["--post-install", "--json"]);
 	assert.equal(result.status, 1, result.stdout + result.stderr);

@@ -27,7 +27,7 @@ describe("atomic file mutations", () => {
 	let scratch: ScratchHome;
 	let target: string;
 	beforeEach(() => {
-		scratch = makeScratchHome("mutation-atomicity-");
+		scratch = makeScratchHome("mutation-atomicity-", { writeSettings: false });
 		target = join(scratch.dir, "file.txt");
 	});
 	afterEach(() => scratch.cleanup());

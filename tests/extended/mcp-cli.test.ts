@@ -182,7 +182,7 @@ it("prints the hashed real path of a symlinked entry and marks one bound by path
 	const projectConfig = join(project, MCP_PROJECT_CONFIG_RELATIVE_PATH);
 	mkdirSync(dirname(projectConfig), { recursive: true });
 	mkdirSync(join(project, "lib"));
-	mkdirSync(config);
+	mkdirSync(config, { recursive: true });
 	const outside = join(scratch.dir, "outside.mjs");
 	writeFileSync(outside, "console.log('outside');\n");
 	writeFileSync(join(project, "lib", "real.mjs"), "console.log('real');\n");
