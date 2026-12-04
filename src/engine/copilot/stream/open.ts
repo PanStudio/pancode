@@ -31,11 +31,6 @@ export function copilotContextTierFor(model: Model<Api>): ContextTier {
 	return (model as { copilotContextTier?: unknown }).copilotContextTier === "long_context" ? "long_context" : "default";
 }
 
-/** The levels the runtime's listing names for this model, carried on the model by the copilot-sdk probe. */
-function listedLevelsOf(model: Model<Api>): readonly string[] | undefined {
-	return (model as Model<Api> & { pancode?: { reasoningLevels?: readonly string[] } }).pancode?.reasoningLevels;
-}
-
 /**
  * The `reasoningEffort` for the resolved thinking level. The level was already mapped onto the listed set, so
  * each passes through by name, minimal as itself where the listing names it. Off sends `none` only where the listing
@@ -44,22 +39,11 @@ function listedLevelsOf(model: Model<Api>): readonly string[] | undefined {
  */
 export function reasoningEffortFor(model: Model<Api>, options: SimpleStreamOptions | undefined): string | undefined {
 	if (!model.reasoning) return undefined;
-	switch (options?.reasoning) {
-		case "minimal":
-			return listedLevelsOf(model)?.includes("minimal") ? "minimal" : "low";
-		case "low":
-			return "low";
-		case "medium":
-			return "medium";
-		case "high":
-			return "high";
-		case "xhigh":
-			return "xhigh";
-		case "max":
-			return "max";
-		default:
-			return listedLevelsOf(model)?.includes("off") ? "none" : undefined;
-	}
+	const level = options?.reasoning;
+	if (level === "low" || level === "medium" || level === "high" || level === "xhigh" || level === "max") return level;
+	const listed = (model as Model<Api> & { pancode?: { reasoningLevels?: readonly string[] } }).pancode?.reasoningLevels;
+	if (level === "minimal") return listed?.includes("minimal") ? "minimal" : "low";
+	return listed?.includes("off") ? "none" : undefined;
 }
 
 export function copilotTools(tools: ReadonlyArray<Tool>, handler: NonNullable<CopilotTool["handler"]>): CopilotTool[] {
@@ -108,10 +92,15 @@ export function openConversation(
 	const opening = openConversationHeld(input);
 	return new Promise<Conversation>((resolve, reject) => {
 		let settled = false;
-		const onAbort = () => {
-			if (settled) return;
+		const claim = (): boolean => {
+			if (settled) return false;
 			settled = true;
+			signal?.removeEventListener("abort", onAbort);
 			release();
+			return true;
+		};
+		const onAbort = () => {
+			if (!claim()) return;
 			reject(new CopilotOpenCanceled());
 			void opening.then(
 				(late) => late.dispose("The Copilot step was cancelled before its session was used."),
@@ -127,18 +116,10 @@ export function openConversation(
 		signal?.addEventListener("abort", onAbort, { once: true });
 		opening.then(
 			(conversation) => {
-				if (settled) return;
-				settled = true;
-				signal?.removeEventListener("abort", onAbort);
-				release();
-				resolve(conversation);
+				if (claim()) resolve(conversation);
 			},
 			(error: unknown) => {
-				if (settled) return;
-				settled = true;
-				signal?.removeEventListener("abort", onAbort);
-				release();
-				reject(error);
+				if (claim()) reject(error);
 			},
 		);
 	});

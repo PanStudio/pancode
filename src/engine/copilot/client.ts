@@ -489,19 +489,17 @@ function tierPrices(model: ModelInfo, tier: CopilotContextTier): CopilotModelPri
 	};
 }
 
-const EFFORT_ORDER: readonly ThinkingLevel[] = THINKING_LEVELS;
-
 /** A listed effort value in PanCode's vocabulary; the runtime's `none` is PanCode's `off`. */
 function listedLevel(effort: string | undefined): ThinkingLevel | undefined {
 	if (effort === "none") return "off";
-	return EFFORT_ORDER.find((level) => level !== "off" && level === effort);
+	return THINKING_LEVELS.find((level) => level !== "off" && level === effort);
 }
 
 /** The listing's effort set, ordered and deduplicated, for a model that takes an effort. */
 function listedReasoning(model: ModelInfo): Pick<CopilotModelRow, "reasoningLevels" | "reasoningDefaultLevel"> {
 	if (model.capabilities?.supports?.reasoningEffort !== true) return {};
 	const listed = new Set((model.supportedReasoningEfforts ?? []).map((effort) => listedLevel(effort)));
-	const levels = EFFORT_ORDER.filter((level) => listed.has(level));
+	const levels = THINKING_LEVELS.filter((level) => listed.has(level));
 	if (levels.length === 0) return {};
 	const preset = listedLevel(model.defaultReasoningEffort);
 	return { reasoningLevels: levels, ...(preset && levels.includes(preset) ? { reasoningDefaultLevel: preset } : {}) };

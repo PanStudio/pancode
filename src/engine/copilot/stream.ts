@@ -192,10 +192,18 @@ async function runStep(
 	const contextTier = copilotContextTierFor(model);
 	// Messages that are only per-call host framing carry no transcript identity; they still reach the model.
 	const core = context.messages.filter((message): message is CoreMessage => message.role !== "system");
-	const kept = core.filter((message) => fingerprint(message) !== null);
-	const prints = kept.map((message) => fingerprint(message) as string);
+	const kept: CoreMessage[] = [];
+	const prints: string[] = [];
+	let lastPrint: string | null = null;
+	for (const message of core) {
+		lastPrint = fingerprint(message);
+		if (lastPrint !== null) {
+			kept.push(message);
+			prints.push(lastPrint);
+		}
+	}
 
-	const framed = core.length > 0 && fingerprint(core[core.length - 1] as CoreMessage) === null;
+	const framed = core.length > 0 && lastPrint === null;
 	let { conversation } = plan(key, systemHash, kept, prints, framed);
 	// A run still waiting on calls this transcript has already answered was passed over above (its history no longer
 	// matches), so it can never take those results; it is closed instead of staying parked until eviction (CTX-4).
@@ -298,10 +306,9 @@ async function runStep(
 			active.retire(finished);
 		};
 		step.settle = (finished) => settleMetrics(active, finished.usageComplete);
-		const declared = new Set(tools.map((tool) => tool.name));
 		step.onFinish = ({ stop, toolCallIds, toolNames }) => {
 			active.busy = false;
-			if (stop === "toolUse" && toolNames.some((name) => !declared.has(name))) {
+			if (stop === "toolUse" && toolNames.some((name) => !step.declaredTools.has(name))) {
 				// Copilot answers a call to a tool it was never given ("does not exist") and its run goes on without
 				// PanCode, while PanCode's loop may still run that name (a gateway capability called directly). The two
 				// transcripts have diverged, so delivering PanCode's result would leave both sides waiting on each other.
