@@ -764,13 +764,12 @@ export function createEngineFloor(
 		if (text !== null) return text;
 		const command = commands[0] ?? "";
 		for (const candidate of commands) {
-			const executable = yoloFloorExecutableHit(candidate);
-			if (executable !== null) return floorMatch(executable);
-			const deleted = yoloFloorDeleteHit(candidate, callCwd, cwd, memo);
-			if (deleted !== null) return floorMatch(deleted);
 			// Relative deletes resolve from the call's directory and every cd landing, whatever separates them (row 261).
-			const git = workspaceGitHit(candidate, callCwd, memo);
-			if (git !== null) return floorMatch(git);
+			const hit =
+				yoloFloorExecutableHit(candidate) ??
+				yoloFloorDeleteHit(candidate, callCwd, cwd, memo) ??
+				workspaceGitHit(candidate, callCwd, memo);
+			if (hit !== null) return floorMatch(hit);
 		}
 		if (invokesTrustMutation(command, rawText)) {
 			return floorMatch(TRUST_AUTHORITY_FLOOR_HIT);
