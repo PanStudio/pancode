@@ -41,7 +41,7 @@ export function heredocDataOutputs(
 	tokens: ReadonlyArray<ShellToken>,
 	operatorIndex: number,
 	dataMode?: HeredocDataMode,
-	rejectIncomingPipe = false,
+	strictUnquoted = false,
 ): string[] | null {
 	const separator = (token: ShellToken | undefined): boolean =>
 		token?.operator === true && COMMAND_SEPARATORS.has(token.value);
@@ -61,7 +61,7 @@ export function heredocDataOutputs(
 		return [];
 	if (dataMode === "stdin-only") return null;
 	if (tokens[end]?.value === "|") return null;
-	if (rejectIncomingPipe) {
+	if (strictUnquoted) {
 		let prev = start - 1;
 		while (prev >= 0 && tokens[prev]?.operator && tokens[prev]?.value === ";") prev -= 1;
 		if (
@@ -74,7 +74,10 @@ export function heredocDataOutputs(
 	const argv = shellCommandArguments(segment);
 	const commandIndex = commandTokenIndex(argv);
 	if (commandIndex === null) return null;
-	const consumer = basenameToken(argv[commandIndex]);
+	const executable = argv[commandIndex];
+	// An unquoted exemption is for a known copier, never an arbitrary `./cat` or `./tee` executable.
+	if (strictUnquoted && executable?.includes("/")) return null;
+	const consumer = basenameToken(executable);
 	if (!HEREDOC_DATA_CONSUMERS.has(consumer)) return null;
 	let stdout: string | null = null;
 	const otherWrites: string[] = [];
@@ -122,24 +125,6 @@ export function withoutHeredocBodies(command: string, keepSubstitutions = false)
 	return removeHeredocBodies(command, keepSubstitutions).text;
 }
 
-/** True when the simple command owning `<<` at `operatorIndex` spells its command word with a `/`. */
-function hasPathSpelledHeredocCommand(tokens: ReadonlyArray<ShellToken>, operatorIndex: number): boolean {
-	const separator = (token: ShellToken | undefined): boolean =>
-		token?.operator === true && COMMAND_SEPARATORS.has(token.value);
-	let start = operatorIndex;
-	while (start > 0 && !separator(tokens[start - 1])) start -= 1;
-	let end = operatorIndex;
-	while (end < tokens.length && !separator(tokens[end])) end += 1;
-	const argv = shellCommandArguments(tokens.slice(start, end));
-	const commandIndex = commandTokenIndex(argv);
-	return commandIndex === null || (argv[commandIndex] ?? "").includes("/");
-}
-
-/** True when an unquoted here-document body can neither execute commands nor mutate shell variables or splice lines. */
-function isInertUnquotedHeredocBody(body: string): boolean {
-	return !/\$\(|`|\\\r?\n|\$\{(?![A-Za-z_]\w*\})/u.test(body);
-}
-
 /**
  * {@link withoutHeredocBodies}, with the files its here-documents are copied
  * into as data ({@link heredocDataOutputs}), or null when any one is not.
@@ -165,8 +150,7 @@ export function removeHeredocBodies(
 			(token, index) => index > first && token.operator && token.value === ";" && text[token.start] === "\n",
 		);
 		const lineEndOffset = lineEnd === -1 ? text.length : (tokens[lineEnd]?.start ?? text.length);
-		const headLine = text.slice(0, lineEndOffset);
-		const headHasContinuation = /\\\r?\n/u.test(headLine);
+		const allowUnquotedHere = allowInertUnquoted && !/\\\r?\n/u.test(text.slice(0, lineEndOffset));
 		const docs: Array<{ start: number; end: number; word: string; stripTabs: boolean; quoted: boolean }> = [];
 		for (let index = first; index < (lineEnd === -1 ? tokens.length : lineEnd); index += 1) {
 			const operator = tokens[index];
@@ -179,16 +163,13 @@ export function removeHeredocBodies(
 			}
 			// `<<` with no word is a syntax error: bash runs nothing, so leave it as written.
 			if (word === undefined || word.operator) return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
-			const rawWord = text.slice(word.start, word.end);
 			const plainUnquoted =
-				allowInertUnquoted &&
+				allowUnquotedHere &&
 				!word.quoted &&
-				!headHasContinuation &&
-				(stripTabs && text[word.start] === "-" ? /^-[A-Za-z_][\w-]*$/u : /^[A-Za-z_][\w-]*$/u).test(rawWord);
-			const rawOutputs = word.quoted || plainUnquoted ? heredocDataOutputs(tokens, index, dataMode, plainUnquoted) : null;
-			// Unquoted data sinks must name bare commands (never `./cat <<EOF >/dev/null` or `./tee`).
-			const outputs =
-				rawOutputs !== null && plainUnquoted && hasPathSpelledHeredocCommand(tokens, index) ? null : rawOutputs;
+				(stripTabs && text[word.start] === "-" ? /^-[A-Za-z_][\w-]*$/u : /^[A-Za-z_][\w-]*$/u).test(
+					text.slice(word.start, word.end),
+				);
+			const outputs = word.quoted || plainUnquoted ? heredocDataOutputs(tokens, index, dataMode, plainUnquoted) : null;
 			// One physical line can introduce several bodies. If one is unknown,
 			// none of that line's bodies may be dropped from the data projection.
 			if (dataMode !== undefined && outputs === null) return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
@@ -230,7 +211,8 @@ export function removeHeredocBodies(
 				bodyEnd = cursor;
 			}
 			const body = text.slice(start, bodyEnd);
-			if (!doc.quoted && (!closed || !isInertUnquotedHeredocBody(body))) {
+			// Unquoted data may interpolate names, but must not run code, assign variables, or splice delimiter lines.
+			if (!doc.quoted && (!closed || /\$\(|`|\\\r?\n|\$\{(?![A-Za-z_]\w*\})/u.test(body))) {
 				if (dataMode !== undefined) return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
 				dataOutputs = null;
 			}
