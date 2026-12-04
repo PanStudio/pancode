@@ -525,13 +525,8 @@ export function reconcileSnapshot(snapshot: ContextSnapshot, usage: Usage): Cont
 	const exactInput = (usage.input || 0) + (usage.cacheRead || 0) + (usage.cacheWrite || 0);
 	const exactOutput = usage.output || 0;
 
-	if (exactInput <= 0) {
-		const updatedCategories = {
-			...snapshot.categories,
-			streaming: exactOutput,
-		};
+	const applyWindowSlack = (categories: ContextSnapshot["categories"], used: number): void => {
 		const window = snapshot.effectiveContextWindow;
-		const used = snapshotInputTokens(snapshot) + exactOutput;
 		let reserve = snapshot.categories.reserve;
 		let free = 0;
 		if (window > 0) {
@@ -539,8 +534,16 @@ export function reconcileSnapshot(snapshot: ContextSnapshot, usage: Usage): Cont
 			reserve = Math.min(reserve, remaining);
 			free = Math.max(0, window - used - reserve);
 		}
-		updatedCategories.reserve = reserve;
-		updatedCategories.free = free;
+		categories.reserve = reserve;
+		categories.free = free;
+	};
+
+	if (exactInput <= 0) {
+		const updatedCategories = {
+			...snapshot.categories,
+			streaming: exactOutput,
+		};
+		applyWindowSlack(updatedCategories, snapshotInputTokens(snapshot) + exactOutput);
 		return {
 			...snapshot,
 			categories: updatedCategories,
@@ -581,17 +584,7 @@ export function reconcileSnapshot(snapshot: ContextSnapshot, usage: Usage): Cont
 		streaming: exactOutput,
 	};
 
-	const window = snapshot.effectiveContextWindow;
-	const used = exactInput + exactOutput;
-	let reserve = snapshot.categories.reserve;
-	let free = 0;
-	if (window > 0) {
-		const remaining = Math.max(0, window - used);
-		reserve = Math.min(reserve, remaining);
-		free = Math.max(0, window - used - reserve);
-	}
-	updatedCategories.reserve = reserve;
-	updatedCategories.free = free;
+	applyWindowSlack(updatedCategories, exactInput + exactOutput);
 
 	const splitsSources = keys.reduce(
 		(acc, k) => {
