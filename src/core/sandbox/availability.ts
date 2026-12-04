@@ -80,16 +80,18 @@ export function untrustedBwrapReason(candidate: string, uid: number = process.ge
 	return null;
 }
 
-function pathCandidates(name: string, defaults: readonly string[], env: NodeJS.ProcessEnv): Set<string> {
+function pathCandidates(name: string, defaults: readonly string[], env: NodeJS.ProcessEnv): string[] {
 	const dirs = (env.PATH ?? "").split(path.delimiter).filter((dir) => dir.length > 0 && path.isAbsolute(dir));
-	return new Set([...defaults, ...dirs.map((dir) => path.join(dir, name))]);
+	return [...defaults, ...dirs.map((dir) => path.join(dir, name))];
 }
 
 /** The first trusted bwrap, /usr/bin/bwrap before PATH order, or why none was taken. */
 function findBwrap(env: NodeJS.ProcessEnv): { path: string } | { skipped: string[] } {
 	const skipped: string[] = [];
+	const seen = new Set<string>();
 	for (const candidate of pathCandidates("bwrap", [DEFAULT_BWRAP_PATH], env)) {
-		if (!executable(candidate)) continue;
+		if (seen.has(candidate) || !executable(candidate)) continue;
+		seen.add(candidate);
 		const untrusted = untrustedBwrapReason(candidate);
 		if (untrusted === null) {
 			// Return the verified real path so a symlink in a writable PATH directory cannot be swapped before launch.
@@ -107,9 +109,12 @@ function findBwrap(env: NodeJS.ProcessEnv): { path: string } | { skipped: string
 export function pdeathsigHelperPath(): string | null {
 	if (process.platform !== "linux") return null;
 	if (cachedPdeathsigHelper !== undefined) return cachedPdeathsigHelper;
+	const seen = new Set<string>();
 	let resolved: string | null = null;
 	for (const candidate of pathCandidates("setpriv", ["/usr/bin/setpriv", "/bin/setpriv"], process.env)) {
-		if (!executable(candidate) || untrustedBwrapReason(candidate) !== null) continue;
+		if (seen.has(candidate) || !executable(candidate)) continue;
+		seen.add(candidate);
+		if (untrustedBwrapReason(candidate) !== null) continue;
 		let real: string;
 		try {
 			real = realpathSync(candidate);

@@ -167,12 +167,12 @@ function formatModelRoles(roles: readonly ConfiguredModelRole[]): string {
 }
 
 /** Passive row for an ACP agent connection (Antigravity); never launches agy, which unpacks ~1 GB. */
-function acpAgentConnectionFinding(
+async function acpAgentConnectionFinding(
 	settings: Readonly<PancodeSettings>,
 	connection: ConnectionDescriptor,
 	active: boolean,
 	snapshot: { models: ReadonlyArray<string>; observedAt: string } | null,
-): DoctorFinding {
+): Promise<DoctorFinding> {
 	const name = `connection ${connection.id}`;
 	const failed = (detail: string): DoctorFinding => inactiveFinding(name, active, detail);
 	const agent = delegationAgentFor(settings, connection.id);
@@ -369,7 +369,6 @@ export async function runDoctorModelChecks(
 	// Kept per connection so each bound System One engine and the compaction-window check reuse the sweep.
 	const observations = new Map<string, DoctorProbeObservation | null>();
 	const snapshots = new Map<string, ConnectionModelSnapshot | null>();
-	const cacheDir = resolvePancodeDirs().cache;
 	const auth = openAuthStorage();
 	const results = await Promise.all(
 		settings.connections.map(async (connection): Promise<DoctorFinding[]> => {
@@ -448,7 +447,7 @@ export async function runDoctorModelChecks(
 			// The project's URL gets no request until the variable it named is set, the passive check included.
 			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(auth, connection, runtime);
 			observations.set(connection.id, observation);
-			const snapshot = readConnectionModelSnapshot(connection, { cacheDir });
+			const snapshot = readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache });
 			snapshots.set(connection.id, snapshot);
 			const where = connection.url ?? `${runtime.displayName} provider endpoint`;
 			const unmediatedDetail = runtimeEnforcement(runtime).perCallMediation
@@ -462,7 +461,7 @@ export async function runDoctorModelChecks(
 						: " PanCode does not gate this CLI's tool calls; write workers require trustedUnmediated: true.";
 			const connectionFinding: DoctorFinding =
 				runtime.kind === "acp"
-					? acpAgentConnectionFinding(settings, connection, active, snapshot)
+					? await acpAgentConnectionFinding(settings, connection, active, snapshot)
 					: projectKeyUnset !== null
 						? inactiveFinding(
 								name,

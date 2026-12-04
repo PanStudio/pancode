@@ -131,12 +131,14 @@ export function isUninitializedHome(dirs: ReturnType<typeof resolvePancodeDirs> 
 
 function formatLastBackgroundUpdate(
 	last: ReturnType<typeof readDeferredResult> | ReturnType<typeof readLastBackgroundUpdate>,
+	includeLog: boolean,
 ): string {
 	if (!last) return "";
+	const at = new Date(last.at).toISOString();
 	const outcome = last.ok
 		? `ok v${last.from} -> v${last.to}`
-		: `failed v${last.to}: ${last.detail}${"log" in last && last.log ? `; log ${last.log}` : ""}`;
-	return `; last background update ${new Date(last.at).toISOString()}: ${outcome}`;
+		: `failed v${last.to}: ${last.detail}${includeLog && "log" in last && last.log ? `; log ${last.log}` : ""}`;
+	return `; last background update ${at}: ${outcome}`;
 }
 
 /** Install method row: package-manager deferred update status, or managed installer Node/prefix checks. */
@@ -177,6 +179,7 @@ function installMethodFinding(installation: Installation): DoctorFinding {
 						: null;
 		const pending = readDeferredResult(deferredResultPath(installation, cache));
 		const last = pending?.deferred ? null : (pending ?? readLastBackgroundUpdate(installation, cache));
+		const lastText = formatLastBackgroundUpdate(last, true);
 		const wait = readDeferredWait(installation, cache, readPancodeVersion());
 		const waitText = wait
 			? `; update to v${wait.to} waiting for ${wait.detail} since ${new Date(wait.at).toISOString()}`
@@ -185,7 +188,7 @@ function installMethodFinding(installation: Installation): DoctorFinding {
 			ok: true,
 			...((last && !last.ok) || wait ? { level: "warn" as const } : {}),
 			name: "install method",
-			detail: `${installation.kind} (${installation.root}; ${describeTracking(installation)}; update after exit ${off ? `off (${off})` : "on"}${formatLastBackgroundUpdate(last)}${waitText})`,
+			detail: `${installation.kind} (${installation.root}; ${describeTracking(installation)}; update after exit ${off ? `off (${off})` : "on"}${lastText}${waitText})`,
 		};
 	}
 	const stale = record.current !== installation.prefix ? `; the launcher now runs ${record.current}` : "";
@@ -196,15 +199,11 @@ function installMethodFinding(installation: Installation): DoctorFinding {
 		ok: true,
 		...(stale || foreignNode || (last && !last.ok) ? { level: "warn" as const } : {}),
 		name: "install method",
-		detail: `installer (prefix ${installation.prefix ?? installation.root}; runtime Node v${record.nodeVersion} ${record.nodeBuild} at ${record.node}${stale}${foreignNode}${tracking}${formatLastBackgroundUpdate(last)})`,
+		detail: `installer (prefix ${installation.prefix ?? installation.root}; runtime Node v${record.nodeVersion} ${record.nodeBuild} at ${record.node}${stale}${foreignNode}${tracking}${formatLastBackgroundUpdate(last, false)})`,
 	};
 }
 
 export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
-	const dirs = resolvePancodeDirs();
-	const config = dirs.config;
-	const settings = join(config, "settings.yaml");
-	const creds = join(config, "credentials.yaml");
 	let repairFailure: string | null = null;
 	let settingsRepair: SettingsRepairResult | null = null;
 	let settingsTightenedFrom: number | null = null;
@@ -213,12 +212,13 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	const rootsTightened: string[] = [];
 	const rootsRestored = new Set<string>();
 	let initReport: ReturnType<typeof initializePancodeHome> | null = null;
-	const dirsBefore = options.fix
+	const preFixRoots = options.fix ? resolvePancodeDirs() : null;
+	const dirsBefore = preFixRoots
 		? {
-				config: existsSync(dirs.config),
-				data: existsSync(dirs.data),
-				state: existsSync(dirs.state),
-				cache: existsSync(dirs.cache),
+				config: existsSync(preFixRoots.config),
+				data: existsSync(preFixRoots.data),
+				state: existsSync(preFixRoots.state),
+				cache: existsSync(preFixRoots.cache),
 			}
 		: null;
 	const stateBefore = options.fix ? readStateInfoResult().info : null;
@@ -226,8 +226,9 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	if (options.fix) {
 		// Record repair failures and continue so the diagnostic rows below still print.
 		try {
-			if (process.platform !== "win32" && pancodeDirLayoutProblems(dirs).length === 0) {
-				for (const path of Object.values(dirs)) {
+			const roots = preFixRoots ?? resolvePancodeDirs();
+			if (process.platform !== "win32" && pancodeDirLayoutProblems(roots).length === 0) {
+				for (const path of Object.values(roots)) {
 					if (!existsSync(path)) continue;
 					const stat = statSync(path);
 					if (stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o700) !== 0o700) {
@@ -238,9 +239,9 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 			}
 			initReport = initializePancodeHome();
 			// After init, so a root it just stamped as PanCode's passes the same test reset uses.
-			if (process.platform !== "win32" && pancodeDirLayoutProblems(dirs).length === 0) {
+			if (process.platform !== "win32" && pancodeDirLayoutProblems(roots).length === 0) {
 				for (const role of PRIVATE_ROOT_ROLES) {
-					const path = dirs[role];
+					const path = roots[role];
 					if (!existsSync(path) || removablePancodeRootProblem(role, path) !== null) continue;
 					const stat = statSync(path);
 					if (stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o077) !== 0) {
@@ -250,34 +251,36 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 				}
 			}
 			settingsRepair = repairSettingsCoercions();
-			if (process.platform !== "win32" && existsSync(settings)) {
-				const mode = statSync(settings).mode & 0o777;
+			const settingsPath = join(resolvePancodeDirs().config, "settings.yaml");
+			if (process.platform !== "win32" && existsSync(settingsPath)) {
+				const mode = statSync(settingsPath).mode & 0o777;
 				if (isWiderThanOwnerOnly(mode)) {
-					chmodSync(settings, 0o600);
+					chmodSync(settingsPath, 0o600);
 					settingsTightenedFrom = mode;
 				}
 			}
-			if (existsSync(creds)) {
+			const credentialsPath = join(resolvePancodeDirs().config, "credentials.yaml");
+			if (existsSync(credentialsPath)) {
 				if (process.platform !== "win32") {
-					const beforeMode = statSync(creds).mode & 0o777;
+					const beforeMode = statSync(credentialsPath).mode & 0o777;
 					if (beforeMode !== 0o600) {
-						chmodSync(creds, 0o600);
+						chmodSync(credentialsPath, 0o600);
 						credentialsTightenedFrom = beforeMode;
 					}
 				} else {
-					chmodSync(creds, 0o600);
+					chmodSync(credentialsPath, 0o600);
 				}
-				const before = process.platform === "win32" ? readWindowsAcl(creds) : null;
+				const before = process.platform === "win32" ? readWindowsAcl(credentialsPath) : null;
 				// Tighten the directory first so later temp-file writes start owner-only too.
-				const credentialsDir = dirname(creds);
+				const credentialsDir = dirname(credentialsPath);
 				const dirFailure = applyOwnerOnlyAcl(credentialsDir, {}, { directory: true });
 				if (dirFailure !== null) throw new Error(`could not make ${credentialsDir} owner-only: ${dirFailure}`);
-				const aclFailure = applyOwnerOnlyAcl(creds);
-				if (aclFailure !== null) throw new Error(`could not make ${creds} owner-only: ${aclFailure}`);
+				const aclFailure = applyOwnerOnlyAcl(credentialsPath);
+				if (aclFailure !== null) throw new Error(`could not make ${credentialsPath} owner-only: ${aclFailure}`);
 				if (before !== null && "dacl" in before)
 					credentialsAclRemoved = extraAclPrincipals(before.dacl, currentWindowsAccount()).map(aclPrincipalName);
 			}
-			memoryRepair = repairMemoryStore(dirs.data);
+			memoryRepair = repairMemoryStore(resolvePancodeDirs().data);
 		} catch (error) {
 			repairFailure = error instanceof Error ? error.message : String(error);
 		}
@@ -310,6 +313,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 		detail: engineReady ? "ready" : "missing required packages",
 	});
 
+	// Re-resolve after repair because initializePancodeHome() can redirect read-only nested agent roots.
+	const dirs = resolvePancodeDirs();
 	const layoutProblems = pancodeDirLayoutProblems(dirs);
 	findings.push({
 		ok: layoutProblems.length === 0,
@@ -319,6 +324,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 				? "config, data, state, and cache roots are absolute, distinct, and non-nesting"
 				: `${layoutProblems.join("; ")}. Set four absolute, distinct, non-nesting PANCODE_*_DIR paths before reset or uninstall`,
 	});
+	const config = dirs.config;
 	if (!options.fix && isUninitializedHome(dirs)) {
 		// An untouched home is waiting for setup, not damaged: emit one row instead of seven failures.
 		findings.push({
@@ -339,12 +345,15 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	}
 	for (const role of PRIVATE_ROOT_ROLES) {
 		const notOwned =
-			layoutProblems.length > 0 ? "a root layout problem reported above" : removablePancodeRootProblem(role, dirs[role]);
+			pancodeDirLayoutProblems(dirs).length > 0
+				? "a root layout problem reported above"
+				: removablePancodeRootProblem(role, dirs[role]);
 		const finding = privateRootFinding(`${role} dir`, dirs[role], rootsTightened, notOwned);
 		if (finding) findings.push(finding);
 	}
 
 	// Validate via the loader's own reader so doctor matches what startup would refuse.
+	const settings = join(config, "settings.yaml");
 	if (!existsSync(settings)) {
 		findings.push({
 			ok: false,
@@ -410,6 +419,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	}
 
 	// Single "credentials" row covers every state so external assertions have one stable row name.
+	const creds = join(config, "credentials.yaml");
 	if (credentialsAbsent(creds)) {
 		findings.push({
 			ok: true,

@@ -6,7 +6,6 @@ import type { DoctorFinding } from "../doctor.js";
 import type { DoctorProbeObservation } from "./connections.js";
 
 type LayeredSettings = ReturnType<typeof readLayeredSettings>["settings"];
-type SystemOneEngineConfig = NonNullable<LayeredSettings["systemOne"]["engines"][string]>;
 
 /** Report System One route bindings and passive server checks; never asks a decision. */
 export async function systemOneFindings(
@@ -17,11 +16,11 @@ export async function systemOneFindings(
 	// Read layered settings so a trusted project file's bindings match what a session sees.
 	const layered = readLayeredSettings(process.cwd()).settings;
 	const { effectiveSystemOne, resolveChoice, routeNames } = await import("../../system-one/selection.js");
+	const settings = effectiveSystemOne(layered);
+	const profiles = await import("../../system-one/profiles.js");
 	const name = "system one (experimental)";
 	const routes = routeNames(layered.systemOne.use);
 	if (routes.length === 0) return [{ ok: true, level: "info", name, detail: "off" }];
-	const settings = effectiveSystemOne(layered);
-	const profiles = await import("../../system-one/profiles.js");
 	const findings: DoctorFinding[] = [];
 	for (const route of routes) {
 		const resolved = resolveChoice(layered, route);
@@ -41,10 +40,8 @@ export async function systemOneFindings(
 				`${resolved.name} (${engine.kind}) → ${engine.connection}/${engine.model ?? "connection default"}` +
 				(unverified ? `; connection ${engine.connection} is not verified, so consult may give no answer` : ""),
 		});
-		if (engine.kind === "systemone") {
-			const row = await systemOneEngineFinding(settings, resolved.name, engine, runtimes, observations, profiles);
-			if (row !== null) findings.push(row);
-		}
+		const row = await systemOneEngineFinding(settings, resolved.name, runtimes, observations, profiles);
+		if (row !== null) findings.push(row);
 	}
 	return findings;
 }
@@ -53,11 +50,12 @@ export async function systemOneFindings(
 async function systemOneEngineFinding(
 	settings: Readonly<LayeredSettings>,
 	name: string,
-	engine: SystemOneEngineConfig,
 	runtimes: { get(id: string): RuntimeDescriptor | null },
 	observations: ReadonlyMap<string, DoctorProbeObservation | null>,
 	profiles: typeof import("../../system-one/profiles.js"),
 ): Promise<DoctorFinding | null> {
+	const engine = Object.hasOwn(settings.systemOne.engines, name) ? settings.systemOne.engines[name] : undefined;
+	if (engine === undefined || engine.kind !== "systemone") return null;
 	const connection = settings.connections.find((entry) => entry.id === engine.connection);
 	const runtime = connection === undefined ? null : runtimes.get(connection.runtime);
 	if (connection === undefined || runtime === null || runtime.decide === undefined) return null;

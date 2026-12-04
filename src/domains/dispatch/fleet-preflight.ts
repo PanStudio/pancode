@@ -176,14 +176,13 @@ export function readFleetPreflightRecords(): FleetPreflightRecord[] {
  * closed on a node that has no stored passing record.
  */
 export function recordFleetPreflight(records: ReadonlyArray<FleetPreflightRecord>): void {
-	const path = storePath();
-	withStateFileLockSync(path, () => {
+	withStateFileLockSync(storePath(), () => {
 		const merged = new Map<string, FleetPreflightRecord>();
 		for (const record of [...readFleetPreflightRecords(), ...records]) {
 			merged.set(`${record.nodeId}\0${record.projectRoot}`, record);
 		}
 		const file: FleetPreflightStoreFile = { version: 6, records: [...merged.values()] };
-		safeResourceWrite(path, JSON.stringify(file, null, 2), { mode: 0o600 });
+		safeResourceWrite(storePath(), JSON.stringify(file, null, 2), { mode: 0o600 });
 	});
 }
 
@@ -231,10 +230,9 @@ export function fleetPreflightVerdict(
 		return deny(
 			`node '${node.id}' preflight predates this build's worker spec versions (${WORKER_SPEC_VERSIONS.join(", ")}); run 'pancode doctor --fix'`,
 		);
-	const localVersion = readPancodeVersion();
-	if (record.localVersion !== localVersion)
+	if (record.localVersion !== readPancodeVersion())
 		return deny(
-			`node '${node.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${localVersion}); run 'pancode fleet nodes setup ${node.id} --yes'`,
+			`node '${node.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${readPancodeVersion()}); run 'pancode fleet nodes setup ${node.id} --yes'`,
 		);
 	if (
 		isDevVersion(record.localVersion) &&
@@ -363,7 +361,8 @@ function pancodeEntryCliBase(node: SshNodeEndpoint): string | null {
  * mirrors the local xdg resolution's Linux default; per-node PANCODE_* dir
  * overrides are not visible over this channel and are unsupported.
  */
-function buildPreflightScript(node: SshNodeEndpoint, cliBase: string | null, projectRoot: string): string {
+function buildPreflightScript(node: SshNodeEndpoint, projectRoot: string): string {
+	const cliBase = pancodeEntryCliBase(node);
 	const versionCommand = node.pancodeVersionCommand ?? (cliBase !== null ? `${cliBase} --version` : null);
 	// Builds older than these flags print their version line, which parses as unreported.
 	const cliProbes =
@@ -397,9 +396,10 @@ function buildPreflightScript(node: SshNodeEndpoint, cliBase: string | null, pro
 function parseNodeSandbox(lines: ReadonlyArray<string>, customEntry: boolean): FleetNodeSandbox {
 	const unreported = (reason: string): FleetNodeSandbox => ({ available: false, backend: null, reason, network: null });
 	if (customEntry) return unreported("a custom worker entry does not report its OS sandbox");
+	const raw = lineValue(lines, "sandbox=") ?? "";
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(lineValue(lines, "sandbox=") ?? "");
+		parsed = JSON.parse(raw);
 	} catch {
 		return unreported("the node's PanCode does not report its OS sandbox");
 	}
@@ -536,8 +536,6 @@ export async function runFleetNodePreflight(
 	const sshBinary = options?.sshBinary ?? "ssh";
 	const timeoutMs = options?.timeoutMs ?? 20_000;
 	const localVersion = readPancodeVersion();
-	const localSemver = parseSemver(localVersion);
-	const cliBase = pancodeEntryCliBase(node);
 	const checkedAt = (options?.now?.() ?? new Date()).toISOString();
 	const checks: FleetPreflightChecks = {
 		reachable: false,
@@ -567,11 +565,10 @@ export async function runFleetNodePreflight(
 		resources: null,
 		sandbox: null,
 	};
-	const result = await runCommandVector(
-		sshBinary,
-		buildSshArgs(node, buildPreflightScript(node, cliBase, projectRoot)),
-		{ timeoutMs, maxOutputBytes: 128_000 },
-	);
+	const result = await runCommandVector(sshBinary, buildSshArgs(node, buildPreflightScript(node, projectRoot)), {
+		timeoutMs,
+		maxOutputBytes: 128_000,
+	});
 	if (result.exitCode !== 0 || !result.stdout.split("\n").some((line) => line.trim() === PREFLIGHT_MARKER)) {
 		const stderr = result.stderr.trim().split("\n").slice(-1)[0] ?? "";
 		record.detail = `unreachable (ssh exit ${result.exitCode}${stderr.length > 0 ? `: ${stderr}` : ""})`;
@@ -590,7 +587,7 @@ export async function runFleetNodePreflight(
 		observedAt: checkedAt,
 	};
 	record.machine = machineFingerprintFromRaw((lineValue(lines, "machine=") ?? "").trim());
-	record.sandbox = parseNodeSandbox(lines, cliBase === null);
+	record.sandbox = parseNodeSandbox(lines, pancodeEntryCliBase(node) === null);
 	const notes: string[] = [];
 	if (record.machine !== null && record.machine === localMachineFingerprint())
 		notes.push("this node is the machine running this client, so its workers share local CPU, memory and models");
@@ -600,7 +597,7 @@ export async function runFleetNodePreflight(
 	if (pancodeValue !== "missing" && pancodeValue !== "unverified-entry") {
 		checks.pancodePresent = true;
 		record.remoteVersion = parseSemver(pancodeValue);
-		checks.versionMatch = record.remoteVersion !== null && record.remoteVersion === localSemver;
+		checks.versionMatch = record.remoteVersion !== null && record.remoteVersion === parseSemver(localVersion);
 		const reportedId = lineValue(lines, "build=") ?? "";
 		const buildMatch = pancodeValue.match(/unreleased · ([0-9a-f]{7,40})(-dirty)?\)/u);
 		record.remoteBuild = {
@@ -657,7 +654,7 @@ export async function runFleetNodePreflight(
 		);
 	else if (!packageMatch) {
 		failures.push(
-			`PanCode version mismatch (local ${localSemver ?? localVersion}, remote ${record.remoteVersion ?? "unknown"})`,
+			`PanCode version mismatch (local ${parseSemver(localVersion) ?? localVersion}, remote ${record.remoteVersion ?? "unknown"})`,
 		);
 	} else if (specMismatch !== null) failures.push(specMismatch);
 	else if (buildMismatch !== null) failures.push(buildMismatch);
