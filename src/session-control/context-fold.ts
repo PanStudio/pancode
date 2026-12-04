@@ -17,16 +17,12 @@ import { requestFits } from "../domains/context/budget/request-fit.js";
 import type { FoldCheckpoint } from "../domains/context/fold/contract.js";
 import { evictionPressure, overflowEvictionInputLimit } from "../domains/context/fold/pressure.js";
 import { withinRearmBand } from "../domains/context/working-set/checkpoint.js";
-import type { EvictionPlan, PolicyInput, WorkingSetPolicy } from "../domains/context/working-set/contract.js";
+import type { EvictionPlan, PolicyInput } from "../domains/context/working-set/contract.js";
 import { buildEvictionFields } from "../domains/context/working-set/engine.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import { isTurnStart, protectionCutoffIndex } from "../domains/context/working-set/horizon.js";
-import {
-	type FoldPlan,
-	planFold,
-	recencyBlockedEligibleUnits,
-	relaxedProtectLastSteps,
-} from "../domains/context/working-set/plan.js";
+import type { FoldPlan, FoldPlanInput } from "../domains/context/working-set/plan.js";
+import { planFold, recencyBlockedEligibleUnits, relaxedProtectLastSteps } from "../domains/context/working-set/plan.js";
 import { resolveWorkingSetPolicy } from "../domains/context/working-set/policies/index.js";
 import {
 	type ClassifyCall,
@@ -336,37 +332,26 @@ export function computeRetainedSuffixBudget(input: {
  */
 function retryWithTokenHorizon(params: {
 	folded: FoldPlan;
-	policy: WorkingSetPolicy | null;
-	supersededCandidates: ReadonlyArray<SupersededCandidate>;
-	policyInput: PolicyInput;
+	selection: FoldPlanInput;
+	checkpoint: EvictionStageInput;
 	entries: ReadonlyArray<SessionEntry>;
 	activeLeafTurnId: string | null;
-	session: SessionContract;
-	planner: TurnContextDeps["planEviction"];
 	port: Pick<
 		ContextFoldPort,
 		"liveContextEstimate" | "projectedOverflowTokens" | "reconciledHistoryTokens" | "evictionAnchor"
 	>;
-	agentRuntime: AgentRuntime;
-	estimate: LiveContextEstimate;
-	pendingUserText: string | undefined;
 	effectiveWindow: number;
-	compactionWindow: number;
-	compactionThreshold: number;
-	requiredFit: boolean;
 	yieldLimit: number | undefined;
-	triggerFraction: (tokens: number) => number;
-	shouldCompact: (tokens: number) => ContextCompactionVerdict;
 }): {
 	folded: FoldPlan;
 	recencyBlocked: boolean;
 	relaxedInsufficient: EvictionPlan | null;
 	relaxedMissedYield: boolean;
 } {
-	const { folded, policy, supersededCandidates, policyInput, entries, activeLeafTurnId, session, planner, port } =
-		params;
-	const { agentRuntime, estimate, pendingUserText, effectiveWindow, compactionWindow, compactionThreshold } = params;
-	const { requiredFit, yieldLimit } = params;
+	const { folded, selection, checkpoint, entries, activeLeafTurnId, port, effectiveWindow, yieldLimit } = params;
+	const { policy, input: policyInput } = selection;
+	const { agentRuntime, estimate, pendingUserText, session, compactionWindow, compactionThreshold, requiredFit } =
+		checkpoint;
 	const replayTokens = (plan: EvictionPlan): number => {
 		// A synthetic leaf can make an eviction look visible on a branch where the actual append would not be.
 		const pendingEntry: SessionEntry = {
@@ -407,7 +392,7 @@ function retryWithTokenHorizon(params: {
 	const satisfiesCheckpoint = (tokensAfter: number): boolean =>
 		requiredFit
 			? requestFits(tokensAfter, resolveFitOutputReserve(agentRuntime, tokensAfter), effectiveWindow)
-			: !params.shouldCompact(tokensAfter).shouldCompact;
+			: !checkpoint.shouldCompact(tokensAfter).shouldCompact;
 	// If S0 alone clears the checkpoint on its post-commit count (projected replay plus any carried anchor),
 	// S1 had no pressure left to act on (not recency-blocked).
 	if (folded.plan !== null && (yieldLimit === undefined || folded.plan.tokensAfter <= yieldLimit)) {
@@ -416,10 +401,7 @@ function retryWithTokenHorizon(params: {
 		}
 	}
 	const s0Excluded = folded.plan !== null ? new Set(folded.plan.items.map((item) => item.ref.entry)) : undefined;
-	const pinRecalledTwice =
-		policy !== null &&
-		"pinRecalledTwice" in policy &&
-		(policy as { pinRecalledTwice?: unknown }).pinRecalledTwice === true;
+	const pinRecalledTwice = policy !== null && "pinRecalledTwice" in policy && policy.pinRecalledTwice === true;
 	const recencyBlocked = recencyBlockedEligibleUnits(policyInput, pinRecalledTwice, s0Excluded);
 	// Only composed structural policies enforce all absolute protection predicates on newly exposed steps.
 	if (!recencyBlocked || !(effectiveWindow > 0) || policy === null || policy.id === "age-horizon") {
@@ -433,19 +415,14 @@ function retryWithTokenHorizon(params: {
 		compactionThreshold,
 		ceilingTokens: compactionWindow,
 		fitOutputReserve: resolveFitOutputReserve(agentRuntime, estimate.tokens),
-		triggerTokens: Math.floor(params.triggerFraction(estimate.tokens) * compactionWindow),
+		triggerTokens: Math.floor(checkpoint.triggerFraction(estimate.tokens) * compactionWindow),
 		activeEntries: active,
 	});
 	const relaxedSteps = relaxedProtectLastSteps(policyInput, keepRecentTokens);
 	if (relaxedSteps === null) return { folded, recencyBlocked, relaxedInsufficient: null, relaxedMissedYield: false };
 	const relaxed = planFold({
-		policy,
-		superseded: supersededCandidates,
-		input: {
-			...policyInput,
-			settings: { ...policyInput.settings, protectLastSteps: relaxedSteps },
-		},
-		...(planner !== undefined ? { planner } : {}),
+		...selection,
+		input: { ...policyInput, settings: { ...policyInput.settings, protectLastSteps: relaxedSteps } },
 	});
 	if (relaxed.plan !== null && relaxed.structural) {
 		const postTokens = Math.max(relaxed.plan.tokensAfter, projectedTokens(relaxed.plan));
@@ -772,33 +749,23 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			});
 			visibleEntries = policyInput.entries;
 			const supersededCandidates = input.superseded ? supersededIn(entries, policyInput.view, input.classify) : [];
-			folded = planFold({
+			const selection: FoldPlanInput = {
 				policy,
 				superseded: supersededCandidates,
 				input: policyInput,
 				...(deps.planEviction !== undefined ? { planner: deps.planEviction } : {}),
-			});
+			};
+			folded = planFold(selection);
 			if (structural && !folded.structural) {
 				const retried = retryWithTokenHorizon({
 					folded,
-					policy,
-					supersededCandidates,
-					policyInput,
+					selection,
+					checkpoint: input,
 					entries,
 					activeLeafTurnId: state.lastTurnId,
-					session,
-					planner: deps.planEviction,
 					port,
-					agentRuntime,
-					estimate,
-					pendingUserText,
 					effectiveWindow,
-					compactionWindow,
-					compactionThreshold,
-					requiredFit,
 					yieldLimit,
-					triggerFraction: input.triggerFraction,
-					shouldCompact: input.shouldCompact,
 				});
 				folded = retried.folded;
 				recencyBlocked = retried.recencyBlocked;
