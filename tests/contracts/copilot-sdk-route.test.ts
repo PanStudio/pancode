@@ -1651,14 +1651,15 @@ test("the provider dump records each request PanCode hands the Copilot runtime (
 	strictEqual(results[0]?.[0]?.textResultForLlm, "file body");
 });
 
-test("a main session sends the pinned layer as a static cached block and the session layer dynamic (row 335)", async () => {
+test("a main session sends the pinned layer as a static cached block and the session layer dynamic (row 335)", async (t) => {
+	listModelsForTest(t, { id: "claude-haiku-5.5" });
 	const pinned = "Pinned identity and tool contract.\n\n";
 	const systemPrompt = `${pinned}Session handbook for repo A.`;
 	const prefix = { chars: pinned.length, hash: createHash("sha256").update(pinned).digest("hex") };
 	const path = join(env.dir, "copilot-blocks-dump.jsonl");
 	process.env.PANCODE_PROVIDER_DUMP_PATH = path;
-	const main = (sessionId: string, pinnedPrefix: typeof prefix) =>
-		engineMainStreamSimple(model, normalizeContext({ systemPrompt, messages: [user("hello")] }), {
+	const main = (sessionId: string, pinnedPrefix: typeof prefix, target = model) =>
+		engineMainStreamSimple(target, normalizeContext({ systemPrompt, messages: [user("hello")] }), {
 			sessionId,
 			pancodePinnedPrefix: pinnedPrefix,
 		} as SimpleStreamOptions).result();
@@ -1672,19 +1673,34 @@ test("a main session sends the pinned layer as a static cached block and the ses
 				{ content: "Session handbook for repo A." },
 			],
 		});
+		// Claude models on Copilot SDK also mark the session block so folds and fresh same-repo runs reuse it.
+		strictEqual((await main("claude-blocks-session", prefix, { ...model, id: "claude-haiku-5.5" })).stopReason, "stop");
+		deepStrictEqual(fake().sessions.at(-1)?.config.systemMessage, {
+			mode: "replace",
+			content: systemPrompt,
+			contentBlocks: [
+				{ content: pinned, isStatic: true, cacheBreakpoint: true },
+				{ content: "Session handbook for repo A.", cacheBreakpoint: true },
+			],
+		});
 		// A prefix whose hash no longer matches the prompt's head sends the prompt as one block.
 		await main("stale-blocks-session", { ...prefix, hash: "0".repeat(64) });
 		deepStrictEqual(fake().sessions.at(-1)?.config.systemMessage, { mode: "replace", content: systemPrompt });
 	} finally {
 		delete process.env.PANCODE_PROVIDER_DUMP_PATH;
 		disposeCopilotConversations("blocks-session");
+		disposeCopilotConversations("claude-blocks-session");
 		disposeCopilotConversations("stale-blocks-session");
 	}
-	const [split] = await readDumpRows(path, 2);
+	const [split, claudeSplit] = await readDumpRows(path, 3);
 	// The dump names each block's size and marks, so a cache A/B can see what the runtime was offered.
 	deepStrictEqual(split?.payloads[0]?.systemMessageBlocks, [
 		{ chars: pinned.length, hash: prefix.hash, isStatic: true, cacheBreakpoint: true },
 		{ chars: "Session handbook for repo A.".length },
+	]);
+	deepStrictEqual(claudeSplit?.payloads[0]?.systemMessageBlocks, [
+		{ chars: pinned.length, hash: prefix.hash, isStatic: true, cacheBreakpoint: true },
+		{ chars: "Session handbook for repo A.".length, cacheBreakpoint: true },
 	]);
 });
 

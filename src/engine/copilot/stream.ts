@@ -241,6 +241,7 @@ async function runStep(
 	const systemBlocks = pinnedSystemBlocks(
 		systemPrompt,
 		(options as { pancodeCopilotPinnedPrefix?: PinnedPromptPrefix } | undefined)?.pancodeCopilotPinnedPrefix,
+		model.id,
 	);
 	const base = {
 		key,
