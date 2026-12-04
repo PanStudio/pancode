@@ -246,8 +246,7 @@ export class CommandOutputMask {
 			const settled = this.settledCut(block, spaceCut);
 			if (settled > 0) return settled;
 		}
-		const runCut = BLOCK_CHARS - RUN_KEEP_CHARS;
-		return runCut > 0 ? this.settledCut(block, runCut) : 0;
+		return this.settledCut(block, BLOCK_CHARS - RUN_KEEP_CHARS);
 	}
 
 	/**

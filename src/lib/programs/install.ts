@@ -374,8 +374,8 @@ function unpack(bytes: Buffer, download: PinnedProgramDownload): Map<string, Arc
 }
 
 /** The configured mirror, or null for upstream. */
-function toolchainMirror(env: NodeJS.ProcessEnv = process.env): string | null {
-	const value = env.PANCODE_PROGRAMS_MIRROR?.trim();
+function toolchainMirror(): string | null {
+	const value = process.env.PANCODE_PROGRAMS_MIRROR?.trim();
 	return value ? value : null;
 }
 

@@ -140,6 +140,6 @@ function resolveScratchRoots(
  * {@link scratchRootProblem}; the rest are the conventional temp trees, and
  * macOS adds its per-user temp tree.
  */
-function builtinScratchRoots(platform: NodeJS.Platform = process.platform): string[] {
-	return [tmpdir(), "/tmp", "/var/tmp", "/private/var/tmp", ...(platform === "darwin" ? ["/var/folders"] : [])];
+function builtinScratchRoots(): string[] {
+	return [tmpdir(), "/tmp", "/var/tmp", "/private/var/tmp", ...(process.platform === "darwin" ? ["/var/folders"] : [])];
 }

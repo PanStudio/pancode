@@ -228,7 +228,7 @@ export interface LiveSessionView {
 function viewLiveRecord(
 	record: LiveSessionRecord,
 	mtimeMs: number,
-	nowMs = Date.now(),
+	nowMs: number,
 	dir = liveSessionsDir(),
 ): LiveSessionView {
 	const atMs = Date.parse(record.at);
@@ -282,13 +282,16 @@ export function listLiveSessions(
 
 type OwnerOnThisHost = "alive" | "gone" | "foreign";
 
+export function hostOwnerState(owner: { host: string; pid: number; birth: string | null }): OwnerOnThisHost {
+	if (owner.host !== hostname()) return "foreign";
+	if (!processAlive(owner.pid)) return "gone";
+	if (owner.birth === null) return "alive";
+	const current = processBirthToken(owner.pid);
+	return current === null || current === owner.birth ? "alive" : "gone";
+}
+
 export function ownerOnThisHost(view: LiveSessionView): OwnerOnThisHost {
-	const { host, pid, birth } = view.record;
-	if (host !== hostname()) return "foreign";
-	if (!processAlive(pid)) return "gone";
-	if (birth === null) return "alive";
-	const current = processBirthToken(pid);
-	return current === null || current === birth ? "alive" : "gone";
+	return hostOwnerState(view.record);
 }
 
 /**

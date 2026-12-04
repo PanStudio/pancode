@@ -388,7 +388,7 @@ export function describeCallAction(
 	if (known === undefined && bounded === null) return null;
 	const verb = known?.verb ?? "calling";
 	if (bounded === null) return { verb };
-	return { verb, object: bounded.object, ...(bounded.truncated ? { truncated: true } : {}) };
+	return { verb, ...describedObject(bounded) };
 }
 
 /** A dispatch approval names the entire grant, not the four-item preview used for ordinary list arguments. */
@@ -405,7 +405,7 @@ function renderAllowedTargetValue(value: unknown): string | null {
 	}
 	// A list of strings in an allowlisted field (`git add` paths) decides the
 	// call as much as a single path does; `<array 1 item>` hid what gets staged.
-	if (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")) {
+	if (isStringList(value) && value.length > 0) {
 		const shown = value
 			.slice(0, TARGET_LIST_ITEMS_SHOWN)
 			.map((item) => renderAllowedTargetValue(item))

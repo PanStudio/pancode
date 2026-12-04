@@ -31,10 +31,9 @@ function pixelCellRows(
 	rgba: Uint8Array,
 	width: number,
 	height: number,
-	depth: ColorDepth,
+	depth: "truecolor" | "256",
 	background: Rgb = [0, 0, 0],
-): string[] | null {
-	if (depth !== "truecolor" && depth !== "256") return null;
+): string[] {
 	const pixel = (x: number, y: number): Rgb => {
 		if (y >= height) return background;
 		const at = (y * width + x) * 4;

@@ -8,6 +8,8 @@
  * and a pointer to the board. An entry is taken at most once. The host's per-inbox budget bounds what can wait.
  */
 
+import { isRecord } from "../../core/type-guards.js";
+
 /** Rendered bytes of the peer-data block one turn boundary carries, before the overflow line. */
 const PEER_DATA_BOUNDARY_MAX_BYTES = 2 * 1024;
 const ENTRY_ID = /^e[1-9][0-9]*$/;
@@ -25,10 +27,6 @@ export interface LedgerDelivery {
 	/** The sender's run, when a member posted it. */
 	run?: string;
 	text: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parseDelivery(value: unknown): LedgerDelivery | null {

@@ -28,6 +28,7 @@ import { isWorkerTelemetryContext } from "../../core/telemetry/context.js";
 import { MIDDLEWARE_HOOKS, PROTECTED_ARTIFACT_SOURCES } from "../../core/telemetry/session-vocabulary.js";
 import { isMcpToolName, mcpToolName, type ToolName } from "../../core/tool-names.js";
 import { snapshotTurnConstraints, type TurnConstraints } from "../../core/turn-constraints.js";
+import { isRecord } from "../../core/type-guards.js";
 import { RUN_ROLES, type RunRole } from "../../core/views/run-roles.js";
 import type { ResultContract } from "../../domains/agents/result-contract-types.js";
 import type { AgentProduct } from "../../domains/agents/spec.js";
@@ -331,12 +332,10 @@ interface WorkerTaskWorktree {
 }
 
 /** Current wire shape. Every document carries its concrete admitted budget and its sealed run limits. */
-type CurrentWorkerSpec = WorkerSpecFields & {
+export type WorkerSpec = WorkerSpecFields & {
 	specVersion: WorkerSpecVersion;
 	budget: WorkerBudget;
 };
-
-export type WorkerSpec = CurrentWorkerSpec;
 
 export interface WorkerPromptMessage {
 	id: string;
@@ -453,10 +452,10 @@ function validateModelRoute(spec: Record<string, unknown>): void {
 }
 
 function readRecord(value: unknown, source: string): Record<string, unknown> {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+	if (!isRecord(value)) {
 		throw new Error(`${source} must be an object`);
 	}
-	return value as Record<string, unknown>;
+	return value;
 }
 
 function readWorkerPromptMessages(value: unknown, source: string): void {
@@ -537,14 +536,13 @@ function validateProtectedModels(value: unknown): void {
  */
 function validateWireConnection(value: unknown, runtimeId: string, runtimeAliases: ReadonlyArray<string>): void {
 	const connection = readRecord(value, "WorkerSpec.connection");
-	const connectionId = readString(connection.id, "WorkerSpec.connection.id");
+	readString(connection.id, "WorkerSpec.connection.id");
 	const connectionRuntime = readString(connection.runtime, "WorkerSpec.connection.runtime");
 	if (connectionRuntime !== runtimeId && !runtimeAliases.includes(connectionRuntime)) {
 		throw new Error(
 			`WorkerSpec connection runtime mismatch: connection.runtime=${connectionRuntime} runtimeId=${runtimeId}. Set the connection's runtime to '${runtimeId}' in settings.yaml.`,
 		);
 	}
-	if (connectionId.length === 0) throw new Error("WorkerSpec.connection.id must be a non-empty string");
 	readOptionalString(connection, "url", "WorkerSpec.connection");
 	readOptionalString(connection, "defaultModel", "WorkerSpec.connection");
 	readOptionalStringArray(connection, "wireModels", "WorkerSpec.connection");
@@ -564,12 +562,13 @@ function validateWireConnection(value: unknown, runtimeId: string, runtimeAliase
 				"vllm",
 				"lmstudio",
 			] as const);
-			for (const key of ["controlUrl", "model", "build"]) {
-				if (key === "build" && binding.backend === "lmstudio" && binding[key] === undefined) continue;
-				readString(binding[key], `WorkerSpec.connection.cache.deployment.${key}`);
+			const controlUrl = readString(binding.controlUrl, "WorkerSpec.connection.cache.deployment.controlUrl");
+			readString(binding.model, "WorkerSpec.connection.cache.deployment.model");
+			if (!(binding.backend === "lmstudio" && binding.build === undefined)) {
+				readString(binding.build, "WorkerSpec.connection.cache.deployment.build");
 			}
 			readOptionalString(binding, "routerDeploymentId", "WorkerSpec.connection.cache.deployment");
-			const url = new URL(readString(binding.controlUrl, "WorkerSpec.connection.cache.deployment.controlUrl"));
+			const url = new URL(controlUrl);
 			if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
 				throw new Error(
 					"WorkerSpec.connection.cache.deployment.controlUrl must be HTTP(S) without credentials, query, or fragment",
@@ -1041,7 +1040,7 @@ function validateWorkerPermit(spec: Record<string, unknown>): void {
 	}
 	if (permit.version !== 1) throw new Error("WorkerSpec.permit.version must be 1");
 	const digest = readString(permit.digest, "WorkerSpec.permit.digest");
-	if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error("WorkerSpec.permit.digest must be a sha256 hex digest");
+	if (!SHA256_HEX.test(digest)) throw new Error("WorkerSpec.permit.digest must be a sha256 hex digest");
 	const ceiling = readRecord(permit.ceiling, "WorkerSpec.permit.ceiling");
 	exactKeys(
 		ceiling,
@@ -1170,14 +1169,11 @@ function assertMcpAttestationShape(value: unknown, ceilingTools: ReadonlySet<str
 			throw new Error(`${entrySource}.network disagrees with another entry for MCP server '${serverId}'`);
 		}
 		granted.set(serverId, network);
-		const name = mcpToolName(
-			readString(entry.serverId, `${entrySource}.serverId`),
-			readString(entry.tool, `${entrySource}.tool`),
-		);
-		if (!/^[0-9a-f]{64}$/.test(readString(entry.digest, `${entrySource}.digest`))) {
+		const name = mcpToolName(serverId, readString(entry.tool, `${entrySource}.tool`));
+		if (!SHA256_HEX.test(readString(entry.digest, `${entrySource}.digest`))) {
 			throw new Error(`${entrySource}.digest must be a sha256 hex digest`);
 		}
-		if (!/^[0-9a-f]{64}$/.test(readString(entry.surfaceDigest, `${entrySource}.surfaceDigest`))) {
+		if (!SHA256_HEX.test(readString(entry.surfaceDigest, `${entrySource}.surfaceDigest`))) {
 			throw new Error(`${entrySource}.surfaceDigest must be a sha256 hex digest`);
 		}
 		readEnum(entry.actionClass, `${entrySource}.actionClass`, ["read", "execute", "destructive", "unknown"] as const);
@@ -1397,7 +1393,7 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 	if (spec.budget === undefined) {
 		throw new Error(`WorkerSpec version ${version} requires budget`);
 	}
-	if (typeof spec.settingsFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(spec.settingsFingerprint)) {
+	if (typeof spec.settingsFingerprint !== "string" || !SHA256_HEX.test(spec.settingsFingerprint)) {
 		throw new Error(`WorkerSpec version ${version} requires settingsFingerprint as a sha256 hex digest`);
 	}
 	const runtime = readRecord(spec.runtime, "WorkerSpec.runtime");
@@ -1598,7 +1594,7 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 			throw new Error("WorkerSpec.sandbox.unconfined disagrees with the envelope's sandbox.unconfined");
 		if (sandbox.probedBackend !== undefined && sandbox.probedBackend.backend !== envelope.sandbox.backend)
 			throw new Error("WorkerSpec.sandbox.probedBackend disagrees with the envelope's sandbox.backend");
-		const unreadable = envelope.read.outside.filter((root) => !(sandbox.readableRoots ?? []).includes(root));
+		const unreadable = envelope.read.outside.filter((root) => !sandbox.readableRoots.includes(root));
 		if (unreadable.length > 0)
 			throw new Error(`WorkerSpec.sandbox cannot read the envelope's outside roots: ${unreadable.join(", ")}`);
 	}

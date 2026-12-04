@@ -68,7 +68,7 @@ export function watchTapFile(path: string, onTap: (line: string) => void, maxLin
 		for (const line of lines) {
 			if (line.length > maxLine) continue;
 			const tap = line.trim();
-			if (tap.length > 0 && tap.length <= maxLine) onTap(tap);
+			if (tap.length > 0) onTap(tap);
 		}
 	};
 
