@@ -72,8 +72,6 @@ export function installHubPack(input: HubPackInstallInput): PluginMutationResult
 	return installPlugin(sourcePath, { ...options, expectedKind: kind });
 }
 
-export { pluginBaseDir } from "./paths.js";
-
 const PLUGIN_STATE: InstallStateLayout<PluginInstallRecord> = {
 	noun: "plugin",
 	dir: "plugins",

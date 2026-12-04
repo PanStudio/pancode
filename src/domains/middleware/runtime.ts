@@ -249,6 +249,24 @@ interface RunMiddlewareRegistrationsOptions {
  * the effects mean (the registry treats the first `block_tool` as the
  * verdict). A throwing registration is reported and skipped, never propagated.
  */
+function emitHookFailed(
+	onDiagnostic: MiddlewareDiagnosticSink,
+	registrationId: string,
+	input: MiddlewareHookInput,
+	err: unknown,
+): void {
+	emitDiagnostic(
+		onDiagnostic,
+		{
+			kind: "hook_failed",
+			registrationId,
+			hook: input.hook,
+			message: err instanceof Error ? err.message : String(err),
+		},
+		input,
+	);
+}
+
 export function runMiddlewareRegistrations(
 	input: MiddlewareHookInput,
 	registrations: ReadonlyArray<MiddlewareHookRegistration>,
@@ -276,16 +294,7 @@ export function runMiddlewareRegistrations(
 				},
 			});
 		} catch (err) {
-			emitDiagnostic(
-				onDiagnostic,
-				{
-					kind: "hook_failed",
-					registrationId: registration.id,
-					hook: input.hook,
-					message: err instanceof Error ? err.message : String(err),
-				},
-				input,
-			);
+			emitHookFailed(onDiagnostic, registration.id, input, err);
 			continue;
 		}
 		const elapsedMs = now() - startedAt;
@@ -368,16 +377,7 @@ export async function runMiddlewareAsyncRegistrations(
 				},
 			});
 		} catch (err) {
-			emitDiagnostic(
-				onDiagnostic,
-				{
-					kind: "hook_failed",
-					registrationId: registration.id,
-					hook: input.hook,
-					message: err instanceof Error ? err.message : String(err),
-				},
-				input,
-			);
+			emitHookFailed(onDiagnostic, registration.id, input, err);
 			continue;
 		}
 		for (const effect of emitted) effects.push(cloneMiddlewareEffect(effect));

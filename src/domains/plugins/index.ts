@@ -24,7 +24,7 @@ export {
 	isHubKind,
 } from "./hub-types.js";
 export { pluginContentDigest } from "./integrity.js";
-export { pluginDataDir } from "./paths.js";
+export { pluginBaseDir, pluginDataDir } from "./paths.js";
 export {
 	clearPluginSnapshots,
 	committedPluginResourceRoots,
@@ -46,7 +46,6 @@ export {
 	observePluginCopy,
 	type PluginDependentBreak,
 	PluginWriterRefusal,
-	pluginBaseDir,
 	pluginStatePath,
 	readPluginInstallRecord,
 	recordPluginEgressPresetsAdded,

@@ -194,9 +194,11 @@ function validateContextHandbook(contract: ResultContract, output: string | null
  * `unmeasured`. `citedDecisions` may be empty: an honest advisor that found no
  * settled decision bearing on the question must be able to say so.
  */
-function validateOracle(contract: ResultContract, output: string | null): ResultContractValidation {
+function parseOraclePayload(
+	output: string | null,
+): { ok: true; value: OracleResult; raw: Record<string, unknown> } | { ok: false; reason: string } {
 	const parsed = parseJson(output);
-	if (!parsed.ok) return failure(contract, "unmeasured", parsed.reason);
+	if (!parsed.ok) return { ok: false, reason: parsed.reason };
 	const value = parsed.value;
 	const unexpected = unexpectedResultKeyReason("Oracle result", value, [
 		"verdict",
@@ -204,28 +206,35 @@ function validateOracle(contract: ResultContract, output: string | null): Result
 		"changesMyMind",
 		"citedDecisions",
 	]);
-	if (unexpected !== null) return failure(contract, "unmeasured", unexpected);
-	for (const key of ["verdict", "challenge", "changesMyMind"] as const) {
-		if (!string(value[key])) return failure(contract, "unmeasured", `Oracle result ${key} must be a non-empty string`);
+	if (unexpected !== null) return { ok: false, reason: unexpected };
+	if (!string(value.verdict)) return { ok: false, reason: "Oracle result verdict must be a non-empty string" };
+	if (!string(value.challenge)) return { ok: false, reason: "Oracle result challenge must be a non-empty string" };
+	if (!string(value.changesMyMind))
+		return { ok: false, reason: "Oracle result changesMyMind must be a non-empty string" };
+	if (!Array.isArray(value.citedDecisions) || !value.citedDecisions.every(string)) {
+		return { ok: false, reason: "Oracle result citedDecisions must be an array of non-empty strings" };
 	}
-	if (!Array.isArray(value.citedDecisions) || value.citedDecisions.some((entry) => !string(entry))) {
-		return failure(contract, "unmeasured", "Oracle result citedDecisions must be an array of non-empty strings");
-	}
-	return success(contract, "unmeasured", value);
+	return {
+		ok: true,
+		raw: value,
+		value: {
+			verdict: value.verdict,
+			challenge: value.challenge,
+			changesMyMind: value.changesMyMind,
+			citedDecisions: [...value.citedDecisions],
+		},
+	};
+}
+
+function validateOracle(contract: ResultContract, output: string | null): ResultContractValidation {
+	const parsed = parseOraclePayload(output);
+	return parsed.ok ? success(contract, "unmeasured", parsed.raw) : failure(contract, "unmeasured", parsed.reason);
 }
 
 /** Parse an oracle answer under the same schema its recipe contract enforces. */
 export function parseOracleResult(output: string | null): OracleResult | null {
-	const validation = validateOracle({ kind: "oracle-report" }, output);
-	if (validation.conformance !== "pass") return null;
-	const parsed = parseJson(output);
-	if (!parsed.ok) return null;
-	return {
-		verdict: String(parsed.value.verdict),
-		challenge: String(parsed.value.challenge),
-		changesMyMind: String(parsed.value.changesMyMind),
-		citedDecisions: (parsed.value.citedDecisions as ReadonlyArray<string>).map((entry) => String(entry)),
-	};
+	const parsed = parseOraclePayload(output);
+	return parsed.ok ? parsed.value : null;
 }
 
 function validateDebugger(contract: ResultContract, output: string | null): ResultContractValidation {

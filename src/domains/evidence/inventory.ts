@@ -8,12 +8,13 @@
  * tags, totals and trust verdict. The run's finding prose and its task text do not appear here.
  */
 
+import { EVIDENCE_TAGS, type EvidenceTag } from "../../core/telemetry/trust-vocabulary.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { truncateToWidth } from "../../engine/tui-primitives.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { listRunEvidence } from "./run-evidence.js";
 import { type TrustVerdict, trustVerdict } from "./trust-projection.js";
-import { EVIDENCE_TAGS, type EvidenceTag, type RunEvidence } from "./types.js";
+import type { RunEvidence } from "./types.js";
 
 export const EVIDENCE_INVENTORY_MAX_ARTIFACTS = 12;
 

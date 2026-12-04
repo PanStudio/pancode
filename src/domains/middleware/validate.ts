@@ -7,7 +7,6 @@ import {
 	isDeclarableMiddlewareEffectKind,
 	isMiddlewareAnnotationSeverity,
 	isMiddlewareReminderSeverity,
-	type MiddlewareEffect,
 } from "./types.js";
 
 interface MiddlewareValidationIssue {
@@ -50,9 +49,8 @@ function readMiddlewareEffect(
 	}
 	switch (kindValue) {
 		case "inject_reminder":
-			return readInjectReminder(value, path, issues);
 		case "annotate_tool_result":
-			return readAnnotateToolResult(value, path, issues);
+			return readMessageEffect(value, path, issues, kindValue);
 		case "block_tool":
 			return readBlockTool(value, path, issues);
 		case "protect_path":
@@ -88,38 +86,35 @@ function readRequireTool(
 	return toolName === null ? null : { kind: "require_tool", toolName };
 }
 
-function readInjectReminder(
+function readMessageEffect(
 	record: Record<string, unknown>,
 	path: string,
 	issues: MiddlewareValidationIssue[],
+	kind: "inject_reminder" | "annotate_tool_result",
 ): DeclarableMiddlewareEffect | null {
 	rejectUnexpectedFields(record, path, ["kind", "message", "severity"], issues);
 	const message = readRequiredString(record, `${path}.message`, issues);
 	const severity = readOptionalString(record, `${path}.severity`, issues);
-	if (severity !== undefined && !isMiddlewareReminderSeverity(severity)) {
-		issues.push({ path: `${path}.severity`, message: "expected info, advisory, warn, or hard-block" });
+	if (kind === "inject_reminder") {
+		if (severity !== undefined && !isMiddlewareReminderSeverity(severity)) {
+			issues.push({ path: `${path}.severity`, message: "expected info, advisory, warn, or hard-block" });
+		}
+		if (message === null) return null;
+		return {
+			kind,
+			message,
+			...(severity !== undefined && isMiddlewareReminderSeverity(severity) ? { severity } : {}),
+		};
 	}
-	if (message === null) return null;
-	const effect: MiddlewareEffect = { kind: "inject_reminder", message };
-	if (severity !== undefined && isMiddlewareReminderSeverity(severity)) effect.severity = severity;
-	return effect;
-}
-
-function readAnnotateToolResult(
-	record: Record<string, unknown>,
-	path: string,
-	issues: MiddlewareValidationIssue[],
-): DeclarableMiddlewareEffect | null {
-	rejectUnexpectedFields(record, path, ["kind", "message", "severity"], issues);
-	const message = readRequiredString(record, `${path}.message`, issues);
-	const severity = readOptionalString(record, `${path}.severity`, issues);
 	if (severity !== undefined && !isMiddlewareAnnotationSeverity(severity)) {
 		issues.push({ path: `${path}.severity`, message: "expected info or warn" });
 	}
 	if (message === null) return null;
-	const effect: MiddlewareEffect = { kind: "annotate_tool_result", message };
-	if (severity !== undefined && isMiddlewareAnnotationSeverity(severity)) effect.severity = severity;
-	return effect;
+	return {
+		kind,
+		message,
+		...(severity !== undefined && isMiddlewareAnnotationSeverity(severity) ? { severity } : {}),
+	};
 }
 
 function readBlockTool(

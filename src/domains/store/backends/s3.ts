@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createS3StoreBackend as createPackageS3Backend, type StoreBackend, StoreRefusal } from "@pancode/store";
 import type { StoreS3Setting } from "../../../core/defaults.js";
-import { storeProjectIdFor, storeProjectKeyFor, storeProjectRoot, storeS3Settings } from "../../../core/store-paths.js";
-import { pancodeCachePath } from "../../../core/xdg.js";
+import { storeS3Settings } from "../../../core/store-paths.js";
 import { openAuthStorage } from "../../providers/auth/index.js";
 import { invalidatingTagList } from "../workspace-signal.js";
+import { storeProjectOptions } from "./local.js";
 
 /** The credential store entry `pancode store login` keeps the bucket's secret key under. */
 export const STORE_S3_CREDENTIAL_ID = "store-s3";
@@ -30,15 +30,9 @@ export function configuredBucket(): StoreS3Setting {
 
 /** The s3 backend for `cwd` with `secretAccessKey`, which `pancode store login` checks before storing it. */
 export function s3BackendWithKey(cwd: string, secretAccessKey: string): StoreBackend {
-	const settings = configuredBucket();
-	const projectRoot = storeProjectRoot(cwd);
-	const projectId = storeProjectIdFor(projectRoot);
 	return createPackageS3Backend({
-		...settings,
+		...configuredBucket(),
 		secretAccessKey,
-		cacheDir: pancodeCachePath(),
-		projectKey: storeProjectKeyFor(projectRoot),
-		...(projectId !== undefined ? { projectId } : {}),
-		projectRoot,
+		...storeProjectOptions(cwd),
 	});
 }

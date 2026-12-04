@@ -180,11 +180,13 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		}
 	};
 
+	const OPEN_STATUSES: ReadonlyArray<UserTaskStatus> = ["open", "handed", "picked"];
+
 	const mutate = (
 		id: string,
 		allowed: ReadonlyArray<UserTaskStatus>,
 		status: UserTaskStatus,
-		sessionId?: string,
+		patch?: { handedSessionId?: string; boardTaskId?: string },
 	): UserTask => {
 		const file = load();
 		const index = file.tasks.findIndex((task) => task.id === id);
@@ -193,27 +195,12 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		if (!allowed.includes(current.status)) {
 			throw new UserTasksStoreError(`operator task ${id} is ${current.status}; it cannot move to ${status}`);
 		}
-		const updated: UserTask = { ...current, status, updatedAt: now() };
-		if (status === "handed" && sessionId) updated.handedSessionId = sessionId;
-		file.tasks[index] = updated;
-		save(file);
-		return copyTask(updated);
-	};
-
-	const recordLink = (id: string, status: "picked" | "done", sessionId: string, boardTaskId: string): UserTask => {
-		const file = load();
-		const index = file.tasks.findIndex((task) => task.id === id);
-		const current = file.tasks[index];
-		if (!current) throw new UserTasksStoreError(`operator task ${id} was not found`);
-		if (current.status === "done" || current.status === "dropped") {
-			throw new UserTasksStoreError(`operator task ${id} is ${current.status}; it cannot move to ${status}`);
-		}
 		const updated: UserTask = {
 			...current,
 			status,
 			updatedAt: now(),
-			handedSessionId: sessionId,
-			boardTaskId,
+			...(patch?.handedSessionId ? { handedSessionId: patch.handedSessionId } : {}),
+			...(patch?.boardTaskId !== undefined ? { boardTaskId: patch.boardTaskId } : {}),
 		};
 		file.tasks[index] = updated;
 		save(file);
@@ -261,19 +248,19 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			return copyTask(task);
 		},
 		hand(id: string, sessionId?: string): UserTask {
-			return mutate(id, ["open"], "handed", sessionId);
+			return mutate(id, ["open"], "handed", sessionId ? { handedSessionId: sessionId } : undefined);
 		},
 		done(id: string): UserTask {
-			return mutate(id, ["open", "handed", "picked"], "done");
+			return mutate(id, OPEN_STATUSES, "done");
 		},
 		drop(id: string): UserTask {
-			return mutate(id, ["open", "handed", "picked"], "dropped");
+			return mutate(id, OPEN_STATUSES, "dropped");
 		},
 		recordPicked(id: string, sessionId: string, boardTaskId: string): UserTask {
-			return recordLink(id, "picked", sessionId, boardTaskId);
+			return mutate(id, OPEN_STATUSES, "picked", { handedSessionId: sessionId, boardTaskId });
 		},
 		recordDone(id: string, sessionId: string, boardTaskId: string): UserTask {
-			return recordLink(id, "done", sessionId, boardTaskId);
+			return mutate(id, OPEN_STATUSES, "done", { handedSessionId: sessionId, boardTaskId });
 		},
 		reconcile(links: ReadonlyArray<UserTaskBoardLink>, sessionId: string): ReadonlyArray<UserTask> {
 			const file = load();

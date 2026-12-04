@@ -2,13 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Quantity } from "../../core/telemetry/dto-quantities.js";
 import type { RunSettled } from "../../core/telemetry/run-schemas.js";
-import { EVIDENCE_TAGS, type EvidenceTag } from "../../core/telemetry/trust-vocabulary.js";
+import type { EvidenceTag } from "../../core/telemetry/trust-vocabulary.js";
 import type { DecisionRecord } from "../session/entries.js";
 import type { RunProvenanceView } from "./provenance.js";
 import type { CanonicalTrustStatus, RunIntegrity } from "./trust-status.js";
 
 export type { EvidenceTag };
-export { EVIDENCE_TAGS };
 
 export type EvidenceSeverity = "info" | "warn";
 

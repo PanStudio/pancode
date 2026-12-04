@@ -17,7 +17,7 @@ import { pancodeCachePath, pancodeDataDir } from "../../../core/xdg.js";
 import { withFileMutationQueue } from "../../../tools/file-mutation-queue.js";
 import { invalidatingTagList } from "../workspace-signal.js";
 
-function projectOptions(cwd: string) {
+export function storeProjectOptions(cwd: string) {
 	const projectRoot = storeProjectRoot(cwd);
 	const projectId = storeProjectIdFor(projectRoot);
 	return {
@@ -33,7 +33,7 @@ export function createLocalStoreBackend(cwd: string): StoreBackend {
 	return createPackageLocalBackend({
 		roots: storeRootSpecs(),
 		placement: storePlacementRules(),
-		...projectOptions(cwd),
+		...storeProjectOptions(cwd),
 		// The store is owner-only like transcripts; this gives a missing data root its 0700 mode and root marker.
 		prepareRoot: () => {
 			pancodeDataDir();
@@ -46,6 +46,6 @@ export function createLocalStoreBackend(cwd: string): StoreBackend {
 export function createSharedStoreBackend(cwd: string): StoreBackend {
 	return invalidatingTagList(
 		cwd,
-		createPackageSharedBackend({ root: (storeRootSpecs()[0] as StoreRootSpec).path, ...projectOptions(cwd) }),
+		createPackageSharedBackend({ root: (storeRootSpecs()[0] as StoreRootSpec).path, ...storeProjectOptions(cwd) }),
 	);
 }
