@@ -897,10 +897,11 @@ function parseGrantRequest(value: unknown): FrameParseResult<WorkerGrantRequestF
 			return { ok: false, reason: "grant_request effect must be an object or null" };
 		}
 		const effectTool = boundedText(raw.tool, 128);
-		if (effectTool === null || !isRecord(raw.args)) {
+		const args = raw.args;
+		if (effectTool === null || !isRecord(args)) {
 			return { ok: false, reason: "grant_request effect needs a tool and an args object" };
 		}
-		effect = { tool: effectTool, args: raw.args };
+		effect = { tool: effectTool, args };
 	}
 	const reasons = Array.isArray(record.reasons)
 		? record.reasons.filter((entry): entry is string => typeof entry === "string").slice(0, 8)

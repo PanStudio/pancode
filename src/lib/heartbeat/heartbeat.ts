@@ -283,16 +283,16 @@ export function listLiveSessions(
 type OwnerOnThisHost = "alive" | "gone" | "foreign";
 
 export function hostOwnerState(owner: { host: string; pid: number; birth: string | null }): OwnerOnThisHost {
-	const { host, pid, birth } = owner;
-	if (host !== hostname()) return "foreign";
-	if (!processAlive(pid)) return "gone";
-	if (birth === null) return "alive";
-	const current = processBirthToken(pid);
-	return current === null || current === birth ? "alive" : "gone";
+	if (owner.host !== hostname()) return "foreign";
+	if (!processAlive(owner.pid)) return "gone";
+	if (owner.birth === null) return "alive";
+	const current = processBirthToken(owner.pid);
+	return current === null || current === owner.birth ? "alive" : "gone";
 }
 
 export function ownerOnThisHost(view: LiveSessionView): OwnerOnThisHost {
-	return hostOwnerState(view.record);
+	const { host, pid, birth } = view.record;
+	return hostOwnerState({ host, pid, birth });
 }
 
 /**

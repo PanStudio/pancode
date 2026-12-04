@@ -31,9 +31,10 @@ function pixelCellRows(
 	rgba: Uint8Array,
 	width: number,
 	height: number,
-	depth: "truecolor" | "256",
+	depth: ColorDepth,
 	background: Rgb = [0, 0, 0],
-): string[] {
+): string[] | null {
+	if (depth !== "truecolor" && depth !== "256") return null;
 	const pixel = (x: number, y: number): Rgb => {
 		if (y >= height) return background;
 		const at = (y * width + x) * 4;
@@ -58,8 +59,7 @@ function pixelCellRows(
  * PanCode already ships. Null when the depth cannot show it or the bytes do not decode (SVG among them).
  */
 export async function imageCellRows(bytes: Uint8Array, bounds: CellImageBounds): Promise<string[] | null> {
-	const { depth } = bounds;
-	if (depth !== "truecolor" && depth !== "256") return null;
+	if (bounds.depth !== "truecolor" && bounds.depth !== "256") return null;
 	const photon = await loadPhoton();
 	if (photon === null) return null;
 	let image: InstanceType<typeof photon.PhotonImage> | undefined;
@@ -68,7 +68,7 @@ export async function imageCellRows(bytes: Uint8Array, bounds: CellImageBounds):
 		image = photon.PhotonImage.new_from_byteslice(bytes);
 		const [width, height] = cellPixelSize(image.get_width(), image.get_height(), bounds.maxColumns, bounds.maxRows);
 		resized = photon.resize(image, width, height, photon.SamplingFilter.Triangle);
-		return pixelCellRows(resized.get_raw_pixels(), width, height, depth, bounds.background);
+		return pixelCellRows(resized.get_raw_pixels(), width, height, bounds.depth, bounds.background);
 	} catch {
 		return null;
 	} finally {

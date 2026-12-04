@@ -83,8 +83,8 @@ export function pancodeProcessTitle(): string {
  */
 export function readPancodeVersionLabel(): string {
 	const version = readPancodeVersion();
-	if (!isDevVersion(version)) return version;
 	const build = readBuildProvenance();
+	if (!isDevVersion(version)) return version;
 	const commit = build === null ? " · source" : ` · ${build.commit}${build.dirty ? "-dirty" : ""}`;
 	return `${version} (unreleased${commit})`;
 }
