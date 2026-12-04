@@ -2,14 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ImageContent } from "../engine/types.js";
 
-export interface InitialMessageInput {
+interface InitialMessageInput {
 	messages: ReadonlyArray<string>;
 	stdinContent?: string;
 	fileText?: string;
 	fileImages?: ImageContent[];
 }
 
-export interface InitialMessageResult {
+interface InitialMessageResult {
 	initialMessage?: string;
 	initialImages?: ImageContent[];
 	remainingMessages: string[];

@@ -18,7 +18,7 @@ import { gateAuthorContractKind, requestRunRole, withAttemptRole } from "../doma
 import { compileFleetExecutionPlan } from "../domains/dispatch/fleet-plan.js";
 import { loadSkills } from "../domains/hub/skills/loader.js";
 
-export interface PlaybookPreflightResult {
+interface PlaybookPreflightResult {
 	playbook: Playbook;
 	commands: PlaybookCommandRegistry | null;
 	plan: ExecutionPlan;

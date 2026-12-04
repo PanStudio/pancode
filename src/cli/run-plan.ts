@@ -14,7 +14,7 @@ import { type RunCliArgs, requestedRunLimits } from "./args.js";
 import type { RunLimitsV2 } from "./modes/run-json-schema-v2.js";
 import { noteRunPlan, type RunRefusal, runLimitsV2 } from "./run-failure.js";
 
-export interface RunPlan {
+interface RunPlan {
 	route: { connection: string | null; model: string | null; thinking: string };
 	autonomy: string;
 	readOnly: boolean;

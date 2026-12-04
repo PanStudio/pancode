@@ -13,7 +13,7 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
 import { planTaskLand } from "../tools/task-land.js";
 
-export type ReviewSubject = { worktree: string; task: string } | { refusal: string };
+type ReviewSubject = { worktree: string; task: string } | { refusal: string };
 
 function headOf(cwd: string): string {
 	const result = gitSpawnSync(["-C", cwd, "symbolic-ref", "-q", "HEAD"], {

@@ -456,7 +456,7 @@ export function noteSteerV2(line: number, status: RunSteerFrameV2["status"], rea
 }
 
 /** A `run --output-format json|stream-json` request, as far as the v2 writer needs it. */
-export interface RunResultV2Request {
+interface RunResultV2Request {
 	format: "json" | "stream-json";
 	mode: "main" | "agent";
 	agentId?: string;

@@ -545,7 +545,7 @@ export function probeLines(descriptor: ConnectionDescriptor, probe: ProbeResult)
 	];
 }
 
-export interface DescriptorParts {
+interface DescriptorParts {
 	url?: string;
 	model?: string;
 	apiKeyEnv?: string;

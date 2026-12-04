@@ -11,9 +11,9 @@ import { writeFrame } from "./jsonl.js";
 import type { RunJsonMainFrame, RunJsonMainSessionFrame, RunJsonVerifyResult } from "./run-json-schema.js";
 import { RUN_JSON_SCHEMA_VERSION } from "./run-json-schema.js";
 
-export type QueuedHeadlessFrame = RunJsonMainFrame | RunJsonMainSessionFrame | (() => Promise<RunJsonMainFrame>);
+type QueuedHeadlessFrame = RunJsonMainFrame | RunJsonMainSessionFrame | (() => Promise<RunJsonMainFrame>);
 
-export interface HeadlessJsonStream {
+interface HeadlessJsonStream {
 	queueFrame(frame: QueuedHeadlessFrame): void;
 	segmentFrame(frame: RunJsonMainFrame, messages: ReadonlyArray<AgentMessage>): QueuedHeadlessFrame;
 	writeMainFrame(frame: QueuedHeadlessFrame): void;

@@ -476,7 +476,7 @@ export function useDetectedChatRoute(
 	return { settings: session, persisted };
 }
 
-export interface AdoptedChatRoute {
+interface AdoptedChatRoute {
 	route: DetectedChatRoute & { model: string };
 	settings: PancodeSettings;
 	persisted: boolean;
@@ -588,7 +588,7 @@ export async function adoptDetectedChatRoute(
 	return { route, ...useDetectedChatRoute(settings, route), ...(alsoFound.length > 0 ? { alsoFound } : {}) };
 }
 
-export type HeadlessChatRoute =
+type HeadlessChatRoute =
 	| { kind: "none"; reservedForMemory?: string }
 	| { kind: "one"; route: DetectedChatRoute & { model: string }; settings: PancodeSettings }
 	| { kind: "needs-model"; route: DetectedChatRoute }

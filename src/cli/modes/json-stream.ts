@@ -101,7 +101,7 @@ export function projectHeadlessJsonEvent(event: ChatLoopEvent): RunJsonChatLoopF
 	return event;
 }
 
-export interface HeadlessJsonProjector {
+interface HeadlessJsonProjector {
 	/** The wire frames one chat-loop event becomes, in order; empty when the event is dropped. */
 	project(event: ChatLoopEvent): RunJsonChatLoopFrame[];
 }

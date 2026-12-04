@@ -71,7 +71,7 @@ export interface AuthoringCheck {
  * tolerance are known, and the command is the operator's to supply. It never
  * enters the draft, so nothing about it runs until an explicit `add`.
  */
-export interface NumericProposal {
+interface NumericProposal {
 	id: string;
 	artifactPath: string;
 	reference: string;
@@ -80,7 +80,7 @@ export interface NumericProposal {
 	addCommand: string;
 }
 
-export interface VerifierAuthoringDiscovery {
+interface VerifierAuthoringDiscovery {
 	ok: true;
 	workspaceRoot: string;
 	catalogPath: string;
@@ -95,15 +95,15 @@ export interface VerifierAuthoringDiscovery {
 	catalogText?: string;
 }
 
-export interface VerifierAuthoringDiscoveryError {
+interface VerifierAuthoringDiscoveryError {
 	ok: false;
 	reason: string;
 	manualEntry: string;
 }
 
-export type VerifierAuthoringDiscoveryResult = VerifierAuthoringDiscovery | VerifierAuthoringDiscoveryError;
+type VerifierAuthoringDiscoveryResult = VerifierAuthoringDiscovery | VerifierAuthoringDiscoveryError;
 
-export interface VerifierDraft {
+interface VerifierDraft {
 	workspaceRoot: string;
 	catalogPath: string;
 	activeChecks: AuthoringCheck[];
@@ -130,32 +130,32 @@ export type VerifierRevision =
 	| { kind: "rename"; id: string; newId: string }
 	| { kind: "remove"; id: string };
 
-export type VerifierDraftValidation =
+type VerifierDraftValidation =
 	| { ok: true; text: string; checks: AuthoringCheck[] }
 	| { ok: false; reason: string; text: string };
 
-export type VerifierRevisionResult =
+type VerifierRevisionResult =
 	| { ok: true; draft: VerifierDraft; diagnostics: string[] }
 	| { ok: false; draft: VerifierDraft; reason: string };
 
-export type VerifierAuthoringDecision =
+type VerifierAuthoringDecision =
 	| { kind: "confirm"; dryRunCheckIds?: string[] }
 	| { kind: "reject" }
 	| { kind: "revise"; revisions: VerifierRevision[] };
 
-export interface VerifierAuthoringDecisionContext {
+interface VerifierAuthoringDecisionContext {
 	draft: VerifierDraft;
 	preview: string;
 	validation: VerifierDraftValidation;
 	revision: number;
 }
 
-export interface VerifierDryRunResult {
+interface VerifierDryRunResult {
 	id: string;
 	result: ToolResult;
 }
 
-export type VerifierAuthoringWorkflowResult =
+type VerifierAuthoringWorkflowResult =
 	| { status: "invalid"; reason: string; wrote: boolean; path?: string; preview?: string }
 	| { status: "rejected"; wrote: false; preview: string; diagnostics: string[] }
 	| {
@@ -167,7 +167,7 @@ export type VerifierAuthoringWorkflowResult =
 			dryRuns: VerifierDryRunResult[];
 	  };
 
-export interface VerifierAuthoringWorkflowOptions {
+interface VerifierAuthoringWorkflowOptions {
 	workspaceRoot?: string;
 	includeProposals?: boolean;
 	initialRevisions?: VerifierRevision[];
@@ -180,7 +180,7 @@ export interface VerifierAuthoringWorkflowOptions {
 	runCheck?: (id: string) => Promise<ToolResult>;
 }
 
-export interface DeclaredProjectCommand {
+interface DeclaredProjectCommand {
 	id: string;
 	command: string[];
 	provenance: VerifierProvenance;
@@ -840,7 +840,7 @@ function renderKind(check: AuthoringCheck): string[] {
 	return lines;
 }
 
-export interface VerifierPreviewOptions {
+interface VerifierPreviewOptions {
 	/** Suppress the unconfirmed-preview footer once the write is authorized. */
 	confirmed?: boolean;
 }

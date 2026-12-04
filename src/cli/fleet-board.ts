@@ -987,7 +987,7 @@ export function renderTakeover(
 // Loop
 // ---------------------------------------------------------------------------
 
-export interface WorkersDashboardOptions {
+interface WorkersDashboardOptions {
 	selectionPath: string;
 	/** Where keys pressed here reach PanCode. Absent when run by hand: `q` then quits. */
 	tapPath: string | null;

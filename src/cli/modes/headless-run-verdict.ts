@@ -234,7 +234,7 @@ function reconcileCompletionWithVerify(
 	return declaration === null ? { ...resealed, unverified: sealed.unverified } : resealed;
 }
 
-export interface HeadlessResolvedVerdict {
+interface HeadlessResolvedVerdict {
 	terminal: HeadlessTerminalOutcome;
 	stderrMessage: string | null;
 	answerMessage: string | null;

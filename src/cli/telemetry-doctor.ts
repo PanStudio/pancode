@@ -29,7 +29,7 @@ interface ScopeSeal {
 	detail: string | null;
 }
 
-export interface TelemetryDoctorReport {
+interface TelemetryDoctorReport {
 	mode: { requested: string; effective: string; capture: Record<string, boolean> };
 	consent: { workspace: string; covering: { workspace: string; grantedAt: string } | null; error: string | null };
 	latestSession: { sessionId: string; journal: SessionTelemetryV1["journal"] } | null;

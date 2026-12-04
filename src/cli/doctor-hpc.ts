@@ -11,7 +11,7 @@ import { loadValidationContract, type ValidationContract } from "../domains/safe
 const HPC_VERSION_TIMEOUT_MS = 2_000;
 const HPC_VERSION_MAX_OUTPUT_BYTES = 4096;
 
-export interface HpcToolSpec {
+interface HpcToolSpec {
 	/** Row name and the name a validation contract uses for the tool. */
 	name: string;
 	/** Binaries tried in order on PATH; the first found answers for the row. */
@@ -36,7 +36,7 @@ export const HPC_TOOLS: ReadonlyArray<HpcToolSpec> = [
 	{ name: "sbatch", binaries: ["sbatch"] },
 ];
 
-export interface HpcToolchainOptions {
+interface HpcToolchainOptions {
 	workspaceRoot?: string;
 	timeoutMs?: number;
 }

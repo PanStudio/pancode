@@ -96,7 +96,7 @@ export interface WikiModelRoute {
 	thinkingLevel?: ThinkingLevel;
 }
 
-export interface ModelWikiGenerateOptions {
+interface ModelWikiGenerateOptions {
 	dispatch?: DispatchContract;
 	route?: WikiModelRoute;
 	/** Explicit whole-run duration; omission leaves ordinary estimates advisory. */

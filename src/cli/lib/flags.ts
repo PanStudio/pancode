@@ -22,7 +22,7 @@ interface FlagBase {
 	readonly short?: string;
 }
 
-export type FlagDeclaration =
+type FlagDeclaration =
 	| (FlagBase & { readonly kind: "boolean" })
 	| (FlagBase & { readonly kind: "value"; readonly freeText?: boolean; readonly repeatable?: boolean })
 	| (FlagBase & { readonly kind: "duration"; readonly bareUnit: DurationUnit; readonly allowZero?: boolean });
@@ -39,9 +39,9 @@ type FlagValue<F extends FlagDeclaration> = F extends { readonly kind: "boolean"
 			: string;
 
 /** Parsed values keyed like the declarations; an absent flag is absent. Durations are whole milliseconds. */
-export type FlagValues<D extends FlagDeclarations> = { [K in keyof D]?: FlagValue<D[K]> };
+type FlagValues<D extends FlagDeclarations> = { [K in keyof D]?: FlagValue<D[K]> };
 
-export type FlagParseResult<D extends FlagDeclarations> =
+type FlagParseResult<D extends FlagDeclarations> =
 	| { readonly ok: true; readonly flags: FlagValues<D>; readonly positional: string[] }
 	| { readonly ok: false; readonly slug: ErrorSlug; readonly message: string };
 

@@ -67,14 +67,14 @@ const CONTEXT_BOOTSTRAP_AGENT_ID = "context-bootstrap";
  * `pancode context init` and the interactive `/context init` command.
  */
 
-export interface ModelBootstrapGenerateOptions {
+interface ModelBootstrapGenerateOptions {
 	dispatch?: DispatchContract;
 	route?: BootstrapRoute;
 	resolveRoute?: () => BootstrapRoute;
 	onFallback?: (err: Error, mode: BootstrapFallbackMode) => void;
 }
 
-export interface BootstrapRoute {
+interface BootstrapRoute {
 	connection: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;

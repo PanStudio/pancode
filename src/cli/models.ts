@@ -15,7 +15,7 @@ import {
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { printError } from "./argv.js";
 
-export interface ModelRow {
+interface ModelRow {
 	connectionId: string;
 	runtimeId: string;
 	modelId: string | null;

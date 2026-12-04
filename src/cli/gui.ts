@@ -83,7 +83,7 @@ export async function runGuiCommand(args: string[]): Promise<number> {
 }
 
 /** Separate packaged entry; inspection never starts a listener or opens a browser. */
-export interface GuiUninstallPlan {
+interface GuiUninstallPlan {
 	items: Array<{ label: string; path: string }>;
 	/**
 	 * Graphical-application files this build can see and cannot remove, because it

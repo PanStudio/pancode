@@ -14,9 +14,9 @@ import {
 	planInteropAdoption,
 } from "../domains/interop/index.js";
 
-export type InteropDecisionState = "accepted" | "declined";
+type InteropDecisionState = "accepted" | "declined";
 
-export interface InteropInspectAgent {
+interface InteropInspectAgent {
 	readonly inventory: {
 		status: string;
 		diagnosticCount: number;
@@ -68,7 +68,7 @@ export interface InteropInspectAgent {
 	readonly needsNetworkInstall: boolean;
 }
 
-export interface InteropInspectSnapshot {
+interface InteropInspectSnapshot {
 	readonly version: 1;
 	readonly generatedAt: string;
 	readonly detectedAt: string;

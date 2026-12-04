@@ -9,7 +9,7 @@ import chalk from "chalk";
 
 import { terminalColumns, wrapPlain } from "./text-layout.js";
 
-export interface InstallPresenterOptions {
+interface InstallPresenterOptions {
 	json?: boolean;
 	plain?: boolean;
 	stream?: NodeJS.WritableStream;
@@ -35,7 +35,7 @@ export interface InstallItem {
 	detail?: string | undefined;
 }
 
-export interface InstallReport {
+interface InstallReport {
 	command: string;
 	title: string;
 	method?: string;

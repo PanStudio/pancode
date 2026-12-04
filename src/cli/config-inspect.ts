@@ -73,7 +73,7 @@ export interface CustomizationEntry {
 	detail?: Record<string, unknown>;
 }
 
-export interface SettingsKeyReport {
+interface SettingsKeyReport {
 	key: string;
 	value: unknown;
 	source: SettingsOrigin;
@@ -81,7 +81,7 @@ export interface SettingsKeyReport {
 	note?: string;
 }
 
-export interface CustomizationGraph {
+interface CustomizationGraph {
 	cwd: string;
 	settings: SettingsKeyReport[];
 	entries: CustomizationEntry[];

@@ -103,7 +103,7 @@ function scopeDirectories(stateDir: string, root: string): string[] {
 const WANTED: readonly string[] = [...SIDE_SURFACE_RECORD_KINDS, "run.linked"];
 
 /** The surfaces fold over a scope, with how many run journals could not be read and were left out. */
-export interface SurfacesReport {
+interface SurfacesReport {
 	scope: string;
 	unreadableRuns: number;
 	fold: SideSurfacesFold;

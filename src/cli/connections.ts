@@ -932,7 +932,7 @@ function runConvert(args: ReadonlyArray<string>): number {
 }
 
 /** One row's cells as plain text, before any width has been applied. */
-export interface ConnectionTableRow {
+interface ConnectionTableRow {
 	id: string;
 	runtime: string;
 	auth: string;

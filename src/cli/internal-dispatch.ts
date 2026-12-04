@@ -14,7 +14,7 @@
 import { resolveGuardrail } from "../core/guardrails.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 
-export interface InternalDispatchDeadline {
+interface InternalDispatchDeadline {
 	/** True once the deadline fired and the run was aborted. */
 	timedOut(): boolean;
 	/** Cancel the pending timer; call from a finally block. */

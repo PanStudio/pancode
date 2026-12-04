@@ -71,7 +71,7 @@ export function parseFlags(argv: string[]): { flags: Set<string>; positional: st
 	return { flags, positional };
 }
 
-export interface GlobalCliFlags {
+interface GlobalCliFlags {
 	apiKey?: string;
 	noContextFiles: boolean;
 	noSkills: boolean;

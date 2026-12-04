@@ -102,7 +102,7 @@ export type RunExitFact = RunCause | RunForcedExitFact;
 
 export type RunOutcomeV2 = "succeeded" | "failed" | "canceled" | "timed_out" | "previewed" | "displayed";
 
-export interface RunExitResolution {
+interface RunExitResolution {
 	exitCode: number;
 	outcome: RunOutcomeV2;
 	causes: RunCause[];
@@ -192,10 +192,10 @@ export function resolveRunExit(
 	return { exitCode, outcome, causes };
 }
 
-export type RunVerifyStatus = "passed" | "failed" | "not_implicated" | "timed_out" | "skipped";
-export type RunVerifySkipReason = "interrupted" | "deadline" | "turn_failed";
+type RunVerifyStatus = "passed" | "failed" | "not_implicated" | "timed_out" | "skipped";
+type RunVerifySkipReason = "interrupted" | "deadline" | "turn_failed";
 
-export interface RunVerifyCheckV2 {
+interface RunVerifyCheckV2 {
 	id?: string;
 	command: string;
 	status: RunVerifyStatus;
@@ -322,7 +322,7 @@ export interface RunSteerFrameV2 {
 }
 
 /** What a main run hands the v2 writer once its turn settled, or once a shutdown sealed it. */
-export interface MainRunSettlementV2 {
+interface MainRunSettlementV2 {
 	runId: string;
 	startedAt: string;
 	endedAt: string;

@@ -80,7 +80,7 @@ export function wrapPlain(text: string, width: number, hangingIndent = 0): strin
 	return lines;
 }
 
-export interface TwoColumnOptions {
+interface TwoColumnOptions {
 	/** Leading spaces before the left column. */
 	indent: number;
 	/** Width reserved for the left column, including its trailing gap. */
