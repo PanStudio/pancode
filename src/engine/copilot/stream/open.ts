@@ -239,14 +239,14 @@ export interface SystemBlock {
 export function pinnedSystemBlocks(
 	systemPrompt: string,
 	prefix: PinnedPromptPrefix | undefined,
-	modelId?: string,
+	modelId: string,
 ): ReadonlyArray<SystemBlock> | undefined {
 	if (prefix === undefined || !Number.isSafeInteger(prefix.chars) || prefix.chars <= 0) return undefined;
 	if (systemPrompt.length <= prefix.chars) return undefined;
 	const pinned = systemPrompt.slice(0, prefix.chars);
 	if (sha256Hex(pinned) !== prefix.hash) return undefined;
 	// Scope the second breakpoint to Claude models on Copilot SDK, matching Anthropic direct split breakpoints.
-	const markSessionBlock = typeof modelId === "string" && modelId.toLowerCase().startsWith("claude");
+	const markSessionBlock = modelId.toLowerCase().startsWith("claude");
 	return [
 		{ content: pinned, isStatic: true, cacheBreakpoint: true },
 		{ content: systemPrompt.slice(prefix.chars), ...(markSessionBlock ? { cacheBreakpoint: true } : {}) },
