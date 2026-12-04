@@ -92,10 +92,12 @@ function stripQuotes(token: string): string {
  * expansion and globs), never against a list of reader binaries: a
  * zero-access path appearing anywhere in the command is the signal.
  */
-export function bashPathTokenCandidates(command: string): Array<{ token: string; unquotedBrace: boolean }> {
+export function bashPathTokenCandidates(
+	command: string,
+): Array<{ token: string; unquotedBrace: boolean; braceToken?: string; start: number }> {
 	// C-22: a here-document the parsed call proves is data names no file (row 287).
 	command = heredocDataText(command) ?? withoutDataHeredocBodies(command, "stdin-only", "rails");
-	const candidates: Array<{ token: string; unquotedBrace: boolean }> = [];
+	const candidates: Array<{ token: string; unquotedBrace: boolean; braceToken?: string; start: number }> = [];
 	// `sh -c 'cat .env'` is one whitespace-bearing token below, skipped as prose,
 	// yet recognition judges exactly that inner script. Scan it as its own command.
 	const inner = inlineShellScript(command);
@@ -112,9 +114,25 @@ export function bashPathTokenCandidates(command: string): Array<{ token: string;
 		if (/\s/.test(token) && !token.includes("/") && !scanned.unquotedBrace) continue;
 		if (token.startsWith("-") && !token.includes("/") && !token.includes("=")) continue;
 		const unquotedBrace = scanned.unquotedBrace === true;
-		candidates.push({ token, unquotedBrace });
+		const braceToken = scanned.braceSafeValue;
+		candidates.push({
+			token,
+			unquotedBrace,
+			...(braceToken !== undefined ? { braceToken } : {}),
+			start: scanned.start,
+		});
 		const eq = token.indexOf("=");
-		if (eq > 0 && eq < token.length - 1) candidates.push({ token: token.slice(eq + 1), unquotedBrace });
+		if (eq > 0 && eq < token.length - 1) {
+			const braceEq = braceToken?.indexOf("=") ?? -1;
+			const suffixBrace =
+				braceEq > 0 && braceEq < (braceToken?.length ?? 0) - 1 ? braceToken?.slice(braceEq + 1) : undefined;
+			candidates.push({
+				token: token.slice(eq + 1),
+				unquotedBrace,
+				...(suffixBrace !== undefined ? { braceToken: suffixBrace } : {}),
+				start: scanned.start + eq + 1,
+			});
+		}
 	}
 	return candidates;
 }

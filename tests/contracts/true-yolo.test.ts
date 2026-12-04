@@ -1883,6 +1883,7 @@ test("the raw-text reading covers every line with a substitution the shell runs,
 		": x\u00a0#$(wipefs -a /dev/sdz)",
 		"echo $\\\n$'a\\'$(wipefs -a /dev/sdz)''",
 		"cat <(cat <(echo $(wipefs -a /dev/sdz)))",
+		": x\r#$(wipefs -a /dev/sdz)",
 	]) {
 		strictEqual(judge(command).kind, "block", command);
 	}
@@ -2342,6 +2343,7 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		`sleep 1 && bash devlog.txt | cat <<EOF > devlog.txt\n${body}\nEOF`,
 		`sleep 1 |\ncat <<EOF > devlog.txt\n${body}\nEOF`,
 		`./cat <<EOF > devlog.txt\n${body}\nEOF`,
+		`./cat <<EOF >/dev/null\n${body}\nEOF`,
 	];
 	for (const cmd of allow) assertProseAllowed(cmd);
 	for (const cmd of block) assertTrustRefusal(bashCall(cmd), cmd);
@@ -2556,6 +2558,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		// F2 (1hh8aryd1pb9): quoted JS braces under unplaced cd or with /../ never brace-expand in bash.
 		'cd "$(mktemp -d)" && cp "$OLDPWD/src/core/ordering.ts" ./ordering.ts && node --version && node -e \'\nimport("./ordering.ts").then(({compareCodepoints:a, compareCodepointsDesc:d}) => {\n  const cases = [["a","b"],["b","a"],["a","a"],["",""],["","x"]];\n  let ok = true;\n  for (const [l,r] of cases) {\n    const got = d(l,r), exp = a(r,l);\n    if (got !== exp) { ok = false; console.log("MISMATCH", JSON.stringify([l,r]), got, exp); }\n  }\n  console.log(ok ? "PASS" : "FAIL");\n});\'',
 		"node -e 'const x = {a:1,b:2}, y = {a:1,b:2}, z = {a:1,b:2}, w = {a:1,b:2}, u = {a:1,b:2}, v = {a:1,b:2}, t = {a:1,b:2}; const p = \"/../foo\";'",
+		"cd \"$X\" && node -e '/* {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b} /../ok */ // '{",
 	]) {
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `ordinary command: ${cmd}`);
 	}
@@ -2611,6 +2614,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		'cd "$X" && cat {../credentials.yaml,x}; cd "{../credentials.yaml,x}"',
 		'cd "$X" && cat {credentials.yaml,"a b"}',
 		`cat ${cfg}/plugins/{../credentials.yaml,'x\ny'}`,
+		"cd \"$X\" && cat {'a}',../credentials.yaml}",
 	]) {
 		expectFloor(cmd, `brace / proc / unplaced slash: ${cmd}`);
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo").reasonCode, credentialFloor, `worker yolo: ${cmd}`);

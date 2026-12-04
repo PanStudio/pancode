@@ -41,6 +41,7 @@ export function heredocDataOutputs(
 	tokens: ReadonlyArray<ShellToken>,
 	operatorIndex: number,
 	dataMode?: HeredocDataMode,
+	rejectIncomingPipe = false,
 ): string[] | null {
 	const separator = (token: ShellToken | undefined): boolean =>
 		token?.operator === true && COMMAND_SEPARATORS.has(token.value);
@@ -59,9 +60,12 @@ export function heredocDataOutputs(
 	)
 		return [];
 	if (dataMode === "stdin-only") return null;
-	let prev = start - 1;
-	while (prev >= 0 && tokens[prev]?.operator && tokens[prev]?.value === ";") prev -= 1;
-	if (tokens[end]?.value === "|" || tokens[prev]?.value === "|") return null;
+	if (tokens[end]?.value === "|") return null;
+	if (rejectIncomingPipe) {
+		let prev = start - 1;
+		while (prev >= 0 && tokens[prev]?.operator && tokens[prev]?.value === ";") prev -= 1;
+		if (tokens[prev]?.value === "|") return null;
+	}
 	const argv = shellCommandArguments(segment);
 	const commandIndex = commandTokenIndex(argv);
 	if (commandIndex === null) return null;
@@ -144,14 +148,15 @@ export function removeHeredocBodies(
 	keepSubstitutions: boolean,
 	dataMode?: HeredocDataMode,
 	allowInertUnquoted = false,
-): { text: string; dataOutputs: string[] | null; bodyHasShebang: boolean } {
+): { text: string; dataOutputs: string[] | null; bodyHasShebang: boolean; hadUnquoted: boolean } {
 	let text = command;
 	let dataOutputs: string[] | null = [];
 	let bodyHasShebang = false;
+	let hadUnquoted = false;
 	for (let pass = 0; pass < MAX_HEREDOCS; pass += 1) {
 		const tokens = scanShellLike(text);
 		const first = tokens.findIndex((token) => token.operator && token.value === "<<");
-		if (first === -1) return { text, dataOutputs, bodyHasShebang };
+		if (first === -1) return { text, dataOutputs, bodyHasShebang, hadUnquoted };
 		const lineEnd = tokens.findIndex(
 			(token, index) => index > first && token.operator && token.value === ";" && text[token.start] === "\n",
 		);
@@ -169,22 +174,21 @@ export function removeHeredocBodies(
 				if (word.value === "-") word = tokens[index + 2];
 			}
 			// `<<` with no word is a syntax error: bash runs nothing, so leave it as written.
-			if (word === undefined || word.operator) return { text, dataOutputs: null, bodyHasShebang };
+			if (word === undefined || word.operator) return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
 			const rawWord = text.slice(word.start, word.end);
 			const plainUnquoted =
 				allowInertUnquoted &&
 				!word.quoted &&
 				!headHasContinuation &&
 				(stripTabs && text[word.start] === "-" ? /^-[A-Za-z_][\w-]*$/u : /^[A-Za-z_][\w-]*$/u).test(rawWord);
-			const rawOutputs = word.quoted || plainUnquoted ? heredocDataOutputs(tokens, index, dataMode) : null;
-			// Unquoted data copies must name bare `cat`/`tee`, never a path-spelled executable such as `./cat`.
+			const rawOutputs = word.quoted || plainUnquoted ? heredocDataOutputs(tokens, index, dataMode, plainUnquoted) : null;
+			// Unquoted data sinks must name bare commands (never `./cat <<EOF >/dev/null` or `./tee`).
 			const outputs =
-				rawOutputs !== null && plainUnquoted && rawOutputs.length > 0 && hasPathSpelledHeredocCommand(tokens, index)
-					? null
-					: rawOutputs;
+				rawOutputs !== null && plainUnquoted && hasPathSpelledHeredocCommand(tokens, index) ? null : rawOutputs;
 			// One physical line can introduce several bodies. If one is unknown,
 			// none of that line's bodies may be dropped from the data projection.
-			if (dataMode !== undefined && outputs === null) return { text, dataOutputs: null, bodyHasShebang };
+			if (dataMode !== undefined && outputs === null) return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
+			if (plainUnquoted) hadUnquoted = true;
 			dataOutputs = outputs === null || dataOutputs === null ? null : [...dataOutputs, ...outputs];
 			const delimiter = stripTabs && text[word.start] === "-" ? word.value.slice(1) : word.value;
 			docs.push({ start: operator.start, end: word.end, word: delimiter, stripTabs, quoted: word.quoted });
@@ -195,7 +199,7 @@ export function removeHeredocBodies(
 		}
 		if (lineEnd === -1) {
 			if (docs.some((doc) => !doc.quoted)) {
-				if (dataMode !== undefined) return { text, dataOutputs: null, bodyHasShebang };
+				if (dataMode !== undefined) return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
 				dataOutputs = null;
 			}
 			text = head;
@@ -223,12 +227,12 @@ export function removeHeredocBodies(
 			}
 			const body = text.slice(start, bodyEnd);
 			if (!doc.quoted && (!closed || !isInertUnquotedHeredocBody(body))) {
-				if (dataMode !== undefined) return { text, dataOutputs: null, bodyHasShebang };
+				if (dataMode !== undefined) return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
 				dataOutputs = null;
 			}
 			if (keepSubstitutions && !doc.quoted) substitutions.push(...heredocSubstitutions(body).map((found) => found.text));
 		}
 		text = `${head.slice(0, bodyStart)}${substitutions.length > 0 ? `${substitutions.join("\n")}\n` : ""}${text.slice(cursor)}`;
 	}
-	return { text, dataOutputs: null, bodyHasShebang };
+	return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
 }

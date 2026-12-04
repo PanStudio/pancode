@@ -243,6 +243,7 @@ export function heredocDataTrusted(
 	outputs: ReadonlyArray<string>,
 	trustMode = false,
 	bodyHasShebang = false,
+	strictUnquoted = false,
 ): boolean {
 	if (outputs.some((output) => output.split(/[\\/]/u).some((part) => /^(?:\.git|\.husky)/iu.test(part)))) return false;
 	if (trustMode && outputs.some((output) => isExecutableTrustTarget(output, bodyHasShebang ? "#!" : undefined))) {
@@ -256,7 +257,7 @@ export function heredocDataTrusted(
 		tokens.some(
 			(token) =>
 				token.operator &&
-				(token.value === "(" || token.value === ")" || (trustMode && outputs.length > 0 && token.value === "&")),
+				(token.value === "(" || token.value === ")" || (strictUnquoted && outputs.length > 0 && token.value === "&")),
 		)
 	)
 		return false;
@@ -281,13 +282,13 @@ export function heredocDataTrusted(
 				continue;
 			}
 			if (raw(word) !== word.value || !HEREDOC_LEADING_WORDS.has(word.value)) break;
-			if (trustMode && outputs.length > 0 && (word.value === "while" || word.value === "until")) return false;
+			if (strictUnquoted && outputs.length > 0 && (word.value === "while" || word.value === "until")) return false;
 		}
 		const head = words[at];
 		const args = words.slice(at + 1);
 		if (head !== undefined) {
 			if (raw(head) !== head.value || /[$`]/u.test(head.value)) return false;
-			if (trustMode && outputs.length > 0 && (head.value === "for" || head.value === "select")) return false;
+			if (strictUnquoted && outputs.length > 0 && (head.value === "for" || head.value === "select")) return false;
 			if (HEREDOC_SETTERS.has(head.value)) {
 				for (const word of args) {
 					if (word.value.startsWith("-")) continue;
@@ -296,7 +297,7 @@ export function heredocDataTrusted(
 				}
 			} else if (HEREDOC_REDEFINERS.has(head.value)) return false;
 			if (head.value === "printf" && words.some((word) => word.value.startsWith("-v"))) return false;
-			if (trustMode && outputs.length > 0 && head.value === "wc" && args.some((word) => word.value.startsWith("--f")))
+			if (strictUnquoted && outputs.length > 0 && head.value === "wc" && args.some((word) => word.value.startsWith("--f")))
 				return false;
 		}
 		const copies =
@@ -337,7 +338,12 @@ export function withoutDataHeredocBodies(
 ): string {
 	if (!command.includes("<<")) return command;
 	const allowInertUnquoted = mode === "all" && reader === "trust";
-	const { text, dataOutputs, bodyHasShebang } = removeHeredocBodies(command, false, mode, allowInertUnquoted);
+	const { text, dataOutputs, bodyHasShebang, hadUnquoted } = removeHeredocBodies(
+		command,
+		false,
+		mode,
+		allowInertUnquoted,
+	);
 	if (text === command) return command;
 	if (
 		mode === "all" &&
@@ -346,7 +352,7 @@ export function withoutDataHeredocBodies(
 		return command;
 	return mayRedefineHeredocCopier(text) ||
 		((reader === "rails" || reader === "trust") &&
-			!heredocDataTrusted(text, dataOutputs ?? [], reader === "trust", reader === "trust" && bodyHasShebang))
+			!heredocDataTrusted(text, dataOutputs ?? [], reader === "trust", reader === "trust" && bodyHasShebang, hadUnquoted))
 		? command
 		: text;
 }

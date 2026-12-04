@@ -29,6 +29,8 @@ export interface ShellToken {
 	unterminated?: true;
 	/** The word carries an unquoted, unescaped `{`, so bash can brace-expand it. */
 	unquotedBrace?: true;
+	/** Present only when a word mixes an unquoted `{` with quoted/escaped `{`, `}`, or `,` (sentinels `\ue003`/`\ue004`/`\ue005`). */
+	braceSafeValue?: string;
 	/** The word executes a command substitution (`$(...)` or backticks, including an unmatched backtick). */
 	commandSubstitution?: true;
 }
@@ -336,6 +338,8 @@ function scanSkippingHeredocBodies(command: string): ShellScan {
 export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody> = []): ShellToken[] {
 	const tokens: ShellToken[] = [];
 	let current = "";
+	let braceBuf = "";
+	let quotedBraceChar = false;
 	let wordStart: number | null = null;
 	let quoted = false;
 	let hiddenContent = false;
@@ -354,10 +358,15 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		if (HOME_REFERENCE_START.test(command.slice(wordStart, end))) token.homeRelative = true;
 		if (hiddenContent) token.hiddenContent = true;
 		if (ansiCQuoted) token.ansiCQuoted = true;
-		if (unquotedBrace) token.unquotedBrace = true;
+		if (unquotedBrace) {
+			token.unquotedBrace = true;
+			if (quotedBraceChar) token.braceSafeValue = braceBuf;
+		}
 		if (commandSubstitution) token.commandSubstitution = true;
 		tokens.push(token);
 		current = "";
+		braceBuf = "";
+		quotedBraceChar = false;
 		wordStart = null;
 		quoted = false;
 		hiddenContent = false;
@@ -367,11 +376,28 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		bareDollar = false;
 		substitutions = [];
 	};
+	const appendQuoted = (text: string): void => {
+		current += text;
+		for (const ch of text) {
+			if (ch === "{") {
+				quotedBraceChar = true;
+				braceBuf += "\ue003";
+			} else if (ch === "}") {
+				quotedBraceChar = true;
+				braceBuf += "\ue004";
+			} else if (ch === ",") {
+				quotedBraceChar = true;
+				braceBuf += "\ue005";
+			} else braceBuf += ch;
+		}
+	};
 	const appendBacktick = (open: number, inDouble = false): number | null => {
 		const close = matchingBacktick(command, open);
 		if (close === null) return null;
 		wordStart ??= open;
-		current += command.slice(open, close + 1);
+		const slice = command.slice(open, close + 1);
+		current += slice;
+		braceBuf += slice;
 		// ORCH-006: escaped ticks inside a backtick script become nested delimiters; inside double quotes bash also
 		// drops the backslash before `"`, `$` and `\`, so `\"` is a quote in the script.
 		const script = command.slice(open + 1, close);
@@ -404,7 +430,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 				const next = command[index + 1] ?? "";
 				if (next === "\n" || '$`"\\'.includes(next)) {
 					index += 1;
-					if (next !== "\n") current += next;
+					if (next !== "\n") appendQuoted(next);
 					continue;
 				}
 			}
@@ -420,7 +446,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 				let after = index + 1;
 				while (command[after] === "\\" && command[after + 1] === "\n") after += 2;
 				if (command[after] === "$") {
-					current += "$$";
+					appendQuoted("$$");
 					index = after;
 					continue;
 				}
@@ -428,13 +454,15 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 					// ORCH-005: double quotes preserve the word but still execute $(...).
 					commandSubstitution = true;
 					const close = matchingParen(command, after);
-					current += command.slice(index, close + 1);
+					const slice = command.slice(index, close + 1);
+					current += slice;
+					braceBuf += slice;
 					substitutions.push(command.slice(after + 1, close));
 					index = close;
 					continue;
 				}
 			}
-			current += char;
+			appendQuoted(char);
 			continue;
 		}
 
@@ -442,6 +470,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 			wordStart ??= index;
 			bareDollar = false;
 			current += "$$";
+			braceBuf += "$$";
 			index += 1;
 			continue;
 		}
@@ -451,7 +480,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 			bareDollar = false;
 			if (command[index + 1] === "'") {
 				const decoded = decodeAnsiCQuote(command, index + 1);
-				current += decoded.value;
+				appendQuoted(decoded.value);
 				hiddenContent ||= decoded.hidden;
 				ansiCQuoted = true;
 				index = decoded.end;
@@ -478,7 +507,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 			wordStart ??= index;
 			quoted = true;
 			bareDollar = false;
-			current += command[index + 1] ?? "";
+			appendQuoted(command[index + 1] ?? "");
 			index += 1;
 			continue;
 		}
@@ -497,7 +526,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 			while (index + 1 < command.length && command[index + 1] !== "\n") index += 1;
 			continue;
 		}
-		if (/[ \t\r\n]/.test(char)) {
+		if (char === " " || char === "\t" || char === "\n") {
 			pushCurrent(index);
 			if (char === "\n") tokens.push({ value: ";", operator: true, quoted: false, start: index, end: index + 1 });
 			continue;
@@ -521,8 +550,11 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 					tokens.pop();
 					wordStart = index - 1;
 					current = previous.value;
+					braceBuf = previous.value;
 				}
-				current += command.slice(index, close + 1);
+				const slice = command.slice(index, close + 1);
+				current += slice;
+				braceBuf += slice;
 				substitutions.push(command.slice(index + 1, close));
 				index = close;
 				continue;
@@ -547,6 +579,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		// A second `$` after an unquoted `$` (even across `\<LF>`) closes PID `$$`, so a following `'` or `(` is not `$'`/`$(`.
 		bareDollar = char === "$" && !bareDollar;
 		current += char;
+		braceBuf += char;
 	}
 	const unterminated = quote !== null;
 	pushCurrent(command.length);

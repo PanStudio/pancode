@@ -741,12 +741,9 @@ function withoutNonShellQuotedHeredocs(command: string): string {
 function hasCommandSubstitution(tokens: ReadonlyArray<ReturnType<typeof scanShellLike>[number]>, depth = 0): boolean {
 	for (const token of tokens) {
 		if (token.commandSubstitution === true) return true;
-		if (
-			depth < 4 &&
-			(token.substitutions?.length ?? 0) > 0 &&
-			(token.substitutions ?? []).some((sub) => hasCommandSubstitution(scanShellLike(sub), depth + 1))
-		) {
-			return true;
+		if ((token.substitutions?.length ?? 0) > 0) {
+			if (depth >= 4) return true;
+			if ((token.substitutions ?? []).some((sub) => hasCommandSubstitution(scanShellLike(sub), depth + 1))) return true;
 		}
 	}
 	return false;

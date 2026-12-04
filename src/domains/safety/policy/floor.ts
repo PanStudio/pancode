@@ -154,11 +154,16 @@ const MAX_GLOB_BRACE_PRODUCT = 64;
 const MAX_GLOB_PATTERN_LENGTH = 65_536;
 
 function expandBracesPreservingNewlines(text: string): string[] {
-	if (!/[\r\n]/u.test(text)) return braceExpand(text, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 });
+	const restore = (entry: string): string =>
+		entry
+			.replaceAll("\ue001", "\r")
+			.replaceAll("\ue002", "\n")
+			.replaceAll("\ue003", "{")
+			.replaceAll("\ue004", "}")
+			.replaceAll("\ue005", ",");
+	if (!/[\r\n\ue003-\ue005]/u.test(text)) return braceExpand(text, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 });
 	const encoded = text.replaceAll("\r", "\ue001").replaceAll("\n", "\ue002");
-	return braceExpand(encoded, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).map((entry) =>
-		entry.replaceAll("\ue001", "\r").replaceAll("\ue002", "\n"),
-	);
+	return braceExpand(encoded, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).map(restore);
 }
 
 /**
@@ -175,8 +180,8 @@ function compileSafeGlob(pattern: string, allowBrace = true): { match(candidate:
 	if (braceAt < 0) return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
 	const expanded = expandBracesPreservingNewlines(pattern);
 	if (expanded.length <= MAX_GLOB_BRACE_PRODUCT) {
-		if (!/[\r\n]/u.test(pattern)) return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
-		// Minimatch's brace expander skips patterns containing CR/LF; match each restored alternative directly with nobrace.
+		if (!/[\r\n\ue003-\ue005]/u.test(pattern)) return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
+		// Minimatch's brace expander skips CR/LF and flattens quoted braces; match each restored arm directly with nobrace.
 		const matchers = expanded.map((arm) =>
 			arm.length > MAX_GLOB_PATTERN_LENGTH
 				? new Minimatch("**", { dot: true, nobrace: true })
@@ -343,10 +348,12 @@ function matchesUnplacedCredentialToken(
 	getLinkNames: () => ReadonlySet<string>,
 	dirs: ReadonlySet<string>,
 	allowBrace = true,
+	braceToken?: string,
 ): boolean {
 	const globRe = allowBrace ? /[*?[{]/u : /[*?[]/u;
-	if (token.length > MAX_GLOB_PATTERN_LENGTH && globRe.test(token)) return true;
-	const candidates = allowBrace && token.includes("{") ? expandBracesPreservingNewlines(token) : [token];
+	const expandSource = braceToken ?? token;
+	if (token.length > MAX_GLOB_PATTERN_LENGTH && globRe.test(expandSource)) return true;
+	const candidates = allowBrace && expandSource.includes("{") ? expandBracesPreservingNewlines(expandSource) : [token];
 	if (candidates.length > MAX_GLOB_BRACE_PRODUCT) return true;
 	for (const candidate of candidates) {
 		const clean = candidate.replace(/^(?:~\+\/|\$\{PWD\}\/|\$PWD\/)/u, "");
@@ -514,12 +521,12 @@ function credentialReadHit(
 	const primaryConfigDir = path.dirname(stores[0] as string);
 	const underConfigDir = (dir: string): boolean =>
 		[...dirs].some((root) => dir === root || dir.startsWith(`${root}${path.sep}`));
-	const hit = (spelled: string): YoloFloorHit => {
-		const at = command?.indexOf(spelled) ?? -1;
+	const hit = (spelled: string, tokenStart?: number): YoloFloorHit => {
+		const at = tokenStart !== undefined && command?.startsWith(spelled, tokenStart) === true ? tokenStart : undefined;
 		return {
 			ruleId: YOLO_FLOOR_RULE_IDS.pancodeCredentials,
 			reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeCredentials}: reads PanCode's own credential store (${spelled}), which no task needs`,
-			...(at >= 0 ? { offset: at } : {}),
+			...(at !== undefined ? { offset: at } : {}),
 		};
 	};
 	const lands = (raw: string, wholeDirectory: boolean, base = callCwd, allowBrace = true): boolean => {
@@ -659,32 +666,33 @@ function credentialReadHit(
 	};
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
-	for (const { token, unquotedBrace } of bashPathTokenCandidates(command)) {
+	for (const { token, unquotedBrace, braceToken, start } of bashPathTokenCandidates(command)) {
 		const moveCount = !unquotedBrace ? (moveTargetCounts.get(token) ?? 0) : 0;
 		if (moveCount > 0) {
 			moveTargetCounts.set(token, moveCount - 1);
 			continue;
 		}
-		const key = `${token}\0${unquotedBrace ? "1" : "0"}`;
+		const key = `${token}\0${unquotedBrace ? "1" : "0"}\0${braceToken ?? ""}`;
 		if (judged.has(key)) continue;
 		judged.add(key);
 		const normalized = normalizeProcPath(token);
-		if (!listsOnly && isDangerousProcGlob(normalized)) return hit(token);
+		if (!listsOnly && isDangerousProcGlob(normalized)) return hit(token, start);
+		const landsInput = unquotedBrace && braceToken !== undefined ? braceToken : token;
 		if (bases === null) {
 			if (
-				lands(token, !listsOnly, callCwd, unquotedBrace) ||
-				(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, getLinkNames, dirs, unquotedBrace))
+				lands(landsInput, !listsOnly, callCwd, unquotedBrace) ||
+				(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, getLinkNames, dirs, unquotedBrace, braceToken))
 			) {
-				return hit(token);
+				return hit(token, start);
 			}
 			continue;
 		}
 		if (
-			bases.some((base) => lands(token, !listsOnly, base, unquotedBrace)) ||
+			bases.some((base) => lands(landsInput, !listsOnly, base, unquotedBrace)) ||
 			(/^\/proc\/.*\/root(?=\/|\$)/u.test(normalized) &&
 				storeNames.has(path.posix.basename(normalized.replace(/\/+$/u, ""))))
 		) {
-			return hit(token);
+			return hit(token, start);
 		}
 	}
 	return null;

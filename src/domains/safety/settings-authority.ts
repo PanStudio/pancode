@@ -284,7 +284,7 @@ export function settingsMutationOffset(command: string, homes: SettingsHomeScope
 	const scripts = inline !== null && inline !== command ? [command, inline] : [command];
 	for (const script of scripts) {
 		let segment: ShellToken[] = [];
-		const check = (): number => {
+		const check = (sameSource: boolean): number => {
 			const index = segment.findIndex(isLauncher);
 			const mutationScope =
 				index >= 0
@@ -302,7 +302,9 @@ export function settingsMutationOffset(command: string, homes: SettingsHomeScope
 			const launcher = segment[index];
 			segment = [];
 			if (!hit || launcher === undefined) return -1;
-			return script === command ? launcher.start : Math.max(0, command.indexOf(launcher.value));
+			return sameSource && command.startsWith(launcher.value, launcher.start)
+				? launcher.start
+				: Math.max(0, command.indexOf(launcher.value));
 		};
 		let redirectTarget = false;
 		const staysData = bodiesStayData(script);
@@ -310,6 +312,7 @@ export function settingsMutationOffset(command: string, homes: SettingsHomeScope
 			staysData && withoutDataHeredocBodies(script, "all", "rails") === script
 				? withoutDataHeredocBodies(script, "all", "trust")
 				: script;
+		const sameSource = script === command && scanned === command;
 		// FX-9 / F1: a quoted or inert unquoted prose here-document body no shell can run is data, not a launch.
 		for (const token of scanShellLikeDeep(scanned, 0, staysData)) {
 			if (token.operator && REDIRECT.test(token.value)) {
@@ -320,7 +323,7 @@ export function settingsMutationOffset(command: string, homes: SettingsHomeScope
 			}
 			if (token.operator) {
 				redirectTarget = false;
-				const offset = check();
+				const offset = check(sameSource);
 				if (offset >= 0) return offset;
 				continue;
 			}
@@ -330,7 +333,7 @@ export function settingsMutationOffset(command: string, homes: SettingsHomeScope
 			}
 			segment.push(token);
 		}
-		const offset = check();
+		const offset = check(sameSource);
 		if (offset >= 0) return offset;
 	}
 	return -1;
