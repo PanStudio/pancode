@@ -239,14 +239,15 @@ export function createTurnContextFit(
 		history?: MessageListDigests,
 		replayMessages?: ReadonlyArray<AgentMessage>,
 	): number => {
-		const pending = pendingMessages(pendingUserText);
 		if (replayMessages !== undefined) {
 			const live = liveContextEstimate(agentRuntime, pendingUserText, replayMessages);
+			const pending = pendingMessages(pendingUserText);
 			const pi = estimateEngineRequestTokens(agentRuntime.agent, [...visibleMessages(replayMessages), ...pending]);
 			return Math.max(floor, live.tokens, pi);
 		}
 		const observed = history ?? shared.observeHistory(agentRuntime);
 		const live = liveContextEstimate(agentRuntime, pendingUserText, undefined, observed);
+		const pending = pendingMessages(pendingUserText);
 		const anchored = anchoredFitCount(agentRuntime, observed, live, pending);
 		if (anchored !== null) return anchored;
 		const pi = estimateEngineRequestTokens(agentRuntime.agent, [...observed.messages, ...pending]);
@@ -279,7 +280,7 @@ export function createTurnContextFit(
 	/** After an overflow fold or the requireFit summary: a request that fits on the A4 count pins it for the next main request. */
 	const pinOverflowFit = (agentRuntime: AgentRuntime, pendingUserText?: string): boolean => {
 		const fitAfter = overflowFitTokens(agentRuntime, pendingUserText);
-		const window = agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow;
+		const window = liveContextEstimate(agentRuntime, pendingUserText).contextWindow;
 		if (!requestFits(fitAfter, resolveFitOutputReserve(agentRuntime, fitAfter), window)) return false;
 		shared.overflowInputPin = { sessionId: shared.deps.session?.current()?.id };
 		return true;
@@ -294,7 +295,7 @@ export function createTurnContextFit(
 		agentRuntime: AgentRuntime,
 		pendingUserText?: string,
 	): { tokens: number; reserve: number; window: number; largest: string } | null => {
-		const window = agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow;
+		const window = liveContextEstimate(agentRuntime, pendingUserText).contextWindow;
 		if (!(window > 0)) return null;
 		const tokens = overflowFitTokens(agentRuntime, pendingUserText);
 		const reserve = resolveFitOutputReserve(agentRuntime, tokens);
@@ -336,7 +337,7 @@ export function createTurnContextFit(
 		const chars = latestBatch(messages).reduce((sum, index) => sum + textChars(messages[index] as AgentMessage), 0);
 		const tokens = overflowFitTokens(agentRuntime);
 		return batchOutgrowsRoom({
-			window: agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow,
+			window: liveContextEstimate(agentRuntime).contextWindow,
 			reserve: resolveFitOutputReserve(agentRuntime, tokens),
 			fixedTokens: fixedRequestTokens(agentRuntime),
 			batchTokens: Math.ceil(chars / 3.5),
@@ -365,12 +366,13 @@ export function createTurnContextFit(
 		const before = agentRuntime.agent.state.messages;
 		const batch = latestBatch(before);
 		if (batch.length === 0) return { kind: "none" };
-		const window = agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow;
 		const excessTokens = (): number => {
+			const window = liveContextEstimate(agentRuntime).contextWindow;
 			if (!(window > 0)) return 0;
 			const input = overflowFitTokens(agentRuntime);
 			return input + resolveFitOutputReserve(agentRuntime, input) - window;
 		};
+		const window = liveContextEstimate(agentRuntime).contextWindow;
 		// A cut result by its message index: the text block cut, its full text, and how much of it the model sees.
 		const cuts = new Map<
 			number,

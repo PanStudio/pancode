@@ -308,7 +308,7 @@ export function computeRetainedSuffixBudget(input: {
 	const fixedTokens = staticTokens + estimate.breakdown.pendingUserTokens + calibration;
 	const belowTrigger = Math.min(inputTarget, input.triggerTokens) - fixedTokens;
 	const historyBudget = belowTrigger > 0 ? belowTrigger : inputTarget - fixedTokens;
-	const checkpoint = findLastEntry(input.activeEntries, (entry) => entry.kind === "compactionSummary");
+	const checkpoint = findLastEntry(input.activeEntries, (entry) => entry?.kind === "compactionSummary");
 	const checkpointShare = checkpoint && historyBudget > 0 ? estimateTokens(checkpoint) / historyBudget : 0.3;
 	const suffixShare = Math.min(0.3, Math.max(0.1, 0.6 - checkpointShare));
 	return {

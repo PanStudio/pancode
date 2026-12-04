@@ -98,12 +98,8 @@ export const visibleMessages = (messages: ReadonlyArray<AgentMessage>): AgentMes
 	messages.filter((message) => message.role !== "system" || isHostPolicyMessage(message));
 
 export const toolResultTail = (agentRuntime: AgentRuntime): boolean => {
-	const messages = agentRuntime.agent.state.messages;
-	for (let i = messages.length - 1; i >= 0; i -= 1) {
-		const message = messages[i];
-		if (message && (message.role !== "system" || isHostPolicyMessage(message))) return message.role === "toolResult";
-	}
-	return false;
+	const messages = visibleMessages(agentRuntime.agent.state.messages);
+	return messages.at(-1)?.role === "toolResult";
 };
 
 export const continuationContextUpdate = (agentRuntime: AgentRuntime) => ({

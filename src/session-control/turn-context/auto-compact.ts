@@ -158,8 +158,7 @@ export function createTurnContextAutoCompact(
 		bindProviderCompaction(agentRuntime);
 		shared.lastCompactionNoGain = false;
 		shared.overflowInputPin = null;
-		const readSessionEntries = deps.readSessionEntries;
-		if (!readSessionEntries) return false;
+		if (!deps.readSessionEntries) return false;
 		// A fresh prompt has no history to shrink; request admission reports its budget (#438).
 		if (deps.session && !deps.session.current()) return false;
 		const originSession = deps.session?.current()?.id;
@@ -245,7 +244,7 @@ export function createTurnContextAutoCompact(
 		/** S0 alone, where the checkpoint goes no further: it commits once its floor is met, under the trigger too. */
 		const supersededOnly = (estimate: LiveContextEstimate | null): false => {
 			const session = deps.session;
-			if (!session?.current() || (!supersededApplies && openedDecision === null)) return false;
+			if (!session?.current()) return false;
 			const current = estimate ?? liveContextEstimate(agentRuntime, pendingUserText);
 			// A hold or a release states the context it left as it was; a commit's own figures take precedence.
 			const settle = (): false => {
@@ -254,7 +253,7 @@ export function createTurnContextAutoCompact(
 			};
 			if (!supersededApplies) return settle();
 			// What this checkpoint was asked; an equal key plans the same record, so a declined one is not re-planned.
-			const view = foldWorkingSet(readSessionEntries(), state.lastTurnId ?? undefined);
+			const view = foldWorkingSet(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
 			const key = sha256Json([
 				state.activeUserTurnId || null,
 				state.lastTurnId ?? null,
@@ -332,7 +331,7 @@ export function createTurnContextAutoCompact(
 		if (pressureEstimate && !requiredFit && deps.session?.current() && settings.context.workingSet.enabled) {
 			let held = false;
 			try {
-				const entries = readSessionEntries();
+				const entries = deps.readSessionEntries() ?? [];
 				const view = foldWorkingSet(entries, state.lastTurnId ?? undefined);
 				resolveWorkingSetPolicy(settings.context.workingSet.policy);
 				held = withinRearmBand({
@@ -357,9 +356,9 @@ export function createTurnContextAutoCompact(
 				? sha256Json({
 						turn: activeAutoTurnId,
 						leaf: state.lastTurnId,
-						entries: readSessionEntries().filter(
-							(entry) => entry.kind !== "custom" || entry.customType !== CONTEXT_OPERATION_CUSTOM_TYPE,
-						),
+						entries: deps
+							.readSessionEntries()
+							.filter((entry) => entry.kind !== "custom" || entry.customType !== CONTEXT_OPERATION_CUSTOM_TYPE),
 						context: {
 							systemPrompt: engineInitialSystemPrompt(agentRuntime.agent),
 							messages: visibleMessages(agentRuntime.agent.state.messages),
@@ -615,8 +614,7 @@ export function createAutoCompactSummary(
 		// The footer's own figure, taken before the summary replaces the messages,
 		// so the transcript row and the footer name one number (p6/U1: the
 		// snapshot said 5590 beside a footer that read 28.6K).
-		const preCompactEstimate = liveContextEstimate(agentRuntime, pendingUserText);
-		const footerTokensBefore = preCompactEstimate.tokens;
+		const footerTokensBefore = liveContextEstimate(agentRuntime, pendingUserText).tokens;
 		const budget: Pick<
 			CompactInput,
 			| "skillContextState"
@@ -646,14 +644,15 @@ export function createAutoCompactSummary(
 			: undefined;
 		if (summaryCap !== undefined) budget.summaryOutputCap = summaryCap;
 		if (useRequestBudget) {
+			const estimate = liveContextEstimate(agentRuntime, pendingUserText);
 			const suffixBudget = computeRetainedSuffixBudget({
-				estimate: preCompactEstimate,
+				estimate,
 				knownWindow,
 				compactionWindow,
 				compactionThreshold,
 				ceilingTokens,
-				fitOutputReserve: resolveFitOutputReserve(agentRuntime, footerTokensBefore),
-				triggerTokens: route.triggerTokens(footerTokensBefore),
+				fitOutputReserve: resolveFitOutputReserve(agentRuntime, estimate.tokens),
+				triggerTokens: route.triggerTokens(estimate.tokens),
 				activeEntries: activeEntries(),
 			});
 			budget.keepRecentTokens = suffixBudget.keepRecentTokens;

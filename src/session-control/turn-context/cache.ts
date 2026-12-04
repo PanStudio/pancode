@@ -227,11 +227,10 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			const cacheRead = typeof usage.cacheRead === "number" ? usage.cacheRead : 0;
 			const cacheWrite = typeof usage.cacheWrite === "number" ? usage.cacheWrite : 0;
 			loadCacheCallBaseline();
-			const runtime = shared.state.runtime;
 			// #423: fingerprint only truncations verified against their durable operator text.
 			// A later fresh connection with the same replayed bytes is not another rewrite.
 			const truncated: string[] = [];
-			for (const message of runtime?.agent.state.messages ?? []) {
+			for (const message of shared.state.runtime?.agent.state.messages ?? []) {
 				if (message.role !== "user") continue;
 				const text = extractUserText(message);
 				const marker = /\n\n\[\.\.\. (\d+) more characters truncated from replay context\]$/.exec(text);
@@ -246,6 +245,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			}
 			const replayTruncationHash = truncated.length > 0 ? sha256Json(truncated) : undefined;
 			const now = Date.now();
+			const runtime = shared.state.runtime;
 			// #423: the lifetime the keepalive would have refreshed against is the one idle is judged by.
 			const model = runtime?.agent.state.model;
 			// #423: where Pi sends a /thinking change as a configuration_update item the body keeps its pinned top-level
