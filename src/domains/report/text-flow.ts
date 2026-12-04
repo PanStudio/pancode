@@ -218,7 +218,8 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 			}
 			const built = bundles.get(draftId);
 			if (built !== undefined) saveBuiltBundle(deps.stateDir, draft, built, deps.now?.());
-			const transport = await detectHostReportTransport(deps, env, findGh);
+			const gh = await findGh();
+			const transport = await detectHostReportTransport(deps, env, gh);
 			let matches: string[] = [];
 			const outcome = await runReportSend(
 				draft,

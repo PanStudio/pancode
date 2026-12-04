@@ -361,12 +361,11 @@ export function relatedLine(issue: RelatedIssue): string {
 }
 
 /** Shared transport detection for dialog and text report hosts. */
-export async function detectHostReportTransport(
+export function detectHostReportTransport(
 	deps: Pick<ReportHostDeps, "detect">,
 	env: NodeJS.ProcessEnv,
-	findGh: () => Promise<string | null>,
+	gh: string | null,
 ): Promise<ReportTransport> {
-	const gh = await findGh();
 	return (deps.detect ?? ((e) => detectTransport(e, { findGh: () => gh })))(env).catch(
 		(): ReportTransport => ({ kind: "file" }),
 	);

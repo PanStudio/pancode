@@ -192,7 +192,8 @@ export function createReportDialogHost(deps: ReportDialogDeps): ReportDialogHost
 			const who = await identity();
 			const plan = planReport(draft, { identity: who, transport: { kind: "file" }, stateDir: deps.stateDir });
 			if (plan.gates.length > 0) return { status: "blocked", draftId, state: "draft", reasons: plan.gates };
-			const transport = await detectHostReportTransport(deps, env, findGh);
+			const gh = await findGh();
+			const transport = await detectHostReportTransport(deps, env, gh);
 			let duplicate: Extract<ReportDialogSent, { status: "duplicates" }> | null = null;
 			const outcome = await runReportSend(
 				draft,
