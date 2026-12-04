@@ -82,12 +82,13 @@ export function headlessScratch(prefix: string): HeadlessScratch {
 export function initializeScratchHome(root: string): void {
 	const homeEnv = scratchPancodeEnvVars(root, { requireHomePrefix: true });
 	const previous = new Map(Object.keys(homeEnv).map((key) => [key, process.env[key]]));
+	const hadSettings = existsSync(join(root, "config", "settings.yaml"));
 	try {
 		// No await: the temporary environment cannot overlap another test's turn.
 		Object.assign(process.env, homeEnv);
 		resetXdgCache();
-		if (!existsSync(join(root, "config", "settings.yaml"))) writeOfflineHubIndexSettings(join(root, "config"));
 		initializePancodeHome();
+		if (!hadSettings) writeOfflineHubIndexSettings(join(root, "config"));
 	} finally {
 		for (const [key, value] of previous) {
 			if (value === undefined) Reflect.deleteProperty(process.env, key);
