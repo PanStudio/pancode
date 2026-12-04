@@ -22,7 +22,7 @@ import type { BashWriteOperand, BashZeroAccessHit } from "./policy-operand-roles
 import { bashOperandRoles, recursiveSearchHit } from "./policy-operand-roles.js";
 import { maskPrintedExitStatus } from "./policy-read-only-inspectors.js";
 import { readScopeSpellings } from "./read-scope.js";
-import { scanShellLike } from "./shell-scan.js";
+import { COMMAND_SEPARATORS, scanShellLike } from "./shell-scan.js";
 import { hasUnparsedShellScript, inlineShellScript } from "./shell-segments.js";
 
 /** Absolute path of PanCode's user skills, when resolvable. */
@@ -95,11 +95,11 @@ function stripQuotes(token: string): string {
  */
 export function bashPathTokenCandidates(
 	command: string,
-): Array<{ token: string; unquotedBrace: boolean; braceToken?: string; start?: number }> {
+): Array<{ token: string; unquotedBrace: boolean; braceToken?: string; nodeEval?: true; start?: number }> {
 	// C-22: a here-document the parsed call proves is data names no file (row 287).
 	const original = command;
 	command = heredocDataText(command) ?? withoutDataHeredocBodies(command, "stdin-only", "rails");
-	const candidates: Array<{ token: string; unquotedBrace: boolean; braceToken?: string; start?: number }> = [];
+	const candidates: ReturnType<typeof bashPathTokenCandidates> = [];
 	// `sh -c 'cat .env'` is one whitespace-bearing token below, skipped as prose,
 	// yet recognition judges exactly that inner script. Scan it as its own command.
 	const inner = inlineShellScript(command);
@@ -109,14 +109,20 @@ export function bashPathTokenCandidates(
 				token: child.token,
 				unquotedBrace: child.unquotedBrace,
 				...(child.braceToken !== undefined ? { braceToken: child.braceToken } : {}),
+				...(child.nodeEval === true ? { nodeEval: true } : {}),
 			});
 		}
 	}
-	const topLevelCount = command === original ? scanShellLike(command).length : 0;
+	const topLevel = scanShellLike(command);
+	const mayContainNodeEval =
+		command.includes("node") && !topLevel.some((token) => token.operator && token.value === "|");
 	const deepTokens = scanShellLikeDeep(command);
-	for (let index = 0; index < deepTokens.length; index += 1) {
-		const scanned = deepTokens[index];
-		if (scanned === undefined || scanned.operator) continue;
+	let segmentStart = 0;
+	for (const [index, scanned] of deepTokens.entries()) {
+		if (scanned.operator) {
+			if (COMMAND_SEPARATORS.has(scanned.value)) segmentStart = scanned.end;
+			continue;
+		}
 		const token = scanned.value;
 		if (token.length === 0) continue;
 		// A token containing whitespace usually came from a quoted string of
@@ -128,10 +134,20 @@ export function bashPathTokenCandidates(
 		if (token.startsWith("-") && !token.includes("/") && !token.includes("=")) continue;
 		const unquotedBrace = scanned.unquotedBrace === true;
 		const braceToken = scanned.braceSafeValue;
-		const start = index < topLevelCount ? scanned.start : undefined;
+		const start = command === original && index < topLevel.length ? scanned.start : undefined;
+		// F2 exempts Node's own inline source, not a quoted word later parsed as a shell command.
+		const nodeEval =
+			mayContainNodeEval &&
+			index < topLevel.length &&
+			command[scanned.start] === "'" &&
+			token.includes("{") &&
+			/^\s*node(?:[ \t]+(?:--import[ \t]+tsx|--input-type=(?:module|commonjs)))*[ \t]+(?:-e|--eval)[ \t]+$/u.test(
+				command.slice(segmentStart, scanned.start),
+			);
 		candidates.push({
 			token,
 			unquotedBrace,
+			...(nodeEval ? { nodeEval: true } : {}),
 			...(braceToken !== undefined ? { braceToken } : {}),
 			...(start !== undefined ? { start } : {}),
 		});
@@ -143,6 +159,7 @@ export function bashPathTokenCandidates(
 			candidates.push({
 				token: token.slice(eq + 1),
 				unquotedBrace,
+				...(nodeEval ? { nodeEval: true } : {}),
 				...(suffixBrace !== undefined ? { braceToken: suffixBrace } : {}),
 				...(start !== undefined ? { start: start + eq + 1 } : {}),
 			});

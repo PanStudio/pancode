@@ -893,6 +893,8 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 					continue;
 				}
 				if (SCRATCH_INERT_BUILTINS.has(name)) {
+					// Bash evaluates array subscripts even inside a quoted argument to `test -v`.
+					if ((name === "test" || name === "[") && args.includes("-v")) return unchanged;
 					if (name === "printf") {
 						const fmt = args[0] === "--" ? args[1] : args[0];
 						const activeFmt = fmt !== undefined && fmt !== null ? fmt.replace(/%%|%\([^)]*\)T/gu, "") : "";

@@ -681,35 +681,43 @@ function credentialReadHit(
 	};
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
-	for (const { token, unquotedBrace, braceToken, start } of bashPathTokenCandidates(command)) {
+	for (const { token, unquotedBrace, braceToken, nodeEval, start } of bashPathTokenCandidates(command)) {
 		const moveCount = !unquotedBrace ? (moveTargetCounts.get(token) ?? 0) : 0;
 		if (moveCount > 0) {
 			moveTargetCounts.set(token, moveCount - 1);
 			continue;
 		}
-		const key = `${token}\0${unquotedBrace ? "1" : "0"}\0${braceToken ?? ""}`;
+		// Keep the legacy brace reading when another interpreter can reparse the word, or Node source visibly uses I/O.
+		const legacyBraces =
+			token.includes("{") &&
+			(!nodeEval ||
+				/\b(?:process|require|fs|child_process|worker_threads|eval|Function)\b/u.test(token) ||
+				[...storeNames].some((name) => token.includes(name)));
+		const allowBrace = unquotedBrace || legacyBraces;
+		const key = `${token}\0${allowBrace ? "1" : "0"}\0${braceToken ?? ""}\0${legacyBraces ? "1" : "0"}`;
 		if (judged.has(key)) continue;
 		judged.add(key);
 		const normalized = normalizeProcPath(token);
 		if (!listsOnly && isDangerousProcGlob(normalized)) return hit(token, start);
-		const encodedBraces = unquotedBrace && braceToken !== undefined;
-		const landsInput = encodedBraces ? braceToken : token;
-		if (bases === null) {
-			if (
-				lands(landsInput, !listsOnly, callCwd, unquotedBrace, encodedBraces) ||
-				(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, getLinkNames, dirs, unquotedBrace, braceToken))
-			) {
+		const readings = legacyBraces && braceToken !== undefined ? [braceToken, undefined] : [braceToken];
+		for (const encoded of readings) {
+			const input = encoded ?? token;
+			if (bases === null) {
+				if (
+					lands(input, !listsOnly, callCwd, allowBrace, encoded !== undefined) ||
+					(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, getLinkNames, dirs, allowBrace, encoded))
+				)
+					return hit(token, start);
+			} else if (bases.some((base) => lands(input, !listsOnly, base, allowBrace, encoded !== undefined))) {
 				return hit(token, start);
 			}
-			continue;
 		}
 		if (
-			bases.some((base) => lands(landsInput, !listsOnly, base, unquotedBrace, encodedBraces)) ||
-			(/^\/proc\/.*\/root(?=\/|\$)/u.test(normalized) &&
-				storeNames.has(path.posix.basename(normalized.replace(/\/+$/u, ""))))
-		) {
+			bases !== null &&
+			/^\/proc\/.*\/root(?=\/|\$)/u.test(normalized) &&
+			storeNames.has(path.posix.basename(normalized.replace(/\/+$/u, "")))
+		)
 			return hit(token, start);
-		}
 	}
 	return null;
 }

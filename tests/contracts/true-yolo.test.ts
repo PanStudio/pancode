@@ -976,6 +976,7 @@ test("the yolo floor blocks every family it names, and only at the operator's yo
 		'T=$(mktemp -d) && cat > "$T/check.ts" <<\'EOF\' && rm -rf "$T"\nhello',
 		'T=$(mktemp -d) && cat > "$T/check.ts" <<\'EOF\'\nhello\nEOF\nrm -rf "$T/sub"',
 		"T=$(mktemp -d); read T <<'EOF'\n/etc\nEOF\nrm -rf \"$T\"",
+		"T=$TMPDIR/dir; test -v 'BASH_VERSINFO[$(ln -s /etc \"$T\"; printf 0)]' <<'EOF'\ntext\nEOF\nrm -rf \"$T/sub\"",
 		"T=$(mktemp -d); printf '%s%n' abc T; rm -rf \"$T\"",
 	]) {
 		strictEqual(verdict(command), "block/damage-control:delete-outside-workspace", command);
@@ -2617,6 +2618,8 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		'cd "$X" && cat {credentials.yaml,"a b"}',
 		`cat ${cfg}/plugins/{../credentials.yaml,'x\ny'}`,
 		"cd \"$X\" && cat {'a}',../credentials.yaml}",
+		`cd "$X" && eval 'cat ${cfg}/{credentials.yaml,x} ${"{a,b}".repeat(7)}'`,
+		`cd "$X" && node -e 'const data="${"{a,b}".repeat(7)}"; process.stdout.write(require("fs").readFileSync("${cfg}/credentials.yaml"));'`,
 	]) {
 		expectFloor(cmd, `brace / proc / unplaced slash: ${cmd}`);
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo").reasonCode, credentialFloor, `worker yolo: ${cmd}`);
