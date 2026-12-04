@@ -368,15 +368,15 @@ function retryWithTokenHorizon(params: {
 	const { agentRuntime, estimate, pendingUserText, effectiveWindow, compactionWindow, compactionThreshold } = params;
 	const { requiredFit, yieldLimit } = params;
 	const replayTokens = (plan: EvictionPlan): number => {
-		const pendingTurnId = `pending-eviction-${entries.length}`;
+		// A synthetic leaf can make an eviction look visible on a branch where the actual append would not be.
 		const pendingEntry: SessionEntry = {
 			...buildEvictionFields(plan, { trigger: "pressure", pressureBefore: null, snapshotIdBefore: null }),
-			turnId: pendingTurnId,
-			parentTurnId: activeLeafTurnId ?? entries.at(-1)?.turnId ?? null,
+			turnId: `pending-eviction-${entries.length}`,
+			parentTurnId: activeLeafTurnId,
 			timestamp: "",
 		};
 		const projectedMessages = buildModelReplayAgentMessagesFromTurns([...entries, pendingEntry], {
-			activeLeafTurnId: pendingTurnId,
+			...(activeLeafTurnId ? { activeLeafTurnId } : {}),
 			continuity: continuityContextFromSession(session),
 		});
 		return requiredFit
