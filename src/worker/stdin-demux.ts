@@ -122,12 +122,14 @@ function parsePermissionHold(value: Record<string, unknown>): WorkerPermissionHo
 	return { requestId: value.requestId, holdMs: Number(holdMs) };
 }
 
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 function parseDecisionBinding(value: unknown): WorkerDecisionBinding | null {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
 	const record = value as Record<string, unknown>;
 	if (typeof record.attemptToken !== "string" || record.attemptToken.length === 0) return null;
 	if (!Number.isSafeInteger(record.attempt)) return null;
-	if (typeof record.argDigest !== "string" || !/^[0-9a-f]{64}$/.test(record.argDigest)) return null;
+	if (typeof record.argDigest !== "string" || !SHA256_HEX.test(record.argDigest)) return null;
 	if (record.issuer !== "main" && record.issuer !== "operator") return null;
 	return {
 		attemptToken: record.attemptToken,
@@ -340,7 +342,7 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 				return;
 			}
 			const digest = value.specDigest;
-			admittedDigest = typeof digest === "string" && /^[0-9a-f]{64}$/.test(digest) ? digest : null;
+			admittedDigest = typeof digest === "string" && SHA256_HEX.test(digest) ? digest : null;
 			if (admission !== null) finishAdmission(admissionVerdict(admission.expected));
 			return;
 		}

@@ -18,7 +18,7 @@ function errorCode(error: unknown): string | undefined {
 
 export function isDirectorySync(path: string): boolean {
 	try {
-		return statSync(path).isDirectory();
+		return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 	} catch {
 		return false;
 	}
