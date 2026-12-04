@@ -1,36 +1,36 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { DEFAULT_SETTINGS } from "../../../core/defaults.js";
 import { sha256Hex } from "../../../core/hash.js";
 import type { TelemetryContext } from "../../../core/telemetry/context.js";
 import type { Fact } from "../../../core/telemetry/fact.js";
-import type { MiddlewareEffect, MiddlewareHookInput } from "../../middleware/types.js";
+import type { MiddlewareEffect } from "../../middleware/types.js";
 import { BACKGROUND_SKIP_REASONS, type BackgroundSkipReason } from "../background-budget.js";
 import type { CommandSegment } from "../command-evidence.js";
 import type { MemoryCommitScope, MemoryCommitState } from "../commit-state.js";
 import type { KeptLesson } from "../lesson-projection.js";
-import type {
-	TaskMemoryTelemetryDecision,
-	TaskMemoryTelemetryTier,
-	TaskMemoryTelemetryTrigger,
-} from "../memory-events.js";
+import type { TaskMemoryTelemetryTier } from "../memory-events.js";
 import type { TaskMemoryEntry, TaskMemorySnapshot } from "../task-bank.js";
-import type {
-	TaskMemoryPolicyReason,
-	TaskMemoryPolicyResult,
-	TaskMemoryRoute,
-	TaskMemoryTrajectoryStep,
+import {
+	TASK_MEMORY_POLICY_DEFAULT_TIMEOUT_MS,
+	type TaskMemoryPolicyReason,
+	type TaskMemoryPolicyResult,
+	type TaskMemoryTrajectoryStep,
 } from "../task-memory-policy.js";
 import type { TaskMemoryActivityEvent } from "../task-memory-status.js";
+import { positiveInteger } from "../util.js";
 import type { PendingToolStep } from "./tool-step.js";
 import type {
 	MemoryInterventionDeps,
 	MemoryInterventionOffer,
 	MemoryInterventionSettings,
 	MemoryInterventionTriggerReason,
-	MemoryPromptedStepInput,
-	MemoryPromptedStepResult,
 } from "./types.js";
+
+const MEMORY_INTERVENTION_DEFAULT_WINDOW_STEPS = 8;
+const MEMORY_INTERVENTION_DEFAULT_MAX_TOKENS = 2_000;
+const MEMORY_INTERVENTION_DEFAULT_EVERY_N_TOOLS = 10;
 
 export const noTokens: Fact<number> = { kind: "absent", reason: "not-applicable" };
 
@@ -94,56 +94,12 @@ export interface PendingOffer {
 	missedSubmissions: number;
 }
 
-/**
- * The shared state of one memory intervention registration.
- *
- * createMemoryInterventionRegistration builds one scope and hands it to the
- * intervention modules. A module reads every binding it does not own as
- * `scope.x` at the use site, so a read sees the value the closure it came from
- * saw at that moment. State lives here as plain fields; the functions one
- * module calls in another are getters over the registration's own bindings.
- */
-export interface InterventionScope {
-	readonly deps: MemoryInterventionDeps;
-	generation: number;
+/** Mutable scalar fields reset to their initial values when a session scope resets. */
+interface ResettableScopeFields {
 	stepContext: TelemetryContext | undefined;
 	commitState: MemoryCommitState | null;
 	commitScope: MemoryCommitScope | null;
-	commitBridgeEnabled: boolean;
-	generationController: AbortController;
 	observedSessionId: string | undefined;
-	disposed: boolean;
-	readonly pending: Map<string, PendingToolStep>;
-	readonly trajectory: TrajectoryStep[];
-	readonly failures: Map<string, FailedAttempt>;
-	readonly deliveries: DeliveryWatch[];
-	/** This turn's calls in order, for the turn-end lesson pass. */
-	readonly turnLog: string[];
-	/**
-	 * Complete commands this session scope executed successfully, each exactly
-	 * as the shell tool received it and taken only from that tool's own success
-	 * receipt. A lesson is grounded by equality with one of these and by nothing
-	 * else.
-	 */
-	readonly succeededCommands: Set<string>;
-	/** The evidence identity of every segment those receipts vouch for, by key; nothing else satisfies a command claim. */
-	readonly succeededSegments: Map<string, CommandSegment>;
-	/** Keys of commands a verify run executed from the root without passing, to the check id that ran them (CLI-P52). */
-	readonly unpassedVerifyChecks: Map<string, string>;
-	/**
-	 * Excerpts of successful read results, by repository-relative path, exactly
-	 * as the turn log showed them to the lesson pass. A source-cited lesson is
-	 * grounded only by a quote inside one of these that the current checkout
-	 * still holds (`lessonEvidence`).
-	 */
-	readonly observedReads: Map<string, string[]>;
-	/** The last lone failed shell invocation per command subject, waiting for a success that fixes it. */
-	readonly failedForFix: Map<string, { segment: CommandSegment; step: number }>;
-	/**
-	 * The line ranges each successful read showed, with the file's size and mtime as the read saw them, per path. A
-	 * `memory_note` quote is checked against exactly these lines while the file is unchanged.
-	 */
-	readonly shownReads: Map<string, ShownRead[]>;
 	/** Evidence arms (fix pairs, verified declared `done`s) since the last side lesson pass, and in the whole scope. */
 	armsSinceLessonPass: number;
 	armsInScope: number;
@@ -182,17 +138,11 @@ export interface InterventionScope {
 	// The budget refused the last launch. The guardian's idle wake must not ask
 	// again before the next turn boundary, or a refused step would loop.
 	lastLaunchSkipped: boolean;
-	/** The current after_tool evaluation delivered approved lessons, so its firing names that match (C-32). */
-	lessonDelivered: boolean;
 	consecutiveErrors: number;
 	lastPromptedBoundary: string | null;
 	lastInjectedMessage: string | null;
 	lastDecision: TaskMemoryPolicyResult["decision"] | null;
-	readonly pendingTriggers: Set<MemoryInterventionTriggerReason>;
-	readonly activity: TaskMemoryActivityEvent[];
-	readonly annotatedThisTurn: Set<string>;
 	operatorAskedRepeat: boolean;
-	telemetryBankSnapshot: TaskMemorySnapshot;
 	promptedStepInFlight: boolean;
 	// The tier of the step currently holding the single in-flight slot, so a
 	// dropped boundary can name what it was starved by.
@@ -205,6 +155,58 @@ export interface InterventionScope {
 	contextLostAt: string | null;
 	// Approved lessons are looked up once per session scope, at its first workspace change.
 	durableLessonsChecked: boolean;
+	/**
+	 * Whether this session's `# Memory` section (or a `# Memory update` it was sent) already carries a lesson, as the
+	 * host last reported it with the turn's task. No reminder repeats a fact the section carries (DESIGN 4.4).
+	 */
+	sectionCarries: (id: string) => boolean;
+}
+
+/** The shared mutable state of one memory intervention registration. */
+export interface InterventionScope extends ResettableScopeFields {
+	readonly deps: MemoryInterventionDeps;
+	generation: number;
+	offerSequence: number;
+	commitBridgeEnabled: boolean;
+	generationController: AbortController;
+	disposed: boolean;
+	/** The current after_tool evaluation delivered approved lessons, so its firing names that match (C-32). */
+	lessonDelivered: boolean;
+	telemetryBankSnapshot: TaskMemorySnapshot;
+	readonly pending: Map<string, PendingToolStep>;
+	readonly trajectory: TrajectoryStep[];
+	readonly failures: Map<string, FailedAttempt>;
+	readonly deliveries: DeliveryWatch[];
+	/** This turn's calls in order, for the turn-end lesson pass. */
+	readonly turnLog: string[];
+	/**
+	 * Complete commands this session scope executed successfully, each exactly
+	 * as the shell tool received it and taken only from that tool's own success
+	 * receipt. A lesson is grounded by equality with one of these and by nothing
+	 * else.
+	 */
+	readonly succeededCommands: Set<string>;
+	/** The evidence identity of every segment those receipts vouch for, by key; nothing else satisfies a command claim. */
+	readonly succeededSegments: Map<string, CommandSegment>;
+	/** Keys of commands a verify run executed from the root without passing, to the check id that ran them (CLI-P52). */
+	readonly unpassedVerifyChecks: Map<string, string>;
+	/**
+	 * Excerpts of successful read results, by repository-relative path, exactly
+	 * as the turn log showed them to the lesson pass. A source-cited lesson is
+	 * grounded only by a quote inside one of these that the current checkout
+	 * still holds (`lessonEvidence`).
+	 */
+	readonly observedReads: Map<string, string[]>;
+	/** The last lone failed shell invocation per command subject, waiting for a success that fixes it. */
+	readonly failedForFix: Map<string, { segment: CommandSegment; step: number }>;
+	/**
+	 * The line ranges each successful read showed, with the file's size and mtime as the read saw them, per path. A
+	 * `memory_note` quote is checked against exactly these lines while the file is unchanged.
+	 */
+	readonly shownReads: Map<string, ShownRead[]>;
+	readonly pendingTriggers: Set<MemoryInterventionTriggerReason>;
+	readonly activity: TaskMemoryActivityEvent[];
+	readonly annotatedThisTurn: Set<string>;
 	/** Surfaced lesson id to the commands it quotes, until one of them succeeds in this session. */
 	readonly durableWatch: Map<string, ReadonlyArray<string>>;
 	/** Approved lessons whose reminder this session submitted, by any trigger. */
@@ -215,87 +217,131 @@ export interface InterventionScope {
 	readonly pendingOffers: Map<string, PendingOffer>;
 	/** Exact contents already submitted this scope; the same text is never offered again. */
 	readonly submittedContents: Set<string>;
-	/**
-	 * Whether this session's `# Memory` section (or a `# Memory update` it was sent) already carries a lesson, as the
-	 * host last reported it with the turn's task. No reminder repeats a fact the section carries (DESIGN 4.4).
-	 */
-	sectionCarries: (id: string) => boolean;
-	readonly captureContentGuard: (content?: string) => () => boolean;
-	readonly workspaceRoot: () => string;
-	readonly produceOffer: (
-		spec: Omit<MemoryInterventionOffer, "id" | "workspaceRoot"> & { workspaceRoot?: string },
-		onSubmitted: (offer: MemoryInterventionOffer) => void,
-	) => MemoryInterventionOffer | null;
-	readonly releaseOffer: (id: string) => void;
-	readonly offerCurrent: (offer: MemoryInterventionOffer) => boolean;
-	readonly citedStillHolds: (
-		offer: MemoryInterventionOffer,
-		cited: MemoryInterventionOffer["cited"][number],
-		entry: TaskMemoryEntry,
-	) => boolean;
-	readonly openFailureEpisodes: (
-		fingerprints?: ReadonlySet<string>,
-	) => Array<{ fingerprint: string; firstStep: number; entryId: string }>;
-	readonly keptLessons: () => ReadonlyArray<KeptLesson>;
-	readonly sideLessonArmed: () => boolean;
-	readonly observeDeclaration: (input: MiddlewareHookInput) => void;
-	readonly noteCheckOrChange: (
-		toolName: string,
-		rawArgs: Record<string, unknown> | undefined,
-		details: MiddlewareHookInput["toolResultDetails"],
-		settled: { ok: boolean; ran: boolean; actionClass: string | undefined },
-	) => void;
-	readonly noteFailedForFix: (command: string, cwd: unknown) => void;
-	readonly fixNotes: () => ReadonlyArray<KeptLesson>;
-	readonly notifyTurnBoundary: (kind: "start" | "end") => void;
-	readonly observeSession: (input: MiddlewareHookInput) => void;
-	readonly cancelStoppedTurn: () => void;
-	readonly settings: () => Required<MemoryInterventionSettings>;
-	readonly runPromptedStep: (input: MemoryPromptedStepInput) => Promise<MemoryPromptedStepResult>;
-	readonly emitTelemetry: (
-		triggerReasons: ReadonlyArray<TaskMemoryTelemetryTrigger>,
-		tier: TaskMemoryTelemetryTier,
-		decision: TaskMemoryTelemetryDecision,
-		reason: TaskMemoryPolicyReason,
-		citedEntries: number,
-		inputTokens: Fact<number>,
-		outputTokens: Fact<number>,
-		started: bigint,
-		operations?: {
-			calls?: TaskMemoryPolicyResult["calls"];
-			bankOperations: number;
-			droppedOperations: number;
-			refusalReason?: string;
-			resumeAt?: string;
+}
+
+function resettableScopeFields(): ResettableScopeFields {
+	return {
+		stepContext: undefined,
+		commitState: null,
+		commitScope: null,
+		observedSessionId: undefined,
+		armsSinceLessonPass: 0,
+		armsInScope: 0,
+		checkStepThisTurn: 0,
+		lastTreeChangeStep: 0,
+		evidenceSequence: 0,
+		turnSequence: 0,
+		lessonPassTurn: -1,
+		toolStep: 0,
+		lastTurnEndStep: 0,
+		lastWorkspaceChangeStep: 0,
+		reactivateAfterCompaction: false,
+		lastInjectedOperationFingerprint: null,
+		currentTask: "(current task unavailable)",
+		toolsSinceMemoryStep: 0,
+		toolsSinceLessonPass: 0,
+		lastLaunchYielded: false,
+		lastLaunchUnavailable: false,
+		lastLaunchSkipped: false,
+		consecutiveErrors: 0,
+		lastPromptedBoundary: null,
+		lastInjectedMessage: null,
+		lastDecision: null,
+		operatorAskedRepeat: false,
+		promptedStepInFlight: false,
+		promptedStepTier: "rules",
+		outstandingStep: Promise.resolve(),
+		rulesInjectedSincePromptedStep: false,
+		annotatedSinceTurnEnd: false,
+		consecutiveLlmTimeouts: 0,
+		contextLostAt: null,
+		durableLessonsChecked: false,
+		sectionCarries: () => false,
+	};
+}
+
+export function createInterventionScope(deps: MemoryInterventionDeps): InterventionScope {
+	return {
+		deps,
+		generation: 0,
+		offerSequence: 0,
+		commitBridgeEnabled: false,
+		generationController: new AbortController(),
+		disposed: false,
+		lessonDelivered: false,
+		telemetryBankSnapshot: deps.bank.snapshot(),
+		pending: new Map(),
+		trajectory: [],
+		failures: new Map(),
+		deliveries: [],
+		turnLog: [],
+		succeededCommands: new Set(),
+		succeededSegments: new Map(),
+		unpassedVerifyChecks: new Map(),
+		observedReads: new Map(),
+		failedForFix: new Map(),
+		shownReads: new Map(),
+		pendingTriggers: new Set(),
+		activity: [],
+		annotatedThisTurn: new Set(),
+		durableWatch: new Map(),
+		deliveredLessons: new Set(),
+		offeredLessons: new Set(),
+		pendingOffers: new Map(),
+		submittedContents: new Set(),
+		...resettableScopeFields(),
+	};
+}
+
+export function resetScopeFields(scope: InterventionScope): void {
+	Object.assign(scope, resettableScopeFields());
+}
+
+export function workspaceRoot(scope: InterventionScope): string {
+	try {
+		return scope.deps.workspaceRoot?.() ?? process.cwd();
+	} catch {
+		return process.cwd();
+	}
+}
+
+export function interventionSettings(scope: InterventionScope): Required<MemoryInterventionSettings> {
+	const { deps } = scope;
+	const live = deps.getSettings?.();
+	return {
+		enabled: live?.enabled ?? deps.enabled ?? true,
+		everyNTools: Math.max(
+			2,
+			positiveInteger(live?.everyNTools ?? deps.everyNTools, MEMORY_INTERVENTION_DEFAULT_EVERY_N_TOOLS),
+		),
+		windowSteps: positiveInteger(live?.windowSteps ?? deps.windowSteps, MEMORY_INTERVENTION_DEFAULT_WINDOW_STEPS),
+		maxTokens: positiveInteger(live?.maxTokens ?? deps.maxTokens, MEMORY_INTERVENTION_DEFAULT_MAX_TOKENS),
+		timeoutMs: positiveInteger(live?.timeoutMs ?? deps.timeoutMs, TASK_MEMORY_POLICY_DEFAULT_TIMEOUT_MS),
+		surfaces: {
+			correct: live?.surfaces?.correct ?? deps.surfaces?.correct ?? DEFAULT_SETTINGS.context.memory.surfaces.correct,
+			bank: live?.surfaces?.bank ?? deps.surfaces?.bank ?? DEFAULT_SETTINGS.context.memory.surfaces.bank,
+			lessons: live?.surfaces?.lessons ?? deps.surfaces?.lessons ?? DEFAULT_SETTINGS.context.memory.surfaces.lessons,
 		},
-		route?: TaskMemoryRoute,
-		context?: TelemetryContext | null | undefined,
-	) => void;
-	readonly citedEntries: (message: string | null) => TaskMemoryEntry[];
-	readonly citedEntryCount: (message: string | null) => number;
-	readonly startDeliveryWatch: (offer: MemoryInterventionOffer) => void;
-	readonly keptLessonsForPass: () => ReadonlyArray<{ id: string; text: string }>;
-	readonly reviewKnowledge: (before: ReadonlyArray<TaskMemoryEntry>) => void;
-	readonly settleDeliveries: (final: boolean) => void;
-	readonly noteCommandEvidence: (segment: CommandSegment) => void;
-	readonly noteReadEvidence: (path: string, excerpt: string, root: string) => void;
-	readonly recordShownRead: (path: string, details: Readonly<Record<string, unknown>> | undefined) => void;
-	readonly observeBeforeTool: (input: MiddlewareHookInput) => void;
-	readonly observeAfterTool: (input: MiddlewareHookInput) => ReadonlyArray<MiddlewareEffect>;
-	readonly rememberSucceededCommand: (command: string, cwd: unknown) => void;
-	readonly noteVerifyRun: (settledOk: boolean, details: unknown) => void;
-	readonly surfaceDurableLessons: (
-		args: Readonly<Record<string, unknown>> | undefined,
-	) => ReadonlyArray<MiddlewareEffect>;
-	readonly surfaceForVerificationGap: () => ReadonlyArray<MiddlewareEffect>;
-	readonly surfaceForSubject: (
-		toolName: string,
-		args: Readonly<Record<string, unknown>> | undefined,
-	) => ReadonlyArray<MiddlewareEffect>;
-	readonly surfaceRecipeForFailure: (command: string) => ReadonlyArray<MiddlewareEffect>;
-	readonly settleDurableLessons: (segment: CommandSegment) => void;
-	readonly annotateRepeatedFailure: (step: TrajectoryStep) => ReadonlyArray<MiddlewareEffect>;
-	readonly rememberFailure: (step: TrajectoryStep) => void;
+	};
+}
+
+export function keptLessons(scope: InterventionScope): ReadonlyArray<KeptLesson> {
+	if (!interventionSettings(scope).enabled) return [];
+	try {
+		return scope.deps.getKeptLessons?.() ?? [];
+	} catch {
+		// An unreadable store surfaces nothing; the session continues without it.
+		return [];
+	}
+}
+
+export function fixNotes(scope: InterventionScope): ReadonlyArray<KeptLesson> {
+	if (!interventionSettings(scope).enabled) return [];
+	try {
+		return (scope.deps.getFixNotes?.() ?? []).filter((note) => note.failed !== undefined);
+	} catch {
+		return [];
+	}
 }
 
 /** The content revision a reminder cites; a rewrite under the same id is a different fact. */
