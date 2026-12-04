@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { resolvePackageInPrefix, stageNpmComponent } from "./component-npm-stage.js";
 import {
-	componentInstallDir,
-	componentSearchDirs,
-	operatorComponentDir,
-	runtimeComponentInstallCommand,
-	usesOperatorComponents,
-} from "./components.js";
-import { inspectInstallation } from "./install-method.js";
+	ensureNpmComponent,
+	resolveNpmComponentEntry,
+	resolvePackageInPrefix,
+	stageNpmComponent,
+} from "./component-npm-stage.js";
+import { componentInstallDir, operatorComponentDir, runtimeComponentInstallCommand } from "./components.js";
 
 /**
  * The official GitHub Copilot SDK. Its per-platform optional dependency carries the Copilot runtime
@@ -36,20 +31,7 @@ function copilotSdkComponentDir(): string {
 
 /** The per-user component (this process's, then the operator's), then a package-local or development install. */
 export function resolveCopilotSdkEntry(): string | null {
-	for (const prefix of componentSearchDirs(COMPONENT_ID, COPILOT_SDK_VERSION)) {
-		const component = resolvePackageInPrefix(prefix, COPILOT_SDK_PACKAGE);
-		if (component) return component;
-	}
-	const require = createRequire(join(inspectInstallation().root, "package.json"));
-	try {
-		return require.resolve(COPILOT_SDK_PACKAGE);
-	} catch (error) {
-		const installed = require.resolve
-			.paths(COPILOT_SDK_PACKAGE)
-			?.some((dir) => existsSync(join(dir, COPILOT_SDK_PACKAGE)));
-		if (!installed && (error as NodeJS.ErrnoException).code === "MODULE_NOT_FOUND") return null;
-		throw error;
-	}
+	return resolveNpmComponentEntry(COMPONENT_ID, COPILOT_SDK_VERSION, COPILOT_SDK_PACKAGE);
 }
 
 export class CopilotSdkUnavailableError extends Error {
@@ -93,25 +75,13 @@ export async function installCopilotSdk(options: Pick<CopilotSdkInstallOptions, 
 const attempts = new Map<string, Promise<void>>();
 
 export async function ensureCopilotSdk(options: CopilotSdkInstallOptions = {}): Promise<void> {
-	options.signal?.throwIfAborted();
-	if (resolveCopilotSdkEntry()) return;
-	const confirm = options.confirm;
-	// A process reading the operator's components never installs one of its own; the operator installs it once.
-	if (!confirm || usesOperatorComponents()) throw new CopilotSdkUnavailableError();
-	const target = copilotSdkComponentDir();
-	let attempt = attempts.get(target);
-	if (!attempt) {
-		attempt = (async () => {
-			if (
-				!(await confirm(
-					`The copilot-sdk runtime needs the official GitHub Copilot SDK (${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION}, about 180 MB with its runtime) as a separate component. Install it now?`,
-				))
-			)
-				throw new CopilotSdkUnavailableError();
-			await installCopilotSdk(options);
-		})();
-		attempts.set(target, attempt);
-	}
-	await attempt;
-	options.signal?.throwIfAborted();
+	return ensureNpmComponent({
+		target: copilotSdkComponentDir(),
+		resolveEntry: resolveCopilotSdkEntry,
+		confirmPrompt: `The copilot-sdk runtime needs the official GitHub Copilot SDK (${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION}, about 180 MB with its runtime) as a separate component. Install it now?`,
+		unavailableError: () => new CopilotSdkUnavailableError(),
+		install: installCopilotSdk,
+		attempts,
+		options,
+	});
 }

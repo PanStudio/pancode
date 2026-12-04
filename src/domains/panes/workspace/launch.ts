@@ -460,15 +460,7 @@ function cleanupHostFiles(host: Host): void {
 			// Best-effort cleanup of disposable host files.
 		}
 	}
-	if (host.layout.cleanupArgs !== null) {
-		spawnSync(host.options.herdrPath, [...host.layout.herdrArgs, ...host.layout.cleanupArgs], {
-			cwd: host.cwd,
-			env: host.hostEnv,
-			stdio: "ignore",
-			timeout: 10_000,
-			windowsHide: true,
-		});
-	}
+	if (host.layout.cleanupArgs !== null) runHerdr(host, host.layout.cleanupArgs);
 }
 
 /**

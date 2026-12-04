@@ -147,6 +147,21 @@ export async function openUtilityPaneImpl(
 				}
 				return null;
 			};
+			const splitPane = async (
+				splitDirection: "right" | "down",
+				targetPaneId: string,
+				splitRatio: number | undefined,
+			): Promise<MuxPaneRef> => {
+				const pane = await live.paneSplit({
+					direction: splitDirection,
+					targetPaneId,
+					cwd: request.cwd,
+					focus: false,
+					...(splitRatio !== undefined ? { ratio: splitRatio } : {}),
+					...(env ? { env } : {}),
+				});
+				return { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+			};
 			let ref: MuxPaneRef;
 			let placement: Omit<MuxOpenedPaneRef, keyof MuxPaneRef> =
 				request.share !== undefined ? { share: clampPaneShare(request.share) } : {};
@@ -180,15 +195,7 @@ export async function openUtilityPaneImpl(
 					const tabPanes = panes.filter((pane) => pane.tabId === existingTab.tabId);
 					const targetPane = tabPanes.filter((pane) => registry.owns(pane.paneId)).at(-1);
 					if (targetPane) {
-						const pane = await live.paneSplit({
-							direction: "right",
-							targetPaneId: targetPane.paneId,
-							cwd: request.cwd,
-							focus: false,
-							...(ratio !== undefined ? { ratio } : {}),
-							...(env ? { env } : {}),
-						});
-						openedInExisting = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+						openedInExisting = await splitPane("right", targetPane.paneId, ratio);
 					} else if (tabPanes.length > 0) {
 						return refusePlacement(`tab '${tabName}' contains only panes PanCode did not open`);
 					}
@@ -219,15 +226,7 @@ export async function openUtilityPaneImpl(
 					if (!targetPane) {
 						return refusePlacement(`tab '${request.tab}' has no PanCode-owned pane to split`);
 					}
-					const pane = await live.paneSplit({
-						direction,
-						targetPaneId: targetPane.paneId,
-						cwd: request.cwd,
-						focus: false,
-						...(ratio !== undefined ? { ratio } : {}),
-						...(env ? { env } : {}),
-					});
-					ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+					ref = await splitPane(direction, targetPane.paneId, ratio);
 				} else {
 					const anchor = anchorPaneId ?? (await live.paneCurrent()).paneId;
 					let split: { direction: "right" | "down"; targetPaneId: string } = {
@@ -277,15 +276,7 @@ export async function openUtilityPaneImpl(
 							}
 						}
 					}
-					const pane = await live.paneSplit({
-						direction: split.direction,
-						targetPaneId: split.targetPaneId,
-						cwd: request.cwd,
-						focus: false,
-						...(splitRatio !== undefined ? { ratio: splitRatio } : {}),
-						...(env ? { env } : {}),
-					});
-					ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+					ref = await splitPane(split.direction, split.targetPaneId, splitRatio);
 				}
 			}
 			const purpose = request.purpose ?? "utility";

@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { resolvePackageInPrefix, stageNpmComponent } from "./component-npm-stage.js";
 import {
-	componentInstallDir,
-	componentSearchDirs,
-	operatorComponentDir,
-	runtimeComponentInstallCommand,
-	usesOperatorComponents,
-} from "./components.js";
-import { inspectInstallation } from "./install-method.js";
+	ensureNpmComponent,
+	resolveNpmComponentEntry,
+	resolvePackageInPrefix,
+	stageNpmComponent,
+} from "./component-npm-stage.js";
+import { componentInstallDir, operatorComponentDir, runtimeComponentInstallCommand } from "./components.js";
 
 export const CLAUDE_AGENT_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
 export const CLAUDE_AGENT_SDK_VERSION = "0.3.292";
@@ -44,20 +40,7 @@ export function claudeSdkComponentDir(): string {
 export function resolveClaudeAgentSdkEntry(): string | null {
 	const prepared = preparedPrefix();
 	if (prepared) return resolvePackageInPrefix(prepared, CLAUDE_AGENT_SDK_PACKAGE);
-	for (const prefix of componentSearchDirs(COMPONENT_ID, CLAUDE_AGENT_SDK_VERSION)) {
-		const component = resolvePackageInPrefix(prefix, CLAUDE_AGENT_SDK_PACKAGE);
-		if (component) return component;
-	}
-	const require = createRequire(join(inspectInstallation().root, "package.json"));
-	try {
-		return require.resolve(CLAUDE_AGENT_SDK_PACKAGE);
-	} catch (error) {
-		const installed = require.resolve
-			.paths(CLAUDE_AGENT_SDK_PACKAGE)
-			?.some((dir) => existsSync(join(dir, CLAUDE_AGENT_SDK_PACKAGE)));
-		if (!installed && (error as NodeJS.ErrnoException).code === "MODULE_NOT_FOUND") return null;
-		throw error;
-	}
+	return resolveNpmComponentEntry(COMPONENT_ID, CLAUDE_AGENT_SDK_VERSION, CLAUDE_AGENT_SDK_PACKAGE);
 }
 
 export class ClaudeAgentSdkUnavailableError extends Error {
@@ -111,21 +94,15 @@ export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOption
 const attempts = new Map<string, Promise<void>>();
 
 export async function ensureClaudeAgentSdk(options: ClaudeSdkInstallOptions = {}): Promise<void> {
-	options.signal?.throwIfAborted();
-	if (resolveClaudeAgentSdkEntry()) return;
-	const confirm = options.confirm;
-	// Neither a prepared prefix nor the operator's components are this process's to install into.
-	if (!confirm || preparedPrefix() || usesOperatorComponents()) throw new ClaudeAgentSdkUnavailableError();
-	const target = claudeSdkComponentDir();
-	let attempt = attempts.get(target);
-	if (!attempt) {
-		attempt = (async () => {
-			if (!(await confirm("The Claude SDK runtime needs a separate component. Install it now?")))
-				throw new ClaudeAgentSdkUnavailableError();
-			await installClaudeAgentSdk(options);
-		})();
-		attempts.set(target, attempt);
-	}
-	await attempt;
-	options.signal?.throwIfAborted();
+	return ensureNpmComponent({
+		target: claudeSdkComponentDir(),
+		resolveEntry: resolveClaudeAgentSdkEntry,
+		// Neither a prepared prefix nor the operator's components are this process's to install into.
+		blocked: () => Boolean(preparedPrefix()),
+		confirmPrompt: "The Claude SDK runtime needs a separate component. Install it now?",
+		unavailableError: () => new ClaudeAgentSdkUnavailableError(),
+		install: installClaudeAgentSdk,
+		attempts,
+		options,
+	});
 }
