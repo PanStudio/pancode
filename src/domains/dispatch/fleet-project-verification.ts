@@ -35,19 +35,13 @@ export async function verifyFleetProject(
 	sharedProbe = false,
 	readOnly = false,
 ): Promise<FleetProjectVerification> {
-	const local = await gitVia(runCommandVector, ["-C", root, "rev-parse", "HEAD"], { timeoutMs: 5000 });
+	const localGit = (args: ReadonlyArray<string>) => gitVia(runCommandVector, ["-C", root, ...args], { timeoutMs: 5000 });
+	const local = await localGit(["rev-parse", "HEAD"]);
 	const head = local.exitCode === 0 ? local.stdout.trim() : null;
-	const roots = head
-		? await gitVia(runCommandVector, ["-C", root, "rev-list", "--max-parents=0", "HEAD"], {
-				timeoutMs: 5000,
-			})
-		: null;
+	const roots = head ? await localGit(["rev-list", "--max-parents=0", "HEAD"]) : null;
 	let status: Awaited<ReturnType<typeof runCommandVector>> | null = null;
 	try {
-		if (head)
-			status = await gitVia(runCommandVector, ["-C", root, "status", "--porcelain", "--untracked-files=all"], {
-				timeoutMs: 5000,
-			});
+		if (head) status = await localGit(["status", "--porcelain", "--untracked-files=all"]);
 	} catch {
 		// PanCode refused its own status after config drift (InternalGitRefusedError): the tree counts as unverified.
 		status = null;
@@ -86,45 +80,32 @@ export async function verifyFleetProject(
 		}
 		if (remote.exitCode === 0 && markerWritten && lines.includes("shared=yes"))
 			return { kind: "shared", head, reason: null };
-		const identity = `${roots?.stdout.trim().split("\n").sort().join(",")},`;
-		if (
-			head &&
-			roots?.exitCode === 0 &&
-			status?.exitCode === 0 &&
-			status.stdout.trim() === "" &&
-			remote.exitCode === 0 &&
-			lines.includes(`head=${head}`) &&
-			lines.includes(`roots=${identity}`) &&
-			lines.includes("clean=yes")
-		) {
-			return {
-				kind: "independent",
-				head,
-				reason: "matching clean checkout; mutations require an isolated task worktree and SSH return",
-			};
-		}
-		const remoteHead =
-			lines
-				.filter((line) => line.startsWith("head="))
-				.at(-1)
-				?.slice("head=".length) ?? "";
-		if (
-			head &&
-			roots?.exitCode === 0 &&
-			remote.exitCode === 0 &&
-			/^[0-9a-f]{7,64}$/iu.test(remoteHead) &&
-			remoteHead !== head &&
-			lines.includes(`roots=${identity}`) &&
-			lines.includes("clean=yes")
-		) {
-			const localShort = head.slice(0, 8);
-			const localNote =
-				status?.exitCode === 0 && status.stdout.trim() !== "" ? "; local tree also has uncommitted changes" : "";
-			return {
-				kind: "unverified",
-				head,
-				reason: `project files are not verified: remote checkout is clean at ${remoteHead.slice(0, 8)}, local is at ${localShort}; the node checkout must be at ${localShort} with a clean tree${localNote}`,
-			};
+		if (head && roots?.exitCode === 0 && remote.exitCode === 0 && lines.includes("clean=yes")) {
+			const identity = `${roots.stdout.trim().split("\n").sort().join(",")},`;
+			if (lines.includes(`roots=${identity}`)) {
+				if (status?.exitCode === 0 && status.stdout.trim() === "" && lines.includes(`head=${head}`)) {
+					return {
+						kind: "independent",
+						head,
+						reason: "matching clean checkout; mutations require an isolated task worktree and SSH return",
+					};
+				}
+				const remoteHead =
+					lines
+						.filter((line) => line.startsWith("head="))
+						.at(-1)
+						?.slice("head=".length) ?? "";
+				if (/^[0-9a-f]{7,64}$/iu.test(remoteHead) && remoteHead !== head) {
+					const localShort = head.slice(0, 8);
+					const localNote =
+						status?.exitCode === 0 && status.stdout.trim() !== "" ? "; local tree also has uncommitted changes" : "";
+					return {
+						kind: "unverified",
+						head,
+						reason: `project files are not verified: remote checkout is clean at ${remoteHead.slice(0, 8)}, local is at ${localShort}; the node checkout must be at ${localShort} with a clean tree${localNote}`,
+					};
+				}
+			}
 		}
 		return {
 			kind: "unverified",
