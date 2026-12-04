@@ -14,6 +14,29 @@ export interface AgentsBundleOptions {
 	loadSkills: SkillCatalogLoader;
 }
 
+function externalDelegationSpec(agent: { id: string; command: string; args?: ReadonlyArray<string> }): AgentSpec {
+	return {
+		version: 1,
+		id: agent.id,
+		name: agent.id,
+		description: `External ACP delegation agent: ${agent.command} ${(agent.args ?? []).join(" ")}`,
+		source: "custom",
+		filepath: "settings.yaml",
+		tools: [],
+		toolRequirements: { required: [], optional: [] },
+		category: "explore",
+		capabilityClass: "orchestration",
+		latencyClass: "deep",
+		projectContextTier: "none",
+		audience: "custom",
+		tags: ["delegation", "acp"],
+		skills: [],
+		resultContract: { kind: "external-delegation" },
+		budget: { toolCalls: 1, synthesis: false },
+		body: "External ACP delegation.",
+	};
+}
+
 export function createAgentsBundle(
 	_context: DomainContext,
 	options: AgentsBundleOptions,
@@ -129,56 +152,14 @@ export function createAgentsBundle(
 		listSpecs() {
 			const config = _context.getContract("config");
 			const delegationAgents = config?.get()?.integrations.externalAgents?.entries ?? [];
-			const delegationSpecs = delegationAgents.map((agent) => ({
-				version: 1 as const,
-				id: agent.id,
-				name: agent.id,
-				description: `External ACP delegation agent: ${agent.command} ${(agent.args ?? []).join(" ")}`,
-				source: "custom" as const,
-				filepath: "settings.yaml",
-				tools: [],
-				toolRequirements: { required: [], optional: [] },
-				category: "explore" as const,
-				capabilityClass: "orchestration" as const,
-				latencyClass: "deep" as const,
-				projectContextTier: "none" as const,
-				audience: "custom" as const,
-				tags: ["delegation", "acp"],
-				skills: [],
-				resultContract: { kind: "external-delegation" } as const,
-				budget: { toolCalls: 1, synthesis: false },
-				body: "External ACP delegation.",
-			}));
-			return [...specs, ...delegationSpecs];
+			return [...specs, ...delegationAgents.map(externalDelegationSpec)];
 		},
 		getSpec(id: string): AgentSpec | null {
 			const found = specs.find((r) => r.id === id);
 			if (found) return found;
 			const config = _context.getContract("config");
 			const agent = config?.get()?.integrations.externalAgents?.entries?.find((entry) => entry.id === id);
-			if (agent) {
-				return {
-					version: 1 as const,
-					id: agent.id,
-					name: agent.id,
-					description: `External ACP delegation agent: ${agent.command} ${(agent.args ?? []).join(" ")}`,
-					source: "custom" as const,
-					filepath: "settings.yaml",
-					tools: [],
-					toolRequirements: { required: [], optional: [] },
-					category: "explore" as const,
-					capabilityClass: "orchestration" as const,
-					latencyClass: "deep" as const,
-					projectContextTier: "none" as const,
-					audience: "custom" as const,
-					tags: ["delegation", "acp"],
-					skills: [],
-					resultContract: { kind: "external-delegation" } as const,
-					budget: { toolCalls: 1, synthesis: false },
-					body: "External ACP delegation.",
-				};
-			}
-			return null;
+			return agent ? externalDelegationSpec(agent) : null;
 		},
 	};
 

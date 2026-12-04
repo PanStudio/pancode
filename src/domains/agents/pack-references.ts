@@ -5,7 +5,7 @@ import path from "node:path";
 import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
 import { parsePluginManifest, readPluginManifest } from "../plugins/index.js";
 
-export interface PackReferenceContext {
+interface PackReferenceContext {
 	rootPath?: string;
 	/** Only plugin-owned content interprets package references. */
 	plugin?: boolean;

@@ -545,7 +545,7 @@ function readPackageScripts(workspaceRoot: string): ReadonlySet<string> | null {
 	}
 }
 
-export interface CollectHarnessOptions {
+interface CollectHarnessOptions {
 	/** The resources domain's skill catalog reader; recipes bind against it and the skill checks read it. */
 	loadSkills: SkillCatalogLoader;
 	/** Validate only this recipe file (absolute path); the catalog and settings still load so its references resolve. */

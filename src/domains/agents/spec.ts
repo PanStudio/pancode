@@ -247,7 +247,7 @@ function normalizeToolRequirements(recipe: AgentRecipe, tools: ReadonlyArray<Too
 	return { required, optional };
 }
 
-export interface AgentToolCompatibility {
+interface AgentToolCompatibility {
 	compatible: boolean;
 	missingRequired: ReadonlyArray<string>;
 	lostOptional: ReadonlyArray<ToolName>;

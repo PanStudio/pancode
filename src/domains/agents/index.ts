@@ -5,12 +5,9 @@ export {
 	cachedFrontmatterParser,
 	keepFrontmatterCacheInMemory,
 	withFrontmatterCache,
-	withFrontmatterCacheReadOnly,
 } from "./frontmatter-cache.js";
 export {
-	type PackReferenceContext,
 	pluginResourceComponents,
-	resolvePackPathReference,
 	resolvePackReferences,
 } from "./pack-references.js";
 export type {
@@ -27,7 +24,6 @@ export {
 	PlaybookCommandRegistryMissingError,
 	parsePlaybook,
 	playbookCommandsFor,
-	playbookPromptVariables,
 	playbookStepBoundaries,
 	renderPlaybookPrompt,
 	validatePlaybookCommands,

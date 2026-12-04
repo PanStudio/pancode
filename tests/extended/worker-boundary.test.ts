@@ -21,7 +21,7 @@ import type { EventPayload } from "../../src/core/telemetry/events.js";
 import { validPayload } from "../../src/core/telemetry/events.js";
 import type { FactSum } from "../../src/core/telemetry/fact.js";
 import { parseAgentRecipeSchema } from "../../src/domains/agents/recipe-schema.js";
-import { parseCodeReport } from "../../src/domains/agents/result-contract-code-report.js";
+import { validateCodeReport } from "../../src/domains/agents/result-contract-code-report.js";
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { computeSettingsFingerprint } from "../../src/domains/config/settings-fingerprint.js";
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/backoff.js";
@@ -180,8 +180,14 @@ describe("worker boundary", () => {
 			artifactPaths: ["src/index.ts"],
 			outputExcerpt: "ok",
 		};
-		deepStrictEqual(parseCodeReport(`\`\`\`json\n${JSON.stringify(report)}\n\`\`\``), report);
-		strictEqual(parseCodeReport(JSON.stringify({ ...report, exitCode: 1 })), null);
+		strictEqual(
+			validateCodeReport({ kind: "code-report" }, `\`\`\`json\n${JSON.stringify(report)}\n\`\`\``).conformance,
+			"pass",
+		);
+		strictEqual(
+			validateCodeReport({ kind: "code-report" }, JSON.stringify({ ...report, exitCode: 1 })).conformance,
+			"fail",
+		);
 	});
 
 	it("binds transport admission to the entire approved worker identity", () => {

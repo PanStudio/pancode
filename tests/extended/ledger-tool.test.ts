@@ -10,14 +10,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
 import { gitExecFileSync } from "../../src/core/internal-git-run.js";
 import { ToolNames } from "../../src/core/tool-names.js";
-import {
-	AgentLedger,
-	hostLedger,
-	memberCapabilities,
-	openPeerCollective,
-	SUBPROCESS_MEMBER_CAPABILITIES,
-	workerPage,
-} from "../../src/domains/agentives/index.js";
+import { AgentLedger, hostLedger, openPeerCollective, workerPage } from "../../src/domains/agentives/index.js";
 import { type AttemptLedgerSeat, joinAttemptSeat, submitFromSeat } from "../../src/domains/dispatch/attempt-ledger.js";
 import {
 	CLAUDE_SDK_WORKER_CAPABILITIES,
@@ -343,10 +336,6 @@ describe("ledger tool", () => {
 			directive: true,
 			abort: true,
 		});
-		deepStrictEqual(
-			memberCapabilities({ runtime: { id: "openai", kind: "http" }, bridgesLedger: false }),
-			workerRuntimeCapabilities({ id: "openai", kind: "http" }, { ledgerAdmitted: false }),
-		);
 		deepStrictEqual(workerRuntimeCapabilities({ id: "claude-sdk", kind: "sdk" }), CLAUDE_SDK_WORKER_CAPABILITIES);
 		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.readBoard, true);
 		strictEqual(CLAUDE_SDK_WORKER_CAPABILITIES.propose, true);
@@ -355,7 +344,6 @@ describe("ledger tool", () => {
 
 		for (const cli of ["codex-cli", "claude-code", "opencode-cli", "pi-cli"]) {
 			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_WORKER_CAPABILITIES);
-			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_MEMBER_CAPABILITIES);
 		}
 
 		deepStrictEqual(acpDelegationCapabilities({ id: "antigravity", command: "agy", args: ["acp"] }), {

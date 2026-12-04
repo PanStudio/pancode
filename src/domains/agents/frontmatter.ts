@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import yaml from "yaml";
 
-export interface ParsedFrontmatter {
+interface ParsedFrontmatter {
 	frontmatter: Record<string, unknown>;
 	body: string;
 }

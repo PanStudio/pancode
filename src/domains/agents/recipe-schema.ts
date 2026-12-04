@@ -49,7 +49,7 @@ const RECIPE_KEYS = [
 const OPTIONAL_RECIPE_KEYS = ["product", "permissions", "traits", "handbook"] as const;
 const ALL_RECIPE_KEYS = [...RECIPE_KEYS, ...OPTIONAL_RECIPE_KEYS] as const;
 
-export interface ParseRecipeSchemaInput {
+interface ParseRecipeSchemaInput {
 	id: string;
 	source: AgentRecipe["source"];
 	filepath: string;
@@ -161,12 +161,12 @@ export function parseAgentRecipeSchema(input: ParseRecipeSchemaInput): AgentReci
 	return parsed.recipe;
 }
 /** One frontmatter problem. `message` is the exact text the throwing parser raises for it. */
-export interface RecipeSchemaIssue {
+interface RecipeSchemaIssue {
 	field: string;
 	message: string;
 }
 
-export interface ParsedRecipeSchema {
+interface ParsedRecipeSchema {
 	/** The recipe when every field parsed; null when `issues` is non-empty. */
 	recipe: AgentRecipe | null;
 	issues: RecipeSchemaIssue[];

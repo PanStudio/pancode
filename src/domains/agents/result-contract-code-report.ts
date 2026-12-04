@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import {
 	failure,
 	hasOnlyKeys,
@@ -110,22 +109,4 @@ export function validateCodeReport(contract: ResultContract, output: string | nu
 		return failure(contract, "unmeasured", "Code result passed must agree with its exit code and every check");
 	}
 	return success(contract, "unmeasured", value);
-}
-
-/** Parse a `code-report` payload for callers that need the structured result. */
-export function parseCodeReport(output: string | null): CodeReportResult | null {
-	const validation = validateCodeReport({ kind: "code-report" }, output);
-	if (validation.conformance !== "pass" || output === null) return null;
-	// The same reader the validator used, so a fenced payload that passed
-	// validation cannot fail here on a re-parse of the raw text.
-	const parsed = parseJsonObjectPayload(output);
-	if (!parsed.ok) return null;
-	const value = parsed.value as unknown as CodeReportResult;
-	return {
-		passed: value.passed,
-		exitCode: value.exitCode,
-		checks: value.checks.map((check) => ({ ...check })),
-		artifactPaths: [...value.artifactPaths],
-		outputExcerpt: value.outputExcerpt,
-	};
 }
