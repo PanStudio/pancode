@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { mainSessionShellSandboxed } from "../core/sandbox/main-session.js";
 import type { SandboxAvailability } from "../core/sandbox/types.js";
 import type { SuccessfulMemoryContextCommit } from "../domains/memory/commit-state.js";
 import type { MemoryInterventionRegistration } from "../domains/memory/intervention/types.js";
 import { callRepeatsAsRead } from "../engine/loop-guard.js";
 import { effectiveCallIdentity } from "../engine/loop-guard-repeat.js";
+import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import type { ContinuityReductionHooks } from "./continuity-controller.js";
 import type { MessageListDigests } from "./message-list-digest.js";
 import { createMessageListFold } from "./message-list-digest.js";
@@ -443,12 +445,29 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		shared.overflowInputPin !== null && shared.overflowInputPin.sessionId === deps.session?.current()?.id;
 	const pendingPolicyText = (): string | null => {
 		if (!shared.pendingPosture || !deps.prompts?.renderSessionPostureUpdate) return null;
-		const autonomy = deps.getAutonomy?.() ?? deps.getSettings().safety.autonomy ?? "default";
-		if (autonomy === shared.pendingPosture.effectiveAutonomy) return null;
-		let text = shared.pendingPosture.rendered.get(autonomy);
+		const settings = deps.getSettings();
+		const autonomy = deps.getAutonomy?.() ?? settings.safety.autonomy ?? "default";
+		const confinement = effectiveYoloConfinement(settings.safety);
+		const autonomyChanged = autonomy !== shared.pendingPosture.effectiveAutonomy;
+		const confinementChanged =
+			shared.pendingPosture.freezeConfinement &&
+			shared.pendingPosture.effectiveConfinement !== undefined &&
+			confinement !== shared.pendingPosture.effectiveConfinement;
+		if (!autonomyChanged && !confinementChanged) return null;
+		const cacheKey = shared.pendingPosture.freezeConfinement ? `${autonomy}:${confinement}` : autonomy;
+		let text = shared.pendingPosture.rendered.get(cacheKey);
 		if (text === undefined) {
-			text = deps.prompts.renderSessionPostureUpdate(autonomy, shared.pendingPosture.inputs);
-			shared.pendingPosture.rendered.set(autonomy, text);
+			const { yoloConfinement: _frozenConfinement, sandbox: _frozenSandbox, ...baseInputs } = shared.pendingPosture.inputs;
+			const liveInputs = {
+				...baseInputs,
+				...(confinement === "unconfined" ? { yoloConfinement: "unconfined" as const } : {}),
+				...(deps.sandboxAvailability &&
+				mainSessionShellSandboxed(autonomy, confinement, settings.safety.sandbox, deps.sandboxAvailability())
+					? { sandbox: true }
+					: {}),
+			};
+			text = deps.prompts.renderSessionPostureUpdate(autonomy, liveInputs);
+			shared.pendingPosture.rendered.set(cacheKey, text);
 		}
 		return text;
 	};

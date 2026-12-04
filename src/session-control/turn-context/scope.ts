@@ -201,7 +201,13 @@ export interface TurnContextScope {
 	sessionPromptInvalidated: boolean;
 	postureGeneration: PostureGeneration | null;
 	postureGenerationPersisted: boolean;
-	pendingPosture: { inputs: SessionPromptInputs; effectiveAutonomy: string; rendered: Map<string, string> } | null;
+	pendingPosture: {
+		inputs: SessionPromptInputs;
+		effectiveAutonomy: string;
+		effectiveConfinement: "contained" | "unconfined" | undefined;
+		freezeConfinement: boolean;
+		rendered: Map<string, string>;
+	} | null;
 	// #423: the memory section compiled into the live prompt (null until the
 	// first compile, a session switch, or a completed compaction), and the
 	// reminder text carrying what the live section added since.

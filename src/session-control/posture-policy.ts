@@ -3,11 +3,15 @@
 
 import { isRecord } from "../core/type-guards.js";
 import type { SessionEntry } from "../domains/session/entries.js";
-import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
 
 export const POSTURE_GENERATION = "pancode_posture_generation";
 export const POSTURE_UPDATE = "pancode_posture_update";
+
+function isYoloConfinement(value: unknown): value is YoloConfinement {
+	return value === "contained" || value === "unconfined";
+}
 
 export interface PostureGeneration {
 	version: 1;
@@ -16,6 +20,8 @@ export interface PostureGeneration {
 	checkpointId: string | null;
 	routeKey: string;
 	compiledAutonomy: AutonomyLevel;
+	/** Frozen only on routes whose mid-conversation policy updates carry system authority. */
+	compiledYoloConfinement?: YoloConfinement;
 	memorySection: string;
 	promptHash: string;
 }
@@ -26,6 +32,7 @@ interface PostureUpdate {
 	generationId: string;
 	userTurnId: string;
 	autonomy: AutonomyLevel;
+	yoloConfinement?: YoloConfinement;
 	text: string;
 }
 
@@ -38,6 +45,7 @@ export function readPostureUpdate(entry: SessionEntry): PostureUpdate | null {
 		typeof data.generationId === "string" &&
 		typeof data.userTurnId === "string" &&
 		isAutonomyLevel(data.autonomy) &&
+		(data.yoloConfinement === undefined || isYoloConfinement(data.yoloConfinement)) &&
 		typeof data.text === "string"
 		? (data as unknown as PostureUpdate)
 		: null;
@@ -61,6 +69,7 @@ export function readPostureGeneration(entries: ReadonlyArray<SessionEntry>): Pos
 			data.checkpointId !== checkpointId ||
 			typeof data.routeKey !== "string" ||
 			!isAutonomyLevel(data.compiledAutonomy) ||
+			(data.compiledYoloConfinement !== undefined && !isYoloConfinement(data.compiledYoloConfinement)) ||
 			typeof data.memorySection !== "string" ||
 			typeof data.promptHash !== "string" ||
 			!/^[a-f0-9]{64}$/u.test(data.promptHash)
@@ -71,11 +80,18 @@ export function readPostureGeneration(entries: ReadonlyArray<SessionEntry>): Pos
 	return null;
 }
 
-export function effectivePosture(entries: ReadonlyArray<SessionEntry>, generation: PostureGeneration): AutonomyLevel {
-	let level = generation.compiledAutonomy;
+export function effectivePosture(
+	entries: ReadonlyArray<SessionEntry>,
+	generation: PostureGeneration,
+): { autonomy: AutonomyLevel; yoloConfinement: YoloConfinement | undefined } {
+	let autonomy = generation.compiledAutonomy;
+	let yoloConfinement = generation.compiledYoloConfinement;
 	for (const entry of entries) {
 		const update = readPostureUpdate(entry);
-		if (update?.generationId === generation.id) level = update.autonomy;
+		if (update?.generationId === generation.id) {
+			autonomy = update.autonomy;
+			if (update.yoloConfinement !== undefined) yoloConfinement = update.yoloConfinement;
+		}
 	}
-	return level;
+	return { autonomy, yoloConfinement };
 }

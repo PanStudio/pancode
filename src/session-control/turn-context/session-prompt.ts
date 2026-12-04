@@ -145,11 +145,13 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 		// Codex with a ChatGPT account"), so nothing vouches for mid-conversation developer items there.
 		// The Copilot SDK route delivers the update as a host turn on its live session (copilot/stream.ts), which
 		// keeps the session instead of re-seeding the transcript under a recompiled system message.
-		const supportsPolicyUpdates =
+		const supportsSystemPolicyUpdates =
 			deps.prompts.renderSessionPostureUpdate !== undefined &&
-			(agentRuntime.agent.state.model?.api === "copilot-sdk" ||
-				(agentRuntime.agent.state.model?.compat as { supportsMidConvoSystemMessages?: boolean } | undefined)
-					?.supportsMidConvoSystemMessages === true);
+			(agentRuntime.agent.state.model?.compat as { supportsMidConvoSystemMessages?: boolean } | undefined)
+				?.supportsMidConvoSystemMessages === true;
+		const supportsPolicyUpdates =
+			supportsSystemPolicyUpdates ||
+			(deps.prompts.renderSessionPostureUpdate !== undefined && agentRuntime.agent.state.model?.api === "copilot-sdk");
 		const routeKey = sha256Json([
 			agentRuntime.connectionId,
 			agentRuntime.runtimeId,
@@ -181,7 +183,13 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			shared.frozenMemorySection = recordedGeneration.memorySection;
 			shared.frozenMemorySessionId = sessionId;
 		}
+		const liveConfinement = effectiveYoloConfinement(settings.safety);
 		const compiledAutonomy = supportsPolicyUpdates ? (shared.postureGeneration?.compiledAutonomy ?? autonomy) : autonomy;
+		// Freeze yoloConfinement only on routes whose posture update carries system authority;
+		// Copilot delivers updates as a host turn, so confinement changes still recompile there.
+		const compiledConfinement = supportsSystemPolicyUpdates
+			? (shared.postureGeneration?.compiledYoloConfinement ?? liveConfinement)
+			: liveConfinement;
 		const cwd = process.cwd();
 		const modelState = agentRuntime.agent.state.model as
 			| (typeof agentRuntime.agent.state.model & { pancode?: { quirks?: LocalModelQuirks } })
@@ -253,17 +261,12 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			...(deps.toolRegistry?.get(ToolNames.ConfigurePancode) ? { canConfigurePancode: true } : {}),
 			...(deps.headless === true ? { headless: true } : {}),
 			// Only the opt-out is carried, so a contained session keeps its prompt key.
-			...(effectiveYoloConfinement(settings.safety) === "unconfined" ? { yoloConfinement: "unconfined" as const } : {}),
+			...(compiledConfinement === "unconfined" ? { yoloConfinement: "unconfined" as const } : {}),
 			...(deps.liveSteering === false ? { liveSteering: false } : {}),
 			...(deps.interactiveGuidance === true || deps.operatorInterviews === true ? { operatorInterviews: true } : {}),
 			// Only the sandboxed case is carried, so a host without a backend keeps its prompt key.
 			...(deps.sandboxAvailability &&
-			mainSessionShellSandboxed(
-				compiledAutonomy,
-				effectiveYoloConfinement(settings.safety),
-				settings.safety.sandbox,
-				deps.sandboxAvailability(),
-			)
+			mainSessionShellSandboxed(compiledAutonomy, compiledConfinement, settings.safety.sandbox, deps.sandboxAvailability())
 				? { sandbox: true }
 				: {}),
 		};
@@ -428,14 +431,18 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			}
 		}
 		const preparePosture = (): void => {
-			shared.pendingPosture =
-				supportsPolicyUpdates && shared.postureGeneration
-					? {
-							inputs: sessionInputs,
-							effectiveAutonomy: effectivePosture(entries, shared.postureGeneration),
-							rendered: new Map(),
-						}
-					: null;
+			if (!supportsPolicyUpdates || !shared.postureGeneration) {
+				shared.pendingPosture = null;
+				return;
+			}
+			const effective = effectivePosture(entries, shared.postureGeneration);
+			shared.pendingPosture = {
+				inputs: sessionInputs,
+				effectiveAutonomy: effective.autonomy,
+				effectiveConfinement: effective.yoloConfinement,
+				freezeConfinement: supportsSystemPolicyUpdates,
+				rendered: new Map(),
+			};
 		};
 		if (shared.sessionPrompt && !shared.sessionPromptInvalidated && shared.sessionPromptKey === key) {
 			shared.lastSystemPromptReused = true;
@@ -489,6 +496,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 					checkpointId,
 					routeKey,
 					compiledAutonomy,
+					...(supportsSystemPolicyUpdates ? { compiledYoloConfinement: compiledConfinement } : {}),
 					memorySection: compiledMemory,
 					promptHash: result.systemPromptHash,
 				};

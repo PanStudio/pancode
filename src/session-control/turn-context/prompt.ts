@@ -2,8 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { firstChangedSection } from "../../core/cache-telemetry.js";
+import { mainSessionShellSandboxed } from "../../core/sandbox/main-session.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import { appendEnginePolicyMessage, engineInitialSystemPrompt } from "../../engine/agent.js";
+import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { effectivePosture, POSTURE_GENERATION, POSTURE_UPDATE } from "../posture-policy.js";
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
@@ -37,15 +39,38 @@ export function createTurnContextPrompt(
 			shared.pendingPosture = null;
 			if (!pending || !shared.postureGeneration || !deps.session?.current() || !deps.prompts?.renderSessionPostureUpdate)
 				return;
-			const autonomy = deps.getAutonomy?.() ?? deps.getSettings().safety.autonomy ?? "default";
+			const settings = deps.getSettings();
+			const autonomy = deps.getAutonomy?.() ?? settings.safety.autonomy ?? "default";
+			const confinement = effectiveYoloConfinement(settings.safety);
 			const entries = activePath(deps.readSessionEntries?.() ?? [], userTurnId);
-			if (effectivePosture(entries, shared.postureGeneration) === autonomy) return;
-			const text = deps.prompts.renderSessionPostureUpdate(autonomy, pending.inputs);
+			const effective = effectivePosture(entries, shared.postureGeneration);
+			const autonomyChanged = effective.autonomy !== autonomy;
+			const confinementChanged =
+				pending.freezeConfinement && effective.yoloConfinement !== undefined && effective.yoloConfinement !== confinement;
+			if (!autonomyChanged && !confinementChanged) return;
+			const { yoloConfinement: _frozenConfinement, sandbox: _frozenSandbox, ...baseInputs } = pending.inputs;
+			const liveInputs = {
+				...baseInputs,
+				...(confinement === "unconfined" ? { yoloConfinement: "unconfined" as const } : {}),
+				...(deps.sandboxAvailability &&
+				mainSessionShellSandboxed(autonomy, confinement, settings.safety.sandbox, deps.sandboxAvailability())
+					? { sandbox: true }
+					: {}),
+			};
+			const text = deps.prompts.renderSessionPostureUpdate(autonomy, liveInputs);
 			const entry = deps.session.appendEntry({
 				kind: "custom",
 				customType: POSTURE_UPDATE,
 				parentTurnId: userTurnId,
-				data: { version: 1, origin: "host", generationId: shared.postureGeneration.id, userTurnId, autonomy, text },
+				data: {
+					version: 1,
+					origin: "host",
+					generationId: shared.postureGeneration.id,
+					userTurnId,
+					autonomy,
+					...(pending.freezeConfinement ? { yoloConfinement: confinement } : {}),
+					text,
+				},
 			});
 			deps.session.flushAppends?.();
 			appendEnginePolicyMessage(agentRuntime.agent, entry.turnId, text, Date.parse(entry.timestamp));

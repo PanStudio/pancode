@@ -276,7 +276,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 				leaf,
 			);
 		}
-		return { loop, requests, state, leaf: () => leaf };
+		return { loop, requests, state, settings, leaf: () => leaf };
 	}
 
 	it("keeps the prefix when the turn scope changes and delivers the new scope in the tail", async () => {
@@ -436,6 +436,58 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 			strictEqual(items.at(-1)?.role, "user");
 		} finally {
 			f.loop.dispose();
+		}
+	});
+
+	it("appends a host policy item on yoloConfinement toggles for system-authority routes, replays across branch backtrack, and recompiles on unsupported routes", async () => {
+		const autonomy = { level: "yolo" as AutonomyLevel };
+		const eligible = await chatFixture({ section: "" }, { autonomy, policyUpdates: true });
+		try {
+			await eligible.loop.submit("first task");
+			const beforeToggleLeaf = eligible.leaf();
+			eligible.settings.safety.yoloUnconfinedAccepted = true;
+			eligible.settings.safety.yoloConfinement = "unconfined";
+			await eligible.loop.submit("second task");
+			strictEqual(eligible.requests.length, 2);
+			ok(compiledSystemText(eligible.requests[0]).includes("contained"));
+			strictEqual(compiledSystemText(eligible.requests[1]), compiledSystemText(eligible.requests[0]));
+			const tail = await assertPrefixKept(eligible.requests[0] as Context, eligible.requests[1] as Context);
+			ok(tail.includes("[PanCode host policy update]") && tail.includes("unconfined"), tail);
+
+			// Backtracking to the leaf before the toggle sees contained posture again and re-emits the unconfined delta.
+			const state = eligible.state;
+			ok(state);
+			const backtracked = await chatFixture(
+				{ section: "" },
+				{ autonomy, policyUpdates: true, resume: { state, leaf: beforeToggleLeaf } },
+			);
+			try {
+				backtracked.settings.safety.yoloUnconfinedAccepted = true;
+				backtracked.settings.safety.yoloConfinement = "unconfined";
+				await backtracked.loop.submit("branch task");
+				strictEqual(compiledSystemText(backtracked.requests[0]), compiledSystemText(eligible.requests[0]));
+				const branchTail = await assertPrefixKept(eligible.requests[0] as Context, backtracked.requests[0] as Context);
+				ok(branchTail.includes("[PanCode host policy update]") && branchTail.includes("unconfined"), branchTail);
+			} finally {
+				backtracked.loop.dispose();
+			}
+		} finally {
+			eligible.loop.dispose();
+		}
+
+		// Unsupported routes (no supportsMidConvoSystemMessages) recompile the leading system prompt instead.
+		const unsupported = await chatFixture({ section: "" }, { autonomy, policyUpdates: false });
+		try {
+			await unsupported.loop.submit("first task");
+			unsupported.settings.safety.yoloUnconfinedAccepted = true;
+			unsupported.settings.safety.yoloConfinement = "unconfined";
+			await unsupported.loop.submit("second task");
+			strictEqual(unsupported.requests.length, 2);
+			ok(compiledSystemText(unsupported.requests[0]).includes("contained"));
+			ok(compiledSystemText(unsupported.requests[1]).includes("unconfined"));
+			strictEqual(JSON.stringify(unsupported.requests[1]?.messages).includes("[PanCode host policy update]"), false);
+		} finally {
+			unsupported.loop.dispose();
 		}
 	});
 
