@@ -50,15 +50,15 @@ export interface MarketplaceSkill {
 	requires?: HubRequirementRef[];
 }
 
-export type MarketplaceStatus = "installed" | "installable" | "unavailable";
+type MarketplaceStatus = "installed" | "installable" | "unavailable";
 
-export interface MarketplaceDiscoveryResult {
+interface MarketplaceDiscoveryResult {
 	status: MarketplaceStatus;
 	skills: MarketplaceSkill[];
 	diagnostics: string[];
 }
 
-export interface DiscoverMarketplaceOptions {
+interface DiscoverMarketplaceOptions {
 	/** Working directory used to find a repo-level skills/ catalog. */
 	cwd?: string;
 	/** Override the JSON index path; null disables the JSON index source. */
@@ -323,7 +323,7 @@ export function knownSkillNames(cwd: string): Set<string> {
 	return names;
 }
 
-export interface InstallSkillInput {
+interface InstallSkillInput {
 	source: string;
 	scope?: "user" | "project";
 	cwd?: string;
@@ -331,7 +331,7 @@ export interface InstallSkillInput {
 	force?: boolean;
 }
 
-export interface InstallSkillResult {
+interface InstallSkillResult {
 	name: string;
 	scope: "user" | "project";
 	/** Installed SKILL.md path. */

@@ -23,13 +23,13 @@ import { isRecord } from "../../../core/type-guards.js";
 
 const SKILL_PIN_MANIFEST_FILENAME = "registry.yaml";
 
-export interface SkillPinEntry {
+interface SkillPinEntry {
 	name: string;
 	version: string | null;
 	sha256: string;
 }
 
-export type SkillDriftVerdict = "match" | "mismatch";
+type SkillDriftVerdict = "match" | "mismatch";
 
 /** Resolve the manifest path using the same catalog resolution as the marketplace. */
 function resolveSkillPinManifestPath(cwd: string): string | null {
@@ -75,9 +75,9 @@ function loadSkillPinManifest(manifestPath: string): Map<string, SkillPinEntry> 
 }
 
 /** Which recorded hash the activated content was measured against. */
-export type SkillDriftAuthority = "pinned-manifest" | "install-record";
+type SkillDriftAuthority = "pinned-manifest" | "install-record";
 
-export interface SkillDriftReport {
+interface SkillDriftReport {
 	verdict: SkillDriftVerdict;
 	authority: SkillDriftAuthority;
 	/** The hash the content was compared against, for the operator's record. */
@@ -105,7 +105,7 @@ export function checkSkillDrift(skill: SkillDriftSubject, cwd: string): SkillDri
 }
 
 /** The fields a drift comparison reads. Structural, so any loaded skill satisfies it. */
-export interface SkillDriftSubject {
+interface SkillDriftSubject {
 	name: string;
 	normalizedHash: string;
 	provenance?: { installedHash?: string };

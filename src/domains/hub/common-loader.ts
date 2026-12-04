@@ -8,7 +8,7 @@ import { pancodeConfigDir } from "../../core/xdg.js";
 import { committedPluginResourceRoots, enabledPluginResourceRoots, type PluginResourceKind } from "../plugins/index.js";
 import type { ResourceDiagnostic, ResourceScope, ResourceSourceInfo } from "./collision.js";
 
-export interface ResourceRoot {
+interface ResourceRoot {
 	owner?: import("../../core/pack-identity.js").PackIdentity;
 	path: string;
 	/** Package root for safely resolving package-relative prompt references. */
@@ -64,7 +64,7 @@ export function splitToolList(value: string): string[] {
 	return entries;
 }
 
-export type FrontmatterSplitResult =
+type FrontmatterSplitResult =
 	| {
 			ok: true;
 			frontmatter: Record<string, unknown>;

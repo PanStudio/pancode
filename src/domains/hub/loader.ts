@@ -22,7 +22,7 @@ import {
 	type SkillExpansionOptions,
 } from "./skills/loader.js";
 
-export interface ResourceList<T> {
+interface ResourceList<T> {
 	items: T[];
 	diagnostics: ResourceDiagnostic[];
 }
@@ -36,7 +36,7 @@ export interface ResourceLoaderOptions {
 	modelTier?: () => ModelTier | undefined;
 }
 
-export interface ResourcesLoader {
+interface ResourcesLoader {
 	skills(cwd?: string): ResourceList<Skill>;
 	/** Skills for naming only; see {@link HubContract.skillsForDisplay}. */
 	skillsForDisplay(cwd?: string): ResourceList<Skill>;
