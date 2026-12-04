@@ -6,7 +6,7 @@
  * model call and its journal lease, and the harness cause of a clean stop.
  */
 
-import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
+import { type BackendCompletionTimings, backendCacheVerdict } from "../../core/cache-telemetry.js";
 import { classifyCallFailure } from "../../core/call-failure.js";
 import { rememberMessageCalls } from "../../core/message-accounting.js";
 import { projectConnectionOrigin } from "../../core/project-connection-urls.js";
@@ -31,7 +31,7 @@ import {
 import type { TelemetrySessionLease } from "../../domains/telemetry/session-journals.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { type AttemptReceipt, carriedCheckpoints } from "../attempt-receipt.js";
-import { backendCacheVerdict, extractText, type TerminalAssistantFailure } from "../chat-loop/messages.js";
+import { extractText, type TerminalAssistantFailure } from "../chat-loop/messages.js";
 import type { ExpectedColdReason } from "../turn-context.js";
 import type { AgentBuildScope } from "./scope.js";
 
@@ -130,15 +130,20 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 						checkpoints: carriedCheckpoints(request.context),
 					}
 				: undefined;
-		const usage = (message as { usage?: Record<string, unknown> }).usage ?? {};
+		const effectiveUsage = timed ?? settlement.usage;
+		const rePrefilled =
+			physics.cache.rePrefilledTokens.kind === "measured" ? physics.cache.rePrefilledTokens.value : undefined;
 		const verdict =
-			settlement.disposition === "settled" && typeof usage.input === "number" && typeof usage.cacheRead === "number"
+			settlement.disposition === "settled" &&
+			effectiveUsage?.input.kind === "measured" &&
+			effectiveUsage.cacheRead.kind === "measured"
 				? backendCacheVerdict(
-						usage.input,
-						usage.cacheRead,
-						typeof usage.cacheWrite === "number" ? usage.cacheWrite : 0,
-						backend,
-						usage.cacheReadField === "sent" || usage.cacheReadField === "omitted" ? usage.cacheReadField : undefined,
+						effectiveUsage.input.value,
+						effectiveUsage.cacheRead.value,
+						effectiveUsage.cacheWrite.kind === "measured" ? effectiveUsage.cacheWrite.value : 0,
+						timed ? undefined : backend,
+						undefined,
+						rePrefilled,
 					)
 				: "unknown";
 		return {

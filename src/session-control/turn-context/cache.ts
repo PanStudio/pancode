@@ -3,6 +3,7 @@
 
 import {
 	type BackendCompletionTimings,
+	backendCacheVerdict,
 	buildCacheCallObservation,
 	type CacheCallTransport,
 	type CacheRequestFingerprint,
@@ -29,7 +30,7 @@ import type {
 	ResponsesCacheDiagnostic,
 	Usage,
 } from "../../engine/types.js";
-import { backendCacheVerdict, extractUserText, sumRunUsage } from "../chat-loop/messages.js";
+import { extractUserText, sumRunUsage } from "../chat-loop/messages.js";
 import { coldCacheNoticeText } from "../cold-reasons.js";
 import type { ReasoningDrops } from "../reasoning-drops.js";
 import { extractTurnText } from "../session-replay-messages.js";
@@ -369,11 +370,15 @@ export function createTurnContextCache(shared: TurnContextScope) {
 				...(observation.requestFingerprint ? { requestFingerprint: observation.requestFingerprint } : {}),
 				...(observation.transport ? { transportRequest: observation.transport.request } : {}),
 			};
+			const rePrefilled =
+				observation.shortfallTokens !== null
+					? Math.min(evaluated ?? input + cacheWrite, observation.shortfallTokens)
+					: null;
 			const promptCache: Record<string, unknown> = {
 				input,
 				cacheRead,
 				cacheWrite,
-				backendVerdict: backendCacheVerdict(input, cacheRead, cacheWrite, backend, usage.cacheReadField),
+				backendVerdict: backendCacheVerdict(input, cacheRead, cacheWrite, backend, usage.cacheReadField, rePrefilled),
 				observation,
 			};
 			if (backend !== undefined) promptCache.backend = { ...backend };

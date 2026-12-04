@@ -9,7 +9,7 @@
 import { performance } from "node:perf_hooks";
 import { replySegment } from "../../core/answer-segments.js";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
-import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
+import { type BackendCompletionTimings, backendCacheVerdict } from "../../core/cache-telemetry.js";
 import { isHostAuthored } from "../../core/message-accounting.js";
 import { modelRoutingObservationFromRecord, modelRoutingObservationLabel } from "../../core/model-router-routing.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
@@ -26,7 +26,6 @@ import { closeAskUserInterviewOnAssistantTurn } from "../../tools/ask-user.js";
 import { closingCompletion, completionOfToolResult } from "../../tools/finish.js";
 import {
 	type AssistantCallTiming,
-	backendCacheVerdict,
 	estimatedUsageForInterruptedTurn,
 	extractText,
 	extractThinking,
@@ -517,12 +516,23 @@ export function createAgentEventHandler(
 				}
 			}
 			const usage = (enrichedEvent.message as { usage?: Usage }).usage;
-			if (isAssistant && usage && typeof usage === "object" && scope.runFirstCallVerdict === null) {
-				const input = typeof usage.input === "number" ? usage.input : 0;
-				const cacheRead = typeof usage.cacheRead === "number" ? usage.cacheRead : 0;
-				const cacheWrite = typeof usage.cacheWrite === "number" ? usage.cacheWrite : 0;
-				const backendTimings = (enrichedEvent.message as { backendTimings?: BackendCompletionTimings }).backendTimings;
-				scope.runFirstCallVerdict = backendCacheVerdict(input, cacheRead, cacheWrite, backendTimings, usage.cacheReadField);
+			if (isAssistant && scope.runFirstCallVerdict === null) {
+				const settledVerdict = scope.settledAttempts.at(-1)?.cache.verdict;
+				if (settledVerdict !== undefined) {
+					scope.runFirstCallVerdict = settledVerdict;
+				} else if (usage && typeof usage === "object") {
+					const input = typeof usage.input === "number" ? usage.input : 0;
+					const cacheRead = typeof usage.cacheRead === "number" ? usage.cacheRead : 0;
+					const cacheWrite = typeof usage.cacheWrite === "number" ? usage.cacheWrite : 0;
+					const backendTimings = (enrichedEvent.message as { backendTimings?: BackendCompletionTimings }).backendTimings;
+					scope.runFirstCallVerdict = backendCacheVerdict(
+						input,
+						cacheRead,
+						cacheWrite,
+						backendTimings,
+						usage.cacheReadField,
+					);
+				}
 			}
 			// The background memory budget sizes a local step's deadline from the
 			// speed this endpoint measured on the operator's own turns.
