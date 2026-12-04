@@ -85,6 +85,10 @@ export class Conversation {
 	private readonly delivered = new Map<string, ToolResultObject>();
 	private unsubscribe: (() => void) | null = null;
 
+	get hasParkedHandlers(): boolean {
+		return this.parked.size > 0;
+	}
+
 	constructor(input: {
 		key: string;
 		session: CopilotSession;

@@ -359,7 +359,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 					const replayOptions = withContinuityReplay(turns, { uptoTurnId: turnId }, session);
 					rehydrateChatPanelFromTurns(deps.chatPanel, turns, replayOptions);
 					const replayMessages = buildModelReplayAgentMessagesFromTurns(turns, replayOptions);
-					deps.chat.resetForSession(turnId, replayMessages);
+					deps.chat.resetForSession(turnId, replayMessages, { preserveIdleConversations: true });
 					// The same branch the transcript above was just scoped to. Without the
 					// leaf, /usage, the footer Σ, and the last-turn line kept reporting the
 					// abandoned turns.

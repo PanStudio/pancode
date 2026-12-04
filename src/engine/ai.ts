@@ -363,16 +363,23 @@ export function getEngineSupportedThinkingLevels<TApi extends Api>(model: Model<
 	return piGetSupportedThinkingLevels(model);
 }
 
-const sessionCleanupHooks = new Set<(sessionId?: string) => void>();
+export interface EngineSessionCleanupOptions {
+	/** Retain settled idle Copilot conversations on explicit same-session branch navigation. */
+	preserveIdleConversations?: boolean;
+}
+
+const sessionCleanupHooks = new Set<(sessionId?: string, options?: EngineSessionCleanupOptions) => void>();
 
 /** Engine APIs that hold per-session state (the copilot-sdk conversations) release it with Pi's. */
-export function registerEngineSessionCleanup(hook: (sessionId?: string) => void): void {
+export function registerEngineSessionCleanup(
+	hook: (sessionId?: string, options?: EngineSessionCleanupOptions) => void,
+): void {
 	sessionCleanupHooks.add(hook);
 }
 
-export function cleanupEngineSessionResources(sessionId?: string): void {
+export function cleanupEngineSessionResources(sessionId?: string, options?: EngineSessionCleanupOptions): void {
 	piCleanupSessionResources(sessionId);
-	for (const hook of sessionCleanupHooks) hook(sessionId);
+	for (const hook of sessionCleanupHooks) hook(sessionId, options);
 }
 
 type EngineTerminalTurnSettler = (

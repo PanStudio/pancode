@@ -151,7 +151,11 @@ export interface AcpServerChat {
 		lifetime?: "session" | "prompt",
 	): TurnConstraints | undefined;
 	/** Replace provider context and the next persisted parent for a new or loaded session. */
-	resetForSession?(leafTurnId: string | null, replayMessages?: ReadonlyArray<AgentMessage>): void;
+	resetForSession?(
+		leafTurnId: string | null,
+		replayMessages?: ReadonlyArray<AgentMessage>,
+		options?: { preserveIdleConversations?: boolean },
+	): void;
 	/** Resolves once the reset's next request is built and the context view republished from it (SPEC §0). */
 	nextRequestReady?(): Promise<void>;
 	/**

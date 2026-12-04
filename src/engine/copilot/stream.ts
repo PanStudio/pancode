@@ -140,12 +140,27 @@ export function hasIdleCopilotConversation(input: {
 	);
 }
 
-/** Dispose every Copilot conversation bound to a PanCode session, settling its parked handlers. */
-export function disposeCopilotConversations(sessionId: string): void {
-	clearDisabledCopilotKeepalive(sessionId);
+/** Dispose Copilot conversations bound to a PanCode session, settling any parked handlers. */
+export function disposeCopilotConversations(
+	sessionId: string,
+	options?: { preserveIdleConversations?: boolean },
+): void {
+	const preserveIdle = options?.preserveIdleConversations === true;
+	if (!preserveIdle) clearDisabledCopilotKeepalive(sessionId);
 	for (const conversation of [...conversations]) {
-		if (conversation.key === sessionId)
-			remove(conversation, "The PanCode session ended; its Copilot conversation was closed");
+		if (conversation.key !== sessionId) continue;
+		if (
+			preserveIdle &&
+			!conversation.busy &&
+			!conversation.disposed &&
+			conversation.state === "idle" &&
+			conversation.pendingToolCallIds.length === 0 &&
+			conversation.activeStep === null &&
+			!conversation.hasParkedHandlers
+		) {
+			continue;
+		}
+		remove(conversation, "The PanCode session ended; its Copilot conversation was closed");
 	}
 }
 

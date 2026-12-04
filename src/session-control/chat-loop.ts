@@ -640,7 +640,11 @@ export interface ChatLoop {
 	 * should parent under. `replayMessages` is the provider context rebuilt
 	 * from the selected session entries; omit it for a fresh session.
 	 */
-	resetForSession(leafTurnId: string | null, replayMessages?: ReadonlyArray<AgentMessage>): void;
+	resetForSession(
+		leafTurnId: string | null,
+		replayMessages?: ReadonlyArray<AgentMessage>,
+		options?: { preserveIdleConversations?: boolean },
+	): void;
 	/** Synchronous reset barrier, including an empty /new; ordinary first-turn creation does not fire it. */
 	onSessionReset?(handler: () => void): () => void;
 	/**

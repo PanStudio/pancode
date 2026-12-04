@@ -37,7 +37,7 @@ export function registerPancodeApiProviders(): void {
 	registerEngineApiProvider(copilotSdkApiProvider, "pancode");
 	registerEngineApiProvider(acpAgentApiProvider, "pancode");
 	// A call without a session id used the "default" conversation key.
-	registerEngineSessionCleanup((sessionId) => disposeCopilotConversations(sessionId ?? "default"));
+	registerEngineSessionCleanup((sessionId, options) => disposeCopilotConversations(sessionId ?? "default", options));
 	registerEngineTerminalTurnSettler((sessionId, toolResults) =>
 		settleCopilotTerminalTurn(sessionId ?? "default", toolResults),
 	);

@@ -61,6 +61,7 @@ import { noteCallStarted, stampCallEconomics } from "../../src/domains/telemetry
 import { createSessionJournals } from "../../src/domains/telemetry/session-journals.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
 import {
+	cleanupEngineSessionResources,
 	copilotSdkAccount,
 	copilotSdkRestartIdle,
 	listCopilotSdkModels,
@@ -2252,6 +2253,38 @@ test("a continued PanCode session resumes its Copilot conversation in a new proc
 	strictEqual((turn3 as { copilotContinuation?: string }).copilotContinuation, "full");
 	strictEqual(existsSync(records), false, "the stale conversation's records were removed");
 	disposeCopilotConversations(key);
+});
+
+test("same-session branch navigation keeps settled idle Copilot conversations while closing parked tool calls", async () => {
+	const key = "branch-nav-session";
+	disposeCopilotConversations(key);
+	const tipTurn = await step({ messages: [user("tip one")] }, key);
+	const tipSession = fake().sessions.at(-1);
+	ok(tipSession);
+	// A sibling conversation on the same key parked awaiting tool results must still close on navigation.
+	const parkedTurn = await step({ tools: [readTool], messages: [user("please use tool")] }, key);
+	strictEqual(parkedTurn.stopReason, "toolUse");
+	const parkedSession = fake().sessions.at(-1);
+	ok(parkedSession && parkedSession.sessionId !== tipSession.sessionId);
+
+	cleanupEngineSessionResources(key, { preserveIdleConversations: true });
+	ok(
+		await eventually(
+			() => parkedSession.aborted === true && fake().disconnected.includes(parkedSession.sessionId),
+			5_000,
+		),
+	);
+	strictEqual(fake().disconnected.includes(tipSession.sessionId), false, "idle tip stays open across branch navigation");
+
+	const beforeReturn = fake().sessions.length;
+	const resumedTip = await step({ messages: [user("tip one"), tipTurn, user("tip two")] }, key);
+	strictEqual((resumedTip as { copilotContinuation?: string }).copilotContinuation, "delta");
+	strictEqual(fake().sessions.length, beforeReturn, "returning to the warm tip reuses its SDK session");
+	deepStrictEqual(tipSession.prompts, ["tip one", "tip two"]);
+
+	// Ordinary session cleanup without branch-navigation intent still closes the idle conversation.
+	cleanupEngineSessionResources(key);
+	ok(await eventually(() => fake().disconnected.includes(tipSession.sessionId), 5_000));
 });
 
 test("a finish-ended Copilot conversation settles idle, persists across processes, and keeps the diverged-transcript guard", async () => {

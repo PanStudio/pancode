@@ -213,7 +213,7 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 			options.diagnostics?.(`branch switch failed: ${acpErrorMessage(error)}`);
 			throw new AcpRequestError(-32603, "branch switch failed", { code: "internal_error" });
 		}
-		resetForSession(turnId, restore.replayMessages);
+		resetForSession(turnId, restore.replayMessages, { preserveIdleConversations: true });
 		scope.open.bindRestored(bound, restore.replay);
 		const replay = restore.replay;
 		return {

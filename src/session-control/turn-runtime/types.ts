@@ -155,7 +155,7 @@ export interface TurnRuntime {
 	ensureLiveCapabilitiesForSelectedModel(options?: { silent?: boolean }): Promise<void>;
 	dispose(): void;
 	cancelRunWatchdog(): void;
-	cleanupSessionResources(sessionId: string | undefined): void;
+	cleanupSessionResources(sessionId: string | undefined, options?: { preserveIdleConversations?: boolean }): void;
 	/** Where the run's current model call stands: what decides whether a route pick can still move it. */
 	callWait(): RunningCallWait;
 	/** Resolve a route without touching the live agent. Throws as `ensureRuntime` does on a route that cannot run. */

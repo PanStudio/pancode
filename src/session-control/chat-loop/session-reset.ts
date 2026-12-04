@@ -44,7 +44,11 @@ export function createChatLoopSessionReset(
 			};
 		},
 
-		resetForSession(leafTurnId: string | null, replayMessages?: ReadonlyArray<AgentMessage>): void {
+		resetForSession(
+			leafTurnId: string | null,
+			replayMessages?: ReadonlyArray<AgentMessage>,
+			options?: { preserveIdleConversations?: boolean },
+		): void {
 			loop.submitOwner?.abort();
 			loop.submitGeneration += 1;
 			// An interview another session or branch closed never answers this one's continuations (C-25).
@@ -74,14 +78,19 @@ export function createChatLoopSessionReset(
 			stepStarts.reset({ sessionId: deps.session?.current()?.id ?? null, leafTurnId: state.lastTurnId }, leafTurnId);
 			state.activeSkillSurface = undefined;
 			state.currentPendingSkillPolicy = undefined;
+			const sessionId = loop.api.getSessionId();
 			if (state.runtime) {
 				state.runtime.agent.abort();
 				(state.runtime.agent as { clearAllQueues?: () => void } | undefined)?.clearAllQueues?.();
-				turnRuntime.cleanupSessionResources(state.runtime.agent.sessionId);
+				const preserveIdleConversations =
+					options?.preserveIdleConversations === true && sessionId !== null && state.runtime.agent.sessionId === sessionId;
+				turnRuntime.cleanupSessionResources(
+					state.runtime.agent.sessionId,
+					preserveIdleConversations ? { preserveIdleConversations: true } : undefined,
+				);
 			}
 			recovery.cancelRetryCountdown();
 			cancelTriage();
-			const sessionId = loop.api.getSessionId();
 			if (deps.toolRegistry) ensureDetailToolForSession(deps.toolRegistry, sessionId);
 			queues.reset({ keepOperator: sessionId !== null && sessionId === loop.queueSessionId });
 			loop.queueSessionId = sessionId;

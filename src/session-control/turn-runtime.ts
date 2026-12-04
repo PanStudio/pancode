@@ -139,9 +139,12 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 	}, CONNECTION_PROBE_POLL_MS);
 	selectedRoutePoll.unref();
 
-	const cleanupSessionResources = (sessionId: string | undefined): void => {
+	const cleanupSessionResources = (
+		sessionId: string | undefined,
+		options?: { preserveIdleConversations?: boolean },
+	): void => {
 		try {
-			cleanupEngineSessionResources(sessionId);
+			cleanupEngineSessionResources(sessionId, options);
 		} catch (err) {
 			deps.emitNotice(`[PanCode] session resource cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
 		}
