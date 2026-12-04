@@ -182,11 +182,11 @@ export function foldProjection(
 	compaction: { readonly provider?: string | undefined; readonly model?: string | null | undefined },
 ): FoldProjection | null {
 	const budget = planner.inspectLiveBudget();
-	if (budget.status !== "available" || budget.view.historical || budget.view.inputTokens === null) return null;
-	const view = budget.view;
-	const input = view.inputTokens;
+	if (budget.status !== "available") return null;
+	const { view } = budget;
+	if (view.historical || view.inputTokens === null) return null;
 	const window = view.effectiveWindow ?? 0;
-	const pressure = window > 0 && input !== null ? input / window : 0;
+	const pressure = window > 0 ? view.inputTokens / window : 0;
 	const ledger = planner.contextLedger();
 	const trigger = ledger.compactionThreshold;
 	// A trigger of 0 (threshold 0 turns automatic compaction off, and a clamp can reach it) is no fold either.

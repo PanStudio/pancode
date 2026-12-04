@@ -93,12 +93,13 @@ export const optionalProjection = <T>(read: (() => T | null) | undefined): T | n
 export const carriedTokens = (historyTokens: number, tokensRemoved: number): number =>
 	Math.max(0, historyTokens - Math.max(0, tokensRemoved));
 
+/** Conversation messages visible to the model: excludes non-policy system messages. */
+export const visibleMessages = (messages: ReadonlyArray<AgentMessage>): AgentMessage[] =>
+	messages.filter((message) => message.role !== "system" || isHostPolicyMessage(message));
+
 export const toolResultTail = (agentRuntime: AgentRuntime): boolean => {
-	const messages = agentRuntime.agent.state.messages.filter(
-		(message) => message.role !== "system" || isHostPolicyMessage(message),
-	);
-	const tail = messages[messages.length - 1] as AgentMessage | undefined;
-	return !!tail && typeof tail === "object" && tail !== null && "role" in tail && tail.role === "toolResult";
+	const messages = visibleMessages(agentRuntime.agent.state.messages);
+	return messages.at(-1)?.role === "toolResult";
 };
 
 export const continuationContextUpdate = (agentRuntime: AgentRuntime) => ({

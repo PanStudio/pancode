@@ -36,7 +36,7 @@ import { createTokenEstimator, estimateTokens } from "../domains/session/compact
 import type { ContextSnapshot } from "../domains/session/context-accounting.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CompactionTrigger, EvictionAnchor, EvictionTrigger, SessionEntry } from "../domains/session/entries.js";
-import { activePath } from "../domains/session/tree/active-path.js";
+import { activePath, findLastEntry } from "../domains/session/tree/active-path.js";
 import { replaceEngineMessages } from "../engine/agent.js";
 import type { AgentMessage } from "../engine/types.js";
 import { renderEvictionSkipLine } from "./compaction-lines.js";
@@ -73,12 +73,10 @@ interface ContextFoldPort {
 		replayMessages?: ReadonlyArray<AgentMessage>,
 	): LiveContextEstimate;
 	/** The overflow path's one count (A4): the live estimate or Pi's chars/3.5 count, whichever is larger. */
-	overflowFitTokens(agentRuntime: AgentRuntime, pendingUserText?: string): number;
-	/** Unmeasured A4 count over a hypothetical post-eviction replay before appending it to the ledger. */
-	projectedOverflowTokens(
+	overflowFitTokens(
 		agentRuntime: AgentRuntime,
-		replayMessages: ReadonlyArray<AgentMessage>,
 		pendingUserText?: string,
+		replayMessages?: ReadonlyArray<AgentMessage>,
 	): number;
 	/** Whether the request now fits on the A4 count; a fit pins that count for the next main request. */
 	pinOverflowFit(agentRuntime: AgentRuntime, pendingUserText?: string): boolean;
@@ -267,7 +265,7 @@ const fullReseedRoute = (agentRuntime: AgentRuntime): boolean => agentRuntime.ag
  */
 function evictionSkipMessage(
 	visibleEntries: ReadonlyArray<SessionEntry>,
-	workingSet: Readonly<{ protectLastTurns: number; protectLastSteps: number; policy: string }>,
+	workingSet: Readonly<{ protectLastTurns: number; protectLastSteps: number }>,
 	policyId: string,
 	recencyBlocked: boolean,
 ): string {
@@ -310,13 +308,7 @@ export function computeRetainedSuffixBudget(input: {
 	const fixedTokens = staticTokens + estimate.breakdown.pendingUserTokens + calibration;
 	const belowTrigger = Math.min(inputTarget, input.triggerTokens) - fixedTokens;
 	const historyBudget = belowTrigger > 0 ? belowTrigger : inputTarget - fixedTokens;
-	let checkpoint: SessionEntry | undefined;
-	for (let i = input.activeEntries.length - 1; i >= 0; i -= 1) {
-		if (input.activeEntries[i]?.kind === "compactionSummary") {
-			checkpoint = input.activeEntries[i];
-			break;
-		}
-	}
+	const checkpoint = findLastEntry(input.activeEntries, (entry) => entry?.kind === "compactionSummary");
 	const checkpointShare = checkpoint && historyBudget > 0 ? estimateTokens(checkpoint) / historyBudget : 0.3;
 	const suffixShare = Math.min(0.3, Math.max(0.1, 0.6 - checkpointShare));
 	return {
@@ -338,7 +330,7 @@ function retryWithTokenHorizon(params: {
 	activeLeafTurnId: string | null;
 	port: Pick<
 		ContextFoldPort,
-		"liveContextEstimate" | "projectedOverflowTokens" | "reconciledHistoryTokens" | "evictionAnchor"
+		"liveContextEstimate" | "overflowFitTokens" | "reconciledHistoryTokens" | "evictionAnchor"
 	>;
 	effectiveWindow: number;
 	yieldLimit: number | undefined;
@@ -365,7 +357,7 @@ function retryWithTokenHorizon(params: {
 			continuity: continuityContextFromSession(session),
 		});
 		return requiredFit
-			? port.projectedOverflowTokens(agentRuntime, projectedMessages, pendingUserText)
+			? port.overflowFitTokens(agentRuntime, pendingUserText, projectedMessages)
 			: port.liveContextEstimate(agentRuntime, pendingUserText, projectedMessages).tokens;
 	};
 	const carriedReconciledTokens = (plan: EvictionPlan): number => {
@@ -393,19 +385,27 @@ function retryWithTokenHorizon(params: {
 		requiredFit
 			? requestFits(tokensAfter, resolveFitOutputReserve(agentRuntime, tokensAfter), effectiveWindow)
 			: !checkpoint.shouldCompact(tokensAfter).shouldCompact;
+	const unchanged = (recencyBlocked: boolean) => ({
+		folded,
+		recencyBlocked,
+		relaxedInsufficient: null,
+		relaxedMissedYield: false,
+	});
 	// If S0 alone clears the checkpoint on its post-commit count (projected replay plus any carried anchor),
 	// S1 had no pressure left to act on (not recency-blocked).
-	if (folded.plan !== null && (yieldLimit === undefined || folded.plan.tokensAfter <= yieldLimit)) {
-		if (satisfiesCheckpoint(projectedTokens(folded.plan))) {
-			return { folded, recencyBlocked: false, relaxedInsufficient: null, relaxedMissedYield: false };
-		}
+	if (
+		folded.plan !== null &&
+		(yieldLimit === undefined || folded.plan.tokensAfter <= yieldLimit) &&
+		satisfiesCheckpoint(projectedTokens(folded.plan))
+	) {
+		return unchanged(false);
 	}
 	const s0Excluded = folded.plan !== null ? new Set(folded.plan.items.map((item) => item.ref.entry)) : undefined;
 	const pinRecalledTwice = policy !== null && "pinRecalledTwice" in policy && policy.pinRecalledTwice === true;
 	const recencyBlocked = recencyBlockedEligibleUnits(policyInput, pinRecalledTwice, s0Excluded);
 	// Only composed structural policies enforce all absolute protection predicates on newly exposed steps.
 	if (!recencyBlocked || !(effectiveWindow > 0) || policy === null || policy.id === "age-horizon") {
-		return { folded, recencyBlocked, relaxedInsufficient: null, relaxedMissedYield: false };
+		return unchanged(recencyBlocked);
 	}
 	const active = activePath(entries, activeLeafTurnId ?? undefined);
 	const { keepRecentTokens } = computeRetainedSuffixBudget({
@@ -419,7 +419,7 @@ function retryWithTokenHorizon(params: {
 		activeEntries: active,
 	});
 	const relaxedSteps = relaxedProtectLastSteps(policyInput, keepRecentTokens);
-	if (relaxedSteps === null) return { folded, recencyBlocked, relaxedInsufficient: null, relaxedMissedYield: false };
+	if (relaxedSteps === null) return unchanged(recencyBlocked);
 	const relaxed = planFold({
 		...selection,
 		input: { ...policyInput, settings: { ...policyInput.settings, protectLastSteps: relaxedSteps } },
@@ -432,7 +432,7 @@ function retryWithTokenHorizon(params: {
 		}
 		return { folded, recencyBlocked, relaxedInsufficient: relaxed.plan, relaxedMissedYield: missedYield };
 	}
-	return { folded, recencyBlocked, relaxedInsufficient: null, relaxedMissedYield: false };
+	return unchanged(recencyBlocked);
 }
 
 function createFoldDecision(bus: TurnContextDeps["bus"], input: FoldDecisionInput): FoldDecision {
@@ -663,9 +663,6 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		}
 	};
 
-	const supersededNotice = (planned: EvictionPlan, lead: string): string =>
-		`[context engine] superseded: ${lead}; ~${planned.tokensBefore} -> ~${planned.tokensAfter} tokens, recall by ref with context(scope="recall")`;
-
 	/**
 	 * S0 and S1 as one record (SPEC §2.4), then a re-check of pressure (or fit) on the rebuilt request. S0 alone
 	 * commits below the trigger once its floor is met; S1 runs only when the checkpoint reached it.
@@ -676,6 +673,12 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		const { decision } = input;
 		const workingSet = settings.context.workingSet;
 		const structural = input.structural && workingSet.enabled;
+		const noCommit = (notice: string | null): EvictionStageResult => ({
+			acted: false,
+			committed: false,
+			fit: false,
+			skipNotice: notice,
+		});
 		let skipNotice: string | null = null;
 		if (input.structural && !workingSet.enabled) {
 			decision.stage({ stage: "working_set", outcome: "none", reason: "disabled" });
@@ -687,7 +690,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 				policyId: workingSet.policy,
 			});
 		}
-		if (!structural && !input.superseded) return { acted: false, committed: false, fit: false, skipNotice };
+		if (!structural && !input.superseded) return noCommit(skipNotice);
 		// An overflow fold must leave Pi's clamp the output floor too, so it plans and fits on the A4 count (cf-q15).
 		const fitTokens = (): number =>
 			requiredFit
@@ -776,7 +779,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			if (!structural) {
 				// S0 alone is never what lets a request through, so a failed selection costs only its gain.
 				decision.stage({ stage: "superseded", outcome: "failed", reason: "error" });
-				return { acted: false, committed: false, fit: false, skipNotice };
+				return noCommit(skipNotice);
 			}
 			decision.stage({ stage: "working_set", outcome: "failed", reason: "error" });
 			deps.middleware.fireCompactionHook("working_set_evict", "pressure", estimate.tokens);
@@ -787,50 +790,32 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		const { plan: planned, superseded } = folded;
 		if (superseded.outcome === "held") decision.stage({ stage: "superseded", outcome: "held", reason: "below_floor" });
 		if (superseded.outcome === "dropped") decision.stage({ stage: "superseded", outcome: "none", reason: "no_gain" });
-		const emptyStageReason = recencyBlocked ? "protected_recent" : "no_candidates";
+		const unactedWorkingSetStage = (): FoldStageEntry =>
+			relaxedInsufficient !== null
+				? { stage: "working_set", outcome: "held", reason: "no_gain" }
+				: { stage: "working_set", outcome: "none", reason: recencyBlocked ? "protected_recent" : "no_candidates" };
 		const structuralSkip = () => evictionSkipMessage(visibleEntries, workingSet, policyId, recencyBlocked);
+		const holdAutoEviction = (): void => {
+			autoHold = { leaf: state.lastTurnId ?? null, key: autoHoldIdentity(pendingUserText).key, tokens: heldTokens };
+		};
+		const yieldSkipNotice = (plan: EvictionPlan): string =>
+			`[context engine] working set: saving ~${plan.tokensBefore - plan.tokensAfter} tokens would not yield enough ${requiredFit ? "overflow " : ""}relief; llm_summary runs instead`;
 		if (!planned) {
-			if (!structural) return { acted: false, committed: false, fit: false, skipNotice };
-			if (relaxedInsufficient !== null) {
-				// Keep the C-3 minimum-yield hold strictly tied to an actual yield miss.
-				if (autoGated && relaxedMissedYield)
-					autoHold = {
-						leaf: state.lastTurnId ?? null,
-						key: autoHoldIdentity(pendingUserText).key,
-						tokens: heldTokens,
-					};
-				decision.stage({ stage: "working_set", outcome: "held", reason: "no_gain" });
-				return {
-					acted: false,
-					committed: false,
-					fit: false,
-					skipNotice: `[context engine] working set: saving ~${relaxedInsufficient.tokensBefore - relaxedInsufficient.tokensAfter} tokens would not yield enough ${requiredFit ? "overflow " : ""}relief; llm_summary runs instead`,
-				};
-			}
-			decision.stage({ stage: "working_set", outcome: "none", reason: emptyStageReason });
-			return { acted: false, committed: false, fit: false, skipNotice: structuralSkip() };
+			if (!structural) return noCommit(skipNotice);
+			// Keep the C-3 minimum-yield hold strictly tied to an actual yield miss.
+			if (relaxedInsufficient !== null && autoGated && relaxedMissedYield) holdAutoEviction();
+			decision.stage(unactedWorkingSetStage());
+			return noCommit(relaxedInsufficient !== null ? yieldSkipNotice(relaxedInsufficient) : structuralSkip());
 		}
 		if (yieldLimit !== undefined && planned.tokensAfter > yieldLimit) {
 			// Until the context grows past the rearm band, the next automatic checkpoint skips this stage (C-3).
-			if (autoGated && (folded.structural || relaxedMissedYield))
-				autoHold = {
-					leaf: state.lastTurnId ?? null,
-					key: autoHoldIdentity(pendingUserText).key,
-					tokens: heldTokens,
-				};
+			if (autoGated && (folded.structural || relaxedMissedYield)) holdAutoEviction();
 			if (superseded.outcome === "planned") decision.stage({ stage: "superseded", outcome: "held", reason: "no_gain" });
 			if (structural)
-				decision.stage({
-					stage: "working_set",
-					outcome: folded.structural || relaxedInsufficient !== null ? "held" : "none",
-					reason: folded.structural || relaxedInsufficient !== null ? "no_gain" : emptyStageReason,
-				});
-			return {
-				acted: false,
-				committed: false,
-				fit: false,
-				skipNotice: `[context engine] working set: saving ~${planned.tokensBefore - planned.tokensAfter} tokens would not yield enough ${requiredFit ? "overflow " : ""}relief; llm_summary runs instead`,
-			};
+				decision.stage(
+					folded.structural ? { stage: "working_set", outcome: "held", reason: "no_gain" } : unactedWorkingSetStage(),
+				);
+			return noCommit(yieldSkipNotice(planned));
 		}
 		const alone = !folded.structural;
 		if (alone) deps.middleware.fireCompactionHook("superseded", "superseded", estimate.tokens);
@@ -839,7 +824,6 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			port.emitCompactionActivity("started", "compacting context (working-set eviction)");
 		}
 		const s0Items = superseded.outcome === "planned" ? superseded.items : 0;
-		const itemsWord = planned.items.length === 1 ? "item" : "items";
 		commitEviction({
 			agentRuntime,
 			decision,
@@ -851,12 +835,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 				const entries: FoldStageEntry[] = [];
 				if (s0Items > 0) entries.push({ stage: "superseded", outcome: "committed", reason: "evicted", ...ref });
 				if (folded.structural) entries.push({ stage: "working_set", outcome: "committed", reason: "evicted", ...ref });
-				else if (structural)
-					entries.push({
-						stage: "working_set",
-						outcome: relaxedInsufficient !== null ? "held" : "none",
-						reason: relaxedInsufficient !== null ? "no_gain" : emptyStageReason,
-					});
+				else if (structural) entries.push(unactedWorkingSetStage());
 				return entries;
 			},
 			pressureBefore: input.shouldCompact(estimate.tokens).pressure,
@@ -867,11 +846,8 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			pendingUserText,
 			handoff: input.handoff,
 			notice: alone
-				? supersededNotice(
-						planned,
-						`${s0Items} ${s0Items === 1 ? "result" : "results"} a later identical call covers evicted`,
-					)
-				: `[context engine] working set: ${planned.items.length} ${itemsWord} evicted by ${planned.policyId}; ~${planned.tokensBefore} -> ~${planned.tokensAfter} tokens, recall by ref with context(scope="recall")`,
+				? `[context engine] superseded: ${s0Items} ${s0Items === 1 ? "result" : "results"} a later identical call covers evicted; ~${planned.tokensBefore} -> ~${planned.tokensAfter} tokens, recall by ref with context(scope="recall")`
+				: `[context engine] working set: ${planned.items.length} ${planned.items.length === 1 ? "item" : "items"} evicted by ${planned.policyId}; ~${planned.tokensBefore} -> ~${planned.tokensAfter} tokens, recall by ref with context(scope="recall")`,
 		});
 		const fit = requiredFit
 			? port.pinOverflowFit(agentRuntime, pendingUserText)

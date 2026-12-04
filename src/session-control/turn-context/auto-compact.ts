@@ -5,7 +5,6 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { ContextOperationFact } from "../../core/context-operation.js";
 import { CONTEXT_OPERATION_CUSTOM_TYPE, createContextOperation } from "../../core/context-operation.js";
 import { formatCount } from "../../core/format-time.js";
-import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import type { CallMessageObserver } from "../../core/telemetry/producer.js";
@@ -37,6 +36,7 @@ import { buildModelReplayAgentMessagesFromTurns, continuityContextFromSession } 
 import { resolveFitOutputReserve, resolveSummaryOutputCap } from "../output-reserve.js";
 import type { LiveContextEstimate } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
+import { visibleMessages } from "./helpers.js";
 import { sha256Json, type TurnContextScope } from "./scope.js";
 
 const AUTO_COMPACT_FAILURE_LIMIT = 3;
@@ -82,7 +82,7 @@ export type EmitCompactionActivity = (
 type CompactionRoute = ReturnType<TurnContextScope["routeCompaction"]>;
 
 /** What the summary phase of one automatic compaction reads from the pass that led to it. */
-export interface AutoCompactPass {
+interface AutoCompactPass {
 	agentRuntime: AgentRuntime;
 	force: boolean;
 	instructions: string | undefined;
@@ -101,9 +101,6 @@ export interface AutoCompactPass {
 	skillContextState: ReturnType<typeof mainSkillContextState>;
 	settings: Readonly<PancodeSettings>;
 	route: CompactionRoute;
-	economic: CompactionRoute["economic"];
-	compactionThreshold: number;
-	compactionWindow: number;
 	rearmBand: (summaryChars: number) => number;
 	trigger: CompactionTrigger;
 	foldInput: (session: SessionContract, estimate: LiveContextEstimate) => Omit<FoldStageInput, "superseded">;
@@ -364,9 +361,7 @@ export function createTurnContextAutoCompact(
 							.filter((entry) => entry.kind !== "custom" || entry.customType !== CONTEXT_OPERATION_CUSTOM_TYPE),
 						context: {
 							systemPrompt: engineInitialSystemPrompt(agentRuntime.agent),
-							messages: agentRuntime.agent.state.messages.filter(
-								(message) => message.role !== "system" || isHostPolicyMessage(message),
-							),
+							messages: visibleMessages(agentRuntime.agent.state.messages),
 							tools: agentRuntime.agent.state.tools,
 							model: agentRuntime.agent.state.model,
 							thinkingLevel: agentRuntime.agent.state.thinkingLevel,
@@ -516,9 +511,6 @@ export function createTurnContextAutoCompact(
 			skillContextState,
 			settings,
 			route,
-			economic,
-			compactionThreshold,
-			compactionWindow,
 			rearmBand,
 			trigger,
 			foldInput,
@@ -573,9 +565,6 @@ export function createAutoCompactSummary(
 			skillContextState,
 			settings,
 			route,
-			economic,
-			compactionThreshold,
-			compactionWindow,
 			rearmBand,
 			trigger,
 			foldInput,
@@ -586,6 +575,7 @@ export function createAutoCompactSummary(
 			ownershipChanged,
 			skipUnpaidNoChangeRecord,
 		} = pass;
+		const { threshold: compactionThreshold, triggerWindow: compactionWindow, ceilingTokens } = route.economic;
 		let { evictionSkipNotice } = pass;
 		let summaryLifecycleStarted = false;
 		let summaryReportedAt = 0;
@@ -660,7 +650,7 @@ export function createAutoCompactSummary(
 				knownWindow,
 				compactionWindow,
 				compactionThreshold,
-				ceilingTokens: economic.ceilingTokens,
+				ceilingTokens,
 				fitOutputReserve: resolveFitOutputReserve(agentRuntime, estimate.tokens),
 				triggerTokens: route.triggerTokens(estimate.tokens),
 				activeEntries: activeEntries(),

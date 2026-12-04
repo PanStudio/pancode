@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { batchOutgrowsRoom } from "../../domains/context/fold/pressure.js";
 import {
@@ -17,6 +16,7 @@ import { resolveFitOutputReserve, turnAdmissionRemedy } from "../output-reserve.
 import { extractToolResult } from "../session-replay-messages.js";
 import type { LiveContextEstimate } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
+import { visibleMessages } from "./helpers.js";
 import type { TurnContextScope } from "./scope.js";
 
 /** A tool result cut to fit keeps at least this much, so what the model reads still says what to ask for next. */
@@ -132,9 +132,7 @@ export function createTurnContextFit(
 		const observed = replayMessages === undefined ? (history ?? shared.observeHistory(agentRuntime)) : undefined;
 		const estimateInput = {
 			systemPrompt: engineInitialSystemPrompt(agentRuntime.agent),
-			messages:
-				observed?.messages ??
-				(replayMessages ?? []).filter((message) => message.role !== "system" || isHostPolicyMessage(message)),
+			messages: observed?.messages ?? visibleMessages(replayMessages ?? []),
 			...(observed ? { messageTokens: observed.messageTokens } : {}),
 			tools: agentRuntime.agent.state.tools,
 			...(pendingUserText !== undefined ? { pendingUserText, pendingUserImages: shared.pendingUserImages } : {}),
@@ -239,7 +237,14 @@ export function createTurnContextFit(
 		pendingUserText?: string,
 		floor = 0,
 		history?: MessageListDigests,
+		replayMessages?: ReadonlyArray<AgentMessage>,
 	): number => {
+		if (replayMessages !== undefined) {
+			const live = liveContextEstimate(agentRuntime, pendingUserText, replayMessages);
+			const pending = pendingMessages(pendingUserText);
+			const pi = estimateEngineRequestTokens(agentRuntime.agent, [...visibleMessages(replayMessages), ...pending]);
+			return Math.max(floor, live.tokens, pi);
+		}
 		const observed = history ?? shared.observeHistory(agentRuntime);
 		const live = liveContextEstimate(agentRuntime, pendingUserText, undefined, observed);
 		const pending = pendingMessages(pendingUserText);
@@ -247,19 +252,6 @@ export function createTurnContextFit(
 		if (anchored !== null) return anchored;
 		const pi = estimateEngineRequestTokens(agentRuntime.agent, [...observed.messages, ...pending]);
 		return Math.max(floor, live.tokens, pi);
-	};
-
-	/** The unmeasured A4 count for a hypothetical post-eviction replay before appending it to the ledger. */
-	const projectedOverflowTokens = (
-		agentRuntime: AgentRuntime,
-		replayMessages: ReadonlyArray<AgentMessage>,
-		pendingUserText?: string,
-	): number => {
-		const live = liveContextEstimate(agentRuntime, pendingUserText, replayMessages);
-		const pending = pendingMessages(pendingUserText);
-		const filtered = replayMessages.filter((message) => message.role !== "system" || isHostPolicyMessage(message));
-		const pi = estimateEngineRequestTokens(agentRuntime.agent, [...filtered, ...pending]);
-		return Math.max(live.tokens, pi);
 	};
 
 	/**
@@ -312,7 +304,7 @@ export function createTurnContextFit(
 		let largest: { id: string; tool: string; chars: number } | null = null;
 		for (const message of messages) {
 			if (message.role !== "toolResult") continue;
-			const chars = message.content.reduce((sum, block) => sum + (block.type === "text" ? block.text.length : 0), 0);
+			const chars = textChars(message);
 			if (largest === null || chars > largest.chars) largest = { id: message.toolCallId, tool: message.toolName, chars };
 		}
 		if (largest === null || Math.ceil(largest.chars / 3.5) < tokens + reserve - window)
@@ -476,7 +468,6 @@ export function createTurnContextFit(
 	return {
 		liveContextEstimate,
 		overflowFitTokens,
-		projectedOverflowTokens,
 		fixedRequestTokens,
 		anchoredInputTokens,
 		pinOverflowFit,

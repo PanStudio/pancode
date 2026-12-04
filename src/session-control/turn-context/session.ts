@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { assistantOutputChars } from "../../core/assistant-output.js";
-import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import { mainAgent } from "../../core/telemetry/context.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -20,7 +19,7 @@ import type { AgentMessage } from "../../engine/types.js";
 import { extractUserText } from "../chat-loop/messages.js";
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
-import { tokenCount } from "./helpers.js";
+import { tokenCount, visibleMessages } from "./helpers.js";
 import type { TurnContextScope } from "./scope.js";
 
 /** The newest reduction on `path`, in the shape a live commit notes it. */
@@ -134,9 +133,7 @@ export function createTurnContextSession(shared: TurnContextScope) {
 			runtimeId: agentRuntime.runtimeId,
 			modelId: agentRuntime.wireModelId,
 			systemPrompt,
-			conversationMessages: agentRuntime.agent.state.messages.filter(
-				(message) => message.role !== "system" || isHostPolicyMessage(message),
-			),
+			conversationMessages: visibleMessages(agentRuntime.agent.state.messages),
 			activeToolSchemas: agentRuntime.agent.state.tools,
 			desiredContextWindow: details.desiredContextWindow,
 			effectiveContextWindow: details.effectiveContextWindow,
@@ -190,14 +187,6 @@ export function createTurnContextSession(shared: TurnContextScope) {
 		return ceilChars(snapshot.pendingUserInput.length);
 	};
 
-	/**
-	 * The window the next turn will resolve to, read the way ensureRuntime
-	 * reads it but without building an agent. Before the first turn of a
-	 * process, /resume included, state.runtime is null, and the ledger and the
-	 * footer meter said `context window unknown · 0 tokens` until a turn ran
-	 * (issue #189). Null when no connection is configured or it does not resolve,
-	 * and the overlay's "unknown" is then true.
-	 */
 	/**
 	 * The prompt hash this session last recorded, for the first compile of a
 	 * resumed process. Without it a resume reports `previousHash: null`, which

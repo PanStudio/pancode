@@ -50,17 +50,14 @@ export function summaryHardInputLimit(contextWindow: number, maxTokens: number |
 }
 
 /** A slice cut before the assistant message that followed it still holds results a model call read. */
-function seenBy(
-	entries: ReadonlyArray<SessionEntry>,
-	slice: ReadonlyArray<SessionEntry>,
-): { assistantFollows: boolean } {
+function assistantFollows(entries: ReadonlyArray<SessionEntry>, slice: ReadonlyArray<SessionEntry>): boolean {
 	const last = slice.length > 0 ? entries.lastIndexOf(slice[slice.length - 1] as SessionEntry) : -1;
-	if (last < 0) return { assistantFollows: false };
+	if (last < 0) return false;
 	for (let i = last + 1; i < entries.length; i++) {
 		const entry = entries[i];
-		if (entry?.kind === "message" && entry.role === "assistant") return { assistantFollows: true };
+		if (entry?.kind === "message" && entry.role === "assistant") return true;
 	}
-	return { assistantFollows: false };
+	return false;
 }
 
 /** Serialize a history slice and its prior context under the supplied tool-result and message caps. */
@@ -72,11 +69,9 @@ export function serializeSummarySlice(
 	toolResultMaxChars?: number,
 	messageMaxChars?: number,
 ): Serialized {
-	const seen = seenBy(entries, slice);
-	const previousSeen = seenBy(entries, previousEntries);
 	const caps = toolResultMaxChars === undefined ? {} : { toolResultMaxChars };
 	const options: SerializeConversationOptions = {
-		...seen,
+		assistantFollows: assistantFollows(entries, slice),
 		skeletons,
 		...caps,
 		...(messageMaxChars === undefined ? {} : { messageMaxChars }),
@@ -84,7 +79,13 @@ export function serializeSummarySlice(
 	return {
 		text: serializeConversation(slice, options),
 		previous:
-			previousEntries.length > 0 ? serializeConversation(previousEntries, { ...previousSeen, skeletons, ...caps }) : "",
+			previousEntries.length > 0
+				? serializeConversation(previousEntries, {
+						assistantFollows: assistantFollows(entries, previousEntries),
+						skeletons,
+						...caps,
+					})
+				: "",
 		options,
 	};
 }
@@ -152,6 +153,8 @@ export function createFoldOffers(
 	// running under real tokenization of code. A capped summary on a small window
 	// also leaves the room Pi's clamp keeps past the input: sized to the window's
 	// edge, the wire cut its output below the budget the request names.
+	const priceUserText = (userText: string): number =>
+		estimateAgentContextTokens({ systemPrompt, messages: [buildUserMessage(userText)] });
 	const summaryInputBudget = computeSummaryInputBudget(input.model, maxTokens, summaryRoom, input.summaryOutputCap);
 	const serializeWithinBudget = (
 		slice: readonly SessionEntry[],
@@ -162,11 +165,7 @@ export function createFoldOffers(
 			serializeSummarySlice(entries, slice, previousEntries, skeletons, toolResultMaxChars, messageMaxChars);
 		const capped = render();
 		if (summaryInputBudget <= 0) return capped;
-		const price = (serialized: Serialized) =>
-			estimateAgentContextTokens({
-				systemPrompt,
-				messages: [buildUserMessage(build(serialized.text, serialized.previous))],
-			});
+		const price = (serialized: Serialized) => priceUserText(build(serialized.text, serialized.previous));
 		const whole = render(Number.POSITIVE_INFINITY);
 		if (price(whole) <= summaryInputBudget) return whole;
 		if ((whole.text === capped.text && whole.previous === capped.previous) || price(capped) >= summaryInputBudget) {
@@ -222,9 +221,7 @@ export function createFoldOffers(
 		if (!offer) return declined("no-offer");
 		if (!offer.isCurrent()) return declined("not-current");
 		const proposed = build(offer.text);
-		const price = (userText: string) =>
-			estimateAgentContextTokens({ systemPrompt, messages: [buildUserMessage(userText)] });
-		const proposedTokens = price(proposed);
+		const proposedTokens = priceUserText(proposed);
 		const window = input.model.contextWindow;
 		const fits =
 			Number.isFinite(window) &&
@@ -232,7 +229,7 @@ export function createFoldOffers(
 			proposedTokens <= summaryHardInputLimit(window, maxTokens) &&
 			proposedTokens + summaryOutputReserveRoom(window, maxTokens, summaryRoom) + 64 <= window;
 		if (!fits) return declined("no-fit", { proposed: proposedTokens, window: input.model.contextWindow });
-		const use = { originalInputTokens: price(raw), substitutedInputTokens: proposedTokens };
+		const use = { originalInputTokens: priceUserText(raw), substitutedInputTokens: proposedTokens };
 		if (use.substitutedInputTokens >= use.originalInputTokens)
 			return declined("no-gain", { proposed: use.substitutedInputTokens, raw: use.originalInputTokens });
 		fold.memoryOffer = offer;
