@@ -132,12 +132,16 @@ export function measuredCount(quantity: Quantity): string | null {
 	return fact.coverage.measured > 0 ? formatCount(fact.measured) : null;
 }
 
-/** `in 321 · out 12` from what was measured, or null when neither side was. */
-function measuredTokens(input: Quantity, output: Quantity): string | null {
+/**
+ * `in 321 · out 12` from what was measured, or null when neither side was. `in` is the uncached part, so on a turn
+ * that also read from the cache it says `new in`: a bare `in 22` beside `cached 226k` read as a 22-token prompt.
+ */
+function measuredTokens(input: Quantity, output: Quantity, cacheRead: Quantity): string | null {
 	const inMeasured = measuredCount(input);
 	const outMeasured = measuredCount(output);
 	if (inMeasured === null && outMeasured === null) return null;
-	return [inMeasured === null ? null : `in ${inMeasured}`, outMeasured === null ? null : `out ${outMeasured}`]
+	const inWord = measuredCached(cacheRead) === null ? "in" : "new in";
+	return [inMeasured === null ? null : `${inWord} ${inMeasured}`, outMeasured === null ? null : `out ${outMeasured}`]
 		.filter(Boolean)
 		.join(` ${GLYPH.dot} `);
 }
@@ -157,7 +161,7 @@ function answerSpend(view: TelemetryView, turnId: string, callId: string): NonNu
 	const usage = view.calls({ turnIds: [turnId] }).calls.find((call) => call.callId === callId)?.usage;
 	if (!usage) return { tokens: null, cached: null };
 	return {
-		tokens: measuredTokens(usage.input, usage.output),
+		tokens: measuredTokens(usage.input, usage.output, usage.cacheRead),
 		cached: measuredCached(usage.cacheRead),
 		...measuredCacheWrite(usage.cacheWrite),
 	};
@@ -303,7 +307,7 @@ export function turnSpend(
 	if (!calls || !input || !output || !cacheRead || !cacheWrite || !usd || !total || !neverSent) return null;
 	const unknownCalls = "kind" in total.fact ? (total.fact.kind === "unknown" ? 1 : 0) : total.fact.unknownCount;
 	const skipped = known(neverSent);
-	const tokens = measuredTokens(input, output);
+	const tokens = measuredTokens(input, output, cacheRead);
 	const neverSentNote = skipped > 0 ? `${skipped} ${skipped === 1 ? "call" : "calls"} never sent` : null;
 	const detached = workers === null ? detachedCalls(view, turnId, detachedRunIds) : { known: 0, unknown: 0 };
 	return {
