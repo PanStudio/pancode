@@ -114,7 +114,7 @@ and launchers, and rebuilds incomplete source checkouts. Unknown settings keys
 and model IDs are changed only after confirmation: a terminal asks, and
 --fix --yes applies them without asking; sign-ins still require the operator.
 Plain doctor reports the proposed repairs and running builds that need a restart.
---fix also records the fleet preflight, which is what admits an SSH node to
+--fix also records the fleet preflight, which is what admits an SSH host to
 dispatch for the current project root; plain doctor only reports it.
 --fix also prunes the sandbox cache to safety.sandboxCacheMaxGiB, least recently
 used tool directory first, unless a running session may use it.
@@ -776,8 +776,8 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// state to inspect before PanCode has ever written anything. On a home PanCode has
 	// never touched, doctor keeps its promise to create nothing.
 	const interopChecks = untouched ? [] : await runDoctorInteropChecks();
-	// Fleet preflight probes each configured node over SSH and persists the
-	// per-node eligibility verdicts dispatch placement enforces.
+	// Fleet preflight probes each configured host over SSH and persists the
+	// per-host eligibility verdicts dispatch placement enforces.
 	const fleetChecks = untouched ? [] : await runDoctorFleetChecks(workspaceRoot, { fix });
 	// The harness sweep reads the workspace's recipes, skills and local settings
 	// and the catalog they bind against; it creates nothing, but discovery

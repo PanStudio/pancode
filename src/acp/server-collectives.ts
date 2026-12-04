@@ -209,7 +209,7 @@ function projectAuthor(author: CollectiveView["stops"][number]["author"]) {
 		principal: author.principal,
 		...(author.member !== undefined ? { member: boundString(author.member, 256) } : {}),
 		...(author.run !== undefined ? { run: boundString(author.run, 256) } : {}),
-		...(author.node !== undefined ? { node: boundString(author.node, 256) } : {}),
+		...(author.host !== undefined ? { host: boundString(author.host, 256) } : {}),
 	};
 }
 
@@ -275,7 +275,7 @@ function projectCollective(item: AcpCollectivesScopedSource, audience: AcpCollec
 							agent: boundString(member.join.agent, 1024),
 							role: boundString(member.join.role, 256),
 							run: boundString(member.join.run, 256),
-							node: boundString(member.join.node, 256),
+							host: boundString(member.join.host, 256),
 							route: {
 								connection: boundString(member.join.route.connection, 1024),
 								model: boundString(member.join.route.model, 1024),

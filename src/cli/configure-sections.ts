@@ -91,7 +91,7 @@ export interface SectionSpec {
 
 const NONE = "(none)";
 const onOff = (value: boolean): string => (value ? "enabled" : "disabled");
-/** `auto` shows what this host resolves it to for the local node, as one short phrase. */
+/** `auto` shows what this host resolves it to for the local host, as one short phrase. */
 function concurrencyLabel(concurrency: "auto" | number): string {
 	if (concurrency !== "auto") return String(concurrency);
 	const local = resolveLocalConcurrency("auto", observeHostCapacityFacts());
@@ -421,7 +421,7 @@ const CONTENT_PARTS = {
 					"Agent routes",
 					listOr(Object.entries(settings.fleet.agentProfiles).map(([agent, profile]) => `${agent} -> ${profile}`)),
 				],
-				["Remote nodes", listOr(settings.fleet.nodes.map((node) => node.id))],
+				["Remote hosts", listOr(settings.fleet.hosts.map((host) => host.id))],
 			];
 		},
 		actions: [

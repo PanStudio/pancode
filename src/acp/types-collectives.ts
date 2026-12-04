@@ -87,7 +87,7 @@ const AcpLedgerAuthor = Type.Object(
 		]),
 		member: Type.Optional(shortStr),
 		run: Type.Optional(shortStr),
-		node: Type.Optional(shortStr),
+		host: Type.Optional(shortStr),
 	},
 	closed,
 );
@@ -179,7 +179,7 @@ const AcpMemberJoin = Type.Object(
 		agent: medStr,
 		role: shortStr,
 		run: shortStr,
-		node: shortStr,
+		host: shortStr,
 		route: Type.Object({ connection: medStr, model: medStr }, closed),
 		capabilities: AcpMemberCapabilities,
 	},
