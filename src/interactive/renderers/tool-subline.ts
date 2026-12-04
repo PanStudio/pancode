@@ -678,13 +678,14 @@ export function renderToolSubline(
 /**
  * What a call's row states, as one line of plain text with its class mark and
  * without its outcome tail: `$ ran \`npm test\` · exit 1`. `/view` titles the
- * call with it, so the list reads like the transcript.
+ * call with it, so the list reads like the transcript. The requesting model is the same on nearly every row and cut
+ * the exit and size facts off the list, so only the preview names it.
  */
 export function toolRowTitle(wire: ToolExecutionStart | ToolExecutionFinished): string {
 	const call = presentedCall(wire);
 	const status = sublineStatus(call);
 	const meta: StatusMeta = "result" in call ? { outcome: call.outcome } : {};
-	return releaseSpaces(stripTerminalSequences(sublineParts(call, status, meta).lead));
+	return releaseSpaces(stripTerminalSequences(sublineParts(call, status, meta, undefined, undefined, true).lead));
 }
 
 /**
