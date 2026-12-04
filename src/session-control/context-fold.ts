@@ -367,7 +367,7 @@ function retryWithTokenHorizon(params: {
 		params;
 	const { agentRuntime, estimate, pendingUserText, effectiveWindow, compactionWindow, compactionThreshold } = params;
 	const { requiredFit, yieldLimit } = params;
-	const projectedTokens = (plan: EvictionPlan): number => {
+	const replayTokens = (plan: EvictionPlan): number => {
 		const pendingTurnId = `pending-eviction-${entries.length}`;
 		const pendingEntry: SessionEntry = {
 			...buildEvictionFields(plan, { trigger: "pressure", pressureBefore: null, snapshotIdBefore: null }),
@@ -403,6 +403,7 @@ function retryWithTokenHorizon(params: {
 			estimate.breakdown.toolSchemaTokens;
 		return estimate.estimatedTokens > projection ? Math.max(0, estimate.estimatedTokens - tokensRemoved) : 0;
 	};
+	const projectedTokens = (plan: EvictionPlan): number => Math.max(replayTokens(plan), carriedReconciledTokens(plan));
 	const satisfiesCheckpoint = (tokensAfter: number): boolean =>
 		requiredFit
 			? requestFits(tokensAfter, resolveFitOutputReserve(agentRuntime, tokensAfter), effectiveWindow)
@@ -410,8 +411,7 @@ function retryWithTokenHorizon(params: {
 	// If S0 alone clears the checkpoint on its post-commit count (projected replay plus any carried anchor),
 	// S1 had no pressure left to act on (not recency-blocked).
 	if (folded.plan !== null && (yieldLimit === undefined || folded.plan.tokensAfter <= yieldLimit)) {
-		const s0PostTokens = Math.max(projectedTokens(folded.plan), carriedReconciledTokens(folded.plan));
-		if (satisfiesCheckpoint(s0PostTokens)) {
+		if (satisfiesCheckpoint(projectedTokens(folded.plan))) {
 			return { folded, recencyBlocked: false, relaxedInsufficient: null, relaxedMissedYield: false };
 		}
 	}
