@@ -709,19 +709,10 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 	// Closed quoted heredocs perform zero bash expansion: mask their redirects and bodies only for TMPDIR stability checks.
 	let tempCheckCommand = command;
 	if (script.heredocs.length > 0) {
-		const spans: Array<{ start: number; end: number; text: string }> = [];
-		for (const item of script.items) {
-			for (const pipeline of item.andOr.pipelines) {
-				for (const step of pipeline.commands) {
-					for (const redirect of step.redirects) {
-						const doc = redirect.heredoc;
-						if (doc === undefined) continue;
-						spans.push({ start: redirect.start, end: redirect.end, text: " ".repeat(redirect.end - redirect.start) });
-						spans.push({ start: doc.bodyStart, end: doc.bodyEnd, text: "" });
-					}
-				}
-			}
-		}
+		const spans = script.heredocs.flatMap((doc) => [
+			{ start: doc.redirectStart, end: doc.redirectEnd, text: " ".repeat(doc.redirectEnd - doc.redirectStart) },
+			{ start: doc.bodyStart, end: doc.bodyEnd, text: "" },
+		]);
 		for (const span of spans.sort((left, right) => right.start - left.start)) {
 			tempCheckCommand = `${tempCheckCommand.slice(0, span.start)}${span.text}${tempCheckCommand.slice(span.end)}`;
 		}

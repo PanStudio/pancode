@@ -34,7 +34,9 @@ export interface ShellHeredoc {
 	closed: boolean;
 	stripTabs: boolean;
 	body: string;
-	/** The body's lines and its delimiter line, as offsets into the source. */
+	/** The redirect (`<<WORD`) and body spans, as offsets into the source. */
+	redirectStart: number;
+	redirectEnd: number;
 	bodyStart: number;
 	bodyEnd: number;
 }
@@ -191,6 +193,8 @@ class Parser {
 			closed,
 			stripTabs: doc.stripTabs,
 			body: lines.length === 0 ? "" : `${lines.join("\n")}\n`,
+			redirectStart: doc.redirect.start,
+			redirectEnd: doc.redirect.end,
 			bodyStart,
 			bodyEnd: this.pos,
 		};
@@ -425,11 +429,11 @@ class Parser {
 		const next = this.peek(1);
 		if (next === "(") {
 			if (this.peek(2) === "(") {
-				this.pos = this.matchClose(this.pos + 1, "(", ")");
+				this.pos = this.matchClose(this.pos + 1);
 				parts.push({ kind: "opaque", quoted });
 				return;
 			}
-			const end = this.matchClose(this.pos + 1, "(", ")");
+			const end = this.matchClose(this.pos + 1);
 			const script = this.src.slice(this.pos + 2, end - 1);
 			this.pos = end;
 			parts.push({ kind: "command", script, quoted });
@@ -488,7 +492,7 @@ class Parser {
 	 * The offset after the bracket that closes the one at `open`. Quotes and nested substitutions are skipped; a
 	 * here-document or a `case` inside a substitution, whose `)` the count cannot place, is outside the grammar.
 	 */
-	private matchClose(open: number, opener: string, closer: string): number {
+	private matchClose(open: number): number {
 		let depth = 0;
 		let index = open;
 		while (index < this.src.length) {
@@ -534,10 +538,9 @@ class Parser {
 				index = close + 1;
 				continue;
 			}
-			if (opener === "(" && (this.src.startsWith("<<", index) || /\bcase\b/u.test(this.src.slice(index, index + 5))))
-				fail();
-			if (char === opener) depth += 1;
-			else if (char === closer) {
+			if (this.src.startsWith("<<", index) || /\bcase\b/u.test(this.src.slice(index, index + 5))) fail();
+			if (char === "(") depth += 1;
+			else if (char === ")") {
 				depth -= 1;
 				if (depth === 0) return index + 1;
 			}
