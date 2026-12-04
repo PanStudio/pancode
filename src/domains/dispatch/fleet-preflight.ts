@@ -176,13 +176,14 @@ export function readFleetPreflightRecords(): FleetPreflightRecord[] {
  * closed on a node that has no stored passing record.
  */
 export function recordFleetPreflight(records: ReadonlyArray<FleetPreflightRecord>): void {
-	withStateFileLockSync(storePath(), () => {
+	const path = storePath();
+	withStateFileLockSync(path, () => {
 		const merged = new Map<string, FleetPreflightRecord>();
 		for (const record of [...readFleetPreflightRecords(), ...records]) {
 			merged.set(`${record.nodeId}\0${record.projectRoot}`, record);
 		}
 		const file: FleetPreflightStoreFile = { version: 6, records: [...merged.values()] };
-		safeResourceWrite(storePath(), JSON.stringify(file, null, 2), { mode: 0o600 });
+		safeResourceWrite(path, JSON.stringify(file, null, 2), { mode: 0o600 });
 	});
 }
 
@@ -218,60 +219,42 @@ export function fleetPreflightVerdict(
 	projectRoot: string,
 	records: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
 ): FleetPreflightVerdict {
+	const deny = (reason: string): FleetPreflightVerdict => ({ ok: false, reason });
 	const record = records.find((entry) => entry.nodeId === node.id && entry.projectRoot === projectRoot);
-	if (!record) {
-		return {
-			ok: false,
-			reason: `node '${node.id}' has not passed the fleet preflight for ${projectRoot}; run 'pancode doctor --fix'`,
-		};
-	}
-	if (record.host !== node.host) {
-		return {
-			ok: false,
-			reason: `node '${node.id}' preflight was recorded for host '${record.host}' but the node now points at '${node.host}'; run 'pancode doctor --fix'`,
-		};
-	}
-	if (record.localWorkerSpecs?.join(" ") !== WORKER_SPEC_VERSIONS.join(" ")) {
-		return {
-			ok: false,
-			reason: `node '${node.id}' preflight predates this build's worker spec versions (${WORKER_SPEC_VERSIONS.join(", ")}); run 'pancode doctor --fix'`,
-		};
-	}
-	if (record.localVersion !== readPancodeVersion()) {
-		return {
-			ok: false,
-			reason: `node '${node.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${readPancodeVersion()}); run 'pancode fleet nodes setup ${node.id} --yes'`,
-		};
-	}
+	if (!record)
+		return deny(`node '${node.id}' has not passed the fleet preflight for ${projectRoot}; run 'pancode doctor --fix'`);
+	if (record.host !== node.host)
+		return deny(
+			`node '${node.id}' preflight was recorded for host '${record.host}' but the node now points at '${node.host}'; run 'pancode doctor --fix'`,
+		);
+	if (record.localWorkerSpecs?.join(" ") !== WORKER_SPEC_VERSIONS.join(" "))
+		return deny(
+			`node '${node.id}' preflight predates this build's worker spec versions (${WORKER_SPEC_VERSIONS.join(", ")}); run 'pancode doctor --fix'`,
+		);
+	const localVersion = readPancodeVersion();
+	if (record.localVersion !== localVersion)
+		return deny(
+			`node '${node.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${localVersion}); run 'pancode fleet nodes setup ${node.id} --yes'`,
+		);
 	if (
 		isDevVersion(record.localVersion) &&
 		record.localBuild !== undefined &&
 		sameFleetBuild(record.localBuild, localFleetBuild()) === false
-	) {
-		return {
-			ok: false,
-			reason: `node '${node.id}' preflight predates a local rebuild of ${record.localVersion}; run 'pancode fleet nodes setup ${node.id} --yes'`,
-		};
-	}
-	if (record.connectionHash !== fleetConnectionHash(node)) {
-		return {
-			ok: false,
-			reason: `node '${node.id}' connection or worker entry changed; run 'pancode fleet nodes test ${node.id} --record'`,
-		};
-	}
+	)
+		return deny(
+			`node '${node.id}' preflight predates a local rebuild of ${record.localVersion}; run 'pancode fleet nodes setup ${node.id} --yes'`,
+		);
+	if (record.connectionHash !== fleetConnectionHash(node))
+		return deny(
+			`node '${node.id}' connection or worker entry changed; run 'pancode fleet nodes test ${node.id} --record'`,
+		);
 	const age = Date.now() - Date.parse(record.checkedAt);
-	if (!Number.isFinite(age) || age < 0 || age > FLEET_PREFLIGHT_MAX_AGE_MS) {
-		return {
-			ok: false,
-			reason: `node '${node.id}' preflight expired (checks last one day); run 'pancode fleet nodes test ${node.id} --record'`,
-		};
-	}
-	if (!record.ok) {
-		return {
-			ok: false,
-			reason: `node '${node.id}' failed its last fleet preflight: ${record.detail ?? "see pancode doctor"}`,
-		};
-	}
+	if (!Number.isFinite(age) || age < 0 || age > FLEET_PREFLIGHT_MAX_AGE_MS)
+		return deny(
+			`node '${node.id}' preflight expired (checks last one day); run 'pancode fleet nodes test ${node.id} --record'`,
+		);
+	if (!record.ok)
+		return deny(`node '${node.id}' failed its last fleet preflight: ${record.detail ?? "see pancode doctor"}`);
 	return { ok: true, reason: null };
 }
 
@@ -350,26 +333,9 @@ export function sameFleetBuild(a: FleetBuildIdentity, b: FleetBuildIdentity): bo
 	return null;
 }
 
-/** Commit and dirty flag from a `0.6.6-dev (unreleased · abc1234-dirty)` version label. */
-function parseBuildLabel(label: string): { commit: string | null; dirty: boolean } {
-	const match = label.match(/unreleased · ([0-9a-f]{7,40})(-dirty)?\)/u);
-	return { commit: match?.[1] ?? null, dirty: match?.[2] !== undefined };
-}
-
-/**
- * Reads the machine id without writing anything: systemd and dbus keep one on
- * Linux, IOKit on macOS. The raw value never leaves this client's memory.
- */
-const MACHINE_PROBE = `m=$( (cat /etc/machine-id || cat /var/lib/dbus/machine-id || ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print $4}') 2>/dev/null | head -n 1); echo "machine=$m"`;
-
-/** Salted so the stored value cannot be matched against other software's machine-id records. */
-function machineFingerprint(lines: ReadonlyArray<string>): string | null {
-	const raw =
-		lines
-			.find((line) => line.startsWith("machine="))
-			?.slice("machine=".length)
-			.trim() ?? "";
-	return machineFingerprintFromRaw(raw);
+function lineValue(lines: ReadonlyArray<string>, prefix: string): string | null {
+	const line = lines.find((entry) => entry.startsWith(prefix));
+	return line === undefined ? null : line.slice(prefix.length);
 }
 
 let localMachine: string | null | undefined;
@@ -380,7 +346,6 @@ function localMachineFingerprint(): string | null {
 }
 
 const PREFLIGHT_MARKER = "pancode-preflight/1";
-const DEFAULT_PREFLIGHT_TIMEOUT_MS = 20_000;
 
 /**
  * The CLI the worker invocation resolves to: the entry without its trailing `worker` subcommand. Null for a custom
@@ -398,68 +363,43 @@ function pancodeEntryCliBase(node: SshNodeEndpoint): string | null {
  * mirrors the local xdg resolution's Linux default; per-node PANCODE_* dir
  * overrides are not visible over this channel and are unsupported.
  */
-function buildPreflightScript(node: SshNodeEndpoint, projectRoot: string): string {
-	const cliBase = pancodeEntryCliBase(node);
+function buildPreflightScript(node: SshNodeEndpoint, cliBase: string | null, projectRoot: string): string {
 	const versionCommand = node.pancodeVersionCommand ?? (cliBase !== null ? `${cliBase} --version` : null);
-	// The spec versions the node's worker reads. A build older than the report
-	// ignores the flag and prints its version line, which reads as unreported.
-	const specProbe =
+	// Builds older than these flags print their version line, which parses as unreported.
+	const cliProbes =
 		cliBase !== null
-			? `w=$(${cliBase} version --worker-specs 2>/dev/null | head -n 1); echo "workerSpecs=$w"`
-			: "echo workerSpecs=unverified-entry";
-	// A build older than the report prints its version line, which is no build id.
-	const buildProbe =
-		cliBase !== null ? `b=$(${cliBase} version --build 2>/dev/null | head -n 1); echo "build=$b"` : null;
-	// The node's own worker probes its own sandbox at run time; this asks the same probe ahead of dispatch.
-	const sandboxProbe =
-		cliBase !== null ? `s=$(${cliBase} version --sandbox 2>/dev/null | head -n 1); printf 'sandbox=%s\\n' "$s"` : null;
+			? [
+					`w=$(${cliBase} version --worker-specs 2>/dev/null | head -n 1); echo "workerSpecs=$w"`,
+					`b=$(${cliBase} version --build 2>/dev/null | head -n 1); echo "build=$b"`,
+					`s=$(${cliBase} version --sandbox 2>/dev/null | head -n 1); printf 'sandbox=%s\\n' "$s"`,
+				]
+			: ["echo workerSpecs=unverified-entry"];
 	const versionProbe =
 		versionCommand !== null
 			? `v=$(${versionCommand} 2>/dev/null | head -n 1); if [ -n "$v" ]; then echo "pancode=$v"; else echo pancode=missing; fi`
 			: "echo pancode=unverified-entry";
-	const lines = [
+	return [
 		`echo ${shellQuote(PREFLIGHT_MARKER)}`,
 		`if cd ${shellQuote(projectRoot)} 2>/dev/null; then echo cwd=ok; else echo cwd=missing; fi`,
 		versionProbe,
-		specProbe,
-		...(buildProbe !== null ? [buildProbe] : []),
-		...(sandboxProbe !== null ? [sandboxProbe] : []),
-		MACHINE_PROBE,
+		...cliProbes,
+		// Read-only machine id (systemd/dbus on Linux, IOKit on macOS); the raw value is salted in memory and never stored.
+		`m=$( (cat /etc/machine-id || cat /var/lib/dbus/machine-id || ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print $4}') 2>/dev/null | head -n 1); echo "machine=$m"`,
 		`d="\${XDG_STATE_HOME:-$HOME/.local/state}/pancode"; if [ -d "$d" ]; then if [ -w "$d" ]; then echo state=ok; else echo state=fail; fi; else p="$d"; while [ ! -e "$p" ] && [ "$p" != / ]; do p=$(dirname "$p"); done; if [ -d "$p" ] && [ -w "$p" ] && [ -x "$p" ]; then echo state=creatable; else echo state=fail; fi; fi`,
-		// Resource observation runs on the node. A node without nvidia-smi reports
-		// unknown; it never reports zero GPUs, which a fit requirement would read
-		// as a proven absence rather than an absence of evidence.
+		// Without nvidia-smi report unknown rather than 0 GPUs, which would look like a proven absence.
 		`echo "cpu=$(nproc 2>/dev/null || echo unknown)"`,
 		`echo "memkb=$(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null || echo unknown)"`,
 		`g=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null); if [ -n "$g" ]; then echo "gpu=$(echo "$g" | wc -l)"; echo "vrammb=$(echo "$g" | paste -sd+ - | bc 2>/dev/null || echo unknown)"; else echo gpu=unknown; echo vrammb=unknown; fi`,
-	];
-	return lines.join("; ");
-}
-
-/** The spec versions a node's `version --worker-specs` printed; null for anything else. */
-function parseWorkerSpecs(reported: string): number[] | null {
-	const text = reported.trim();
-	return /^\d+(?: \d+)*$/.test(text) ? text.split(" ").map(Number) : null;
-}
-
-/**
- * Why a node's worker cannot serve every spec this build writes, or null when
- * it can. An unreported node is handled by the caller as hook-free only.
- */
-function workerSpecMismatch(specs: ReadonlyArray<number>): string | null {
-	const local = WORKER_SPEC_VERSIONS.join(" and ");
-	if (WORKER_SPEC_VERSIONS.every((version) => specs.includes(version))) return null;
-	return `worker spec mismatch (this build writes versions ${local}, the node's worker reads ${specs.join(" and ")})`;
+	].join("; ");
 }
 
 /** The node's `version --sandbox` line; anything else is a node that cannot say, which counts as no sandbox. */
 function parseNodeSandbox(lines: ReadonlyArray<string>, customEntry: boolean): FleetNodeSandbox {
 	const unreported = (reason: string): FleetNodeSandbox => ({ available: false, backend: null, reason, network: null });
 	if (customEntry) return unreported("a custom worker entry does not report its OS sandbox");
-	const raw = lines.find((line) => line.startsWith("sandbox="))?.slice("sandbox=".length) ?? "";
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(raw);
+		parsed = JSON.parse(lineValue(lines, "sandbox=") ?? "");
 	} catch {
 		return unreported("the node's PanCode does not report its OS sandbox");
 	}
@@ -496,18 +436,12 @@ export interface FleetPreflightRunOptions {
 }
 
 function parseUnknownableNumber(lines: ReadonlyArray<string>, prefix: string, scale = 1): number | null {
-	const line = lines.find((entry) => entry.startsWith(prefix));
-	if (line === undefined) return null;
-	const raw = line.slice(prefix.length).trim();
+	const raw = lineValue(lines, prefix)?.trim();
+	if (raw === undefined) return null;
 	const value = Number.parseInt(raw, 10);
 	return Number.isFinite(value) && value >= 0 ? value * scale : null;
 }
 
-/**
- * Turn the node's probe output into per-connection facts. Anything the node did
- * not answer stays `unknown`: an absent line is missing evidence, and reading
- * it as a negative would let one flaky probe permanently condemn a route.
- */
 /** Credentials are sent over stdin; neither argv nor persisted facts contains them. */
 const CONNECTION_PROBE_SCRIPT = String.raw`
 const fs = require('node:fs');
@@ -600,8 +534,10 @@ export async function runFleetNodePreflight(
 	options?: FleetPreflightRunOptions,
 ): Promise<FleetPreflightRecord> {
 	const sshBinary = options?.sshBinary ?? "ssh";
-	const timeoutMs = options?.timeoutMs ?? DEFAULT_PREFLIGHT_TIMEOUT_MS;
+	const timeoutMs = options?.timeoutMs ?? 20_000;
 	const localVersion = readPancodeVersion();
+	const localSemver = parseSemver(localVersion);
+	const cliBase = pancodeEntryCliBase(node);
 	const checkedAt = (options?.now?.() ?? new Date()).toISOString();
 	const checks: FleetPreflightChecks = {
 		reachable: false,
@@ -631,8 +567,11 @@ export async function runFleetNodePreflight(
 		resources: null,
 		sandbox: null,
 	};
-	const script = buildPreflightScript(node, projectRoot);
-	const result = await runCommandVector(sshBinary, buildSshArgs(node, script), { timeoutMs, maxOutputBytes: 128_000 });
+	const result = await runCommandVector(
+		sshBinary,
+		buildSshArgs(node, buildPreflightScript(node, cliBase, projectRoot)),
+		{ timeoutMs, maxOutputBytes: 128_000 },
+	);
 	if (result.exitCode !== 0 || !result.stdout.split("\n").some((line) => line.trim() === PREFLIGHT_MARKER)) {
 		const stderr = result.stderr.trim().split("\n").slice(-1)[0] ?? "";
 		record.detail = `unreachable (ssh exit ${result.exitCode}${stderr.length > 0 ? `: ${stderr}` : ""})`;
@@ -650,42 +589,42 @@ export async function runFleetNodePreflight(
 		vramBytes: parseUnknownableNumber(lines, "vrammb=", 1024 * 1024),
 		observedAt: checkedAt,
 	};
-	record.machine = machineFingerprint(lines);
-	record.sandbox = parseNodeSandbox(lines, pancodeEntryCliBase(node) === null);
+	record.machine = machineFingerprintFromRaw((lineValue(lines, "machine=") ?? "").trim());
+	record.sandbox = parseNodeSandbox(lines, cliBase === null);
 	const notes: string[] = [];
 	if (record.machine !== null && record.machine === localMachineFingerprint())
 		notes.push("this node is the machine running this client, so its workers share local CPU, memory and models");
 	checks.pathParity = lines.includes("cwd=ok");
 	checks.stateDirWritable = lines.includes("state=ok") || lines.includes("state=creatable");
-	// The probe script is generated locally and always echoes `pancode=`, so
-	// no remote version can answer with another spelling.
-	const pancodeValue = lines.find((line) => line.startsWith("pancode="))?.slice("pancode=".length) ?? "missing";
+	const pancodeValue = lineValue(lines, "pancode=") ?? "missing";
 	if (pancodeValue !== "missing" && pancodeValue !== "unverified-entry") {
 		checks.pancodePresent = true;
 		record.remoteVersion = parseSemver(pancodeValue);
-		checks.versionMatch = record.remoteVersion !== null && record.remoteVersion === parseSemver(localVersion);
-		const reportedId = lines.find((line) => line.startsWith("build="))?.slice("build=".length) ?? "";
+		checks.versionMatch = record.remoteVersion !== null && record.remoteVersion === localSemver;
+		const reportedId = lineValue(lines, "build=") ?? "";
+		const buildMatch = pancodeValue.match(/unreleased · ([0-9a-f]{7,40})(-dirty)?\)/u);
 		record.remoteBuild = {
 			id: /^[0-9a-f-]{36}$/u.test(reportedId) ? reportedId : null,
-			...parseBuildLabel(pancodeValue),
+			commit: buildMatch?.[1] ?? null,
+			dirty: buildMatch?.[2] !== undefined,
 		};
 	}
-	// The package version alone misses two builds of one version that write
-	// different specs, so a node that reports its spec versions must read every
-	// one this build writes. A build older than the report (released 0.6.2)
-	// still reads the hook-free version this build sends for a dispatch without
-	// extension hooks, so it passes as hook-free only, and a hooked dispatch
-	// fails over to another node at dispatch time. A custom entry has no CLI to
-	// ask; its version command stands.
-	const specValue = lines.find((line) => line.startsWith("workerSpecs="))?.slice("workerSpecs=".length) ?? "";
+	// A node reporting worker specs must read every version this build writes; an older build that
+	// omits the report counts as hook-free only and hooked dispatches fail over to another node.
+	const specValue = lineValue(lines, "workerSpecs=") ?? "";
 	let specMismatch: string | null = null;
 	if (specValue !== "unverified-entry") {
-		record.remoteWorkerSpecs = parseWorkerSpecs(specValue);
-		if (record.remoteWorkerSpecs !== null) specMismatch = workerSpecMismatch(record.remoteWorkerSpecs);
-		else
+		const specText = specValue.trim();
+		const remoteSpecs = /^\d+(?: \d+)*$/.test(specText) ? specText.split(" ").map(Number) : null;
+		record.remoteWorkerSpecs = remoteSpecs;
+		if (remoteSpecs !== null) {
+			if (!WORKER_SPEC_VERSIONS.every((version) => remoteSpecs.includes(version)))
+				specMismatch = `worker spec mismatch (this build writes versions ${WORKER_SPEC_VERSIONS.join(" and ")}, the node's worker reads ${remoteSpecs.join(" and ")})`;
+		} else {
 			notes.push(
 				`the node's worker does not report the spec versions it reads (a build older than this one), so it counts as reading version ${WORKER_SPEC_HOOKLESS_VERSION} only; dispatches carrying extension hooks (version ${WORKER_SPEC_VERSION}) will not run on this node and go to another node`,
 			);
+		}
 	}
 	if (notes.length > 0) record.note = notes.join("; ");
 	const packageMatch = checks.versionMatch;
@@ -718,7 +657,7 @@ export async function runFleetNodePreflight(
 		);
 	else if (!packageMatch) {
 		failures.push(
-			`PanCode version mismatch (local ${parseSemver(localVersion) ?? localVersion}, remote ${record.remoteVersion ?? "unknown"})`,
+			`PanCode version mismatch (local ${localSemver ?? localVersion}, remote ${record.remoteVersion ?? "unknown"})`,
 		);
 	} else if (specMismatch !== null) failures.push(specMismatch);
 	else if (buildMismatch !== null) failures.push(buildMismatch);
