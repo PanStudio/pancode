@@ -769,9 +769,8 @@ export function yoloFloorRawCandidates(command: string): { candidates: string[];
 	const rawTick = effective.includes("`");
 	if (!rawSub && !rawTick) return null;
 	const { hasSub, hasHeredocOp } = scanNestedSubstitutionFlags(scanShellLike(effective));
-	const heredocBeside = hasHeredocOp && (rawSub || rawTick);
-	if (!heredocBeside && !hasSub) return null;
-	const beside = heredocBeside || (hasSub && (effective.includes("<<") || (rawSub && effective.includes("#"))));
+	if (!hasHeredocOp && !hasSub) return null;
+	const beside = hasHeredocOp || effective.includes("<<") || (rawSub && effective.includes("#"));
 	const decoded = (beside ? effective : withPrintedArgumentsBlanked(effective))
 		.replace(/\\\r?\n/gu, "")
 		.replace(/\$\$|\$'((?:[^'\\]|\\[\s\S])*)'/gu, (all, body?: string) =>
