@@ -245,9 +245,11 @@ export function verifyAttemptReceipts(input: {
 	for (const record of settled) {
 		const call = record.data as CallSettled;
 		if (call.disposition === "never_sent") continue;
-		const role = record.ctx?.agent.role ?? "unknown";
+		const rawRole = record.ctx?.agent.role ?? "unknown";
+		const role = rawRole === "prewarm" && call.purpose === "keepalive" ? "keepalive" : rawRole;
 		if (!started.has(call.callId)) verdict(record, role, { status: "external" });
-		else if (role === "prewarm") verdict(record, role, { status: "not-verifiable", reason: "prewarm" });
+		else if (role === "prewarm" || role === "keepalive")
+			verdict(record, role, { status: "not-verifiable", reason: role });
 		else if (role === "compaction") verdict(record, role, { status: "not-verifiable", reason: "summary call" });
 		else if (role === "worker") verdict(record, role, { status: "not-verifiable", reason: "worker history" });
 		else if (role !== "main") verdict(record, role, { status: "not-verifiable", reason: `${role} side call` });

@@ -183,7 +183,6 @@ export function callJournalFolder(callIds?: ReadonlySet<string>, options: FoldOp
 	const seen = new Map<string, TelemetryRecord>();
 	const starts = new Map<string, { agent: TelemetryAgent; started: CallStarted }>();
 	const settlements = new Map<string, CallSettled>();
-	const keepalives = new Set<string>();
 	const conflicts = new Set<string>();
 	const references = new Set<string>();
 	const coverage = {
@@ -195,8 +194,9 @@ export function callJournalFolder(callIds?: ReadonlySet<string>, options: FoldOp
 	};
 	const attempt = ({ agent, started }: { agent: TelemetryAgent; started: CallStarted }): FoldedAttempt => {
 		const settled = conflicts.has(started.attemptId) ? null : (settlements.get(started.attemptId) ?? null);
+		const keepalive = !conflicts.has(started.attemptId) && agent.role === "prewarm" && started.purpose === "keepalive";
 		return {
-			agent: agent.role === "prewarm" && keepalives.has(started.attemptId) ? { ...agent, role: "keepalive" } : agent,
+			agent: keepalive ? { ...agent, role: "keepalive" } : agent,
 			started,
 			settled: settled && options.interruptedEstimates ? withInterruptedEstimate(settled) : settled,
 		};
@@ -236,7 +236,6 @@ export function callJournalFolder(callIds?: ReadonlySet<string>, options: FoldOp
 			if (record.k !== "call.started" && record.k !== "call.settled") return touched;
 			const data = record.data;
 			if (callIds && !callIds.has(data.callId)) return touched;
-			if (data.purpose === "keepalive") keepalives.add(data.attemptId);
 			touched.push(data.attemptId);
 			const started = {
 				agent: record.ctx.agent,
@@ -247,6 +246,7 @@ export function callJournalFolder(callIds?: ReadonlySet<string>, options: FoldOp
 					// A response model is learned at settlement; it is not part of the request identity (#434).
 					connection: { ...data.connection, reportedModel: { kind: "unknown", reason: "not-observed" } },
 					roundKind: data.roundKind,
+					...(data.purpose !== undefined ? { purpose: data.purpose } : {}),
 					toolChoice: data.toolChoice,
 				} satisfies CallStarted,
 			};

@@ -536,13 +536,19 @@ function tokenSourcesReport(
 			unsplitCalls: split ? 0 : charge.calls,
 		});
 	};
-	const sideCharge = (record: TelemetryRecord<"call.settled">): SideCharge => ({
-		role: record.ctx.agent.role as SideRole,
-		...(record.data.purpose !== undefined ? { purpose: record.data.purpose } : {}),
-		usage: journalUsage(record),
-		invoked: record.data.disposition !== "never_sent",
-		calls: 1,
-	});
+	const sideCharge = (record: TelemetryRecord<"call.settled">): SideCharge => {
+		const role: SideRole =
+			record.ctx.agent.role === "prewarm" && record.data.purpose === "keepalive"
+				? "keepalive"
+				: (record.ctx.agent.role as SideRole);
+		return {
+			role,
+			...(record.data.purpose !== undefined ? { purpose: record.data.purpose } : {}),
+			usage: journalUsage(record),
+			invoked: record.data.disposition !== "never_sent",
+			calls: 1,
+		};
+	};
 	// A checkpoint's calls are charged to the turn whose prompt it ran ahead of, or to the open turn when it ran inside
 	// one; the next ledger message says which. A call journaled with the turn it served goes there instead, which is how a
 	// /compact between turns lands on the turn before it and a discarded compaction on its own turn rather than by time.
