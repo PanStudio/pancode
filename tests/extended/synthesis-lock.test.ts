@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-
 import { engineStreamSimple } from "../../src/engine/api-registry.js";
 import {
 	isLockedSynthesisFallbackOnly,
@@ -13,7 +13,12 @@ import {
 	sanitizeLockedSynthesisMessage,
 	withLockedSynthesisDirective,
 } from "../../src/engine/loop-guard-synthesis.js";
-import { applyToolRounds, type ToolRound } from "../../src/engine/provider-payload.js";
+import {
+	applyToolRounds,
+	type ControlledRequest,
+	streamToolRound,
+	type ToolRound,
+} from "../../src/engine/provider-payload.js";
 import type { AgentMessage, EngineModel } from "../../src/engine/types.js";
 
 const model = {
@@ -64,22 +69,11 @@ const readHistory: Parameters<typeof applyToolRounds>[1]["messages"] = [
 	},
 ];
 
-/** The wire body Pi's serializer builds for a controlled round; the hook stops before any network I/O. */
-async function roundWire(
+/** The wire body Pi's serializer builds for one controlled request; the hook stops before any network I/O. */
+async function captureRequestWire(
 	target: EngineModel,
-	rounds: readonly ToolRound[],
-	messages: Parameters<typeof applyToolRounds>[1]["messages"] = [userTurn],
+	controlled: ControlledRequest,
 ): Promise<Record<string, unknown>> {
-	const controlled = applyToolRounds(
-		target,
-		{
-			systemPrompt: "lock",
-			tools: [{ name: "read", description: "read", parameters: Type.Object({ path: Type.String() }) }],
-			messages,
-		},
-		{ apiKey: "fixture" },
-		rounds,
-	);
 	let body: Record<string, unknown> = {};
 	await engineStreamSimple(target, controlled.context, {
 		...controlled.options,
@@ -91,6 +85,29 @@ async function roundWire(
 		},
 	}).result();
 	return body;
+}
+
+/** The wire body Pi's serializer builds for a controlled round; the hook stops before any network I/O. */
+async function roundWire(
+	target: EngineModel,
+	rounds: readonly ToolRound[],
+	messages: Parameters<typeof applyToolRounds>[1]["messages"] = [userTurn],
+	options: {
+		tools?: Parameters<typeof applyToolRounds>[1]["tools"];
+		streamOptions?: Parameters<typeof applyToolRounds>[2];
+	} = {},
+): Promise<Record<string, unknown>> {
+	const controlled = applyToolRounds(
+		target,
+		{
+			systemPrompt: "lock",
+			tools: options.tools ?? [{ name: "read", description: "read", parameters: Type.Object({ path: Type.String() }) }],
+			messages,
+		},
+		{ apiKey: "fixture", ...options.streamOptions },
+		rounds,
+	);
+	return captureRequestWire(target, controlled);
 }
 
 describe("worker synthesis lock", () => {
@@ -106,16 +123,122 @@ describe("worker synthesis lock", () => {
 		ok(tail.includes(`Required terminal result: ${JSON.stringify(shape).slice(1, -1)}`));
 	});
 
-	it("strips the tool surface on a locked round and keeps it under Anthropic's tool_choice", async () => {
-		const stripped = await roundWire(model, [{ kind: "tools-removed" }]);
-		strictEqual("tools" in stripped, false);
-		strictEqual("tool_choice" in stripped, false);
-		// Beside tool history on completions the lock still sends no tools key.
-		const withHistory = await roundWire(model, [{ kind: "tools-removed" }], readHistory);
-		strictEqual("tools" in withHistory, false);
-		strictEqual("tool_choice" in withHistory, false);
-		// Anthropic rejects a history carrying tool_use blocks unless tools are
-		// defined, so the lock stays on the tool_choice knob there.
+	it("keeps tools with auto on completions synthesis locks, retries once stripped on a mixed tool reply, and preserves schema-only, history-only and Anthropic behavior", async () => {
+		const readTool = { name: "read", description: "read", parameters: Type.Object({ path: Type.String() }) };
+		const lockContext = { systemPrompt: "lock", tools: [readTool], messages: readHistory };
+		const runLocked = async (
+			replies: Array<{
+				stopReason: "stop" | "toolUse" | "aborted" | "error";
+				text?: string;
+				toolCall?: boolean;
+			}>,
+		) => {
+			const controlled = applyToolRounds(model, lockContext, { apiKey: "fixture" }, [{ kind: "tools-removed" }]);
+			const wires: Array<Record<string, unknown>> = [];
+			const observedRetries: unknown[] = [];
+			const seenEvents: string[] = [];
+			let index = 0;
+			const stream = streamToolRound(
+				model,
+				controlled,
+				(attempt) => {
+					const replySpec = replies[index++];
+					ok(replySpec, "unexpected extra attempt");
+					const out = createAssistantMessageEventStream();
+					void captureRequestWire(model, attempt).then((wire) => {
+						wires.push(wire);
+						const content: Array<Record<string, unknown>> = [];
+						if (replySpec.text !== undefined) content.push({ type: "text", text: replySpec.text });
+						if (replySpec.toolCall) content.push({ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } });
+						const message = {
+							role: "assistant" as const,
+							content,
+							api: model.api,
+							provider: model.provider,
+							model: model.id,
+							usage,
+							stopReason: replySpec.stopReason,
+							timestamp: 10,
+						};
+						out.push({ type: "start", partial: message as never });
+						if (replySpec.text !== undefined) {
+							out.push({ type: "text_delta", contentIndex: 0, delta: replySpec.text, partial: message as never });
+						}
+						if (replySpec.stopReason === "error" || replySpec.stopReason === "aborted") {
+							out.push({ type: "error", reason: replySpec.stopReason, error: message as never });
+						} else {
+							out.push({ type: "done", reason: replySpec.stopReason, message: message as never });
+						}
+						out.end(message as never);
+					});
+					return out;
+				},
+				model.provider,
+				(discarded) => observedRetries.push(discarded),
+			);
+			for await (const event of stream) {
+				if (event.type === "text_delta") seenEvents.push(event.delta);
+			}
+			const result = await stream.result();
+			return { wires, observedRetries, seenEvents, result };
+		};
+
+		// 1. Compliant pass-through keeps identical tool declarations with tool_choice "auto" and makes one call.
+		const compliant = await runLocked([{ stopReason: "stop", text: "Final synthesis." }]);
+		strictEqual(compliant.wires.length, 1);
+		deepStrictEqual(
+			(compliant.wires[0]?.tools as Array<{ function: { name: string } }>).map((entry) => entry.function.name),
+			["read"],
+		);
+		strictEqual(compliant.wires[0]?.tool_choice, "auto");
+		strictEqual(compliant.observedRetries.length, 0);
+		deepStrictEqual(compliant.seenEvents, ["Final synthesis."]);
+
+		// 2. Mixed text + toolCall reply is discarded whole (no leaked events), metered, and retried once stripped.
+		const retried = await runLocked([
+			{ stopReason: "toolUse", text: "Leaked preamble ", toolCall: true },
+			{ stopReason: "stop", text: "Clean stripped synthesis." },
+		]);
+		strictEqual(retried.wires.length, 2);
+		deepStrictEqual(
+			(retried.wires[0]?.tools as Array<{ function: { name: string } }>).map((entry) => entry.function.name),
+			["read"],
+		);
+		strictEqual(retried.wires[0]?.tool_choice, "auto");
+		strictEqual("tools" in (retried.wires[1] ?? {}), false);
+		strictEqual("tool_choice" in (retried.wires[1] ?? {}), false);
+		strictEqual(retried.observedRetries.length, 1);
+		deepStrictEqual(retried.seenEvents, ["Clean stripped synthesis."]);
+		deepStrictEqual(
+			((retried.result as unknown as { toolRounds?: Array<{ attempt: number; choice: unknown }> }).toolRounds ?? []).map(
+				(r) => ({ attempt: r.attempt, choice: r.choice }),
+			),
+			[
+				{ attempt: 0, choice: "auto" },
+				{ attempt: 1, choice: null },
+			],
+		);
+
+		// 3. Aborted reply carrying a toolCall is never retried.
+		const aborted = await runLocked([{ stopReason: "aborted", text: "partial", toolCall: true }]);
+		strictEqual(aborted.wires.length, 1);
+		strictEqual(aborted.observedRetries.length, 0);
+
+		// 4. Schema-only (response_format) and history-only (no declared tools) keep the direct stripped wire shape.
+		const schemaOnly = await roundWire(model, [{ kind: "tools-removed" }], readHistory, {
+			streamOptions: {
+				samplingParams: {
+					response_format: { type: "json_schema", json_schema: { name: "r", schema: { type: "object" } } },
+				},
+			} as Parameters<typeof applyToolRounds>[2],
+		});
+		strictEqual("tools" in schemaOnly, false);
+		strictEqual("tool_choice" in schemaOnly, false);
+		const historyOnly = await roundWire(model, [{ kind: "tools-removed" }], readHistory, { tools: [] });
+		strictEqual("tools" in historyOnly, false);
+		strictEqual("tool_choice" in historyOnly, false);
+
+		// 5. Anthropic stays unchanged on tool_choice none with declarations kept.
 		const anthropic = await roundWire(anthropicModel, [{ kind: "tools-removed" }]);
 		deepStrictEqual(
 			(anthropic.tools as Array<{ name: string }>).map((entry) => entry.name),

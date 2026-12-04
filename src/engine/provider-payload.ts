@@ -288,7 +288,21 @@ function toolsRemovedRound(
 		return { context, options: { ...options, toolChoice: "none" } };
 	}
 	if (model.api === "copilot-sdk") return { context, options };
-	return { context: { ...resolved, tools: [] }, options: withPayloadEdit(options, withoutToolSurface) };
+	const stripped: ControlledRequest = {
+		context: { ...resolved, tools: [] },
+		options: withPayloadEdit(options, withoutToolSurface),
+	};
+	// On openai-completions with nonempty tool declarations and no response_format schema, keep identical tools
+	// with `toolChoice: "auto"` first so tools-first templates (Qwen4/llama.cpp) preserve prefix reuse and keep the
+	// tool-call parser enabled (#78). Carry `stripped` as the single fallback if the model still emits a tool call.
+	// History-only requests (no declared tools) and schema-only rounds keep `stripped` directly.
+	const hasResponseFormat =
+		(options as { samplingParams?: { response_format?: unknown } } | undefined)?.samplingParams?.response_format !==
+		undefined;
+	if (model.api === "openai-completions" && (resolved.tools?.length ?? 0) > 0 && !hasResponseFormat) {
+		return { context, options: { ...options, toolChoice: "auto" }, fallback: stripped };
+	}
+	return stripped;
 }
 
 /**
@@ -557,8 +571,13 @@ export function streamToolRound(
 	if (!initial) return observed(controlled);
 	const output = createAssistantMessageEventStream();
 	const first = firstToolRoundAttempt(model, controlled, connectionId);
-	const complianceFirst = first !== controlled;
-	const records = [complianceFirst ? { ...initial, choice: "auto" as const, downgradeReason: NONE_RERENDERS } : initial];
+	const toolsLockedAutoFirst =
+		initial.kind === "tools-removed" && controlled.options?.toolChoice === "auto" && controlled.fallback !== undefined;
+	const complianceFirst = first !== controlled || toolsLockedAutoFirst;
+	const retryTarget = toolsLockedAutoFirst && controlled.fallback !== undefined ? controlled.fallback : controlled;
+	const records = [
+		first !== controlled ? { ...initial, choice: "auto" as const, downgradeReason: NONE_RERENDERS } : initial,
+	];
 	const annotate = (event: AssistantMessageEvent): AssistantMessageEvent => {
 		if ("partial" in event) Object.assign(event.partial, { toolRounds: records });
 		if (event.type === "done") Object.assign(event.message, { toolRounds: records });
@@ -610,7 +629,11 @@ export function streamToolRound(
 				const held: AssistantMessageEvent[] = [];
 				for await (const event of source) held.push(event);
 				const reply = await source.result();
-				if (reply.stopReason === "error" || !reply.content.some((block) => block.type === "toolCall")) {
+				if (
+					reply.stopReason === "error" ||
+					reply.stopReason === "aborted" ||
+					!reply.content.some((block) => block.type === "toolCall")
+				) {
 					for (const event of held) output.push(annotate(event));
 					output.end(Object.assign(reply, { toolRounds: records }));
 					return;
@@ -620,10 +643,14 @@ export function streamToolRound(
 				} catch {
 					/* Telemetry cannot change provider retry behavior (#434). */
 				}
-				records.push({ ...initial, attempt: 1 });
+				records.push({
+					...initial,
+					...(toolsLockedAutoFirst ? { choice: null } : {}),
+					attempt: 1,
+				});
 			}
-			let request = controlled;
-			source = observed(controlled);
+			let request = retryTarget;
+			source = observed(retryTarget);
 			// A refused named choice retries with its narrowed fallback, which may be refused in turn and retry with auto.
 			for (;;) {
 				let retry: ControlledRequest | undefined;
