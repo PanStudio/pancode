@@ -360,7 +360,7 @@ function renderAutonomySegment(
 		return { text: theme.fg("annotation", clean(autonomy)), required: true };
 	}
 	if (width < AUTONOMY_DEFAULT_MIN_COLS || short) return { text: "", required: false };
-	return { text: theme.fg("annotation", "default"), required: false };
+	return { text: theme.fg("annotation", "autonomy default"), required: false };
 }
 
 function renderBranchSegment(theme: PancodeTheme, state: FooterDashboardRenderState): string {

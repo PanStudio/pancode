@@ -158,7 +158,7 @@ test("the footer exposes workspace, model identity and worker count in bounded r
 	match(text, /^\s*▐∀▌ /);
 	match(text, /ctx /);
 	match(text, /pancode.*v050/);
-	doesNotMatch(text, /autonomy|yolo|70k processed|standard|exploring/);
+	doesNotMatch(text, /yolo|70k processed|standard|exploring/);
 });
 
 test("many worker runs never grow the deck drawer height and never leak raw worker output", () => {
