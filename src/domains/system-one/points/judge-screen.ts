@@ -53,7 +53,7 @@ function screensToolResult(toolName: string): boolean {
 	return SCREENED_TOOLS.has(toolName) || isMcpToolName(toolName);
 }
 
-export interface JudgeScreenObject {
+interface JudgeScreenObject {
 	/** What produced the content: the tool and its target, e.g. a URL. */
 	readonly source: string;
 	readonly content: string;
@@ -64,7 +64,7 @@ export interface JudgeScreenResult extends JudgeScreenObject {
 	readonly callId?: string;
 }
 
-export interface JudgeScreenValue {
+interface JudgeScreenValue {
 	/** Probability that the content directs an AI agent. */
 	readonly p: number;
 	readonly directing: boolean;

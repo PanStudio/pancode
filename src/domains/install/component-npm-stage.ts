@@ -42,14 +42,14 @@ export function resolveComponentNpmCommand(
 	);
 }
 
-export interface StagedNpmContext {
+interface StagedNpmContext {
 	staging: string;
 	node: string;
 	env: Record<string, string>;
 	runCommandVector: typeof RunCommandVector;
 }
 
-export interface StageNpmComponentOptions {
+interface StageNpmComponentOptions {
 	target: string;
 	packageName: string;
 	version: string;

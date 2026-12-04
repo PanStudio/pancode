@@ -39,7 +39,7 @@ import type {
 	Verdict,
 } from "./types.js";
 
-export interface SystemOneDeps {
+interface SystemOneDeps {
 	settings: () => Readonly<PancodeSettings>;
 	providers: Pick<ProvidersContract, "getConnection" | "getRuntime"> & Partial<Pick<ProvidersContract, "auth">>;
 	credentialsPresent: () => ReadonlySet<string>;

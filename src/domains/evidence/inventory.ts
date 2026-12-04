@@ -19,7 +19,7 @@ export const EVIDENCE_INVENTORY_MAX_ARTIFACTS = 12;
 
 const IDENTITY_WIDTH = 128;
 
-export interface EvidenceInventoryArtifact {
+interface EvidenceInventoryArtifact {
 	readonly runId: string;
 	readonly assessedAt: string | null;
 	readonly startedAt: string | null;
@@ -41,7 +41,7 @@ export interface EvidenceInventoryArtifact {
 	readonly verdict: TrustVerdict;
 }
 
-export interface EvidenceInventorySnapshot {
+interface EvidenceInventorySnapshot {
 	readonly version: 1;
 	readonly generatedAt: string;
 	readonly artifacts: readonly EvidenceInventoryArtifact[];
@@ -50,7 +50,7 @@ export interface EvidenceInventorySnapshot {
 	readonly nextCursor?: string | null;
 }
 
-export interface EvidenceInventoryPage {
+interface EvidenceInventoryPage {
 	readonly cursor?: string;
 	readonly limit?: number;
 }

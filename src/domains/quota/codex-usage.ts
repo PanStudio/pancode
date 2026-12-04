@@ -30,7 +30,7 @@ export interface CodexAccountToken {
 }
 
 /** What one usage read produced, before an adapter stamps its own identity on it. */
-export interface CodexUsageOutcome {
+interface CodexUsageOutcome {
 	status: UsageSnapshot["status"];
 	message: string | null;
 	windows: UsageWindow[];
@@ -41,7 +41,7 @@ export interface CodexUsageOutcome {
 	pool: Pick<UsageSnapshot, "accountPseudonym" | "access" | "overage">;
 }
 
-export interface CodexUsageDependencies {
+interface CodexUsageDependencies {
 	fetch: typeof globalThis.fetch;
 	timeoutMs: number;
 	/** The client identity headers of the program whose credential this is. */

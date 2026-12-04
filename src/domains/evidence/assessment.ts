@@ -47,7 +47,7 @@ export interface RunAssessmentContext {
 	observedChange?: boolean;
 }
 
-export interface AssessRunInput {
+interface AssessRunInput {
 	records: ReadonlyArray<TelemetryRecord>;
 	context: RunAssessmentContext | null;
 	/** Gate decisions naming the run, from sealed coordinator and session journals (`readGateReviews`). */
@@ -56,7 +56,7 @@ export interface AssessRunInput {
 	decisions: ReadonlyMap<string, DecisionRecord> | null;
 }
 
-export interface RunAssessment {
+interface RunAssessment {
 	data: Omit<EvidenceAssessed, "text">;
 	text: EvidenceFindingsObject;
 }

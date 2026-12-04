@@ -42,7 +42,7 @@ export interface ClaudeCodeCredentials {
 	hasRefreshToken: boolean;
 }
 
-export interface ClaudeCodeQuotaOptions {
+interface ClaudeCodeQuotaOptions {
 	/** Override the credential file location; defaults to `~/.claude/.credentials.json`. */
 	credentialsPath?: string;
 	/** Replace credential reading entirely, which is how tests supply a token. */

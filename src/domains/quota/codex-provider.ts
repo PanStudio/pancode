@@ -35,7 +35,7 @@ export interface CodexCredentials extends CodexAccountToken {
 	hasRefreshToken: boolean;
 }
 
-export interface CodexQuotaOptions {
+interface CodexQuotaOptions {
 	/** Replace credential reading entirely, which is how tests supply a token. */
 	readCredentials?: () => Promise<CodexCredentials | null>;
 	fetch?: typeof globalThis.fetch;

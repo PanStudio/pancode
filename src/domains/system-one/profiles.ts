@@ -30,7 +30,7 @@ export { PROFILE_IDS };
 export type ProfileId = (typeof PROFILE_IDS)[number] | "llm-structured";
 
 /** What a family declares; `engineCapabilities` adds the window of the connection it runs on. */
-export interface CapabilityProfile extends Omit<EngineCapabilities, "windowTokens"> {
+interface CapabilityProfile extends Omit<EngineCapabilities, "windowTokens"> {
 	readonly id: ProfileId;
 	/** Declared ceiling of one request's window; the connection's own window applies under it. */
 	readonly windowCeiling: number | null;
@@ -268,7 +268,7 @@ function sameShape(question: Question, compact: Question): boolean {
 	return true;
 }
 
-export type Rendered =
+type Rendered =
 	| {
 			readonly question: Question;
 			/** `exact`: no declared bound applies. `byte-bound`: proven by UTF-8 bytes. `token-count`: counted by the model's tokenizer. */

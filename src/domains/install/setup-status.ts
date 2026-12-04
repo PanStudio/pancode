@@ -14,7 +14,7 @@ import { missingRuntimeComponent, type RuntimeComponentId, runtimeComponentInsta
  */
 
 /** The chat route a home has chosen: the settings name a chat connection. */
-export interface RouteFact {
+interface RouteFact {
 	connection: string;
 	runtime: string;
 	model?: string;
@@ -71,7 +71,7 @@ export interface Candidate<ConnectionDraft = unknown> {
 	owner?: string;
 }
 
-export type SetupStatus<ConnectionDraft = unknown> =
+type SetupStatus<ConnectionDraft = unknown> =
 	| { stage: "ready"; route: RouteFact }
 	| { stage: "needs"; route: RouteFact; missing: Missing[] }
 	| { stage: "choose"; candidates: Candidate<ConnectionDraft>[] };

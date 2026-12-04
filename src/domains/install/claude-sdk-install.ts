@@ -18,7 +18,7 @@ export const CLAUDE_AGENT_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
 export const CLAUDE_AGENT_SDK_VERSION = "0.3.292";
 const CLAUDE_AGENT_SDK_INSTALL_COMMAND = runtimeComponentInstallCommand("claude-sdk");
 
-export interface ClaudeSdkInstallOptions {
+interface ClaudeSdkInstallOptions {
 	confirm?: (question: string) => Promise<boolean>;
 	signal?: AbortSignal;
 }

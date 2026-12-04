@@ -23,7 +23,7 @@ export const COPILOT_SDK_PACKAGE = "@github/copilot-sdk";
 export const COPILOT_SDK_VERSION = "1.0.26";
 const COPILOT_SDK_INSTALL_COMMAND = runtimeComponentInstallCommand("copilot-sdk");
 
-export interface CopilotSdkInstallOptions {
+interface CopilotSdkInstallOptions {
 	confirm?: (question: string) => Promise<boolean>;
 	signal?: AbortSignal;
 }

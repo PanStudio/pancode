@@ -28,7 +28,7 @@ interface ObservedEntry {
 }
 
 /** What one provider's newest reading says, as of the instant asked about. */
-export interface ObservedQuota {
+interface ObservedQuota {
 	snapshot: UsageSnapshot | null;
 	/** True when the reading is older than the freshness window of the cache that made it. */
 	stale: boolean;

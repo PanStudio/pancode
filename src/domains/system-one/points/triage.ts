@@ -28,7 +28,7 @@ const MAX_TASK_CHARS = 400;
 /** Code points of the assistant's latest text, from its tail, which is what the operator is reacting to. */
 const MAX_PREVIOUS_CHARS = 400;
 
-export interface TriageObject {
+interface TriageObject {
 	/** The operator's request that started the run. */
 	readonly task: string;
 	/** The assistant's latest text, or empty. */
@@ -49,7 +49,7 @@ export interface TriagePick {
 	readonly mass: number;
 }
 
-export interface TriageValue {
+interface TriageValue {
 	/** Entries both picks answered. An entry an engine abstained on is absent and keeps its slot. */
 	readonly picks: ReadonlyArray<TriagePick>;
 }

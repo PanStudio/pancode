@@ -48,7 +48,7 @@ import {
 export const COPILOT_QUOTA_PROVIDER_ID = "copilot";
 const NANO_AIU_PER_AI_CREDIT = 1_000_000_000;
 
-export interface CopilotQuotaOptions {
+interface CopilotQuotaOptions {
 	readQuota?: (options?: CopilotQuotaReadOptions) => Promise<CopilotQuotaReadResult>;
 	readAccount?: (options?: CopilotQuotaReadOptions) => Promise<CopilotQuotaAccount | null>;
 	/** Override whether a `copilot-sdk` connection is configured; defaults to checking settings. */
@@ -57,7 +57,7 @@ export interface CopilotQuotaOptions {
 	now?: () => Date;
 }
 
-export interface MappedCopilotQuota {
+interface MappedCopilotQuota {
 	windows: UsageWindow[];
 	allowances: UsageAllowance[];
 	credits: UsageCredits | null;

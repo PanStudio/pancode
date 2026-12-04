@@ -23,7 +23,7 @@ import { buildQuotaProviders } from "./registry.js";
 import { quotaSharedStatePath } from "./shared-state.js";
 import type { QuotaProvider, UsageSnapshot } from "./types.js";
 
-export interface QuotaServiceOptions {
+interface QuotaServiceOptions {
 	providers?: QuotaProvider[];
 	cache?: QuotaCache;
 	ttlMs?: number;

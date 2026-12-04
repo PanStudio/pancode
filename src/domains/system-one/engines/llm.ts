@@ -22,7 +22,7 @@ import type { EngineHost } from "./shared.js";
 /** Headroom for the system prompt and framing that the state estimate does not count. */
 const PROMPT_RESERVE_TOKENS = 256;
 
-export interface LlmEngineInput {
+interface LlmEngineInput {
 	readonly name: string;
 	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;

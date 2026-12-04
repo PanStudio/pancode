@@ -41,7 +41,7 @@ import { SemanticIndex } from "./service.js";
 import { embeddingProfileToSemanticProfile, SemanticStorage } from "./storage.js";
 import type { SemanticFilters, SemanticInput } from "./types.js";
 
-export interface SemanticAppOptions {
+interface SemanticAppOptions {
 	projectRoot: string;
 	settings?: PancodeSettings;
 	/** Inspect an existing generation without making a model request. */

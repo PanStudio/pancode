@@ -22,7 +22,7 @@ import type { QuotaReading } from "./reading.js";
 import type { QuotaAccess, QuotaOverage, UsageSnapshot, UsageWindow } from "./types.js";
 
 /** The billing namespaces a pseudonym is keyed under; adapters that spend one account share one namespace. */
-export type BillingNamespace = "chatgpt" | "anthropic" | "github-copilot";
+type BillingNamespace = "chatgpt" | "anthropic" | "github-copilot";
 
 const KEY_FILE = "quota-pool.key";
 const KEY_PATTERN = /^[0-9a-f]{64}$/;
@@ -82,7 +82,7 @@ export function accountPseudonym(namespace: BillingNamespace, identity: string |
 }
 
 /** Codex's limit and credit signals, from the usage poll's `rate_limit`/`credits` or the stream's `codex.rate_limits`. */
-export interface CodexLimitSignal {
+interface CodexLimitSignal {
 	allowed: boolean | null;
 	limitReached: boolean | null;
 	credits: { hasCredits: boolean | null; unlimited: boolean | null; balance: string | null } | null;
@@ -183,7 +183,7 @@ export function withAnthropicEvidence(snapshot: UsageSnapshot, accountScope: str
 }
 
 /** The binding denial of one reading: the window that holds it, when the reading names one, and when it lifts. */
-export interface QuotaDenial {
+interface QuotaDenial {
 	provider: string;
 	connectionId: string;
 	/** The pool the denial belongs to; null when the reading had no verified billing identity. */
