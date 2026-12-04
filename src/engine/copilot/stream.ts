@@ -73,12 +73,13 @@ import {
 	blobAttachments,
 	type CoreMessage,
 	fingerprint,
-	foldReasoningDigest,
+	foldDigest,
 	hash,
 	imagesOf,
 	operatorTextOf,
 	remindersOf,
 	seedPrompt,
+	systemBlocksDigest,
 	textOf,
 	toolResultObject,
 	toolsSignature,
@@ -100,39 +101,26 @@ function raceAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): Promis
 }
 
 async function openLeafForkClone(
-	forkSource: LeafForkSource,
+	{ record, expectation, releasePin }: LeafForkSource,
 	base: Parameters<typeof openConversation>[0],
-	systemHash: string,
 	session: Record<string, unknown>,
 	signal: AbortSignal | undefined,
-	isFinished: () => boolean,
+	step: Step,
 	request: (payload: Record<string, unknown>) => Promise<boolean>,
 ): Promise<Conversation | "aborted" | null> {
-	const { record, entries, provenToolHostNotes, stillImmutable, releasePin } = forkSource;
 	let pinOwned = true;
-	let cloneId: string | null = null;
-	let handoff = false;
+	let cleanupId: string | null = null;
 	try {
-		if (isFinished() || signal?.aborted) return "aborted";
-		if (!stillImmutable()) return null;
-		cloneId = randomUUID();
-		const targetId = cloneId;
-		const cloneWork = cloneCopilotSessionEventsForKeepalive(record.sessionId, targetId, {
-			entries,
-			lastAssistantMessageId: record.lastAssistantMessageId,
-			reasoningDigest: record.reasoningDigest,
-			systemHash,
-			model: base.model.id,
-			reasoningEffort: base.reasoningEffort,
-			contextTier: base.contextTier,
-			provenToolHostNotes,
-			stillImmutable,
-		});
+		if (step.isFinished || signal?.aborted) return "aborted";
+		if (expectation.stillImmutable && !expectation.stillImmutable()) return null;
+		const targetId = randomUUID();
+		cleanupId = targetId;
+		const cloneWork = cloneCopilotSessionEventsForKeepalive(record.sessionId, targetId, expectation);
 		const cloned = await raceAbort(cloneWork, signal).catch((error: unknown) => {
 			if (error instanceof CopilotOpenCanceled) {
 				// Keep the source pin live until the in-flight clone read/write and its late cleanup both finish.
 				pinOwned = false;
-				cloneId = null;
+				cleanupId = null;
 				void cloneWork
 					.then((r) => (r.ok ? removeCopilotSessionRecords(targetId).catch(() => {}) : undefined))
 					.finally(releasePin);
@@ -141,17 +129,11 @@ async function openLeafForkClone(
 		});
 		if (!cloned.ok) return null;
 		const admitted = await raceAbort(request({ request: "resumeSession", sessionId: targetId, ...session }), signal);
-		if (isFinished() || !admitted) return "aborted";
+		if (step.isFinished || !admitted) return "aborted";
 		const opened = await openConversation(
 			{
 				...base,
-				resume: {
-					sessionId: targetId,
-					synced: [...record.synced],
-					policies: [],
-					lastAssistantMessageId: record.lastAssistantMessageId,
-					reasoningDigest: record.reasoningDigest,
-				},
+				resume: { ...record, sessionId: targetId, synced: [...record.synced], policies: [] },
 				allowTranscriptRecovery: false,
 				expectedAccountScope: record.accountScope,
 			},
@@ -163,10 +145,10 @@ async function openLeafForkClone(
 		if (!opened) return null;
 		opened.provisional = { releasePin };
 		pinOwned = false;
-		handoff = true;
+		cleanupId = null;
 		return opened;
 	} finally {
-		if (!handoff && cloneId !== null) await removeCopilotSessionRecords(cloneId).catch(() => {});
+		if (cleanupId !== null) await removeCopilotSessionRecords(cleanupId).catch(() => {});
 		if (pinOwned) releasePin();
 	}
 }
@@ -362,6 +344,7 @@ async function runStep(
 	// A host policy update (#423) is a posture change, not system text: the SDK fixes a session's system
 	// message at creation, so folding the update into it would discard the session and re-send the whole
 	// transcript. It is delivered as one host turn instead and the session is kept.
+	const parsed = parseCopilotTranscript(context.messages);
 	const {
 		policies,
 		policyIds: allPolicyIds,
@@ -373,7 +356,7 @@ async function runStep(
 		kept,
 		prints,
 		lastPrint,
-	} = parseCopilotTranscript(context.messages);
+	} = parsed;
 	step.declaredTools = new Set(tools.map((tool) => tool.name));
 	const reasoningEffort = reasoningEffortFor(model, options as SimpleStreamOptions | undefined);
 	// This route states its effort at dispatch; the payload seam never infers one from a session request (FX-49).
@@ -381,6 +364,21 @@ async function runStep(
 	// An omitted effort on a reasoning model leaves the runtime's default, which may think: not off.
 	step.thinkingOff = !model.reasoning || reasoningEffort === "none";
 	const contextTier = copilotContextTierFor(model);
+	const systemBlocks = pinnedSystemBlocks(
+		systemPrompt,
+		(options as { pancodeCopilotPinnedPrefix?: PinnedPromptPrefix } | undefined)?.pancodeCopilotPinnedPrefix,
+		model.id,
+	);
+	const systemBlocksHash = systemBlocksDigest(systemBlocks);
+	const base = {
+		key,
+		model,
+		systemPrompt,
+		...(systemBlocks !== undefined ? { systemBlocks } : {}),
+		tools,
+		reasoningEffort,
+		contextTier,
+	};
 
 	const billableOption = (options as { pancodeCopilotBillable?: unknown } | undefined)?.pancodeCopilotBillable;
 	const hostSummary = billableOption === "host-summary";
@@ -432,8 +430,8 @@ async function runStep(
 			remove(stale, "PanCode's transcript moved past the calls this Copilot run waited on; its conversation was closed");
 		// No open conversation fits: one an earlier process left for this PanCode session may (bt-10).
 		stored = conversation ? null : storedConversation(key, systemHash, kept, prints);
-		if (!conversation && !stored && billableOption !== false && allPolicyIds.length === 0) {
-			forkSource = leafForkSource(key, systemHash, toolsHash, model, reasoningEffort, contextTier, core, kept, prints);
+		if (!conversation && !stored && billableOption !== false && allPolicyIds.length === 0 && systemBlocksHash !== null) {
+			forkSource = leafForkSource({ ...base, ...parsed, systemBlocksHash });
 		}
 	}
 	let releaseForkPin = forkSource?.releasePin;
@@ -444,20 +442,6 @@ async function runStep(
 
 	let bound = false;
 	let origin: CopilotSessionOrigin = continued ? "continued" : reused ? "spare" : "new";
-	const systemBlocks = pinnedSystemBlocks(
-		systemPrompt,
-		(options as { pancodeCopilotPinnedPrefix?: PinnedPromptPrefix } | undefined)?.pancodeCopilotPinnedPrefix,
-		model.id,
-	);
-	const base = {
-		key,
-		model,
-		systemPrompt,
-		...(systemBlocks !== undefined ? { systemBlocks } : {}),
-		tools,
-		reasoningEffort,
-		contextTier,
-	};
 	// The dump names each block's size and marks (the static one by its hash), not its text twice.
 	const systemMessageBlocks = systemBlocks?.map(({ content, ...marks }) => ({
 		chars: content.length,
@@ -494,15 +478,7 @@ async function runStep(
 			} else if (forkSource) {
 				// Sole pin ownership moves synchronously into openLeafForkClone before any await.
 				releaseForkPin = undefined;
-				const cloned = await openLeafForkClone(
-					forkSource,
-					base,
-					systemHash,
-					session,
-					signal,
-					() => step.isFinished,
-					request,
-				);
+				const cloned = await openLeafForkClone(forkSource, base, session, signal, step, request);
 				if (cloned === "aborted") return;
 				if (cloned) {
 					opened = cloned;
@@ -568,10 +544,9 @@ async function runStep(
 				active.synced = [...prints, `a:${toolCallIds.join(",")}`];
 				active.state = stop === "toolUse" ? "awaiting-tools" : "idle";
 				active.pendingToolCallIds = toolCallIds;
-				if (step.lastMessageId !== undefined) active.lastAssistantMessageId = step.lastMessageId;
-				for (const rb of step.reasoningBlocks) {
-					const next = foldReasoningDigest(active.reasoningDigest, rb);
-					if (next !== null) active.reasoningDigest = next;
+				for (const entry of step.sdkMeta) {
+					if (active.sdkMetaDigest === undefined) break;
+					active.sdkMetaDigest = entry === null ? undefined : (foldDigest(active.sdkMetaDigest, entry) ?? undefined);
 				}
 				// Only an idle conversation can be continued elsewhere; one waiting on tool results ends with its process.
 				// A provisional leaf-fork child waits for the canonical ledger writer's `onAppend` before persisting.

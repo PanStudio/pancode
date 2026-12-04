@@ -11,7 +11,6 @@ import { holdCopilotClient } from "../client.js";
 import { parseCopilotQuotaObservation } from "../quota.js";
 import { publishCopilotQuotaObservation } from "../quota-feed.js";
 import { removeCopilotSessionRecords } from "../session-fs.js";
-import type { SystemBlock } from "./open.js";
 import type { Step } from "./step.js";
 
 export type ContextTier = "default" | "long_context";
@@ -41,7 +40,8 @@ export class Conversation {
 	readonly client: CopilotClient;
 	readonly systemHash: string;
 	readonly systemPrompt: string;
-	readonly systemBlocks: ReadonlyArray<SystemBlock> | undefined;
+	/** Canonical digest of `systemBlocks` supplied at session open (`""` when absent, `undefined` if unknown). */
+	readonly systemBlocksHash: string | undefined;
 	toolsHash: string;
 	tools: ReadonlyArray<Tool>;
 	model: string;
@@ -51,10 +51,8 @@ export class Conversation {
 	contextTier: ContextTier;
 	/** `copilotAccountScope` of the account this session was opened under. */
 	readonly accountScope: string;
-	/** Canonical SDK `assistant.message` `messageId` last settled on this conversation. */
-	lastAssistantMessageId: string | undefined;
-	/** Running SHA-256 chain of provider-native `reasoningBlocks` observed on this conversation (`""` when none). */
-	reasoningDigest = "";
+	/** Ordered SHA-256 chain of root `user.message` and `assistant.message` SDK metadata (`undefined` if unprovable). */
+	sdkMetaDigest: string | undefined = "";
 	/** Provisional leaf-fork clone state held until first canonical ledger `onAppend` publishes or disposes it. */
 	provisional: { releasePin: () => void; pendingUsage?: object } | undefined;
 	synced: string[] = [];
@@ -103,7 +101,7 @@ export class Conversation {
 		client: CopilotClient;
 		systemHash: string;
 		systemPrompt: string;
-		systemBlocks?: ReadonlyArray<SystemBlock>;
+		systemBlocksHash?: string;
 		toolsHash: string;
 		tools: ReadonlyArray<Tool>;
 		model: string;
@@ -118,7 +116,7 @@ export class Conversation {
 		this.client = input.client;
 		this.systemHash = input.systemHash;
 		this.systemPrompt = input.systemPrompt;
-		this.systemBlocks = input.systemBlocks;
+		this.systemBlocksHash = input.systemBlocksHash;
 		this.toolsHash = input.toolsHash;
 		this.tools = input.tools;
 		this.model = input.model;

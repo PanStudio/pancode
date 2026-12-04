@@ -159,10 +159,8 @@ export class Step {
 	settle: ((step: Step) => Promise<{ premiumRequests: number | null; nanoAiu: number | null }>) | null = null;
 	/** Copilot's ids for this step's model calls, from its messages and usage. */
 	readonly callIds = new Set<string>();
-	/** The canonical SDK `assistant.message` `messageId` last settled in this step, when reported. */
-	lastMessageId: string | undefined = undefined;
-	/** Provider-native `reasoningBlocks` observed on root `assistant.message` events in this step. */
-	readonly reasoningBlocks: unknown[] = [];
+	/** Ordered root SDK event metadata (`["u", content, transformed|null]` / `["a", msgId, reasoningBlocks|null]`), or `null` if invalid. */
+	readonly sdkMeta: Array<readonly [string, ...unknown[]] | null> = [];
 	/** Set when a usage report that cannot be placed arrived during this step: its own counts are then uncertain. */
 	private usageUncertain = false;
 	/** Whether the tool-requesting call's own usage arrived before the step settled. */
@@ -429,6 +427,16 @@ export class Step {
 		// Sub-agent output never reaches PanCode's transcript; Copilot's task tool is excluded anyway.
 		if ((event as { agentId?: string }).agentId) return;
 		switch (event.type) {
+			case "user.message": {
+				if (event.data.parentAgentTaskId) return;
+				const tc = event.data.transformedContent;
+				this.sdkMeta.push(
+					typeof event.data.content === "string" && (tc === undefined || typeof tc === "string")
+						? ["u", event.data.content, tc ?? null, event.data.responsesReasoning ?? null]
+						: null,
+				);
+				return;
+			}
 			case "assistant.message_delta":
 				if (!event.data.parentToolCallId) {
 					this.answered = true;
@@ -452,9 +460,8 @@ export class Step {
 			case "assistant.message": {
 				if (event.data.parentToolCallId) return;
 				this.answered = true;
-				if (typeof event.data.messageId === "string" && event.data.messageId.length > 0)
-					this.lastMessageId = event.data.messageId;
-				if (event.data.reasoningBlocks !== undefined) this.reasoningBlocks.push(event.data.reasoningBlocks);
+				const msgId = typeof event.data.messageId === "string" ? event.data.messageId : "";
+				this.sdkMeta.push(msgId ? ["a", msgId, event.data.reasoningBlocks ?? null] : null);
 				if (typeof event.data.apiCallId === "string") this.callIds.add(event.data.apiCallId);
 				const streamed = this.textSeen.length > 0;
 				this.narration(event.data.reasoningBlocks);

@@ -22,7 +22,7 @@ import {
 import { copilotAccountScope } from "../quota.js";
 import { type CopilotConversationRecord, createCopilotSessionFs, removeCopilotSessionRecords } from "../session-fs.js";
 import { type ContextTier, Conversation, settleMetrics } from "./conversation.js";
-import { hash, toolsSignature } from "./transcript.js";
+import { hash, systemBlocksDigest, toolsSignature } from "./transcript.js";
 
 export type ReasoningEffort = NonNullable<SessionConfig["reasoningEffort"]>;
 
@@ -135,10 +135,7 @@ export async function openConversationHeld(input: {
 	reasoningEffort: string | undefined;
 	contextTier: ContextTier;
 	/** An earlier process's conversation (or a provisional leaf-fork clone) to continue instead of creating one. */
-	resume?: Pick<
-		CopilotConversationRecord,
-		"sessionId" | "synced" | "policies" | "lastAssistantMessageId" | "reasoningDigest"
-	>;
+	resume?: Pick<CopilotConversationRecord, "sessionId" | "synced" | "policies" | "sdkMetaDigest" | "systemBlocksHash">;
 	/** Explicit opt-out for provisional clones so the runtime never fabricates a recovered transcript. */
 	allowTranscriptRecovery?: boolean;
 	/** Account scope required on the actual opening client before resuming a leaf-fork clone. */
@@ -173,13 +170,16 @@ export async function openConversationHeld(input: {
 		await removeCopilotSessionRecords(sessionId).catch(() => {});
 		throw await withListedModels(error, input.model.id);
 	});
+	const openBlocksHash = systemBlocksDigest(input.systemBlocks) ?? undefined;
+	const systemBlocksHash =
+		!input.resume || input.resume.systemBlocksHash === openBlocksHash ? openBlocksHash : undefined;
 	const opened = new Conversation({
 		key: input.key,
 		session,
 		client,
 		systemHash: hash(input.systemPrompt),
 		systemPrompt: input.systemPrompt,
-		...(input.systemBlocks !== undefined ? { systemBlocks: input.systemBlocks } : {}),
+		...(systemBlocksHash !== undefined ? { systemBlocksHash } : {}),
 		toolsHash: toolsSignature(input.tools),
 		tools: input.tools,
 		model: input.model.id,
@@ -192,8 +192,7 @@ export async function openConversationHeld(input: {
 	conversation = opened;
 	if (input.resume) {
 		opened.synced = [...input.resume.synced];
-		opened.lastAssistantMessageId = input.resume.lastAssistantMessageId;
-		opened.reasoningDigest = input.resume.reasoningDigest ?? "";
+		opened.sdkMetaDigest = input.resume.sdkMetaDigest;
 		for (const id of input.resume.policies) opened.policiesSent.add(id);
 	}
 	await settleMetrics(opened, false);
