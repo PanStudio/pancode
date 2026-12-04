@@ -128,7 +128,36 @@ describe("chat.replyLanguage contract", () => {
 		deepStrictEqual(greek.pinnedPrefix, unset.pinnedPrefix);
 		deepStrictEqual(english.pinnedPrefix, unset.pinnedPrefix);
 		deepStrictEqual(greek.stablePrefix, unset.stablePrefix);
+	});
 
+	it("keeps pinnedPrefix stable across XDG home paths under v1 and preserves v2 split parity", async () => {
+		const homeA = await isolatePancodeEnv("pancode-pin-a-");
+		let v1A: ReturnType<typeof compile>;
+		let v2A: ReturnType<typeof compile>;
+		try {
+			v1A = compile(table, baseCompileInputs());
+			v2A = compile(table, baseCompileInputs({ promptProfile: "v2" }));
+		} finally {
+			homeA.restore();
+		}
+		const homeB = await isolatePancodeEnv("pancode-pin-b-");
+		let v1B: ReturnType<typeof compile>;
+		let v2B: ReturnType<typeof compile>;
+		try {
+			v1B = compile(table, baseCompileInputs());
+			v2B = compile(table, baseCompileInputs({ promptProfile: "v2" }));
+		} finally {
+			homeB.restore();
+		}
+		notStrictEqual(v1A.systemPrompt, v1B.systemPrompt, "per-home XDG paths still render in v1 harness-awareness");
+		deepStrictEqual(v1A.pinnedPrefix, v1B.pinnedPrefix, "v1 pinnedPrefix excludes per-home harness-awareness");
+		ok(v1A.pinnedPrefix && !v1A.systemPrompt.slice(0, v1A.pinnedPrefix.chars).includes("User settings live in"));
+		notStrictEqual(v2A.systemPrompt, v2B.systemPrompt, "per-home XDG paths render in v2 Runtime");
+		deepStrictEqual(v2A.pinnedPrefix, v2B.pinnedPrefix, "v2 pinnedPrefix stays invariant across XDG homes");
+		ok(v2A.pinnedPrefix && v2A.systemPrompt.slice(v2A.pinnedPrefix.chars).startsWith("# Retrieval Hints"));
+	});
+
+	it("changes mainPromptCacheIdentity when replyLanguage changes", () => {
 		const cacheBase = {
 			connectionId: "copilot",
 			runtimeId: "copilot-sdk",

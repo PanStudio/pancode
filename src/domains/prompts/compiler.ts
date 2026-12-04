@@ -1175,7 +1175,7 @@ export const PROMPT_SECTION_LAYER: Readonly<Record<string, PromptSectionLayer>> 
 	safety: "pinned",
 	"tool-contract": "pinned",
 	"retrieval-hints": "session",
-	"harness-awareness": "pinned",
+	"harness-awareness": "session",
 	harness: "pinned",
 	operator: "pinned",
 	"project-context": "session",
@@ -1425,8 +1425,10 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 	let pinnedChars = 0;
 	for (const id of v2 ? SESSION_PROMPT_SECTION_ORDER_V2 : SESSION_PROMPT_SECTION_ORDER) {
 		if (id === "memory") continue;
+		// v1 harness-awareness embeds per-home XDG paths, so the pinned split precedes it; v2 places paths in Runtime.
+		if (!v2 && id === "harness-awareness") pinnedChars = parts.join("\n\n").length;
 		push(id, rendered.get(id) ?? "");
-		if (id === "harness-awareness") pinnedChars = parts.join("\n\n").length;
+		if (v2 && id === "harness-awareness") pinnedChars = parts.join("\n\n").length;
 	}
 	for (const fragment of inputs.additionalFragments ?? []) {
 		push(fragment.id, fragment.body);
