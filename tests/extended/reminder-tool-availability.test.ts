@@ -308,7 +308,11 @@ describe("reminders gate on the turn's callable tools", () => {
 			crossing.map((note) => note.at),
 			[25],
 		);
-		ok(crossing[0]?.message.endsWith("Send the reads and searches you already know you need together in one round."));
+		ok(
+			crossing[0]?.message.endsWith(
+				"Unless the operator asked for single calls, send the reads and searches you already know you need together in one round.",
+			),
+		);
 		// A continuation keeps the streak; the 40th read draws the firmer note, which names the scout once dispatch is callable.
 		start({
 			turnOrigin: "continuation",
