@@ -752,7 +752,7 @@ export function renderEntryLines(
 			// Detailed keeps each call and its note.
 			const settled = unboundedToolBodies ? null : foldFamily(seg);
 			const taskRun = settled !== null && isTaskFold(settled);
-			const family = settled === null || (taskRun ? detail.style === "detailed" : detail.evidence) ? null : settled;
+			const family = settled === null || (taskRun ? detail.provenance : detail.evidence) ? null : settled;
 			const grouped: ToolSegment[] = [seg];
 			let end = segIndex;
 			let absorbed = "";
