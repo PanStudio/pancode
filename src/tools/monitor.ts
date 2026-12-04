@@ -131,7 +131,7 @@ function observeDispatchChanges(dispatch: DispatchContract): {
 
 function runLine(run: RunEnvelope): string {
 	const state = run.outcome ?? run.status;
-	return `- ${run.id} agent=${run.agentId} state=${state} node=${run.node?.id ?? "local"} started=${run.startedAt} tokens=${renderFactField(run.spend.totalTokens)}`;
+	return `- ${run.id} agent=${run.agentId} state=${state} host=${run.host?.id ?? "local"} started=${run.startedAt} tokens=${renderFactField(run.spend.totalTokens)}`;
 }
 
 function ownershipFor(deps: MonitorToolDeps, options: ToolInvokeOptions | undefined): DispatchOwnership {
@@ -206,7 +206,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 			) ?? null;
 	const reroutes =
 		run.reroutes !== undefined && run.reroutes.length > 0
-			? ` reroutes=${run.reroutes.map((hop) => `${hop.fromNode}>${hop.toNode}`).join(",")}`
+			? ` reroutes=${run.reroutes.map((hop) => `${hop.fromHost}>${hop.toHost}`).join(",")}`
 			: "";
 	const lines = [
 		...(assignment
@@ -217,7 +217,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 			: []),
 		`run ${run.id} (${run.agentId})`,
 		`state: ${run.status}${run.outcome ? ` outcome=${run.outcome}` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
-		`connection=${run.connectionId} model=${run.wireModelId} runtime=${run.runtimeKind} node=${run.node?.id ?? "local"}${reroutes}`,
+		`connection=${run.connectionId} model=${run.wireModelId} runtime=${run.runtimeKind} host=${run.host?.id ?? "local"}${reroutes}`,
 		`started=${run.startedAt} ended=${run.endedAt ?? "n/a"} exit=${run.exitCode ?? "n/a"}`,
 		`tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}`,
 	];

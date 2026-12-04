@@ -13,7 +13,7 @@ import { parseWorkerContextProvenance } from "../lib/worker-wire/context-seed.js
  *
  * A dispatch call is plan-scale when it fans out more than one task, runs a
  * compete topology, applies a compete winner, or places work on a remote
- * fleet node. Default autonomy routes exactly these calls through
+ * fleet host. Default autonomy routes exactly these calls through
  * ONE plan approval: the registry parks the call with the rendered plan as
  * the ask, and approving it approves the whole plan. Yolo never stops;
  * the dispatch tool logs the same artifact's hash into every run's receipt
@@ -21,7 +21,7 @@ import { parseWorkerContextProvenance } from "../lib/worker-wire/context-seed.js
  *
  * Production calls carry a strict v3 resolved artifact attached by the
  * dispatch tool's admission planner. That artifact pins effective
- * connection/model/node choices and any active route approval into execution.
+ * connection/model/host choices and any active route approval into execution.
  * Older artifact versions are rejected rather than interpreted.
  */
 
@@ -92,10 +92,10 @@ export interface DispatchPlanTaskView {
 	apply?: "merge" | "preserve";
 	worktreeDestination?: string;
 	model?: string;
-	node?: string;
+	host?: string;
 	/** Effective transport identity; host is authenticated for SSH placement. */
-	nodeKind?: "local" | "ssh";
-	nodeHost?: string;
+	hostKind?: "local" | "ssh";
+	sshHost?: string;
 	/** Effective configured connection id used as the execution pin. */
 	connection?: string;
 	/** Coordinator role when the topology expands one user task into several runs. */
@@ -178,8 +178,8 @@ export interface ResolvedDispatchPlanArtifact {
 	maxWorkers: number | null;
 	onFailure: "stop" | "continue" | null;
 	tasks: Array<
-		Required<Pick<DispatchPlanTaskView, "agent" | "task" | "model" | "node" | "connection">> &
-			Required<Pick<DispatchPlanTaskView, "nodeKind" | "failover">> &
+		Required<Pick<DispatchPlanTaskView, "agent" | "task" | "model" | "host" | "connection">> &
+			Required<Pick<DispatchPlanTaskView, "hostKind" | "failover">> &
 			Required<Pick<DispatchPlanTaskView, "routingIntent">> &
 			Pick<
 				DispatchPlanTaskView,
@@ -190,7 +190,7 @@ export interface ResolvedDispatchPlanArtifact {
 				| "worktree"
 				| "apply"
 				| "worktreeDestination"
-				| "nodeHost"
+				| "sshHost"
 				| "role"
 				| "council"
 				| "position"
@@ -309,11 +309,11 @@ export function withResolvedPlanTaskPin(
 			: {}),
 		connection: task.connection,
 		model: task.model,
-		node: task.node,
-		plannedNode: {
-			id: task.node,
-			kind: task.nodeKind,
-			...(task.nodeHost !== undefined ? { host: task.nodeHost } : {}),
+		host: task.host,
+		plannedHost: {
+			id: task.host,
+			kind: task.hostKind,
+			...(task.sshHost !== undefined ? { host: task.sshHost } : {}),
 		},
 	};
 }
@@ -412,7 +412,7 @@ function taskViews(args: Record<string, unknown>): DispatchPlanTaskView[] {
 	const tasks = Array.isArray(args.tasks) ? args.tasks : [];
 	const sharedAgent = str(args.agent) ?? "coder";
 	const sharedModel = str(args.model);
-	const sharedNode = str(args.node);
+	const sharedHost = str(args.host);
 	const sharedConnection = str(args.connection);
 	return tasks.map((item) => {
 		const record = isRecord(item) ? item : {};
@@ -441,8 +441,8 @@ function taskViews(args: Record<string, unknown>): DispatchPlanTaskView[] {
 		}
 		const model = str(record.model) ?? sharedModel;
 		if (model !== undefined) view.model = model;
-		const node = str(record.node) ?? sharedNode;
-		if (node !== undefined) view.node = node;
+		const host = str(record.host) ?? sharedHost;
+		if (host !== undefined) view.host = host;
 		const connection = str(record.connection) ?? sharedConnection;
 		if (connection !== undefined) view.connection = connection;
 		const failover = failoverModeOf(record.failover) ?? failoverModeOf(args.failover);
@@ -471,9 +471,9 @@ function canonicalCandidates(value: unknown): DispatchFailoverCandidate[] | null
 		const agentId = str(item.agentId);
 		const connection = str(item.connection);
 		const model = str(item.model);
-		const node = str(item.node);
-		if (!agentId || !connection || !model || !node) return null;
-		out.push({ agentId, connection, model, node });
+		const host = str(item.host);
+		if (!agentId || !connection || !model || !host) return null;
+		out.push({ agentId, connection, model, host });
 	}
 	return out.length > 0 ? out : null;
 }
@@ -556,9 +556,9 @@ function renderPlanText(
 	for (const [index, task] of tasks.entries()) {
 		const model = task.model !== undefined ? ` model=${safeField(task.model)}` : "";
 		const connection = task.connection !== undefined ? ` connection=${safeField(task.connection)}` : "";
-		const node = ` node=${safeField(task.node ?? "local")}${
-			task.nodeKind !== undefined ? ` kind=${task.nodeKind}` : ""
-		}${task.nodeHost !== undefined ? ` host=${safeField(task.nodeHost)}` : ""}`;
+		const host = ` host=${safeField(task.host ?? "local")}${
+			task.hostKind !== undefined ? ` kind=${task.hostKind}` : ""
+		}${task.sshHost !== undefined ? ` sshHost=${safeField(task.sshHost)}` : ""}`;
 		const role =
 			task.role !== undefined ? ` role=${task.role}${task.position !== undefined ? `#${task.position}` : ""}` : "";
 		const failover = task.failover !== undefined ? ` failover=${task.failover}` : "";
@@ -568,7 +568,7 @@ function renderPlanText(
 				? ""
 				: ` posture=${routing.posture} maxCostUsd=${routing.maxCostUsd ?? "none"} deadlineMs=${routing.deadlineMs ?? "none"} minimumQuality=${routing.minimumQuality ?? "none"} locality=${routing.locality}`;
 		lines.push(
-			`  ${index + 1}.${role} agent=${safeField(task.agent)}${connection}${model}${node}${failover}${routingText} task_bytes=${Buffer.byteLength(task.task, "utf8")} task_sha256=${sha256Hex(task.task)} task_preview=${JSON.stringify(safeField(task.task, false, true))}`,
+			`  ${index + 1}.${role} agent=${safeField(task.agent)}${connection}${model}${host}${failover}${routingText} task_bytes=${Buffer.byteLength(task.task, "utf8")} task_sha256=${sha256Hex(task.task)} task_preview=${JSON.stringify(safeField(task.task, false, true))}`,
 		);
 		if (task.council !== undefined) {
 			lines.push(
@@ -589,7 +589,7 @@ function renderPlanText(
 		if (task.allowedCandidates !== undefined) {
 			for (const [candidateIndex, candidate] of task.allowedCandidates.entries()) {
 				lines.push(
-					`    candidate#${candidateIndex + 1} agent=${safeField(candidate.agentId)} connection=${safeField(candidate.connection)} model=${safeField(candidate.model)} node=${safeField(candidate.node)}`,
+					`    candidate#${candidateIndex + 1} agent=${safeField(candidate.agentId)} connection=${safeField(candidate.connection)} model=${safeField(candidate.model)} host=${safeField(candidate.host)}`,
 				);
 			}
 		}
@@ -666,9 +666,9 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		"apply",
 		"worktreeDestination",
 		"model",
-		"node",
-		"nodeKind",
-		"nodeHost",
+		"host",
+		"hostKind",
+		"sshHost",
 		"connection",
 		"role",
 		"council",
@@ -699,8 +699,8 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		"agent",
 		"task",
 		"model",
-		"node",
-		"nodeKind",
+		"host",
+		"hostKind",
 		"connection",
 		"routingIntent",
 		"failover",
@@ -742,10 +742,9 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		)
 			return false;
 	}
-	if (value.nodeKind !== "local" && value.nodeKind !== "ssh") return false;
-	if (value.nodeKind === "ssh" && (typeof value.nodeHost !== "string" || value.nodeHost.trim().length === 0))
-		return false;
-	if (value.nodeKind === "local" && value.nodeHost !== undefined) return false;
+	if (value.hostKind !== "local" && value.hostKind !== "ssh") return false;
+	if (value.hostKind === "ssh" && (typeof value.sshHost !== "string" || value.sshHost.trim().length === 0)) return false;
+	if (value.hostKind === "local" && value.sshHost !== undefined) return false;
 	if (value.briefing !== undefined && (typeof value.briefing !== "string" || value.briefing.trim().length === 0))
 		return false;
 	if (value.record !== undefined && typeof value.record !== "boolean") return false;
@@ -850,7 +849,7 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 	} else if (value.allowedCandidates !== undefined) {
 		return false;
 	}
-	return [value.agent, value.task, value.model, value.node, value.connection].every(
+	return [value.agent, value.task, value.model, value.host, value.connection].every(
 		(candidate) => typeof candidate === "string" && candidate.trim().length > 0,
 	);
 }
@@ -1069,8 +1068,8 @@ export function resolvedDispatchPlanFromArgs(args: Record<string, unknown>): Res
 					}
 				: {}),
 			model: task.model.trim(),
-			node: task.node.trim(),
-			nodeKind: task.nodeKind,
+			host: task.host.trim(),
+			hostKind: task.hostKind,
 			connection: task.connection.trim(),
 			failover: task.failover,
 			routingIntent: structuredClone(task.routingIntent),
@@ -1086,7 +1085,7 @@ export function resolvedDispatchPlanFromArgs(args: Record<string, unknown>): Res
 			...(task.failover === "approved" && canonicalCandidates(task.allowedCandidates) !== null
 				? { allowedCandidates: canonicalCandidates(task.allowedCandidates) as DispatchFailoverCandidate[] }
 				: {}),
-			...(task.nodeHost !== undefined ? { nodeHost: task.nodeHost.trim() } : {}),
+			...(task.sshHost !== undefined ? { sshHost: task.sshHost.trim() } : {}),
 			...(task.role !== undefined ? { role: task.role } : {}),
 			...(task.council !== undefined ? { council: { ...task.council } } : {}),
 			...(task.position !== undefined ? { position: task.position } : {}),
@@ -1166,7 +1165,7 @@ const READ_ONLY_PLAN_TOPOLOGIES: ReadonlySet<DispatchPlanTopology> = new Set(["p
  * request and the envelope then enforces, never from the task text. A task that names write roots or expected
  * outputs, runs in a worktree, sits in a gate, carries an approved failover, an agent selection or an authority
  * grant, carries a host verification check (the host runs it outside the worker's read-only envelope), or leaves
- * the local node keeps the approval, as does any plan with a Scout source or a confirmation, or a call that
+ * the local host keeps the approval, as does any plan with a Scout source or a confirmation, or a call that
  * declared any write scope (`declaredWriteScope`).
  */
 function isReadOnlyPlan(
@@ -1180,8 +1179,8 @@ function isReadOnlyPlan(
 		(task) =>
 			task.executionRole === "explorer" &&
 			(task.role === undefined || task.role === "task") &&
-			task.nodeKind === "local" &&
-			task.node === "local" &&
+			task.hostKind === "local" &&
+			task.host === "local" &&
 			task.worktree !== true &&
 			task.apply === undefined &&
 			task.failover === "none" &&
@@ -1229,7 +1228,7 @@ export function describeDispatchPlan(
 	const source = resolved?.source ?? null;
 	const maxWorkers = resolved?.maxWorkers ?? null;
 	const onFailure = resolved?.onFailure ?? null;
-	const remote = tasks.some((task) => task.node !== undefined && task.node !== "local");
+	const remote = tasks.some((task) => task.host !== undefined && task.host !== "local");
 	const planScale =
 		!preparationFailed &&
 		args.list !== true &&

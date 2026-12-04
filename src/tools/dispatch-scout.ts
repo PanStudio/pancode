@@ -82,14 +82,14 @@ function approvedRouteHolds(
 	task: ResolvedDispatchPlanArtifact["tasks"][number],
 	resolution: DispatchPlanTaskResolution,
 ): boolean {
-	const node = resolution.node;
-	if (node.kind !== task.nodeKind || node.host !== task.nodeHost) return false;
+	const host = resolution.host;
+	if (host.kind !== task.hostKind || host.host !== task.sshHost) return false;
 	if (artifact.source?.kind !== "scout-transition") {
 		return (
 			resolution.agentId === task.agent &&
 			resolution.connectionId === task.connection &&
 			resolution.wireModelId === task.model &&
-			node.id === task.node
+			host.id === task.host
 		);
 	}
 	const approved = task.agentDecision?.selected;
@@ -100,7 +100,7 @@ function approvedRouteHolds(
 		resolution.connectionId === approved.connectionId &&
 		resolution.wireModelId === approved.modelId &&
 		resolution.runtimeId === approved.runtimeId &&
-		node.id === approved.nodeId &&
+		host.id === approved.hostId &&
 		resolution.thinkingLevel === (approved.thinkingLevel ?? null) &&
 		resolution.toolSignature === approved.toolSignature &&
 		resolution.endpointIdentityHash === approved.endpointIdentityHash &&
@@ -179,7 +179,7 @@ export async function runDependencyPlan<T, S>(input: {
 					throw new Error(`plan step '${step.id}' drifted from its approved route`);
 				}
 				resolutionByStep.set(step.id, resolution);
-				return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, nodeId: resolution.node.id };
+				return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, hostId: resolution.host.id };
 			},
 			// The plan's own reservation was prepared at admission. A live addition or restart gets a reservation of its
 			// own, so its members exist to be consumed and a refused edit rolls back only what it reserved; the approved

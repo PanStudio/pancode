@@ -124,7 +124,7 @@ export function councilSettingsFromArgs(
 	}
 	const judge = isRecord(args.judge)
 		? Object.fromEntries(
-				["agent", "model", "connection", "node"].flatMap((key) => {
+				["agent", "model", "connection", "host"].flatMap((key) => {
 					const value = stringArg(args.judge as Record<string, unknown>, key);
 					return value === undefined ? [] : [[key, value]];
 				}),
@@ -159,8 +159,8 @@ export function reviewSettingsFromArgs(
 		}
 		review.maxCycles = cycles;
 	}
-	const node = stringArg(record, "node");
-	if (node) review.node = node;
+	const host = stringArg(record, "host");
+	if (host) review.host = host;
 	const model = stringArg(record, "model");
 	if (model) review.model = model;
 	const connection = stringArg(record, "connection");
@@ -284,7 +284,7 @@ export function competeSettingsFromArgs(
 	const select = selectResult.select !== undefined ? { select: selectResult.select } : {};
 	if (!isRecord(args.judge)) return { ok: true, compete: { candidates, ...teamField, ...routes, ...select } };
 	const judge: NonNullable<DispatchCompeteSettings["judge"]> = {};
-	for (const key of ["agent", "model", "connection", "node"] as const) {
+	for (const key of ["agent", "model", "connection", "host"] as const) {
 		const value = stringArg(args.judge, key);
 		if (value !== undefined) judge[key] = value;
 	}
