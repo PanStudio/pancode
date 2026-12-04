@@ -1418,7 +1418,7 @@ export interface OpenSettingsOverlayDeps {
 	section?: SettingsSectionId;
 	/** Optional semantic row anchor for command deep links. */
 	rowId?: SettingsCenterRowId;
-	getFleetNodes?: BuildSettingItemsOptions["getFleetNodes"];
+	getFleetHosts?: BuildSettingItemsOptions["getFleetHosts"];
 	getRouteBreakers?: BuildSettingItemsOptions["getRouteBreakers"];
 	connectConnection?: BuildSettingItemsOptions["connectConnection"];
 	getInteropProposals?: BuildSettingItemsOptions["getInteropProposals"];
@@ -1527,8 +1527,8 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		getSettings: deps.getSettings,
 		onFleetSettingsChanged: (saved) => {
 			const next = structuredClone(deps.getSettings()) as PancodeSettings;
-			next.fleet.nodes = saved.fleet.nodes;
-			if (deps.commitSetting) deps.commitSetting("fleet.nodes", next, "global");
+			next.fleet.hosts = saved.fleet.hosts;
+			if (deps.commitSetting) deps.commitSetting("fleet.hosts", next, "global");
 			else deps.writeSettings(next);
 		},
 		editConnection: (connectionId) => launchWizard(connectionId),
@@ -1545,7 +1545,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		},
 	};
 	if (deps.providers) buildOptions.providers = deps.providers;
-	if (deps.getFleetNodes) buildOptions.getFleetNodes = deps.getFleetNodes;
+	if (deps.getFleetHosts) buildOptions.getFleetHosts = deps.getFleetHosts;
 	if (deps.getRouteBreakers) buildOptions.getRouteBreakers = deps.getRouteBreakers;
 	if (deps.connectConnection) buildOptions.connectConnection = deps.connectConnection;
 	if (deps.getInteropProposals) buildOptions.getInteropProposals = deps.getInteropProposals;

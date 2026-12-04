@@ -3,19 +3,19 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { basename, join, win32 } from "node:path";
 import { updateSettings } from "../../core/config.js";
-import type { FleetNodeSettings } from "../../core/defaults.js";
+import type { FleetHostSettings } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { readPancodeVersion, resolvePackageRoot } from "../../core/package-root.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { packageManagerLaunch } from "../../core/self-update.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { pancodeCacheDir } from "../../core/xdg.js";
-import { fleetNode } from "./fleet-nodes.js";
+import { fleetHost } from "./fleet-hosts.js";
 import { fleetConnectionHash } from "./fleet-preflight.js";
 import { buildSshArgs } from "./transport.js";
 
-export interface FleetNodeInstallPlan {
-	node: FleetNodeSettings;
+export interface FleetHostInstallPlan {
+	host: FleetHostSettings;
 	connectionHash: string;
 	version: string;
 	sha256: string;
@@ -49,11 +49,11 @@ export function fleetPackLaunch(
 }
 
 /** Pack the package this client actually runs; never substitute a registry release. */
-export async function prepareFleetNodeInstall(id: string): Promise<FleetNodeInstallPlan> {
-	const node = fleetNode(id);
+export async function prepareFleetHostInstall(id: string): Promise<FleetHostInstallPlan> {
+	const host = fleetHost(id);
 	const root = resolvePackageRoot();
 	if (!existsSync(join(root, "dist/cli/index.js")))
-		throw new Error("client build is missing; build this checkout before installing nodes");
+		throw new Error("client build is missing; build this checkout before installing hosts");
 	const directory = mkdtempSync(join(pancodeCacheDir(), "fleet-install-"));
 	try {
 		const launch = fleetPackLaunch(root, directory);
@@ -73,8 +73,8 @@ export async function prepareFleetNodeInstall(id: string): Promise<FleetNodeInst
 		const remotePrefix = `.local/share/pancode/workers/${sha256}`;
 		const cli = `"$HOME/${remotePrefix}/node_modules/.bin/pancode"`;
 		return {
-			node,
-			connectionHash: fleetConnectionHash(node),
+			host,
+			connectionHash: fleetConnectionHash(host),
 			version: readPancodeVersion(),
 			sha256,
 			bytes: payload.byteLength,
@@ -90,37 +90,37 @@ export async function prepareFleetNodeInstall(id: string): Promise<FleetNodeInst
 	}
 }
 
-export function describeFleetNodeInstall(plan: FleetNodeInstallPlan): string {
+export function describeFleetHostInstall(plan: FleetHostInstallPlan): string {
 	return [
-		`Install client PanCode ${plan.version} on ${plan.node.id} (${plan.node.host}).`,
+		`Install client PanCode ${plan.version} on ${plan.host.id} (${plan.host.host}).`,
 		`Transfer ${(plan.bytes / 1024 / 1024).toFixed(1)} MiB; SHA-256 ${plan.sha256}.`,
 		`Create ~/${plan.remotePrefix} with the package, npm dependencies, private cache and temporary files.`,
-		"Use the node's existing Node >=22.19 and npm. Optional SDK dependencies are omitted.",
-		"Update this client's node worker entry after verifying the installed version.",
+		"Use the host's existing Node >=22.19 and npm. Optional SDK dependencies are omitted.",
+		"Update this client's host worker entry after verifying the installed version.",
 		"Remove earlier installs under ~/.local/share/pancode/workers that are a week old and not among the newest three.",
 		"No sudo, system packages, services, shell profile edits or existing launcher replacement.",
 	].join("\n");
 }
 
-export async function executeFleetNodeInstall(plan: FleetNodeInstallPlan): Promise<void> {
-	if (fleetConnectionHash(fleetNode(plan.node.id)) !== plan.connectionHash)
-		throw new Error("node configuration changed since the install preview; preview again");
+export async function executeFleetHostInstall(plan: FleetHostInstallPlan): Promise<void> {
+	if (fleetConnectionHash(fleetHost(plan.host.id)) !== plan.connectionHash)
+		throw new Error("host configuration changed since the install preview; preview again");
 	const payload = readFileSync(plan.tarball);
 	if (sha256Hex(payload) !== plan.sha256) throw new Error("client package changed since the preview");
 	const prefix = `"$HOME/${plan.remotePrefix}"`;
 	const check = await runCommandVector(
 		"ssh",
 		buildSshArgs(
-			plan.node,
+			plan.host,
 			`node -e ${shellQuote("const v=process.versions.node.split('.').map(Number); if(v[0]<22 || (v[0]===22 && v[1]<19)) process.exit(1)")} && command -v npm >/dev/null`,
 		),
 		{ timeoutMs: 20_000 },
 	);
 	if (check.exitCode !== 0)
-		throw new Error("node needs Node >=22.19.0 and npm on its noninteractive SSH PATH; install them at user level first");
+		throw new Error("host needs Node >=22.19.0 and npm on its noninteractive SSH PATH; install them at user level first");
 	const transfer = await runCommandVector(
 		"ssh",
-		buildSshArgs(plan.node, `umask 077; p=${prefix}; mkdir -p "$p" && cat > "$p/client.tgz"`),
+		buildSshArgs(plan.host, `umask 077; p=${prefix}; mkdir -p "$p" && cat > "$p/client.tgz"`),
 		{ input: payload, timeoutMs: 120_000 },
 	);
 	if (transfer.exitCode !== 0) throw new Error(`package transfer failed: ${transfer.stderr.trim()}`);
@@ -129,7 +129,7 @@ export async function executeFleetNodeInstall(plan: FleetNodeInstallPlan): Promi
 	const installed = await runCommandVector(
 		"ssh",
 		buildSshArgs(
-			plan.node,
+			plan.host,
 			`set -e; umask 077; p=${prefix}; node -e ${shellQuote(verifyScript)} "$p/client.tgz" ${shellQuote(plan.sha256)}; ` +
 				`mkdir -p "$p/tmp" "$p/cache"; TMPDIR="$p/tmp" npm_config_cache="$p/cache" npm install --prefix "$p" --omit=dev --omit=optional --no-audit --no-fund --no-save "$p/client.tgz"; ` +
 				`${plan.versionCommand}; rm -f "$p/client.tgz"; rm -rf "$p/cache" "$p/tmp"`,
@@ -137,39 +137,39 @@ export async function executeFleetNodeInstall(plan: FleetNodeInstallPlan): Promi
 		{ timeoutMs: 300_000, maxOutputBytes: 128_000 },
 	);
 	if (installed.exitCode !== 0)
-		throw new Error(`node installation failed; inspect ~/${plan.remotePrefix}: ${installed.stderr.trim()}`);
-	const verified = await runCommandVector("ssh", buildSshArgs(plan.node, plan.versionCommand), { timeoutMs: 20_000 });
+		throw new Error(`host installation failed; inspect ~/${plan.remotePrefix}: ${installed.stderr.trim()}`);
+	const verified = await runCommandVector("ssh", buildSshArgs(plan.host, plan.versionCommand), { timeoutMs: 20_000 });
 	if (
 		verified.exitCode !== 0 ||
 		!verified.stdout
 			.split("\n")
 			.some((line) => line.match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/u)?.[0] === plan.version)
 	) {
-		throw new Error("installed worker version does not match this client; node configuration was not changed");
+		throw new Error("installed worker version does not match this client; host configuration was not changed");
 	}
 	updateSettings((settings) => {
-		const node = settings.fleet.nodes.find((item) => item.id === plan.node.id);
-		if (!node || fleetConnectionHash(node) !== plan.connectionHash)
-			throw new Error("node configuration changed during installation; register the installed worker entry explicitly");
-		node.pancodeEntry = plan.workerEntry;
-		node.pancodeVersionCommand = plan.versionCommand;
+		const host = settings.fleet.hosts.find((item) => item.id === plan.host.id);
+		if (!host || fleetConnectionHash(host) !== plan.connectionHash)
+			throw new Error("host configuration changed during installation; register the installed worker entry explicitly");
+		host.pancodeEntry = plan.workerEntry;
+		host.pancodeVersionCommand = plan.versionCommand;
 	});
-	await pruneFleetNodeInstalls(plan);
+	await pruneFleetHostInstalls(plan);
 }
 
 /**
  * Each rebuild of a `-dev` client installs a new directory, so setup after
- * every rebuild would grow the node's disk without bound. Another client or a
+ * every rebuild would grow the host's disk without bound. Another client or a
  * still-running worker may use a recent install, so the newest three and
  * anything changed within a week stay.
  */
 const PRUNE_SCRIPT = `cd "$HOME/.local/share/pancode/workers" 2>/dev/null || exit 0; ls -1t | grep -E '^[0-9a-f]{64}$' | tail -n +4 | while read -r d; do [ "$d" = "$1" ] && continue; [ -n "$(find "$d" -maxdepth 0 -mtime +7)" ] && rm -rf -- "$d" && echo "pruned=$d"; done; exit 0`;
 
-async function pruneFleetNodeInstalls(plan: FleetNodeInstallPlan): Promise<void> {
+async function pruneFleetHostInstalls(plan: FleetHostInstallPlan): Promise<void> {
 	try {
 		await runCommandVector(
 			"ssh",
-			buildSshArgs(plan.node, `sh -c ${shellQuote(PRUNE_SCRIPT)} sh ${shellQuote(plan.sha256)}`),
+			buildSshArgs(plan.host, `sh -c ${shellQuote(PRUNE_SCRIPT)} sh ${shellQuote(plan.sha256)}`),
 			{ timeoutMs: 60_000, maxOutputBytes: 64_000 },
 		);
 	} catch {

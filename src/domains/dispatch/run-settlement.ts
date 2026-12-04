@@ -125,7 +125,7 @@ function routeDecisionOf(decision: RouteDecisionV1 | undefined): RunSettled["rou
 			connectionId: executed.connectionId,
 			modelId: executed.modelId,
 			runtimeId: executed.runtimeId,
-			nodeId: executed.nodeId,
+			hostId: executed.hostId,
 			thinkingLevel: executed.thinkingLevel ?? null,
 			toolSignature: executed.toolSignature,
 			promptCompositionHash: executed.promptCompositionHash,
@@ -164,14 +164,14 @@ function routeWarningsOf(run: Pick<RunResultDraft, "runtimeResolution">): Pick<R
 	return warnings.length > 0 ? { routeWarnings: warnings } : {};
 }
 
-function nodeOf(run: Pick<RunEnvelope, "node">): RunSettled["node"] {
-	if (!run.node) return null;
+function hostOf(run: Pick<RunEnvelope, "host">): RunSettled["host"] {
+	if (!run.host) return null;
 	return {
-		id: run.node.id,
-		kind: run.node.kind,
-		...(run.node.host !== undefined ? { host: run.node.host.slice(0, 256) } : {}),
-		...(run.node.attestedHost !== undefined ? { attestedHost: run.node.attestedHost } : {}),
-		...(run.node.hostMismatch !== undefined ? { hostMismatch: run.node.hostMismatch } : {}),
+		id: run.host.id,
+		kind: run.host.kind,
+		...(run.host.host !== undefined ? { host: run.host.host.slice(0, 256) } : {}),
+		...(run.host.attestedHost !== undefined ? { attestedHost: run.host.attestedHost } : {}),
+		...(run.host.hostMismatch !== undefined ? { hostMismatch: run.host.hostMismatch } : {}),
 	};
 }
 
@@ -179,8 +179,8 @@ function reroutesOf(run: Pick<RunEnvelope, "reroutes">): RunSettled["reroutes"] 
 	if (!run.reroutes || run.reroutes.length === 0) return undefined;
 	return run.reroutes.slice(0, 32).map((entry) => ({
 		attempt: entry.attempt,
-		fromNode: entry.fromNode,
-		toNode: entry.toNode,
+		fromHost: entry.fromHost,
+		toHost: entry.toHost,
 		reason: entry.reason.slice(0, 256),
 	}));
 }
@@ -371,7 +371,7 @@ export function settleFinishedRun(
 			requestOrigin: receipt.requestOrigin ?? null,
 			identity: identityOf(receipt),
 			route: routeOf(receipt),
-			node: nodeOf(receipt),
+			host: hostOf(receipt),
 			...(reroutes !== undefined ? { reroutes } : {}),
 			routeDecision: routeDecisionOf(receipt.routeDecision),
 			attempt: receipt.lineage?.attempt ?? 0,
@@ -592,7 +592,7 @@ export function settleUnfinishedRun(
 			requestOrigin: run.requestOrigin ?? null,
 			identity: identityOf(run),
 			route: routeOf(run),
-			node: nodeOf(run),
+			host: hostOf(run),
 			...(reroutes !== undefined ? { reroutes } : {}),
 			routeDecision: null,
 			attempt: run.lineage?.attempt ?? 0,

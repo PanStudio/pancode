@@ -28,7 +28,7 @@ import { routeFactVerdict } from "./fleet-preflight.js";
 import { adaptJointRouteInput } from "./joint-route-adapter.js";
 import {
 	configuredJointConnections,
-	configuredJointNodes,
+	configuredJointHosts,
 	type JointRouteResolverInput,
 	resolveJointRoute,
 } from "./joint-route-resolver.js";
@@ -46,7 +46,7 @@ import {
 import type { RouteObservationHandle } from "./route-observer.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import { fleetRootTelemetryContext } from "./run-telemetry.js";
-import type { RunNodeIdentity } from "./types.js";
+import type { RunHostIdentity } from "./types.js";
 import type { DispatchFailoverCandidate } from "./validation.js";
 
 export function createRouteSelection(rt: DispatchRuntime) {
@@ -55,7 +55,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 
 	function jointRouteInput(
 		req: DispatchRequest,
-		placedNode?: RunNodeIdentity,
+		placedHost?: RunHostIdentity,
 		settings: EffectiveSettings = getEffectiveSettings(),
 		mode: JointRouteResolverInput["mode"] = "shadow",
 		agentIntent?: Parameters<typeof agentRouteCandidates>[0]["intentOverride"],
@@ -65,13 +65,13 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		try {
 			resolution = rt.preview.previewFixed(req, settings, checkoutRoot);
 		} catch (error) {
-			if (placedNode === undefined) throw error;
-			resolution = { ...rt.preview.previewFixed({ ...req, node: "local" }, settings, checkoutRoot), node: placedNode };
+			if (placedHost === undefined) throw error;
+			resolution = { ...rt.preview.previewFixed({ ...req, host: "local" }, settings, checkoutRoot), host: placedHost };
 		}
 		const role: RouteRoleInput = { executionRole: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0) };
 		if (req.systemPrompt !== undefined) role.personaPrompt = req.systemPrompt;
-		const identity = (value: DispatchPlanTaskResolution, nodeId: string): RouteIdentityInput => ({ ...value, nodeId });
-		const executedRoute = toRouteCandidate(identity(resolution, placedNode?.id ?? resolution.node.id), role);
+		const identity = (value: DispatchPlanTaskResolution, hostId: string): RouteIdentityInput => ({ ...value, hostId });
+		const executedRoute = toRouteCandidate(identity(resolution, placedHost?.id ?? resolution.host.id), role);
 		const specs = agents.listSpecs();
 		const auto = req.agentSelection?.mode === "auto";
 		const agentCandidates = agentRouteCandidates({
@@ -100,9 +100,9 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			fallbackConnection,
 			endpointIdentityHash,
 		);
-		const nodes = configuredJointNodes(
-			(settings?.fleet?.nodes ?? []).map((node) => node.id),
-			resolution.node.id,
+		const hosts = configuredJointHosts(
+			(settings?.fleet?.hosts ?? []).map((host) => host.id),
+			resolution.host.id,
 			fixedDelegation,
 		);
 		const subjectRef = req.gate?.subjects?.[0];
@@ -120,17 +120,17 @@ export function createRouteSelection(rt: DispatchRuntime) {
 				authorityBasis: req.agentSelection?.authorityBasis ?? null,
 			},
 			connections,
-			nodes,
+			hosts,
 			intent: req.routingIntent ?? defaultRoutingIntent(req),
 			independenceSubject: subject === null || subject === undefined ? null : routeCorrelationFactsForRun(subject),
 			settingsFingerprint,
 			readiness: routeObserver.readinessWindow(),
 			cooldown: (connection) =>
 				connectionCooldownReason(connection.connectionId, connection.runtimeId, connection.modelId),
-			facts: (connection, node) =>
+			facts: (connection, host) =>
 				routeFactVerdict(
 					{
-						nodeId: node.nodeId,
+						hostId: host.hostId,
 						connectionId: connection.connectionId,
 						wireModelId: connection.modelId,
 						endpointIdentityHash: connection.endpointIdentityHash,
@@ -144,10 +144,10 @@ export function createRouteSelection(rt: DispatchRuntime) {
 					undefined,
 					{ now: now() },
 				),
-			preview: (agent, connection, node) => {
+			preview: (agent, connection, host) => {
 				const candidateRequest = { ...req, agentId: agent.agentId, executionRole: agent.executionRole };
 				const probed = rt.preview.previewFixed(
-					{ ...candidateRequest, connection: connection.connectionId, model: connection.modelId, node: node.nodeId },
+					{ ...candidateRequest, connection: connection.connectionId, model: connection.modelId, host: host.hostId },
 					settings,
 					checkoutRoot,
 				);
@@ -155,7 +155,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 				if (candidateRequest.systemPrompt !== undefined) candidateRole.personaPrompt = candidateRequest.systemPrompt;
 				const info = capabilityInfoForModel(providers, probed.connectionId, probed.wireModelId);
 				return {
-					candidate: toRouteCandidate(identity(probed, node.nodeId), candidateRole),
+					candidate: toRouteCandidate(identity(probed, host.hostId), candidateRole),
 					capabilities:
 						info === null
 							? []
@@ -174,7 +174,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 						agentId: candidate.agentId,
 						connectionId: candidate.connectionId,
 						modelId: candidate.modelId,
-						nodeId: candidate.nodeId,
+						hostId: candidate.hostId,
 					},
 					false,
 				)["approved-envelope"];
@@ -242,11 +242,11 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			});
 			const scope = storeGrantScopeRefusal(routed, readOnly);
 			if (scope !== null) throw new Error(scope);
-			const remote = remoteStoreGrantRefusal(routed, resolution.node);
+			const remote = remoteStoreGrantRefusal(routed, resolution.host);
 			if (remote !== null) throw new Error(remote);
-			if (resolution.node.kind === "ssh" && !readOnly)
+			if (resolution.host.kind === "ssh" && !readOnly)
 				checkedAtRun.push(
-					`store tags ${tags.join(", ")} on node ${resolution.node.id}: each root is checked at run and by the node`,
+					`store tags ${tags.join(", ")} on host ${resolution.host.id}: each root is checked at run and by the host`,
 				);
 			const listed = workspaceStoreTags(routed.cwd ?? process.cwd());
 			const missing = tags.find((tag) => !listed.includes(tag));
@@ -257,7 +257,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		const ceiling = rt.budget.sessionCeilingRefusal();
 		if (ceiling !== null && resolution.runtimeId !== "acp") {
 			const pinned = rt.preview.previewFixedStages(
-				{ ...routed, connection: resolution.connectionId, model: resolution.wireModelId, node: resolution.node.id },
+				{ ...routed, connection: resolution.connectionId, model: resolution.wireModelId, host: resolution.host.id },
 				settings,
 				checkoutRoot,
 			);
@@ -305,7 +305,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		const ordered = [{ candidate: decision.executedRoute, rejection: executedEntry?.rejection ?? null }, ...others];
 		return {
 			candidates: ordered.slice(0, PREVIEW_FORECAST_LIMIT).map(({ candidate, rejection }) => ({
-				route: `${candidate.agentId} ${candidate.connectionId}/${candidate.modelId}@${candidate.nodeId}`,
+				route: `${candidate.agentId} ${candidate.connectionId}/${candidate.modelId}@${candidate.hostId}`,
 				executed: routeCandidateKey(candidate) === executed,
 				forecast: {
 					...readiness.forRoute(candidate, { costUpperBoundUsd: null, factsFresh: true }).forecast,
@@ -349,7 +349,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 				agentId: candidate.agentId,
 				connection: candidate.connectionId,
 				model: candidate.modelId,
-				node: candidate.nodeId,
+				host: candidate.hostId,
 			}),
 		);
 	}
@@ -357,11 +357,11 @@ export function createRouteSelection(rt: DispatchRuntime) {
 	/** Build and record a joint shadow decision without feeding it into execution. */
 	function observeShadowRoute(
 		req: DispatchRequest,
-		placedNode?: RunNodeIdentity,
+		placedHost?: RunHostIdentity,
 		settings: EffectiveSettings = getEffectiveSettings(),
 		checkoutRoot: CheckoutRootLookup = checkoutRootLookup(),
 	): RouteObservationHandle {
-		const { input } = jointRouteInput(req, placedNode, settings, "shadow", undefined, checkoutRoot);
+		const { input } = jointRouteInput(req, placedHost, settings, "shadow", undefined, checkoutRoot);
 		let decision: RouteDecisionV1;
 		try {
 			const started = process.hrtime.bigint();

@@ -179,7 +179,7 @@ export const Provenance = Type.Array(
 			role: Type.Union([Type.Literal("orchestrator"), Type.Literal("worker")]),
 			agentId: string,
 			runId: Type.Optional(nullableString),
-			node: Type.Optional(nullableString),
+			host: Type.Optional(nullableString),
 		},
 		closed,
 	),

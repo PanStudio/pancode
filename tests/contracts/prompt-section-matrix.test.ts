@@ -585,30 +585,24 @@ const rows: Row[] = [
 		absent: [REPORT_RULE],
 	},
 
-	// attended tour guidance (replaces passive demo-guidance block on v1 and v2 attended sessions)
+	// attended tour guidance on v1 and v2 attended sessions
 	...(["v1", "v2"] as const).flatMap((profile): Row[] => [
-		...[true, false, undefined].map(
-			(demo): Row => ({
-				name: `renders the attended tour line regardless of demo flag and omits the removed Demo guidance block (${profile} demo=${demo})`,
-				inputs: {
-					tier: "session" as const,
-					profile,
-					...(demo === undefined ? {} : { session: { coordinatorCapabilities: [], demo } }),
-				},
-				present: ["No tips normally", "pancode-tour skill"],
-				absent: ["## Demo guidance", "The harness shows capability tips itself"],
-			}),
-		),
+		{
+			name: `renders the attended tour line and omits the removed Demo guidance block (${profile})`,
+			inputs: { tier: "session" as const, profile },
+			present: ["No tips normally", "docs/guide/show-me-around.md"],
+			absent: ["## Demo guidance", "The harness shows capability tips itself"],
+		},
 		{
 			name: `omits the attended tour line on headless sessions (${profile})`,
 			inputs: { tier: "session" as const, profile, headless: true },
-			absent: ["pancode-tour", "## Demo guidance"],
+			absent: ["show-me-around", "## Demo guidance"],
 		},
 	]),
 	{
 		name: "omits the attended tour line on worker prompts",
 		inputs: { tier: "worker" },
-		absent: ["pancode-tour", "## Demo guidance"],
+		absent: ["show-me-around", "## Demo guidance"],
 	},
 ];
 

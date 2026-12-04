@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Node resource observation, taken by the worker process on the node that will
+ * Host resource observation, taken by the worker process on the host that will
  * execute the run.
  *
  * CPU and memory come from the OS and are always observable. GPU count and
- * VRAM come from a bounded `nvidia-smi` probe: a node without the tool, without
+ * VRAM come from a bounded `nvidia-smi` probe: a host without the tool, without
  * a GPU, or with a probe that does not answer inside the window reports
  * unknown rather than zero. Model residency is reported unknown because a
  * worker only observes the models it loads itself, and inferring an endpoint's
@@ -60,7 +60,7 @@ function observeMemory(read: () => number): WorkerResourceValue<number> {
 	return Number.isFinite(bytes) && bytes > 0 ? knownResource(bytes) : UNKNOWN_RESOURCE;
 }
 
-/** Observe this node's bounded resource facts for the worker announcement. */
+/** Observe this host's bounded resource facts for the worker announcement. */
 export function observeWorkerResourceFacts(labels: ReadonlyArray<string> = []): WorkerResourceFacts {
 	const gpu = probeNvidiaGpus();
 	return {
@@ -74,7 +74,7 @@ export function observeWorkerResourceFacts(labels: ReadonlyArray<string> = []): 
 	};
 }
 
-/** Host identity as this node reports it, never as the orchestrator assumes it. */
+/** Host identity as this host reports it, never as the orchestrator assumes it. */
 export function observeHostIdentity(): string {
 	const name = hostname();
 	return name.length > 0 ? name : "unknown-host";

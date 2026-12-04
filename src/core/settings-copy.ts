@@ -636,11 +636,11 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"safety.sandboxUnconfinedLocalWorkers": [
 		"Unconfined local workers",
-		"When this host has no usable OS sandbox, lets dispatched workers here run their shell and check commands with no sandbox, under your account with your files and network. Off refuses such a worker before it starts. safety.sandbox: required ignores it; fleet nodes keep their own allowUnsandboxed. User settings only.",
+		"When this host has no usable OS sandbox, lets dispatched workers here run their shell and check commands with no sandbox, under your account with your files and network. Off refuses such a worker before it starts. safety.sandbox: required ignores it; fleet hosts keep their own allowUnsandboxed. User settings only.",
 	],
 	"safety.workerIsolation": [
 		"Worker isolation",
-		"Children sandboxes the commands a dispatched worker runs and leaves the worker process itself on this host with your provider login. Process also sends the worker's model calls through a route on this host that adds the credential, so the worker never holds it; workers that cannot (Claude SDK, CLI and ACP agents, fleet nodes, local model servers, non-Linux hosts) are refused instead. User settings only.",
+		"Children sandboxes the commands a dispatched worker runs and leaves the worker process itself on this host with your provider login. Process also sends the worker's model calls through a route on this host that adds the credential, so the worker never holds it; workers that cannot (Claude SDK, CLI and ACP agents, fleet hosts, local model servers, non-Linux hosts) are refused instead. User settings only.",
 	],
 	"safety.validationWrappers": [
 		"Validation wrappers",
@@ -673,10 +673,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	"safety.homeReads.toolchains": [
 		"Home read toolchains",
 		"Toolchain installs in your home that listed home reads show back read-only, each a fixed set of paths: nvm (~/.nvm), pyenv (~/.pyenv), rustup (~/.rustup and the proxies in ~/.cargo), cargo (~/.cargo), go (~/go, ~/.config/go), uv (~/.local/share/uv, ~/.config/uv, ~/.local/bin/uv and uvx). User settings only.",
-	],
-	"interface.demo": [
-		"Demo presentation and guidance",
-		"Welcome presentation and optional learning tips, bounded by output detail. Compact stays quiet; standard shows a short launchpad; detailed adds artwork and shortcut hints. Off starts with an identity header, skips welcome-only reads, and stops tips and the guidance profile. Immediate controls and warnings remain. Stream pacing, motion preferences and permissions are independent.",
 	],
 	"interface.guiTurnCapacity": [
 		"Graphical app turns at once",
@@ -766,13 +762,13 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Fleet rosters",
 		"Named teams of worker profiles used by council and fleet runs. Edit the JSON object; each roster names its members.",
 	],
-	"fleet.defaultNode": [
-		"Standing worker node preference",
+	"fleet.defaultHost": [
+		"Standing worker host preference",
 		"Unpinned work stays local until chosen. Explicit and profile pins take priority; leave blank to allow a session placement question.",
 	],
-	"fleet.nodes": [
-		"Remote worker nodes",
-		"A node is a machine PanCode can run workers on. Edit the JSON list of node details; adding one does not change the default model.",
+	"fleet.hosts": [
+		"Remote worker hosts",
+		"A host is a machine PanCode can run workers on. Edit the JSON list of host details; adding one does not change the default model.",
 	],
 	"store.projectId": [
 		"Store project id",

@@ -113,7 +113,7 @@ function competeCorrelation(
 		connection: any("connection"),
 		modelFamily: any("modelFamily"),
 		runtime: any("runtime"),
-		node: any("node"),
+		host: any("host"),
 		independent: each.every((entry) => entry.independent),
 	};
 }
@@ -402,7 +402,7 @@ function recordCandidateBoardSettlement(
 			run: run.receipt.runId,
 			agent: run.receipt.agentId,
 			role: "candidate",
-			node: run.receipt.node?.id ?? "local",
+			host: run.receipt.host?.id ?? "local",
 			connection: run.receipt.connectionId ?? "default",
 			model: run.receipt.wireModelId ?? "default",
 		});
@@ -625,7 +625,7 @@ function buildCompeteJudgeRequest(input: {
 		},
 		...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
 		...(compete.judge?.connection !== undefined ? { connection: compete.judge.connection } : {}),
-		...(compete.judge?.node !== undefined ? { node: compete.judge.node } : {}),
+		...(compete.judge?.host !== undefined ? { host: compete.judge.host } : {}),
 		...(base.plan !== undefined ? { plan: base.plan } : {}),
 		...(base.parentToolCallId !== undefined ? { parentToolCallId: base.parentToolCallId } : {}),
 		...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),

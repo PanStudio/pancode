@@ -59,7 +59,7 @@ export function sessionInventory(
 				item.connection,
 				workspace?.name,
 				workspace?.path,
-				...item.nodes,
+				...item.hosts,
 			]);
 		})
 		.sort(

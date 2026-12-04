@@ -17,7 +17,7 @@ import { renderRetryStatus } from "../renderers/retry-status.js";
 import type { ToolExecutionFinished } from "../renderers/tool-call-model.js";
 import { renderToolExecution } from "../renderers/tool-execution.js";
 import { isChangeOrCheckCall } from "../renderers/tool-fold.js";
-import { toolRowTitle } from "../renderers/tool-subline.js";
+import { settledStatus, toolRowTitle } from "../renderers/tool-subline.js";
 import { renderWorkerEntryLines } from "../renderers/worker-entry.js";
 import { GLYPH } from "../theme/index.js";
 import { transcriptDetail } from "../transcript-detail.js";
@@ -47,7 +47,7 @@ export function collectInspectionArtifacts(scope: ChatPanelScope): ViewArtifact[
 		at: number,
 		lines: () => string[],
 		render?: (width: number) => string[],
-		extra: Partial<Pick<ViewArtifact, "toolName" | "searchText" | "category">> = {},
+		extra: Partial<Pick<ViewArtifact, "toolName" | "searchText" | "category" | "tone">> = {},
 	) => {
 		const index = artifacts.length;
 		const timestamp = Math.max(at, previousAt + 1);
@@ -60,6 +60,7 @@ export function collectInspectionArtifacts(scope: ChatPanelScope): ViewArtifact[
 			timestamp,
 			searchText: [clean, ...(extra.searchText ?? []).map((value) => redactSecretString(sanitizeCallTargetText(value)))],
 			...(extra.toolName !== undefined ? { toolName: extra.toolName } : {}),
+			...(extra.tone !== undefined ? { tone: extra.tone } : {}),
 			load: async () => ({
 				format: "text",
 				lines: lines().map(redactInspectionRow),
@@ -106,6 +107,9 @@ export function collectInspectionArtifacts(scope: ChatPanelScope): ViewArtifact[
 							toolName: seg.name,
 							searchText: [seg.name, seg.id],
 							...(isChangeOrCheckCall(row) ? { category: "changes" as const } : {}),
+							// The title is the row without its outcome tail, so a failed call wears the list's own mark: without
+							// it a failed read listed like a good one and was found only by opening entries one at a time.
+							...(seg.finished && settledStatus(finishedCall(seg)) === "error" ? { tone: "error" as const } : {}),
 						},
 					);
 				}

@@ -31,11 +31,11 @@ import { ConnectionsService } from "./services/connections-cli.js";
 import { EventHub } from "./services/event-hub.js";
 import { EvidenceService } from "./services/evidence.js";
 import { FleetService } from "./services/fleet.js";
+import { HostAttachments } from "./services/host-attach.js";
+import { HostsService } from "./services/hosts.js";
 import { HubService } from "./services/hub.js";
 import { IdleExit } from "./services/idle-exit.js";
 import { lifecycleLog } from "./services/log.js";
-import { NodeAttachments } from "./services/node-attach.js";
-import { NodesService } from "./services/nodes.js";
 import { OperationRegistry } from "./services/operations.js";
 import { ProblemReportsService } from "./services/problem-reports.js";
 import { ProgramsService } from "./services/programs.js";
@@ -247,9 +247,9 @@ export async function main(args = process.argv.slice(2)) {
 		throw error;
 	}
 	let origin = `http://127.0.0.1:${port}`;
-	const attachments = new NodeAttachments({
+	const attachments = new HostAttachments({
 		// The registry is user-level; the state directory is a canonical cwd the CLI runner accepts.
-		endpoints: async () => reads.call("nodes.endpoints", { cwd: await realpath(stateRoot) }, { deadlineMs: 65_000 }),
+		endpoints: async () => reads.call("hosts.endpoints", { cwd: await realpath(stateRoot) }, { deadlineMs: 65_000 }),
 		local: () => ({ pancode: getVersionInfo().pancode, build: runningBuildId }),
 		hub,
 		env,
@@ -268,7 +268,7 @@ export async function main(args = process.argv.slice(2)) {
 		settings: settingsService,
 		setup,
 		fleet: new FleetService(reads),
-		machines: new NodesService(reads, ops, workspaces, operations, attachments),
+		machines: new HostsService(reads, ops, workspaces, operations, attachments),
 		attachments,
 		system: new SystemService(reads, workspaces, ops),
 		hubService: new HubService(reads, cli, workspaces, ops),

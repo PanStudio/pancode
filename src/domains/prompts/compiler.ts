@@ -60,13 +60,12 @@ interface CapabilityMapEntry {
 }
 
 export interface SessionPromptInputs {
-	/** Fleet guidance is useful only when the operator configured SSH nodes. */
-	hasFleetNodes?: boolean;
+	/** Fleet guidance is useful only when the operator configured SSH hosts. */
+	hasFleetHosts?: boolean;
 	/** Descriptive view of host-enforced scope; never a source of authorization. */
 	turnConstraints?: TurnConstraints;
 	/** Ready, model-visible skills. Undefined means the inventory is unknown. */
 	readySkillCount?: number;
-	demo?: boolean;
 	/** The session renders in the terminal UI, not ACP, the GUI or a headless run. */
 	terminal?: boolean;
 	provider?: string | null;
@@ -687,7 +686,6 @@ function sessionFacts(inputs: SessionPromptInputs, autonomyLevel: string): Sessi
 		capabilities: new Set(reach ? [...candidates].filter(reach.mapped) : []),
 		sandbox: inputs.sandbox === true,
 		autonomy: sessionAutonomyCondition(autonomyLevel, inputs.yoloConfinement),
-		demo: inputs.demo === true,
 		terminal: inputs.terminal === true,
 		peers: inputs.peers === true,
 	};
@@ -704,7 +702,6 @@ function workerFacts(inputs: WorkerPromptInputs): SessionFacts {
 		capabilities: new Set(canonicalWorkerTools(inputs)),
 		sandbox: inputs.sandbox === true,
 		autonomy: inputs.permit?.allowance.executeAutonomy === "yolo" ? "yolo" : "default",
-		demo: false,
 		terminal: false,
 		peers: false,
 	};
@@ -1397,7 +1394,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 		["harness-awareness", harnessAwareness],
 		[
 			"delegation",
-			[delegation?.body, delegation && session.hasFleetNodes ? picker.pick("operating.fleet")?.body : undefined]
+			[delegation?.body, delegation && session.hasFleetHosts ? picker.pick("operating.fleet")?.body : undefined]
 				.filter(Boolean)
 				.join("\n\n"),
 		],

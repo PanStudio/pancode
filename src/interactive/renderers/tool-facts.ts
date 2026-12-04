@@ -115,6 +115,16 @@ const SKILL_ACTIVATION_WORDS: Readonly<Record<string, string>> = {
  * free text except a failed command's exit status, which the main agent's
  * error path delivers as text alone.
  */
+/** The task board's count as a task call's result states it: `1/8 done`, with the blocked count when there is one. */
+export function boardCountFact(details: Record<string, unknown> | null): string | null {
+	const counts = isRecord(details?.counts) ? details.counts : null;
+	const completed = numberField(counts, "completed");
+	const total = numberField(counts, "total");
+	if (completed === null || total === null) return null;
+	const blocked = numberField(counts, "blocked") ?? 0;
+	return `${completed}/${total} done${blocked > 0 ? `${SEP}${blocked} blocked` : ""}`;
+}
+
 function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, provenance = true): string[] {
 	const skill = skillLoadFacts(finished);
 	if (skill !== null) {
@@ -186,13 +196,8 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 				if (recovered > 0) parts.push(`${recovered} recovered after a failed attempt`);
 				break;
 			}
-			const counts = isRecord(details?.counts) ? details.counts : null;
-			const completed = numberField(counts, "completed");
-			const total = numberField(counts, "total");
-			if (completed !== null && total !== null) {
-				const blocked = numberField(counts, "blocked") ?? 0;
-				parts.push(`${completed}/${total} done${blocked > 0 ? `${SEP}${blocked} blocked` : ""}`);
-			}
+			const board = boardCountFact(details);
+			if (board !== null) parts.push(board);
 			break;
 		}
 		case "interaction":

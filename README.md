@@ -82,8 +82,8 @@ Start PanCode in a project. The first launch connects a model: it offers what
 it found on this machine (environment keys, stored logins, installed vendor
 CLIs, or local model servers), or you pick an API key, a subscription, a model
 server or a setup file from your lab. From inside a session, ask
-`Take a 2-minute tour with Panos` for a read-only hands-on tour of your
-workspace.
+`Show me around PanCode` and PanCode walks you through what you want to see
+([Show me around](docs/guide/show-me-around.md)).
 
 ```bash
 cd /path/to/your/project
@@ -115,7 +115,7 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   runtime, settings and sessions, with background login services and native
   launchers on Linux, macOS (`~/Applications/PanCode.app`) and Windows. [Commands and modes](docs/guide/commands-and-modes.md) · [Desktop](docs/guide/gui.md)
 - **Panos and fleets of workers.** Panos dispatches bounded workers on this
-  machine or on SSH nodes you have verified, and `pancode fleet run` runs a
+  machine or on SSH hosts you have verified, and `pancode fleet run` runs a
   saved playbook as a fleet. [Fleet dispatch](docs/guide/fleet-dispatch.md)
 - **Routing across any provider.** `pancode configure` connects local servers,
   lab model routers, cloud API keys and subscriptions such as ChatGPT, Claude and

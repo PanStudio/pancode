@@ -55,7 +55,7 @@ import {
 import type { CompileSessionPromptInput, CompileWorkerPromptInput, PromptsContract } from "./contract.js";
 
 /**
- * Renders the worker fleet observations the prompt carries when fleet nodes are configured. The dispatch domain owns
+ * Renders the worker fleet observations the prompt carries when fleet hosts are configured. The dispatch domain owns
  * the fleet preflight records the observations read, so the composition root supplies it.
  */
 export type FleetInventoryRenderer = (
@@ -339,7 +339,7 @@ export function createPromptsBundle(
 		inputEpoch() {
 			const session = context.getContract("session")?.current();
 			const settings = config()?.get();
-			const inventory = settings?.fleet.nodes.length
+			const inventory = settings?.fleet.hosts.length
 				? options.fleetInventory(
 						settings,
 						context.getContract("scheduling"),
@@ -377,7 +377,7 @@ export function createPromptsBundle(
 			}
 			const sessionInputs = {
 				...input.sessionInputs,
-				hasFleetNodes: (settings?.fleet.nodes.length ?? 0) > 0,
+				hasFleetHosts: (settings?.fleet.hosts.length ?? 0) > 0,
 				...(options.noSkills === true ? { skillDiscoveryEnabled: false } : {}),
 				...(contextFiles.length > 0 ? { contextFiles } : {}),
 				...(readyPeerLines(sources.catalogs, input.sessionInputs).length > 0 ? { peers: true } : {}),
@@ -389,7 +389,7 @@ export function createPromptsBundle(
 				sessionInputs,
 				additionalFragments: [
 					...sources.workspaceRoot,
-					...(sessionInputs.hasFleetNodes && sessionInputs.toolNames?.includes("dispatch")
+					...(sessionInputs.hasFleetHosts && sessionInputs.toolNames?.includes("dispatch")
 						? (() => {
 								const body = options.fleetInventory(settings, context.getContract("scheduling"), cwd, input.sessionId);
 								return [{ id: "context.fleet", relPath: "inline/fleet", body, contentHash: sha256Hex(body), dynamic: true }];

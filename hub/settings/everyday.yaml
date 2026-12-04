@@ -137,7 +137,6 @@ settings:
       enabled: true
   interface:
     exitSummary: 'on'
-    demo: true
     terminalProgress: false
     outputDetail: standard
     mode: regular

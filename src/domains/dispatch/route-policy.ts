@@ -359,7 +359,7 @@ export function forecastRoute(input: {
 
 /** One candidate route's forecast on a plan card; `executed` marks the route the task runs on. */
 export interface RouteCandidateForecast {
-	/** `agent connection/model@node`. */
+	/** `agent connection/model@host`. */
 	route: string;
 	executed: boolean;
 	forecast: RouteForecast;

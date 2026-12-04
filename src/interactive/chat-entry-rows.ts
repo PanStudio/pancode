@@ -77,7 +77,7 @@ import {
 } from "./renderers/provider-error.js";
 import { renderRetryStatus } from "./renderers/retry-status.js";
 import { renderSkillSuggestionRow } from "./renderers/skill-rows.js";
-import { hasToolBody, renderFoldedGroup } from "./renderers/tool-fold.js";
+import { hasToolBody, isTaskFold, renderFoldedGroup } from "./renderers/tool-fold.js";
 import type { WorkerEntryRenderOptions } from "./renderers/worker-entry.js";
 import { renderWorkerEntryLines } from "./renderers/worker-entry.js";
 import { UNMEASURED_REASONING } from "./status/index.js";
@@ -748,7 +748,11 @@ export function renderEntryLines(
 			// thinking model reasons before nearly every call, so the fold spans
 			// that reasoning, and the reasoning inside the fold joins the marker
 			// ahead of it rather than splitting the run into one-call folds.
-			const family = !detail.evidence && !unboundedToolBodies ? foldFamily(seg) : null;
+			// A run of task-board calls of one action also folds in Standard, where it is housekeeping between answers;
+			// Detailed keeps each call and its note.
+			const settled = unboundedToolBodies ? null : foldFamily(seg);
+			const taskRun = settled !== null && isTaskFold(settled);
+			const family = settled === null || (taskRun ? detail.provenance : detail.evidence) ? null : settled;
 			const grouped: ToolSegment[] = [seg];
 			let end = segIndex;
 			let absorbed = "";
@@ -768,7 +772,8 @@ export function renderEntryLines(
 					between = "";
 				}
 			}
-			if (family) {
+			// One task call is its own row with its note; only a run of them folds.
+			if (family && !(taskRun && grouped.length < 2)) {
 				reasoning = joinReasoning(reasoning, absorbed);
 				flushReasoning("action");
 				let revisions = 0;

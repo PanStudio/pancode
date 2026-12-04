@@ -62,7 +62,7 @@ function collective(overrides: Partial<ScopedCollective> = {}): ScopedCollective
 					agent: "architect",
 					role: "worker",
 					run: "run-1",
-					node: "local",
+					host: "local",
 					route: { connection: "anthropic", model: "claude-sonnet" },
 					capabilities: {
 						hostFacts: true,

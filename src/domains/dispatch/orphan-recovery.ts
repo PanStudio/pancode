@@ -23,7 +23,7 @@ import type { RunEnvelope, RunOutcome, RunStatus } from "./types.js";
 
 export interface RemoteOrphanTarget {
 	runId: string;
-	nodeId: string;
+	hostId: string;
 	pid: number;
 	processGroupId: number | null;
 }
@@ -85,7 +85,7 @@ export function sealRowFromSettledRun(ledger: RunRegistry, runId: string, stateD
 /**
  * The last instant the owner host saw the worker alive in the run's journal: its newest display row, stamped on the
  * host's own clock like the row's heartbeat. The ledger keeps only a lifecycle-time heartbeat (FL-24), and a worker's
- * own records carry the worker's clock, which on a fleet node is not the host's.
+ * own records carry the worker's clock, which on a fleet host is not the host's.
  */
 function lastJournaledAt(records: readonly TelemetryRecord[]): number {
 	let last = Number.NaN;
@@ -149,8 +149,8 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			continue;
 		}
 		const detail =
-			row.node?.kind === "ssh"
-				? `abandoned: orchestrator exited while remote worker on node '${row.node.id}' was running`
+			row.host?.kind === "ssh"
+				? `abandoned: orchestrator exited while remote worker on host '${row.host.id}' was running`
 				: "abandoned: orchestrator exited before the run finalized";
 		let records: readonly TelemetryRecord[] = [];
 		try {
@@ -168,10 +168,10 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			Number.isFinite(journalSeenAt) && !(journalSeenAt <= rowSeenAt)
 				? new Date(journalSeenAt).toISOString()
 				: (row.heartbeatAt ?? row.startedAt);
-		if (row.node?.kind === "ssh" && row.remotePid != null) {
+		if (row.host?.kind === "ssh" && row.remotePid != null) {
 			remoteOrphans.push({
 				runId: row.id,
-				nodeId: row.node.id,
+				hostId: row.host.id,
 				pid: row.remotePid,
 				processGroupId: row.remoteProcessGroupId ?? null,
 			});

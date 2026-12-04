@@ -346,7 +346,7 @@ describe("Hoare contract honesty", () => {
 			terminalCycle: false,
 			subjects: [],
 			decider: { runId: "review", digest: null },
-			correlation: { agent: false, connection: false, modelFamily: false, runtime: true, node: true, independent: true },
+			correlation: { agent: false, connection: false, modelFamily: false, runtime: true, host: true, independent: true },
 			output,
 			reviewer: { obligationUnmet: false },
 		});
@@ -370,7 +370,7 @@ describe("Hoare contract honesty", () => {
 			terminalCycle: true,
 			subjects: [],
 			decider: { runId: "review", digest: null },
-			correlation: { agent: false, connection: false, modelFamily: false, runtime: true, node: true, independent: true },
+			correlation: { agent: false, connection: false, modelFamily: false, runtime: true, host: true, independent: true },
 			output,
 			reviewer: { obligationUnmet: false },
 		});

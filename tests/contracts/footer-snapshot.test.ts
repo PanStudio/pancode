@@ -96,21 +96,16 @@ test("footer hydration reads time and notices once per snapshot", () => {
 	}
 });
 
-test("minimal and demo-off footers suppress teaching without hiding immediate controls or safety mode", () => {
+test("compact and standard footers keep immediate controls and safety mode at the tier's height", () => {
 	const state = footerState();
 	state.dispatchRows = [];
 	state.session.activeSkills = [];
 	state.notices = [];
 	state.keyContext = "idle";
-	state.demoHint = "learn a shortcut";
 	for (const autonomy of ["default", "yolo"]) {
 		state.session.autonomy = autonomy;
-		for (const [style, demo] of [
-			["compact", true],
-			["standard", false],
-		] as const) {
+		for (const style of ["compact", "standard"] as const) {
 			state.outputStyle = style;
-			state.demo = demo;
 			for (const width of [40, 80, 120, 200]) {
 				const lines = renderCompactDashboard(state, width);
 				const text = lines.map(stripTerminalSequences).join("\n");
@@ -250,7 +245,6 @@ test("footer, queue and action hints spell live keybindings consistently", () =>
 		strictEqual(manager.actionLabel("pancode.autonomy.toggle"), "Alt+G Y");
 		match(footerKeyHint(0, false, Number.POSITIVE_INFINITY, "idle") ?? "", /Ctrl\+M model\b/u);
 		const state = footerState();
-		state.demo = false;
 		state.session.leaderArmed = true;
 		const queue = createFollowUpQueuePanel({
 			getNavigateKey: () => manager.actionLabel("pancode.queue.open"),

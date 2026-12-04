@@ -61,7 +61,7 @@ export interface AdmissionVerdict {
 export interface CapacityAdmissionController {
 	admit(input: {
 		assignmentId: string;
-		nodeId: string;
+		hostId: string;
 		endpointKey?: string;
 		deadlineAt?: number;
 		priority?: number;
@@ -202,7 +202,7 @@ export function foregroundEndpointBlock(input: {
 
 function describeAdmissionFailure(input: {
 	state: "canceled" | "timed_out";
-	nodeId: string;
+	hostId: string;
 	endpointKey?: string;
 	waitedMs: number;
 	overdueAtQueueMs: number;
@@ -210,7 +210,7 @@ function describeAdmissionFailure(input: {
 	limits: CapacityLimits;
 	usage: {
 		global: number;
-		nodes: Readonly<Record<string, number>>;
+		hosts: Readonly<Record<string, number>>;
 		endpoints: Readonly<Record<string, number>>;
 		endpointHolders?: Readonly<Record<string, EndpointCapacityHolders>>;
 	};
@@ -233,12 +233,12 @@ function describeAdmissionFailure(input: {
 			].join("");
 		}
 	}
-	const nodeLimit = input.limits.nodes[input.nodeId];
-	const nodeActive = input.usage.nodes[input.nodeId] ?? 0;
+	const hostLimit = input.limits.hosts[input.hostId];
+	const hostActive = input.usage.hosts[input.hostId] ?? 0;
 	const where =
-		nodeLimit === undefined
+		hostLimit === undefined
 			? `${input.usage.global}/${input.limits.global} worker slots in use`
-			: `${nodeActive}/${nodeLimit} worker slots in use on '${input.nodeId}', ${input.usage.global}/${input.limits.global} globally`;
+			: `${hostActive}/${hostLimit} worker slots in use on '${input.hostId}', ${input.usage.global}/${input.limits.global} globally`;
 	const queued = input.queueDepth > 0 ? `, ${input.queueDepth} more queued` : "";
 	// A request whose deadline expired before it was queued never waited on
 	// capacity, and saying it did sends the reader to the wrong place. A live
@@ -280,7 +280,7 @@ function describeUnobservedTimeout(input: { waitedMs: number; overdueAtQueueMs: 
 
 type AdmissionUsage = {
 	global: number;
-	nodes: Readonly<Record<string, number>>;
+	hosts: Readonly<Record<string, number>>;
 	endpoints: Readonly<Record<string, number>>;
 	endpointHolders?: Readonly<Record<string, EndpointCapacityHolders>>;
 };
@@ -307,7 +307,7 @@ function acquireAdmittedLeaseUnsafe(
 				ownerId: input.reservation.ownerId,
 				memberId: input.reservation.memberId,
 				assignmentId: input.assignmentId,
-				nodeId: input.nodeId,
+				hostId: input.hostId,
 				...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
 				limits,
 				nowMs,
@@ -315,7 +315,7 @@ function acquireAdmittedLeaseUnsafe(
 			})
 		: acquireCapacityLeaseUnsafe({
 				assignmentId: input.assignmentId,
-				nodeId: input.nodeId,
+				hostId: input.hostId,
 				...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
 				limits,
 				nowMs,
@@ -439,7 +439,7 @@ export function createCapacityAdmissionController(options: {
 	/**
 	 * Leases whose durable release failed. A sibling never reclaims a lease whose
 	 * owner is alive with a matching birth token, whatever its expiry, so an
-	 * unretried failure would hold a global, node and endpoint slot for this
+	 * unretried failure would hold a global, host and endpoint slot for this
 	 * process's lifetime and show other processes a phantom holder (#428).
 	 */
 	const pendingReleases = new Set<string>();
@@ -773,7 +773,7 @@ export function createCapacityAdmissionController(options: {
 							? describeUnobservedTimeout({ waitedMs, overdueAtQueueMs })
 							: describeAdmissionFailure({
 									state: outcome.state,
-									nodeId: input.nodeId,
+									hostId: input.hostId,
 									...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
 									waitedMs,
 									overdueAtQueueMs,

@@ -267,7 +267,7 @@
 				"work a PanCode lane brief or spec"
 			],
 			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-dev",
-			"version": "0.7.8",
+			"version": "0.7.9",
 			"audit": "pass",
 			"category": "meta"
 		},
@@ -282,24 +282,6 @@
 			],
 			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-test",
 			"version": "0.5.5",
-			"audit": "pass",
-			"category": "meta"
-		},
-		{
-			"name": "pancode-tour",
-			"description": "Runs a hands-on interactive tour of PanCode in the operator's workspace: workspace inspection, a read-only parallel scout dispatch, /view and /rewind, a configure_pancode preview, and how bundled specialist packs are suggested and installed.",
-			"triggers": [
-				"take a 2-minute tour with panos",
-				"take a tour of pancode",
-				"give me a tour of pancode",
-				"show me what pancode can do",
-				"teach me how to use pancode",
-				"learn pancode",
-				"pancode tour",
-				"set up pancode"
-			],
-			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-tour",
-			"version": "0.1.1",
 			"audit": "pass",
 			"category": "meta"
 		},

@@ -21,7 +21,7 @@ import type { MuxContract } from "../domains/panes/index.js";
 import type { PanesBoardController, PanesOperations, PanesWatchController } from "../domains/panes/operations.js";
 import type { ProvidersContract, ThinkingLevel } from "../domains/providers/index.js";
 import type { AutonomyReport } from "../domains/safety/autonomy-window.js";
-import type { FleetNodeSnapshot } from "../domains/scheduling/cluster.js";
+import type { FleetHostSnapshot } from "../domains/scheduling/cluster.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { SessionContract, SessionEntry, TaskBoardSnapshot } from "../domains/session/index.js";
@@ -186,8 +186,8 @@ export interface InteractiveDeps {
 	 * first-available entry.
 	 */
 	getSettings?: () => Readonly<PancodeSettings>;
-	/** Live fleet node snapshots for the /fleet nodes view and node-pin editor. */
-	getFleetNodes?: () => ReadonlyArray<FleetNodeSnapshot>;
+	/** Live fleet host snapshots for Settings > Workers > Hosts and the host-pin editor. */
+	getFleetHosts?: () => ReadonlyArray<FleetHostSnapshot>;
 	/** Live dispatch breaker state per route for the Settings → Connections rows. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
 	/** Optional resolver for the active session id used as the cost overlay title suffix. */

@@ -2,11 +2,11 @@
 
 PanCode can hand a bounded piece of work to a worker agent, run several workers
 side by side, and run a saved playbook of steps as a fleet. Workers run on this
-machine or on SSH nodes you have verified. This guide covers how to dispatch
+machine or on SSH hosts you have verified. This guide covers how to dispatch
 workers, how to write and run playbooks, and how to inspect, cancel and land
 what they produce.
 
-Registering a remote node keeps unpinned work local. An explicit pin, session
+Registering a remote host keeps unpinned work local. An explicit pin, session
 choice or standing preference selects remote execution through the same
 admission, worker authority, verification and run record paths.
 
@@ -31,13 +31,13 @@ returns a result with a sealed run record. No fleet setup is needed.
 
 Workers use `fleet.default`, the Workers area of `/settings`; each runs in its
 own sandbox ([Workers at each level](../architecture/safety-model.md#workers-at-each-level)).
-To run them on another machine, see [Node setup](#node-setup).
+To run them on another machine, see [Host setup](#host-setup).
 
 ## Start here
 
 | If you want to | Go to |
 | --- | --- |
-| Add machines to the fleet | [Node setup](#node-setup), then [Doctor preflight](#doctor-preflight) |
+| Add machines to the fleet | [Host setup](#host-setup), then [Doctor preflight](#doctor-preflight) |
 | Understand how work is placed and admitted | [Placement and process-safe admission](#placement-and-process-safe-admission) |
 | Choose which connection and model a worker uses | [Worker routing](#worker-routing-profiles-agent-bindings-and-per-call-pins) |
 | Choose a review, compete, or council shape | [Topologies](#topologies) |
@@ -68,23 +68,23 @@ final reply claims a worker or Scout result and no dispatch ran in the turn.
 
 Design decisions that shape everything else:
 
-- Per-node inference connections, no central proxy. Connection URLs resolve on the
-  node the worker runs on, so `localhost` in a worker's connection means that
-  node's own inference server. The orchestrator-resolved API key rides the
+- Per-host inference connections, no central proxy. Connection URLs resolve on the
+  host the worker runs on, so `localhost` in a worker's connection means that
+  host's own inference server. The orchestrator-resolved API key rides the
   WorkerSpec.
 - Verified project files. The project uses the same absolute path on every
-  node. PanCode proves shared storage through a file challenge, or verifies
+  host. PanCode proves shared storage through a file challenge, or verifies
   independent clean Git checkouts with the same HEAD and root history.
   Independent-checkout edits return through isolated task branches over SSH.
   There is no arbitrary repository sync, dataset staging or path mapping.
 - Deterministic placement and measured routing. Exact pins remain exact.
-  Unpinned placement stays local until an operator preference selects a node;
+  Unpinned placement stays local until an operator preference selects a host;
   the cross-process lease state is the final capacity authority. Route quality
   can be activated only for named roles and postures after exact-tuple readiness,
   and hard constraints always eliminate before any score.
 - Environment whitelist. The SSH command carries an explicit environment
   (`AI_AGENT=pancode`, `PANCODE_WORKER_PGID=$$`, and any configured `PANCODE_WORKER_LABELS`);
-  the orchestrator's `process.env` never crosses the wire. Node residency is
+  the orchestrator's `process.env` never crosses the wire. Host residency is
   projected into the connection lifecycle carried by the WorkerSpec.
   `PANCODE_WORKER_PGID` names the remote process group so an abort escalates
   against the whole group rather than one process.
@@ -217,7 +217,7 @@ fleet:
       connection: big-box
       model: qwen3-coder-next
       thinkingLevel: high
-      node: node-a               # optional placement pin, `local` or a fleet.nodes id
+      host: host-a               # optional placement pin, `local` or a fleet.hosts id
   agentProfiles:                 # agent id to profile name; `auto` is reserved
     verifier: review
   rosters:                       # council rosters, 2 to 5 members each
@@ -253,102 +253,102 @@ those routes; headless and at `yolo` it only proposes them. It does not accept
 `fleet.adaptiveRouting` ([routing-settings.ts](../../src/domains/safety/routing-settings.ts)).
 
 A one-off connection or model is never a settings edit. The coordinator pins it with
-the compact dispatch schema's `connection` and `model` fields, and may add `node`
+the compact dispatch schema's `connection` and `model` fields, and may add `host`
 ([dispatch-schema.ts](../../src/tools/dispatch-schema.ts)); the rule is prompt guidance in
 [coordinator.md](../../src/domains/prompts/fragments/operating/coordinator.md), and the confirmation rails above are what enforce
-the settings side. Any connection, model or node pin makes the call's routing posture
+the settings side. Any connection, model or host pin makes the call's routing posture
 `manual` and its failover `none` (see
 [Assignments, attempts, and failover](#assignments-attempts-and-failover)).
 
-## Node setup
+## Host setup
 
-A fleet node is a machine where a worker process runs. It is separate from an
-inference connection: a local worker using a remote model still records `node: local`.
-The implicit `local` node always exists and is never declared in `fleet.nodes`.
+A fleet host is a machine where a worker process runs. It is separate from an
+inference connection: a local worker using a remote model still records `host: local`.
+The implicit `local` host always exists and is never declared in `fleet.hosts`.
 
 Start from the project root with noninteractive SSH access. One command adds
-the node, installs this exact client build when the node lacks it, and records
+the host, installs this exact client build when the host lacks it, and records
 the preflight that admits it:
 
 ```sh
-pancode fleet nodes setup node-a --host node-a      # add, probe, preview any install
-pancode fleet nodes setup node-a --yes              # install if needed, then record
-pancode fleet nodes setup --all --yes               # every registered node, after a rebuild
+pancode fleet hosts setup host-a --host host-a      # add, probe, preview any install
+pancode fleet hosts setup host-a --yes              # install if needed, then record
+pancode fleet hosts setup --all --yes               # every registered host, after a rebuild
 ```
 
-Setup accepts the `add` flags below when it adds a node. Without `--yes` it
-stops at the installation preview, so it writes nothing on the node. A node
-that already runs this build is only probed and re-recorded. An unreachable node
+Setup accepts the `add` flags below when it adds a host. Without `--yes` it
+stops at the installation preview, so it writes nothing on the host. A host
+that already runs this build is only probed and re-recorded. An unreachable host
 gets guidance: setup needs key-based SSH and a host key already in
 `known_hosts`. Setup installs only when the worker entry is the default
 `pancode worker` or an install setup made; a custom entry is reported and
-left alone. To register a node without probing it:
+left alone. To register a host without probing it:
 
 ```sh
-pancode fleet nodes add node-a --host node-a --max-workers 1
-pancode fleet nodes list
+pancode fleet hosts add host-a --host host-a --max-workers 1
+pancode fleet hosts list
 ```
 
 `--host` accepts an existing SSH alias, hostname or address. A host may not
 start with `-` or contain whitespace. User, port and identity default to your SSH
 configuration; `--user`, `--port` (1 to 65535) and `--identity-file` override
 them. `--labels cpu,build` supplies declared labels, not observed hardware.
-`--max-workers` takes a positive integer. A node id starts with a letter or
+`--max-workers` takes a positive integer. A host id starts with a letter or
 number, continues with letters, numbers, underscores or hyphens, and holds at
 most 64 characters; `local` is reserved. Registration starts at **not checked**
-and does not change placement. `--test` probes the node right after adding it, and
+and does not change placement. `--test` probes the host right after adding it, and
 `--record` also records that check. CLI and Settings additions default to one slot
-and `residency: observe`. A hand-written `fleet.nodes` entry that omits
+and `residency: observe`. A hand-written `fleet.hosts` entry that omits
 `maxWorkers` gets two slots.
 
 The equivalent user settings are:
 
 ```yaml
 fleet:
-  defaultNode: null             # no standing preference; unpinned work stays local
-  nodes:
-    - id: node-a
-      host: node-a              # existing SSH alias, hostname or address
+  defaultHost: null             # no standing preference; unpinned work stays local
+  hosts:
+    - id: host-a
+      host: host-a              # existing SSH alias, hostname or address
       user: me                  # optional; defaults to SSH config
       port: 22                  # optional
       identityFile: ~/.ssh/id_fleet   # optional
       labels: [cpu, build]      # declarations, distinct from resource observations
-      maxWorkers: 1             # per-node cap; a YAML entry that omits it gets 2
+      maxWorkers: 1             # per-host cap; a YAML entry that omits it gets 2
       residency: observe        # default; manage requires an explicit opt-in
-      allowUnsandboxed: false   # default; true admits native workers when the node has no OS sandbox
+      allowUnsandboxed: false   # default; true admits native workers when the host has no OS sandbox
 ```
 
 `/settings workers` opens **Settings → Workers**; the slash command `/fleet` opens the
-Fleet Runs board instead. **Add SSH node** asks for a name and host, then offers a
+Fleet Runs board instead. **Add SSH host** asks for a name and SSH address, then offers a
 test or installation preview. **Discover with Tailscale** offers peer endpoints.
 Each SSH row opens check evidence and timestamps plus **Test**, **Preview exact
-client installation** and **Remove this node**. Tests record project readiness;
-installs show the remote changes before confirmation. The screen manages nodes
+client installation** and **Remove this host**. Tests record project readiness;
+installs show the remote changes before confirmation. The screen manages hosts
 saved in the global settings only. Removal affects saved configuration and leaves
-remote files in place. `pancode fleet nodes remove node-a` does the same;
+remote files in place. `pancode fleet hosts remove host-a` does the same;
 profile pins or a standing preference must be cleared first.
 
-The desktop app ([gui.md](gui.md#switching-machines)) lists the same SSH nodes on its **Machines** page
-and in a sidebar machine switcher. Opening a node starts that node's own desktop app over
+The desktop app ([gui.md](gui.md#switching-machines)) lists the same SSH hosts on its **Hosts** page
+and in a sidebar machine switcher. Opening a host starts that host's own desktop app over
 SSH (`pancode gui --foreground --port 0 --no-open --idle-exit <ms> --token-stdin`,
 with a fresh token on stdin), forwards a loopback port to it, and serves it under
 `/m/<id>/` in the same window, so the app on this machine stays the one the browser
-talks to. The node must run the same PanCode version as the app, and the same build when
-both sides report one; a mismatch names `pancode fleet nodes install <id> --yes`. The node's app exits
+talks to. The host must run the same PanCode version as the app, and the same build when
+both sides report one; a mismatch names `pancode fleet hosts install <id> --yes`. The host's app exits
 after 10 idle minutes. A broken channel reconnects with backoff up to five times, and when the sixth
-consecutive connection fails the attachment stays failed until the node is opened
+consecutive connection fails the attachment stays failed until the host is opened
 again. Stopping the app stops every channel
-([machine-attach.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/services/machine-attach.ts),
+([host-attach.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/services/host-attach.ts),
 [ssh-model.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/ssh-model.ts)).
 
 ### Exact client installation
 
-The node needs Node.js >=22.19 and npm on its noninteractive SSH PATH. PanCode can
+The host needs Node.js >=22.19 and npm on its noninteractive SSH PATH. PanCode can
 install the exact package this client runs at user level:
 
 ```sh
-pancode fleet nodes install node-a          # preview only
-pancode fleet nodes install node-a --yes    # execute the reviewed operation
+pancode fleet hosts install host-a          # preview only
+pancode fleet hosts install host-a --yes    # execute the reviewed operation
 ```
 
 The preview names the version, SHA-256, transfer size and private destination
@@ -357,21 +357,21 @@ client package, transfers it over SSH, checks the digest, installs npm
 dependencies without optional SDKs, verifies the PanCode version, then saves the
 worker entry. It uses no sudo, system packages, service changes or shell profile
 edits. Build a source checkout before packing it. Installation changes the
-connection identity, so record preflight again afterwards; `fleet nodes setup`
+connection identity, so record preflight again afterwards; `fleet hosts setup`
 does both. After saving the new entry, installation removes earlier install
 directories that are a week old and not among the newest three, because every
 rebuild of a `-dev` client installs a new one.
 
-The optional SDK components are installed separately. A run placed on a node
+The optional SDK components are installed separately. A run placed on a host
 that lacks the SDK its runtime needs fails once, without a retry, and names the
 command that adds it from this client:
 
 ```sh
-pancode fleet nodes programs install node-a claude-sdk         # preview only
-pancode fleet nodes programs install node-a copilot-sdk --yes  # execute
+pancode fleet hosts programs install host-a claude-sdk         # preview only
+pancode fleet hosts programs install host-a copilot-sdk --yes  # execute
 ```
 
-The node's own PanCode installs the SDK version it pins, at user level. The same
+The host's own PanCode installs the SDK version it pins, at user level. The same
 command accepts `asciinema`.
 
 For an independently managed install, the default invocation is
@@ -380,21 +380,21 @@ checked through `<base> --version`. Any other custom entry needs an explicit
 `pancodeVersionCommand`, because silence never proves compatibility. For example:
 
 ```sh
-pancode fleet nodes add custom --host custom-host \
+pancode fleet hosts add custom --host custom-host \
   --entry '/home/me/.local/bin/pancode worker' \
   --version-command '/home/me/.local/bin/pancode --version'
 ```
 
 The probe must report exactly the client's PanCode version. A `-dev` version
-names a moving tree, so the node must also run the same build: the same clean
+names a moving tree, so the host must also run the same build: the same clean
 commit, or the same `dist/build.json` id for a build from a dirty tree. The
-node reports its id through `pancode version --build`. A node too old to
+host reports its id through `pancode version --build`. A host too old to
 report one is compared by the commit in its version label. Project compilers,
 dependencies and datasets remain the operator's responsibility.
 
 ### LAN endpoints and optional Tailscale discovery
 
-Prefer a verified LAN endpoint when the client and node share a network. Use
+Prefer a verified LAN endpoint when the client and host share a network. Use
 Tailscale when it provides the reachable route, with an IP address or MagicDNS
 name as the configured SSH host. PanCode does not automatically switch endpoints.
 
@@ -402,25 +402,25 @@ Throughput differs by route, so check each candidate endpoint with your SSH
 configuration and record its preflight before relying on it.
 
 ```sh
-pancode fleet nodes discover [--json]
-pancode fleet nodes setup node-b --host node-b.example-tailnet.ts.net
+pancode fleet hosts discover [--json]
+pancode fleet hosts setup host-b --host host-b.example-tailnet.ts.net
 ```
 
 Discovery explicitly reads `tailscale status --json`; Tailscale is optional.
 It requires the daemon to report `Running`, and it shows MagicDNS names, IP
 addresses and reported peer state for at most 128 peers with four addresses each. The CLI lists
-candidates for you to select with `nodes setup` and marks a peer whose name,
-MagicDNS name or address is already a node's host as registered; the TUI
+candidates for you to select with `hosts setup` and marks a peer whose name,
+MagicDNS name or address is already a host's SSH address as registered; the TUI
 provides an endpoint picker. Discovery grants no SSH access, runtime compatibility or eligibility.
 An unavailable CLI or daemon produces guidance to sign in or add a host directly.
 
 ### Project arrangement
 
-Every node needs the project at the same absolute path as the client. Recorded
+Every host needs the project at the same absolute path as the client. Recorded
 verification distinguishes:
 
 - **Shared storage:** a transient file written on the client is read from the
-  node. The node probe only reads it. This can support non-Git projects and
+  host. The host probe only reads it. This can support non-Git projects and
   shared edits.
 - **Independent checkout:** both trees are clean, have identical Git HEAD and
   the same sorted root commits. Read-only work runs there; editing work requires
@@ -430,7 +430,7 @@ verification distinguishes:
 
 There is no automatic initial clone, path mapping or dataset staging. A shared
 mount with different paths is unsupported. After applying a returned change
-locally, deliberately update the node's original checkout to the next clean
+locally, deliberately update the host's original checkout to the next clean
 baseline before dispatching against it again.
 
 Read-only dispatch does not write a fresh shared-storage challenge. If matching
@@ -472,8 +472,8 @@ on the workstation, and treat the laptop as an SSH terminal client:
    `herdr session attach <name>`) to see the finished or still-running turn.
 
 From that workstation session you can still register additional machines as SSH
-fleet nodes (`fleet.nodes`) over LAN or Tailscale (use
-`pancode fleet nodes discover` to list Tailscale peers) to scale workers across
+fleet hosts (`fleet.hosts`) over LAN or Tailscale (use
+`pancode fleet hosts discover` to list Tailscale peers) to scale workers across
 machines.
 
 #### PanCode's private pane host over `ssh -tt`
@@ -517,28 +517,28 @@ workstation ([Panes and the Files Pane](panes-and-files.md)):
   `ServerAliveInterval=15` and `ServerAliveCountMax=3` automatically. If you run
   PanCode on the laptop and place workers on the workstation anyway, the
   heartbeat watchdog excludes host-suspend gaps where the monotonic clock counts
-  through sleep, and unrequested SSH link drops classify as `node-channel`
+  through sleep, and unrequested SSH link drops classify as `host-channel`
   failures with remote cleanup; for unattended work across long sleeps, run
   PanCode on the workstation.
 
 ## Doctor preflight
 
-A remote node needs a passing recorded check for the current project before
+A remote host needs a passing recorded check for the current project before
 admission. The connection probes observe batch-mode SSH, the exact PanCode version,
 the project path and writable state storage (or a writable existing ancestor).
-The probe reads the remote state directory from `XDG_STATE_HOME`, so per-node
+The probe reads the remote state directory from `XDG_STATE_HOME`, so per-host
 `PANCODE_*` directory overrides are unsupported. Project verification then
 proves shared storage or a matching clean checkout.
 
 ```sh
-pancode fleet nodes test node-a                 # observation only; exit 1 when a check fails
-pancode fleet nodes test node-a --record        # record this node for this project
-pancode fleet nodes list [--json]               # readiness and check age
+pancode fleet hosts test host-a                 # observation only; exit 1 when a check fails
+pancode fleet hosts test host-a --record        # record this host for this project
+pancode fleet hosts list [--json]               # readiness and check age
 pancode doctor                                 # inspect all setup
-pancode doctor --fix                           # local repairs and recorded node checks
+pancode doctor --fix                           # local repairs and recorded host checks
 ```
 
-Plain `doctor` and plain node tests do not create remote directories or update
+Plain `doctor` and plain host tests do not create remote directories or update
 local eligibility. Recording permits a transient client-side shared-storage
 challenge and stores the results in `fleet-preflight.json`. `doctor --fix` also
 performs its broader local repairs; run plain doctor first to review those.
@@ -551,46 +551,46 @@ root and client version, and for a `-dev` client the client build. Any
 connection change, different project, upgrade, rebuild or expired record
 requires a new passing recorded check.
 
-The probe also reads the node's machine id (`/etc/machine-id`, the dbus copy,
+The probe also reads the host's machine id (`/etc/machine-id`, the dbus copy,
 or the macOS platform UUID) and stores only a salted hash. A recorded check
-fails for a node whose machine another registered node already holds with a
+fails for a host whose machine another registered host already holds with a
 passing record, because two entries for one machine double its worker capacity.
-`fleet nodes setup` does not keep an entry it added for such a machine.
-A node that is the client's own machine passes with a note. Dispatch additionally
-rechecks project authority at launch. Failed nodes can remain doctor warnings
+`fleet hosts setup` does not keep an entry it added for such a machine.
+A host that is the client's own machine passes with a note. Dispatch additionally
+rechecks project authority at launch. Failed hosts can remain doctor warnings
 while local work stays usable.
 
-The check also records the node's OS sandbox from its own `pancode version --sandbox`:
+The check also records the host's OS sandbox from its own `pancode version --sandbox`:
 the backend a worker there starts, or why it has none, and whether bubblewrap there can
-isolate the network. `fleet nodes test` prints it as `sandbox=bwrap` or
-`sandbox=none (<reason>)`, and doctor warns about a node whose native workers would be
-refused. A native worker placed on the node is sealed with that answer, so its commands
-run under the node's sandbox. With `safety.sandbox` at `auto` or `required`, admission
-refuses a native worker on a node with no sandbox, naming the node, the reason and the
-fix; `allowUnsandboxed: true` on the node admits it under `auto` with its commands
+isolate the network. `fleet hosts test` prints it as `sandbox=bwrap` or
+`sandbox=none (<reason>)`, and doctor warns about a host whose native workers would be
+refused. A native worker placed on the host is sealed with that answer, so its commands
+run under the host's sandbox. With `safety.sandbox` at `auto` or `required`, admission
+refuses a native worker on a host with no sandbox, naming the host, the reason and the
+fix; `allowUnsandboxed: true` on the host admits it under `auto` with its commands
 unsandboxed, and `required` ignores the opt-in. The envelope reports host shell access
-and host networking for those unsandboxed commands. A node that has a backend but
+and host networking for those unsandboxed commands. A host that has a backend but
 cannot isolate the network can still sandbox workers granted network access. A verifier
 with an assurance level always requires isolation and its receipt records `required`.
 Hooks directories inside writable roots stay read-only whether the dispatcher's Git
-configuration names them or the node's does. If placement or the native worker's
-node sandbox record changes during admission, dispatch refuses launch
+configuration names them or the host's does. If placement or the native worker's
+host sandbox record changes during admission, dispatch refuses launch
 ([safety-model.md](../architecture/safety-model.md#worker-os-sandbox)).
 
 Connection facts stay separate: network reachability, access to a supported model
 listing, presence of the configured model and runtime support. Listing success
 proves access to that listing only; it does not prove a chat request, a resident
 model or general runtime compatibility. Unsupported probes retain **unknown**.
-Only connections pinned to the node are probed with credentials: the connections of
-profiles whose `node` names it, and the `fleet.default` connection when
-`fleet.defaultNode` names it. Other connections get an anonymous probe, which records
+Only connections pinned to the host are probed with credentials: the connections of
+profiles whose `host` names it, and the `fleet.default` connection when
+`fleet.defaultHost` names it. Other connections get an anonymous probe, which records
 listing access as `true` on a 2xx answer, `false` on 401 or 403, and **unknown**
 otherwise. Credentials travel through stdin for probes and are not stored in
 observation facts. Diagnostics read stored keys without refreshing OAuth. Resource
 facts are observations; declared labels never substitute for GPU or memory evidence.
 
 Fleet settings shows **not checked**, **ready for this project**,
-**needs attention**, or **offline** alongside live capacity. Opening a node
+**needs attention**, or **offline** alongside live capacity. Opening a host
 shows its recorded check time and age, project kind, version, resource facts,
 connection observations and any refusal reason. An offline channel and a failed or
 expired recorded check are distinct facts.
@@ -599,25 +599,25 @@ expired recorded check are distinct facts.
 
 Placement and admission are separate, deterministic authorities:
 
-1. Placement honors an explicit request node, then a profile pin, then the
-   session choice, then `fleet.defaultNode`, then local. Unknown, offline,
+1. Placement honors an explicit request host, then a profile pin, then the
+   session choice, then `fleet.defaultHost`, then local. Unknown, offline,
    stale-preflight or incompatible choices fail closed; they never silently
    fall back. Existing approved route envelopes remain authoritative.
-2. Registration alone never moves unpinned work. When a verified node suits
+2. Registration alone never moves unpinned work. When a verified host suits
    substantial authorized work and no preference or pin exists, PanCode asks once
-   with `ask_user`, offering local and suitable exact node ids with reasons.
+   with `ask_user`, offering local and suitable exact host ids with reasons.
    PanCode remembers the selection for that session. Headless runs never
    ask and use explicit pins or configured preferences.
 3. The capacity lease store decides under one cross-process state lock.
-   A stale placement preference cannot over-admit a node.
-4. If a pinned or selected node is momentarily full, the admission queue holds
+   A stale placement preference cannot over-admit a host.
+4. If a pinned or selected host is momentarily full, the admission queue holds
    the request in priority, then plan, then arrival order instead of silently
-   selecting another node. The queue holds at most 256 requests. A request with
+   selecting another host. The queue holds at most 256 requests. A request with
    no deadline waits until capacity frees or it is canceled; `routing.deadlineMs`
    or an assignment deadline gives it one.
 
 The durable admission state file (`dispatch-admission.json` under the state
-directory) owns global and per-node leases, heartbeats, reservation transfer, retry
+directory) owns global and per-host leases, heartbeats, reservation transfer, retry
 rebinding and the operator drain. Each member (a top-level run, or one fleet step
 with its retries) holds its own capacity lease keyed by its own control root rather
 than sharing the fleet root, so sibling fleet members each hold their own slot and
@@ -625,9 +625,9 @@ plan member and count against the plan peak. A parallel wave wider than free
 capacity queues its extra members until a slot opens, a lost lease stops only the
 member that held it, a loop repair consumes its own held reservation member, and a
 withheld merge card keeps its member's lease while a sibling is queued. A plan
-reserves its peak wave, and a retry rebinds the same member to its actual node and
+reserves its peak wave, and a retry rebinds the same member to its actual host and
 cost bound, so a retry never queues behind or outspends its own plan slot. Admission checks the global
-pool, the node and the connection's inference endpoint independently; a connection's
+pool, the host and the connection's inference endpoint independently; a connection's
 `maxConcurrentRequests` overrides the endpoint slot count PanCode discovers, and the
 orchestrator's own streaming turn holds one endpoint slot. Admission also refuses a route
 whose quota pool the provider has explicitly denied, with reason `provider-quota-denied`
@@ -639,9 +639,9 @@ refused route is not moved to another. The schema, locking protocol,
 lease and drain lifetimes, and owner-liveness rules are specified in
 [capacity-and-scheduling.md](../architecture/capacity-and-scheduling.md).
 
-When `fleet.nodes` is non-empty and dispatch is available, the operating prompt
+When `fleet.hosts` is non-empty and dispatch is available, the operating prompt
 carries a bounded fleet inventory: the placement preference, the configured local
-capacity, and up to eight SSH nodes with readiness, the `checkedAt` time, `maxWorkers`,
+capacity, and up to eight SSH hosts with readiness, the `checkedAt` time, `maxWorkers`,
 declared labels, observed CPU, memory and GPU facts, the project kind, and up to two
 connection observations, with unknown observations kept unknown. It holds no free-slot
 counts or ticking ages, so worker activity does not change the cached prompt.
@@ -649,12 +649,12 @@ Delegated peers are listed separately; their presence does not verify SSH
 hardware or project access. Inference routing remains a separate choice
 ([fleet-inventory.ts](../../src/domains/dispatch/fleet-inventory.ts)).
 
-Set a standing preference through **Settings → Workers → Standing worker node
-preference** (`/settings workers`), or set `fleet.defaultNode` to `local` or a
-configured node id. Leave it `null` to permit a once-per-session question when
-useful. Profile pins live at `fleet.profiles.<name>.node`, and an agent bound to
+Set a standing preference through **Settings → Workers → Standing worker host
+preference** (`/settings workers`), or set `fleet.defaultHost` to `local` or a
+configured host id. Leave it `null` to permit a once-per-session question when
+useful. Profile pins live at `fleet.profiles.<name>.host`, and an agent bound to
 that profile through `fleet.agentProfiles` inherits the pin. The compact dispatch
-surface accepts `node` on a singular request or an individual task. The placement
+surface accepts `host` on a singular request or an individual task. The placement
 question does not replace the dispatch plan approval.
 
 ### Worker limits and `fleet.concurrency: auto`
@@ -663,12 +663,12 @@ Each native worker response has a host deadline of `safety.limits.workerResponse
 
 Each dispatched run also has a wall clock, `fleet.limits.runTimeoutMs` (default 1,800,000 ms, 30 minutes). At 85% of it the worker's next round is its handback round (`WALL_HANDBACK_SHARE` in [handback.ts](../../src/domains/dispatch/handback.ts)). A run that reaches the limit is stopped by the host and seals `timed_out` with outcome code `worker_run_timeout`, which never retries; a stopped builder's result names the paths it changed. A recipe's `budget.timeoutMs` or the call's `timeout_ms` can only lower the wall clock, and the time a writer spends queued for the writer set counts against it ([Writer set](#writer-set)).
 
-`fleet.concurrency` sets the global worker pool and the implicit local node's
-limit. SSH nodes always use their own `maxWorkers`. A number means exactly that
+`fleet.concurrency` sets the global worker pool and the implicit local host's
+limit. SSH hosts always use their own `maxWorkers`. A number means exactly that
 many workers for both. The default is `auto`. An explicit value in
 `settings.yaml`, a number or `auto`, is kept as written.
 
-`auto` sizes the local node from the host it runs on. The limit is the smallest
+`auto` sizes the local host from the machine it runs on. The limit is the smallest
 of four inputs:
 
 | Input | Rule |
@@ -681,14 +681,14 @@ of four inputs:
 The 1 GiB per-worker estimate covers workers that run compilers, type checkers
 and test suites. The result never falls below one worker. Under `auto` the global
 pool is the cap, so a small orchestrator host never shrinks work placed on SSH
-nodes. Host facts are sampled at most every 30
+hosts. Host facts are sampled at most every 30
 seconds. Each sample records the host facts and active local worker count together.
 The sampler adds back the estimated memory of those workers, avoiding a capacity
 reduction caused solely by PanCode's own workers while still observing changes in
 host pressure. Calls inside the sampling interval reuse that same paired sample.
 
 When a plan asks for more local workers than `auto` allows, the refusal names the
-binding input and how to pin it, for example `reservation denied: node 'local'
+binding input and how to pin it, for example `reservation denied: host 'local'
 capacity exceeded (3/1): memory-bound at 1 from cgroup headroom; set
 fleet.concurrency to pin it`. A numeric setting or the cap adds no such note.
 
@@ -712,24 +712,24 @@ deadline, requesting PID, and request time.
 Use `pancode fleet admission open [--json]` to reopen admission early. Detailed drain mechanics are documented in [capacity-and-scheduling.md](../architecture/capacity-and-scheduling.md).
 
 With no fleet configured and nothing requested, placement resolves to the
-implicit local path and optional fleet-node provenance may remain absent.
+implicit local path and optional fleet-host provenance may remain absent.
 
 ## Failure semantics
 
 - Channel failures (a stalled heartbeat, a spawn failure, SSH exit 255) count
-  against the node; completing the protocol counts for it; operator cancels
+  against the host; completing the protocol counts for it; operator cancels
   are neutral.
-- Two consecutive channel failures classify the node offline in the
+- Two consecutive channel failures classify the host offline in the
   process-local registry, and a placement that names it fails closed until a run
-  completes over its channel again. Every other in-flight run on that node is reaped through the stall
+  completes over its channel again. Every other in-flight run on that host is reaped through the stall
   path and finalizes as `stalled` (retryable). Its bounded retry re-enters
-  placement with the failed node excluded, then follows the usual order: the
-  session choice or standing preference when that names another node, otherwise
-  local. When no eligible node remains the retry fails closed.
-- Every failover hop is recorded as a reroute (`fromNode`, `toNode`, reason)
+  placement with the failed host excluded, then follows the usual order: the
+  session choice or standing preference when that names another host, otherwise
+  local. When no eligible host remains the retry fails closed.
+- Every failover hop is recorded as a reroute (`fromHost`, `toHost`, reason)
   on the ledger row and the run's `RunResult`, so the placement lineage of a
   run is reconstructable from evidence alone.
-- An idle node is never auto-offlined by staleness; only consecutive channel
+- An idle host is never auto-offlined by staleness; only consecutive channel
   failures change the registry health to `offline`. Doctor preflight is a separate
   durable eligibility gate: a failed or stale record blocks placement without
   pretending it changed channel health.
@@ -848,7 +848,7 @@ task worktree (`worktree: true`) or run host verification checks (`intent.verifi
 | Sequential | `mode: "sequential"` | One at a time in request order. A timeout or abort stops the remaining tasks and reports `stopped after N/M task(s)`. |
 | Pipeline | `mode: "pipeline"` | Each step receives the previous step's output as data. The chain halts at the first failed step, or at a step whose conforming report records `quality=fail`, and reports how many later steps were skipped. |
 | Detached | `detach: true` | Parallel mode only. Return logical assignment ids and a batch id immediately; collect later. |
-| Review gate | `review: true` or `review: {reviewer?, max_cycles?, node?, connection?, model?}` | Builder, read-only reviewer verdict, bounded revise loop. The reviewer defaults to the builtin `reviewer`. |
+| Review gate | `review: true` or `review: {reviewer?, max_cycles?, host?, connection?, model?}` | Builder, read-only reviewer verdict, bounded revise loop. The reviewer defaults to the builtin `reviewer`. |
 | Compete | `mode: "compete", candidates: 2..4` | N candidates in scratch worktrees, read-only judge, winner applied or preserved. |
 | Council | `mode: "council", roster: "design"` | Two to five read-only members answer the same task, with optional vote or judge synthesis. An operator starts one with `/council [--roster <name>] [--rounds <n>] [--synthesis judge\|vote\|none] [--agent <id>] [--deadline <N\|Ns\|Nm>] <task>`; without `--roster` the roster named `default` is used. |
 | Agent automation | `agent: "auto"` or no `agent` | Classifies the task into a row of the [job table](#job-table-and-the-reviewer-recipe) and runs that row's recipe. That baseline is the agent that runs; the router's alternative stays shadow-only unless `fleet.adaptiveRouting.agentRoles` activates the pair. |
@@ -1211,7 +1211,7 @@ files there do not survive a reboot.
 
 Only the working tree moves. Git objects, the index, the branch, and the
 ownership claim stay with the repository. The setting applies to local placement
-only: when `fleet.nodes` is non-empty a run may be placed on another host, which
+only: when `fleet.hosts` is non-empty a run may be placed on another host, which
 reaches the worktree by the project-root path, so task worktrees stay on disk.
 Compete candidates always stay under the project root.
 
@@ -1264,13 +1264,13 @@ are left alone.
 ### Return edits from an independent checkout
 
 An editing native SSH dispatch on an independent checkout requires
-`worktree: true`. The coordinator prepares the node's isolated
+`worktree: true`. The coordinator prepares the host's isolated
 `.pancode/worktrees/<runId>/` and `pancode/task/<runId>` branch at the
 approved base commit, claimed by `.pancode/worktrees/<runId>.remote-owner.json`
 and excluded through the checkout's `info/exclude`. The worker edits there; after
-exit, PanCode commits the worker's changes on that branch. The source checkout on the node is
+exit, PanCode commits the worker's changes on that branch. The source checkout on the host is
 left at its base. Git hooks are disabled (`core.hooksPath=/dev/null`) for these
-branch operations on the node and for the local import.
+branch operations on the host and for the local import.
 
 The coordinator fetches the branch through the configured SSH host, user, port
 and identity into the private local ref `refs/pancode/remote/<runId>`. Before importing, the coordinator checks that the
@@ -1282,10 +1282,10 @@ Host result validation, declared verification and the existing guarded apply
 flow then run locally. The operator checkout changes only through that flow.
 `apply: "preserve"` keeps the result instead of applying it.
 
-Transfer, path, validation and application failures preserve the node branch
-and worktree. The run result's worktree detail names the node, branch, path and
+Transfer, path, validation and application failures preserve the host branch
+and worktree. The run result's worktree detail names the host, branch, path and
 imported commit when available. Inspect the preserved branch and any uncommitted
-files on the node before retrying, merging or deleting them. A local imported
+files on the host before retrying, merging or deleting them. A local imported
 branch is also recoverable through the existing task-worktree guidance. Remote
 cleanup runs only after successful guarded application and checks ownership,
 commit identity and a clean tree again; a changed remote tree is preserved.
@@ -1293,7 +1293,7 @@ There is no automatic remote branch recovery or deletion after a crash.
 
 The initial source checkouts must match at a clean baseline. This return path
 transfers commits from an admitted task; it does not synchronize arbitrary
-repositories. After a successful local merge, update the node's original
+repositories. After a successful local merge, update the host's original
 checkout deliberately before the next dispatch that needs the new baseline.
 
 ### Typed intent and host-run verification
@@ -1353,8 +1353,8 @@ as `cwd`, and each worker gets that repository's rules
 
 Narrow write roots confine a native worker one of two ways. When the OS sandbox
 covers the run (`safety.sandbox` is `auto` or `required`, the worker runs on an HTTP
-runtime, and bubblewrap is usable where it runs: on this host, or on its fleet node by
-the node's recorded check), the worker keeps `bash`, `verify` and `run_script`, and their commands can write only
+runtime, and bubblewrap is usable where it runs: on this host, or on its fleet host by
+the host's recorded check), the worker keeps `bash`, `verify` and `run_script`, and their commands can write only
 inside the roots. A worker whose placement the preview cannot settle is not covered. A `dispatch` from that worker is still blocked. Otherwise
 the worker loses `bash`, `verify`, `run_script` and `dispatch` for the run, cannot run
 checks itself, and a `write_roots_checks_withheld` scope notice says so. Declared host
@@ -1402,10 +1402,10 @@ on the request or on one item of `tasks` (an item's value overrides the default)
 worker `put` and `note` into those existing tags only. The field is not on the compact
 `dispatch` schema attached to the model; `gateway describe dispatch` teaches it. Admission
 refuses a grant to a read-only run, to a tag that does not exist yet (create it with
-`store create` first), to an ACP delegation connection, and to an SSH node unless the project's
-tracked `.pancode/settings.yaml` sets `store.projectId`: the worker there opens its node's own
+`store create` first), to an ACP delegation connection, and to an SSH host unless the project's
+tracked `.pancode/settings.yaml` sets `store.projectId`: the worker there opens its host's own
 store, which is this project's only when both hosts mount its roots. With the id, a root on a
-file system local to this host is refused, and the node checks the project key, root ids and
+file system local to this host is refused, and the host checks the project key, root ids and
 tag directories before it runs ([Sharing a store across hosts](panstore.md#sharing-a-store-across-hosts)). A run that declares write roots gets each granted tag's
 directory and its records directory added to them.
 In a parallel batch, a writer that holds a grant and
@@ -1611,8 +1611,8 @@ The builder runs the task. A reviewer then inspects the workspace against the
 task. The reviewer defaults to the builtin `reviewer` recipe, the job table's
 recipe for reviewing a diff, or to `verifier` when this install has no `reviewer`
 (`reviewDeciderAgentId` in [execution-role.ts](../../src/domains/dispatch/execution-role.ts)), and never falls back to the builder's own
-agent; it is given a read-only dispatch restriction and is routable to a different node,
-model, or connection through `review.node`, `review.model` and `review.connection`. The
+agent; it is given a read-only dispatch restriction and is routable to a different host,
+model, or connection through `review.host`, `review.model` and `review.connection`. The
 `review.reviewer` field names another recipe.
 
 The reviewer answers the gate's typed `{verdict, checks}` shape rather than trailing
@@ -1656,7 +1656,7 @@ or model family.
 Each candidate's work is committed on its
 branch; a read-only judge inspects the branches and answers a JSON object with the winning
 candidate number and typed checks (`{"winner": <n>, "checks": [...]}`). The judge defaults to `verifier` and is set through `judge.agent`,
-`judge.model`, `judge.connection` and `judge.node`. In `yolo` the winning branch is merged. In `default`
+`judge.model`, `judge.connection` and `judge.host`. In `yolo` the winning branch is merged. In `default`
 the winner's branch and worktree are preserved and the operator
 confirms through `apply_winner`, whose approval prompt is the winner
 confirmation. A judge-picked candidate whose builder failed, or whose branch changes
@@ -1681,7 +1681,7 @@ operator inspection rather than silently auto-applied after restart.
 ### Council
 
 Council is the read-only sibling of compete. Two to five members run the same
-singular task concurrently on the local node. A request selects
+singular task concurrently on the local host. A request selects
 exactly one configured `fleet.rosters` entry or supplies inline `members`. The council fields (`roster`, `members`, `synthesis`, `rounds`) are advertised to the model only when at least one `fleet.rosters` entry exists; admission still honors them when sent.
 Admission gives every member a read-only dispatch restriction and the
 `council-read-only` tool surface: `read`, `grep`, `find`, `ls`, `git`, `code_nav`, and `context`.
@@ -1702,7 +1702,7 @@ asks 2 to 5 participants the same question as a one-round vote council and shows
 ([commands-and-modes.md](commands-and-modes.md#interactive-slash-commands)). With no `--roster` and no `default` roster, `/council` prints
 `/council needs a roster. Declare one under fleet.rosters in settings.yaml, ...`, and a `--roster` name that is not
 configured is refused with `no roster named "<name>" in fleet.rosters (<configured rosters>)`. A member whose route resolves to
-an SSH fleet node is refused before approval (`council_member_remote_node`), as is a runtime
+an SSH fleet host is refused before approval (`council_member_remote_host`), as is a runtime
 that cannot enforce the read-only tool profile, such as an ACP delegation peer. Council never
 creates a worktree and never mutates the workspace.
 
@@ -1724,7 +1724,7 @@ Three synthesis modes are available:
 Every member run settles and seals its own run record, a judge run points
 backward to every final member run's digest through gate provenance, and the
 approval artifact names each
-member's label, connection, model, node, color, round count, and
+member's label, connection, model, host, color, round count, and
 synthesis mode, so the plan hash binds the whole council contract.
 
 <details>
@@ -1769,11 +1769,11 @@ handoffs bound to run digests. The scheduler performs whole-plan preflight and r
 the first worker spawns. A missing authority grant is an admission failure.
 
 A plan-scale dispatch call maps to an approval ask at the `default` autonomy
-level, which only the operator answers (the safety judge never reviews a plan, and a headless run denies it), and runs without the stop at `yolo`, contained or unconfined. One kind of plan does not stop at `default` either: a parallel, sequential or pipeline plan that admission sealed and in which every task is a read-only run on this machine. Each task must resolve to the `explorer` role, which comes from the recipe's capability class or a read-only request and never from the task text, with no write roots, expected outputs, verification, worktree, approved failover, agent selection or authority grant, and the plan must have no Scout source, confirmation or `apply_winner` ([dispatch-plan.ts](../../src/tools/dispatch-plan.ts)). Such a plan runs the route it showed, so a headless run at `default` can fan out read-only scouts, and its run records carry `approval: "read-only"`. Any writer task, gate, remote node or other condition above keeps the ask. A `/council` or `/poll` typed in the composer is admitted the same way, so it shows that card at `default` too. A call is plan-scale when it fans out more than one task, continues a
-Scout split, runs compete or council, places work on a remote node, carries a task
+level, which only the operator answers (the safety judge never reviews a plan, and a headless run denies it), and runs without the stop at `yolo`, contained or unconfined. One kind of plan does not stop at `default` either: a parallel, sequential or pipeline plan that admission sealed and in which every task is a read-only run on this machine. Each task must resolve to the `explorer` role, which comes from the recipe's capability class or a read-only request and never from the task text, with no write roots, expected outputs, verification, worktree, approved failover, agent selection or authority grant, and the plan must have no Scout source, confirmation or `apply_winner` ([dispatch-plan.ts](../../src/tools/dispatch-plan.ts)). Such a plan runs the route it showed, so a headless run at `default` can fan out read-only scouts, and its run records carry `approval: "read-only"`. Any writer task, gate, remote host or other condition above keeps the ask. A `/council` or `/poll` typed in the composer is admitted the same way, so it shows that card at `default` too. A call is plan-scale when it fans out more than one task, continues a
+Scout split, runs compete or council, places work on a remote host, carries a task
 with approved failover, or applies a compete winner with `apply_winner`
 ([dispatch-plan.ts](../../src/tools/dispatch-plan.ts)). Before asking, PanCode resolves the effective agent, connection,
-model, node, bounded review cycles/candidates/judge, and scheduling cost
+model, host, bounded review cycles/candidates/judge, and scheduling cost
 ceiling, then reserves the plan's capacity as a unit. The scheduling cost
 ceiling is `safety.limits.sessionCostUsd`. When that is `0` there is no session
 ceiling: the plan carries a ceiling of 0, renders its advisory baseline as
@@ -1782,20 +1782,20 @@ call shows that sanitized artifact, including the approved fallback candidates
 in preference order, and one approval covers the whole plan. Declining the plan
 rolls the whole reservation back.
 
-A reservation holds the global, per-node and per-inference-endpoint slot count of
+A reservation holds the global, per-host and per-inference-endpoint slot count of
 its widest wave, so a three-step sequential plan holds one slot rather than three.
 Each member (a top-level run, or one fleet step with its retries) claims its own
 lease and reservation member, so sibling fleet members never share a slot and a
 parallel wave wider than free capacity queues its extra members. Cost upper bounds
 are recorded on the reservation as advisory accounting and never
-deny the plan. It never pins route identity. A retry that lands on a different node
-or endpoint rebinds its member atomically and fails closed when the new node or
+deny the plan. It never pins route identity. A retry that lands on a different host
+or endpoint rebinds its member atomically and fails closed when the new host or
 endpoint has no free slot; the new estimate is recorded without a ceiling check. Reservations owned by a dead process
 are reclaimed at startup. The reservation and lease lifecycle is specified in
 [capacity-and-scheduling.md](../architecture/capacity-and-scheduling.md).
 
 Execution consumes the same pins, including each expanded builder/reviewer/candidate/judge role and
-the SSH node's transport kind and host. A placement, host, or capability
+the SSH host's transport kind and SSH address. A placement, SSH address, or capability
 change fails before launch rather than silently choosing an
 unapproved alternative. Yolo skips the stop and seals the
 same plan hash into every run's plan provenance instead
@@ -2044,7 +2044,7 @@ Run with `--var taskDir=.research/tasks/task-01`. A slot receives exactly one li
 
 ## Measured route selection and agent automation
 
-The joint resolver treats agent, connection, model, runtime, and node as one
+The joint resolver treats agent, connection, model, runtime, and host as one
 bounded tuple. Manual pins, the approved plan envelope, authority, audience,
 required tools and skills, result contract, response-schema support, locality,
 authentication, network policy, endpoint reachability, context, resource fit,
@@ -2072,7 +2072,7 @@ fleet:
 For every exact tuple, `evaluateRouteReadiness` requires consistent hard-
 constraint evaluation, no integrity failures, at least six role-specific
 quality labels, conservative quality and reliability floors (and the request's own
-`minimumQuality`), known cost, fresh node/endpoint/resource/capacity/settings facts, and
+`minimumQuality`), known cost, fresh host/endpoint/resource/capacity/settings facts, and
 a decision p95 of at most 10 ms. If no tuple is ready, active mode refuses the assignment. It never
 falls back to the fixed route, and manual or `failover: none` intent never
 drifts.
@@ -2121,13 +2121,13 @@ each keeps its own sealed run record. The assignment also owns the event stream,
 which carries every attempt's frames in order, separated by a synthetic
 `attempt_start` frame; [worker-dispatch-mechanics.md](../architecture/worker-dispatch-mechanics.md) specifies it.
 
-Manual `connection`, `model`, or `node` pins default to exact failover (`none`): a
+Manual `connection`, `model`, or `host` pins default to exact failover (`none`): a
 retry may repeat the tuple but cannot silently move away from it. `approved`
 failover moves only within the ordered `allowedCandidates` envelope of exact
-agent/connection/model/node tuples that the approved plan lists; PanCode enumerates the
+agent/connection/model/host tuples that the approved plan lists; PanCode enumerates the
 envelope and a model cannot send one. `automatic`
 failover lets typed infrastructure failures exclude only the failed route
-part. For example, an SSH channel failure can move the node while retaining the
+part. For example, an SSH channel failure can move the host while retaining the
 agent, connection, and model. Cancellation, policy rejection, and permission
 refusal neither retry nor penalize infrastructure. A worker information-flow refusal ends the run with deterministic `outcomeCode: "information_flow_blocked"`; it is never retried or failed over.
 
@@ -2139,9 +2139,9 @@ apart from an unpinned run that was free to move. A `RunResult` omits it when
 no dispatch failover governed the run, as for a main-agent or print-mode run.
 
 When a lower-level request omits the failover field, retry policy defaults to
-`none` for a connection or node pin and `automatic` otherwise. Normal tool
+`none` for a connection or host pin and `automatic` otherwise. Normal tool
 admission resolves `routing.failover` explicitly; a manual connection, model, or
-node pin requires `none`.
+host pin requires `none`.
 
 A plan-approved task is never `automatic`. An explicitly pinned task seals its
 exact tuple with `failover: "none"`, and so does a planned task that did not send
@@ -2250,7 +2250,7 @@ a run under `--turn-mode answer` or `proposal` asked for none
 
 A finished run's record is its own telemetry scope at `<stateDir>/telemetry/runs/<runId>/`. Settlement appends `run.settled` (version 1), which names the redacted `run-result` object holding the run's output, failure text, worktree and host check commands. The evidence assessment follows as `evidence.assessed`, and `run.sealed` closes the scope over the journal's hash chain head, so the seal covers the settled facts, the assessment and every object. A sealed run directory verifies with only its own files ([seals and bundles](../architecture/telemetry.md#seals-and-bundles)). The run's identity is the SHA-256 of its `run.settled` payload, and gate subjects, Scout sources and plan sources cite that digest. In memory, dispatch hands its caller the run's `RunResult`; readers use the read model's run DTO ([read model](../architecture/telemetry.md#read-model)). The fleet provenance facts `run.settled` carries include:
 
-- `node`: the fleet node the worker ran on (`id`, `kind`). The `node.id` explicitly identifies the worker process host executing the task, not the model host (which is represented by the `route.connectionId`).
+- `host`: the fleet host the worker ran on (`id`, `kind`). The `host.id` explicitly identifies the worker process host executing the task, not the model host (which is represented by the `route.connectionId`).
 - `budget`: the admitted budget envelope (recipe policy, request, effective phase and clamp reasons).
 - `context`: the briefing byte count and the worker and project context sizes. Their SHA-256 hashes are in `hashes`; briefing prose is not retained and is distinct from bounded project context.
 - `verification`: the evidence state and basis observed from worker
@@ -2418,7 +2418,7 @@ hard block.
   and never open a transcript block. Other shadow and internal helper runs open a
   compact `↳` row.
 - The Fleet Runs board, the overlay that `/fleet` opens, shows a run table that windows around the cursor and drops
-  columns by priority, with the selected run's facts under a rule: the node id (absent placement
+  columns by priority, with the selected run's facts under a rule: the host id (absent placement
   renders `local`), gate badges (`gate reviewer c2`), reroute badges, live
   tool activity (the current or last call as a redacted verb and object; raw
   arguments never cross the worker stdout seam), and the worker's context figure.
@@ -2459,11 +2459,11 @@ hard block.
   against the model's context window: healthy below 80 percent, warn from 80,
   critical from 95.
 - `/fleet` opens the Fleet Runs board: running, retrying and finished runs with their
-  actual node. `←` on an empty composer opens the same overlay, and so does `Alt+W` in a
+  actual host. `←` on an empty composer opens the same overlay, and so does `Alt+W` in a
   session without a pane host. When terminal panes are active, `Alt+W` drives the
   [workers dock](#workers-dock-and-dashboard) instead. Settings → Workers (`/settings workers`) holds
-  the default worker, profiles and node pins, the standing placement preference, guided
-  SSH add and optional Tailscale discovery, and node rows with readiness and capacity.
+  the default worker, profiles and host pins, the standing placement preference, guided
+  SSH add and optional Tailscale discovery, and host rows with readiness and capacity.
   Open an SSH row for evidence, timestamps, a recorded test, installation preview or
   removal. Agent bindings are the **Agent routes** in `/settings workers`.
 - `/fleet run <playbook> [--var k=v ...]` compiles the playbook's plan and opens
@@ -2503,7 +2503,7 @@ hard block.
   the column empty. The compact Fleet Runs island keeps its fixed width, so it
   shows the column only when the row can still hold a readable agent label;
   otherwise the phase appears on the expanded card.
-- The monitor tool reports the node and reroute lineage on `status`, `list`,
+- The monitor tool reports the host and reroute lineage on `status`, `list`,
   and `collect`.
 - `pancode fleet status [--json]` shows the durable ledger view cross-process;
   [Inspect fleet runs from the CLI](#inspect-fleet-runs-from-the-cli) lists every inspection command.
@@ -2602,7 +2602,7 @@ Every inspection command reads durable state only, so it works from a second ter
 
 | Command | What it reports |
 | --- | --- |
-| `pancode fleet status [--json] [--all]` | The admission state (`open`, or `draining` with the deadline, requesting PID and request time), each running or stale row with its node, heartbeat (`alive`, `stale` or `dead`, from the recorded worker PID), attempt, depth, elapsed time and cost, the budget envelope lines, each code step a running fleet root has dispatched and not settled (it runs no worker, so it has no ledger row; it shows under `running` as `code step <stepId>` with its command, root and elapsed time), a `fleet roots running` section naming each live root, its settled step count and its steps in flight (`roots` in `--json`, read from the root's event journal), and totals for tokens, cost and runtime. Tokens, cost and runtime come from the read model's fold over each run's telemetry journal, so a run whose usage is only partly measured makes the token totals a lower bound, marked `≥` with the count of unknown values. The retry queue lives in the owning process, so `retrying` is always empty here. |
+| `pancode fleet status [--json] [--all]` | The admission state (`open`, or `draining` with the deadline, requesting PID and request time), each running or stale row with its host, heartbeat (`alive`, `stale` or `dead`, from the recorded worker PID), attempt, depth, elapsed time and cost, the budget envelope lines, each code step a running fleet root has dispatched and not settled (it runs no worker, so it has no ledger row; it shows under `running` as `code step <stepId>` with its command, root and elapsed time), a `fleet roots running` section naming each live root, its settled step count and its steps in flight (`roots` in `--json`, read from the root's event journal), and totals for tokens, cost and runtime. Tokens, cost and runtime come from the read model's fold over each run's telemetry journal, so a run whose usage is only partly measured makes the token totals a lower bound, marked `≥` with the count of unknown values. The retry queue lives in the owning process, so `retrying` is always empty here. |
 | `pancode fleet decisions --json [--all]` | The newest 8 sealed review and compete gate decisions, each with at most 6 subject runs, the decider run and a closed-set reason. It reports `available: false` when no gate has ever run, plus `truncated` and an `unverifiable` count. `--json` is required. |
 | `pancode fleet view <runId> [--follow] [--json] [--all]` | One run's ledger entry, display feed transcript and sealed run record, with the run's seal verified before any settled field is shown. A unique id prefix resolves. Once the seal verifies, the snapshot adds `model`, `cost` and `settled` lines ([below](#model-cost-and-settled-label-in-fleet-view)). `--follow` (or `-f`) tails the feed in an alternate screen until the terminal line and stays open until `q`; without a TTY it prints a snapshot. `--json` prints the snapshot as JSON, including the verified run record. |
 | `pancode fleet view --watch <selection-file> [--dock-taps <file>] [--all]` | The workers dashboard that the workers dock runs ([Workers dock and dashboard](#workers-dock-and-dashboard)). `--watch` does not take a run id or `--follow`, and `--dock-taps` is valid only with `--watch`. |
@@ -2636,7 +2636,7 @@ A run whose seal fails prints `RUN SEAL FAILED` and its reason on the `evidence`
 
 Calls over the `openai-codex-responses` and `openai-responses` APIs read `response.model` from the provider's lifecycle events ([responses-model-id.ts](../../src/engine/apis/responses-model-id.ts)). A response that names a model records `responseModelIdObservation: reported` with that id, a response object without one records `not-reported`, and a call that produced no response object records `not-observed`. The observation is journaled as `connection.reportedModel` on each call's `call.settled`, and the run's `run.settled` lists the distinct reports in `upstream.responseModelIds`.
 
-`fleet view <runId> --json` prints one JSON object: `runId`, `agentId`, `model`, `connection`, `node`, `phase`, `startedAt`, `task`, the read model's `telemetry` for the run, the bounded `transcript` and `transcriptTruncated`, `journalPresent` and `journalPath` (the feed's presence and path), `evidence`, `outcome`, `outcomeDetail`, `terminal`, `journalUnavailableReason` and `agentLedgerBoard` when they apply, and the settled `record` only when its seal verified. The snapshot has no `settled` field. The label derives from the record's outcome fields.
+`fleet view <runId> --json` prints one JSON object: `runId`, `agentId`, `model`, `connection`, `host`, `phase`, `startedAt`, `task`, the read model's `telemetry` for the run, the bounded `transcript` and `transcriptTruncated`, `journalPresent` and `journalPath` (the feed's presence and path), `evidence`, `outcome`, `outcomeDetail`, `terminal`, `journalUnavailableReason` and `agentLedgerBoard` when they apply, and the settled `record` only when its seal verified. The snapshot has no `settled` field. The label derives from the record's outcome fields.
 
 ### Provider call counts and stop reasons
 
@@ -2650,10 +2650,10 @@ The route observer records what the joint route resolver decided against what ha
 
 Remote workers default to residency observe. The SSH transport projects that
 posture as `lifecycle: user-managed` in the worker's connection, so a worker on a
-node that serves resident models (for example a GPU box running the operator's
-inference server) never evicts them. A node opts into management explicitly
+host that serves resident models (for example a GPU box running the operator's
+inference server) never evicts them. A host opts into management explicitly
 with `residency: manage` in its fleet entry. An explicit connection
-`lifecycle: user-managed` remains authoritative even on a managing node.
+`lifecycle: user-managed` remains authoritative even on a managing host.
 
 A model the router tags as pinned (`pinned:true` or `role:scout`) is never
 evicted once resident, so PanCode refuses to load it by evicting a resident that

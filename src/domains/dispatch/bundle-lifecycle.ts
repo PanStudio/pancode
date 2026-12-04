@@ -182,7 +182,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
 		}
 		const { spec, capabilityMismatch } = rt.preview.assertRecipeAdmissible(req, recipe, settings);
-		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.node);
+		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
 		publishDispatchPathScope(req, pathScope);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
 		const workerConnections = readWorkerConnections(settings);

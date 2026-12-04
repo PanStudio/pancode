@@ -12,7 +12,7 @@ export type ToolDurationBudget = "never" | "long" | "always";
 /** A call this long or longer shows its duration under the `long` budget. */
 export const LONG_TOOL_DURATION_MS = 1_000;
 type ReceiptBudget = "outcome" | "summary" | "full";
-export type BoardColumn = "state" | "agent" | "time" | "text" | "in" | "out" | "cost" | "node" | "account";
+export type BoardColumn = "state" | "agent" | "time" | "text" | "in" | "out" | "cost" | "host" | "account";
 export type BoardFact = "doing" | "task" | "slots" | "started";
 export type NoticeFloor = "warning" | "info";
 export type PickerDetail = "status" | "facts" | "pane";
@@ -53,7 +53,7 @@ export interface TierPolicy {
 	runTrail: number;
 	/** Run rows of the fleet dock; 0 keeps only its summary row. */
 	dockRuns: number;
-	/** Fleet Runs and `/usage` Workers columns; node and account show only when the data has them. */
+	/** Fleet Runs and `/usage` Workers columns; host and account show only when the data has them. */
 	boardColumns: readonly BoardColumn[];
 	/** Facts of the selected Fleet Runs run; `all` shows every fact the run has. */
 	boardFacts: readonly BoardFact[] | "all";
@@ -192,7 +192,7 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		runSubRows: 1,
 		runTrail: 3,
 		dockRuns: 5,
-		boardColumns: [...TOKEN_COLUMNS, "cost", "node", "account"],
+		boardColumns: [...TOKEN_COLUMNS, "cost", "host", "account"],
 		boardFacts: "all",
 		paneCardRows: 3,
 		statusRows: 2,

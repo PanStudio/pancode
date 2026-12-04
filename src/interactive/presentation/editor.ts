@@ -47,7 +47,6 @@ export function createPresentationEditor(scope: PresentationScope) {
 		isShellDraftLearned: () => (peekHarnessProfile().profile.features["!"] ?? 0) > 0,
 		showCompactKeysDoor: () => {
 			if (tierPolicy().hintRow) return false;
-			if (deps.getSettings?.().interface.demo === false) return false;
 			const { profile, hydrated } = peekHarnessProfile();
 			if (!hydrated) return false;
 			if ((profile.features["?"] ?? 0) > 0) return false;

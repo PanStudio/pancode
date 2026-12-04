@@ -71,8 +71,8 @@ export interface DispatchBoardRow {
 	/** This session's worker calls on the run's route, for saying whether a silent wait is unusual; running rows only. */
 	routeFirstOutput?: RouteFirstOutput | null;
 	outcomeDetail?: string | null;
-	/** Fleet node id; absent renders as the local node. */
-	node?: string;
+	/** Fleet host id; absent renders as the local host. */
+	host?: string;
 	/** Another PanCode process owns the run: it takes no steering from here, and a cancel goes to its owner as a request. */
 	foreign?: true;
 	/** Review/compete gate badge (role + cycle). */
@@ -98,7 +98,7 @@ export interface DispatchBoardRow {
 	earlier?: true;
 	/** When the run settled, or started while it has not; what the board orders settled runs by, newest first. */
 	settledAtMs?: number;
-	/** Dead-node failover hops recorded on this run's chain. */
+	/** Dead-host failover hops recorded on this run's chain. */
 	rerouteCount?: number;
 	/** Assignment retry attempts observed on the assignment event stream. */
 	failoverHops?: number;

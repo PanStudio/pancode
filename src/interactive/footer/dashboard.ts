@@ -78,7 +78,7 @@ export interface FooterDashboardDeps {
 	facts?: HarnessFactsSource;
 	/** Suppress idle teaching when the welcome already owns it. */
 	getWelcomeVisible?: () => boolean;
-	/** The last slash command the operator typed, so a demo tip can name its key. */
+	/** The last slash command the operator typed, so a tip can name its key. */
 	getLastCommand?: () => string | null;
 	getQuotaSnapshots?: () => QuotaProviders;
 	getConnections?: () => { mcp: string[]; plugins: string[] };
@@ -101,7 +101,7 @@ export interface FooterDashboardDeps {
 	getContextLedger?: () => ContextLedger;
 	getDispatchRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
-	/** Local node worker limit and its binding input; sampled only while workers are listed. */
+	/** Local host worker limit and its binding input; sampled only while workers are listed. */
 	getLocalCapacity?: () => LocalCapacity | null;
 	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
 	getContextActivity?: () => {
@@ -152,12 +152,9 @@ export interface FooterDashboardRenderState {
 	/** Active extension workspace leave chord, slotted into the bottom bar without adding an extra row. */
 	workspaceLine?: string | null;
 	quota?: QuotaProviders;
-	quotaRoute?: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "node">;
-	demoHint?: string | null;
+	quotaRoute?: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "host">;
 	/** What a long silence owes the operator, widest form first; the row shows the first that fits. */
 	silenceNotes?: readonly string[] | null;
-	/** Optional learning is enabled; immediate controls are independent. */
-	demo?: boolean;
 	/** The effective `fleet.permissions.mode` is `deny` (a project that keeps workers off), so no tip teaches dispatch, loops or task boards. */
 	fleetDenied?: boolean;
 	keyContext?: ComposerKeyContext;
@@ -452,7 +449,6 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		lastTimeKind = mainBusy && status.phase !== "tool_blocked" ? "animate" : hasTimed ? "second" : "none";
 		const compactKeysDoor =
 			snapshot.learned.hydrated &&
-			settings?.interface.demo !== false &&
 			(snapshot.learned.features["?"]?.count ?? 0) === 0 &&
 			(compactDoorCounted || (profile.lessons["compact:keys"]?.shown ?? 0) < COMPACT_KEYS_DOOR_LIFETIME);
 		if (compactKeysDoor && !compactDoorCounted && !tierPolicy(snapshot.tier).hintRow) {
@@ -466,9 +462,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			width,
 			now,
 			welcomeVisible,
-			demo: settings ? settings.interface.demo !== false : true,
 			...(settings?.fleet.permissions.mode === "deny" ? { fleetDenied: true } : {}),
-			demoHint: null,
 			deckOpen,
 			readiness: cachedReadiness,
 			compactKeysDoor,

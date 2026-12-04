@@ -33,9 +33,9 @@ import { isRoutingIntent, type RoutingIntent } from "./routing-intent.js";
 import type {
 	DispatchRequestOrigin,
 	RunGateProvenance,
+	RunHostIdentity,
+	RunHostReroute,
 	RunLineage,
-	RunNodeIdentity,
-	RunNodeReroute,
 	RunPlanProvenance,
 } from "./types.js";
 import { DISPATCH_PLAN_TOPOLOGIES } from "./types.js";
@@ -71,7 +71,7 @@ export interface DispatchFailoverCandidate {
 	agentId: string;
 	connection: string;
 	model: string;
-	node: string;
+	host: string;
 }
 
 export interface JobSpec {
@@ -102,24 +102,24 @@ export interface JobSpec {
 	 * which are authored artifacts rather than model output.
 	 */
 	product?: AgentProduct;
-	/** Explicit fleet node pin; `local` or a configured fleet.nodes id. */
-	node?: string;
+	/** Explicit fleet host pin; `local` or a configured fleet.hosts id. */
+	host?: string;
 	/** Sealed normalized routing intent. Raw callers use the model-facing `routing` object. */
 	routingIntent?: RoutingIntent;
 	/** Manual pins default to none; approved retries stay inside allowedCandidates. */
 	failover?: DispatchFailoverMode;
 	/** Exact route tuples approved for failover, in preference order. */
 	allowedCandidates?: ReadonlyArray<DispatchFailoverCandidate>;
-	/** Immutable plan-time node identity. Internal dispatch-tool field, never model-authored. */
-	plannedNode?: RunNodeIdentity;
+	/** Immutable plan-time host identity. Internal dispatch-tool field, never model-authored. */
+	plannedHost?: RunHostIdentity;
 	/** Internal compete-worktree mapping that only expands inherited hard blocks. */
 	protectedArtifactRemap?: ProtectedArtifactPathRemap;
 	/**
-	 * Failover lineage threaded by the internal retry path when a node was
-	 * classified dead. Hops arrive with an empty toNode; placement fills it
+	 * Failover lineage threaded by the internal retry path when a host was
+	 * classified dead. Hops arrive with an empty toHost; placement fills it
 	 * when the rerouted run lands. Never set by external callers.
 	 */
-	reroutes?: RunNodeReroute[];
+	reroutes?: RunHostReroute[];
 	requiredCapabilities?: ReadonlyArray<string>;
 	toolProfile?: ToolProfileName;
 	/**
@@ -206,11 +206,11 @@ const KNOWN_KEYS = new Set([
 	"thinkingLevel",
 	"continueRunId",
 	"budget",
-	"node",
+	"host",
 	"routingIntent",
 	"failover",
 	"allowedCandidates",
-	"plannedNode",
+	"plannedHost",
 	"protectedArtifactRemap",
 	"reroutes",
 	"rootRequestOrigin",
@@ -333,9 +333,9 @@ export function validateJobSpec(spec: unknown): Validated {
 		}
 	}
 
-	if ("node" in spec && spec.node !== undefined) {
-		if (typeof spec.node !== "string" || spec.node.trim().length === 0) {
-			errors.push("node must be a non-empty string");
+	if ("host" in spec && spec.host !== undefined) {
+		if (typeof spec.host !== "string" || spec.host.trim().length === 0) {
+			errors.push("host must be a non-empty string");
 		}
 	}
 
@@ -354,7 +354,7 @@ export function validateJobSpec(spec: unknown): Validated {
 			spec.allowedCandidates.length === 0 ||
 			spec.allowedCandidates.some((candidate) => !isValidFailoverCandidate(candidate))
 		) {
-			errors.push("allowedCandidates must be a non-empty array of exact {agentId, connection, model, node} tuples");
+			errors.push("allowedCandidates must be a non-empty array of exact {agentId, connection, model, host} tuples");
 		}
 	}
 	if (spec.failover === "approved" && (!Array.isArray(spec.allowedCandidates) || spec.allowedCandidates.length === 0)) {
@@ -367,27 +367,27 @@ export function validateJobSpec(spec: unknown): Validated {
 		errors.push("failover automatic is not allowed on a plan-approved dispatch");
 	}
 
-	if ("plannedNode" in spec && spec.plannedNode !== undefined) {
-		if (!isRecord(spec.plannedNode)) {
-			errors.push("plannedNode must be an object");
+	if ("plannedHost" in spec && spec.plannedHost !== undefined) {
+		if (!isRecord(spec.plannedHost)) {
+			errors.push("plannedHost must be an object");
 		} else {
-			for (const key of Object.keys(spec.plannedNode)) {
-				if (key !== "id" && key !== "kind" && key !== "host") errors.push(`plannedNode unknown key: ${key}`);
+			for (const key of Object.keys(spec.plannedHost)) {
+				if (key !== "id" && key !== "kind" && key !== "host") errors.push(`plannedHost unknown key: ${key}`);
 			}
-			if (typeof spec.plannedNode.id !== "string" || spec.plannedNode.id.trim().length === 0) {
-				errors.push("plannedNode.id must be a non-empty string");
+			if (typeof spec.plannedHost.id !== "string" || spec.plannedHost.id.trim().length === 0) {
+				errors.push("plannedHost.id must be a non-empty string");
 			}
-			if (spec.plannedNode.kind !== "local" && spec.plannedNode.kind !== "ssh") {
-				errors.push("plannedNode.kind must be local or ssh");
+			if (spec.plannedHost.kind !== "local" && spec.plannedHost.kind !== "ssh") {
+				errors.push("plannedHost.kind must be local or ssh");
 			}
 			if (
-				spec.plannedNode.kind === "ssh" &&
-				(typeof spec.plannedNode.host !== "string" || spec.plannedNode.host.trim().length === 0)
+				spec.plannedHost.kind === "ssh" &&
+				(typeof spec.plannedHost.host !== "string" || spec.plannedHost.host.trim().length === 0)
 			) {
-				errors.push("plannedNode.host must be a non-empty string for ssh nodes");
+				errors.push("plannedHost.host must be a non-empty string for ssh hosts");
 			}
-			if (spec.plannedNode.kind === "local" && spec.plannedNode.host !== undefined) {
-				errors.push("plannedNode.host must be absent for local nodes");
+			if (spec.plannedHost.kind === "local" && spec.plannedHost.host !== undefined) {
+				errors.push("plannedHost.host must be absent for local hosts");
 			}
 		}
 	}
@@ -407,7 +407,7 @@ export function validateJobSpec(spec: unknown): Validated {
 
 	if ("reroutes" in spec && spec.reroutes !== undefined) {
 		if (!Array.isArray(spec.reroutes) || spec.reroutes.some((hop) => !isValidReroute(hop))) {
-			errors.push("reroutes must be an array of {attempt >= 1, fromNode (non-empty), toNode (string), reason (string)}");
+			errors.push("reroutes must be an array of {attempt >= 1, fromHost (non-empty), toHost (string), reason (string)}");
 		}
 	}
 
@@ -621,7 +621,7 @@ export function validateJobSpec(spec: unknown): Validated {
 	if (typeof spec.delegationAgentId === "string") out.delegationAgentId = spec.delegationAgentId;
 	if (typeof spec.connection === "string") out.connection = spec.connection;
 	if (typeof spec.model === "string") out.model = spec.model;
-	if (typeof spec.node === "string") out.node = spec.node.trim();
+	if (typeof spec.host === "string") out.host = spec.host.trim();
 	if (isRoutingIntent(spec.routingIntent)) out.routingIntent = structuredClone(spec.routingIntent);
 	if (typeof spec.failover === "string" && VALID_FAILOVER_MODES.has(spec.failover)) {
 		out.failover = spec.failover as DispatchFailoverMode;
@@ -629,7 +629,7 @@ export function validateJobSpec(spec: unknown): Validated {
 	if (Array.isArray(spec.allowedCandidates) && spec.allowedCandidates.every(isValidFailoverCandidate)) {
 		out.allowedCandidates = spec.allowedCandidates.map((candidate) => ({ ...candidate }));
 	}
-	if (isValidPlannedNode(spec.plannedNode)) out.plannedNode = { ...spec.plannedNode };
+	if (isValidPlannedHost(spec.plannedHost)) out.plannedHost = { ...spec.plannedHost };
 	if (isValidProtectedArtifactRemap(spec.protectedArtifactRemap)) {
 		out.protectedArtifactRemap = { ...spec.protectedArtifactRemap };
 	}
@@ -730,26 +730,26 @@ function isValidPipelineInput(value: unknown): value is PipelineInput {
 	return fromRunOk && positionOk && textOk;
 }
 
-function isValidReroute(value: unknown): value is RunNodeReroute {
+function isValidReroute(value: unknown): value is RunHostReroute {
 	if (!isRecord(value)) return false;
 	const attemptOk = typeof value.attempt === "number" && Number.isInteger(value.attempt) && value.attempt >= 1;
-	const fromOk = typeof value.fromNode === "string" && value.fromNode.length > 0;
-	const toOk = typeof value.toNode === "string";
+	const fromOk = typeof value.fromHost === "string" && value.fromHost.length > 0;
+	const toOk = typeof value.toHost === "string";
 	const reasonOk = typeof value.reason === "string";
 	return attemptOk && fromOk && toOk && reasonOk;
 }
 
 function isValidFailoverCandidate(value: unknown): value is DispatchFailoverCandidate {
 	if (!isRecord(value)) return false;
-	if (Object.keys(value).some((key) => key !== "agentId" && key !== "connection" && key !== "model" && key !== "node")) {
+	if (Object.keys(value).some((key) => key !== "agentId" && key !== "connection" && key !== "model" && key !== "host")) {
 		return false;
 	}
-	return [value.agentId, value.connection, value.model, value.node].every(
+	return [value.agentId, value.connection, value.model, value.host].every(
 		(part) => typeof part === "string" && part.trim().length > 0,
 	);
 }
 
-function isValidPlannedNode(value: unknown): value is RunNodeIdentity {
+function isValidPlannedHost(value: unknown): value is RunHostIdentity {
 	if (!isRecord(value) || typeof value.id !== "string" || value.id.trim().length === 0) return false;
 	if (value.kind === "local") return value.host === undefined;
 	return value.kind === "ssh" && typeof value.host === "string" && value.host.trim().length > 0;

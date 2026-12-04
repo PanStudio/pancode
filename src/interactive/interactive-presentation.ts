@@ -90,7 +90,7 @@ export interface InteractivePresentationFactories {
 export interface InteractivePresentationDeps {
 	/** The live card for a run a replayed transcript finds still underway; see the chat panel's option. */
 	adoptLiveWorker?: (runId: string) => import("../session-control/worker-stream.js").WorkerEntryState | undefined;
-	/** The last slash command the operator ran, so a demo tip can name its key. */
+	/** The last slash command the operator ran, so a tip can name its key. */
 	getLastCommand?: () => string | null;
 	/** The header's reminder about project configuration that is not applied; cached by its owner. */
 	getProjectConfigReminder?: () => string | null;

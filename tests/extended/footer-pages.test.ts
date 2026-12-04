@@ -158,7 +158,7 @@ test("the footer exposes workspace, model identity and worker count in bounded r
 	match(text, /^\s*▐∀▌ /);
 	match(text, /ctx /);
 	match(text, /pancode.*v050/);
-	doesNotMatch(text, /autonomy|yolo|70k processed|standard|exploring/);
+	doesNotMatch(text, /yolo|70k processed|standard|exploring/);
 });
 
 test("many worker runs never grow the deck drawer height and never leak raw worker output", () => {
@@ -210,7 +210,6 @@ test("a compact notice takes its own row above the status bar, then leaves when 
 test("rotating Tip banners are retired and operational notices render on the alert row", () => {
 	const input = state();
 	input.notices = [];
-	input.demoHint = "Explore /help · guidance in /settings";
 	const rows = renderCompactDashboard(input, 80).map(stripTerminalSequences);
 	strictEqual(rows.length, 2);
 	doesNotMatch(rows.join("\n"), /Tip/u);
@@ -220,17 +219,7 @@ test("rotating Tip banners are retired and operational notices render on the ale
 	match(plain(renderCompactDashboard(input, 80)), /Permission needed/);
 	doesNotMatch(plain(renderCompactDashboard(input, 80)), /Tip/);
 	input.notices = [];
-	input.demoHint = null;
 	doesNotMatch(renderCompactDashboard(input, 80).map(stripTerminalSequences).join("\n"), /Tip/);
-});
-
-test("turning demo guidance off drops the learning hints from the hint slot", () => {
-	const input = state();
-	input.notices = [];
-	input.demoHint = null;
-	input.demo = false;
-	const hint = renderCompactDashboard(input, 100).map(stripTerminalSequences)[1] ?? "";
-	doesNotMatch(hint, /\? Keys|newline|send|Dashboard/i);
 });
 
 test("footer hints resolve remapped bindings and omit unbound actions", () => {
@@ -520,7 +509,6 @@ test("the compact footer shows the most severe live notice with its level glyph 
 test("the footer preserves operational notices and omits retired Tip banners", () => {
 	const input = state();
 	input.welcomeVisible = true;
-	input.demoHint = "Explore /help";
 	const idle = renderCompactDashboard(input, 100).map(stripTerminalSequences)[1] ?? "";
 	doesNotMatch(idle, /Tip|Explore/iu);
 	input.notices = [
@@ -536,6 +524,5 @@ test("the footer preserves operational notices and omits retired Tip banners", (
 	match(plain(renderCompactDashboard(input, 100)), /Permission needed/u);
 	input.notices = [];
 	input.welcomeVisible = false;
-	input.demoHint = null;
 	match(renderCompactDashboard(input, 100).map(stripTerminalSequences)[1] ?? "", /\? keys|deck/iu);
 });

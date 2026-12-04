@@ -104,12 +104,12 @@ const DETACHED_ORPHAN_CAP_MS = 6 * 60_000;
  * reports null rather than an id the orchestrator cannot signal.
  */
 /**
- * Operator-configured labels for this node. They ride the transport
- * environment rather than the WorkerSpec because the node, not the request,
- * is what they describe: the same spec dispatched to two nodes must attest two
+ * Operator-configured labels for this host. They ride the transport
+ * environment rather than the WorkerSpec because the host, not the request,
+ * is what they describe: the same spec dispatched to two hosts must attest two
  * different label sets.
  */
-function configuredNodeLabels(): string[] {
+function configuredHostLabels(): string[] {
 	return (process.env.PANCODE_WORKER_LABELS ?? "")
 		.split(",")
 		.map((label) => label.trim())
@@ -158,7 +158,7 @@ function envelopeMcp(
 }
 
 /**
- * Attest this process, this node, and the route identity it resolved, on the
+ * Attest this process, this host, and the route identity it resolved, on the
  * control lane, before any model call. The orchestrator compares every field
  * against the plan it approved and either kills a drifting peer or answers
  * with `admit`; the caller holds the run until that answer names the returned
@@ -195,7 +195,7 @@ function announceWorker(spec: WorkerSpec, input: WorkerRunInput): string {
 			toolSignature: toolSignatureOf(toolNames),
 			toolSchemaSignature: attestedToolSchemaSignature(toolNames),
 			permissionHold: WORKER_PERMISSION_HOLD_VERSION,
-			resources: observeWorkerResourceFacts(configuredNodeLabels()),
+			resources: observeWorkerResourceFacts(configuredHostLabels()),
 		},
 	});
 	return specDigest;

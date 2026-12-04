@@ -339,6 +339,15 @@ function nextRequestLines(inspection: BudgetInspection | undefined, width: numbe
 	}
 	const figure = sections === "provenance" ? formatTokens : formatCount;
 	const count = (value: number | null) => (value === null ? "unknown" : figure(value));
+	// Before the first measurement nothing is known: `normal` beside three `unknown`s read as a request that fits.
+	if (
+		view.inputTokens === null &&
+		view.outputReserveTokens === null &&
+		view.headroomTokens === null &&
+		!view.pendingHandoff &&
+		!view.lastOutcome
+	)
+		return [sectionRule(theme, width, "Next request"), theme.fg("annotation", "no estimate yet")];
 	const lines = [
 		sectionRule(theme, width, "Next request", { meta: view.phase }),
 		// Whole facts, wrapped between them when the body is narrow: every figure stays and no row ends in `· …` (2.9).
@@ -347,7 +356,8 @@ function nextRequestLines(inspection: BudgetInspection | undefined, width: numbe
 			[
 				`${theme.fg("fieldName", "input")} ${theme.fg("fieldValue", count(view.inputTokens))}`,
 				`${theme.fg("fieldName", "output reserve")} ${theme.fg("fieldValue", count(view.outputReserveTokens))}`,
-				`${theme.fg("fieldName", "headroom")} ${theme.fg("fieldValue", count(view.headroomTokens))}`,
+				// What the window holds past this request, not the room before autocompact: `Free space` above states that.
+				`${theme.fg("fieldName", "window left")} ${theme.fg("fieldValue", count(view.headroomTokens))}`,
 			],
 			width,
 		),

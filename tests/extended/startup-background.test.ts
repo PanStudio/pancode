@@ -81,17 +81,17 @@ test("opted-in resident local worker target gets one bounded round and records i
 	strictEqual(f.counts(), 1);
 });
 
-test("cloud, remote-node, cancelled, and foreground work do not start background requests", async () => {
-	for (const kind of ["cloud", "node", "cancel", "busy"]) {
+test("cloud, remote-host, cancelled, and foreground work do not start background requests", async () => {
+	for (const kind of ["cloud", "host", "cancel", "busy"]) {
 		const f = fixture(true);
 		if (kind === "cloud" && f.status.runtime) Object.assign(f.status.runtime, { tier: "cloud" });
-		if (kind === "node") {
+		if (kind === "host") {
 			f.input.settings.fleet.default.connection = null;
 			f.input.settings.fleet.profiles.remote = {
 				connection: "worker",
 				model: "model",
 				thinkingLevel: "off",
-				node: "remote",
+				host: "remote",
 			};
 		}
 		if (kind === "cancel") f.controller.abort();

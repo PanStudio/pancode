@@ -197,7 +197,7 @@ export function planActiveRoute(
 			executionRole: candidate.executionRole,
 			connection: candidate.connectionId,
 			model: candidate.modelId,
-			node: candidate.nodeId,
+			host: candidate.hostId,
 			workerRuntime: candidate.runtimeId,
 		});
 		perAttemptUpperBoundUsd = Math.max(perAttemptUpperBoundUsd, alternate.costUpperBoundUsd);

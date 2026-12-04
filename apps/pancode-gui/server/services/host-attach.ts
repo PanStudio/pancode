@@ -3,8 +3,8 @@
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
-import type { NodeAttachment } from "../../contracts/nodes.js";
-import type { NodeAttachmentsApi, NodeRoute } from "../http/routes-nodes.js";
+import type { HostAttachment } from "../../contracts/hosts.js";
+import type { HostAttachmentsApi, HostRoute } from "../http/routes-hosts.js";
 import { type RemoteServerMeta, remoteServerMeta } from "../local-server.js";
 import { startSshCommand, startSshForward, stopPancodeCommand } from "../process-policy.js";
 import {
@@ -16,14 +16,14 @@ import {
 	remoteGuiCommand,
 	versionGate,
 } from "../ssh-model.js";
-import type { NodeEndpoint } from "../worker/protocol.js";
+import type { HostEndpoint } from "../worker/protocol.js";
 import type { EventHub } from "./event-hub.js";
 import { AppProblem } from "./problem.js";
 
-export interface NodeAttachDeps {
-	/** The registry's SSH destinations, read each time so a node added meanwhile can be opened. */
-	endpoints(): Promise<NodeEndpoint[]>;
-	/** This server's own version and build, which the node's must match. */
+export interface HostAttachDeps {
+	/** The registry's SSH destinations, read each time so a host added meanwhile can be opened. */
+	endpoints(): Promise<HostEndpoint[]>;
+	/** This server's own version and build, which the host's must match. */
 	local(): BuildIdentity;
 	hub: EventHub;
 	env?: NodeJS.ProcessEnv;
@@ -36,7 +36,7 @@ export interface NodeAttachDeps {
 type ChildProcess = ReturnType<typeof startSshCommand>["child"] | ReturnType<typeof startSshForward>["child"];
 type Owned = { child: ChildProcess; birthToken: string | null };
 type Live = {
-	endpoint: NodeEndpoint;
+	endpoint: HostEndpoint;
 	token: string;
 	command: Owned | null;
 	forward: Owned | null;
@@ -44,7 +44,7 @@ type Live = {
 	remotePort: number | null;
 };
 type Entry = {
-	attachment: NodeAttachment;
+	attachment: HostAttachment;
 	live: Live | null;
 	timer: ReturnType<typeof setTimeout> | null;
 	/** Consecutive failed connections since the operator last opened the machine. */
@@ -79,14 +79,14 @@ function readyPort(child: ChildProcess, timeoutMs: number): Promise<number> {
 			else resolve(result);
 		};
 		const timer = setTimeout(
-			() => finish(new Error(`PanCode on the node did not report ready within ${Math.round(timeoutMs / 1000)} s.`)),
+			() => finish(new Error(`PanCode on the host did not report ready within ${Math.round(timeoutMs / 1000)} s.`)),
 			timeoutMs,
 		);
 		timer.unref();
 		const onData = (chunk: Buffer) => {
 			pending += chunk.toString("utf8");
 			if (pending.length > READY_OUTPUT_LIMIT) {
-				finish(new Error("PanCode on the node printed too much before reporting ready."));
+				finish(new Error("PanCode on the host printed too much before reporting ready."));
 				return;
 			}
 			const lines = pending.split("\n");
@@ -103,7 +103,7 @@ function readyPort(child: ChildProcess, timeoutMs: number): Promise<number> {
 			const last = stderr.trim().split("\n").at(-1) ?? "";
 			finish(
 				new Error(
-					`ssh ended (${code ?? signal ?? "unknown"}) before PanCode on the node was ready${last ? `: ${last}` : "."}`,
+					`ssh ended (${code ?? signal ?? "unknown"}) before PanCode on the host was ready${last ? `: ${last}` : "."}`,
 				),
 			);
 		};
@@ -119,7 +119,7 @@ function readyPort(child: ChildProcess, timeoutMs: number): Promise<number> {
 
 /**
  * Resolves once ssh says it holds the forward's local port. Until then whatever answers on that port
- * may be another account's listener, which must never see this app's proof or the node's credential.
+ * may be another account's listener, which must never see this app's proof or the host's credential.
  */
 function forwardHeld(child: ChildProcess, timeoutMs: number): Promise<void> {
 	return new Promise((resolve, reject) => {
@@ -172,26 +172,26 @@ async function sleep(ms: number) {
 }
 
 /**
- * One attachment per registered node: this app starts the node's own GUI over SSH on demand, forwards
- * a local port to it and proxies the browser there. The node's GUI stops itself when idle; this app
+ * One attachment per registered host: this app starts the host's own GUI over SSH on demand, forwards
+ * a local port to it and proxies the browser there. The host's GUI stops itself when idle; this app
  * stops every channel when it stops.
  */
-export class NodeAttachments implements NodeAttachmentsApi {
+export class HostAttachments implements HostAttachmentsApi {
 	private readonly entries = new Map<string, Entry>();
 	private readonly startedAt = new Date().toISOString();
 	private stopped = false;
-	constructor(private readonly deps: NodeAttachDeps) {}
+	constructor(private readonly deps: HostAttachDeps) {}
 
-	async list(): Promise<NodeAttachment[]> {
+	async list(): Promise<HostAttachment[]> {
 		const endpoints = await this.registry();
 		return endpoints.map((endpoint) => this.entries.get(endpoint.id)?.attachment ?? this.detached(endpoint));
 	}
 
-	async attach(id: string): Promise<NodeAttachment> {
+	async attach(id: string): Promise<HostAttachment> {
 		if (this.stopped) throw new AppProblem("unavailable", "PanCode is stopping.");
 		const endpoint = (await this.registry()).find((candidate) => candidate.id === id);
 		if (this.stopped) throw new AppProblem("unavailable", "PanCode is stopping.");
-		if (!endpoint) throw new AppProblem("not_found", `No fleet node is registered as ${id}.`);
+		if (!endpoint) throw new AppProblem("not_found", `No fleet host is registered as ${id}.`);
 		const current = this.entries.get(id);
 		if (current && (current.attachment.state === "ready" || current.attachment.state === "connecting"))
 			return current.attachment;
@@ -200,7 +200,7 @@ export class NodeAttachments implements NodeAttachmentsApi {
 	}
 
 	/**
-	 * Stop and drop the attachment of a node that left the registry, so the proxy refuses it from now
+	 * Stop and drop the attachment of a host that left the registry, so the proxy refuses it from now
 	 * on. The GUI's own remove calls this at once; a removal made elsewhere lands at the next read.
 	 */
 	forget(id: string): void {
@@ -222,7 +222,7 @@ export class NodeAttachments implements NodeAttachmentsApi {
 		this.publish(entry);
 	}
 
-	route(id: string): NodeRoute | null {
+	route(id: string): HostRoute | null {
 		const entry = this.entries.get(id);
 		if (!entry) return null;
 		const state = entry.attachment.state;
@@ -244,15 +244,15 @@ export class NodeAttachments implements NodeAttachmentsApi {
 		for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
 	}
 
-	/** The registry as it stands now; an attachment whose node is no longer in it ends here. */
-	private async registry(): Promise<NodeEndpoint[]> {
+	/** The registry as it stands now; an attachment whose host is no longer in it ends here. */
+	private async registry(): Promise<HostEndpoint[]> {
 		const endpoints = await this.deps.endpoints();
 		const registered = new Set(endpoints.map((endpoint) => endpoint.id));
 		for (const id of [...this.entries.keys()]) if (!registered.has(id)) this.forget(id);
 		return endpoints;
 	}
 
-	private detached(endpoint: NodeEndpoint): NodeAttachment {
+	private detached(endpoint: HostEndpoint): HostAttachment {
 		return {
 			id: endpoint.id,
 			host: endpoint.host,
@@ -265,7 +265,7 @@ export class NodeAttachments implements NodeAttachmentsApi {
 		};
 	}
 
-	private start(endpoint: NodeEndpoint, failures: number): Entry {
+	private start(endpoint: HostEndpoint, failures: number): Entry {
 		const previous = this.entries.get(endpoint.id);
 		if (previous?.timer) clearTimeout(previous.timer);
 		const entry: Entry = {
@@ -333,8 +333,8 @@ export class NodeAttachments implements NodeAttachmentsApi {
 		const remote = await this.waitForMeta(entry, localPort, remotePort, live.token, forward.child);
 		if (!this.current(entry)) return;
 		// A forward gone meanwhile left the port to whoever takes it, so no answer there counts.
-		if (!running(forward.child)) throw new Error("The SSH forward ended before PanCode on the node answered through it.");
-		if (!remote) throw new Error("PanCode on the node did not answer through the SSH forward.");
+		if (!running(forward.child)) throw new Error("The SSH forward ended before PanCode on the host answered through it.");
+		if (!remote) throw new Error("PanCode on the host did not answer through the SSH forward.");
 		const gate = versionGate(entry.attachment.id, this.deps.local(), remote);
 		if (!gate.ok) {
 			this.teardown(entry);
@@ -381,7 +381,7 @@ export class NodeAttachments implements NodeAttachmentsApi {
 
 	private channelExited(entry: Entry, channel: "command" | "forward", code: number | null) {
 		if (!this.current(entry) || entry.attachment.state !== "ready") return;
-		// The node's GUI stopping itself after idling is the normal end; the next open starts it again.
+		// The host's GUI stopping itself after idling is the normal end; the next open starts it again.
 		if (channel === "command" && code === 0) {
 			this.teardown(entry);
 			entry.attachment = {
@@ -407,7 +407,7 @@ export class NodeAttachments implements NodeAttachmentsApi {
 			...entry.attachment,
 			state: "failed",
 			since: new Date().toISOString(),
-			detail: delay === null ? `${detail} Reconnecting stopped; open the node again to retry.` : detail,
+			detail: delay === null ? `${detail} Reconnecting stopped; open the host again to retry.` : detail,
 			attempt: failures,
 			retryAt: delay === null ? null : new Date(Date.now() + delay).toISOString(),
 			remote: null,
@@ -423,7 +423,7 @@ export class NodeAttachments implements NodeAttachmentsApi {
 		entry.timer.unref();
 	}
 
-	/** Stop both channels; stdin's end tells the node's GUI its parent is gone before any signal lands. */
+	/** Stop both channels; stdin's end tells the host's GUI its parent is gone before any signal lands. */
 	private teardown(entry: Entry): ChildProcess[] {
 		const live = entry.live;
 		if (!live) return [];
@@ -447,6 +447,6 @@ export class NodeAttachments implements NodeAttachmentsApi {
 	}
 
 	private publish(entry: Entry) {
-		this.deps.hub.publish({ type: "node.attach", payload: entry.attachment });
+		this.deps.hub.publish({ type: "host.attach", payload: entry.attachment });
 	}
 }

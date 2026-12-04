@@ -84,7 +84,7 @@ const ROUTE_TUPLE = {
 	executionRole: "keep",
 	agentId: "name",
 	runtimeId: "runtime",
-	nodeId: "host",
+	hostId: "host",
 	connectionId: "model-id",
 	modelId: "model-id",
 } as const satisfies FieldProjection;
@@ -213,8 +213,8 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		// The detail names the dispatch runs whose record grounded the verdict: run ids and agent names.
 		verification: { ...keep("state", "basis"), detail: "withhold" },
 		identity: { host: "host", user: "user" },
-		node: { id: "host", kind: "keep", host: "host", attestedHost: "host", hostMismatch: "keep" },
-		reroutes: { attempt: "keep", fromNode: "host", toNode: "host", reason: "withhold" },
+		host: { id: "host", kind: "keep", host: "host", attestedHost: "host", hostMismatch: "keep" },
+		reroutes: { attempt: "keep", fromHost: "host", toHost: "host", reason: "withhold" },
 		route: { runtimeKind: "keep", runtimeId: "runtime", connectionId: "model-id", wireModelId: "model-id" },
 		routeDecision: {
 			...keep("mode", "durationMs", "constraintsValid"),
@@ -314,7 +314,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		runId: "id",
 		agentId: "name",
 		runtimeId: "runtime",
-		node: "host",
+		host: "host",
 		gate: { role: "token", cycle: "keep" },
 		connectionId: "model-id",
 		wireModelId: "model-id",
@@ -359,7 +359,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		signal: "token",
 	},
 	"process.started": {},
-	"node.state_changed": { nodeId: "host", state: "keep", reason: "withhold" },
+	"host.state_changed": { hostId: "host", state: "keep", reason: "withhold" },
 	"process.exited": keep("exitCode"),
 	"process.booted": {
 		...keep("surface", "totalMs", "interactivity"),

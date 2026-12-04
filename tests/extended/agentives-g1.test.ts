@@ -78,7 +78,7 @@ function joinDraft(member: string, attempt: string, run: string) {
 		agent: "worker",
 		role: "candidate",
 		run,
-		node: "local",
+		host: "local",
 		route: { connection: "default", model: "test-model" },
 		capabilities: {
 			hostFacts: true,
@@ -719,7 +719,7 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 						agent: "coder",
 						role: "candidate",
 						run,
-						node: "local",
+						host: "local",
 						route: { connection: "openai-codex", model: "gpt-6-luna" },
 						capabilities: caps,
 					}),
@@ -868,7 +868,7 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 									...(outcome === "failed" ? { outcomeDetail: "provider 400" } : {}),
 									output: { state: "final", text: outcome === "succeeded" ? "answer" : "", bytes: 6, truncated: false },
 									council: req.council,
-									node: { id: "local", kind: "local" },
+									host: { id: "local", kind: "local" },
 									safety: { sandbox: { mode: "off", backend: null, available: null } },
 								}),
 							};

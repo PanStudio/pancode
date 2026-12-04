@@ -237,7 +237,6 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 		const sessionInputs: SessionPromptInputs = {
 			...(standingConstraints ? { turnConstraints: standingConstraints } : {}),
 			...(deps.getReadySkillCount ? { readySkillCount: deps.getReadySkillCount() } : {}),
-			demo: deps.interactiveGuidance === true && settings.interface.demo,
 			...(deps.interactiveGuidance === true ? { terminal: true } : {}),
 			provider: agentRuntime.connectionId,
 			// Only the Copilot runtime is carried, so every other session keeps its prompt key.

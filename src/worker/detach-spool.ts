@@ -4,7 +4,7 @@
  * File-backed spool, reattach runner, and freshness-verified orphan reaper for detached SSH workers (item 219b).
  *
  * Lives under `<remote-state>/runs/remote-<runId>/` (mode 0700, regular files only: `bulk.ndjson`,
- * `stderr.log`, `inbox.ndjson`, `meta.json`). Every path derives from the remote node's own
+ * `stderr.log`, `inbox.ndjson`, `meta.json`). Every path derives from the remote host's own
  * `pancodeStateDir()`, so spool cleanup works under `PANCODE_STATE_DIR`, `PANCODE_HOME`, and macOS.
  */
 

@@ -57,7 +57,7 @@ export interface TaskWorktreeFindingOptions {
 function configuredRoot(): { setting: string; remoteEligible: boolean } {
 	try {
 		const fleet = readSettings().fleet;
-		return { setting: fleet.worktrees.root, remoteEligible: fleet.nodes.length > 0 };
+		return { setting: fleet.worktrees.root, remoteEligible: fleet.hosts.length > 0 };
 	} catch {
 		return { setting: "disk", remoteEligible: false };
 	}

@@ -2978,14 +2978,14 @@ test("a default copilot-sdk target admits workers beside the foreground turn, an
 	const controller = createCapacityAdmissionController({
 		limits: () => ({
 			global: capacity.limit,
-			nodes: { local: capacity.limit },
+			hosts: { local: capacity.limit },
 			endpoints: { [capacity.key]: capacity.limit },
 		}),
 	});
 	const foreground = [registerForegroundStream(capacity.key)];
 	try {
 		const admit = (assignmentId: string) =>
-			controller.admit({ assignmentId, nodeId: "local", endpointKey: capacity.key });
+			controller.admit({ assignmentId, hostId: "local", endpointKey: capacity.key });
 		const workers = [];
 		for (let index = 1; index < capacity.limit; index += 1) workers.push(await admit(`worker-${index}`));
 		strictEqual(workers.length, 15);

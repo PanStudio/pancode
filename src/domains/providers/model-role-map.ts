@@ -981,7 +981,7 @@ function buildChangesForRoutes(
 				connection: route.connectionId,
 				model: route.modelId,
 				thinkingLevel,
-				...(existing?.node !== undefined ? { node: existing.node } : {}),
+				...(existing?.host !== undefined ? { host: existing.host } : {}),
 			};
 			profilesChanged = true;
 		}

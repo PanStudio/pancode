@@ -55,7 +55,7 @@ interface RunningRow {
 	elapsed: Displayed;
 	tokens: unknown;
 	usd: Displayed;
-	node: string;
+	host: string;
 }
 
 /** One ledger row the totals count. */
@@ -68,7 +68,7 @@ interface CountedRunRow {
 	endedAt: string | null;
 	elapsed: Displayed;
 	usd: Displayed;
-	node: string;
+	host: string;
 }
 
 interface InFlightStepRow {
@@ -284,7 +284,7 @@ async function ledgerSnapshot(all: boolean, nowMs: number): Promise<StatusSnapsh
 				elapsed: telemetry.activity.elapsed,
 				tokens: telemetry.tokens,
 				usd: telemetry.row.usd,
-				node: row.node?.id ?? "local",
+				host: row.host?.id ?? "local",
 			})),
 		roots: await runningRoots(all),
 		retrying: [],
@@ -296,7 +296,7 @@ async function ledgerSnapshot(all: boolean, nowMs: number): Promise<StatusSnapsh
 			endedAt: row.endedAt,
 			elapsed: telemetry.activity.elapsed,
 			usd: telemetry.row.usd,
-			node: row.node?.id ?? "local",
+			host: row.host?.id ?? "local",
 		})),
 		totals: fleetTotals(records.map(({ telemetry }) => telemetry)),
 	};
@@ -344,7 +344,7 @@ async function writeStatusText(out: StatusWriter, snapshot: StatusSnapshot): Pro
 		for (const row of snapshot.running) {
 			const lineage = row.lineage;
 			out.write(
-				`  ${row.runId}  ${row.agentId}  node=${row.node}  ${row.heartbeat}  attempt=${lineage.attempt} depth=${lineage.depth}  ${row.elapsed.display}  ${row.usd.display}\n`,
+				`  ${row.runId}  ${row.agentId}  host=${row.host}  ${row.heartbeat}  attempt=${lineage.attempt} depth=${lineage.depth}  ${row.elapsed.display}  ${row.usd.display}\n`,
 			);
 			const budget = row.budget === null || budgets === null ? undefined : budgets.cloneRunToolBudgetEnvelope(row.budget);
 			if (budget !== undefined && budgets !== null) {
@@ -384,7 +384,7 @@ async function writeStatusText(out: StatusWriter, snapshot: StatusSnapshot): Pro
 		out.write(`runs (${snapshot.runs.length}, newest first; fleet view <run id> reads one):\n`);
 		for (const row of snapshot.runs) {
 			out.write(
-				`  ${row.runId}  ${row.agentId}  ${row.state}  node=${row.node}  ${row.startedAt}  ${row.elapsed.display}  ${row.usd.display}\n`,
+				`  ${row.runId}  ${row.agentId}  ${row.state}  host=${row.host}  ${row.startedAt}  ${row.elapsed.display}  ${row.usd.display}\n`,
 			);
 		}
 	}

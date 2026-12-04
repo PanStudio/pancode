@@ -113,7 +113,7 @@ Project and hub:
   pancode <verb> [--json]      a verb an installed extension declares; built-in names always win
 
 Interactive options:
-  --resume, -r [id]  --continue, -c  --fork  --session-file <path>  --demo|--no-demo
+  --resume, -r [id]  --continue, -c  --fork  --session-file <path>
   --autonomy default|yolo  --allow-tools|--deny-tools|--delegate-tools <names>  --max-context-tokens <N>
   --connection <id>  --model <ref>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
   --no-context-files, -nc
@@ -285,7 +285,6 @@ async function main(argv: string[]): Promise<number> {
 		noSkills,
 		noMcp,
 		skillPaths,
-		demo,
 		autonomy,
 		toolLimits,
 		sessionFile,
@@ -334,10 +333,6 @@ async function main(argv: string[]): Promise<number> {
 		...(noMcp ? { noMcp: true } : {}),
 		...(skillPaths.length > 0 ? { skillPaths } : {}),
 	};
-	if (demo !== undefined && subcommand) {
-		printError("--demo and --no-demo apply to interactive sessions only; start pancode without a subcommand.");
-		return 2;
-	}
 	if (autonomy !== undefined && subcommand) {
 		// Silently dropping a safety level would be worse than refusing it.
 		printError(
@@ -410,7 +405,6 @@ async function main(argv: string[]): Promise<number> {
 		const { runPancodeCommand } = await import("./pancode.js");
 		return runPancodeCommand({
 			...bootOptions,
-			...(demo === undefined ? {} : { demo }),
 			...(autonomy === undefined ? {} : { autonomy }),
 			...(toolLimits === undefined ? {} : { toolLimits }),
 			...(sessionFile === undefined ? {} : { sessionFile }),
@@ -493,7 +487,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	[
 		"fleet",
 		async (subArgs) => {
-			if (subArgs[0] === "nodes") return (await import("./fleet-nodes.js")).runFleetNodes(subArgs.slice(1));
+			if (subArgs[0] === "hosts") return (await import("./fleet-hosts.js")).runFleetHosts(subArgs.slice(1));
 			if (subArgs[0] === "land") return (await import("./fleet-land.js")).runFleetLand(subArgs.slice(1));
 			// The group help answers from a leaf, before fleet.js and its domain graph load.
 			const help = (await import("./fleet-help.js")).answerFleetHelp(subArgs);

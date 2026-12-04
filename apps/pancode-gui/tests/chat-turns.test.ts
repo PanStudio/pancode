@@ -386,14 +386,14 @@ test("row-level helpers: running item, status labels, kind labels, elapsed and w
 	assert.equal(
 		workerLabel([
 			{ version: 1, role: "orchestrator", agentId: "pancode" },
-			{ version: 1, role: "worker", agentId: "reviewer", node: "dragon" },
+			{ version: 1, role: "worker", agentId: "reviewer", host: "dragon" },
 		]),
 		"reviewer · dragon",
 	);
 	assert.equal(
-		workerLabel([{ version: 1, role: "worker", agentId: "reviewer", node: null }]),
+		workerLabel([{ version: 1, role: "worker", agentId: "reviewer", host: null }]),
 		"reviewer",
-		"an unplaced worker is named without a node",
+		"an unplaced worker is named without a host",
 	);
 	assert.equal(
 		workerLabel([

@@ -17,10 +17,10 @@ test("an unpinned request is governed by automatic failover", () => {
 	strictEqual(effectiveFailoverMode({}), "automatic");
 });
 
-test("a target or node pin seals the tuple with none", () => {
+test("a target or host pin seals the tuple with none", () => {
 	strictEqual(effectiveFailoverMode({ connection: "mini" }), "none");
-	strictEqual(effectiveFailoverMode({ node: "blade" }), "none");
-	strictEqual(effectiveFailoverMode({ connection: "mini", node: "blade" }), "none");
+	strictEqual(effectiveFailoverMode({ host: "blade" }), "none");
+	strictEqual(effectiveFailoverMode({ connection: "mini", host: "blade" }), "none");
 });
 
 test("an explicit request failover wins over the pin default", () => {

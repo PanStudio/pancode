@@ -23,14 +23,14 @@ import {
 import { gateRouteCorrelation } from "../../src/domains/dispatch/execution-role.js";
 import type { ExecutionStepResult } from "../../src/domains/dispatch/execution-scheduler.js";
 import { renderFleetCheckTask } from "../../src/domains/dispatch/fleet-node-prompt.js";
-import { rememberSessionFleetNode } from "../../src/domains/dispatch/fleet-placement-preference.js";
+import { rememberSessionFleetHost } from "../../src/domains/dispatch/fleet-placement-preference.js";
 import { compileFleetExecutionPlan } from "../../src/domains/dispatch/fleet-plan.js";
 import {
 	FLEET_PREFLIGHT_MAX_AGE_MS,
 	fleetPreflightVerdict,
 	readFleetPreflightRecords,
 	recordFleetPreflight,
-	runFleetNodePreflight,
+	runFleetHostPreflight,
 } from "../../src/domains/dispatch/fleet-preflight.js";
 import { planFleetResume } from "../../src/domains/dispatch/fleet-resume.js";
 import { decideFleetLoop } from "../../src/domains/dispatch/fleet-run/settle.js";
@@ -66,7 +66,7 @@ import { cleanupTaskWorktree, createTaskWorktree } from "../../src/tools/task-wo
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { clearScratchPancodeHome, isolatePancodeEnv, newScratchPancodeHome } from "../harness/scratch-env.js";
 
-const NODES = [
+const HOSTS = [
 	{ id: "blade", host: "blade.lan", maxWorkers: 1 },
 	{ id: "mini", host: "mini.lan", maxWorkers: 1 },
 ];
@@ -74,7 +74,7 @@ const NODES = [
 function transport(id: string, host: string): WorkerTransport {
 	return {
 		kind: "ssh",
-		node: { id, kind: "ssh", host },
+		host: { id, kind: "ssh", host },
 		spawn: () => {
 			throw new Error("lifecycle contract does not launch workers");
 		},
@@ -124,60 +124,60 @@ describe("fleet lifecycle boundary", () => {
 
 	it("keeps unpinned work local and honors standing/session pins with failover exclusions", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.fleet.nodes = structuredClone(NODES);
+		settings.fleet.hosts = structuredClone(HOSTS);
 		const usage: Record<string, number> = { blade: 0, mini: 0 };
-		const registry = createFleetRegistry(() => settings.fleet.nodes, {
-			activeWorkers: (nodeId) => usage[nodeId] ?? 0,
+		const registry = createFleetRegistry(() => settings.fleet.hosts, {
+			activeWorkers: (hostId) => usage[hostId] ?? 0,
 		});
 		const place = createFleetPlacementResolver({
 			getSettings: () => settings,
 			fleet: registry,
 			preflightVerdict: () => ({ ok: true, reason: null }),
-			transportForNode: (node) => transport(node.id, node.host),
+			transportForHost: (host) => transport(host.id, host.host),
 		});
-		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.node.id, "local");
-		settings.fleet.defaultNode = "mini";
+		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.host.id, "local");
+		settings.fleet.defaultHost = "mini";
 		usage.blade = 1;
-		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.node.id, "mini");
+		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.host.id, "mini");
 
-		rememberSessionFleetNode("fleet-placement-contract", "blade");
+		rememberSessionFleetHost("fleet-placement-contract", "blade");
 		const sessionRequest = {
 			agentId: "coder",
 			executionRole: "builder",
 			task: "build",
 			ownerSessionId: "fleet-placement-contract",
 		} as const;
-		strictEqual(place(sessionRequest)?.node.id, "blade");
-		strictEqual(place({ ...sessionRequest, node: "local" })?.node.id, "local");
+		strictEqual(place(sessionRequest)?.host.id, "blade");
+		strictEqual(place({ ...sessionRequest, host: "local" })?.host.id, "local");
 		const preview = createFleetPlacementPreviewResolver({
 			getSettings: () => settings,
 			fleet: registry,
 			preflightVerdict: () => ({ ok: true, reason: null }),
 		});
-		strictEqual(preview(sessionRequest).node.id, "blade");
+		strictEqual(preview(sessionRequest).host.id, "blade");
 		const previewBeforeStamp = createFleetPlacementPreviewResolver({
 			getSettings: () => settings,
 			getSessionId: () => "fleet-placement-contract",
 			fleet: registry,
 			preflightVerdict: () => ({ ok: true, reason: null }),
 		});
-		strictEqual(previewBeforeStamp({ agentId: "coder", executionRole: "builder", task: "build" }).node.id, "blade");
-		settings.fleet.defaultNode = null;
+		strictEqual(previewBeforeStamp({ agentId: "coder", executionRole: "builder", task: "build" }).host.id, "blade");
+		settings.fleet.defaultHost = null;
 		registry.recordChannelFailure("blade", "channel closed");
 		strictEqual(registry.recordChannelFailure("blade", "channel closed"), "offline");
 		const rerouted = place({
 			agentId: "coder",
 			executionRole: "builder",
 			task: "retry",
-			reroutes: [{ attempt: 1, fromNode: "blade", toNode: "", reason: "node classified dead" }],
+			reroutes: [{ attempt: 1, fromHost: "blade", toHost: "", reason: "host classified dead" }],
 		});
-		strictEqual(rerouted?.node.id, "local");
+		strictEqual(rerouted?.host.id, "local");
 		deepStrictEqual(rerouted?.reroutes, [
-			{ attempt: 1, fromNode: "blade", toNode: "local", reason: "node classified dead" },
+			{ attempt: 1, fromHost: "blade", toHost: "local", reason: "host classified dead" },
 		]);
 	});
 
-	it("explains when a node pin names a profile or a target id in execution and preview", () => {
+	it("explains when a host pin names a profile or a target id in execution and preview", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.fleet.profiles["worker-luna"] = {
 			connection: "openai-codex",
@@ -186,17 +186,17 @@ describe("fleet lifecycle boundary", () => {
 		};
 		settings.connections = [{ id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-luna" }];
 		const deps = { getSettings: () => settings, fleet: undefined };
-		const request = { agentId: "coder", executionRole: "builder", task: "build", node: "worker-luna" } as const;
+		const request = { agentId: "coder", executionRole: "builder", task: "build", host: "worker-luna" } as const;
 		for (const place of [createFleetPlacementResolver(deps), createFleetPlacementPreviewResolver(deps)]) {
 			throws(
 				() => place(request),
-				/unknown fleet node 'worker-luna'; 'worker-luna' is a fleet profile.*Select the profile connection\/model/u,
+				/unknown fleet host 'worker-luna'; 'worker-luna' is a fleet profile.*Select the profile connection\/model/u,
 			);
 			throws(
-				() => place({ ...request, node: "openai-codex" }),
-				/unknown fleet node 'openai-codex'; 'openai-codex' is a connection id\..*Put 'openai-codex' in connection and omit node\.$/u,
+				() => place({ ...request, host: "openai-codex" }),
+				/unknown fleet host 'openai-codex'; 'openai-codex' is a connection id\..*Put 'openai-codex' in connection and omit host\.$/u,
 			);
-			throws(() => place({ ...request, node: "not-configured" }), /unknown fleet node 'not-configured'$/u);
+			throws(() => place({ ...request, host: "not-configured" }), /unknown fleet host 'not-configured'$/u);
 		}
 	});
 
@@ -411,7 +411,7 @@ describe("fleet lifecycle boundary", () => {
 			connectionId: "local-a",
 			wireModelId: "gpt-6-luna",
 			runtimeId: "pi",
-			nodeId: "local",
+			hostId: "local",
 		};
 		const shared = gateRouteCorrelation(facts, { ...facts, agentId: "verifier", wireModelId: "claude-opus-5-5" });
 		strictEqual(shared.connection, true);
@@ -584,9 +584,9 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 `,
 		);
 		chmodSync(ssh, 0o755);
-		const node = { id: "test", host: "test.invalid" };
-		const record = await runFleetNodePreflight(node, scratch, { sshBinary: ssh });
-		strictEqual(fleetPreflightVerdict(node, scratch, [record]).ok, true);
+		const host = { id: "test", host: "test.invalid" };
+		const record = await runFleetHostPreflight(host, scratch, { sshBinary: ssh });
+		strictEqual(fleetPreflightVerdict(host, scratch, [record]).ok, true);
 		for (const patch of [
 			{ user: "other" },
 			{ port: 2222 },
@@ -594,7 +594,7 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 			{ pancodeEntry: "other worker" },
 			{ pancodeVersionCommand: "other --version" },
 		]) {
-			strictEqual(fleetPreflightVerdict({ ...node, ...patch }, scratch, [record]).ok, false);
+			strictEqual(fleetPreflightVerdict({ ...host, ...patch }, scratch, [record]).ok, false);
 		}
 	});
 
@@ -608,17 +608,17 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 `,
 		);
 		chmodSync(ssh, 0o755);
-		const node = { id: "test", host: "test.invalid" };
-		const record = await runFleetNodePreflight(node, scratch, { sshBinary: ssh });
+		const host = { id: "test", host: "test.invalid" };
+		const record = await runFleetHostPreflight(host, scratch, { sshBinary: ssh });
 		const expired = { ...record, checkedAt: new Date(Date.now() - FLEET_PREFLIGHT_MAX_AGE_MS - 1000).toISOString() };
-		strictEqual(fleetPreflightVerdict(node, scratch, [expired]).ok, false);
+		strictEqual(fleetPreflightVerdict(host, scratch, [expired]).ok, false);
 	});
 
 	it("probes an absent remote state directory without creating it", async () => {
 		scratch = await newScratchPancodeHome("pancode-preflight-readonly-");
 		const ssh = join(scratch, "ssh");
 		const remoteState = join(scratch, "absent-state");
-		// The node's `pancode` is this workspace's build, never whatever the host PATH holds.
+		// The host's `pancode` is this workspace's build, never whatever the host PATH holds.
 		const bin = join(scratch, "bin");
 		mkdirSync(bin);
 		const cli = fileURLToPath(new URL("../../dist/cli/index.js", import.meta.url));
@@ -634,7 +634,7 @@ exec sh -c "$command"
 `,
 		);
 		chmodSync(ssh, 0o755);
-		const record = await runFleetNodePreflight(
+		const record = await runFleetHostPreflight(
 			{ id: "test", host: "test.invalid", pancodeVersionCommand: `printf '${readPancodeVersion()}'` },
 			scratch,
 			{ sshBinary: ssh },
@@ -648,7 +648,7 @@ exec sh -c "$command"
 		const ssh = join(scratch, "ssh");
 		writeFileSync(ssh, '#!/bin/sh\nfor arg; do command="$arg"; done\nexec sh -c "$command"\n');
 		chmodSync(ssh, 0o755);
-		const record = await runFleetNodePreflight(
+		const record = await runFleetHostPreflight(
 			{ id: "test", host: "test.invalid", pancodeEntry: "/custom/worker" },
 			scratch,
 			{ sshBinary: ssh },
@@ -672,13 +672,13 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 			"utf8",
 		);
 		chmodSync(canonicalSsh, 0o755);
-		const node = {
+		const host = {
 			id: "canonical",
 			host: "canonical.invalid",
 			pancodeEntry: "/opt/custom-worker",
 			pancodeVersionCommand: "/opt/custom-worker --version",
 		};
-		const canonical = await runFleetNodePreflight(node, scratch, { sshBinary: canonicalSsh });
+		const canonical = await runFleetHostPreflight(host, scratch, { sshBinary: canonicalSsh });
 		strictEqual(canonical.ok, true);
 		deepStrictEqual(canonical.checks, {
 			reachable: true,
@@ -689,9 +689,9 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 		});
 		// Admission reads only the stored record, so a passing probe admits
 		// nothing until it is recorded (doctor --fix).
-		strictEqual(fleetPreflightVerdict(node, scratch).ok, false);
+		strictEqual(fleetPreflightVerdict(host, scratch).ok, false);
 		recordFleetPreflight([canonical]);
-		deepStrictEqual(fleetPreflightVerdict(node, scratch), { ok: true, reason: null });
+		deepStrictEqual(fleetPreflightVerdict(host, scratch), { ok: true, reason: null });
 
 		const legacySsh = join(scratch, "legacy-ssh.sh");
 		writeFileSync(
@@ -700,7 +700,7 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 			"utf8",
 		);
 		chmodSync(legacySsh, 0o755);
-		const legacy = await runFleetNodePreflight(
+		const legacy = await runFleetHostPreflight(
 			{ id: "legacy", host: "legacy.invalid", pancodeEntry: "/opt/custom-worker" },
 			scratch,
 			{ sshBinary: legacySsh },
@@ -721,12 +721,12 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 `,
 		);
 		chmodSync(ssh, 0o755);
-		const node = { id: "node-a", host: "node-a.invalid" };
-		const record = await runFleetNodePreflight(node, scratch, { sshBinary: ssh });
+		const host = { id: "host-a", host: "host-a.invalid" };
+		const record = await runFleetHostPreflight(host, scratch, { sshBinary: ssh });
 		strictEqual(record.ok, true);
 		const storeFile = join(scratch, "state", "fleet-preflight.json");
 		const legacyFact = {
-			nodeId: node.id,
+			hostId: host.id,
 			targetId: "local-lm",
 			reachable: "true",
 			runtimeCompatible: "true",
@@ -740,7 +740,7 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 
 		writeFileSync(storeFile, JSON.stringify({ version: 4, records: [{ ...record, targets: [legacyFact] }] }), "utf8");
 		deepStrictEqual(readFleetPreflightRecords(), []);
-		strictEqual(fleetPreflightVerdict(node, scratch).ok, false);
+		strictEqual(fleetPreflightVerdict(host, scratch).ok, false);
 
 		writeFileSync(storeFile, JSON.stringify({ version: 5, records: [{ ...record, targets: [legacyFact] }] }), "utf8");
 		deepStrictEqual(readFleetPreflightRecords(), []);
@@ -749,7 +749,7 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 			...record,
 			connections: [
 				{
-					nodeId: node.id,
+					hostId: host.id,
 					connectionId: "local-lm",
 					reachable: "true" as const,
 					runtimeCompatible: "true" as const,
@@ -770,7 +770,7 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 		const stored = JSON.parse(readFileSync(storeFile, "utf8")) as { version: number };
 		strictEqual(stored.version, 6);
 		strictEqual(readFleetPreflightRecords()[0]?.connections[0]?.connectionId, "local-lm");
-		deepStrictEqual(fleetPreflightVerdict(node, scratch), { ok: true, reason: null });
+		deepStrictEqual(fleetPreflightVerdict(host, scratch), { ok: true, reason: null });
 	});
 
 	it("formats fleet run approval budget line with shared cost formatting", () => {
@@ -835,7 +835,7 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 				checks: [{ name: "diff review", passed: true, evidence: "uncommitted change matches request" }],
 			});
 			const dispatch = {
-				preview: () => ({ costUpperBoundUsd: 0, node: { id: "local" } }),
+				preview: () => ({ costUpperBoundUsd: 0, host: { id: "local" } }),
 				reservations: {
 					prepare: () => ({ ownerId: "reservation-pass" }),
 					release: () => null,
@@ -929,7 +929,7 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 				}),
 			};
 			const dispatch = {
-				preview: () => ({ costUpperBoundUsd: 0, node: { id: "local" } }),
+				preview: () => ({ costUpperBoundUsd: 0, host: { id: "local" } }),
 				reservations: {
 					prepare: () => ({ ownerId: "reservation-fail-pass" }),
 					release: () => null,

@@ -341,12 +341,12 @@ export function dispatchCardBody(
 	const reach = RUNTIME_REACH_WORDS[row.runtimeKind];
 	const route = options.expanded === true && reach !== undefined ? `${routeLabel}${dotSep(theme)}${reach}` : routeLabel;
 	const connectionLine = `${connectionKey}${theme.fg("footerIdentity", fitIdentityLabel(route, Math.max(1, contentWidth - visibleWidth(connectionKey))))}`;
-	// Fleet facts: node placement (absent means local), gate role badge, and
+	// Fleet facts: host placement (absent means local), gate role badge, and
 	// reroute lineage. Whole units so overflow drops a fact, never clips one.
 	const statusUnits = [
 		statusStr,
-		// A run on this machine is the default and says nothing; one placed on another node names it.
-		...(row.node === undefined || row.node === "local" ? [] : [theme.fg("body", `on node ${row.node}`)]),
+		// A run on this machine is the default and says nothing; one placed on another host names it.
+		...(row.host === undefined || row.host === "local" ? [] : [theme.fg("body", `on host ${row.host}`)]),
 		...(row.endpoint !== undefined
 			? [
 					theme.fg(

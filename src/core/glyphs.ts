@@ -58,9 +58,9 @@ const UNICODE_GLYPHS = {
 	crumb: "›",
 	// A slash command whose verbs open a submenu.
 	submenu: "▸",
-	// An empty mark: an unselected choice, a node that is down or not ready, an inner tree node.
+	// An empty mark: an unselected choice, a host that is down or not ready, an inner tree node.
 	hollow: "○",
-	// A route or node that answers but is degraded, probing or recovering.
+	// A route or host that answers but is degraded, probing or recovering.
 	degraded: "◐",
 	// A cell with no value.
 	none: "—",

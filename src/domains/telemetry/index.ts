@@ -67,11 +67,11 @@ export {
 } from "./share.js";
 export { packTelemetryArchive, type ShareArchiveEntry, unpackTelemetryArchive } from "./share-archive.js";
 export { carriesPath, isBuiltinRuntimeId, RUNTIME_VOCABULARY } from "./share-projection.js";
-export type { HostNodeStateRecord, RunListCursor } from "./telemetry-source.js";
+export type { FleetHostStateRecord, RunListCursor } from "./telemetry-source.js";
 export {
 	listRunTelemetryIds,
 	listRunTelemetrySources,
-	loadHostNodeStateRecords,
+	loadLocalFleetHostStateRecords,
 	loadRunCallsTelemetrySource,
 	loadRunScopeFiles,
 	loadRunTelemetrySource,

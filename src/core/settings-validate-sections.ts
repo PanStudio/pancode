@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Routes, external agents, fleet nodes, keybindings, and the systemOne, telemetry, prompts, models, report and store sections. */
+/** Routes, external agents, fleet hosts, keybindings, and the systemOne, telemetry, prompts, models, report and store sections. */
 
 import { isAbsolute } from "node:path";
 import {
@@ -49,7 +49,7 @@ type FleetRoute = PancodeSettings["fleet"]["default"];
 type ProfileRoute = PancodeSettings["fleet"]["profiles"][string];
 type ExternalAgentDefaults = PancodeSettings["integrations"]["externalAgents"]["defaults"];
 export type ExternalAgent = PancodeSettings["integrations"]["externalAgents"]["entries"][number];
-export type FleetNodeConfig = PancodeSettings["fleet"]["nodes"][number];
+export type FleetHostConfig = PancodeSettings["fleet"]["hosts"][number];
 
 export function validateRoute(
 	issues: Issues,
@@ -64,7 +64,7 @@ export function validateRoute(
 	value: unknown,
 	defaults: ProfileRoute,
 	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
-	options: { nodeIds: ReadonlySet<string> },
+	options: { hostIds: ReadonlySet<string> },
 ): ProfileRoute;
 export function validateRoute(
 	issues: Issues,
@@ -72,15 +72,15 @@ export function validateRoute(
 	value: unknown,
 	defaults: ProfileRoute,
 	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
-	options?: { nodeIds?: ReadonlySet<string> },
+	options?: { hostIds?: ReadonlySet<string> },
 ): ProfileRoute {
 	const out = structuredClone(defaults);
-	const allowNode = options?.nodeIds !== undefined;
+	const allowHost = options?.hostIds !== undefined;
 	const raw = expectMap(
 		issues,
 		path,
 		value,
-		allowNode ? ["connection", "model", "thinkingLevel", "node"] : ["connection", "model", "thinkingLevel"],
+		allowHost ? ["connection", "model", "thinkingLevel", "host"] : ["connection", "model", "thinkingLevel"],
 	);
 	if (!raw) return out;
 	if ("connection" in raw) {
@@ -99,11 +99,11 @@ export function validateRoute(
 	}
 	const read = fieldReader(issues, path, raw, out);
 	read.oneOf("thinkingLevel", THINKING_LEVELS);
-	if (allowNode && "node" in raw) {
-		if (raw.node === null) delete out.node;
+	if (allowHost && "host" in raw) {
+		if (raw.host === null) delete out.host;
 		else {
-			const parsed = expectString(issues, `${path}.node`, raw.node);
-			if (parsed !== undefined && (parsed === "local" || options.nodeIds?.has(parsed) === true)) out.node = parsed;
+			const parsed = expectString(issues, `${path}.host`, raw.host);
+			if (parsed !== undefined && (parsed === "local" || options.hostIds?.has(parsed) === true)) out.host = parsed;
 		}
 	}
 	if (!out.connection) out.model = null;
@@ -251,12 +251,12 @@ function validateDelegationRoles(issues: Issues, path: string, value: unknown): 
 	return roles;
 }
 
-export function validateFleetNode(
+export function validateFleetHost(
 	issues: Issues,
 	path: string,
 	value: unknown,
 	seen: Set<string>,
-): FleetNodeConfig | null {
+): FleetHostConfig | null {
 	const raw = expectMap(issues, path, value, [
 		"id",
 		"host",
@@ -272,28 +272,28 @@ export function validateFleetNode(
 	]);
 	if (!raw) return null;
 	const id = "id" in raw ? expectString(issues, `${path}.id`, raw.id) : undefined;
-	const host = "host" in raw ? expectString(issues, `${path}.host`, raw.host) : undefined;
+	const sshHost = "host" in raw ? expectString(issues, `${path}.host`, raw.host) : undefined;
 	if (!("id" in raw)) issues.add(`${path}.id`, "required");
 	if (!("host" in raw)) issues.add(`${path}.host`, "required");
-	if (id === undefined || host === undefined) return null;
+	if (id === undefined || sshHost === undefined) return null;
 	if (id === "local") {
-		issues.add(`${path}.id`, "'local' is reserved for the implicit local node");
+		issues.add(`${path}.id`, "'local' is reserved for the implicit local host");
 		return null;
 	}
 	if (seen.has(id)) {
-		issues.add(`${path}.id`, `duplicate fleet node id '${id}'`);
+		issues.add(`${path}.id`, `duplicate fleet host id '${id}'`);
 		return null;
 	}
 	seen.add(id);
-	const node: FleetNodeConfig = { id, host, maxWorkers: 2 };
-	const read = fieldReader(issues, path, raw, node);
+	const host: FleetHostConfig = { id, host: sshHost, maxWorkers: 2 };
+	const read = fieldReader(issues, path, raw, host);
 	read.str("user", "identityFile", "pancodeEntry", "pancodeVersionCommand");
 	read.int("port", { min: 1, max: 65535 });
 	read.strArray("labels");
 	read.int("maxWorkers", { min: 1 });
 	read.oneOf("residency", ["observe", "manage"] as const);
 	read.bool("allowUnsandboxed");
-	return node;
+	return host;
 }
 
 export function validateKeybindings(issues: Issues, path: string, value: unknown): Record<string, string | string[]> {

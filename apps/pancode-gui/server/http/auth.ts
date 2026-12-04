@@ -18,7 +18,7 @@ const streams = Object.values(routes)
 	.filter((route) => route.stream)
 	.map((route) => new RegExp(`^${route.path.replace(/:[A-Za-z0-9]+/g, "[^/]+")}$`));
 
-/** The API path a request names, on this server or through a node prefix; null for a page or asset. */
+/** The API path a request names, on this server or through a host prefix; null for a page or asset. */
 function apiPath(path: string): string | null {
 	const rest = machinePrefix(path)?.rest ?? path;
 	return rest === "/api" || rest.startsWith("/api/") ? rest : null;

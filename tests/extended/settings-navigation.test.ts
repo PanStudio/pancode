@@ -23,7 +23,7 @@ function fixture() {
 
 test("fleet setup actions provide filter metadata without catalog entries", () => {
 	const items = buildSettingItems(structuredClone(DEFAULT_SETTINGS), { onFleetSettingsChanged: () => {} });
-	for (const id of ["fleet.nodes.add", "fleet.nodes.discover"] as const) {
+	for (const id of ["fleet.hosts.add", "fleet.hosts.discover"] as const) {
 		const row = items.find((item) => item.id === id);
 		ok(row);
 		strictEqual(row.configPath, id);

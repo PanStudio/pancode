@@ -98,13 +98,13 @@ export function gateCorrelationOf(subject: GateRunFacts, decider: GateRunFacts):
 		connectionId: receipt.connectionId,
 		wireModelId: receipt.wireModelId,
 		runtimeId: receipt.runtimeId,
-		nodeId: receipt.node?.id ?? "local",
+		hostId: receipt.host?.id ?? "local",
 	});
-	const { agent, connection, modelFamily, runtime, node, independent } = gateRouteCorrelation(
+	const { agent, connection, modelFamily, runtime, host, independent } = gateRouteCorrelation(
 		facts(subject),
 		facts(decider),
 	);
-	return { agent, connection, modelFamily, runtime, node, independent };
+	return { agent, connection, modelFamily, runtime, host, independent };
 }
 
 /** A compete judge's intent declares no check of its own; a compete with no check keeps its intent object as is. */
@@ -118,7 +118,7 @@ type GateRunFacts = Pick<
 	"runId" | "digest" | "agentId" | "connectionId" | "wireModelId" | "runtimeId" | "outcome"
 > & {
 	exitCode: number | null;
-	node?: { id: string };
+	host?: { id: string };
 	inspection?: ReviewerInspection;
 	gateWorktreeBranch?: string;
 };
@@ -139,7 +139,7 @@ function readVerifiedGateRun(deps: DispatchToolDeps, runId: string): GateRunFact
 		runtimeId: settled.route.runtimeId,
 		outcome: settled.outcome,
 		exitCode: settled.exitCode,
-		...(settled.node ? { node: { id: settled.node.id } } : {}),
+		...(settled.host ? { host: { id: settled.host.id } } : {}),
 		inspection: reviewerInspectionOf({ outcomeCode: settled.outcomeCode, verdict: settled.verdict ?? null }),
 		...(runRecord.gate?.worktree?.branch !== undefined ? { gateWorktreeBranch: runRecord.gate.worktree.branch } : {}),
 	};

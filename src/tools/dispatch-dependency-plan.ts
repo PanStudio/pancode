@@ -409,7 +409,7 @@ export function admitCollectiveAddition(
 			({ authority, request, resolution }) =>
 				(authority === "read-only" || authority === "verification") &&
 				(request.intent?.writeRoots.length ?? 0) === 0 &&
-				resolution.node.kind === "local",
+				resolution.host.kind === "local",
 		);
 		const basis = yolo ? "yolo-policy" : "operator-plan-approval";
 		const artifact: ResolvedDispatchPlanArtifact = {

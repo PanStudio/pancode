@@ -126,7 +126,7 @@ export interface EditorSubmitDeps {
 	onLocalBashCancelling?: () => void;
 	/** A steer was handed to a worker's queue; the transcript tracks it from here. */
 	onSteerSent?: (run: RunningDispatchRef, text: string) => void;
-	/** Note a harness feature the operator used, for demo guidance; see recordOperatorFeature. */
+	/** Note a harness feature the operator used, so its tip retires; see recordOperatorFeature. */
 	recordFeature?: (feature: string) => void;
 	/** Bring a fullscreen transcript back to its live edge before a local command's block lands. */
 	returnToLiveEdge?: () => void;

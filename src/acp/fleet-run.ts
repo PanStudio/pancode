@@ -103,7 +103,7 @@ export function projectFleetCard(card: FleetRunCard): Extract<AcpFleetPreview, {
 								route: {
 									connectionId: previewText(step.route.connectionId),
 									model: previewText(step.route.model),
-									nodeId: previewText(step.route.nodeId),
+									hostId: previewText(step.route.hostId),
 									...(step.route.endpoint !== undefined
 										? { endpoint: { label: previewText(step.route.endpoint.label), limit: step.route.endpoint.limit } }
 										: {}),

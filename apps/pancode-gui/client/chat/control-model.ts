@@ -38,7 +38,7 @@ export function applyControl(
 
 /**
  * The notice for the window that just lost control to a take-over, or null for every other window.
- * `you` is this window's id where the session lives: a node knows a proxied window by its own id.
+ * `you` is this window's id where the session lives: a host knows a proxied window by its own id.
  */
 export function lostControlNotice(
 	payload: { controller: ClientIdentity | null; previous: ClientIdentity | null },

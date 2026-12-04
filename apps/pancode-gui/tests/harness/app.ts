@@ -19,8 +19,8 @@ import { ConnectionsService } from "../../server/services/connections-cli.js";
 import { EventHub } from "../../server/services/event-hub.js";
 import { EvidenceService } from "../../server/services/evidence.js";
 import { FleetService } from "../../server/services/fleet.js";
+import { HostAttachments } from "../../server/services/host-attach.js";
 import { HubService } from "../../server/services/hub.js";
-import { NodeAttachments } from "../../server/services/node-attach.js";
 import { OperationRegistry } from "../../server/services/operations.js";
 import { ProblemReportsService } from "../../server/services/problem-reports.js";
 import { ProgramsService } from "../../server/services/programs.js";
@@ -116,10 +116,10 @@ async function boot(
 		},
 	});
 	const setup = new SetupService(reads, cliEnv, workspaces);
-	// Wired as the server wires it, so the machine switcher reads the scratch home's (empty) node registry.
-	const attachments = new NodeAttachments({
+	// Wired as the server wires it, so the machine switcher reads the scratch home's (empty) host registry.
+	const attachments = new HostAttachments({
 		endpoints: async () =>
-			reads.call("nodes.endpoints", { cwd: await realpath(join(home.path, "state")) }, { deadlineMs: 65_000 }),
+			reads.call("hosts.endpoints", { cwd: await realpath(join(home.path, "state")) }, { deadlineMs: 65_000 }),
 		local: () => ({ pancode: getVersionInfo().pancode, build: runningBuildId }),
 		hub,
 		env,

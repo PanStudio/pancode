@@ -52,7 +52,7 @@ import {
 	assertDenyToolsEnforceable,
 	assertFlowHandoffMediated,
 	assertMainGrantRoutable,
-	assertPlannedNodeIdentity,
+	assertPlannedHostIdentity,
 	assertPostRuntimeToolCompatibility,
 	assertProtectedArtifactsEnforceable,
 	assertResponseSchemaEnforceable,
@@ -78,7 +78,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		agents,
 		getEffectiveSettings,
 		getProtectedArtifactState,
-		previewNode,
+		previewHost,
 		projectContext,
 		providers,
 		safety,
@@ -169,7 +169,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		agentId: string,
 		protectedArtifactState: ProtectedArtifactState,
 	): void {
-		assertPlannedNodeIdentity(req, { id: "local", kind: "local" });
+		assertPlannedHostIdentity(req, { id: "local", kind: "local" });
 		assertTurnConstraintCompatibility(req, [], false);
 		assertProtectedArtifactsEnforceable("acp-delegation", false, protectedArtifactState);
 		const flowPolicy = options?.getFlowPolicy?.();
@@ -285,7 +285,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				connectionId: `delegation:${lifecycle.agentConfig.id}`,
 				wireModelId: withoutDelegationStandInModel(req, lifecycle.agentConfig.id).model ?? lifecycle.agentConfig.id,
 				runtimeId: "acp",
-				node: previewNode({ ...req, node: "local" }).node,
+				host: previewHost({ ...req, host: "local" }).host,
 				thinkingLevel: req.thinkingLevel ?? null,
 				// An external ACP agent runs its own tool loop, so PanCode cannot observe
 				// its surface. The named signature is that unknown, stated once.
@@ -302,8 +302,8 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const recipe = agents.get(req.agentId);
 		if (!recipe) throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
 		const { spec: agentSpec } = assertRecipeAdmissible(req, recipe, settings);
-		const placement = previewNode(req);
-		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.node);
+		const placement = previewHost(req);
+		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
 		const connection = resolveDispatchConnection(req, recipe, settings, providers);
 		assertWorkerContextRequest(req, connection.runtime.kind === "http");
@@ -364,7 +364,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			wireModelId: connection.wireModelId,
 			runtimeId: connection.runtime.id,
 			...(endpoint !== null ? { endpoint: { key: endpoint.key, label: endpoint.label, limit: endpoint.limit } } : {}),
-			node: placement.node,
+			host: placement.host,
 			thinkingLevel: connection.thinkingLevel,
 			toolSignature: toolSignatureOf(effectiveTools),
 			endpointIdentityHash: endpointIdentityHash(connection.connection.url),

@@ -60,7 +60,7 @@ function fixture() {
 	const log: string[] = [];
 	let ledgerId: string | undefined;
 	const adapter: ExecutionSchedulerAdapter = {
-		preflight: (step) => ({ step, costUpperBoundUsd: 1, nodeId: "local" }),
+		preflight: (step) => ({ step, costUpperBoundUsd: 1, hostId: "local" }),
 		reserve: () => ({ ownerId: "owner" }),
 		run: (step, _handoffs, _reservation, place) => {
 			ledgerId = (place.ledger ?? place.seat)?.id;

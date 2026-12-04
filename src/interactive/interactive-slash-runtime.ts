@@ -92,7 +92,7 @@ export interface InteractiveSlashRuntimeDeps {
 	openTransientAskUser?: AskUserHandler;
 	/** Opens the arcade egg when the text is its trigger phrase; true means the text was consumed. */
 	arcadeEgg?: (text: string) => boolean;
-	/** Note a harness feature the operator used, for demo guidance. */
+	/** Note a harness feature the operator used, so its tip retires. */
 	recordFeature?: (feature: string) => void;
 	keyboardActions?: SlashCommandContext["keyboardActions"];
 	operatorExtensions?: SlashCommandContext["operatorExtensions"];

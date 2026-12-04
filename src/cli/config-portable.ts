@@ -7,7 +7,7 @@
  * Security rests on an explicit leaf allowlist rather than a denylist: only
  * portable behavioral toggles and numeric/enum profile values may enter an
  * exported document or be accepted on import. Connections, credentials, funding,
- * node hosts, identity files, absolute paths, egress allowlists, proxies, trust
+ * SSH hosts, identity files, absolute paths, egress allowlists, proxies, trust
  * grants, yolo acceptance records, hub remotes, embedding fingerprints and
  * schema version cannot cross the boundary by construction.
  */
@@ -78,7 +78,7 @@ safety: review.enabled review.cadenceToolCalls sandbox egress.main.mode egress.m
 safety.resources.main: memoryMiB tasks cpuPercent
 safety.resources.workers: memoryMiB tasks cpuPercent
 safety: sandboxUnixSockets workerIsolation sandboxCacheMaxGiB homeReads.main homeReads.workers homeReads.toolchains snapshots unattendedAfterMs yoloConfinement judge.enabled
-interface: exitSummary demo terminalProgress outputDetail mode fullscreenScrollbar smoothStreaming desktopNotifications autoUpdate guiTurnCapacity
+interface: exitSummary terminalProgress outputDetail mode fullscreenScrollbar smoothStreaming desktopNotifications autoUpdate guiTurnCapacity
 interface.panes: layout inEditorTerminal workers.ratio board.ratio files.enabled files.mode files.profile files.followCwd files.ratio
 integrations.externalAgents.defaults: connectTimeoutMs turnTimeoutMs permissionTimeoutMs toolGovernance
 integrations: hub.sync git.commitAttribution git.commitAuthor

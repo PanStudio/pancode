@@ -18,7 +18,7 @@ export interface RouteAvailability {
 /** Hard route-boundary rejections shared by shadow and active resolution. */
 export function routeBoundaryRejections(
 	request: DispatchRequest,
-	tuple: { agentId: string; connectionId: string; modelId: string; nodeId: string },
+	tuple: { agentId: string; connectionId: string; modelId: string; hostId: string },
 	exact: boolean,
 ): Record<string, string> {
 	const rejections: Record<string, string> = {};
@@ -26,7 +26,7 @@ export function routeBoundaryRejections(
 		exact &&
 		((request.connection !== undefined && request.connection !== tuple.connectionId) ||
 			(request.model !== undefined && request.model !== tuple.modelId) ||
-			(request.node !== undefined && request.node !== tuple.nodeId))
+			(request.host !== undefined && request.host !== tuple.hostId))
 	) {
 		rejections["manual-pins"] = "tuple differs from an exact request pin";
 	}
@@ -38,7 +38,7 @@ export function routeBoundaryRejections(
 				candidate.agentId === tuple.agentId &&
 				candidate.connection === tuple.connectionId &&
 				candidate.model === tuple.modelId &&
-				candidate.node === tuple.nodeId,
+				candidate.host === tuple.hostId,
 		)
 	) {
 		rejections["approved-envelope"] = "tuple is outside the approved envelope";

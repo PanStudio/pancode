@@ -29,10 +29,10 @@ import { createTurnMiddleware } from "../../src/session-control/turn-middleware.
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
-// Demo guidance shows the operator one capability tip after a turn, picked by
-// the harness from what the turn did and what the operator already knows. The
-// model never sees it. With interface.demo off nothing runs and nothing is
-// written.
+// The guidance observer shows the operator one capability tip after a turn,
+// picked by the harness from what the turn did and what the operator already
+// knows. The model never sees it. At Compact output detail nothing runs and
+// nothing is written.
 
 interface FakeProfile {
 	profile: HarnessProfile;
@@ -114,7 +114,7 @@ function guidance(overrides: Partial<GuidanceDeps> = {}, store = fakeProfile()) 
 const tipOf = (effects: ReadonlyArray<MiddlewareEffect>): string | undefined =>
 	effects.find((effect) => effect.kind === "notify_operator")?.message;
 
-describe("demo guidance tips", () => {
+describe("post-turn tips", () => {
 	for (const [topic, question] of [
 		["model", "How do I switch the model to something faster in pancode?"],
 		["thinking level", "How do I change the thinking level in PanCode?"],
@@ -128,14 +128,14 @@ describe("demo guidance tips", () => {
 			);
 			const tip = tipOf(effects) ?? "";
 			match(tip, /^\[tip\] Next time just ask: I can preview a PanCode settings change/);
-			// The first tip ever says where tips come from and how to stop them.
-			match(tip, /Demo guidance in \/settings/);
+			// The first tip ever says that tips retire.
+			match(tip, /Tips retire as you learn\.$/);
 			ok(store.calls.includes("shown:settings-change"));
 			ok(store.calls.includes("topic:model"));
 		});
 	}
 
-	it("does nothing and touches no profile while demo guidance is off", () => {
+	it("does nothing and touches no profile while tips are off", () => {
 		const { turn, store, setEnabled } = guidance();
 		setEnabled(false);
 		deepStrictEqual(turn("How do I switch the model in pancode?"), []);

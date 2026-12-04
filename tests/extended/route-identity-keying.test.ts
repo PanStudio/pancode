@@ -18,7 +18,7 @@ function route(overrides: Partial<RouteCandidate> = {}): RouteCandidate {
 		connectionId: "mini",
 		modelId: "kat-coder",
 		runtimeId: "llamacpp",
-		nodeId: "mini",
+		hostId: "mini",
 		thinkingLevel: "off",
 		toolSignature: sha256Hex("tools"),
 		promptCompositionHash: sha256Hex("prompt"),
@@ -54,7 +54,7 @@ describe("contracts/route identity keying", () => {
 		strictEqual(counts(route(), route()), true);
 		strictEqual(counts(route(), route({ modelId: "other-model" })), false);
 		strictEqual(counts(route(), route({ connectionId: "dynamo" })), false);
-		strictEqual(counts(route(), route({ nodeId: "blade" })), false);
+		strictEqual(counts(route(), route({ hostId: "blade" })), false);
 		strictEqual(counts(route(), route({ runtimeId: "lmstudio" })), false);
 		strictEqual(counts(route(), route({ specFingerprint: sha256Hex("spec-next") })), false);
 		strictEqual(counts(route(), route({ executionRole: "checker" })), false);

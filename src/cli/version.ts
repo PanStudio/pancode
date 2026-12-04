@@ -29,7 +29,7 @@ const VERSION_PATH = ["version"] as const;
  * ignores it and prints its version line, which preflight reads as unreported.
  * Both plain forms are read by older preflights and stay byte-for-byte.
  * `--sandbox` prints this host's worker sandbox probe as one JSON line, so
- * fleet preflight can seal a remote worker's envelope from the node's own
+ * fleet preflight can seal a remote worker's envelope from the host's own
  * answer. A build older than the flag rejects it, which reads as no sandbox.
  */
 export async function runVersionCommand(args: ReadonlyArray<string> = []): Promise<number> {

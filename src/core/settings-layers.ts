@@ -992,20 +992,20 @@ function stripProjectWidening(
 				fleetChanged = true;
 			}
 		}
-		if (Array.isArray(fleet.nodes)) {
-			let nodesChanged = false;
-			const nodes = fleet.nodes.map((entry, index) => {
+		if (Array.isArray(fleet.hosts)) {
+			let hostsChanged = false;
+			const hosts = fleet.hosts.map((entry, index) => {
 				if (!isRecord(entry) || !Object.hasOwn(entry, "allowUnsandboxed")) return entry;
 				drop(
-					`fleet.nodes[${index}].allowUnsandboxed`,
+					`fleet.hosts[${index}].allowUnsandboxed`,
 					"allowUnsandboxed is set only in user settings; project value ignored",
 				);
-				nodesChanged = true;
+				hostsChanged = true;
 				const { allowUnsandboxed: _ignored, ...rest } = entry;
 				return rest;
 			});
-			if (nodesChanged) {
-				fleet = { ...fleet, nodes };
+			if (hostsChanged) {
+				fleet = { ...fleet, hosts };
 				fleetChanged = true;
 			}
 		}

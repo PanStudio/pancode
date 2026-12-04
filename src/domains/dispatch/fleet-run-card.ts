@@ -17,7 +17,7 @@ const CARD_TASK_CHARS = 240;
 export interface FleetRunCardRoute {
 	connectionId: string;
 	model: string;
-	nodeId: string;
+	hostId: string;
 	endpoint?: { label: string; limit: number };
 }
 
@@ -112,7 +112,7 @@ function cardStep(
 					route: {
 						connectionId: cardField(step.route.connectionId),
 						model: cardField(step.route.wireModelId),
-						nodeId: cardField(step.route.nodeId),
+						hostId: cardField(step.route.hostId),
 						...(step.route.endpoint !== undefined
 							? { endpoint: { label: cardField(step.route.endpoint.label), limit: step.route.endpoint.limit } }
 							: {}),
@@ -243,7 +243,7 @@ function stepDetail(step: FleetRunCardStep): string[] {
 		return [`    runs: ${where}${step.gate !== undefined ? `${SEP}gate path ${step.gate.path}` : ""}`, scope];
 	}
 	const facts = [
-		...(step.route !== undefined ? [`node ${step.route.nodeId}`] : []),
+		...(step.route !== undefined ? [`host ${step.route.hostId}`] : []),
 		...(step.route?.endpoint !== undefined
 			? [`endpoint ${step.route.endpoint.label} (${step.route.endpoint.limit})`]
 			: []),

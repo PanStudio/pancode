@@ -153,7 +153,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			lineage: publishedLineage(attempt.lineage, hostRun),
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
 			identity,
-			node: attempt.node,
+			host: attempt.host,
 			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
 			...runProvenanceFields(req, lifecycle, steering),
 			projectContext: lifecycle.projectContext,
@@ -249,7 +249,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 				...(protectedArtifacts !== undefined ? { protectedArtifacts } : {}),
 				...(attempt.trustedFlow !== null ? { flowRestrictions: attempt.trustedFlow } : {}),
 				runtimeLimitations: lifecycle.runtimeLimitations,
-				// A remote worker reports its node's recorded sandbox; this host's answer would
+				// A remote worker reports its host's recorded sandbox; this host's answer would
 				// be a claim about the wrong machine.
 				...(lifecycle.connection.runtime.kind === "http"
 					? {

@@ -31,8 +31,8 @@ beforeEach(async () => {
 	env = await isolatePancodeEnv("pancode-recording-");
 });
 afterEach(() => env.restore());
-const node = { id: "seven", kind: "ssh" as const, host: "fixture.invalid" };
-const NODE_SANDBOX = { available: true, backend: "bwrap" as const, reason: null, network: null };
+const host = { id: "seven", kind: "ssh" as const, host: "fixture.invalid" };
+const HOST_SANDBOX = { available: true, backend: "bwrap" as const, reason: null, network: null };
 
 it("records display events without input, raw tools, reasoning, or worker protocol wrapping", () => {
 	let clock = 0;
@@ -43,7 +43,7 @@ it("records display events without input, raw tools, reasoning, or worker protoc
 		nowMs: () => clock,
 		acceptRun: (id) => journal.accepts(id),
 	});
-	journal.start("fixture", node);
+	journal.start("fixture", host);
 	const event = (event: unknown) => bus.emit("run.progressed", { runId: "fixture", agentId: "coder", event });
 	event({ type: "tool_execution_start", args: { password: "raw-tool-secret" } });
 	event({ type: "thinking_delta", delta: "private reasoning must not appear" });
@@ -61,7 +61,7 @@ it("records display events without input, raw tools, reasoning, or worker protoc
 	const source = readRunRecording(pancodeStateDir(), "fixture");
 	ok(source?.cast);
 	equal(source.manifest.completion, "complete");
-	deepStrictEqual(source.manifest.node, node);
+	deepStrictEqual(source.manifest.host, host);
 	const text = parseRecordingCast(source.cast)
 		.map((frame) => frame[2])
 		.join("");
@@ -79,7 +79,7 @@ it("records display events without input, raw tools, reasoning, or worker protoc
 
 it("redacts a secret split across separate text frames and strips OSC/CSI", () => {
 	const journal = createRecordingJournal();
-	journal.start("split", node);
+	journal.start("split", host);
 	journal.append("split", { at: "", type: "text", detail: "token=abcdefgh" });
 	journal.append("split", { at: "", type: "text", detail: "ijklmnop\u001b]52;c;clipboard\u0007\u001b[31m\n" });
 	journal.terminal("split", "succeeded");
@@ -94,7 +94,7 @@ it("redacts a secret split across separate text frames and strips OSC/CSI", () =
 it("caps bytes, marks gaps and duration, and preserves a replayable canceled capture", () => {
 	let clock = 0;
 	const journal = createRecordingJournal({ maxBytes: 1024, maxDurationMs: 100, nowMs: () => clock });
-	journal.start("bounded", node);
+	journal.start("bounded", host);
 	journal.append("bounded", { at: "", type: "text", detail: "before\n" });
 	journal.append("bounded", { at: "", type: "text", detail: "x".repeat(2000) });
 	clock = 101;
@@ -113,7 +113,7 @@ it("shutdown seals a partial capture, and unregistered journal traffic creates n
 	const journal = createRecordingJournal();
 	journal.append("off", { at: "", type: "text", detail: "ignored" });
 	equal(readRunRecording(pancodeStateDir(), "off"), null);
-	journal.start("network-loss", node);
+	journal.start("network-loss", host);
 	journal.stop();
 	equal(readRunRecording(pancodeStateDir(), "network-loss")?.manifest.completion, "incomplete");
 });
@@ -123,7 +123,7 @@ it("reports disk failure without throwing into dispatch", () => {
 	writeFileSync(badRoot, "x");
 	const warnings: string[] = [];
 	const journal = createRecordingJournal({ stateDir: badRoot, warn: (text) => warnings.push(text) });
-	journal.start("failed", node);
+	journal.start("failed", host);
 	journal.terminal("failed", "succeeded");
 	ok(warnings.length > 0);
 });
@@ -131,13 +131,13 @@ it("reports disk failure without throwing into dispatch", () => {
 it("rejects corrupt, missing and redirected capture files", () => {
 	const run = fixtureEnvelope("corrupt");
 	const journal = createRecordingJournal();
-	run.recording = journal.start(run.id, node);
+	run.recording = journal.start(run.id, host);
 	journal.terminal(run.id, "succeeded");
 	writeFileSync(join(pancodeStateDir(), "runs", run.id, "recording.cast"), "corrupt");
 	throws(() => readRunRecording(pancodeStateDir(), run.id), /checksum/);
 	equal(readRunRecording(pancodeStateDir(), "missing"), null);
 	symlinkSync(env.dir, join(pancodeStateDir(), "runs", "escape"));
-	throws(() => journal.start("../escape", node));
+	throws(() => journal.start("../escape", host));
 	throws(() => readRunRecording(pancodeStateDir(), "escape"), /directory/);
 });
 
@@ -177,7 +177,7 @@ it("dispatch preserves the explicit capture option with journal history disabled
 	]);
 	for (const placed of [false, true]) {
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.fleet.nodes = [{ id: node.id, host: node.host, maxWorkers: 1 }];
+		settings.fleet.hosts = [{ id: host.id, host: host.host, maxWorkers: 1 }];
 		const base = dispatchStubContext({ settings });
 		const journals = createSessionJournals(pancodeStateDir(), () => {
 			throw new Error("session journal unavailable");
@@ -265,8 +265,8 @@ it("dispatch preserves the explicit capture option with journal history disabled
 			getSessionOrigin: () => selectedSession,
 			...(placed
 				? {
-						resolveNode: () => ({ node, spawn: spawnWorker, sandbox: NODE_SANDBOX }),
-						previewNode: () => ({ node, sandbox: NODE_SANDBOX }),
+						resolveHost: () => ({ host, spawn: spawnWorker, sandbox: HOST_SANDBOX }),
+						previewHost: () => ({ host, sandbox: HOST_SANDBOX }),
 					}
 				: {}),
 		});
@@ -332,7 +332,7 @@ it("dispatch preserves the explicit capture option with journal history disabled
 			ok(source?.cast);
 			match(source.cast, /warning/);
 			match(source.cast, /correction/);
-			equal(source.manifest.node.kind, placed ? "ssh" : "local");
+			equal(source.manifest.host.kind, placed ? "ssh" : "local");
 			equal(source.manifest.outcome, receipt.outcome);
 			equal(source.manifest.droppedFrames, placed ? 3 : 0);
 			equal(source.manifest.completion, receipt.outcome === "succeeded" && !placed ? "complete" : "incomplete");

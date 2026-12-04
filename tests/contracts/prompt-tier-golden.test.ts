@@ -162,12 +162,7 @@ describe("prompts.profile v2 (S-82)", () => {
 	const budgetCompile = (table: FragmentTable, name: string) => {
 		const tier = loadTier(name === "acp" ? "attended-default" : name);
 		if (tier.kind === "worker") return compileWorker(table, { ...tier.inputs, promptProfile: "v2" });
-		const {
-			operatorInterviews: _interviews,
-			demo: _demo,
-			terminal: _terminal,
-			...sessionInputs
-		} = tier.inputs.sessionInputs;
+		const { operatorInterviews: _interviews, terminal: _terminal, ...sessionInputs } = tier.inputs.sessionInputs;
 		return compile(table, {
 			...tier.inputs,
 			sessionInputs: { ...(name === "acp" ? sessionInputs : tier.inputs.sessionInputs), promptProfile: "v2" },

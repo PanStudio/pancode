@@ -47,7 +47,7 @@ const Step = Type.Object(
 				{
 					connectionId: text,
 					model: text,
-					nodeId: text,
+					hostId: text,
 					endpoint: Type.Optional(Type.Object({ label: text, limit: Type.Integer({ minimum: 0 }) }, closed)),
 				},
 				closed,

@@ -34,7 +34,7 @@ export type ComposerKeyContext =
 
 /** What is true right now that decides whether a learnable key would do anything. */
 export interface KeyHintFacts {
-	/** Off with interface.demo: the keys that answer this moment stay, the learning goes. */
+	/** False while a draft is open: the keys that answer this moment stay, the learning goes. */
 	learning?: boolean;
 	queued?: number;
 	workers?: number;

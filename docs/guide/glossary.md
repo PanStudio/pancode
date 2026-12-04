@@ -51,7 +51,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `DispatchAssignment` in [assignment.ts](../../src/domains/dispatch/assignment.ts); read from the agent ledger as `LedgerAssignment` in [ledger-assignment.ts](../../src/domains/dispatch/ledger-assignment.ts).
 
 ### 2. Run
-- **Definition**: A concrete execution attempt of an assignment. Dispatch creates a 12-character random base36 run identifier with `newRunId()`. Session ids use the same 12-character base36 generator, while appended session turn and entry ids use UUIDv7. Every run has an isolated event stream, a designated execution node, and its own telemetry scope that ends with `run.settled` and `run.sealed`. Its identity is the SHA-256 of its `run.settled` payload as canonical JSON.
+- **Definition**: A concrete execution attempt of an assignment. Dispatch creates a 12-character random base36 run identifier with `newRunId()`. Session ids use the same 12-character base36 generator, while appended session turn and entry ids use UUIDv7. Every run has an isolated event stream, a designated execution host, and its own telemetry scope that ends with `run.settled` and `run.sealed`. Its identity is the SHA-256 of its `run.settled` payload as canonical JSON.
 - **Owning Type**: `RunEnvelope` in [types.ts](../../src/domains/dispatch/types.ts).
 
 ### 3. Attempt
@@ -94,12 +94,12 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Definition**: Saved model access: a configured provider endpoint definition mapping a named identifier to a runtime, base URL, authentication method, default model and optional pricing. Settings store it under `connections`, and `pancode connections` manages it.
 - **Owning Type**: `ConnectionDescriptor` in [connection-descriptor.ts](../../src/domains/providers/types/connection-descriptor.ts).
 
-### 13. Node
+### 13. Host
 - **Definition**: An addressable physical or virtual compute host within the fleet capacity pool (`local` or remote SSH host).
-- **Owning Type**: `FleetNodeSnapshot` in [cluster.ts](../../src/domains/scheduling/cluster.ts).
+- **Owning Type**: `FleetHostSnapshot` in [cluster.ts](../../src/domains/scheduling/cluster.ts).
 
 ### 14. Route
-- **Definition**: The complete execution candidate evaluated by the route planner for capability fit, readiness, and cost. Its operational identity includes agent, execution role, connection, model, runtime, node, thinking level when present, tool and prompt composition, endpoint identity, and immutable spec/settings fingerprints.
+- **Definition**: The complete execution candidate evaluated by the route planner for capability fit, readiness, and cost. Its operational identity includes agent, execution role, connection, model, runtime, host, thinking level when present, tool and prompt composition, endpoint identity, and immutable spec/settings fingerprints.
 - **Owning Type**: `RouteCandidate` in [route-decision.ts](../../src/domains/dispatch/route-decision.ts).
 
 ### 15. Posture (Autonomy Level)
@@ -159,11 +159,11 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `PromptTemplate` in [loader.ts](../../src/domains/hub/prompts/loader.ts).
 
 ### 29. Fleet
-- **Definition**: The set of addressable nodes PanCode may place work on, `local` plus every configured SSH host, together with their capacity accounting. `fleet` is also the topology of a plan compiled from a playbook. The fleet is the coordinator and its workers; a playbook is what the fleet runs.
-- **Owning Types**: `FleetNodeSnapshot` in [cluster.ts](../../src/domains/scheduling/cluster.ts) for capacity; `Playbook` for the declared multi-step workflow (see Playbook below).
+- **Definition**: The set of addressable hosts PanCode may place work on, `local` plus every configured SSH host, together with their capacity accounting. `fleet` is also the topology of a plan compiled from a playbook. The fleet is the coordinator and its workers; a playbook is what the fleet runs.
+- **Owning Types**: `FleetHostSnapshot` in [cluster.ts](../../src/domains/scheduling/cluster.ts) for capacity; `Playbook` for the declared multi-step workflow (see Playbook below).
 
 ### 30. Dispatch
-- **Definition**: Sending one unit of work to a worker: the domain that resolves recipe, connection, model, and node, admits the request against authority, spawns the worker, and settles and seals the run. It is the `dispatch` tool, the `/run` slash command, and `src/domains/dispatch/`.
+- **Definition**: Sending one unit of work to a worker: the domain that resolves recipe, connection, model, and host, admits the request against authority, spawns the worker, and settles and seals the run. It is the `dispatch` tool, the `/run` slash command, and `src/domains/dispatch/`.
 - **Owning Type**: `DispatchRequest` in [contract.ts](../../src/domains/dispatch/contract.ts).
 
 ### 31. Run Ledger

@@ -82,7 +82,7 @@ test("rail content: the context and thinking group keeps ctx last and drops unit
 		contextWindow: 272_000,
 		toolSchemaTokens: null,
 	};
-	strictEqual(group(fresh, 80), "ctx 272k · low ● ○ ○ ○");
+	strictEqual(group(fresh, 80), "ctx 272k window · low ● ○ ○ ○");
 	// Narrowing drops the marks (the word stays), then the bar, then the word; `ctx N%` stands last.
 	const context = live(16_800, "anchored-plus-estimated-tail");
 	const fitted = (cells: number) => stripTerminalSequences(contextRailGroup(theme, { context, thinking }, cells, 80));

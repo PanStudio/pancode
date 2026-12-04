@@ -242,7 +242,7 @@ interface AcpAgentAttribution {
 	role: "orchestrator" | "worker";
 	agentId: string;
 	runId?: string;
-	node?: string;
+	host?: string;
 }
 
 /** The capture chip's fields, closed sets only, so a client never renders an arbitrary engine object. */

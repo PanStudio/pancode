@@ -473,7 +473,7 @@ export function prepareStrippedArguments(
 							readOnly: true,
 							gate: { role: "reviewer", group: "plan-preview", cycle, subjects: [subject] },
 							...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
-							...(reviewResult.review.node !== undefined ? { node: reviewResult.review.node } : {}),
+							...(reviewResult.review.host !== undefined ? { host: reviewResult.review.host } : {}),
 							...(reviewResult.review.model !== undefined ? { model: reviewResult.review.model } : {}),
 							...(reviewResult.review.connection !== undefined ? { connection: reviewResult.review.connection } : {}),
 						},
@@ -526,7 +526,7 @@ export function prepareStrippedArguments(
 						readOnly: true,
 						gate: { role: "judge", group: "plan-preview", cycle: 1, subjects },
 						...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
-						...(compete.judge?.node !== undefined ? { node: compete.judge.node } : {}),
+						...(compete.judge?.host !== undefined ? { host: compete.judge.host } : {}),
 						...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
 						...(compete.judge?.connection !== undefined ? { connection: compete.judge.connection } : {}),
 					},
@@ -580,8 +580,8 @@ export function prepareStrippedArguments(
 						downSeats.push({ label: member.label, reason });
 						continue;
 					}
-					if (task.node !== "local" || task.nodeKind !== "local") {
-						return shapeRejection(args, `council_member_remote_node: ${member.label}`);
+					if (task.host !== "local" || task.hostKind !== "local") {
+						return shapeRejection(args, `council_member_remote_host: ${member.label}`);
 					}
 					task.council = {
 						label: member.label,
@@ -609,13 +609,13 @@ export function prepareStrippedArguments(
 					readOnly: true,
 					toolProfile: "council-read-only",
 					gate: { role: "synthesis", group: "plan-preview", cycle: council.rounds, subjects },
-					...(council.judge?.node ? { node: council.judge.node } : {}),
+					...(council.judge?.host ? { host: council.judge.host } : {}),
 					...(council.judge?.model ? { model: council.judge.model } : {}),
 					...(council.judge?.connection ? { connection: council.judge.connection } : {}),
 				};
 				const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
-				if (judgeTask.node !== "local" || judgeTask.nodeKind !== "local") {
-					return shapeRejection(args, "council_member_remote_node: judge");
+				if (judgeTask.host !== "local" || judgeTask.hostKind !== "local") {
+					return shapeRejection(args, "council_member_remote_host: judge");
 				}
 				judgeTask.council = {
 					label: "synthesis",
@@ -641,7 +641,7 @@ export function prepareStrippedArguments(
 		const planScale =
 			tasks.length > 1 ||
 			topology === "compete" ||
-			tasks.some((task) => task.node !== "local" || task.failover === "approved");
+			tasks.some((task) => task.host !== "local" || task.failover === "approved");
 		if (!planScale) {
 			const marked = parsed.requests.some((request) => request.intent !== undefined || request.contextSeed !== undefined)
 				? markPrepared(

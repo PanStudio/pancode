@@ -36,7 +36,7 @@ import { canonicalWriteRoots, joinWriterSet, type WriterSetLease } from "./write
 
 export function createDispatchRequests(rt: DispatchRuntime) {
 	const { options } = rt;
-	const { agents, assignments, getEffectiveSettings, now, previewNode, providers, connectionBreaker } = rt.core;
+	const { agents, assignments, getEffectiveSettings, now, previewHost, providers, connectionBreaker } = rt.core;
 
 	/**
 	 * Ruling 3 (M7): a builder whose write roots its placement cannot confine runs in its own task worktree, keeps
@@ -48,7 +48,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		try {
 			const recipe = agents.get(req.agentId);
 			if (!recipe) return false;
-			const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => previewNode(req).node);
+			const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => previewHost(req).host);
 			if (pathScope.writeBoundaries.length === 0) return false;
 			const settings = getEffectiveSettings();
 			const connection = resolveDispatchConnection(req, recipe, settings, providers);
@@ -60,7 +60,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 					pathScope,
 					connection,
 					settings,
-					placement: previewNode(req),
+					placement: previewHost(req),
 					checkoutRoot,
 				}),
 			);
@@ -269,13 +269,13 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			let taskWorktree: NonNullable<DispatchRequest["taskWorktree"]>;
 			try {
 				// fleet.worktrees.root moves the working tree for local placement
-				// only: with fleet nodes the run may land on another host, which
+				// only: with fleet hosts the run may land on another host, which
 				// reaches the worktree by the project-root path alone.
 				const fleetSettings = getEffectiveSettings()?.fleet;
 				const worktreeRoot = await prepareWorktreeRootAsync({
 					setting: fleetSettings?.worktrees?.root ?? "disk",
 					projectRoot: root,
-					remoteEligible: (fleetSettings?.nodes?.length ?? 0) > 0,
+					remoteEligible: (fleetSettings?.hosts?.length ?? 0) > 0,
 				});
 				if (worktreeRoot.notice !== undefined) {
 					reportDispatchDiagnostic(`task worktree root for ${runId}`, new Error(worktreeRoot.notice));

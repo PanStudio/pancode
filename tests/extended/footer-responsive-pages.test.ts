@@ -176,7 +176,7 @@ test("compact tier stays at most 2 rows even when busy with alerts, and ASCII id
 		asciiState.workspace.dirty = true;
 		asciiState.session.modelId = "qwopus";
 		const row0 = stripTerminalSequences(renderCompactDashboard(asciiState, 96)[0] ?? "");
-		match(row0, /▐∀▌ default {2}pancode \(v050\*\)/);
+		match(row0, /▐∀▌ autonomy default {2}pancode \(v050\*\)/);
 	} finally {
 		if (prevAscii === undefined) delete process.env.PANCODE_ASCII;
 		else process.env.PANCODE_ASCII = prevAscii;
@@ -262,7 +262,7 @@ test("busy row 1 keeps elapsed clock from 0s, matches width step-downs, and plac
 
 	// 96 busy: basename `<dir>`, clock from 0s
 	const busy96 = stripTerminalSequences(renderCompactDashboard(state, 96)[0] ?? "");
-	match(busy96, /▐∀▌ default · pancode · v050/u);
+	match(busy96, /▐∀▌ autonomy default · pancode · v050/u);
 	match(busy96, /waiting for model · 0s/u);
 
 	// 60 busy: drops `<dir>` and `ctx `, keeps `<branch>`, clock, and `<%>`

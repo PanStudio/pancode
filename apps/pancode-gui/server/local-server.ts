@@ -250,7 +250,7 @@ async function localServerMeta(port: number, token: string): Promise<LocalServer
 		: null;
 }
 
-/** What a fleet node's own GUI reports about itself through its forward; the version gate reads it. */
+/** What a fleet host's own GUI reports about itself through its forward; the version gate reads it. */
 export interface RemoteServerMeta {
 	pancode: string;
 	build: string | null;
@@ -286,7 +286,7 @@ export interface UpstreamResponse {
 }
 
 /**
- * One request to a fleet node's GUI through its SSH forward on `port`, answered as soon as its headers
+ * One request to a fleet host's GUI through its SSH forward on `port`, answered as soon as its headers
  * arrive so a stream is piped rather than buffered. The remote listener authenticates on its own Host
  * and Origin, which name `listenerPort`, and on `credential`, this app's own client credential there;
  * the browser's own never reach it.

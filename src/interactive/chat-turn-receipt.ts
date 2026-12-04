@@ -161,7 +161,7 @@ export function renderTurnUsageLine(
 	if (usage.promptRecall === true) facts.push(PROMPT_RECALL_FACT);
 	if (spend) {
 		if (spend.calls !== null && spend.calls > 1) facts.push(`${spend.calls} calls`);
-		facts.push(`in ${spend.input}`, `out ${spend.output}`);
+		facts.push(`${spend.cacheRead === null ? "in" : "new in"} ${spend.input}`, `out ${spend.output}`);
 		if (spend.cacheRead !== null) facts.push(`cached ${spend.cacheRead}`);
 		if (spend.cacheWrite !== null) facts.push(`cache write ${spend.cacheWrite}`);
 	}

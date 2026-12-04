@@ -6,7 +6,7 @@
  * Each candidate builds in its own worktree on its own branch
  * (`pancode/compete/<group>/<n>`), created from the repository HEAD under
  * `<root>/.pancode/worktrees/<group>/candidate-<n>`. The path sits inside the
- * project root because remote fleet nodes share the filesystem and doctor
+ * project root because remote fleet hosts share the filesystem and doctor
  * preflight verifies path parity only for the project root; `.pancode/` is
  * ignored, so candidate churn never dirties the repository status.
  *

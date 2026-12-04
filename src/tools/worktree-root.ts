@@ -10,9 +10,9 @@
  * and the ownership claim stay with the parent repository on disk, so a tmpfs
  * root lost at reboot loses uncommitted files and nothing else.
  *
- * An off-disk root applies to local placement only. A remote node reaches a
+ * An off-disk root applies to local placement only. A remote host reaches a
  * worktree by the same path the orchestrator uses, and doctor's preflight
- * proves path parity for the project root alone, so a fleet with nodes keeps
+ * proves path parity for the project root alone, so a fleet with hosts keeps
  * every task worktree under the project root.
  */
 
@@ -196,7 +196,7 @@ export interface ResolveWorktreeRootInput {
 	setting: WorktreeRootSetting;
 	/** Canonical checkout root. */
 	projectRoot: string;
-	/** True when the fleet has nodes, so the run may be placed on another host. */
+	/** True when the fleet has hosts, so the run may be placed on another host. */
 	remoteEligible: boolean;
 	facts?: WorktreeRootFacts;
 }
@@ -212,7 +212,7 @@ export function resolveWorktreeRoot(input: ResolveWorktreeRootInput): ResolvedWo
 	const { setting } = input;
 	if (setting === "disk") return disk;
 	if (input.remoteEligible) {
-		return { ...disk, notice: "fleet nodes are configured, so task worktrees stay under the project root" };
+		return { ...disk, notice: "fleet hosts are configured, so task worktrees stay under the project root" };
 	}
 	if (isAbsolute(setting)) {
 		const short = shortOfSpace(setting, input.projectRoot, facts);

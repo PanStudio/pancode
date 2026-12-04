@@ -709,10 +709,11 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		object: shared(ToolNames.Limitation),
 		consumes: ["scope"],
 	},
+	// The verb already says what was declared, so the row states the state alone: `declared done`, `declared partly done`.
 	[ToolNames.Finish]: {
 		class: "interaction",
 		verbs: ["declaring", "declared"],
-		object: shared(ToolNames.Finish),
+		object: (args) => plain(argText(args, "state")?.replaceAll("_", " ") ?? null),
 		consumes: ["state"],
 	},
 	// The proposed value is a JSON blob the model composed; the settled result

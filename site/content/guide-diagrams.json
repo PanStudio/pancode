@@ -9,7 +9,7 @@
 			"stages": [
 				{ "place": "Your computer", "label": "PanCode and its tools", "body": "The session, repository tools, and approvals run where you start PanCode." },
 				{ "via": "model requests", "place": "The route you choose", "label": "Inference", "body": "A local app, a model server, a subscription, or a provider API." },
-				{ "via": "delegated work", "place": "Where a worker runs", "label": "Worker tools", "body": "On this computer by default, or on an SSH node you configure." }
+				{ "via": "delegated work", "place": "Where a worker runs", "label": "Worker tools", "body": "On this computer by default, or on an SSH host you configure." }
 			]
 		},
 		"context-controls": {
@@ -48,11 +48,11 @@
 		"remote-placement": {
 			"type": "flow",
 			"title": "One remote task",
-			"caption": "The conversation stays on your laptop, the worker runs its tools on the node, and the worker's model route resolves from the node.",
+			"caption": "The conversation stays on your laptop, the worker runs its tools on the host, and the worker's model route resolves from the host.",
 			"stages": [
 				{ "place": "Your laptop", "label": "Session", "body": "The conversation, your approvals, and the dispatch." },
-				{ "via": "SSH dispatch", "place": "Fleet node", "label": "Worker", "body": "Runs at default authority in the same absolute project path." },
-				{ "via": "model requests", "place": "The worker's route", "label": "Inference", "body": "A localhost address resolves on the node, not on your laptop." }
+				{ "via": "SSH dispatch", "place": "Fleet host", "label": "Worker", "body": "Runs at default authority in the same absolute project path." },
+				{ "via": "model requests", "place": "The worker's route", "label": "Inference", "body": "A localhost address resolves on the host, not on your laptop." }
 			]
 		}
 	}

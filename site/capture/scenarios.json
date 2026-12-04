@@ -836,7 +836,7 @@
 					"caption": "The terminal at start, with the version, the connection's health, the project, its Git branch, and the selected model."
 				}
 			},
-			"settings": ["interface: { mode: fullscreen, demo: true, outputDetail: detailed }"],
+			"settings": ["interface: { mode: fullscreen, outputDetail: detailed }"],
 			"copilot": {
 				"model": "gemini-4-carbon",
 				"source": "Gemini 4 Carbon through GitHub Copilot (connection copilot, runtime copilot-sdk)"
@@ -1013,7 +1013,7 @@
 					"delay": 150
 				},
 				{
-					"wait": "❯ Add SSH node",
+					"wait": "❯ Add SSH host",
 					"timeout": 10,
 					"pause": 1
 				},

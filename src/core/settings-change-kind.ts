@@ -28,7 +28,6 @@ const HOT_RELOAD_FIELDS = new Set<string>([
 	// The job host reads it at each create.
 	"chat.loopsUntilStopped",
 	"interface.outputDetail",
-	"interface.demo",
 	// The offer watcher and the report tool read it each time they decide.
 	"report.offers",
 	"interface.smoothStreaming",
@@ -119,8 +118,8 @@ const NEXT_TURN_FIELDS = new Set<string>([
 	"fleet.rosters",
 	"fleet.agentProfiles",
 	"fleet.adaptiveRouting",
-	"fleet.nodes",
-	"fleet.defaultNode",
+	"fleet.hosts",
+	"fleet.defaultHost",
 	"fleet.permissions",
 	"fleet.retry",
 	"fleet.worktrees",

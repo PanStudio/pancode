@@ -174,30 +174,30 @@ export interface RunIdentity {
 }
 
 /**
- * Fleet node the worker process ran on, recorded at dispatch time from the
+ * Fleet host the worker process ran on, recorded at dispatch time from the
  * placement decision. Absent on bundles with no fleet configured; renderers
- * treat absence as the local node. `host` is the configured node address for ssh transports;
+ * treat absence as the local host. `host` is the configured host address for ssh transports;
  * `identity.host` (detected orchestrator-side) still names the orchestrator.
  */
-export interface RunNodeIdentity {
+export interface RunHostIdentity {
 	id: string;
 	kind: "local" | "ssh";
 	host?: string;
 	/** Hostname the worker process itself attested in its announce frame (display only). */
 	attestedHost?: string;
-	/** True when an SSH worker's attested machine fingerprint disagreed with the node's preflight record. */
+	/** True when an SSH worker's attested machine fingerprint disagreed with the host's preflight record. */
 	hostMismatch?: boolean;
 }
 
 /**
- * One dead-node failover hop. Appended when an in-flight or queued dispatch
- * is requeued from a node classified dead onto an eligible survivor, so the
- * receipt chain records the full placement lineage, not just the final node.
+ * One dead-host failover hop. Appended when an in-flight or queued dispatch
+ * is requeued from a host classified dead onto an eligible survivor, so the
+ * receipt chain records the full placement lineage, not just the final host.
  */
-export interface RunNodeReroute {
+export interface RunHostReroute {
 	attempt: number;
-	fromNode: string;
-	toNode: string;
+	fromHost: string;
+	toHost: string;
 	reason: string;
 }
 
@@ -491,10 +491,10 @@ export interface RunEnvelope {
 	outcomeCode?: RunOutcomeCode | null;
 	lineage?: RunLineage;
 	identity?: RunIdentity;
-	/** Fleet node placement; absent when no fleet placement resolved this run. */
-	node?: RunNodeIdentity;
-	/** Dead-node failover hops, oldest first; absent when the run was never rerouted. */
-	reroutes?: RunNodeReroute[];
+	/** Fleet host placement; absent when no fleet placement resolved this run. */
+	host?: RunHostIdentity;
+	/** Dead-host failover hops, oldest first; absent when the run was never rerouted. */
+	reroutes?: RunHostReroute[];
 	/** Pipeline threading provenance; present only on pipeline steps after the first. */
 	pipeline?: RunPipelineProvenance;
 	/** Review/compete gate provenance; present only on runs of a gated dispatch. */
@@ -1060,10 +1060,10 @@ export interface RunResult {
 	outcomeCode?: RunOutcomeCode | null;
 	lineage?: RunLineage;
 	identity?: RunIdentity;
-	/** Fleet node placement; absent when no fleet placement resolved this run. */
-	node?: RunNodeIdentity;
-	/** Dead-node failover hops, oldest first; absent when the run was never rerouted. */
-	reroutes?: RunNodeReroute[];
+	/** Fleet host placement; absent when no fleet placement resolved this run. */
+	host?: RunHostIdentity;
+	/** Dead-host failover hops, oldest first; absent when the run was never rerouted. */
+	reroutes?: RunHostReroute[];
 	/** Pipeline threading provenance; present only on pipeline steps after the first. */
 	pipeline?: RunPipelineProvenance;
 	/** Review/compete gate provenance; present only on runs of a gated dispatch. */

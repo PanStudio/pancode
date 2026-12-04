@@ -1221,7 +1221,7 @@ describe("Pi TUI compatibility", () => {
 				const [input, reserve, headroom] =
 					tier === "standard" ? ["11.5k", "32.8k", "228k"] : ["11,532", "32,768", "227,700"];
 				ok(narrow.includes(`input ${input} · output reserve ${reserve}`), `${tier}\n${narrow.join("\n")}`);
-				ok(narrow.includes(`headroom ${headroom}`), `${tier}\n${narrow.join("\n")}`);
+				ok(narrow.includes(`window left ${headroom}`), `${tier}\n${narrow.join("\n")}`);
 			}
 		} finally {
 			handle.hide();

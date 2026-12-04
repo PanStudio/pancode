@@ -11,7 +11,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { resolvePancodeDirs, stateRootRemoved } from "../../core/xdg.js";
 import { createRedactionTally, redactSecretSegments } from "../../lib/secrets/redact.js";
 import type { RunEventJournalSink } from "./run-event-journal.js";
-import type { RunNodeIdentity } from "./types.js";
+import type { RunHostIdentity } from "./types.js";
 
 const RECORDING_MAX_BYTES = 2 * 1024 * 1024;
 const RECORDING_MAX_DURATION_MS = 60 * 60 * 1000;
@@ -23,7 +23,7 @@ export interface RecordingManifest {
 	sourceKind: "worker-display";
 	captureMethod: "asciicast-v2-side-channel";
 	runId: string;
-	node: RunNodeIdentity;
+	host: RunHostIdentity;
 	startedAt: string;
 	endedAt: string | null;
 	completion: "recording" | "complete" | "incomplete" | "failed";
@@ -97,7 +97,7 @@ export function parseRecordingCast(raw: string): CastOutputEvent[] {
 interface RecordingJournal extends RunEventJournalSink {
 	accepts(runId: string): boolean;
 	gap(runId: string, droppedFrames: number): void;
-	start(runId: string, node: RunNodeIdentity): RecordingReference;
+	start(runId: string, host: RunHostIdentity): RecordingReference;
 	stop(): void;
 }
 interface Capture {
@@ -210,7 +210,7 @@ export function createRecordingJournal(
 		accepts(runId) {
 			return captures.has(runId);
 		},
-		start(runId, node) {
+		start(runId, host) {
 			const reference = recordingReference(runId);
 			if (captures.has(runId)) return reference;
 			if (captures.size >= 16) finish(captures.keys().next().value as string, "capture_capacity");
@@ -220,7 +220,7 @@ export function createRecordingJournal(
 					sourceKind: "worker-display",
 					captureMethod: "asciicast-v2-side-channel",
 					runId,
-					node: structuredClone(node),
+					host: structuredClone(host),
 					startedAt: now().toISOString(),
 					endedAt: null,
 					completion: "recording",
@@ -314,7 +314,7 @@ export function readRunRecording(
 function parseRecordingManifest(value: unknown): RecordingManifest {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("invalid recording manifest");
 	const v = value as Record<string, unknown>;
-	const node = v.node as Record<string, unknown> | null;
+	const host = v.host as Record<string, unknown> | null;
 	const count = (x: unknown): boolean => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
 	const date = (x: unknown): boolean => typeof x === "string" && Number.isFinite(Date.parse(x));
 	if (
@@ -322,10 +322,10 @@ function parseRecordingManifest(value: unknown): RecordingManifest {
 		v.sourceKind !== "worker-display" ||
 		v.captureMethod !== "asciicast-v2-side-channel" ||
 		typeof v.runId !== "string" ||
-		!node ||
-		typeof node.id !== "string" ||
-		(node.kind !== "local" && node.kind !== "ssh") ||
-		(node.host !== undefined && typeof node.host !== "string") ||
+		!host ||
+		typeof host.id !== "string" ||
+		(host.kind !== "local" && host.kind !== "ssh") ||
+		(host.host !== undefined && typeof host.host !== "string") ||
 		!date(v.startedAt) ||
 		(v.endedAt !== null && !date(v.endedAt)) ||
 		!["recording", "complete", "incomplete", "failed"].includes(String(v.completion)) ||
@@ -349,7 +349,7 @@ function parseRecordingManifest(value: unknown): RecordingManifest {
 					"sourceKind",
 					"captureMethod",
 					"runId",
-					"node",
+					"host",
 					"startedAt",
 					"endedAt",
 					"completion",
@@ -362,7 +362,7 @@ function parseRecordingManifest(value: unknown): RecordingManifest {
 					"error",
 				].includes(key),
 		) ||
-		Object.keys(node).some((key) => !["id", "kind", "host"].includes(key))
+		Object.keys(host).some((key) => !["id", "kind", "host"].includes(key))
 	)
 		throw new Error("unknown recording metadata");
 	assertSafeId(v.runId, "run");

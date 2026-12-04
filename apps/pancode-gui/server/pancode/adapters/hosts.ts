@@ -2,16 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import type { NodeMutation } from "../../../contracts/nodes.js";
-import { Node, NodeId } from "../../../contracts/nodes.js";
+import type { HostMutation } from "../../../contracts/hosts.js";
+import { Host, HostId } from "../../../contracts/hosts.js";
 import { CliRunner } from "../../services/cli-runner.js";
 import { AppProblem } from "../../services/problem.js";
-import type { NodeEndpoint } from "../../worker/protocol.js";
+import type { HostEndpoint } from "../../worker/protocol.js";
 
-// Fleet-node imports are not an approved root seam. The fixed CLI commands call the
+// Fleet-host imports are not an approved root seam. The fixed CLI commands call the
 // same registry and preflight functions, in the worker's canonical project cwd.
 const runner = new CliRunner();
-export const closeNodes = () => runner.close();
+export const closeHosts = () => runner.close();
 
 function object(value: unknown): Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value))
@@ -19,21 +19,21 @@ function object(value: unknown): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 
-export async function readNodes(cwd: string): Promise<Node[]> {
-	const raw = object(await runner.run({ kind: "nodes.list" }, cwd));
-	if (!Array.isArray(raw.nodes) || raw.nodes.length > 10_000)
+export async function readHosts(cwd: string): Promise<Host[]> {
+	const raw = object(await runner.run({ kind: "hosts.list" }, cwd));
+	if (!Array.isArray(raw.hosts) || raw.hosts.length > 10_000)
 		throw new AppProblem("unavailable", "PanCode returned an invalid machine inventory.");
-	return raw.nodes.map((entry) => {
+	return raw.hosts.map((entry) => {
 		const item = object(entry);
-		const node = object(item.node);
+		const host = object(item.host);
 		const record = item.record === null ? null : object(item.record);
-		const projected = Value.Clean(Node, {
-			id: node.id,
-			host: node.host,
-			user: node.user ?? null,
-			port: node.port ?? null,
-			maxWorkers: node.maxWorkers,
-			labels: node.labels ?? [],
+		const projected = Value.Clean(Host, {
+			id: host.id,
+			host: host.host,
+			user: host.user ?? null,
+			port: host.port ?? null,
+			maxWorkers: host.maxWorkers,
+			labels: host.labels ?? [],
 			enabled: null,
 			readiness: item.readiness,
 			reason: item.reason,
@@ -45,7 +45,7 @@ export async function readNodes(cwd: string): Promise<Node[]> {
 			note: record?.note ?? null,
 			project: record?.project ?? null,
 		});
-		if (!Value.Check(Node, projected))
+		if (!Value.Check(Host, projected))
 			throw new AppProblem("unavailable", "PanCode returned an invalid machine projection.");
 		return projected;
 	});
@@ -54,7 +54,7 @@ export async function readNodes(cwd: string): Promise<Node[]> {
 const nullableText = Type.Union([Type.String(), Type.Null()]);
 const Endpoint = Type.Object(
 	{
-		id: NodeId,
+		id: HostId,
 		host: Type.String({ minLength: 1 }),
 		user: nullableText,
 		port: Type.Union([Type.Integer({ minimum: 1, maximum: 65535 }), Type.Null()]),
@@ -65,21 +65,21 @@ const Endpoint = Type.Object(
 	{ additionalProperties: false },
 );
 
-/** The SSH destinations of every registered node, for the attach supervisor; readiness is not read here. */
-export async function readNodeEndpoints(cwd: string): Promise<NodeEndpoint[]> {
-	const raw = object(await runner.run({ kind: "nodes.list" }, cwd));
-	if (!Array.isArray(raw.nodes) || raw.nodes.length > 10_000)
+/** The SSH destinations of every registered host, for the attach supervisor; readiness is not read here. */
+export async function readHostEndpoints(cwd: string): Promise<HostEndpoint[]> {
+	const raw = object(await runner.run({ kind: "hosts.list" }, cwd));
+	if (!Array.isArray(raw.hosts) || raw.hosts.length > 10_000)
 		throw new AppProblem("unavailable", "PanCode returned an invalid machine inventory.");
-	return raw.nodes.map((entry) => {
-		const node = object(object(entry).node);
+	return raw.hosts.map((entry) => {
+		const host = object(object(entry).host);
 		const endpoint = Value.Clean(Endpoint, {
-			id: node.id,
-			host: node.host,
-			user: node.user ?? null,
-			port: node.port ?? null,
-			identityFile: node.identityFile ?? null,
-			connectTimeoutSec: node.connectTimeoutSec ?? null,
-			pancodeEntry: node.pancodeEntry ?? null,
+			id: host.id,
+			host: host.host,
+			user: host.user ?? null,
+			port: host.port ?? null,
+			identityFile: host.identityFile ?? null,
+			connectTimeoutSec: host.connectTimeoutSec ?? null,
+			pancodeEntry: host.pancodeEntry ?? null,
 		});
 		if (!Value.Check(Endpoint, endpoint))
 			throw new AppProblem("unavailable", "PanCode returned an invalid machine endpoint.");
@@ -87,30 +87,30 @@ export async function readNodeEndpoints(cwd: string): Promise<NodeEndpoint[]> {
 	});
 }
 
-export async function mutateNode(cwd: string, mutation: NodeMutation) {
+export async function mutateHost(cwd: string, mutation: HostMutation) {
 	try {
 		if (mutation.action === "add") {
-			await runner.run({ kind: "nodes.add", machine: mutation.node }, cwd);
-			return { id: mutation.node.id, message: "Node registered. No SSH check was run." };
+			await runner.run({ kind: "hosts.add", machine: mutation.host }, cwd);
+			return { id: mutation.host.id, message: "Host registered. No SSH check was run." };
 		}
 		if (mutation.action === "remove") {
-			await runner.run({ kind: "nodes.remove", id: mutation.id }, cwd);
-			return { id: mutation.id, message: "Node removed from the registry. Remote files remain in place." };
+			await runner.run({ kind: "hosts.remove", id: mutation.id }, cwd);
+			return { id: mutation.id, message: "Host removed from the registry. Remote files remain in place." };
 		}
-		const raw = object(await runner.run({ kind: "nodes.check", id: mutation.id }, cwd));
-		if (raw.nodeId !== mutation.id || typeof raw.ok !== "boolean")
+		const raw = object(await runner.run({ kind: "hosts.check", id: mutation.id }, cwd));
+		if (raw.hostId !== mutation.id || typeof raw.ok !== "boolean")
 			throw new AppProblem("operation_failed", "PanCode returned an invalid readiness result. Refresh recorded checks.");
 		return {
 			id: mutation.id,
 			message: raw.ok
 				? "Check recorded. Refresh the project inventory to see current eligibility."
-				: "Check recorded: this node needs attention. Review its project evidence.",
+				: "Check recorded: this host needs attention. Review its project evidence.",
 		};
 	} catch (error) {
 		if (mutation.action === "remove" && error instanceof AppProblem && /exit code 2/.test(error.message))
 			throw new AppProblem(
 				"operation_failed",
-				"PanCode refused removal. The node may be unknown, the standing default, or pinned by a fleet profile. Refresh the registry and clear any placement references in settings before retrying.",
+				"PanCode refused removal. The host may be unknown, the standing default, or pinned by a fleet profile. Refresh the registry and clear any placement references in settings before retrying.",
 			);
 		throw error;
 	}

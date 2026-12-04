@@ -22,7 +22,7 @@ const start = Type.Object(
 	{
 		...identity,
 		taskPreview: Type.Union([Type.String({ maxLength: 160 }), Type.Null()]),
-		node: nullableId,
+		host: nullableId,
 		origin: nullableId,
 		attempt: count,
 	},

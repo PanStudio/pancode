@@ -81,7 +81,7 @@ async function peer() {
 				resolveRoute: () => ({
 					connectionId: "target",
 					wireModelId: state.model,
-					nodeId: "local",
+					hostId: "local",
 					endpoint: { key: "same-endpoint", label: "Local", limit: 1 },
 				}),
 				load: () => {
@@ -184,7 +184,7 @@ test("fleet approval changes when the resolved model changes on the same endpoin
 				resolveRoute: () => ({
 					connectionId: "target",
 					wireModelId: model,
-					nodeId: "local",
+					hostId: "local",
 					endpoint: { key: "same-endpoint", label: "Local", limit: 1 },
 				}),
 				load: () => ({ commands: null, playbook: playbook(root, ["survey"]) }),

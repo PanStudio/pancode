@@ -415,7 +415,7 @@ const OPAQUE_SETTINGS_PATHS = new Set([
 	"connections",
 	"integrations.providerPackages",
 	"integrations.externalAgents.entries",
-	"fleet.nodes",
+	"fleet.hosts",
 	"chat.modelPicker.cycleSet",
 	"interface.keybindings",
 ]);
@@ -1635,7 +1635,6 @@ async function checkPromptPreconditions(): Promise<void> {
 		capabilities: new Set([...tools].filter((tool) => tool !== without)),
 		sandbox: true,
 		autonomy: "default",
-		demo: true,
 		terminal: true,
 		peers: true,
 	});

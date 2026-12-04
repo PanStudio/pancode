@@ -92,7 +92,7 @@ export interface SettingControl {
  * `configure`, and is reached through "Edit settings file".
  */
 const MENU_ROWS = new Set([
-	"fleet.defaultNode",
+	"fleet.defaultHost",
 	"turnControl.hooks",
 	"chat.cacheKeepalive",
 	"chat.loopsUntilStopped",
@@ -131,7 +131,6 @@ const MENU_ROWS = new Set([
 	"safety.judge.connection",
 	"safety.judge.model",
 	"interface.exitSummary",
-	"interface.demo",
 	"interface.autoUpdate",
 	"telemetry.mode",
 	"report.offers",
@@ -202,7 +201,7 @@ const STRUCTURED = new Set([
 	"fleet.profiles",
 	"fleet.rosters",
 	"fleet.agentProfiles",
-	"fleet.nodes",
+	"fleet.hosts",
 	"fleet.adaptiveRouting.agentRoles",
 	"store.shared",
 	"store.s3",

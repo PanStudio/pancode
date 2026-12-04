@@ -360,7 +360,7 @@ function renderAutonomySegment(
 		return { text: theme.fg("annotation", clean(autonomy)), required: true };
 	}
 	if (width < AUTONOMY_DEFAULT_MIN_COLS || short) return { text: "", required: false };
-	return { text: theme.fg("annotation", "default"), required: false };
+	return { text: theme.fg("annotation", "autonomy default"), required: false };
 }
 
 function renderBranchSegment(theme: PancodeTheme, state: FooterDashboardRenderState): string {
@@ -374,13 +374,16 @@ function renderBranchSegment(theme: PancodeTheme, state: FooterDashboardRenderSt
 }
 
 export function contextOccupancyFrom(state: FooterDashboardRenderState): ContextOccupancyFacts {
+	const ledger = state.context.ledger;
 	return {
 		...(state.context.budget ? { budget: state.context.budget } : {}),
 		used: state.context.used,
 		contextWindow: state.context.contextWindow,
 		toolSchemaTokens: state.context.toolSchemaTokens,
 		breakdown: state.context.breakdown ?? null,
-		ledger: state.context.budget ? null : (state.context.ledger ?? null),
+		ledger: state.context.budget ? null : (ledger ?? null),
+		compactAtPercent:
+			ledger?.compactionAuto === true && ledger.compactionThreshold != null ? ledger.compactionThreshold * 100 : null,
 	};
 }
 
@@ -1032,7 +1035,7 @@ function renderKeyWhisperRow(
 			learning: false,
 		});
 		left = hint ? theme.fg("keyboardHint", hint) : "";
-	} else if (knowsBasicKeys(state.learned) || state.demo === false) {
+	} else if (knowsBasicKeys(state.learned)) {
 		const parts: string[] = [];
 		const last = state.agent.lastTurn;
 		if (last !== null) {

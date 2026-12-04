@@ -21,7 +21,7 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
 	attendedMergeNeedsLandCard,
 	awaitEventDrain,
-	LOCAL_RUN_NODE,
+	LOCAL_RUN_HOST,
 	recordFinalRunTimingAndDrops,
 	runProvenanceFields,
 	runSettlementReceiptFields,
@@ -158,8 +158,8 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			outcomeDetail,
 			lineage: publishedLineage(lineage, hostRun),
 			identity,
-			// An ACP peer is spawned by this process, so the run's node is this host.
-			node: LOCAL_RUN_NODE,
+			// An ACP peer is spawned by this process, so the run's host is this host.
+			host: LOCAL_RUN_HOST,
 			...runProvenanceFields(req, lifecycle, steering),
 			budget: budgetEnvelope,
 			projectContext: lifecycle.projectContext,

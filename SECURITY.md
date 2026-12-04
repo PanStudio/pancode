@@ -51,7 +51,7 @@ In scope:
   project trust and the project safety policy.
 - Credential storage, redaction, and anything that could send a credential
   to a place the operator did not choose.
-- Dispatched workers and fleet nodes, MCP servers, extension runtimes and
+- Dispatched workers and fleet hosts, MCP servers, extension runtimes and
   delegation to other coding agents, including how their permissions are
   mediated.
 - Reports, diagnostic bundles and encrypted shares.

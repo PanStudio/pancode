@@ -10,7 +10,11 @@ import { parse as parseYaml } from "yaml";
 import { settingsPath } from "../../src/core/config.js";
 import { installDiagnosticSink } from "../../src/core/diagnostics.js";
 import { readLayeredSettings, updateProjectLocalSettings } from "../../src/core/settings-layers.js";
-import { removeUnknownProjectSettingsKeys } from "../../src/core/settings-repair.js";
+import {
+	listUnknownSettingsKeys,
+	removeUnknownProjectSettingsKeys,
+	removeUnknownSettingsKeys,
+} from "../../src/core/settings-repair.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import { startConfigWatcher } from "../../src/domains/config/watcher.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -56,13 +60,13 @@ test("project save preserves trusted team bytes and unrelated local keys", async
 		const localFile = join(config, "settings.local.yaml");
 		const teamBytes = "chat:\n  retry:\n    streamStallMs: 30000\n";
 		writeFileSync(teamFile, teamBytes);
-		writeFileSync(localFile, "interface:\n  demo: false\n");
+		writeFileSync(localFile, "interface:\n  terminalProgress: true\n");
 		approve(workspace);
 		updateProjectLocalSettings(workspace, (settings) => {
 			settings.chat.retry.streamStallMs = 45000;
 		});
 		strictEqual(readFileSync(teamFile, "utf8"), teamBytes);
-		match(readFileSync(localFile, "utf8"), /demo: false/);
+		match(readFileSync(localFile, "utf8"), /terminalProgress: true/);
 		strictEqual(readLayeredSettings(workspace).settings.chat.retry.streamStallMs, 45000);
 	} finally {
 		home.restore();
@@ -254,23 +258,106 @@ test("unknown-key repair never records trust for a project settings file replace
 		const configDir = join(workspace, ".pancode");
 		mkdirSync(configDir, { recursive: true });
 		const teamFile = join(configDir, "settings.yaml");
-		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    node: local\n");
+		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    host: local\n");
 		approve(workspace);
 		const trustedHash = captureProjectSurface(workspace, "settings").contentHash;
 		strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
 
 		// Simulate an unreviewed replacement (such as git pull) before repair runs.
-		writeFileSync(teamFile, "chat:\n  thinkingLevel: high\nfleet:\n  default:\n    node: local\n");
+		writeFileSync(teamFile, "chat:\n  thinkingLevel: high\nfleet:\n  default:\n    host: local\n");
 		const result = removeUnknownProjectSettingsKeys(workspace);
 		strictEqual(result.removed.length, 1);
-		strictEqual(result.removed[0]?.path, "fleet.default.node");
+		strictEqual(result.removed[0]?.path, "fleet.default.host");
 
 		const after = captureProjectSurface(workspace, "settings");
 		strictEqual(after.verdict, "changed");
 		ok(after.contentHash !== trustedHash);
 		// Restoring settings A still reads as trusted, confirming the repair recorded no new trust hash.
-		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    node: local\n");
+		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    host: local\n");
 		strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
+	} finally {
+		home.restore();
+	}
+});
+
+test("doctor fleet key repair renames dotted profile pin in place instead of deleting it", async () => {
+	const home = await isolatePancodeEnv("pancode-doctor-dotted-profile-");
+	try {
+		const userFile = settingsPath();
+		writeFileSync(
+			userFile,
+			["fleet:", "  profiles:", '    "gpu.prod":', "      model: stable", "      node: local", ""].join("\n"),
+		);
+		const listed = listUnknownSettingsKeys(userFile);
+		strictEqual(listed.keys.length, 1);
+		strictEqual(listed.keys[0]?.path, "fleet.profiles.gpu.prod.node");
+		strictEqual(listed.keys[0]?.suggestedKey, "fleet.profiles.gpu.prod.host");
+		strictEqual(listed.keys[0]?.blockedRenameTo, undefined);
+
+		const repaired = removeUnknownSettingsKeys(undefined, { renameSuggested: true });
+		strictEqual(repaired.removed.length, 0);
+		strictEqual(repaired.renamed?.length, 1);
+		strictEqual(repaired.renamed?.[0]?.from, "fleet.profiles.gpu.prod.node");
+		strictEqual(repaired.renamed?.[0]?.to, "fleet.profiles.gpu.prod.host");
+		const after = readFileSync(userFile, "utf8");
+		ok(after.includes('"gpu.prod":\n      model: stable\n      host: local\n'), after);
+	} finally {
+		home.restore();
+	}
+});
+
+test("project fleet repair inherits user hosts only when the project omits fleet.hosts", async () => {
+	const home = await isolatePancodeEnv("pancode-doctor-project-hosts-replace-");
+	try {
+		const workspace = join(home.dir, "workspace");
+		const configDir = join(workspace, ".pancode");
+		mkdirSync(configDir, { recursive: true });
+		writeFileSync(settingsPath(), "fleet:\n  hosts:\n    - id: blade\n      host: blade.lan\n");
+
+		// Explicit empty fleet.hosts replaces user hosts at runtime, so defaultNode: blade must be rejected, not written.
+		const teamFile = join(configDir, "settings.yaml");
+		const replacedText = "fleet:\n  hosts: []\n  defaultNode: blade\n";
+		writeFileSync(teamFile, replacedText);
+		const rejected = removeUnknownProjectSettingsKeys(workspace, undefined, { renameSuggested: true });
+		strictEqual(rejected.renamed?.length ?? 0, 0);
+		strictEqual(rejected.removed.length, 0);
+		ok(rejected.skipped.includes("fleet.defaultNode"));
+		strictEqual(readFileSync(teamFile, "utf8"), replacedText);
+
+		// When the project omits fleet.hosts, user hosts are inherited and defaultNode: blade renames cleanly.
+		writeFileSync(teamFile, "fleet:\n  defaultNode: blade\n");
+		const accepted = removeUnknownProjectSettingsKeys(workspace, undefined, { renameSuggested: true });
+		strictEqual(accepted.renamed?.length, 1);
+		strictEqual(accepted.renamed?.[0]?.from, "fleet.defaultNode");
+		strictEqual(accepted.renamed?.[0]?.to, "fleet.defaultHost");
+		strictEqual(readFileSync(teamFile, "utf8"), "fleet:\n  defaultHost: blade\n");
+	} finally {
+		home.restore();
+	}
+});
+
+test("explicit doctor fleet renames win over competing typo suggestions regardless of key order", async () => {
+	const home = await isolatePancodeEnv("pancode-doctor-explicit-wins-typo-");
+	try {
+		const userFile = settingsPath();
+		writeFileSync(
+			userFile,
+			["fleet:", "  hsts: []", "  nodes:", "    - id: blade", "      host: blade.lan", ""].join("\n"),
+		);
+		const listed = listUnknownSettingsKeys(userFile);
+		const byPath = new Map(listed.keys.map((entry) => [entry.path, entry]));
+		strictEqual(byPath.get("fleet.nodes")?.suggestedKey, "fleet.hosts");
+		strictEqual(byPath.get("fleet.hsts")?.suggestedKey, undefined);
+
+		const repaired = removeUnknownSettingsKeys(undefined, { renameSuggested: true });
+		strictEqual(repaired.renamed?.length, 1);
+		strictEqual(repaired.renamed?.[0]?.from, "fleet.nodes");
+		strictEqual(repaired.renamed?.[0]?.to, "fleet.hosts");
+		strictEqual(repaired.removed.length, 1);
+		strictEqual(repaired.removed[0]?.path, "fleet.hsts");
+		const after = readFileSync(userFile, "utf8");
+		ok(after.includes("hosts:\n    - id: blade\n      host: blade.lan\n"), after);
+		ok(!after.includes("hsts"), after);
 	} finally {
 		home.restore();
 	}

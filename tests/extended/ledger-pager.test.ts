@@ -156,7 +156,7 @@ describe("ledger pager", () => {
 			const joinMeta = {
 				agent: "scout",
 				role: "explorer",
-				node: "local",
+				host: "local",
 				route: { connection: "local", model: "test-model" },
 				capabilities: {
 					hostFacts: true,

@@ -102,7 +102,7 @@ function schedulerDefaults(
 	"preflight" | "verifyWriteBoundary" | "beginWriteBoundary" | "release" | "releaseUnconsumed"
 > {
 	return {
-		preflight: (step) => ({ step, costUpperBoundUsd: 0.01, nodeId: "local" }),
+		preflight: (step) => ({ step, costUpperBoundUsd: 0.01, hostId: "local" }),
 		beginWriteBoundary: async () => snapshot,
 		verifyWriteBoundary: async (window) => ({ window, violated: false, failedStepIds: [], detail: "ok" }),
 		release() {},
@@ -151,7 +151,7 @@ function joinBody(member: string, attempt: string, run: string, agent = "coder")
 		agent,
 		role: "worker",
 		run,
-		node: "local",
+		host: "local",
 		route: { connection: "default", model: "test-model" },
 		capabilities: {
 			hostFacts: true,
@@ -210,7 +210,7 @@ function preview(req: { agentId: string }) {
 		endpointIdentityHash: "ep",
 		settingsFingerprint: "set",
 		costUpperBoundUsd: 0.01,
-		node: { id: "local", kind: "local", host: "localhost" },
+		host: { id: "local", kind: "local", host: "localhost" },
 		failover: "none",
 	};
 }
@@ -1345,7 +1345,7 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 				agentId: request.agentId,
 				connectionId: "conn",
 				wireModelId: "model",
-				node: { id: "local", kind: "local", host: null },
+				host: { id: "local", kind: "local", host: null },
 				costUpperBoundUsd: must(costs[request.task], `cost for ${request.task}`),
 			}),
 			reservations: {
@@ -1374,9 +1374,9 @@ describe("R3 scheduler safe-point edits (4 required scenarios + restart + propos
 					agent: "scout",
 					connection: "conn",
 					model: "model",
-					node: "local",
-					nodeKind: "local",
-					nodeHost: null,
+					host: "local",
+					hostKind: "local",
+					sshHost: null,
 				},
 			],
 		} as unknown as ResolvedDispatchPlanArtifact;

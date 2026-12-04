@@ -272,7 +272,7 @@ const CALL_TARGET_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
 		"agent",
 		"target",
 		"model",
-		"node",
+		"host",
 		"autonomy",
 		"tool_profile",
 		"thinking_level",

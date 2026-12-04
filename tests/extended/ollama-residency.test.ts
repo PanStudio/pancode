@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { performance } from "node:perf_hooks";
 import { afterEach, beforeEach, it } from "node:test";
 import type { Model } from "@earendil-works/pi-ai";
-import type { RunNodeIdentity } from "../../src/domains/dispatch/types.js";
+import type { RunHostIdentity } from "../../src/domains/dispatch/types.js";
 import { adoptWorkerModelLoad, type WorkerModelLoadRoute } from "../../src/domains/dispatch/worker-model-loads.js";
 import ollamaRuntime from "../../src/domains/providers/runtimes/local-native/ollama.js";
 import { ollamaNativeApiProvider, releasePancodeLoadedOllamaModels } from "../../src/engine/apis/ollama-native.js";
@@ -185,12 +185,12 @@ it("reports a model the worker's request loaded, once, and never one that was al
 	deepStrictEqual(reports, [{ runtimeId: "ollama", connectionId: "ollama", modelId: "cold:latest", aliasIds: [] }]);
 });
 
-function workerRoute(url: string, node: RunNodeIdentity = { id: "local", kind: "local" }): WorkerModelLoadRoute {
+function workerRoute(url: string, host: RunHostIdentity = { id: "local", kind: "local" }): WorkerModelLoadRoute {
 	return {
 		connection: { id: "ollama-t", runtime: "ollama", url },
 		runtime: ollamaRuntime,
 		wireModelId: "worker:latest",
-		node,
+		host,
 	};
 }
 
@@ -206,7 +206,7 @@ it("releases at exit a model a worker reported, and only that one", async () => 
 	strictEqual(target.resident.has("operator:latest"), true);
 });
 
-it("refuses a worker report for another target, another model, or a remote node's loopback server", async () => {
+it("refuses a worker report for another target, another model, or a remote host's loopback server", async () => {
 	const target = await fixture();
 	target.resident.add("worker:latest");
 	const load = { connectionId: "ollama-t", modelId: "worker:latest", aliasIds: [] };

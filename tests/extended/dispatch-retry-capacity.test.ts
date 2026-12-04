@@ -37,7 +37,7 @@ function holdCapacityLock() {
 }
 
 async function retryFixture(
-	options: { native?: boolean; previousNode?: string; maxWorkers?: number; beforeRebind?: () => void } = {},
+	options: { native?: boolean; previousHost?: string; maxWorkers?: number; beforeRebind?: () => void } = {},
 ) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.safety.autonomy = "yolo";
@@ -61,7 +61,7 @@ async function retryFixture(
 		{
 			spawnWorker: captureLaunch,
 			startAcpDelegationRun: captureLaunch,
-			resolveNode: (req) => {
+			resolveHost: (req) => {
 				if (req.lineage !== undefined) options.beforeRebind?.();
 				return null;
 			},
@@ -77,9 +77,9 @@ async function retryFixture(
 	};
 	const resolution = bundle.contract.preview?.(request);
 	ok(resolution);
-	const previousResolution = { ...resolution, node: { id: options.previousNode ?? "local", kind: "local" as const } };
+	const previousResolution = { ...resolution, host: { id: options.previousHost ?? "local", kind: "local" as const } };
 	// Preparation is intentionally synchronous. Give the prior attempt a
-	// cheaper bound so the retry must rebind even on the same node.
+	// cheaper bound so the retry must rebind even on the same host.
 	const prepared = reservations.prepare({
 		topology: "sequential",
 		tasks: [
@@ -92,8 +92,8 @@ async function retryFixture(
 			ownerId: prepared.ownerId,
 			memberId: "retry",
 			assignmentId: "retry-root",
-			nodeId: previousResolution.node.id,
-			limits: { global: 4, nodes: { local: 4 }, endpoints: {} },
+			hostId: previousResolution.host.id,
+			limits: { global: 4, hosts: { local: 4 }, endpoints: {} },
 		}),
 	);
 	strictEqual(previous.reservationOwnerId, prepared.ownerId);
@@ -181,7 +181,7 @@ it("native retry admission reads occupancy changed under the held lock and prese
 	});
 	const fixture = await retryFixture({
 		native: true,
-		previousNode: "previous",
+		previousHost: "previous",
 		maxWorkers: 1,
 		// Native dispatch has earlier synchronous admission checks. Take the
 		// lock at its existing placement seam, immediately before retry rebind.
@@ -192,10 +192,10 @@ it("native retry admission reads occupancy changed under the held lock and prese
 	});
 	const blocker = acquireCapacityLease({
 		assignmentId: "independent-worker",
-		nodeId: "previous",
-		limits: { global: 4, nodes: {}, endpoints: {} },
+		hostId: "previous",
+		limits: { global: 4, hosts: {}, endpoints: {} },
 	});
-	strictEqual(capacityLeaseUsage().nodes.local ?? 0, 0);
+	strictEqual(capacityLeaseUsage().hosts.local ?? 0, 0);
 	const pending = fixture.bundle.contract.dispatch(fixture.request).catch((error: unknown) => error);
 	try {
 		const first = await Promise.race([callback, pending.then(() => "admission")]);
@@ -209,16 +209,16 @@ it("native retry admission reads occupancy changed under the held lock and prese
 		const state = readCapacityStateUnsafe();
 		const lease = state.leases.find((entry) => entry.leaseId === blocker.leaseId);
 		ok(lease);
-		lease.nodeId = "local";
+		lease.hostId = "local";
 		writeCapacityStateUnsafe(state);
 		lock.release();
 		await lock.finished;
 		const outcome = await pending;
 		ok(outcome instanceof Error);
-		match(outcome.message, /reservation rebind denied: node 'local' capacity exceeded \(2\/1\)/u);
+		match(outcome.message, /reservation rebind denied: host 'local' capacity exceeded \(2\/1\)/u);
 		strictEqual(fixture.starts(), 0);
 		deepStrictEqual(fixture.reservations.get(fixture.before.ownerId), fixture.before);
-		strictEqual(capacityLeaseUsage().nodes.local, 1);
+		strictEqual(capacityLeaseUsage().hosts.local, 1);
 	} finally {
 		lock?.release();
 		await lock?.finished;
@@ -295,14 +295,14 @@ it("sync and async lease usage share reclamation and foreground endpoint account
 	const foreground = registerForegroundStream(endpoint);
 	const lease = acquireCapacityLease({
 		assignmentId: "live-worker",
-		nodeId: "local",
+		hostId: "local",
 		endpointKey: endpoint,
-		limits: { global: 4, nodes: { local: 4 }, endpoints: { [endpoint]: 4 } },
+		limits: { global: 4, hosts: { local: 4 }, endpoints: { [endpoint]: 4 } },
 	});
 	try {
 		const expected = {
 			global: 1,
-			nodes: { local: 1 },
+			hosts: { local: 1 },
 			endpoints: { [endpoint]: 2 },
 			endpointHolders: { [endpoint]: { leases: 1, reservations: 0, foregroundStreams: 1 } },
 		};
@@ -311,7 +311,7 @@ it("sync and async lease usage share reclamation and foreground endpoint account
 		const reclaimed = await capacityLeaseUsageAsync({ probe: { birthToken: () => null } });
 		deepStrictEqual(reclaimed, {
 			global: 0,
-			nodes: {},
+			hosts: {},
 			endpoints: { [endpoint]: 1 },
 			endpointHolders: { [endpoint]: { leases: 0, reservations: 0, foregroundStreams: 1 } },
 		});

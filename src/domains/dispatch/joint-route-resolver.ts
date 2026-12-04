@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Pure joint connection, model, runtime, and node resolver.
+ * Pure joint connection, model, runtime, and host resolver.
  *
  * The caller supplies immutable settings dimensions and fact projections. This
  * module enumerates their complete cross-product, applies hard filters, derives
@@ -65,8 +65,8 @@ export interface JointConnectionDimension {
 	endpointIdentityHash: string;
 }
 
-export interface JointNodeDimension {
-	nodeId: string;
+export interface JointHostDimension {
+	hostId: string;
 }
 
 export interface JointAgentDimension {
@@ -115,13 +115,13 @@ export function configuredJointConnections(
 	return connections.length > 0 ? connections : [{ ...fallback }];
 }
 
-export function configuredJointNodes(
-	configuredNodeIds: ReadonlyArray<string>,
-	executedNodeId: string,
+export function configuredJointHosts(
+	configuredHostIds: ReadonlyArray<string>,
+	executedHostId: string,
 	fixed: boolean,
-): JointNodeDimension[] {
-	const ids = fixed ? [executedNodeId] : [...configuredNodeIds, executedNodeId, "local"];
-	return [...new Set(ids)].map((nodeId) => ({ nodeId }));
+): JointHostDimension[] {
+	const ids = fixed ? [executedHostId] : [...configuredHostIds, executedHostId, "local"];
+	return [...new Set(ids)].map((hostId) => ({ hostId }));
 }
 
 export interface JointTupleProjection {
@@ -146,11 +146,11 @@ export interface JointRouteResolverInput {
 	};
 	executedRoute: RouteCandidate;
 	connections: ReadonlyArray<JointConnectionDimension>;
-	nodes: ReadonlyArray<JointNodeDimension>;
+	hosts: ReadonlyArray<JointHostDimension>;
 	project: (
 		agent: JointAgentDimension,
 		connection: JointConnectionDimension,
-		node: JointNodeDimension,
+		host: JointHostDimension,
 	) => JointTupleProjection;
 	intent: RoutingIntent;
 	independenceSubject: RouteCorrelationFacts | null;
@@ -190,7 +190,7 @@ function firstHardRejection(verdicts: JointRouteHardFilterVerdicts): string | nu
 function assertProjectionIdentity(
 	agent: JointAgentDimension,
 	connection: JointConnectionDimension,
-	node: JointNodeDimension,
+	host: JointHostDimension,
 	candidate: RouteCandidate,
 ): void {
 	if (
@@ -204,11 +204,11 @@ function assertProjectionIdentity(
 	}
 	if (
 		candidate.connectionId !== connection.connectionId ||
-		candidate.nodeId !== node.nodeId ||
+		candidate.hostId !== host.hostId ||
 		candidate.endpointIdentityHash !== connection.endpointIdentityHash
 	) {
 		throw new Error(
-			`dispatch routing configuration error: projected candidate identity drifted from its joint dimensions (${candidate.connectionId}/${candidate.nodeId}/${candidate.endpointIdentityHash} != ${connection.connectionId}/${node.nodeId}/${connection.endpointIdentityHash})`,
+			`dispatch routing configuration error: projected candidate identity drifted from its joint dimensions (${candidate.connectionId}/${candidate.hostId}/${candidate.endpointIdentityHash} != ${connection.connectionId}/${host.hostId}/${connection.endpointIdentityHash})`,
 		);
 	}
 }
@@ -216,10 +216,10 @@ function assertProjectionIdentity(
 /** Enumerate every tuple and retain every hard-filter verdict before ranking. */
 function enumerateJointRouteUniverse(input: JointRouteResolverInput): ReadonlyArray<EnumeratedJointRoute> {
 	const limit = JOINT_ROUTE_UNIVERSE_LIMIT;
-	const universeSize = input.agents.length * input.connections.length * input.nodes.length;
+	const universeSize = input.agents.length * input.connections.length * input.hosts.length;
 	if (universeSize > limit) {
 		throw new Error(
-			`dispatch routing configuration error: joint route universe overflow (${universeSize}/${limit}); narrow configured connections, models, runtimes, or nodes`,
+			`dispatch routing configuration error: joint route universe overflow (${universeSize}/${limit}); narrow configured connections, models, runtimes, or hosts`,
 		);
 	}
 	if (universeSize === 0) throw new Error("dispatch routing configuration error: joint route universe is empty");
@@ -227,9 +227,9 @@ function enumerateJointRouteUniverse(input: JointRouteResolverInput): ReadonlyAr
 	const seen = new Set<string>();
 	for (const agent of input.agents) {
 		for (const connection of input.connections) {
-			for (const node of input.nodes) {
-				const projection = input.project(agent, connection, node);
-				assertProjectionIdentity(agent, connection, node, projection.candidate);
+			for (const host of input.hosts) {
+				const projection = input.project(agent, connection, host);
+				assertProjectionIdentity(agent, connection, host, projection.candidate);
 				const key = routeCandidateKey(projection.candidate);
 				if (seen.has(key)) continue;
 				seen.add(key);

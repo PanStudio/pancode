@@ -1,64 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
+import { doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { extractGlobalFlags } from "../../src/cli/argv.js";
-import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { applyControlValue, SETTING_CONTROLS } from "../../src/core/settings-controls.js";
-import { validateSettings } from "../../src/core/settings-validate.js";
-import { compile } from "../../src/domains/prompts/compiler.js";
-import { settingsRuntimeFacts } from "../../src/domains/providers/settings-facts.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import {
 	renderCapabilityMap,
 	selectContextualMoment,
 	selectWhisperCue,
 } from "../../src/interactive/footer/teaching.js";
-import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { footerState } from "../harness/footer-fixture.js";
-
-test("demo ships enabled, supports validated settings and last-wins session flags", () => {
-	strictEqual(DEFAULT_SETTINGS.interface.demo, true);
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	applyControlValue(settings, "interface.demo", "false", settingsRuntimeFacts());
-	strictEqual(settings.interface.demo, false);
-	strictEqual(SETTING_CONTROLS.find((c) => c.path === "interface.demo")?.label, "Demo presentation and guidance");
-	strictEqual(
-		validateSettings({ ...settings, interface: { ...settings.interface, demo: "yes" } }).issues.some(
-			(issue) => issue.path === "interface.demo",
-		),
-		true,
-	);
-	strictEqual(extractGlobalFlags([]).demo, undefined);
-	strictEqual(extractGlobalFlags(["--demo", "--no-demo"]).demo, false);
-	strictEqual(extractGlobalFlags(["--no-demo", "--demo"]).demo, true);
-	deepStrictEqual(extractGlobalFlags(["run", "--demo"]).rest, ["run", "--demo"]);
-});
-
-test("attended prompts share the short tour line regardless of demo flag; headless omits it", () => {
-	const table = loadFragments();
-	const base = {
-		identity: "identity.pancode",
-		operatingContract: "operating.contract",
-		safety: "safety.default",
-		sessionInputs: { coordinatorCapabilities: [] },
-	};
-	const normal = compile(table, base);
-	const demo = compile(table, { ...base, sessionInputs: { ...base.sessionInputs, demo: true } });
-	const headless = compile(table, { ...base, sessionInputs: { ...base.sessionInputs, headless: true, demo: true } });
-	strictEqual(demo.systemPrompt, normal.systemPrompt);
-	strictEqual(
-		compile(table, { ...base, sessionInputs: { ...base.sessionInputs, demo: false } }).systemPrompt,
-		normal.systemPrompt,
-	);
-	match(normal.systemPrompt, /pancode-tour/u);
-	doesNotMatch(normal.systemPrompt, /## Demo guidance/u);
-	doesNotMatch(headless.systemPrompt, /pancode-tour/u);
-	deepStrictEqual(
-		demo.sections.map((s) => s.id),
-		normal.sections.map((s) => s.id),
-	);
-});
 
 const learnedOf = (revision: number, keys: readonly string[]) => ({
 	hydrated: true,
@@ -68,7 +18,6 @@ const learnedOf = (revision: number, keys: readonly string[]) => ({
 
 test("whisper cues guard on hydration, rotate by turn seed, step down by width, and quiet as capabilities are learned", () => {
 	const state = footerState();
-	state.demo = true;
 	state.outputStyle = "standard";
 	state.learned = { hydrated: false, revision: 0, features: {} };
 	strictEqual(selectWhisperCue(state, 96, 0), null, "unhydrated profile suppresses whisper cue");
@@ -83,16 +32,13 @@ test("whisper cues guard on hydration, rotate by turn seed, step down by width, 
 	state.learned = learnedOf(2, ["/run"]);
 	strictEqual(selectWhisperCue(state, 96, 0), "Try /loop to schedule recurring checks");
 
-	// Compact tier, deck open, busy state, and demo=false suppress whispers
+	// Compact tier and an open deck suppress whispers
 	state.outputStyle = "compact";
 	strictEqual(selectWhisperCue(state, 96, 0), null);
 	state.outputStyle = "standard";
 	state.deckOpen = true;
 	strictEqual(selectWhisperCue(state, 96, 0), null);
 	state.deckOpen = false;
-	state.demo = false;
-	strictEqual(selectWhisperCue(state, 96, 0), null);
-	state.demo = true;
 
 	// Seasoned user who has used all 10 capabilities gets complete silence
 	state.learned = learnedOf(3, [
@@ -112,7 +58,6 @@ test("whisper cues guard on hydration, rotate by turn seed, step down by width, 
 
 test("idle deck Capability Map shrinks domain by domain and vanishes once all 6 core domains are learned", () => {
 	const state = footerState();
-	state.demo = true;
 	state.outputStyle = "standard";
 	state.learned = learnedOf(1, []);
 
@@ -143,7 +88,6 @@ test("idle deck Capability Map shrinks domain by domain and vanishes once all 6 
 
 test("contextual moments trigger once per situation, respect learned suppression, and never repeat", () => {
 	const state = footerState();
-	state.demo = true;
 	state.outputStyle = "standard";
 	state.dispatchRows = [];
 	state.learned = learnedOf(1, []);
@@ -187,12 +131,10 @@ test("contextual moments trigger once per situation, respect learned suppression
 	strictEqual(streamMoment?.id, "moment:first-stream");
 	match(streamMoment?.text ?? "", /Type while running to steer at the next step/u);
 	doesNotMatch(streamMoment?.text ?? "", /\[Alt\+Q\]/u);
-	ok(selectContextualMoment({ ...state, demo: false }, 96, {}) === null);
 });
 
 test("a fleet.permissions.mode deny project hears no dispatch, loop or task-board tips", () => {
 	const state = footerState();
-	state.demo = true;
 	state.outputStyle = "standard";
 	state.learned = learnedOf(1, []);
 	state.fleetDenied = true;

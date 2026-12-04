@@ -4,7 +4,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
-import { interfaceGuidanceEnabled } from "../../core/defaults.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
 import { setToolEnvBoardFacts } from "../../core/tool-env-controls.js";
@@ -370,11 +369,11 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		);
 	}
 	if (!options.headless) {
-		// Demo guidance: operator-only capability tips after a turn on attended TUI, GUI and ACP sessions.
-		// Everything it does, profile writes included, stops while interface.demo is off.
+		// Operator-only capability tips after a turn on attended TUI, GUI and ACP sessions.
+		// Everything it does, profile writes included, stops at Compact output detail.
 		middlewareRegistrar.registerHook(
 			createGuidanceRegistration({
-				enabled: () => interfaceGuidanceEnabled(getCurrentSettings().interface),
+				enabled: () => getCurrentSettings().interface.outputDetail !== "compact",
 				autonomy: () => resolveEffectiveAutonomy(),
 				yoloConfinement: () => effectiveYoloConfinement(getCurrentSettings().safety),
 				// ACP and GUI sessions have no TUI keybindings, so key-only tips skip cleanly while command tips still fire.

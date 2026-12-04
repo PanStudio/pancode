@@ -58,7 +58,7 @@ import { preflightWriteBoundaries } from "./write-boundary-enforcer.js";
 export interface FleetRunPreviewRoute {
 	connectionId: string;
 	wireModelId: string;
-	nodeId: string;
+	hostId: string;
 	endpoint?: { key: string; label: string; limit: number; foregroundHeld?: number };
 }
 
@@ -490,7 +490,7 @@ export function fleetRouteResolver(
 		return {
 			connectionId: resolution.connectionId,
 			wireModelId: resolution.wireModelId,
-			nodeId: resolution.node.id,
+			hostId: resolution.host.id,
 			...(resolution.endpoint !== undefined
 				? { endpoint: { ...resolution.endpoint, ...(foregroundHeld > 0 ? { foregroundHeld } : {}) } }
 				: {}),

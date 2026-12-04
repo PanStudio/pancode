@@ -92,7 +92,7 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus, read: RunResu
 		usage: usageOf(read.record),
 		ttft: null,
 		...(run.outcomeDetail ? { outcomeDetail: run.outcomeDetail } : {}),
-		...(run.node !== undefined ? { node: run.node.id } : {}),
+		...(run.host !== undefined ? { host: run.host.id } : {}),
 		// A council's runs fold into one group on a restarted board too, rather than reading as stray researchers.
 		...(run.council !== undefined ? { council: { ...run.council } } : {}),
 		...(facts?.trust !== undefined ? { trust: summarizeTrustStatus(facts.trust) } : {}),

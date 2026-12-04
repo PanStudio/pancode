@@ -26,6 +26,8 @@ export interface ContextOccupancyFacts {
 	toolSchemaTokens: number | null;
 	breakdown?: ContextUsageBreakdown | null;
 	ledger?: ContextLedger | null;
+	/** The percent of the window where autocompact fires; null when it is off or the trigger is unknown. */
+	compactAtPercent?: number | null;
 }
 
 export function contextBreakdownForBar(context: ContextOccupancyFacts): ContextUsageBreakdown | undefined {
@@ -94,9 +96,19 @@ function contextOccupancyBar(
 	);
 }
 
-/** The fill word beside the tone change (2.7): `high` from 80 percent, `full` from 95. */
-function contextFillWord(percent: number | null): "high" | "full" | null {
+/** How many points of the window before its trigger the rail says a compaction is coming. */
+const COMPACTS_SOON_POINTS = 5;
+
+/**
+ * The fill word beside the tone change (2.7): `high` from 80 percent, `full` from 95. With autocompact on, the
+ * trigger is what the operator meets first, often far below a full window, so nearing it outranks both words.
+ */
+function contextFillWord(
+	percent: number | null,
+	compactAtPercent: number | null | undefined,
+): "compacts soon" | "high" | "full" | null {
 	if (percent === null || !Number.isFinite(percent)) return null;
+	if (compactAtPercent != null && percent >= compactAtPercent - COMPACTS_SOON_POINTS) return "compacts soon";
 	return percent >= 95 ? "full" : percent >= 80 ? "high" : null;
 }
 
@@ -126,12 +138,14 @@ export interface ContextRailForm {
 /**
  * The context unit after its `ctx` word: bar, the source qualifier with the pair or the percent, the percent and the
  * fill word (`▰▱▱▱▱▱ saved 16.8k/272k 6%`, `▰▰▰▰▰▱ saved 82% high`). Before the first measured turn it is the window
- * alone (`272k`), with no bar and no percent; with neither figure known it is empty.
+ * and its word (`272k window`), so the figure in the usage slot never reads as usage; with neither figure known it is
+ * empty.
  */
 function contextRailBody(context: ContextOccupancyFacts, theme: PancodeTheme, form: ContextRailForm): string {
 	const used = context.budget ? context.used : (context.ledger?.usedTokens ?? context.used);
 	const window = context.budget ? context.contextWindow : (context.ledger?.contextWindow ?? context.contextWindow);
-	if (used === null) return window ? theme.fg("counter", formatCount(window)) : "";
+	if (used === null)
+		return window ? `${theme.fg("counter", formatCount(window))} ${theme.fg("annotation", "window")}` : "";
 	const percent = contextUsagePercent(context);
 	if (percent === null || !window) return theme.fg("counter", `${formatCount(used)} used`);
 	const role = contextPercentRole(percent);
@@ -139,7 +153,7 @@ function contextRailBody(context: ContextOccupancyFacts, theme: PancodeTheme, fo
 	// `saved` is a word and takes a space; `≈` binds to the figure it qualifies.
 	const qualified = (figure: string): string =>
 		qualifier === "" ? figure : `${theme.fg("annotation", qualifier)}${qualifier === GLYPH.estimate ? "" : " "}${figure}`;
-	const word = contextFillWord(percent);
+	const word = contextFillWord(percent, context.compactAtPercent);
 	const figures = form.pair
 		? [
 				qualified(theme.fg("counter", `${formatCount(used)}/${formatCount(window)}`)),
@@ -155,7 +169,7 @@ function contextRailBody(context: ContextOccupancyFacts, theme: PancodeTheme, fo
 		.join(" ");
 }
 
-/** The whole context unit as the bottom rail states it: `ctx ▰▱▱▱▱▱ 6%`, `ctx 4%`, `ctx 272k`; empty when nothing is known. */
+/** The whole context unit as the bottom rail states it: `ctx ▰▱▱▱▱▱ 6%`, `ctx 4%`, `ctx 272k window`; empty when nothing is known. */
 export function contextRailUnit(context: ContextOccupancyFacts, theme: PancodeTheme, form: ContextRailForm): string {
 	const body = contextRailBody(context, theme, form);
 	if (!body) return "";

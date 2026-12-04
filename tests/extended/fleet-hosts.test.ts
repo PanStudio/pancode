@@ -11,15 +11,15 @@ import { readPancodeVersion } from "../../src/core/package-root.js";
 import { shellQuote } from "../../src/core/shell-quote.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { resolveAttestedNode } from "../../src/domains/dispatch/attempt-spawn.js";
-import { setupFleetNode } from "../../src/domains/dispatch/fleet-node-setup.js";
+import { resolveAttestedHost } from "../../src/domains/dispatch/attempt-spawn.js";
+import { setupFleetHost } from "../../src/domains/dispatch/fleet-host-setup.js";
 import {
-	addFleetNode,
-	inspectFleetNodes,
-	rejectSameMachineNodes,
-	removeFleetNode,
-	testFleetNode,
-} from "../../src/domains/dispatch/fleet-nodes.js";
+	addFleetHost,
+	inspectFleetHosts,
+	rejectSameMachineHosts,
+	removeFleetHost,
+	testFleetHost,
+} from "../../src/domains/dispatch/fleet-hosts.js";
 import { sameFleetBuild } from "../../src/domains/dispatch/fleet-preflight.js";
 import { verifyFleetProject } from "../../src/domains/dispatch/fleet-project-verification.js";
 import { defaultRoutingIntent } from "../../src/domains/dispatch/routing-intent.js";
@@ -47,22 +47,22 @@ import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { clearScratchPancodeHome, newScratchPancodeHome } from "../harness/scratch-env.js";
 
-describe("fleet node management", () => {
+describe("fleet host management", () => {
 	let scratch: string;
 	beforeEach(async () => {
-		scratch = await newScratchPancodeHome("pancode-fleet-nodes-");
+		scratch = await newScratchPancodeHome("pancode-fleet-hosts-");
 	});
 	afterEach(() => {
 		clearScratchPancodeHome(scratch);
 	});
 
 	it("persists add/list/remove without claiming readiness", () => {
-		addFleetNode({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
-		strictEqual(inspectFleetNodes()[0]?.readiness, "not checked");
-		strictEqual(readSettings().fleet.nodes[0]?.host, "builder.invalid");
-		throws(() => addFleetNode({ id: "builder", host: "other.invalid", maxWorkers: 1 }), /already exists/);
-		removeFleetNode("builder");
-		strictEqual(inspectFleetNodes().length, 0);
+		addFleetHost({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
+		strictEqual(inspectFleetHosts()[0]?.readiness, "not checked");
+		strictEqual(readSettings().fleet.hosts[0]?.host, "builder.invalid");
+		throws(() => addFleetHost({ id: "builder", host: "other.invalid", maxWorkers: 1 }), /already exists/);
+		removeFleetHost("builder");
+		strictEqual(inspectFleetHosts().length, 0);
 	});
 
 	it("remote Git verification never executes configured fsmonitor", {
@@ -129,46 +129,46 @@ describe("fleet node management", () => {
 		}
 	});
 
-	it("refuses removing nodes referenced by profile pins", () => {
-		addFleetNode({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
+	it("refuses removing hosts referenced by profile pins", () => {
+		addFleetHost({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
 		updateSettings((settings) => {
 			settings.connections.push({ id: "test-target", runtime: "openai-compat", url: "http://localhost:8080" });
-			settings.fleet.profiles.pinned = { node: "builder", connection: "test-target", model: null, thinkingLevel: "off" };
+			settings.fleet.profiles.pinned = { host: "builder", connection: "test-target", model: null, thinkingLevel: "off" };
 		});
-		throws(() => removeFleetNode("builder"), /pinned by profiles/);
-		strictEqual(readSettings().fleet.nodes.length, 1);
+		throws(() => removeFleetHost("builder"), /pinned by profiles/);
+		strictEqual(readSettings().fleet.hosts.length, 1);
 	});
 
 	it("observes without admitting and records failures that revoke eligibility", async () => {
-		addFleetNode({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
+		addFleetHost({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
 		const ssh = join(scratch, "ssh");
 		writeFileSync(
 			ssh,
 			`#!/bin/sh\nprintf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok'\n`,
 		);
 		chmodSync(ssh, 0o755);
-		await testFleetNode("builder", process.cwd(), { sshBinary: ssh, connections: [], verifyProject: false });
-		strictEqual(inspectFleetNodes()[0]?.readiness, "not checked");
-		await testFleetNode("builder", process.cwd(), {
+		await testFleetHost("builder", process.cwd(), { sshBinary: ssh, connections: [], verifyProject: false });
+		strictEqual(inspectFleetHosts()[0]?.readiness, "not checked");
+		await testFleetHost("builder", process.cwd(), {
 			sshBinary: ssh,
 			connections: [],
 			verifyProject: false,
 			record: true,
 		});
-		strictEqual(inspectFleetNodes()[0]?.readiness, "ready for this project");
+		strictEqual(inspectFleetHosts()[0]?.readiness, "ready for this project");
 		writeFileSync(ssh, "#!/bin/sh\nexit 255\n");
-		await testFleetNode("builder", process.cwd(), {
+		await testFleetHost("builder", process.cwd(), {
 			sshBinary: ssh,
 			connections: [],
 			verifyProject: false,
 			record: true,
 		});
-		strictEqual(inspectFleetNodes()[0]?.readiness, "needs attention");
+		strictEqual(inspectFleetHosts()[0]?.readiness, "needs attention");
 	});
 
-	it("refuses a second node entry for a machine another node already holds", async () => {
-		addFleetNode({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
-		addFleetNode({ id: "builder-lan", host: "192.0.2.10", maxWorkers: 1 });
+	it("refuses a second host entry for a machine another host already holds", async () => {
+		addFleetHost({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
+		addFleetHost({ id: "builder-lan", host: "192.0.2.10", maxWorkers: 1 });
 		const ssh = join(scratch, "ssh");
 		writeFileSync(
 			ssh,
@@ -178,36 +178,36 @@ describe("fleet node management", () => {
 		const options = { sshBinary: ssh, targets: [], verifyProject: false } as const;
 		// Checked together, as a doctor sweep does, before either holds a record: the first listed keeps the machine.
 		const batch = [
-			await testFleetNode("builder", process.cwd(), options),
-			await testFleetNode("builder-lan", process.cwd(), options),
+			await testFleetHost("builder", process.cwd(), options),
+			await testFleetHost("builder-lan", process.cwd(), options),
 		];
-		rejectSameMachineNodes(batch);
+		rejectSameMachineHosts(batch);
 		strictEqual(batch[0]?.ok, true);
 		strictEqual(batch[1]?.ok, false);
-		strictEqual((await testFleetNode("builder", process.cwd(), { ...options, record: true })).ok, true);
-		const twin = await testFleetNode("builder-lan", process.cwd(), { ...options, record: true });
+		strictEqual((await testFleetHost("builder", process.cwd(), { ...options, record: true })).ok, true);
+		const twin = await testFleetHost("builder-lan", process.cwd(), { ...options, record: true });
 		strictEqual(twin.ok, false);
-		match(twin.detail ?? "", /same machine as node 'builder'/);
-		strictEqual((await testFleetNode("builder", process.cwd(), { ...options, record: true })).ok, true);
+		match(twin.detail ?? "", /same machine as host 'builder'/);
+		strictEqual((await testFleetHost("builder", process.cwd(), { ...options, record: true })).ok, true);
 	});
 
 	it("setup refusing a twin machine does not keep the entry it just added", async () => {
-		addFleetNode({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
+		addFleetHost({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
 		const ssh = join(scratch, "ssh");
 		writeFileSync(
 			ssh,
 			`#!/bin/sh\nprintf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok' 'machine=0123456789abcdef0123456789abcdef'\n`,
 		);
 		chmodSync(ssh, 0o755);
-		await testFleetNode("builder", process.cwd(), {
+		await testFleetHost("builder", process.cwd(), {
 			sshBinary: ssh,
 			connections: [],
 			verifyProject: false,
 			record: true,
 		});
-		addFleetNode({ id: "builder-lan", host: "192.0.2.10", maxWorkers: 1 });
+		addFleetHost({ id: "builder-lan", host: "192.0.2.10", maxWorkers: 1 });
 		const lines: string[] = [];
-		const result = await setupFleetNode("builder-lan", {
+		const result = await setupFleetHost("builder-lan", {
 			yes: false,
 			added: true,
 			sshBinary: ssh,
@@ -216,16 +216,16 @@ describe("fleet node management", () => {
 		strictEqual(result.outcome, "needs-attention");
 		strictEqual(result.recorded, false);
 		strictEqual(
-			readSettings().fleet.nodes.some((node) => node.id === "builder-lan"),
+			readSettings().fleet.hosts.some((host) => host.id === "builder-lan"),
 			false,
 		);
-		match(lines.join("\n"), /Use node 'builder' for this machine/);
+		match(lines.join("\n"), /Use host 'builder' for this machine/);
 	});
 
 	it("preflight probes a pinned target with the credential dispatch sends", {
 		skip: process.platform === "win32",
 	}, async () => {
-		addFleetNode({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
+		addFleetHost({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
 		updateSettings((settings) => {
 			settings.connections.push({
 				id: "named",
@@ -233,7 +233,7 @@ describe("fleet node management", () => {
 				url: "http://127.0.0.1:9/v1",
 				auth: { apiKeyEnvVar: "PANCODE_FLEET_NAMED_TEST_KEY" },
 			});
-			settings.fleet.profiles.pinned = { node: "builder", connection: "named", model: null, thinkingLevel: "off" };
+			settings.fleet.profiles.pinned = { host: "builder", connection: "named", model: null, thinkingLevel: "off" };
 		});
 		openAuthStorage().setApiKey("openai", "stored-runtime-key");
 		const observed = join(scratch, "connections.json");
@@ -245,7 +245,7 @@ describe("fleet node management", () => {
 		chmodSync(ssh, 0o755);
 		process.env.PANCODE_FLEET_NAMED_TEST_KEY = "named-variable-key";
 		try {
-			await testFleetNode("builder", process.cwd(), { sshBinary: ssh, verifyProject: false });
+			await testFleetHost("builder", process.cwd(), { sshBinary: ssh, verifyProject: false });
 		} finally {
 			delete process.env.PANCODE_FLEET_NAMED_TEST_KEY;
 		}
@@ -265,8 +265,8 @@ describe("fleet node management", () => {
 		ok(sameFleetBuild(build(null, "abc1234", true), build(null, "abc1234", true)) === null);
 	});
 
-	it("passes a node too old to report its worker spec versions as hook-free only", async () => {
-		addFleetNode({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
+	it("passes a host too old to report its worker spec versions as hook-free only", async () => {
+		addFleetHost({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
 		const ssh = join(scratch, "ssh");
 		// A build older than the spec report prints its version line for the probe.
 		writeFileSync(
@@ -274,7 +274,7 @@ describe("fleet node management", () => {
 			`#!/bin/sh\nprintf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=PanCode 0.6.2' 'state=ok'\n`,
 		);
 		chmodSync(ssh, 0o755);
-		const record = await testFleetNode("builder", process.cwd(), {
+		const record = await testFleetHost("builder", process.cwd(), {
 			sshBinary: ssh,
 			connections: [],
 			verifyProject: false,
@@ -285,56 +285,56 @@ describe("fleet node management", () => {
 		match(
 			record.note ?? "",
 			new RegExp(
-				`version ${WORKER_SPEC_HOOKLESS_VERSION} only.*extension hooks \\(version ${WORKER_SPEC_VERSION}\\) will not run on this node`,
+				`version ${WORKER_SPEC_HOOKLESS_VERSION} only.*extension hooks \\(version ${WORKER_SPEC_VERSION}\\) will not run on this host`,
 			),
 		);
-		strictEqual(inspectFleetNodes()[0]?.readiness, "ready for this project");
+		strictEqual(inspectFleetHosts()[0]?.readiness, "ready for this project");
 	});
 
-	it("derives offline readiness from node.state_changed and clears it across processes on every channel success", async () => {
-		addFleetNode({ id: "ws", host: "ws-ts", maxWorkers: 1 });
+	it("derives offline readiness from host.state_changed and clears it across processes on every channel success", async () => {
+		addFleetHost({ id: "ws", host: "ws-ts", maxWorkers: 1 });
 		const ssh = join(scratch, "ssh");
 		writeFileSync(
 			ssh,
 			`#!/bin/sh\nprintf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok'\n`,
 		);
 		chmodSync(ssh, 0o755);
-		await testFleetNode("ws", scratch, { sshBinary: ssh, connections: [], verifyProject: false, record: true });
+		await testFleetHost("ws", scratch, { sshBinary: ssh, connections: [], verifyProject: false, record: true });
 
 		const pj = createProcessJournal(pancodeStateDir(), () => {});
 		try {
-			const emit = (change: { nodeId: string; state: "online" | "offline"; reason: string | null }) => {
-				telemetryHub().emit("node.state_changed", change);
+			const emit = (change: { hostId: string; state: "online" | "offline"; reason: string | null }) => {
+				telemetryHub().emit("host.state_changed", change);
 			};
-			const nodes = () => [{ id: "ws", host: "ws-ts", maxWorkers: 1 }];
-			const processA = createFleetRegistry(nodes, { onStateChange: emit });
-			const processB = createFleetRegistry(nodes, { onStateChange: emit });
+			const hosts = () => [{ id: "ws", host: "ws-ts", maxWorkers: 1 }];
+			const processA = createFleetRegistry(hosts, { onStateChange: emit });
+			const processB = createFleetRegistry(hosts, { onStateChange: emit });
 
 			// B succeeds first, then A records 2 failures (offline), then B succeeds again -> clears offline.
 			processB.recordChannelSuccess("ws");
 			processA.recordChannelFailure("ws", "ssh_link");
 			processA.recordChannelFailure("ws", "ssh_link");
 			await pj.flush();
-			strictEqual(inspectFleetNodes(scratch)[0]?.readiness, "offline");
+			strictEqual(inspectFleetHosts(scratch)[0]?.readiness, "offline");
 
 			processB.recordChannelSuccess("ws");
 			await pj.flush();
-			strictEqual(inspectFleetNodes(scratch)[0]?.readiness, "ready for this project");
+			strictEqual(inspectFleetHosts(scratch)[0]?.readiness, "ready for this project");
 		} finally {
 			await pj.close(0);
 		}
 	});
 
-	it("clamps overlong hosts at parse and settle and checks machine-id fingerprints on SSH nodes only", () => {
+	it("clamps overlong hosts at parse and settle and checks machine-id fingerprints on SSH hosts only", () => {
 		const recordedFp = machineFingerprintFromRaw("0123456789abcdef0123456789abcdef");
 		ok(recordedFp !== null);
 		const local = { id: "local", kind: "local" as const };
 		strictEqual(
-			resolveAttestedNode(local, { host: "laptop", machine: "fedcba9876543210" }, () => recordedFp),
+			resolveAttestedHost(local, { host: "laptop", machine: "fedcba9876543210" }, () => recordedFp),
 			local,
 		);
 		strictEqual(
-			resolveAttestedNode(
+			resolveAttestedHost(
 				{ id: "ws", kind: "ssh", host: "ws-ts" },
 				{ host: "ubuntu", machine: recordedFp },
 				() => recordedFp,
@@ -342,7 +342,7 @@ describe("fleet node management", () => {
 			undefined,
 		);
 		strictEqual(
-			resolveAttestedNode(
+			resolveAttestedHost(
 				{ id: "ws", kind: "ssh", host: "ws-ts" },
 				{ host: "ubuntu", machine: "fedcba9876543210" },
 				() => recordedFp,
@@ -351,7 +351,7 @@ describe("fleet node management", () => {
 		);
 
 		const settled = settleUnfinishedRun(
-			{ ...fixtureEnvelope("clamp-1"), node: { id: "ws", kind: "ssh", host: "h".repeat(400), attestedHost: "ws-box" } },
+			{ ...fixtureEnvelope("clamp-1"), host: { id: "ws", kind: "ssh", host: "h".repeat(400), attestedHost: "ws-box" } },
 			{
 				terminal: { terminalReason: "completed" },
 				outcome: "succeeded",
@@ -360,7 +360,7 @@ describe("fleet node management", () => {
 				processExitCode: 0,
 			},
 		);
-		strictEqual(settled.facts.node?.host?.length, 256);
+		strictEqual(settled.facts.host?.host?.length, 256);
 
 		const unknown = { known: false as const };
 		const longHostFrame = parseControlFrame(
@@ -407,7 +407,7 @@ describe("fleet node management", () => {
 			["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
 		])
 			spawnSync("git", args, { cwd: project });
-		addFleetNode({ id: "ws", host: "ws-ts", maxWorkers: 1 });
+		addFleetHost({ id: "ws", host: "ws-ts", maxWorkers: 1 });
 		const ssh = join(scratch, "ssh");
 		writeFileSync(
 			ssh,
@@ -417,9 +417,9 @@ describe("fleet node management", () => {
 		const originalPath = process.env.PATH;
 		process.env.PATH = `${scratch}:${originalPath}`;
 		try {
-			await testFleetNode("ws", project, { sshBinary: ssh, connections: [], verifyProject: true, record: true });
+			await testFleetHost("ws", project, { sshBinary: ssh, connections: [], verifyProject: true, record: true });
 			const unknown = { known: false as const };
-			const wsNode = { id: "ws", kind: "ssh" as const, host: "ws-ts" };
+			const wsHost = { id: "ws", kind: "ssh" as const, host: "ws-ts" };
 			const wsSandbox = {
 				available: true,
 				backend: "bwrap" as const,
@@ -428,9 +428,9 @@ describe("fleet node management", () => {
 				network: null,
 			};
 			const bundle = makeDispatchBundle(dispatchStubContext({ settings: readSettings() }), {
-				previewNode: () => ({ node: wsNode, sandbox: wsSandbox }),
-				resolveNode: () => ({
-					node: wsNode,
+				previewHost: () => ({ host: wsHost, sandbox: wsSandbox }),
+				resolveHost: () => ({
+					host: wsHost,
 					sandbox: wsSandbox,
 					spawn: (spec, opts) => {
 						opts?.onAnnounce?.({
@@ -481,11 +481,11 @@ describe("fleet node management", () => {
 					resultContractOverride: { kind: "provenance-report" },
 				});
 				const receipt = await run.finalPromise;
-				strictEqual(receipt.node?.attestedHost, "wrong-box");
-				strictEqual(receipt.node?.hostMismatch, true);
+				strictEqual(receipt.host?.attestedHost, "wrong-box");
+				strictEqual(receipt.host?.hostMismatch, true);
 				const settled = readSettledRun(pancodeStateDir(), run.runId);
-				strictEqual(settled?.settled.node?.attestedHost, "wrong-box");
-				strictEqual(settled?.settled.node?.hostMismatch, true);
+				strictEqual(settled?.settled.host?.attestedHost, "wrong-box");
+				strictEqual(settled?.settled.host?.hostMismatch, true);
 			} finally {
 				await bundle.extension.stop?.();
 			}
@@ -494,30 +494,30 @@ describe("fleet node management", () => {
 		}
 	});
 
-	it("omits node suffix for local dispatch output, names attested/configured host for SSH, and avoids duplicate card host", () => {
+	it("omits host suffix for local dispatch output, names attested/configured host for SSH, and avoids duplicate card host", () => {
 		const summary = { count: 0, types: [], lastAssistantText: "done", terminalAttemptRunId: "r1" };
-		const localEnv = { ...fixtureEnvelope("r-local"), node: { id: "local", kind: "local" as const } };
+		const localEnv = { ...fixtureEnvelope("r-local"), host: { id: "local", kind: "local" as const } };
 		const localReceipt = {
 			...fixtureReceiptDraft(localEnv),
 			routingIntent: defaultRoutingIntent({}),
 			digest: "0".repeat(64),
-			node: localEnv.node,
+			host: localEnv.host,
 		};
 		const localOut = formatDispatchOutput("parallel", [{ receipt: localReceipt, summary, readOnly: true }], 10_000);
-		doesNotMatch(localOut, /\bnode=/);
+		doesNotMatch(localOut, /\bhost=/);
 
-		const reroutes = [{ attempt: 1, fromNode: "ws", toNode: "backup", reason: "node-channel" }];
-		const sshNode = {
+		const reroutes = [{ attempt: 1, fromHost: "ws", toHost: "backup", reason: "host-channel" }];
+		const sshHost = {
 			id: "backup",
 			kind: "ssh" as const,
 			host: "backup-ts",
 			attestedHost: "workstation",
 			hostMismatch: true,
 		};
-		const sshReceipt = { ...localReceipt, runId: "r-ssh", node: sshNode, reroutes };
+		const sshReceipt = { ...localReceipt, runId: "r-ssh", host: sshHost, reroutes };
 		const sshOut = formatDispatchOutput("parallel", [{ receipt: sshReceipt, summary, readOnly: true }], 10_000);
-		match(sshOut, /node=backup\(attested=workstation\)/);
-		match(sshOut, /node_mismatch="attested machine differs from preflight record"/);
+		match(sshOut, /host=backup\(attested=workstation\)/);
+		match(sshOut, /host_mismatch="attested machine differs from preflight record"/);
 		match(sshOut, /rerouted=ws->backup/);
 		const details = dispatchDetails(
 			{ dispatch: { getRun: () => null }, getAgentSpecs: () => [] } as unknown as Parameters<typeof dispatchDetails>[0],
@@ -525,24 +525,24 @@ describe("fleet node management", () => {
 			[{ receipt: sshReceipt, summary, readOnly: true }],
 		);
 		const detailRuns = details.runs as Array<{
-			node?: { attestedHost?: string };
-			reroutes?: Array<{ fromNode: string }>;
+			host?: { attestedHost?: string };
+			reroutes?: Array<{ fromHost: string }>;
 		}>;
-		strictEqual(detailRuns[0]?.node?.attestedHost, "workstation");
-		strictEqual(detailRuns[0]?.reroutes?.[0]?.fromNode, "ws");
+		strictEqual(detailRuns[0]?.host?.attestedHost, "workstation");
+		strictEqual(detailRuns[0]?.reroutes?.[0]?.fromHost, "ws");
 
 		const plan = readDispatchPlan(
 			[
 				"dispatch plan: topology=parallel tasks=2",
-				'  1. role=task#1 agent=coder connection=copilot model=claude-haiku-5.5 node=ws kind=ssh host=ws-ts task_preview="a"',
+				'  1. role=task#1 agent=coder connection=copilot model=claude-haiku-5.5 host=ws kind=ssh sshHost=ws-ts task_preview="a"',
 				"    writes: workspace",
-				'  2. role=task#2 agent=coder connection=copilot model=claude-haiku-5.5 node=dragon-ts kind=ssh host=dragon-ts task_preview="b"',
+				'  2. role=task#2 agent=coder connection=copilot model=claude-haiku-5.5 host=dragon-ts kind=ssh sshHost=dragon-ts task_preview="b"',
 				"    writes: workspace",
 			].join("\n"),
 		);
 		ok(plan !== null && plan.members[0] !== undefined && plan.members[1] !== undefined);
-		match(planRoute(plan.members[0]), /node ws \(ws-ts\)/);
-		match(planRoute(plan.members[1]), /node dragon-ts$/);
+		match(planRoute(plan.members[0]), /host ws \(ws-ts\)/);
+		match(planRoute(plan.members[1]), /host dragon-ts$/);
 		match(planScope(plan, scratch).text, /2 routes/);
 	});
 });

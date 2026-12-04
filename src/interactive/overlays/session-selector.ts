@@ -381,10 +381,17 @@ function createSessionOverlayBox(
 		box.clear();
 		box.addChild(input);
 		if (filtered.length === 0) {
+			// With nothing to filter, the miss is not the filter's: say the list is empty instead of offering to clear it.
+			const none = allEntries.length === 0;
 			noMatchView.setText(
-				emptyState(pancodeTheme(), "no matching sessions", SESSION_OVERLAY_WIDTH, {
-					remedy: "Esc clears the filter",
-				}).join("\n"),
+				emptyState(
+					pancodeTheme(),
+					none ? "No sessions in this folder yet" : "no matching sessions",
+					SESSION_OVERLAY_WIDTH,
+					{
+						remedy: none ? "Your first prompt starts one" : "Esc clears the filter",
+					},
+				).join("\n"),
 			);
 			box.addChild(noMatchView);
 		} else {

@@ -26,7 +26,7 @@ When the orchestrator dispatches a task to a fleet agent (such as via the `dispa
 2. **Environment and Process Group:**
    The child inherits the orchestrator's environment plus `AI_AGENT=pancode`, which marks the process as agent-driven for developer tools. It is spawned detached with piped `stdin`, `stdout`, and `stderr`, and leads its own process group so abort escalation reaches the descendants a runtime spawned. Workers are non-interactive: they never mount TUI elements.
 3. **Spec Injection & Attestation Handshake:**
-   The orchestrator serializes a `WorkerSpec` JSON document and writes it as the very first line of `stdin` to the child worker. The worker reads `WORKER_SPEC_VERSIONS = [11, 12]`. The dispatcher emits v11 for hook-free specs and v12 when `extensionHooks` is present; v11 with hooks and any other version are refused with exit `2`. A version mismatch classifies as `node-version`, which can retry another node under the admitted failover policy. Before reaching a model, every worker announces its attestation on the structured stderr control lane (`@pancode-control/1 ` prefix): protocol version (`WORKER_PROTOCOL_VERSION = 3`; the worker holds the model run until the orchestrator's `admit` verdict, and version 3 carries the agent ledger as acknowledged proposals and credit-paged deltas, so a version 2 peer is refused), spec version, process ID, process group ID (or null), host, settings fingerprint, worker-computed spec digest (`specDigest`), runtime ID, connection ID, endpoint identity hash (`endpointIdentityHash`), wire model ID, effective tool signature, and bounded node resource facts (labels, CPU count, total memory, free memory, GPU count, VRAM, and resident models). The orchestrator compares each field against the approved plan and terminates a drifting peer with `SIGKILL` to its process group instead of running it. Bulk NDJSON on `stdout` is accepted only once that attestation verifies. Stdout and stderr are separate pipes with no ordering guarantee, so bulk frames that arrive first are held. If no announce arrives within 2 seconds of the first held frame, its process group is killed. A peer that times out or exits without announcing is treated as unattested and its held frames are discarded.
+   The orchestrator serializes a `WorkerSpec` JSON document and writes it as the very first line of `stdin` to the child worker. The worker reads `WORKER_SPEC_VERSIONS = [11, 12]`. The dispatcher emits v11 for hook-free specs and v12 when `extensionHooks` is present; v11 with hooks and any other version are refused with exit `2`. A version mismatch classifies as `host-version`, which can retry another host under the admitted failover policy. Before reaching a model, every worker announces its attestation on the structured stderr control lane (`@pancode-control/1 ` prefix): protocol version (`WORKER_PROTOCOL_VERSION = 3`; the worker holds the model run until the orchestrator's `admit` verdict, and version 3 carries the agent ledger as acknowledged proposals and credit-paged deltas, so a version 2 peer is refused), spec version, process ID, process group ID (or null), host, settings fingerprint, worker-computed spec digest (`specDigest`), runtime ID, connection ID, endpoint identity hash (`endpointIdentityHash`), wire model ID, effective tool signature, and bounded host resource facts (labels, CPU count, total memory, free memory, GPU count, VRAM, and resident models). The orchestrator compares each field against the approved plan and terminates a drifting peer with `SIGKILL` to its process group instead of running it. Bulk NDJSON on `stdout` is accepted only once that attestation verifies. Stdout and stderr are separate pipes with no ordering guarantee, so bulk frames that arrive first are held. If no announce arrives within 2 seconds of the first held frame, its process group is killed. A peer that times out or exits without announcing is treated as unattested and its held frames are discarded.
 
 ```mermaid
 sequenceDiagram
@@ -111,7 +111,7 @@ PanCode divides worker output into two isolated streams to protect control signa
    Steer receipt is not a control frame. It is the bulk-lane `pancode_steer_received` event, or `pancode_steer_rejected` when the runtime could not take the steer.
 
 ### 2.2 Worker Input (`stdin`)
-The worker entry mounts a custom stdin demultiplexer (`createWorkerStdinDemux`) that parses lines arriving after the initial `WorkerSpec`. Each line is capped at `WORKER_STDIN_FRAME_MAX_BYTES` (1 MiB), checked before parsing. The orchestrator side caps what it has queued toward a worker at `WORKER_STDIN_QUEUE_MAX_BYTES` (4 MiB). A write past either bound, or to a worker that has exited, fails as a typed channel failure, which classification routes to the node (`node-channel`), except a lost `hook_result` answer, which the hook's own failure policy handles without reclassifying the whole run as a channel failure. The worker stdin demultiplexer processes six types of JSON messages:
+The worker entry mounts a custom stdin demultiplexer (`createWorkerStdinDemux`) that parses lines arriving after the initial `WorkerSpec`. Each line is capped at `WORKER_STDIN_FRAME_MAX_BYTES` (1 MiB), checked before parsing. The orchestrator side caps what it has queued toward a worker at `WORKER_STDIN_QUEUE_MAX_BYTES` (4 MiB). A write past either bound, or to a worker that has exited, fails as a typed channel failure, which classification routes to the host (`host-channel`), except a lost `hook_result` answer, which the hook's own failure policy handles without reclassifying the whole run as a channel failure. The worker stdin demultiplexer processes six types of JSON messages:
 1. **Steering Commands:**
    `{"type": "steer", "text": "guidance message", "sequence": 1}`
    The parent assigns `sequence`, a positive integer; a steer without one, or with blank text, is dropped. It instructs a live-input HTTP or SDK worker to alter course. Its runtime emits
@@ -155,7 +155,7 @@ The orchestrator side is a reconciler that ticks every 1000 ms and runs independ
 | --- | --- | --- |
 | 5 s or less | `alive` | None. |
 | Over 5 s, up to 15 s | `stale` | One operator-visible warning per transition. |
-| Over 15 s | `dead` | The reconciler kills the worker: `SIGTERM` to its process group, then `SIGKILL` after a 500 ms grace. The run finalizes with outcome `stalled`, which is retryable and classifies as `node-channel`. |
+| Over 15 s | `dead` | The reconciler kills the worker: `SIGTERM` to its process group, then `SIGKILL` after a 500 ms grace. The run finalizes with outcome `stalled`, which is retryable and classifies as `host-channel`. |
 
 ACP delegations send no periodic heartbeat. They are bounded by an event-inactivity stall window instead, `stallTimeoutMs` on an `integrations.externalAgents.entries[]` entry, defaulting to 300000 ms. A parked escalation does not stall a worker, because the heartbeat timer runs independently of the parked call and the orchestrator keeps the ledger row fresh while it waits for an operator.
 
@@ -266,15 +266,15 @@ Failover modes are:
 
 - `none`: exact pins remain fail-closed; retries can only repeat the same tuple.
 - `approved`: candidates must be exact members of the operator-approved
-  agent/connection/model/node envelope.
-- `automatic`: typed failures may replace only implicated route parts. Node
-  channel failure or build-version mismatch excludes the node; connection rate limiting excludes the connection.
+  agent/connection/model/host envelope.
+- `automatic`: typed failures may replace only implicated route parts. Host
+  channel failure or build-version mismatch excludes the host; connection rate limiting excludes the connection.
 
-A request with an explicit `connection` or `node` pin defaults to `none`. An
+A request with an explicit `connection` or `host` pin defaults to `none`. An
 unpinned request defaults to `automatic`. The model-facing `routing.failover`
 field accepts only `none` and `approved`; `automatic` is internal retry policy.
 Operator cancellation, policy rejection, permission refusal, and deterministic
-task failures do not retry. The first three are neutral to connection/node
+task failures do not retry. The first three are neutral to connection/host
 infrastructure breakers.
 
 ### 5.1 Failure classification and retries
@@ -288,16 +288,16 @@ infrastructure breakers.
 | 3 | `permission` | Permission failure or worker exit code `3`. | No | None | None |
 | 4 | `deterministic-task` | A typed outcome code that retrying unchanged cannot heal: `vram_capacity_fit_failure`, `worker_tool_call_cap_exhausted`, `worker_context_exhausted`, `worker_turn_timeout`, `worker_run_timeout`, `worker_output_cap_exhausted`, `loop_guard_tools_disabled_exhausted`, `exploration_stalled`, `result_contract_exhausted`, `host_verification_rejected`, `obligation_unmet`, `worker_not_done`, `worker_partial_work`, `worker_mutation_blocked`, `merge_withheld`, `worker_removed_tests`, `assurance_compromised`, `information_flow_blocked`, `acp_model_unavailable`, `acp_thinking_unavailable`. Order 11 also assigns this class from diagnostic text. An attempt that left its [evidence obligation](../guide/fleet-dispatch.md#evidence-obligations-and-the-one-retry) unmet is classed `model-quality` before this row is tested, even under one of these codes. | No | None | None |
 | 5 | `model-quality` | The coordinator's quality or verification gate rejected an otherwise successful completion, or its result validator found the final result nonconforming (outcome code `result_contract_invalid`, see below). | Yes | `agent`, `model`; the decision also carries typed authority to change agent | None |
-| 6 | `node-version` | WorkerSpec version-skew diagnostic, including the wording an older build's worker prints. The request is valid but this node runs an incompatible build. | Yes | `node` | None |
-| 7 | `node-channel` | A typed control-channel failure, a reconciler stall kill, outcome `stalled` or `spawn_failed`, or process exit code `255` (SSH). | Yes | `node` | None |
+| 6 | `host-version` | WorkerSpec version-skew diagnostic, including the wording an older build's worker prints. The request is valid but this host runs an incompatible build. | Yes | `host` | None |
+| 7 | `host-channel` | A typed control-channel failure, a reconciler stall kill, outcome `stalled` or `spawn_failed`, or process exit code `255` (SSH). | Yes | `host` | None |
 | 8 | `internal` | Bulk evidence incomplete because this host read the worker's stdout too slowly: the orchestrator did not read it to its end within 1 second of a clean exit, or the worker reported that its stdout did not drain within 2 seconds. The route that ran the worker is not at fault. | Yes | None | None |
 | 9 | `policy` | Diagnostic names `GitHub Copilot refused the request`, the prefix the `copilot-sdk` adapter writes for a policy, quota, rate-limit or authorization refusal. It is the seat's answer, never retried on this or another account or connection (`isCopilotRefusal` in `src/core/copilot-refusal.ts`). | No | None | None |
 | 10 | `provider-refusal` | Outcome `failed` and the provider's content filter answered. The endpoint is healthy. | Yes | None | None |
 | 11 | `deterministic-task` | Diagnostic text (see below): a rejected response schema, a malformed WorkerSpec other than version skew, a missing optional runtime SDK component (`copilot-sdk` or `claude-sdk`), a Copilot worker that is not signed in, an ACP model admission or HTTP 400 or 404 prompt verdict, a context overflow, or a provider 4xx. | No | None | None |
 | 12 | `connection-auth` | Typed status `401` or `403`, or the provider message matches `401`, `403`, `unauthorized`, `forbidden`, `invalid api key`, or `authentication`. | Yes | `connection` | None |
 | 13 | `connection-rate-limit` | Typed status `429`, or the provider message matches `429`, `rate limit`, or `too many requests`. | Yes | `connection` | 1 second |
-| 14 | `node-resource` | The provider message matches `vram`, `gpu`, `cuda`, `oom`, or `out of memory`. | Yes | `node` | None |
-| 15 | `capacity` | The provider message matches `capacity`, `overloaded`, or `queue full`. Anthropic's `overloaded_error` is the provider's own load and classifies as `connection-transient` instead. | Yes | `node` | None |
+| 14 | `host-resource` | The provider message matches `vram`, `gpu`, `cuda`, `oom`, or `out of memory`. | Yes | `host` | None |
+| 15 | `capacity` | The provider message matches `capacity`, `overloaded`, or `queue full`. Anthropic's `overloaded_error` is the provider's own load and classifies as `connection-transient` instead. | Yes | `host` | None |
 | 16 | `connection-transient` | Typed status `408` or 5xx, a run timeout or outcome `timed_out`, or the provider message matches `timeout`, `timed out`, `temporar`, `unavailable`, `500`, `502`, `503`, `504`, `internal server error`, `econnrefused`, `econnreset`, `fetch failed`, or `connection error`. | Yes | `connection` | None |
 | 17 | `worker-runtime` | Outcome `failed` that no earlier test matched. | Yes | `runtime` | None |
 | 18 | `internal` | No more specific termination evidence. | Yes | None | None |
@@ -308,7 +308,7 @@ The diagnostic text for orders 6 through 11 is the lower-cased join of the worke
 
 A worker whose recipe carries a result contract repairs a nonconforming terminal result in its own loop. When it spends its two repair rounds, the worker attests that and the run seals `result_contract_exhausted`, a deterministic failure. When the worker exits successfully but the coordinator's own validator finds the final result nonconforming, no worker attested exhaustion, so the host seals `outcomeCode: "result_contract_invalid"` with the detail `result contract failed: <reason>` (`src/domains/dispatch/grading.ts`). A worker cannot assert that code itself: the dispatch listener in `src/domains/dispatch/attempt-fold.ts` drops it from a worker-authored outcome event, as it drops `host_verification_rejected` and `merge_withheld`.
 
-`classifyFailure` maps `result_contract_invalid` to `model-quality` at order 5, ahead of the evidence tests below it, so the failure is retryable and the retry excludes the agent and the model. The class says nothing about the endpoint, so it neither penalizes the connection breaker nor excludes a node or connection. A retry still waits behind the rules that suppress it for any class, such as a failed attempt that ran a state-changing call.
+`classifyFailure` maps `result_contract_invalid` to `model-quality` at order 5, ahead of the evidence tests below it, so the failure is retryable and the retry excludes the agent and the model. The class says nothing about the endpoint, so it neither penalizes the connection breaker nor excludes a host or connection. A retry still waits behind the rules that suppress it for any class, such as a failed attempt that ran a state-changing call.
 
 #### Provider 4xx is not retried
 
@@ -323,16 +323,16 @@ When the native worker's stderr carries the [provider HTTP status marker](#provi
 - Only outcomes `failed`, `timed_out`, `stalled`, and `spawn_failed` are eligible. `succeeded`, `canceled`, and `denied_by_policy` never retry.
 - `attempt` is the zero-based attempt number. A class that retries stops retrying once `attempt >= maxRetries`, and `maxRetries <= 0` disables retry. `maxRetries` is `fleet.retry.maxRetries` (default `2`, so at most three attempts), or one less than `maxAttempts` when an operator-approved route sets it.
 - The delay before attempt `n` is the larger of the exponential backoff `500 ms * 2^(n-1)`, capped at 60 seconds, and the class minimum delay.
-- `affectsConnectionBreaker` classes (`connection-auth`, `connection-rate-limit`, `connection-transient`, `worker-runtime`) count as failures against the route cooldown, keyed by connection, runtime, and wire model. `fleet.retry.routeCooldownMs` (default `15000`) sets the base cooldown and `fleet.retry.breakerThreshold` (default `1`) the consecutive failures that open it. A failed half-open probe doubles the cooldown, capped at 300 seconds. Of the node classes, only `node-channel` counts toward an SSH node's channel health; `node-resource` and `capacity` exclude the node from the retry only. The remaining classes are neutral.
+- `affectsConnectionBreaker` classes (`connection-auth`, `connection-rate-limit`, `connection-transient`, `worker-runtime`) count as failures against the route cooldown, keyed by connection, runtime, and wire model. `fleet.retry.routeCooldownMs` (default `15000`) sets the base cooldown and `fleet.retry.breakerThreshold` (default `1`) the consecutive failures that open it. A failed half-open probe doubles the cooldown, capped at 300 seconds. Of the host classes, only `host-channel` counts toward an SSH host's channel health; `host-resource` and `capacity` exclude the host from the retry only. The remaining classes are neutral.
 - Automatic retry is suppressed, and the assignment settles with the reason in its outcome detail, when the failed attempt executed or left unfinished a state-changing call, when a granted call may have run with an unknown outcome, when tool telemetry cannot rule out a workspace mutation, when the runtime is a one-shot external agent loop, or when the dispatch domain is shutting down.
 
 #### What "another connection" means under each failover mode
 
 | Failover mode | Effect of the excluded route parts |
 | --- | --- |
-| `none` | The decision's exclusions are cleared. The retry repeats the exact first-attempt agent, connection, model, and node after backoff. A context-overflow retry is refused. |
-| `automatic` | `node`: the failed node is recorded as a reroute hop and placement picks again. `connection`: another configured connection is chosen that differs from the failed connection, passes the required capabilities, and is not cooling down. If none is eligible, the connection is left unpinned and placement picks again, which may select the failed route. `model`: the model pin is dropped. `runtime`: the worker runtime pin is dropped. `agent` exclusion changes nothing. |
-| `approved` | The next candidate must be an exact member of the approved `agent`/`connection`/`model`/`node` envelope that differs from the current route in at least one excluded part and keeps the same agent. Only a `model-quality` decision under an active route approval may change the agent. A runtime-only exclusion repeats the current route. With no eligible member the retry is denied and the assignment settles failed with `retry attempt N rejected`. |
+| `none` | The decision's exclusions are cleared. The retry repeats the exact first-attempt agent, connection, model, and host after backoff. A context-overflow retry is refused. |
+| `automatic` | `host`: the failed host is recorded as a reroute hop and placement picks again. `connection`: another configured connection is chosen that differs from the failed connection, passes the required capabilities, and is not cooling down. If none is eligible, the connection is left unpinned and placement picks again, which may select the failed route. `model`: the model pin is dropped. `runtime`: the worker runtime pin is dropped. `agent` exclusion changes nothing. |
+| `approved` | The next candidate must be an exact member of the approved `agent`/`connection`/`model`/`host` envelope that differs from the current route in at least one excluded part and keeps the same agent. Only a `model-quality` decision under an active route approval may change the agent. A runtime-only exclusion repeats the current route. With no eligible member the retry is denied and the assignment settles failed with `retry attempt N rejected`. |
 
 A provider context overflow is `deterministic-task`, but it earns one reversible escape. Unless the mode is `none`, the retry budget is spent, or the failed attempt was already an overflow retry, dispatch retries once on a route whose context window is strictly larger than the failed route's, inside the approved envelope for `approved`. The retry reason is `context-overflow: <old window> -> <new window> on <connection>/<model>`.
 
@@ -383,7 +383,7 @@ The child process exits with specific status codes to signal run outcomes to the
 * **`1`**: The run ended on a provider error (the [provider HTTP status marker](#provider-http-status-marker) precedes the error line), an agent exception, a run bound (`worker_tool_call_cap_exhausted`, `result_contract_exhausted`, and the other typed bounds), or a helper run that never delivered its structured result. A closed control channel also force-exits `1` after the 5-second grace.
 * **`2`**: Worker initialization failed: the spec was rejected (invalid, wrong `specVersion`, or stdin closed before the spec arrived), the spec's runtime is not registered, or the rehydrated runtime does not match the spec.
 * **`3` (`WORKER_EXIT_PERMISSION_REQUIRED`)**: The run aborted because a tool required permission and `onPermission` was set to `fail` (or timed out to a `fail` fallback), or because the deny posture refused three execute calls in one run. The orchestrator resolves it to outcome `failed` with detail `permission_required`.
-* **`255`**: The exit code `ssh` itself returns for a failed connection or channel on a remote node. Classification treats it as `node-channel`.
+* **`255`**: The exit code `ssh` itself returns for a failed connection or channel on a remote host. Classification treats it as `host-channel`.
 * **No exit code**: A worker that never reached a live session resolves as outcome `spawn_failed`.
 
 ## Worker refusal limit
@@ -489,7 +489,7 @@ An entry has this shape:
 | --- | --- |
 | `runId`, `digest` | The run and its identity, the SHA-256 of its `run.settled` payload. |
 | `sealVerified` | Whether the run's seal verifies. Only a verified run contributes quality, cost or timing. |
-| `route` | The executed route identity from `routeDecision.executed` (agent, spec fingerprint, execution role, connection, model, runtime, node, thinking level, tool signature, prompt composition hash, endpoint identity hash, settings fingerprint). |
+| `route` | The executed route identity from `routeDecision.executed` (agent, spec fingerprint, execution role, connection, model, runtime, host, thinking level, tool signature, prompt composition hash, endpoint identity hash, settings fingerprint). |
 | `decision` | The decision hash, mode (`fixed`, `shadow` or `active`), duration and constraint validity. |
 | `settled` | The label below, from `routeSettledLabel`. |
 | `reliability` | `success`, `failure`, or `neutral`. Cancellation, policy denial, and permission refusal are neutral. |

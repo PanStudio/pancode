@@ -50,7 +50,7 @@ export interface FinishedRun {
 	facts: Pick<
 		RunSettled,
 		| "route"
-		| "node"
+		| "host"
 		| "routingIntent"
 		| "agentId"
 		| "executionRole"

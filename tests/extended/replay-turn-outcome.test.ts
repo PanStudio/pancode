@@ -495,7 +495,7 @@ test("a replayed receipt states the duration, cold-cache reasons and end time th
 			promptCache: { expectedColdReasons: ["dispatch"] },
 		}),
 	]);
-	assert.equal(warm, "✓ Done · 1m36s · in 7 · out 5 · cached 68.6k · Sep 16 19:01");
+	assert.equal(warm, "✓ Done · 1m36s · new in 7 · out 5 · cached 68.6k · Sep 16 19:01");
 });
 
 function receiptHistory(sessionId: string, count: number, output: number) {
@@ -1396,9 +1396,9 @@ test("a narrow receipt keeps the cached share beside the amounts it is part of (
 	}
 	panel.applyEvent({ type: "agent_end", messages } as unknown as ChatLoopEvent);
 	const receipt = (width: number) => rows(panel, width).at(-1);
-	assert.equal(receipt(120), "✓ Done · 0ms · 2 calls · in 40.0k · out 8.0k · cached 100k · 00:00");
+	assert.equal(receipt(120), "✓ Done · 0ms · 2 calls · new in 40.0k · out 8.0k · cached 100k · 00:00");
 	// Too narrow for every fact: the call count yields before `cached`, the rest of the prompt beside `in`.
-	assert.equal(receipt(60), "✓ Done · 0ms · in 40.0k · out 8.0k · cached 100k · 00:00");
+	assert.equal(receipt(60), "✓ Done · 0ms · new in 40.0k · out 8.0k · cached 100k · 00:00");
 	// Narrower still, the amounts leave together instead of reading the uncached remainder as the whole prompt, and a
 	// mark says they were cut, so the call count is not read as the whole spend (bt-11 i22-d).
 	assert.equal(receipt(40), "✓ Done · 0ms · 2 calls · … · 00:00");

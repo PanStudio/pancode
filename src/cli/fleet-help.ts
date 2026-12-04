@@ -6,8 +6,8 @@ Run repo-owned playbooks on the fleet, and inspect the dispatch status surface.
 Author and check playbooks with pancode playbook.
 
 Subcommands:
-  nodes setup|add|discover|install|programs|list|remove|test
-                                manage SSH worker nodes and project verification
+  hosts setup|add|discover|install|programs|list|remove|test
+                                manage SSH worker hosts and project verification
   land [<run>] [options]        list, preview or land task branches finished runs kept
   run <playbook> [task] [--var k=v ...]
                                 preflight and execute a playbook; a task argument fills its {{task}}
@@ -83,7 +83,7 @@ Notes:
 
 /**
  * Leaves whose `--help` answers with their own usage instead of the group help. The other leaves either own their help
- * in their module (view, events, nodes, land) or still answer with the group help.
+ * in their module (view, events, hosts, land) or still answer with the group help.
  */
 const FLEET_LEAF_HELP: Readonly<Record<string, string>> = {
 	admission: `pancode fleet admission [status|drain|open] [--json]
