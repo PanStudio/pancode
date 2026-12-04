@@ -225,6 +225,12 @@ export function createTurnContextSession(shared: TurnContextScope) {
 			shared.cacheCallBaseline = null;
 			shared.cacheCallBaselineLoaded = false;
 			shared.cacheGeneration += 1;
+			// Clear queued cold reasons from the outgoing session or branch before
+			// stamping the incoming switch's prompt_recompiled reason below.
+			shared.pendingColdReasons.clear();
+			shared.callColdReasons = [];
+			shared.nextAssistantColdReasons = [];
+			shared.runExpectedColdReasons = [];
 			shared.cacheRequestToolChoice = "auto";
 			shared.sentToolChoice = undefined;
 			shared.priorSentToolChoice = undefined;

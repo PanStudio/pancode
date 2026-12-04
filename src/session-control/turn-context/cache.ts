@@ -75,9 +75,10 @@ export function createTurnContextCache(shared: TurnContextScope) {
 
 	const resetCacheCallBaseline = (): void => {
 		shared.cacheCallBaseline = null;
-		// #423: a generation reset must not reload the pre-reduction ledger baseline.
+		// #423: a reduction reset must not reload the pre-reduction ledger baseline,
+		// while cacheGeneration advances only on session/branch switches so #434
+		// cacheBaselines still measures re-prefill across compaction and eviction.
 		shared.cacheCallBaselineLoaded = true;
-		shared.cacheGeneration += 1;
 	};
 
 	const stampsOnTier = (reason: ExpectedColdReason, runtimeId: string | undefined): boolean =>
@@ -112,19 +113,12 @@ export function createTurnContextCache(shared: TurnContextScope) {
 					noteColdReason("dispatch");
 				}) ?? null,
 		),
-		...(["compaction.started", "compaction.ended"] as const).map(
-			(channel) =>
-				shared.deps.bus?.subscribe(channel, (payload: CompactionPayload) => {
-					// A step checkpoint makes no provider call, so its own reason, on every tier, is true only once its entry
-					// was appended: a checkpoint whose append failed left the context as it was.
-					if (payload?.trigger !== "step") noteColdReason("compaction");
-					else if (channel === "compaction.ended" && payload.outcome === "completed") noteColdReason("step_checkpoint");
-				}) ?? null,
-		),
-		// A completed compaction rebuilds the context, so the next compile takes
-		// the live memory section instead of the frozen one (#423).
+		// A fold's start does not prove a summary was sent. Summary checkpoints stamp at publication;
+		// a step checkpoint is known to have changed the prefix only after its entry was appended.
+		// After a completed fold, the next compile takes the live memory section (#423).
 		shared.deps.bus?.subscribe("compaction.ended", (payload: CompactionPayload) => {
 			if (payload.outcome === "completed") {
+				if (payload.trigger === "step") noteColdReason("step_checkpoint");
 				shared.frozenMemorySection = null;
 				resetCacheCallBaseline();
 				shared.frozenRouteSources = undefined;
@@ -167,9 +161,9 @@ export function createTurnContextCache(shared: TurnContextScope) {
 		consumeExpectedColdReasons(runtimeId: string): void {
 			// Cache-disturbance honesty (T3.3): consume disturbances since
 			// the last settled run. Only single-slot local backends lose their
-			// prefix cache to interleaved work, so residency, dispatch, and
-			// compaction stamp only on local-native connections. Prefix-byte and
-			// reasoning changes stamp every tier (#423; see stampsOnTier).
+			// prefix cache to interleaved work, so residency and dispatch
+			// stamp only on local-native connections. Prefix-byte, reasoning,
+			// and committed compaction changes stamp every tier (#423; see stampsOnTier).
 			shared.runExpectedColdReasons = [];
 			shared.nextAssistantColdReasons = [];
 			if (shared.pendingColdReasons.size > 0) {
