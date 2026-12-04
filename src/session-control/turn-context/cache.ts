@@ -105,10 +105,6 @@ export function createTurnContextCache(shared: TurnContextScope) {
 		noteExpectedCold(shared.nextAssistantColdReasons);
 	};
 
-	// Local-native single-slot disturbance from a started compaction while idle:
-	// held separately so switching to a hosted route before sending drops it.
-	let pendingLocalCompactionStart: number | null = null;
-
 	const unsubscribeColdReasonSources = [
 		...(["run.started", "run.completed", "run.failed"] as const).map(
 			(channel) =>
@@ -116,31 +112,12 @@ export function createTurnContextCache(shared: TurnContextScope) {
 					noteColdReason("dispatch");
 				}) ?? null,
 		),
-		...(["compaction.started", "compaction.ended"] as const).map(
-			(channel) =>
-				shared.deps.bus?.subscribe(channel, (payload: CompactionPayload) => {
-					// A step checkpoint makes no provider call, so its own reason, on every tier, is true only once its entry
-					// was appended: a checkpoint whose append failed left the context as it was.
-					if (payload?.trigger === "step") {
-						if (channel === "compaction.ended" && payload.outcome === "completed") noteColdReason("step_checkpoint");
-						return;
-					}
-					// A committed summary stamps "compaction" on every tier at checkpoint publication; on a single-slot
-					// local-native backend, starting a summary request can also disturb the slot even if it fails.
-					if (
-						channel === "compaction.started" &&
-						shared.state.runtime !== null &&
-						shared.deps.providers.getRuntime(shared.state.runtime.runtimeId)?.tier === "local-native"
-					) {
-						if (shared.state.streaming) noteColdReason("compaction");
-						else pendingLocalCompactionStart = shared.cacheGeneration;
-					}
-				}) ?? null,
-		),
-		// A completed compaction rebuilds the context, so the next compile takes
-		// the live memory section instead of the frozen one (#423).
+		// A fold's start does not prove a summary was sent. Summary checkpoints stamp at publication;
+		// a step checkpoint is known to have changed the prefix only after its entry was appended.
+		// After a completed fold, the next compile takes the live memory section (#423).
 		shared.deps.bus?.subscribe("compaction.ended", (payload: CompactionPayload) => {
 			if (payload.outcome === "completed") {
+				if (payload.trigger === "step") noteColdReason("step_checkpoint");
 				shared.frozenMemorySection = null;
 				resetCacheCallBaseline();
 				shared.frozenRouteSources = undefined;
@@ -188,13 +165,8 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			// and committed compaction changes stamp every tier (#423; see stampsOnTier).
 			shared.runExpectedColdReasons = [];
 			shared.nextAssistantColdReasons = [];
-			const localCompactionStart =
-				pendingLocalCompactionStart === shared.cacheGeneration &&
-				shared.deps.providers.getRuntime(runtimeId)?.tier === "local-native";
-			pendingLocalCompactionStart = null;
-			if (shared.pendingColdReasons.size > 0 || localCompactionStart) {
+			if (shared.pendingColdReasons.size > 0) {
 				const reasons = [...shared.pendingColdReasons].filter((reason) => stampsOnTier(reason, runtimeId));
-				if (localCompactionStart && !reasons.includes("compaction")) reasons.push("compaction");
 				shared.pendingColdReasons.clear();
 				if (reasons.length > 0) {
 					shared.runExpectedColdReasons = reasons;
