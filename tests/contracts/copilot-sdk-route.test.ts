@@ -76,6 +76,7 @@ import { disposeCopilotConversations } from "../../src/engine/copilot/stream.js"
 import { getEngineEnvApiKey } from "../../src/engine/env-api-keys.js";
 import { MUTATION_HOLD_MESSAGE } from "../../src/engine/mutation-hold.js";
 import { getEngineOAuthProvider } from "../../src/engine/oauth.js";
+import { instrumentProviderCall } from "../../src/engine/provider-diagnostics.js";
 import { startWorkerRun } from "../../src/engine/worker-runtime.js";
 import { createSideRequestAdmission } from "../../src/entry/side-request-admission.js";
 import type { MemoryRouteText } from "../../src/lib/secrets/memory-route.js";
@@ -134,6 +135,16 @@ class FakeSession {
 			this.compactionsCancelled = (this.compactionsCancelled ?? 0) + 1;
 			return { cancelled: true };
 		} } };
+		// The runtime's session.send RPC, which carries billable; a test may arm one rejection in state.rpcSendError.
+		this.rpc.send = async (options) => {
+			(state.rpcSends ??= []).push({ sessionId: this.sessionId, prompt: options.prompt, billable: options.billable });
+			const error = state.rpcSendError;
+			state.rpcSendError = null;
+			if (error) throw error;
+			this.prompts.push(options.prompt);
+			setTimeout(() => void this.run(options.prompt), 0);
+			return "m";
+		};
 	}
 	usage(data) {
 		if (!data.initiator && typeof data.cost === "number") this.metrics.totalPremiumRequestCost += data.cost;
@@ -157,7 +168,7 @@ class FakeSession {
 	async send(options) {
 		if (this.markedDisconnected) throw new Error("Session disconnected");
 		state.order.push("send " + this.sessionId);
-		(state.sends ??= []).push({ sessionId: this.sessionId, prompt: options.prompt, mode: options.mode, attachments: options.attachments });
+		(state.sends ??= []).push({ sessionId: this.sessionId, prompt: options.prompt, mode: options.mode, attachments: options.attachments, ...("billable" in options ? { billable: options.billable } : {}) });
 		// Immediate mode joins the run in flight before its next model request; it starts no run of its own.
 		if (options.mode === "immediate") { (this.injected ??= []).push(options.prompt); return "m"; }
 		this.prompts.push(options.prompt);
@@ -573,7 +584,10 @@ interface FakeState {
 		prompt: string;
 		mode?: string;
 		attachments?: Array<{ type: string; data: string }>;
+		billable?: boolean;
 	}>;
+	rpcSends?: Array<{ sessionId: string; prompt: string; billable?: boolean }>;
+	rpcSendError?: Error | null;
 	rejected: string[];
 	auth: { isAuthenticated: boolean; login?: string; host?: string };
 	instances: unknown[];
@@ -1632,6 +1646,80 @@ test("a main session sends the pinned layer as a static cached block and the ses
 		{ chars: pinned.length, hash: prefix.hash, isStatic: true, cacheBreakpoint: true },
 		{ chars: "Session handbook for repo A.".length },
 	]);
+});
+
+test("a fresh non-billable send rides session.rpc.send; only a -32602 rejection falls back to session.send", async () => {
+	const payloads: Array<Record<string, unknown>> = [];
+	const free = (sessionId: string) =>
+		engineStreamSimple(model, normalizeContext({ messages: [user("free question")] }), {
+			sessionId,
+			pancodeCopilotBillable: false,
+			onPayload: (payload: unknown) => void payloads.push(payload as Record<string, unknown>),
+		} as SimpleStreamOptions).result();
+	const routed = () => {
+		const id = fake().sessions.at(-1)?.sessionId;
+		const sends = (fake().sends ?? []).filter((entry) => entry.sessionId === id);
+		const rpc = (fake().rpcSends ?? []).filter((entry) => entry.sessionId === id).map((entry) => entry.billable);
+		const offered = payloads.splice(0).filter((payload) => payload.request === "send");
+		return { sends, rpc, offered: offered.map((payload) => ("billable" in payload ? payload.billable : "absent")) };
+	};
+	try {
+		strictEqual((await free("free-session")).stopReason, "stop");
+		deepStrictEqual(routed(), { sends: [], rpc: [false], offered: [false] });
+		fake().rpcSendError = Object.assign(new Error("Invalid params"), { code: -32602 });
+		strictEqual((await free("free-fallback-session")).stopReason, "stop");
+		const fallback = routed();
+		deepStrictEqual([fallback.rpc, fallback.offered, fallback.sends.length], [[false], [false, "absent"], 1]);
+		ok(!("billable" in (fallback.sends[0] ?? {})), "the fallback send carries no billable");
+		fake().rpcSendError = Object.assign(new Error("internal failure"), { code: -32603 });
+		const failed = await free("free-failed-session");
+		deepStrictEqual([failed.stopReason, failed.errorMessage], ["error", "internal failure"]);
+		deepStrictEqual(routed(), { sends: [], rpc: [false], offered: [false] });
+	} finally {
+		fake().rpcSendError = null;
+		for (const id of ["free-session", "free-fallback-session", "free-failed-session"]) disposeCopilotConversations(id);
+	}
+});
+
+test("a continued idle session ignores pancodeCopilotBillable false and stays on session.send", async () => {
+	disposeCopilotConversations("billed-session");
+	const first = await step({ messages: [user("first")] }, "billed-session");
+	const id = fake().sessions.at(-1)?.sessionId;
+	const rpcBefore = fake().rpcSends?.length ?? 0;
+	const second = await engineStreamSimple(
+		model,
+		normalizeContext({ messages: [user("first"), first, user("second")] }),
+		{
+			sessionId: "billed-session",
+			pancodeCopilotBillable: false,
+		} as SimpleStreamOptions,
+	).result();
+	disposeCopilotConversations("billed-session");
+	deepStrictEqual([second.stopReason, fake().sessions.at(-1)?.sessionId], ["stop", id]);
+	strictEqual(fake().rpcSends?.length ?? 0, rpcBefore);
+	const sent = (fake().sends ?? []).filter((entry) => entry.sessionId === id);
+	deepStrictEqual([sent.length, sent[1]?.prompt, "billable" in (sent[1] ?? {})], [2, "second", false]);
+});
+
+test("pancodeCopilotBillable reaches only the copilot-sdk route, and only as false", () => {
+	const other = { ...model, api: "openai-completions" } as unknown as Model<Api>;
+	const handed = (target: Model<Api>, options: Record<string, unknown>) => {
+		let seen: Record<string, unknown> = {};
+		instrumentProviderCall(target, { sessionId: "s", ...options } as SimpleStreamOptions, (effective) => {
+			seen = { ...effective };
+			return undefined as never;
+		});
+		return seen;
+	};
+	for (const pinned of [{}, { pancodePinnedPrefix: { chars: 1, hash: "0".repeat(64) } }])
+		for (const billable of [false, true, undefined]) {
+			const options = { ...pinned, pancodeCopilotBillable: billable };
+			const label = `${JSON.stringify(billable)} ${"pancodePinnedPrefix" in pinned ? "pinned" : "unpinned"}`;
+			ok(!("pancodeCopilotBillable" in handed(other, options)), `stripped off copilot-sdk: ${label}`);
+			const copilot = handed(model, options);
+			if (billable === false) strictEqual(copilot.pancodeCopilotBillable, false, `kept on copilot-sdk: ${label}`);
+			else ok(!("pancodeCopilotBillable" in copilot), `stripped on copilot-sdk: ${label}`);
+		}
 });
 
 test("a call to a tool Copilot was never given reseeds the next call instead of waiting on Copilot's own run", async () => {

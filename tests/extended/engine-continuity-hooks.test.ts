@@ -387,6 +387,87 @@ describe("settled continuation and actual request admission", () => {
 	});
 });
 
+describe("post-fold request provenance (pancodeCopilotBillable)", () => {
+	const batch = () => [assistant([call("checkpoint")], "toolUse"), done()];
+	const cases: {
+		label: string;
+		script: AssistantMessage[];
+		folded: boolean;
+		steer?: boolean;
+		explicit?: boolean;
+		recover?: boolean;
+		expected: (false | undefined)[];
+	}[] = [
+		{
+			label: "a confirmed post-tool-batch fold opts out only the reseed",
+			script: batch(),
+			folded: true,
+			expected: [undefined, false],
+		},
+		{
+			label: "steering queued during the fold vetoes the opt-out",
+			script: batch(),
+			folded: true,
+			steer: true,
+			expected: [undefined, undefined],
+		},
+		{
+			label: "a post-tool-batch turn without a fold stays billable",
+			script: batch(),
+			folded: false,
+			expected: [undefined, undefined],
+		},
+		{
+			label: "an explicit continue stays billable even when folded",
+			script: [done(), done()],
+			folded: true,
+			explicit: true,
+			expected: [undefined, undefined],
+		},
+		{
+			label: "agent.continue() after a fold reseed stays billable",
+			script: [...batch(), done()],
+			folded: true,
+			recover: true,
+			expected: [undefined, false, undefined],
+		},
+	];
+	for (const { label, script, folded, steer = false, explicit = false, recover = false, expected } of cases) {
+		it(label, async () => {
+			let prepares = 0;
+			let continued = false;
+			const run = fixture(script, {
+				finishTurn() {
+					if (!explicit || continued) return undefined;
+					continued = true;
+					return { action: "continue" };
+				},
+			});
+			run.agent.prepareNextTurnWithContext = async ({ context }): Promise<EnginePrepareNextTurnUpdate> => {
+				prepares++;
+				await Promise.resolve();
+				if (steer) run.agent.steer({ role: "user", content: "operator steering", timestamp: Date.now() });
+				return { context, folded };
+			};
+			await run.agent.prompt("work");
+			if (recover) await run.agent.continue();
+			strictEqual(prepares, 1, "the fold hook ran before the second request only");
+			deepStrictEqual(
+				run.calls.map(
+					(request) => (request.options as { pancodeCopilotBillable?: boolean } | undefined)?.pancodeCopilotBillable,
+				),
+				expected,
+			);
+			if (steer)
+				ok(
+					run.calls[1]?.context.messages.some(
+						(message) => message.role === "user" && message.content === "operator steering",
+					),
+				);
+		});
+	}
+});
+
 describe("failed mutating tool call holds later mutations in the same response (item 241)", () => {
 	const anyArgs = Type.Object({}, { additionalProperties: true });
 
