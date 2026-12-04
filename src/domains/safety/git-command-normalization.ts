@@ -329,15 +329,9 @@ function someShellSegment(command: string, visit: (words: string[]) => boolean):
 	return visit(words);
 }
 
-function gitShellAliasBody(
-	words: ReadonlyArray<string>,
-	subcommandIndex: number,
-	aliasTarget: string | undefined,
-): string | null {
-	const trimmed = aliasTarget?.trim();
-	if (!trimmed?.startsWith("!")) return null;
+function gitShellAliasBody(words: ReadonlyArray<string>, subcommandIndex: number, trimmedAlias: string): string {
 	const restArgs = words.slice(subcommandIndex + 1).join(" ");
-	return restArgs.length > 0 ? `${trimmed.slice(1)} ${restArgs}` : trimmed.slice(1);
+	return restArgs.length > 0 ? `${trimmedAlias.slice(1)} ${restArgs}` : trimmedAlias.slice(1);
 }
 
 /** True when any Git segment (including inside nested `sh/bash -c` or `!shell` aliases) runs a non-builtin subcommand. */
@@ -355,9 +349,14 @@ export function invokesUnknownGitSubcommand(command: string, depth = 0): boolean
 		if (git !== null) {
 			const sub = git.subcommand;
 			if (sub.length > 0 && !sub.startsWith("-") && !KNOWN_GIT_BUILTINS.has(sub.toLowerCase())) return true;
-			const body =
-				depth < MAX_NESTED_GIT_SHELL_DEPTH ? gitShellAliasBody(words, git.subcommandIndex, git.aliasTarget) : null;
-			if (body !== null && invokesUnknownGitSubcommand(body, depth + 1)) return true;
+			const trimmed = git.aliasTarget?.trim();
+			if (
+				trimmed?.startsWith("!") &&
+				depth < MAX_NESTED_GIT_SHELL_DEPTH &&
+				invokesUnknownGitSubcommand(gitShellAliasBody(words, git.subcommandIndex, trimmed), depth + 1)
+			) {
+				return true;
+			}
 		}
 		return false;
 	});
@@ -374,10 +373,12 @@ export function exceedsGitShellNestingDepth(command: string, depth = 0): boolean
 			if (exceedsGitShellNestingDepth(nested, depth + 1)) return true;
 		}
 		const git = parseGitSegment(words, start);
-		const body = git === null ? null : gitShellAliasBody(words, git.subcommandIndex, git.aliasTarget);
-		if (body !== null) {
-			if (depth >= MAX_NESTED_GIT_SHELL_DEPTH) return true;
-			if (exceedsGitShellNestingDepth(body, depth + 1)) return true;
+		if (git !== null) {
+			const trimmed = git.aliasTarget?.trim();
+			if (trimmed?.startsWith("!")) {
+				if (depth >= MAX_NESTED_GIT_SHELL_DEPTH) return true;
+				if (exceedsGitShellNestingDepth(gitShellAliasBody(words, git.subcommandIndex, trimmed), depth + 1)) return true;
+			}
 		}
 		return false;
 	});
@@ -399,12 +400,14 @@ export function normalizedGitCommands(command: string, depth = 0): string[] {
 		if (git !== null) {
 			let resolvedWords = words.slice(git.subcommandIndex);
 			if (git.aliasTarget !== undefined) {
-				const body = gitShellAliasBody(words, git.subcommandIndex, git.aliasTarget);
-				if (body !== null) {
-					if (depth < MAX_NESTED_GIT_SHELL_DEPTH) candidates.push(...normalizedGitCommands(body, depth + 1));
+				const trimmed = git.aliasTarget.trim();
+				if (trimmed.startsWith("!")) {
+					if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
+						candidates.push(...normalizedGitCommands(gitShellAliasBody(words, git.subcommandIndex, trimmed), depth + 1));
+					}
 					resolvedWords = [];
 				} else {
-					const expanded = scanShellLike(git.aliasTarget.trim())
+					const expanded = scanShellLike(trimmed)
 						.filter((token) => !token.operator)
 						.map((token) => token.value);
 					resolvedWords = [...expanded, ...words.slice(git.subcommandIndex + 1)];
