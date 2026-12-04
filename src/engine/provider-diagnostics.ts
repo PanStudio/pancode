@@ -98,7 +98,11 @@ export function instrumentProviderCall<T extends StreamOptions>(
 				},
 			} as T;
 		}
-	} else if (pancodeCopilotBillable !== undefined && (model.api !== "copilot-sdk" || pancodeCopilotBillable !== false)) {
+	} else if (
+		effective !== undefined &&
+		"pancodeCopilotBillable" in effective &&
+		(model.api !== "copilot-sdk" || pancodeCopilotBillable !== false)
+	) {
 		effective = providerOptions as T;
 	}
 	const path = process.env.PANCODE_PROVIDER_DUMP_PATH;

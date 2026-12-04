@@ -438,17 +438,17 @@ async function runStep(
 				!continued && (options as { pancodeCopilotBillable?: boolean } | undefined)?.pancodeCopilotBillable === false;
 			const rpc = nonBillable && typeof active.session.rpc?.send === "function" ? active.session.rpc : null;
 			if (rpc !== null) {
-				if (!(await request({ request: "send", ...send, billable: false }))) return;
+				if (!(await request({ request: "send", ...send, billable: false })) || step.isFinished) return;
 				try {
 					await rpc.send({ ...send, billable: false });
 				} catch (error) {
 					// Fail open only on a pre-admission schema rejection (-32602); any ambiguous failure must not resend.
 					if (step.isFinished || !isRpcInvalidParams(error)) throw error;
-					if (!(await request({ request: "send", ...send }))) return;
+					if (!(await request({ request: "send", ...send })) || step.isFinished) return;
 					await active.session.send(send);
 				}
 			} else {
-				if (!(await request({ request: "send", ...send }))) return;
+				if (!(await request({ request: "send", ...send })) || step.isFinished) return;
 				await active.session.send(send);
 			}
 		}
