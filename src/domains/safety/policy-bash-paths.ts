@@ -13,7 +13,7 @@ import { normalizeCallPaths } from "./action-classifier.js";
 import { extractFilteredFindDeleteRoots } from "./check-command-shape.js";
 import { extractCommandDeleteTargets, extractCommandWriteTargets } from "./command-path-walks.js";
 import { heredocDataText } from "./heredoc-data.js";
-import { heredocDataTrusted, scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { scanCredentialHeredocTokens, scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import type { FlowSourceCall } from "./information-flow.js";
 import type { CompiledPathPolicy, PathPolicyDecision, PathPolicyOperation } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
@@ -22,15 +22,7 @@ import type { BashWriteOperand, BashZeroAccessHit } from "./policy-operand-roles
 import { bashOperandRoles, recursiveSearchHit } from "./policy-operand-roles.js";
 import { maskPrintedExitStatus } from "./policy-read-only-inspectors.js";
 import { readScopeSpellings } from "./read-scope.js";
-import type { ShellToken } from "./shell-scan.js";
-import {
-	COMMAND_SEPARATORS,
-	cachedShellScan,
-	SHELL_REDIRECTIONS,
-	SHELL_WRITE_REDIRECTIONS,
-	scanShellLike,
-	scanShellText,
-} from "./shell-scan.js";
+import { COMMAND_SEPARATORS, scanShellLike } from "./shell-scan.js";
 import { hasUnparsedShellScript, inlineShellScript } from "./shell-segments.js";
 
 /** Absolute path of PanCode's user skills, when resolvable. */
@@ -83,61 +75,6 @@ function stripPresenceChecks(command: string): string | null {
 	return rest.trim();
 }
 
-/** Direct non-shell stdin readers whose unpiped heredoc bodies are never shell-globbed. */
-const HEREDOC_BARE_WILDCARD_READERS: ReadonlySet<string> = new Set([
-	"python",
-	"python3",
-	"node",
-	"ruby",
-	"perl",
-	"cat",
-]);
-
-function splitHeredocBodiesForScan(command: string) {
-	if (!command.includes("<<")) return null;
-	const scan = cachedShellScan(command, true);
-	if (scan.bodies.length === 0) return null;
-	const heads = scanShellText(command, scan.bodies);
-	let inertGlobs = !scan.tokens.some(
-		(t) => (t.operator && t.value === "|") || (!t.operator && (t.value === "{" || t.value === "}")),
-	);
-	for (let i = 0; i < heads.length; i += 1) {
-		if (heads[i]?.operator !== true || heads[i]?.value !== "<<") continue;
-		const next = heads[i + 1];
-		const word = next && !next.quoted && next.value === "-" && next.start === heads[i]?.end ? heads[i + 2] : next;
-		if (!word || word.operator || word.ansiCQuoted || word.hiddenContent) return null;
-		let segStart = i;
-		while (segStart > 0 && !(heads[segStart - 1]?.operator && COMMAND_SEPARATORS.has(heads[segStart - 1]?.value ?? "")))
-			segStart -= 1;
-		let segEnd = i;
-		while (segEnd < heads.length && !(heads[segEnd]?.operator && COMMAND_SEPARATORS.has(heads[segEnd]?.value ?? "")))
-			segEnd += 1;
-		const segment = heads.slice(segStart, segEnd);
-		const reader = segment.find(
-			(t, idx) =>
-				!t.operator &&
-				!(segment[idx - 1]?.operator && SHELL_REDIRECTIONS.has(segment[idx - 1]?.value ?? "")) &&
-				!/^[A-Za-z_]\w*\+?=/u.test(command.slice(t.start, t.end)),
-		);
-		const name = reader && !reader.quoted && !reader.value.includes("/") ? reader.value : "";
-		const hasFileWrite = segment.some((op, j) => {
-			if (!op.operator || !SHELL_WRITE_REDIRECTIONS.has(op.value)) return false;
-			const target = segment[j + 1]?.value ?? "";
-			return target !== "/dev/null" && !(op.value === ">&" && /^(?:\d+-?|-)$/u.test(target));
-		});
-		if (!HEREDOC_BARE_WILDCARD_READERS.has(name) || hasFileWrite) inertGlobs = false;
-	}
-	let outside = "";
-	let cursor = 0;
-	for (const body of scan.bodies) {
-		outside += command.slice(cursor, body.start);
-		if (/\\\r?\n/u.test(command.slice(body.start, body.end))) inertGlobs = false;
-		cursor = body.end;
-	}
-	outside += command.slice(cursor);
-	return { tokens: scan.tokens, bodies: scan.bodies, inertGlobs: inertGlobs && heredocDataTrusted(outside, []) };
-}
-
 /**
  * Split a bash command into candidate path tokens. Quotes bind: a quoted
  * string is one token, so `git commit -m "handle .env parsing"` yields the
@@ -165,39 +102,13 @@ export function bashPathTokenCandidates(command: string): Array<{
 	if (inner !== null && inner !== command) {
 		for (const { start: _innerOffset, ...child } of bashPathTokenCandidates(inner)) candidates.push(child);
 	}
-	const split = splitHeredocBodiesForScan(command);
-	const topLevel = split !== null ? split.tokens : scanShellLike(command);
+	const split = command.includes("<<") ? scanCredentialHeredocTokens(command) : null;
+	const topLevel = split ? split.tokens.slice(0, split.topLevelCount) : scanShellLike(command);
 	const mayContainNodeEval =
 		command.includes("node") && !topLevel.some((token) => token.operator && token.value === "|");
-	const entries: Array<{ scanned: ShellToken; topLevel: boolean; heredocBody: boolean }> = [];
-	const outerDeep = split !== null ? scanShellLikeDeep("", 0, false, split.tokens) : scanShellLikeDeep(command);
-	for (let i = 0; i < outerDeep.length; i += 1) {
-		const scanned = outerDeep[i];
-		if (scanned !== undefined) entries.push({ scanned, topLevel: i < topLevel.length, heredocBody: false });
-	}
-	for (const body of split?.bodies ?? []) {
-		let bodyText = command.slice(body.start, body.end);
-		for (const sub of body.substitutions) {
-			const at = sub.start - body.start;
-			if (at >= 0 && at + sub.text.length <= bodyText.length) {
-				bodyText = `${bodyText.slice(0, at)}${" ".repeat(sub.text.length)}${bodyText.slice(at + sub.text.length)}`;
-			}
-		}
-		// Lex inert bodies line-by-line so an unmatched apostrophe cannot swallow later lines; keep unsafe bodies whole for continuations.
-		const chunks = split?.inertGlobs === true ? bodyText.split("\n") : [bodyText];
-		for (const chunk of chunks) {
-			const bodyTop = scanShellText(chunk);
-			const bodyDeep = scanShellLikeDeep("", 0, false, bodyTop);
-			for (let i = 0; i < bodyDeep.length; i += 1) {
-				const scanned = bodyDeep[i];
-				if (scanned === undefined || scanned.operator) continue;
-				const heredocBody = split?.inertGlobs === true && i < bodyTop.length && (scanned.substitutions?.length ?? 0) === 0;
-				entries.push({ scanned, topLevel: false, heredocBody });
-			}
-		}
-	}
+	const deepTokens = split ? split.tokens : scanShellLikeDeep(command);
 	let segmentStart = 0;
-	for (const { scanned, topLevel: isTopLevel, heredocBody } of entries) {
+	for (const [index, scanned] of deepTokens.entries()) {
 		if (scanned.operator) {
 			if (COMMAND_SEPARATORS.has(scanned.value)) segmentStart = scanned.end;
 			continue;
@@ -213,11 +124,11 @@ export function bashPathTokenCandidates(command: string): Array<{
 		if (token.startsWith("-") && !token.includes("/") && !token.includes("=")) continue;
 		const unquotedBrace = scanned.unquotedBrace === true;
 		const braceToken = scanned.braceSafeValue;
-		const start = command === original && isTopLevel ? scanned.start : undefined;
+		const start = command === original && index < topLevel.length ? scanned.start : undefined;
 		// F2 exempts Node's own inline source, not a quoted word later parsed as a shell command.
 		const nodeEval =
 			mayContainNodeEval &&
-			isTopLevel &&
+			index < topLevel.length &&
 			command[scanned.start] === "'" &&
 			token.includes("{") &&
 			/^\s*node(?:[ \t]+(?:--import[ \t]+tsx|--input-type=(?:module|commonjs)))*[ \t]+(?:-e|--eval)[ \t]+$/u.test(
@@ -227,7 +138,7 @@ export function bashPathTokenCandidates(command: string): Array<{
 			token,
 			unquotedBrace,
 			...(nodeEval ? { nodeEval: true } : {}),
-			...(heredocBody ? { heredocBody: true } : {}),
+			...(split !== null && index >= split.bodyStart ? { heredocBody: true } : {}),
 			...(braceToken !== undefined ? { braceToken } : {}),
 			...(start !== undefined ? { start } : {}),
 		};
