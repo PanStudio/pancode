@@ -417,13 +417,16 @@ export function resolvedPairs(row: ResolvedToolRow, finished: ToolExecutionFinis
 
 /**
  * A single pair rides the row as `→ answer` when the row's object already
- * states its question; every other set nests, one `question → answer` row each.
+ * states its question, whole or by its header; every other set nests, one `question → answer` row each.
  */
 export function inlinePair(row: ResolvedToolRow, pairs: readonly ToolRowPair[]): ToolRowPair | null {
 	const only = pairs.length === 1 ? pairs[0] : undefined;
 	if (only === undefined) return null;
 	const display = objectDisplay(row);
-	return display !== null && display.full === displayText(only.question) ? only : null;
+	if (display === null) return null;
+	const first = Array.isArray(row.args.questions) && row.args.questions.length === 1 ? row.args.questions[0] : null;
+	const header = isRecord(first) && typeof first.header === "string" ? displayText(first.header.trim()) : null;
+	return display.full === displayText(only.question) || display.full === header ? only : null;
 }
 
 export function styledVerb(verb: string, row?: ResolvedToolRow): string {
