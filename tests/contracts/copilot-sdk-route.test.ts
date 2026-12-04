@@ -25,6 +25,7 @@ import { resolveSupportedWireModels, validateResolvedModel } from "../../src/cli
 import { isCopilotRefusal } from "../../src/core/copilot-refusal.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { createHostPolicyMessage } from "../../src/core/host-policy-message.js";
+import { type MemorySurfaceId, SURFACE_IDS } from "../../src/core/side-surfaces.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import type { CallSettled, CallStarted } from "../../src/core/telemetry/schemas.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../../src/core/xdg.js";
@@ -1080,6 +1081,7 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 		await prepareListedModelCapabilities(bundle.contract, connection.id);
 		const route = createBackgroundMemoryModelClient(bundle.contract, settings, 5000, null);
 		ok(route);
+		const [rpcBefore, sendsBefore] = [fake().rpcSends?.length ?? 0, fake().sends?.length ?? 0];
 		await route.client.complete({
 			purpose: "memory.bank",
 			systemPrompt: "fixture",
@@ -1088,6 +1090,29 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 			signal: new AbortController().signal,
 		});
 		strictEqual(asked()?.config.reasoningEffort, "low", "the lowest listed effort, not the default");
+		const free: readonly MemorySurfaceId[] = ["memory.observe", "memory.reflect", "memory.history"];
+		const billed = SURFACE_IDS.filter(
+			(id): id is MemorySurfaceId =>
+				id.startsWith("memory.") && id !== "memory.bank" && !free.includes(id as MemorySurfaceId),
+		);
+		for (const purpose of [...free, ...billed])
+			await route.client.complete({
+				purpose,
+				systemPrompt: "fixture",
+				userPrompt: `p:${purpose}` as MemoryRouteText,
+				maxTokens: 256,
+				signal: new AbortController().signal,
+			});
+		ok(await eventually(() => (fake().sessions.at(-1)?.prompts.length ?? -1) === 0));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		deepStrictEqual(
+			(fake().rpcSends ?? []).slice(rpcBefore).map((e) => [e.prompt, e.billable]),
+			free.map((p) => [`p:${p}`, false]),
+		);
+		deepStrictEqual(
+			(fake().sends ?? []).slice(sendsBefore).map((e) => [e.prompt, "billable" in e]),
+			[["hello", false], ...billed.map((p) => [`p:${p}`, false])],
+		);
 		// Another caller that streams with no level keeps the effort out, and an effort sent is always a listed one.
 		const model = copilotSdkRuntime.synthesizeModel(connection as ConnectionDescriptor, "three-levels", null);
 		await engineStreamSimple(model, normalizeContext({ messages: [user("hello")] }), {
@@ -1102,6 +1127,7 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 		strictEqual(asked()?.config.reasoningEffort, "minimal");
 		strictEqual((sent as { pancodeWireEffort?: string }).pancodeWireEffort, "minimal", "the effort the send ran under");
 	} finally {
+		disposeCopilotConversations("default");
 		disposeCopilotConversations("off-session");
 		disposeCopilotConversations("minimal-session");
 		await bundle.extension.stop?.();

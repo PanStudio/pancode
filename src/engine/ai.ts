@@ -171,6 +171,11 @@ interface EngineTextCompletionInput extends SideCallAuth {
 	 * same input is a coin, not a decision.
 	 */
 	deterministicRuntimeId?: string;
+	/**
+	 * When `false`, opts a fresh non-continued Copilot step out of PRU billing
+	 * (`session.rpc.send({ billable: false })`). Ignored on other providers.
+	 */
+	copilotBillable?: boolean;
 	/** Accounting only: observed before terminal errors throw, never carries response content. */
 	onUsage?: (observation: Pick<EngineTextCompletionResult, "usage" | "backend" | "failure">) => void;
 }
@@ -263,6 +268,7 @@ async function completeEngineTextAttempt(input: EngineTextCompletionInput): Prom
 				...(input.thinkingLevel === "off" ? {} : { reasoning: input.thinkingLevel }),
 				...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
 				...(input.temperature === undefined ? {} : { temperature: input.temperature }),
+				...(input.copilotBillable === false ? { pancodeCopilotBillable: false as const } : {}),
 				...(input.deterministicRuntimeId === undefined
 					? {}
 					: deterministicSampling(input.model, input.deterministicRuntimeId)),

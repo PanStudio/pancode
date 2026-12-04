@@ -75,6 +75,16 @@ const WINDOW_CHECKED_PURPOSES: ReadonlySet<MemorySurfaceId> = new Set([
 ]);
 
 /**
+ * Background memory surfaces that run over internal trajectories or notes with no new operator prompt
+ * and opt out of Copilot PRU billing on fresh non-continued steps. Every other purpose stays billable.
+ */
+const NON_BILLABLE_COPILOT_PURPOSES: ReadonlySet<MemorySurfaceId> = new Set([
+	"memory.observe",
+	"memory.reflect",
+	"memory.history",
+]);
+
+/**
  * The background memory role, resolved to the endpoint it would call.
  *
  * The endpoint key joins the existing dispatch capacity evidence and local
@@ -643,6 +653,7 @@ function prepareBackgroundMemoryRoute(
 								// A live Ornith review retained a validator recipe in one run and abstained on
 								// the identical trajectory in the next, at the server's default temperature.
 								deterministicRuntimeId: refined.runtimeId,
+								...(NON_BILLABLE_COPILOT_PURPOSES.has(request.purpose) ? { copilotBillable: false } : {}),
 								signal: request.signal,
 								timeoutMs: decision.timeoutMs,
 								...(budget === undefined ? {} : { streamIdle: { ms: budget.settings.chat.retry.streamStallMs, connectionId } }),
