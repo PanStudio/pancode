@@ -37,7 +37,7 @@ system tree, formatting disks, fork bombs, and writes into PanCode's own
 settings, user `mcp.yaml`, `hooks.yaml`, user `PANCODE.md` handbook, credentials
 and workspace trust records, as well as shell calls that run mutating PanCode
 CLI commands (such as `configure`, `config set|unset|trust|import`, `interop adopt -y`,
-`fleet nodes`, `verifiers ... -y`, `doctor --fix`, `programs` and `upgrade`).
+`fleet hosts`, `verifiers ... -y`, `doctor --fix`, `programs` and `upgrade`).
 The floor also reads the shell scripts a command runs by path, through `exec`
 or with `source`. It recognizes literal and brace-expanded spellings only. A
 spelling assembled at run time, such as one built from a variable, piped into
@@ -377,7 +377,7 @@ Native workers you dispatch run their commands in their own sandbox when the
 host they run on has a backend. Without one, admission refuses them, naming
 the reason and the fix, unless you allowed that host in your user settings:
 `safety.sandboxUnconfinedLocalWorkers: true` for this machine, or
-`allowUnsandboxed: true` on a `fleet.nodes` entry. An allowed worker runs its
+`allowUnsandboxed: true` on a `fleet.hosts` entry. An allowed worker runs its
 commands unconfined and says so. `required` ignores both and also refuses a
 partial sandbox. Subprocess and SDK runtimes are not sandboxed by PanCode. A
 sandboxed worker's commands have no network unless `safety.egress.workers.mode`

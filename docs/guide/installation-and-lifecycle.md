@@ -806,7 +806,7 @@ to check, then `brew upgrade pancode` or `winget upgrade --id PanCode.PanCode --
 and exits 1 with the same message. A local or unknown layout is told to use its
 original manager, and exits 1 the same way. A dry run prints the same advice and
 exits 0. Keep the original manager's global directory or
-prefix when updating or removing the package. On Windows, where npm, pnpm and npx are `.cmd` shims, PanCode starts them through `cmd.exe /d /s /c` and only with arguments `cmd.exe` cannot reinterpret; an update whose arguments would need quoting is refused instead of run. `doctor --fix` rebuilding a source checkout (`pnpm run build`) and `fleet nodes install` or `setup` packing this build (`npm pack`) launch them the same way. Package removal preserves PanCode's user configuration and
+prefix when updating or removing the package. On Windows, where npm, pnpm and npx are `.cmd` shims, PanCode starts them through `cmd.exe /d /s /c` and only with arguments `cmd.exe` cannot reinterpret; an update whose arguments would need quoting is refused instead of run. `doctor --fix` rebuilding a source checkout (`pnpm run build`) and `fleet hosts install` or `setup` packing this build (`npm pack`) launch them the same way. Package removal preserves PanCode's user configuration and
 sessions; the uninstall operation below deliberately removes those roots.
 
 After a successful upgrade, and when this state root owns the desktop app's
