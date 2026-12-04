@@ -283,25 +283,11 @@ function trustedServerForApproval(
 	return { server, trustOptions };
 }
 
-/**
- * The worker network grant as one per-server field. Only a trusted server
- * carries it; a stale record's grant lapses with its trust.
- */
 function networkGrant(server: ResolvedMcpServer): { network: boolean; networkSource?: "trust" | "declaration" } {
 	if (server.trust.status !== "trusted" || server.trust.network !== true) return { network: false };
 	return { network: true, networkSource: server.scope === "user" ? "declaration" : "trust" };
 }
 
-/** The project files a project server's trust binds; null for a scope that binds none. */
-function boundEntry(server: ResolvedMcpServer): string[] | null {
-	return server.scope === "project" ? (server.entryScripts ?? []).map((entry) => entry.path) : null;
-}
-
-/**
- * Each binding as the trust record holds it: a symlinked entry names the real
- * path whose content is hashed, and one whose target is outside the project
- * is marked as bound by path only, so the printed list matches the record.
- */
 function entryLabel(entries: ReadonlyArray<McpServerEntryScript>): string {
 	if (entries.length === 0) return "entry=none";
 	const spelled = entries.map((entry) => {
@@ -311,14 +297,8 @@ function entryLabel(entries: ReadonlyArray<McpServerEntryScript>): string {
 	return `entry=${spelled.join(", ")}`;
 }
 
-/**
- * The per-tool classes a declaration asks for, printed before trust is granted
- * so the operator sees what a project or plugin declaration will classify.
- */
 const CALL_TEXT_MAX_CHARS = 2_000;
 
-/** A call's result, cut with a marker that says so; `--json` carries all of it (dogfood F6). */
-/** A server's instructions as terminal rows under a label that says who wrote them. */
 function instructionsLines(instructions: string): string[] {
 	return [
 		"  instructions (written by the server):",
@@ -333,10 +313,7 @@ function boundedCallText(text: string): string {
 	return `${text.slice(0, CALL_TEXT_MAX_CHARS)}… (${text.length - CALL_TEXT_MAX_CHARS} more characters; --json prints the whole result)`;
 }
 
-/**
- * The server-wide class a text listing prints. A trusted server whose own class is the `unknown` fallback for undeclared
- * tools, and whose every listed tool declares one class, reads as that class (dogfood F13).
- */
+/** A trusted server with fallback class `unknown` whose tools all share one class prints that class (dogfood F13). */
 function serverClassLabel(
 	trust: { status: string; actionClass: string },
 	tools: ReadonlyArray<{ actionClass: string }>,
@@ -356,7 +333,6 @@ function toolClassesLabel(classes: Readonly<Record<string, string>>): string {
 	return names.length === 0 ? "" : ` toolActionClasses=${names.map((name) => `${name}:${classes[name]}`).join(",")}`;
 }
 
-/** The path arguments a declaration asks PanCode to judge, printed beside its classes. */
 function pathArgumentsLabel(declared: McpToolPathArguments | undefined): string {
 	const pairs = Object.keys(declared ?? {})
 		.sort()
@@ -368,26 +344,21 @@ function pathArgumentsLabel(declared: McpToolPathArguments | undefined): string 
 	return pairs.length === 0 ? "" : ` toolPathArguments=${pairs.join(",")}`;
 }
 
-/** Where a server runs: its launch vector, or its endpoint and the header credentials it sends by key, never by value. */
-function launchLabel(server: {
-	url?: string;
-	headers?: Readonly<Record<string, string>>;
-	command?: string;
-	args?: ReadonlyArray<string>;
-	cwd: string;
-}): string {
+function launchLabel(
+	server:
+		| { url: string; headers: Readonly<Record<string, string>> }
+		| { url?: undefined; command: string; args: ReadonlyArray<string>; cwd: string },
+): string {
 	if (server.url === undefined)
-		return `command=${JSON.stringify([server.command, ...(server.args ?? [])])} cwd=${JSON.stringify(server.cwd)}`;
-	const headers = server.headers ?? {};
-	const named = Object.keys(headers)
+		return `command=${JSON.stringify([server.command, ...server.args])} cwd=${JSON.stringify(server.cwd)}`;
+	const named = Object.keys(server.headers)
 		.sort()
-		.map((header) => `${header}:${headers[header]}`);
+		.map((header) => `${header}:${server.headers[header]}`);
 	return `url=${JSON.stringify(server.url)}${named.length > 0 ? ` headers=${named.join(",")}` : ""}`;
 }
 
-/** The variable names a plugin's envVars passes from PanCode's environment. */
-function environmentLabel(names: ReadonlyArray<string>): string {
-	return names.length > 0 ? ` environment=${names.join(",")}` : "";
+function environmentLabel(names: ReadonlyArray<string> | undefined): string {
+	return names !== undefined && names.length > 0 ? ` environment=${names.join(",")}` : "";
 }
 
 function networkLabel(grant: ReturnType<typeof networkGrant>): string {
@@ -396,10 +367,6 @@ function networkLabel(grant: ReturnType<typeof networkGrant>): string {
 		: "network=false";
 }
 
-/**
- * The first line of text `mcp test` output. It names the network grant and its
- * source the way `mcp list` does; only --json carried it before.
- */
 export function mcpTestHeadline(
 	id: string,
 	info: McpServerInfo,
@@ -411,12 +378,15 @@ export function mcpTestHeadline(
 
 type McpSurfaceReport = McpSurfaceStatus & { remedy?: string };
 
-/**
- * A trusted server's surface approval against what it served, or against
- * nothing when it was not launched; null for a server that is not trusted. A
- * served surface is judged against the approval on file now, which its own
- * listing may have just recorded (a core plugin's first listing).
- */
+function surfaceReport(
+	server: ResolvedMcpServer,
+	approved: Parameters<typeof judgeMcpSurface>[1],
+	served: McpSurface | null,
+): McpSurfaceReport {
+	const status = judgeMcpSurface(server, approved, served);
+	return status.status === "approved" ? status : { ...status, remedy: mcpSurfaceRemedy(server.id) };
+}
+
 function surfaceStatusOf(
 	server: ResolvedMcpServer,
 	served: McpSurface | null,
@@ -424,8 +394,7 @@ function surfaceStatusOf(
 ): McpSurfaceReport | null {
 	if (server.trust.status !== "trusted") return null;
 	const approved = served === null ? server.trust.surface : currentMcpSurfaceApproval(server, trustOptions);
-	const status = judgeMcpSurface(server, approved, served);
-	return status.status === "approved" ? status : { ...status, remedy: mcpSurfaceRemedy(server.id) };
+	return surfaceReport(server, approved, served);
 }
 
 /**
@@ -518,15 +487,12 @@ export interface McpCommandOutput {
 	data: unknown;
 }
 
-/** Shared operator outcomes for the CLI and slash command. */
-/** A server's state in a live gateway: connected, failed or needs-auth once reached, else trusted, untrusted or stale. */
 export interface McpLiveStatus {
 	status: string;
 	reason?: string;
 	remedy?: string;
 }
 
-/** The live states a gateway listing reports for servers it reached. */
 export function mcpLiveStatuses(
 	servers: ReadonlyArray<{ id: string; status: string; reason?: string; remedy?: string }>,
 ): Map<string, McpLiveStatus> {
@@ -567,7 +533,6 @@ export function mcpCommandOutput(
 				...resolved,
 				servers: resolved.servers.map((server) => {
 					const offline = offlineTools(server, options.cwd);
-					const entry = boundEntry(server);
 					const surface = surfaceStatusOf(server, served.get(server.id) ?? null, options);
 					const state = live.get(server.id);
 					return {
@@ -577,7 +542,7 @@ export function mcpCommandOutput(
 						...(server.env !== undefined
 							? { env: Object.fromEntries(Object.keys(server.env).map((key) => [key, "[redacted]"])) }
 							: {}),
-						...(entry !== null ? { entry } : {}),
+						...(server.scope === "project" ? { entry: (server.entryScripts ?? []).map((entry) => entry.path) } : {}),
 						...networkGrant(server),
 						tools: offline.tools.flatMap((tool) => {
 							const capability = mcpToolName(server.id, tool.name);
@@ -597,7 +562,7 @@ export function mcpCommandOutput(
 			// Each server's tools and surface sit under its own header line (CLI audit 7).
 			const lines = result.servers.flatMap((server) => {
 				const block = [
-					`${server.id} scope=${server.scope}${server.plugin !== undefined ? ` plugin=${server.plugin.id}` : ""} ${launchLabel(server)} trust=${server.trust.status}${"reason" in server.trust ? ` (${server.trust.reason})` : ""} actionClass=${serverClassLabel(server.trust, server.tools)}${toolClassesLabel(server.toolActionClasses)}${pathArgumentsLabel(server.toolPathArguments)}${server.scope === "project" ? ` ${entryLabel(server.entryScripts ?? [])}` : ""}${environmentLabel(("envVars" in server ? server.envVars : undefined) ?? [])} ${networkLabel(server)}${server.trust.status === "trusted" && server.trust.allow !== undefined ? ` allow=${server.trust.allow.join(",")}` : ""}${server.status !== undefined ? ` status=${server.status.status}` : ""}`,
+					`${server.id} scope=${server.scope}${server.plugin !== undefined ? ` plugin=${server.plugin.id}` : ""} ${launchLabel(server)} trust=${server.trust.status}${"reason" in server.trust ? ` (${server.trust.reason})` : ""} actionClass=${serverClassLabel(server.trust, server.tools)}${toolClassesLabel(server.toolActionClasses)}${pathArgumentsLabel(server.toolPathArguments)}${server.scope === "project" ? ` ${entryLabel(server.entryScripts ?? [])}` : ""}${environmentLabel("envVars" in server ? server.envVars : undefined)} ${networkLabel(server)}${server.trust.status === "trusted" && server.trust.allow !== undefined ? ` allow=${server.trust.allow.join(",")}` : ""}${server.status !== undefined ? ` status=${server.status.status}` : ""}`,
 				];
 				if (server.status?.reason !== undefined) {
 					const remedy =
@@ -687,7 +652,7 @@ export function mcpCommandOutput(
 			return {
 				code: 0,
 				text: [
-					`mcp: trusted ${id} for ${record.projectRoot} with actionClass=${effectiveClass} network=${record.network === true}${allowLabel} ${entryLabel(entryScripts)}${toolClassesLabel(result.toolActionClasses)}${pathArgumentsLabel(result.toolPathArguments)}${environmentLabel(declared?.url === undefined ? (declared?.envVars ?? []) : [])} (digest ${record.digest.slice(0, 12)}, recorded ${record.trustedAt})`,
+					`mcp: trusted ${id} for ${record.projectRoot} with actionClass=${effectiveClass} network=${record.network === true}${allowLabel} ${entryLabel(entryScripts)}${toolClassesLabel(result.toolActionClasses)}${pathArgumentsLabel(result.toolPathArguments)}${environmentLabel(declared?.url === undefined ? declared?.envVars : undefined)} (digest ${record.digest.slice(0, 12)}, recorded ${record.trustedAt})`,
 					// A trusted declaration decides where a stored credential goes, so trust names each route.
 					...(declared?.url !== undefined
 						? mcpCredentialRoutes(declared.url, declared.headers).map((route) => `  ${route}`)
@@ -761,10 +726,8 @@ function mcpTestConfirmationRefusal(
 		const classifyRemedy =
 			server.scope === "user"
 				? `set actionClass: read or toolActionClasses: { ${tool}: read } on ${server.id} in ${server.path} if it is read-only`
-				: server.scope === "project" || server.scope === "plugin"
-					? `run pancode mcp trust ${server.id} --action-class read (or set toolActionClasses: { ${tool}: read } in ${server.path} and re-trust) if it is read-only`
-					: undefined;
-		return `refused: ${tool} has actionClass=${actionClass}, which needs operator confirmation (pancode mcp test runs non-interactively); ${classifyRemedy !== undefined ? `${classifyRemedy}, or ` : ""}run it in an interactive session`;
+				: `run pancode mcp trust ${server.id} --action-class read (or set toolActionClasses: { ${tool}: read } in ${server.path} and re-trust) if it is read-only`;
+		return `refused: ${tool} has actionClass=${actionClass}, which needs operator confirmation (pancode mcp test runs non-interactively); ${classifyRemedy}, or run it in an interactive session`;
 	}
 	const why = verdict.decision.policy?.reasons[0] ?? verdict.decision.classification.reasons[0];
 	return `refused: ${tool} needs operator confirmation${why !== undefined ? ` (${why})` : ""}, and pancode mcp test runs non-interactively; run it in an interactive session`;
@@ -964,9 +927,9 @@ async function liveResourcesAndPrompts(
 ): Promise<{ lines: string[]; data: Record<string, unknown> }> {
 	const lines: string[] = [];
 	const data: Record<string, unknown> = {};
-	const named = (text: string): string => escapeTerminalControls(text.replace(/\s+/gu, " ")).slice(0, 160);
-	const errorLine = (text: string): string => escapeTerminalControls(text.replace(/\s+/gu, " ")).slice(0, 400);
+	const clean = (text: string, max: number): string => escapeTerminalControls(text.replace(/\s+/gu, " ")).slice(0, max);
 	let resources: McpResourceCount | undefined;
+	let resourceError: string | undefined;
 	let listed: Array<{ uri: string; name: string }> = [];
 	if (source.resourceServerIds().includes(id)) {
 		const answer = await source.listResources(id);
@@ -978,7 +941,10 @@ async function liveResourcesAndPrompts(
 				...templates.map((entry) => ({ uri: entry.uriTemplate, name: entry.name })),
 			];
 			data.resources = { ...resources, listed: listed.slice(0, MCP_TEST_LISTED) };
-		} else data.resources = { error: answer.error };
+		} else {
+			resourceError = answer.error;
+			data.resources = { error: answer.error };
+		}
 	}
 	let prompts: string[] = [];
 	let promptCount: { count: number; truncated?: true } | undefined;
@@ -991,20 +957,19 @@ async function liveResourcesAndPrompts(
 		} catch (error) {
 			const message = errorMessage(error);
 			data.prompts = { error: message };
-			lines.push(`  prompts: ${errorLine(message)}`);
+			lines.push(`  prompts: ${clean(message, 400)}`);
 		}
 	}
 	const line = resourcesAndPromptsLine(resources, promptCount);
 	if (line !== null) lines.unshift(line);
-	if (typeof data.resources === "object" && data.resources !== null && "error" in data.resources)
-		lines.push(`  resources: ${errorLine(String((data.resources as { error: unknown }).error))}`);
-	for (const entry of listed.slice(0, MCP_TEST_LISTED)) lines.push(`  @${id}:${named(entry.uri)}`);
+	if (resourceError !== undefined) lines.push(`  resources: ${clean(resourceError, 400)}`);
+	for (const entry of listed.slice(0, MCP_TEST_LISTED)) lines.push(`  @${id}:${clean(entry.uri, 160)}`);
 	if (listed.length > MCP_TEST_LISTED) lines.push(`  ... ${listed.length - MCP_TEST_LISTED} more resources`);
 	for (const prompt of prompts.slice(0, MCP_TEST_LISTED)) {
 		lines.push(
 			isMcpPromptCommandName(prompt)
-				? `  /${id}:${named(prompt)}`
-				: `  prompt ${named(prompt)} (not callable as /${id}:<name>)`,
+				? `  /${id}:${clean(prompt, 160)}`
+				: `  prompt ${clean(prompt, 160)} (not callable as /${id}:<name>)`,
 		);
 	}
 	if (prompts.length > MCP_TEST_LISTED) lines.push(`  ... ${prompts.length - MCP_TEST_LISTED} more prompts`);
@@ -1110,13 +1075,11 @@ export async function mcpSurfaceOutput(options: McpSurfaceApprovalOptions): Prom
 	}
 	const tools = Object.entries(served.tools).map(([name, sha256]) => ({ name, sha256 }));
 	const toolLines = tools.map((tool) => `  ${tool.name} ${tool.sha256}`);
-	const before = judgeMcpSurface(server, currentMcpSurfaceApproval(server, trustOptions), served);
-	const report = (status: McpSurfaceStatus): McpSurfaceReport =>
-		status.status === "approved" ? status : { ...status, remedy: mcpSurfaceRemedy(id) };
+	const before = surfaceReport(server, currentMcpSurfaceApproval(server, trustOptions), served);
 	if (options.hash !== undefined && options.hash !== served.digest)
 		return fail(`served surface ${served.digest} differs from the reviewed ${options.hash}; nothing was recorded`, {
 			recorded: false,
-			surface: report(before),
+			surface: before,
 			tools,
 		});
 	if (before.status === "approved" || (options.hash === undefined && options.record !== true)) {
@@ -1131,27 +1094,27 @@ export async function mcpSurfaceOutput(options: McpSurfaceApprovalOptions): Prom
 		return {
 			code: 0,
 			text: [heading, ...toolLines, hint].join("\n"),
-			data: { ok: true, recorded: false, surface: report(before), tools },
+			data: { ok: true, recorded: false, surface: before, tools },
 		};
 	}
 	const approved = approveMcpSurface({ ...trustOptions, id, surface: served, expectedDigest: served.digest });
-	if (!approved.ok) return fail(approved.message, { recorded: false, surface: report(before), tools });
-	const after = judgeMcpSurface(server, approved.surface, served);
+	if (!approved.ok) return fail(approved.message, { recorded: false, surface: before, tools });
 	return {
 		code: 0,
 		text: [`mcp: approved surface of ${id} (${served.digest})`, ...toolLines, `approved surface of ${id}`].join("\n"),
-		data: { ok: true, recorded: true, surface: report(after), tools, record: approved.surface },
+		data: {
+			ok: true,
+			recorded: true,
+			surface: surfaceReport(server, approved.surface, served),
+			tools,
+			record: approved.surface,
+		},
 	};
 }
 
-export interface McpSkillApprovalOptions extends McpTrustOptions {
-	id: string;
+export interface McpSkillApprovalOptions extends McpSurfaceApprovalOptions {
 	/** The skill as the operator named it: its uri, the name PanCode shows, or its bare name. */
 	skill: string;
-	/** The reviewed manifest digest; the served version is recorded only when it matches. */
-	hash?: string;
-	/** Record the served version without a digest, as an operator at a terminal does. */
-	record?: boolean;
 }
 
 /**
