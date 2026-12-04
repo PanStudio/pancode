@@ -339,6 +339,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 	let hiddenContent = false;
 	let ansiCQuoted = false;
 	let unquotedBrace = false;
+	let bareDollar = false;
 	let quote: "'" | '"' | null = null;
 	let nextBody = 0;
 
@@ -358,6 +359,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		hiddenContent = false;
 		ansiCQuoted = false;
 		unquotedBrace = false;
+		bareDollar = false;
 		substitutions = [];
 	};
 	const appendBacktick = (open: number, inDouble = false): number | null => {
@@ -408,21 +410,43 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 					continue;
 				}
 			}
-			if (quote === '"' && char === "$" && command[index + 1] === "(") {
-				// ORCH-005: double quotes preserve the word but still execute $(...).
-				const close = matchingParen(command, index + 1);
-				current += command.slice(index, close + 1);
-				substitutions.push(command.slice(index + 2, close));
-				index = close;
-				continue;
+			if (quote === '"' && char === "$") {
+				if (command[index + 1] === "$") {
+					current += "$$";
+					index += 1;
+					continue;
+				}
+				let after = index + 1;
+				while (
+					command[after] === "\\" &&
+					(command[after + 1] === "\n" || (command[after + 1] === "\r" && command[after + 2] === "\n"))
+				) {
+					after += command[after + 1] === "\r" ? 3 : 2;
+				}
+				if (command[after] === "(") {
+					// ORCH-005: double quotes preserve the word but still execute $(...).
+					const close = matchingParen(command, after);
+					current += command.slice(index, close + 1);
+					substitutions.push(command.slice(after + 1, close));
+					index = close;
+					continue;
+				}
 			}
 			current += char;
 			continue;
 		}
 
+		if (char === "$" && command[index + 1] === "$") {
+			wordStart ??= index;
+			bareDollar = false;
+			current += "$$";
+			index += 1;
+			continue;
+		}
 		if (char === "$" && (command[index + 1] === "'" || command[index + 1] === '"')) {
 			wordStart ??= index;
 			quoted = true;
+			bareDollar = false;
 			if (command[index + 1] === "'") {
 				const decoded = decodeAnsiCQuote(command, index + 1);
 				current += decoded.value;
@@ -439,20 +463,25 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		if (char === "'" || char === '"') {
 			wordStart ??= index;
 			quoted = true;
+			bareDollar = false;
 			quote = char;
 			continue;
 		}
 		if (char === "\\" && index + 1 < command.length) {
-			// Backslash-newline joins lines before tokenization, even between words.
-			if (command[index + 1] !== "\n") {
-				wordStart ??= index;
-				quoted = true;
-				current += command[index + 1] ?? "";
+			// Backslash-newline joins lines before tokenization, even between words or inside `$(`.
+			if (command[index + 1] === "\n" || (command[index + 1] === "\r" && command[index + 2] === "\n")) {
+				index += command[index + 1] === "\r" ? 2 : 1;
+				continue;
 			}
+			wordStart ??= index;
+			quoted = true;
+			bareDollar = false;
+			current += command[index + 1] ?? "";
 			index += 1;
 			continue;
 		}
 		if (char === "`") {
+			bareDollar = false;
 			const close = appendBacktick(index);
 			if (close !== null) {
 				index = close;
@@ -475,13 +504,14 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 			// sits in, so `$(echo)/../x` stays one path; its script is kept for
 			// the scanners that read it as a child command.
 			const previous = tokens.at(-1);
-			const dollar = wordStart !== null && command[index - 1] === "$" && current.endsWith("$");
+			const dollar = bareDollar;
 			const processSubstitution =
 				wordStart === null &&
 				previous?.operator === true &&
 				previous.end === index &&
 				(previous.value === "<" || previous.value === ">");
 			if (dollar || processSubstitution) {
+				bareDollar = false;
 				const close = matchingParen(command, index);
 				if (processSubstitution) {
 					tokens.pop();
@@ -510,6 +540,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		}
 		wordStart ??= index;
 		if (char === "{") unquotedBrace = true;
+		bareDollar = char === "$";
 		current += char;
 	}
 	const unterminated = quote !== null;

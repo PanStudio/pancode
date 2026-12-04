@@ -1866,12 +1866,19 @@ test("the raw-text reading covers every line with a substitution the shell runs,
 		': "$(case x in x) :;; esac; wipefs -a /dev/sdz)"',
 		': "`case x in x) :;; esac; wipefs -a /dev/sdz`"',
 		'git commit -m "docs: never shred -u /etc/passwd ($(git rev-parse --short HEAD))"',
+		// F3 bypasses: escaped space before `#`, line-continued `$(`, and unstripped quoted heredoc stay blocked.
+		": x\\ #$(wipefs -a /dev/sdz)",
+		"$\\\n(wipefs -a /dev/sdz)",
+		'"$\\\n(wipefs -a /dev/sdz)"',
+		"head <<'EOF'\n'\nEOF\n: \"$(wipefs -a /dev/sdz)\"",
 	]) {
 		strictEqual(judge(command).kind, "block", command);
 	}
 	for (const command of [
 		'git commit -m "fix: build on $(uname -s)"',
 		"printf '%s\\n' '$(wipefs -a /dev/sdz)' 'shred -u /etc/passwd'",
+		// F3 (2901edrtr8gd): single-quoted inline JS holding `#!/bin/sh`, `$(...)`, backticks, and `<<` has no real substitution.
+		'TMPDIR=/tmp/fleet-doctor node --import tsx --input-type=module -e \'\nconst s = `#!/bin/sh\\ncmd=$(printf "%s" "$cmd")\\n`;\nconst msg = "next: `pancode fleet nodes setup blade`";\nconst mask = 1 << 4;\n\'',
 	]) {
 		strictEqual(judge(command).kind, "allow", command);
 	}

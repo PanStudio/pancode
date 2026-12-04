@@ -647,39 +647,6 @@ function decodeAnsiCBody(body: string): string {
 	);
 }
 
-/**
- * Whether a `$(` or backtick in the command is one the shell runs: outside single quotes, `$'...'`, a backslash
- * escape and a comment. Inside double quotes it runs. A here-document body is not told apart, so a quote in one
- * can hide a later substitution; the caller also reads any substitution beside `<<` for that reason.
- */
-function holdsSubstitution(command: string): boolean {
-	let doubleQuoted = false;
-	for (let index = 0; index < command.length; index += 1) {
-		const char = command[index];
-		const next = command[index + 1];
-		// `\x` is a literal character and `$$` the shell's PID, so neither starts a quote or a substitution.
-		if (char === "\\" || (char === "$" && next === "$")) {
-			index += 1;
-			continue;
-		}
-		if (char === "`" || (char === "$" && next === "(")) return true;
-		if (doubleQuoted) {
-			if (char === '"') doubleQuoted = false;
-			continue;
-		}
-		if (char === '"') {
-			doubleQuoted = true;
-		} else if (char === "'" || (char === "$" && next === "'")) {
-			const ansiC = char === "$";
-			index += ansiC ? 2 : 1;
-			while (index < command.length && command[index] !== "'") index += ansiC && command[index] === "\\" ? 2 : 1;
-		} else if (char === "#" && (index === 0 || /[\s;&|()<>]/u.test(command[index - 1] ?? ""))) {
-			while (index < command.length && command[index] !== "\n") index += 1;
-		}
-	}
-	return false;
-}
-
 /** A cd operand the floor's walk cannot place, standing for a cd whose directory the raw text does not say. */
 const RAW_TEXT_UNPLACED_CD = "$UNPLACED_CD";
 
@@ -768,10 +735,18 @@ function withoutNonShellQuotedHeredocs(command: string): string {
  */
 export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
 	const effective = withoutNonShellQuotedHeredocs(command);
-	const substitution = /\$\(/u.test(effective);
-	const beside =
-		(substitution || effective.includes("`")) && (effective.includes("<<") || (substitution && effective.includes("#")));
-	if (!beside && !holdsSubstitution(effective)) return null;
+	const rawSub = /\$(?:\\\r?\n)*\(/u.test(effective);
+	const rawTick = effective.includes("`");
+	if (!rawSub && !rawTick) return null;
+	const tokens = scanShellLike(effective);
+	const hasSub = tokens.some(
+		(token) =>
+			token.unterminated === true || ((token.substitutions?.length ?? 0) > 0 && /\$(?:\\\r?\n)*\(|`/u.test(token.value)),
+	);
+	const hasHeredocOp = tokens.some((token) => token.operator && (token.value === "<<" || token.value === "<<<"));
+	const heredocBeside = hasHeredocOp && (rawSub || rawTick);
+	if (!heredocBeside && !hasSub) return null;
+	const beside = heredocBeside || (hasSub && (effective.includes("<<") || (rawSub && effective.includes("#"))));
 	const decoded = (beside ? effective : withPrintedArgumentsBlanked(effective))
 		.replace(/\\\r?\n/gu, "")
 		.replace(/\$\$|\$'((?:[^'\\]|\\[\s\S])*)'/gu, (all, body?: string) =>
