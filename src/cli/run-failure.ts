@@ -160,11 +160,10 @@ async function withOutputLastMessage(
 	run: () => Promise<number>,
 	exitCodeFlag: boolean,
 ): Promise<number> {
-	const resolved = resolveOutputTarget(output);
+	const resolved = resolveRunPath(output.path, output.cwd);
 	if (!prepareOutputTarget(resolved)) return 2;
 	structuredNote = undefined;
 	textAnswer = undefined;
-	const answer = (): string => textAnswer ?? "";
 	// CLI-P22: a coordinated shutdown ends a successful run with process.exit before run() returns, as under v2; the
 	// file is still written then, synchronously, and a failed write still moves the exit code to 1. `--exit-code` decides
 	// success on that path too: an unfinished completion leaves no file and exits 1.
@@ -172,7 +171,7 @@ async function withOutputLastMessage(
 	const settle = (code: number): boolean => {
 		if (settled || code !== 0) return true;
 		settled = true;
-		return writeOutputFile(resolved, `${answer()}\n`);
+		return writeOutputFile(resolved, `${textAnswer ?? ""}\n`);
 	};
 	const onExit = (rawExitCode: number): void => {
 		const exitCode = completionExitCode(rawExitCode, exitCodeFlag);
@@ -199,9 +198,8 @@ interface OutputLastMessageRequest {
 	cwd?: string;
 }
 
-function resolveOutputTarget(request: OutputLastMessageRequest): string {
-	const base = request.cwd !== undefined ? path.resolve(request.cwd) : process.cwd();
-	return path.resolve(base, request.path);
+function resolveRunPath(target: string, cwd?: string): string {
+	return path.resolve(cwd !== undefined ? path.resolve(cwd) : process.cwd(), target);
 }
 
 /** SPEC 6.6: a stale `-o` file is removed at preflight; false (refusal written) when its directory does not exist. */
@@ -615,10 +613,6 @@ function projectV1Frame(frame: RunJsonFrame, seen: SeenFrames, format: RunResult
 }
 
 /**
- * The facts behind a run's exit, read from the exit code the run returned and the frames it wrote. Under v2 a
- * `--agent` worker that started (a receipt exists) and exited 2 is a failed run, not a refused one.
- */
-/**
  * A budget ceiling's refusal in fields: the limit it applied, this run's route-price spend from the folded usage, the
  * calls and routes that spend could not price, and the knob that moves the limit. The ceiling's own prose stays the
  * cause's `message`; nothing here is read back from it.
@@ -649,17 +643,19 @@ function workerFailureText(receipt: RunResult | undefined): string | undefined {
 	return text.length > 0 ? text : undefined;
 }
 
+/**
+ * The facts behind a run's exit, read from the exit code the run returned and the frames it wrote. Under v2 a
+ * `--agent` worker that started (a receipt exists) and exited 2 is a failed run, not a refused one.
+ */
 function exitFacts(code: number, seen: SeenFrames, state: RunFailureState, request: RunResultV2Request): RunExitFact[] {
-	const diagnostic = state.diagnostic;
-	const text = seen.runEnd?.error ?? diagnostic;
-	const message = text !== undefined && text.length > 0 ? { message: text } : {};
+	const text = seen.runEnd?.error ?? state.diagnostic;
+	const hasMessage = text !== undefined && text.length > 0;
+	const message = hasMessage ? { message: text } : {};
 	const detail = seen.runEnd?.outcomeDetail ?? seen.receipt?.outcomeDetail ?? undefined;
 	// A worker that started and failed names its cause: the sealed receipt's detail when nothing else was said (M9).
 	const receiptDetail = seen.receipt?.outcome !== "succeeded" ? (seen.receipt?.outcomeDetail ?? undefined) : undefined;
 	const workerMessage =
-		Object.keys(message).length > 0 || receiptDetail === undefined || receiptDetail.length === 0
-			? message
-			: { message: receiptDetail };
+		hasMessage || receiptDetail === undefined || receiptDetail.length === 0 ? message : { message: receiptDetail };
 	const signal = signalForExitCode(code);
 	if (signal !== null) return [{ code: "interrupted", signal, ...message }];
 	// The read-streak decision gate ended the run (X7); its exit code is the cause's own, whatever it is set to.
@@ -693,8 +689,7 @@ function exitFacts(code: number, seen: SeenFrames, state: RunFailureState, reque
 		case 3: {
 			const code = /judge/i.test(text ?? "") ? "judge_streak" : "permission_required";
 			// A worker's refusal limit names each refused command in its receipt; the cause carries those words (fleet finding 6).
-			const refused =
-				Object.keys(message).length === 0 && request.mode === "agent" ? workerFailureText(seen.receipt) : undefined;
+			const refused = !hasMessage && request.mode === "agent" ? workerFailureText(seen.receipt) : undefined;
 			return [{ code, ...(refused !== undefined ? { message: refused } : message) }];
 		}
 		case 4: {
@@ -881,12 +876,13 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			? []
 			: [{ code: "output_write_failed", path: outputTarget }];
 	};
+	const buildEnvelope = (code: number) =>
+		envelopeLines(code, writeOutputTarget(completionExitCode(code, request.exitCode === true)));
 	// A coordinated shutdown calls process.exit, which cannot await a flush or reach finish(): a successful run that
 	// ends that way still writes `-o` here. `--exit-code` decides success on this path too, and the process exits
 	// with the envelope's code whenever that differs (an unfinished completion, or a failed write).
 	const onExit = (exitCode: number): void => {
-		const extra = writeOutputTarget(completionExitCode(exitCode, request.exitCode === true));
-		const out = envelopeLines(exitCode, extra);
+		const out = buildEnvelope(exitCode);
 		if (out.exitCode !== exitCode) process.exitCode = out.exitCode;
 		if (written || isStdoutDead()) return;
 		written = true;
@@ -894,8 +890,7 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 	};
 	const finish = async (code: number): Promise<number> => {
 		// `-o` is written only on success, and `--exit-code` decides success, so the mapping comes first.
-		const extra = writeOutputTarget(completionExitCode(code, request.exitCode === true));
-		const out = envelopeLines(code, extra);
+		const out = buildEnvelope(code);
 		if (!written && !isStdoutDead()) {
 			written = true;
 			writeRawStdout(out.lines);
@@ -905,16 +900,12 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 	};
 	return runFailureState.run(state, async () => {
 		if (request.outputLastMessage !== undefined) {
-			const resolved = resolveOutputTarget({
-				path: request.outputLastMessage,
-				...(request.cwd !== undefined ? { cwd: request.cwd } : {}),
-			});
+			const resolved = resolveRunPath(request.outputLastMessage, request.cwd);
 			if (!prepareOutputTarget(resolved)) return finish(2);
 			outputTarget = resolved;
 		}
 		if (request.steerChannel !== undefined) {
-			const base = request.cwd !== undefined ? path.resolve(request.cwd) : process.cwd();
-			const channel = path.resolve(base, request.steerChannel);
+			const channel = resolveRunPath(request.steerChannel, request.cwd);
 			const refusal = steerChannelRefusal(channel);
 			if (refusal !== undefined) {
 				writeRunDiagnostic(`pancode run: --steer-channel cannot be opened: ${channel}: ${refusal}\n`, "io");

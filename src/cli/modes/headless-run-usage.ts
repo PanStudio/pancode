@@ -10,14 +10,16 @@ import { noteMainRunV2 } from "../run-failure.js";
 import type { HeadlessMainAgentOptions } from "./headless-run-types.js";
 import type { RunScopeUsageV2 } from "./run-json-schema-v2.js";
 
+type CallRoles = NonNullable<CallFilter["roles"]>;
+
 /** The run's own turn calls and the compactions it ran: what `runUsage` folds with no roles. */
-const MAIN_CALL_ROLES: CallFilter["roles"] = ["main", "compaction"];
+const MAIN_CALL_ROLES: CallRoles = ["main", "compaction"];
 
 /** Dispatched workers' calls, which the main run's own fold leaves out. */
-const CHILD_CALL_ROLES: CallFilter["roles"] = ["worker"];
+const CHILD_CALL_ROLES: CallRoles = ["worker"];
 
 /** Side agents' calls the session makes beside its turns, such as the safety judge's; the main fold leaves them out. */
-const SIDE_CALL_ROLES: CallFilter["roles"] = [
+const SIDE_CALL_ROLES: CallRoles = [
 	"memory",
 	"system-one",
 	"safety-judge",
@@ -29,11 +31,7 @@ const SIDE_CALL_ROLES: CallFilter["roles"] = [
 ];
 
 /** Every role a run's calls are folded under: its own, its side agents' and its dispatched workers'. */
-const ALL_CALL_ROLES: CallFilter["roles"] = [
-	...(MAIN_CALL_ROLES ?? []),
-	...(SIDE_CALL_ROLES ?? []),
-	...(CHILD_CALL_ROLES ?? []),
-];
+const ALL_CALL_ROLES: CallRoles = [...MAIN_CALL_ROLES, ...SIDE_CALL_ROLES, ...CHILD_CALL_ROLES];
 
 /**
  * The text run's closing stderr line: session, outcome, requests, prompt and output tokens, and spend, over every call
@@ -92,14 +90,13 @@ export async function noteRunUsageV2(
 		noteMainRunV2({ usage: { main: mainScope } });
 		return;
 	}
-	const allRoles = ALL_CALL_ROLES;
-	const total = await options.runUsage?.(from, allRoles).catch(() => null);
+	const total = await options.runUsage?.(from, ALL_CALL_ROLES).catch(() => null);
 	noteMainRunV2({
 		usage: {
 			main: mainScope,
 			...(side ? { side } : {}),
 			...(children ? { children } : {}),
-			...(total ? { total: await scoped(total, allRoles) } : {}),
+			...(total ? { total: await scoped(total, ALL_CALL_ROLES) } : {}),
 		},
 	});
 }
