@@ -10,7 +10,11 @@ import { parse as parseYaml } from "yaml";
 import { settingsPath } from "../../src/core/config.js";
 import { installDiagnosticSink } from "../../src/core/diagnostics.js";
 import { readLayeredSettings, updateProjectLocalSettings } from "../../src/core/settings-layers.js";
-import { removeUnknownProjectSettingsKeys } from "../../src/core/settings-repair.js";
+import {
+	listUnknownSettingsKeys,
+	removeUnknownProjectSettingsKeys,
+	removeUnknownSettingsKeys,
+} from "../../src/core/settings-repair.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import { startConfigWatcher } from "../../src/domains/config/watcher.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -271,6 +275,32 @@ test("unknown-key repair never records trust for a project settings file replace
 		// Restoring settings A still reads as trusted, confirming the repair recorded no new trust hash.
 		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    host: local\n");
 		strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
+	} finally {
+		home.restore();
+	}
+});
+
+test("doctor fleet key repair renames dotted profile pin in place instead of deleting it", async () => {
+	const home = await isolatePancodeEnv("pancode-doctor-dotted-profile-");
+	try {
+		const userFile = settingsPath();
+		writeFileSync(
+			userFile,
+			["fleet:", "  profiles:", '    "gpu.prod":', "      model: stable", "      node: local", ""].join("\n"),
+		);
+		const listed = listUnknownSettingsKeys(userFile);
+		strictEqual(listed.keys.length, 1);
+		strictEqual(listed.keys[0]?.path, "fleet.profiles.gpu.prod.node");
+		strictEqual(listed.keys[0]?.suggestedKey, "fleet.profiles.gpu.prod.host");
+		strictEqual(listed.keys[0]?.blockedRenameTo, undefined);
+
+		const repaired = removeUnknownSettingsKeys(undefined, { renameSuggested: true });
+		strictEqual(repaired.removed.length, 0);
+		strictEqual(repaired.renamed?.length, 1);
+		strictEqual(repaired.renamed?.[0]?.from, "fleet.profiles.gpu.prod.node");
+		strictEqual(repaired.renamed?.[0]?.to, "fleet.profiles.gpu.prod.host");
+		const after = readFileSync(userFile, "utf8");
+		ok(after.includes('"gpu.prod":\n      model: stable\n      host: local\n'), after);
 	} finally {
 		home.restore();
 	}
