@@ -974,6 +974,7 @@ test("the yolo floor blocks every family it names, and only at the operator's yo
 		'T=$(mktemp -d) && cat > "$T/check.ts" <<\'EOF\' && rm -rf "$T"\nhello',
 		'T=$(mktemp -d) && cat > "$T/check.ts" <<\'EOF\'\nhello\nEOF\nrm -rf "$T/sub"',
 		"T=$(mktemp -d); read T <<'EOF'\n/etc\nEOF\nrm -rf \"$T\"",
+		"T=$(mktemp -d); printf '%s%n' abc T; rm -rf \"$T\"",
 	]) {
 		strictEqual(verdict(command), "block/damage-control:delete-outside-workspace", command);
 		strictEqual(verdict(command, "yolo"), "allow/yolo-admitted:damage-control:delete-outside-workspace", command);
@@ -1878,12 +1879,15 @@ test("the raw-text reading covers every line with a substitution the shell runs,
 		"$\\\n(wipefs -a /dev/sdz)",
 		'"$\\\n(wipefs -a /dev/sdz)"',
 		"head <<'EOF'\n'\nEOF\n: \"$(wipefs -a /dev/sdz)\"",
+		": x\u00a0#$(wipefs -a /dev/sdz)",
+		"echo $\\\n$'a\\'$(wipefs -a /dev/sdz)''",
 	]) {
 		strictEqual(judge(command).kind, "block", command);
 	}
 	for (const command of [
 		'git commit -m "fix: build on $(uname -s)"',
 		"printf '%s\\n' '$(wipefs -a /dev/sdz)' 'shred -u /etc/passwd'",
+		"cat <(printf '%s\\n' '$(wipefs -a /dev/sdz)')",
 		// F3 (2901edrtr8gd): single-quoted inline JS holding `#!/bin/sh`, `$(...)`, backticks, and `<<` has no real substitution.
 		'TMPDIR=/tmp/fleet-doctor node --import tsx --input-type=module -e \'\nconst s = `#!/bin/sh\\ncmd=$(printf "%s" "$cmd")\\n`;\nconst msg = "next: `pancode fleet nodes setup blade`";\nconst mask = 1 << 4;\n\'',
 	]) {
@@ -2333,6 +2337,7 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		`cat <<EOF >> devlog.txt\nEO\\\nF\n${body}\nEOF`,
 		`for i in 1 2; do bash devlog.txt; cat <<EOF > devlog.txt\n${body}\nEOF\ndone`,
 		`sleep 1 && bash devlog.txt & cat <<EOF > devlog.txt\n${body}\nEOF`,
+		`sleep 1 && bash devlog.txt | cat <<EOF > devlog.txt\n${body}\nEOF`,
 	];
 	for (const cmd of allow) assertProseAllowed(cmd);
 	for (const cmd of block) assertTrustRefusal(bashCall(cmd), cmd);
@@ -2599,6 +2604,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		'cd "$X" && echo "{../credentials.yaml,x}" && cat {../credentials.yaml,x}',
 		"cd \"$X\" && cat {../credentials.yaml,'x\ny'}",
 		`cd "$X" && sh -c 'cat {../credentials.yaml,x}'`,
+		'cd "$X" && cat {../credentials.yaml,x}; cd "{../credentials.yaml,x}"',
 	]) {
 		expectFloor(cmd, `brace / proc / unplaced slash: ${cmd}`);
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo").reasonCode, credentialFloor, `worker yolo: ${cmd}`);

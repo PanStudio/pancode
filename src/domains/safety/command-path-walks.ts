@@ -19,7 +19,7 @@ import {
 } from "./command-write-targets.js";
 import type { HeredocReader } from "./heredoc-bodies.js";
 import { removeHeredocBodies, withoutHeredocBodies } from "./heredoc-bodies.js";
-import { mayRunHeredocOutputs, withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { heredocDataTrusted, mayRunHeredocOutputs } from "./heredoc-scan.js";
 import type { ShellToken } from "./shell-scan.js";
 import {
 	COMMAND_SEPARATORS,
@@ -303,15 +303,12 @@ function extractCommandPathWalk(command: string, topLevelHeredocs = true): Comma
  * commands unless {@link heredocDataTrusted}; the finish contract reads it as b1c4855bf did ("base").
  */
 export function extractCommandPathWalks(command: string, reader: HeredocReader = "rails"): CommandPathEvent[][] {
-	if (reader === "rails") {
-		const trusted = withoutDataHeredocBodies(command, "all", "rails");
-		if (trusted !== command) return [extractCommandPathWalk(trusted)];
-	}
 	const { text: withoutBodies, dataOutputs } = removeHeredocBodies(command, false);
 	if (withoutBodies === command) return [extractCommandPathWalk(command)];
 	const removedAll = !scanShellLike(withoutBodies).some((token) => token.operator && token.value === "<<");
 	const baseStrips = removedAll && dataOutputs !== null && !mayRunHeredocOutputs(withoutBodies, dataOutputs);
-	if (baseStrips && reader === "base") return [extractCommandPathWalk(withoutBodies)];
+	if (baseStrips && (reader === "base" || heredocDataTrusted(withoutBodies, dataOutputs ?? [])))
+		return [extractCommandPathWalk(withoutBodies)];
 	const full = extractCommandPathWalk(command, !removedAll);
 	const stripped = extractCommandPathWalk(withoutBodies);
 	if (baseStrips) {

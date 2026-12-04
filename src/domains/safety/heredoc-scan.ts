@@ -238,7 +238,7 @@ export function isExecutableTrustTarget(filePath: string, content?: string): boo
  * ({@link HEREDOC_INERT_READERS}) with no `$`, backtick or substitution, named unlike any copy, writing nowhere but those
  * copies, `/dev/null` or another descriptor; a copy named with `$` is trusted only when nothing runs after it.
  */
-function heredocDataTrusted(
+export function heredocDataTrusted(
 	text: string,
 	outputs: ReadonlyArray<string>,
 	trustMode = false,
@@ -255,7 +255,8 @@ function heredocDataTrusted(
 	if (
 		tokens.some(
 			(token) =>
-				token.operator && (token.value === "(" || token.value === ")" || (outputs.length > 0 && token.value === "&")),
+				token.operator &&
+				(token.value === "(" || token.value === ")" || (trustMode && outputs.length > 0 && token.value === "&")),
 		)
 	)
 		return false;
@@ -280,13 +281,13 @@ function heredocDataTrusted(
 				continue;
 			}
 			if (raw(word) !== word.value || !HEREDOC_LEADING_WORDS.has(word.value)) break;
-			if (outputs.length > 0 && (word.value === "while" || word.value === "until")) return false;
+			if (trustMode && outputs.length > 0 && (word.value === "while" || word.value === "until")) return false;
 		}
 		const head = words[at];
 		const args = words.slice(at + 1);
 		if (head !== undefined) {
 			if (raw(head) !== head.value || /[$`]/u.test(head.value)) return false;
-			if (outputs.length > 0 && (head.value === "for" || head.value === "select")) return false;
+			if (trustMode && outputs.length > 0 && (head.value === "for" || head.value === "select")) return false;
 			if (HEREDOC_SETTERS.has(head.value)) {
 				for (const word of args) {
 					if (word.value.startsWith("-")) continue;
@@ -295,7 +296,8 @@ function heredocDataTrusted(
 				}
 			} else if (HEREDOC_REDEFINERS.has(head.value)) return false;
 			if (head.value === "printf" && words.some((word) => word.value.startsWith("-v"))) return false;
-			if (head.value === "wc" && args.some((word) => word.value.startsWith("--f"))) return false;
+			if (trustMode && outputs.length > 0 && head.value === "wc" && args.some((word) => word.value.startsWith("--f")))
+				return false;
 		}
 		const copies =
 			targets.some((target) => written.has(target)) ||
@@ -334,7 +336,7 @@ export function withoutDataHeredocBodies(
 	reader: HeredocReader = "base",
 ): string {
 	if (!command.includes("<<")) return command;
-	const allowInertUnquoted = mode === "all" && (reader === "rails" || reader === "trust");
+	const allowInertUnquoted = mode === "all" && reader === "trust";
 	const { text, dataOutputs, bodyHasShebang } = removeHeredocBodies(command, false, mode, allowInertUnquoted);
 	if (text === command) return command;
 	if (

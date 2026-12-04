@@ -304,8 +304,8 @@ export function invokesSettingsMutation(command: string, homes: SettingsHomeScop
 		};
 		let redirectTarget = false;
 		const staysData = bodiesStayData(script);
-		const scanned = staysData ? withoutDataHeredocBodies(script, "all", "rails") : script;
-		// FX-9 / F1: a quoted or inert unquoted here-document body no shell can run is data, not a launch.
+		const scanned = staysData ? withoutDataHeredocBodies(script, "all", "trust") : script;
+		// FX-9 / F1: a quoted or inert unquoted prose here-document body no shell can run is data, not a launch.
 		for (const token of scanShellLikeDeep(scanned, 0, staysData)) {
 			if (token.operator && REDIRECT.test(token.value)) {
 				// `2>&1` and `>out.json` belong to the command: drop the fd number and the target word.

@@ -893,7 +893,11 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 					continue;
 				}
 				if (SCRATCH_INERT_BUILTINS.has(name)) {
-					if (name === "printf" && args.some((arg) => arg === null || arg.startsWith("-v"))) return unchanged;
+					if (
+						name === "printf" &&
+						args.some((arg) => arg === null || arg.startsWith("-v") || /(?:^|[^%])(?:%%)*%[-+ #0'$\d.*hljztL]*n/u.test(arg))
+					)
+						return unchanged;
 					continue;
 				}
 				if (BASH_BUILTINS.has(name)) return unchanged;

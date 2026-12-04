@@ -59,7 +59,7 @@ export function heredocDataOutputs(
 	)
 		return [];
 	if (dataMode === "stdin-only") return null;
-	if (tokens[end]?.value === "|") return null;
+	if (tokens[end]?.value === "|" || tokens[start - 1]?.value === "|") return null;
 	const argv = shellCommandArguments(segment);
 	const commandIndex = commandTokenIndex(argv);
 	if (commandIndex === null) return null;
@@ -139,7 +139,8 @@ export function removeHeredocBodies(
 		const lineEnd = tokens.findIndex(
 			(token, index) => index > first && token.operator && token.value === ";" && text[token.start] === "\n",
 		);
-		const headLine = text.slice(0, lineEnd === -1 ? text.length : lineEnd);
+		const lineEndOffset = lineEnd === -1 ? text.length : (tokens[lineEnd]?.start ?? text.length);
+		const headLine = text.slice(0, lineEndOffset);
 		const headHasContinuation = /\\\r?\n/u.test(headLine);
 		const docs: Array<{ start: number; end: number; word: string; stripTabs: boolean; quoted: boolean }> = [];
 		for (let index = first; index < (lineEnd === -1 ? tokens.length : lineEnd); index += 1) {

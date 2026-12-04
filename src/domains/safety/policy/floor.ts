@@ -152,6 +152,14 @@ const MAX_GLOB_BRACE_PRODUCT = 64;
 /** `minimatch` throws `TypeError: pattern is too long` above 65,536 characters; longer patterns fail closed (item 275). */
 const MAX_GLOB_PATTERN_LENGTH = 65_536;
 
+function expandBracesPreservingNewlines(text: string): string[] {
+	if (!/[\r\n]/u.test(text)) return braceExpand(text, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 });
+	const encoded = text.replaceAll("\r", "\ue001").replaceAll("\n", "\ue002");
+	return braceExpand(encoded, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).map((entry) =>
+		entry.replaceAll("\ue001", "\r").replaceAll("\ue002", "\n"),
+	);
+}
+
 /**
  * Compile one `Minimatch` matcher bounded by `minimatch.braceExpand` (`braceExpandMax`), using `optimizationLevel: 2`
  * so dot segments inside brace groups match (item 224). Over the bound, cuts at the last `/` before the first `{` and
@@ -162,13 +170,16 @@ function compileSafeGlob(pattern: string, allowBrace = true): Minimatch {
 		return new Minimatch("**", { dot: true, nobrace: true });
 	}
 	if (!allowBrace) return new Minimatch(pattern, { dot: true, nobrace: true, optimizationLevel: 2 });
-	const bracePattern = /[\r\n]/u.test(pattern) ? pattern.replace(/[\r\n]/gu, "\x01") : pattern;
-	const braceAt = bracePattern.indexOf("{");
-	if (
-		braceAt < 0 ||
-		braceExpand(bracePattern, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).length <= MAX_GLOB_BRACE_PRODUCT
-	) {
-		return new Minimatch(bracePattern, { dot: true, optimizationLevel: 2 });
+	const braceAt = pattern.indexOf("{");
+	if (braceAt < 0) return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
+	const expanded = expandBracesPreservingNewlines(pattern);
+	if (expanded.length <= MAX_GLOB_BRACE_PRODUCT) {
+		return new Minimatch(
+			/[\r\n]/u.test(pattern)
+				? `{${expanded.map((entry) => entry.replaceAll("{", "\\{").replaceAll("}", "\\}")).join(",")}}`
+				: pattern,
+			{ dot: true, optimizationLevel: 2 },
+		);
 	}
 	const slash = pattern.lastIndexOf("/", braceAt);
 	if (/(?:^|[/{},])\.\.?(?:[/{},]|$)/u.test(pattern.slice(Math.max(0, slash)))) {
@@ -332,10 +343,7 @@ function matchesUnplacedCredentialToken(
 ): boolean {
 	const globRe = allowBrace ? /[*?[{]/u : /[*?[]/u;
 	if (token.length > MAX_GLOB_PATTERN_LENGTH && globRe.test(token)) return true;
-	const candidates =
-		allowBrace && token.includes("{")
-			? braceExpand(token.replace(/[\r\n]/gu, "\x01"), { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 })
-			: [token];
+	const candidates = allowBrace && token.includes("{") ? expandBracesPreservingNewlines(token) : [token];
 	if (candidates.length > MAX_GLOB_BRACE_PRODUCT) return true;
 	for (const candidate of candidates) {
 		const clean = candidate.replace(/^(?:~\+\/|\$\{PWD\}\/|\$PWD\/)/u, "");
@@ -645,7 +653,7 @@ function credentialReadHit(
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
 	for (const { token, unquotedBrace } of bashPathTokenCandidates(command)) {
-		const moveCount = moveTargetCounts.get(token) ?? 0;
+		const moveCount = !unquotedBrace ? (moveTargetCounts.get(token) ?? 0) : 0;
 		if (moveCount > 0) {
 			moveTargetCounts.set(token, moveCount - 1);
 			continue;
@@ -675,27 +683,27 @@ function credentialReadHit(
 	return null;
 }
 
-const RAW_TEXT_EXCERPT_ANCHORS: Readonly<Record<string, RegExp>> = {
-	[YOLO_FLOOR_RULE_IDS.trustAuthority]: /\b(?:trust|config)\b/iu,
-	[YOLO_FLOOR_RULE_IDS.settingsAuthority]:
-		/(?:^|[\s/])(?:pancode(?:\.cjs)?|dist\/cli\/index\.js|src\/cli\/index\.ts|bin\/pancode\.cjs)\s+(?:--?\S+\s+)*(?:configure|connections|auth|config|mcp|systemone|semantic|telemetry|interop|fleet|verifiers|doctor|programs|reset|uninstall|upgrade)\b/iu,
-	[YOLO_FLOOR_RULE_IDS.pancodeCredentials]: /credentials(?:\.yaml)?/iu,
-	[YOLO_FLOOR_RULE_IDS.pancodeOwned]: /(?:PANCODE_|XDG_|settings\.yaml|credentials\.yaml)/iu,
-	[YOLO_FLOOR_RULE_IDS.workspaceGit]: /\.git\b/u,
-	[YOLO_FLOOR_RULE_IDS.blockDevice]: /\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|loop|dm-|md|nbd|rbd|zram|sr|r?disk|mapper\/)/iu,
-	[YOLO_FLOOR_RULE_IDS.mkfs]: /\b(?:mkfs(?:\.[\w.-]+)?|mke2fs|newfs(?:_\w+)?)\b/u,
-	[YOLO_FLOOR_RULE_IDS.wipefs]: /\bwipefs\b/u,
-};
-
 function rawTextExcerptStart(ruleId: string, candidate: string, reason: string): number {
 	const cred = ruleId === YOLO_FLOOR_RULE_IDS.pancodeCredentials ? /\(([^)]+)\)/u.exec(reason)?.[1] : undefined;
-	if (cred !== undefined) return Math.max(0, candidate.indexOf(cred) - 30);
-	const anchor = RAW_TEXT_EXCERPT_ANCHORS[ruleId];
-	const at = anchor !== undefined ? candidate.search(anchor) : -1;
+	const credAt = cred !== undefined ? candidate.indexOf(cred) : -1;
+	if (credAt >= 0) return Math.max(0, credAt - 30);
+	const anchors: Readonly<Record<string, RegExp>> = {
+		[YOLO_FLOOR_RULE_IDS.trustAuthority]: /\b(?:trust|config)\b/iu,
+		[YOLO_FLOOR_RULE_IDS.settingsAuthority]:
+			/(?:^|[\s/])(?:pancode(?:@\S*|\.cjs)?|dist\/cli\/index\.js|src\/cli\/index\.ts|bin\/pancode\.cjs)\s+(?:--api-key\b|(?:--?\S+\s+)*(?:configure|connections|auth|config|mcp|systemone|semantic|telemetry|interop|fleet|verifiers|doctor|programs|reset|uninstall|upgrade)\b)/iu,
+		[YOLO_FLOOR_RULE_IDS.pancodeCredentials]: /credentials(?:\.yaml)?/iu,
+		[YOLO_FLOOR_RULE_IDS.pancodeOwned]: /(?:PANCODE_|XDG_|settings\.yaml|credentials\.yaml)/iu,
+		[YOLO_FLOOR_RULE_IDS.workspaceGit]: /\.git\b/u,
+		[YOLO_FLOOR_RULE_IDS.blockDevice]:
+			/\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|loop|dm-|md|nbd|rbd|zram|sr|r?disk|mapper\/)/iu,
+		[YOLO_FLOOR_RULE_IDS.mkfs]: /\b(?:mkfs(?:\.[\w.-]+)?|mke2fs|newfs(?:_\w+)?)\b/u,
+		[YOLO_FLOOR_RULE_IDS.wipefs]: /\bwipefs\b/u,
+	};
+	const at = anchors[ruleId] !== undefined ? candidate.search(anchors[ruleId]) : -1;
 	const hit =
 		at >= 0 || ruleId !== YOLO_FLOOR_RULE_IDS.settingsAuthority
 			? at
-			: candidate.search(/(?:^|[\s/])pancode(?:\.cjs)?(?=\s|$)/iu);
+			: candidate.search(/(?:^|[\s/])pancode(?:@\S*|\.cjs)?(?=\s|$)/iu);
 	return Math.max(0, hit - 30);
 }
 

@@ -135,7 +135,9 @@ export interface YoloFloorHit {
  */
 export function yoloFloorCommandText(command: string): string {
 	const text = withoutDataHeredocBodies(command, "all", "rails");
-	return text !== command && extractCommandPathWalks(command).length === 1 ? text : command;
+	if (text !== command && extractCommandPathWalks(command).length === 1) return text;
+	// F1 (pnutvfixfu5y): a closed inert unquoted prose heredoc followed by inert readers stays data on the floor.
+	return withoutDataHeredocBodies(command, "all", "trust");
 }
 
 /** The floor rule a command's steps run, by executable name: mkfs and wipefs. */
@@ -735,13 +737,17 @@ function withoutNonShellQuotedHeredocs(command: string): string {
  */
 export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
 	const effective = withoutNonShellQuotedHeredocs(command);
-	const rawSub = /\$(?:\\\r?\n)*\(/u.test(effective);
+	const rawSub = /\$(?:\\\n)*\(/u.test(effective);
 	const rawTick = effective.includes("`");
 	if (!rawSub && !rawTick) return null;
 	const tokens = scanShellLike(effective);
 	const hasSub = tokens.some(
 		(token) =>
-			token.unterminated === true || ((token.substitutions?.length ?? 0) > 0 && /\$(?:\\\r?\n)*\(|`/u.test(token.value)),
+			token.unterminated === true ||
+			token.commandSubstitution === true ||
+			(token.substitutions ?? []).some((sub) =>
+				scanShellLike(sub).some((inner) => inner.commandSubstitution === true || inner.unterminated === true),
+			),
 	);
 	const hasHeredocOp = tokens.some((token) => token.operator && (token.value === "<<" || token.value === "<<<"));
 	const heredocBeside = hasHeredocOp && (rawSub || rawTick);
