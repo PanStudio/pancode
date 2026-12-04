@@ -18,11 +18,6 @@ interface Serialized {
 	options: SerializeConversationOptions;
 }
 
-/** Output reserve bounded at half the summarizer window, matching `computeSummaryInputBudget`. */
-function summaryOutputReserveRoom(summaryWindow: number, maxTokens: number | undefined, summaryRoom: number): number {
-	return Math.min(maxTokens ?? summaryRoom, Math.floor(summaryWindow / 2));
-}
-
 /**
  * Target input token budget for a summary request, leaving output room,
  * clamp margin (when capped), and an 0.8 margin for chars/4 estimation drift.
@@ -37,7 +32,7 @@ export function computeSummaryInputBudget(
 	if (!(summaryWindow > 0)) return 0;
 	const clampMargin = summaryOutputCap !== undefined ? outputClampMargin(model.api) : 0;
 	return Math.floor(
-		(summaryWindow - summaryOutputReserveRoom(summaryWindow, maxTokens, summaryRoom) - clampMargin) * 0.8,
+		(summaryWindow - Math.min(maxTokens ?? summaryRoom, Math.floor(summaryWindow / 2)) - clampMargin) * 0.8,
 	);
 }
 
@@ -222,12 +217,8 @@ export function createFoldOffers(
 		if (!offer.isCurrent()) return declined("not-current");
 		const proposed = build(offer.text);
 		const proposedTokens = priceUserText(proposed);
-		const window = input.model.contextWindow;
 		const fits =
-			Number.isFinite(window) &&
-			window > 0 &&
-			proposedTokens <= summaryHardInputLimit(window, maxTokens) &&
-			proposedTokens + summaryOutputReserveRoom(window, maxTokens, summaryRoom) + 64 <= window;
+			input.model.contextWindow > 0 && proposedTokens + (maxTokens ?? summaryRoom) + 64 <= input.model.contextWindow;
 		if (!fits) return declined("no-fit", { proposed: proposedTokens, window: input.model.contextWindow });
 		const use = { originalInputTokens: priceUserText(raw), substitutedInputTokens: proposedTokens };
 		if (use.substitutedInputTokens >= use.originalInputTokens)
