@@ -358,7 +358,6 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 		const promptDelta = (compiled: CompiledSessionPrompt | null, memory: string): string =>
 			[
 				undelivered(compiled?.sessionContext ?? ""),
-				undelivered(compiled?.explicitSkillsCatalog ?? ""),
 				scopedRulesDelta(compiled),
 				undelivered(contextOperationUpdate),
 				memoryDelta(memory),

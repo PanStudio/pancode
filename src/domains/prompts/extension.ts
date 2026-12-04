@@ -134,7 +134,6 @@ export function createPromptsBundle(
 	function captureCatalogs(cwd: string): CatalogSnapshot {
 		const snapshot: CatalogSnapshot = {
 			skills: [],
-			explicitSkills: [],
 			agents: [],
 			playbooks: [],
 			mcpServers: [],
@@ -143,15 +142,8 @@ export function createPromptsBundle(
 			bundledPacks: [],
 		};
 		try {
-			const skills = suggestableSkills(resourcesDomain()?.skills(cwd).items ?? []);
-			// Explicit CLI `--skill` paths ride a tail catalog so resuming with or without `--skill` keeps the
-			// compiled system prompt byte-identical while preserving discoverability (even under `--no-skills`).
-			snapshot.skills = skills
-				.filter((skill) => skill.source !== "path")
-				.map((skill) => ({ name: skill.name, purpose: skill.description }));
-			snapshot.explicitSkills = skills
-				.filter((skill) => skill.source === "path")
-				.map((skill) => ({ name: skill.name, purpose: skill.description }));
+			const skills = resourcesDomain()?.skills(cwd).items ?? [];
+			snapshot.skills = suggestableSkills(skills).map((skill) => ({ name: skill.name, purpose: skill.description }));
 		} catch {
 			// A skill catalog that cannot load lists nothing; context(scope="skills") reports why.
 		}
@@ -409,7 +401,6 @@ export function createPromptsBundle(
 				priorSessionFact: compiledPriorSessionFact(sources.sessionContext),
 				sessionContext: sources.sessionContext,
 				scopedRules: scopedRuleBodies(sources.customization, cwd, input.workingContextPaths ?? []),
-				explicitSkillsCatalog: explicitSkillsTailCatalog(sources.catalogs.explicitSkills, sessionInputs),
 			};
 		},
 		async compileWorkerPrompt(input: CompileWorkerPromptInput) {
@@ -730,7 +721,6 @@ interface CatalogEntry {
 
 interface CatalogSnapshot {
 	skills: CatalogEntry[];
-	explicitSkills: CatalogEntry[];
 	agents: CatalogEntry[];
 	playbooks: CatalogEntry[];
 	mcpServers: string[];
@@ -898,15 +888,6 @@ function catalogFragments(
 		...sections,
 	].join("\n");
 	return [{ id: "context.catalogs", relPath: "inline/catalogs", body, contentHash: sha256Hex(body), dynamic: true }];
-}
-
-function explicitSkillsTailCatalog(entries: ReadonlyArray<CatalogEntry>, inputs: SessionPromptInputs): string {
-	if (entries.length === 0 || inputs.providerSupportsTools === false || !sessionHasContext(inputs)) return "";
-	return [
-		"[Explicit skills]",
-		'Explicitly supplied for this invocation; load with context(scope="skills", name="<name>") when needed:',
-		...catalogLines(entries, isCompactPrompt(inputs)),
-	].join("\n");
 }
 
 function pancodeRepoAwarenessFragments(cwd: string): RenderedPromptFragment[] {
