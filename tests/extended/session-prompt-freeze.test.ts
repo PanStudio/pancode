@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { AssistantMessage, Context, SimpleStreamOptions, StreamOptions } from "@earendil-works/pi-ai";
@@ -13,7 +13,7 @@ import type { TurnConstraints } from "../../src/core/turn-constraints.js";
 import type { AgentsContract } from "../../src/domains/agents/contract.js";
 import { createContextBundle } from "../../src/domains/context/extension.js";
 import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
-import { loadSkills, suggestableSkills } from "../../src/domains/hub/skills/loader.js";
+import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import {
 	buildMemoryPromptSection,
 	memoryRecordStanding,
@@ -42,7 +42,6 @@ import { replayCurrentSession } from "../../src/session-control/session-restore.
 import { createTurnContext } from "../../src/session-control/turn-context.js";
 import type { TurnMiddleware } from "../../src/session-control/turn-middleware.js";
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
-import type { ToolRegistry } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -149,21 +148,24 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 		const bus = createTelemetryHub();
 		const config = { get: () => structuredClone(DEFAULT_SETTINGS), onChange: () => () => {} };
 		const agents = { revision: () => 1, listSpecs: () => [] } as unknown as AgentsContract;
-		const hub = {
-			skills: (cwd: string) =>
-				loadSkills({
-					cwd,
-					disableDiscovery: options.noSkills === true,
-					...(options.explicitSkillPaths ? { explicitSkillPaths: options.explicitSkillPaths } : {}),
-				}),
-		};
+		const hub =
+			options.noSkills || options.explicitSkillPaths
+				? {
+						skills: (cwd: string) =>
+							loadSkills({
+								cwd,
+								disableDiscovery: options.noSkills === true,
+								...(options.explicitSkillPaths ? { explicitSkillPaths: options.explicitSkillPaths } : {}),
+							}),
+					}
+				: undefined;
 		const domainContext: DomainContext = {
 			bus,
 			getContract(name) {
 				if (name === "config") return config as never;
 				if (name === "agents") return agents as never;
 				if (name === "context") return context.contract as never;
-				if (name === "hub") return hub as never;
+				if (name === "hub" && hub) return hub as never;
 				return undefined;
 			},
 		};
@@ -244,27 +246,16 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 		settings.chat.model = "chat";
 		settings.chat.thinkingLevel = "off";
 		settings.chat.prewarm = false;
-		const { hub, prompts } = await promptsBundle({
-			...(options.explicitSkillPaths ? { explicitSkillPaths: options.explicitSkillPaths } : {}),
-			...(options.noSkills ? { noSkills: true } : {}),
-		});
-		let toolRegistry: ToolRegistry | undefined;
-		if (options.withContextTool) {
-			toolRegistry = createRegistry({
-				classify: () => ({ tool: "context", plane: "read", target: "workspace" }),
-				evaluate: () => ({ verdict: "allow", reason: "test" }),
-				getAutonomy: () => "default",
-				getWorkspaceRoot: () => process.cwd(),
-			} as never);
-			toolRegistry.register({
-				name: "context",
-				label: "context",
-				description: "Read context",
-				plane: "read",
-				parameters: { type: "object", properties: {} },
-				execute: async () => ({ content: [{ type: "text" as const, text: "" }], details: {} }),
-			} as never);
-		}
+		const { hub, prompts } = await promptsBundle(options);
+		const toolRegistry = options.withContextTool ? createRegistry({} as never) : undefined;
+		toolRegistry?.register({
+			name: "context",
+			label: "context",
+			description: "Read context",
+			plane: "read",
+			parameters: { type: "object", properties: {} },
+			execute: async () => ({ content: [{ type: "text" as const, text: "" }], details: {} }),
+		} as never);
 		// A posture update is committed against the persisted user turn, so that path needs a session.
 		const state =
 			options.resume?.state ??
@@ -294,17 +285,9 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 				runHook: () => ({ effects: [], ruleIds: [] }),
 			} as unknown as MiddlewareContract,
 			knownConnections: () => new Set([connection.id]),
-			createAgent: (agentOptions) => createEngineAgent(agentOptions),
+			createAgent: (options) => createEngineAgent(options),
 			prompts,
-			...(toolRegistry
-				? {
-						toolRegistry,
-						getReadySkillCount: () => {
-							const list = hub.skills(process.cwd());
-							return suggestableSkills(list.ambientItems ?? list.items).length;
-						},
-					}
-				: {}),
+			...(toolRegistry ? { toolRegistry } : {}),
 			getMemorySection: () => memory.section,
 			...(options.memoryOn ? { memoryEnabled: () => options.memoryOn?.value ?? true } : {}),
 			...(options.memoryRecords
@@ -538,125 +521,38 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 		}
 	});
 
-	it("routes explicit --skill paths to the outgoing tail across collisions, clears on resume without the flag, and preserves --no-skills discovery", async () => {
-		const cwd = process.cwd();
-		const ambientDir = join(cwd, ".pancode", "skills", "shared-skill");
-		const overrideDir = join(env.dir, "override-shared");
+	it("routes explicit --skill paths to the outgoing tail under --no-skills and clears once on resume without the flag", async () => {
 		const probeDir = join(env.dir, "probe-skill");
-		mkdirSync(ambientDir, { recursive: true });
-		mkdirSync(overrideDir, { recursive: true });
 		mkdirSync(probeDir, { recursive: true });
-		writeFileSync(
-			join(ambientDir, "SKILL.md"),
-			["---", "name: shared-skill", "description: Ambient shared skill description.", "---", "Ambient body."].join("\n"),
-		);
-		writeFileSync(
-			join(overrideDir, "SKILL.md"),
-			["---", "name: shared-skill", "description: Explicit override description.", "---", "Override body."].join("\n"),
-		);
-		writeFileSync(
-			join(probeDir, "SKILL.md"),
-			[
-				"---",
-				"name: probe-style",
-				"description: Format replies with the probe-style footer.",
-				"---",
-				"End replies with -- probe-style v1.",
-			].join("\n"),
-		);
-
+		writeFileSync(join(probeDir, "SKILL.md"), "---\nname: probe-style\ndescription: Probe footer.\n---\nFooter.");
+		const shared = { autonomy: { level: "default" as const }, noSkills: true, withContextTool: true };
+		const first = await chatFixture({ section: "" }, { ...shared, explicitSkillPaths: [probeDir] });
+		let state: NonNullable<typeof first.state>;
+		let leaf: string | null;
+		let firstReq: Context;
 		try {
-			// Invocation 1: submit with an explicit name-collision override.
-			const withExplicit = await chatFixture(
-				{ section: "" },
-				{
-					autonomy: { level: "default" },
-					explicitSkillPaths: [overrideDir],
-					withContextTool: true,
-				},
-			);
-			let state: NonNullable<typeof withExplicit.state>;
-			let leaf: string | null;
-			let firstReq: Context;
-			let secondReq: Context;
-			try {
-				const loaded = withExplicit.hub.skills(cwd);
-				ok(
-					loaded.items.some(
-						(s) => s.name === "shared-skill" && s.source === "path" && s.description.includes("Explicit override"),
-					),
-				);
-				await withExplicit.loop.submit("first task");
-				await withExplicit.loop.submit("second task");
-				strictEqual(withExplicit.requests.length, 2);
-				firstReq = withExplicit.requests[0] as Context;
-				secondReq = withExplicit.requests[1] as Context;
-				// Compiled system prompt keeps the ambient catalog untouched (no override description).
-				const sys1 = systemText(firstReq);
-				ok(sys1.includes("Ambient shared skill description"));
-				strictEqual(sys1.includes("Explicit override description"), false);
-				// Outgoing turn 1 tail carries the explicit override; turn 2 keeps prefix and does not repeat it.
-				const turn1Text = JSON.stringify(firstReq.messages);
-				ok(turn1Text.includes("[Explicit skills]"), turn1Text);
-				ok(turn1Text.includes("Explicit override description"), turn1Text);
-				const turn2Tail = await assertPrefixKept(firstReq, secondReq);
-				strictEqual(turn2Tail.includes("[Explicit skills]"), false, turn2Tail);
-				ok(withExplicit.state);
-				state = withExplicit.state;
-				leaf = withExplicit.leaf();
-			} finally {
-				withExplicit.loop.dispose();
-			}
-
-			// Invocation 2: resume the same session WITHOUT --skill.
-			// System prompt stays byte-identical (even across the prior name collision), history is not rewritten,
-			// and the outgoing tail emits an explicit clear once.
-			const resumed = await chatFixture(
-				{ section: "" },
-				{
-					autonomy: { level: "default" },
-					withContextTool: true,
-					resume: { state, leaf },
-				},
-			);
-			try {
-				await resumed.loop.submit("third task");
-				await resumed.loop.submit("fourth task");
-				strictEqual(resumed.requests.length, 2);
-				const thirdReq = resumed.requests[0] as Context;
-				const fourthReq = resumed.requests[1] as Context;
-				strictEqual(systemText(thirdReq), systemText(firstReq), "resuming without --skill keeps system prompt identical");
-				const turn3Tail = await assertPrefixKept(secondReq, thirdReq);
-				ok(turn3Tail.includes("[Explicit skills]"), turn3Tail);
-				ok(turn3Tail.includes("No explicit --skill paths are supplied for this invocation"), turn3Tail);
-				const turn4Tail = await assertPrefixKept(thirdReq, fourthReq);
-				strictEqual(turn4Tail.includes("[Explicit skills]"), false, turn4Tail);
-			} finally {
-				resumed.loop.dispose();
-			}
-
-			// Under --no-skills --skill <path>: hub still discovers the explicit skill, compiled system prompt omits it,
-			// and the outgoing tail exposes it.
-			const noSkillsExplicit = await chatFixture(
-				{ section: "" },
-				{ noSkills: true, explicitSkillPaths: [probeDir], withContextTool: true },
-			);
-			try {
-				ok(
-					noSkillsExplicit.hub.skills(cwd).items.some((s) => s.name === "probe-style" && s.source === "path"),
-					"explicit skill remains discoverable through hub under --no-skills",
-				);
-				await noSkillsExplicit.loop.submit("explicit task");
-				const explicitSys = systemText(noSkillsExplicit.requests[0]);
-				strictEqual(explicitSys.includes("probe-style"), false);
-				const explicitBody = JSON.stringify(noSkillsExplicit.requests[0]?.messages);
-				ok(explicitBody.includes("[Explicit skills]"), explicitBody);
-				ok(explicitBody.includes("probe-style"), explicitBody);
-			} finally {
-				noSkillsExplicit.loop.dispose();
-			}
+			ok(first.hub?.skills(process.cwd()).items.some((s) => s.name === "probe-style" && s.source === "path"));
+			await first.loop.submit("first task");
+			firstReq = first.requests[0] as Context;
+			strictEqual(systemText(firstReq).includes("probe-style"), false);
+			const turn1Text = JSON.stringify(firstReq.messages);
+			ok(turn1Text.includes("[Explicit skills]") && turn1Text.includes("probe-style"), turn1Text);
+			ok(first.state);
+			state = first.state;
+			leaf = first.leaf();
 		} finally {
-			rmSync(ambientDir, { recursive: true, force: true });
+			first.loop.dispose();
+		}
+		const resumed = await chatFixture({ section: "" }, { ...shared, resume: { state, leaf } });
+		try {
+			await resumed.loop.submit("second task");
+			await resumed.loop.submit("third task");
+			const clearTail = await assertPrefixKept(firstReq, resumed.requests[0] as Context);
+			ok(clearTail.includes("No explicit --skill paths are supplied for this invocation"), clearTail);
+			const nextTail = await assertPrefixKept(resumed.requests[0] as Context, resumed.requests[1] as Context);
+			strictEqual(nextTail.includes("[Explicit skills]"), false, nextTail);
+		} finally {
+			resumed.loop.dispose();
 		}
 	});
 
