@@ -1014,15 +1014,11 @@ function walkPathReasons(
 				}
 			}
 			// `> $HOME/x`, `> ${OUT}`, and `tee {a,b}` land where the shell says.
-			if (isDynamicShellPath(target) && !target.startsWith("/dev/")) {
-				writeReasons.add(`write-path-unknown-base: ${target}`);
-			} else if (target.startsWith("~") || path.isAbsolute(target)) {
-				const decision = writePathClass(target);
-				if (decision.cls === "system_modify") writeReasons.add(decision.reason ?? `bash-write-target: ${target}`);
-			} else if (bases === null) {
+			const anchored = target.startsWith("~") || path.isAbsolute(target);
+			if ((isDynamicShellPath(target) && !target.startsWith("/dev/")) || (!anchored && bases === null)) {
 				writeReasons.add(`write-path-unknown-base: ${target}`);
 			} else {
-				for (const base of bases) {
+				for (const base of anchored ? [undefined] : (bases ?? [])) {
 					const decision = writePathClass(target, base);
 					if (decision.cls === "system_modify") writeReasons.add(decision.reason ?? `bash-write-target: ${target}`);
 				}
