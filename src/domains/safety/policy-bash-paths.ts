@@ -44,7 +44,7 @@ const SAFE_PRESENCE_RE = /^\s*grep\s+(?:-(?:q|sq|qs)\s+)('[^']*'|"[^"]*"|\S+)\s+
 function isSafePresenceCheck(command: string): boolean {
 	const match = SAFE_PRESENCE_RE.exec(command);
 	if (!match || match[1] === undefined) return false;
-	const pattern = stripQuotes(match[1]);
+	const pattern = match[1].replace(/^(['"])([\s\S]*)\1$/, "$2");
 	// The pattern must end at `=`: anything after it tests the value, and a
 	// sequence of such checks reads the secret one character at a time.
 	return /^\^[A-Za-z_][A-Za-z0-9_]*=$/.test(pattern);
@@ -73,15 +73,6 @@ function stripPresenceChecks(command: string): string | null {
 	}
 	if (!stripped) return null;
 	return rest.trim();
-}
-
-function stripQuotes(token: string): string {
-	if (token.length >= 2) {
-		const first = token[0];
-		const last = token[token.length - 1];
-		if ((first === '"' && last === '"') || (first === "'" && last === "'")) return token.slice(1, -1);
-	}
-	return token;
 }
 
 /**
@@ -137,20 +128,20 @@ export function bashPathTokenCandidates(
 			/^\s*node(?:[ \t]+(?:--import[ \t]+tsx|--input-type=(?:module|commonjs)))*[ \t]+(?:-e|--eval)[ \t]+$/u.test(
 				command.slice(segmentStart, scanned.start),
 			);
-		candidates.push({
+		const base: ReturnType<typeof bashPathTokenCandidates>[number] = {
 			token,
 			unquotedBrace,
 			...(nodeEval ? { nodeEval: true } : {}),
 			...(braceToken !== undefined ? { braceToken } : {}),
 			...(start !== undefined ? { start } : {}),
-		});
+		};
+		candidates.push(base);
 		const eq = token.indexOf("=");
 		if (eq > 0 && eq < token.length - 1) {
 			// Brace sentinels each replace one character, so the `=` offset is the same in both readings.
 			candidates.push({
+				...base,
 				token: token.slice(eq + 1),
-				unquotedBrace,
-				...(nodeEval ? { nodeEval: true } : {}),
 				...(braceToken !== undefined ? { braceToken: braceToken.slice(eq + 1) } : {}),
 				...(start !== undefined ? { start: start + eq + 1 } : {}),
 			});
@@ -308,32 +299,21 @@ export function pathPolicyTargets(
 	callCwd: string,
 ): Array<{ operation: PathPolicyOperation; path: string }> {
 	const args = call.args;
+	const readTargets = (target: string | null): Array<{ operation: PathPolicyOperation; path: string }> =>
+		target === null ? [] : readScopeSpellings(target, callCwd).map((spelling) => ({ operation: "read", path: spelling }));
 	switch (call.tool) {
 		case ToolNames.Read:
 		case ToolNames.Ls:
 		case ToolNames.Count:
 		case ToolNames.Grep:
-		case ToolNames.Find: {
-			const target = pathArg(args) ?? ".";
-			return readScopeSpellings(target, callCwd).map((spelling) => ({ operation: "read" as const, path: spelling }));
-		}
-		case ToolNames.Data: {
-			// data streams one named file; a zero-access path is refused here,
-			// before the reader opens it, under every spelling a read of the
-			// same path is checked against.
-			const target = pathArg(args);
-			return target === null
-				? []
-				: readScopeSpellings(target, callCwd).map((spelling) => ({ operation: "read" as const, path: spelling }));
-		}
-		case ToolNames.Store: {
-			// put reads its workspace source the way data reads its file, so a
-			// zero-access source is refused before the bytes are copied out.
-			const target = args?.op === "put" ? pathArg(args) : null;
-			return target === null
-				? []
-				: readScopeSpellings(target, callCwd).map((spelling) => ({ operation: "read" as const, path: spelling }));
-		}
+		case ToolNames.Find:
+			return readTargets(pathArg(args) ?? ".");
+		case ToolNames.Data:
+			// data streams one named file; check it under every spelling Read checks before opening it.
+			return readTargets(pathArg(args));
+		case ToolNames.Store:
+			// put reads its workspace source the way data reads its file.
+			return readTargets(args?.op === "put" ? pathArg(args) : null);
 		case ToolNames.Write:
 		case ToolNames.Edit: {
 			const target = pathArg(args);
