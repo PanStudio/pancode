@@ -201,7 +201,9 @@ export function scratchRootFindings(
 	return droppedScratchRoots(configured, workspaceRoot).map(({ root, reason }) => {
 		const fix = reason.startsWith("contains the workspace")
 			? "narrow safety.scratchRoots in user settings to a directory outside the workspace"
-			: "remove or replace it in safety.scratchRoots";
+			: reason.startsWith("cannot be checked because workspace")
+				? "verify the workspace path exists or review safety.scratchRoots in user settings"
+				: "remove or replace it in safety.scratchRoots";
 		return {
 			ok: true,
 			name: "safety.scratchRoots",
