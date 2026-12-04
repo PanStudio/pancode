@@ -35,6 +35,7 @@ import {
 	stripEchoedExactFacts,
 	summaryOutputBudget,
 	summaryOutputForRoom,
+	summaryOutputReserve,
 	TOOL_RESULT_MAX_CHARS,
 } from "../../session/index.js";
 import { buildLivePrefixUserText, COMPACTION_SYSTEM_PROMPT } from "../compaction-prompts.js";
@@ -59,7 +60,13 @@ import { compactNatively } from "./native.js";
 import { createFoldOffers } from "./offers.js";
 import { checkpointSkillContext } from "./skill-context.js";
 import { summarizePortable } from "./summaries.js";
-import { addCompactionUsage, buildUserMessage, runSummaryStream, SummaryStallError } from "./summary-stream.js";
+import {
+	addCompactionUsage,
+	buildUserMessage,
+	LivePrefixFailClosedError,
+	runSummaryStream,
+	SummaryStallError,
+} from "./summary-stream.js";
 import type { CompactEmptyReason, CompactInput, CompactResult, FoldScope, LivePrefixSummary } from "./types.js";
 
 /** Skeletons of the over-cap code reads in `entries`, parsed by context's tree-sitter, loaded only when a read qualifies. */
@@ -368,9 +375,14 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		const window = input.model.contextWindow;
 		// Under a cap the wire's clamp keeps its margin past the input too, and counts that input its own way (chars/3.5
 		// past the newest usage), so the fit takes the larger count (A4) and the output the request names is sent.
+		// Uncapped reasoning routes reserve the summary's own output reserve rather than the model's full output limit
+		// (matching the automatic trigger so 100K windows admit live-prefix compaction).
 		const margin = capped ? outputClampMargin(input.model.api) : 0;
 		const inputTokens = capped ? Math.max(port.inputTokens(tail), port.clampInputTokens(tail)) : port.inputTokens(tail);
-		const fits = !(window > 0) || inputTokens + (budget.maxTokens ?? budget.summaryRoom) + margin <= window;
+		const fitOutput = capped
+			? (budget.maxTokens ?? budget.summaryRoom)
+			: summaryOutputReserve(input.model, { summaryOnChatRoute: true, reserveTokens });
+		const fits = !(window > 0) || inputTokens + fitOutput + margin <= window;
 		if (observationTracing())
 			traceObservation("compaction-route", {
 				portable,
@@ -431,7 +443,9 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 			input.signal?.throwIfAborted();
 			// A stalled live call means the route is wedged: the portable request goes to the same route and would only
 			// spend a second stall window before failing the same way (f-r-summary-stall).
-			if (error instanceof SummaryStallError) {
+			// A fail-closed host-summary delta (missing RPC, -32602, or uncertain admission) must not fall through to
+			// portable compaction, which could bill an operator send or issue a duplicate summary model call.
+			if (error instanceof SummaryStallError || error instanceof LivePrefixFailClosedError) {
 				offersFailed();
 				throw error;
 			}

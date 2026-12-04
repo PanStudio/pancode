@@ -124,6 +124,8 @@ export class Step {
 		copilotSession?: CopilotSessionOrigin;
 		/** Tools whose Harmony channel marker the reply text carried and this step dropped (M-47). */
 		copilotDroppedToolMarkers?: string[];
+		/** Set when a strict host-summary delta failed after RPC refusal or uncertain admission (must not fall back). */
+		copilotHostDeltaFailClosed?: boolean;
 	};
 	/** The tools this step declared, so a channel marker in the reply text that names one is recognized (M-47). */
 	declaredTools: ReadonlySet<string> = new Set();
@@ -169,6 +171,8 @@ export class Step {
 	continuation: "delta" | "full" | null = null;
 	/** Which Copilot session this step's request went to: one it opened, a pooled spare, one it continued or resumed. */
 	session: CopilotSessionOrigin | null = null;
+	/** Set when a strict host-summary delta cannot safely fall back to portable (missing RPC, -32602, or uncertain send). */
+	hostDeltaFailClosed = false;
 	private toolUseTimer: ReturnType<typeof setTimeout> | undefined;
 	onFinish:
 		| ((outcome: { stop: "stop" | "toolUse" | "aborted" | "error"; toolCallIds: string[]; toolNames: string[] }) => void)
@@ -570,6 +574,7 @@ export class Step {
 			this.stream.push({ type: "done", reason: stop, message: this.message });
 		} else {
 			this.message.stopReason = stop;
+			if (this.hostDeltaFailClosed) this.message.copilotHostDeltaFailClosed = true;
 			this.message.errorMessage =
 				errorText ?? this.error ?? (stop === "aborted" ? "Request was aborted" : "GitHub Copilot run failed");
 			this.stream.push({ type: "error", reason: stop, error: this.message });

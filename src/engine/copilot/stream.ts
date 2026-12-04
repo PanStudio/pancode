@@ -50,6 +50,7 @@ import {
 	reasoningEffortFor,
 } from "./stream/open.js";
 import {
+	admitHostSummaryConversation,
 	conversations,
 	evictFor,
 	forgetStored,
@@ -83,6 +84,60 @@ const COPILOT_SDK_API = "copilot-sdk";
 /** JSON-RPC 2.0 InvalidParams (-32602): the runtime rejected request params before admitting the send. */
 function isRpcInvalidParams(error: unknown): boolean {
 	return typeof error === "object" && error !== null && (error as { code?: unknown }).code === -32602;
+}
+
+/** Single-pass transcript extraction shared by host-summary admission and `runStep`. */
+function parseCopilotTranscript(messages: TranscriptContext["messages"]) {
+	const policies = messages.filter((message) => isHostPolicyMessage(message as AgentMessage));
+	const policyIds = policies.map(
+		(message) => (message as AgentMessage & { pancode_policy: { id: string } }).pancode_policy.id,
+	);
+	const systemPrompt = getCurrentSystemPrompt(
+		messages.filter((message) => !isHostPolicyMessage(message as AgentMessage)),
+	);
+	const tools = getCurrentTools(messages);
+	const systemHash = hash(systemPrompt);
+	const toolsHash = toolsSignature(tools);
+	const core = messages.filter((message): message is CoreMessage => message.role !== "system");
+	const kept: CoreMessage[] = [];
+	const prints: string[] = [];
+	let lastPrint: string | null = null;
+	for (const message of core) {
+		lastPrint = fingerprint(message);
+		if (lastPrint !== null) {
+			kept.push(message);
+			prints.push(lastPrint);
+		}
+	}
+	return { policies, policyIds, systemPrompt, tools, systemHash, toolsHash, core, kept, prints, lastPrint };
+}
+
+/**
+ * True when an idle live Copilot conversation matches the exact transcript, model, effort, tier, tools, and sent
+ * host policies, so an in-prefix compaction host summary can target it without opening or reseeding a session.
+ */
+export function hasIdleCopilotConversation(input: {
+	key: string;
+	model: Model<Api>;
+	options: SimpleStreamOptions | undefined;
+	messages: TranscriptContext["messages"];
+}): boolean {
+	const parsed = parseCopilotTranscript(input.messages);
+	return (
+		admitHostSummaryConversation({
+			key: input.key,
+			modelId: input.model.id,
+			reasoningEffort: reasoningEffortFor(input.model, input.options),
+			contextTier: copilotContextTierFor(input.model),
+			systemHash: parsed.systemHash,
+			toolsHash: parsed.toolsHash,
+			policyIds: parsed.policyIds,
+			core: parsed.core,
+			kept: parsed.kept,
+			prints: parsed.prints,
+			expectTail: false,
+		}) !== null
+	);
 }
 
 /** Dispose every Copilot conversation bound to a PanCode session, settling its parked handlers. */
@@ -182,51 +237,77 @@ async function runStep(
 	// A host policy update (#423) is a posture change, not system text: the SDK fixes a session's system
 	// message at creation, so folding the update into it would discard the session and re-send the whole
 	// transcript. It is delivered as one host turn instead and the session is kept.
-	const policies = context.messages.filter((message) => isHostPolicyMessage(message as AgentMessage));
-	const systemPrompt = getCurrentSystemPrompt(
-		context.messages.filter((message) => !isHostPolicyMessage(message as AgentMessage)),
-	);
-	const tools = getCurrentTools(context.messages);
+	const {
+		policies,
+		policyIds: allPolicyIds,
+		systemPrompt,
+		tools,
+		systemHash,
+		toolsHash,
+		core,
+		kept,
+		prints,
+		lastPrint,
+	} = parseCopilotTranscript(context.messages);
 	step.declaredTools = new Set(tools.map((tool) => tool.name));
-	const systemHash = hash(systemPrompt);
 	const reasoningEffort = reasoningEffortFor(model, options as SimpleStreamOptions | undefined);
 	// This route states its effort at dispatch; the payload seam never infers one from a session request (FX-49).
 	claimWireEffort(step.message);
 	// An omitted effort on a reasoning model leaves the runtime's default, which may think: not off.
 	step.thinkingOff = !model.reasoning || reasoningEffort === "none";
 	const contextTier = copilotContextTierFor(model);
-	// Messages that are only per-call host framing carry no transcript identity; they still reach the model.
-	const core = context.messages.filter((message): message is CoreMessage => message.role !== "system");
-	const kept: CoreMessage[] = [];
-	const prints: string[] = [];
-	let lastPrint: string | null = null;
-	for (const message of core) {
-		lastPrint = fingerprint(message);
-		if (lastPrint !== null) {
-			kept.push(message);
-			prints.push(lastPrint);
-		}
-	}
 
-	const framed = core.length > 0 && lastPrint === null;
-	let { conversation } = plan(key, systemHash, kept, prints, framed);
-	// A run still waiting on calls this transcript has already answered was passed over above (its history no longer
-	// matches), so it can never take those results; it is closed instead of staying parked until eviction (CTX-4).
-	const settledCalls = new Set(core.flatMap((message) => (message.role === "toolResult" ? [message.toolCallId] : [])));
-	for (const stale of conversations.filter(
-		(open) =>
-			open !== conversation &&
-			open.key === key &&
-			!open.busy &&
-			open.state === "awaiting-tools" &&
-			open.systemHash === systemHash &&
-			open.pendingToolCallIds.length > 0 &&
-			open.pendingToolCallIds.every((id) => settledCalls.has(id)),
-	))
-		remove(stale, "PanCode's transcript moved past the calls this Copilot run waited on; its conversation was closed");
+	const billableOption = (options as { pancodeCopilotBillable?: unknown } | undefined)?.pancodeCopilotBillable;
+	const hostSummary = billableOption === "host-summary";
+	let conversation: Conversation | null = null;
+	let stored: ReturnType<typeof storedConversation> = null;
+	if (hostSummary) {
+		// Validate and reserve the exact idle host-summary delta before touching stale conversations, stored resume
+		// records (`storedConversation` deletes non-matching records), or opening any session.
+		const matched = admitHostSummaryConversation({
+			key,
+			modelId: model.id,
+			reasoningEffort,
+			contextTier,
+			systemHash,
+			toolsHash,
+			policyIds: allPolicyIds,
+			core,
+			kept,
+			prints,
+			expectTail: true,
+		});
+		if (!matched) {
+			step.finish("error", [], "Copilot host summary requires an idle live conversation with one summary message");
+			return;
+		}
+		if (typeof matched.session.rpc?.send !== "function") {
+			step.hostDeltaFailClosed = true;
+			step.finish("error", [], "Copilot host summary requires non-billable session.rpc.send");
+			return;
+		}
+		conversation = matched;
+	} else {
+		const framed = core.length > 0 && lastPrint === null;
+		({ conversation } = plan(key, systemHash, kept, prints, framed));
+		// A run still waiting on calls this transcript has already answered was passed over above (its history no longer
+		// matches), so it can never take those results; it is closed instead of staying parked until eviction (CTX-4).
+		const settledCalls = new Set(core.flatMap((message) => (message.role === "toolResult" ? [message.toolCallId] : [])));
+		for (const stale of conversations.filter(
+			(open) =>
+				open !== conversation &&
+				open.key === key &&
+				!open.busy &&
+				open.state === "awaiting-tools" &&
+				open.systemHash === systemHash &&
+				open.pendingToolCallIds.length > 0 &&
+				open.pendingToolCallIds.every((id) => settledCalls.has(id)),
+		))
+			remove(stale, "PanCode's transcript moved past the calls this Copilot run waited on; its conversation was closed");
+		// No open conversation fits: one an earlier process left for this PanCode session may (bt-10).
+		stored = conversation ? null : storedConversation(key, systemHash, kept, prints);
+	}
 	const reused = conversation !== null;
-	// No open conversation fits: one an earlier process left for this PanCode session may (bt-10).
-	const stored = conversation ? null : storedConversation(key, systemHash, kept, prints);
 	// Whether the session already holds the transcript up to `fresh`, so only what follows is sent. A pooled spare
 	// holds nothing: it is reused, but everything goes.
 	let continued = reused && (conversation?.synced.length ?? 0) > 0;
@@ -300,6 +381,7 @@ async function runStep(
 		}
 		const active = conversation;
 		active.busy = true;
+		if (hostSummary) active.rejectToolCalls = true;
 		active.keepalive?.abort();
 		// A side call that seeded its session (a new one or a spare) leaves a spare for the next one (PV-2).
 		if (key === "default" && !continued)
@@ -315,6 +397,23 @@ async function runStep(
 		const declared = new Set(tools.map((tool) => tool.name));
 		step.onFinish = ({ stop, toolCallIds, toolNames }) => {
 			active.busy = false;
+			if (hostSummary) {
+				if (stop === "stop") {
+					active.rejectToolCalls = false;
+					active.synced = [...prints, "a:"];
+					active.state = "idle";
+					active.pendingToolCallIds = [];
+				} else {
+					// A host summary never parks a main run awaiting tools; close the conversation on toolUse, error, or abort.
+					remove(
+						active,
+						stop === "toolUse"
+							? "Copilot host summary invoked a tool; its conversation was closed"
+							: "The Copilot host summary ended without a result; its conversation was closed",
+					);
+				}
+				return;
+			}
 			if (stop === "toolUse" && toolNames.some((name) => !declared.has(name))) {
 				// Copilot answers a call to a tool it was never given ("does not exist") and its run goes on without
 				// PanCode, while PanCode's loop may still run that name (a gateway capability called directly). The two
@@ -338,6 +437,7 @@ async function runStep(
 			// Aborted between planning and binding: the reused session stays as it was.
 			active.activeStep = null;
 			active.busy = false;
+			if (hostSummary) active.rejectToolCalls = false;
 			return;
 		}
 		unpersist(active);
@@ -367,7 +467,6 @@ async function runStep(
 				return [`<host-policy authority="pancode">\n${text}\n</host-policy>`];
 			})
 			.join("\n\n");
-		const toolsHash = toolsSignature(tools);
 		if (reused && active.toolsHash !== toolsHash) {
 			if (!(await request({ request: "setTools", tools }))) return;
 			await active.session.setTools(declareTools(() => active, tools));
@@ -435,21 +534,27 @@ async function runStep(
 				prompt: [policyText, seed.prompt].filter((text) => text.length > 0).join("\n\n"),
 				...(seed.images.length > 0 ? { attachments: blobAttachments(seed.images) } : {}),
 			};
-			const nonBillable =
-				!continued && (options as { pancodeCopilotBillable?: boolean } | undefined)?.pancodeCopilotBillable === false;
+			const nonBillable = hostSummary || (!continued && billableOption === false);
 			const rpc = nonBillable && typeof active.session.rpc?.send === "function" ? active.session.rpc : null;
 			let sent = false;
 			if (rpc !== null) {
 				if (!(await request({ request: "send", ...send, billable: false })) || step.isFinished) return;
+				// Once a host-summary RPC is attempted, any rejection (-32602 included) or stream failure fails closed.
+				if (hostSummary) step.hostDeltaFailClosed = true;
 				try {
 					await rpc.send({ ...send, billable: false });
 					sent = true;
 				} catch (error) {
-					// Fail open only on a pre-admission schema rejection (-32602); any ambiguous failure must not resend.
-					if (step.isFinished || !isRpcInvalidParams(error)) throw error;
+					// Host summaries fail closed without falling back to an operator-billable send; fresh non-billable
+					// calls fail open only on pre-admission -32602. Ambiguous failures never double-send.
+					if (hostSummary || step.isFinished || !isRpcInvalidParams(error)) throw error;
 				}
 			}
 			if (!sent) {
+				if (hostSummary) {
+					step.hostDeltaFailClosed = true;
+					throw new Error("Copilot host summary cannot fall back to a billable send");
+				}
 				if (!(await request({ request: "send", ...send })) || step.isFinished) return;
 				await active.session.send(send);
 			}

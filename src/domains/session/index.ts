@@ -31,7 +31,12 @@ export {
 	stripEchoedExactFacts,
 } from "./compaction/exact-facts.js";
 export { noteSummaryUsage } from "./compaction/reasoning-share.js";
-export { summaryOutputBudget, summaryOutputForRoom, summaryRoomTokens } from "./compaction/summary-output.js";
+export {
+	summaryOutputBudget,
+	summaryOutputForRoom,
+	summaryOutputReserve,
+	summaryRoomTokens,
+} from "./compaction/summary-output.js";
 export { readCompactionSystemPrompt } from "./compaction/system-prompt.js";
 export {
 	type ContinuityNoteCost,

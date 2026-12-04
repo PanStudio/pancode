@@ -50,6 +50,13 @@ export function effectiveCacheRetention(
 	return scope === "main" ? metadata?.mainThreadCacheRetention : undefined;
 }
 
+/** Non-billable send intent for Copilot SDK: `false` (best-effort fresh side call) or `"host-summary"` (strict fail-closed idle delta). */
+export type CopilotBillableOption = false | "host-summary";
+
+function isValidCopilotBillableOption(value: unknown): value is CopilotBillableOption {
+	return value === false || value === "host-summary";
+}
+
 /** Process-owned opt-in reaches every native engine call, including prewarm and workers. */
 export function instrumentProviderCall<T extends StreamOptions>(
 	model: Model<Api>,
@@ -65,12 +72,10 @@ export function instrumentProviderCall<T extends StreamOptions>(
 	if (effective !== undefined) {
 		const { pancodePinnedPrefix, pancodeCopilotBillable, ...rest } = effective as T & {
 			pancodePinnedPrefix?: PinnedPromptPrefix;
-			pancodeCopilotBillable?: boolean;
+			pancodeCopilotBillable?: unknown;
 		};
-		const providerOptions =
-			model.api === "copilot-sdk" && pancodeCopilotBillable === false
-				? { ...rest, pancodeCopilotBillable: false as const }
-				: rest;
+		const keepBillable = model.api === "copilot-sdk" && isValidCopilotBillableOption(pancodeCopilotBillable);
+		const providerOptions = keepBillable ? { ...rest, pancodeCopilotBillable } : rest;
 		if (pancodePinnedPrefix !== undefined) {
 			// PanCode's compiler metadata never reaches Pi or a provider option surface (#423). PanCode's own Copilot adapter
 			// builds the session's system message itself, so a main call hands it the boundary (row 335).
@@ -101,10 +106,7 @@ export function instrumentProviderCall<T extends StreamOptions>(
 					},
 				} as T;
 			}
-		} else if (
-			"pancodeCopilotBillable" in effective &&
-			(model.api !== "copilot-sdk" || pancodeCopilotBillable !== false)
-		) {
+		} else if ("pancodeCopilotBillable" in effective && !keepBillable) {
 			effective = providerOptions as T;
 		}
 	}

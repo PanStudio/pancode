@@ -17,9 +17,9 @@ import {
 	sweepCopilotConversationRecords,
 	writeCopilotConversationRecord,
 } from "../session-fs.js";
-import type { Conversation } from "./conversation.js";
+import type { ContextTier, Conversation } from "./conversation.js";
 import { openConversation, type openConversationHeld } from "./open.js";
-import { type CoreMessage, hash, toolsSignature } from "./transcript.js";
+import { type CoreMessage, hash, imagesOf, textOf, toolsSignature } from "./transcript.js";
 
 const MAX_CONVERSATIONS_PER_KEY = 4;
 const MAX_CONVERSATIONS = 16;
@@ -233,6 +233,63 @@ export function plan(
 			? first?.role === "toolResult" && fresh.every((message) => message.role !== "assistant")
 			: fresh.every((message) => message.role === "user");
 	return { conversation: valid ? best : null };
+}
+
+export interface HostSummaryAdmissionInput {
+	key: string;
+	modelId: string;
+	reasoningEffort: string | undefined;
+	contextTier: ContextTier;
+	systemHash: string;
+	toolsHash: string;
+	policyIds: ReadonlyArray<string>;
+	core: ReadonlyArray<CoreMessage>;
+	kept: ReadonlyArray<CoreMessage>;
+	prints: ReadonlyArray<string>;
+	/** True at send time (expects strictly one trailing host summary user message); false when preparing the prefix. */
+	expectTail: boolean;
+}
+
+/**
+ * Find the idle live Copilot conversation that strictly matches a host-owned compaction summary request.
+ * Checks transcript prefix, model/effort/tier/tools parity, zero unseen host policies, and (at send time)
+ * that the fresh slice is strictly the single text-only host summary user message after an assistant turn.
+ */
+export function admitHostSummaryConversation(input: HostSummaryAdmissionInput): Conversation | null {
+	if (input.key.length === 0 || input.key === "default") return null;
+	const expectedSynced = input.expectTail ? input.prints.length - 1 : input.prints.length;
+	if (expectedSynced <= 0) return null;
+	const lastSynced = input.kept[expectedSynced - 1];
+	if (lastSynced?.role !== "assistant") return null;
+	const lastSyncedIndex = input.core.indexOf(lastSynced);
+	if (lastSyncedIndex < 0) return null;
+	const fresh = input.core.slice(lastSyncedIndex + 1);
+	if (input.expectTail) {
+		if (fresh.length !== 1) return null;
+		const summary = fresh[0];
+		if (summary?.role !== "user") return null;
+		if (imagesOf(summary.content).length > 0 || textOf(summary.content).trim().length === 0) return null;
+	} else if (fresh.length !== 0) {
+		return null;
+	}
+	return (
+		conversations.find(
+			(open) =>
+				open.key === input.key &&
+				!open.busy &&
+				!open.disposed &&
+				open.state === "idle" &&
+				open.pendingToolCallIds.length === 0 &&
+				open.model === input.modelId &&
+				open.reasoningEffort === input.reasoningEffort &&
+				open.contextTier === input.contextTier &&
+				open.systemHash === input.systemHash &&
+				open.toolsHash === input.toolsHash &&
+				open.synced.length === expectedSynced &&
+				open.synced.every((print, index) => input.prints[index] === print) &&
+				input.policyIds.every((id) => open.policiesSent.has(id)),
+		) ?? null
+	);
 }
 
 let runtimeGoneHandlerInstalled = false;

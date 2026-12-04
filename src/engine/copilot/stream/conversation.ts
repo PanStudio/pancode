@@ -55,6 +55,8 @@ export class Conversation {
 	/** Host policy updates this session has been sent, by id; each is delivered once as a host turn. */
 	readonly policiesSent = new Set<string>();
 	busy = false;
+	/** True while a host-owned compaction summary runs on this conversation; any tool invocation rejects immediately. */
+	rejectToolCalls = false;
 	keepalive: AbortController | undefined;
 	disposed = false;
 	/** A record names this session as its PanCode session's resumable conversation, so closing it keeps its records. */
@@ -180,6 +182,9 @@ export class Conversation {
 
 	/** The SDK handler for one of PanCode's tools: wait for PanCode's own result for this call. */
 	park(toolCallId: string, signal: AbortSignal | undefined): Promise<ToolResultObject> {
+		if (this.rejectToolCalls) {
+			return Promise.reject(new Error("Tools are disabled during a host compaction summary"));
+		}
 		const ready = this.delivered.get(toolCallId);
 		if (ready) {
 			this.delivered.delete(toolCallId);

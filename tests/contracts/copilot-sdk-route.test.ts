@@ -34,6 +34,7 @@ import { classifyFailure } from "../../src/domains/dispatch/failure-classificati
 import { prepareWorkerModelListing } from "../../src/domains/dispatch/worker-model-metadata.js";
 import type { WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { createBackgroundMemoryModelClient } from "../../src/domains/memory/background-route.js";
+import { compact } from "../../src/domains/memory/compaction/compact.js";
 import { prepareListedModelCapabilities } from "../../src/domains/providers/background-model-metadata.js";
 import {
 	readConnectionModelSnapshot,
@@ -52,6 +53,7 @@ import type { ProbeContext } from "../../src/domains/providers/types/runtime-des
 import { quotaDenial } from "../../src/domains/quota/pool-reading.js";
 import { copilotStreamReading, type QuotaReading } from "../../src/domains/quota/reading.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
+import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { isRetryableErrorMessage } from "../../src/domains/session/retry.js";
 import { callSettlementFromMessage, reportedModelFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
@@ -70,11 +72,13 @@ import { normalizeContext } from "../../src/engine/context.js";
 import {
 	copilotSessionFsConfig,
 	createCopilotSessionFs,
+	readCopilotConversationRecord,
 	removeCopilotSessionRecords,
 	removeCopilotSessionRecordsSync,
 } from "../../src/engine/copilot/session-fs.js";
 import { disposeCopilotConversations } from "../../src/engine/copilot/stream.js";
 import { getEngineEnvApiKey } from "../../src/engine/env-api-keys.js";
+import { type MainRequestRecord, prepareInPrefixSummary } from "../../src/engine/in-prefix-summary.js";
 import { MUTATION_HOLD_MESSAGE } from "../../src/engine/mutation-hold.js";
 import { getEngineOAuthProvider } from "../../src/engine/oauth.js";
 import { instrumentProviderCall } from "../../src/engine/provider-diagnostics.js";
@@ -227,7 +231,7 @@ class FakeSession {
 			this.emit("session.idle", {});
 			return;
 		}
-		if (prompt.includes("park forever")) { await this.callTool("call_parked"); return; }
+		if (prompt.includes("park forever") && this.tools.size > 0) { await this.callTool("call_parked"); return; }
 		if (prompt.includes("op:quota")) {
 			// As the runtime does: account quota rides the stream, during the step and after it went idle.
 			const at = (minutes) => new Date(Date.parse("2026-01-01T00:00:00.000Z") + minutes * 60_000).toISOString();
@@ -487,8 +491,9 @@ class FakeSession {
 			// Omits the cache counts: the uncached input and both cache counts are unknown, not zero.
 			this.usage({ model: "fake-model", inputTokens: 20, outputTokens: 2, cost: 1, copilotUsage: { totalNanoAiu: 100 } });
 		}
-		this.emit("assistant.message_delta", { messageId: "a1", deltaContent: "hello" });
-		this.emit("assistant.message", { messageId: "a1", content: "hello" });
+		const reply = typeof state.replyText === "string" ? state.replyText : "hello";
+		this.emit("assistant.message_delta", { messageId: "a1", deltaContent: reply });
+		this.emit("assistant.message", { messageId: "a1", content: reply });
 		this.emit("session.idle", {});
 	}
 }
@@ -586,6 +591,7 @@ interface FakeSession {
 	aborted?: boolean;
 	switches?: Array<Record<string, unknown>>;
 	tools: Map<string, unknown>;
+	rpc?: { send?: unknown };
 }
 interface FakeState {
 	models: Array<Record<string, unknown>>;
@@ -603,6 +609,7 @@ interface FakeState {
 	}>;
 	rpcSends?: Array<{ sessionId: string; prompt: string; billable?: boolean }>;
 	rpcSendError?: Error | null;
+	replyText?: string | null;
 	rejected: string[];
 	auth: { isAuthenticated: boolean; login?: string; host?: string };
 	instances: unknown[];
@@ -1740,17 +1747,249 @@ test("pancodeCopilotBillable false rides session.rpc.send only on a fresh sessio
 	}
 });
 
-test("pancodeCopilotBillable reaches only the copilot-sdk route, and only as false", () => {
+test("copilot-sdk in-prefix compaction fits a 100K reasoning window, validates send-time delta, and fails closed at compact() boundary", async () => {
+	const sys = "System prompt for compaction.";
+	const validCheckpoint = [
+		"## Goal",
+		"Ship 7b.",
+		"## Constraints & Preferences",
+		"- Keep prompt cache warm.",
+		"## Progress",
+		"### Done",
+		"- Turn one completed.",
+		"### In Progress",
+		"- Compaction.",
+		"### Blocked",
+		"- None.",
+		"## Key Decisions",
+		"- Use host summary delta.",
+		"## Next Steps",
+		"- Continue.",
+		"## Critical Context",
+		"- Ready.",
+	].join("\n");
+	const pricedModel = {
+		...model,
+		contextWindow: 100_000,
+		maxTokens: 64_000,
+		reasoning: true,
+		copilotListingBilling: {
+			priceUnit: "ai_credits" as const,
+			tokenPrices: { batchSize: 1_000_000, inputPrice: 10, cacheReadPrice: 1, cacheWritePrice: 12.5, outputPrice: 30 },
+		},
+	};
+	const bigHistory = "x".repeat(40_000);
+	const entries: SessionEntry[] = Array.from({ length: 6 }, (_, i) => ({
+		turnId: `t${i + 1}`,
+		parentTurnId: i === 0 ? null : `t${i}`,
+		timestamp: `2026-12-04T00:00:0${i}.000Z`,
+		kind: "message",
+		role: i % 2 === 0 ? "user" : "assistant",
+		payload: { text: i < 4 ? bigHistory : `recent turn ${i} `.repeat(40) },
+	}));
+	const readTool = {
+		name: "read",
+		description: "Read a file",
+		parameters: { type: "object", properties: { path: { type: "string" } } },
+	};
+	const sids: string[] = [];
+	const setup = async (sid: string, withTools = false) => {
+		sids.push(sid);
+		const firstMsg = user("turn one");
+		const ctx = normalizeContext({
+			systemPrompt: sys,
+			...(withTools ? { tools: [readTool] } : {}),
+			messages: [firstMsg],
+		});
+		const firstReply = await engineMainStreamSimple(pricedModel, ctx, { sessionId: sid }).result();
+		strictEqual(firstReply.stopReason, "stop");
+		const liveSession = fake().sessions.at(-1);
+		ok(liveSession);
+		const last: MainRequestRecord = {
+			request: { model: pricedModel, context: ctx, options: { sessionId: sid } },
+			sentAt: 1_000,
+			promptTokens: 43_546,
+			cachedTokens: 0,
+		};
+		const makeAgent = (messages: Context["messages"]) =>
+			({
+				state: { model: pricedModel, messages: [...ctx.messages.filter((m) => m.role === "system"), ...messages] },
+				convertToLlm: async (msgs: Context["messages"]) => msgs,
+			}) as unknown as Parameters<typeof prepareInPrefixSummary>[0];
+		const livePrefix = async () => {
+			const prepared = await prepareInPrefixSummary(
+				makeAgent([firstMsg, firstReply]),
+				last,
+				{ free: false },
+				undefined,
+				2_000,
+			);
+			return typeof prepared === "string" ? null : prepared;
+		};
+		return { firstMsg, firstReply, liveSession, last, makeAgent, livePrefix };
+	};
+
+	try {
+		// Unknown SDK pricing refuses without applying a speculative discount.
+		const unpriced = await setup("in-prefix-pricing");
+		strictEqual(
+			await prepareInPrefixSummary(
+				{
+					state: {
+						model,
+						messages: [{ role: "system", content: sys, timestamp: 0 }, unpriced.firstMsg, unpriced.firstReply],
+					},
+					convertToLlm: async (msgs: Context["messages"]) => msgs,
+				} as unknown as Parameters<typeof prepareInPrefixSummary>[0],
+				{ ...unpriced.last, request: { ...unpriced.last.request, model } },
+				{ free: false },
+				undefined,
+				2_000,
+			),
+			"pricing-unknown",
+		);
+		// Pending operator turn at tail is refused before any send.
+		strictEqual(
+			await prepareInPrefixSummary(
+				unpriced.makeAgent([unpriced.firstMsg, unpriced.firstReply, user("pending")]),
+				unpriced.last,
+				{ free: false },
+				undefined,
+				2_000,
+			),
+			"prefix-moved",
+		);
+		// Missing explicit copilotHostSummary fails closed before any send.
+		const admitted = await unpriced.livePrefix();
+		ok(admitted !== null);
+		const s0 = fake().sessions.length;
+		const r0 = (fake().rpcSends ?? []).length;
+		const b0 = (fake().sends ?? []).length;
+		const missingOptIn = await admitted.stream("Summarize now.", { maxTokens: 512 }).result();
+		strictEqual(missingOptIn.stopReason, "error");
+		strictEqual(fake().sessions.length, s0);
+		strictEqual((fake().rpcSends ?? []).length, r0);
+		strictEqual((fake().sends ?? []).length, b0);
+
+		// Unseen host policy message is refused at send time without sending or opening a session.
+		const policyReply = await engineMainStreamSimple(
+			pricedModel,
+			normalizeContext({
+				systemPrompt: sys,
+				messages: [
+					unpriced.firstMsg,
+					unpriced.firstReply,
+					createHostPolicyMessage("p-unseen", "new policy", 1) as unknown as Context["messages"][number],
+					user("Summarize now."),
+				],
+			}),
+			{ sessionId: "in-prefix-pricing", pancodeCopilotBillable: "host-summary" } as SimpleStreamOptions,
+		).result();
+		strictEqual(policyReply.stopReason, "error");
+		strictEqual(fake().sessions.length, s0);
+		strictEqual((fake().rpcSends ?? []).length, r0);
+		strictEqual((fake().sends ?? []).length, b0);
+
+		// Pre-send state drift (conversation disposed) never deletes an existing stored resume record.
+		ok(readCopilotConversationRecord("in-prefix-pricing") !== null);
+		disposeCopilotConversations("in-prefix-pricing");
+		const driftReply = await admitted
+			.stream("Summarize after dispose.", { maxTokens: 512, copilotHostSummary: true })
+			.result();
+		strictEqual(driftReply.stopReason, "error");
+		ok(
+			readCopilotConversationRecord("in-prefix-pricing") !== null,
+			"host-summary pre-send refusal preserves resume record",
+		);
+
+		// Happy path at compact() boundary on a 100K reasoning window (43,546 prompt + 64K model.maxTokens):
+		// live-prefix fit uses summaryOutputReserve, sends one non-billable rpc.send on the live session, zero session.send.
+		fake().replyText = validCheckpoint;
+		const okCase = await setup("in-prefix-ok");
+		const sessionsOk = fake().sessions.length;
+		const rpcOk = (fake().rpcSends ?? []).length;
+		const sendsOk = (fake().sends ?? []).length;
+		const compacted = await compact({
+			entries,
+			model: pricedModel,
+			keepRecentTokens: 100,
+			livePrefix: okCase.livePrefix,
+		});
+		match(compacted.summary, /Ship 7b\./);
+		strictEqual(fake().sessions.length, sessionsOk, "reused the live idle Copilot SDK session");
+		const sentOk = (fake().rpcSends ?? []).slice(rpcOk);
+		strictEqual(sentOk.length, 1);
+		strictEqual(sentOk[0]?.sessionId, okCase.liveSession.sessionId);
+		strictEqual(sentOk[0]?.billable, false);
+		strictEqual((fake().sends ?? []).length, sendsOk, "no operator-billable session.send");
+
+		// compact() boundary fail-closed cases: missing rpc.send, -32602, and ambiguous -32603.
+		// None may fall through to portable compaction, open a new session, send a billable session.send, or duplicate rpc.send.
+		for (const scenario of ["missing-rpc", "invalid-params", "ambiguous"] as const) {
+			const c = await setup(`in-prefix-${scenario}`);
+			const sessionsBefore = fake().sessions.length;
+			const rpcBefore = (fake().rpcSends ?? []).length;
+			const sendsBefore = (fake().sends ?? []).length;
+			if (scenario === "missing-rpc") {
+				if (c.liveSession.rpc) c.liveSession.rpc.send = undefined;
+			} else if (scenario === "invalid-params") {
+				fake().rpcSendError = Object.assign(new Error("rejected -32602"), { code: -32602 });
+			} else {
+				fake().rpcSendError = Object.assign(new Error("rejected -32603"), { code: -32603 });
+			}
+			await rejects(
+				compact({ entries, model: pricedModel, keepRecentTokens: 100, livePrefix: c.livePrefix }),
+				scenario === "missing-rpc" ? /rpc\.send/ : /rejected/,
+				scenario,
+			);
+			strictEqual(fake().sessions.length, sessionsBefore, `${scenario}: no portable session opened`);
+			strictEqual(
+				(fake().rpcSends ?? []).length,
+				rpcBefore + (scenario === "missing-rpc" ? 0 : 1),
+				`${scenario}: no duplicate rpc.send`,
+			);
+			strictEqual((fake().sends ?? []).length, sendsBefore, `${scenario}: no billed session.send`);
+		}
+
+		// A summary tool call rejects the SDK handler immediately without parking a main run and falls back to portable.
+		const toolCase = await setup("in-prefix-tool", true);
+		const rejectedBefore = fake().rejected.length;
+		const sendsBeforeTool = (fake().sends ?? []).length;
+		const toolCompacted = await compact({
+			entries,
+			model: pricedModel,
+			keepRecentTokens: 100,
+			instructions: "park forever",
+			livePrefix: toolCase.livePrefix,
+		});
+		match(toolCompacted.summary, /Ship 7b\./);
+		ok(
+			fake()
+				.rejected.slice(rejectedBefore)
+				.some((msg) => msg.includes("Tools are disabled during a host compaction summary")),
+			"summary tool handler rejected without parking",
+		);
+		ok(fake().disconnected.includes(toolCase.liveSession.sessionId), "live session closed instead of awaiting-tools");
+		strictEqual((fake().sends ?? []).length, sendsBeforeTool, "portable fallback stayed non-billable");
+	} finally {
+		fake().rpcSendError = null;
+		fake().replyText = null;
+		for (const sid of sids) disposeCopilotConversations(sid);
+	}
+});
+
+test("pancodeCopilotBillable reaches only the copilot-sdk route, and only as false or host-summary", () => {
 	const other = { ...model, api: "openai-completions" } as unknown as Model<Api>;
 	for (const target of [other, model])
 		for (const pinned of [{}, { pancodePinnedPrefix: { chars: 1, hash: "0".repeat(64) } }])
-			for (const billable of [false, true, undefined]) {
+			for (const billable of [false, "host-summary", true, undefined]) {
 				const seen: Record<string, unknown> = {};
 				const options: Record<string, unknown> = { sessionId: "s", ...pinned, pancodeCopilotBillable: billable };
 				instrumentProviderCall(target, options as SimpleStreamOptions, (e) => void Object.assign(seen, e) as never);
-				const label = `${target.api} ${"pancodePinnedPrefix" in pinned ? "pinned" : "unpinned"} ${billable}`;
+				const label = `${target.api} ${"pancodePinnedPrefix" in pinned ? "pinned" : "unpinned"} ${String(billable)}`;
 				const handed = "pancodeCopilotBillable" in seen ? seen.pancodeCopilotBillable : "stripped";
-				strictEqual(handed, target === model && billable === false ? false : "stripped", label);
+				const allowed = billable === false || billable === "host-summary";
+				strictEqual(handed, target === model && allowed ? billable : "stripped", label);
 			}
 });
 

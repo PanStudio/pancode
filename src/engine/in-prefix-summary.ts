@@ -21,13 +21,24 @@
  * tokens on a slot cache) so the caller can weigh it against the portable request.
  */
 
-import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import {
+	type Api,
+	type AssistantMessageEventStream,
+	type Context,
+	createAssistantMessageEventStream,
+	type Model,
+	type SimpleStreamOptions,
+} from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { engineMainStreamSimple } from "./api-registry.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
 import { type CacheKeepaliveRequest, cacheLifetimeMs } from "./cache-keepalive.js";
 import { normalizeContext } from "./context.js";
-import type { EngineAgent } from "./types.js";
+import { type CopilotListingBilling, cachedCopilotModelBilling } from "./copilot/client.js";
+import { copilotContextTierFor } from "./copilot/stream/open.js";
+import { hasIdleCopilotConversation } from "./copilot/stream.js";
+import type { CopilotBillableOption } from "./provider-diagnostics.js";
+import { type EngineAgent, zeroUsage } from "./types.js";
 
 /** Anthropic's documented price multipliers on base input, used when the catalog row carries no cache prices. */
 const ANTHROPIC_CACHE_READ_WEIGHT = 0.1;
@@ -59,6 +70,7 @@ type InPrefixRefusal =
 	| "prompt-unknown"
 	| "expired"
 	| "lifetime-unknown"
+	| "pricing-unknown"
 	| "no-cache-reuse"
 	| "tool-choice"
 	| "pending-tools"
@@ -75,7 +87,7 @@ interface InPrefixSummary {
 	clampInputTokens(tail: string): number;
 	stream(
 		tail: string,
-		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch },
+		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch; copilotHostSummary?: true },
 	): AssistantMessageEventStream;
 }
 
@@ -90,7 +102,42 @@ interface PrefixPricing {
 	slack: number;
 }
 
-function hostedPricing(model: Model<Api>): PrefixPricing {
+function hostedPricing(model: Model<Api>, promptTokens: number): PrefixPricing | null {
+	if (model.api === "copilot-sdk") {
+		const billing =
+			(model as Model<Api> & { copilotListingBilling?: CopilotListingBilling }).copilotListingBilling ??
+			cachedCopilotModelBilling(model.id);
+		const prices = billing?.tokenPrices;
+		if (prices !== undefined) {
+			let tier = prices;
+			if (copilotContextTierFor(model) === "long_context" && prices.longContext !== undefined) {
+				const cutoff = prices.maxPromptTokens ?? prices.contextMax;
+				if (typeof cutoff !== "number" || !Number.isFinite(cutoff) || cutoff <= 0) return null;
+				if (!(promptTokens <= cutoff)) tier = prices.longContext;
+			}
+			const input = tier.inputPrice;
+			const cacheRead = tier.cacheReadPrice ?? tier.cachePrice;
+			const cacheWrite = tier.cacheWritePrice;
+			if (
+				typeof input === "number" &&
+				Number.isFinite(input) &&
+				input > 0 &&
+				typeof cacheRead === "number" &&
+				Number.isFinite(cacheRead) &&
+				cacheRead >= 0
+			) {
+				const write =
+					typeof cacheWrite === "number" && Number.isFinite(cacheWrite) && cacheWrite > 0 ? cacheWrite / input : 1;
+				return { read: cacheRead / input, write, slack: 0 };
+			}
+		}
+		if (model.cost.input > 0 && model.cost.cacheRead > 0) {
+			const write = model.cost.cacheWrite > 0 ? model.cost.cacheWrite / model.cost.input : 1;
+			return { read: model.cost.cacheRead / model.cost.input, write, slack: 0 };
+		}
+		// Never apply a speculative cache discount when Copilot SDK pricing is unknown.
+		return null;
+	}
 	const anthropic = model.api === "anthropic-messages";
 	const { input, cacheRead, cacheWrite } = model.cost;
 	if (input > 0 && cacheRead > 0) {
@@ -111,12 +158,13 @@ interface InPrefixRoute {
 	free: boolean;
 }
 
-/** Routes whose request is the whole transcript re-sent, so an appended message extends the cached prefix. */
+/** Routes whose live prefix can serve an appended summary (full-transcript APIs plus idle Copilot SDK sessions). */
 const PREFIX_APIS: ReadonlySet<string> = new Set([
 	"anthropic-messages",
 	"openai-responses",
 	"openai-codex-responses",
 	"openai-completions",
+	"copilot-sdk",
 ]);
 
 /**
@@ -136,6 +184,7 @@ export function inPrefixRequestRefusal(
 	const lifetime = cacheLifetimeMs(last.request.model, last.request.options);
 	if (lifetime !== undefined) {
 		if (now - last.sentAt > lifetime - EXPIRY_MARGIN_MS) return "expired";
+		if (hostedPricing(last.request.model, last.promptTokens) === null) return "pricing-unknown";
 	} else {
 		// Without a declared lifetime only a route known to bill nothing is read as a slot cache; any other route
 		// (priced, or an unpriced gateway in front of an unknown backend) may have dropped the entry and bill the miss.
@@ -163,10 +212,12 @@ export async function prepareInPrefixSummary(
 	const model = agent.state.model;
 	const refusal = inPrefixRequestRefusal(model, last, route, now);
 	if (refusal !== null || !last || last.promptTokens === null) return refusal ?? "no-request";
-	const pricing: PrefixPricing =
+	const hosted =
 		cacheLifetimeMs(last.request.model, last.request.options) !== undefined
-			? hostedPricing(last.request.model)
+			? hostedPricing(last.request.model, last.promptTokens)
 			: { read: 0, write: 1, slack: Math.min(last.promptTokens, SLOT_RESTORE_SLACK_TOKENS) };
+	if (hosted === null) return "pricing-unknown";
+	const pricing: PrefixPricing = hosted;
 
 	let messages = structuredClone(agent.state.messages);
 	if (agent.transformContext) messages = await agent.transformContext(messages, signal);
@@ -188,6 +239,17 @@ export async function prepareInPrefixSummary(
 		sent.some((message, index) => JSON.stringify(message) !== JSON.stringify(live[index]))
 	)
 		return "prefix-moved";
+	if (
+		model.api === "copilot-sdk" &&
+		!hasIdleCopilotConversation({
+			key: last.request.options?.sessionId ?? "",
+			model: last.request.model,
+			options: last.request.options,
+			messages: live,
+		})
+	) {
+		return "prefix-moved";
+	}
 
 	// The turn's credential may have been refreshed since; the stored one is only a fallback.
 	const apiKey = (await agent.getApiKey?.(model.provider)) ?? last.request.options?.apiKey;
@@ -203,13 +265,32 @@ export async function prepareInPrefixSummary(
 		inputTokens: (tail) => cached + appended(tail),
 		clampInputTokens: (tail) => estimateContextTokens(context(tail).messages).tokens,
 		stream: (tail, options) => {
+			if (last.request.model.api === "copilot-sdk" && options.copilotHostSummary !== true) {
+				const refused = createAssistantMessageEventStream();
+				const error = {
+					role: "assistant" as const,
+					content: [],
+					api: last.request.model.api,
+					provider: last.request.model.provider,
+					model: last.request.model.id,
+					usage: zeroUsage(),
+					stopReason: "error" as const,
+					errorMessage: "Copilot in-prefix summary requires explicit host-summary intent",
+					copilotHostDeltaFailClosed: true,
+					timestamp: Date.now(),
+				};
+				refused.push({ type: "error", reason: "error", error });
+				refused.end(error);
+				return refused;
+			}
 			// The turn's signal, output cap and transport hooks belong to that turn; everything that shapes the
 			// prompt bytes is kept.
 			const { signal: _turn, maxTokens: _cap, fetch: _fetch, apiKey: _key, ...shape } = last.request.options ?? {};
-			const requested: SimpleStreamOptions = {
+			const requested: SimpleStreamOptions & { pancodeCopilotBillable?: CopilotBillableOption } = {
 				...shape,
 				// Isolate Codex replay from WebSocket continuation; leave Anthropic and Responses transport unchanged.
 				...(last.request.model.api === "openai-codex-responses" ? { disableContinuation: true } : {}),
+				...(last.request.model.api === "copilot-sdk" ? { pancodeCopilotBillable: "host-summary" as const } : {}),
 				...(apiKey !== undefined ? { apiKey } : {}),
 				...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
 				...(options.signal !== undefined ? { signal: options.signal } : {}),

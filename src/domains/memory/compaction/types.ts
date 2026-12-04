@@ -193,7 +193,7 @@ export interface LivePrefixSummary {
 	clampInputTokens(tail: string): number;
 	stream(
 		tail: string,
-		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch },
+		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch; copilotHostSummary?: true },
 	): ReturnType<typeof streamSimple>;
 }
 
