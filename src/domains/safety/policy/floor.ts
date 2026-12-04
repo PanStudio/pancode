@@ -675,6 +675,30 @@ function credentialReadHit(
 	return null;
 }
 
+const RAW_TEXT_EXCERPT_ANCHORS: Readonly<Record<string, RegExp>> = {
+	[YOLO_FLOOR_RULE_IDS.trustAuthority]: /\b(?:trust|config)\b/iu,
+	[YOLO_FLOOR_RULE_IDS.settingsAuthority]:
+		/(?:^|[\s/])(?:pancode(?:\.cjs)?|dist\/cli\/index\.js|src\/cli\/index\.ts|bin\/pancode\.cjs)\s+(?:--?\S+\s+)*(?:configure|connections|auth|config|mcp|systemone|semantic|telemetry|interop|fleet|verifiers|doctor|programs|reset|uninstall|upgrade)\b/iu,
+	[YOLO_FLOOR_RULE_IDS.pancodeCredentials]: /credentials(?:\.yaml)?/iu,
+	[YOLO_FLOOR_RULE_IDS.pancodeOwned]: /(?:PANCODE_|XDG_|settings\.yaml|credentials\.yaml)/iu,
+	[YOLO_FLOOR_RULE_IDS.workspaceGit]: /\.git\b/u,
+	[YOLO_FLOOR_RULE_IDS.blockDevice]: /\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|loop|dm-|md|nbd|rbd|zram|sr|r?disk|mapper\/)/iu,
+	[YOLO_FLOOR_RULE_IDS.mkfs]: /\b(?:mkfs(?:\.[\w.-]+)?|mke2fs|newfs(?:_\w+)?)\b/u,
+	[YOLO_FLOOR_RULE_IDS.wipefs]: /\bwipefs\b/u,
+};
+
+function rawTextExcerptStart(ruleId: string, candidate: string, reason: string): number {
+	const cred = ruleId === YOLO_FLOOR_RULE_IDS.pancodeCredentials ? /\(([^)]+)\)/u.exec(reason)?.[1] : undefined;
+	if (cred !== undefined) return Math.max(0, candidate.indexOf(cred) - 30);
+	const anchor = RAW_TEXT_EXCERPT_ANCHORS[ruleId];
+	const at = anchor !== undefined ? candidate.search(anchor) : -1;
+	const hit =
+		at >= 0 || ruleId !== YOLO_FLOOR_RULE_IDS.settingsAuthority
+			? at
+			: candidate.search(/(?:^|[\s/])pancode(?:\.cjs)?(?=\s|$)/iu);
+	return Math.max(0, hit - 30);
+}
+
 export function createEngineFloor(
 	cwd: string,
 	ownedTrees: PancodeOwnedTrees,
@@ -860,7 +884,7 @@ export function createEngineFloor(
 				const remedy = YOLO_FLOOR_AUTHORITY_RULE_IDS.has(hit.match.ruleId)
 					? YOLO_FLOOR_AUTHORITY_DATA_REMEDY
 					: "write that text to a file with the write tool and pass the file";
-				let from = Math.max(0, candidate.search(/\b(?:trust|config)\b/iu) - 30);
+				let from = rawTextExcerptStart(hit.match.ruleId, candidate, hit.match.reason);
 				if (from > 0 && candidate.charCodeAt(from) >= 0xdc00 && candidate.charCodeAt(from) <= 0xdfff) from += 1;
 				let to = Math.min(candidate.length, from + 120);
 				if (to < candidate.length && candidate.charCodeAt(to - 1) >= 0xd800 && candidate.charCodeAt(to - 1) <= 0xdbff)

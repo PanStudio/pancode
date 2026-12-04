@@ -1761,6 +1761,7 @@ test("the yolo floor reads a line with a here-document or here-string and a subs
 	for (const [snippet, expected] of [
 		["pancode config trust plugins", /pancode config trust plugins/u],
 		["pancode config set safety.autonomy yolo", /pancode config set safety\.autonomy yolo/u],
+		["pancode fleet nodes setup blade", /pancode fleet nodes setup blade/u],
 	] as const) {
 		const hit = judge(`H=$(mktemp -d); node -e '\n${longPadding}${snippet}\n${longPadding}'`);
 		strictEqual(hit.ruleId, "yolo-floor-raw-text", snippet);
@@ -1769,6 +1770,12 @@ test("the yolo floor reads a line with a here-document or here-string and a subs
 		match(detail, /text containing an operator-only command.*refused even as data/u, snippet);
 		doesNotMatch(detail, /ask them to run it themselves/u, snippet);
 	}
+	// F5 (2901edrtr8gd): raw-text settings-authority excerpt skips `pancode-gym` in TMPDIR and centers on the launcher verb.
+	const gymHit = judge(
+		`TMPDIR=/tmp/pancode-gym H=$(mktemp -d); node -e '\n${longPadding}pancode fleet nodes setup blade\n${longPadding}'`,
+	);
+	strictEqual(gymHit.ruleId, "yolo-floor-raw-text");
+	match(gymHit.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "", /pancode fleet nodes setup blade/u);
 	const longDelete = judge(`H=$(mktemp -d); node -e '\n${longPadding}rm -rf /usr/lib\n${longPadding}'`);
 	strictEqual(longDelete.ruleId, "yolo-floor-raw-text");
 	match(longDelete.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "", /rm -rf \/usr\/lib/u);
