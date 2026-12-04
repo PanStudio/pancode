@@ -273,7 +273,7 @@ function bwrapVerdict(bwrap: string): Detected {
 		// `pivot_root: Operation not permitted` in a container, or `setting up uid map:
 		// Permission denied` under Ubuntu 24.04 AppArmor userns restrictions) does not say so.
 		const cause =
-			apparmorRestrictsUnprivilegedUserns() && /Permission denied|Operation not permitted/u.test(failure)
+			/Permission denied/u.test(failure) && apparmorRestrictsUnprivilegedUserns()
 				? ` (AppArmor restricts unprivileged user namespaces; add an AppArmor profile granting userns to ${bwrap}, e.g. \`profile bwrap ${bwrap} flags=(unconfined) { userns, }\`, and load it with \`apparmor_parser -r\`)`
 				: /Operation not permitted/u.test(failure)
 					? " (the kernel or an enclosing container forbids the namespaces or mounts bubblewrap needs)"

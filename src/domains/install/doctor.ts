@@ -18,7 +18,6 @@ import { readPancodeVersion } from "../../core/package-root.js";
 import { REDECLARED_CONNECTION_FIX_LEAD } from "../../core/project-connection-urls.js";
 import { formatSettingsIssues } from "../../core/settings-issues.js";
 import { repairSettingsCoercions, type SettingsRepairResult } from "../../core/settings-repair.js";
-import { shellJoin } from "../../core/shell-quote.js";
 import { pancodeDirLayoutProblems, removablePancodeRootProblem, resolvePancodeDirs } from "../../core/xdg.js";
 import { type MemoryStoreRepair, repairMemoryStore } from "../memory/index.js";
 import { openAuthStorage } from "../providers/auth/index.js";
@@ -605,10 +604,14 @@ export function withDoctorCommand(finding: DoctorFinding): DoctorFinding {
 	)
 		return finding;
 	const name = finding.name;
-	const fleetNodeId = name.startsWith("fleet node ") ? name.slice("fleet node ".length).trim() : "";
+	const fleetNodeId = name.startsWith("fleet node ") ? name.slice("fleet node ".length) : null;
 	const command =
-		fleetNodeId.length > 0 && !fleetNodeId.startsWith("-")
-			? shellJoin(["pancode", "fleet", "nodes", "setup", fleetNodeId])
+		fleetNodeId !== null
+			? /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(fleetNodeId)
+				? finding.detail.startsWith("checks passed;")
+					? `pancode fleet nodes test ${fleetNodeId} --record`
+					: `pancode fleet nodes setup ${fleetNodeId}`
+				: "pancode config inspect --json"
 			: /^(?:settings|credentials|repair|state metadata|.* dir$|installation files)/.test(name)
 				? "pancode doctor --fix"
 				: /^(?:chat|connection |model |tools |cache |system one.*engine)/.test(name)
