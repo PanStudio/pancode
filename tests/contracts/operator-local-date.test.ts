@@ -76,11 +76,12 @@ describe("the operator's local date reaches the model (WTF-P 0.8.3 A4)", () => {
 
 	it("omits the local date from the compiled system prompt so midnight does not recompile it", async () => {
 		const inputs = await sessionInputs();
+		ok(inputs, "fixture must capture compiled sessionInputs");
 		const prompt = compile(loadFragments(), {
 			identity: "identity.pancode",
 			operatingContract: "operating.contract",
 			safety: "safety.default",
-			sessionInputs: inputs ?? { coordinatorCapabilities: [] },
+			sessionInputs: inputs,
 		}).systemPrompt;
 		ok(!prompt.includes("Operator's local date:"), prompt);
 	});
