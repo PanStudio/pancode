@@ -147,6 +147,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 		// keeps the session instead of re-seeding the transcript under a recompiled system message.
 		const supportsSystemPolicyUpdates =
 			deps.prompts.renderSessionPostureUpdate !== undefined &&
+			agentRuntime.agent.state.model?.api !== "copilot-sdk" &&
 			(agentRuntime.agent.state.model?.compat as { supportsMidConvoSystemMessages?: boolean } | undefined)
 				?.supportsMidConvoSystemMessages === true;
 		const supportsPolicyUpdates =
