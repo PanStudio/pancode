@@ -63,13 +63,18 @@ export function instrumentProviderCall<T extends StreamOptions>(
 			? options
 			: ({ ...options, cacheRetention: retention } as T);
 	if (effective !== undefined) {
-		const { pancodePinnedPrefix, pancodeCopilotBillable, ...rest } = effective as T & {
+		const { pancodePinnedPrefix, pancodeCopilotBillable, pancodeCopilotHostDelta, ...rest } = effective as T & {
 			pancodePinnedPrefix?: PinnedPromptPrefix;
 			pancodeCopilotBillable?: boolean;
+			pancodeCopilotHostDelta?: boolean;
 		};
 		const providerOptions =
-			model.api === "copilot-sdk" && pancodeCopilotBillable === false
-				? { ...rest, pancodeCopilotBillable: false as const }
+			model.api === "copilot-sdk" && (pancodeCopilotBillable === false || pancodeCopilotHostDelta === true)
+				? {
+						...rest,
+						...(pancodeCopilotBillable === false ? { pancodeCopilotBillable: false as const } : {}),
+						...(pancodeCopilotHostDelta === true ? { pancodeCopilotHostDelta: true as const } : {}),
+					}
 				: rest;
 		if (pancodePinnedPrefix !== undefined) {
 			// PanCode's compiler metadata never reaches Pi or a provider option surface (#423). PanCode's own Copilot adapter
@@ -102,8 +107,8 @@ export function instrumentProviderCall<T extends StreamOptions>(
 				} as T;
 			}
 		} else if (
-			"pancodeCopilotBillable" in effective &&
-			(model.api !== "copilot-sdk" || pancodeCopilotBillable !== false)
+			("pancodeCopilotBillable" in effective || "pancodeCopilotHostDelta" in effective) &&
+			(model.api !== "copilot-sdk" || (pancodeCopilotBillable !== false && pancodeCopilotHostDelta !== true))
 		) {
 			effective = providerOptions as T;
 		}

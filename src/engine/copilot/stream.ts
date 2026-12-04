@@ -85,6 +85,41 @@ function isRpcInvalidParams(error: unknown): boolean {
 	return typeof error === "object" && error !== null && (error as { code?: unknown }).code === -32602;
 }
 
+/**
+ * True when an idle, live Copilot conversation on `key` already holds the exact transcript in `messages` under
+ * `modelId` with no pending tools or un-synced operator turn, so a host-owned non-billable delta can extend it.
+ */
+export function hasIdleCopilotConversation(
+	key: string,
+	modelId: string,
+	messages: ReadonlyArray<TranscriptContext["messages"][number]>,
+): boolean {
+	if (key.length === 0 || key === "default") return false;
+	const systemPrompt = getCurrentSystemPrompt(
+		messages.filter((message) => !isHostPolicyMessage(message as AgentMessage)),
+	);
+	const systemHash = hash(systemPrompt);
+	const prints: string[] = [];
+	for (const message of messages) {
+		if (message.role === "system") continue;
+		const print = fingerprint(message as CoreMessage);
+		if (print !== null) prints.push(print);
+	}
+	if (prints.length === 0) return false;
+	return conversations.some(
+		(open) =>
+			open.key === key &&
+			!open.busy &&
+			!open.disposed &&
+			open.state === "idle" &&
+			open.model === modelId &&
+			open.systemHash === systemHash &&
+			open.synced.length === prints.length &&
+			open.synced.every((print, index) => prints[index] === print) &&
+			typeof open.session.rpc?.send === "function",
+	);
+}
+
 /** Dispose every Copilot conversation bound to a PanCode session, settling its parked handlers. */
 export function disposeCopilotConversations(sessionId: string): void {
 	clearDisabledCopilotKeepalive(sessionId);
@@ -266,6 +301,29 @@ async function runStep(
 		reasoningEffort,
 		contextTier,
 	};
+	const hostDelta = (options as { pancodeCopilotHostDelta?: boolean } | undefined)?.pancodeCopilotHostDelta === true;
+	const explicitNonBillable =
+		(options as { pancodeCopilotBillable?: boolean } | undefined)?.pancodeCopilotBillable === false;
+	if (hostDelta) {
+		// Host-owned non-billable delta (in-prefix compaction) runs only on an idle live conversation with matching
+		// model, effort, tier and tools, and fails closed before opening a session or sending a billable turn.
+		if (
+			!explicitNonBillable ||
+			key === "default" ||
+			!reused ||
+			!continued ||
+			conversation === null ||
+			conversation.state !== "idle" ||
+			conversation.model !== model.id ||
+			conversation.reasoningEffort !== reasoningEffort ||
+			conversation.contextTier !== contextTier ||
+			conversation.toolsHash !== toolsSignature(tools) ||
+			typeof conversation.session.rpc?.send !== "function"
+		) {
+			step.finish("error", [], "Copilot host delta requires an idle live conversation with non-billable rpc.send");
+			return;
+		}
+	}
 	try {
 		if (!conversation) {
 			evictFor(key);
@@ -327,8 +385,12 @@ async function runStep(
 				active.state = stop === "toolUse" ? "awaiting-tools" : "idle";
 				active.pendingToolCallIds = toolCallIds;
 				// Only an idle conversation can be continued elsewhere; one waiting on tool results ends with its process.
-				if (stop === "stop") persist(active);
-				else bindCopilotKeepalive(step.message.usage, active);
+				// A host-owned delta (in-prefix compaction) leaves persistence and keepalive untouched.
+				if (stop === "stop") {
+					if (!hostDelta) persist(active);
+				} else if (!hostDelta) {
+					bindCopilotKeepalive(step.message.usage, active);
+				}
 			} else {
 				// After an abort or error the Copilot run's state is not PanCode's; the next call seeds afresh.
 				remove(active, "The Copilot step ended without a result; its conversation was closed");
@@ -435,8 +497,7 @@ async function runStep(
 				prompt: [policyText, seed.prompt].filter((text) => text.length > 0).join("\n\n"),
 				...(seed.images.length > 0 ? { attachments: blobAttachments(seed.images) } : {}),
 			};
-			const nonBillable =
-				!continued && (options as { pancodeCopilotBillable?: boolean } | undefined)?.pancodeCopilotBillable === false;
+			const nonBillable = (hostDelta || !continued) && explicitNonBillable;
 			const rpc = nonBillable && typeof active.session.rpc?.send === "function" ? active.session.rpc : null;
 			let sent = false;
 			if (rpc !== null) {
@@ -445,11 +506,13 @@ async function runStep(
 					await rpc.send({ ...send, billable: false });
 					sent = true;
 				} catch (error) {
-					// Fail open only on a pre-admission schema rejection (-32602); any ambiguous failure must not resend.
-					if (step.isFinished || !isRpcInvalidParams(error)) throw error;
+					// Host-only continued deltas fail closed without falling back to an operator-billable send; fresh
+					// non-billable calls fail open only on pre-admission -32602. Ambiguous failures never double-send.
+					if (hostDelta || step.isFinished || !isRpcInvalidParams(error)) throw error;
 				}
 			}
 			if (!sent) {
+				if (hostDelta) throw new Error("Copilot host delta cannot fall back to a billable send");
 				if (!(await request({ request: "send", ...send })) || step.isFinished) return;
 				await active.session.send(send);
 			}
