@@ -259,17 +259,18 @@ function renderRouteIsland(
 		const window = autonomy === "yolo" ? (state.session.autonomyWindow ?? null) : null;
 		let row3 = "";
 		if (window !== null) {
-			const cap = autonomyWindowReadout(window, {
-				narrow: totalWidth < DECK_WIDE_MIN,
-				dot: GLYPH.sep,
-				resumeHint: "Enter continues",
-			});
+			const readout = (narrow: boolean) =>
+				autonomyWindowReadout(window, { narrow, dot: GLYPH.sep, resumeHint: "Enter continues" });
+			const all = readout(totalWidth < DECK_WIDE_MIN);
+			// Whole meters only: a clipped `0/12…` reads as a figure. A warning that cannot show every meter names the
+			// one that earned it instead of the first that fits.
+			const cap = all !== null && all.tone === "warning" && visibleWidth(all.text) > contentWidth ? readout(true) : all;
 			if (cap !== null) {
-				row3 = truncateToWidth(
-					theme.fg(cap.tone === "warning" ? "warning" : "annotation", cap.text),
+				const tone = cap.tone === "warning" ? "warning" : "annotation";
+				row3 = joinParts(
+					theme,
+					cap.text.split(` ${GLYPH.sep} `).map((meter) => theme.fg(tone, meter)),
 					contentWidth,
-					GLYPH.ellipsis,
-					false,
 				);
 			}
 		} else {
@@ -518,14 +519,14 @@ function renderContextIsland(
 			...(!neverSentPlaced && neverSent ? [theme.fg("warning", neverSent)] : []),
 			...(speed ? [theme.fg("counter", speed)] : []),
 			...(ttft ? [`${theme.fg("fieldName", "ttft")} ${theme.fg("counter", ttft)}`] : []),
-			...(cachePct !== null ? [theme.fg("annotation", `${cachePct}% hit`)] : []),
+			...(cachePct !== null ? [theme.fg("annotation", `${cachePct}% cached`)] : []),
 		];
 		lines.push(joinParts(theme, row3Parts, contentWidth));
 	} else {
 		const row2Parts = [
 			...(speed ? [theme.fg("counter", speed)] : []),
 			...(hasMeasuredCost ? [theme.fg("counter", rawCost)] : []),
-			...(cachePct !== null ? [theme.fg("annotation", `${cachePct}% cache`)] : []),
+			...(cachePct !== null ? [theme.fg("annotation", `${cachePct}% cached`)] : []),
 		];
 		lines.push(joinParts(theme, row2Parts, contentWidth));
 	}
