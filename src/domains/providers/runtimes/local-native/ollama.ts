@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { PANCODE_MIN_CONTEXT_WINDOW, PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../../../core/context-floor.js";
+import { PANCODE_MIN_CONTEXT_WINDOW } from "../../../../core/context-floor.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { connectionRootUrl, synthLocalModel, withAsIs } from "../common/local-synth.js";
+import { connectionRootUrl, LOCAL_OPENAI_CAPABILITIES, synthLocalModel, withAsIs } from "../common/local-synth.js";
 import { ollamaModelIds } from "../common/ollama-model-ids.js";
 
-const defaultCapabilities: CapabilityFlags = {
-	chat: true,
-	tools: true,
-	toolCallFormat: "openai",
-	reasoning: false,
-	vision: false,
-	audio: false,
-	embeddings: false,
-	rerank: false,
-	fim: false,
-	contextWindow: PANCODE_MIN_CONTEXT_WINDOW,
-	maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
-};
+const defaultCapabilities = LOCAL_OPENAI_CAPABILITIES;
 
 interface OllamaTagsResponse {
 	models?: Array<{ name?: unknown; details?: { context_length?: unknown } }>;

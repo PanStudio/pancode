@@ -6,7 +6,19 @@ import { type JsonProbeResult, probeHttp, probeHttpAndJson, probeJson } from "..
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import { type ContextWindowSlots, formatContextWindowSlots } from "../../types/context-window-slots.js";
-import type { ProbeContext, ProbeModelStatus, ProbeResult } from "../../types/runtime-descriptor.js";
+import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
+
+export function probeWithModelListing(
+	probe: (connection: ConnectionDescriptor, ctx: ProbeContext) => Promise<ProbeResult>,
+): Pick<RuntimeDescriptor, "probe" | "probeModels"> {
+	return {
+		probe,
+		async probeModels(connection, ctx) {
+			const result = await probe(connection, ctx);
+			return result.ok && result.models ? [...result.models] : [];
+		},
+	};
+}
 
 export interface OpenAIModelsResponse {
 	data?: Array<Record<string, unknown> & { id?: unknown; status?: unknown }>;
@@ -179,14 +191,6 @@ function capabilityListFlag(record: Record<string, unknown>, name: string): true
 	return list.some((entry) => entry === name) ? true : undefined;
 }
 
-function booleanFromAny(record: Record<string, unknown>, keys: ReadonlyArray<string>): boolean | undefined {
-	for (const key of keys) {
-		const value = record[key];
-		if (typeof value === "boolean") return value;
-	}
-	return undefined;
-}
-
 function nestedRecord(record: Record<string, unknown>, key: string): Record<string, unknown> | null {
 	const value = record[key];
 	return isRecord(value) ? value : null;
@@ -326,13 +330,13 @@ function capabilitiesFromOpenAIModelEntry(row: Record<string, unknown>): Partial
 	if (maxTokens !== undefined) caps.maxTokens = Math.floor(maxTokens);
 	const tools =
 		flags.jinja ??
-		booleanFromAny(row, ["tools", "tool_use", "toolUse", "trained_for_tool_use"]) ??
+		firstBoolean(row, ["tools", "tool_use", "toolUse", "trained_for_tool_use"]) ??
 		capabilityListFlag(row, "tool_use");
 	if (tools !== undefined) caps.tools = tools;
 	const reasoning =
 		flags.reasoning ??
 		(flags.reasoningBudget !== undefined ? true : undefined) ??
-		booleanFromAny(row, ["reasoning", "thinking"]);
+		firstBoolean(row, ["reasoning", "thinking"]);
 	if (reasoning !== undefined) caps.reasoning = reasoning;
 	const architecture = nestedRecord(row, "architecture");
 	const architectureInput = architecture?.input_modalities;

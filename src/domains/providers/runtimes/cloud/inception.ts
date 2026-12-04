@@ -27,6 +27,7 @@ import type { ConnectionDescriptor } from "../../types/connection-descriptor.js"
 import type { CompletionChunk, DecideOptions, DecideResult, InfillOptions } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
+import { probeWithModelListing } from "../common/probe-helpers.js";
 import { postTypedDecisions } from "../common/systemone-wire.js";
 
 const INCEPTION_BASE_URL = "https://api.inceptionlabs.ai/v1";
@@ -207,13 +208,7 @@ const inceptionRuntime: RuntimeDescriptor = {
 	knownModels: ["mercury-3", "mercury-2.5", "mercury-2", "mercury-edit-2"],
 	defaultModel: "mercury-3",
 	defaultCapabilities,
-	probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		return fetchModels(connection, ctx, "/models");
-	},
-	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const result = await fetchModels(connection, ctx, "/models");
-		return result.ok && result.models ? [...result.models] : [];
-	},
+	...probeWithModelListing((connection, ctx) => fetchModels(connection, ctx, "/models")),
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		if (wireModelId === DECISION_MODEL) {
 			throw new Error("mercury-decide supports typed decisions only; use mercury-3 for chat");

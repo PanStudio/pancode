@@ -21,6 +21,7 @@ import type { ConnectionDescriptor } from "../../types/connection-descriptor.js"
 import type { DecideOptions, DecideResult } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
+import { probeWithModelListing } from "../common/probe-helpers.js";
 import { postSystemOne, systemOneBaseUrl } from "../common/systemone-wire.js";
 
 const TYPESAFE_BASE_URL = "https://api.typesafe.ai/v1";
@@ -104,13 +105,7 @@ const typesafeJevRuntime: RuntimeDescriptor = {
 	// Not a conversational connection; the configure wizard must not offer it.
 	hidden: true,
 	decisionAlias: { name: "jev", defaultModel: DEFAULT_MODEL, profile: "jev" },
-	probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		return fetchModels(connection, ctx);
-	},
-	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const result = await fetchModels(connection, ctx);
-		return result.ok && result.models ? [...result.models] : [];
-	},
+	...probeWithModelListing(fetchModels),
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
 			connection,

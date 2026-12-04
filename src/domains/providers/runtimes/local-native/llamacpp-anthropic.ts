@@ -7,8 +7,8 @@ import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { stripTrailingSlash, synthLocalModel, withAsIs } from "../common/local-synth.js";
-import { detectModelMismatch, probeLlamaCppProps } from "../common/probe-helpers.js";
+import { connectionBaseUrl, synthLocalModel, withAsIs } from "../common/local-synth.js";
+import { detectModelMismatch, type OpenAIModelsResponse, probeLlamaCppProps } from "../common/probe-helpers.js";
 
 const defaultCapabilities: CapabilityFlags = {
 	chat: true,
@@ -24,14 +24,6 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
 };
 
-interface OpenAIModelsResponse {
-	data?: Array<{ id?: unknown }>;
-}
-
-function url(connection: ConnectionDescriptor): string | null {
-	return connection.url ? stripTrailingSlash(connection.url) : null;
-}
-
 const llamacppAnthropicRuntime: RuntimeDescriptor = {
 	id: "llamacpp-anthropic",
 	displayName: "llama.cpp (Anthropic-compat)",
@@ -42,7 +34,7 @@ const llamacppAnthropicRuntime: RuntimeDescriptor = {
 	defaultCapabilities,
 	hidden: true,
 	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = url(connection);
+		const base = connectionBaseUrl(connection);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
 		const health = await (ctx.signal ? probeHttp({ ...healthOpts, signal: ctx.signal }) : probeHttp(healthOpts));
@@ -63,7 +55,7 @@ const llamacppAnthropicRuntime: RuntimeDescriptor = {
 		return enriched;
 	},
 	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = url(connection);
+		const base = connectionBaseUrl(connection);
 		if (!base) return [];
 		const opts = { url: `${base}/v1/models`, timeoutMs: ctx.httpTimeoutMs } as const;
 		const result = await (ctx.signal

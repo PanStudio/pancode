@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { PANCODE_MIN_CONTEXT_WINDOW, PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../../../core/context-floor.js";
 import type { AnthropicMessagesCompat, Api, Model, OpenAICompletionsCompat } from "../../../../engine/types.js";
 
 import { hintCapabilities, mergeCapabilities } from "../../capabilities.js";
@@ -174,6 +175,20 @@ export function connectionBaseUrl(connection: ConnectionDescriptor): string | nu
  * and nothing else, which is why the health check passed and every other read
  * silently returned nothing.
  */
+export const LOCAL_OPENAI_CAPABILITIES: CapabilityFlags = {
+	chat: true,
+	tools: true,
+	toolCallFormat: "openai",
+	reasoning: false,
+	vision: false,
+	audio: false,
+	embeddings: false,
+	rerank: false,
+	fim: false,
+	contextWindow: PANCODE_MIN_CONTEXT_WINDOW,
+	maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
+};
+
 export function connectionRootUrl(connection: ConnectionDescriptor): string | null {
 	return connection.url ? stripRedundantV1(stripTrailingSlash(connection.url)) : null;
 }
