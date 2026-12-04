@@ -233,12 +233,16 @@ export function verifyAttemptReceipts(input: {
 }): ReceiptVerification {
 	const { entries, records } = input;
 	const started = new Set<string>();
-	const startedPurpose = new Map<string, string | undefined>();
+	const PURPOSE_CONFLICT = Symbol("purpose-conflict");
+	const startedPurpose = new Map<string, string | undefined | typeof PURPOSE_CONFLICT>();
 	for (const record of records) {
 		if (record.k !== "call.started") continue;
 		const data = record.data as { callId: string; attemptId?: string; purpose?: string };
 		started.add(data.callId);
-		if (data.attemptId !== undefined) startedPurpose.set(data.attemptId, data.purpose);
+		if (data.attemptId !== undefined) {
+			if (!startedPurpose.has(data.attemptId)) startedPurpose.set(data.attemptId, data.purpose);
+			else if (startedPurpose.get(data.attemptId) !== data.purpose) startedPurpose.set(data.attemptId, PURPOSE_CONFLICT);
+		}
 	}
 	const settled = records.filter((record) => record.k === "call.settled");
 	const elements = elementLists(settled.map((record) => record.data as CallSettled));

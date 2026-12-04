@@ -441,7 +441,8 @@ function tokenSourcesReport(
 	const settled = new Map<string, TelemetryRecord<"call.settled">>();
 	const sideCalls: TelemetryRecord<"call.settled">[] = [];
 	const startedAt = new Map<string, string>();
-	const startedPurpose = new Map<string, string | undefined>();
+	const PURPOSE_CONFLICT = Symbol("purpose-conflict");
+	const startedPurpose = new Map<string, string | undefined | typeof PURPOSE_CONFLICT>();
 	const snapshots: TelemetryRecord<"context.snapshotted">[] = [];
 	const compiles: TelemetryRecord<"prompt.compiled">[] = [];
 	for (const record of records) {
@@ -453,7 +454,9 @@ function tokenSourcesReport(
 			if (isSideRole(record.ctx.agent.role)) sideCalls.push(record);
 		} else if (record.k === "call.started") {
 			startedAt.set(record.data.attemptId, record.t);
-			startedPurpose.set(record.data.attemptId, record.data.purpose);
+			const id = record.data.attemptId;
+			if (!startedPurpose.has(id)) startedPurpose.set(id, record.data.purpose);
+			else if (startedPurpose.get(id) !== record.data.purpose) startedPurpose.set(id, PURPOSE_CONFLICT);
 		} else if (record.k === "context.snapshotted") snapshots.push(record);
 		else if (record.k === "prompt.compiled") compiles.push(record);
 	}
