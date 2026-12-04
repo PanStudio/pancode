@@ -196,8 +196,8 @@ export function createReportDialogHost(deps: ReportDialogDeps): ReportDialogHost
 				env,
 				identity: who,
 				findGh,
-				...(choices.replyCheck === true ? { replyCheck: true } : {}),
-				...(choices.duplicate !== undefined ? { duplicate: choices.duplicate } : {}),
+				choices,
+				includeReplyCheck: true,
 				onDuplicate: (verdict, allowed, number) => {
 					duplicate = {
 						status: "duplicates",

@@ -222,7 +222,7 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 				env,
 				identity: who,
 				findGh,
-				...(choices.duplicate !== undefined ? { duplicate: choices.duplicate } : {}),
+				choices,
 				onDuplicate: (verdict, allowed, number) => {
 					matches = [
 						"This may already be reported:",

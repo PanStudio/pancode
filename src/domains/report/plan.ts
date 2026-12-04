@@ -369,8 +369,8 @@ export async function runHostReportSend(
 		env: NodeJS.ProcessEnv;
 		identity: LocalIdentity;
 		findGh: () => Promise<string | null>;
-		replyCheck?: boolean;
-		duplicate?: { comment: number } | "new";
+		choices: { replyCheck?: boolean; duplicate?: { comment: number } | "new" };
+		includeReplyCheck?: boolean;
 		onDuplicate: (verdict: RelatedVerdict, allowed: DuplicateChoice[], number: number | null) => void;
 	},
 ): Promise<ReportFlowOutcome> {
@@ -384,7 +384,7 @@ export async function runHostReportSend(
 		identity: options.identity,
 		transport,
 		env,
-		...(options.replyCheck === true ? { replyCheck: true } : {}),
+		...(options.includeReplyCheck === true && options.choices.replyCheck === true ? { replyCheck: true } : {}),
 		...(deps.run !== undefined ? { run: deps.run } : {}),
 		...(deps.open !== undefined ? { open: deps.open } : {}),
 		...(deps.now !== undefined ? { now: deps.now } : {}),
@@ -394,7 +394,7 @@ export async function runHostReportSend(
 		},
 		chooseDuplicate: async (verdict, choices) => {
 			const allowed = choices.map((option) => option.value);
-			const wanted = options.duplicate;
+			const wanted = options.choices.duplicate;
 			const number = "issue" in verdict ? verdict.issue.number : null;
 			if (wanted === "new" && allowed.includes("new")) return "new";
 			if (typeof wanted === "object" && wanted.comment === number && allowed.includes("comment")) return "comment";

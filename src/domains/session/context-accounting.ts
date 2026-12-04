@@ -525,8 +525,9 @@ export function reconcileSnapshot(snapshot: ContextSnapshot, usage: Usage): Cont
 	const exactInput = (usage.input || 0) + (usage.cacheRead || 0) + (usage.cacheWrite || 0);
 	const exactOutput = usage.output || 0;
 
-	const applyWindowSlack = (categories: ContextSnapshot["categories"], used: number): void => {
+	const applyWindowSlack = (categories: ContextSnapshot["categories"], usedTokens: () => number): void => {
 		const window = snapshot.effectiveContextWindow;
+		const used = usedTokens();
 		let reserve = snapshot.categories.reserve;
 		let free = 0;
 		if (window > 0) {
@@ -543,7 +544,7 @@ export function reconcileSnapshot(snapshot: ContextSnapshot, usage: Usage): Cont
 			...snapshot.categories,
 			streaming: exactOutput,
 		};
-		applyWindowSlack(updatedCategories, snapshotInputTokens(snapshot) + exactOutput);
+		applyWindowSlack(updatedCategories, () => snapshotInputTokens(snapshot) + exactOutput);
 		return {
 			...snapshot,
 			categories: updatedCategories,
@@ -584,7 +585,7 @@ export function reconcileSnapshot(snapshot: ContextSnapshot, usage: Usage): Cont
 		streaming: exactOutput,
 	};
 
-	applyWindowSlack(updatedCategories, exactInput + exactOutput);
+	applyWindowSlack(updatedCategories, () => exactInput + exactOutput);
 
 	const splitsSources = keys.reduce(
 		(acc, k) => {
