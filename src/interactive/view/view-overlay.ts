@@ -261,8 +261,7 @@ function initialViewSelection(artifacts: ReadonlyArray<ViewArtifact>, initialFil
 	// Unfiltered, the list leads with the board, which most sessions never fill: start on the newest tool call, since
 	// reading a call's output is what `/view` is opened for. Diffs and checks, when a session has them, still lead.
 	if (initialFilter.trim().length === 0 && first.category === "board") {
-		selected =
-			ordered.find((artifact) => artifact.category === "transcript" && artifact.toolName !== undefined) ?? first;
+		selected = ordered.find((artifact) => artifact.category === "transcript" && artifact.toolName !== undefined) ?? first;
 	}
 	const parsed = parseViewFilterQuery(initialFilter);
 	if (parsed.kind === "category" && parsed.value.length > 0) {

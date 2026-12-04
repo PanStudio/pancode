@@ -144,7 +144,8 @@ export interface ContextRailForm {
 function contextRailBody(context: ContextOccupancyFacts, theme: PancodeTheme, form: ContextRailForm): string {
 	const used = context.budget ? context.used : (context.ledger?.usedTokens ?? context.used);
 	const window = context.budget ? context.contextWindow : (context.ledger?.contextWindow ?? context.contextWindow);
-	if (used === null) return window ? `${theme.fg("counter", formatCount(window))} ${theme.fg("annotation", "window")}` : "";
+	if (used === null)
+		return window ? `${theme.fg("counter", formatCount(window))} ${theme.fg("annotation", "window")}` : "";
 	const percent = contextUsagePercent(context);
 	if (percent === null || !window) return theme.fg("counter", `${formatCount(used)} used`);
 	const role = contextPercentRole(percent);
