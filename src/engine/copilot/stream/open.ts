@@ -138,10 +138,23 @@ export async function openConversationHeld(input: {
 	resume?: Pick<CopilotConversationRecord, "sessionId" | "synced" | "policies" | "lastAssistantMessageId">;
 	/** Explicit opt-out for provisional clones so the runtime never fabricates a recovered transcript. */
 	allowTranscriptRecovery?: boolean;
+	/** Account scope required on the actual opening account before resuming a leaf-fork clone. */
+	expectedAccountScope?: string;
 }): Promise<Conversation> {
 	// The signed-in account is the authorization; a missing login fails here with `copilot login` named.
 	const account = await copilotAccount();
 	const client = await copilotClient();
+	let accountScope = copilotAccountScope(account);
+	if (input.expectedAccountScope !== undefined) {
+		const auth = await client.getAuthStatus();
+		accountScope =
+			auth.isAuthenticated && auth.login
+				? copilotAccountScope({ login: auth.login, host: auth.host ?? "https://github.com" })
+				: "";
+		if (accountScope !== input.expectedAccountScope) {
+			throw new Error("Copilot account changed before resuming leaf-fork clone");
+		}
+	}
 	let conversation: Conversation | null = null;
 	const sessionId = input.resume?.sessionId ?? randomUUID();
 	const config = copilotSessionConfig(
@@ -171,9 +184,11 @@ export async function openConversationHeld(input: {
 		toolsHash: toolsSignature(input.tools),
 		tools: input.tools,
 		model: input.model.id,
+		provider: input.model.provider,
+		baseUrlHash: hash(input.model.baseUrl ?? ""),
 		reasoningEffort: input.reasoningEffort,
 		contextTier: input.contextTier,
-		accountScope: copilotAccountScope(account),
+		accountScope,
 	});
 	conversation = opened;
 	if (input.resume) {

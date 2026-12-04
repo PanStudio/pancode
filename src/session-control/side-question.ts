@@ -493,8 +493,8 @@ async function runRound(
 		// On copilot-sdk, out-of-turn side questions must not borrow, unpersist, or fork-clone the main session key.
 		let liveOptions = live?.options;
 		if (liveOptions && input.model.api === "copilot-sdk" && "sessionId" in liveOptions) {
-			liveOptions = { ...liveOptions };
-			delete liveOptions.sessionId;
+			const { sessionId: _omit, ...rest } = liveOptions;
+			liveOptions = rest;
 		}
 		const sent = liveOptions ? { ...liveOptions, ...options } : options;
 

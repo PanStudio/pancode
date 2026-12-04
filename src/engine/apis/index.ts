@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { registerEngineSessionCleanup, registerEngineTerminalTurnSettler } from "../ai.js";
+import {
+	registerEngineConversationCommit,
+	registerEngineSessionCleanup,
+	registerEngineTerminalTurnSettler,
+} from "../ai.js";
 import { type EngineRegisteredApiProvider, registerEngineApiProvider } from "../api-registry.js";
 import { forgetCopilotConversation } from "../copilot/session-fs.js";
-import { copilotSdkApiProvider, disposeCopilotConversations, settleCopilotTerminalTurn } from "../copilot/stream.js";
+import {
+	commitCopilotLeafClone,
+	copilotSdkApiProvider,
+	disposeCopilotConversations,
+	settleCopilotTerminalTurn,
+} from "../copilot/stream.js";
 import { onSessionDeleted } from "../session.js";
 import { ollamaNativeApiProvider } from "./ollama-native.js";
 import { openAICompletionsApiProvider } from "./openai-completions.js";
@@ -40,6 +49,9 @@ export function registerPancodeApiProviders(): void {
 	registerEngineSessionCleanup((sessionId, options) => disposeCopilotConversations(sessionId ?? "default", options));
 	registerEngineTerminalTurnSettler((sessionId, toolResults) =>
 		settleCopilotTerminalTurn(sessionId ?? "default", toolResults),
+	);
+	registerEngineConversationCommit((sessionId, usage, committed) =>
+		commitCopilotLeafClone(sessionId ?? "default", usage, committed),
 	);
 	// A deleted PanCode session takes its resumable Copilot conversation with it (bt-10).
 	onSessionDeleted(forgetCopilotConversation);

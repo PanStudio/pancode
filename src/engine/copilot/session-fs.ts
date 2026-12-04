@@ -54,7 +54,8 @@ import type { SessionFsConfig, SessionFsProvider } from "@github/copilot-sdk";
 import { sha256Hex } from "../../core/hash.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { pancodeCacheDir } from "../../core/xdg.js";
-import { hash, withoutHostFraming } from "./stream/transcript.js";
+import { narrationOf } from "./stream/reply-text.js";
+import { canonicalToolArgs, hash, leafDigest, stripProvenHostNotes } from "./stream/transcript.js";
 
 /** Directories below the trusted cache root that lead to every session directory. */
 const SESSIONS_PATH = ["copilot-sdk", "sessions"] as const;
@@ -246,24 +247,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const nonEmpty = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
 
 export interface LeafCloneExpectation {
-	readonly signatures: ReadonlyArray<string>;
+	readonly entries: ReadonlyArray<string>;
 	readonly lastAssistantMessageId: string;
+	readonly systemHash: string;
+	readonly model: string;
+	readonly reasoningEffort: string | undefined;
+	readonly contextTier: "default" | "long_context";
+	readonly provenToolHostNotes?: ReadonlyMap<string, ReadonlyArray<string>>;
 	readonly stillImmutable?: () => boolean;
 }
 
-const DISALLOWED_LEAF_EVENTS = new Set([
-	"session.compaction_start",
-	"session.compaction_complete",
-	"session.truncation",
-	"session.snapshot_rewind",
-	"session.context_cleared",
-	"session.error",
-	"abort",
-	"external_tool.requested",
-]);
-const SETTLED_TAIL_EVENTS = new Set([
+const LEAF_METADATA_EVENTS = new Set([
 	"session.usage_checkpoint",
 	"session.usage_info",
+	"session.usage_record",
 	"session.quota_observation",
 	"session.title_changed",
 	"assistant.usage",
@@ -327,10 +324,13 @@ export async function cloneCopilotSessionEventsForKeepalive(
 		} catch {
 			return { ok: false, reason: "events.jsonl contains invalid JSON" };
 		}
-		if (!isRecord(parsed) || !nonEmpty(parsed.type)) return { ok: false, reason: "events.jsonl entry is malformed" };
+		if (!isRecord(parsed)) return { ok: false, reason: "events.jsonl line is not a JSON object" };
+		if (typeof parsed.type !== "string" || parsed.type.length === 0)
+			return { ok: false, reason: "events.jsonl entry is missing a string type" };
 		if (parsed.type === "assistant.turn_start") cut = events.length;
 		events.push(parsed);
 	}
+	if (events.length === 0) return { ok: false, reason: "events.jsonl is empty" };
 	const first = events[0];
 	if (first?.type !== "session.start" || !isRecord(first.data) || first.data.sessionId !== sourceSessionId) {
 		return { ok: false, reason: "events.jsonl does not start with a matching session.start record" };
@@ -342,11 +342,16 @@ export async function cloneCopilotSessionEventsForKeepalive(
 		if (!prefix.some((e) => e.type === "user.message" || e.type === "tool.execution_complete"))
 			return { ok: false, reason: "cloned prefix has no user.message or tool.execution_complete" };
 	} else {
-		const selected = selectLeafPrefix(events, leaf);
+		const selected = selectLeafPrefix(events, sourceSessionId, leaf);
 		if (!selected.ok) return selected;
 		prefix = selected.prefix;
 	}
-	prefix[0] = { ...first, data: { ...first.data, sessionId: targetSessionId } };
+	prefix = prefix.map((event, index) => {
+		if (index === 0 || (leaf && event.type === "external_tool.requested")) {
+			return { ...event, data: { ...(event.data as Record<string, unknown>), sessionId: targetSessionId } };
+		}
+		return event;
+	});
 	const payload = `${prefix.map((event) => JSON.stringify(event)).join("\n")}\n`;
 	const unchanged = async () =>
 		!leaf ||
@@ -390,103 +395,238 @@ export async function cloneCopilotSessionEventsForKeepalive(
 	return { ok: true };
 }
 
+const USER_TRANSFORMED_PREFIX = /^<current_datetime>[^<\n]+<\/current_datetime>\n\n/u;
+
+function routeHeaderMatches(d: Record<string, unknown>, e: LeafCloneExpectation): boolean {
+	return (
+		(d.selectedModel === undefined || d.selectedModel === e.model) &&
+		(d.reasoningEffort === undefined || d.reasoningEffort === e.reasoningEffort) &&
+		(d.contextTier === undefined || (d.contextTier ?? "default") === e.contextTier) &&
+		(d.providerId === undefined || d.providerId === "copilot")
+	);
+}
+
+const fail = (reason: string) => ({ ok: false as const, reason });
+
 function selectLeafPrefix(
 	events: Array<Record<string, unknown>>,
+	sourceSessionId: string,
 	expected: LeafCloneExpectation,
 ): { ok: true; prefix: Array<Record<string, unknown>> } | { ok: false; reason: string } {
-	if (expected.signatures.at(-1) !== "a:" || !expected.lastAssistantMessageId)
-		return { ok: false, reason: "leaf expectation is not a settled assistant reply" };
-	if (events.some((e) => typeof e.type === "string" && DISALLOWED_LEAF_EVENTS.has(e.type)))
-		return { ok: false, reason: "events.jsonl contains disallowed lifecycle event" };
+	if (expected.entries.length === 0 || !expected.lastAssistantMessageId) return fail("leaf expectation is empty");
+	for (const ev of events) {
+		const d = isRecord(ev.data) ? ev.data : null;
+		if (nonEmpty(ev.agentId) || nonEmpty(d?.agentId) || nonEmpty(d?.parentToolCallId))
+			return fail("subagent event is not supported");
+	}
 	let end = events.length;
 	while (end > 0 && events[end - 1]?.type === "session.shutdown") end -= 1;
 	const prefix = events.slice(0, end);
+	const startData = isRecord(prefix[0]?.data) ? prefix[0].data : null;
+	if (!startData || !routeHeaderMatches(startData, expected)) return fail("session.start route does not match");
 	let inTurn = false;
+	let activeTurnId: string | null = null;
+	let turnSettled = false;
+	let lastTurnSettled = false;
 	let lastStart = -1;
 	let lastEnd = -1;
 	let lastUser = -1;
 	let lastMsgId: string | null = null;
-	let lastCallId: string | null = null;
-	const pending = new Set<string>();
-	const logSigs: string[] = [];
-	for (let i = 0; i < prefix.length; i += 1) {
-		const event = prefix[i];
-		const data = event && isRecord(event.data) ? event.data : null;
-		if (!event || nonEmpty(event.agentId) || nonEmpty(data?.parentToolCallId)) continue;
-		const t = event.type;
-		if (t === "assistant.turn_start") {
-			if (inTurn) return { ok: false, reason: "nested assistant.turn_start" };
+	const seenCallIds = new Set<string>();
+	const calls = new Map<string, { name: string; argsJson: string; started: boolean; extReqId?: string }>();
+	const actual: string[] = [];
+	for (let i = 1; i < prefix.length; i += 1) {
+		const ev = prefix[i] as Record<string, unknown>;
+		const d = isRecord(ev.data) ? ev.data : null;
+		const t = ev.type as string;
+		if (LEAF_METADATA_EVENTS.has(t)) continue;
+		if (t === "session.resume") {
+			if (inTurn || calls.size > 0 || !d || !routeHeaderMatches(d, expected)) return fail("unsupported session.resume");
+		} else if (t === "session.shutdown") {
+			if (inTurn || calls.size > 0) return fail("session.shutdown inside open turn");
+		} else if (t === "system.message") {
+			if (d?.role !== "system" || typeof d.content !== "string" || hash(d.content) !== expected.systemHash)
+				return fail("system.message mismatch");
+			if (
+				d.contentBlocks !== undefined &&
+				(!Array.isArray(d.contentBlocks) ||
+					d.contentBlocks.some((b) => !isRecord(b) || typeof b.content !== "string") ||
+					d.contentBlocks.map((b) => (b as { content: string }).content).join("") !== d.content)
+			)
+				return fail("malformed system.message contentBlocks");
+		} else if (t === "assistant.turn_start") {
+			if (inTurn || calls.size > 0) return fail("nested assistant.turn_start");
 			inTurn = true;
+			activeTurnId = nonEmpty(d?.turnId);
+			turnSettled = false;
 			lastStart = i;
 		} else if (t === "assistant.turn_end") {
-			if (!inTurn) return { ok: false, reason: "unmatched assistant.turn_end" };
+			const endTurnId = nonEmpty(d?.turnId);
+			if (!inTurn || calls.size > 0 || (activeTurnId && endTurnId && endTurnId !== activeTurnId))
+				return fail("unsettled assistant.turn_end");
 			inTurn = false;
+			activeTurnId = null;
+			lastTurnSettled = turnSettled;
 			lastEnd = i;
-			lastCallId = null;
-		} else if (t === "tool.execution_start" || t === "tool.execution_complete") {
-			const id = nonEmpty(data?.toolCallId);
-			if (!id) return { ok: false, reason: `${t} missing toolCallId` };
-			if (t === "tool.execution_start") pending.add(id);
-			else {
-				pending.delete(id);
-				logSigs.push(`r:${id}`);
-			}
-			lastCallId = null;
 		} else if (t === "user.message") {
+			const tc = d?.transformedContent;
 			if (
-				!data ||
-				typeof data.content !== "string" ||
-				data.content.startsWith("<conversation-history>") ||
-				data.mode === "immediate"
+				inTurn ||
+				calls.size > 0 ||
+				!d ||
+				typeof d.content !== "string" ||
+				!d.content.length ||
+				d.content.startsWith("<conversation-history>") ||
+				(tc !== undefined && (typeof tc !== "string" || tc.replace(USER_TRANSFORMED_PREFIX, "") !== d.content)) ||
+				(d.delivery !== undefined && d.delivery !== "idle") ||
+				d.mode === "immediate" ||
+				d.isAutopilotContinuation === true ||
+				d.source !== undefined ||
+				(Array.isArray(d.attachments) && d.attachments.length > 0) ||
+				(Array.isArray(d.nativeDocumentPathFallbackPaths) && d.nativeDocumentPathFallbackPaths.length > 0)
 			)
-				return { ok: false, reason: "unsupported user.message" };
-			const trimmed = withoutHostFraming(data.content);
-			const imgs = Array.isArray(data.attachments) ? data.attachments.length : 0;
-			if (trimmed.length === 0 && imgs === 0) continue;
+				return fail("unsupported user.message");
 			lastUser = i;
-			logSigs.push(`u:${hash(trimmed)}:${imgs}`);
-			lastCallId = null;
+			lastTurnSettled = false;
+			actual.push(leafDigest(["u", d.content]));
 		} else if (t === "assistant.message") {
-			const msgId = nonEmpty(data?.messageId);
-			const reqs = data?.toolRequests === undefined ? [] : Array.isArray(data.toolRequests) ? data.toolRequests : null;
-			const ids = reqs?.map((r) => (isRecord(r) ? nonEmpty(r.toolCallId) : null));
-			if (!data || !msgId || !ids || ids.some((id) => id === null))
-				return { ok: false, reason: "malformed assistant.message" };
-			const callId = nonEmpty(data.apiCallId);
-			const prev = logSigs.at(-1);
-			if (prev?.startsWith("a:") && (Number(data.chunkIndex) > 0 || (callId && callId === lastCallId))) {
-				logSigs[logSigs.length - 1] = `a:${[...(prev.length > 2 ? prev.slice(2).split(",") : []), ...ids].join(",")}`;
-			} else logSigs.push(`a:${ids.join(",")}`);
+			const msgId = nonEmpty(d?.messageId);
+			const opaque =
+				d?.reasoningOpaque !== undefined ||
+				d?.encryptedContent !== undefined ||
+				d?.reasoningBlocks !== undefined ||
+				d?.reasoningWireField !== undefined;
+			const msgTurnId = nonEmpty(d?.turnId);
+			if (
+				!inTurn ||
+				!d ||
+				!msgId ||
+				calls.size > 0 ||
+				(activeTurnId && msgTurnId && msgTurnId !== activeTurnId) ||
+				(d.model !== undefined && d.model !== expected.model) ||
+				typeof d.content !== "string" ||
+				d.chunkIndex !== undefined ||
+				d.chunkCount !== undefined ||
+				d.serverTools !== undefined ||
+				(d.providerId !== undefined && d.providerId !== "copilot") ||
+				(opaque && d.providerId !== "copilot") ||
+				(d.reasoningBlocks !== undefined &&
+					(!isRecord(d.reasoningBlocks) ||
+						!nonEmpty(d.reasoningBlocks.provider) ||
+						narrationOf(d.reasoningBlocks).length > 0)) ||
+				(d.reasoningWireField !== undefined && !nonEmpty(d.reasoningWireField)) ||
+				(d.reasoningText !== undefined && typeof d.reasoningText !== "string")
+			)
+				return fail("unsupported assistant.message");
+			const reqs = d.toolRequests === undefined ? [] : Array.isArray(d.toolRequests) ? d.toolRequests : null;
+			if (!reqs) return fail("malformed assistant toolRequests");
+			const msgCalls: Array<readonly [string, string, string]> = [];
+			for (const r of reqs) {
+				const id = isRecord(r) ? nonEmpty(r.toolCallId) : null;
+				const name = isRecord(r) ? nonEmpty(r.name) : null;
+				const argsJson = isRecord(r) ? canonicalToolArgs(r.arguments) : null;
+				if (
+					!isRecord(r) ||
+					r.caller !== undefined ||
+					(r.type !== undefined && r.type !== "function") ||
+					!id ||
+					!name ||
+					argsJson === null ||
+					seenCallIds.has(id)
+				)
+					return fail("malformed tool request");
+				seenCallIds.add(id);
+				calls.set(id, { name, argsJson, started: false });
+				msgCalls.push([id, name, argsJson]);
+			}
+			actual.push(
+				leafDigest(["a", d.content, typeof d.reasoningText === "string" ? d.reasoningText.trim() : "", msgCalls]),
+			);
 			lastMsgId = msgId;
-			lastCallId = callId;
-		}
+			turnSettled = msgCalls.length === 0;
+		} else if (t === "tool.execution_start" || t === "external_tool.requested") {
+			const id = nonEmpty(d?.toolCallId);
+			const name = nonEmpty(d?.toolName);
+			const argsJson = canonicalToolArgs(d?.arguments);
+			const entry = id ? calls.get(id) : undefined;
+			if (!inTurn || !id || !name || argsJson === null || !entry || entry.name !== name || entry.argsJson !== argsJson)
+				return fail(`unmatched ${t}`);
+			if (t === "tool.execution_start") {
+				if (entry.started) return fail("duplicate tool.execution_start");
+				entry.started = true;
+			} else {
+				const reqId = nonEmpty(d?.requestId);
+				if (!reqId || !entry.started || entry.extReqId !== undefined || d?.sessionId !== sourceSessionId)
+					return fail("unmatched external_tool.requested");
+				entry.extReqId = reqId;
+			}
+		} else if (t === "external_tool.completed") {
+			const reqId = nonEmpty(d?.requestId);
+			const match = reqId ? [...calls.values()].find((c) => c.extReqId === reqId) : undefined;
+			if (!inTurn || !match) return fail("unmatched external_tool.completed");
+			delete match.extReqId;
+		} else if (t === "tool.execution_complete") {
+			const id = nonEmpty(d?.toolCallId);
+			const entry = id ? calls.get(id) : undefined;
+			const res = isRecord(d?.result) ? d.result : null;
+			if (
+				!inTurn ||
+				!d ||
+				!id ||
+				!entry?.started ||
+				typeof d.success !== "boolean" ||
+				d.isUserRequested === true ||
+				(Array.isArray(d.fileEdits) && d.fileEdits.length > 0) ||
+				(res &&
+					((Array.isArray(res.binaryResultsForLlm) && res.binaryResultsForLlm.length > 0) ||
+						(Array.isArray(res.contents) && res.contents.length > 0) ||
+						(Array.isArray(res.citableSources) && res.citableSources.length > 0) ||
+						res.uiResource !== undefined))
+			)
+				return fail("unmatched or unsupported tool.execution_complete");
+			calls.delete(id);
+			const text =
+				res && typeof res.content === "string"
+					? res.content
+					: !d.success && isRecord(d.error) && typeof d.error.message === "string"
+						? d.error.message
+						: null;
+			if (text === null) return fail("tool.execution_complete missing content");
+			actual.push(
+				leafDigest([
+					"r",
+					id,
+					entry.name,
+					d.success ? "o" : "e",
+					stripProvenHostNotes(text, expected.provenToolHostNotes?.get(id)),
+				]),
+			);
+			turnSettled = false;
+		} else return fail(`unsupported leaf event type: ${t}`);
 	}
-	if (inTurn || pending.size > 0 || lastStart < 0 || lastEnd <= lastStart || lastUser < 0 || lastUser >= lastEnd)
-		return { ok: false, reason: "events.jsonl has no settled turn boundary" };
-	if (prefix.slice(lastEnd + 1).some((e) => typeof e.type !== "string" || !SETTLED_TAIL_EVENTS.has(e.type)))
-		return { ok: false, reason: "unexpected events after assistant.turn_end" };
-	if (lastMsgId !== expected.lastAssistantMessageId || !signaturesMatch(logSigs, expected.signatures))
-		return { ok: false, reason: "events.jsonl contents do not match parent record" };
+	if (
+		inTurn ||
+		calls.size > 0 ||
+		!lastTurnSettled ||
+		lastStart < 0 ||
+		lastEnd <= lastStart ||
+		lastUser < 0 ||
+		lastUser >= lastEnd
+	)
+		return fail("events.jsonl has no settled turn boundary");
+	if (
+		prefix
+			.slice(lastEnd + 1)
+			.some((e) => typeof e.type !== "string" || (!LEAF_METADATA_EVENTS.has(e.type) && e.type !== "session.resume"))
+	)
+		return fail("unexpected events after assistant.turn_end");
+	if (
+		lastMsgId !== expected.lastAssistantMessageId ||
+		actual.length !== expected.entries.length ||
+		!actual.every((v, i) => v === expected.entries[i])
+	)
+		return fail("events.jsonl contents do not match parent record");
 	return { ok: true, prefix };
-}
-
-function signaturesMatch(actual: ReadonlyArray<string>, expected: ReadonlyArray<string>): boolean {
-	if (actual.length !== expected.length) return false;
-	for (let i = 0; i < expected.length; ) {
-		if (!expected[i]?.startsWith("r:")) {
-			if (actual[i] !== expected[i++]) return false;
-			continue;
-		}
-		const exp = new Set<string>();
-		const act = new Set<string>();
-		while (i < expected.length && expected[i]?.startsWith("r:")) {
-			if (!actual[i]?.startsWith("r:")) return false;
-			exp.add(expected[i] as string);
-			act.add(actual[i++] as string);
-		}
-		if (exp.size !== act.size || [...exp].some((s) => !act.has(s))) return false;
-	}
-	return true;
 }
 
 /** At process exit only synchronous work runs; the same rules as removeCopilotSessionRecords. */
@@ -521,9 +661,11 @@ export interface CopilotConversationRecord {
 	/** The Copilot SDK session id, whose records stay under `sessions/<id>/` while this record names them. */
 	sessionId: string;
 	systemHash: string;
-	/** Tool-surface, model, effort, tier, account and canonical message identity; optional on older v1 records, required for leaf forks. */
+	/** Tool-surface, route, effort, tier, account and canonical message identity; optional on older v1 records, required for leaf forks. */
 	toolsHash?: string;
 	model?: string;
+	provider?: string;
+	baseUrlHash?: string;
 	reasoningEffort?: string;
 	contextTier?: "default" | "long_context";
 	accountScope?: string;
@@ -589,6 +731,8 @@ function parseRecord(text: string): CopilotConversationRecord | null {
 		typeof parsed.systemHash !== "string" ||
 		(parsed.toolsHash !== undefined && typeof parsed.toolsHash !== "string") ||
 		(parsed.model !== undefined && typeof parsed.model !== "string") ||
+		(parsed.provider !== undefined && typeof parsed.provider !== "string") ||
+		(parsed.baseUrlHash !== undefined && typeof parsed.baseUrlHash !== "string") ||
 		(parsed.reasoningEffort !== undefined && typeof parsed.reasoningEffort !== "string") ||
 		(parsed.contextTier !== undefined && parsed.contextTier !== "default" && parsed.contextTier !== "long_context") ||
 		(parsed.accountScope !== undefined && typeof parsed.accountScope !== "string") ||
@@ -619,10 +763,10 @@ export function readCopilotConversationRecord(key: string, removeCorrupt = true)
 	}
 }
 
-/** Written whole and renamed into place, never through a link. */
-export function writeCopilotConversationRecord(record: CopilotConversationRecord): void {
+/** Written whole and renamed into place, never through a link. Returns true only when the rename succeeded. */
+export function writeCopilotConversationRecord(record: CopilotConversationRecord): boolean {
 	const dir = directoryChainSync(CONVERSATIONS_PATH, true);
-	if (dir === null) return;
+	if (dir === null) return false;
 	const path = join(dir, recordName(record.key));
 	const temp = `${path}.${process.pid}.tmp`;
 	const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | NO_FOLLOW, 0o600);
@@ -632,6 +776,7 @@ export function writeCopilotConversationRecord(record: CopilotConversationRecord
 		closeSync(fd);
 	}
 	renameSync(temp, path);
+	return true;
 }
 
 export function removeCopilotConversationRecord(key: string): void {

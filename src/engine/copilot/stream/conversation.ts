@@ -45,12 +45,16 @@ export class Conversation {
 	toolsHash: string;
 	tools: ReadonlyArray<Tool>;
 	model: string;
+	readonly provider: string;
+	readonly baseUrlHash: string;
 	reasoningEffort: string | undefined;
 	contextTier: ContextTier;
 	/** `copilotAccountScope` of the account this session was opened under. */
 	readonly accountScope: string;
 	/** Canonical SDK `assistant.message` `messageId` last settled on this conversation. */
 	lastAssistantMessageId: string | undefined;
+	/** Provisional leaf-fork clone state held until first canonical ledger `onAppend` publishes or disposes it. */
+	provisional: { sourceSessionId: string; releasePin: () => void; pendingUsage?: object } | undefined;
 	synced: string[] = [];
 	state: ConversationState = "idle";
 	pendingToolCallIds: string[] = [];
@@ -101,6 +105,8 @@ export class Conversation {
 		toolsHash: string;
 		tools: ReadonlyArray<Tool>;
 		model: string;
+		provider: string;
+		baseUrlHash: string;
 		reasoningEffort: string | undefined;
 		contextTier: ContextTier;
 		accountScope: string;
@@ -114,6 +120,8 @@ export class Conversation {
 		this.toolsHash = input.toolsHash;
 		this.tools = input.tools;
 		this.model = input.model;
+		this.provider = input.provider;
+		this.baseUrlHash = input.baseUrlHash;
 		this.reasoningEffort = input.reasoningEffort;
 		this.contextTier = input.contextTier;
 		this.accountScope = input.accountScope;
@@ -267,6 +275,8 @@ export class Conversation {
 	async dispose(reason: string): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.provisional?.releasePin();
+		this.provisional = undefined;
 		this.keepalive?.abort();
 		const release = holdCopilotClient();
 		const step = this.activeStep;

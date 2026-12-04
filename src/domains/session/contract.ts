@@ -122,7 +122,7 @@ export interface SessionContract {
 	createAsync(input?: SessionCreateInput): Promise<SessionMeta>;
 	/** Active off-loop `createAsync()` promise while `/new` is in flight, or null when settled. */
 	pendingCreate(): Promise<SessionMeta> | null;
-	append(turn: TurnInput): PancodeTurnRecord;
+	append(turn: TurnInput, opts?: { onAppend?: () => void }): PancodeTurnRecord;
 	/**
 	 * Append a structured entry (compactionSummary, branchSummary,
 	 * modelChange and the like) to the current session.

@@ -18,16 +18,54 @@ import type {
 import type { ToolResultObject } from "@github/copilot-sdk";
 import { sha256Hex } from "../../../core/hash.js";
 import { isNarrationSummary } from "../../../core/narration-summary.js";
+import { TOOL_RESULT_NOTES_SEPARATOR } from "../../../core/reminder-framing.js";
 
 export function hash(text: string): string {
 	return sha256Hex(text).slice(0, 16);
 }
 
+/** Deterministic recursive key-sorted JSON for exact tool-argument comparison; null on non-JSON values. */
+function canonicalJson(v: unknown): string | null {
+	if (v === null) return "null";
+	if (typeof v === "boolean" || typeof v === "string") return JSON.stringify(v);
+	if (typeof v === "number") return Number.isFinite(v) ? JSON.stringify(v) : null;
+	if (typeof v !== "object") return null;
+	if (Array.isArray(v)) {
+		const items = v.map(canonicalJson);
+		return items.includes(null) ? null : `[${items.join(",")}]`;
+	}
+	const proto = Object.getPrototypeOf(v);
+	if (proto !== Object.prototype && proto !== null) return null;
+	const entries: string[] = [];
+	for (const k of Object.keys(v as Record<string, unknown>).sort()) {
+		const val = (v as Record<string, unknown>)[k];
+		if (val === undefined) continue;
+		const enc = canonicalJson(val);
+		if (enc === null) return null;
+		entries.push(`${JSON.stringify(k)}:${enc}`);
+	}
+	return `{${entries.join(",")}}`;
+}
+
+/** Plain-object tool arguments serialized canonically; undefined becomes `{}`; any other value is rejected. */
+export const canonicalToolArgs = (v: unknown): string | null =>
+	v === undefined ? "{}" : v !== null && typeof v === "object" && !Array.isArray(v) ? canonicalJson(v) : null;
+
+/** Subtract only a literal suffix proven by `details.hostNotes` (`core/reminder-framing.ts:58-64`). */
+export function stripProvenHostNotes(text: string, notes: ReadonlyArray<string> | undefined): string {
+	if (!notes?.length) return text;
+	const suffix = `${TOOL_RESULT_NOTES_SEPARATOR}${notes.join("\n")}`;
+	return text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
+}
+
+/** Collision-free canonical digest for one leaf-fork transcript entry tuple. */
+export const leafDigest = (tuple: readonly unknown[]): string => sha256Hex(JSON.stringify(tuple));
+
 const REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/gu;
 const MIDDLEWARE_NOTE = /(?:^|\n)\[middleware:[a-z-]+\][^\n]*/gu;
 
 /** Request-only framing the host adds per call; it is not part of the transcript identity. */
-export function withoutHostFraming(text: string): string {
+function withoutHostFraming(text: string): string {
 	return text.replace(REMINDER_BLOCK, "").replace(MIDDLEWARE_NOTE, "").trim();
 }
 

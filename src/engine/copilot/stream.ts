@@ -38,8 +38,7 @@ import type { CopilotSessionOrigin } from "../../core/telemetry/session-vocabula
 import type { EngineRegisteredApiProvider } from "../api-registry.js";
 import type { PinnedPromptPrefix } from "../apis/anthropic-system-split.js";
 import type { AgentMessage } from "../types.js";
-import { copilotAccount, holdCopilotClient } from "./client.js";
-import { copilotAccountScope } from "./quota.js";
+import { holdCopilotClient } from "./client.js";
 import { cloneCopilotSessionEventsForKeepalive, removeCopilotSessionRecords } from "./session-fs.js";
 import { type Conversation, settleMetrics } from "./stream/conversation.js";
 import { bindCopilotKeepalive, clearDisabledCopilotKeepalive } from "./stream/keepalive.js";
@@ -86,29 +85,61 @@ import {
 
 const COPILOT_SDK_API = "copilot-sdk";
 
+function raceAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+	if (!signal) return work;
+	if (signal.aborted) {
+		void work.catch(() => {});
+		return Promise.reject(new CopilotOpenCanceled());
+	}
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () => reject(new CopilotOpenCanceled());
+		signal.addEventListener("abort", onAbort, { once: true });
+		work.then(
+			(value) => {
+				signal.removeEventListener("abort", onAbort);
+				resolve(value);
+			},
+			(error: unknown) => {
+				signal.removeEventListener("abort", onAbort);
+				reject(error);
+			},
+		);
+	});
+}
+
 async function openLeafForkClone(
 	forkSource: LeafForkSource,
 	base: Parameters<typeof openConversation>[0],
+	systemHash: string,
 	session: Record<string, unknown>,
 	signal: AbortSignal | undefined,
 	isFinished: () => boolean,
 	request: (payload: Record<string, unknown>) => Promise<boolean>,
 ): Promise<Conversation | "aborted" | null> {
-	const { record, signatures, stillImmutable } = forkSource;
-	const account = await copilotAccount().catch(() => null);
-	if (!account || copilotAccountScope(account) !== record.accountScope) return null;
-	if (isFinished()) return "aborted";
+	const { record, entries, provenToolHostNotes, stillImmutable } = forkSource;
+	if (isFinished() || signal?.aborted) return "aborted";
 	if (!stillImmutable()) return null;
 	const cloneId = randomUUID();
-	const cloned = await cloneCopilotSessionEventsForKeepalive(record.sessionId, cloneId, {
-		signatures,
+	const cloneWork = cloneCopilotSessionEventsForKeepalive(record.sessionId, cloneId, {
+		entries,
 		lastAssistantMessageId: record.lastAssistantMessageId,
+		systemHash,
+		model: base.model.id,
+		reasoningEffort: base.reasoningEffort,
+		contextTier: base.contextTier,
+		provenToolHostNotes,
 		stillImmutable,
+	});
+	const cloned = await raceAbort(cloneWork, signal).catch((error: unknown) => {
+		if (error instanceof CopilotOpenCanceled)
+			void cloneWork.then((r) => (r.ok ? removeCopilotSessionRecords(cloneId).catch(() => {}) : undefined));
+		throw error;
 	});
 	if (!cloned.ok) return null;
 	let handoff = false;
 	try {
-		if (isFinished() || !(await request({ request: "resumeSession", sessionId: cloneId, ...session }))) return "aborted";
+		const admitted = await raceAbort(request({ request: "resumeSession", sessionId: cloneId, ...session }), signal);
+		if (isFinished() || !admitted) return "aborted";
 		const opened = await openConversation(
 			{
 				...base,
@@ -119,6 +150,7 @@ async function openLeafForkClone(
 					lastAssistantMessageId: record.lastAssistantMessageId,
 				},
 				allowTranscriptRecovery: false,
+				expectedAccountScope: record.accountScope,
 			},
 			signal,
 		).catch((error: unknown) => {
@@ -126,11 +158,33 @@ async function openLeafForkClone(
 			return null;
 		});
 		if (!opened) return null;
+		opened.provisional = { sourceSessionId: record.sessionId, releasePin: forkSource.releasePin };
 		handoff = true;
 		return opened;
 	} finally {
 		if (!handoff) await removeCopilotSessionRecords(cloneId).catch(() => {});
 	}
+}
+
+/** Publish a provisional leaf-fork child record only on a real canonical writer `onAppend`; dispose on failure/fence. */
+export function commitCopilotLeafClone(sessionId: string, usage: object | undefined, committed: boolean): void {
+	if (!usage) return;
+	const active = conversations.find(
+		(open) =>
+			open.key === sessionId &&
+			!open.busy &&
+			!open.disposed &&
+			open.state === "idle" &&
+			open.provisional?.pendingUsage === usage,
+	);
+	if (!active?.provisional) return;
+	delete active.provisional.pendingUsage;
+	if (committed && persist(active)) {
+		active.provisional.releasePin();
+		active.provisional = undefined;
+		return;
+	}
+	remove(active, "Provisional leaf-fork clone did not commit canonically; disposing so the next turn reseeds");
 }
 
 /** JSON-RPC 2.0 InvalidParams (-32602): the runtime rejected request params before admitting the send. */
@@ -205,6 +259,7 @@ export function disposeCopilotConversations(
 			preserveIdle &&
 			!conversation.busy &&
 			!conversation.disposed &&
+			conversation.provisional === undefined &&
 			conversation.state === "idle" &&
 			conversation.pendingToolCallIds.length === 0 &&
 			conversation.activeStep === null &&
@@ -243,6 +298,11 @@ export async function settleCopilotTerminalTurn(
 			open.pendingToolCallIds.every((id) => resultIds.has(id)),
 	);
 	if (!active) return;
+	if (active.provisional !== undefined) {
+		// A provisional leaf-fork child ending its first turn on a terminal tool never publishes; dispose so the next turn reseeds.
+		remove(active, "Provisional leaf-fork clone ended on a terminal tool; disposing so the next turn reseeds");
+		return;
+	}
 	const resultPrints: string[] = [];
 	for (const result of toolResults) {
 		const print = fingerprint(result);
@@ -375,9 +435,10 @@ async function runStep(
 		// No open conversation fits: one an earlier process left for this PanCode session may (bt-10).
 		stored = conversation ? null : storedConversation(key, systemHash, kept, prints);
 		if (!conversation && !stored && billableOption !== false && allPolicyIds.length === 0) {
-			forkSource = leafForkSource(key, systemHash, toolsHash, model.id, reasoningEffort, contextTier, core, kept, prints);
+			forkSource = leafForkSource(key, systemHash, toolsHash, model, reasoningEffort, contextTier, core, kept, prints);
 		}
 	}
+	let releaseForkPin = forkSource?.releasePin;
 	const reused = conversation !== null;
 	// Whether the session already holds the transcript up to `fresh`, so only what follows is sent. A pooled spare
 	// holds nothing: it is reused, but everything goes.
@@ -433,13 +494,25 @@ async function runStep(
 					persistedByKey.set(key, opened);
 				}
 			} else if (forkSource) {
-				const cloned = await openLeafForkClone(forkSource, base, session, signal, () => step.isFinished, request);
+				const cloned = await openLeafForkClone(
+					forkSource,
+					base,
+					systemHash,
+					session,
+					signal,
+					() => step.isFinished,
+					request,
+				);
 				if (cloned === "aborted") return;
 				if (cloned) {
-					// Provisional clone stays unpersisted until the child's own canonical turn settles.
+					// Pin ownership moved synchronously onto `cloned.provisional.releasePin`; never release here.
+					releaseForkPin = undefined;
 					opened = cloned;
 					continued = true;
 					origin = "resumed";
+				} else {
+					releaseForkPin?.();
+					releaseForkPin = undefined;
 				}
 			}
 			if (!opened && !(await request({ request: "createSession", ...session }))) return;
@@ -502,8 +575,11 @@ async function runStep(
 				active.pendingToolCallIds = toolCallIds;
 				if (step.lastMessageId !== undefined) active.lastAssistantMessageId = step.lastMessageId;
 				// Only an idle conversation can be continued elsewhere; one waiting on tool results ends with its process.
-				if (stop === "stop") persist(active);
-				else bindCopilotKeepalive(step.message.usage, active);
+				// A provisional leaf-fork child waits for the canonical ledger writer's `onAppend` before persisting.
+				if (stop === "stop") {
+					if (active.provisional !== undefined) active.provisional.pendingUsage = step.message.usage;
+					else persist(active);
+				} else bindCopilotKeepalive(step.message.usage, active);
 			} else {
 				// After an abort or error the Copilot run's state is not PanCode's; the next call seeds afresh.
 				remove(active, "The Copilot step ended without a result; its conversation was closed");
@@ -516,6 +592,7 @@ async function runStep(
 			if (hostSummary) active.rejectToolCalls = false;
 			return;
 		}
+		if (active.provisional) delete active.provisional.pendingUsage;
 		unpersist(active);
 		step.continuation = continued ? "delta" : "full";
 		step.session = origin;
@@ -642,6 +719,8 @@ async function runStep(
 		const message = error instanceof Error ? error.message : String(error);
 		if (conversation && !bound) remove(conversation);
 		step.finish("error", [], message);
+	} finally {
+		releaseForkPin?.();
 	}
 }
 
