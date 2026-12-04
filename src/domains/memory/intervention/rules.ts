@@ -163,22 +163,9 @@ export function annotateRepeatedFailure(
 ): ReadonlyArray<MiddlewareEffect> {
 	if (scope.operatorAskedRepeat || scope.annotatedThisTurn.has(step.operationFingerprint)) return NO_EFFECTS;
 	const failure = scope.failures.get(step.operationFingerprint);
-	if (failure === undefined) return NO_EFFECTS;
-	const occurrences = scope.trajectory.filter(
-		(candidate) =>
-			candidate.outcome === "error" &&
-			candidate.operationFingerprint === step.operationFingerprint &&
-			// The same command failing differently is progress, not a repeat: a
-			// live session reran its tests after generating a missing module, got an
-			// assertion failure instead of a load error, and was told it had already
-			// tried that.
-			candidate.resultDigest === step.resultDigest &&
-			candidate.step >= failure.firstStep &&
-			candidate.step > scope.lastWorkspaceChangeStep,
-	).length;
-	if (occurrences < 2) return NO_EFFECTS;
+	if (failure === undefined || failureOccurrences(scope, step, failure) < 2) return NO_EFFECTS;
 	const message = boundedReminder(
-		`Memory: [${failure.entryId}] you already tried ${failure.callDescription} at step ${failure.firstStep} and it failed with ${failure.errorDigest} (${failure.attempts} failed attempts). Change the approach rather than repeating it.`,
+		`${repeatedFailureText(failure)} Change the approach rather than repeating it.`,
 		interventionSettings(scope).maxTokens,
 	);
 	if (message.length === 0) return NO_EFFECTS;
@@ -252,20 +239,8 @@ function decideRepeatedFailure(scope: InterventionScope): ReadonlyArray<Middlewa
 				continue;
 			}
 			const failure = scope.failures.get(step.operationFingerprint);
-			if (failure === undefined || step.step < failure.firstStep) continue;
-			const occurrences = scope.trajectory.filter(
-				(candidate) =>
-					candidate.outcome === "error" &&
-					candidate.operationFingerprint === step.operationFingerprint &&
-					candidate.resultDigest === step.resultDigest &&
-					candidate.step >= failure.firstStep &&
-					candidate.step > scope.lastWorkspaceChangeStep,
-			).length;
-			if (occurrences < 2) continue;
-			const message = boundedReminder(
-				`Memory: [${failure.entryId}] you already tried ${failure.callDescription} at step ${failure.firstStep} and it failed with ${failure.errorDigest} (${failure.attempts} failed attempts).`,
-				interventionSettings(scope).maxTokens,
-			);
+			if (failure === undefined || step.step < failure.firstStep || failureOccurrences(scope, step, failure) < 2) continue;
+			const message = boundedReminder(repeatedFailureText(failure), interventionSettings(scope).maxTokens);
 			if (message.length === 0) return NO_EFFECTS;
 			const offer = correctiveOffer(scope, failure, step.operationFingerprint, message, "turn_end");
 			if (offer === null) return NO_EFFECTS;
@@ -361,6 +336,25 @@ function notifyTurnBoundary(scope: InterventionScope, kind: "start" | "end"): vo
 	} catch {
 		// A wake signal never affects the turn it was raised from.
 	}
+}
+
+function failureOccurrences(scope: InterventionScope, step: TrajectoryStep, failure: FailedAttempt): number {
+	return scope.trajectory.filter(
+		(candidate) =>
+			candidate.outcome === "error" &&
+			candidate.operationFingerprint === step.operationFingerprint &&
+			// The same command failing differently is progress, not a repeat: a
+			// live session reran its tests after generating a missing module, got an
+			// assertion failure instead of a load error, and was told it had already
+			// tried that.
+			candidate.resultDigest === step.resultDigest &&
+			candidate.step >= failure.firstStep &&
+			candidate.step > scope.lastWorkspaceChangeStep,
+	).length;
+}
+
+function repeatedFailureText(failure: FailedAttempt): string {
+	return `Memory: [${failure.entryId}] you already tried ${failure.callDescription} at step ${failure.firstStep} and it failed with ${failure.errorDigest} (${failure.attempts} failed attempts).`;
 }
 
 function proceduralContent(call: string, attempts: number, firstStep: number, error: string): string {

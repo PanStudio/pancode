@@ -74,9 +74,7 @@ export function surfaceDurableLessons(
 		return NO_EFFECTS;
 	scope.durableLessonsChecked = true;
 	const changed = new Set(touchedPaths(scope, ToolNames.Write, args));
-	const pending = commandLessons(scope).filter(
-		(lesson) => !lesson.commands.recommended.some((quoted) => commandSucceeded(scope, quoted)),
-	);
+	const pending = pendingCommandLessons(scope);
 	return deliverDurableLessons(scope, "durable_lesson", [
 		...pending.filter((lesson) => lesson.paths.some((path) => changed.has(path))),
 		...pending.filter((lesson) => !lesson.paths.some((path) => changed.has(path))),
@@ -89,13 +87,7 @@ export function surfaceDurableLessons(
  * recommended command it has not yet run successfully are that answer.
  */
 export function surfaceForVerificationGap(scope: InterventionScope): ReadonlyArray<MiddlewareEffect> {
-	return deliverDurableLessons(
-		scope,
-		"durable_lesson_verify",
-		commandLessons(scope).filter(
-			(lesson) => !lesson.commands.recommended.some((quoted) => commandSucceeded(scope, quoted)),
-		),
-	);
+	return deliverDurableLessons(scope, "durable_lesson_verify", pendingCommandLessons(scope));
 }
 
 /**
@@ -211,9 +203,13 @@ function touchedPaths(
 	return named.flatMap((token) => repositoryRelativePath(token, [root]) ?? []);
 }
 
-/** Approved repository lessons that recommend at least one command. */
-function commandLessons(scope: InterventionScope): KeptLesson[] {
-	return keptLessons(scope).filter((lesson) => lesson.commands.recommended.length > 0);
+/** Approved repository lessons recommending a command that has not succeeded in this session. */
+function pendingCommandLessons(scope: InterventionScope): KeptLesson[] {
+	return keptLessons(scope).filter(
+		(lesson) =>
+			lesson.commands.recommended.length > 0 &&
+			!lesson.commands.recommended.some((quoted) => commandSucceeded(scope, quoted)),
+	);
 }
 
 /**

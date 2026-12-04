@@ -103,14 +103,14 @@ export function observeAfterTool(
 		rememberSucceededCommand(scope, command, input.toolArgs?.cwd);
 	if (prepared.toolName === ToolNames.Verify)
 		noteVerifyRun(scope, input.metadata?.resultKind === "ok", input.toolResultDetails);
-	{
-		const kind = input.metadata?.resultKind;
-		noteCheckOrChange(scope, input.toolName ?? "", input.toolArgs, input.toolResultDetails, {
-			ok: kind === "ok",
-			ran: kind === "ok" || (kind === "error" && !isRefusalToolResultError({ kind, details: input.toolResultDetails })),
-			actionClass: typeof input.metadata?.actionClass === "string" ? input.metadata.actionClass : undefined,
-		});
-	}
+	const resultKind = input.metadata?.resultKind;
+	noteCheckOrChange(scope, input.toolName ?? "", input.toolArgs, input.toolResultDetails, {
+		ok: resultKind === "ok",
+		ran:
+			resultKind === "ok" ||
+			(resultKind === "error" && !isRefusalToolResultError({ kind: resultKind, details: input.toolResultDetails })),
+		actionClass: typeof input.metadata?.actionClass === "string" ? input.metadata.actionClass : undefined,
+	});
 	const root = workspaceRoot(scope);
 	const readPath =
 		prepared.toolName === ToolNames.Read && outcome === "ok" && typeof input.toolArgs?.path === "string"

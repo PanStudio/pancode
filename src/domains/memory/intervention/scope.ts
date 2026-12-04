@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { DEFAULT_SETTINGS } from "../../../core/defaults.js";
+import { DEFAULT_SETTINGS, type MemorySurfaceSettings } from "../../../core/defaults.js";
 import { sha256Hex } from "../../../core/hash.js";
 import type { TelemetryContext } from "../../../core/telemetry/context.js";
 import type { Fact } from "../../../core/telemetry/fact.js";
@@ -305,7 +305,12 @@ export function workspaceRoot(scope: InterventionScope): string {
 	}
 }
 
-export function interventionSettings(scope: InterventionScope): Required<MemoryInterventionSettings> {
+export function interventionSettings(scope: InterventionScope): Omit<
+	Required<MemoryInterventionSettings>,
+	"surfaces"
+> & {
+	surfaces: Pick<MemorySurfaceSettings, "correct" | "bank" | "lessons">;
+} {
 	const { deps } = scope;
 	const live = deps.getSettings?.();
 	return {

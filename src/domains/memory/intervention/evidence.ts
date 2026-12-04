@@ -3,7 +3,6 @@
 
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import { DEFAULT_SETTINGS, type MemoryLessonsMode } from "../../../core/defaults.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../../core/tool-surface.js";
 import { isRecord } from "../../../core/type-guards.js";
 import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";
@@ -80,15 +79,11 @@ export function noteEvidence(
  */
 export function sideLessonArmed(scope: InterventionScope): boolean {
 	return (
-		lessonsMode(scope) === "side" &&
+		interventionSettings(scope).surfaces.lessons === "side" &&
 		scope.armsSinceLessonPass > 0 &&
 		scope.lessonPassTurn !== scope.turnSequence &&
 		scope.toolsSinceLessonPass >= MEMORY_INTERVENTION_TURN_END_MIN_TOOLS
 	);
-}
-
-function lessonsMode(scope: InterventionScope): MemoryLessonsMode {
-	return interventionSettings(scope).surfaces.lessons ?? DEFAULT_SETTINGS.context.memory.surfaces.lessons;
 }
 
 /**
@@ -104,7 +99,12 @@ export function observeDeclaration(scope: InterventionScope, input: MiddlewareHo
 	// The model's own words reach the bank, its file and a restored context only through the memory route's redaction.
 	const open = items.length > 0 ? redactForMemoryRoute(headForRedaction(items.join("; "), 4_096)) : "";
 	scope.deps.bank.updateStatus(`declared ${state}${open.length > 0 ? `; remaining: ${open}` : ""}`);
-	if (state !== "done" || scope.checkStepThisTurn <= scope.lastTreeChangeStep || lessonsMode(scope) !== "side") return;
+	if (
+		state !== "done" ||
+		scope.checkStepThisTurn <= scope.lastTreeChangeStep ||
+		interventionSettings(scope).surfaces.lessons !== "side"
+	)
+		return;
 	scope.checkStepThisTurn = 0;
 	scope.armsSinceLessonPass += 1;
 	scope.armsInScope += 1;
@@ -158,7 +158,7 @@ export function noteCheckOrChange(
 
 /** A lone shell invocation failed from the workspace root: it waits for a success that fixes it. */
 export function noteFailedForFix(scope: InterventionScope, command: string, cwd: unknown): void {
-	if (lessonsMode(scope) === "off") return;
+	if (interventionSettings(scope).surfaces.lessons === "off") return;
 	const root = workspaceRoot(scope);
 	const at = typeof cwd === "string" ? cwd : undefined;
 	// A failed chain does not say which segment failed, so only a lone invocation is a failed pattern.
@@ -167,10 +167,7 @@ export function noteFailedForFix(scope: InterventionScope, command: string, cwd:
 	if (segments.length !== 1 || segment === undefined || !exercisesWork(segment)) return;
 	const subject = commandSubject(segment.argv, root);
 	if (subject === null) return;
-	scope.failedForFix.delete(subject.key);
-	scope.failedForFix.set(subject.key, { segment, step: scope.toolStep });
-	if (scope.failedForFix.size > VERIFIED_COMMAND_LIMIT)
-		scope.failedForFix.delete(scope.failedForFix.keys().next().value ?? subject.key);
+	touchBounded(scope.failedForFix, subject.key, { segment, step: scope.toolStep }, VERIFIED_COMMAND_LIMIT);
 }
 
 /**
@@ -190,7 +187,7 @@ function pairFix(scope: InterventionScope, segment: CommandSegment): void {
 	const failed = waiting.segment;
 	if (failed.key !== segment.key && !fixPairOf(failed, segment)) return;
 	scope.failedForFix.delete(subject.key);
-	if (failed.key === segment.key || lessonsMode(scope) === "off") return;
+	if (failed.key === segment.key || interventionSettings(scope).surfaces.lessons === "off") return;
 	scope.armsSinceLessonPass += 1;
 	scope.armsInScope += 1;
 	try {
@@ -212,11 +209,9 @@ export function recordShownRead(
 	if (typeof start !== "number" || typeof end !== "number" || end < start || range?.partialLine === true) return;
 	if (typeof file?.bytes !== "number" || typeof file.mtimeMs !== "number") return;
 	const ranges = scope.shownReads.get(path) ?? [];
-	scope.shownReads.delete(path);
 	ranges.push({ start, end, bytes: file.bytes, mtimeMs: file.mtimeMs });
 	if (ranges.length > SHOWN_READS_PER_PATH) ranges.splice(0, ranges.length - SHOWN_READS_PER_PATH);
-	scope.shownReads.set(path, ranges);
-	if (scope.shownReads.size > SHOWN_READ_PATHS) scope.shownReads.delete(scope.shownReads.keys().next().value ?? path);
+	touchBounded(scope.shownReads, path, ranges, SHOWN_READ_PATHS);
 }
 
 /**
@@ -281,15 +276,17 @@ export function rememberSucceededCommand(scope: InterventionScope, command: stri
 		}
 	}
 	for (const segment of segments) {
-		scope.succeededSegments.delete(segment.key);
-		scope.succeededSegments.set(segment.key, segment);
-		if (scope.succeededSegments.size > VERIFIED_COMMAND_LIMIT) {
-			scope.succeededSegments.delete(scope.succeededSegments.keys().next().value ?? segment.key);
-		}
+		touchBounded(scope.succeededSegments, segment.key, segment, VERIFIED_COMMAND_LIMIT);
 		noteCommandEvidence(scope, segment);
 		settleDurableLessons(scope, segment);
 		pairFix(scope, segment);
 	}
+}
+
+function touchBounded<K, V>(map: Map<K, V>, key: K, value: V, capacity: number): void {
+	map.delete(key);
+	map.set(key, value);
+	if (map.size > capacity) map.delete(map.keys().next().value ?? key);
 }
 
 /**

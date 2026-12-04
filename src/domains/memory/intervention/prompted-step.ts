@@ -188,12 +188,7 @@ export async function runPromptedStep(
 							promptedResult.inputTokens,
 							promptedResult.outputTokens,
 							started,
-							{
-								...(promptedResult.calls === undefined ? {} : { calls: promptedResult.calls }),
-								bankOperations: promptedResult.bankOperations,
-								droppedOperations: promptedResult.droppedOperations,
-								...(promptedResult.refusalReason === undefined ? {} : { refusalReason: promptedResult.refusalReason }),
-							},
+							telemetryOperations(promptedResult),
 							attemptRoute,
 							launchContext ?? null,
 						);
@@ -279,13 +274,7 @@ export async function runPromptedStep(
 		promptedResult.inputTokens,
 		promptedResult.outputTokens,
 		attemptStarted,
-		{
-			...(promptedResult.calls === undefined ? {} : { calls: promptedResult.calls }),
-			bankOperations: promptedResult.bankOperations,
-			droppedOperations: promptedResult.droppedOperations,
-			...(promptedResult.refusalReason === undefined ? {} : { refusalReason: promptedResult.refusalReason }),
-			...(promptedResult.resumeAt === undefined ? {} : { resumeAt: promptedResult.resumeAt }),
-		},
+		telemetryOperations(promptedResult),
 		attemptRoute,
 		launchContext ?? null,
 	);
@@ -304,5 +293,15 @@ export async function runPromptedStep(
 							audience: "model",
 						},
 					],
+	};
+}
+
+function telemetryOperations(result: TaskMemoryPolicyResult) {
+	return {
+		...(result.calls === undefined ? {} : { calls: result.calls }),
+		bankOperations: result.bankOperations,
+		droppedOperations: result.droppedOperations,
+		...(result.refusalReason === undefined ? {} : { refusalReason: result.refusalReason }),
+		...(result.resumeAt === undefined ? {} : { resumeAt: result.resumeAt }),
 	};
 }

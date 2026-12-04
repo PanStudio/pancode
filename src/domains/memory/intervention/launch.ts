@@ -170,6 +170,12 @@ function launchPromptedStep(scope: InterventionScope, priorRulesReminder: boolea
 	scope.promptedStepInFlight = true;
 	notifyStepActivity(scope);
 	let outcome: MemoryStepLaunchOutcome = "none";
+	const restoreConsolidation = () => {
+		if (!consolidates) return;
+		scope.toolsSinceLessonPass += priorToolsSinceLessonPass;
+		scope.armsSinceLessonPass += priorArms;
+		scope.lessonPassTurn = priorLessonPassTurn;
+	};
 	const settled = runPromptedStep(scope, {
 		deterministicTrigger: triggers.some(
 			(trigger) => trigger !== "interval" && trigger !== "turn_end" && trigger !== "idle_review",
@@ -183,11 +189,7 @@ function launchPromptedStep(scope: InterventionScope, priorRulesReminder: boolea
 				// Nothing was reviewed. The lesson counters come back so the next turn
 				// end still covers this work; the triggers and the interval count do
 				// not, so the cadence decides again instead of every tool step.
-				if (consolidates) {
-					scope.toolsSinceLessonPass += priorToolsSinceLessonPass;
-					scope.armsSinceLessonPass += priorArms;
-					scope.lessonPassTurn = priorLessonPassTurn;
-				}
+				restoreConsolidation();
 				scope.lastLaunchYielded = false;
 				scope.lastLaunchUnavailable = false;
 				scope.lastLaunchSkipped = true;
@@ -203,11 +205,7 @@ function launchPromptedStep(scope: InterventionScope, priorRulesReminder: boolea
 				// an unavailable one parks until a turn end or recovery wake.
 				for (const trigger of triggers) scope.pendingTriggers.add(trigger);
 				scope.toolsSinceMemoryStep += priorToolsSinceMemoryStep;
-				if (consolidates) {
-					scope.toolsSinceLessonPass += priorToolsSinceLessonPass;
-					scope.armsSinceLessonPass += priorArms;
-					scope.lessonPassTurn = priorLessonPassTurn;
-				}
+				restoreConsolidation();
 				scope.lastPromptedBoundary = null;
 				scope.lastLaunchYielded = yielded;
 				scope.lastLaunchUnavailable = unavailable;
