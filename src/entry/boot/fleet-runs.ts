@@ -72,7 +72,6 @@ export function createSessionFleetRuns(input: SessionFleetRunsInput): SessionFle
 	const preview = (
 		name: string,
 		vars: Readonly<Record<string, string>>,
-		resume?: string,
 		intent?: DispatchIntent,
 	): FleetRunPreviewResult => {
 		const roleFacts = agentRoleFactsResolver((id: string) => agents.getSpec(id));
@@ -84,7 +83,6 @@ export function createSessionFleetRuns(input: SessionFleetRunsInput): SessionFle
 			getAgentSpec: (agentId) => agents.getSpec(agentId),
 			roleFacts,
 			...(budget ? { budget } : {}),
-			...(resume !== undefined ? { resume } : {}),
 			...(intent !== undefined ? { intent } : {}),
 			resolveRoute: fleetRouteResolver(dispatch.preview, roleFacts, undefined, input.toolLimits()),
 		});
@@ -94,7 +92,7 @@ export function createSessionFleetRuns(input: SessionFleetRunsInput): SessionFle
 		playbooks: {
 			launcher,
 			workspaceRoot,
-			preview: (name, vars, intent) => preview(name, vars, undefined, intent),
+			preview,
 			detachable: input.detachable,
 		},
 	};

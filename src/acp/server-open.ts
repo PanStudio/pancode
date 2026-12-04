@@ -122,7 +122,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			scope.telemetry.bind(false);
 			const listed = await scope.config.listConnectionModels(session.connection);
 			scope.config.refreshThinkingOption(session, listed);
-			return finishSessionOpen(session, ceilingEcho, false);
+			return finishSessionOpen(session, ceilingEcho, await scope.guards.workspaceResultMeta(), false);
 		});
 	});
 
@@ -187,9 +187,10 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 	const isHeldElsewhere = (meta: SessionMeta): boolean => meta.endedAt === null && liveSessionOwner(meta) !== null;
 
 	/** Whether a live process other than this one holds the session's ledger now, read from its record. */
-	const finishSessionOpen = async (
+	const finishSessionOpen = (
 		session: AcpServerSession,
 		ceilingEcho: ReturnType<typeof scope.guards.applySessionCeiling>,
+		workspaceMeta: Awaited<ReturnType<typeof scope.guards.workspaceResultMeta>>,
 		resumed: boolean,
 		replay?: PreparedAcpReplay,
 	) => {
@@ -204,7 +205,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 					resumed,
 					replay !== undefined ? { turns: replay.turns, truncated: replay.truncated } : undefined,
 				),
-				...(await scope.guards.workspaceResultMeta()),
+				...workspaceMeta,
 				...trustResultMeta(session.cwd),
 			},
 		};
@@ -278,7 +279,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			for (const replayParams of replay.params) options.transport.notify("session/update", replayParams);
 			replayDispatchTerminals(scope.events.forwardEvent, replay.runs);
 		}
-		return finishSessionOpen(session, ceilingEcho, true, replay);
+		return finishSessionOpen(session, ceilingEcho, await scope.guards.workspaceResultMeta(), true, replay);
 	};
 	const restoreSession = async (params: unknown, replayToClient: boolean) => {
 		scope.guards.requireInitialized();
@@ -379,7 +380,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			// The first usage frame and the ledger read the view the next request would publish, not the saved snapshot.
 			await options.chat.nextRequestReady?.();
 			bindRestored(session, replay);
-			return finishSessionOpen(session, ceilingEcho, true, replay);
+			return finishSessionOpen(session, ceilingEcho, await scope.guards.workspaceResultMeta(), true, replay);
 		});
 	};
 	options.transport.onRequest("session/load", (params) => restoreSession(params, true));

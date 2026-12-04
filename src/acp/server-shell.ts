@@ -146,7 +146,7 @@ export function registerAcpServerShell(scope: AcpServerScope): void {
 					scope.open.prepareRestore(session.id, leafTurnId, "leaf", false).replayMessages,
 				);
 			} catch (err) {
-				options.diagnostics?.(`shell line failed: ${acpErrorMessage(err)}`);
+				options.diagnostics?.(`shell line failed: ${acpErrorMessage(err instanceof Error ? err.message : String(err))}`);
 				notify({ sessionUpdate: "tool_call_update", toolCallId, title, kind: "execute", status: "failed" });
 				throw new AcpRequestError(-32603, "the shell line could not be run or recorded", { code: "shell_failed" });
 			}
