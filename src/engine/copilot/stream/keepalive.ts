@@ -1,37 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/**
- * Copilot prompt-cache keepalive replay.
- *
- * While a Copilot turn waits on PanCode tools, the active SDK conversation is parked in `awaiting-tools` and
- * `session.send` has no per-send `maxTokens` cap and bills a premium request. Instead, keepalive flushes the active
- * session's `events.jsonl`, clones the history strictly before its last `assistant.turn_start` into a throwaway
- * session directory, resumes that clone with `modelCapabilities: { limits: { max_output_tokens: outputTokens } }`
- * and rejecting tool handlers, runs `session.rpc.sendMessages({ messages: [] })`, and aborts on the first
- * `assistant.usage` so auto-continuation never fires a second call.
- *
- * Fail-closed billing guard: if the `events.jsonl` layout check fails, or if the refresh's usage metrics show
- * `premiumDelta > 0` (or cannot verify `premiumDelta === 0`), keepalive disables itself for the rest of that
- * PanCode session with one diagnostic line and never opens a fresh billable session.
- */
+/** A Copilot `session.send` adds user input and cannot cap output. Replay only an isolated transcript prefix. */
 
 import { randomUUID } from "node:crypto";
 import type { Api, Model, Usage } from "@earendil-works/pi-ai";
 import type { CopilotSession, SessionEvent } from "@github/copilot-sdk";
 import { writeDiagnostic } from "../../../core/diagnostics.js";
 import type { CopilotSessionOrigin } from "../../../core/telemetry/session-vocabulary.js";
+import type { CacheKeepaliveReply } from "../../cache-keepalive.js";
+import { zeroUsage } from "../../types.js";
 import { holdCopilotClient } from "../client.js";
 import { cloneCopilotSessionEventsForKeepalive, removeCopilotSessionRecords } from "../session-fs.js";
 import type { Conversation } from "./conversation.js";
 import { copilotSessionConfig, copilotTools } from "./open.js";
-import type { CopilotStepBilling } from "./step.js";
 
-/** Upper bound on waiting for a keepalive clone's metrics or RPC cleanup. */
 const KEEPALIVE_METRICS_TIMEOUT_MS = 1_000;
 const KEEPALIVE_RPC_TIMEOUT_MS = 3_000;
 const KEEPALIVE_CALL_TIMEOUT_MS = 30_000;
 
-/** PanCode sessions whose Copilot keepalive latched off after a billing or layout check failure. */
 const disabledSessions = new Set<string>();
 const parkedReplies = new WeakMap<object, { conversation: Conversation; synced: string[] }>();
 
@@ -50,36 +36,18 @@ function disableSession(sessionId: string, reason: string): void {
 	writeDiagnostic(`[pancode:keepalive] disabled for Copilot session ${sessionId}: ${reason}\n`);
 }
 
-function emptyUsage(): Usage {
-	return {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			total: 0,
-			totalUncomputed: true,
-		} as Usage["cost"],
-	};
+function emptyUsage(): Usage & { reportedFields?: string[] } {
+	const usage = zeroUsage();
+	const cost = { ...usage.cost, totalUncomputed: true };
+	return { ...usage, cost };
 }
 
-export interface CopilotKeepaliveReplayResult {
-	stopReason: string;
-	errorMessage?: string;
-	usage: Usage;
+export interface CopilotKeepaliveReplayResult extends CacheKeepaliveReply {
 	responseId?: string;
 	responseModel?: string;
 	responseModelIdObservation?: { state: "reported"; reportedModelId: string } | { state: "not-reported" };
-	copilotBilling?: CopilotStepBilling;
 	copilotContinuation?: "delta" | "full";
 	copilotSession?: CopilotSessionOrigin;
-	/** Set when keepalive latched off for this session so the scheduler stops permanently without re-logging. */
-	copilotKeepaliveDisabled?: boolean;
 }
 
 function errorReply(
@@ -109,18 +77,16 @@ async function readCloneMetrics(
 ): Promise<{ premium: number | null; nano: number | null } | null> {
 	const metrics = await completedWithin(session.rpc.usage.getMetrics(), KEEPALIVE_METRICS_TIMEOUT_MS, null);
 	if (metrics === null) return null;
-	const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
-	return { premium: num(metrics.totalPremiumRequestCost), nano: num(metrics.totalNanoAiu) };
+	return {
+		premium: finiteCount(metrics.totalPremiumRequestCost) ?? null,
+		nano: finiteCount(metrics.totalNanoAiu) ?? null,
+	};
 }
 
 function finiteCount(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-/**
- * Replay the active Copilot `awaiting-tools` conversation's last request in a throwaway cloned session with
- * `max_output_tokens: outputTokens` and zero premium requests. Never opens a fresh billable session.
- */
 export async function replayCopilotCacheKeepalive(
 	model: Model<Api>,
 	sessionId: string | undefined,
@@ -273,10 +239,10 @@ export async function replayCopilotCacheKeepalive(
 		}
 
 		const after = await readCloneMetrics(clone);
-		const delta = (from: number | null | undefined, to: number | null | undefined): number | null =>
-			from !== null && from !== undefined && to !== null && to !== undefined && to >= from ? to - from : null;
-		const premiumDelta = delta(before?.premium, after?.premium);
-		const nanoDelta = nanoReports === modelCalls && modelCalls > 0 ? nanoSum : delta(before?.nano, after?.nano);
+		const delta = (from: number | null, to: number | null | undefined): number | null =>
+			from !== null && to != null && to >= from ? to - from : null;
+		const premiumDelta = delta(before.premium, after?.premium);
+		const nanoDelta = nanoReports === modelCalls && modelCalls > 0 ? nanoSum : delta(before.nano, after?.nano);
 
 		const disabled = !settled || premiumDelta !== 0;
 		if (disabled && !active.disposed) {
@@ -297,12 +263,10 @@ export async function replayCopilotCacheKeepalive(
 
 		const reported = (reports: number) => modelCalls > 0 && reports === modelCalls;
 		if (reported(reasoningReports) && reasoningSum > 0) usage.reasoning = reasoningSum;
-		(usage as Usage & { reportedFields?: string[] }).reportedFields = [
-			...Object.entries(fieldReports)
-				.filter(([, reports]) => reported(reports))
-				.map(([field]) => field),
-			...(reported(reasoningReports) && reasoningSum > 0 ? ["reasoning"] : []),
-		];
+		usage.reportedFields = Object.entries(fieldReports)
+			.filter(([, reports]) => reported(reports))
+			.map(([field]) => field);
+		if (usage.reasoning !== undefined) usage.reportedFields.push("reasoning");
 
 		return {
 			stopReason: signal.aborted ? "aborted" : failure ? "error" : "stop",
