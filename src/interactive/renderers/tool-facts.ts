@@ -374,7 +374,7 @@ export function isTruncatedResult(finished: ToolExecutionFinished): boolean {
 	return finished.resultSummary?.truncated === true;
 }
 
-function structuredExitCode(finished: ToolExecutionFinished): string | null {
+export function structuredExitCode(finished: ToolExecutionFinished): string | null {
 	if (didNotRun(finished)) return null;
 	if (finished.exitCode !== undefined && finished.exitCode !== null) return String(finished.exitCode);
 	const exitCode = detailsOf(finished.result)?.exitCode;

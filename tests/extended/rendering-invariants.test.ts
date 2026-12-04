@@ -3653,7 +3653,7 @@ describe("tool classes", () => {
 				{ isError: true, durationMs: 4_100 },
 			),
 		);
-		strictEqual(failed[0], `${GLYPH.classExecute} ran \`pnpm run lint\` · exit 1 · 4.1s ✗ failed`);
+		strictEqual(failed[0], `${GLYPH.classExecute} ran \`pnpm run lint\` · exit 1 · 4.1s ✗`);
 		strictEqual(failed.join("\n").match(/exit 1|exited with code|command failed/gu)?.length, 1, failed.join("\n"));
 		match(failed.join("\n"), /│ src\/a\.ts:1:1 lint\/style\/useTemplate/u);
 		// The main agent's error path delivers only text; a status that carries the diagnosis keeps it.
@@ -3662,7 +3662,7 @@ describe("tool classes", () => {
 				isError: true,
 			}),
 		);
-		match(missing[0] ?? "", /· exit 127 ✗ failed$/u);
+		match(missing[0] ?? "", /· exit 127 ✗$/u);
 		deepStrictEqual(missing.slice(1), ["  │ pnpm: not found"]);
 		// A silent command's status says only the exit again, and its size is the status text's, not output's.
 		const silent = rows(
@@ -3677,7 +3677,7 @@ describe("tool classes", () => {
 				{ isError: true, durationMs: 73 },
 			),
 		);
-		deepStrictEqual(silent, [`${GLYPH.classExecute} ran \`node -e 'process.exit(3)'\` · exit 3 ✗ failed`]);
+		deepStrictEqual(silent, [`${GLYPH.classExecute} ran \`node -e 'process.exit(3)'\` · exit 3 ✗`]);
 	});
 
 	it("states an exit code only when the result carries one", () => {

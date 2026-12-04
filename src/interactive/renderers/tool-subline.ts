@@ -45,7 +45,7 @@ import {
 	truncate,
 	yellow,
 } from "./tool-call-model.js";
-import { ledgerTail, skillLoadFacts, skillRefusalOf } from "./tool-facts.js";
+import { ledgerTail, skillLoadFacts, skillRefusalOf, structuredExitCode } from "./tool-facts.js";
 
 /** Longest URL label a row states; a narrower row gets a shorter one. */
 const URL_LABEL_LIMIT = 48;
@@ -152,6 +152,8 @@ export interface StatusMeta {
 	blockReason?: string | undefined;
 	/** What an in-flight call has produced so far (`146 lines`, `3 edits`). */
 	live?: string | undefined;
+	/** The row already states a nonzero exit status, so its failed tail is the mark alone. */
+	exitStated?: boolean;
 	/**
 	 * The tier's budgets: which durations show and whether provenance (a batch id) does. Absent for inspection and
 	 * export, which state everything.
@@ -214,9 +216,10 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
 	if (status === "not_run") return ` ${yellow(GLYPH.warn)}${toolMeta(" output limit")}`;
 	if (status === "no_checks") return `${durationSuffix} ${toolMeta("no checks declared")}`;
 	// A failed row ends on its state, glyph and word, in the error role: `✗ failed`, or the outcome that stands for it
-	// (`✗ aborted`, `✗ blocked`). The exit status and a refusal's reason are facts on the row, never a suffix.
-	const word = meta.outcome ?? "failed";
-	return `${durationSuffix} ${red(`${STATUS_ERROR_GLYPH} ${word}`)}`;
+	// (`✗ aborted`, `✗ blocked`). The exit status and a refusal's reason are facts on the row, never a suffix, and a
+	// row that states a nonzero exit has said it failed, so it ends on the mark alone (`exit 1 ✗`).
+	const word = meta.outcome ?? (meta.exitStated === true ? null : "failed");
+	return `${durationSuffix} ${red(word === null ? STATUS_ERROR_GLYPH : `${STATUS_ERROR_GLYPH} ${word}`)}`;
 }
 
 /**
@@ -540,6 +543,8 @@ export function sublineParts(
 	const provenance = meta.policy === undefined || meta.policy.runSubRows > 0;
 	const ledger = finished === null ? null : ledgerTail(finished, row, provenance);
 	const local = call.excludeFromContext === true ? toolMeta(`${SEP}not sent to model`) : "";
+	const exit = finished !== null && row.spec.class === "execute" ? structuredExitCode(finished) : null;
+	const failedExit = status === "error" && exit !== null && exit !== "0";
 	// A check here would state the call beside a card whose run may read `!` or `✗`, so the card alone states the outcome.
 	// The batch's elapsed time is the run's own fact, so it shows at every tier, a failed batch's included.
 	const cardDuration = optionalCompactMs(meta.durationMs);
@@ -554,7 +559,10 @@ export function sublineParts(
 					? // The person owns this wait: a ticking `● 5.7s` read as PanCode still working on it (HS11).
 						` ${theme.fg("attention", GLYPH.phaseBlocked)}${toolMeta(" waiting for you")}`
 					: // A failed batch keeps its elapsed at every tier too, then ends on its state.
-						statusGlyph(status, status === "error" && tallied ? { ...meta, policy: undefined } : meta);
+						statusGlyph(
+							status,
+							status === "error" && tallied ? { ...meta, policy: undefined } : { ...meta, exitStated: failedExit },
+						);
 	const reason = refusalReason(status, meta);
 	return ledger !== null
 		? { lead: `${head}${ledger.facts}${reason}`, tail: `${tail}${ledger.offload}` }
