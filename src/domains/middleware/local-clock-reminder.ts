@@ -13,12 +13,14 @@ function clockText(now: number): { date: string; text: string } {
 	return { date, text: `${date}${weekday ? ` (${weekday})` : ""} ${time}, ${zone}` };
 }
 
+const DATE_GROUNDING_RULE = "Any date you write, in an id, a record or prose, comes from this date, never a later one.";
+
 /**
- * The operator's local time at the start of every turn, continuations
- * included, and again on the first tool result after the local date changes
- * inside a long turn. The system prompt carries only the date, so its prefix
- * changes once a day; the clock rides the uncached tail. A model that named an
- * archive for tomorrow had neither (WTF-P 0.8.3 A4).
+ * The operator's local date, time and zone at the start of every turn,
+ * continuations included, and again on the first tool result after the local
+ * date changes inside a long turn. Keeping the date on the uncached turn tail
+ * instead of the compiled system prompt avoids midnight cache invalidations
+ * while still grounding every turn (WTF-P 0.8.3 A4).
  */
 export function createLocalClockReminderRegistration(deps: { now?: () => number } = {}): MiddlewareHookRegistration {
 	const now = deps.now ?? Date.now;
@@ -32,7 +34,13 @@ export function createLocalClockReminderRegistration(deps: { now?: () => number 
 			const clock = clockText(now());
 			if (input.hook === "turn_start") {
 				announcedDate = clock.date;
-				return [{ kind: "inject_reminder", severity: "info", message: `[Clock] Operator's local time: ${clock.text}.` }];
+				return [
+					{
+						kind: "inject_reminder",
+						severity: "info",
+						message: `[Clock] Operator's local time: ${clock.text}. ${DATE_GROUNDING_RULE}`,
+					},
+				];
 			}
 			// A nested gateway capability is the same call the outer occurrence reports.
 			if (announcedDate === null || announcedDate === clock.date || input.metadata?.nested === true) return NONE;
@@ -41,7 +49,7 @@ export function createLocalClockReminderRegistration(deps: { now?: () => number 
 				{
 					kind: "annotate_tool_result",
 					severity: "info",
-					message: `[Clock] The operator's local date changed during this turn; it is now ${clock.text}.`,
+					message: `[Clock] The operator's local date changed during this turn; it is now ${clock.text}. ${DATE_GROUNDING_RULE}`,
 				},
 			];
 		},

@@ -3,7 +3,6 @@
 
 import { randomUUID } from "node:crypto";
 import { semanticUsable } from "../../core/config.js";
-import { operatorCalendar } from "../../core/format-time.js";
 import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import { providerFallbackDigests } from "../../core/provider-checkpoint-handle.js";
 import { hostFramedTexts, neutralizeFraming } from "../../core/reminder-framing.js";
@@ -227,8 +226,6 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 		// A thinking-only override must not rewrite the cached Routes line (#423).
 		shared.frozenRouteSources ??= deps.getRouteSources?.();
 		shared.frozenRouteIdentity = routeIdentity;
-		// A turn that crosses midnight recompiles here on its next submit (WTF-P 0.8.3 A4).
-		const calendar = operatorCalendar();
 		const sessionInputs: SessionPromptInputs = {
 			...(standingConstraints ? { turnConstraints: standingConstraints } : {}),
 			...(deps.getReadySkillCount ? { readySkillCount: deps.getReadySkillCount() } : {}),
@@ -240,7 +237,6 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			model: agentRuntime.wireModelId,
 			...(shared.frozenRouteSources ? { routeSources: shared.frozenRouteSources } : {}),
 			contextWindow,
-			localDate: { date: calendar.date, weekday: calendar.weekday, zone: calendar.zone },
 			providerSupportsTools: runtimeSupportsTools(agentRuntime),
 			semanticSearchAvailable: semanticUsable(settings.context.semantic),
 			toolNames,

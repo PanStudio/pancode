@@ -3,7 +3,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { formatElapsed, formatLimit, operatorCalendar } from "../../src/core/format-time.js";
+import { formatElapsed, formatLimit } from "../../src/core/format-time.js";
 import { createLocalClockReminderRegistration } from "../../src/domains/middleware/local-clock-reminder.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/types.js";
 import { type CompiledSessionPrompt, compile, type SessionPromptInputs } from "../../src/domains/prompts/compiler.js";
@@ -74,21 +74,18 @@ describe("the operator's local date reaches the model (WTF-P 0.8.3 A4)", () => {
 		env.restore();
 	});
 
-	it("renders the local date and zone in the compiled system prompt", async () => {
+	it("omits the local date from the compiled system prompt so midnight does not recompile it", async () => {
 		const inputs = await sessionInputs();
-		const today = operatorCalendar();
-		strictEqual(inputs?.localDate?.date, today.date);
-		ok(inputs?.localDate?.zone.startsWith("Pacific/Kiritimati (UTC+14:00)"), inputs?.localDate?.zone);
 		const prompt = compile(loadFragments(), {
 			identity: "identity.pancode",
 			operatingContract: "operating.contract",
 			safety: "safety.default",
 			sessionInputs: inputs ?? { coordinatorCapabilities: [] },
 		}).systemPrompt;
-		ok(prompt.includes(`Operator's local date: ${today.date} (${today.weekday}), time zone Pacific/Kiritimati`), prompt);
+		ok(!prompt.includes("Operator's local date:"), prompt);
 	});
 
-	it("states the local time at each turn start and once more when the date changes mid-turn", () => {
+	it("states the local time and date-grounding rule at each turn start and once more when the date changes mid-turn", () => {
 		let now = Date.parse("2026-11-16T09:58:00Z"); // 23:58 on 2026-11-16 in Kiritimati
 		const clock = createLocalClockReminderRegistration({ now: () => now });
 		const turnStart = clock.evaluate({ hook: "turn_start" } as MiddlewareHookInput);
@@ -96,7 +93,8 @@ describe("the operator's local date reaches the model (WTF-P 0.8.3 A4)", () => {
 			{
 				kind: "inject_reminder",
 				severity: "info",
-				message: "[Clock] Operator's local time: 2026-11-16 (Monday) 23:58, Pacific/Kiritimati (UTC+14:00).",
+				message:
+					"[Clock] Operator's local time: 2026-11-16 (Monday) 23:58, Pacific/Kiritimati (UTC+14:00). Any date you write, in an id, a record or prose, comes from this date, never a later one.",
 			},
 		]);
 		const afterTool = { hook: "after_tool", toolName: "bash" } as MiddlewareHookInput;
@@ -104,7 +102,9 @@ describe("the operator's local date reaches the model (WTF-P 0.8.3 A4)", () => {
 		now += 5 * 60_000;
 		const changed = clock.evaluate(afterTool);
 		ok(
-			changed[0]?.kind === "annotate_tool_result" && changed[0].message.includes("2026-11-17 (Tuesday) 00:03"),
+			changed[0]?.kind === "annotate_tool_result" &&
+				changed[0].message.includes("2026-11-17 (Tuesday) 00:03") &&
+				changed[0].message.includes("comes from this date, never a later one"),
 			JSON.stringify(changed),
 		);
 		deepStrictEqual(clock.evaluate(afterTool), []);
