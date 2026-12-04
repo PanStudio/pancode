@@ -26,13 +26,13 @@ const STEP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 /** Plan default when the dispatch domain does not report its worker limit; the Scout continuation uses the same. */
 const DEFAULT_MAX_WORKERS = 4;
 
-export interface DependencyTaskRef {
+interface DependencyTaskRef {
 	id: string;
 	dependsOn: ReadonlyArray<string>;
 }
 
 /** What a sealed dependency plan carries from admission to the runner. */
-export interface PreparedDependencyPlan {
+interface PreparedDependencyPlan {
 	artifact: ResolvedDispatchPlanArtifact;
 	requests: DispatchRequest[];
 	resolutions: DispatchPlanTaskResolution[];

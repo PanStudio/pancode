@@ -421,7 +421,7 @@ const SYSTEM_SCHEDULER: RunScriptScheduler = {
 	clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 };
 
-export interface RunScriptProgressController {
+interface RunScriptProgressController {
 	/** Publish the initial snapshot. */
 	start(): void;
 	/** Fold one chunk of a stream into the live tails and schedule a bounded update. */
@@ -430,7 +430,7 @@ export interface RunScriptProgressController {
 	settle(): void;
 }
 
-export interface RunScriptProgressInput {
+interface RunScriptProgressInput {
 	onUpdate: (partial: ToolResult) => void;
 	/** One line naming the run, for example `python3 -u scripts/fit.py`. */
 	label: string;
@@ -685,7 +685,7 @@ function tailSection(name: "stdout" | "stderr", text: string): string[] {
 	return [`--- ${name} tail ---`, text.length > 0 ? text : "(empty)"];
 }
 
-export interface RunScriptToolDeps {
+interface RunScriptToolDeps {
 	/** The workspace root every path resolves against; defaults to the process working directory. */
 	getWorkspaceRoot?: () => string;
 	scheduler?: RunScriptScheduler;

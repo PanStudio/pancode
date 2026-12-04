@@ -86,7 +86,7 @@ export function watchGrantYield(dispatch: DispatchContract, runIds: () => Readon
 	return { requested, dispose: unsubscribe };
 }
 
-export interface RunDetachedOptions {
+interface RunDetachedOptions {
 	reservationOwnerId?: string;
 }
 

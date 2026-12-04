@@ -157,7 +157,7 @@ export interface PlaybookExecutionSnapshot {
 	readonly planView: DispatchPlanView;
 }
 
-export type CompiledPlaybook =
+type CompiledPlaybook =
 	| { readonly ok: true; readonly preview: FleetRunPreview; readonly card: FleetRunCard; readonly text: string }
 	| { readonly ok: false; readonly message: string };
 
@@ -305,7 +305,7 @@ function playbookPreviewText(ref: PlaybookRef, text: string): string {
 	].join("\n");
 }
 
-export type PlaybookRunResult =
+type PlaybookRunResult =
 	| { readonly ok: true; readonly text: string; readonly rootId: string; readonly settlement: FleetRunSettlement | null }
 	| { readonly ok: false; readonly message: string };
 

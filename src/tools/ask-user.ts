@@ -31,8 +31,8 @@ const MAX_DECISIONS = 24;
 const DEFAULT_MAX_ROUNDS = 6;
 const MAX_ROUNDS = 24;
 
-export type AskUserAction = "ask" | "complete";
-export type AskUserMode = "round" | "single_question";
+type AskUserAction = "ask" | "complete";
+type AskUserMode = "round" | "single_question";
 
 export interface AskUserOption {
 	label: string;
@@ -88,7 +88,7 @@ export interface AskUserAnswer {
 	scripted?: ScriptedAnswerSource;
 }
 
-export interface AskUserDecision {
+interface AskUserDecision {
 	key: string;
 	value: string;
 	label?: string;
@@ -159,7 +159,7 @@ export const UNATTENDED_OUTWARD_ANSWER = "no answer: this outward step is not ap
  */
 export const UNATTENDED_ESCAPE_ANSWER = "no answer: the step outside the workspace is not approved; do not take it";
 
-export interface AskUserCall {
+interface AskUserCall {
 	action: AskUserAction;
 	exposure?: AutonomyExposure;
 	mode?: AskUserMode;
@@ -174,7 +174,7 @@ export type AskUserHandler = (
 	options?: ToolInvokeOptions,
 ) => Promise<AskUserResult>;
 
-export interface AskUserToolDeps {
+interface AskUserToolDeps {
 	askUser?: AskUserHandler;
 }
 

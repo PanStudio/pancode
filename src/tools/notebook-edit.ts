@@ -56,7 +56,7 @@ export function readCellOperations(value: unknown): CellOperation[] | null {
 	return operations.some((entry) => entry === null) ? null : (operations as CellOperation[]);
 }
 
-export interface NotebookEditResult {
+interface NotebookEditResult {
 	content: string;
 	summary: string;
 	diff?: ReturnType<typeof generateDiffString>;

@@ -82,7 +82,7 @@ import { createContextToolSurface } from "./surface.js";
 
 const DEFAULT_TREE_ENTRIES = 50;
 
-export interface ContextWorkspaceDeps {
+interface ContextWorkspaceDeps {
 	hasSession(): boolean;
 	getSnapshot(): WorkspaceSnapshot | null;
 	probeWorkspace(): WorkspaceSnapshot;
@@ -90,7 +90,7 @@ export interface ContextWorkspaceDeps {
 }
 
 /** Ledger access for scope=recall: read the full ledger, fold it at the live leaf, append the recall record. */
-export interface ContextSessionDeps {
+interface ContextSessionDeps {
 	hasSession(): boolean;
 	readEntries(): ReadonlyArray<SessionEntry>;
 	/** The live append point (`/tree` pin or tree leaf); undefined lets the fold infer it. */
@@ -102,7 +102,7 @@ export interface ContextSessionDeps {
 	onRecalled?: (payload: ContextRecalledPayload) => void;
 }
 
-export interface ContextToolDeps {
+interface ContextToolDeps {
 	/** Host-owned settings gate and lazy ownership-scoped search bridge. */
 	semantic?: ContextSemanticDeps;
 	/** Refreshes this run's native budget; absent for external/worker registries. */

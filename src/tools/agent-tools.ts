@@ -210,7 +210,7 @@ export interface ToolFinishEvent {
 	skillActivation?: SkillActivation;
 }
 
-export interface ResolveAgentToolsInput {
+interface ResolveAgentToolsInput {
 	registry: ToolRegistry;
 	turnConstraints?: TurnConstraints;
 	/** Session schema projection must not replace live turn admission (#423). */
@@ -235,7 +235,7 @@ export interface ResolveAgentToolsInput {
 	envelopeTools?: ReadonlyArray<string>;
 }
 
-export interface InvokeWorkerToolOptions {
+interface InvokeWorkerToolOptions {
 	signal?: AbortSignal;
 	telemetry?: ToolTelemetry;
 }

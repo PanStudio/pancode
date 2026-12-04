@@ -212,7 +212,7 @@ export function compactHelperResultLines(run: FinishedRun, integrity: RunIntegri
 /** Matches a source citation the parent can independently spot-check. */
 const SOURCE_CITATION_PATTERN = /([\w./~-]+):(\d+)/g;
 
-export interface SourceCitation {
+interface SourceCitation {
 	path: string;
 	line: number;
 }

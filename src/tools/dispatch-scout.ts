@@ -16,7 +16,7 @@ import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import { validateScoutSource } from "./dispatch-scout-admission.js";
 import { finishedRun } from "./worker-evidence.js";
 
-export type ScoutTransitionDetail =
+type ScoutTransitionDetail =
 	| {
 			kind: "settled";
 			sourceRunId: string;

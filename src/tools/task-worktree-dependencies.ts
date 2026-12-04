@@ -117,7 +117,7 @@ async function workspacePackageDirs(root: string): Promise<string[]> {
 	return [...dirs].sort();
 }
 
-export interface SharedWorktreeDependencies {
+interface SharedWorktreeDependencies {
 	/** Roots that the caller must enforce as read-only (operator checkout, source root, and shared env dirs). */
 	readOnlyRoots: string[];
 	/** True only when a `.venv` directory was actually shared into the worktree. */

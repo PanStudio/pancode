@@ -107,7 +107,7 @@ export interface NormalizedToolResultDisposition {
 	fallback?: ToolResultDispositionFallback;
 }
 
-export interface ToolResultContextProjection {
+interface ToolResultContextProjection {
 	text: string;
 	appliedMode: AppliedToolResultContextMode;
 	/**
@@ -120,7 +120,7 @@ export interface ToolResultContextProjection {
 	summaryProvenance?: ToolResultSummaryProvenance;
 }
 
-export interface ProjectToolResultContextInput {
+interface ProjectToolResultContextInput {
 	text: string;
 	kind: ToolResult["kind"];
 	details: ToolResultDetails | undefined;
@@ -337,7 +337,7 @@ const SUMMARY_LINE_MAX_BYTES = 768;
  * line survived verbatim. `complete` is the input to the retrieval decision;
  * it is false whenever any line was dropped, cut, or redacted.
  */
-export interface ToolResultSummarySelection {
+interface ToolResultSummarySelection {
 	text: string;
 	redactions: number;
 	complete: boolean;

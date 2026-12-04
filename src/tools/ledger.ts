@@ -31,7 +31,7 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
 const LEDGER_ACTIONS = ["post", "read"] as const;
 const LEDGER_KINDS = ["claim", "release", "finding", "review", "message", "graph.propose", "submit"] as const;
 
-export interface LedgerToolDeps {
+interface LedgerToolDeps {
 	/** Absent when this session or run has no coordination ledger at all. */
 	agentLedger?: AgentLedgerPort;
 	resolveLedger?: (runId?: string) => AgentLedgerPort | null;

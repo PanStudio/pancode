@@ -22,9 +22,9 @@ export const LIMITATION_REASONS = [
 	"other",
 ] as const;
 
-export type LimitationReason = (typeof LIMITATION_REASONS)[number];
+type LimitationReason = (typeof LIMITATION_REASONS)[number];
 
-export interface LimitationRecord {
+interface LimitationRecord {
 	scope: string;
 	reason: LimitationReason;
 	paths: string[];

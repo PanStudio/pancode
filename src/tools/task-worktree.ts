@@ -654,7 +654,7 @@ function branchExists(worktree: TaskWorktree): boolean {
 }
 
 /** What an operator's discard of a task worktree actually removed. */
-export type TaskWorktreeDiscard =
+type TaskWorktreeDiscard =
 	/** The worktree and the branch are gone; `claimReleased` is false only when the claim file could not be removed. */
 	| { outcome: "discarded"; claimReleased: boolean }
 	/** The worktree is gone but the branch is not; `claimReleased` says whether the ownership claim went with it. */

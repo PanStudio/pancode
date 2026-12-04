@@ -98,7 +98,7 @@ export function runTailEntryFromEvent(event: unknown, at: string = new Date().to
 	return entry;
 }
 
-export interface DispatchRunEventRegistryOptions {
+interface DispatchRunEventRegistryOptions {
 	/**
 	 * Durable tee for the display tail. Omitted takes the process-wide default
 	 * journal (settings-gated by `fleet.history.journal`); `null` turns it off for this

@@ -69,7 +69,7 @@ export function subscribeExtensionObservations(
 }
 
 /** The part of a finished turn an observation carries: its token sums over the turn's calls. */
-export interface ObservedTurnSummary {
+interface ObservedTurnSummary {
 	inputTokens: FactSum;
 	outputTokens: FactSum;
 	cacheReadTokens: FactSum;

@@ -13,7 +13,7 @@ import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
 /** Rule id of the approval card a model-requested restart opens. */
 const RESTART_SESSION_RULE_ID = "restart-session";
 
-export interface RestartSessionDeps {
+interface RestartSessionDeps {
 	getCwd(): string;
 	getAutonomy?: () => AutonomyLevel;
 }

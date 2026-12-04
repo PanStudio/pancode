@@ -66,7 +66,7 @@ function extraArgs(args: Record<string, unknown>): string[] {
 	return Array.isArray(args.args) ? args.args.filter((entry): entry is string => typeof entry === "string") : [];
 }
 
-export type RunnableCheckDiscoveryResult =
+type RunnableCheckDiscoveryResult =
 	| {
 			ok: true;
 			checks: DeclaredCheck[];
@@ -216,7 +216,7 @@ export function verifyResolutionArgv(
 const RUN_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/u;
 
 /** One run of a sweep check, resolved: the check with the run directory on its argv, and that directory. */
-export type SweepRunResolution = { ok: true; check: DeclaredCheck; run: string } | { ok: false; message: string };
+type SweepRunResolution = { ok: true; check: DeclaredCheck; run: string } | { ok: false; message: string };
 
 /**
  * One run of a sweep check: `<id>/<run>` names a directory directly under the check's `runs`, and the check's argv

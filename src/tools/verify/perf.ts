@@ -33,7 +33,7 @@ export interface PerfEnvironment {
 	nodeVersion: string;
 }
 
-export type PerfEnvironmentField = keyof PerfEnvironment;
+type PerfEnvironmentField = keyof PerfEnvironment;
 
 const PERF_ENVIRONMENT_FIELDS: ReadonlyArray<PerfEnvironmentField> = [
 	"hostname",

@@ -43,7 +43,7 @@ export const BASH_DISPLAY_MAX_BYTES = 16 * 1024;
 // rg results held 51 KB of campaign T3's transcript. Head and tail keep the
 // first matches and the closing diagnostics, at 16 KiB in total.
 const BASH_CONTEXT_MAX_BYTES = 16 * 1024;
-export type BashOutputPolicy = "full" | "bounded" | "summary" | "metadata-only";
+type BashOutputPolicy = "full" | "bounded" | "summary" | "metadata-only";
 
 const BASH_OUTPUT_POLICIES = new Set<BashOutputPolicy>(["full", "bounded", "summary", "metadata-only"]);
 

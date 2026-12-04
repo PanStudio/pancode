@@ -24,7 +24,7 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
  * Pane host ids never appear in tool results.
  */
 
-export interface PanesToolDeps {
+interface PanesToolDeps {
 	panes: PanesOperations;
 	flow?: RegistryDeps["flow"];
 }
