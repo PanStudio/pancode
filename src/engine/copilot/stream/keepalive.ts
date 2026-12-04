@@ -176,6 +176,7 @@ export async function replayCopilotCacheKeepalive(
 
 		clone = await active.client.resumeSession(cloneId, {
 			createSessionFsProvider: () => createCopilotSessionFs(cloneId),
+			allowTranscriptRecovery: false,
 			model: active.model,
 			clientName: COPILOT_CLIENT_NAME,
 			streaming: true,
@@ -203,6 +204,11 @@ export async function replayCopilotCacheKeepalive(
 		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
 
 		const before = await readCloneMetrics(clone);
+		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
+		if (before?.premium == null) {
+			disableSession(key, "could not verify premium request baseline before keepalive refresh");
+			return errorReply("Could not verify Copilot keepalive premium request baseline", true);
+		}
 		const usage = emptyUsage();
 		const fieldReports = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
 		let reasoningReports = 0;
@@ -267,9 +273,14 @@ export async function replayCopilotCacheKeepalive(
 			if (event.type === "session.idle") resolveIdle?.();
 		});
 
+		let settled: boolean;
 		try {
-			await clone.rpc.sendMessages({ messages: [] });
-			await completedWithin(idle, KEEPALIVE_CALL_TIMEOUT_MS, undefined);
+			settled = await completedWithin(
+				Promise.all([clone.rpc.sendMessages({ messages: [] }), idle]).then(() => true),
+				KEEPALIVE_CALL_TIMEOUT_MS,
+				false,
+			);
+			if (!settled) await completedWithin(clone.abort(), KEEPALIVE_RPC_TIMEOUT_MS, undefined);
 		} finally {
 			signal.removeEventListener("abort", onAbort);
 			unsubscribe();
@@ -281,19 +292,24 @@ export async function replayCopilotCacheKeepalive(
 		const premiumDelta = delta(before?.premium, after?.premium);
 		const nanoDelta = nanoReports === modelCalls && modelCalls > 0 ? nanoSum : delta(before?.nano, after?.nano);
 
-		if (modelCalls === 0) {
-			const billedWithoutUsage = premiumDelta !== null && premiumDelta > 0;
-			if (billedWithoutUsage) {
-				disableSession(key, `keepalive refresh billed ${premiumDelta} premium request(s) without usage`);
-			}
-			return errorReply(
-				sessionError ?? (signal.aborted ? "Request was aborted" : "Copilot keepalive produced no model usage"),
-				billedWithoutUsage,
-				signal.aborted ? "aborted" : "error",
+		const disabled = !settled || premiumDelta !== 0;
+		if (disabled) {
+			disableSession(
+				key,
+				premiumDelta !== null && premiumDelta > 0
+					? `keepalive refresh billed ${premiumDelta} premium request(s)`
+					: "could not verify premium request delta on keepalive refresh",
 			);
 		}
+		const failure =
+			sessionError ??
+			(signal.aborted
+				? "Request was aborted"
+				: !settled || modelCalls === 0
+					? "Copilot keepalive produced no model usage"
+					: undefined);
 
-		const reported = (reports: number) => reports === modelCalls;
+		const reported = (reports: number) => modelCalls > 0 && reports === modelCalls;
 		if (reported(reasoningReports) && reasoningSum > 0) usage.reasoning = reasoningSum;
 		(usage as Usage & { reportedFields?: string[] }).reportedFields = [
 			...Object.entries(fieldReports)
@@ -302,19 +318,9 @@ export async function replayCopilotCacheKeepalive(
 			...(reported(reasoningReports) && reasoningSum > 0 ? ["reasoning"] : []),
 		];
 
-		let disabled = false;
-		if (premiumDelta === null || premiumDelta > 0) {
-			disabled = true;
-			disableSession(
-				key,
-				premiumDelta === null
-					? "could not verify premium request delta on keepalive refresh"
-					: `keepalive refresh billed ${premiumDelta} premium request(s)`,
-			);
-		}
-
 		return {
-			stopReason: "stop",
+			stopReason: signal.aborted ? "aborted" : failure ? "error" : "stop",
+			...(failure !== undefined ? { errorMessage: failure } : {}),
 			usage,
 			...(responseId !== undefined ? { responseId } : {}),
 			...(servedModel !== null && servedModel !== model.id ? { responseModel: servedModel } : {}),
@@ -333,7 +339,8 @@ export async function replayCopilotCacheKeepalive(
 		};
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return errorReply(message, false, signal.aborted ? "aborted" : "error");
+		if (!signal.aborted) disableSession(key, message);
+		return errorReply(message, !signal.aborted, signal.aborted ? "aborted" : "error");
 	} finally {
 		if (clone) {
 			await completedWithin(clone.abort(), KEEPALIVE_RPC_TIMEOUT_MS, undefined);
