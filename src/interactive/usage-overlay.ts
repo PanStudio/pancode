@@ -11,6 +11,7 @@ import type { AgentRole } from "../core/telemetry/enums.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { freshCachedTokens, renderCount, renderUpperBound } from "../core/telemetry/render.js";
 import {
+	creditCost,
 	sessionUsageNotes as sessionTokenNotes,
 	USAGE_NOT_MEASURED,
 	usageCoverage,
@@ -71,7 +72,6 @@ import {
 import { skinEpoch } from "./theme/tokens.js";
 import { contributed, sessionTokenQuantity } from "./turn-spend.js";
 import {
-	creditCost,
 	economyEvidence,
 	economyReceipt,
 	NO_VERIFIED_OUTCOME,

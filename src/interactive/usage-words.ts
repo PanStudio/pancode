@@ -259,8 +259,6 @@ export function economyReceipt(total: EconomyQuantities, window: ReceiptPart | n
 	];
 }
 
-export { creditCost } from "../core/views/usage-words.js";
-
 /** The receipt as plain words, for a surface that draws it without tones. */
 export function receiptLine(parts: readonly ReceiptPart[]): string {
 	return parts.map((part) => part.text).join(` ${GLYPH.sep} `);
