@@ -128,8 +128,8 @@ describe("post-turn tips", () => {
 			);
 			const tip = tipOf(effects) ?? "";
 			match(tip, /^\[tip\] Next time just ask: I can preview a PanCode settings change/);
-			// The first tip ever says where tips come from and how to stop them.
-			match(tip, /Compact output detail in \/settings/);
+			// The first tip ever says that tips retire.
+			match(tip, /Tips retire as you learn\.$/);
 			ok(store.calls.includes("shown:settings-change"));
 			ok(store.calls.includes("topic:model"));
 		});

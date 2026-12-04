@@ -425,9 +425,7 @@ export function createGuidanceRegistration(deps: GuidanceDeps): MiddlewareHookRe
 		shown.add(pick.lesson.id);
 		turnsSinceTip = 0;
 		profile.lessonShown(pick.lesson.id);
-		const message = firstEver
-			? `[tip] ${pick.text} Tips retire as you learn; Compact output detail in /settings turns them off.`
-			: `[tip] ${pick.text}`;
+		const message = firstEver ? `[tip] ${pick.text} Tips retire as you learn.` : `[tip] ${pick.text}`;
 		evaluation?.evidence?.(`guidance:${pick.lesson.id}@turn`);
 		return [{ kind: "notify_operator", message, key: `guidance.${pick.lesson.id}` }];
 	};
