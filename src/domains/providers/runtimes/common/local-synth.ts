@@ -137,7 +137,7 @@ export function synthLocalModel(input: LocalSynthesisInput): Model<Api> {
 	return model;
 }
 
-export function stripTrailingSlash(url: string): string {
+function stripTrailingSlash(url: string): string {
 	return url.endsWith("/") ? url.slice(0, -1) : url;
 }
 
