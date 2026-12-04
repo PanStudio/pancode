@@ -146,6 +146,13 @@ describe("approval card arguments of an uncurated tool", () => {
 			["password=letmein", false],
 			["password=hunter", false],
 			["key=value", true],
+			["key=None", true],
+			["key=True", true],
+			["key=False", true],
+			['key=""', true],
+			["key=''", true],
+			["API_KEY=None", false],
+			["key=\"\"'opaque-session-12345'", false],
 			["sort_key=name", true],
 			["max_tokens=128", true],
 			// `auth` stops short of author and authority, which name no credential.
