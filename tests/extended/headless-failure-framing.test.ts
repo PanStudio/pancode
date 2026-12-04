@@ -4,7 +4,7 @@ import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:asse
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { prefixHeadlessFailure } from "../../src/cli/modes/headless-run-verdict.js";
+import { prefixHeadlessFailure, resolveHeadlessTerminalVerdict } from "../../src/cli/modes/headless-run-verdict.js";
 import { writeFrame } from "../../src/cli/modes/jsonl.js";
 import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
 import { createToolCallIdMinter } from "../../src/cli/modes/run-json-schema-v2.js";
@@ -570,6 +570,136 @@ test("a declared not_done or partly_done keeps exit 0, rides the envelope, and -
 		limitations: [],
 		unverified: [],
 	});
+});
+
+test("host --verify reconciles sealedCompletion: passing clears unvalidated_mutation and failing yields failed_check", () => {
+	const check = (id: string, passed: boolean) => ({
+		id,
+		command: passed ? "true" : "exit 1",
+		exitCode: passed ? 0 : 1,
+		passed,
+		durationMs: 1,
+		timedOut: false,
+		ranAfterLastEdit: false,
+		confinement: "host" as const,
+	});
+	const verdict = (
+		sealed: {
+			declared: boolean;
+			claimed: "done" | "partly_done" | "not_done" | null;
+			assessed: "done" | "partly_done" | "not_done" | "unknown";
+			facts: Array<"unvalidated_mutation" | "failed_check" | "open_task">;
+			limitations: [];
+			unverified: string[];
+		},
+		verify: Array<ReturnType<typeof check>> | null,
+		requestedCount = verify?.length ?? 0,
+	) =>
+		resolveHeadlessTerminalVerdict({
+			chat: { lastTurnCompletion: () => sealed } as never,
+			mode: "json",
+			options: {
+				prompt: "fix it",
+				...(requestedCount > 0
+					? {
+							verify: {
+								checks: Array.from({ length: requestedCount }, (_, i) => ({
+									id: i === 0 ? "run-acceptance" : `run-acceptance-${i + 1}`,
+									command: "true",
+								})),
+								timeoutMs: 5000,
+								credited: () => new Set<string>(),
+							},
+						}
+					: {}),
+			} as never,
+			result: {
+				abortReason: null,
+				error: null,
+				outputExhausted: false,
+				sawTerminatingToolResult: true,
+				noAnswer: null,
+				operatorMemory: null,
+				text: "Done.",
+				callsNotRun: null,
+				completion: null,
+			} as never,
+			runStats: {
+				incompleteLimitations: 0,
+				changeAsked: true,
+				unresolvedBlocks: new Set(),
+				failedDispatch: null,
+				toolStats: new Map(),
+				blockedAttempts: [],
+				permissionRequestedAttempts: [],
+				blockedAttemptsTruncated: 0,
+			} as never,
+			settlement: { runs: [], live: [], undelivered: [], canceled: [], superseded: [] },
+			verify,
+			structuredVerdict: null,
+			termination: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
+			interruptedTerminal: () => ({ exitCode: 130, outcome: "canceled", status: "interrupted", failureMessage: null }),
+			permissionStop: null,
+			unscriptedStop: null,
+		}).sealedCompletion;
+
+	const unvalidatedDone = {
+		declared: true,
+		claimed: "done" as const,
+		assessed: "partly_done" as const,
+		facts: ["unvalidated_mutation" as const],
+		limitations: [] as [],
+		unverified: [] as string[],
+	};
+	// Passing --verify clears unvalidated_mutation and restores assessed=done, while keeping other facts intact.
+	deepStrictEqual(verdict(unvalidatedDone, [check("run-acceptance", true)]), {
+		declared: true,
+		claimed: "done",
+		assessed: "done",
+		facts: [],
+		limitations: [],
+		unverified: [],
+	});
+	deepStrictEqual(
+		verdict({ ...unvalidatedDone, facts: ["open_task", "unvalidated_mutation"] }, [check("run-acceptance", true)]),
+		{
+			declared: true,
+			claimed: "done",
+			assessed: "partly_done",
+			facts: ["open_task"],
+			limitations: [],
+			unverified: [],
+		},
+	);
+	// Never upgrades a claimed partly_done above partly_done.
+	deepStrictEqual(verdict({ ...unvalidatedDone, claimed: "partly_done" }, [check("run-acceptance", true)]), {
+		declared: true,
+		claimed: "partly_done",
+		assessed: "partly_done",
+		facts: [],
+		limitations: [],
+		unverified: [],
+	});
+	// Failing --verify replaces unvalidated_mutation with failed_check and lowers a clean done claim.
+	deepStrictEqual(verdict(unvalidatedDone, [check("run-acceptance", false)]), {
+		declared: true,
+		claimed: "done",
+		assessed: "partly_done",
+		facts: ["failed_check"],
+		limitations: [],
+		unverified: [],
+	});
+	deepStrictEqual(verdict({ ...unvalidatedDone, assessed: "done", facts: [] }, [check("run-acceptance", false)]), {
+		declared: true,
+		claimed: "done",
+		assessed: "partly_done",
+		facts: ["failed_check"],
+		limitations: [],
+		unverified: [],
+	});
+	// Absent or shutdown-truncated --verify leaves unvalidated_mutation untouched.
+	deepStrictEqual(verdict(unvalidatedDone, null), unvalidatedDone);
+	deepStrictEqual(verdict(unvalidatedDone, [check("run-acceptance", true)], 2), unvalidatedDone);
 });
 
 test("a no-runner limitation stays in completion.limitations without failing the run; a blocked one still fails (row 382)", async (t) => {
