@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** In-prefix compaction admission (A8): which routes may summarize inside the cached request prefix, and at what cost. */
-import { ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { zstdDecompressSync } from "node:zlib";
-import type { Message } from "@earendil-works/pi-ai";
+import type { Message, Tool } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import openaiCodex from "../../src/domains/providers/runtimes/cloud/openai-codex.js";
+import { engineMainStreamSimple } from "../../src/engine/api-registry.js";
+import { normalizeContext } from "../../src/engine/context.js";
 import { type MainRequestRecord, prepareInPrefixSummary } from "../../src/engine/in-prefix-summary.js";
 import type { EngineAgent as Agent, EngineModel } from "../../src/engine/types.js";
 
@@ -95,45 +98,59 @@ test("openai-codex-responses qualifies for in-prefix compaction with disableCont
 	);
 	const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct_fixture" } }));
 	const fakeJwt = `e30.${claims.toString("base64url")}.sig`;
-	const last: MainRequestRecord = {
-		request: {
-			model: codex,
-			context: { systemPrompt: "System instructions.", messages: history },
-			options: { sessionId: "pancode-m-head-0", apiKey: fakeJwt, transport: "sse" },
-		},
-		sentAt: 1_000,
-		promptTokens: 20_000,
-		cachedTokens: 16_000,
-	};
-	const codexAgent = {
-		state: { model: codex, messages: [{ role: "system", content: "System instructions.", timestamp: 0 }, ...history] },
-		convertToLlm: async (messages: Message[]) => messages,
-		getApiKey: async () => fakeJwt,
-	} as unknown as Agent;
-	const admitted = await prepareInPrefixSummary(codexAgent, last, unknown, undefined, 2_000);
-	ok(typeof admitted === "object");
-	strictEqual(await prepareInPrefixSummary(codexAgent, last, unknown, undefined, 1_000 + 300_000), "expired");
-	let capturedBody: Record<string, unknown> | undefined;
-	let capturedSessionHeader: string | null = null;
+	const tools: Tool[] = [{ name: "read", description: "Read a file", parameters: Type.Object({ path: Type.String() }) }];
+	const mainContext = normalizeContext({ systemPrompt: "System instructions.", tools, messages: history });
+	const mainOptions = { sessionId: "pancode-m-head-0", apiKey: fakeJwt, transport: "sse" as const };
+	const captured: Array<{ body: Record<string, unknown>; sessionHeader: string | null }> = [];
 	const captureFetch: typeof globalThis.fetch = async (_input, init) => {
 		const raw = init?.body;
 		const text =
 			typeof raw === "string" ? raw : raw instanceof Uint8Array ? zstdDecompressSync(raw).toString("utf8") : "{}";
-		capturedBody = JSON.parse(text) as Record<string, unknown>;
 		const headers = new Headers(init?.headers);
-		capturedSessionHeader = headers.get("session_id") ?? headers.get("session-id");
+		captured.push({
+			body: JSON.parse(text) as Record<string, unknown>,
+			sessionHeader: headers.get("session_id") ?? headers.get("session-id"),
+		});
 		const response = { id: "resp_1", status: "completed", output: [], usage: { input_tokens: 10, output_tokens: 1 } };
 		return new Response(`data: ${JSON.stringify({ type: "response.completed", response })}\n\n`, {
 			status: 200,
 			headers: { "content-type": "text/event-stream" },
 		});
 	};
+	await engineMainStreamSimple(codex, mainContext, { ...mainOptions, fetch: captureFetch }).result();
+	const last: MainRequestRecord = {
+		request: { model: codex, context: mainContext, options: mainOptions },
+		sentAt: 1_000,
+		promptTokens: 20_000,
+		cachedTokens: 16_000,
+	};
+	const codexAgent = {
+		state: { model: codex, messages: mainContext.messages },
+		convertToLlm: async (messages: Message[]) => messages,
+		getApiKey: async () => fakeJwt,
+	} as unknown as Agent;
+	const admitted = await prepareInPrefixSummary(codexAgent, last, unknown, undefined, 2_000);
+	ok(typeof admitted === "object");
+	strictEqual(await prepareInPrefixSummary(codexAgent, last, unknown, undefined, 1_000 + 300_000), "expired");
 	const stream = admitted.stream("Summarize this conversation.", { maxTokens: 512, fetch: captureFetch });
 	await stream.result();
-	ok(capturedBody, "captured an HTTP replay request with disableContinuation");
-	strictEqual(capturedBody.prompt_cache_key, "pancode-m-head-0");
-	strictEqual(capturedSessionHeader, "pancode-m-head-0");
-	strictEqual(capturedBody.max_output_tokens, 512);
-	strictEqual(capturedBody.previous_response_id, undefined);
-	ok(JSON.stringify(capturedBody.input).includes("Summarize this conversation."));
+	const [mainReq, summaryReq] = captured;
+	ok(mainReq && summaryReq, "captured both main and in-prefix summary requests");
+	const mainInput = mainReq.body.input as unknown[];
+	const summaryInput = summaryReq.body.input as Array<Record<string, unknown>>;
+	ok(Array.isArray(mainInput) && Array.isArray(summaryInput));
+	deepStrictEqual(
+		summaryInput.slice(0, mainInput.length),
+		mainInput,
+		"in-prefix summary leading items must equal the main request's normalized tools/system/history prefix",
+	);
+	strictEqual(summaryInput.length, mainInput.length + 1);
+	deepStrictEqual(summaryInput.at(-1), {
+		role: "user",
+		content: [{ type: "input_text", text: "Summarize this conversation." }],
+	});
+	strictEqual(summaryReq.body.prompt_cache_key, mainReq.body.prompt_cache_key);
+	strictEqual(summaryReq.sessionHeader, mainReq.sessionHeader);
+	strictEqual(summaryReq.body.max_output_tokens, 512);
+	strictEqual(summaryReq.body.previous_response_id, undefined);
 });

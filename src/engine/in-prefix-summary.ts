@@ -208,8 +208,8 @@ export async function prepareInPrefixSummary(
 			const { signal: _turn, maxTokens: _cap, fetch: _fetch, apiKey: _key, ...shape } = last.request.options ?? {};
 			const requested: SimpleStreamOptions = {
 				...shape,
-				// Never consume or overwrite server-side continuation state (Codex WS or Anthropic threads).
-				disableContinuation: true,
+				// Isolate Codex replay from WebSocket continuation; leave Anthropic and Responses transport unchanged.
+				...(last.request.model.api === "openai-codex-responses" ? { disableContinuation: true } : {}),
 				...(apiKey !== undefined ? { apiKey } : {}),
 				...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
 				...(options.signal !== undefined ? { signal: options.signal } : {}),
