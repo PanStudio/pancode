@@ -13,7 +13,7 @@ import type { BootOptions } from "../boot-options.js";
 import { bindSessionPackActivity } from "../pack-activity.js";
 
 /** What resolveBootResume reads from the names bootOrchestrator built before it. */
-export interface BootResumeInput {
+interface BootResumeInput {
 	bootStderr: (text: string) => void;
 	bus: TelemetryHub;
 	interactive: boolean;
@@ -74,16 +74,6 @@ export function resolveBootResume(input: BootResumeInput) {
 		}
 	}
 	return {
-		resumeState: {
-			get headlessResumeFailure() {
-				return headlessResumeFailure;
-			},
-			get headlessResumeSlug() {
-				return headlessResumeSlug;
-			},
-			get resumedSessionAtBoot() {
-				return resumedSessionAtBoot;
-			},
-		},
+		resumeState: { headlessResumeFailure, headlessResumeSlug, resumedSessionAtBoot } as const,
 	};
 }

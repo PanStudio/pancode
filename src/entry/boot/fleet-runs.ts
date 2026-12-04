@@ -18,7 +18,7 @@ import type { SessionContract } from "../../domains/session/contract.js";
 import type { DecisionBoardStore } from "../../domains/session/decision-board.js";
 import type { DispatchPlaybookPort } from "../../tools/dispatch-playbook.js";
 
-export interface SessionFleetRunsInput {
+interface SessionFleetRunsInput {
 	agents: AgentsContract | undefined;
 	decisionBoard: DecisionBoardStore;
 	dispatch: DispatchContract;
@@ -31,11 +31,9 @@ export interface SessionFleetRunsInput {
 	detachable: boolean;
 }
 
-export interface SessionFleetRuns {
+interface SessionFleetRuns {
 	/** The one launcher every surface and the main agent start this session's runs through. */
 	readonly launcher: FleetRunLauncher;
-	/** Compile a playbook as this session's `/fleet run` does; `resume` continues a stopped root. */
-	readonly preview: (name: string, vars: Readonly<Record<string, string>>, resume?: string) => FleetRunPreviewResult;
 	readonly playbooks: DispatchPlaybookPort;
 }
 
@@ -93,7 +91,6 @@ export function createSessionFleetRuns(input: SessionFleetRunsInput): SessionFle
 	};
 	return {
 		launcher,
-		preview,
 		playbooks: {
 			launcher,
 			workspaceRoot,

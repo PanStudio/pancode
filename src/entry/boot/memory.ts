@@ -51,14 +51,14 @@ import { bindTaskMemoryLifecycle } from "../task-memory-lifecycle.js";
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
  * the later writes, and a name built later is read only once it exists.
  */
-export interface BootMemoryCells {
+interface BootMemoryCells {
 	readonly chat: ChatLoop;
 	readonly effectiveSettingsForDispatch: (() => Readonly<PancodeSettings>) | null;
 	readonly getCurrentSettings: () => PancodeSettings;
 }
 
 /** What wireBootMemory reads from the names bootOrchestrator built before it. */
-export interface BootMemoryInput {
+interface BootMemoryInput {
 	admitModelFlow: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	bus: TelemetryHub;
 	config: ConfigContract | undefined;

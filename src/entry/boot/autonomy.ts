@@ -76,7 +76,7 @@ import {
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
  * the later writes, and a name built later is read only once it exists.
  */
-export interface BootAutonomyCells {
+interface BootAutonomyCells {
 	readonly chat: ChatLoop;
 	readonly effectiveSettingsForDispatch: (() => Readonly<PancodeSettings>) | null;
 	readonly getCurrentSettings: () => PancodeSettings;
@@ -92,7 +92,7 @@ export interface BootAutonomyCells {
 }
 
 /** What buildBootAutonomy reads from the names bootOrchestrator built before it. */
-export interface BootAutonomyInput {
+interface BootAutonomyInput {
 	admitModelFlow: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	bus: TelemetryHub;
 	capabilityGate: CapabilityGate;
