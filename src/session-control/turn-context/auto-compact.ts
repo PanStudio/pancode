@@ -82,7 +82,7 @@ export type EmitCompactionActivity = (
 type CompactionRoute = ReturnType<TurnContextScope["routeCompaction"]>;
 
 /** What the summary phase of one automatic compaction reads from the pass that led to it. */
-export interface AutoCompactPass {
+interface AutoCompactPass {
 	agentRuntime: AgentRuntime;
 	force: boolean;
 	instructions: string | undefined;
@@ -101,9 +101,6 @@ export interface AutoCompactPass {
 	skillContextState: ReturnType<typeof mainSkillContextState>;
 	settings: Readonly<PancodeSettings>;
 	route: CompactionRoute;
-	economic: CompactionRoute["economic"];
-	compactionThreshold: number;
-	compactionWindow: number;
 	rearmBand: (summaryChars: number) => number;
 	trigger: CompactionTrigger;
 	foldInput: (session: SessionContract, estimate: LiveContextEstimate) => Omit<FoldStageInput, "superseded">;
@@ -161,7 +158,8 @@ export function createTurnContextAutoCompact(
 		bindProviderCompaction(agentRuntime);
 		shared.lastCompactionNoGain = false;
 		shared.overflowInputPin = null;
-		if (!deps.readSessionEntries) return false;
+		const readSessionEntries = deps.readSessionEntries;
+		if (!readSessionEntries) return false;
 		// A fresh prompt has no history to shrink; request admission reports its budget (#438).
 		if (deps.session && !deps.session.current()) return false;
 		const originSession = deps.session?.current()?.id;
@@ -247,7 +245,7 @@ export function createTurnContextAutoCompact(
 		/** S0 alone, where the checkpoint goes no further: it commits once its floor is met, under the trigger too. */
 		const supersededOnly = (estimate: LiveContextEstimate | null): false => {
 			const session = deps.session;
-			if (!session?.current()) return false;
+			if (!session?.current() || (!supersededApplies && openedDecision === null)) return false;
 			const current = estimate ?? liveContextEstimate(agentRuntime, pendingUserText);
 			// A hold or a release states the context it left as it was; a commit's own figures take precedence.
 			const settle = (): false => {
@@ -256,7 +254,7 @@ export function createTurnContextAutoCompact(
 			};
 			if (!supersededApplies) return settle();
 			// What this checkpoint was asked; an equal key plans the same record, so a declined one is not re-planned.
-			const view = foldWorkingSet(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
+			const view = foldWorkingSet(readSessionEntries(), state.lastTurnId ?? undefined);
 			const key = sha256Json([
 				state.activeUserTurnId || null,
 				state.lastTurnId ?? null,
@@ -334,7 +332,7 @@ export function createTurnContextAutoCompact(
 		if (pressureEstimate && !requiredFit && deps.session?.current() && settings.context.workingSet.enabled) {
 			let held = false;
 			try {
-				const entries = deps.readSessionEntries() ?? [];
+				const entries = readSessionEntries();
 				const view = foldWorkingSet(entries, state.lastTurnId ?? undefined);
 				resolveWorkingSetPolicy(settings.context.workingSet.policy);
 				held = withinRearmBand({
@@ -359,9 +357,9 @@ export function createTurnContextAutoCompact(
 				? sha256Json({
 						turn: activeAutoTurnId,
 						leaf: state.lastTurnId,
-						entries: deps
-							.readSessionEntries()
-							.filter((entry) => entry.kind !== "custom" || entry.customType !== CONTEXT_OPERATION_CUSTOM_TYPE),
+						entries: readSessionEntries().filter(
+							(entry) => entry.kind !== "custom" || entry.customType !== CONTEXT_OPERATION_CUSTOM_TYPE,
+						),
 						context: {
 							systemPrompt: engineInitialSystemPrompt(agentRuntime.agent),
 							messages: visibleMessages(agentRuntime.agent.state.messages),
@@ -514,9 +512,6 @@ export function createTurnContextAutoCompact(
 			skillContextState,
 			settings,
 			route,
-			economic,
-			compactionThreshold,
-			compactionWindow,
 			rearmBand,
 			trigger,
 			foldInput,
@@ -571,9 +566,6 @@ export function createAutoCompactSummary(
 			skillContextState,
 			settings,
 			route,
-			economic,
-			compactionThreshold,
-			compactionWindow,
 			rearmBand,
 			trigger,
 			foldInput,
@@ -584,6 +576,7 @@ export function createAutoCompactSummary(
 			ownershipChanged,
 			skipUnpaidNoChangeRecord,
 		} = pass;
+		const { threshold: compactionThreshold, triggerWindow: compactionWindow, ceilingTokens } = route.economic;
 		let { evictionSkipNotice } = pass;
 		let summaryLifecycleStarted = false;
 		let summaryReportedAt = 0;
@@ -622,7 +615,8 @@ export function createAutoCompactSummary(
 		// The footer's own figure, taken before the summary replaces the messages,
 		// so the transcript row and the footer name one number (p6/U1: the
 		// snapshot said 5590 beside a footer that read 28.6K).
-		const footerTokensBefore = liveContextEstimate(agentRuntime, pendingUserText).tokens;
+		const preCompactEstimate = liveContextEstimate(agentRuntime, pendingUserText);
+		const footerTokensBefore = preCompactEstimate.tokens;
 		const budget: Pick<
 			CompactInput,
 			| "skillContextState"
@@ -652,15 +646,14 @@ export function createAutoCompactSummary(
 			: undefined;
 		if (summaryCap !== undefined) budget.summaryOutputCap = summaryCap;
 		if (useRequestBudget) {
-			const estimate = liveContextEstimate(agentRuntime, pendingUserText);
 			const suffixBudget = computeRetainedSuffixBudget({
-				estimate,
+				estimate: preCompactEstimate,
 				knownWindow,
 				compactionWindow,
 				compactionThreshold,
-				ceilingTokens: economic.ceilingTokens,
-				fitOutputReserve: resolveFitOutputReserve(agentRuntime, estimate.tokens),
-				triggerTokens: route.triggerTokens(estimate.tokens),
+				ceilingTokens,
+				fitOutputReserve: resolveFitOutputReserve(agentRuntime, footerTokensBefore),
+				triggerTokens: route.triggerTokens(footerTokensBefore),
 				activeEntries: activeEntries(),
 			});
 			budget.keepRecentTokens = suffixBudget.keepRecentTokens;

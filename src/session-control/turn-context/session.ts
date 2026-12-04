@@ -188,14 +188,6 @@ export function createTurnContextSession(shared: TurnContextScope) {
 	};
 
 	/**
-	 * The window the next turn will resolve to, read the way ensureRuntime
-	 * reads it but without building an agent. Before the first turn of a
-	 * process, /resume included, state.runtime is null, and the ledger and the
-	 * footer meter said `context window unknown · 0 tokens` until a turn ran
-	 * (issue #189). Null when no connection is configured or it does not resolve,
-	 * and the overlay's "unknown" is then true.
-	 */
-	/**
 	 * The prompt hash this session last recorded, for the first compile of a
 	 * resumed process. Without it a resume reports `previousHash: null`, which
 	 * reads as "there was no prompt before" when in fact there was one and it

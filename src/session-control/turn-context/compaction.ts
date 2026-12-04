@@ -92,20 +92,18 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		});
 	};
 
-	// Each hook reads its target when the fold calls it, so ones declared further down this closure resolve.
+	// `shared.notifyMemoryCommit` and `shared.controller` resolve lazily because their owners wire after this call.
 	const contextFold = createContextFold({
 		// Every line the fold emits is working-set status, so it carries the context status tag.
 		deps: { ...deps, emitNotice: (text) => deps.emitNotice(text, "info", CONTEXT_STATUS_NOTICE_KEY) },
 		state,
-		liveContextEstimate: (runtime, pendingUserText, replayMessages) =>
-			liveContextEstimate(runtime, pendingUserText, replayMessages),
+		liveContextEstimate,
 		overflowFitTokens: (runtime, pendingUserText, replayMessages) =>
 			overflowFitTokens(runtime, pendingUserText, 0, undefined, replayMessages),
-		pinOverflowFit: (runtime, pendingUserText) => pinOverflowFit(runtime, pendingUserText),
+		pinOverflowFit,
 		reconciledHistoryTokens: (runtime, commit) => reconciledHistoryTokens(runtime, undefined, commit),
-		evictionAnchor: (runtime, historyTokens, tokensRemoved) => evictionAnchor(runtime, historyTokens, tokensRemoved),
-		carryReconciledAnchorThroughProjection: (runtime, historyTokens, tokensRemoved) =>
-			carryReconciledAnchorThroughProjection(runtime, historyTokens, tokensRemoved),
+		evictionAnchor,
+		carryReconciledAnchorThroughProjection,
 		dropReconciledAnchor: () => {
 			shared.reconciledAnchor = null;
 		},
@@ -115,17 +113,15 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 			persistContextSnapshot(snapshot);
 			return snapshot;
 		},
-		persistContextSnapshot: (snapshot) => persistContextSnapshot(snapshot),
+		persistContextSnapshot,
 		noteCompactionEvent: (event) => {
 			shared.lastCompactionEvent = event;
 		},
 		notifyMemoryCommit: (commitId, kind, outcome) => shared.notifyMemoryCommit(commitId, kind, outcome),
-		resetCacheCallBaseline: () => resetCacheCallBaseline(),
-		noteColdReason: (reason) => noteColdReason(reason),
-		refreshLiveBudget: (pendingUserText) => {
-			refreshLiveBudget(pendingUserText);
-		},
-		emitCompactionActivity: (status, message) => emitCompactionActivity(status, message),
+		resetCacheCallBaseline,
+		noteColdReason,
+		refreshLiveBudget,
+		emitCompactionActivity,
 		compactionFailureMessage,
 		noteStructuralEviction: (planned) => {
 			const count = planned.items.length;
@@ -181,12 +177,12 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 						operationArgs[6]?.aborted || (error instanceof Error && error.name === "AbortError") ? "cancelled" : "failed";
 					// A stop is the operator's own choice, not a fault, and what it left behind is the fact they need.
 					// The card is the one place a stop is reported, so it carries the size the context stayed at.
-					const view = budgetProducer.current();
-					const at = view?.inputTokens != null ? ` at ${formatCount(view.inputTokens)} tokens` : " as it was";
+					const inputTokens =
+						outcome === "cancelled" && compaction.compactionFacts.length === 0 ? budgetProducer.current()?.inputTokens : null;
 					const conclusion =
 						outcome === "cancelled"
 							? compaction.compactionFacts.length === 0
-								? `nothing saved; context still${at.replace(/^ at/u, "")}`
+								? `nothing saved; context still ${inputTokens != null ? `${formatCount(inputTokens)} tokens` : "as it was"}`
 								: "cancelled before the summary was saved"
 							: compactionFailureMessage(error);
 					shared.lastCompactionCardSettled = compaction.compactionOperation !== null && outcome === "cancelled";
