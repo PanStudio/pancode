@@ -20,7 +20,7 @@ import {
 	THINKING_LENGTH_STOP_REASON,
 } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoop, ChatLoopEvent } from "../../session-control/chat-loop.js";
-import { sealCompletion } from "../../tools/finish.js";
+import { type SealedCompletion, sealCompletion } from "../../tools/finish.js";
 import { toolResultText } from "../../tools/result-disposition.js";
 import { UNSCRIPTED_EXIT_CODE, unscriptedRunMessage } from "../run-answers.js";
 import { runResultV2Active } from "../run-failure.js";
@@ -196,6 +196,42 @@ export function prefixHeadlessFailure(
 	return redactUrlCredentials(
 		`connection '${snapshot.connectionId}' (${route}): ${headlessRouteFailureText(message) ?? message}`,
 	);
+}
+
+/**
+ * Reconcile the pre-verify `turn_end` completion seal against settled host `--verify` results.
+ * Every `--verify` check executes after the turn and its dispatched runs settle, so a full pass
+ * clears `unvalidated_mutation`, while any failing check replaces it with `failed_check`.
+ * Reuses `sealCompletion` so `assessed` follows the single completion assessment rule.
+ */
+function reconcileCompletionWithVerify(
+	sealed: SealedCompletion,
+	verify: ReadonlyArray<RunJsonVerifyResult> | null,
+	requestedCount: number,
+): SealedCompletion {
+	if (verify === null || verify.length === 0 || requestedCount <= 0) return sealed;
+	const anyFailed = verify.some((check) => !check.passed);
+	const allPassed = !anyFailed && verify.length >= requestedCount;
+	if (!anyFailed && !allPassed) return sealed;
+	const withoutUnvalidated = sealed.facts.filter((fact) => fact !== "unvalidated_mutation");
+	const nextFacts =
+		anyFailed && !withoutUnvalidated.includes("failed_check")
+			? [...withoutUnvalidated, "failed_check" as const]
+			: withoutUnvalidated;
+	if (nextFacts.length === sealed.facts.length && nextFacts.every((fact, index) => fact === sealed.facts[index])) {
+		return sealed;
+	}
+	const declaration =
+		sealed.declared && sealed.claimed !== null
+			? {
+					state: sealed.claimed,
+					limitations: sealed.limitations,
+					unverified: sealed.unverified,
+					...(sealed.remaining !== undefined ? { remaining: sealed.remaining } : {}),
+				}
+			: null;
+	const resealed = sealCompletion(declaration, nextFacts);
+	return declaration === null ? { ...resealed, unverified: sealed.unverified } : resealed;
 }
 
 export interface HeadlessResolvedVerdict {
@@ -450,7 +486,11 @@ export function resolveHeadlessTerminalVerdict(params: {
 		stderrMessage = unscriptedStop?.told === true && unscriptedStop.text === failureMessage ? null : failureMessage;
 		answerMessage = null;
 	}
-	const sealedCompletion = chat.lastTurnCompletion?.() ?? sealCompletion(result.completion, []);
+	const preVerifyCompletion = chat.lastTurnCompletion?.() ?? sealCompletion(result.completion, []);
+	const sealedCompletion =
+		options.verify !== undefined
+			? reconcileCompletionWithVerify(preVerifyCompletion, verify, options.verify.checks.length)
+			: preVerifyCompletion;
 	// M-4: an output the operator named is still absent at the seal, so the run did not succeed, whatever it claimed.
 	if (terminal.exitCode === 0 && sealedCompletion.facts.includes("missing_output")) {
 		const missing = sealedCompletion.unverified.filter((line) => line.startsWith("missing output: "));
