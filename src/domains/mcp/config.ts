@@ -1261,8 +1261,9 @@ export function loadPluginMcpFile(plugin: {
 	workspaceRoot: string;
 	core?: boolean;
 }): McpConfigLoadResult {
-	const filePath = path.join(plugin.rootPath, MCP_PLUGIN_CONFIG_FILENAME);
-	const dataDir = pluginDataDir(plugin.scope, plugin.rootPath);
+	const { rootPath } = plugin;
+	const filePath = path.join(rootPath, MCP_PLUGIN_CONFIG_FILENAME);
+	const dataDir = pluginDataDir(plugin.scope, rootPath);
 	let workspaceRoot = path.resolve(plugin.workspaceRoot);
 	try {
 		workspaceRoot = realpathSync(workspaceRoot);
@@ -1330,7 +1331,7 @@ export function loadPluginMcpFile(plugin: {
 			return fail(`${location}.env.${reserved} is set by PanCode for every plugin server; remove it`);
 		const resolved = resolvePluginCwd(
 			"cwd" in fields ? fields.cwd : null,
-			plugin.rootPath,
+			rootPath,
 			dataDir,
 			workspaceRoot,
 			`${location}.cwd`,
@@ -1349,7 +1350,7 @@ export function loadPluginMcpFile(plugin: {
 		};
 		const expand = (value: string): string =>
 			value.replace(PLUGIN_VARIABLE, (_match, name: string) =>
-				name === "PLUGIN_ROOT" ? plugin.rootPath : name === "PLUGIN_DATA" ? dataDir : workspaceRoot,
+				name === "PLUGIN_ROOT" ? rootPath : name === "PLUGIN_DATA" ? dataDir : workspaceRoot,
 			);
 		servers.push(
 			"url" in fields
@@ -1360,7 +1361,7 @@ export function loadPluginMcpFile(plugin: {
 						args: fields.args.map(expand),
 						env: {
 							...Object.fromEntries(Object.entries(fields.env).map(([key, value]) => [key, expand(value)])),
-							PLUGIN_ROOT: plugin.rootPath,
+							PLUGIN_ROOT: rootPath,
 							PLUGIN_DATA: dataDir,
 							WORKSPACE_ROOT: workspaceRoot,
 						},
@@ -1484,8 +1485,8 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
  */
 export function loadMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoadResult {
 	const paths = mcpConfigPaths(options);
-	const user = loadFile(paths.user, "user", path.dirname(paths.user));
-	const project = loadFile(paths.project, "project", path.dirname(path.dirname(paths.project)));
+	const user = loadFile(paths.user, "user", options.configDir ?? pancodeConfigDir());
+	const project = loadFile(paths.project, "project", mcpProjectRoot(options.cwd));
 	const diagnostics = [...user.diagnostics, ...project.diagnostics];
 	const switchedOff = new Set<string>();
 	// A project switch only narrows: it turns a user server off here, never back on.
