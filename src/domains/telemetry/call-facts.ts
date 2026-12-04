@@ -401,13 +401,17 @@ export function callSettlementFromMessage(
 				? "settled"
 				: "settled_no_usage";
 	const backend = backendTimingsFrom(raw.backendTimings);
+	const hasTotalTokens =
+		counts.input.kind === "measured" ||
+		counts.output.kind === "measured" ||
+		counts.cacheRead.kind === "measured" ||
+		counts.cacheWrite.kind === "measured" ||
+		counts.total?.kind === "measured";
 	const backendEvaluated =
-		disposition === "settled" && counts.input.kind === "measured" ? uncachedPrefillTokens(backend) : null;
-	const useBackendTiming =
-		backendEvaluated !== null &&
-		backend !== null &&
-		(counts.cacheRead.kind !== "measured" ||
-			(counts.cacheRead.value === 0 && backend.promptTokens - backendEvaluated > 0));
+		disposition === "settled" && hasTotalTokens && counts.cacheRead.kind !== "measured"
+			? uncachedPrefillTokens(backend)
+			: null;
+	const useBackendTiming = backendEvaluated !== null && backend !== null;
 	const verdict: CallSettled["cache"]["verdict"] =
 		disposition === "settled"
 			? useBackendTiming

@@ -73,7 +73,12 @@ export function backendCacheVerdict(
 	cacheReadField?: CacheReadField,
 	rePrefilled?: number | null,
 ): BackendCacheVerdict {
-	if (cacheRead === 0 && backend?.cachedTokens !== null && backend?.cachedTokens !== undefined) {
+	if (
+		cacheRead === 0 &&
+		cacheReadField !== "sent" &&
+		backend?.cachedTokens !== null &&
+		backend?.cachedTokens !== undefined
+	) {
 		const backendInput = uncachedPrefillTokens(backend);
 		if (backendInput !== null) return classifyCacheUsage(backendInput, backend.cachedTokens, rePrefilled);
 	}
