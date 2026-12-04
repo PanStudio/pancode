@@ -126,8 +126,6 @@ export function cacheKeepaliveRoute(request: CacheKeepaliveRequest): CacheKeepal
 			if ((model as Model<"openai-responses">).compat?.supportsMaxOutputTokens === false)
 				return { ok: false, reason: "output-uncapped" };
 			return route(lifetime, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS);
-		case "copilot-sdk":
-			return route(lifetime, 1);
 		default:
 			return route(lifetime, 1);
 	}
@@ -235,30 +233,26 @@ export function cacheKeepaliveEconomics(
 	continuationProbability: number,
 	spent = 0,
 ): CacheKeepaliveEconomics {
-	if (model.api === "copilot-sdk") {
+	const unit = model.api === "copilot-sdk" ? "nano-aiu" : "usd";
+	let hit: number;
+	let missTotal: number;
+	let warm: number;
+	if (unit === "nano-aiu") {
 		const rates = copilotNanoAiuRates(model, promptTokens);
 		if (rates === null || promptTokens <= 0) {
-			return { unit: "nano-aiu", warm: 0, miss: 0, spent, expectedSavings: -spent, available: false };
+			return { unit, warm: 0, miss: 0, spent, expectedSavings: -spent, available: false };
 		}
-		const hit = rates.cacheRead * promptTokens;
-		const missTotal = (rates.cacheWrite > 0 ? rates.cacheWrite : rates.input) * promptTokens;
-		const warm = hit + rates.output * outputTokens;
-		const miss = Math.max(0, missTotal - hit);
-		return {
-			unit: "nano-aiu",
-			warm,
-			miss,
-			spent,
-			expectedSavings: continuationProbability * miss - spent - warm,
-			available: hit > 0 || miss > 0,
-		};
+		hit = rates.cacheRead * promptTokens;
+		missTotal = (rates.cacheWrite > 0 ? rates.cacheWrite : rates.input) * promptTokens;
+		warm = hit + rates.output * outputTokens;
+	} else {
+		hit = priced(model, { cacheRead: promptTokens });
+		missTotal = priced(model, model.cost.cacheWrite > 0 ? { cacheWrite: promptTokens } : { input: promptTokens });
+		warm = priced(model, { cacheRead: promptTokens, output: outputTokens });
 	}
-	const hit = priced(model, { cacheRead: promptTokens });
-	const missTotal = priced(model, model.cost.cacheWrite > 0 ? { cacheWrite: promptTokens } : { input: promptTokens });
-	const warm = priced(model, { cacheRead: promptTokens, output: outputTokens });
 	const miss = Math.max(0, missTotal - hit);
 	return {
-		unit: "usd",
+		unit,
 		warm,
 		miss,
 		spent,
