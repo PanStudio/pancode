@@ -141,11 +141,10 @@ class FakeSession {
 			const error = state.rpcSendError;
 			state.rpcSendError = null;
 			if (error) throw error;
-			this.prompts.push(options.prompt);
-			setTimeout(() => void this.run(options.prompt), 0);
-			return "m";
+			return this.start(options.prompt);
 		};
 	}
+	start(prompt) { this.prompts.push(prompt); setTimeout(() => void this.run(prompt), 0); return "m"; }
 	usage(data) {
 		if (!data.initiator && typeof data.cost === "number") this.metrics.totalPremiumRequestCost += data.cost;
 		this.metrics.totalNanoAiu += data.copilotUsage?.totalNanoAiu ?? 0;
@@ -171,9 +170,7 @@ class FakeSession {
 		(state.sends ??= []).push({ sessionId: this.sessionId, prompt: options.prompt, mode: options.mode, attachments: options.attachments, ...("billable" in options ? { billable: options.billable } : {}) });
 		// Immediate mode joins the run in flight before its next model request; it starts no run of its own.
 		if (options.mode === "immediate") { (this.injected ??= []).push(options.prompt); return "m"; }
-		this.prompts.push(options.prompt);
-		setTimeout(() => void this.run(options.prompt), 0);
-		return "m";
+		return this.start(options.prompt);
 	}
 	/** As SDK 1.0.26 _markDisconnected(): handlers cleared, no terminal event. */
 	markDisconnected() { this.markedDisconnected = true; this.handlers.clear(); }
@@ -1648,78 +1645,54 @@ test("a main session sends the pinned layer as a static cached block and the ses
 	]);
 });
 
-test("a fresh non-billable send rides session.rpc.send; only a -32602 rejection falls back to session.send", async () => {
+test("pancodeCopilotBillable false rides session.rpc.send only on a fresh session; only -32602 falls back", async () => {
 	const payloads: Array<Record<string, unknown>> = [];
-	const free = (sessionId: string) =>
-		engineStreamSimple(model, normalizeContext({ messages: [user("free question")] }), {
+	const free = (sessionId: string, messages: Context["messages"]) =>
+		engineStreamSimple(model, normalizeContext({ messages }), {
 			sessionId,
 			pancodeCopilotBillable: false,
 			onPayload: (payload: unknown) => void payloads.push(payload as Record<string, unknown>),
 		} as SimpleStreamOptions).result();
-	const routed = () => {
-		const id = fake().sessions.at(-1)?.sessionId;
-		const sends = (fake().sends ?? []).filter((entry) => entry.sessionId === id);
-		const rpc = (fake().rpcSends ?? []).filter((entry) => entry.sessionId === id).map((entry) => entry.billable);
-		const offered = payloads.splice(0).filter((payload) => payload.request === "send");
-		return { sends, rpc, offered: offered.map((payload) => ("billable" in payload ? payload.billable : "absent")) };
-	};
+	// The latest session's rpc.send billable values, its session.send prompts, and the send payloads offered.
+	const routed = (id = fake().sessions.at(-1)?.sessionId) => ({
+		rpc: (fake().rpcSends ?? []).filter((e) => e.sessionId === id).map((e) => e.billable),
+		sends: (fake().sends ?? []).filter((e) => e.sessionId === id).map((e) => ("billable" in e ? e : e.prompt)),
+		offered: payloads.splice(0).flatMap((p) => (p.request === "send" ? ["billable" in p ? p.billable : "absent"] : [])),
+	});
 	try {
-		strictEqual((await free("free-session")).stopReason, "stop");
-		deepStrictEqual(routed(), { sends: [], rpc: [false], offered: [false] });
-		fake().rpcSendError = Object.assign(new Error("Invalid params"), { code: -32602 });
-		strictEqual((await free("free-fallback-session")).stopReason, "stop");
-		const fallback = routed();
-		deepStrictEqual([fallback.rpc, fallback.offered, fallback.sends.length], [[false], [false, "absent"], 1]);
-		ok(!("billable" in (fallback.sends[0] ?? {})), "the fallback send carries no billable");
-		fake().rpcSendError = Object.assign(new Error("internal failure"), { code: -32603 });
-		const failed = await free("free-failed-session");
-		deepStrictEqual([failed.stopReason, failed.errorMessage], ["error", "internal failure"]);
-		deepStrictEqual(routed(), { sends: [], rpc: [false], offered: [false] });
+		const first = await free("free-session", [user("first")]);
+		deepStrictEqual({ stop: first.stopReason, ...routed() }, { stop: "stop", rpc: [false], sends: [], offered: [false] });
+		// The continued idle session ignores the flag: session.send, no billable, no second rpc.send.
+		const second = await free("free-session", [user("first"), first, user("second")]);
+		const expected = { stop: "stop", rpc: [false], sends: ["second"], offered: ["absent"] };
+		deepStrictEqual({ stop: second.stopReason, ...routed() }, expected);
+		for (const [code, stop, errorMessage, sends, offered] of [
+			[-32602, "stop", undefined, ["fallback"], [false, "absent"]],
+			[-32603, "error", "rejected -32603", [], [false]],
+		] as const) {
+			fake().rpcSendError = Object.assign(new Error(`rejected ${code}`), { code });
+			const reply = await free(`free${code}`, [user("fallback")]);
+			const actual = { stop: reply.stopReason, errorMessage: reply.errorMessage, ...routed() };
+			deepStrictEqual(actual, { stop, errorMessage, rpc: [false], sends, offered }, `code ${code}`);
+		}
 	} finally {
 		fake().rpcSendError = null;
-		for (const id of ["free-session", "free-fallback-session", "free-failed-session"]) disposeCopilotConversations(id);
+		for (const id of ["free-session", "free-32602", "free-32603"]) disposeCopilotConversations(id);
 	}
-});
-
-test("a continued idle session ignores pancodeCopilotBillable false and stays on session.send", async () => {
-	disposeCopilotConversations("billed-session");
-	const first = await step({ messages: [user("first")] }, "billed-session");
-	const id = fake().sessions.at(-1)?.sessionId;
-	const rpcBefore = fake().rpcSends?.length ?? 0;
-	const second = await engineStreamSimple(
-		model,
-		normalizeContext({ messages: [user("first"), first, user("second")] }),
-		{
-			sessionId: "billed-session",
-			pancodeCopilotBillable: false,
-		} as SimpleStreamOptions,
-	).result();
-	disposeCopilotConversations("billed-session");
-	deepStrictEqual([second.stopReason, fake().sessions.at(-1)?.sessionId], ["stop", id]);
-	strictEqual(fake().rpcSends?.length ?? 0, rpcBefore);
-	const sent = (fake().sends ?? []).filter((entry) => entry.sessionId === id);
-	deepStrictEqual([sent.length, sent[1]?.prompt, "billable" in (sent[1] ?? {})], [2, "second", false]);
 });
 
 test("pancodeCopilotBillable reaches only the copilot-sdk route, and only as false", () => {
 	const other = { ...model, api: "openai-completions" } as unknown as Model<Api>;
-	const handed = (target: Model<Api>, options: Record<string, unknown>) => {
-		let seen: Record<string, unknown> = {};
-		instrumentProviderCall(target, { sessionId: "s", ...options } as SimpleStreamOptions, (effective) => {
-			seen = { ...effective };
-			return undefined as never;
-		});
-		return seen;
-	};
-	for (const pinned of [{}, { pancodePinnedPrefix: { chars: 1, hash: "0".repeat(64) } }])
-		for (const billable of [false, true, undefined]) {
-			const options = { ...pinned, pancodeCopilotBillable: billable };
-			const label = `${JSON.stringify(billable)} ${"pancodePinnedPrefix" in pinned ? "pinned" : "unpinned"}`;
-			ok(!("pancodeCopilotBillable" in handed(other, options)), `stripped off copilot-sdk: ${label}`);
-			const copilot = handed(model, options);
-			if (billable === false) strictEqual(copilot.pancodeCopilotBillable, false, `kept on copilot-sdk: ${label}`);
-			else ok(!("pancodeCopilotBillable" in copilot), `stripped on copilot-sdk: ${label}`);
-		}
+	for (const target of [other, model])
+		for (const pinned of [{}, { pancodePinnedPrefix: { chars: 1, hash: "0".repeat(64) } }])
+			for (const billable of [false, true, undefined]) {
+				const seen: Record<string, unknown> = {};
+				const options: Record<string, unknown> = { sessionId: "s", ...pinned, pancodeCopilotBillable: billable };
+				instrumentProviderCall(target, options as SimpleStreamOptions, (e) => void Object.assign(seen, e) as never);
+				const label = `${target.api} ${"pancodePinnedPrefix" in pinned ? "pinned" : "unpinned"} ${billable}`;
+				const handed = "pancodeCopilotBillable" in seen ? seen.pancodeCopilotBillable : "stripped";
+				strictEqual(handed, target === model && billable === false ? false : "stripped", label);
+			}
 });
 
 test("a call to a tool Copilot was never given reseeds the next call instead of waiting on Copilot's own run", async () => {

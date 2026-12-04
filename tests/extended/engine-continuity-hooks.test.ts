@@ -388,57 +388,21 @@ describe("settled continuation and actual request admission", () => {
 });
 
 describe("post-fold request provenance (pancodeCopilotBillable)", () => {
-	const batch = () => [assistant([call("checkpoint")], "toolUse"), done()];
-	const cases: {
-		label: string;
-		script: AssistantMessage[];
-		folded: boolean;
-		steer?: boolean;
-		explicit?: boolean;
-		recover?: boolean;
-		expected: (false | undefined)[];
-	}[] = [
-		{
-			label: "a confirmed post-tool-batch fold opts out only the reseed",
-			script: batch(),
-			folded: true,
-			expected: [undefined, false],
-		},
-		{
-			label: "steering queued during the fold vetoes the opt-out",
-			script: batch(),
-			folded: true,
-			steer: true,
-			expected: [undefined, undefined],
-		},
-		{
-			label: "a post-tool-batch turn without a fold stays billable",
-			script: batch(),
-			folded: false,
-			expected: [undefined, undefined],
-		},
-		{
-			label: "an explicit continue stays billable even when folded",
-			script: [done(), done()],
-			folded: true,
-			explicit: true,
-			expected: [undefined, undefined],
-		},
-		{
-			label: "agent.continue() after a fold reseed stays billable",
-			script: [...batch(), done()],
-			folded: true,
-			recover: true,
-			expected: [undefined, false, undefined],
-		},
-	];
-	for (const { label, script, folded, steer = false, explicit = false, recover = false, expected } of cases) {
-		it(label, async () => {
+	// Recovery covers the fold opt-out on the reseed and a billable agent.continue() after it.
+	const cases = [
+		["recovery", [undefined, false, undefined]],
+		["steer veto", [undefined, undefined]],
+		["no fold", [undefined, undefined]],
+		["explicit continue", [undefined, undefined]],
+	] as const;
+	for (const [branch, expected] of cases) {
+		it(`${branch}: pancodeCopilotBillable per request is ${JSON.stringify(expected)}`, async () => {
 			let prepares = 0;
-			let continued = false;
-			const run = fixture(script, {
+			let continued = branch !== "explicit continue";
+			const first = branch === "explicit continue" ? done() : assistant([call("checkpoint")], "toolUse");
+			const run = fixture([first, done(), done()], {
 				finishTurn() {
-					if (!explicit || continued) return undefined;
+					if (continued) return undefined;
 					continued = true;
 					return { action: "continue" };
 				},
@@ -446,24 +410,19 @@ describe("post-fold request provenance (pancodeCopilotBillable)", () => {
 			run.agent.prepareNextTurnWithContext = async ({ context }): Promise<EnginePrepareNextTurnUpdate> => {
 				prepares++;
 				await Promise.resolve();
-				if (steer) run.agent.steer({ role: "user", content: "operator steering", timestamp: Date.now() });
-				return { context, folded };
+				if (branch === "steer veto") run.agent.steer({ role: "user", content: "operator steering", timestamp: Date.now() });
+				return { context, folded: branch !== "no fold" };
 			};
 			await run.agent.prompt("work");
-			if (recover) await run.agent.continue();
+			if (branch === "recovery") await run.agent.continue();
 			strictEqual(prepares, 1, "the fold hook ran before the second request only");
+			const options = run.calls.map((request) => request.options as { pancodeCopilotBillable?: boolean } | undefined);
 			deepStrictEqual(
-				run.calls.map(
-					(request) => (request.options as { pancodeCopilotBillable?: boolean } | undefined)?.pancodeCopilotBillable,
-				),
+				options.map((option) => option?.pancodeCopilotBillable),
 				expected,
 			);
-			if (steer)
-				ok(
-					run.calls[1]?.context.messages.some(
-						(message) => message.role === "user" && message.content === "operator steering",
-					),
-				);
+			const steered = run.calls[1]?.context.messages.some((message) => message.content === "operator steering");
+			strictEqual(steered, branch === "steer veto");
 		});
 	}
 });

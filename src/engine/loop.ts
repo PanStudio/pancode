@@ -459,8 +459,8 @@ async function runTurns(
 				pending.push(...(await config.steering()));
 				await emit({ type: "turn_start" });
 			}
-			// Request-bound provenance: only a confirmed post-tool-batch fold with a previously accepted request
-			// and no pending operator input at the final poll opts a full Copilot reseed out of PRU billing.
+			// Request-bound provenance: only context replaced at a tool-batch boundary with a previously accepted
+			// request and no pending operator input at the final poll opts a full Copilot reseed out of PRU billing.
 			const nonBillableReseed = fromToolBatch && folded && pending.length === 0 && prepared.length === 0;
 			for (const message of declareToolChanges(context, [...prepared, ...pending])) {
 				await emit({ type: "message_start", message });
@@ -469,7 +469,6 @@ async function runTurns(
 				newMessages.push(message);
 			}
 			pending = [];
-			fromToolBatch = false;
 			const message = await streamAssistantResponse(context, config, signal, emit, stream, nonBillableReseed);
 			newMessages.push(message);
 			if (message.stopReason === "error" || message.stopReason === "aborted") {
