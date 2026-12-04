@@ -168,8 +168,8 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 		const phase: KeepalivePhase = deps.hasAttachedDispatch() ? "fleet" : "tools";
 		const horizon = phase === "fleet" ? KEEPALIVE_FLEET_HORIZON_MS : KEEPALIVE_TOOL_HORIZON_MS;
 		if (now() - current.startedAt > horizon) return stop("horizon");
-		const isCopilot = current.request.model.api === "copilot-sdk";
-		if (!isCopilot && !pricesCalls(current.runtime.runtimeResolution.pricedBy)) return stop("economics-unavailable");
+		if (current.request.model.api !== "copilot-sdk" && !pricesCalls(current.runtime.runtimeResolution.pricedBy))
+			return stop("economics-unavailable");
 		// The turn is waiting on its own tools, so its next request is certain; only its timing is not. It saves one
 		// miss at most, so the refreshes already sent for it bound what the next one may still save.
 		const economics = cacheKeepaliveEconomics(

@@ -56,14 +56,13 @@ import { pancodeCacheDir } from "../../core/xdg.js";
 
 /** Directories below the trusted cache root that lead to every session directory. */
 const SESSIONS_PATH = ["copilot-sdk", "sessions"] as const;
-
-function copilotSdkCacheDir(): string {
-	return join(pancodeCacheDir(), "copilot-sdk");
-}
+const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/u;
+/** O_NOFOLLOW where the platform has it; elsewhere the lstat check before the open is the guard. */
+const NO_FOLLOW = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
 
 /** Where each session's state appears in the runtime's namespace; mapped per session, never written as is. */
 function sessionStateBase(): string {
-	return join(copilotSdkCacheDir(), "state");
+	return join(pancodeCacheDir(), "copilot-sdk", "state");
 }
 
 export function copilotSessionFsConfig(cwd = process.cwd()): SessionFsConfig {
@@ -75,7 +74,7 @@ export function copilotSessionFsConfig(cwd = process.cwd()): SessionFsConfig {
 }
 
 function validSessionId(sessionId: string): string {
-	if (!/^[A-Za-z0-9_-]{1,128}$/u.test(sessionId)) throw new Error(`invalid Copilot session id: ${sessionId}`);
+	if (!SESSION_ID_RE.test(sessionId)) throw new Error(`invalid Copilot session id: ${sessionId}`);
 	return sessionId;
 }
 
@@ -86,8 +85,26 @@ class SessionFsEscape extends Error {
 	}
 }
 
-function missing(error: unknown): boolean {
-	return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+function isRealDirectory<T extends { isSymbolicLink(): boolean; isDirectory(): boolean }>(
+	info: T | null | undefined,
+): info is T {
+	return Boolean(info && !info.isSymbolicLink() && info.isDirectory());
+}
+
+function lstatOrNull(path: string) {
+	return lstat(path).catch((error: unknown) => {
+		if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return null;
+		throw error;
+	});
+}
+
+async function writeFileNoFollow(path: string, content: string, flags: number, mode?: number): Promise<void> {
+	const handle = await open(path, flags | NO_FOLLOW, mode);
+	try {
+		await handle.writeFile(content, "utf8");
+	} finally {
+		await handle.close();
+	}
 }
 
 /**
@@ -104,10 +121,7 @@ async function walkDirectories(
 	let current = root;
 	for (const part of parts) {
 		const next = join(current, part);
-		let info = await lstat(next).catch((error: unknown) => {
-			if (missing(error)) return null;
-			throw error;
-		});
+		let info = await lstatOrNull(next);
 		if (info === null) {
 			if (!create) return null;
 			// Inside a session directory every implicit mkdir first re-verifies that directory's identity.
@@ -154,7 +168,7 @@ async function trustedRoot(): Promise<string> {
 		return path;
 	}
 	const info = await lstat(anchor.path).catch(() => null);
-	if (!info || info.isSymbolicLink() || !info.isDirectory() || !sameIdentity(info, anchor.identity))
+	if (!isRealDirectory(info) || !sameIdentity(info, anchor.identity))
 		throw new SessionFsEscape(anchor.path, "the cache root is no longer the directory first resolved");
 	return anchor.path;
 }
@@ -164,7 +178,7 @@ function trustedRootSync(): string | null {
 	const anchor = rootAnchors.get(configured);
 	if (!anchor) return realpathSync(configured);
 	const info = lstatSync(anchor.path, { throwIfNoEntry: false });
-	if (!info || info.isSymbolicLink() || !info.isDirectory() || !sameIdentity(info, anchor.identity)) return null;
+	if (!isRealDirectory(info) || !sameIdentity(info, anchor.identity)) return null;
 	return anchor.path;
 }
 
@@ -184,7 +198,7 @@ async function verifySession(root: string, sessionPath: string): Promise<void> {
 	if ((await trustedRoot()) !== root) throw new SessionFsEscape(root, "the cache root moved");
 	const identity = sessionIdentities.get(sessionPath);
 	const info = await lstat(sessionPath).catch(() => null);
-	if (!identity || !info || info.isSymbolicLink() || !info.isDirectory() || !sameIdentity(info, identity))
+	if (!identity || !isRealDirectory(info) || !sameIdentity(info, identity))
 		throw new SessionFsEscape(sessionPath, "the session directory is no longer the one first resolved");
 }
 
@@ -199,13 +213,13 @@ function sessionParts(sessionId: string): string[] {
 export async function removeCopilotSessionRecords(sessionId: string): Promise<void> {
 	const root = await trustedRoot().catch(() => null);
 	if (root === null) return;
-	const parts = sessionParts(sessionId);
-	const parent = await walkDirectories(root, parts.slice(0, -1), false).catch(() => null);
+	const id = validSessionId(sessionId);
+	const parent = await walkDirectories(root, SESSIONS_PATH, false).catch(() => null);
 	if (parent === null) return;
-	const target = join(parent, parts[parts.length - 1] as string);
+	const target = join(parent, id);
 	const info = await lstat(target).catch(() => null);
 	if (info === null) return;
-	if (info.isSymbolicLink() || !info.isDirectory()) {
+	if (!isRealDirectory(info)) {
 		await unlink(target);
 		return;
 	}
@@ -222,6 +236,10 @@ export async function removeCopilotSessionRecords(sessionId: string): Promise<vo
 
 const keepaliveRecords = new Set<string>();
 let keepaliveExitInstalled = false;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 /**
  * Clone a live session's persisted `events.jsonl` up to strictly before its last `assistant.turn_start` into a
@@ -252,41 +270,33 @@ export async function cloneCopilotSessionEventsForKeepalive(
 	} catch (error) {
 		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
 	}
-	const lines = raw
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0);
-	if (lines.length === 0) return { ok: false, reason: "events.jsonl is empty" };
 	const events: Array<Record<string, unknown>> = [];
 	let cut = -1;
-	for (const line of lines) {
+	for (const rawLine of raw.split("\n")) {
+		const line = rawLine.trim();
+		if (line.length === 0) continue;
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(line);
 		} catch {
 			return { ok: false, reason: "events.jsonl contains invalid JSON" };
 		}
-		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-			return { ok: false, reason: "events.jsonl line is not a JSON object" };
-		const record = parsed as Record<string, unknown>;
-		if (typeof record.type !== "string" || record.type.length === 0)
+		if (!isRecord(parsed)) return { ok: false, reason: "events.jsonl line is not a JSON object" };
+		if (typeof parsed.type !== "string" || parsed.type.length === 0)
 			return { ok: false, reason: "events.jsonl entry is missing a string type" };
-		if (record.type === "assistant.turn_start") cut = events.length;
-		events.push(record);
+		if (parsed.type === "assistant.turn_start") cut = events.length;
+		events.push(parsed);
 	}
+	if (events.length === 0) return { ok: false, reason: "events.jsonl is empty" };
 	const first = events[0];
-	const firstData =
-		first && typeof first.data === "object" && first.data !== null && !Array.isArray(first.data)
-			? (first.data as Record<string, unknown>)
-			: null;
-	if (first?.type !== "session.start" || firstData?.sessionId !== sourceSessionId) {
+	if (first?.type !== "session.start" || !isRecord(first.data) || first.data.sessionId !== sourceSessionId) {
 		return { ok: false, reason: "events.jsonl does not start with a matching session.start record" };
 	}
 	if (cut <= 0) return { ok: false, reason: "events.jsonl has no assistant.turn_start boundary" };
 	const prefix = events.slice(0, cut);
 	if (!prefix.some((event) => event.type === "user.message" || event.type === "tool.execution_complete"))
 		return { ok: false, reason: "cloned prefix has no user.message or tool.execution_complete" };
-	prefix[0] = { ...first, data: { ...firstData, sessionId: targetSessionId } };
+	prefix[0] = { ...first, data: { ...first.data, sessionId: targetSessionId } };
 	const payload = `${prefix.map((event) => JSON.stringify(event)).join("\n")}\n`;
 	try {
 		const targetDir = join(sourceDir, "..", validSessionId(targetSessionId));
@@ -307,16 +317,12 @@ export async function cloneCopilotSessionEventsForKeepalive(
 		}
 		await anchorSession(targetDir);
 		await verifySession(root, targetDir);
-		const handle = await open(
+		await writeFileNoFollow(
 			join(targetDir, "events.jsonl"),
-			constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_FOLLOW,
+			payload,
+			constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
 			0o600,
 		);
-		try {
-			await handle.writeFile(payload, "utf8");
-		} finally {
-			await handle.close();
-		}
 	} catch (error) {
 		if (keepaliveRecords.has(targetSessionId)) await removeCopilotSessionRecords(targetSessionId).catch(() => {});
 		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -328,17 +334,13 @@ export async function cloneCopilotSessionEventsForKeepalive(
 export function removeCopilotSessionRecordsSync(sessionId: string): void {
 	const root = trustedRootSync();
 	if (root === null) return;
-	let current = root;
-	const parts = sessionParts(sessionId);
-	for (const part of parts.slice(0, -1)) {
-		current = join(current, part);
-		const info = lstatSync(current, { throwIfNoEntry: false });
-		if (!info || info.isSymbolicLink() || !info.isDirectory()) return;
-	}
-	const target = join(current, parts[parts.length - 1] as string);
+	const id = validSessionId(sessionId);
+	const parent = directoryChainSync(SESSIONS_PATH, false, root);
+	if (parent === null) return;
+	const target = join(parent, id);
 	const info = lstatSync(target, { throwIfNoEntry: false });
 	if (!info) return;
-	if (info.isSymbolicLink() || !info.isDirectory()) {
+	if (!isRealDirectory(info)) {
 		unlinkSync(target);
 		return;
 	}
@@ -394,8 +396,7 @@ function recordName(key: string): string {
 }
 
 /** A chain of real directories below the trusted root, created one level at a time when asked; null when refused. */
-function directoryChainSync(parts: readonly string[], create: boolean): string | null {
-	const root = trustedRootSync();
+function directoryChainSync(parts: readonly string[], create: boolean, root = trustedRootSync()): string | null {
 	if (root === null) return null;
 	let current = root;
 	for (const part of parts) {
@@ -406,7 +407,7 @@ function directoryChainSync(parts: readonly string[], create: boolean): string |
 			mkdirSync(next, { mode: 0o700 });
 			info = lstatSync(next);
 		}
-		if (info.isSymbolicLink() || !info.isDirectory()) return null;
+		if (!isRealDirectory(info)) return null;
 		current = next;
 	}
 	return current;
@@ -418,7 +419,7 @@ function parseRecord(text: string): CopilotConversationRecord | null {
 		parsed?.version !== 1 ||
 		typeof parsed.key !== "string" ||
 		typeof parsed.sessionId !== "string" ||
-		!/^[A-Za-z0-9_-]{1,128}$/u.test(parsed.sessionId) ||
+		!SESSION_ID_RE.test(parsed.sessionId) ||
 		typeof parsed.systemHash !== "string" ||
 		!Array.isArray(parsed.synced) ||
 		!parsed.synced.every((print) => typeof print === "string") ||
@@ -530,7 +531,7 @@ export function sweepCopilotConversationRecords(live: ReadonlySet<string>, now =
 		const sessions = directoryChainSync(SESSIONS_PATH, false);
 		if (sessions === null) return;
 		for (const name of readdirSync(sessions)) {
-			if (kept.has(name) || !/^[A-Za-z0-9_-]{1,128}$/u.test(name)) continue;
+			if (kept.has(name) || !SESSION_ID_RE.test(name)) continue;
 			const path = join(sessions, name);
 			const written = Math.max(
 				lstatSync(path, { throwIfNoEntry: false })?.mtimeMs ?? now,
@@ -548,9 +549,6 @@ function refuseWorkspaceWrite(path: string): never {
 		`PanCode does not let the Copilot runtime change ${path}; workspace changes go through PanCode's own tools.`,
 	);
 }
-
-/** O_NOFOLLOW where the platform has it; elsewhere the lstat check before the open is the guard. */
-const NO_FOLLOW = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
 
 export function createCopilotSessionFs(sessionId: string): SessionFsProvider {
 	const base = sessionStateBase();
@@ -596,10 +594,7 @@ export function createCopilotSessionFs(sessionId: string): SessionFsProvider {
 		);
 		if (parent === null) return null;
 		const entry = join(parent, inside[inside.length - 1] as string);
-		const info = await lstat(entry).catch((error: unknown) => {
-			if (missing(error)) return null;
-			throw error;
-		});
+		const info = await lstatOrNull(entry);
 		if (info?.isSymbolicLink()) throw new SessionFsEscape(entry, "a symlinked entry is not followed");
 		return entry;
 	};
@@ -626,12 +621,7 @@ export function createCopilotSessionFs(sessionId: string): SessionFsProvider {
 	const writeEntry = async (path: string, content: string, flags: number, mode: number | undefined) => {
 		const target = await writable(path);
 		await beforeMutation();
-		const handle = await open(target, flags | NO_FOLLOW, mode);
-		try {
-			await handle.writeFile(content, "utf8");
-		} finally {
-			await handle.close();
-		}
+		await writeFileNoFollow(target, content, flags, mode);
 	};
 	return {
 		readFile: async (path) => readFile(await readable(path), "utf8"),

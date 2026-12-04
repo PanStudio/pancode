@@ -11,10 +11,9 @@ import type { CacheKeepaliveReply } from "../../cache-keepalive.js";
 import { zeroUsage } from "../../types.js";
 import { holdCopilotClient } from "../client.js";
 import { cloneCopilotSessionEventsForKeepalive, removeCopilotSessionRecords } from "../session-fs.js";
-import type { Conversation } from "./conversation.js";
+import { type Conversation, completedWithin, nonNegativeFinite, readSessionMetrics } from "./conversation.js";
 import { copilotSessionConfig, copilotTools } from "./open.js";
 
-const KEEPALIVE_METRICS_TIMEOUT_MS = 1_000;
 const KEEPALIVE_RPC_TIMEOUT_MS = 3_000;
 const KEEPALIVE_CALL_TIMEOUT_MS = 30_000;
 
@@ -26,7 +25,6 @@ export function bindCopilotKeepalive(usage: Usage, conversation: Conversation): 
 	parkedReplies.set(usage, { conversation, synced: conversation.synced });
 }
 
-/** Clear the per-session disable latch when a PanCode session's Copilot conversations are disposed. */
 export function clearDisabledCopilotKeepalive(sessionId: string): void {
 	disabledSessions.delete(sessionId);
 }
@@ -43,7 +41,7 @@ function emptyUsage(): Usage & { reportedFields?: string[] } {
 	return { ...usage, cost };
 }
 
-export interface CopilotKeepaliveReplayResult extends CacheKeepaliveReply {
+interface CopilotKeepaliveReplayResult extends CacheKeepaliveReply {
 	responseId?: string;
 	responseModel?: string;
 	responseModelIdObservation?: { state: "reported"; reportedModelId: string } | { state: "not-reported" };
@@ -64,29 +62,7 @@ function errorReply(
 	};
 }
 
-function completedWithin<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const expired = new Promise<T>((resolve) => {
-		timer = setTimeout(() => resolve(fallback), ms);
-		timer.unref?.();
-	});
-	return Promise.race([work.catch(() => fallback), expired]).finally(() => clearTimeout(timer));
-}
-
-async function readCloneMetrics(
-	session: CopilotSession,
-): Promise<{ premium: number | null; nano: number | null } | null> {
-	const metrics = await completedWithin(session.rpc.usage.getMetrics(), KEEPALIVE_METRICS_TIMEOUT_MS, null);
-	if (metrics === null) return null;
-	return {
-		premium: finiteCount(metrics.totalPremiumRequestCost) ?? null,
-		nano: finiteCount(metrics.totalNanoAiu) ?? null,
-	};
-}
-
-function finiteCount(value: unknown): number | undefined {
-	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
+const abortedReply = () => errorReply("Request was aborted", false, "aborted");
 
 export async function replayCopilotCacheKeepalive(
 	model: Model<Api>,
@@ -97,7 +73,7 @@ export async function replayCopilotCacheKeepalive(
 ): Promise<CopilotKeepaliveReplayResult> {
 	const key = sessionId ?? "default";
 	if (disabledSessions.has(key)) return errorReply("Copilot keepalive is disabled for this session", true);
-	if (turnSignal.aborted) return errorReply("Request was aborted", false, "aborted");
+	if (turnSignal.aborted) return abortedReply();
 	const parked = priorUsage && parkedReplies.get(priorUsage);
 	const active = parked?.conversation;
 	if (
@@ -126,12 +102,12 @@ export async function replayCopilotCacheKeepalive(
 			KEEPALIVE_RPC_TIMEOUT_MS,
 			false,
 		);
-		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
+		if (signal.aborted) return abortedReply();
 		if (!saved) return errorReply("Failed to flush active Copilot session events before keepalive replay");
 
 		const cloned = await cloneCopilotSessionEventsForKeepalive(active.session.sessionId, cloneId);
 		clonedDirCreated = cloned.ok;
-		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
+		if (signal.aborted) return abortedReply();
 		if (!cloned.ok) {
 			disableSession(key, `events.jsonl layout check failed (${cloned.reason})`);
 			return errorReply(`Copilot keepalive layout check failed: ${cloned.reason}`, true);
@@ -154,21 +130,19 @@ export async function replayCopilotCacheKeepalive(
 			void opening.then((late) => late.disconnect()).catch(() => undefined);
 			throw new Error("Could not resume throwaway Copilot keepalive session");
 		}
-		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
+		if (signal.aborted) return abortedReply();
 
-		const before = await readCloneMetrics(clone);
-		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
+		const before = await readSessionMetrics(clone);
+		if (signal.aborted) return abortedReply();
 		if (before?.premium == null) {
 			disableSession(key, "could not verify premium request baseline before keepalive refresh");
 			return errorReply("Could not verify Copilot keepalive premium request baseline", true);
 		}
 		const usage = emptyUsage();
 		const fieldReports = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
-		let reasoningReports = 0;
-		let reasoningSum = 0;
+		let reasoningSum: number | null = 0;
 		let modelCalls = 0;
-		let nanoReports = 0;
-		let nanoSum = 0;
+		let nanoSum: number | null = 0;
 		let servedModel: string | null = null;
 		const servedModels = new Set<string>();
 		let responseId: string | undefined;
@@ -185,10 +159,10 @@ export async function replayCopilotCacheKeepalive(
 		const unsubscribe = clone.on((event: SessionEvent) => {
 			if ((event as { agentId?: string }).agentId) return;
 			if (event.type === "assistant.usage" && !event.data.parentToolCallId) {
-				const inputTokens = finiteCount(event.data.inputTokens);
-				const outTokens = finiteCount(event.data.outputTokens);
-				const cacheRead = finiteCount(event.data.cacheReadTokens);
-				const cacheWrite = finiteCount(event.data.cacheWriteTokens);
+				const inputTokens = nonNegativeFinite(event.data.inputTokens);
+				const outTokens = nonNegativeFinite(event.data.outputTokens);
+				const cacheRead = nonNegativeFinite(event.data.cacheReadTokens);
+				const cacheWrite = nonNegativeFinite(event.data.cacheWriteTokens);
 				if (inputTokens !== undefined) usage.input += Math.max(0, inputTokens - (cacheRead ?? 0) - (cacheWrite ?? 0));
 				usage.output += outTokens ?? 0;
 				usage.cacheRead += cacheRead ?? 0;
@@ -200,19 +174,14 @@ export async function replayCopilotCacheKeepalive(
 				if (cacheRead !== undefined) fieldReports.cacheRead += 1;
 				if (cacheWrite !== undefined) fieldReports.cacheWrite += 1;
 				if (inputTokens !== undefined && outTokens !== undefined) fieldReports.totalTokens += 1;
-				const reasoning = finiteCount(event.data.reasoningTokens);
-				if (reasoning !== undefined) {
-					reasoningReports += 1;
-					reasoningSum += reasoning;
-				}
-				const nano = finiteCount(event.data.copilotUsage?.totalNanoAiu);
-				if (nano !== undefined) {
-					nanoReports += 1;
-					nanoSum += nano;
-				}
-				if (typeof event.data.model === "string" && event.data.model.trim().length > 0) {
-					servedModel = event.data.model.trim();
-					servedModels.add(servedModel);
+				const reasoning = nonNegativeFinite(event.data.reasoningTokens);
+				reasoningSum = reasoningSum !== null && reasoning !== undefined ? reasoningSum + reasoning : null;
+				const nano = nonNegativeFinite(event.data.copilotUsage?.totalNanoAiu);
+				nanoSum = nanoSum !== null && nano !== undefined ? nanoSum + nano : null;
+				const served = typeof event.data.model === "string" ? event.data.model.trim() : "";
+				if (served) {
+					servedModel = served;
+					servedModels.add(served);
 				}
 				if (typeof event.data.apiCallId === "string") responseId = event.data.apiCallId;
 				// Stop immediately after the first model call so max-tokens auto-continuation never fires a second call.
@@ -239,11 +208,11 @@ export async function replayCopilotCacheKeepalive(
 			unsubscribe();
 		}
 
-		const after = await readCloneMetrics(clone);
+		const after = await readSessionMetrics(clone);
 		const delta = (from: number | null, to: number | null | undefined): number | null =>
 			from !== null && to != null && to >= from ? to - from : null;
 		const premiumDelta = delta(before.premium, after?.premium);
-		const nanoDelta = nanoReports === modelCalls && modelCalls > 0 ? nanoSum : delta(before.nano, after?.nano);
+		const nanoDelta = modelCalls > 0 && nanoSum !== null ? nanoSum : delta(before.nano, after?.nano);
 
 		const disabled = !settled || premiumDelta !== 0;
 		if (disabled && !active.disposed) {
@@ -262,10 +231,9 @@ export async function replayCopilotCacheKeepalive(
 					? "Copilot keepalive produced no model usage"
 					: undefined);
 
-		const reported = (reports: number) => modelCalls > 0 && reports === modelCalls;
-		if (reported(reasoningReports) && reasoningSum > 0) usage.reasoning = reasoningSum;
+		if (reasoningSum !== null && reasoningSum > 0) usage.reasoning = reasoningSum;
 		usage.reportedFields = Object.entries(fieldReports)
-			.filter(([, reports]) => reported(reports))
+			.filter(([, reports]) => modelCalls > 0 && reports === modelCalls)
 			.map(([field]) => field);
 		if (usage.reasoning !== undefined) usage.reportedFields.push("reasoning");
 
@@ -297,9 +265,7 @@ export async function replayCopilotCacheKeepalive(
 			await completedWithin(clone.abort(), KEEPALIVE_RPC_TIMEOUT_MS, undefined);
 			await completedWithin(clone.disconnect(), KEEPALIVE_RPC_TIMEOUT_MS, undefined);
 		}
-		if (clonedDirCreated) {
-			await removeCopilotSessionRecords(cloneId).catch(() => {});
-		}
+		if (clonedDirCreated) await removeCopilotSessionRecords(cloneId).catch(() => {});
 		active.keepalive = undefined;
 		release();
 	}

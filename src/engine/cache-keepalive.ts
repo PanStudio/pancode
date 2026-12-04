@@ -156,27 +156,21 @@ function priced(
 	model: Model<Api>,
 	tokens: Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite">>,
 ): number {
-	const usage: Usage = {
-		...zeroUsage(),
-		...tokens,
-	};
-	return calculateEngineCost(model, usage).total;
+	return calculateEngineCost(model, { ...zeroUsage(), ...tokens }).total;
 }
 
-function copilotPromoApplies(promo: CopilotListingBilling["promo"], nowMs: number): boolean {
-	if (promo?.discountPercent === undefined || promo.discountPercent <= 0) return false;
-	if (promo.endsAt === undefined) return true;
-	const ends = Date.parse(promo.endsAt);
-	return Number.isFinite(ends) && ends > nowMs;
-}
-
-function copilotDiscountFactor(billing: CopilotListingBilling, nowMs: number): number {
+function copilotDiscountFactor(billing: CopilotListingBilling): number {
+	const nowMs = Date.now();
 	const discount = (percent: number | undefined) =>
 		percent === undefined || percent <= 0 ? 1 : Math.max(0, 1 - Math.min(percent, 100) / 100);
-	return (
-		discount(billing.discountPercent) *
-		(copilotPromoApplies(billing.promo, nowMs) ? discount(billing.promo?.discountPercent) : 1)
-	);
+	const base = discount(billing.discountPercent);
+	const promo = billing.promo;
+	let promoFactor = 1;
+	if (promo?.discountPercent !== undefined && !(promo.discountPercent <= 0)) {
+		const ends = promo.endsAt === undefined ? undefined : Date.parse(promo.endsAt);
+		if (ends === undefined || (Number.isFinite(ends) && ends > nowMs)) promoFactor = discount(promo.discountPercent);
+	}
+	return base * promoFactor;
 }
 
 function copilotNanoAiuRates(
@@ -191,25 +185,23 @@ function copilotNanoAiuRates(
 	const unit = billing?.priceUnit;
 	if (
 		!billing ||
+		!prices ||
 		(unit !== "ai_credits" && unit !== "nano_aiu") ||
-		prices === undefined ||
-		batch === undefined ||
+		typeof batch !== "number" ||
 		!Number.isFinite(batch) ||
 		batch <= 0
 	)
 		return null;
 	// Live billing (2026-12-03, claude-haiku-5.5): prompts within default `maxPromptTokens` bill at the default tier
 	// even on a `long_context` connection; `longContext` rates apply only above that cutoff.
-	let tier = prices.longContext;
-	if (copilotContextTierFor(model) === "long_context" && tier !== undefined) {
+	const longTier = prices.longContext;
+	let tier = prices;
+	if (copilotContextTierFor(model) === "long_context" && longTier !== undefined) {
 		const cutoff = prices.maxPromptTokens ?? prices.contextMax;
-		if (cutoff === undefined || !Number.isFinite(cutoff) || cutoff <= 0) return null;
-		if (promptTokens <= cutoff) tier = prices;
-	} else {
-		tier = prices;
+		if (typeof cutoff !== "number" || !Number.isFinite(cutoff) || cutoff <= 0) return null;
+		if (!(promptTokens <= cutoff)) tier = longTier;
 	}
-	const unitScale = unit === "nano_aiu" ? 1 : 1e9;
-	const factor = (unitScale * copilotDiscountFactor(billing, Date.now())) / batch;
+	const factor = ((unit === "nano_aiu" ? 1 : 1e9) * copilotDiscountFactor(billing)) / batch;
 	const rate = (price: number | undefined): number | null =>
 		price !== undefined && Number.isFinite(price) && price >= 0 ? price * factor : null;
 	const input = rate(tier.inputPrice);

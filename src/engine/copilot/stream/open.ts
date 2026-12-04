@@ -21,7 +21,7 @@ import {
 } from "../client.js";
 import { copilotAccountScope } from "../quota.js";
 import { type CopilotConversationRecord, createCopilotSessionFs, removeCopilotSessionRecords } from "../session-fs.js";
-import { acquireBoundaries, type ContextTier, Conversation } from "./conversation.js";
+import { type ContextTier, Conversation, settleMetrics } from "./conversation.js";
 import { hash, toolsSignature } from "./transcript.js";
 
 export type ReasoningEffort = NonNullable<SessionConfig["reasoningEffort"]>;
@@ -29,11 +29,6 @@ export type ReasoningEffort = NonNullable<SessionConfig["reasoningEffort"]>;
 /** The tier a copilot-sdk connection runs on, stamped on its synthesized model. */
 export function copilotContextTierFor(model: Model<Api>): ContextTier {
 	return (model as { copilotContextTier?: unknown }).copilotContextTier === "long_context" ? "long_context" : "default";
-}
-
-/** The levels the runtime's listing names for this model, carried on the model by the copilot-sdk probe. */
-function listedLevelsOf(model: Model<Api>): readonly string[] | undefined {
-	return (model as Model<Api> & { pancode?: { reasoningLevels?: readonly string[] } }).pancode?.reasoningLevels;
 }
 
 /**
@@ -44,22 +39,11 @@ function listedLevelsOf(model: Model<Api>): readonly string[] | undefined {
  */
 export function reasoningEffortFor(model: Model<Api>, options: SimpleStreamOptions | undefined): string | undefined {
 	if (!model.reasoning) return undefined;
-	switch (options?.reasoning) {
-		case "minimal":
-			return listedLevelsOf(model)?.includes("minimal") ? "minimal" : "low";
-		case "low":
-			return "low";
-		case "medium":
-			return "medium";
-		case "high":
-			return "high";
-		case "xhigh":
-			return "xhigh";
-		case "max":
-			return "max";
-		default:
-			return listedLevelsOf(model)?.includes("off") ? "none" : undefined;
-	}
+	const level = options?.reasoning;
+	if (level === "low" || level === "medium" || level === "high" || level === "xhigh" || level === "max") return level;
+	const listed = (model as Model<Api> & { pancode?: { reasoningLevels?: readonly string[] } }).pancode?.reasoningLevels;
+	if (level === "minimal") return listed?.includes("minimal") ? "minimal" : "low";
+	return listed?.includes("off") ? "none" : undefined;
 }
 
 export function copilotTools(tools: ReadonlyArray<Tool>, handler: NonNullable<CopilotTool["handler"]>): CopilotTool[] {
@@ -108,10 +92,15 @@ export function openConversation(
 	const opening = openConversationHeld(input);
 	return new Promise<Conversation>((resolve, reject) => {
 		let settled = false;
-		const onAbort = () => {
-			if (settled) return;
+		const claim = (detach: boolean): boolean => {
+			if (settled) return false;
 			settled = true;
+			if (detach) signal?.removeEventListener("abort", onAbort);
 			release();
+			return true;
+		};
+		const onAbort = () => {
+			if (!claim(false)) return;
 			reject(new CopilotOpenCanceled());
 			void opening.then(
 				(late) => late.dispose("The Copilot step was cancelled before its session was used."),
@@ -127,18 +116,10 @@ export function openConversation(
 		signal?.addEventListener("abort", onAbort, { once: true });
 		opening.then(
 			(conversation) => {
-				if (settled) return;
-				settled = true;
-				signal?.removeEventListener("abort", onAbort);
-				release();
-				resolve(conversation);
+				if (claim(true)) resolve(conversation);
 			},
 			(error: unknown) => {
-				if (settled) return;
-				settled = true;
-				signal?.removeEventListener("abort", onAbort);
-				release();
-				reject(error);
+				if (claim(true)) reject(error);
 			},
 		);
 	});
@@ -194,7 +175,7 @@ export async function openConversationHeld(input: {
 		opened.synced = [...input.resume.synced];
 		for (const id of input.resume.policies) opened.policiesSent.add(id);
 	}
-	await acquireBoundaries(opened);
+	await settleMetrics(opened, false);
 	// Warm the in-memory billing cache from the already-connected runtime when a disk-cached probe skipped listModels.
 	if (cachedCopilotModelBilling(input.model.id) === undefined) void listHeldCopilotModels().catch(() => undefined);
 	return opened;

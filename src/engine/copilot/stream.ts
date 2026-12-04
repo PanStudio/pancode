@@ -38,7 +38,7 @@ import type { EngineRegisteredApiProvider } from "../api-registry.js";
 import type { PinnedPromptPrefix } from "../apis/anthropic-system-split.js";
 import type { AgentMessage } from "../types.js";
 import { holdCopilotClient } from "./client.js";
-import { type Conversation, readMetrics, stepShare } from "./stream/conversation.js";
+import { type Conversation, settleMetrics } from "./stream/conversation.js";
 import { bindCopilotKeepalive, clearDisabledCopilotKeepalive } from "./stream/keepalive.js";
 import {
 	CopilotOpenCanceled,
@@ -192,10 +192,18 @@ async function runStep(
 	const contextTier = copilotContextTierFor(model);
 	// Messages that are only per-call host framing carry no transcript identity; they still reach the model.
 	const core = context.messages.filter((message): message is CoreMessage => message.role !== "system");
-	const kept = core.filter((message) => fingerprint(message) !== null);
-	const prints = kept.map((message) => fingerprint(message) as string);
+	const kept: CoreMessage[] = [];
+	const prints: string[] = [];
+	let lastPrint: string | null = null;
+	for (const message of core) {
+		lastPrint = fingerprint(message);
+		if (lastPrint !== null) {
+			kept.push(message);
+			prints.push(lastPrint);
+		}
+	}
 
-	const framed = core.length > 0 && fingerprint(core[core.length - 1] as CoreMessage) === null;
+	const framed = core.length > 0 && lastPrint === null;
 	let { conversation } = plan(key, systemHash, kept, prints, framed);
 	// A run still waiting on calls this transcript has already answered was passed over above (its history no longer
 	// matches), so it can never take those results; it is closed instead of staying parked until eviction (CTX-4).
@@ -297,18 +305,7 @@ async function runStep(
 			if (active.activeStep === finished) active.activeStep = null;
 			active.retire(finished);
 		};
-		step.settle = async (finished) => {
-			const reading = await readMetrics(active);
-			const newest = reading !== null && reading.seq === active.metricsSeq;
-			const own = finished.usageComplete;
-			const premiumRequests = stepShare(active.boundaries.premiumRequests, reading?.premium ?? null, own, newest);
-			const nanoAiu = stepShare(active.boundaries.nanoAiu, reading?.nano ?? null, own, newest);
-			if (reading === null) {
-				active.boundaries.premiumRequests.valid = false;
-				active.boundaries.nanoAiu.valid = false;
-			}
-			return { premiumRequests, nanoAiu };
-		};
+		step.settle = (finished) => settleMetrics(active, finished.usageComplete);
 		const declared = new Set(tools.map((tool) => tool.name));
 		step.onFinish = ({ stop, toolCallIds, toolNames }) => {
 			active.busy = false;
