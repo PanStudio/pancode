@@ -216,7 +216,6 @@ export function sealedReportAnswer(
 	return lines.length > 0 ? lines.join("\n") : text.trim();
 }
 
-/** The human answer, settled evidence limits, and the run result line in that order. */
 /**
  * A `run --agent` worker's answer in words, as text mode prints it and the v2 envelope's `result.text` holds it. A
  * worker whose last words were its sealed JSON report reads in the words the report holds, as the card does; the
@@ -240,6 +239,7 @@ export function dispatchAnswerText(streamedAnswer: string, receipt: RunResult): 
 	return redactUrlCredentials(cutOff ? holdCutOffText(whole) : whole);
 }
 
+/** The human answer, settled evidence limits, and the run result line in that order. */
 export function formatDispatchHumanOutput(
 	streamedAnswer: string,
 	receipt: RunResult,

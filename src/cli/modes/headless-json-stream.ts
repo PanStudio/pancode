@@ -4,7 +4,7 @@ import type { AgentMessage } from "../../engine/types.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
 import type { RecordedScriptedAnswer } from "../run-answers.js";
 import { noteMainRunV2 } from "../run-failure.js";
-import { type HeadlessTerminalOutcome, SEGMENT_USAGE_WAIT_MS } from "./headless-run-record.js";
+import { type HeadlessTerminalOutcome, headlessSafetySummary, SEGMENT_USAGE_WAIT_MS } from "./headless-run-record.js";
 import type { HeadlessMainAgentOptions, HeadlessMainAgentRunStats } from "./headless-run-types.js";
 import { toolTotals, writtenPaths } from "./headless-run-verdict.js";
 import { writeFrame } from "./jsonl.js";
@@ -14,7 +14,6 @@ import { RUN_JSON_SCHEMA_VERSION } from "./run-json-schema.js";
 type QueuedHeadlessFrame = RunJsonMainFrame | RunJsonMainSessionFrame | (() => Promise<RunJsonMainFrame>);
 
 interface HeadlessJsonStream {
-	queueFrame(frame: QueuedHeadlessFrame): void;
 	segmentFrame(frame: RunJsonMainFrame, messages: ReadonlyArray<AgentMessage>): QueuedHeadlessFrame;
 	writeMainFrame(frame: QueuedHeadlessFrame): void;
 	writeJsonHeader(allowFallback: boolean, allowPending?: boolean): void;
@@ -84,16 +83,7 @@ export function createHeadlessJsonStream(params: {
 		...(terminal.outcomeDetail !== undefined ? { outcomeDetail: terminal.outcomeDetail } : {}),
 		...stepPipelineField(),
 		...scriptedAnswersField(),
-		safety: {
-			decisions: { ...runStats.decisions },
-			blockedAttempts: [...runStats.blockedAttempts],
-			...(runStats.blockedAttemptsTruncated > 0 ? { blockedAttemptsTruncated: runStats.blockedAttemptsTruncated } : {}),
-			...(runStats.guardBlockedAttempts.length > 0 ? { guardBlockedAttempts: [...runStats.guardBlockedAttempts] } : {}),
-			...(runStats.permissionRequestedAttempts.length > 0
-				? { permissionRequestedAttempts: [...runStats.permissionRequestedAttempts] }
-				: {}),
-			...(runStats.judgeAllowedAttempts.length > 0 ? { judgeAllowedAttempts: [...runStats.judgeAllowedAttempts] } : {}),
-		},
+		safety: headlessSafetySummary(runStats),
 	});
 
 	// Fresh sessions acquire their identity during submit, after admission notices
@@ -165,7 +155,6 @@ export function createHeadlessJsonStream(params: {
 	};
 
 	return {
-		queueFrame,
 		segmentFrame,
 		writeMainFrame,
 		writeJsonHeader,

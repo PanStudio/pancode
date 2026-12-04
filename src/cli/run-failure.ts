@@ -103,6 +103,11 @@ export function writeRunDiagnostic(text: string, slug?: ErrorSlug): void {
 	process.stderr.write(shown);
 }
 
+/** Shared `--require-priced` refusal text for both `--dry-run` and live preflight. */
+export function unpricedRoutesRefusalMessage(unpriced: ReadonlyArray<string>, delegating: boolean): string {
+	return `pancode run: --require-priced: routes this run can reach have no known pricing: ${unpriced.join(", ")}; declare connections[].pricing for them${delegating ? " or add --no-delegate if only worker routes are listed" : ""}\n`;
+}
+
 /**
  * A refusal the main run makes after boot but before its turn (`--require-priced`): written like any diagnostic and
  * kept for the exit-2 cause even though run output has started.
@@ -420,18 +425,12 @@ export function runResultV2Active(): boolean {
 }
 
 /** Hand the v2 writer the run id, the folded usage or the moment the session was ready; a no-op for v1 runs. */
-export function noteMainRunV2(note: {
-	runId?: string;
-	usage?: RunUsageV2;
-	sessionReady?: true;
-	parentSessionId?: string;
-	unpricedRoutes?: string[];
-	sessionCeilingUsd?: number;
-	answer?: () => string;
-	tools?: { calls: number; refused: number; writes: number };
-	route?: { connection: string; model: string };
-	scriptedAnswers?: ReadonlyArray<RecordedScriptedAnswer>;
-}): void {
+export function noteMainRunV2(
+	note: Omit<MainRunNoteV2, "sessionReadyMs" | "scriptedAnswers"> & {
+		sessionReady?: true;
+		scriptedAnswers?: ReadonlyArray<RecordedScriptedAnswer>;
+	},
+): void {
 	if (v2Started === null) return;
 	if (note.route !== undefined) mainRunNote.route = { ...note.route };
 	if (note.answer !== undefined) mainRunNote.answer = note.answer;

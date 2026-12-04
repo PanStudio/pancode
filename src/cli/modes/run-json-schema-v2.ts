@@ -321,27 +321,6 @@ export interface RunSteerFrameV2 {
 	reason?: string;
 }
 
-/** What a main run hands the v2 writer once its turn settled, or once a shutdown sealed it. */
-interface MainRunSettlementV2 {
-	runId: string;
-	startedAt: string;
-	endedAt: string;
-	sessionId?: string;
-	route?: { connection?: string; model?: string };
-	/** The answer exactly as text mode prints it, without the trailing newline; empty when there is none. */
-	text: string;
-	facts: RunExitFact[];
-	verify: { requested: number; checks: RunVerifyCheckV2[] };
-	tools?: { calls: number; refused: number; writes: number };
-	safety: {
-		decisions: { allowed: number; blocked: number; guardBlocked: number; permissionRequested: number };
-		blockedAttempts: unknown[];
-		judgeAllowedAttempts?: unknown[];
-	};
-	usage?: RunCallUsage;
-	dispatch: { live: RunJsonDispatchedRunOutcome[]; undelivered: RunJsonDispatchedRunOutcome[] };
-}
-
 /**
  * A run's spend, each part folded from the session telemetry the way the run ledger folds it: `main` is the run's own
  * turn and compaction calls, `side` the side agents' calls such as the safety judge's, `children` the dispatched
@@ -510,8 +489,12 @@ export interface RunResultEnvelopeV2 {
 	/** The compact scopes unless the run was given `--full-usage`. */
 	usage?: RunUsageV2 | RunUsageV2<RunScopeUsageCompactV2>;
 	tools?: { calls: number; refused: number; writes: number };
-	safety?: MainRunSettlementV2["safety"];
-	verify: MainRunSettlementV2["verify"];
+	safety?: {
+		decisions: { allowed: number; blocked: number; guardBlocked: number; permissionRequested: number };
+		blockedAttempts: unknown[];
+		judgeAllowedAttempts?: unknown[];
+	};
+	verify: { requested: number; checks: RunVerifyCheckV2[] };
 	dispatch: {
 		/**
 		 * Main run (row 164): every child run the main agent dispatched, retried attempts included, oldest first, each with

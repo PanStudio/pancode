@@ -85,10 +85,7 @@ export function projectHeadlessJsonEvent(event: ChatLoopEvent): RunJsonChatLoopF
 		const call = displayToolCall(event.toolName, undefined, details);
 		return call.viaGateway ? { ...event, toolName: call.toolName, via: VIA_GATEWAY } : event;
 	}
-	if (event.type === "text_delta") {
-		return { type: event.type, contentIndex: event.contentIndex, delta: event.delta };
-	}
-	if (event.type === "thinking_delta") {
+	if (event.type === "text_delta" || event.type === "thinking_delta") {
 		return { type: event.type, contentIndex: event.contentIndex, delta: event.delta };
 	}
 	if (event.type === "message_end") {
