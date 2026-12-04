@@ -455,7 +455,8 @@ export function ledgerTail(
 	// An offloaded result says where the rest is, not what its path is: the
 	// path is a 64-hex name that wrapped a row across three, and /view and the
 	// full body's footer state it.
-	const offloadPath = executed ? offloadPathOf(finished) : null;
+	// A command that printed nothing has no fuller output to point at, even when its empty result was filed.
+	const offloadPath = executed && !printedNothing(finished) ? offloadPathOf(finished) : null;
 	return {
 		facts: `${statText}${parts.length > 0 ? toolMeta(joinFacts(["", ...parts.map((part) => sanitizeCallTargetText(part))])) : ""}${driftText}${blockedText}`,
 		offload:
