@@ -354,13 +354,17 @@ function retryWithTokenHorizon(params: {
 	yieldLimit: number | undefined;
 	triggerFraction: (tokens: number) => number;
 	shouldCompact: (tokens: number) => ContextCompactionVerdict;
-}): { folded: FoldPlan; recencyBlocked: boolean; relaxedInsufficient: EvictionPlan | null } {
+}): {
+	folded: FoldPlan;
+	recencyBlocked: boolean;
+	relaxedInsufficient: EvictionPlan | null;
+	relaxedMissedYield: boolean;
+} {
 	const { folded, policy, supersededCandidates, policyInput, entries, activeLeafTurnId, session, planner, port } =
 		params;
 	const { agentRuntime, estimate, pendingUserText, effectiveWindow, compactionWindow, compactionThreshold } = params;
 	const { requiredFit, yieldLimit } = params;
-	const clearsCheckpoint = (plan: EvictionPlan): boolean => {
-		if (yieldLimit !== undefined && plan.tokensAfter > yieldLimit) return false;
+	const projectedTokens = (plan: EvictionPlan): number => {
 		const pendingTurnId = `pending-eviction-${entries.length}`;
 		const pendingEntry: SessionEntry = {
 			...buildEvictionFields(plan, { trigger: "pressure", pressureBefore: null, snapshotIdBefore: null }),
@@ -372,16 +376,19 @@ function retryWithTokenHorizon(params: {
 			activeLeafTurnId: pendingTurnId,
 			continuity: continuityContextFromSession(session),
 		});
-		const postTokens = requiredFit
-			? Math.max(plan.tokensAfter, port.projectedOverflowTokens(agentRuntime, projectedMessages, pendingUserText))
-			: Math.max(plan.tokensAfter, port.liveContextEstimate(agentRuntime, pendingUserText, projectedMessages).tokens);
 		return requiredFit
-			? requestFits(postTokens, resolveFitOutputReserve(agentRuntime, postTokens), effectiveWindow)
-			: !params.shouldCompact(postTokens).shouldCompact;
+			? port.projectedOverflowTokens(agentRuntime, projectedMessages, pendingUserText)
+			: port.liveContextEstimate(agentRuntime, pendingUserText, projectedMessages).tokens;
 	};
-	// If S0 alone already clears the checkpoint, S1 had no pressure left to act on (not recency-blocked).
-	if (folded.plan !== null && clearsCheckpoint(folded.plan)) {
-		return { folded, recencyBlocked: false, relaxedInsufficient: null };
+	const satisfiesCheckpoint = (tokensAfter: number): boolean =>
+		requiredFit
+			? requestFits(tokensAfter, resolveFitOutputReserve(agentRuntime, tokensAfter), effectiveWindow)
+			: !params.shouldCompact(tokensAfter).shouldCompact;
+	// If S0 alone clears the checkpoint on its projected replay, S1 had no pressure left to act on (not recency-blocked).
+	if (folded.plan !== null && (yieldLimit === undefined || folded.plan.tokensAfter <= yieldLimit)) {
+		if (satisfiesCheckpoint(projectedTokens(folded.plan))) {
+			return { folded, recencyBlocked: false, relaxedInsufficient: null, relaxedMissedYield: false };
+		}
 	}
 	const s0Excluded = folded.plan !== null ? new Set(folded.plan.items.map((item) => item.ref.entry)) : undefined;
 	const pinRecalledTwice =
@@ -391,7 +398,7 @@ function retryWithTokenHorizon(params: {
 	const recencyBlocked = recencyBlockedEligibleUnits(policyInput, pinRecalledTwice, s0Excluded);
 	// Only composed structural policies enforce all absolute protection predicates on newly exposed steps.
 	if (!recencyBlocked || !(effectiveWindow > 0) || policy === null || policy.id === "age-horizon") {
-		return { folded, recencyBlocked, relaxedInsufficient: null };
+		return { folded, recencyBlocked, relaxedInsufficient: null, relaxedMissedYield: false };
 	}
 	const active = activePath(entries, activeLeafTurnId ?? undefined);
 	const { keepRecentTokens } = computeRetainedSuffixBudget({
@@ -405,7 +412,7 @@ function retryWithTokenHorizon(params: {
 		activeEntries: active,
 	});
 	const relaxedSteps = relaxedProtectLastSteps(policyInput, keepRecentTokens);
-	if (relaxedSteps === null) return { folded, recencyBlocked, relaxedInsufficient: null };
+	if (relaxedSteps === null) return { folded, recencyBlocked, relaxedInsufficient: null, relaxedMissedYield: false };
 	const relaxed = planFold({
 		policy,
 		superseded: supersededCandidates,
@@ -416,10 +423,14 @@ function retryWithTokenHorizon(params: {
 		...(planner !== undefined ? { planner } : {}),
 	});
 	if (relaxed.plan !== null && relaxed.structural) {
-		if (clearsCheckpoint(relaxed.plan)) return { folded: relaxed, recencyBlocked, relaxedInsufficient: null };
-		return { folded, recencyBlocked, relaxedInsufficient: relaxed.plan };
+		const postTokens = Math.max(relaxed.plan.tokensAfter, projectedTokens(relaxed.plan));
+		const missedYield = yieldLimit !== undefined && postTokens > yieldLimit;
+		if (!missedYield && satisfiesCheckpoint(postTokens)) {
+			return { folded: relaxed, recencyBlocked, relaxedInsufficient: null, relaxedMissedYield: false };
+		}
+		return { folded, recencyBlocked, relaxedInsufficient: relaxed.plan, relaxedMissedYield: missedYield };
 	}
-	return { folded, recencyBlocked, relaxedInsufficient: null };
+	return { folded, recencyBlocked, relaxedInsufficient: null, relaxedMissedYield: false };
 }
 
 function createFoldDecision(bus: TurnContextDeps["bus"], input: FoldDecisionInput): FoldDecision {
@@ -688,6 +699,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		let policyId = workingSet.policy;
 		let recencyBlocked = false;
 		let relaxedInsufficient: EvictionPlan | null = null;
+		let relaxedMissedYield = false;
 		const effectiveWindow = agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow;
 		try {
 			const entries = deps.readSessionEntries?.() ?? [];
@@ -766,6 +778,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 				folded = retried.folded;
 				recencyBlocked = retried.recencyBlocked;
 				relaxedInsufficient = retried.relaxedInsufficient;
+				relaxedMissedYield = retried.relaxedMissedYield;
 			}
 		} catch (error) {
 			if (!structural) {
@@ -788,7 +801,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			if (!structural) return { acted: false, committed: false, fit: false, skipNotice };
 			if (relaxedInsufficient !== null) {
 				// Keep the C-3 minimum-yield hold strictly tied to an actual yield miss.
-				if (autoGated && yieldLimit !== undefined && relaxedInsufficient.tokensAfter > yieldLimit)
+				if (autoGated && relaxedMissedYield)
 					autoHold = {
 						leaf: state.lastTurnId ?? null,
 						key: autoHoldIdentity(pendingUserText).key,
@@ -807,7 +820,6 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		}
 		if (yieldLimit !== undefined && planned.tokensAfter > yieldLimit) {
 			// Until the context grows past the rearm band, the next automatic checkpoint skips this stage (C-3).
-			const relaxedMissedYield = relaxedInsufficient !== null && relaxedInsufficient.tokensAfter > yieldLimit;
 			if (autoGated && (folded.structural || relaxedMissedYield))
 				autoHold = {
 					leaf: state.lastTurnId ?? null,
