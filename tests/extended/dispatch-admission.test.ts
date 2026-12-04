@@ -13,6 +13,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainName } from "../../src/core/domain-loader.js";
 import { setAutonomousCommitProcess } from "../../src/core/git-commit-attribution.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
+import { processBirthToken } from "../../src/core/process-identity.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
 import type { AgentSpec } from "../../src/domains/agents/spec.js";
@@ -34,7 +35,6 @@ import {
 	capacityStateLockPath,
 	claimLeaseCacheLane,
 	claimMainCacheLane,
-	processBirthToken,
 	readCapacityStateUnsafe,
 	releaseMainCacheLanes,
 } from "../../src/domains/dispatch/capacity-lease.js";
