@@ -12,7 +12,7 @@ import {
 	versionGate,
 } from "../server/ssh-model.js";
 
-const node: SshEndpoint = {
+const host: SshEndpoint = {
 	id: "blade",
 	host: "blade.lan",
 	user: "ops",
@@ -22,8 +22,8 @@ const node: SshEndpoint = {
 	pancodeEntry: '"$HOME/.local/share/pancode/workers/abc/node_modules/.bin/pancode" worker',
 };
 
-test("the command channel is a batch, keepalive, no-terminal ssh with the node's user, port and key", () => {
-	assert.deepEqual(sshCommandArgs(node, "run me"), [
+test("the command channel is a batch, keepalive, no-terminal ssh with the host's user, port and key", () => {
+	assert.deepEqual(sshCommandArgs(host, "run me"), [
 		"-o",
 		"BatchMode=yes",
 		"-o",
@@ -58,7 +58,7 @@ test("the command channel is a batch, keepalive, no-terminal ssh with the node's
 });
 
 test("the forward runs no command, fails on a refused forward and never uses a mux master", () => {
-	assert.deepEqual(sshForwardArgs(node, 40001, 38211), [
+	assert.deepEqual(sshForwardArgs(host, 40001, 38211), [
 		"-o",
 		"BatchMode=yes",
 		"-o",
@@ -88,14 +88,14 @@ test("the forward runs no command, fails on a refused forward and never uses a m
 		"ops",
 		"blade.lan",
 	]);
-	assert.throws(() => sshForwardArgs(node, 0, 38211), /Local forward port/);
-	assert.throws(() => sshForwardArgs(node, 40001, 70000), /Remote PanCode port/);
+	assert.throws(() => sshForwardArgs(host, 0, 38211), /Local forward port/);
+	assert.throws(() => sshForwardArgs(host, 40001, 70000), /Remote PanCode port/);
 });
 
-test("the remote GUI command comes from the installed worker entry, else the pancode on the node's PATH", () => {
+test("the remote GUI command comes from the installed worker entry, else the pancode on the host's PATH", () => {
 	const flags = "gui --foreground --port 0 --no-open --idle-exit 600000 --token-stdin";
 	assert.equal(
-		remoteGuiCommand(node.pancodeEntry),
+		remoteGuiCommand(host.pancodeEntry),
 		`"$HOME/.local/share/pancode/workers/abc/node_modules/.bin/pancode" ${flags}`,
 	);
 	assert.equal(remoteGuiCommand(undefined), `pancode ${flags}`);
@@ -130,11 +130,11 @@ test("the version gate refuses a different package version or a different known 
 	const version = versionGate("blade", { pancode: "0.6.7-dev", build: "b1" }, { pancode: "0.6.6", build: "b1" });
 	assert.equal(version.ok, false);
 	assert.match(version.ok ? "" : version.detail, /0\.6\.6 and this machine runs 0\.6\.7-dev/);
-	assert.match(version.ok ? "" : version.detail, /pancode fleet nodes install blade --yes$/);
+	assert.match(version.ok ? "" : version.detail, /pancode fleet hosts install blade --yes$/);
 	const build = versionGate("blade", { pancode: "0.6.7-dev", build: "b1" }, { pancode: "0.6.7-dev", build: "b2" });
 	assert.equal(build.ok, false);
 	assert.match(build.ok ? "" : build.detail, /different build of PanCode 0\.6\.7-dev \(b2, this machine runs b1\)/);
-	assert.match(build.ok ? "" : build.detail, /pancode fleet nodes install blade --yes$/);
+	assert.match(build.ok ? "" : build.detail, /pancode fleet hosts install blade --yes$/);
 });
 
 test("reconnects back off from one second, double, and stop after the fifth failure", () => {

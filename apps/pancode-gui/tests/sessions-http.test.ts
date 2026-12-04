@@ -195,7 +195,7 @@ test("the session overview names the live workers the engine holds, past the fee
 		);
 	await waitUntil(async () => ((await listed())?.runs.length ?? 0) > 0);
 	const item = await listed();
-	assert.deepEqual(item?.runs, [{ runId: "run-live-1", agentId: "scout", state: "active", node: null }]);
+	assert.deepEqual(item?.runs, [{ runId: "run-live-1", agentId: "scout", state: "active", host: null }]);
 	assert.equal(item?.activeWorkers, 1);
 	await h.supervisor.cancel(session.id, turn.turnId);
 	await waitUntil(async () => (await listed())?.runs.length === 0);
@@ -447,15 +447,15 @@ test("a saved task another process holds names its holder, keeps its history rea
 		[bucket = ""] = await readdir(ledger),
 		metaPath = join(ledger, bucket, "seeded-3", "meta.json");
 	const meta = JSON.parse(await readFile(metaPath, "utf8")) as Record<string, unknown>;
-	// A holder on another node: its pid cannot be probed from here, so the stamped owner alone names it.
-	await writeFile(metaPath, JSON.stringify({ ...meta, owner: { host: "far-node", pid: 4242, birth: null } }));
+	// A holder on another host: its pid cannot be probed from here, so the stamped owner alone names it.
+	await writeFile(metaPath, JSON.stringify({ ...meta, owner: { host: "far-host", pid: 4242, birth: null } }));
 	const workspace = await json(await h.post("/api/workspaces", { path: project }), routes.openWorkspace.response);
 	const held = async () =>
 		(await json(await h.request(`/api/workspaces/${workspace.id}/sessions`), routes.sessionHistory.response)).find(
 			(row) => row.id === "seeded-3",
 		)?.liveElsewhere;
 	const unregistered = await held();
-	assert.equal(unregistered?.host, "far-node");
+	assert.equal(unregistered?.host, "far-host");
 	assert.equal(unregistered?.pid, 4242);
 	assert.equal(unregistered?.surface, "process");
 	// No live record means no heartbeat to ask through, so Take over is refused rather than guessed.
@@ -504,7 +504,7 @@ test("a saved task another process holds names its holder, keeps its history rea
 			id: "seeded-3",
 			cwd: project,
 			cwdHash: bucket,
-			host: "far-node",
+			host: "far-host",
 			pid: 4242,
 			birth: null,
 			startedAt,

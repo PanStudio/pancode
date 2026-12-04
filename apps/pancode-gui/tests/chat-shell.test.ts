@@ -158,7 +158,7 @@ test("responseAuthor prefers the delegated worker and never guesses an attributi
 			text: "hello",
 			provenance: [
 				{ version: 1, role: "orchestrator", agentId: "pancode" },
-				{ version: 1, role: "worker", agentId: "reviewer", node: "dragon" },
+				{ version: 1, role: "worker", agentId: "reviewer", host: "dragon" },
 			],
 		}),
 	]);

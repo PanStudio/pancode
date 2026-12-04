@@ -44,7 +44,7 @@ const run: TraceRun = {
 		connectionId: "local",
 		model: "m",
 		runtimeId: "worker",
-		node: null,
+		host: null,
 		status: "completed",
 		outcome: null,
 		startedAt: "2026-09-26T10:00:00Z",

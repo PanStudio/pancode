@@ -128,9 +128,9 @@ function expectedRefusal(item: { method: string; path: string; status: number })
 		// The harness PanCode does not expose session history, so the read refuses. The same path also
 		// creates a session, and a refused create must still fail the run.
 		(item.method === "GET" && item.status === 409 && /^\/api\/workspaces\/[^/]+\/sessions$/.test(item.path)) ||
-		// The harness wires no node management, so the Nodes page's list read refuses; the width step
+		// The harness wires no host management, so the Hosts page's list read refuses; the width step
 		// still lays the page out.
-		(item.method === "GET" && item.status === 409 && /^\/api\/workspaces\/[^/]+\/nodes$/.test(item.path)) ||
+		(item.method === "GET" && item.status === 409 && /^\/api\/workspaces\/[^/]+\/hosts$/.test(item.path)) ||
 		// The throwaway home does not install the optional arena or research extensions, so their list reads
 		// refuse while the width step lays out those pages.
 		(item.method === "GET" &&
