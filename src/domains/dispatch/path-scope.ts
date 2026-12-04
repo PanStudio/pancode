@@ -88,13 +88,6 @@ export interface DispatchPathScope {
 	provenance: DispatchPathScopeProvenance;
 }
 
-export interface DeclaredScopeReplacementNotice {
-	code: "typed_scope_replaced_inferred_paths";
-	level: "warning";
-	omittedPaths: ReadonlyArray<string>;
-	message: string;
-}
-
 export interface InferredScopeParentTokenNotice {
 	code: "inferred_scope_parent_tokens";
 	level: "warning";
@@ -756,21 +749,6 @@ export function declaredScopeReplacementDiagnostic(scope: DispatchPathScope): st
 	)}; those paths did not select project rules or expand worker authority`;
 }
 
-/** Render the interactive warning for the declared-scope replacement tradeoff. */
-export function declaredScopeReplacementNotice(scope: DispatchPathScope): DeclaredScopeReplacementNotice | null {
-	if (scope.source !== "declared") return null;
-	const omittedPaths = reportableOmittedPaths(scope);
-	if (omittedPaths.length === 0) return null;
-	return {
-		code: "typed_scope_replaced_inferred_paths",
-		level: "warning",
-		omittedPaths,
-		message: `[dispatch scope] Typed intent replaced prose path inference; omitted paths: ${renderOmittedPaths(
-			omittedPaths,
-		)}. Those paths did not select project rules or expand worker authority.`,
-	};
-}
-
 /**
  * A reinterpreted "../" token is the one inferred-mode scope fact worth the
  * transcript. It fires only where a leading "../" run made inference choose
@@ -784,7 +762,7 @@ export function declaredScopeReplacementNotice(scope: DispatchPathScope): Declar
  *
  * Declared mode records none. The declaration is the scope there, and a prose
  * token that never entered it is already the subject of
- * `declaredScopeReplacementNotice`. That notice filters by
+ * `declaredScopeReplacementDiagnostic`. That diagnostic filters by
  * REPORTABLE_OMITTED_PATH_RE, so a declared-mode drop of "../data/blob.bin" or
  * "../src/helper" is in fact named nowhere; that is the accepted cost of not
  * spending a second per-dispatch notice on a token that took no part in a scope

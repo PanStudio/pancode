@@ -53,7 +53,7 @@ import {
 	classifyDispatchIntentCompatibility,
 } from "../../src/domains/dispatch/intent-compatibility.js";
 import {
-	declaredScopeReplacementNotice,
+	declaredScopeReplacementDiagnostic,
 	inferredScopeParentTokenNotice,
 	resolveDispatchPathScope,
 } from "../../src/domains/dispatch/path-scope.js";
@@ -2558,7 +2558,7 @@ describe("dispatch admission boundary", () => {
 			deepStrictEqual(scope.parentTokens, []);
 			strictEqual(inferredScopeParentTokenNotice(scope), null);
 			ok(scope.inferredOnlyPaths.includes("../src/absent.js"), scope.inferredOnlyPaths.join(","));
-			ok(declaredScopeReplacementNotice(scope)?.message.includes("../src/absent.js"));
+			ok(declaredScopeReplacementDiagnostic(scope)?.includes("../src/absent.js"));
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -2579,11 +2579,11 @@ describe("dispatch admission boundary", () => {
 			},
 		} as unknown as Parameters<typeof resolveDispatchPathScope>[0]);
 		strictEqual(scope.source, "declared");
-		const notice = declaredScopeReplacementNotice(scope);
-		ok(notice, "the omitted test file is worth a notice");
-		ok(notice.omittedPaths.includes("tests/compaction.test.ts"), notice.omittedPaths.join(","));
+		const diagnostic = declaredScopeReplacementDiagnostic(scope);
+		ok(diagnostic, "the omitted test file is worth a diagnostic");
+		ok(diagnostic.includes("tests/compaction.test.ts"), diagnostic);
 		for (const token of ["0.5", "4/10", "v24.9", "6.0", "e.g", "dead/raw", "Store.fromText", "store.set"]) {
-			ok(!notice.omittedPaths.includes(token), `${token} is not a path`);
+			ok(!diagnostic.includes(token), `${token} is not a path`);
 		}
 	});
 
