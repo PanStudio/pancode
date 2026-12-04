@@ -378,12 +378,6 @@ function expandShellHome(p: string): string | null {
 /** Where the shell can be; null once a cd leaves it unknown. */
 type ShellBases = string[] | null;
 
-function mergeBases(left: ShellBases, right: ShellBases): ShellBases {
-	if (left === null || right === null) return null;
-	const merged = [...new Set([...left, ...right])];
-	return merged.length > MAX_SHELL_BASES ? null : merged;
-}
-
 /**
  * Reasons a bash command reaches outside the workspace through the paths it
  * names. The walk keeps every directory the shell can be in and resolves each
@@ -521,24 +515,20 @@ function stableTempDir(): string | null {
 	return value;
 }
 
-/**
- * Row 261: a TMPDIR rebinding the reading below misses because quotes or escapes split its words (`T''MPDIR=.`,
- * `\\declare`), or a `trap` or `coproc` that may assign it later. It only ever withholds the expansion.
- */
-function quotedTempDirRebinding(command: string): boolean {
-	const plain = command.replace(/['"\\]/gu, "");
-	const names = plain.match(/\bTMPDIR\b/gu)?.length ?? 0;
-	const references = command.match(/\$\{TMPDIR\}|\$TMPDIR(?![A-Za-z0-9_])/gu)?.length ?? 0;
-	return (
-		names > references || TEMP_DIR_ASSIGNERS.test(plain) || /(?:^|[\s;&|(){}`])(?:trap|coproc)(?=[\s;&|)]|$)/u.test(plain)
-	);
-}
-
 function hasStableTempDirReferences(command: string): boolean {
 	// Row 287: a line continuation can split a TMPDIR rebinding (`TM\<newline>PDIR=.`) past every count below.
-	if (command.includes("\\\n") || quotedTempDirRebinding(command)) return false;
-	const names = command.match(/\bTMPDIR\b/gu)?.length ?? 0;
+	if (command.includes("\\\n")) return false;
+	// Row 261: strip quotes/escapes so `T''MPDIR=.`, `\declare`, `trap` or `coproc` cannot bypass the check.
+	const plain = command.replace(/['"\\]/gu, "");
 	const references = command.match(/\$\{TMPDIR\}|\$TMPDIR(?![A-Za-z0-9_])/gu)?.length ?? 0;
+	const plainNames = plain.match(/\bTMPDIR\b/gu)?.length ?? 0;
+	if (
+		plainNames > references ||
+		TEMP_DIR_ASSIGNERS.test(plain) ||
+		/(?:^|[\s;&|(){}`])(?:trap|coproc)(?=[\s;&|)]|$)/u.test(plain)
+	)
+		return false;
+	const names = command.match(/\bTMPDIR\b/gu)?.length ?? 0;
 	// A `$'...'` escape or a `$"..."` locale string (translated through TEXTDOMAIN at run time) can spell TMPDIR.
 	return names === references && !TEMP_DIR_ASSIGNERS.test(command) && !/<<-?\s*[^\s<;&|]*['"\\]|\$['"]/u.test(command);
 }
@@ -607,7 +597,7 @@ function spellTempDir(command: string, value: string): string {
  * (readonly) or reads for its own behaviour; an assignment to one never proves the value a later reference sees.
  */
 const SCRATCH_SPECIAL =
-	/^(?:BASH\w*|CDPATH|CHILD_MAX|COLUMNS|COMP\w*|COPROC\w*|DIRSTACK|ENV|EPOCH\w*|EUID|EXECIGNORE|FCEDIT|FIGNORE|FUNCNAME|FUNCNEST|GLOB\w*|GROUPS|HIST\w*|histchars|HOME|HOST\w*|IFS|IGNOREEOF|INPUTRC|LANG|LANGUAGE|LC_\w*|LINENO|LINES|MACHTYPE|MAIL\w*|MAPFILE|OLDPWD|OPTARG|OPTERR|OPTIND|OSTYPE|PATH|PIPESTATUS|POSIXLY_CORRECT|PPID|PROMPT\w*|PS[0-4]|PWD|RANDOM|READLINE\w*|REPLY|SECONDS|SHELL|SHELLOPTS|SHLVL|SRANDOM|TEXTDOMAIN|TEXTDOMAINDIR|TIMEFORMAT|TMOUT|TMPDIR|UID|_|LD_\w*|DYLD_\w*|GCONV_PATH|GLIBC_TUNABLES|LOCPATH|NLSPATH|MALLOC_\w*|HOSTALIASES|POSIXLY_CORRECT)$/u;
+	/^(?:BASH\w*|CDPATH|CHILD_MAX|COLUMNS|COMP\w*|COPROC\w*|DIRSTACK|ENV|EPOCH\w*|EUID|EXECIGNORE|FCEDIT|FIGNORE|FUNCNAME|FUNCNEST|GLOB\w*|GROUPS|HIST\w*|histchars|HOME|HOST\w*|IFS|IGNOREEOF|INPUTRC|LANG|LANGUAGE|LC_\w*|LINENO|LINES|MACHTYPE|MAIL\w*|MAPFILE|OLDPWD|OPTARG|OPTERR|OPTIND|OSTYPE|PATH|PIPESTATUS|POSIXLY_CORRECT|PPID|PROMPT\w*|PS[0-4]|PWD|RANDOM|READLINE\w*|REPLY|SECONDS|SHELL|SHELLOPTS|SHLVL|SRANDOM|TEXTDOMAIN|TEXTDOMAINDIR|TIMEFORMAT|TMOUT|TMPDIR|UID|_|LD_\w*|DYLD_\w*|GCONV_PATH|GLIBC_TUNABLES|LOCPATH|NLSPATH|MALLOC_\w*|HOSTALIASES)$/u;
 const SCRATCH_DELETES: ReadonlySet<string> = new Set(["rm", "rmdir", "unlink"]);
 /** Options of a delete that leave where it deletes alone. */
 const SCRATCH_DELETE_OPTION =
@@ -981,7 +971,12 @@ function walkPathReasons(
 	leadingScratchCd?: string | null,
 	memo: PathWalkMemo = createPathWalkMemo(),
 ): string[] {
-	const resolvedWorkspace = canonicalizePath(path.resolve(process.cwd()), memo);
+	const lexicalWorkspace = path.resolve(process.cwd());
+	const resolvedWorkspace = canonicalizePath(lexicalWorkspace, memo);
+	// A write into the workspace's own .git (config, hooks) runs as code the next time git runs (row 261).
+	const gitDirs = [...new Set([lexicalWorkspace, ...(resolvedWorkspace === null ? [] : [resolvedWorkspace])])].map(
+		(root) => path.join(root, ".git"),
+	);
 	const writeReasons = new Set<string>();
 	const cdReasons = new Set<string>();
 	let bases: ShellBases = argCwd === null ? null : [candidateBase(argCwd, memo)];
@@ -1008,10 +1003,6 @@ function walkPathReasons(
 		}
 		if (event.kind === "write") {
 			const target = event.target;
-			// A write into the workspace's own .git (config, hooks) runs as code the next time git runs (row 261).
-			const gitDirs = [path.resolve(process.cwd()), canonicalizePath(path.resolve(process.cwd()))]
-				.filter((root): root is string => root !== null)
-				.map((root) => path.join(root, ".git"));
 			const expandedWrite = expandShellHome(target);
 			if (expandedWrite !== null && !isDynamicShellPath(expandedWrite)) {
 				const from = path.isAbsolute(expandedWrite)
@@ -1100,7 +1091,11 @@ function walkPathReasons(
 			}
 		}
 		// A relative cd from an unknown base lands somewhere unknown too.
-		bases = event.unmodeled || bases === null ? null : mergeBases(bases, landed);
+		if (event.unmodeled || bases === null) bases = null;
+		else {
+			const merged = [...new Set([...bases, ...landed])];
+			bases = merged.length > MAX_SHELL_BASES ? null : merged;
+		}
 	}
 	return [...writeReasons, ...cdReasons];
 }
@@ -1383,10 +1378,13 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 
 	if (call.tool === ToolNames.Bash) {
 		const scan = scanStringOf(call.args);
-		const commandText = typeof call.args?.command === "string" ? call.args.command : "";
+		const command = typeof call.args?.command === "string" ? call.args.command : null;
+		const commandText = command ?? "";
+		let gitCommands: string[] | null = null;
+		const normalizedGit = (): string[] => (gitCommands ??= command === null ? [] : normalizedGitCommands(command));
 		const gitHit =
 			matchFirst(GIT_DESTRUCTIVE_PATTERNS, scan, commandText) ??
-			normalizedGitCommands(typeof call.args?.command === "string" ? call.args.command : "")
+			normalizedGit()
 				.map((candidate) => matchFirst(GIT_DESTRUCTIVE_PATTERNS, candidate))
 				.find((hit) => hit !== null);
 		if (gitHit) {
@@ -1404,7 +1402,6 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 		// resolved against the bash call's explicit cwd argument when
 		// supplied so a model cannot launder a write outside the workspace
 		// by combining a relative redirect with a cwd outside the workspace.
-		const command = typeof call.args?.command === "string" ? call.args.command : null;
 		const argCwd = typeof call.args?.cwd === "string" && call.args.cwd.length > 0 ? call.args.cwd : undefined;
 		if (command !== null) {
 			const targetReasons = bashPathReasons(command, argCwd, undefined, memo);
@@ -1413,7 +1410,7 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 			}
 		}
 		if (
-			normalizedGitCommands(commandText).some(
+			normalizedGit().some(
 				(candidate) => /^git push(?:\s|$)/u.test(candidate) && !/(?:^|\s)--dry-run(?:\s|$)/u.test(candidate),
 			)
 		) {
