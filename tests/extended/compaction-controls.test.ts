@@ -2514,22 +2514,8 @@ describe("production compaction controls", () => {
 	});
 
 	it("resets summaryRearm on eviction (live and resumed) and never holds rearm_band above the fit line", async () => {
-		const setup100k = (target: ReturnType<typeof fixture>, ctx: ReturnType<typeof automaticContext>) => {
-			target.settings.context.compaction.threshold = 0.8;
-			target.settings.context.workingSet.rearmFraction = 0;
-			ctx.runtime.runtimeResolution.capabilityDecisions = {
-				...ctx.runtime.runtimeResolution.capabilityDecisions,
-				maxTokens: 25_000,
-			};
-			ctx.runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 100_000;
-			ctx.runtime.agent.state.model = {
-				...ctx.runtime.agent.state.model,
-				api: "anthropic-messages",
-				contextWindow: 100_000,
-				maxTokens: 25_000,
-				reasoning: false,
-			};
-		};
+		const appendUser = (target: ReturnType<typeof fixture>, parentTurnId: string | null, text: string) =>
+			appendEntry(target.state, { kind: "message", role: "user", parentTurnId, payload: { text } }).turnId;
 		const appendRead = (target: ReturnType<typeof fixture>, parentTurnId: string, id: string, chars: number) => {
 			const args = { path: `src/${id}.ts` };
 			const assistant = appendEntry(target.state, {
@@ -2544,7 +2530,7 @@ describe("production compaction controls", () => {
 				parentTurnId: assistant,
 				payload: { toolCallId: id, name: "read", args },
 			}).turnId;
-			const result = appendEntry(target.state, {
+			return appendEntry(target.state, {
 				kind: "message",
 				role: "tool_result",
 				parentTurnId: call,
@@ -2555,103 +2541,86 @@ describe("production compaction controls", () => {
 					result: { content: [{ type: "text", text: "r".repeat(chars) }] },
 				},
 			}).turnId;
-			return { assistant, result };
+		};
+		const appendSummary = (target: ReturnType<typeof fixture>, parentTurnId: string, summary: string) =>
+			appendEntry(target.state, {
+				kind: "compactionSummary",
+				parentTurnId,
+				summary,
+				tokensBefore: 88_000,
+				tokensAfter: 73_000,
+				firstKeptTurnId: parentTurnId,
+				messagesSummarized: 1,
+				isSplitTurn: false,
+				trigger: "overflow",
+			}).turnId;
+		const setup100k = (target: ReturnType<typeof fixture>, leaf: string, workingSet = true) => {
+			target.pinLeaf(leaf);
+			const ctx = automaticContext(target, target.run);
+			target.settings.context.compaction.threshold = 0.8;
+			target.settings.context.workingSet.rearmFraction = 0;
+			target.settings.context.workingSet.enabled = workingSet;
+			ctx.runtime.runtimeResolution.capabilityDecisions = {
+				...ctx.runtime.runtimeResolution.capabilityDecisions,
+				maxTokens: 25_000,
+			};
+			ctx.runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 100_000;
+			ctx.runtime.agent.state.model = {
+				...ctx.runtime.agent.state.model,
+				api: "anthropic-messages",
+				contextWindow: 100_000,
+				maxTokens: 25_000,
+				reasoning: false,
+			};
+			const folds: ContextFoldPayload[] = [];
+			ctx.bus.subscribe("context.fold", (event) => {
+				folds.push(event);
+			});
+			return { ...ctx, folds };
 		};
 
-		// 1. No rearm_band hold above the local fit line (75k on a 100k window with 25k output reserve), even when
-		//    tokens sit below the prior summary's tokensAfter + band (73k + 8k = 81k).
+		// 1. No rearm_band hold above the local fit line (75k on 100k with 25k reserve), even below 73k + 8k = 81k.
 		const aboveFit = fixture(false, false);
-		let afLeaf = appendEntry(aboveFit.state, {
-			kind: "message",
-			role: "user",
-			parentTurnId: null,
-			payload: { text: "turn 1" },
-		}).turnId;
-		afLeaf = appendEntry(aboveFit.state, {
-			kind: "compactionSummary",
-			parentTurnId: afLeaf,
-			summary: "Prior summary near fit line.",
-			tokensBefore: 88_000,
-			tokensAfter: 73_000,
-			firstKeptTurnId: afLeaf,
-			messagesSummarized: 1,
-			isSplitTurn: false,
-			trigger: "overflow",
-		}).turnId;
-		afLeaf = appendEntry(aboveFit.state, {
-			kind: "message",
-			role: "user",
-			parentTurnId: afLeaf,
-			payload: { text: "turn 2" },
-		}).turnId;
-		afLeaf = appendRead(aboveFit, afLeaf, "af-1", 155_000).result;
-		afLeaf = appendRead(aboveFit, afLeaf, "af-2", 155_000).result;
-		aboveFit.pinLeaf(afLeaf);
-		const afCtx = automaticContext(aboveFit, aboveFit.run);
-		setup100k(aboveFit, afCtx);
-		aboveFit.settings.context.workingSet.enabled = false;
-		const afFolds: ContextFoldPayload[] = [];
-		afCtx.bus.subscribe("context.fold", (event) => {
-			afFolds.push(event);
-		});
+		let afLeaf = appendUser(aboveFit, null, "turn 1");
+		afLeaf = appendSummary(aboveFit, afLeaf, "Prior summary near fit line.");
+		afLeaf = appendUser(aboveFit, afLeaf, "turn 2");
+		afLeaf = appendRead(aboveFit, afLeaf, "af-1", 155_000);
+		afLeaf = appendRead(aboveFit, afLeaf, "af-2", 155_000);
+		const afCtx = setup100k(aboveFit, afLeaf, false);
 		const afEstimate = afCtx.context.liveContextEstimate(afCtx.runtime).tokens;
 		ok(afEstimate > 75_000 && afEstimate < 81_000, `expected 75k < ${afEstimate} < 81k`);
 		await afCtx.context.runAutoCompact(afCtx.runtime, false);
 		strictEqual(aboveFit.calls.length, 1, "summary runs instead of holding for rearm_band above the fit line");
 		ok(
-			!afFolds.some((fold) => fold.stages.some((stage) => stage.reason === "rearm_band")),
+			!afCtx.folds.some((fold) => fold.stages.some((stage) => stage.reason === "rearm_band")),
 			"no rearm_band stage emitted above the fit line",
 		);
 
-		// 2. A committed eviction clears live summaryRearm so a later auto fold below the fit line is not held
-		//    against the pre-eviction summary's tokensAfter.
+		// 2. A committed eviction clears live summaryRearm so a later auto fold below fit is not held on the old baseline.
 		const live = fixture(false, false);
-		let lvLeaf = appendEntry(live.state, {
-			kind: "message",
-			role: "user",
-			parentTurnId: null,
-			payload: { text: "seed turn 1" },
-		}).turnId;
-		lvLeaf = appendRead(live, lvLeaf, "lv-0", 40_000).result;
-		lvLeaf = appendEntry(live.state, {
-			kind: "message",
-			role: "user",
-			parentTurnId: lvLeaf,
-			payload: { text: "seed turn 2" },
-		}).turnId;
-		lvLeaf = appendRead(live, lvLeaf, "lv-1", 265_000).result;
-		live.pinLeaf(lvLeaf);
-		const lvCtx = automaticContext(live, live.run);
-		setup100k(live, lvCtx);
-		// Forced summary lands around 67k (just above the 65k trigger, below 75k fit) and arms summaryRearm (~75k).
+		let lvLeaf = appendUser(live, null, "seed turn 1");
+		lvLeaf = appendRead(live, lvLeaf, "lv-0", 40_000);
+		lvLeaf = appendUser(live, lvLeaf, "seed turn 2");
+		lvLeaf = appendRead(live, lvLeaf, "lv-1", 265_000);
+		const lvCtx = setup100k(live, lvLeaf);
 		await lvCtx.context.runAutoCompact(lvCtx.runtime, true);
 		const callsAfterFirst = live.calls.length;
 		ok(callsAfterFirst > 0, "initial forced summary committed");
 		const firstSummary = live.entries().find((entry) => entry.kind === "compactionSummary");
 		ok(firstSummary?.kind === "compactionSummary" && (firstSummary.tokensAfter ?? 0) > 65_000);
-		// Start a new turn so the older turn's 265k-char read is evicted by working_set, clearing summaryRearm.
-		lvLeaf = live.entries().at(-1)?.turnId ?? lvLeaf;
-		const lvTurn3 = appendEntry(live.state, {
-			kind: "message",
-			role: "user",
-			parentTurnId: lvLeaf,
-			payload: { text: "turn 3" },
-		}).turnId;
-		lvLeaf = appendRead(live, lvTurn3, "lv-2", 40_000).result;
-		live.pinLeaf(lvLeaf);
-		lvCtx.state.lastTurnId = lvLeaf;
-		lvCtx.state.activeUserTurnId = lvTurn3;
-		lvCtx.context.refreshAgentMessagesFromSession(lvCtx.runtime);
+		const syncLive = (nextLeaf: string, active?: string) => {
+			live.pinLeaf(nextLeaf);
+			lvCtx.state.lastTurnId = nextLeaf;
+			if (active !== undefined) lvCtx.state.activeUserTurnId = active;
+			lvCtx.context.refreshAgentMessagesFromSession(lvCtx.runtime);
+		};
+		const lvTurn3 = appendUser(live, live.entries().at(-1)?.turnId ?? lvLeaf, "turn 3");
+		syncLive(appendRead(live, lvTurn3, "lv-2", 40_000), lvTurn3);
 		await lvCtx.context.runAutoCompact(lvCtx.runtime, false);
 		strictEqual(live.entries().filter((entry) => entry.kind === "contextEviction").length, 1, "eviction committed");
 		strictEqual(live.calls.length, callsAfterFirst, "eviction satisfied the checkpoint without a summary");
-		// Grow the same active turn back to ~70k (above 65k trigger, below 75k fit, and below the old summary's band).
-		lvLeaf = live.entries().at(-1)?.turnId ?? lvLeaf;
-		lvLeaf = appendRead(live, lvLeaf, "lv-3", 120_000).result;
-		lvLeaf = appendRead(live, lvLeaf, "lv-4", 120_000).result;
-		live.pinLeaf(lvLeaf);
-		lvCtx.state.lastTurnId = lvLeaf;
-		lvCtx.context.refreshAgentMessagesFromSession(lvCtx.runtime);
+		lvLeaf = appendRead(live, live.entries().at(-1)?.turnId ?? lvLeaf, "lv-3", 120_000);
+		syncLive(appendRead(live, lvLeaf, "lv-4", 120_000));
 		const lvEstimate = lvCtx.context.liveContextEstimate(lvCtx.runtime).tokens;
 		ok(
 			lvEstimate > 65_000 && lvEstimate < 75_000 && lvEstimate < (firstSummary.tokensAfter ?? 0) + 8_000,
@@ -2664,23 +2633,8 @@ describe("production compaction controls", () => {
 
 		// 3. On resume, a contextEviction newer than the last compactionSummary prevents seeding a stale summaryRearm.
 		const resumed = fixture(false, false);
-		let rsLeaf = appendEntry(resumed.state, {
-			kind: "message",
-			role: "user",
-			parentTurnId: null,
-			payload: { text: "resumed turn 1" },
-		}).turnId;
-		rsLeaf = appendEntry(resumed.state, {
-			kind: "compactionSummary",
-			parentTurnId: rsLeaf,
-			summary: "Stale summary.",
-			tokensBefore: 88_000,
-			tokensAfter: 73_000,
-			firstKeptTurnId: rsLeaf,
-			messagesSummarized: 1,
-			isSplitTurn: false,
-			trigger: "overflow",
-		}).turnId;
+		let rsLeaf = appendUser(resumed, null, "resumed turn 1");
+		rsLeaf = appendSummary(resumed, rsLeaf, "Stale summary.");
 		rsLeaf = appendEntry(resumed.state, {
 			kind: "contextEviction",
 			parentTurnId: rsLeaf,
@@ -2693,18 +2647,10 @@ describe("production compaction controls", () => {
 			pressureBefore: 0.96,
 			snapshotIdBefore: null,
 		}).turnId;
-		rsLeaf = appendEntry(resumed.state, {
-			kind: "message",
-			role: "user",
-			parentTurnId: rsLeaf,
-			payload: { text: "resumed turn 2" },
-		}).turnId;
-		rsLeaf = appendRead(resumed, rsLeaf, "rs-1", 140_000).result;
-		rsLeaf = appendRead(resumed, rsLeaf, "rs-2", 140_000).result;
-		resumed.pinLeaf(rsLeaf);
-		const rsCtx = automaticContext(resumed, resumed.run);
-		setup100k(resumed, rsCtx);
-		resumed.settings.context.workingSet.enabled = false;
+		rsLeaf = appendUser(resumed, rsLeaf, "resumed turn 2");
+		rsLeaf = appendRead(resumed, rsLeaf, "rs-1", 140_000);
+		rsLeaf = appendRead(resumed, rsLeaf, "rs-2", 140_000);
+		const rsCtx = setup100k(resumed, rsLeaf, false);
 		const rsEstimate = rsCtx.context.liveContextEstimate(rsCtx.runtime).tokens;
 		ok(rsEstimate > 65_000 && rsEstimate < 75_000, `expected 65k < ${rsEstimate} < 75k`);
 		await rsCtx.context.runAutoCompact(rsCtx.runtime, false);
@@ -3986,83 +3932,57 @@ describe("compaction trigger output reservation", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.context.compaction.threshold = 0.8;
 		const routeHelper = createTurnContextRoute({
-			deps: {
-				getSettings: () => settings,
-				providers: {} as never,
-			} as never,
+			deps: { getSettings: () => settings, providers: {} as never } as never,
 			state: { streaming: false } as never,
 			summaryRouteMemo: null,
 		});
-		// 100k copilot-sdk Haiku: fit reserve 25,000 (fit line 75,000), trigger sits at 65,000 (65%).
-		const copilotRuntime = {
-			connectionId: "copilot",
-			wireModelId: "claude-haiku-5.5",
-			runtimeResolution: {
-				effectiveThinkingLevel: "off" as const,
-				capabilityDecisions: { maxTokens: 128_000 },
-				contextWindowDetails: { effectiveContextWindow: 100_000 },
-			},
-			agent: {
-				state: {
-					model: {
-						provider: "copilot-sdk",
-						api: "copilot-sdk",
-						baseUrl: "http://copilot.invalid",
-						id: "claude-haiku-5.5",
-						contextWindow: 100_000,
-						maxTokens: 128_000,
-						reasoning: false,
+		const routeFor = (
+			connectionId: string,
+			provider: string,
+			api: string,
+			id: string,
+			contextWindow: number,
+			extra: Record<string, unknown> = {},
+		) =>
+			routeHelper.routeCompaction(
+				{
+					connectionId,
+					wireModelId: id,
+					runtimeResolution: {
+						effectiveThinkingLevel: "off" as const,
+						capabilityDecisions: { maxTokens: 128_000 },
+						contextWindowDetails: { effectiveContextWindow: contextWindow },
 					},
-				},
-			},
-		};
-		const copilotRoute = routeHelper.routeCompaction(copilotRuntime as never, settings);
+					agent: {
+						state: {
+							model: {
+								provider,
+								api,
+								baseUrl: `http://${connectionId}.invalid`,
+								id,
+								contextWindow,
+								maxTokens: 128_000,
+								reasoning: false,
+								...extra,
+							},
+						},
+					},
+				} as never,
+				settings,
+			);
+
+		const copilotRoute = routeFor("copilot", "copilot-sdk", "copilot-sdk", "claude-haiku-5.5", 100_000);
 		strictEqual(copilotRoute.triggerTokens(65_000), 65_000, "100k copilot trigger sits 10k under the 75k fit line");
 		strictEqual(copilotRoute.shouldCompact(64_999).shouldCompact, false);
 		strictEqual(copilotRoute.shouldCompact(65_000).shouldCompact, true);
 
-		// 272k openai-codex-responses (wire-clamped): evaluating fitReserve at `window` yields floor+margin = 36,864
-		// (fit line 235,136, > 10k above 80% = 217,600), so a mid-turn check at 140k does not prematurely trigger.
-		const codexRuntime = {
-			connectionId: "codex",
-			wireModelId: "gpt-6-luna",
-			runtimeResolution: {
-				effectiveThinkingLevel: "off" as const,
-				capabilityDecisions: { maxTokens: 128_000 },
-				contextWindowDetails: { effectiveContextWindow: 272_000 },
-			},
-			agent: {
-				state: {
-					model: {
-						provider: "openai-codex",
-						api: "openai-codex-responses",
-						baseUrl: "http://codex.invalid",
-						id: "gpt-6-luna",
-						contextWindow: 272_000,
-						maxTokens: 128_000,
-						reasoning: false,
-					},
-				},
-			},
-		};
-		const codexRoute = routeHelper.routeCompaction(codexRuntime as never, settings);
+		const codexRoute = routeFor("codex", "openai-codex", "openai-codex-responses", "gpt-6-luna", 272_000);
 		strictEqual(codexRoute.shouldCompact(140_000).shouldCompact, false, "wire-clamped 272k must not prematurely trigger");
 		strictEqual(codexRoute.triggerTokens(140_000), 217_600, "272k Codex keeps its 80% trigger");
 
-		// Wire-clamped route whose profile recommends a large output cap: evaluating fitReserve at `tokens` would
-		// subtract 10k from the shrinking wire reserve and falsely fire at 140k; evaluating at `window` avoids it.
-		const wireHighCap = {
-			...codexRuntime,
-			agent: {
-				state: {
-					model: {
-						...codexRuntime.agent.state.model,
-						pancode: { quirks: { outputTokens: 128_000 } },
-					},
-				},
-			},
-		};
-		const wireHighCapRoute = routeHelper.routeCompaction(wireHighCap as never, settings);
+		const wireHighCapRoute = routeFor("codex", "openai-codex", "openai-codex-responses", "gpt-6-luna", 272_000, {
+			pancode: { quirks: { outputTokens: 128_000 } },
+		});
 		strictEqual(
 			wireHighCapRoute.shouldCompact(140_000).shouldCompact,
 			false,
@@ -4072,6 +3992,9 @@ describe("compaction trigger output reservation", () => {
 
 	it("accepts a memory offer when maxTokens >= contextWindow using the half-window cap and enforces summaryHardInputLimit on tiny windows", async () => {
 		const { createFoldOffers } = await import("../../src/domains/memory/compaction/offers.js");
+		const { buildUserText } = await import("../../src/domains/memory/compaction-prompts.js");
+		const { buildUserMessage } = await import("../../src/domains/memory/compaction/summary-stream.js");
+		const { estimateAgentContextTokens } = await import("../../src/domains/session/index.js");
 		const slice: SessionEntry[] = [
 			{
 				kind: "message",
@@ -4084,11 +4007,7 @@ describe("compaction trigger output reservation", () => {
 		];
 		const runOffer = (contextWindow: number, maxTokens: number, offerText: string) => {
 			const outcomes: Array<{ kind: string; reason?: string }> = [];
-			const fold = {
-				memoryOffer: null as never,
-				declineMemoryOffer: null as never,
-				commitMemoryOffer: null as never,
-			} as unknown as Parameters<typeof createFoldOffers>[1];
+			const fold = { memoryOffer: null } as unknown as Parameters<typeof createFoldOffers>[1];
 			const { represent } = createFoldOffers(
 				{
 					input: {
@@ -4113,34 +4032,23 @@ describe("compaction trigger output reservation", () => {
 				},
 				fold,
 			);
-			const text = represent(slice, slice, [], false);
-			return { text, fold, outcomes };
+			return { text: represent(slice, slice, [], false), fold, outcomes };
 		};
 
-		// 100k window with reasoning cycle-1 maxTokens=128k: offer fits under half-window cap (50k), not declined no-fit.
 		const accepted = runOffer(100_000, 128_000, "compact memory summary");
 		ok(accepted.fold.memoryOffer !== null, "offer is accepted when maxTokens >= contextWindow");
 		match(accepted.text, /compact memory summary/);
 		deepStrictEqual(accepted.outcomes, []);
 
-		// Tiny 1,800-token window where half-window (900) is smaller than runSummaryRequest's 1,024 floor:
-		// size the offer so proposedTokens lies strictly in (776, 836], passing half-window + 64 (<= 1,800)
-		// and failing only summaryHardInputLimit (1,800 - 1,024 = 776).
-		const { buildUserText } = await import("../../src/domains/memory/compaction-prompts.js");
-		const { buildUserMessage } = await import("../../src/domains/memory/compaction/summary-stream.js");
-		const { estimateAgentContextTokens } = await import("../../src/domains/session/index.js");
+		// Isolate summaryHardInputLimit (1,800 - 1,024 = 776) by placing proposedTokens in (776, 836].
 		const priceOffer = (offerText: string) =>
 			estimateAgentContextTokens({
 				systemPrompt: "summarize",
 				messages: [buildUserMessage(buildUserText(offerText, undefined, "", undefined, undefined))],
 			});
-		const baseTokens = priceOffer("");
-		const tinyOffer = "m".repeat(Math.max(0, (800 - baseTokens) * 4));
+		const tinyOffer = "m".repeat(Math.max(0, (800 - priceOffer("")) * 4));
 		const tinyProposed = priceOffer(tinyOffer);
-		ok(
-			tinyProposed > 776 && tinyProposed <= 836,
-			`tiny fixture must isolate summaryHardInputLimit: expected proposedTokens in (776, 836], got ${tinyProposed}`,
-		);
+		ok(tinyProposed > 776 && tinyProposed <= 836, `expected proposedTokens in (776, 836], got ${tinyProposed}`);
 		const tiny = runOffer(1_800, 4_096, tinyOffer);
 		strictEqual(tiny.fold.memoryOffer, null, "offer exceeding summaryHardInputLimit is declined");
 		deepStrictEqual(tiny.outcomes, [{ kind: "declined", reason: "no-fit" }]);

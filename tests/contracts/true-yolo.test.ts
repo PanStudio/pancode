@@ -1762,24 +1762,20 @@ test("the yolo floor reads a line with a here-document or here-string and a subs
 	match(quoted.reasons.join("\n"), /matched yolo-floor-delete-target/u);
 	// Long raw-text candidates quote ~120 chars around the matched span, and authority data hits use the shared data remedy (278).
 	const longPadding = "const benign = 1;\n".repeat(20);
-	for (const [snippet, expected] of [
+	for (const [snippet, expected, prefix = ""] of [
 		["pancode config trust plugins", /pancode config trust plugins/u],
 		["pancode config set safety.autonomy yolo", /pancode config set safety\.autonomy yolo/u],
 		["pancode fleet nodes setup blade", /pancode fleet nodes setup blade/u],
-	] as const) {
-		const hit = judge(`H=$(mktemp -d); node -e '\n${longPadding}${snippet}\n${longPadding}'`);
+		// F5 (2901edrtr8gd): raw-text settings-authority excerpt skips `pancode-gym` in TMPDIR and centers on the launcher verb.
+		["pancode fleet nodes setup blade", /pancode fleet nodes setup blade/u, "TMPDIR=/tmp/pancode-gym "],
+	] as ReadonlyArray<readonly [string, RegExp, string?]>) {
+		const hit = judge(`${prefix}H=$(mktemp -d); node -e '\n${longPadding}${snippet}\n${longPadding}'`);
 		strictEqual(hit.ruleId, "yolo-floor-raw-text", snippet);
 		const detail = hit.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "";
 		match(detail, expected, snippet);
 		match(detail, /text containing an operator-only command.*refused even as data/u, snippet);
 		doesNotMatch(detail, /ask them to run it themselves/u, snippet);
 	}
-	// F5 (2901edrtr8gd): raw-text settings-authority excerpt skips `pancode-gym` in TMPDIR and centers on the launcher verb.
-	const gymHit = judge(
-		`TMPDIR=/tmp/pancode-gym H=$(mktemp -d); node -e '\n${longPadding}pancode fleet nodes setup blade\n${longPadding}'`,
-	);
-	strictEqual(gymHit.ruleId, "yolo-floor-raw-text");
-	match(gymHit.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "", /pancode fleet nodes setup blade/u);
 	const longDelete = judge(`H=$(mktemp -d); node -e '\n${longPadding}rm -rf /usr/lib\n${longPadding}'`);
 	strictEqual(longDelete.ruleId, "yolo-floor-raw-text");
 	match(longDelete.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "", /rm -rf \/usr\/lib/u);
