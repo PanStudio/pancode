@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isMap, isSeq, parseDocument, stringify, type YAMLMap } from "yaml";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { compareCodepoints } from "../core/ordering.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../core/safe-exec.js";
 import type { DeclaredCheckKind } from "../core/telemetry/session-vocabulary.js";
@@ -24,6 +25,9 @@ import {
 	workspaceRelative,
 } from "../tools/verify/catalog.js";
 import { verifyTool } from "../tools/verify/index.js";
+import { type NumericTolerance, normalizeNumericTolerance } from "../tools/verify/numeric.js";
+import { type DeclaredReproduce, REPRODUCE_CATALOG_FIELDS, reproduceCatalogFields } from "../tools/verify/reproduce.js";
+import { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot } from "../tools/verify/scripts.js";
 import {
 	cargoProposals,
 	cmakeProposals,
@@ -38,13 +42,6 @@ import {
 	type VerifierProvenance,
 	type VerifierSignalKind,
 } from "../tools/verify/toolchain.js";
-
-export type { VerifierProposalAuthority, VerifierProvenance, VerifierSignalKind } from "../tools/verify/toolchain.js";
-
-import { makeDirectorySync } from "../core/make-directory.js";
-import { type NumericTolerance, normalizeNumericTolerance } from "../tools/verify/numeric.js";
-import { type DeclaredReproduce, REPRODUCE_CATALOG_FIELDS, reproduceCatalogFields } from "../tools/verify/reproduce.js";
-import { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot } from "../tools/verify/scripts.js";
 
 export interface AuthoringCheck {
 	id: string;
@@ -276,7 +273,10 @@ function sourceProvenance(workspaceRoot: string, check: DeclaredCheck): Verifier
 	};
 }
 
-function projectedCheck(workspaceRoot: string, check: DeclaredCheck): AuthoringCheck {
+function authoringCheckFromDeclared(
+	check: DeclaredCheck,
+	meta: Pick<AuthoringCheck, "provenance" | "state" | "catalogId">,
+): AuthoringCheck {
 	return {
 		id: check.id,
 		description: check.description,
@@ -285,10 +285,18 @@ function projectedCheck(workspaceRoot: string, check: DeclaredCheck): AuthoringC
 		timeoutMs: check.timeoutMs,
 		tags: [...check.tags],
 		...kindFields(check),
+		provenance: meta.provenance,
+		state: meta.state,
+		...(meta.catalogId === undefined ? {} : { catalogId: meta.catalogId }),
+	};
+}
+
+function projectedCheck(workspaceRoot: string, check: DeclaredCheck): AuthoringCheck {
+	return authoringCheckFromDeclared(check, {
 		provenance: sourceProvenance(workspaceRoot, check),
 		state: check.source.kind === "package.json" ? "active" : "existing",
 		...(check.source.kind === "package.json" ? {} : { catalogId: check.id }),
-	};
+	});
 }
 
 /**
@@ -662,25 +670,16 @@ function validateVerifierDraft(draft: VerifierDraft): VerifierDraftValidation {
 	const byId = new Map(draft.checks.map((check) => [check.id, check]));
 	const checks = (parsed.source?.checks ?? []).map((check) => {
 		const original = byId.get(check.id);
-		return {
-			id: check.id,
-			description: check.description,
-			command: [...check.command],
-			cwd: check.cwd,
-			timeoutMs: check.timeoutMs,
-			tags: [...check.tags],
-			...kindFields(check),
-			provenance:
-				original?.provenance ??
-				({
-					kind: "manual-entry",
-					path: PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
-					detail: `manual check '${check.id}'`,
-					authority: "project-declared",
-				} satisfies VerifierProvenance),
+		return authoringCheckFromDeclared(check, {
+			provenance: original?.provenance ?? {
+				kind: "manual-entry",
+				path: PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
+				detail: `manual check '${check.id}'`,
+				authority: "project-declared",
+			},
 			state: original?.state ?? "manual",
 			...(original?.catalogId === undefined ? {} : { catalogId: original.catalogId }),
-		} satisfies AuthoringCheck;
+		});
 	});
 	return { ok: true, text, checks };
 }

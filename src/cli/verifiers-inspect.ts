@@ -24,12 +24,8 @@
 
 import { isProjectVerifierCheckId } from "../core/verification-scripts.js";
 import { loadProjectVerifierCatalog, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "../tools/verify/catalog.js";
-import {
-	type AuthoringCheck,
-	discoverVerifierAuthoring,
-	type VerifierProposalAuthority,
-	type VerifierSignalKind,
-} from "./verifier-authoring.js";
+import type { VerifierProposalAuthority, VerifierSignalKind } from "../tools/verify/toolchain.js";
+import { type AuthoringCheck, discoverVerifierAuthoring } from "./verifier-authoring.js";
 
 /** Wire bound on the emitted check list, independent of the catalog's own 128-check cap. */
 const MAX_VERIFIERS_INSPECT_CHECKS = 64;
