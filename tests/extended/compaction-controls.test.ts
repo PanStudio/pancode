@@ -3668,8 +3668,9 @@ describe("compaction trigger output reservation", () => {
 			// A configured chat.maxOutputTokens stays a hard reserve: fit line 8,000, the trigger a tenth of the window under.
 			[28_000, 5_200, 8_000, 20_000], // the trigger was 8,000, the fit line
 			[64_000, 64_000 - 26_214, 64_000 - 16_384], // trigger and fit line were 32,000
-			[128_000, 96_000, 96_000], // were 128,000 - 32,768
-			[200_000, 0.8 * 200_000, 200_000 - 32_768],
+			[100_000, 65_000, 75_000], // trigger was 75,000 on the fit line; now 10,000 below fit
+			[128_000, 86_000, 96_000], // trigger was 96,000 on the fit line; now 10,000 below fit
+			[200_000, 200_000 - 32_768 - 10_000, 200_000 - 32_768], // 10,000 lead under the fit line
 		];
 		for (const [window, expected, fitLine, configured] of fitTable) {
 			setGlobalDefaultMaxOutputTokens(configured ?? 0);
@@ -3733,20 +3734,21 @@ describe("compaction trigger output reservation", () => {
 		);
 	});
 
-	it("under 52,428 a capped route's automatic trigger sits below its fit line, and from 52,428 nothing moves", async () => {
+	it("keeps a route's automatic trigger below its local fit line on every known window, capped at 10,000 tokens", async () => {
 		const { effectiveCompactionThreshold } = await import("../../src/domains/session/compaction/auto.js");
 		const { fitOutputReserve, foldTriggerReserve } = await import("../../src/domains/context/fold/pressure.js");
 		const { admissibleOutputReserve, requestOutputReserve } = await import("../../src/engine/apis/output-budget.js");
 		const { summaryOutputReserve } = await import("../../src/domains/session/compaction/summary-output.js");
 		// A local non-reasoning route with a small output limit: its turn reserve (the limit plus Pi's margin) is no more
 		// than the admissible one, so it fits at the turn reserve and the old trigger was the fit line itself; the
-		// post-tool guard took the overflow path at every fold (a faux 40,960 run forced 5 of 5).
+		// post-tool guard took the overflow path at every fold (a faux 40,960 run forced 5 of 5). The same lead now
+		// applies from 52,428 up, capped at 10,000 tokens so large windows keep their 80% trigger.
 		const table: Array<[window: number, maxTokens: number, trigger: number]> = [
 			[24_576, 2_048, 15_974], // was 18,432, the fit line
 			[30_720, 2_048, 21_504], // was 24,576
 			[40_960, 4_096, 28_672], // was 32,768
-			[52_428, 8_192, 41_779], // from 52,428 unchanged, fit line included
-			[131_072, 8_192, 104_858],
+			[52_428, 8_192, 36_536], // was 41,779 on the fit line; now 5,243 (tenth) below fit
+			[131_072, 8_192, 104_858], // 80% is already > 10,000 below the 118,784 fit line
 		];
 		for (const [window, maxTokens, expected] of table) {
 			const model = {
@@ -3760,7 +3762,7 @@ describe("compaction trigger output reservation", () => {
 			const turnReserve = requestOutputReserve(model as never, maxTokens, window, 0);
 			const fitReserve = fitOutputReserve({
 				window,
-				turnReserve,
+				turnReserve: requestOutputReserve(model as never, maxTokens, window, window),
 				admissibleReserve: admissibleOutputReserve(window, model.api),
 				hardReserve: false,
 			});
@@ -3774,18 +3776,97 @@ describe("compaction trigger output reservation", () => {
 			// Rounded: the fraction round-trips through a float.
 			const trigger = Math.round(effectiveCompactionThreshold(0.8, window, reserve) * window);
 			strictEqual(trigger, expected, `${window}: trigger`);
-			if (window < 52_428)
-				strictEqual(
-					window - fitReserve - trigger,
-					Math.ceil(window / 10),
-					`${window}: a tenth of the window under the fit line`,
-				);
-			else
-				strictEqual(
-					reserve,
-					Math.max(Math.min(summaryReserve, Math.floor(window / 2)), turnReserve),
-					`${window}: the reserve is the A1 reserve, byte-identical`,
-				);
+			const expectedLead = Math.min(Math.ceil(window / 10), 10_000);
+			ok(window - fitReserve - trigger >= expectedLead, `${window}: at least ${expectedLead} under the fit line`);
 		}
+	});
+
+	it("places 100k copilot-sdk trigger 10k below fit and evaluates wire-clamped fit reserve at window so 272k Codex stays at 80%", async () => {
+		const { createTurnContextRoute } = await import("../../src/session-control/turn-context/route.js");
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.context.compaction.threshold = 0.8;
+		const routeHelper = createTurnContextRoute({
+			deps: {
+				getSettings: () => settings,
+				providers: {} as never,
+			} as never,
+			state: { streaming: false } as never,
+			summaryRouteMemo: null,
+		});
+		// 100k copilot-sdk Haiku: fit reserve 25,000 (fit line 75,000), trigger sits at 65,000 (65%).
+		const copilotRuntime = {
+			connectionId: "copilot",
+			wireModelId: "claude-haiku-5.5",
+			runtimeResolution: {
+				effectiveThinkingLevel: "off" as const,
+				capabilityDecisions: { maxTokens: 128_000 },
+				contextWindowDetails: { effectiveContextWindow: 100_000 },
+			},
+			agent: {
+				state: {
+					model: {
+						provider: "copilot-sdk",
+						api: "copilot-sdk",
+						baseUrl: "http://copilot.invalid",
+						id: "claude-haiku-5.5",
+						contextWindow: 100_000,
+						maxTokens: 128_000,
+						reasoning: false,
+					},
+				},
+			},
+		};
+		const copilotRoute = routeHelper.routeCompaction(copilotRuntime as never, settings);
+		strictEqual(copilotRoute.triggerTokens(65_000), 65_000, "100k copilot trigger sits 10k under the 75k fit line");
+		strictEqual(copilotRoute.shouldCompact(64_999).shouldCompact, false);
+		strictEqual(copilotRoute.shouldCompact(65_000).shouldCompact, true);
+
+		// 272k openai-codex-responses (wire-clamped): evaluating fitReserve at `window` yields floor+margin = 36,864
+		// (fit line 235,136, > 10k above 80% = 217,600), so a mid-turn check at 140k does not prematurely trigger.
+		const codexRuntime = {
+			connectionId: "codex",
+			wireModelId: "gpt-6-luna",
+			runtimeResolution: {
+				effectiveThinkingLevel: "off" as const,
+				capabilityDecisions: { maxTokens: 128_000 },
+				contextWindowDetails: { effectiveContextWindow: 272_000 },
+			},
+			agent: {
+				state: {
+					model: {
+						provider: "openai-codex",
+						api: "openai-codex-responses",
+						baseUrl: "http://codex.invalid",
+						id: "gpt-6-luna",
+						contextWindow: 272_000,
+						maxTokens: 128_000,
+						reasoning: false,
+					},
+				},
+			},
+		};
+		const codexRoute = routeHelper.routeCompaction(codexRuntime as never, settings);
+		strictEqual(codexRoute.shouldCompact(140_000).shouldCompact, false, "wire-clamped 272k must not prematurely trigger");
+		strictEqual(codexRoute.triggerTokens(140_000), 217_600, "272k Codex keeps its 80% trigger");
+
+		// Wire-clamped route whose profile recommends a large output cap: evaluating fitReserve at `tokens` would
+		// subtract 10k from the shrinking wire reserve and falsely fire at 140k; evaluating at `window` avoids it.
+		const wireHighCap = {
+			...codexRuntime,
+			agent: {
+				state: {
+					model: {
+						...codexRuntime.agent.state.model,
+						pancode: { quirks: { outputTokens: 128_000 } },
+					},
+				},
+			},
+		};
+		const wireHighCapRoute = routeHelper.routeCompaction(wireHighCap as never, settings);
+		strictEqual(
+			wireHighCapRoute.shouldCompact(140_000).shouldCompact,
+			false,
+			"wire-clamped high output ceiling must not falsely trigger from fitReserve(tokens)",
+		);
 	});
 });

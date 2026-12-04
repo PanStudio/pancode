@@ -124,14 +124,17 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 			});
 			return reserve;
 		};
+		const window = agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow;
 		const triggerReserve = (tokens: number): number =>
 			foldTriggerReserve({
-				window: agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow,
+				window,
 				summaryReserve,
 				turnReserve: () => resolveTurnOutputReserve(agentRuntime, tokens),
 				fit: {
 					triggerWindow: economic.triggerWindow,
-					fitReserve: () => resolveFitOutputReserve(agentRuntime, tokens),
+					// Evaluate at `window` so wire-clamped routes report their fixed local fit-line reserve (floor + margin)
+					// rather than the shrinking wire allocation at `tokens`.
+					fitReserve: () => resolveFitOutputReserve(agentRuntime, window),
 				},
 			});
 		/** The fraction of the trigger window at which the automatic trigger fires, counting the reserve for `tokens`. */

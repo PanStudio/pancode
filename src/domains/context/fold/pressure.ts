@@ -17,9 +17,12 @@ export interface FoldTriggerReserveInput {
 	summaryReserve: () => number;
 	/** The turn's own output reserve, the one admission checks. */
 	turnReserve: () => number;
-	/** The fit line the trigger must sit below on a window under 52,428 tokens (ContextFold A5). */
+	/** The local fit line the trigger must sit below on every known window so automatic passes precede overflow. */
 	fit: { triggerWindow: number; fitReserve: () => number };
 }
+
+/** Cap on the lead between the automatic trigger and the local fit line (earlier compaction cost 9% nAIU in settings-ab arm C; a 10k read must not jump from auto to overflow). */
+const MAX_FIT_LEAD_TOKENS = 10_000;
 
 /**
  * The reserve the trigger counts: on a known window the larger of the summary's
@@ -33,13 +36,12 @@ export interface FoldTriggerReserveInput {
 export function foldTriggerReserve(input: FoldTriggerReserveInput): number {
 	if (!(input.window > 0)) return input.summaryReserve();
 	const reserve = Math.max(Math.min(input.summaryReserve(), Math.floor(input.window / 2)), input.turnReserve());
-	if (input.window >= SMALL_WINDOW_TOKENS) return reserve;
-	// Under 52,428 a route whose turn reserve is no more than the admissible one fits at the turn reserve, so its
-	// trigger landed on the fit line: the post-tool guard took the overflow path first, every fold was forced and no
-	// automatic pass, pause or rearm band ever ran. The trigger stays a tenth of the window under the
-	// fit line, the margin an overflow eviction leaves (`overflowEvictionInputLimit`); a lower trigger keeps its reserve.
+	// A route whose fit reserve matches the turn reserve puts its trigger on the fit line, so post-tool checks take
+	// the overflow path first and no automatic pass, pause or rearm band ever runs. Keep the trigger at least a tenth
+	// of the window (capped at 10,000 tokens) below the local fit line; a lower trigger keeps its reserve.
 	const { triggerWindow, fitReserve } = input.fit;
-	const ceiling = input.window - fitReserve() - Math.ceil(input.window / 10);
+	const lead = Math.min(Math.ceil(input.window / 10), MAX_FIT_LEAD_TOKENS);
+	const ceiling = input.window - fitReserve() - lead;
 	return Math.max(reserve, triggerWindow - ceiling);
 }
 
