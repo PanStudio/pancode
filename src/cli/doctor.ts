@@ -630,6 +630,11 @@ function formatUnknownKeyEntry(entry: UnknownSettingsKeyEntry): string {
 	return entry.suggestedKey !== undefined ? `${base} -> ${entry.suggestedKey}` : base;
 }
 
+function formatBlockedRenameEntry(entry: UnknownSettingsKeyEntry): string {
+	const base = entry.line !== undefined ? `${entry.path} (line ${entry.line})` : entry.path;
+	return entry.blockedRenameTo !== undefined ? `${base} -> ${entry.blockedRenameTo}` : base;
+}
+
 async function repairUnknownKeysInFile(
 	name: string,
 	listed: { file: string; keys: UnknownSettingsKeyEntry[] },
@@ -637,8 +642,22 @@ async function repairUnknownKeysInFile(
 	apply: (paths: ReadonlySet<string>) => UnknownSettingsKeyRepairResult,
 ): Promise<DoctorFinding[]> {
 	if (listed.keys.length === 0) return [];
-	const toRename = listed.keys.filter((entry) => entry.suggestedKey !== undefined);
-	const toRemove = listed.keys.filter((entry) => entry.suggestedKey === undefined);
+	const blocked = listed.keys.filter((entry) => entry.blockedRenameTo !== undefined);
+	const actionable = listed.keys.filter((entry) => entry.blockedRenameTo === undefined);
+	const blockedFindings: DoctorFinding[] =
+		blocked.length > 0
+			? [
+					{
+						ok: true,
+						level: "warn",
+						name: `${name} skipped`,
+						detail: `could not safely rename ${blocked.map(formatBlockedRenameEntry).join(", ")} in ${listed.file} (destination already exists or cannot be edited safely); leaving both values alone; edit the file directly`,
+					},
+				]
+			: [];
+	if (actionable.length === 0) return blockedFindings;
+	const toRename = actionable.filter((entry) => entry.suggestedKey !== undefined);
+	const toRemove = actionable.filter((entry) => entry.suggestedKey === undefined);
 	const renameSummary = toRename.map(formatUnknownKeyEntry).join(", ");
 	const removeSummary = toRemove.map(formatUnknownKeyEntry).join(", ");
 	const actionPhrase =
@@ -655,13 +674,14 @@ async function repairUnknownKeysInFile(
 				name,
 				detail: `confirmation required to ${actionPhrase}; run \`pancode doctor --fix --yes\``,
 			},
+			...blockedFindings,
 		];
 	}
 	const question = `${actionPhrase.charAt(0).toUpperCase()}${actionPhrase.slice(1)}?`;
 	if (!(await confirm(question))) {
-		return [];
+		return blockedFindings;
 	}
-	const result = apply(new Set(listed.keys.map((entry) => entry.path)));
+	const result = apply(new Set(actionable.map((entry) => entry.path)));
 	const out: DoctorFinding[] = [];
 	const renamed = result.renamed ?? [];
 	if (renamed.length > 0) {
@@ -696,7 +716,7 @@ async function repairUnknownKeysInFile(
 			detail: result.trustNotice,
 		});
 	}
-	return out;
+	return [...out, ...blockedFindings];
 }
 
 async function repairUnknownKeysForDoctor(

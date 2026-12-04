@@ -9,8 +9,8 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
 import { isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
+import type { PancodeSettings } from "./config.js";
 import {
-	type PancodeSettings,
 	settingsPath,
 	settingsReadPath,
 	settingsValuesEqual,
@@ -37,6 +37,8 @@ export interface UnknownSettingsKeyEntry {
 	path: string;
 	line?: number;
 	suggestedKey?: string;
+	/** Set when a doctor-owned key rename cannot be applied safely (e.g. destination exists); never deleted. */
+	blockedRenameTo?: string;
 }
 
 export interface UnknownSettingsKeyRename {
@@ -151,9 +153,16 @@ function doctorKeyRenameTarget(issuePath: string): string | undefined {
 	if (issuePath === "fleet.defaultNode") return "fleet.defaultHost";
 	if (issuePath.startsWith("fleet.profiles.") && issuePath.endsWith(".node")) {
 		const profile = issuePath.slice("fleet.profiles.".length, -".node".length);
-		if (profile.length > 0) return `fleet.profiles.${profile}.host`;
+		if (profile.length > 0 && !profile.includes(".")) return `fleet.profiles.${profile}.host`;
 	}
 	return undefined;
+}
+
+function canRenameKeyPair(doc: ReturnType<typeof parseDocument>, issuePath: string): boolean {
+	if (doc.errors.length > 0) return false;
+	const hit = findYamlTarget(doc.contents, issuePath)?.pair ?? null;
+	if (hit === null || pairHasAnchor(hit.pair)) return false;
+	return isScalar(hit.pair.key) && Array.isArray(hit.pair.key.range);
 }
 
 function claimRenameTarget(
@@ -188,8 +197,18 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	return {
 		file,
 		keys: unknowns.map((issue) => {
-			const candidate = doctorKeyRenameTarget(issue.path) ?? issue.suggestedKey;
-			const suggestedKey = claimRenameTarget(issue.path, candidate, doc, claimed);
+			const doctorTarget = doctorKeyRenameTarget(issue.path);
+			if (doctorTarget !== undefined) {
+				const suggestedKey = canRenameKeyPair(doc, issue.path)
+					? claimRenameTarget(issue.path, doctorTarget, doc, claimed)
+					: undefined;
+				return {
+					path: issue.path,
+					...(issue.line !== undefined ? { line: issue.line } : {}),
+					...(suggestedKey !== undefined ? { suggestedKey } : { blockedRenameTo: doctorTarget }),
+				};
+			}
+			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, doc, claimed);
 			return {
 				path: issue.path,
 				...(issue.line !== undefined ? { line: issue.line } : {}),
@@ -331,11 +350,17 @@ function spliceUnknownKeyEdits(
 		}> = [];
 		const removeEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }> = [];
 		for (const entry of entries) {
-			const candidate = doctorKeyRenameTarget(entry.issue.path) ?? entry.issue.suggestedKey;
+			const doctorTarget = doctorKeyRenameTarget(entry.issue.path);
+			const candidate = doctorTarget ?? entry.issue.suggestedKey;
 			const target = renameSuggested ? claimRenameTarget(entry.issue.path, candidate, document, claimed) : undefined;
 			const keyNode = entry.pair.key;
 			if (target !== undefined && isScalar(keyNode) && Array.isArray(keyNode.range)) {
 				renameEntries.push({ ...entry, target, targetLeaf: keyLeafName(target) });
+				continue;
+			}
+			if (renameSuggested && doctorTarget !== undefined) {
+				// Occupied target or non-editable key for a doctor-owned rename: leave both values alone instead of deleting.
+				skipped.push(entry.issue.path);
 				continue;
 			}
 			removeEntries.push(entry);
