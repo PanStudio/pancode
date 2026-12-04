@@ -17,6 +17,7 @@ import { collectRedirectTargets } from "./command-write-targets.js";
 import type { DamageControlRule } from "./damage-control.js";
 import { isExecutableTrustTarget, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
+import type { ShellToken } from "./shell-scan.js";
 import { COMMAND_SEPARATORS, scanShellLike } from "./shell-scan.js";
 import { parseShellScript, staticCommandName } from "./shell-syntax.js";
 
@@ -434,9 +435,7 @@ function expandPrintedArgs(executable: string, args: ReadonlyArray<string>): str
 		let argIndex = 1;
 		const parts: string[] = [];
 		while (argIndex < args.length) {
-			const before = argIndex;
 			parts.push(format.replace(/%s/gu, () => (argIndex < args.length ? (args[argIndex++] as string) : "")));
-			if (argIndex === before) break;
 		}
 		raw = parts.join("");
 	} else {
@@ -465,13 +464,7 @@ function topLevelCommandSlices(command: string): string[] {
 		else if (token.operator && token.value === ")") depth = Math.max(0, depth - 1);
 		else if (!token.operator && !token.quoted && token.value === "{") depth += 1;
 		else if (!token.operator && !token.quoted && token.value === "}") depth = Math.max(0, depth - 1);
-		else if (
-			depth === 0 &&
-			token.operator &&
-			token.value !== "|" &&
-			token.value !== "|&" &&
-			COMMAND_SEPARATORS.has(token.value)
-		) {
+		else if (depth === 0 && token.operator && token.value !== "|" && COMMAND_SEPARATORS.has(token.value)) {
 			const slice = command.slice(start, token.start).trim();
 			if (slice.length > 0) slices.push(slice);
 			start = token.end;
@@ -546,7 +539,6 @@ export function yoloFloorTrustGrant(command: string, rawText = false, depth = 0)
 				texts.push(trimmed);
 			}
 		}
-		if (texts.length === 0 && stripped !== command) texts.push(command);
 	}
 	const expanded = expandTrustSteps(texts, Math.max(0, MAX_TRUST_EXPAND_DEPTH - depth), hasRedirect);
 	if (expanded.steps.some((step) => stepGrantsTrust(step.executable, step.args, rawText))) return true;
@@ -705,8 +697,7 @@ function withoutNonShellQuotedHeredocs(command: string): string {
 			const step = pipeline.commands[0];
 			if (step === undefined || step.assignments.length > 0) continue;
 			const name = staticCommandName(step);
-			const base = name === null ? null : path.posix.basename(name);
-			if (base === null || !QUOTED_HEREDOC_ALLOWLIST.has(base)) continue;
+			if (name === null || !QUOTED_HEREDOC_ALLOWLIST.has(path.posix.basename(name))) continue;
 			for (const redirect of step.redirects) {
 				const doc = redirect.heredoc;
 				if (doc?.quoted !== true) continue;
@@ -739,38 +730,26 @@ function withoutNonShellQuotedHeredocs(command: string): string {
  * spellings assembled at run time (variables, commands piped into a second shell, interpreters, extglob or
  * same-command planted links) are stopped only by the sandbox.
  */
-function scanNestedSubstitutionFlags(
-	tokens: ReadonlyArray<ReturnType<typeof scanShellLike>[number]>,
-	depth = 0,
-): { hasSub: boolean; hasHeredocOp: boolean } {
-	let hasSub = false;
-	let hasHeredocOp = false;
+function hasActiveSubOrHeredoc(tokens: ReadonlyArray<ShellToken>, depth = 0): boolean {
 	for (const token of tokens) {
-		if (token.commandSubstitution === true) hasSub = true;
-		if (token.operator && (token.value === "<<" || token.value === "<<<")) hasHeredocOp = true;
-		if ((token.substitutions?.length ?? 0) > 0) {
-			if (depth >= 4) {
-				hasSub = true;
-				continue;
-			}
-			for (const sub of token.substitutions ?? []) {
-				const nested = scanNestedSubstitutionFlags(scanShellLike(sub), depth + 1);
-				hasSub ||= nested.hasSub;
-				hasHeredocOp ||= nested.hasHeredocOp;
-			}
+		if (token.commandSubstitution === true) return true;
+		if (token.operator && (token.value === "<<" || token.value === "<<<")) return true;
+		if (
+			token.substitutions !== undefined &&
+			(depth >= 4 || token.substitutions.some((sub) => hasActiveSubOrHeredoc(scanShellLike(sub), depth + 1)))
+		) {
+			return true;
 		}
 	}
-	return { hasSub, hasHeredocOp };
+	return false;
 }
 
 export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
 	const effective = withoutNonShellQuotedHeredocs(command);
 	const rawSub = /\$(?:\\\n)*\(/u.test(effective);
-	const rawTick = effective.includes("`");
-	if (!rawSub && !rawTick) return null;
-	const { hasSub, hasHeredocOp } = scanNestedSubstitutionFlags(scanShellLike(effective));
-	if (!hasHeredocOp && !hasSub) return null;
-	const beside = hasHeredocOp || effective.includes("<<") || (rawSub && effective.includes("#"));
+	if (!rawSub && !effective.includes("`")) return null;
+	if (!hasActiveSubOrHeredoc(scanShellLike(effective))) return null;
+	const beside = effective.includes("<<") || (rawSub && effective.includes("#"));
 	const decoded = (beside ? effective : withPrintedArgumentsBlanked(effective))
 		.replace(/\\\r?\n/gu, "")
 		.replace(/\$\$|\$'((?:[^'\\]|\\[\s\S])*)'/gu, (all, body?: string) =>
