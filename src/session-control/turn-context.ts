@@ -523,6 +523,9 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		get overflowFitTokens() {
 			return fitting.overflowFitTokens;
 		},
+		get projectedOverflowTokens() {
+			return fitting.projectedOverflowTokens;
+		},
 		get pinOverflowFit() {
 			return fitting.pinOverflowFit;
 		},

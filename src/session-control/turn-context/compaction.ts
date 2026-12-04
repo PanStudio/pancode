@@ -40,6 +40,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		overflowFitTokens,
 		persistContextSnapshot,
 		pinOverflowFit,
+		projectedOverflowTokens,
 		reconciledHistoryTokens,
 		refreshLiveBudget,
 		resetCacheCallBaseline,
@@ -97,8 +98,11 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		// Every line the fold emits is working-set status, so it carries the context status tag.
 		deps: { ...deps, emitNotice: (text) => deps.emitNotice(text, "info", CONTEXT_STATUS_NOTICE_KEY) },
 		state,
-		liveContextEstimate: (runtime, pendingUserText) => liveContextEstimate(runtime, pendingUserText),
+		liveContextEstimate: (runtime, pendingUserText, replayMessages) =>
+			liveContextEstimate(runtime, pendingUserText, replayMessages),
 		overflowFitTokens: (runtime, pendingUserText) => overflowFitTokens(runtime, pendingUserText),
+		projectedOverflowTokens: (runtime, replayMessages, pendingUserText) =>
+			projectedOverflowTokens(runtime, replayMessages, pendingUserText),
 		pinOverflowFit: (runtime, pendingUserText) => pinOverflowFit(runtime, pendingUserText),
 		reconciledHistoryTokens: (runtime, commit) => reconciledHistoryTokens(runtime, undefined, commit),
 		evictionAnchor: (runtime, historyTokens, tokensRemoved) => evictionAnchor(runtime, historyTokens, tokensRemoved),

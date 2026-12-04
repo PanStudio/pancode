@@ -1108,9 +1108,11 @@ describe("production compaction controls", () => {
 			},
 			middleware: { fireCompactionHook: () => {} } as unknown as TurnMiddleware,
 			emitNotice: (text, _level, key) => notices.push({ text, key }),
+			// Skip pre-summary eviction so the test reaches the failing llm_summary, then let fallback evict.
+			planEviction: (policy, input) => (summaryAttempts > 0 ? planEviction(policy, input) : null),
 		});
-		// Realistic 0.7 threshold: fixture's 17 entries exceed 70% of 32k; high protectLastSteps skips pre-summary
-		// eviction so llm_summary runs, then fallback evicts with protectLastSteps: 1.
+		// Realistic 0.7 threshold: fixture's 17 entries exceed 70% of 32k; pre-summary eviction is skipped above
+		// so llm_summary runs, then fallback evicts with protectLastSteps: 1.
 		f.settings.context.workingSet.enabled = true;
 		f.settings.context.workingSet.protectLastSteps = 20;
 		f.settings.context.workingSet.target = 0.05;
@@ -2342,6 +2344,8 @@ describe("production compaction controls", () => {
 			});
 			state.activeUserTurnId = active;
 			f.settings.context.compaction.threshold = 0.8;
+			// m2a-2 exercises the automatic summary output cap directly, without working-set eviction clearing it first.
+			if (reads === 8) f.settings.context.workingSet.enabled = false;
 			runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 28_000;
 			Object.assign(runtime.runtimeResolution.capabilityDecisions, { maxTokens: 64_000 });
 			runtime.agent.state.model = { ...runtime.agent.state.model, contextWindow: 28_000, maxTokens: 64_000 };
@@ -2373,6 +2377,138 @@ describe("production compaction controls", () => {
 			const after = context.refreshLiveBudget();
 			ok((after.inputTokens ?? Infinity) + (after.outputReserveTokens ?? 0) <= 28_000, `${reads}: admitted`);
 		}
+	});
+
+	it("retries working-set eviction with a token-bounded step horizon when large reads fill protectLastSteps, and journals protected_recent when blocked", async () => {
+		// Case 1: 4 large reads (~20k chars/4 each) inside default protectLastSteps=8 on a 100k window.
+		// Pre-S2 token-bounded retry evicts older reads without paying an LLM summary, and keeps an aborted tail's preceding step protected.
+		const f = fixture(false, false);
+		let leaf = appendEntry(f.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: null,
+			payload: { text: "inspect four large files" },
+		}).turnId;
+		const active = leaf;
+		const resultTurnIds: string[] = [];
+		for (let i = 0; i < 4; i++) {
+			const read = { path: `src/large-${i}.ts` };
+			const id = `large-${i}`;
+			leaf = appendEntry(f.state, {
+				kind: "message",
+				role: "assistant",
+				parentTurnId: leaf,
+				payload: { text: "", content: [{ type: "toolCall", id, name: "read", arguments: read }] },
+			}).turnId;
+			leaf = appendEntry(f.state, {
+				kind: "message",
+				role: "tool_call",
+				parentTurnId: leaf,
+				payload: { toolCallId: id, name: "read", args: read },
+			}).turnId;
+			leaf = appendEntry(f.state, {
+				kind: "message",
+				role: "tool_result",
+				parentTurnId: leaf,
+				payload: {
+					toolCallId: id,
+					toolName: "read",
+					isError: false,
+					result: { content: [{ type: "text", text: `${i} ${"x".repeat(80_000)}` }] },
+				},
+			}).turnId;
+			resultTurnIds.push(leaf);
+		}
+		// Trailing aborted step: its preceding step (large-3) must remain protected.
+		leaf = appendEntry(f.state, {
+			kind: "message",
+			role: "assistant",
+			parentTurnId: leaf,
+			payload: { text: "", content: [], stopReason: "aborted" },
+		}).turnId;
+		f.pinLeaf(leaf);
+		const { state, runtime, context, bus } = automaticContext(f, f.run);
+		state.activeUserTurnId = active;
+		f.settings.context.compaction.threshold = 0.8;
+		runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 100_000;
+		runtime.agent.state.model = {
+			...runtime.agent.state.model,
+			contextWindow: 100_000,
+			maxTokens: 16_000,
+			reasoning: false,
+		};
+		const folds: ContextFoldPayload[] = [];
+		bus.subscribe("context.fold", (event) => {
+			folds.push(event);
+		});
+		await context.runAutoCompact(runtime, false);
+		strictEqual(f.calls.length, 0, "pre-S2 token-bounded eviction avoids paid LLM summary");
+		deepStrictEqual(
+			folds.map((fold) => fold.stages.map((stage) => [stage.stage, stage.outcome, stage.reason])),
+			[[["working_set", "committed", "evicted"]]],
+		);
+		const eviction = f.entries().find((entry) => entry.kind === "contextEviction");
+		ok(eviction && eviction.kind === "contextEviction", "eviction entry recorded");
+		const evictedIds = new Set(eviction.evicted.map((item) => item.ref.entry));
+		ok(!evictedIds.has(resultTurnIds[3] as string), "step preceding aborted assistant reply stays protected");
+		ok(evictedIds.has(resultTurnIds[2] as string), "youngest large read outside the token-bounded tail is evicted");
+
+		// Case 2: a single huge step cannot relax past minSteps=1, so working_set journals protected_recent.
+		const single = fixture(false, false);
+		let sleaf = appendEntry(single.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: null,
+			payload: { text: "one huge read" },
+		}).turnId;
+		const sActive = sleaf;
+		sleaf = appendEntry(single.state, {
+			kind: "message",
+			role: "assistant",
+			parentTurnId: sleaf,
+			payload: {
+				text: "",
+				content: [{ type: "toolCall", id: "huge-0", name: "read", arguments: { path: "src/huge.ts" } }],
+			},
+		}).turnId;
+		sleaf = appendEntry(single.state, {
+			kind: "message",
+			role: "tool_call",
+			parentTurnId: sleaf,
+			payload: { toolCallId: "huge-0", name: "read", args: { path: "src/huge.ts" } },
+		}).turnId;
+		sleaf = appendEntry(single.state, {
+			kind: "message",
+			role: "tool_result",
+			parentTurnId: sleaf,
+			payload: {
+				toolCallId: "huge-0",
+				toolName: "read",
+				isError: false,
+				result: { content: [{ type: "text", text: "z".repeat(330_000) }] },
+			},
+		}).turnId;
+		single.pinLeaf(sleaf);
+		const sCtx = automaticContext(single, single.run);
+		sCtx.state.activeUserTurnId = sActive;
+		single.settings.context.compaction.threshold = 0.8;
+		sCtx.runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 100_000;
+		sCtx.runtime.agent.state.model = {
+			...sCtx.runtime.agent.state.model,
+			contextWindow: 100_000,
+			maxTokens: 16_000,
+			reasoning: false,
+		};
+		const singleFolds: ContextFoldPayload[] = [];
+		sCtx.bus.subscribe("context.fold", (event) => {
+			singleFolds.push(event);
+		});
+		await sCtx.context.runAutoCompact(sCtx.runtime, false);
+		deepStrictEqual(singleFolds[0]?.stages[0], {
+			stage: "working_set",
+			outcome: "none",
+			reason: "protected_recent",
+		});
 	});
 
 	it("routes a configured dedicated summary model through the production callback", async () => {
@@ -3532,8 +3668,9 @@ describe("compaction trigger output reservation", () => {
 			// A configured chat.maxOutputTokens stays a hard reserve: fit line 8,000, the trigger a tenth of the window under.
 			[28_000, 5_200, 8_000, 20_000], // the trigger was 8,000, the fit line
 			[64_000, 64_000 - 26_214, 64_000 - 16_384], // trigger and fit line were 32,000
-			[128_000, 96_000, 96_000], // were 128,000 - 32,768
-			[200_000, 0.8 * 200_000, 200_000 - 32_768],
+			[100_000, 65_000, 75_000], // trigger was 75,000 on the fit line; now 10,000 below fit
+			[128_000, 86_000, 96_000], // trigger was 96,000 on the fit line; now 10,000 below fit
+			[200_000, 200_000 - 32_768 - 10_000, 200_000 - 32_768], // 10,000 lead under the fit line
 		];
 		for (const [window, expected, fitLine, configured] of fitTable) {
 			setGlobalDefaultMaxOutputTokens(configured ?? 0);
@@ -3597,20 +3734,21 @@ describe("compaction trigger output reservation", () => {
 		);
 	});
 
-	it("under 52,428 a capped route's automatic trigger sits below its fit line, and from 52,428 nothing moves", async () => {
+	it("keeps a route's automatic trigger below its local fit line on every known window, capped at 10,000 tokens", async () => {
 		const { effectiveCompactionThreshold } = await import("../../src/domains/session/compaction/auto.js");
 		const { fitOutputReserve, foldTriggerReserve } = await import("../../src/domains/context/fold/pressure.js");
 		const { admissibleOutputReserve, requestOutputReserve } = await import("../../src/engine/apis/output-budget.js");
 		const { summaryOutputReserve } = await import("../../src/domains/session/compaction/summary-output.js");
 		// A local non-reasoning route with a small output limit: its turn reserve (the limit plus Pi's margin) is no more
 		// than the admissible one, so it fits at the turn reserve and the old trigger was the fit line itself; the
-		// post-tool guard took the overflow path at every fold (a faux 40,960 run forced 5 of 5).
+		// post-tool guard took the overflow path at every fold (a faux 40,960 run forced 5 of 5). The same lead now
+		// applies from 52,428 up, capped at 10,000 tokens so large windows keep their 80% trigger.
 		const table: Array<[window: number, maxTokens: number, trigger: number]> = [
 			[24_576, 2_048, 15_974], // was 18,432, the fit line
 			[30_720, 2_048, 21_504], // was 24,576
 			[40_960, 4_096, 28_672], // was 32,768
-			[52_428, 8_192, 41_779], // from 52,428 unchanged, fit line included
-			[131_072, 8_192, 104_858],
+			[52_428, 8_192, 36_536], // was 41,779 on the fit line; now 5,243 (tenth) below fit
+			[131_072, 8_192, 104_858], // 80% is already > 10,000 below the 118,784 fit line
 		];
 		for (const [window, maxTokens, expected] of table) {
 			const model = {
@@ -3624,7 +3762,7 @@ describe("compaction trigger output reservation", () => {
 			const turnReserve = requestOutputReserve(model as never, maxTokens, window, 0);
 			const fitReserve = fitOutputReserve({
 				window,
-				turnReserve,
+				turnReserve: requestOutputReserve(model as never, maxTokens, window, window),
 				admissibleReserve: admissibleOutputReserve(window, model.api),
 				hardReserve: false,
 			});
@@ -3638,18 +3776,173 @@ describe("compaction trigger output reservation", () => {
 			// Rounded: the fraction round-trips through a float.
 			const trigger = Math.round(effectiveCompactionThreshold(0.8, window, reserve) * window);
 			strictEqual(trigger, expected, `${window}: trigger`);
-			if (window < 52_428)
-				strictEqual(
-					window - fitReserve - trigger,
-					Math.ceil(window / 10),
-					`${window}: a tenth of the window under the fit line`,
-				);
-			else
-				strictEqual(
-					reserve,
-					Math.max(Math.min(summaryReserve, Math.floor(window / 2)), turnReserve),
-					`${window}: the reserve is the A1 reserve, byte-identical`,
-				);
+			const expectedLead = Math.min(Math.ceil(window / 10), 10_000);
+			ok(window - fitReserve - trigger >= expectedLead, `${window}: at least ${expectedLead} under the fit line`);
 		}
+	});
+
+	it("places 100k copilot-sdk trigger 10k below fit and evaluates wire-clamped fit reserve at window so 272k Codex stays at 80%", async () => {
+		const { createTurnContextRoute } = await import("../../src/session-control/turn-context/route.js");
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.context.compaction.threshold = 0.8;
+		const routeHelper = createTurnContextRoute({
+			deps: {
+				getSettings: () => settings,
+				providers: {} as never,
+			} as never,
+			state: { streaming: false } as never,
+			summaryRouteMemo: null,
+		});
+		// 100k copilot-sdk Haiku: fit reserve 25,000 (fit line 75,000), trigger sits at 65,000 (65%).
+		const copilotRuntime = {
+			connectionId: "copilot",
+			wireModelId: "claude-haiku-5.5",
+			runtimeResolution: {
+				effectiveThinkingLevel: "off" as const,
+				capabilityDecisions: { maxTokens: 128_000 },
+				contextWindowDetails: { effectiveContextWindow: 100_000 },
+			},
+			agent: {
+				state: {
+					model: {
+						provider: "copilot-sdk",
+						api: "copilot-sdk",
+						baseUrl: "http://copilot.invalid",
+						id: "claude-haiku-5.5",
+						contextWindow: 100_000,
+						maxTokens: 128_000,
+						reasoning: false,
+					},
+				},
+			},
+		};
+		const copilotRoute = routeHelper.routeCompaction(copilotRuntime as never, settings);
+		strictEqual(copilotRoute.triggerTokens(65_000), 65_000, "100k copilot trigger sits 10k under the 75k fit line");
+		strictEqual(copilotRoute.shouldCompact(64_999).shouldCompact, false);
+		strictEqual(copilotRoute.shouldCompact(65_000).shouldCompact, true);
+
+		// 272k openai-codex-responses (wire-clamped): evaluating fitReserve at `window` yields floor+margin = 36,864
+		// (fit line 235,136, > 10k above 80% = 217,600), so a mid-turn check at 140k does not prematurely trigger.
+		const codexRuntime = {
+			connectionId: "codex",
+			wireModelId: "gpt-6-luna",
+			runtimeResolution: {
+				effectiveThinkingLevel: "off" as const,
+				capabilityDecisions: { maxTokens: 128_000 },
+				contextWindowDetails: { effectiveContextWindow: 272_000 },
+			},
+			agent: {
+				state: {
+					model: {
+						provider: "openai-codex",
+						api: "openai-codex-responses",
+						baseUrl: "http://codex.invalid",
+						id: "gpt-6-luna",
+						contextWindow: 272_000,
+						maxTokens: 128_000,
+						reasoning: false,
+					},
+				},
+			},
+		};
+		const codexRoute = routeHelper.routeCompaction(codexRuntime as never, settings);
+		strictEqual(codexRoute.shouldCompact(140_000).shouldCompact, false, "wire-clamped 272k must not prematurely trigger");
+		strictEqual(codexRoute.triggerTokens(140_000), 217_600, "272k Codex keeps its 80% trigger");
+
+		// Wire-clamped route whose profile recommends a large output cap: evaluating fitReserve at `tokens` would
+		// subtract 10k from the shrinking wire reserve and falsely fire at 140k; evaluating at `window` avoids it.
+		const wireHighCap = {
+			...codexRuntime,
+			agent: {
+				state: {
+					model: {
+						...codexRuntime.agent.state.model,
+						pancode: { quirks: { outputTokens: 128_000 } },
+					},
+				},
+			},
+		};
+		const wireHighCapRoute = routeHelper.routeCompaction(wireHighCap as never, settings);
+		strictEqual(
+			wireHighCapRoute.shouldCompact(140_000).shouldCompact,
+			false,
+			"wire-clamped high output ceiling must not falsely trigger from fitReserve(tokens)",
+		);
+	});
+
+	it("accepts a memory offer when maxTokens >= contextWindow using the half-window cap and enforces summaryHardInputLimit on tiny windows", async () => {
+		const { createFoldOffers } = await import("../../src/domains/memory/compaction/offers.js");
+		const slice: SessionEntry[] = [
+			{
+				kind: "message",
+				turnId: "u-0",
+				parentTurnId: null,
+				timestamp: "2026-12-04T00:00:00Z",
+				role: "user",
+				payload: { text: "verbose history ".repeat(600) },
+			},
+		];
+		const runOffer = (contextWindow: number, maxTokens: number, offerText: string) => {
+			const outcomes: Array<{ kind: string; reason?: string }> = [];
+			const fold = {
+				memoryOffer: null as never,
+				declineMemoryOffer: null as never,
+				commitMemoryOffer: null as never,
+			} as unknown as Parameters<typeof createFoldOffers>[1];
+			const { represent } = createFoldOffers(
+				{
+					input: {
+						entries: slice,
+						model: { contextWindow, maxTokens, api: "copilot-sdk", id: "haiku", provider: "copilot-sdk" } as never,
+						offerMemory: () => ({
+							text: offerText,
+							receipt: { bank: "test" } as never,
+							isCurrent: () => true,
+							onOutcome: (outcome: { kind: string; reason?: string }) => outcomes.push(outcome),
+						}),
+					} as never,
+					entries: slice,
+					systemPrompt: "summarize",
+					skeletons: new Map(),
+					maxTokens,
+					summaryRoom: 13_107,
+					historyRoom: undefined,
+					prefixRoom: undefined,
+					activeRequest: undefined,
+					firstKept: null,
+				},
+				fold,
+			);
+			const text = represent(slice, slice, [], false);
+			return { text, fold, outcomes };
+		};
+
+		// 100k window with reasoning cycle-1 maxTokens=128k: offer fits under half-window cap (50k), not declined no-fit.
+		const accepted = runOffer(100_000, 128_000, "compact memory summary");
+		ok(accepted.fold.memoryOffer !== null, "offer is accepted when maxTokens >= contextWindow");
+		match(accepted.text, /compact memory summary/);
+		deepStrictEqual(accepted.outcomes, []);
+
+		// Tiny 1,800-token window where half-window (900) is smaller than runSummaryRequest's 1,024 floor:
+		// size the offer so proposedTokens lies strictly in (776, 836], passing half-window + 64 (<= 1,800)
+		// and failing only summaryHardInputLimit (1,800 - 1,024 = 776).
+		const { buildUserText } = await import("../../src/domains/memory/compaction-prompts.js");
+		const { buildUserMessage } = await import("../../src/domains/memory/compaction/summary-stream.js");
+		const { estimateAgentContextTokens } = await import("../../src/domains/session/index.js");
+		const priceOffer = (offerText: string) =>
+			estimateAgentContextTokens({
+				systemPrompt: "summarize",
+				messages: [buildUserMessage(buildUserText(offerText, undefined, "", undefined, undefined))],
+			});
+		const baseTokens = priceOffer("");
+		const tinyOffer = "m".repeat(Math.max(0, (800 - baseTokens) * 4));
+		const tinyProposed = priceOffer(tinyOffer);
+		ok(
+			tinyProposed > 776 && tinyProposed <= 836,
+			`tiny fixture must isolate summaryHardInputLimit: expected proposedTokens in (776, 836], got ${tinyProposed}`,
+		);
+		const tiny = runOffer(1_800, 4_096, tinyOffer);
+		strictEqual(tiny.fold.memoryOffer, null, "offer exceeding summaryHardInputLimit is declined");
+		deepStrictEqual(tiny.outcomes, [{ kind: "declined", reason: "no-fit" }]);
 	});
 });

@@ -24,9 +24,12 @@ import type {
 	WorkingSetPolicy,
 	WorkingSetView,
 } from "./contract.js";
-import { planEviction } from "./engine.js";
-import { callPathsByToolCallId } from "./path-index.js";
+import { planEviction, tokensFreedByEviction } from "./engine.js";
+import { protectionCutoffIndex, tokenBoundedProtectLastSteps } from "./horizon.js";
+import { buildPathIndex, callPathsByToolCallId } from "./path-index.js";
 import { dropUnpricedHead } from "./policies/cache-price.js";
+import { profilePins, resolveWorkingSetProfile, settingsUnderProfile } from "./policies/profiles.js";
+import { isProtected } from "./protect.js";
 import {
 	SUPERSEDED_FLOOR_BYTES,
 	SUPERSEDED_POLICY_ID,
@@ -127,4 +130,70 @@ export function planFold(input: FoldPlanInput): FoldPlan {
 		superseded: { outcome: "planned", items: kept.length },
 		structural: kept.length < items.length,
 	};
+}
+
+/**
+ * True when no un-evicted, token-freeing eligible unit sits before the recent-window cutoff,
+ * and at least one such unit sits inside it. Separates recency blockage (`protected_recent`)
+ * from an empty or non-evictable history (`no_candidates`).
+ */
+export function recencyBlockedEligibleUnits(
+	raw: PolicyInput,
+	pinRecalledTwice = true,
+	excludeTurnIds?: ReadonlySet<string>,
+): boolean {
+	const profile = resolveWorkingSetProfile(raw.settings);
+	const input: PolicyInput = { ...raw, settings: settingsUnderProfile(raw.settings, profile) };
+	const { entries, view } = input;
+	const cutoffIndex = protectionCutoffIndex(entries, input.settings);
+	if (cutoffIndex >= entries.length) return false;
+	const index = buildPathIndex(entries, { cwd: input.cwd });
+	const pins = profilePins(profile, entries, index);
+	const callPaths = callPathsByToolCallId(entries);
+	const effectivePinRecalledTwice = profile.pinRecalledTwice ?? pinRecalledTwice;
+	const isEligible = (entryIndex: number): boolean => {
+		const entry = entries[entryIndex];
+		if (
+			entry === undefined ||
+			entry.kind !== "message" ||
+			view.evicted.has(entry.turnId) ||
+			excludeTurnIds?.has(entry.turnId)
+		)
+			return false;
+		if (
+			isProtected(entry, {
+				entryIndex,
+				cutoffIndex: entries.length,
+				input,
+				index,
+				pins,
+				pinRecalledTwice: effectivePinRecalledTwice,
+			})
+		)
+			return false;
+		const reason = entry.role === "assistant" ? "thinking_turn_closed" : "age_horizon";
+		return tokensFreedByEviction(input, entry, { ref: { entry: entry.turnId }, reason }, callPaths) > 0;
+	};
+	for (let i = 0; i < cutoffIndex; i += 1) {
+		if (isEligible(i)) return false;
+	}
+	for (let i = cutoffIndex; i < entries.length; i += 1) {
+		if (isEligible(i)) return true;
+	}
+	return false;
+}
+
+/**
+ * Narrow `protectLastSteps` under the active profile to the trailing steps fitting `budgetTokens`.
+ */
+export function relaxedProtectLastSteps(raw: PolicyInput, budgetTokens: number): number | null {
+	const profile = resolveWorkingSetProfile(raw.settings);
+	const horizon = settingsUnderProfile(raw.settings, profile);
+	return tokenBoundedProtectLastSteps({
+		entries: raw.entries,
+		view: raw.view,
+		horizon,
+		estimateTokens: raw.estimateTokens,
+		budgetTokens,
+	});
 }
