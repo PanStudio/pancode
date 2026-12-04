@@ -378,18 +378,10 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 	};
 	const appendQuoted = (text: string): void => {
 		current += text;
-		for (const ch of text) {
-			if (ch === "{") {
-				quotedBraceChar = true;
-				braceBuf += "\ue003";
-			} else if (ch === "}") {
-				quotedBraceChar = true;
-				braceBuf += "\ue004";
-			} else if (ch === ",") {
-				quotedBraceChar = true;
-				braceBuf += "\ue005";
-			} else braceBuf += ch;
-		}
+		if (text.includes("{") || text.includes("}") || text.includes(",")) {
+			quotedBraceChar = true;
+			braceBuf += text.replaceAll("{", "\ue003").replaceAll("}", "\ue004").replaceAll(",", "\ue005");
+		} else braceBuf += text;
 	};
 	const appendBacktick = (open: number, inDouble = false): number | null => {
 		const close = matchingBacktick(command, open);
@@ -466,14 +458,6 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 			continue;
 		}
 
-		if (!bareDollar && char === "$" && command[index + 1] === "$") {
-			wordStart ??= index;
-			bareDollar = false;
-			current += "$$";
-			braceBuf += "$$";
-			index += 1;
-			continue;
-		}
 		if (!bareDollar && char === "$" && (command[index + 1] === "'" || command[index + 1] === '"')) {
 			wordStart ??= index;
 			quoted = true;
