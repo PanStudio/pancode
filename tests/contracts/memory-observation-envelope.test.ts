@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import { foldProjection } from "../../src/domains/context/fold/pressure.js";
+import { createFoldOffers } from "../../src/domains/memory/compaction/offers.js";
 import type { ObservationSource, ObservationSourceUnit } from "../../src/domains/memory/contract.js";
 import { pruneOrphanedObservations } from "../../src/domains/memory/observation-store.js";
 import { prepareObservation } from "../../src/domains/memory/observations.js";
@@ -308,6 +309,10 @@ test("the observer prepares only near a portable fold, stops after two declined 
 			outcome: "summarized",
 			...(receipt ? { memoryReceipt: receipt as never } : {}),
 		});
+	const fitDeclines: Array<[unknown, string | null | undefined]> = [];
+	const stopObs = telemetryHub().subscribe("memory.observation_recorded", (p, ctx) => {
+		if (p.event === "offer-declined" && ctx?.sessionId === "sess-offer") fitDeclines.push([p.facts.reason, ctx.sessionId]);
+	});
 	try {
 		fold.livePrefix = true;
 		await runtime.runIdleStep();
@@ -365,6 +370,33 @@ test("the observer prepares only near a portable fold, stops after two declined 
 		turn(5);
 		await runtime.runIdleStep();
 		strictEqual(calls, 3, "the stop holds for the session");
+		const fitSlice = [message("f1", "assistant", { text: "detail ".repeat(8000), stopReason: "stop" })];
+		const runFit = (text: string) => {
+			const f = { memoryOffer: null as unknown, usage: null as unknown };
+			const input = {
+				entries: fitSlice,
+				model: { contextWindow: 100_000, api: "copilot-sdk" },
+				telemetry: { origin: { id: "sess-offer" } },
+				offerMemory: () => ({ text, isCurrent: () => true, receipt: {} }),
+			};
+			const out = createFoldOffers(
+				{
+					input,
+					entries: fitSlice,
+					systemPrompt: "s",
+					skeletons: new Map(),
+					maxTokens: 128_000,
+					summaryRoom: 6764,
+					firstKept: null,
+				} as never,
+				f as never,
+			).represent(fitSlice, fitSlice, [], false);
+			return [f.memoryOffer !== null, out] as const;
+		};
+		const [accepted, out] = runFit("compact note");
+		ok(accepted && out.includes("compact note"));
+		strictEqual(runFit("oversized ".repeat(22_000))[0], false);
+		deepStrictEqual(fitDeclines, [["no-fit", "sess-offer"]]);
 		// C-32: a final settlement with nothing decided journals no reminder-outcomes row.
 		const recorded: string[] = [];
 		const stop = telemetryHub().subscribe("memory.observation_recorded", (payload) => {
@@ -377,6 +409,7 @@ test("the observer prepares only near a portable fold, stops after two declined 
 			[],
 		);
 	} finally {
+		stopObs();
 		runtime.dispose();
 		rmSync(dir, { recursive: true, force: true });
 	}
