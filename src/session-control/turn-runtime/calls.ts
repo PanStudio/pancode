@@ -83,15 +83,19 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			scope.rt.cacheBaselineGeneration = generation;
 		}
 		lastAttemptGeneration = request?.generation ?? generation;
-		const sameGeneration = request === undefined || request.generation === generation;
+		const sameGeneration = lastAttemptGeneration === generation;
 		if (sameGeneration && !sent) scope.rt.carriedColdReasons = [...new Set([...scope.rt.carriedColdReasons, ...reasons])];
 		if (sameGeneration && recovery === "auth_reset")
 			scope.rt.carriedColdReasons = [...new Set([...scope.rt.carriedColdReasons, "transport_reset" as const])];
 		const resolution = scope.localRuntime.runtimeResolution;
+		const model = request?.model ?? scope.localRuntime.agent.state.model;
 		const key = JSON.stringify([
 			scope.localRuntime.connectionId,
-			request?.model.api ?? scope.localRuntime.agent.state.model.api,
-			scope.localRuntime.wireModelId,
+			resolution.runtime.id,
+			resolution.runtime.tier,
+			model.api,
+			model.baseUrl,
+			model.id,
 		]);
 		let structure: ReturnType<typeof scope.requestStructure> | undefined;
 		try {
@@ -105,15 +109,19 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		const physics = cachePhysics({
 			settlement: timed ? { ...settlement, usage: timed } : settlement,
 			structure,
-			previous: scope.rt.cacheBaselines.get(key),
+			previous: sameGeneration ? scope.rt.cacheBaselines.get(key) : undefined,
 			pricing: resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId),
 		});
-		if (physics.baseline) scope.rt.cacheBaselines.set(key, physics.baseline);
-		else scope.rt.cacheBaselines.delete(key);
+		if (sameGeneration) {
+			if (physics.baseline) scope.rt.cacheBaselines.set(key, physics.baseline);
+			else scope.rt.cacheBaselines.delete(key);
+		}
 		const journalKey = JSON.stringify([deps.sessionId?.() ?? null, key]);
-		const prior = scope.rt.journaledStructures.get(journalKey);
+		// A late attempt can still journal its own request, but cannot become the incoming branch's delta base.
+		const prior = sameGeneration ? scope.rt.journaledStructures.get(journalKey) : undefined;
 		const journaled = structure ? journaledStructure(structure, prior?.structure, prior?.attemptId) : undefined;
-		if (structure) scope.rt.journaledStructures.set(journalKey, { structure, ...(attemptId ? { attemptId } : {}) });
+		if (structure && sameGeneration)
+			scope.rt.journaledStructures.set(journalKey, { structure, ...(attemptId ? { attemptId } : {}) });
 		// The receipt is taken at send, beside the structure, for an attempt the provider saw (F14).
 		const receipt: AttemptReceipt | undefined =
 			sent && request?.cursor && journaled

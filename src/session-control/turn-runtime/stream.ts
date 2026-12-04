@@ -175,11 +175,8 @@ export function createTranscriptStream(
 				const sent = finalizeAttempt(request, state.synthesisToolLock, middlewareChoice);
 				if (attempt) {
 					const generation = context.cacheGeneration?.() ?? 0;
-					if (generation !== scope.rt.cacheBaselineGeneration) {
-						scope.rt.cacheBaselines.clear();
-						scope.rt.carriedColdReasons = [];
-						scope.rt.cacheBaselineGeneration = generation;
-					}
+					// Settlement owns baseline invalidation; send only needs to exclude reasons from the old generation.
+					const carried = generation === scope.rt.cacheBaselineGeneration ? scope.rt.carriedColdReasons : [];
 					const fallback = providerFallbackOf(request.options);
 					scope.attemptRequest = {
 						// A portable fallback wrote its record after admission; the request renders through it.
@@ -192,7 +189,7 @@ export function createTranscriptStream(
 						model: currentModel,
 						context: sent,
 						compiled: context.compiledSessionPrompt?.() ?? null,
-						coldReasons: [...new Set([...scope.rt.carriedColdReasons, ...(context.takeCallColdReasons?.() ?? [])])],
+						coldReasons: [...new Set([...carried, ...(context.takeCallColdReasons?.() ?? [])])],
 						generation,
 					};
 					scope.rt.carriedColdReasons = [];
