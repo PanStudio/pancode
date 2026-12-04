@@ -34,7 +34,6 @@ export interface FooterRenderUiContext {
 	readonly width: number;
 	readonly now: number;
 	readonly welcomeVisible: boolean;
-	readonly demo: boolean;
 	readonly demoHint: string | null;
 	readonly deckOpen?: boolean;
 	readonly readiness?: HarnessRouteReadinessData | null;
@@ -193,7 +192,6 @@ export function projectFooterRenderState(
 			localCapacity: work.localCapacity,
 		},
 		silenceNotes,
-		demo: ui.demo,
 		...(ui.fleetDenied === true ? { fleetDenied: true } : {}),
 		...(ui.keyContext ? { keyContext: ui.keyContext } : {}),
 		...(ui.keyHintFacts ? { keyHintFacts: ui.keyHintFacts } : {}),

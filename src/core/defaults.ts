@@ -358,10 +358,6 @@ export function outputStyleLabel(style: OutputStyle): string {
 	return style;
 }
 
-export function interfaceGuidanceEnabled(settings: Pick<InterfaceSettings, "demo" | "outputDetail">): boolean {
-	return settings.demo && settings.outputDetail !== "compact";
-}
-
 export function normalizeOutputStyle(value: unknown): OutputStyle | undefined {
 	return OUTPUT_STYLES.find((style) => style === value);
 }
@@ -382,8 +378,6 @@ export function normalizeExitSummaryStyle(value: unknown): ExitSummaryStyle | un
 
 interface InterfaceSettings {
 	exitSummary: ExitSummaryStyle;
-	/** Optional welcome and learning guidance; outputDetail sets their density. */
-	demo: boolean;
 	terminalProgress: boolean;
 	/** Compact, standard, or detailed presentation across terminal surfaces; never changes model reasoning. */
 	outputDetail: OutputStyle;
@@ -1205,7 +1199,6 @@ export const DEFAULT_SETTINGS = {
 	} as SafetySettings,
 	interface: {
 		exitSummary: "on",
-		demo: true,
 		terminalProgress: false,
 		outputDetail: "standard",
 		mode: "regular",

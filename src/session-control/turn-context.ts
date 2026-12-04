@@ -99,7 +99,7 @@ export interface TurnContextDeps {
 	/** Durable host inserts: pinned deltas and memory restorations, and the re-issue a checkpoint owes them. */
 	hostInserts?: HostInserts | undefined;
 	interactiveGuidance?: boolean;
-	/** An ACP client that advertised interviews: ask_user guidance without the TUI-only demo tips. */
+	/** An ACP client that advertised interviews: ask_user guidance without the TUI-only tips. */
 	operatorInterviews?: boolean;
 	/** True for a headless `pancode run`, whose approval asks are always denied. */
 	headless?: boolean;

@@ -321,14 +321,7 @@ export async function runPancodeCommand(
 			const { createProcessTerminalLease, instantShellEnabled } = await import("../interactive/terminal-lease.js");
 			if (instantShellEnabled()) {
 				let stage0FrameId: number | null = null;
-				const effectiveSettings = startupSettings ?? readLayeredSettings(process.cwd()).settings;
-				const shellSettings =
-					options.demo === undefined
-						? effectiveSettings
-						: {
-								...effectiveSettings,
-								interface: { ...effectiveSettings.interface, demo: options.demo },
-							};
+				const shellSettings = startupSettings ?? readLayeredSettings(process.cwd()).settings;
 				terminalLease = createProcessTerminalLease({
 					settings:
 						options.autonomy === undefined

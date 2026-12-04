@@ -5,7 +5,7 @@
  *
  * 1. Whisper Cue: one quiet hint on idle Row 2 (`standard`/`detailed` when deck closed),
  *    rotating calmly across sessions and completed turns (never on a timer), completely silent
- *    once every capability is learned or when `interface.demo === false`.
+ *    once every capability is learned.
  * 2. Capability Map: boxed `Capabilities` island inside the open idle deck listing unlearned
  *    core domains (fleet, loops, tasks, memory, context, modes), shrinking domain by domain
  *    until vanishing completely once all 6 have been used.
@@ -158,11 +158,11 @@ const WHISPER_CATALOG: readonly WhisperEntry[] = [
  * disabled, unhydrated, busy, deck open, or all 10 capabilities have been used.
  */
 export function selectWhisperCue(
-	state: Pick<FooterDashboardRenderState, "demo" | "fleetDenied" | "learned" | "status" | "deckOpen" | "outputStyle">,
+	state: Pick<FooterDashboardRenderState, "fleetDenied" | "learned" | "status" | "deckOpen" | "outputStyle">,
 	width: number,
 	turnSeed = 0,
 ): string | null {
-	if (state.demo === false || state.learned?.hydrated !== true) return null;
+	if (state.learned?.hydrated !== true) return null;
 	if (state.deckOpen === true || isMainBusy(state.status)) return null;
 	const policy = tierPolicy(state.outputStyle ?? presentationTier());
 	if (!policy.hintRow) return null;
@@ -249,19 +249,13 @@ export interface CapabilityMapResult {
  * Shrinks cleanly as domains are learned and returns empty once all 6 domains are used.
  */
 export function renderCapabilityMap(
-	state: Pick<FooterDashboardRenderState, "demo" | "fleetDenied" | "learned" | "status" | "outputStyle">,
+	state: Pick<FooterDashboardRenderState, "fleetDenied" | "learned" | "status" | "outputStyle">,
 	width: number,
 	themeOverride?: PancodeTheme,
 ): CapabilityMapResult {
 	const w = Math.max(1, Math.floor(width));
 	const policy = tierPolicy(state.outputStyle ?? presentationTier());
-	if (
-		!policy.hintRow ||
-		w < 60 ||
-		state.demo === false ||
-		state.learned?.hydrated !== true ||
-		isMainBusy(state.status)
-	) {
+	if (!policy.hintRow || w < 60 || state.learned?.hydrated !== true || isMainBusy(state.status)) {
 		return { lines: [], key: "" };
 	}
 
@@ -341,15 +335,12 @@ export interface ContextualMomentMatch {
  * once recorded in `harness-profile.json` (`lessons["moment:<id>"]`).
  */
 export function selectContextualMoment(
-	state: Pick<
-		FooterDashboardRenderState,
-		"demo" | "learned" | "status" | "outputStyle" | "dispatchRows" | "context" | "agent"
-	>,
+	state: Pick<FooterDashboardRenderState, "learned" | "status" | "outputStyle" | "dispatchRows" | "context" | "agent">,
 	width: number,
 	lessons: Readonly<Record<string, HarnessProfileLesson>>,
 	activeMomentId: string | null = null,
 ): ContextualMomentMatch | null {
-	if (state.demo === false || state.learned?.hydrated !== true) return null;
+	if (state.learned?.hydrated !== true) return null;
 	const policy = tierPolicy(state.outputStyle ?? presentationTier());
 	if (!policy.hintRow) return null;
 

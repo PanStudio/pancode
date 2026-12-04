@@ -224,15 +224,6 @@ test("rotating Tip banners are retired and operational notices render on the ale
 	doesNotMatch(renderCompactDashboard(input, 80).map(stripTerminalSequences).join("\n"), /Tip/);
 });
 
-test("turning demo guidance off drops the learning hints from the hint slot", () => {
-	const input = state();
-	input.notices = [];
-	input.demoHint = null;
-	input.demo = false;
-	const hint = renderCompactDashboard(input, 100).map(stripTerminalSequences)[1] ?? "";
-	doesNotMatch(hint, /\? Keys|newline|send|Dashboard/i);
-});
-
 test("footer hints resolve remapped bindings and omit unbound actions", () => {
 	const previous = getKeybindings();
 	createKeybindingManager({

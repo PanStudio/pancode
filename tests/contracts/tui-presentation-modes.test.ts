@@ -44,7 +44,6 @@ test("ASCII glyph selection is startup-wide and keeps decision marks, frames, an
 		const card = [...cardHead(GLYPH.toolHeader + " read /work/example", " " + GLYPH.ok, 40), ...cardRows("target /work/example", 40, true)];
 		const welcome = createBootWelcome(settings).render(80);
 		const teachingState = {
-			demo: true,
 			deckOpen: false,
 			outputStyle: "standard",
 			learned: { hydrated: true, revision: 1, features: {} },
@@ -306,62 +305,7 @@ test("FX-19b ASCII mode: the framed Fleet Runs board keeps its rail, counts, fac
 	ok(unicode.some((line) => line.includes("prompt ≥10,000 · out ≥150")));
 });
 
-test("demo-off skips welcome-only readers and live toggles restore the full welcome", () => {
-	process.env.TERM = "xterm-256color";
-	delete process.env.PANCODE_SCREEN_READER;
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.interface.demo = false;
-	settings.interface.outputDetail = "detailed";
-	settings.chat.connection = "local";
-	settings.chat.model = "test-model";
-	const reads = { context: 0, quota: 0, recipes: 0, keys: 0 };
-	const header = createWelcomeDashboard({
-		providers: { list: () => [] },
-		getSettings: () => settings,
-		getContextState: () => {
-			reads.context++;
-			return { pancodeMd: "none" } as never;
-		},
-		getQuotaSummary: () => {
-			reads.quota++;
-			return "quota";
-		},
-		getAgentCount: () => {
-			reads.recipes++;
-			return 3;
-		},
-		getKeyLabel: () => {
-			reads.keys++;
-			return "Ctrl+J";
-		},
-		scheduleRefresh: (run) => run(),
-	});
-	try {
-		for (const width of [8, 40, 80, 120, 180]) {
-			const lines = header.render(width);
-			strictEqual(lines.length, 1);
-			ok(lines.every((line) => visibleWidth(line) <= width));
-		}
-		deepStrictEqual(reads, { context: 0, quota: 0, recipes: 0, keys: 0 });
-		match(stripTerminalSequences(header.render(180)[0] ?? ""), /^▐∀▌ PanCode \d/u);
-		settings.interface.demo = true;
-		ok(header.render(180).length > 1);
-		ok(reads.context > 0 && reads.quota > 0);
-		strictEqual(reads.keys, 0);
-		strictEqual(reads.recipes, 0);
-		strictEqual(header.isLaunchpadVisible(), true);
-		header.collapseToSessionHeader();
-		settings.interface.demo = false;
-		header.resetToLaunchpad();
-		strictEqual(header.render(180).length, 1);
-		settings.interface.demo = true;
-		ok(header.render(180).length > 1);
-	} finally {
-		header.dispose();
-	}
-});
-
-test("instant welcome caches stable frames, fits resizing, and honors demo-off", () => {
+test("instant welcome caches stable frames and fits resizing", () => {
 	process.env.TERM = "xterm-256color";
 	delete process.env.PANCODE_SCREEN_READER;
 	const settings = structuredClone(DEFAULT_SETTINGS);
@@ -373,11 +317,9 @@ test("instant welcome caches stable frames, fits resizing, and honors demo-off",
 	ok(resized.every((line) => visibleWidth(line) <= 80));
 	full.invalidate();
 	ok(full.render(80) !== resized);
-	settings.interface.demo = false;
-	strictEqual(createBootWelcome(settings, "Enter").render(180).length, 1);
 });
 
-test("limited terminal and screen-reader welcome avoids the artwork even with demo on", () => {
+test("limited terminal and screen-reader welcome avoids the artwork", () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	for (const term of ["dumb", "unknown"]) {
 		process.env.TERM = term;
@@ -486,9 +428,6 @@ test("welcome stays bounded from Stage 0 through quota hydration and omits usage
 		const cleared = hydrated.render(200).map(stripTerminalSequences).join("\n");
 		ok(!cleared.includes("Account quota"));
 		ok(!cleared.includes("usage      "), "absent quota renders silently");
-		settings.interface.demo = false;
-		quota = "Account quota summary ".repeat(100);
-		strictEqual(hydrated.render(200).length, 1);
 	} finally {
 		hydrated.dispose();
 	}
@@ -534,7 +473,6 @@ test("the detailed banner claims only automatic edits on a host whose shell runs
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.connection = "local";
 	settings.chat.model = "test-model";
-	settings.interface.demo = true;
 	settings.interface.outputDetail = "detailed";
 	let state: WelcomeShellSandbox | null = { outcome: "missing", main: "rails", yolo: "contained-rails" };
 	const live = createWelcomeDashboard({
@@ -589,37 +527,30 @@ test("startup and live tier changes share one bounded welcome policy", () => {
 		getTerminalRows: () => 40,
 	});
 	try {
-		for (const demo of [true, false]) {
-			settings.interface.demo = demo;
-			for (const style of ["compact", "standard", "detailed"] as const) {
-				settings.interface.outputDetail = style;
-				const boot = createBootWelcome(settings, "Enter");
-				for (const width of [80, 120, 200]) {
-					for (const header of [boot, live]) {
-						const lines = header.render(width);
-						const text = lines.map(stripTerminalSequences).join("\n");
-						ok(lines.every((line) => visibleWidth(line) <= width));
-						match(text, /▐∀▌ PanCode/u);
-						if (!demo) {
-							strictEqual(lines.length, 1);
-							ok(!/██|\/help|awareness/u.test(text));
-						} else if (style === "compact") {
-							// The header, the blocker it cannot hide, and the tagline.
-							const facts = lines.map(stripTerminalSequences).filter((line) => !line.includes("██"));
-							strictEqual(facts.length, 3, text);
-							ok(facts[1]?.startsWith("‖ /config"), text);
-							ok(!/\/help|awareness/u.test(text));
-						} else if (style === "standard") {
-							ok(lines.length <= 11);
-							ok(text.includes("awareness"), text);
-							ok(!text.includes("sandbox"), text);
-						} else
-							ok(text.includes("██") && text.includes("health") && text.includes("sandbox") && text.includes("awareness"));
-					}
+		for (const style of ["compact", "standard", "detailed"] as const) {
+			settings.interface.outputDetail = style;
+			const boot = createBootWelcome(settings, "Enter");
+			for (const width of [80, 120, 200]) {
+				for (const header of [boot, live]) {
+					const lines = header.render(width);
+					const text = lines.map(stripTerminalSequences).join("\n");
+					ok(lines.every((line) => visibleWidth(line) <= width));
+					match(text, /▐∀▌ PanCode/u);
+					if (style === "compact") {
+						// The header, the blocker it cannot hide, and the tagline.
+						const facts = lines.map(stripTerminalSequences).filter((line) => !line.includes("██"));
+						strictEqual(facts.length, 3, text);
+						ok(facts[1]?.startsWith("‖ /config"), text);
+						ok(!/\/help|awareness/u.test(text));
+					} else if (style === "standard") {
+						ok(lines.length <= 11);
+						ok(text.includes("awareness"), text);
+						ok(!text.includes("sandbox"), text);
+					} else
+						ok(text.includes("██") && text.includes("health") && text.includes("sandbox") && text.includes("awareness"));
 				}
 			}
 		}
-		settings.interface.demo = true;
 		settings.interface.outputDetail = "detailed";
 		const before = live.render(120);
 		settings.safety.autonomy = "yolo";

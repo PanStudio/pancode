@@ -89,7 +89,6 @@ export const SETTINGS_FIELD_NAMES = [
 	"defaults",
 	"delivery",
 	"deltas",
-	"demo",
 	"deny",
 	"deployment",
 	"desktopNotifications",

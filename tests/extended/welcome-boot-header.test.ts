@@ -681,9 +681,8 @@ function headerRows(built: ReturnType<typeof presentation>["presentation"], widt
 	return built.banner.render(width).map((line) => stripTerminalSequences(line));
 }
 
-test("demo and output-tier changes do not override the configured stream pacer", () => {
+test("output-tier changes do not override the configured stream pacer", () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.interface.demo = false;
 	settings.interface.smoothStreaming = "on";
 	let mode: (() => "off" | "auto" | "on") | undefined;
 	const { presentation: built } = presentation(
@@ -696,12 +695,9 @@ test("demo and output-tier changes do not override the configured stream pacer",
 		},
 	);
 	try {
-		for (const demo of [false, true]) {
-			settings.interface.demo = demo;
-			for (const style of ["compact", "standard", "detailed"] as const) {
-				settings.interface.outputDetail = style;
-				strictEqual(mode?.(), "on");
-			}
+		for (const style of ["compact", "standard", "detailed"] as const) {
+			settings.interface.outputDetail = style;
+			strictEqual(mode?.(), "on");
 		}
 		settings.interface.smoothStreaming = "off";
 		strictEqual(mode?.(), "off");

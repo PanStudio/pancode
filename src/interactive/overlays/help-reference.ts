@@ -303,16 +303,16 @@ export function openHelpOverlay(
 	const topicItems = (): ListOverlayItem[] => [
 		{
 			id: "topic-learning-pancode",
-			label: "learning PanCode & tips  Demo guidance: what it teaches, how tips retire, how to turn it off",
-			cells: topicCells("learning PanCode & tips", "Demo guidance: what it teaches, how tips retire, how to turn it off"),
+			label: "learning PanCode & tips  What the tips teach, how they retire, how to quiet them",
+			cells: topicCells("learning PanCode & tips", "What the tips teach, how they retire, how to quiet them"),
 			group: "Topics",
 			detail: () => [
 				"# Learning PanCode",
 				"**Ask about PanCode**: questions about PanCode itself, such as how to switch models or what workers do, get answered from its own settings and docs.",
-				"**Demo guidance** (on by default) teaches as you work: the launchpad, one footer tip at a time, and after some turns a `[tip]` naming a feature that would have helped that turn. A newcomer gets two post-turn tips a session, later one.",
+				"**Tips** teach as you work: the launchpad, one footer tip at a time, and after some turns a `[tip]` naming a feature that would have helped that turn. A newcomer gets two post-turn tips a session, later one.",
 				"**Tips retire**: a tip stops once you use its feature or key, or after a few showings. What you have learned is kept in `harness-profile.json` in PanCode's state directory; delete it to start the lessons over.",
 				`**Worth knowing**: /model or ${manager.actionLabel("pancode.model.select")} picks a model; /run coder <task> hands work to a background worker, and /run coder --read-only <task> one that cannot change files; /hub skills browses skills, /skill <name> runs one, and /hub installs more; /usage shows quota and spend; /doctor checks the install; ${manager.actionLabel("pancode.leader")} y switches this session to YOLO.`,
-				"**Turning it off**: Demo guidance in /settings (`interface.demo: false`) for good, or `--no-demo` for one session. Compact output detail also stays quiet.",
+				"**Quieting them**: Compact output detail in /settings stays quiet.",
 			],
 		},
 		{

@@ -35,9 +35,9 @@ import {
 	WELCOME_WORDMARK_WIDE,
 } from "./welcome-art.js";
 
-/** Reduced terminals and screen readers get the same one-row identity as demo-off. */
-function richWelcomeEnabled(demo: boolean | undefined): boolean {
-	return demo !== false && !asciiOnly() && process.env.PANCODE_SCREEN_READER !== "1";
+/** Reduced terminals and screen readers get a one-row identity header. */
+function richWelcomeEnabled(): boolean {
+	return !asciiOnly() && process.env.PANCODE_SCREEN_READER !== "1";
 }
 
 const PRODUCT_TAGLINE = "Systems software for coding agents";
@@ -860,8 +860,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 	}
 
 	render(width: number): string[] {
-		const settings = this.deps.getSettings?.();
-		const mode = richWelcomeEnabled(settings?.interface?.demo) ? this.mode : "session";
+		const mode = richWelcomeEnabled() ? this.mode : "session";
 		const terminalRows = this.deps.getTerminalRows?.();
 		const stats = this.stats(mode, terminalRows);
 		const signature = `${skinEpoch()}\0${tierRevision()}\0${mode}\0${statsSignature(stats)}\0${terminalRows}`;
@@ -882,8 +881,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 	}
 
 	isLaunchpadVisible(): boolean {
-		const settings = this.deps.getSettings?.();
-		return this.mode === "launchpad" && richWelcomeEnabled(settings?.interface?.demo);
+		return this.mode === "launchpad" && richWelcomeEnabled();
 	}
 
 	/** Collapse once, before first-submit dispatch can append transcript output. */
@@ -1088,7 +1086,7 @@ export function createBootWelcome(
 	const connection = settings.connections.find((entry) => entry.id === settings.chat.connection);
 	const model = settings.chat.model ?? connection?.defaultModel ?? null;
 	const version = readPancodeVersionLabel();
-	const mode = richWelcomeEnabled(settings.interface.demo) ? "launchpad" : "session";
+	const mode = richWelcomeEnabled() ? "launchpad" : "session";
 	const stats: WelcomeDashboardStats = {
 		outputStyle: settings.interface.outputDetail,
 		firstBoot: mode === "launchpad" && firstBootHere(),

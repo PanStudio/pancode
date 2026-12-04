@@ -12,7 +12,7 @@ import type { MiddlewareHookEvaluationContext, MiddlewareHookRegistration } from
 import type { MiddlewareEffect, MiddlewareHookInput } from "./types.js";
 
 /**
- * Post-turn capability tips for the operator (demo guidance).
+ * Post-turn capability tips for the operator.
  *
  * The harness, not the model, decides when a tip helps: it watches the turn
  * (the prompt, the tools and shell commands it ran, how long the answer was)
@@ -329,7 +329,7 @@ function pickGuidanceLesson(
 }
 
 export interface GuidanceDeps {
-	/** interface.demo, read live so the settings toggle takes effect at once. */
+	/** False at Compact output detail; read live so a settings change takes effect at once. */
 	enabled(): boolean;
 	autonomy(): string;
 	yoloConfinement?(): YoloConfinement;
@@ -426,7 +426,7 @@ export function createGuidanceRegistration(deps: GuidanceDeps): MiddlewareHookRe
 		turnsSinceTip = 0;
 		profile.lessonShown(pick.lesson.id);
 		const message = firstEver
-			? `[tip] ${pick.text} Tips retire as you learn; Demo guidance in /settings or --no-demo turns them off.`
+			? `[tip] ${pick.text} Tips retire as you learn; Compact output detail in /settings turns them off.`
 			: `[tip] ${pick.text}`;
 		evaluation?.evidence?.(`guidance:${pick.lesson.id}@turn`);
 		return [{ kind: "notify_operator", message, key: `guidance.${pick.lesson.id}` }];

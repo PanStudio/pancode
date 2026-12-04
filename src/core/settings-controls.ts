@@ -131,7 +131,6 @@ const MENU_ROWS = new Set([
 	"safety.judge.connection",
 	"safety.judge.model",
 	"interface.exitSummary",
-	"interface.demo",
 	"interface.autoUpdate",
 	"telemetry.mode",
 	"report.offers",

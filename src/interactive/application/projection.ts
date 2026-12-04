@@ -142,16 +142,15 @@ export function createAppProjection(scope: ApplicationScope) {
 	// operator-typed council parks.
 	const toolRegistry = deps.toolRegistry;
 	const interopSurface = interop ? interopOverlaySurface(interop, (level, text) => notify(level, text)) : null;
-	// What the operator uses themselves retires the matching demo guidance tip.
-	// Off with interface.demo: no profile read or write while guidance is off.
+	// What the operator uses themselves retires the matching tip.
+	// A host that passes no settings reader records nothing.
 	// The profile write is synchronous and durable, and it runs on the Enter path of
 	// any `@` or slash submit: it held the acknowledging frame 10 to 20 ms. The frame
 	// goes out on the next tick, ahead of this immediate.
 	const recordFeature = (feature: string): void => {
 		if (feature.startsWith("/")) scope.lastSlashCommand = feature;
 		else if (feature.startsWith("key:")) scope.lastSlashCommand = null;
-		const settings = deps.getSettings?.();
-		if (settings && settings.interface.demo !== false) scheduleHarnessFeature(feature);
+		if (deps.getSettings) scheduleHarnessFeature(feature);
 	};
 	// Every submit expansion in flight owns its controller, so a second submit
 	// never orphans the first. A huge `@file.pdf` could otherwise hold Enter for

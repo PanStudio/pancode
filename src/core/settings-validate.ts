@@ -1257,7 +1257,6 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 		const ui = value;
 		issues.unknownKeys("interface", ui, [
 			"exitSummary",
-			"demo",
 			"outputDetail",
 			"smoothStreaming",
 			"mode",
@@ -1273,7 +1272,7 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			const parsed = expectInteger(issues, "interface.guiTurnCapacity", ui.guiTurnCapacity, { min: 1, max: 16 });
 			if (parsed !== undefined) settings.interface.guiTurnCapacity = parsed;
 		}
-		for (const key of ["terminalProgress", "desktopNotifications", "demo", "autoUpdate"] as const) {
+		for (const key of ["terminalProgress", "desktopNotifications", "autoUpdate"] as const) {
 			if (!(key in ui)) continue;
 			const parsed = expectBoolean(issues, `interface.${key}`, ui[key]);
 			if (parsed !== undefined) (settings.interface as unknown as Record<string, unknown>)[key] = parsed;

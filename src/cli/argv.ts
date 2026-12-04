@@ -72,7 +72,6 @@ export function parseFlags(argv: string[]): { flags: Set<string>; positional: st
 }
 
 export interface GlobalCliFlags {
-	demo?: boolean;
 	apiKey?: string;
 	noContextFiles: boolean;
 	noSkills: boolean;
@@ -156,7 +155,6 @@ export function extractGlobalFlags(
 	let noContextFiles = false;
 	let noSkills = false;
 	let noMcp = false;
-	let demo: boolean | undefined;
 	let autonomy: AutonomyLevel | undefined;
 	let toolLimits: SessionToolLimits | undefined;
 	let sessionFile: string | undefined;
@@ -197,10 +195,6 @@ export function extractGlobalFlags(
 		if (arg === "--no-context-files" || arg === "-nc") {
 			noContextFiles = true;
 			bootFlags.push(arg);
-			continue;
-		}
-		if (arg === "--demo" || arg === "--no-demo") {
-			demo = arg === "--demo";
 			continue;
 		}
 		if (arg === "--no-skills") {
@@ -315,6 +309,5 @@ export function extractGlobalFlags(
 		...(maxContextTokens === undefined ? {} : { maxContextTokens }),
 		...(resume === undefined ? {} : { resume }),
 		...(route === undefined ? {} : { route }),
-		...(demo === undefined ? {} : { demo }),
 	};
 }

@@ -161,8 +161,6 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 			return place("chat", "Transcript");
 		case "interface.keybindings":
 			return place("chat", "Keyboard");
-		case "interface.demo":
-			return place("chat", "Guidance");
 		case "interface.autoUpdate":
 			return place("chat", "Updates");
 		case "interface.guiTurnCapacity":

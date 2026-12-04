@@ -674,10 +674,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Home read toolchains",
 		"Toolchain installs in your home that listed home reads show back read-only, each a fixed set of paths: nvm (~/.nvm), pyenv (~/.pyenv), rustup (~/.rustup and the proxies in ~/.cargo), cargo (~/.cargo), go (~/go, ~/.config/go), uv (~/.local/share/uv, ~/.config/uv, ~/.local/bin/uv and uvx). User settings only.",
 	],
-	"interface.demo": [
-		"Demo presentation and guidance",
-		"Welcome presentation and optional learning tips, bounded by output detail. Compact stays quiet; standard shows a short launchpad; detailed adds artwork and shortcut hints. Off starts with an identity header, skips welcome-only reads, and stops tips and the guidance profile. Immediate controls and warnings remain. Stream pacing, motion preferences and permissions are independent.",
-	],
 	"interface.guiTurnCapacity": [
 		"Graphical app turns at once",
 		"How many tasks in the graphical app may run a turn at the same time, from 1 to 16. Further requests are recorded in their task and start in order as running turns finish. Open tasks are not limited. A change made in the app applies to its next turn; a change made elsewhere applies when the app's server restarts.",

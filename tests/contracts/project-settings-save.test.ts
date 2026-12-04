@@ -56,13 +56,13 @@ test("project save preserves trusted team bytes and unrelated local keys", async
 		const localFile = join(config, "settings.local.yaml");
 		const teamBytes = "chat:\n  retry:\n    streamStallMs: 30000\n";
 		writeFileSync(teamFile, teamBytes);
-		writeFileSync(localFile, "interface:\n  demo: false\n");
+		writeFileSync(localFile, "interface:\n  terminalProgress: true\n");
 		approve(workspace);
 		updateProjectLocalSettings(workspace, (settings) => {
 			settings.chat.retry.streamStallMs = 45000;
 		});
 		strictEqual(readFileSync(teamFile, "utf8"), teamBytes);
-		match(readFileSync(localFile, "utf8"), /demo: false/);
+		match(readFileSync(localFile, "utf8"), /terminalProgress: true/);
 		strictEqual(readLayeredSettings(workspace).settings.chat.retry.streamStallMs, 45000);
 	} finally {
 		home.restore();

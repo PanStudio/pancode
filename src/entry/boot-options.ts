@@ -49,8 +49,6 @@ export type StartupResume =
 	| { kind: "picker" };
 
 export interface BootOptions {
-	/** Interactive demo guidance override for this session. */
-	demo?: boolean;
 	apiKey?: string;
 	noContextFiles?: boolean;
 	noSkills?: boolean;

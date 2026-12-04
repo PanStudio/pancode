@@ -103,7 +103,6 @@ export function buildBootSettings(input: BootSettingsInput) {
 	const startupOverrides: SessionOverrides = new Map(
 		bootAutonomy === undefined ? [] : [["safety.autonomy", bootAutonomy]],
 	);
-	if (options.demo !== undefined) startupOverrides.set("interface.demo", options.demo);
 	const {
 		getCurrentSettings,
 		bump: bumpSessionState,

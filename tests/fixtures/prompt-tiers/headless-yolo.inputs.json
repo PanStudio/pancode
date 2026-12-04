@@ -6,7 +6,6 @@
 		"safety": "safety.yolo",
 		"sessionInputs": {
 			"readySkillCount": 1,
-			"demo": false,
 			"provider": "mock-chat",
 			"model": "mock-model",
 			"contextWindow": 32768,

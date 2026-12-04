@@ -480,12 +480,15 @@ test("config get, set and unset save one setting per scope, refuse bad input unw
 		ok(readFileSync(settingsPath()).equals(saved));
 
 		deepStrictEqual(
-			await Promise.all([background("set", "interface.demo", "false"), background("set", "interface.exitSummary", "off")]),
+			await Promise.all([
+				background("set", "interface.terminalProgress", "true"),
+				background("set", "interface.exitSummary", "off"),
+			]),
 			[0, 0],
 		);
 		const afterRace = readFileSync(settingsPath(), "utf8");
 		match(afterRace, /exitSummary: .?off/u);
-		match(afterRace, /demo: false/u);
+		match(afterRace, /terminalProgress: true/u);
 
 		strictEqual(config("unset", "interface.exitSummary").status, 0);
 		const fallback = JSON.parse(config("get", "interface.exitSummary", "--json").stdout) as Record<string, unknown>;
@@ -509,7 +512,7 @@ test("config get, set and unset save one setting per scope, refuse bad input unw
 		}
 		writeFileSync(settingsPath(), valid);
 
-		writeFileSync(join(workspace, ".pancode", "settings.yaml"), "interface:\n  demo: true\n");
+		writeFileSync(join(workspace, ".pancode", "settings.yaml"), "interface:\n  terminalProgress: true\n");
 		const untrusted = config("set", "interface.exitSummary", "on", "--scope", "project");
 		strictEqual(untrusted.status, 1);
 		match(untrusted.stderr, /config trust settings/u);

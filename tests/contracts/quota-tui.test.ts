@@ -112,7 +112,6 @@ test("the welcome usage row meters connected accounts and folds in compact and n
 	let quota: string | null = "Claude 5h 6%/wk 9% · Codex wk 76% · Copilot wk 73% · Local $0.00";
 	let quotaReads = 0;
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.interface.demo = true;
 	const banner = createWelcomeDashboard({
 		providers: { list: () => [] },
 		getSettings: () => settings,

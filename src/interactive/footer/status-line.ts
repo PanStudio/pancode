@@ -1035,7 +1035,7 @@ function renderKeyWhisperRow(
 			learning: false,
 		});
 		left = hint ? theme.fg("keyboardHint", hint) : "";
-	} else if (knowsBasicKeys(state.learned) || state.demo === false) {
+	} else if (knowsBasicKeys(state.learned)) {
 		const parts: string[] = [];
 		const last = state.agent.lastTurn;
 		if (last !== null) {

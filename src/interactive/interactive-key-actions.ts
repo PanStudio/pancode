@@ -33,7 +33,7 @@ export interface KeyBindingDeps {
 	dismissNotifications: () => void;
 	cycleOutputStyle: () => void;
 	toggleAutonomy?: () => void;
-	/** Note a harness feature the operator used, for demo guidance. */
+	/** Note a harness feature the operator used, so its tip retires. */
 	recordFeature?: (feature: string) => void;
 	openExternalEditor: () => void;
 	/** Empty the composer; false when there is no draft to clear. */
@@ -56,7 +56,7 @@ const ACTION_FEATURES: Partial<Record<PancodeKeybinding, string>> = {
 export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindingDeps): boolean {
 	const feature = ACTION_FEATURES[id];
 	if (feature !== undefined) deps.recordFeature?.(feature);
-	// A key the operator pressed retires the demo tip that would teach it.
+	// A key the operator pressed retires the tip that would teach it.
 	deps.recordFeature?.(`key:${id}`);
 	switch (id) {
 		case "pancode.suspend":

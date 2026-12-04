@@ -1635,7 +1635,6 @@ async function checkPromptPreconditions(): Promise<void> {
 		capabilities: new Set([...tools].filter((tool) => tool !== without)),
 		sandbox: true,
 		autonomy: "default",
-		demo: true,
 		terminal: true,
 		peers: true,
 	});
