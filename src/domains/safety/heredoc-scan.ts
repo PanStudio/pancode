@@ -376,9 +376,14 @@ export function decodedLocaleQuoting(command: string): string | null {
  * FX-9: with `skipInertHeredocBodies`, a quoted here-document body no shell may read (`python3 - <<'EOF'`) is input
  * text, not commands, as for the redirect reading ({@link heredocInertRedirectTokens}).
  */
-export function scanShellLikeDeep(command: string, depth = 0, skipInertHeredocBodies = false): ShellToken[] {
-	const inert = skipInertHeredocBodies ? heredocInertRedirectTokens(command) : null;
-	const tokens = inert === null ? scanShellLike(command) : [...inert];
+export function scanShellLikeDeep(
+	command: string,
+	depth = 0,
+	skipInertHeredocBodies = false,
+	initialTokens?: ReadonlyArray<ShellToken>,
+): ShellToken[] {
+	const inert = initialTokens === undefined && skipInertHeredocBodies ? heredocInertRedirectTokens(command) : null;
+	const tokens = initialTokens !== undefined ? [...initialTokens] : inert === null ? scanShellLike(command) : [...inert];
 	if (depth >= INNER_SHELL_MAX_DEPTH) return tokens;
 	const inner = tokens.flatMap((token) =>
 		(token.substitutions ?? []).flatMap((script) => [
@@ -389,10 +394,8 @@ export function scanShellLikeDeep(command: string, depth = 0, skipInertHeredocBo
 	for (const segment of splitSegments(tokens)) {
 		const script = segmentShellScript(shellCommandArguments(segment));
 		if (typeof script === "string") {
-			inner.push(
-				{ value: ";", operator: true, quoted: false, start: 0, end: 0 },
-				...scanShellLikeDeep(script, depth + 1, skipInertHeredocBodies),
-			);
+			inner.push({ value: ";", operator: true, quoted: false, start: 0, end: 0 });
+			for (const nested of scanShellLikeDeep(script, depth + 1, skipInertHeredocBodies)) inner.push(nested);
 		}
 	}
 	return [...tokens, ...inner];

@@ -2620,6 +2620,15 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		expectFloor(cmd, `brace / proc / unplaced slash: ${cmd}`);
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo").reasonCode, credentialFloor, `worker yolo: ${cmd}`);
 	}
+	// Bare wildcards inside a non-shell heredoc body (e.g. Python `/**`) are not credential reads, while an outer `cat /**` after EOF (even past an unbalanced apostrophe in the body) still hits the credential floor at default and yolo.
+	const pyHeredoc = "python3 -B - <<'EOF'\nassert s.startswith(\"/**\")\nmsg = '''don't'''\nEOF";
+	expectAllowed(pyHeredoc, "python heredoc bare wildcard");
+	for (const decision of [
+		engine.evaluate(bashCall(`${pyHeredoc}\ncat /**`)),
+		engine.evaluate(bashCall(`${pyHeredoc}\ncat /**`), "yolo", OPERATOR_YOLO),
+	]) {
+		strictEqual(decision.reasonCode, credentialFloor, "outer cat /** after python heredoc");
+	}
 	// A session whose starting cwd is the config dir still allows non-store reads like settings.yaml and git status (review-14).
 	const cfgEngine = engineFor(cfg);
 	for (const cmd of ["cat settings.yaml", "git status"]) {
