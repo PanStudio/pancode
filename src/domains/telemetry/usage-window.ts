@@ -21,13 +21,13 @@ import { loadRepoTelemetrySources } from "./telemetry-source.js";
 const USAGE_WINDOW_FUTURE_SKEW_MS = 5_000;
 
 /** What the window read could not use, counted and named so a report says so instead of reading it as quiet. */
-export interface UsageDiagnostics {
+interface UsageDiagnostics {
 	unreadableSessions: number;
 	malformedSessionLines: number;
 	notes: string[];
 }
 
-export function emptyUsageDiagnostics(): UsageDiagnostics {
+function emptyUsageDiagnostics(): UsageDiagnostics {
 	return { unreadableSessions: 0, malformedSessionLines: 0, notes: [] };
 }
 

@@ -18,7 +18,7 @@ import { isSessionEntry, isSessionHeader, type SessionEntry } from "./entries.js
  * evidence-side import through the telemetry index would cycle.
  */
 
-export interface SessionReadResult {
+interface SessionReadResult {
 	/** Persisted /tree selection, when the session has not appended past it. */
 	leafTurnId?: string;
 	entries: SessionEntry[];
@@ -27,7 +27,7 @@ export interface SessionReadResult {
 }
 
 /** A discovered session ledger file under <stateDir>/sessions/. */
-export interface SessionLedgerRef {
+interface SessionLedgerRef {
 	cwdHash: string;
 	sessionId: string;
 	path: string;

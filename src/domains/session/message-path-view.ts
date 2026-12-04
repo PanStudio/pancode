@@ -14,7 +14,7 @@ type Wait = NonNullable<MessageRow["why"]>;
 type Slot = NonNullable<MessageRow["slot"]>;
 type Removal = NonNullable<MessageRow["reason"]>;
 
-export type MessagePathState =
+type MessagePathState =
 	| "delivered"
 	| "failed"
 	| "stopped"
@@ -28,13 +28,13 @@ export type MessagePathState =
 
 export type MessagePathTone = "ok" | "error" | "warning" | "muted" | "active";
 
-export interface CarrierFacts {
+interface CarrierFacts {
 	/** This session's calls in the order they left, counted from one. */
 	ordinal: number;
 	model: string | null;
 }
 
-export interface MessagePathView {
+interface MessagePathView {
 	id: string;
 	state: MessagePathState;
 	tone: MessagePathTone;

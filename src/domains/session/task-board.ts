@@ -68,7 +68,7 @@ export interface TaskBoardSnapshot {
 	activeRunIds: ReadonlyArray<string>;
 }
 
-export interface TaskBoardCounts {
+interface TaskBoardCounts {
 	total: number;
 	completed: number;
 	active: number;
@@ -89,7 +89,7 @@ export interface ObservedCheck {
 }
 
 /** How a completed task stands: a check backs it, nothing but its note does, or a check is failed or owed. */
-export type TaskCompletionStanding = "checked" | "claim only" | "unverified";
+type TaskCompletionStanding = "checked" | "claim only" | "unverified";
 
 /** The checks observed behind a task, for reading apart from its note. */
 export function observedTaskChecks(task: TaskBoardTask): { passed: ObservedCheck[]; failed: ObservedCheck[] } {
@@ -163,7 +163,7 @@ export interface TaskLedgerEntryFields {
 	requiredValidationEvidence: TaskLedgerValidationEvidence[];
 }
 
-export interface TaskBoardStoreDeps {
+interface TaskBoardStoreDeps {
 	/**
 	 * Current session id, or null when no session is bound. The store keys its
 	 * in-memory board on this: a resume/fork/new-session switch invalidates the

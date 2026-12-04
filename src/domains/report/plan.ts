@@ -21,6 +21,7 @@ import { type IdentitySettings, type LocalIdentity, localIdentity, type MaskKind
 import { deleteReportDraft, listReportDrafts, readReportDraft, saveReportDraft, writeReportMarkdown } from "./store.js";
 import {
 	checkLastAttempt,
+	detectTransport,
 	type ReportTransport,
 	routeFor,
 	type SendDeps,
@@ -36,12 +37,22 @@ import { REPORT_HEADINGS, REPORT_REPOSITORY, type ReportKind, type ReportSurface
 export type ReportPlanTransport = { kind: "gh"; login: string | null } | { kind: "browser" } | { kind: "file" };
 
 /** What a report host needs to name who reports and which transport a preview would use. */
-export interface ReportHostProbeDeps {
+interface ReportHostProbeDeps {
 	cwd: () => string;
 	identitySettings?: () => IdentitySettings;
 	run?: ReportCommandRunner;
 	findGh?: () => string | null;
 	browserAvailable?: (env: NodeJS.ProcessEnv) => boolean;
+}
+
+/** Shared host dependencies for dialog and text report flows. */
+export interface ReportHostDeps extends ReportHostProbeDeps {
+	stateDir: string;
+	env?: NodeJS.ProcessEnv;
+	detect?: (env: NodeJS.ProcessEnv) => Promise<ReportTransport>;
+	open?: (url: string) => boolean;
+	changelog?: string | null;
+	now?: () => Date;
 }
 
 /** The local identity, gh lookup and offline transport probes the dialog and text report hosts share. */
@@ -88,7 +99,7 @@ export interface ReportPlan {
 	rateWarning: string | null;
 }
 
-export interface PlanOptions {
+interface PlanOptions {
 	identity: LocalIdentity;
 	transport: ReportPlanTransport;
 	/** Reads the outbox for the soft rate warning when given. */
@@ -191,7 +202,7 @@ export function planReport(draft: ReportDraft, options: PlanOptions): ReportPlan
 	};
 }
 
-export interface ComposeReportInput {
+interface ComposeReportInput {
 	kind: ReportKind;
 	surface: ReportSurface;
 	title?: string;
@@ -349,7 +360,54 @@ export function relatedLine(issue: RelatedIssue): string {
 	return `#${issue.number}  ${issue.state}  ${issue.title}${fixed}`;
 }
 
-export interface ReportFlowDeps extends SendDeps {
+/** Shared transport detection for dialog and text report hosts. */
+export function detectHostReportTransport(
+	deps: Pick<ReportHostDeps, "detect">,
+	env: NodeJS.ProcessEnv,
+	gh: string | null,
+): Promise<ReportTransport> {
+	return (deps.detect ?? ((e) => detectTransport(e, { findGh: () => gh })))(env).catch(
+		(): ReportTransport => ({ kind: "file" }),
+	);
+}
+
+/** Shared `runReportSend` options and duplicate-choice dispatch for dialog and text report hosts. */
+export function hostReportSendDeps(options: {
+	deps: ReportHostDeps;
+	env: NodeJS.ProcessEnv;
+	identity: LocalIdentity;
+	transport: ReportTransport;
+	choices: { replyCheck?: boolean; duplicate?: { comment: number } | "new" };
+	includeReplyCheck: boolean;
+	onDuplicate: (verdict: RelatedVerdict, allowed: DuplicateChoice[], number: number | null) => void;
+}): ReportFlowDeps {
+	const { deps, env } = options;
+	return {
+		stateDir: deps.stateDir,
+		identity: options.identity,
+		transport: options.transport,
+		env,
+		...(options.includeReplyCheck && options.choices.replyCheck === true ? { replyCheck: true } : {}),
+		...(deps.run !== undefined ? { run: deps.run } : {}),
+		...(deps.open !== undefined ? { open: deps.open } : {}),
+		...(deps.now !== undefined ? { now: deps.now } : {}),
+		related: {
+			...(deps.changelog !== undefined ? { changelog: deps.changelog } : {}),
+			...(deps.now !== undefined ? { now: deps.now } : {}),
+		},
+		chooseDuplicate: async (verdict, choices) => {
+			const allowed = choices.map((option) => option.value);
+			const wanted = options.choices.duplicate;
+			const number = "issue" in verdict ? verdict.issue.number : null;
+			if (wanted === "new" && allowed.includes("new")) return "new";
+			if (typeof wanted === "object" && wanted.comment === number && allowed.includes("comment")) return "comment";
+			options.onDuplicate(verdict, allowed, number);
+			return "stop";
+		},
+	};
+}
+
+interface ReportFlowDeps extends SendDeps {
 	identity: LocalIdentity;
 	transport: ReportTransport;
 	related?: RelatedDeps;

@@ -593,7 +593,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		// or publishing snapshots for ignored frames such as thinking repeats (#428).
 		if (changed) scheduleFlush();
 	}
-	function onCompleted(raw: unknown, context?: TelemetryContext): void {
+	function onTerminal(kind: "run.completed" | "run.failed", raw: unknown, context?: TelemetryContext): void {
 		const payload = (raw ?? {}) as Record<string, unknown>;
 		const runId = asRunId(payload.runId);
 		if (!runId) return;
@@ -601,31 +601,8 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		const summary = runs.get(runId) ?? emptyRun(runId, now);
 		applyIdentity(summary, payload as Partial<DispatchRunIdentity>, context);
 		const alreadySettled = summary.lifecycle?.phase === "settled";
-		const event = runLifecycleEvent("run.completed", payload);
-		endRun(summary, event, undefined);
-		if (alreadySettled && event !== null && summary.lifecycle?.outcome !== event.outcome) {
-			putRun(runId, summary);
-			markChanged();
-			return;
-		}
-		summary.finishedAtMs = now;
-		summary.durationMs = num(payload.durationMs, Math.max(0, now - summary.startedAtMs));
-		applyTerminalTokens(summary, payload);
-		applyTerminalDetail(summary, payload);
-		summary.outcomeDetail = typeof payload.outcomeDetail === "string" ? payload.outcomeDetail : null;
-		putRun(runId, summary);
-		markChanged();
-	}
-	function onFailed(raw: unknown, context?: TelemetryContext): void {
-		const payload = (raw ?? {}) as Record<string, unknown>;
-		const runId = asRunId(payload.runId);
-		if (!runId) return;
-		const now = Date.now();
-		const summary = runs.get(runId) ?? emptyRun(runId, now);
-		applyIdentity(summary, payload as Partial<DispatchRunIdentity>, context);
-		const alreadySettled = summary.lifecycle?.phase === "settled";
-		const event = runLifecycleEvent("run.failed", payload);
-		endRun(summary, event, payload.reason);
+		const event = runLifecycleEvent(kind, payload);
+		endRun(summary, event, kind === "run.failed" ? payload.reason : undefined);
 		if (alreadySettled && event !== null && summary.lifecycle?.outcome !== event.outcome) {
 			putRun(runId, summary);
 			markChanged();
@@ -652,8 +629,8 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			return;
 		}
 		const ended = { runId: payload.runId, agentId: payload.agentId, outcomeDetail: payload.outcomeDetail };
-		if (payload.outcome === "succeeded") onCompleted(ended);
-		else onFailed({ ...ended, reason: payload.outcome });
+		if (payload.outcome === "succeeded") onTerminal("run.completed", ended);
+		else onTerminal("run.failed", { ...ended, reason: payload.outcome });
 	}
 
 	const unsubscribes: Array<() => void> = [
@@ -673,8 +650,8 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		}),
 		bus.subscribe("run.started", onStarted),
 		bus.subscribe("run.progressed", onProgressed),
-		bus.subscribe("run.completed", onCompleted),
-		bus.subscribe("run.failed", onFailed),
+		bus.subscribe("run.completed", (raw, context) => onTerminal("run.completed", raw, context)),
+		bus.subscribe("run.failed", (raw, context) => onTerminal("run.failed", raw, context)),
 		bus.subscribe("run.settled", onSettled),
 		bus.subscribe("run.foreign_observed", onForeignObserved),
 		bus.subscribe("run.aborted", (raw) => {

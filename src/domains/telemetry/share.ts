@@ -80,7 +80,7 @@ import {
 export type ShareProfile = Static<typeof ShareProfileSchema>;
 export type ShareScopeKind = "session" | "run" | "process";
 
-export interface ShareProfileDefinition {
+interface ShareProfileDefinition {
 	/** One line for the profile picker and the preview. */
 	summary: string;
 	tiers: ReadonlyArray<Tier>;
@@ -153,7 +153,7 @@ const InstallFileSchema = Type.Object(
 );
 
 /** Who a share comes from: the random install id it names, and the private key its anonymous ids are derived under. */
-export interface ShareSource {
+interface ShareSource {
 	installId: string;
 	anonymizationKey: string;
 }
@@ -228,7 +228,7 @@ export interface ShareSkip {
 }
 
 /** A scope offered to an interactive share: sealed scopes only, newest seal first. */
-export interface ShareCandidate {
+interface ShareCandidate {
 	kind: ShareScopeKind;
 	id: string;
 	sealedAt: string;
@@ -382,7 +382,7 @@ export function resolveShareScopes(
 // ---------------------------------------------------------------------------------------------------------------
 // Filtering and resealing
 
-export interface ShareDropped {
+interface ShareDropped {
 	/** Records of a tier the profile leaves out. */
 	tier: number;
 	/** Records of a content class the profile leaves out. */
@@ -861,7 +861,7 @@ const ShareManifestSchema = Type.Object(
 	},
 	{ additionalProperties: false },
 );
-export type ShareManifest = Static<typeof ShareManifestSchema>;
+type ShareManifest = Static<typeof ShareManifestSchema>;
 
 /** The archive members for a plan: the manifest first, then each scope's journal, bundle.json and objects. */
 function shareArchiveEntries(plan: SharePlan): ShareArchiveEntry[] {
@@ -908,14 +908,14 @@ export async function writeShare(plan: SharePlan, out: string): Promise<number> 
 	return bytes.length;
 }
 
-export interface ShareArchiveScope {
+interface ShareArchiveScope {
 	kind: ShareScopeKind;
 	id: string;
 	files: TelemetryScopeFiles;
 	verdict: SealVerdict;
 }
 
-export interface ShareArchiveCheck {
+interface ShareArchiveCheck {
 	manifest: ShareManifest | null;
 	scopes: ShareArchiveScope[];
 	/** Null when every bundle verifies and the archive is what its manifest says; else the first problem. */
@@ -1084,7 +1084,7 @@ export function verifyShareArchive(archive: Buffer): ShareArchiveCheck {
 	return check;
 }
 
-export interface ShareImport {
+interface ShareImport {
 	installId: string;
 	manifest: ShareManifest;
 	placed: Array<{ kind: ShareScopeKind; id: string; directory: string }>;

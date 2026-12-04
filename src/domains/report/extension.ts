@@ -22,7 +22,7 @@ import {
  * is away waits for the next idle, attended moment in the same session and is dropped when the session ends.
  */
 
-export interface ReportOfferWatcherDeps {
+interface ReportOfferWatcherDeps {
 	stateDir: string;
 	version: string;
 	/** The current session id, or null before the first prompt creates one. */

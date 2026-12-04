@@ -52,7 +52,7 @@ export const MCP_URL_ELICITATION_REQUIRED = -32042;
 /** Modern-era error: the server does not serve the requested revision, and names the ones it does. */
 export const MCP_UNSUPPORTED_PROTOCOL_VERSION = -32022;
 
-export type McpErrorCode = "timeout" | "closed" | "protocol" | "server" | "spawn" | "aborted" | "overload" | "auth";
+type McpErrorCode = "timeout" | "closed" | "protocol" | "server" | "spawn" | "aborted" | "overload" | "auth";
 
 /**
  * Every failure the client reports carries one of the codes above. `overload`
@@ -106,7 +106,7 @@ export type JsonRpcMessage =
 	| { kind: "notification"; message: JsonRpcNotification }
 	| { kind: "response"; message: JsonRpcResponse };
 
-export type ProtocolFrame = { kind: "message"; message: JsonRpcMessage } | { kind: "error"; error: McpError };
+type ProtocolFrame = { kind: "message"; message: JsonRpcMessage } | { kind: "error"; error: McpError };
 
 /**
  * PanCode numbers its own requests, and some servers echo the id back as a
@@ -280,7 +280,7 @@ export function encodeJsonRpcMessage(message: JsonRpcRequest | JsonRpcNotificati
 	return Buffer.from(`${JSON.stringify(message)}\n`, "utf8");
 }
 
-export interface LineFramer {
+interface LineFramer {
 	/** Accept one chunk and return every frame it completed. After an error frame the framer yields nothing more. */
 	push(chunk: Buffer): ProtocolFrame[];
 	/** Flush a final unterminated line at end of stream. */

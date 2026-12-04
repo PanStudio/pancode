@@ -14,7 +14,7 @@ import { sha256Hex } from "../../core/hash.js";
 import type { McpToolDescriptor } from "./tool-results.js";
 
 /** The fields of one served tool that its approval covers. */
-export type McpSurfaceTool = Pick<McpToolDescriptor, "name" | "inputSchema"> & {
+type McpSurfaceTool = Pick<McpToolDescriptor, "name" | "inputSchema"> & {
 	annotations?: Record<string, unknown> | null;
 	/** Accepted and left out of the digest. */
 	title?: string | null;

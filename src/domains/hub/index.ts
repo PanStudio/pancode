@@ -36,12 +36,10 @@ export {
 	type HubEgressApproval,
 	type HubEgressOutcome,
 	type HubEgressPlan,
-	type HubEgressPresetEntry,
 	type HubKeptEgressPreset,
 } from "./hub-egress.js";
 export {
 	bundledPackBehindNotice,
-	bundledPackBehindVersion,
 	type HubComponent,
 	type HubCopy,
 	type HubCopyInspection,

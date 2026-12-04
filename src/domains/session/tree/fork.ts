@@ -36,7 +36,7 @@ import { entryBelongsToPath } from "./active-path.js";
  * Used by SessionContract.fork (current session) and the /fork message
  * picker overlay. Kept out of extension.ts so the bundle wiring stays thin.
  */
-export interface ForkInput {
+interface ForkInput {
 	/** The state we are forking from. Must carry a live writer. */
 	from: SessionManagerState;
 	/** Id of the parent turn (pinned via /fork message-picker). */

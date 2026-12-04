@@ -27,7 +27,7 @@ const SAFE_ID = /^[a-zA-Z0-9_-]+$/;
 const OBJECT_FILE = /^obj_[0-9a-f]{64}\.json$/;
 
 /** O5 (#434): standard journals 90 days or 1 GiB, research content 30 days or 4 GiB, oldest first. */
-export interface PrunePolicy {
+interface PrunePolicy {
 	days: number;
 	maxBytes: number;
 	researchDays: number;
@@ -40,10 +40,10 @@ export const DEFAULT_PRUNE_POLICY: PrunePolicy = {
 	researchMaxBytes: 4 * GIB,
 };
 
-export type PruneReason = "expired" | "over-size" | "research-expired" | "research-over-size" | "unreferenced-object";
+type PruneReason = "expired" | "over-size" | "research-expired" | "research-over-size" | "unreferenced-object";
 type JournalStamp = Readonly<Record<string, string>>;
 
-export interface PruneAction {
+interface PruneAction {
 	path: string;
 	bytes: number;
 	mtimeMs: number;
@@ -55,12 +55,12 @@ export interface PruneAction {
 		| { kind: "process"; directory: string };
 }
 
-export interface PruneHold {
+interface PruneHold {
 	path: string;
 	reason: "live" | "unknown-owner" | "fork-parent" | "referenced-run" | "sealed" | "unreadable" | "symlink";
 }
 
-export interface PrunePlan {
+interface PrunePlan {
 	stateDir: string;
 	remove: PruneAction[];
 	held: PruneHold[];
@@ -472,7 +472,7 @@ export async function planTelemetryPrune(
 	return plan;
 }
 
-export interface PruneResult {
+interface PruneResult {
 	removed: PruneAction[];
 	skipped: Array<{ path: string; reason: string }>;
 }

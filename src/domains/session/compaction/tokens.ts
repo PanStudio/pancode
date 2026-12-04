@@ -28,7 +28,7 @@ import { HOST_INSERT_CUSTOM_TYPE, isHostInsertData } from "../entries.js";
 import { HANDOFF_SEED_CUSTOM_TYPE, handoffSeedContextText, isHandoffSeedData } from "../handoff.js";
 
 /** Contract future alternate estimators must satisfy. */
-export interface TokenEstimator {
+interface TokenEstimator {
 	estimateEntry(entry: SessionEntry): number;
 	calculateContextTokens(entries: ReadonlyArray<SessionEntry>, lastUsage?: Usage): number;
 }

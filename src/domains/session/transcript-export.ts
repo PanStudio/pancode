@@ -30,7 +30,7 @@ const MAX_ARGS_CHARS = 4000;
 const MAX_RESULT_CHARS = 8000;
 const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set([ToolNames.Write, ToolNames.Edit]);
 
-export type TranscriptBlock =
+type TranscriptBlock =
 	| { kind: "request"; text: string; at: string }
 	| { kind: "response"; text: string; reasoning: boolean; model: string | null }
 	/** `changed` is the file a `write` or `edit` call named, as the call named it. */
@@ -38,7 +38,7 @@ export type TranscriptBlock =
 	| { kind: "result"; name: string; text: string; failed: boolean; viaGateway: boolean }
 	| { kind: "note"; title: string; text: string };
 
-export interface TranscriptExportInput {
+interface TranscriptExportInput {
 	sessionId: string;
 	/** ISO instant, the machine-readable half of when the export ran. */
 	exportedAt: string;
@@ -227,7 +227,7 @@ export function renderTranscriptMarkdown(input: TranscriptExportInput): { text: 
 	return { text: `${lines.join("\n")}\n`, turns };
 }
 
-export interface PromptListSession {
+interface PromptListSession {
 	sessionId: string;
 	name: string | null;
 	entries: ReadonlyArray<SessionEntry>;

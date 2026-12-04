@@ -204,7 +204,7 @@ export interface McpSubmitReader {
 	readMention(serverId: string, uri: string, signal?: AbortSignal): Promise<McpSubmitAnswer>;
 }
 
-export interface SubmitExpansionOptions {
+interface SubmitExpansionOptions {
 	/** Aborts a slow attachment read; the expansion then rejects with the signal's reason. */
 	signal?: AbortSignal;
 	/** Names an attachment, by its short path, as its slow extraction starts. */

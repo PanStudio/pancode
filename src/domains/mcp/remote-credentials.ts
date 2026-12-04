@@ -62,7 +62,7 @@ export function mcpHeaderValueRefusal(value: string): string | null {
 }
 
 /** One header a remote declaration sends, and the credential it is read from. */
-export interface McpHeaderBinding {
+interface McpHeaderBinding {
 	header: string;
 	key: string;
 	origin: string;

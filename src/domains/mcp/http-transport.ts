@@ -71,7 +71,7 @@ export interface McpHttpAuthorizer {
 	insufficientScope(scopes: ReadonlyArray<string>): Promise<{ permanent: boolean }>;
 }
 
-export interface McpHttpTransportOptions {
+interface McpHttpTransportOptions {
 	/** Cap on one inbound JSON-RPC message, whether a JSON body or one SSE event. */
 	maxMessageBytes: number;
 	/** Cap on one outbound message body. */

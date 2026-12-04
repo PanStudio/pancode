@@ -22,7 +22,7 @@ export interface DecisionLedgerEntryFields {
 	decisions: DecisionRecord[];
 }
 
-export interface DecisionBoardStoreDeps {
+interface DecisionBoardStoreDeps {
 	/** Current session id, used to keep the in-memory fold scoped to one ledger. */
 	getSessionId?: () => string | null;
 	/** Active-path entries for the current session. */

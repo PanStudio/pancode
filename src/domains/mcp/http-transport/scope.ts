@@ -16,7 +16,7 @@ export const MAX_REDIRECTS = 5;
 export const ERROR_BODY_BYTES = 512;
 /** Bytes of an error status body read while looking for a JSON-RPC error; the rest is never read. */
 export const ERROR_BODY_READ_BYTES = 64 * 1024;
-export const ACCEPT = "application/json, text/event-stream";
+const ACCEPT = "application/json, text/event-stream";
 /** A connection failure before any byte reached the server; the message was not delivered and may be sent again. */
 export const UNREACHED = new Set([
 	"ECONNREFUSED",

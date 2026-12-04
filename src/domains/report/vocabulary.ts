@@ -46,7 +46,7 @@ export const REPORT_TRIGGERS = ["operator", "agent", "crash", "internal", "repea
 export type ReportTrigger = (typeof REPORT_TRIGGERS)[number];
 
 export const REPORT_OS = ["linux", "macos", "windows"] as const;
-export type ReportOs = (typeof REPORT_OS)[number];
+type ReportOs = (typeof REPORT_OS)[number];
 
 export const REPORT_INSTALL_KINDS = [
 	"source",

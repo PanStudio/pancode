@@ -75,7 +75,7 @@ export interface McpAttestedSkill extends McpRecordedSkill {
 	observedAt: string;
 }
 
-export interface McpSkillCatalog extends McpCatalogIdentity {
+interface McpSkillCatalog extends McpCatalogIdentity {
 	version: typeof MCP_SKILL_CATALOG_VERSION;
 	/** The listing stopped at PanCode's cap: the server offers more than is recorded. */
 	truncated: boolean;

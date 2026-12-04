@@ -103,7 +103,7 @@ function costGroups(view: View, base: Omit<ParsedFactRef, "metric">, keys: reado
 }
 
 /** A cost report's read options: the header's clock and the declared funding pools its economy adds fees for. */
-export type CostReadOptions = ReadOptions & EconomyFoldOptions;
+type CostReadOptions = ReadOptions & EconomyFoldOptions;
 
 const costTotal = (
 	view: View,
@@ -307,7 +307,7 @@ export function groupCostEconomy(
 }
 
 /** A token field over many runs, each run's calls its contributions (#434 §11.3). */
-export interface RunsTotal {
+interface RunsTotal {
 	/** The known part. */
 	known: number;
 	/** Contributions that left the field unknown. */

@@ -248,7 +248,7 @@ export function liveSessionsElsewhere(cwd: string): Array<{ id: string; owner: P
 }
 
 /** A workspace directory that has recorded sessions, whichever interface recorded them. */
-export interface SessionWorkspace {
+interface SessionWorkspace {
 	cwd: string;
 	sessions: number;
 	/** `endedAt`, else `createdAt`, of the most recently written session record. */
@@ -340,7 +340,7 @@ export function endAbandonedSession(cwd: string, sessionId: string, owner: Panco
 }
 
 /** One earlier recorded session in a workspace, attributed for a session-start fact. */
-export interface PriorSessionSummary {
+interface PriorSessionSummary {
 	id: string;
 	/** endedAt, else the transcript's mtime, else createdAt. */
 	lastActiveAt: string;
