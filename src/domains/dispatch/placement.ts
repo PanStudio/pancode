@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Deterministic placement: explicit node, profile pin, session choice, standing preference, then local. Registration alone never moves work. Durable leases own capacity admission. */
+/** Deterministic placement: explicit host, profile pin, session choice, standing preference, then local. Registration alone never moves work. Durable leases own capacity admission. */
 
 import type { PancodeSettings } from "../../core/config.js";
-import type { FleetNodeSettings } from "../../core/defaults.js";
+import type { FleetHostSettings } from "../../core/defaults.js";
 import type { FleetRegistry } from "../scheduling/cluster.js";
-import type { DispatchNodePlacement } from "./bundle-types.js";
+import type { DispatchHostPlacement } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
-import { sessionFleetNode } from "./fleet-placement-preference.js";
+import { sessionFleetHost } from "./fleet-placement-preference.js";
 import {
-	type FleetNodeSandbox,
-	fleetNodeSandbox,
+	type FleetHostSandbox,
+	fleetHostSandbox,
 	fleetPreflightVerdict,
 	readFleetPreflightRecords,
 } from "./fleet-preflight.js";
-import { createSshWorkerTransport, LOCAL_NODE_ID, localNodeIdentity, type WorkerTransport } from "./transport.js";
-import type { RunNodeIdentity, RunNodeReroute } from "./types.js";
+import { createSshWorkerTransport, LOCAL_HOST_ID, localHostIdentity, type WorkerTransport } from "./transport.js";
+import type { RunHostIdentity, RunHostReroute } from "./types.js";
 
 export interface FleetPlacementDeps {
 	getSettings: () => Readonly<PancodeSettings> | undefined;
@@ -23,136 +23,136 @@ export interface FleetPlacementDeps {
 	getSessionId?: (() => string | null) | undefined;
 	fleet: FleetRegistry | undefined;
 	/** Transport seam; contract tests substitute a fake ssh channel. */
-	transportForNode?: (node: FleetNodeSettings) => WorkerTransport;
+	transportForHost?: (host: FleetHostSettings) => WorkerTransport;
 	/** Preflight seam; defaults to the durable doctor store. */
 	preflightVerdict?: typeof fleetPreflightVerdict;
-	/** The placed node's recorded sandbox; defaults to the durable doctor store. */
-	nodeSandbox?: typeof fleetNodeSandbox;
+	/** The placed host's recorded sandbox; defaults to the durable doctor store. */
+	hostSandbox?: typeof fleetHostSandbox;
 }
 
 /** Side-effect-free placement used to build an immutable approval plan. */
 export interface FleetPlacementPreview {
-	node: RunNodeIdentity;
-	/** An SSH node's recorded OS sandbox, null when it has none; absent for local placement. */
-	sandbox?: FleetNodeSandbox | null;
+	host: RunHostIdentity;
+	/** An SSH host's recorded OS sandbox, null when it has none; absent for local placement. */
+	sandbox?: FleetHostSandbox | null;
 }
 
 function admissionError(reason: string): Error {
 	return new Error(`dispatch: admission denied: ${reason}`);
 }
 
-function unknownNodeError(requested: string, settings: Readonly<PancodeSettings> | undefined): Error {
+function unknownHostError(requested: string, settings: Readonly<PancodeSettings> | undefined): Error {
 	if (Object.hasOwn(settings?.fleet?.profiles ?? {}, requested)) {
 		return admissionError(
-			`unknown fleet node '${requested}'; '${requested}' is a fleet profile. ` +
-				"The dispatch node field takes 'local' or a fleet.nodes id. Select the profile connection/model in dispatch, or use --agent-profile in the CLI.",
+			`unknown fleet host '${requested}'; '${requested}' is a fleet profile. ` +
+				"The dispatch host field takes 'local' or a fleet.hosts id. Select the profile connection/model in dispatch, or use --agent-profile in the CLI.",
 		);
 	}
 	if (settings?.connections.some((entry) => entry.id === requested)) {
 		return admissionError(
-			`unknown fleet node '${requested}'; '${requested}' is a connection id. ` +
-				`The dispatch node field takes 'local' or a fleet.nodes id. Put '${requested}' in connection and omit node.`,
+			`unknown fleet host '${requested}'; '${requested}' is a connection id. ` +
+				`The dispatch host field takes 'local' or a fleet.hosts id. Put '${requested}' in connection and omit host.`,
 		);
 	}
-	return admissionError(`unknown fleet node '${requested}'`);
+	return admissionError(`unknown fleet host '${requested}'`);
 }
 
 /**
  * Fill the placement target into reroute hops the retry path left open
- * (fromNode recorded at requeue time, toNode known only at placement).
+ * (fromHost recorded at requeue time, toHost known only at placement).
  */
 function completedReroutes(
-	reroutes: ReadonlyArray<RunNodeReroute> | undefined,
-	toNode: string,
-): RunNodeReroute[] | undefined {
+	reroutes: ReadonlyArray<RunHostReroute> | undefined,
+	toHost: string,
+): RunHostReroute[] | undefined {
 	if (!reroutes || reroutes.length === 0) return undefined;
-	return reroutes.map((hop) => (hop.toNode.length === 0 ? { ...hop, toNode } : hop));
+	return reroutes.map((hop) => (hop.toHost.length === 0 ? { ...hop, toHost } : hop));
 }
 
-function requestedNodeId(
+function requestedHostId(
 	req: DispatchRequest,
 	settings: Readonly<PancodeSettings> | undefined,
 	sessionId: string | null | undefined,
 ): string | null {
-	if (req.node !== undefined && req.node.trim().length > 0) return req.node.trim();
+	if (req.host !== undefined && req.host.trim().length > 0) return req.host.trim();
 	const workers = settings?.fleet;
 	if (!workers) return null;
 	const profileName = req.workerProfile ?? workers.agentProfiles?.[req.agentId];
-	const pin = profileName ? workers.profiles?.[profileName]?.node : undefined;
+	const pin = profileName ? workers.profiles?.[profileName]?.host : undefined;
 	if (pin !== undefined && pin.trim().length > 0) return pin.trim();
-	return sessionFleetNode(req.ownerSessionId ?? sessionId) ?? workers.defaultNode ?? null;
+	return sessionFleetHost(req.ownerSessionId ?? sessionId) ?? workers.defaultHost ?? null;
 }
 
 /**
- * Resolve which node (local or a preflighted online SSH entry) a request maps to, applying `req.reroutes` node
- * exclusions identically for both preview and launch so failover never seals the failed node's sandbox or refuses
+ * Resolve which host (local or a preflighted online SSH entry) a request maps to, applying `req.reroutes` host
+ * exclusions identically for both preview and launch so failover never seals the failed host's sandbox or refuses
  * failover to local.
  */
-function selectFleetNode(
+function selectFleetHost(
 	settings: Readonly<PancodeSettings> | undefined,
 	deps: FleetPlacementDeps,
 	projectRoot: string,
 	requested: string | null,
-	excludedNodeIds: ReadonlySet<string>,
-): { config: FleetNodeSettings; sandbox: FleetNodeSandbox | null } | null {
-	const nodes = settings?.fleet?.nodes ?? [];
+	excludedHostIds: ReadonlySet<string>,
+): { config: FleetHostSettings; sandbox: FleetHostSandbox | null } | null {
+	const hosts = settings?.fleet?.hosts ?? [];
 	const fleet = deps.fleet;
 	if (requested !== null) {
-		if (requested === LOCAL_NODE_ID) return null;
-		const node = nodes.find((entry) => entry.id === requested);
-		if (!node) throw unknownNodeError(requested, settings);
-		if (fleet === undefined) throw admissionError(`fleet registry unavailable; cannot place on node '${requested}'`);
-		const snapshot = fleet.get(node.id);
+		if (requested === LOCAL_HOST_ID) return null;
+		const host = hosts.find((entry) => entry.id === requested);
+		if (!host) throw unknownHostError(requested, settings);
+		if (fleet === undefined) throw admissionError(`fleet registry unavailable; cannot place on host '${requested}'`);
+		const snapshot = fleet.get(host.id);
 		if (snapshot && snapshot.state !== "online") {
 			throw admissionError(
-				`fleet node '${node.id}' is ${snapshot.state}${snapshot.stateReason ? ` (${snapshot.stateReason})` : ""}`,
+				`fleet host '${host.id}' is ${snapshot.state}${snapshot.stateReason ? ` (${snapshot.stateReason})` : ""}`,
 			);
 		}
-		// A concurrent --record can replace the file. Admit and describe the node from the same snapshot.
+		// A concurrent --record can replace the file. Admit and describe the host from the same snapshot.
 		const records = readFleetPreflightRecords();
-		const preflight = (deps.preflightVerdict ?? fleetPreflightVerdict)(node, projectRoot, records);
-		if (!preflight.ok) throw admissionError(preflight.reason ?? `node '${node.id}' is not preflighted`);
-		return { config: node, sandbox: (deps.nodeSandbox ?? fleetNodeSandbox)(node.id, projectRoot, records) };
+		const preflight = (deps.preflightVerdict ?? fleetPreflightVerdict)(host, projectRoot, records);
+		if (!preflight.ok) throw admissionError(preflight.reason ?? `host '${host.id}' is not preflighted`);
+		return { config: host, sandbox: (deps.hostSandbox ?? fleetHostSandbox)(host.id, projectRoot, records) };
 	}
-	// A node exclusion that also excludes local has no eligible node left:
-	// fail closed rather than silently re-running on the excluded local node.
-	if (excludedNodeIds.has(LOCAL_NODE_ID)) {
-		throw admissionError(`no eligible fleet node remains after excluding ${[...excludedNodeIds].join(", ")}`);
+	// A host exclusion that also excludes local has no eligible host left:
+	// fail closed rather than silently re-running on the excluded local host.
+	if (excludedHostIds.has(LOCAL_HOST_ID)) {
+		throw admissionError(`no eligible fleet host remains after excluding ${[...excludedHostIds].join(", ")}`);
 	}
 	return null;
 }
 
 export function createFleetPlacementResolver(
 	deps: FleetPlacementDeps,
-): (req: DispatchRequest) => DispatchNodePlacement | null {
-	const transportForNode = deps.transportForNode ?? ((node: FleetNodeSettings) => createSshWorkerTransport(node));
+): (req: DispatchRequest) => DispatchHostPlacement | null {
+	const transportForHost = deps.transportForHost ?? ((host: FleetHostSettings) => createSshWorkerTransport(host));
 
-	return (req: DispatchRequest): DispatchNodePlacement | null => {
+	return (req: DispatchRequest): DispatchHostPlacement | null => {
 		const settings = deps.getSettings();
-		const nodes = settings?.fleet?.nodes ?? [];
-		// Failover retries record each failed node as a reroute `fromNode`. Those
-		// nodes are excluded from re-selection so a node-scoped failure moves to a
-		// different eligible node instead of landing back on the failed one.
-		const excludedNodeIds = new Set((req.reroutes ?? []).map((hop) => hop.fromNode).filter((id) => id.length > 0));
-		// A profile/agent-binding pin that names an excluded node is overridden by
-		// the exclusion (an explicit req.node pin is dropped by the retry path
+		const hosts = settings?.fleet?.hosts ?? [];
+		// Failover retries record each failed host as a reroute `fromHost`. Those
+		// hosts are excluded from re-selection so a host-scoped failure moves to a
+		// different eligible host instead of landing back on the failed one.
+		const excludedHostIds = new Set((req.reroutes ?? []).map((hop) => hop.fromHost).filter((id) => id.length > 0));
+		// A profile/agent-binding pin that names an excluded host is overridden by
+		// the exclusion (an explicit req.host pin is dropped by the retry path
 		// before this runs, so any surviving request is a soft pin).
-		let requested = requestedNodeId(req, settings, deps.getSessionId?.());
-		if (requested !== null && excludedNodeIds.has(requested)) requested = null;
+		let requested = requestedHostId(req, settings, deps.getSessionId?.());
+		if (requested !== null && excludedHostIds.has(requested)) requested = null;
 		// No fleet configured and nothing requested: stay on the pre-fleet
-		// local path with no node identity recorded at all.
-		if (nodes.length === 0 && requested === null && !req.reroutes?.length) return null;
+		// local path with no host identity recorded at all.
+		if (hosts.length === 0 && requested === null && !req.reroutes?.length) return null;
 
 		const projectRoot = req.taskWorktree?.root ?? req.cwd ?? process.cwd();
-		const selected = selectFleetNode(settings, deps, projectRoot, requested, excludedNodeIds);
+		const selected = selectFleetHost(settings, deps, projectRoot, requested, excludedHostIds);
 		if (selected === null) {
-			const reroutes = completedReroutes(req.reroutes, LOCAL_NODE_ID);
-			return { node: localNodeIdentity(), ...(reroutes !== undefined ? { reroutes } : {}) };
+			const reroutes = completedReroutes(req.reroutes, LOCAL_HOST_ID);
+			return { host: localHostIdentity(), ...(reroutes !== undefined ? { reroutes } : {}) };
 		}
-		const transport = transportForNode(selected.config);
+		const transport = transportForHost(selected.config);
 		const reroutes = completedReroutes(req.reroutes, selected.config.id);
 		return {
-			node: transport.node,
+			host: transport.host,
 			spawn: (spec, opts) => transport.spawn(spec, opts),
 			sandbox: selected.sandbox,
 			...(reroutes !== undefined ? { reroutes } : {}),
@@ -161,24 +161,24 @@ export function createFleetPlacementResolver(
 }
 
 /**
- * Resolve the node that the normal placement policy would choose without
+ * Resolve the host that the normal placement policy would choose without
  * acquiring capacity. The approved request is subsequently pinned to this
- * node, so a capacity/state change fails launch instead of silently drifting
- * to a different node after approval.
+ * host, so a capacity/state change fails launch instead of silently drifting
+ * to a different host after approval.
  */
 export function createFleetPlacementPreviewResolver(
 	deps: FleetPlacementDeps,
 ): (req: DispatchRequest) => FleetPlacementPreview {
 	return (req: DispatchRequest): FleetPlacementPreview => {
 		const settings = deps.getSettings();
-		const excludedNodeIds = new Set((req.reroutes ?? []).map((hop) => hop.fromNode).filter((id) => id.length > 0));
-		let requested = requestedNodeId(req, settings, deps.getSessionId?.());
-		if (requested !== null && excludedNodeIds.has(requested)) requested = null;
+		const excludedHostIds = new Set((req.reroutes ?? []).map((hop) => hop.fromHost).filter((id) => id.length > 0));
+		let requested = requestedHostId(req, settings, deps.getSessionId?.());
+		if (requested !== null && excludedHostIds.has(requested)) requested = null;
 		const projectRoot = req.taskWorktree?.root ?? req.cwd ?? process.cwd();
-		const selected = selectFleetNode(settings, deps, projectRoot, requested, excludedNodeIds);
-		if (selected === null) return { node: localNodeIdentity() };
+		const selected = selectFleetHost(settings, deps, projectRoot, requested, excludedHostIds);
+		if (selected === null) return { host: localHostIdentity() };
 		return {
-			node: { id: selected.config.id, kind: "ssh", host: selected.config.host },
+			host: { id: selected.config.id, kind: "ssh", host: selected.config.host },
 			sandbox: selected.sandbox,
 		};
 	};

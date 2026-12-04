@@ -20,7 +20,7 @@ import {
 	capacityStateLockPath,
 	countsInGlobalCap,
 	countsOnThisEndpoint,
-	countsOnThisNode,
+	countsOnThisHost,
 	describeEndpointCapacityHolders,
 	endpointCapacityRemedy,
 	readCapacityStateRepairUnsafe,
@@ -54,8 +54,8 @@ export type ReservationMemberStatus = "held" | "consumed" | "released";
 export type ReservationStatus = "active" | "released" | "rolled_back" | "expired";
 
 /**
- * A reservation holds global, per-node, and inference-endpoint concurrency
- * slots and records an advisory cost upper bound. Node and endpoint identity
+ * A reservation holds global, per-host, and inference-endpoint concurrency
+ * slots and records an advisory cost upper bound. Host and endpoint identity
  * matter only because slots bind on
  * those dimensions. Agent, connection, model, and runtime
  * identity are route identity, which the failover envelope owns
@@ -65,7 +65,7 @@ export type ReservationStatus = "active" | "released" | "rolled_back" | "expired
 export interface ReservationPlanTask {
 	memberId: string;
 	wave: number;
-	nodeId: string;
+	hostId: string;
 	endpointKey?: string;
 	costUpperBoundUsd: number;
 }
@@ -94,23 +94,23 @@ export interface DispatchReservationRecord {
 
 export interface ReservationCapacitySnapshot {
 	global: { active: number; limit: number };
-	/** `note` names what binds an automatically sized node limit, carried into its capacity refusal. */
-	nodes: Readonly<Record<string, { active: number; limit: number; note?: string }>>;
+	/** `note` names what binds an automatically sized host limit, carried into its capacity refusal. */
+	hosts: Readonly<Record<string, { active: number; limit: number; note?: string }>>;
 	endpoints: Readonly<Record<string, { active: number; limit: number; leases?: number; foregroundStreams?: number }>>;
 	budget: { currentUsd: number; ceilingUsd: number };
 }
 
 export interface ReservationAllocation {
 	globalSlots: number;
-	nodeSlots: Readonly<Record<string, number>>;
+	hostSlots: Readonly<Record<string, number>>;
 	endpointSlots: Readonly<Record<string, number>>;
 	budgetUsd: number;
 }
 
 export type ReservationPlanResult = { ok: true; allocation: ReservationAllocation } | { ok: false; reason: string };
 
-function nodeNote(node: { note?: string }): string {
-	return node.note === undefined ? "" : `: ${node.note}`;
+function hostNote(host: { note?: string }): string {
+	return host.note === undefined ? "" : `: ${host.note}`;
 }
 
 function endpointCapacityDenial(input: {
@@ -173,13 +173,13 @@ function reservationAllocation(tasks: ReadonlyArray<ReservationPlanTask>): Reser
 			(wave) => tasks.filter((task) => task.wave === wave).length,
 		),
 	);
-	const nodeSlots = peakBy(tasks.map((task) => ({ wave: task.wave, key: task.nodeId })));
+	const hostSlots = peakBy(tasks.map((task) => ({ wave: task.wave, key: task.hostId })));
 	const endpointSlots = peakBy(
 		tasks.flatMap((task) => (task.endpointKey === undefined ? [] : [{ wave: task.wave, key: task.endpointKey }])),
 	);
 	return {
 		globalSlots,
-		nodeSlots,
+		hostSlots,
 		endpointSlots,
 		budgetUsd: tasks.reduce((sum, task) => sum + task.costUpperBoundUsd, 0),
 	};
@@ -194,15 +194,15 @@ function outstandingTasks(record: DispatchReservationRecord): ReservationPlanTas
 /** Slots another plan holds against this host, by the rules `capacity-lease.ts` counts leases with. */
 function heldAllocation(record: DispatchReservationRecord): ReservationAllocation {
 	const tasks = outstandingTasks(record);
-	const onNodes = reservationAllocation(tasks.filter((task) => countsOnThisNode(record.host, task.nodeId)));
+	const onHosts = reservationAllocation(tasks.filter((task) => countsOnThisHost(record.host, task.hostId)));
 	const onEndpoints = reservationAllocation(
 		tasks.filter(
-			(task) => task.endpointKey !== undefined && countsOnThisEndpoint(record.host, task.nodeId, task.endpointKey),
+			(task) => task.endpointKey !== undefined && countsOnThisEndpoint(record.host, task.hostId, task.endpointKey),
 		),
 	);
 	return {
-		...onNodes,
-		globalSlots: countsInGlobalCap(record.host) ? onNodes.globalSlots : 0,
+		...onHosts,
+		globalSlots: countsInGlobalCap(record.host) ? onHosts.globalSlots : 0,
 		endpointSlots: onEndpoints.endpointSlots,
 	};
 }
@@ -213,7 +213,7 @@ function heldAllocation(record: DispatchReservationRecord): ReservationAllocatio
  */
 function splitReservationWaves(
 	tasks: ReadonlyArray<ReservationPlanTask>,
-	capacity: Pick<ReservationCapacitySnapshot, "global" | "nodes" | "endpoints">,
+	capacity: Pick<ReservationCapacitySnapshot, "global" | "hosts" | "endpoints">,
 	topology?: ReservationTopology,
 ): ReservationPlanTask[] {
 	if (topology === "council") return tasks.map((task) => ({ ...task }));
@@ -226,18 +226,18 @@ function splitReservationWaves(
 	const out: ReservationPlanTask[] = [];
 	let next = 0;
 	for (const wave of [...new Set(tasks.map((task) => task.wave))].sort((a, b) => a - b)) {
-		let counts = { global: 0, nodes: new Map<string, number>(), endpoints: new Map<string, number>() };
+		let counts = { global: 0, hosts: new Map<string, number>(), endpoints: new Map<string, number>() };
 		for (const task of tasks.filter((entry) => entry.wave === wave)) {
-			const nodeFull = (counts.nodes.get(task.nodeId) ?? 0) >= limitOf(capacity.nodes[task.nodeId]?.limit);
+			const hostFull = (counts.hosts.get(task.hostId) ?? 0) >= limitOf(capacity.hosts[task.hostId]?.limit);
 			const endpointFull =
 				task.endpointKey !== undefined &&
 				(counts.endpoints.get(task.endpointKey) ?? 0) >= endpointLimitOf(capacity.endpoints[task.endpointKey]);
-			if (counts.global > 0 && (counts.global >= limitOf(capacity.global.limit) || nodeFull || endpointFull)) {
+			if (counts.global > 0 && (counts.global >= limitOf(capacity.global.limit) || hostFull || endpointFull)) {
 				next += 1;
-				counts = { global: 0, nodes: new Map(), endpoints: new Map() };
+				counts = { global: 0, hosts: new Map(), endpoints: new Map() };
 			}
 			counts.global += 1;
-			counts.nodes.set(task.nodeId, (counts.nodes.get(task.nodeId) ?? 0) + 1);
+			counts.hosts.set(task.hostId, (counts.hosts.get(task.hostId) ?? 0) + 1);
 			if (task.endpointKey !== undefined)
 				counts.endpoints.set(task.endpointKey, (counts.endpoints.get(task.endpointKey) ?? 0) + 1);
 			out.push({ ...task, wave: next });
@@ -267,11 +267,11 @@ function allocateReservation(
 			reason: `global concurrency capacity exceeded (${requested.globalSlots}/${capacity.global.limit})`,
 		};
 	}
-	for (const [nodeId, slots] of Object.entries(requested.nodeSlots)) {
-		const node = capacity.nodes[nodeId];
-		if (!node || !Number.isFinite(node.limit)) continue;
-		if (slots > node.limit) {
-			return { ok: false, reason: `node '${nodeId}' capacity exceeded (${slots}/${node.limit})${nodeNote(node)}` };
+	for (const [hostId, slots] of Object.entries(requested.hostSlots)) {
+		const host = capacity.hosts[hostId];
+		if (!host || !Number.isFinite(host.limit)) continue;
+		if (slots > host.limit) {
+			return { ok: false, reason: `host '${hostId}' capacity exceeded (${slots}/${host.limit})${hostNote(host)}` };
 		}
 	}
 	for (const [endpointKey, slots] of Object.entries(requested.endpointSlots)) {
@@ -351,7 +351,7 @@ interface ReservationTransferInput {
 	ownerId: string;
 	memberId: string;
 	assignmentId: string;
-	nodeId: string;
+	hostId: string;
 	endpointKey?: string;
 	limits: CapacityLimits;
 	nowMs?: number;
@@ -368,7 +368,7 @@ function reservationTransferLease(input: ReservationTransferInput): AcquireCapac
 	const nowMs = input.nowMs ?? Date.now();
 	return {
 		assignmentId: input.assignmentId,
-		nodeId: input.nodeId,
+		hostId: input.hostId,
 		...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
 		limits: input.limits,
 		nowMs,
@@ -462,10 +462,10 @@ export function refreshOwnedReservationsUnsafe(state: CapacityStateFile, nowMs: 
 }
 
 /**
- * Move a member's held capacity to the node a retry actually resolved and
+ * Move a member's held capacity to the host a retry actually resolved and
  * record the retry's own cost estimate. Allocation rechecks capacity while
  * retaining cost as advisory accounting. Atomic under the state-file lock:
- * the old node's slot is released and the new one acquired
+ * the old host's slot is released and the new one acquired
  * in a single write, so a concurrent plan can never observe both held. Fails
  * closed with a named reason, which the caller surfaces as an admission denial
  * rather than letting the attempt escape its reservation.
@@ -473,7 +473,7 @@ export function refreshOwnedReservationsUnsafe(state: CapacityStateFile, nowMs: 
 export function rebindDispatchReservationMember(input: {
 	ownerId: string;
 	memberId: string;
-	nodeId: string;
+	hostId: string;
 	endpointKey?: string;
 	costUpperBoundUsd: number;
 	capacity: ReservationCapacitySnapshot;
@@ -494,7 +494,7 @@ export function rebindDispatchReservationMember(input: {
 			throw new Error(`dispatch: reservation member '${input.memberId}' was already released`);
 		}
 		if (
-			member.nodeId === input.nodeId &&
+			member.hostId === input.hostId &&
 			member.endpointKey === input.endpointKey &&
 			member.costUpperBoundUsd === input.costUpperBoundUsd
 		) {
@@ -526,24 +526,24 @@ export function rebindDispatchReservationMember(input: {
 			}
 		}
 
-		if (member.nodeId !== input.nodeId) {
-			const node = input.capacity.nodes[input.nodeId];
-			if (node !== undefined && Number.isFinite(node.limit)) {
+		if (member.hostId !== input.hostId) {
+			const host = input.capacity.hosts[input.hostId];
+			if (host !== undefined && Number.isFinite(host.limit)) {
 				// Siblings inside this same reservation still hold their own slots.
 				const siblingSlots = record.members.filter(
-					(entry) => entry !== member && entry.status !== "released" && entry.nodeId === input.nodeId,
+					(entry) => entry !== member && entry.status !== "released" && entry.hostId === input.hostId,
 				).length;
-				const otherHeld = others.reduce((sum, entry) => sum + (heldAllocation(entry).nodeSlots[input.nodeId] ?? 0), 0);
-				const used = node.active + otherHeld + siblingSlots;
-				if (used + 1 > node.limit) {
+				const otherHeld = others.reduce((sum, entry) => sum + (heldAllocation(entry).hostSlots[input.hostId] ?? 0), 0);
+				const used = host.active + otherHeld + siblingSlots;
+				if (used + 1 > host.limit) {
 					throw new Error(
-						`dispatch: reservation rebind denied: node '${input.nodeId}' capacity exceeded (${used + 1}/${node.limit})${nodeNote(node)}`,
+						`dispatch: reservation rebind denied: host '${input.hostId}' capacity exceeded (${used + 1}/${host.limit})${hostNote(host)}`,
 					);
 				}
 			}
 		}
 
-		member.nodeId = input.nodeId;
+		member.hostId = input.hostId;
 		if (input.endpointKey === undefined) delete member.endpointKey;
 		else member.endpointKey = input.endpointKey;
 		member.costUpperBoundUsd = Math.max(0, input.costUpperBoundUsd);
@@ -658,7 +658,7 @@ function expireRecords(
 		// On a shared state dir a local pid probe would inspect the wrong process, so neither it nor the
 		// startup sweep may judge another host's plan; only its expiry past the skew tolerance does. The owner
 		// pushes the expiry out as it consumes members and on every heartbeat of a running member's lease, so only
-		// a lost node's plan lapses.
+		// a lost host's plan lapses.
 		if (alive === null) {
 			if (!leaseLapsed(record.expiresAt, nowMs, true)) continue;
 		} else if (

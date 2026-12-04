@@ -15,7 +15,7 @@ import {
 	hostCommitIdents,
 	LEFT_UNCOMMITTED_LIST_LIMIT,
 } from "../../tools/worktree-commit.js";
-import type { SshNodeEndpoint } from "./transport.js";
+import type { SshHostEndpoint } from "./transport.js";
 import { buildSshArgs } from "./transport.js";
 
 /**
@@ -72,11 +72,11 @@ try {
 `;
 
 export interface FleetChangeReturn {
-	node: SshNodeEndpoint;
+	host: SshHostEndpoint;
 	worktree: TaskWorktree;
 }
 
-/** What the remote commit produced: the commit to import and the untracked files it left on the node. */
+/** What the remote commit produced: the commit to import and the untracked files it left on the host. */
 export interface FleetChangeImport {
 	commit: string;
 	/** Stamp of the untracked files beside the commit; cleanup refuses once it no longer holds. */
@@ -122,7 +122,7 @@ interface RemoteResponse {
 }
 
 async function remote(input: FleetChangeReturn, request: RemoteRequest): Promise<RemoteResponse> {
-	const result = await runCommandVector("ssh", buildSshArgs(input.node, `node -e ${shellQuote(REMOTE_OPERATION)}`), {
+	const result = await runCommandVector("ssh", buildSshArgs(input.host, `node -e ${shellQuote(REMOTE_OPERATION)}`), {
 		input: JSON.stringify({ ...request, worktree: input.worktree }),
 		timeoutMs: 60_000,
 		maxOutputBytes: 128_000,
@@ -167,10 +167,10 @@ async function remoteCommit(
 }
 
 export async function prepareFleetChangeReturn(
-	node: SshNodeEndpoint,
+	host: SshHostEndpoint,
 	worktree: TaskWorktree,
 ): Promise<FleetChangeReturn> {
-	const input = { node, worktree };
+	const input = { host, worktree };
 	await remote(input, { op: "prepare" });
 	return input;
 }
@@ -197,12 +197,12 @@ export async function importFleetChanges(
 	writeRoots: ReadonlyArray<string>,
 	protectedPaths: ReadonlyArray<string>,
 ): Promise<FleetChangeImport> {
-	const { node, worktree: w } = input;
+	const { host, worktree: w } = input;
 	const imported = await remoteCommit(input, authoredPaths);
 	const { commit } = imported;
 	// Drops the host, `--` and the empty command: git supplies its own host and remote command to GIT_SSH_COMMAND.
-	const sshOptions = buildSshArgs(node, "").slice(0, -3);
-	const endpoint = `${node.user ? `${node.user}@` : ""}${node.host.includes(":") ? `[${node.host}]` : node.host}:${w.root}`;
+	const sshOptions = buildSshArgs(host, "").slice(0, -3);
+	const endpoint = `${host.user ? `${host.user}@` : ""}${host.host.includes(":") ? `[${host.host}]` : host.host}:${w.root}`;
 	const fetchedRef = `refs/pancode/remote/${w.runId}`;
 	await git(
 		w.root,
