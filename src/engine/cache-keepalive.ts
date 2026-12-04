@@ -66,7 +66,7 @@ const COPILOT_CACHE_MS = 300_000;
 /** A USD refresh is worth sending only when it is expected to save at least this much. */
 export const CACHE_KEEPALIVE_MIN_SAVINGS_USD = 0.05;
 /** A Copilot refresh is worth sending only when it is expected to save at least 1.25 AI credits (~$0.05 at $0.04/credit). */
-export const CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU = 1_250_000_000;
+const CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU = 1_250_000_000;
 
 function route(ttlMs: number | undefined, outputTokens: number): CacheKeepaliveRoute {
 	const delayMs = ttlMs === undefined ? undefined : getCacheWarmingDelayMs(ttlMs);
@@ -126,6 +126,10 @@ export function cacheKeepaliveRoute(request: CacheKeepaliveRequest): CacheKeepal
 			if ((model as Model<"openai-responses">).compat?.supportsMaxOutputTokens === false)
 				return { ok: false, reason: "output-uncapped" };
 			return route(lifetime, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS);
+		case "copilot-sdk":
+			// Copilot clone-and-resume replays drop reasoning on Gemini and reject a 1-token cap beside
+			// reasoning effort on Claude; lifetimeMs still reports the 5-minute TTL for idle telemetry.
+			return { ok: false, reason: "output-uncapped" };
 		default:
 			return route(lifetime, 1);
 	}

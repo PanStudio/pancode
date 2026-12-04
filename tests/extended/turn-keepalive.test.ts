@@ -9,11 +9,11 @@ import type { PendingTelemetry } from "../../src/core/telemetry/producer.js";
 import { registerTelemetrySink } from "../../src/core/telemetry/producer.js";
 import openaiCodex from "../../src/domains/providers/runtimes/cloud/openai-codex.js";
 import {
-	CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU,
 	type CacheKeepaliveReply,
 	type CacheKeepaliveRequest,
 	cacheKeepaliveOptions,
 	cacheKeepaliveRoute,
+	cacheLifetimeMs,
 	replayCacheKeepalive,
 } from "../../src/engine/cache-keepalive.js";
 import type { EngineModel } from "../../src/engine/types.js";
@@ -293,89 +293,12 @@ const copilotModel = (
 		},
 	} as Partial<EngineModel>);
 
-function copilotReply(cacheRead: number, nanoAiu: number, premiumRequests: number): CacheKeepaliveReply {
-	const message = reply(0, cacheRead);
-	const usage = { ...message.usage, reportedFields: ["input", "output", "cacheRead", "cacheWrite"] };
-	return { ...message, usage, copilotBilling: { premiumRequests, nanoAiu, modelCalls: 1 } };
-}
-
-test("the Copilot nAIU gate admits and refuses on the 1.25e9 nAIU threshold without USD budget checks", async () => {
+test("copilot-sdk keepalive is refused while preserving its 5-minute cache lifetime telemetry", async () => {
 	const haiku = copilotModel("claude-haiku-5.5", [10, 50, 1, 12.5, 100_000]);
-	strictEqual(CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU, 1_250_000_000);
-	deepStrictEqual(cacheKeepaliveRoute(request(haiku)), { ok: true, ttlMs: 300_000, delayMs: 270_000, outputTokens: 1 });
-
-	const runWithPrompt = async (promptTokens: number) => {
-		const records: PendingTelemetry[] = [];
-		const unregister = registerTelemetrySink("copilot-ka", { enqueue: (record) => records.push(record) > 0 });
-		let budgetChecked = false;
-		const run = harness(
-			{
-				canSpend: () => {
-					budgetChecked = true;
-					return false;
-				},
-				callJournal: () => ({
-					origin: { id: "copilot-ka", cwdHash: "fixture" },
-					acquire: async () => ({
-						context: { sessionId: "copilot-ka", agent: { role: "prewarm", id: "copilot-ka" } },
-						journaled: true,
-						release: async () => {},
-					}),
-					role: "prewarm",
-					connectionId: "copilot",
-					runtimeId: "copilot-sdk",
-					pricedBy: "none",
-				}),
-				replay: async () => copilotReply(promptTokens, promptTokens * 1_000 + 50_000, 0),
-			},
-			"none",
-		);
-		try {
-			await run.follow(haiku, reply(promptTokens, 0));
-			await run.advance();
-			return { ...run, budgetChecked, records };
-		} finally {
-			unregister();
-		}
-	};
-
-	const small = await runWithPrompt(20_000);
-	deepStrictEqual(
-		[small.refreshes.length, small.keepalive.stopReason(), small.budgetChecked],
-		[0, "below-threshold", false],
-	);
-
-	const large = await runWithPrompt(120_000);
-	deepStrictEqual(
-		[large.refreshes.length, large.keepalive.stopReason(), large.budgetChecked, large.refreshes[0]?.economics.unit],
-		[1, null, false, "nano-aiu"],
-	);
-	ok((large.refreshes[0]?.economics.expectedSavings ?? 0) >= CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU);
-	const settled = large.records.find((record) => record.kind === "call.settled");
-	strictEqual(
-		settled?.kind === "call.settled" && settled.data.billing?.nanoAiu.kind === "measured"
-			? settled.data.billing.nanoAiu.value
-			: null,
-		120_050_000,
-	);
-});
-
-test("Copilot keepalive accumulates spend in nAIU from the billing echo and fails closed on premium billing", async () => {
-	const opus = copilotModel("claude-opus-5.5", [400, 2000, 20, 500, 200_000]);
-
-	const acc = harness({ replay: async () => copilotReply(20_000, 4_000_000_000, 0) }, "none");
-	await acc.follow(opus, reply(20_000, 0));
-	while ((await acc.advance()) !== null) {}
-	deepStrictEqual(
-		acc.refreshes.map((r) => r.economics.spent),
-		[0, 4_000_000_000],
-	);
-	strictEqual(acc.keepalive.stopReason(), "below-threshold");
-
-	const billed = harness({ replay: async () => copilotReply(20_000, 402_000_000, 1) }, "none");
-	await billed.follow(opus, reply(20_000, 0));
-	await billed.advance();
-	deepStrictEqual([billed.refreshes.length, billed.keepalive.stopReason()], [1, "disabled"]);
-	await billed.follow(opus, reply(20_000, 0));
-	deepStrictEqual([await billed.advance(), billed.keepalive.stopReason()], [null, "disabled"]);
+	strictEqual(cacheLifetimeMs(haiku, undefined), 300_000);
+	deepStrictEqual(cacheKeepaliveRoute(request(haiku)), { ok: false, reason: "output-uncapped" });
+	const run = harness({}, "none");
+	await run.follow(haiku, reply(120_000, 0));
+	strictEqual(await run.advance(), null);
+	deepStrictEqual([run.refreshes.length, run.keepalive.stopReason()], [0, "output-uncapped"]);
 });
