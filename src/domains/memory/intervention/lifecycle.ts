@@ -159,6 +159,7 @@ export function reset(scope: InterventionScope): void {
 	scope.generationController.abort();
 	scope.generationController = new AbortController();
 	deps.bank.clear();
+	scope.telemetryBankSnapshot = deps.bank.snapshot();
 	scope.pending.clear();
 	scope.turnLog.length = 0;
 	scope.succeededCommands.clear();
@@ -175,5 +176,4 @@ export function reset(scope: InterventionScope): void {
 	scope.durableWatch.clear();
 	scope.deliveredLessons.clear();
 	resetScopeFields(scope);
-	scope.telemetryBankSnapshot = deps.bank.snapshot();
 }

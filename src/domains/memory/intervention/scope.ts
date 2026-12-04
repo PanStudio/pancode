@@ -94,11 +94,9 @@ export interface PendingOffer {
 	missedSubmissions: number;
 }
 
-/** Mutable scalar fields reset to their initial values when a session scope resets. */
+/** Mutable scalar fields reset to their initial values after abort/clear when a session scope resets. */
 interface ResettableScopeFields {
 	stepContext: TelemetryContext | undefined;
-	commitState: MemoryCommitState | null;
-	commitScope: MemoryCommitScope | null;
 	observedSessionId: string | undefined;
 	/** Evidence arms (fix pairs, verified declared `done`s) since the last side lesson pass, and in the whole scope. */
 	armsSinceLessonPass: number;
@@ -155,11 +153,6 @@ interface ResettableScopeFields {
 	contextLostAt: string | null;
 	// Approved lessons are looked up once per session scope, at its first workspace change.
 	durableLessonsChecked: boolean;
-	/**
-	 * Whether this session's `# Memory` section (or a `# Memory update` it was sent) already carries a lesson, as the
-	 * host last reported it with the turn's task. No reminder repeats a fact the section carries (DESIGN 4.4).
-	 */
-	sectionCarries: (id: string) => boolean;
 }
 
 /** The shared mutable state of one memory intervention registration. */
@@ -167,12 +160,19 @@ export interface InterventionScope extends ResettableScopeFields {
 	readonly deps: MemoryInterventionDeps;
 	generation: number;
 	offerSequence: number;
+	commitState: MemoryCommitState | null;
+	commitScope: MemoryCommitScope | null;
 	commitBridgeEnabled: boolean;
 	generationController: AbortController;
 	disposed: boolean;
 	/** The current after_tool evaluation delivered approved lessons, so its firing names that match (C-32). */
 	lessonDelivered: boolean;
 	telemetryBankSnapshot: TaskMemorySnapshot;
+	/**
+	 * Whether this session's `# Memory` section (or a `# Memory update` it was sent) already carries a lesson, as the
+	 * host last reported it with the turn's task. No reminder repeats a fact the section carries (DESIGN 4.4).
+	 */
+	sectionCarries: (id: string) => boolean;
 	readonly pending: Map<string, PendingToolStep>;
 	readonly trajectory: TrajectoryStep[];
 	readonly failures: Map<string, FailedAttempt>;
@@ -222,8 +222,6 @@ export interface InterventionScope extends ResettableScopeFields {
 function resettableScopeFields(): ResettableScopeFields {
 	return {
 		stepContext: undefined,
-		commitState: null,
-		commitScope: null,
 		observedSessionId: undefined,
 		armsSinceLessonPass: 0,
 		armsInScope: 0,
@@ -256,7 +254,6 @@ function resettableScopeFields(): ResettableScopeFields {
 		consecutiveLlmTimeouts: 0,
 		contextLostAt: null,
 		durableLessonsChecked: false,
-		sectionCarries: () => false,
 	};
 }
 
@@ -265,11 +262,14 @@ export function createInterventionScope(deps: MemoryInterventionDeps): Intervent
 		deps,
 		generation: 0,
 		offerSequence: 0,
+		commitState: null,
+		commitScope: null,
 		commitBridgeEnabled: false,
 		generationController: new AbortController(),
 		disposed: false,
 		lessonDelivered: false,
 		telemetryBankSnapshot: deps.bank.snapshot(),
+		sectionCarries: () => false,
 		pending: new Map(),
 		trajectory: [],
 		failures: new Map(),
