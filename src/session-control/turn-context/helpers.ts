@@ -13,11 +13,12 @@ import type { AgentRuntime } from "../turn-state.js";
 export const memoryOrigin = (runtime: AgentRuntime): string =>
 	JSON.stringify([process.cwd(), runtime.connectionId, runtime.runtimeId, runtime.wireModelId]);
 
-// #423: prefix-byte and reasoning changes can cool every tier. Residency,
-// dispatch traffic, and compaction retain the local-native disturbance gate.
+// #423: prefix-byte, reasoning, and committed compaction changes can cool every
+// tier. Residency and dispatch traffic retain the local-native disturbance gate.
 export const TIER_INDEPENDENT_COLD_REASONS: ReadonlySet<ExpectedColdReason> = new Set([
 	"working_set_evict",
 	"observation_aging",
+	"compaction",
 	"thinking_change",
 	"model_changed",
 	"input_changed",

@@ -356,6 +356,11 @@ test("the receipt verifier reports each attempt kind and reconciles fold decisio
 	const last = calls.at(-1);
 	ok(last, "the post-checkpoint attempt settled");
 	ok(last.cache.receipt?.records.includes(checkpoint.turnId), "the post-checkpoint attempt's view names the record");
+	deepStrictEqual(
+		[last.cache.expectedColdReasons, last.cache.firstDivergentSection],
+		[["compaction"], { kind: "measured", value: "messages", source: "local-count" }],
+		"a summary fold attributes the next call's break to compaction",
+	);
 	const statuses = (input: Partial<Parameters<typeof verifyAttemptReceipts>[0]>) =>
 		verifyAttemptReceipts({ entries, records, ...input }).attempts.map((verdict) =>
 			verdict.reason ? `${verdict.status} (${verdict.reason})` : verdict.status,

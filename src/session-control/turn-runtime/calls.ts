@@ -52,6 +52,7 @@ export type CallTelemetry = ReturnType<typeof createCallTelemetry>;
 
 export function createCallTelemetry(scope: AgentBuildScope) {
 	const { deps, state, context, middlewareToolChoice } = scope.rt;
+	let lastAttemptGeneration = 0;
 
 	/**
 	 * Cache physics against the previous request on the same key. Every attempt the provider saw advances the
@@ -75,14 +76,17 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 				...(recovery === "cooldown_reset" ? ["transport_reset" as const] : []),
 			]),
 		];
-		if (!sent) scope.rt.carriedColdReasons = [...new Set([...scope.rt.carriedColdReasons, ...reasons])];
-		if (recovery === "auth_reset")
-			scope.rt.carriedColdReasons = [...new Set([...scope.rt.carriedColdReasons, "transport_reset" as const])];
 		const generation = context.cacheGeneration?.() ?? 0;
 		if (generation !== scope.rt.cacheBaselineGeneration) {
 			scope.rt.cacheBaselines.clear();
+			scope.rt.carriedColdReasons = [];
 			scope.rt.cacheBaselineGeneration = generation;
 		}
+		lastAttemptGeneration = request?.generation ?? generation;
+		const sameGeneration = request === undefined || request.generation === generation;
+		if (sameGeneration && !sent) scope.rt.carriedColdReasons = [...new Set([...scope.rt.carriedColdReasons, ...reasons])];
+		if (sameGeneration && recovery === "auth_reset")
+			scope.rt.carriedColdReasons = [...new Set([...scope.rt.carriedColdReasons, "transport_reset" as const])];
 		const resolution = scope.localRuntime.runtimeResolution;
 		const key = JSON.stringify([
 			scope.localRuntime.connectionId,
@@ -160,7 +164,11 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		settlement: ReturnType<typeof callSettlementFromMessage>,
 		facts: CallSettled | undefined,
 	): void => {
-		if (facts?.disposition === "never_sent" && settlement.disposition !== "never_sent")
+		if (
+			facts?.disposition === "never_sent" &&
+			settlement.disposition !== "never_sent" &&
+			lastAttemptGeneration === (context.cacheGeneration?.() ?? 0)
+		)
 			scope.rt.carriedColdReasons = [
 				...new Set([...scope.rt.carriedColdReasons, ...settlement.cache.expectedColdReasons]),
 			];

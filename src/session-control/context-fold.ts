@@ -677,7 +677,10 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		const { agentRuntime, kind, before, threshold, pendingUserText, tokensBefore, trigger } = input;
 		if (!ledgerHoldsCheckpoint(deps.readSessionEntries?.() ?? [], input.checkpointId))
 			throw new Error(`checkpoint ${input.checkpointId} is not on the session ledger; nothing was published`);
-		if (kind === "summary") port.resetCacheCallBaseline();
+		if (kind === "summary") {
+			port.resetCacheCallBaseline();
+			port.noteColdReason("compaction");
+		}
 		// Durable before the rebuild, so render places what no attempt has carried yet after the checkpoint.
 		deps.hostInserts?.reissueUnsent();
 		refreshAgentMessagesFromSession(agentRuntime);

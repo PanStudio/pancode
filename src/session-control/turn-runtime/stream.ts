@@ -174,6 +174,12 @@ export function createTranscriptStream(
 				};
 				const sent = finalizeAttempt(request, state.synthesisToolLock, middlewareChoice);
 				if (attempt) {
+					const generation = context.cacheGeneration?.() ?? 0;
+					if (generation !== scope.rt.cacheBaselineGeneration) {
+						scope.rt.cacheBaselines.clear();
+						scope.rt.carriedColdReasons = [];
+						scope.rt.cacheBaselineGeneration = generation;
+					}
 					const fallback = providerFallbackOf(request.options);
 					scope.attemptRequest = {
 						// A portable fallback wrote its record after admission; the request renders through it.
@@ -187,6 +193,7 @@ export function createTranscriptStream(
 						context: sent,
 						compiled: context.compiledSessionPrompt?.() ?? null,
 						coldReasons: [...new Set([...scope.rt.carriedColdReasons, ...(context.takeCallColdReasons?.() ?? [])])],
+						generation,
 					};
 					scope.rt.carriedColdReasons = [];
 					// Research capture: the prefix exactly as this attempt sends it, hashed (#423, #434).
