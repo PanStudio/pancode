@@ -147,6 +147,7 @@ export function onCopilotRuntimeGone(listener: (client: CopilotClient, reason: s
 function invalidate(client: CopilotClient, reason: string): void {
 	if (shared?.client !== client) return;
 	shared = null;
+	billingByModel.clear();
 	for (const listener of runtimeGoneListeners) listener(client, reason);
 	void client.forceStop().catch(() => {});
 }
@@ -405,7 +406,7 @@ export interface CopilotListingBilling {
 	discountPercent?: number;
 	promo?: CopilotListingPromo;
 	tokenPrices?: CopilotListingTokenPrices;
-	/** Unit of `tokenPrices` from `models.listTokenPriceUnits`; omitted means `ai_credits` (1e9 nAIU per credit). */
+	/** Unit of `tokenPrices` from `models.listTokenPriceUnits`; omit when the runtime did not state it. */
 	priceUnit?: "ai_credits" | "nano_aiu";
 }
 
@@ -619,9 +620,11 @@ async function listHeld(): Promise<CopilotModelRow[]> {
 			if (row.billing !== undefined && priceUnit !== undefined) row.billing = { ...row.billing, priceUnit };
 			return row;
 		});
-	billingByModel.clear();
-	for (const row of rows) {
-		if (row.billing !== undefined) billingByModel.set(row.id, row.billing);
+	if (heldCopilotClient() === client) {
+		billingByModel.clear();
+		for (const row of rows) {
+			if (row.billing?.priceUnit !== undefined) billingByModel.set(row.id, row.billing);
+		}
 	}
 	return rows;
 }

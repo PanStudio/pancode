@@ -190,18 +190,27 @@ function copilotNanoAiuRates(
 		cachedCopilotModelBilling(model.id);
 	const prices = billing?.tokenPrices;
 	const batch = prices?.batchSize;
-	if (billing === undefined || prices === undefined || batch === undefined || !Number.isFinite(batch) || batch <= 0)
+	const unit = billing?.priceUnit;
+	if (
+		!billing ||
+		(unit !== "ai_credits" && unit !== "nano_aiu") ||
+		prices === undefined ||
+		batch === undefined ||
+		!Number.isFinite(batch) ||
+		batch <= 0
+	)
 		return null;
 	// Live billing (2026-12-03, claude-haiku-5.5): prompts within default `maxPromptTokens` bill at the default tier
 	// even on a `long_context` connection; `longContext` rates apply only above that cutoff.
-	const useLong =
-		copilotContextTierFor(model) === "long_context" &&
-		prices.longContext !== undefined &&
-		prices.maxPromptTokens !== undefined &&
-		promptTokens > prices.maxPromptTokens;
-	const tier = useLong ? prices.longContext : prices;
-	if (tier === undefined) return null;
-	const unitScale = billing.priceUnit === "nano_aiu" ? 1 : 1e9;
+	let tier = prices.longContext;
+	if (copilotContextTierFor(model) === "long_context" && tier !== undefined) {
+		const cutoff = prices.maxPromptTokens ?? prices.contextMax;
+		if (cutoff === undefined || !Number.isFinite(cutoff) || cutoff <= 0) return null;
+		if (promptTokens <= cutoff) tier = prices;
+	} else {
+		tier = prices;
+	}
+	const unitScale = unit === "nano_aiu" ? 1 : 1e9;
 	const factor = (unitScale * copilotDiscountFactor(billing, Date.now())) / batch;
 	const rate = (price: number | undefined): number | null =>
 		price !== undefined && Number.isFinite(price) && price >= 0 ? price * factor : null;

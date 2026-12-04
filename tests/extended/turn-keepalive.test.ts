@@ -282,6 +282,7 @@ test("the Copilot nAIU gate admits and refuses on the 1.25e9 nAIU threshold with
 		id: "claude-haiku-5.5",
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		copilotListingBilling: {
+			priceUnit: "ai_credits",
 			tokenPrices: {
 				inputPrice: 10,
 				outputPrice: 50,
@@ -385,6 +386,7 @@ test("Copilot keepalive accumulates spend in nAIU from the billing echo and fail
 		id: "claude-opus-5.5",
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		copilotListingBilling: {
+			priceUnit: "ai_credits",
 			tokenPrices: {
 				inputPrice: 400,
 				outputPrice: 2000,
