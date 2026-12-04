@@ -300,7 +300,9 @@ function renderLoopOnlyRow(loops: readonly JobRecord[], width: number, now: numb
 		parts.push(theme.fg("counter", when));
 	}
 	if (loops.length > 1) parts.push(theme.fg("metadata", `+${loops.length - 1} loops`));
-	return truncateToWidth(parts.join(sep), Math.max(1, width), GLYPH.ellipsis, false);
+	// The status line and key row under it start one cell in; flush left, the row read as stray output.
+	const pad = width >= 4 ? " " : "";
+	return `${pad}${truncateToWidth(parts.join(sep), Math.max(1, width - pad.length), GLYPH.ellipsis, false)}`;
 }
 
 /** `Fleet ─── ● 2 running [· Loop 3/10 ▰▰▰▱▱▱ 42s] · Alt+W detail ─` (no keycap brackets). */
