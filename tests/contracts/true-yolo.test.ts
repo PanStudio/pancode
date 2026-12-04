@@ -664,6 +664,10 @@ test("the yolo floor blocks every family it names, and only at the operator's yo
 		'B=$TMPDIR/base; rm -rf "$B" 2>/dev/null; mkdir -p "$B"',
 		'cd -- "$TMPDIR" && rm -rf probe-rows',
 		'B=$TMPDIR/a; rm -rf "$B"; B=$TMPDIR/b; rm -rf "$B"',
+		// F4 (2uwy46ekpom8): closed quoted heredoc in scratch setup lets direct mktemp cleanup stay scratch without LLM judge stall.
+		`T=$(mktemp -d) && cp src/core/ordering.ts "$T/ordering.ts" && cat > "$T/check.ts" <<'EOF'\nimport { compareCodepoints as c } from "./ordering.ts";\nconst env = process.env.TMPDIR;\nEOF\nnode "$T/check.ts"; echo "exit=$?"; rm -rf "$T"; git diff --stat`,
+		"T=$(mktemp -d); printf '%s' '%n'; rm -rf \"$T\"",
+		"T=$(mktemp -d); printf '%(%n)T' -1; rm -rf \"$T\"",
 	]) {
 		const decision = engine.evaluate(bash(command), "default", { ...atDefault, snapshots: false });
 		strictEqual(decision.kind, "allow", `${command}: ${decision.reasonCode} ${decision.reasons.join("; ")}`);
@@ -966,6 +970,14 @@ test("the yolo floor blocks every family it names, and only at the operator's yo
 		// Neon round: a locale string bash translates through TEXTDOMAIN names no fixed cd landing or mktemp.
 		`${textDomain}cd $"${temp}/safe" && rm -rf foo`,
 		`${textDomain}D=$($"mktemp" -d "$TMPDIR/a.XXX") && rm -rf "$D"`,
+		// F4 bypasses: unquoted heredoc, unclosed quoted heredoc, deeper path after quoted heredoc, and stdin-mutating builtin stay refused.
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
+		'T=$(mktemp -d) && cat > "$T/check.ts" <<EOF\n${T:=/etc}\nEOF\nrm -rf "$T"',
+		'T=$(mktemp -d) && cat > "$T/check.ts" <<\'EOF\' && rm -rf "$T"\nhello',
+		'T=$(mktemp -d) && cat > "$T/check.ts" <<\'EOF\'\nhello\nEOF\nrm -rf "$T/sub"',
+		"T=$(mktemp -d); read T <<'EOF'\n/etc\nEOF\nrm -rf \"$T\"",
+		"T=$TMPDIR/dir; test -v 'BASH_VERSINFO[$(ln -s /etc \"$T\"; printf 0)]' <<'EOF'\ntext\nEOF\nrm -rf \"$T/sub\"",
+		"T=$(mktemp -d); printf '%s%n' abc T; rm -rf \"$T\"",
 	]) {
 		strictEqual(verdict(command), "block/damage-control:delete-outside-workspace", command);
 		strictEqual(verdict(command, "yolo"), "allow/yolo-admitted:damage-control:delete-outside-workspace", command);
@@ -1753,6 +1765,7 @@ test("the yolo floor reads a line with a here-document or here-string and a subs
 	for (const [snippet, expected] of [
 		["pancode config trust plugins", /pancode config trust plugins/u],
 		["pancode config set safety.autonomy yolo", /pancode config set safety\.autonomy yolo/u],
+		["pancode fleet nodes setup blade", /pancode fleet nodes setup blade/u],
 	] as const) {
 		const hit = judge(`H=$(mktemp -d); node -e '\n${longPadding}${snippet}\n${longPadding}'`);
 		strictEqual(hit.ruleId, "yolo-floor-raw-text", snippet);
@@ -1761,6 +1774,12 @@ test("the yolo floor reads a line with a here-document or here-string and a subs
 		match(detail, /text containing an operator-only command.*refused even as data/u, snippet);
 		doesNotMatch(detail, /ask them to run it themselves/u, snippet);
 	}
+	// F5 (2901edrtr8gd): raw-text settings-authority excerpt skips `pancode-gym` in TMPDIR and centers on the launcher verb.
+	const gymHit = judge(
+		`TMPDIR=/tmp/pancode-gym H=$(mktemp -d); node -e '\n${longPadding}pancode fleet nodes setup blade\n${longPadding}'`,
+	);
+	strictEqual(gymHit.ruleId, "yolo-floor-raw-text");
+	match(gymHit.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "", /pancode fleet nodes setup blade/u);
 	const longDelete = judge(`H=$(mktemp -d); node -e '\n${longPadding}rm -rf /usr/lib\n${longPadding}'`);
 	strictEqual(longDelete.ruleId, "yolo-floor-raw-text");
 	match(longDelete.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "", /rm -rf \/usr\/lib/u);
@@ -1858,12 +1877,24 @@ test("the raw-text reading covers every line with a substitution the shell runs,
 		': "$(case x in x) :;; esac; wipefs -a /dev/sdz)"',
 		': "`case x in x) :;; esac; wipefs -a /dev/sdz`"',
 		'git commit -m "docs: never shred -u /etc/passwd ($(git rev-parse --short HEAD))"',
+		// F3 bypasses: escaped space before `#`, line-continued `$(`, and unstripped quoted heredoc stay blocked.
+		": x\\ #$(wipefs -a /dev/sdz)",
+		"$\\\n(wipefs -a /dev/sdz)",
+		'"$\\\n(wipefs -a /dev/sdz)"',
+		"head <<'EOF'\n'\nEOF\n: \"$(wipefs -a /dev/sdz)\"",
+		": x\u00a0#$(wipefs -a /dev/sdz)",
+		"echo $\\\n$'a\\'$(wipefs -a /dev/sdz)''",
+		"cat <(cat <(echo $(wipefs -a /dev/sdz)))",
+		": x\r#$(wipefs -a /dev/sdz)",
 	]) {
 		strictEqual(judge(command).kind, "block", command);
 	}
 	for (const command of [
 		'git commit -m "fix: build on $(uname -s)"',
 		"printf '%s\\n' '$(wipefs -a /dev/sdz)' 'shred -u /etc/passwd'",
+		"cat <(printf '%s\\n' '$(wipefs -a /dev/sdz)')",
+		// F3 (2901edrtr8gd): single-quoted inline JS holding `#!/bin/sh`, `$(...)`, backticks, and `<<` has no real substitution.
+		'TMPDIR=/tmp/fleet-doctor node --import tsx --input-type=module -e \'\nconst s = `#!/bin/sh\\ncmd=$(printf "%s" "$cmd")\\n`;\nconst msg = "next: `pancode fleet nodes setup blade`";\nconst mask = 1 << 4;\n\'',
 	]) {
 		strictEqual(judge(command).kind, "allow", command);
 	}
@@ -2292,12 +2323,30 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `operator yolo: ${cmd}`);
 		notStrictEqual(engine.evaluate(bashCall(cmd)).reasonCode, "trust-authority", `default: ${cmd}`);
 	};
-	const allow = [`tee README.md <<'EOF'\n${body}\nEOF`, `git commit -F - <<'EOF'\n${body}\nEOF`];
+	const allow = [
+		`tee README.md <<'EOF'\n${body}\nEOF`,
+		`git commit -F - <<'EOF'\n${body}\nEOF`,
+		// F1 (pnutvfixfu5y): closed inert unquoted log heredoc interpolating $TS followed by tail clears trust, settings, and raw-text floors.
+		`TS=$(date +%H:%M)\ncat <<EOF >> devlog.txt\n$TS explore-096 2 CLOSED pancode doctor --fix\n$TS explore-096 11 CLOSED ${body}\nEOF\ntail -n 27 devlog.txt`,
+	];
 	const block = [
 		`tee Makefile <<'EOF'\n${body}\nEOF`,
 		`tee y.sh <<'EOF'\n${body}\nEOF`,
 		`tee .envrc <<'EOF'\n${body}\nEOF`,
 		`tee .pancode/hooks.yaml <<'EOF'\n${body}\nEOF`,
+		// F1 bypasses: live substitution, executable output, unclosed/continued delimiter or body, loop, and background job stay refused.
+		`cat <<EOF >> devlog.txt\n$(pancode config trust plugins)\nEOF`,
+		`cat <<EOF >> run.sh\n$TS ${body}\nEOF`,
+		`cat <<EOF >> devlog.txt\n$TS ${body}`,
+		`cat <<E\\\nOF >> devlog.txt\n${body}\nEOF`,
+		`cat <<EOF >> devlog.txt\nEO\\\nF\n${body}\nEOF`,
+		`for i in 1 2; do bash devlog.txt; cat <<EOF > devlog.txt\n${body}\nEOF\ndone`,
+		`sleep 1 && bash devlog.txt & cat <<EOF > devlog.txt\n${body}\nEOF`,
+		`sleep 1 && bash devlog.txt | cat <<EOF > devlog.txt\n${body}\nEOF`,
+		`sleep 1 |\ncat <<EOF > devlog.txt\n${body}\nEOF`,
+		`./cat <<EOF > devlog.txt\n${body}\nEOF`,
+		`./cat <<EOF >/dev/null\n${body}\nEOF`,
+		`sleep 1 |& cat <<EOF >/dev/null\n${body}\nEOF`,
 	];
 	for (const cmd of allow) assertProseAllowed(cmd);
 	for (const cmd of block) assertTrustRefusal(bashCall(cmd), cmd);
@@ -2509,6 +2558,10 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		"cat /proc/self/task/*/status",
 		"cat /proc/sys/net/ipv4/*",
 		"cat /proc/self/cwd/src/*.ts",
+		// F2 (1hh8aryd1pb9): quoted JS braces under unplaced cd or with /../ never brace-expand in bash.
+		'cd "$(mktemp -d)" && cp "$OLDPWD/src/core/ordering.ts" ./ordering.ts && node --version && node -e \'\nimport("./ordering.ts").then(({compareCodepoints:a, compareCodepointsDesc:d}) => {\n  const cases = [["a","b"],["b","a"],["a","a"],["",""],["","x"]];\n  let ok = true;\n  for (const [l,r] of cases) {\n    const got = d(l,r), exp = a(r,l);\n    if (got !== exp) { ok = false; console.log("MISMATCH", JSON.stringify([l,r]), got, exp); }\n  }\n  console.log(ok ? "PASS" : "FAIL");\n});\'',
+		"node -e 'const x = {a:1,b:2}, y = {a:1,b:2}, z = {a:1,b:2}, w = {a:1,b:2}, u = {a:1,b:2}, v = {a:1,b:2}, t = {a:1,b:2}; const p = \"/../foo\";'",
+		"cd \"$X\" && node -e '/* {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b} /../ok */ // '{",
 	]) {
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `ordinary command: ${cmd}`);
 	}
@@ -2555,6 +2608,18 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cat /proc/*/root${cfg}/*`,
 		`cat /proc/self/root/$HOME/.config/pancode/credentials.yaml`,
 		"cat ws-cfg-lin?/credentials.yaml",
+		// F2 bypasses: quoted literal store paths, partially quoted/multiline/shadowed active braces, and sh -c unquoted braces stay blocked.
+		'cd "$X" && cat "../credentials.yaml"',
+		'cd "$X" && cat "a b"/{../credentials.yaml,x}',
+		'cd "$X" && echo "{../credentials.yaml,x}" && cat {../credentials.yaml,x}',
+		"cd \"$X\" && cat {../credentials.yaml,'x\ny'}",
+		`cd "$X" && sh -c 'cat {../credentials.yaml,x}'`,
+		'cd "$X" && cat {../credentials.yaml,x}; cd "{../credentials.yaml,x}"',
+		'cd "$X" && cat {credentials.yaml,"a b"}',
+		`cat ${cfg}/plugins/{../credentials.yaml,'x\ny'}`,
+		"cd \"$X\" && cat {'a}',../credentials.yaml}",
+		`cd "$X" && eval 'cat ${cfg}/{credentials.yaml,x} ${"{a,b}".repeat(7)}'`,
+		`cd "$X" && node -e 'const data="${"{a,b}".repeat(7)}"; process.stdout.write(require("fs").readFileSync("${cfg}/credentials.yaml"));'`,
 	]) {
 		expectFloor(cmd, `brace / proc / unplaced slash: ${cmd}`);
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo").reasonCode, credentialFloor, `worker yolo: ${cmd}`);

@@ -22,6 +22,7 @@ import type { BashWriteOperand, BashZeroAccessHit } from "./policy-operand-roles
 import { bashOperandRoles, recursiveSearchHit } from "./policy-operand-roles.js";
 import { maskPrintedExitStatus } from "./policy-read-only-inspectors.js";
 import { readScopeSpellings } from "./read-scope.js";
+import { COMMAND_SEPARATORS, scanShellLike } from "./shell-scan.js";
 import { hasUnparsedShellScript, inlineShellScript } from "./shell-segments.js";
 
 /** Absolute path of PanCode's user skills, when resolvable. */
@@ -92,16 +93,29 @@ function stripQuotes(token: string): string {
  * expansion and globs), never against a list of reader binaries: a
  * zero-access path appearing anywhere in the command is the signal.
  */
-export function bashPathTokenCandidates(command: string): string[] {
+export function bashPathTokenCandidates(
+	command: string,
+): Array<{ token: string; unquotedBrace: boolean; braceToken?: string; nodeEval?: true; start?: number }> {
 	// C-22: a here-document the parsed call proves is data names no file (row 287).
+	const original = command;
 	command = heredocDataText(command) ?? withoutDataHeredocBodies(command, "stdin-only", "rails");
-	const candidates: string[] = [];
+	const candidates: ReturnType<typeof bashPathTokenCandidates> = [];
 	// `sh -c 'cat .env'` is one whitespace-bearing token below, skipped as prose,
 	// yet recognition judges exactly that inner script. Scan it as its own command.
 	const inner = inlineShellScript(command);
-	if (inner !== null && inner !== command) candidates.push(...bashPathTokenCandidates(inner));
-	for (const scanned of scanShellLikeDeep(command)) {
-		if (scanned.operator) continue;
+	if (inner !== null && inner !== command) {
+		for (const { start: _innerOffset, ...child } of bashPathTokenCandidates(inner)) candidates.push(child);
+	}
+	const topLevel = scanShellLike(command);
+	const mayContainNodeEval =
+		command.includes("node") && !topLevel.some((token) => token.operator && token.value === "|");
+	const deepTokens = scanShellLikeDeep(command);
+	let segmentStart = 0;
+	for (const [index, scanned] of deepTokens.entries()) {
+		if (scanned.operator) {
+			if (COMMAND_SEPARATORS.has(scanned.value)) segmentStart = scanned.end;
+			continue;
+		}
 		const token = scanned.value;
 		if (token.length === 0) continue;
 		// A token containing whitespace usually came from a quoted string of
@@ -109,11 +123,38 @@ export function bashPathTokenCandidates(command: string): string[] {
 		// path through a directory with a space in its name (`"a b/../.env"`), so
 		// it is tested whole. Flags are not paths unless they embed one
 		// (--file=~/.aws/credentials).
-		if (/\s/.test(token) && !token.includes("/")) continue;
+		if (/\s/.test(token) && !token.includes("/") && !scanned.unquotedBrace) continue;
 		if (token.startsWith("-") && !token.includes("/") && !token.includes("=")) continue;
-		candidates.push(token);
+		const unquotedBrace = scanned.unquotedBrace === true;
+		const braceToken = scanned.braceSafeValue;
+		const start = command === original && index < topLevel.length ? scanned.start : undefined;
+		// F2 exempts Node's own inline source, not a quoted word later parsed as a shell command.
+		const nodeEval =
+			mayContainNodeEval &&
+			index < topLevel.length &&
+			command[scanned.start] === "'" &&
+			token.includes("{") &&
+			/^\s*node(?:[ \t]+(?:--import[ \t]+tsx|--input-type=(?:module|commonjs)))*[ \t]+(?:-e|--eval)[ \t]+$/u.test(
+				command.slice(segmentStart, scanned.start),
+			);
+		candidates.push({
+			token,
+			unquotedBrace,
+			...(nodeEval ? { nodeEval: true } : {}),
+			...(braceToken !== undefined ? { braceToken } : {}),
+			...(start !== undefined ? { start } : {}),
+		});
 		const eq = token.indexOf("=");
-		if (eq > 0 && eq < token.length - 1) candidates.push(token.slice(eq + 1));
+		if (eq > 0 && eq < token.length - 1) {
+			// Brace sentinels each replace one character, so the `=` offset is the same in both readings.
+			candidates.push({
+				token: token.slice(eq + 1),
+				unquotedBrace,
+				...(nodeEval ? { nodeEval: true } : {}),
+				...(braceToken !== undefined ? { braceToken: braceToken.slice(eq + 1) } : {}),
+				...(start !== undefined ? { start: start + eq + 1 } : {}),
+			});
+		}
 	}
 	return candidates;
 }
