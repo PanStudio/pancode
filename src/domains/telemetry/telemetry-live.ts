@@ -49,7 +49,7 @@ interface TelemetrySourceLoader {
 	/** This host's journaled quota readings across its process journals; absent from a loader that reads none. */
 	loadHostQuotaRecordsAsync?(stateDir: string): Promise<TelemetryRecord[]>;
 }
-export interface LiveTelemetryOptions {
+interface LiveTelemetryOptions {
 	stateDir: () => string;
 	/** The session domain's cold loader, imported on first seed so it stays off startup. */
 	loader?: () => Promise<TelemetrySourceLoader>;

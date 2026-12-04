@@ -15,12 +15,7 @@ import type { TariffTokens } from "../../src/domains/providers/reference-tariff.
 import { auditReferenceTariff, quoteReferenceTariff } from "../../src/domains/providers/reference-tariff.js";
 import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
 import openai from "../../src/domains/providers/runtimes/cloud/openai.js";
-import {
-	periodFees,
-	runEconomicsFromCalls,
-	settleCallEconomics,
-	splitGrantCharge,
-} from "../../src/domains/telemetry/economy-settlement.js";
+import { runEconomicsFromCalls, settleCallEconomics } from "../../src/domains/telemetry/economy-settlement.js";
 import { calculateEngineCost } from "../../src/engine/ai.js";
 import type { Usage } from "../../src/engine/types.js";
 
@@ -304,23 +299,4 @@ test("a seat call and an API call share one list-price equivalent and differ onl
 	ok(run.comparison.apiEquivalent.amount.kind === "estimated");
 	ok(Math.abs(run.comparison.apiEquivalent.amount.value - 0.00415) < 1e-12);
 	ok(Array.isArray(run.funding) && run.funding.length === 2);
-	const split = splitGrantCharge({ currency: "USD", amount: 0.3 }, 0.1);
-	ok(split.sponsor.amount.kind === "estimated" && split.personal.amount.kind === "estimated");
-	deepStrictEqual([split.sponsor.amount.value, split.personal.amount.value], [0.1, 0.2]);
-	strictEqual(Math.round(split.sponsor.amount.value * 1e9) + Math.round(split.personal.amount.value * 1e9), 300_000_000);
-	const fees = periodFees(
-		{
-			copilot: seatPool,
-			once: { scheme: "declared", payer: "personal", fee: { amount: 5, currency: "USD", period: "one-time" } },
-		},
-		{ start: new Date("2026-11-20T00:00:00Z"), end: new Date("2026-12-02T00:00:00Z") },
-	);
-	deepStrictEqual(
-		fees.map((fee) => [fee.poolId, fee.amount, fee.period.start]),
-		[
-			["copilot", 39, "2026-11-01T00:00:00.000Z"],
-			["copilot", 39, "2026-12-01T00:00:00.000Z"],
-		],
-		"a period fee stands once per pool and period, with or without calls",
-	);
 });

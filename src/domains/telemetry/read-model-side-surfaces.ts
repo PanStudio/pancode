@@ -154,10 +154,10 @@ export interface SideSurfaceFold {
 }
 
 /** Why an attempt's usage is unknown. */
-export type SideUsageGap = UnknownReason | "never-sent" | "sent-unsettled" | "not-settled";
+type SideUsageGap = UnknownReason | "never-sent" | "sent-unsettled" | "not-settled";
 
 /** The route a fold is read for, as its caller knows it: what its runtime can exercise decides `unsupported`. */
-export interface SideSurfaceRoute {
+interface SideSurfaceRoute {
 	runtimeId: string;
 }
 

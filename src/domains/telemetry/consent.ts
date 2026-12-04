@@ -16,13 +16,13 @@ import { isRecord } from "../../core/type-guards.js";
  * The record lives in the operator's state directory, keyed by the workspace's
  * real path, so a file committed to a repository can never grant it.
  */
-export interface TelemetryConsentEntry {
+interface TelemetryConsentEntry {
 	workspace: string;
 	grantedAt: string;
 	grantedBy: { user: string; host: string };
 }
 
-export interface TelemetryConsentRead {
+interface TelemetryConsentRead {
 	entries: TelemetryConsentEntry[];
 	/** An unreadable store grants nothing; the operator repairs or removes it (#434). */
 	error: string | null;

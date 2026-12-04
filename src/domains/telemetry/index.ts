@@ -3,17 +3,12 @@
 /** The read boundary every telemetry reader opens its paths through, for surfaces that report a store present (#434). */
 export { withinStateRoot } from "../../core/state-boundary.js";
 export {
-	isTelemetryJournalFile,
 	telemetryBundlePath,
 	telemetryInstallPath,
-	telemetryJournalFiles,
 	telemetryJournalPath,
-	telemetryProcessDirectory,
-	telemetryProcessesDirectory,
 	telemetryRunDirectory,
 	telemetryRunsDirectory,
 	telemetrySessionDirectory,
-	telemetrySessionsDirectory,
 } from "../../core/telemetry/paths.js";
 export type { AccountabilitySummary } from "./accountability.js";
 export { summarizeRunAccountability } from "./accountability.js";
@@ -38,10 +33,8 @@ export {
 	type TaskMemorySpendSummary,
 } from "./read-model-side-surfaces.js";
 export { runTimeline, timeline } from "./read-model-timeline.js";
-export { sessionOperatorMetrics, usageReport } from "./read-model-usage.js";
+export { sessionOperatorMetrics } from "./read-model-usage.js";
 export { whyStopped } from "./read-model-why-stopped.js";
-export type { JournaledContent } from "./research-content.js";
-export { readJournaledContent } from "./research-content.js";
 export type { RetentionPruners } from "./retention.js";
 export type {
 	RouteHistoryEntry,
@@ -67,7 +60,7 @@ export {
 } from "./share.js";
 export { packTelemetryArchive, type ShareArchiveEntry, unpackTelemetryArchive } from "./share-archive.js";
 export { carriesPath, isBuiltinRuntimeId, RUNTIME_VOCABULARY } from "./share-projection.js";
-export type { FleetHostStateRecord, RunListCursor } from "./telemetry-source.js";
+export type { FleetHostStateRecord } from "./telemetry-source.js";
 export {
 	listRunTelemetryIds,
 	listRunTelemetrySources,
@@ -80,4 +73,4 @@ export {
 	runTelemetryDirectoryExists,
 	runTelemetryWrittenMs,
 } from "./telemetry-source.js";
-export { emptyUsageDiagnostics, explainRepoRef, isRepoRef, usageReportWindow, usageWindow } from "./usage-window.js";
+export { explainRepoRef, isRepoRef, usageReportWindow } from "./usage-window.js";

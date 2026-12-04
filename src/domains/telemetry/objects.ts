@@ -396,7 +396,7 @@ export async function storeTelemetryObject(
 	return ref;
 }
 
-export type TelemetryObjectRead = { kind: "resolved"; value: unknown } | { kind: "commitment" } | { kind: "missing" };
+type TelemetryObjectRead = { kind: "resolved"; value: unknown } | { kind: "commitment" } | { kind: "missing" };
 
 /** Verification never repairs, rewrites, or retires an object another install may own (#434). */
 export async function readTelemetryObject(scopeDirectory: string, ref: ObjectRef): Promise<TelemetryObjectRead> {
