@@ -144,6 +144,8 @@ type HeaderStatus =
 
 /** Keeps a refusal reason to one scannable clause on the status tail. */
 const BLOCK_REASON_LIMIT = 72;
+/** What a refused call's object keeps on a narrow row before its reason gives way. */
+const REFUSED_OBJECT_FLOOR = 32;
 
 export interface StatusMeta {
 	durationMs?: number | undefined;
@@ -189,6 +191,10 @@ function refusalTail(reason: string): string {
 	// `The operator did not answer…, so PanCode…` lost its point to the cut; the operator is the reader here.
 	const unattended = UNATTENDED_REFUSAL.exec(reason);
 	if (unattended) return `no answer in ${unattended[1]} s, so PanCode denied it`;
+	// The judge's own sentence repeats the tool and `blocked` the row already states, and its verdict prose is for the
+	// model; the operator needs who refused and under which rule (`safety-judge.ts` `safetyJudgeRefusal`).
+	const judged = /^PanCode's safety judge blocked this \S+ call \(rule ([^)]{1,40})\)/u.exec(reason);
+	if (judged) return `safety judge: ${judged[1]}`;
 	const clause = blockReasonClause(reason);
 	if (/^User denied this call/u.test(clause)) return clause.replace(/^User denied/u, "you denied");
 	// An attached approver's denial already names that client (`attach c2 (apr) denied this call…`).
@@ -641,7 +647,9 @@ export function previewActionRows(
 		const row = resolveRow(call);
 		const finished = "result" in call ? call : null;
 		const targetWidth = visibleWidth(rowObject(row, finished, width));
-		parts = sublineParts(call, status, meta, width, Math.max(1, targetWidth - overflow - 2), true);
+		// A refusal's reason rides the lead's end, so the row cuts it before the command it refused falls to `…`.
+		const floor = refusalReason(status, meta) === "" ? 1 : Math.min(targetWidth, REFUSED_OBJECT_FLOOR);
+		parts = sublineParts(call, status, meta, width, Math.max(floor, targetWidth - overflow - 2), true);
 	}
 	return [singleActionLine(parts.lead, parts.tail, width)];
 }
