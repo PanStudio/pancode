@@ -3869,4 +3869,65 @@ describe("compaction trigger output reservation", () => {
 			"wire-clamped high output ceiling must not falsely trigger from fitReserve(tokens)",
 		);
 	});
+
+	it("accepts a memory offer when maxTokens >= contextWindow using the half-window cap and enforces summaryHardInputLimit on tiny windows", async () => {
+		const { createFoldOffers } = await import("../../src/domains/memory/compaction/offers.js");
+		const slice: SessionEntry[] = [
+			{
+				kind: "message",
+				turnId: "u-0",
+				parentTurnId: null,
+				timestamp: "2026-12-04T00:00:00Z",
+				role: "user",
+				payload: { text: "verbose history ".repeat(600) },
+			},
+		];
+		const runOffer = (contextWindow: number, maxTokens: number, offerText: string) => {
+			const outcomes: Array<{ kind: string; reason?: string }> = [];
+			const fold = {
+				memoryOffer: null as never,
+				declineMemoryOffer: null as never,
+				commitMemoryOffer: null as never,
+			} as unknown as Parameters<typeof createFoldOffers>[1];
+			const { represent } = createFoldOffers(
+				{
+					input: {
+						entries: slice,
+						model: { contextWindow, maxTokens, api: "copilot-sdk", id: "haiku", provider: "copilot-sdk" } as never,
+						offerMemory: () => ({
+							text: offerText,
+							receipt: { bank: "test" } as never,
+							isCurrent: () => true,
+							onOutcome: (outcome: { kind: string; reason?: string }) => outcomes.push(outcome),
+						}),
+					} as never,
+					entries: slice,
+					systemPrompt: "summarize",
+					skeletons: new Map(),
+					maxTokens,
+					summaryRoom: 13_107,
+					historyRoom: undefined,
+					prefixRoom: undefined,
+					activeRequest: undefined,
+					firstKept: null,
+				},
+				fold,
+			);
+			const text = represent(slice, slice, [], false);
+			return { text, fold, outcomes };
+		};
+
+		// 100k window with reasoning cycle-1 maxTokens=128k: offer fits under half-window cap (50k), not declined no-fit.
+		const accepted = runOffer(100_000, 128_000, "compact memory summary");
+		ok(accepted.fold.memoryOffer !== null, "offer is accepted when maxTokens >= contextWindow");
+		match(accepted.text, /compact memory summary/);
+		deepStrictEqual(accepted.outcomes, []);
+
+		// Tiny 1,800-token window where half-window (900) is smaller than runSummaryRequest's 1,024 floor:
+		// an ~850-token proposed request would pass half-window + 64 (1,814? ~780+900+64=1,744 <= 1,800)
+		// without summaryHardInputLimit (1,800 - 1,024 = 776), and must be declined as no-fit.
+		const tiny = runOffer(1_800, 4_096, "m".repeat(2_800));
+		strictEqual(tiny.fold.memoryOffer, null, "offer exceeding summaryHardInputLimit is declined");
+		deepStrictEqual(tiny.outcomes, [{ kind: "declined", reason: "no-fit" }]);
+	});
 });
