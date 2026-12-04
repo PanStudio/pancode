@@ -18,6 +18,10 @@ import {
 } from "@earendil-works/pi-ai";
 import { calculateEngineCost } from "./ai.js";
 import { engineMainStreamSimple } from "./api-registry.js";
+import { type CopilotListingBilling, cachedCopilotModelBilling } from "./copilot/client.js";
+import { replayCopilotCacheKeepalive } from "./copilot/stream/keepalive.js";
+import { copilotContextTierFor } from "./copilot/stream/open.js";
+import type { CopilotStepBilling } from "./copilot/stream/step.js";
 import { effectiveCacheRetention } from "./provider-diagnostics.js";
 import { zeroUsage } from "./types.js";
 
@@ -39,6 +43,10 @@ export interface CacheKeepaliveReply {
 	stopReason: string;
 	errorMessage?: string;
 	usage: Usage;
+	/** Seat units a copilot-sdk refresh reported; present when the route bills in nAIU. */
+	copilotBilling?: CopilotStepBilling;
+	/** Set when Copilot keepalive failed closed and disabled itself for the rest of this session. */
+	copilotKeepaliveDisabled?: boolean;
 }
 
 /**
@@ -52,9 +60,13 @@ const OPENAI_EXTENDED_CACHE_MS = 24 * 60 * 60_000;
 const OPENAI_EXPLICIT_LONG_CACHE_MS = 30 * 60_000;
 /** Pi raises a smaller Responses output cap to 16, the API's minimum. */
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
+/** Measured on copilot/claude-haiku-5.5 (default tier), 2026-12-03: HOT at 280 s, COLD at 315 s, matching runtime `cacheExpiresAt`. */
+const COPILOT_CACHE_MS = 300_000;
 
-/** A refresh is worth sending only when it is expected to save at least this much. */
+/** A USD refresh is worth sending only when it is expected to save at least this much. */
 export const CACHE_KEEPALIVE_MIN_SAVINGS_USD = 0.05;
+/** A Copilot refresh is worth sending only when it is expected to save at least 1.25 AI credits (~$0.05 at $0.04/credit). */
+export const CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU = 1_250_000_000;
 
 function route(ttlMs: number | undefined, outputTokens: number): CacheKeepaliveRoute {
 	const delayMs = ttlMs === undefined ? undefined : getCacheWarmingDelayMs(ttlMs);
@@ -78,6 +90,8 @@ function lifetimeMs(model: Model<Api>, retention: "short" | "long"): number | un
 			// Measured on gpt-6-luna, 2026-10-30 (#423): the backend rejects prompt_cache_retention ("Unsupported
 			// parameter"), so Codex has no retention path and declares no lifetime; OpenAI's documented floor holds.
 			return OPENAI_IN_MEMORY_CACHE_MS;
+		case "copilot-sdk":
+			return COPILOT_CACHE_MS;
 		default:
 			return declared;
 	}
@@ -112,21 +126,32 @@ export function cacheKeepaliveRoute(request: CacheKeepaliveRequest): CacheKeepal
 			if ((model as Model<"openai-responses">).compat?.supportsMaxOutputTokens === false)
 				return { ok: false, reason: "output-uncapped" };
 			return route(lifetime, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS);
+		case "copilot-sdk":
+			return route(lifetime, 1);
 		default:
 			return route(lifetime, 1);
 	}
 }
 
+export type CacheKeepaliveUnit = "usd" | "nano-aiu";
+
 export interface CacheKeepaliveEconomics {
+	/** The route's billing unit for `warm`, `miss`, `spent`, and `expectedSavings`. */
+	unit: CacheKeepaliveUnit;
 	/** A cache read of the prompt plus the capped output. */
-	warmUsd: number;
+	warm: number;
 	/** What the next request pays extra when the entry has expired. */
-	missUsd: number;
+	miss: number;
 	/** What earlier refreshes for the same awaited request already cost. */
-	spentUsd: number;
-	expectedSavingsUsd: number;
+	spent: number;
+	expectedSavings: number;
 	/** False when the prompt size or the route's prices are unknown. */
 	available: boolean;
+}
+
+/** Minimum expected savings required to send a refresh in `unit`. */
+export function cacheKeepaliveMinSavings(unit: CacheKeepaliveUnit): number {
+	return unit === "nano-aiu" ? CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU : CACHE_KEEPALIVE_MIN_SAVINGS_USD;
 }
 
 function priced(
@@ -140,41 +165,121 @@ function priced(
 	return calculateEngineCost(model, usage).total;
 }
 
+function copilotPromoApplies(promo: CopilotListingBilling["promo"], nowMs: number): boolean {
+	if (promo?.discountPercent === undefined || promo.discountPercent <= 0) return false;
+	if (promo.endsAt === undefined) return true;
+	const ends = Date.parse(promo.endsAt);
+	return Number.isFinite(ends) && ends > nowMs;
+}
+
+function copilotDiscountFactor(billing: CopilotListingBilling, nowMs: number): number {
+	const discount = (percent: number | undefined) =>
+		percent === undefined || percent <= 0 ? 1 : Math.max(0, 1 - Math.min(percent, 100) / 100);
+	return (
+		discount(billing.discountPercent) *
+		(copilotPromoApplies(billing.promo, nowMs) ? discount(billing.promo?.discountPercent) : 1)
+	);
+}
+
+function copilotNanoAiuRates(
+	model: Model<Api>,
+	promptTokens: number,
+): { input: number; output: number; cacheRead: number; cacheWrite: number } | null {
+	const billing =
+		(model as Model<Api> & { copilotListingBilling?: CopilotListingBilling }).copilotListingBilling ??
+		cachedCopilotModelBilling(model.id);
+	const prices = billing?.tokenPrices;
+	const batch = prices?.batchSize;
+	if (billing === undefined || prices === undefined || batch === undefined || !Number.isFinite(batch) || batch <= 0)
+		return null;
+	// Live billing (2026-12-03, claude-haiku-5.5): prompts within default `maxPromptTokens` bill at the default tier
+	// even on a `long_context` connection; `longContext` rates apply only above that cutoff.
+	const useLong =
+		copilotContextTierFor(model) === "long_context" &&
+		prices.longContext !== undefined &&
+		prices.maxPromptTokens !== undefined &&
+		promptTokens > prices.maxPromptTokens;
+	const tier = useLong ? prices.longContext : prices;
+	if (tier === undefined) return null;
+	const unitScale = billing.priceUnit === "nano_aiu" ? 1 : 1e9;
+	const factor = (unitScale * copilotDiscountFactor(billing, Date.now())) / batch;
+	const rate = (price: number | undefined): number | null =>
+		price !== undefined && Number.isFinite(price) && price >= 0 ? price * factor : null;
+	const input = rate(tier.inputPrice);
+	const output = rate(tier.outputPrice);
+	const cacheRead = rate(tier.cacheReadPrice ?? tier.cachePrice);
+	const cacheWrite = tier.cacheWritePrice === undefined ? 0 : rate(tier.cacheWritePrice);
+	if (input === null || output === null || cacheRead === null || cacheWrite === null) return null;
+	return { input, output, cacheRead, cacheWrite };
+}
+
 /**
- * Price one refresh against the miss it prevents. The caller supplies the chance that a real request arrives after
- * the entry would have expired; a turn waiting on its own tools will send one. That request can avoid only one
- * miss however long it is awaited, so the refreshes already sent for it (`spentUsd`) come out of that value.
+ * Price one refresh against the miss it prevents in the route's billed unit (`usd` or `nano-aiu`). The caller
+ * supplies the chance that a real request arrives after the entry would have expired; a turn waiting on its own tools
+ * will send one. That request can avoid only one miss however long it is awaited, so the refreshes already sent for it
+ * (`spent`) come out of that value.
  */
 export function cacheKeepaliveEconomics(
 	model: Model<Api>,
 	promptTokens: number,
 	outputTokens: number,
 	continuationProbability: number,
-	spentUsd = 0,
+	spent = 0,
 ): CacheKeepaliveEconomics {
+	if (model.api === "copilot-sdk") {
+		const rates = copilotNanoAiuRates(model, promptTokens);
+		if (rates === null || promptTokens <= 0) {
+			return { unit: "nano-aiu", warm: 0, miss: 0, spent, expectedSavings: -spent, available: false };
+		}
+		const hit = rates.cacheRead * promptTokens;
+		const missTotal = (rates.cacheWrite > 0 ? rates.cacheWrite : rates.input) * promptTokens;
+		const warm = hit + rates.output * outputTokens;
+		const miss = Math.max(0, missTotal - hit);
+		return {
+			unit: "nano-aiu",
+			warm,
+			miss,
+			spent,
+			expectedSavings: continuationProbability * miss - spent - warm,
+			available: hit > 0 || miss > 0,
+		};
+	}
 	const hit = priced(model, { cacheRead: promptTokens });
-	const miss = priced(model, model.cost.cacheWrite > 0 ? { cacheWrite: promptTokens } : { input: promptTokens });
-	const warmUsd = priced(model, { cacheRead: promptTokens, output: outputTokens });
-	const missUsd = Math.max(0, miss - hit);
+	const missTotal = priced(model, model.cost.cacheWrite > 0 ? { cacheWrite: promptTokens } : { input: promptTokens });
+	const warm = priced(model, { cacheRead: promptTokens, output: outputTokens });
+	const miss = Math.max(0, missTotal - hit);
 	return {
-		warmUsd,
-		missUsd,
-		spentUsd,
-		expectedSavingsUsd: continuationProbability * missUsd - spentUsd - warmUsd,
+		unit: "usd",
+		warm,
+		miss,
+		spent,
+		expectedSavings: continuationProbability * miss - spent - warm,
 		available: promptTokens > 0 && (hit > 0 || miss > 0),
 	};
 }
 
-/** What a sent refresh cost at the route's rates. */
-export function cacheKeepaliveReplyUsd(model: Model<Api>, message: CacheKeepaliveReply): number {
+/** What a sent refresh cost in the route's billed unit (`nano-aiu` echo for Copilot, else USD at the route's rates). */
+export function cacheKeepaliveReplySpend(model: Model<Api>, message: CacheKeepaliveReply): number {
+	if (model.api === "copilot-sdk") {
+		const echo = message.copilotBilling?.nanoAiu;
+		if (typeof echo === "number" && Number.isFinite(echo) && echo >= 0) return echo;
+		const rates = copilotNanoAiuRates(model, cacheKeepalivePromptTokens(message));
+		if (rates === null) return 0;
+		const u = message.usage;
+		return (
+			u.input * rates.input + u.output * rates.output + u.cacheRead * rates.cacheRead + u.cacheWrite * rates.cacheWrite
+		);
+	}
 	return calculateEngineCost(model, message.usage).total;
 }
 
 /** The provider reported a cache read of zero: the entry was gone. An omitted read count is unknown, never zero. */
 export function cacheKeepaliveMissed(message: CacheKeepaliveReply): boolean {
-	return (
-		(message.usage as Usage & { cacheReadField?: unknown }).cacheReadField === "sent" && message.usage.cacheRead === 0
-	);
+	const usage = message.usage as Usage & { cacheReadField?: unknown; reportedFields?: unknown };
+	const reported =
+		usage.cacheReadField === "sent" ||
+		(Array.isArray(usage.reportedFields) && usage.reportedFields.includes("cacheRead"));
+	return reported && message.usage.cacheRead === 0;
 }
 
 /** Prompt tokens a finished request processed, cached or not. */
@@ -205,6 +310,9 @@ export async function replayCacheKeepalive(
 	outputTokens: number,
 	signal: AbortSignal,
 ): Promise<CacheKeepaliveReply> {
+	if (request.model.api === "copilot-sdk") {
+		return replayCopilotCacheKeepalive(request.model, request.options?.sessionId, outputTokens, signal);
+	}
 	return engineMainStreamSimple(
 		request.model,
 		request.context,

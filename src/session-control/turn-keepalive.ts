@@ -18,19 +18,20 @@
  * call, and recorded on the session ledger with its economics.
  */
 
+import { writeDiagnostic } from "../core/diagnostics.js";
 import { pricesCalls } from "../core/telemetry/pricing.js";
 import type { CallJournalOptions } from "../domains/telemetry/call-scope.js";
 import { openCallScope } from "../domains/telemetry/call-scope.js";
 import {
-	CACHE_KEEPALIVE_MIN_SAVINGS_USD,
 	type CacheKeepaliveEconomics,
 	type CacheKeepaliveRefusal,
 	type CacheKeepaliveReply,
 	type CacheKeepaliveRequest,
 	cacheKeepaliveEconomics,
+	cacheKeepaliveMinSavings,
 	cacheKeepaliveMissed,
 	cacheKeepalivePromptTokens,
-	cacheKeepaliveReplyUsd,
+	cacheKeepaliveReplySpend,
 	cacheKeepaliveRoute,
 	replayCacheKeepalive,
 } from "../engine/cache-keepalive.js";
@@ -116,8 +117,8 @@ interface Run {
 	/** When the cache entry was last read, by the request or a refresh. */
 	touchedAt: number;
 	promptTokens: number;
-	/** What the refreshes sent for this request cost so far. */
-	spentUsd: number;
+	/** What the refreshes sent for this request cost so far, in the route's billed unit. */
+	spent: number;
 	timer: unknown;
 	controller: AbortController;
 }
@@ -136,6 +137,8 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 	const replay = deps.replay ?? replayCacheKeepalive;
 	let run: Run | null = null;
 	let stopped: KeepaliveStopReason | null = "turn-settled";
+	/** Latched true for the rest of this session after a fail-closed billing or layout guard fires. */
+	let sessionDisabled = false;
 
 	const stop = (reason: KeepaliveStopReason): void => {
 		const current = run;
@@ -157,14 +160,15 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 		// is a full-price write rather than a read; keep half the planned margin for that delay.
 		if (now() > current.touchedAt + current.delayMs + (current.ttlMs - current.delayMs) / 2)
 			return stop("deadline-missed");
-		if (!deps.enabled()) return stop("disabled");
+		if (!deps.enabled() || sessionDisabled) return stop("disabled");
 		if (!deps.isTurnActive()) return stop("turn-settled");
 		if (!deps.isCurrentRuntime(current.runtime)) return stop("runtime-changed");
 		if (deps.waitsOnOperator()) return stop("operator-wait");
 		const phase: KeepalivePhase = deps.hasAttachedDispatch() ? "fleet" : "tools";
 		const horizon = phase === "fleet" ? KEEPALIVE_FLEET_HORIZON_MS : KEEPALIVE_TOOL_HORIZON_MS;
 		if (now() - current.startedAt > horizon) return stop("horizon");
-		if (!pricesCalls(current.runtime.runtimeResolution.pricedBy)) return stop("economics-unavailable");
+		const isCopilot = current.request.model.api === "copilot-sdk";
+		if (!isCopilot && !pricesCalls(current.runtime.runtimeResolution.pricedBy)) return stop("economics-unavailable");
 		// The turn is waiting on its own tools, so its next request is certain; only its timing is not. It saves one
 		// miss at most, so the refreshes already sent for it bound what the next one may still save.
 		const economics = cacheKeepaliveEconomics(
@@ -172,12 +176,13 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 			current.promptTokens,
 			current.outputTokens,
 			1,
-			current.spentUsd,
+			current.spent,
 		);
 		if (!economics.available) return stop("economics-unavailable");
-		if (economics.expectedSavingsUsd < CACHE_KEEPALIVE_MIN_SAVINGS_USD) return stop("below-threshold");
+		if (economics.expectedSavings < cacheKeepaliveMinSavings(economics.unit)) return stop("below-threshold");
 		// An entry the provider dropped early makes the refresh a full write, so the ceiling is checked at that cold price.
-		if (!deps.canSpend(economics.warmUsd + economics.missUsd)) return stop("budget");
+		// Budget ceilings stay USD-only where USD exists; subscription routes priced in nAIU carry no USD ceiling.
+		if (economics.unit === "usd" && !deps.canSpend(economics.warm + economics.miss)) return stop("budget");
 		const sentAt = now();
 		let message: CacheKeepaliveReply | null = null;
 		let error: string | null = null;
@@ -213,9 +218,22 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 		} catch {
 			// Booking is bookkeeping; it must not turn a refresh into a turn failure.
 		}
+		const billedPremium =
+			message?.copilotBilling?.premiumRequests !== null &&
+			message?.copilotBilling?.premiumRequests !== undefined &&
+			message.copilotBilling.premiumRequests > 0;
+		if (message?.copilotKeepaliveDisabled === true || billedPremium) {
+			if (!sessionDisabled && message?.copilotKeepaliveDisabled !== true && billedPremium) {
+				writeDiagnostic(
+					`[pancode:keepalive] disabled for Copilot session ${current.request.options?.sessionId ?? "default"}: keepalive refresh billed ${message?.copilotBilling?.premiumRequests} premium request(s)\n`,
+				);
+			}
+			sessionDisabled = true;
+			return stop("disabled");
+		}
 		if (run !== current) return;
 		if (error !== null || message === null) return stop("refresh-failed");
-		current.spentUsd += cacheKeepaliveReplyUsd(current.request.model, message);
+		current.spent += cacheKeepaliveReplySpend(current.request.model, message);
 		// A refresh that read nothing rewrote the entry at full price; the next would only pay that again.
 		if (cacheKeepaliveMissed(message)) return stop("refresh-missed");
 		current.touchedAt = sentAt;
@@ -225,6 +243,10 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 	return {
 		noteRequest(runtime, request, stream) {
 			stop("turn-settled");
+			if (sessionDisabled) {
+				stopped = "disabled";
+				return;
+			}
 			const route = cacheKeepaliveRoute(request);
 			if (!route.ok) {
 				stopped = route.reason;
@@ -240,7 +262,7 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 				startedAt,
 				touchedAt: startedAt,
 				promptTokens: 0,
-				spentUsd: 0,
+				spent: 0,
 				timer: undefined,
 				controller: new AbortController(),
 			};

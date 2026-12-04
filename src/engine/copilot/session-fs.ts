@@ -219,6 +219,101 @@ export async function removeCopilotSessionRecords(sessionId: string): Promise<vo
 	closedSessions.add(target);
 }
 
+/**
+ * Clone a live session's persisted `events.jsonl` up to strictly before its last `assistant.turn_start` into a
+ * throwaway session directory for prompt-cache keepalive replay. Fails closed with a reason on any missing file,
+ * symlink escape, malformed JSON line, or unexpected event layout so keepalive never resumes a corrupt history.
+ */
+export async function cloneCopilotSessionEventsForKeepalive(
+	sourceSessionId: string,
+	targetSessionId: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+	let root: string;
+	try {
+		root = await trustedRoot();
+	} catch (error) {
+		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+	}
+	let raw: string;
+	try {
+		const sourceDir = await walkDirectories(root, sessionParts(sourceSessionId), false);
+		if (sourceDir === null) return { ok: false, reason: "source session directory is absent" };
+		const eventsPath = join(sourceDir, "events.jsonl");
+		const info = await lstat(eventsPath).catch(() => null);
+		if (!info || info.isSymbolicLink() || !info.isFile()) return { ok: false, reason: "events.jsonl is absent" };
+		const handle = await open(eventsPath, constants.O_RDONLY | NO_FOLLOW);
+		try {
+			raw = await handle.readFile("utf8");
+		} finally {
+			await handle.close();
+		}
+	} catch (error) {
+		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+	}
+	const lines = raw
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
+	if (lines.length === 0) return { ok: false, reason: "events.jsonl is empty" };
+	const events: Array<Record<string, unknown>> = [];
+	for (const line of lines) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(line);
+		} catch {
+			return { ok: false, reason: "events.jsonl contains invalid JSON" };
+		}
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+			return { ok: false, reason: "events.jsonl line is not a JSON object" };
+		const record = parsed as Record<string, unknown>;
+		if (typeof record.type !== "string" || record.type.length === 0)
+			return { ok: false, reason: "events.jsonl entry is missing a string type" };
+		events.push(record);
+	}
+	const first = events[0];
+	const firstData =
+		first && typeof first.data === "object" && first.data !== null && !Array.isArray(first.data)
+			? (first.data as Record<string, unknown>)
+			: null;
+	if (first?.type !== "session.start" || firstData?.sessionId !== sourceSessionId) {
+		return { ok: false, reason: "events.jsonl does not start with a matching session.start record" };
+	}
+	let cut = -1;
+	for (let i = events.length - 1; i >= 0; i -= 1) {
+		if (events[i]?.type === "assistant.turn_start") {
+			cut = i;
+			break;
+		}
+	}
+	if (cut <= 0) return { ok: false, reason: "events.jsonl has no assistant.turn_start boundary" };
+	const prefix = events.slice(0, cut);
+	const hasPromptContext = prefix.some(
+		(event) => event.type === "user.message" || event.type === "tool.execution_complete",
+	);
+	if (!hasPromptContext) return { ok: false, reason: "cloned prefix has no user.message or tool.execution_complete" };
+	const cloned = [{ ...first, data: { ...firstData, sessionId: targetSessionId } }, ...prefix.slice(1)];
+	const payload = `${cloned.map((event) => JSON.stringify(event)).join("\n")}\n`;
+	try {
+		const targetDir = await walkDirectories(root, sessionParts(targetSessionId), true);
+		if (targetDir === null) return { ok: false, reason: "could not create throwaway session directory" };
+		await anchorSession(targetDir);
+		await verifySession(root, targetDir);
+		const targetFile = join(targetDir, "events.jsonl");
+		const existing = await lstat(targetFile).catch(() => null);
+		if (existing?.isSymbolicLink()) return { ok: false, reason: "throwaway events.jsonl is a symlink" };
+		const handle = await open(targetFile, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | NO_FOLLOW, 0o600);
+		try {
+			await handle.writeFile(payload, "utf8");
+		} finally {
+			await handle.close();
+		}
+	} catch (error) {
+		await removeCopilotSessionRecords(targetSessionId).catch(() => {});
+		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+	}
+	return { ok: true };
+}
+
 /** At process exit only synchronous work runs; the same rules as removeCopilotSessionRecords. */
 export function removeCopilotSessionRecordsSync(sessionId: string): void {
 	const root = trustedRootSync();

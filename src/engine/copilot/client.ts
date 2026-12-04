@@ -400,11 +400,13 @@ interface CopilotListingPromo {
  * The seat's tariff for one model as the SDK listing (`@experimental`) reports it. A field the listing left
  * out stays absent; nothing here is defaulted, converted or priced.
  */
-interface CopilotListingBilling {
+export interface CopilotListingBilling {
 	multiplier?: number;
 	discountPercent?: number;
 	promo?: CopilotListingPromo;
 	tokenPrices?: CopilotListingTokenPrices;
+	/** Unit of `tokenPrices` from `models.listTokenPriceUnits`; omitted means `ai_credits` (1e9 nAIU per credit). */
+	priceUnit?: "ai_credits" | "nano_aiu";
 }
 
 interface CopilotModelRow {
@@ -586,12 +588,25 @@ export function copilotModelRow(
  */
 const listingFetchedAt = new WeakMap<ModelInfo, string>();
 
+/** Last observed listing billing per model id, for synchronous economics checks without spawning a runtime. */
+const billingByModel = new Map<string, CopilotListingBilling>();
+
+/** The most recently listed billing tariff for `modelId`, or undefined before the runtime's listing has run. */
+export function cachedCopilotModelBilling(modelId: string): CopilotListingBilling | undefined {
+	return billingByModel.get(modelId);
+}
+
 async function listHeld(): Promise<CopilotModelRow[]> {
 	await copilotAccount();
 	const client = await copilotClient();
 	const models: ModelInfo[] = await client.listModels();
+	const unitsResult = await client.rpc?.models?.listTokenPriceUnits?.({}).catch(() => null);
+	const priceUnits = new Map<string, "ai_credits" | "nano_aiu">();
+	for (const entry of unitsResult?.units ?? []) {
+		if (entry.unit === "ai_credits" || entry.unit === "nano_aiu") priceUnits.set(entry.modelId, entry.unit);
+	}
 	const answeredAt = new Date().toISOString();
-	return models
+	const rows = models
 		.filter((model) => model.policy === undefined || model.policy.state === "enabled")
 		.map((model) => {
 			let readAt = listingFetchedAt.get(model);
@@ -599,6 +614,14 @@ async function listHeld(): Promise<CopilotModelRow[]> {
 				readAt = answeredAt;
 				listingFetchedAt.set(model, readAt);
 			}
-			return copilotModelRow(model, "default", readAt);
+			const row = copilotModelRow(model, "default", readAt);
+			const priceUnit = priceUnits.get(row.id);
+			if (row.billing !== undefined && priceUnit !== undefined) row.billing = { ...row.billing, priceUnit };
+			return row;
 		});
+	billingByModel.clear();
+	for (const row of rows) {
+		if (row.billing !== undefined) billingByModel.set(row.id, row.billing);
+	}
+	return rows;
 }

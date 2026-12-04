@@ -9,6 +9,7 @@ import type { PendingTelemetry } from "../../src/core/telemetry/producer.js";
 import { registerTelemetrySink } from "../../src/core/telemetry/producer.js";
 import openaiCodex from "../../src/domains/providers/runtimes/cloud/openai-codex.js";
 import {
+	CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU,
 	type CacheKeepaliveReply,
 	type CacheKeepaliveRequest,
 	cacheKeepaliveOptions,
@@ -146,14 +147,15 @@ test("a turn awaiting an attached dispatch refreshes its prefix before each expi
 	ok(first);
 	strictEqual(first.phase, "fleet");
 	strictEqual(first.promptTokens, 200_000);
-	ok(first.economics.expectedSavingsUsd >= 0.05);
+	strictEqual(first.economics.unit, "usd");
+	ok(first.economics.expectedSavings >= 0.05);
 	strictEqual(run.keepalive.stopReason(), null);
 	// The awaited request saves one miss at most, so the refreshes together never spend more than that.
 	while ((await run.advance()) !== null) {}
 	strictEqual(run.keepalive.stopReason(), "below-threshold");
 	strictEqual(run.refreshes.length as number, 21);
 	const last = run.refreshes.at(-1)?.economics;
-	ok(last && last.spentUsd + last.warmUsd <= last.missUsd);
+	ok(last && last.spent + last.warm <= last.miss);
 });
 
 test("a Codex refresh sends its 16-token cap as max_output_tokens after the turn's own payload edits", async () => {
@@ -273,4 +275,195 @@ test("a journaled refresh carries its call identity so legacy accounting skips i
 
 test("chat.cacheKeepalive ships enabled by default", () => {
 	strictEqual(DEFAULT_SETTINGS.chat.cacheKeepalive, true);
+});
+
+test("the Copilot nAIU gate admits and refuses on the 1.25e9 nAIU threshold without USD budget checks", async () => {
+	const haiku = model("copilot-sdk", {
+		id: "claude-haiku-5.5",
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		copilotListingBilling: {
+			tokenPrices: {
+				inputPrice: 10,
+				outputPrice: 50,
+				cacheReadPrice: 1,
+				cacheWritePrice: 12.5,
+				maxPromptTokens: 100_000,
+				batchSize: 1_000_000,
+			},
+		},
+	} as Partial<EngineModel>);
+	strictEqual(CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU, 1_250_000_000);
+	deepStrictEqual(cacheKeepaliveRoute(request(haiku)), { ok: true, ttlMs: 300_000, delayMs: 270_000, outputTokens: 1 });
+
+	const copilotRuntime = { runtimeResolution: { pricedBy: "none" } } as unknown as AgentRuntime;
+	const runWithPrompt = async (promptTokens: number) => {
+		const records: PendingTelemetry[] = [];
+		const unregister = registerTelemetrySink("copilot-ka", { enqueue: (record) => records.push(record) > 0 });
+		let clock = 0;
+		const pending: Array<{ at: number; fire: () => void }> = [];
+		const refreshes: KeepaliveRefresh[] = [];
+		let budgetChecked = false;
+		const keepalive = createTurnKeepalive({
+			enabled: () => true,
+			isTurnActive: () => true,
+			waitsOnOperator: () => false,
+			hasAttachedDispatch: () => true,
+			isCurrentRuntime: () => true,
+			canSpend: () => {
+				budgetChecked = true;
+				return false;
+			},
+			callJournal: () => ({
+				origin: { id: "copilot-ka", cwdHash: "fixture" },
+				acquire: async () => ({
+					context: { sessionId: "copilot-ka", agent: { role: "prewarm", id: "copilot-ka" } },
+					journaled: true,
+					release: async () => {},
+				}),
+				role: "prewarm",
+				connectionId: "copilot",
+				runtimeId: "copilot-sdk",
+				pricedBy: "none",
+			}),
+			record: (_runtime, refresh) => refreshes.push(refresh),
+			replay: async () => ({
+				...reply(0, promptTokens),
+				usage: { ...reply(0, promptTokens).usage, reportedFields: ["input", "output", "cacheRead", "cacheWrite"] } as never,
+				copilotBilling: { premiumRequests: 0, nanoAiu: promptTokens * 1_000 + 50_000, modelCalls: 1 },
+			}),
+			now: () => clock,
+			timers: {
+				set: (fire, ms) => {
+					const entry = { at: clock + ms, fire };
+					pending.push(entry);
+					return entry;
+				},
+				clear: (handle) => {
+					const index = pending.indexOf(handle as (typeof pending)[number]);
+					if (index >= 0) pending.splice(index, 1);
+				},
+			},
+		});
+		try {
+			keepalive.noteRequest(copilotRuntime, request(haiku), { result: async () => reply(promptTokens, 0) });
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			const next = pending.shift();
+			if (next) {
+				clock = next.at;
+				next.fire();
+				await new Promise<void>((resolve) => setImmediate(resolve));
+			}
+			return { keepalive, refreshes, budgetChecked, records };
+		} finally {
+			unregister();
+		}
+	};
+
+	// Small Haiku prefix (20k tokens -> ~209.95M nAIU savings < 1.25B) is refused.
+	const small = await runWithPrompt(20_000);
+	strictEqual(small.refreshes.length, 0);
+	strictEqual(small.keepalive.stopReason(), "below-threshold");
+	strictEqual(small.budgetChecked, false);
+
+	// Large Haiku prefix (120k tokens -> 1.25995B nAIU savings >= 1.25B) is admitted, skips USD ceiling, and journals nAIU.
+	const large = await runWithPrompt(120_000);
+	strictEqual(large.refreshes.length, 1);
+	strictEqual(large.keepalive.stopReason(), null);
+	strictEqual(large.budgetChecked, false);
+	strictEqual(large.refreshes[0]?.economics.unit, "nano-aiu");
+	ok((large.refreshes[0]?.economics.expectedSavings ?? 0) >= CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU);
+	const settled = large.records.find((record) => record.kind === "call.settled");
+	ok(settled && settled.kind === "call.settled");
+	strictEqual(settled.data.billing?.nanoAiu.kind, "measured");
+	if (settled.data.billing?.nanoAiu.kind === "measured") {
+		strictEqual(settled.data.billing.nanoAiu.value, 120_050_000);
+	}
+});
+
+test("Copilot keepalive accumulates spend in nAIU from the billing echo and fails closed on premium billing", async () => {
+	const opus = model("copilot-sdk", {
+		id: "claude-opus-5.5",
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		copilotListingBilling: {
+			tokenPrices: {
+				inputPrice: 400,
+				outputPrice: 2000,
+				cacheReadPrice: 20,
+				cacheWritePrice: 500,
+				maxPromptTokens: 200_000,
+				batchSize: 1_000_000,
+			},
+		},
+	} as Partial<EngineModel>);
+	const copilotRuntime = { runtimeResolution: { pricedBy: "none" } } as unknown as AgentRuntime;
+
+	// 20k tokens on Opus: miss = 9.6B nAIU, warm = 402M nAIU. Each echo of 4B nAIU leaves 5.198B then 1.198B (< 1.25B).
+	const makeRun = (replayFn: NonNullable<TurnKeepaliveDeps["replay"]>) => {
+		let clock = 0;
+		const pending: Array<{ at: number; fire: () => void }> = [];
+		const refreshes: KeepaliveRefresh[] = [];
+		const keepalive = createTurnKeepalive({
+			enabled: () => true,
+			isTurnActive: () => true,
+			waitsOnOperator: () => false,
+			hasAttachedDispatch: () => true,
+			isCurrentRuntime: () => true,
+			canSpend: () => true,
+			record: (_runtime, refresh) => refreshes.push(refresh),
+			replay: replayFn,
+			now: () => clock,
+			timers: {
+				set: (fire, ms) => {
+					const entry = { at: clock + ms, fire };
+					pending.push(entry);
+					return entry;
+				},
+				clear: (handle) => {
+					const index = pending.indexOf(handle as (typeof pending)[number]);
+					if (index >= 0) pending.splice(index, 1);
+				},
+			},
+		});
+		const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+		const advance = async () => {
+			const next = pending.shift();
+			if (!next) return null;
+			clock = next.at;
+			next.fire();
+			await settle();
+			return next.at;
+		};
+		const follow = async () => {
+			keepalive.noteRequest(copilotRuntime, request(opus), { result: async () => reply(20_000, 0) });
+			await settle();
+		};
+		return { keepalive, refreshes, advance, follow };
+	};
+
+	const acc = makeRun(async () => ({
+		...reply(0, 20_000),
+		usage: { ...reply(0, 20_000).usage, reportedFields: ["input", "output", "cacheRead", "cacheWrite"] } as never,
+		copilotBilling: { premiumRequests: 0, nanoAiu: 4_000_000_000, modelCalls: 1 },
+	}));
+	await acc.follow();
+	while ((await acc.advance()) !== null) {}
+	strictEqual(acc.refreshes.length, 2);
+	strictEqual(acc.refreshes[0]?.economics.spent, 0);
+	strictEqual(acc.refreshes[1]?.economics.spent, 4_000_000_000);
+	strictEqual(acc.keepalive.stopReason(), "below-threshold");
+
+	// Fail closed for the rest of the session if a refresh bills a premium request.
+	const billed = makeRun(async () => ({
+		...reply(0, 20_000),
+		usage: { ...reply(0, 20_000).usage, reportedFields: ["input", "output", "cacheRead", "cacheWrite"] } as never,
+		copilotBilling: { premiumRequests: 1, nanoAiu: 402_000_000, modelCalls: 1 },
+	}));
+	await billed.follow();
+	await billed.advance();
+	strictEqual(billed.refreshes.length, 1);
+	strictEqual(billed.keepalive.stopReason(), "disabled");
+	// Subsequent requests in the same session stay latched off.
+	await billed.follow();
+	strictEqual(await billed.advance(), null);
+	strictEqual(billed.keepalive.stopReason(), "disabled");
 });

@@ -6,17 +6,61 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { Api, Model, Tool } from "@earendil-works/pi-ai";
+import type { Api, Model, SimpleStreamOptions, Tool } from "@earendil-works/pi-ai";
 import type { Tool as CopilotTool, SessionConfig } from "@github/copilot-sdk";
 import { sha256Hex } from "../../../core/hash.js";
 import type { PinnedPromptPrefix } from "../../apis/anthropic-system-split.js";
-import { COPILOT_CLIENT_NAME, copilotAccount, copilotClient, holdCopilotClient, listCopilotModels } from "../client.js";
+import {
+	COPILOT_CLIENT_NAME,
+	cachedCopilotModelBilling,
+	copilotAccount,
+	copilotClient,
+	holdCopilotClient,
+	listCopilotModels,
+	listHeldCopilotModels,
+} from "../client.js";
 import { copilotAccountScope } from "../quota.js";
 import { type CopilotConversationRecord, createCopilotSessionFs, removeCopilotSessionRecords } from "../session-fs.js";
 import { acquireBoundaries, type ContextTier, Conversation } from "./conversation.js";
 import { hash, toolsSignature } from "./transcript.js";
 
 export type ReasoningEffort = NonNullable<SessionConfig["reasoningEffort"]>;
+
+/** The tier a copilot-sdk connection runs on, stamped on its synthesized model. */
+export function copilotContextTierFor(model: Model<Api>): ContextTier {
+	return (model as { copilotContextTier?: unknown }).copilotContextTier === "long_context" ? "long_context" : "default";
+}
+
+/** The levels the runtime's listing names for this model, carried on the model by the copilot-sdk probe. */
+function listedLevelsOf(model: Model<Api>): readonly string[] | undefined {
+	return (model as Model<Api> & { pancode?: { reasoningLevels?: readonly string[] } }).pancode?.reasoningLevels;
+}
+
+/**
+ * The `reasoningEffort` for the resolved thinking level. The level was already mapped onto the listed set, so
+ * each passes through by name, minimal as itself where the listing names it. Off sends `none` only where the listing
+ * offers it; elsewhere the effort is omitted, and a caller that wants the least reasoning names that level (the
+ * memory route does, C-2).
+ */
+export function reasoningEffortFor(model: Model<Api>, options: SimpleStreamOptions | undefined): string | undefined {
+	if (!model.reasoning) return undefined;
+	switch (options?.reasoning) {
+		case "minimal":
+			return listedLevelsOf(model)?.includes("minimal") ? "minimal" : "low";
+		case "low":
+			return "low";
+		case "medium":
+			return "medium";
+		case "high":
+			return "high";
+		case "xhigh":
+			return "xhigh";
+		case "max":
+			return "max";
+		default:
+			return listedLevelsOf(model)?.includes("off") ? "none" : undefined;
+	}
+}
 
 export function declareTools(conversationRef: () => Conversation | null, tools: ReadonlyArray<Tool>): CopilotTool[] {
 	return tools.map((tool) => ({
@@ -158,7 +202,10 @@ export async function openConversationHeld(input: {
 		session,
 		client,
 		systemHash: hash(input.systemPrompt),
+		systemPrompt: input.systemPrompt,
+		...(input.systemBlocks !== undefined ? { systemBlocks: input.systemBlocks } : {}),
 		toolsHash: toolsSignature(input.tools),
+		tools: input.tools,
 		model: input.model.id,
 		reasoningEffort: input.reasoningEffort,
 		contextTier: input.contextTier,
@@ -170,11 +217,13 @@ export async function openConversationHeld(input: {
 		for (const id of input.resume.policies) opened.policiesSent.add(id);
 	}
 	await acquireBoundaries(opened);
+	// Warm the in-memory billing cache from the already-connected runtime when a disk-cached probe skipped listModels.
+	if (cachedCopilotModelBilling(input.model.id) === undefined) void listHeldCopilotModels().catch(() => undefined);
 	return opened;
 }
 
 /** One block of a replace-mode system message, in the runtime's experimental wire shape (SDK 1.0.26 rpc.d.ts). */
-interface SystemBlock {
+export interface SystemBlock {
 	content: string;
 	isStatic?: boolean;
 	cacheBreakpoint?: boolean;

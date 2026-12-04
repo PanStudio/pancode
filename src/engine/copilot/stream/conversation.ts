@@ -5,11 +5,13 @@
  * step it is running, and the metrics boundaries that split the session's billing totals into per-step shares.
  */
 
+import type { Tool } from "@earendil-works/pi-ai";
 import type { CopilotClient, CopilotSession, SessionEvent, ToolResultObject } from "@github/copilot-sdk";
 import { holdCopilotClient } from "../client.js";
 import { parseCopilotQuotaObservation } from "../quota.js";
 import { publishCopilotQuotaObservation } from "../quota-feed.js";
 import { removeCopilotSessionRecords } from "../session-fs.js";
+import type { SystemBlock } from "./open.js";
 import type { Step } from "./step.js";
 
 export type ContextTier = "default" | "long_context";
@@ -38,7 +40,10 @@ export class Conversation {
 	readonly session: CopilotSession;
 	readonly client: CopilotClient;
 	readonly systemHash: string;
+	readonly systemPrompt: string;
+	readonly systemBlocks: ReadonlyArray<SystemBlock> | undefined;
 	toolsHash: string;
+	tools: ReadonlyArray<Tool>;
 	model: string;
 	reasoningEffort: string | undefined;
 	contextTier: ContextTier;
@@ -82,7 +87,10 @@ export class Conversation {
 		session: CopilotSession;
 		client: CopilotClient;
 		systemHash: string;
+		systemPrompt: string;
+		systemBlocks?: ReadonlyArray<SystemBlock>;
 		toolsHash: string;
+		tools: ReadonlyArray<Tool>;
 		model: string;
 		reasoningEffort: string | undefined;
 		contextTier: ContextTier;
@@ -92,7 +100,10 @@ export class Conversation {
 		this.session = input.session;
 		this.client = input.client;
 		this.systemHash = input.systemHash;
+		this.systemPrompt = input.systemPrompt;
+		this.systemBlocks = input.systemBlocks;
 		this.toolsHash = input.toolsHash;
+		this.tools = input.tools;
 		this.model = input.model;
 		this.reasoningEffort = input.reasoningEffort;
 		this.contextTier = input.contextTier;
