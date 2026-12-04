@@ -151,10 +151,6 @@ function runAcceptCommand(args: ReadonlyArray<string>, io: InitCommandIo): numbe
 	return result.ok ? 0 : 1;
 }
 
-function hasFlag(args: ReadonlyArray<string>, name: string): boolean {
-	return args.includes(name);
-}
-
 function parseContextInitArgs(args: ReadonlyArray<string>): {
 	options: ContextInitOptions;
 	json: boolean;
@@ -219,12 +215,12 @@ interface InitPhaseTiming {
 }
 
 export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS_IO): Promise<number> {
-	if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
+	if (args.includes("--help") || args.includes("-h")) {
 		io.stdout(HELP);
 		return 0;
 	}
-	if (hasFlag(args, "--verify")) return runVerifyCommand(args, io);
-	if (hasFlag(args, "--accept")) return runAcceptCommand(args, io);
+	if (args.includes("--verify")) return runVerifyCommand(args, io);
+	if (args.includes("--accept")) return runAcceptCommand(args, io);
 	const parsed = parseContextInitArgs(args);
 	if (parsed.error) {
 		io.stderr(`pancode context init: ${parsed.error}\n`);
