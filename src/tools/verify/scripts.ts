@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -574,47 +574,38 @@ export function collectedNoTests(argv: ReadonlyArray<string>, exitCode: number |
 }
 
 const SHELL_NOT_FOUND =
-	/^(?:(?:\/[^\s:/]+)*\/)?(sh|bash): (?:(?:line )?\d+: )?([^\s:][^:\r\n]*?): (command not found|not found|No such file or directory)\r?$/gmu;
+	/^(?:(?:\/[^\s:/]+)*\/)?(?:sh|bash): (?:(?:line )?\d+: )?([^\s:][^:\r\n]*?): (?:command not found|not found)\r?$/gmu;
 const NODE_MISSING_TOOL_PACKAGE =
 	/^(?:Error:\s+|[a-z0-9._-]+:\s+)?Cannot find module '((?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*)\/package\.json'\r?\nRequire stack:\r?\n- ([^\r\n]+)/mu;
 type StartupPkg = { path: string; script: string; deps: ReadonlySet<string> };
-const normExec = (w: string) => w.replace(/^(?:\.\/)+/u, "");
-
-function nodeEntry(argv: ReadonlyArray<string>, cwd: string): string | null {
-	if (executableName(argv[0]) !== "node") return null;
-	for (let i = 1; i < argv.length; i += 1) {
-		const a = argv[i] ?? "";
-		if (a === "--") return argv[i + 1] ? path.resolve(cwd, argv[i + 1] as string) : null;
-		if (/^(?:-e|--eval|-p|--print|-c|--check|-)$/u.test(a)) return null;
-		if (/^(?:--import|-r|--require|--loader|--conditions|-C|--env-file)$/u.test(a)) i += 1;
-		else if (!a.startsWith("-")) return a ? path.resolve(cwd, a) : null;
-	}
-	return null;
-}
+const normExec = (word: string) => word.replace(/^(?:\.\/)+/u, "");
 
 function recoverableStartup(code: number | null, diag: string, cmd: ReadonlyArray<string>, pkg?: StartupPkg): boolean {
 	let argv: ReadonlyArray<string> = cmd;
 	if (pkg) {
-		const s = pkg.script.trim();
-		const u = s.replace(/'[^']*'|"[^"]*"/gu, "");
-		const ok = !/[;|\r\n]/u.test(u) && !/(?<!&)&(?!&)/u.test(u);
-		argv = ok ? (s.split("&&")[0]?.trim().split(/\s+/u) ?? []).map((w) => w.replace(/^(['"])(.+)\1$/u, "$2")) : [];
+		const script = pkg.script.trim();
+		// Allow `&&` so scripts like `biome check . && ...` match when the first launcher is missing; reject `; | < > $ ` quotes newlines` and single `&`.
+		argv = /[;|\r\n<>`'"$]|(?<!&)&(?!&)/u.test(script) ? [] : (script.split("&&")[0]?.trim().split(/\s+/u) ?? []);
 	}
-	const launcher = argv[0] && !/['"`$\\=<>]/u.test(argv[0]) ? normExec(argv[0]) : null;
+	const launcher = argv[0] ? normExec(argv[0]) : null;
 	if (typeof code === "number" && code !== 0 && pkg) {
-		const m = NODE_MISSING_TOOL_PACKAGE.exec(diag);
-		const f = m?.[2]?.trim();
-		if (m?.[1] && f && pkg.deps.has(m[1])) {
-			const entry = argv.every((w) => !/['"`$\\<>]/u.test(w)) ? nodeEntry(argv, path.dirname(pkg.path)) : null;
-			const real = (p: string) => (existsSync(p) ? realpathSync(p) : path.resolve(p));
-			if (real(f) === real(pkg.path) || (entry !== null && real(f) === real(entry))) return true;
-		}
+		const missingPackageMatch = NODE_MISSING_TOOL_PACKAGE.exec(diag);
+		const firstRequireFrame = missingPackageMatch?.[2]?.trim();
+		const arg = argv[1];
+		const entry =
+			executableName(argv[0]) === "node" && arg !== undefined && !arg.startsWith("-") && /\.[cm]?js$/u.test(arg)
+				? path.resolve(path.dirname(pkg.path), arg)
+				: null;
+		if (
+			missingPackageMatch?.[1] &&
+			firstRequireFrame &&
+			pkg.deps.has(missingPackageMatch[1]) &&
+			(path.resolve(firstRequireFrame) === path.resolve(pkg.path) || path.resolve(firstRequireFrame) === entry)
+		)
+			return true;
 	}
 	if (code !== 127 || !launcher) return false;
-	for (const [, sh, raw, why] of diag.matchAll(SHELL_NOT_FOUND)) {
-		if (why === "No such file or directory" && (sh !== "bash" || !raw?.includes("/"))) continue;
-		if (raw && normExec(raw) === launcher) return true;
-	}
+	for (const [, raw] of diag.matchAll(SHELL_NOT_FOUND)) if (raw && normExec(raw) === launcher) return true;
 	return false;
 }
 
