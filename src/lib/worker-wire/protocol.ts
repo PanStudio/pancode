@@ -101,7 +101,7 @@ export const WORKER_EVENT_QUEUE_MAX_FRAMES = 4096;
  * How long the orchestrator waits, from writing the spec, for an attestation
  * verdict. A worker held for admission produces no bulk output, so the
  * bulk-triggered grace never starts for it; this bound refuses a peer that
- * heartbeats but never announces. It covers a cold module load, a busy node,
+ * heartbeats but never announces. It covers a cold module load, a busy host,
  * and an SSH connect (whose own default ConnectTimeout is 10 s).
  */
 export const WORKER_ANNOUNCE_DEADLINE_MS = 60_000;
@@ -176,9 +176,9 @@ export function knownResource<T>(value: T): WorkerResourceValue<T> {
 
 export const UNKNOWN_RESOURCE: WorkerResourceValue<never> = { known: false };
 
-/** Bounded node resource facts observed by the worker that will execute. */
+/** Bounded host resource facts observed by the worker that will execute. */
 export interface WorkerResourceFacts {
-	/** Operator-configured node labels carried through the spec. */
+	/** Operator-configured host labels carried through the spec. */
 	labels: ReadonlyArray<string>;
 	cpuCount: WorkerResourceValue<number>;
 	totalMemoryBytes: WorkerResourceValue<number>;
@@ -193,7 +193,7 @@ export const WORKER_RESOURCE_LABEL_MAX = 32;
 const WORKER_RESIDENT_MODEL_MAX = 64;
 
 /**
- * Route and node identity attested by the process that will execute the run.
+ * Route and host identity attested by the process that will execute the run.
  * The orchestrator compares every field against the approved plan, and the
  * worker starts no model run until the orchestrator's `admit` frame names the
  * spec digest it attested here.

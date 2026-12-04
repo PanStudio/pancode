@@ -193,7 +193,7 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 				},
 				closed,
 			),
-			node: nullable(
+			host: nullable(
 				Type.Object(
 					{
 						id: ExistingId,
@@ -210,8 +210,8 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 					Type.Object(
 						{
 							attempt: count,
-							fromNode: ExistingId,
-							toNode: ExistingId,
+							fromHost: ExistingId,
+							toHost: ExistingId,
 							reason: Type.String({ maxLength: 256 }),
 						},
 						closed,
@@ -239,7 +239,7 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 								connectionId: ExistingId,
 								modelId: ExistingId,
 								runtimeId: ExistingId,
-								nodeId: ExistingId,
+								hostId: ExistingId,
 								thinkingLevel: nullable(ExistingId),
 								toolSignature: digest,
 								promptCompositionHash: digest,
@@ -884,7 +884,7 @@ function routeTuple<const R extends readonly string[]>(roles: R) {
 			connectionId: ExistingId,
 			modelId: ExistingId,
 			runtimeId: ExistingId,
-			nodeId: ExistingId,
+			hostId: ExistingId,
 		},
 		closed,
 	);
@@ -996,7 +996,7 @@ export const RunEnqueuedSchema = Type.Object(
 		wireModelId: ExistingId,
 		runtimeId: ExistingId,
 		runtimeKind,
-		node: Type.Optional(ExistingId),
+		host: Type.Optional(ExistingId),
 		endpointLimit: Type.Optional(count),
 		gate: Type.Optional(Type.Object({ role: ExistingId, cycle: count }, closed)),
 		rerouteCount: Type.Optional(count),
@@ -1012,10 +1012,10 @@ export const RunStartedSchema = Type.Object(
 	},
 	closed,
 );
-/** A fleet node transitioned between online and offline health states. */
-export const NodeStateChangedSchema = Type.Object(
+/** A fleet host transitioned between online and offline health states. */
+export const HostStateChangedSchema = Type.Object(
 	{
-		nodeId: ExistingId,
+		hostId: ExistingId,
 		state: vocabulary(["online", "offline"]),
 		reason: nullable(Type.String({ maxLength: 512 })),
 	},

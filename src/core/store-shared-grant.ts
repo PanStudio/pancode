@@ -64,19 +64,19 @@ export async function prepareSharedStoreGrant(
 	cwd: string,
 	tags: ReadonlyArray<string>,
 	sharedFsOf: (root: StoreRootSpec) => boolean | "unverified",
-	nodeId: string,
+	hostId: string,
 ): Promise<SharedStoreGrant> {
 	const projectRoot = storeProjectRoot(cwd);
 	const projectId = storeProjectIdFor(projectRoot);
 	if (projectId === undefined)
 		throw new Error(
-			`dispatch: admission denied: node '${nodeId}' reaches this project's store only when the project's tracked .pancode/settings.yaml sets store.projectId`,
+			`dispatch: admission denied: host '${hostId}' reaches this project's store only when the project's tracked .pancode/settings.yaml sets store.projectId`,
 		);
 	const shared = storeBackendKind() === "shared";
 	const incarnation = shared ? await sharedProjectIncarnation(cwd) : null;
 	if (shared && incarnation === null)
 		throw new Error(
-			`dispatch: admission denied: this project has nothing in the shared folder's log yet, so node '${nodeId}' cannot be granted tags ${JSON.stringify(tags)}; create them first`,
+			`dispatch: admission denied: this project has nothing in the shared folder's log yet, so host '${hostId}' cannot be granted tags ${JSON.stringify(tags)}; create them first`,
 		);
 	const roots = storeRootSpecs();
 	const primary = roots[0] as StoreRootSpec;
@@ -94,11 +94,11 @@ export async function prepareSharedStoreGrant(
 	for (const root of used) {
 		if (sharedFsOf(root) === false)
 			throw new Error(
-				`dispatch: admission denied: store root '${root.name}' (${root.path}) is on a file system local to this host, so node '${nodeId}' cannot reach it; place the granted tags on a shared root or run this task on the local node`,
+				`dispatch: admission denied: store root '${root.name}' (${root.path}) is on a file system local to this host, so host '${hostId}' cannot reach it; place the granted tags on a shared root or run this task on the local host`,
 			);
 		if ((shared || root !== primary) && statSync(root.path, { throwIfNoEntry: false })?.isDirectory() !== true)
 			throw new Error(
-				`dispatch: admission denied: store root '${root.name}' (${root.path}) is missing or not a directory; mount it before granting tags to node '${nodeId}'`,
+				`dispatch: admission denied: store root '${root.name}' (${root.path}) is missing or not a directory; mount it before granting tags to host '${hostId}'`,
 			);
 		ids.set(root, await ensureStoreRootId(root.path));
 	}
@@ -140,21 +140,21 @@ function physical(target: string): string {
 }
 
 /**
- * The receiving worker's half. Answers this node's absolute tag directories
+ * The receiving worker's half. Answers this host's absolute tag directories
  * when every name matches, or throws one refusal naming what differed.
  */
 export async function verifySharedStoreGrant(cwd: string, grant: SharedStoreGrant): Promise<string[]> {
 	const backend = storeBackendKind();
 	if (backend !== grant.backend)
 		throw new Error(
-			`store grant refused: backend: this node's store.backend is ${backend}, the dispatcher's is ${grant.backend}; hosts writing one store follow one lock rule, so both set store.backend ${grant.backend}`,
+			`store grant refused: backend: this host's store.backend is ${backend}, the dispatcher's is ${grant.backend}; hosts writing one store follow one lock rule, so both set store.backend ${grant.backend}`,
 		);
 	const projectRoot = storeProjectRoot(cwd);
 	const projectKey = storeProjectKeyFor(projectRoot);
 	if (projectKey !== grant.projectKey) {
 		const local = storeProjectIdFor(projectRoot);
 		throw new Error(
-			`store grant refused: project id: this node's checkout ${projectRoot} keys the store ${projectKey} (${
+			`store grant refused: project id: this host's checkout ${projectRoot} keys the store ${projectKey} (${
 				local === undefined ? "no store.projectId" : `store.projectId ${local}`
 			}), the dispatcher's is ${grant.projectKey} (store.projectId ${grant.projectId})`,
 		);
@@ -175,7 +175,7 @@ export async function verifySharedStoreGrant(cwd: string, grant: SharedStoreGran
 		}
 		if (matches.length !== 1)
 			throw new Error(
-				`store grant refused: root ${name} id ${id} not found on this node${matches.length > 1 ? ` (${matches.length} roots carry it)` : ""}`,
+				`store grant refused: root ${name} id ${id} not found on this host${matches.length > 1 ? ` (${matches.length} roots carry it)` : ""}`,
 			);
 		byId.set(id, matches[0] as StoreRootSpec);
 	}
@@ -193,7 +193,7 @@ export async function verifySharedStoreGrant(cwd: string, grant: SharedStoreGran
 		const own = storeTagDir(cwd, tag);
 		if (root === undefined || named === null || !isUnder(root.path, named) || physical(named) !== physical(own))
 			throw new Error(
-				`store grant refused: tag ${tag} resolves elsewhere: the grant names ${named ?? `root id ${rootId}`}, this node's store has ${own}`,
+				`store grant refused: tag ${tag} resolves elsewhere: the grant names ${named ?? `root id ${rootId}`}, this host's store has ${own}`,
 			);
 		dirs.push(`${own}/`);
 	}

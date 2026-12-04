@@ -61,12 +61,12 @@ import {
 import {
 	dropConflictingDelegationRoles,
 	type ExternalAgent,
-	type FleetNodeConfig,
+	type FleetHostConfig,
 	normalizeCycleSet,
 	normalizeModelRefs,
 	validateEgress,
 	validateExternalAgent,
-	validateFleetNode,
+	validateFleetHost,
 	validateHomeReads,
 	validateKeybindings,
 	validateModels,
@@ -454,9 +454,9 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 			"profiles",
 			"rosters",
 			"agentProfiles",
-			"defaultNode",
+			"defaultHost",
 			"adaptiveRouting",
-			"nodes",
+			"hosts",
 			"permissions",
 			"concurrency",
 			"staggerSharedPrefix",
@@ -467,22 +467,22 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 			"history",
 		]);
 	}
-	if (rawFleet && "nodes" in rawFleet) {
-		if (!Array.isArray(rawFleet.nodes)) issues.add("fleet.nodes", `expected a list, got ${describe(rawFleet.nodes)}`);
+	if (rawFleet && "hosts" in rawFleet) {
+		if (!Array.isArray(rawFleet.hosts)) issues.add("fleet.hosts", `expected a list, got ${describe(rawFleet.hosts)}`);
 		else {
 			const seen = new Set<string>();
-			settings.fleet.nodes = rawFleet.nodes
-				.map((entry, index) => validateFleetNode(issues, `fleet.nodes[${index}]`, entry, seen))
-				.filter((entry): entry is FleetNodeConfig => entry !== null);
+			settings.fleet.hosts = rawFleet.hosts
+				.map((entry, index) => validateFleetHost(issues, `fleet.hosts[${index}]`, entry, seen))
+				.filter((entry): entry is FleetHostConfig => entry !== null);
 		}
 	}
-	const fleetNodeIds = new Set(settings.fleet.nodes.map((node) => node.id));
+	const fleetHostIds = new Set(settings.fleet.hosts.map((host) => host.id));
 	if (rawFleet) {
-		if ("defaultNode" in rawFleet) {
-			const value = rawFleet.defaultNode;
-			if (value === null || (typeof value === "string" && (value === "local" || fleetNodeIds.has(value))))
-				settings.fleet.defaultNode = value;
-			else issues.add("fleet.defaultNode", "expected null, local, or a fleet.nodes id");
+		if ("defaultHost" in rawFleet) {
+			const value = rawFleet.defaultHost;
+			if (value === null || (typeof value === "string" && (value === "local" || fleetHostIds.has(value))))
+				settings.fleet.defaultHost = value;
+			else issues.add("fleet.defaultHost", "expected null, local, or a fleet.hosts id");
 		}
 		if ("default" in rawFleet) {
 			settings.fleet.default = validateRoute(
@@ -510,7 +510,7 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 						DEFAULT_SETTINGS.fleet.default,
 						settings.connections,
 						{
-							nodeIds: fleetNodeIds,
+							hostIds: fleetHostIds,
 						},
 					);
 					if (profile.connection) profiles[name] = profile;

@@ -929,7 +929,7 @@ const RunTimelineEntrySchema = Type.Union([
 			posture: vocabulary(ROUTING_POSTURES),
 			decisionHash: ExistingId,
 			executed: Type.Object(
-				{ agentId: ExistingId, connectionId: ExistingId, modelId: ExistingId, runtimeId: ExistingId, nodeId: ExistingId },
+				{ agentId: ExistingId, connectionId: ExistingId, modelId: ExistingId, runtimeId: ExistingId, hostId: ExistingId },
 				closed,
 			),
 			/** Whether the policy would have run another route, and whether the route that ran passed every hard filter. */

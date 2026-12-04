@@ -13,7 +13,7 @@ import type { PancodeSessionMeta, PancodeSessionOwner, PancodeSessionWriter } fr
 
 /**
  * Session heartbeat on a shared state dir (#439). Every open session keeps
- * `live/<id>.json` fresh so another node can list it, tell a dead owner from a
+ * `live/<id>.json` fresh so another host can list it, tell a dead owner from a
  * live one by age instead of by a pid it cannot probe, and ask it to end.
  *
  * Stale after 180 s: NFS attribute caching (acregmax/acdirmax, 60 s default)
@@ -134,7 +134,7 @@ function currentUser(): string {
 }
 
 /**
- * Records come from other nodes and other versions, so every field a reader
+ * Records come from other hosts and other versions, so every field a reader
  * prints or compares is checked; a file that fails reads as absent rather than
  * throwing from a timer or a listing.
  */
@@ -210,7 +210,7 @@ function readReleasedFence(id: string): ReleasedFence | null {
 	return typeof value.reason === "string" ? (value as ReleasedFence) : null;
 }
 
-/** Control characters from a file another node wrote never reach the operator's terminal raw. */
+/** Control characters from a file another host wrote never reach the operator's terminal raw. */
 export function printable(text: string): string {
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point.
 	return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
@@ -417,7 +417,7 @@ export function startSessionHeartbeat(input: { meta: PancodeSessionMeta; writer:
 		// A missing record without a fence is not a release: every release writes
 		// the fence first. An operator who removed live/ gets it back on this beat.
 		if (fenced || (current !== null && !sameOwner(current, owner))) {
-			// Another node released this session while this process was stopped
+			// Another host released this session while this process was stopped
 			// or partitioned, and may already have resumed it. Fence the writer
 			// before shutdown runs any persist hook against the ledger.
 			writer.fence();
@@ -442,7 +442,7 @@ export function startSessionHeartbeat(input: { meta: PancodeSessionMeta; writer:
 	// Checked again at every ledger write, not only on the beat: after SIGCONT
 	// queued I/O or a compaction can run before the next timer tick (#439).
 	const fencePath = releasedFencePath(meta.id);
-	// A resumer on another node clears the fence on open, so a record that no
+	// A resumer on another host clears the fence on open, so a record that no
 	// longer names this owner fences too.
 	writer.fenceWhen(() => {
 		if (existsSync(fencePath)) return true;
