@@ -173,7 +173,7 @@ function expandBracesPreservingNewlines(text: string): string[] {
  * so dot segments inside brace groups match (item 224). Over the bound, cuts at the last `/` before the first `{` and
  * appends `/**`, or matches everything when the suffix from that `/` holds a `.` or `..` segment.
  */
-function compileSafeGlob(pattern: string, allowBrace = true): { match(candidate: string): boolean } {
+function compileSafeGlob(pattern: string, allowBrace: boolean): { match(candidate: string): boolean } {
 	if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
 		return new Minimatch("**", { dot: true, nobrace: true });
 	}
@@ -327,11 +327,10 @@ function globHasLiteralStem(pattern: string): boolean {
 }
 
 /** Whether a filename or shell glob pattern could match any name in `names` (item 224). */
-function matchesCredentialName(pattern: string, names: ReadonlySet<string>, allowBrace = true): boolean {
+function matchesCredentialName(pattern: string, names: ReadonlySet<string>): boolean {
 	if (names.has(pattern)) return true;
-	const globRe = allowBrace ? /[*?[{]/u : /[*?[]/u;
-	if (!globRe.test(pattern) || !globHasLiteralStem(pattern)) return false;
-	const matcher = compileSafeGlob(pattern, allowBrace);
+	if (!/[*?[]/u.test(pattern) || !globHasLiteralStem(pattern)) return false;
+	const matcher = compileSafeGlob(pattern, false);
 	for (const name of names) {
 		if (matcher.match(name)) return true;
 	}
@@ -349,7 +348,7 @@ function matchesUnplacedCredentialToken(
 	storeNames: ReadonlySet<string>,
 	getLinkNames: () => ReadonlySet<string>,
 	dirs: ReadonlySet<string>,
-	allowBrace = true,
+	allowBrace: boolean,
 	braceToken?: string,
 ): boolean {
 	const globRe = allowBrace ? /[*?[{]/u : /[*?[]/u;
@@ -377,10 +376,10 @@ function matchesUnplacedCredentialToken(
 				(trimmed.includes("/") && [...dirs].some((dir) => dir.replaceAll("\\", "/").endsWith(`/${trimmed}`)));
 			if (!reachesConfig) continue;
 		}
-		if (matchesCredentialName(namePart, storeNames, false)) return true;
+		if (matchesCredentialName(namePart, storeNames)) return true;
 		if (/[*?[]/u.test(namePart) && !globHasLiteralStem(namePart)) continue;
 		const linkNames = getLinkNames();
-		if (linkNames.size > 0 && matchesCredentialName(namePart, linkNames, false)) return true;
+		if (linkNames.size > 0 && matchesCredentialName(namePart, linkNames)) return true;
 	}
 	return false;
 }

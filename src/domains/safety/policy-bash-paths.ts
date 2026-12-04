@@ -104,14 +104,7 @@ export function bashPathTokenCandidates(
 	// yet recognition judges exactly that inner script. Scan it as its own command.
 	const inner = inlineShellScript(command);
 	if (inner !== null && inner !== command) {
-		for (const child of bashPathTokenCandidates(inner)) {
-			candidates.push({
-				token: child.token,
-				unquotedBrace: child.unquotedBrace,
-				...(child.braceToken !== undefined ? { braceToken: child.braceToken } : {}),
-				...(child.nodeEval === true ? { nodeEval: true } : {}),
-			});
-		}
+		for (const { start: _innerOffset, ...child } of bashPathTokenCandidates(inner)) candidates.push(child);
 	}
 	const topLevel = scanShellLike(command);
 	const mayContainNodeEval =
@@ -153,14 +146,12 @@ export function bashPathTokenCandidates(
 		});
 		const eq = token.indexOf("=");
 		if (eq > 0 && eq < token.length - 1) {
-			const braceEq = braceToken?.indexOf("=") ?? -1;
-			const suffixBrace =
-				braceEq > 0 && braceEq < (braceToken?.length ?? 0) - 1 ? braceToken?.slice(braceEq + 1) : undefined;
+			// Brace sentinels each replace one character, so the `=` offset is the same in both readings.
 			candidates.push({
 				token: token.slice(eq + 1),
 				unquotedBrace,
 				...(nodeEval ? { nodeEval: true } : {}),
-				...(suffixBrace !== undefined ? { braceToken: suffixBrace } : {}),
+				...(braceToken !== undefined ? { braceToken: braceToken.slice(eq + 1) } : {}),
 				...(start !== undefined ? { start: start + eq + 1 } : {}),
 			});
 		}
