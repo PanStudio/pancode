@@ -75,7 +75,6 @@ import {
 } from "../../src/engine/copilot/session-fs.js";
 import { disposeCopilotConversations } from "../../src/engine/copilot/stream.js";
 import { getEngineEnvApiKey } from "../../src/engine/env-api-keys.js";
-import { type MainRequestRecord, prepareInPrefixSummary } from "../../src/engine/in-prefix-summary.js";
 import { MUTATION_HOLD_MESSAGE } from "../../src/engine/mutation-hold.js";
 import { getEngineOAuthProvider } from "../../src/engine/oauth.js";
 import { instrumentProviderCall } from "../../src/engine/provider-diagnostics.js";
@@ -1738,115 +1737,6 @@ test("pancodeCopilotBillable false rides session.rpc.send only on a fresh sessio
 	} finally {
 		fake().rpcSendError = null;
 		for (const id of ["free-session", "free-32602", "free-32603"]) disposeCopilotConversations(id);
-	}
-});
-
-test("copilot-sdk in-prefix compaction sends one non-billable delta on an idle session and fails closed on rpc error", async () => {
-	const sid = "in-prefix-copilot";
-	const sys = "System prompt for compaction.";
-	const makeAgent = (messages: Context["messages"]) =>
-		({
-			state: { model, messages: [{ role: "system", content: sys, timestamp: 0 }, ...messages] },
-			convertToLlm: async (msgs: Context["messages"]) => msgs,
-		}) as unknown as Parameters<typeof prepareInPrefixSummary>[0];
-	try {
-		const firstMsg = user("turn one");
-		const firstReply = await engineMainStreamSimple(
-			model,
-			normalizeContext({ systemPrompt: sys, messages: [firstMsg] }),
-			{
-				sessionId: sid,
-			},
-		).result();
-		strictEqual(firstReply.stopReason, "stop");
-		const liveSessionId = fake().sessions.at(-1)?.sessionId;
-		ok(liveSessionId);
-		const last: MainRequestRecord = {
-			request: {
-				model,
-				context: normalizeContext({ systemPrompt: sys, messages: [firstMsg] }),
-				options: { sessionId: sid },
-			},
-			sentAt: 1_000,
-			promptTokens: 20_000,
-			cachedTokens: 0,
-		};
-		// A pending operator turn at tail is refused before any send.
-		strictEqual(
-			await prepareInPrefixSummary(
-				makeAgent([firstMsg, firstReply, user("pending")]),
-				last,
-				{ free: false },
-				undefined,
-				2_000,
-			),
-			"prefix-moved",
-		);
-		const admitted = await prepareInPrefixSummary(
-			makeAgent([firstMsg, firstReply]),
-			last,
-			{ free: false },
-			undefined,
-			2_000,
-		);
-		ok(typeof admitted === "object");
-
-		// Missing explicit copilotBillable:false fails closed before any send.
-		const sessionsBefore = fake().sessions.length;
-		const rpcBefore = (fake().rpcSends ?? []).length;
-		const sendsBefore = (fake().sends ?? []).length;
-		const missingFlag = await admitted.stream("Summarize now.", { maxTokens: 512 }).result();
-		strictEqual(missingFlag.stopReason, "error");
-		strictEqual(fake().sessions.length, sessionsBefore);
-		strictEqual((fake().rpcSends ?? []).length, rpcBefore);
-		strictEqual((fake().sends ?? []).length, sendsBefore);
-
-		// Explicit copilotBillable:false sends once via rpc.send with billable:false on the same idle SDK session.
-		const okReply = await admitted.stream("Summarize now.", { maxTokens: 512, copilotBillable: false }).result();
-		strictEqual(okReply.stopReason, "stop");
-		strictEqual(fake().sessions.length, sessionsBefore, "reused the live Copilot SDK session");
-		const rpcSent = (fake().rpcSends ?? []).slice(rpcBefore);
-		strictEqual(rpcSent.length, 1);
-		deepStrictEqual(
-			{ sessionId: rpcSent[0]?.sessionId, billable: rpcSent[0]?.billable, prompt: rpcSent[0]?.prompt },
-			{ sessionId: liveSessionId, billable: false, prompt: "Summarize now." },
-		);
-		strictEqual((fake().sends ?? []).length, sendsBefore, "no operator-billable session.send");
-
-		// Even a -32602 rpc.send rejection fails closed without falling back to session.send or double-sending.
-		const sidFail = "in-prefix-copilot-fail";
-		const firstFail = await engineMainStreamSimple(model, normalizeContext({ systemPrompt: sys, messages: [firstMsg] }), {
-			sessionId: sidFail,
-		}).result();
-		const lastFail: MainRequestRecord = {
-			request: {
-				model,
-				context: normalizeContext({ systemPrompt: sys, messages: [firstMsg] }),
-				options: { sessionId: sidFail },
-			},
-			sentAt: 1_000,
-			promptTokens: 20_000,
-			cachedTokens: 0,
-		};
-		const admittedFail = await prepareInPrefixSummary(
-			makeAgent([firstMsg, firstFail]),
-			lastFail,
-			{ free: false },
-			undefined,
-			2_000,
-		);
-		ok(typeof admittedFail === "object");
-		const rpcBeforeFail = (fake().rpcSends ?? []).length;
-		const sendsBeforeFail = (fake().sends ?? []).length;
-		fake().rpcSendError = Object.assign(new Error("rejected -32602"), { code: -32602 });
-		const failedReply = await admittedFail.stream("Summarize fail.", { maxTokens: 512, copilotBillable: false }).result();
-		strictEqual(failedReply.stopReason, "error");
-		strictEqual((fake().rpcSends ?? []).length, rpcBeforeFail + 1, "one rpc.send attempt, no double send");
-		strictEqual((fake().sends ?? []).length, sendsBeforeFail, "no fallback to billable session.send");
-	} finally {
-		fake().rpcSendError = null;
-		disposeCopilotConversations(sid);
-		disposeCopilotConversations("in-prefix-copilot-fail");
 	}
 });
 

@@ -27,8 +27,6 @@ import { engineMainStreamSimple } from "./api-registry.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
 import { type CacheKeepaliveRequest, cacheLifetimeMs } from "./cache-keepalive.js";
 import { normalizeContext } from "./context.js";
-import { type CopilotListingBilling, cachedCopilotModelBilling } from "./copilot/client.js";
-import { hasIdleCopilotConversation } from "./copilot/stream.js";
 import type { EngineAgent } from "./types.js";
 
 /** Anthropic's documented price multipliers on base input, used when the catalog row carries no cache prices. */
@@ -77,7 +75,7 @@ interface InPrefixSummary {
 	clampInputTokens(tail: string): number;
 	stream(
 		tail: string,
-		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch; copilotBillable?: false },
+		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch },
 	): AssistantMessageEventStream;
 }
 
@@ -93,20 +91,6 @@ interface PrefixPricing {
 }
 
 function hostedPricing(model: Model<Api>): PrefixPricing {
-	if (model.api === "copilot-sdk") {
-		const billing =
-			(model as Model<Api> & { copilotListingBilling?: CopilotListingBilling }).copilotListingBilling ??
-			cachedCopilotModelBilling(model.id);
-		const prices = billing?.tokenPrices;
-		const input = prices?.inputPrice;
-		const cacheRead = prices?.cacheReadPrice ?? prices?.cachePrice;
-		const cacheWrite = prices?.cacheWritePrice;
-		if (input !== undefined && input > 0 && cacheRead !== undefined && cacheRead >= 0) {
-			const write = cacheWrite !== undefined && cacheWrite > 0 ? cacheWrite / input : 1;
-			return { read: cacheRead / input, write, slack: 0 };
-		}
-		return { read: ANTHROPIC_CACHE_READ_WEIGHT, write: 1, slack: 0 };
-	}
 	const anthropic = model.api === "anthropic-messages";
 	const { input, cacheRead, cacheWrite } = model.cost;
 	if (input > 0 && cacheRead > 0) {
@@ -127,13 +111,12 @@ interface InPrefixRoute {
 	free: boolean;
 }
 
-/** Routes whose live prefix can serve an appended summary (full-transcript APIs plus idle Copilot SDK sessions). */
+/** Routes whose request is the whole transcript re-sent, so an appended message extends the cached prefix. */
 const PREFIX_APIS: ReadonlySet<string> = new Set([
 	"anthropic-messages",
 	"openai-responses",
 	"openai-codex-responses",
 	"openai-completions",
-	"copilot-sdk",
 ]);
 
 /**
@@ -205,13 +188,6 @@ export async function prepareInPrefixSummary(
 		sent.some((message, index) => JSON.stringify(message) !== JSON.stringify(live[index]))
 	)
 		return "prefix-moved";
-	if (model.api === "copilot-sdk") {
-		const sessionId = last.request.options?.sessionId ?? "";
-		// Copilot live-prefix compaction runs only as an idle same-session host delta with no pending operator turn.
-		if (live.at(-1)?.role !== "assistant" || !hasIdleCopilotConversation(sessionId, model.id, live)) {
-			return "prefix-moved";
-		}
-	}
 
 	// The turn's credential may have been refreshed since; the stored one is only a fallback.
 	const apiKey = (await agent.getApiKey?.(model.provider)) ?? last.request.options?.apiKey;
@@ -230,23 +206,15 @@ export async function prepareInPrefixSummary(
 			// The turn's signal, output cap and transport hooks belong to that turn; everything that shapes the
 			// prompt bytes is kept.
 			const { signal: _turn, maxTokens: _cap, fetch: _fetch, apiKey: _key, ...shape } = last.request.options ?? {};
-			const copilotHostDelta =
-				last.request.model.api === "copilot-sdk"
-					? {
-							...(options.copilotBillable === false ? { pancodeCopilotBillable: false as const } : {}),
-							pancodeCopilotHostDelta: true as const,
-						}
-					: {};
-			const requested = {
+			const requested: SimpleStreamOptions = {
 				...shape,
 				// Never consume or overwrite server-side continuation state (Codex WS or Anthropic threads).
 				disableContinuation: true,
-				...copilotHostDelta,
 				...(apiKey !== undefined ? { apiKey } : {}),
 				...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
 				...(options.signal !== undefined ? { signal: options.signal } : {}),
 				...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
-			} as SimpleStreamOptions;
+			};
 			return engineMainStreamSimple(last.request.model, context(tail), requested);
 		},
 	};

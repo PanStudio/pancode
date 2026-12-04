@@ -304,8 +304,6 @@ async function runSummaryRequest(
 					...(maxTokens !== undefined ? { maxTokens } : {}),
 					signal: streamSignal,
 					fetch: tracking.fetch,
-					// Explicit host-only opt-out of Copilot PRU billing on the live-prefix compaction path.
-					copilotBillable: false,
 				})
 			: streamSimple(
 					input.model,
