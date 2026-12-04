@@ -28,7 +28,13 @@ import {
 	shellCommandWords,
 	splitSegments,
 } from "./shell-scan.js";
-import { expandedShellSegments, homeExpanded, INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
+import {
+	expandedShellSegments,
+	hasStandardInputRedirect,
+	homeExpanded,
+	INNER_SHELL_MAX_DEPTH,
+	segmentShellScript,
+} from "./shell-segments.js";
 import { pathArgs } from "./validation-check-match.js";
 
 /**
@@ -229,7 +235,6 @@ export type ScopedReadEvent =
 	| {
 			kind: "segment";
 			words: ShellToken[];
-			source: string;
 			precededBy: string;
 			followedBy: string;
 			envChdirs?: Array<{ index: number; prefix: number }>;
@@ -382,7 +387,7 @@ function collectPathWalk(command: string, depth: number, walk: CommandPathWalkSt
 		if (token.operator && COMMAND_SEPARATORS.has(token.value)) {
 			// A newline immediately after `|` continues the same pipeline for the scoped read collector only.
 			if (walk.scoped !== undefined && segment.length === 0 && precededBy === "|" && token.value === ";") continue;
-			collectSegmentPathEvents(segment, depth, walk, command, precededBy, token.value);
+			collectSegmentPathEvents(segment, depth, walk, precededBy, token.value);
 			segment = [];
 			precededBy = token.value;
 			walk.pipedFrom = token.value === "|" ? walk.lastArgv : null;
@@ -400,7 +405,7 @@ function collectPathWalk(command: string, depth: number, walk: CommandPathWalkSt
 		}
 		segment.push(token);
 	}
-	collectSegmentPathEvents(segment, depth, walk, command, precededBy, "");
+	collectSegmentPathEvents(segment, depth, walk, precededBy, "");
 }
 
 function collectChildScript(script: string, depth: number, walk: CommandPathWalkState, substitution = false): void {
@@ -435,7 +440,6 @@ function collectSegmentPathEvents(
 	segment: ReadonlyArray<ShellToken>,
 	depth: number,
 	walk: CommandPathWalkState,
-	source: string,
 	precededBy: string,
 	followedBy: string,
 ): void {
@@ -459,21 +463,18 @@ function collectSegmentPathEvents(
 	if (chdirs.length > 0) {
 		walk.events.push({ kind: "subshell", open: true });
 		walk.scoped?.push({ kind: "subshell", open: true });
-		for (const c of chdirs) walk.events.push({ kind: "cd", target: c.value, unmodeled, viaEnv: true });
+		for (const target of chdirs) walk.events.push({ kind: "cd", target, unmodeled, viaEnv: true });
 	}
 	if (walk.scoped !== undefined) {
-		const hasStdinRedirect = segment.some(
-			(t) => t.operator && (t.value === "<" || t.value === "<<<" || t.value === "<<"),
-		);
+		const effective = env?.effectiveChdirs ?? [];
 		walk.scoped.push({
 			kind: "segment",
 			words,
-			source,
 			precededBy,
 			followedBy,
-			...(chdirs.length > 0 ? { envChdirs: chdirs } : {}),
+			...(effective.length > 0 ? { envChdirs: effective } : {}),
 			...(env !== null ? { envCommandIndex: env.split === undefined ? env.commandIndex : words.length } : {}),
-			...(hasStdinRedirect ? { hasStdinRedirect: true as const } : {}),
+			...(hasStandardInputRedirect(segment) ? { hasStdinRedirect: true as const } : {}),
 		});
 	}
 	const writes: string[] = [];
@@ -553,11 +554,15 @@ const ENV_PREFIXES: ReadonlySet<string> = new Set([
  * command env runs stands. Null when no env stands there.
  */
 function envInvocation(argv: ReadonlyArray<string>): {
-	chdirs: Array<{ value: string; index: number; prefix: number }>;
+	chdirs: string[];
+	effectiveChdirs: Array<{ index: number; prefix: number }>;
 	split?: string;
 	commandIndex: number;
 } | null {
-	const out: { chdirs: Array<{ value: string; index: number; prefix: number }>; split?: string } = { chdirs: [] };
+	const out: { chdirs: string[]; effectiveChdirs: Array<{ index: number; prefix: number }>; split?: string } = {
+		chdirs: [],
+		effectiveChdirs: [],
+	};
 	let index = 0;
 	let found = false;
 	for (let hop = 0; hop < 16 && index < argv.length; hop += 1) {
@@ -570,8 +575,8 @@ function envInvocation(argv: ReadonlyArray<string>): {
 		}
 		if (name !== "env") break;
 		found = true;
-		// GNU env uses only the last -C/--chdir of one invocation; nested env invocations compose across hops.
-		let lastChdir: { value: string; index: number; prefix: number } | null = null;
+		// Preserve every -C in out.chdirs for legacy walks; keep only the last -C per env invocation in effectiveChdirs.
+		let lastChdir: { index: number; prefix: number } | null = null;
 		for (index += 1; index < argv.length; index += 1) {
 			const word = argv[index] ?? "";
 			if (word === "--") {
@@ -583,7 +588,10 @@ function envInvocation(argv: ReadonlyArray<string>): {
 				const option = eq === -1 ? word : word.slice(0, eq);
 				const takes = option === "--chdir" || option === "--split-string" || option === "--unset";
 				const value = eq !== -1 ? word.slice(eq + 1) : takes ? argv[++index] : undefined;
-				if (option === "--chdir" && value !== undefined) lastChdir = { value, index, prefix: eq !== -1 ? eq + 1 : 0 };
+				if (option === "--chdir" && value !== undefined) {
+					out.chdirs.push(value);
+					lastChdir = { index, prefix: eq !== -1 ? eq + 1 : 0 };
+				}
 				if (option === "--split-string" && value !== undefined) out.split = value;
 				if (out.split !== undefined) break;
 				continue;
@@ -594,7 +602,10 @@ function envInvocation(argv: ReadonlyArray<string>): {
 					if (!"uCS".includes(flag)) continue;
 					const rest = word.slice(at + 1);
 					const value = rest.length > 0 ? rest : argv[++index];
-					if (flag === "C" && value !== undefined) lastChdir = { value, index, prefix: rest.length > 0 ? at + 1 : 0 };
+					if (flag === "C" && value !== undefined) {
+						out.chdirs.push(value);
+						lastChdir = { index, prefix: rest.length > 0 ? at + 1 : 0 };
+					}
 					if (flag === "S" && value !== undefined) out.split = value;
 					break;
 				}
@@ -607,7 +618,7 @@ function envInvocation(argv: ReadonlyArray<string>): {
 			if (/^[A-Za-z_]\w*=/u.test(word)) continue;
 			break;
 		}
-		if (lastChdir !== null) out.chdirs.push(lastChdir);
+		if (lastChdir !== null) out.effectiveChdirs.push(lastChdir);
 		if (out.split !== undefined) break;
 	}
 	if (!found) return null;

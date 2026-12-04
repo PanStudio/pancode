@@ -9,12 +9,22 @@ export const SHELL_REDIRECTIONS = new Set([">", ">>", "<", "<<", "<<<", "<&", ">
 
 export const SHELL_WRITE_REDIRECTIONS = new Set([">", ">>", ">&", "<>", ">|", "&>", "&>>"]);
 
+/** Quote context of one decoded run inside a {@link ShellToken}, recorded by the lexer. */
+export type ShellWordSpanKind = "plain" | "double" | "literal";
+
+export interface ShellWordSpan {
+	text: string;
+	kind: ShellWordSpanKind;
+}
+
 export interface ShellToken {
 	value: string;
 	operator: boolean;
 	quoted: boolean;
 	start: number;
 	end: number;
+	/** Decoded word runs by quote kind; absent when the entire word is plain unquoted text. */
+	spans?: ShellWordSpan[];
 	/** Scripts of the `$(...)`, backtick, `<(...)`, and `>(...)` substitutions this word carries. */
 	substitutions?: string[];
 	/**
@@ -360,9 +370,17 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 	let nextBody = 0;
 
 	let substitutions: string[] = [];
+	let spans: ShellWordSpan[] = [];
+	const pushSpan = (text: string, kind: ShellWordSpanKind): void => {
+		if (text.length === 0) return;
+		const last = spans.at(-1);
+		if (last !== undefined && last.kind === kind) last.text += text;
+		else spans.push({ text, kind });
+	};
 	const pushCurrent = (end: number): void => {
 		if (wordStart === null) return;
 		const token: ShellToken = { value: current, operator: false, quoted, start: wordStart, end };
+		if (spans.some((span) => span.kind !== "plain")) token.spans = spans;
 		if (substitutions.length > 0) token.substitutions = substitutions;
 		if (HOME_REFERENCE_START.test(command.slice(wordStart, end))) token.homeRelative = true;
 		if (hiddenContent) token.hiddenContent = true;
@@ -375,6 +393,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		tokens.push(token);
 		current = "";
 		braceBuf = "";
+		spans = [];
 		quotedBraceChar = false;
 		wordStart = null;
 		quoted = false;
@@ -385,8 +404,9 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		bareDollar = false;
 		substitutions = [];
 	};
-	const appendQuoted = (text: string): void => {
+	const appendQuoted = (text: string, kind: ShellWordSpanKind = "literal"): void => {
 		current += text;
+		pushSpan(text, kind);
 		if (text.includes("{") || text.includes("}") || text.includes(",")) {
 			quotedBraceChar = true;
 			braceBuf += text.replaceAll("{", "\ue003").replaceAll("}", "\ue004").replaceAll(",", "\ue005");
@@ -399,6 +419,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		const slice = command.slice(open, close + 1);
 		current += slice;
 		braceBuf += slice;
+		pushSpan(slice, inDouble ? "double" : "plain");
 		// ORCH-006: escaped ticks inside a backtick script become nested delimiters; inside double quotes bash also
 		// drops the backslash before `"`, `$` and `\`, so `\"` is a quote in the script.
 		const script = command.slice(open + 1, close);
@@ -447,7 +468,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 				let after = index + 1;
 				while (command[after] === "\\" && command[after + 1] === "\n") after += 2;
 				if (command[after] === "$") {
-					appendQuoted("$$");
+					appendQuoted("$$", "double");
 					index = after;
 					continue;
 				}
@@ -458,12 +479,13 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 					const slice = command.slice(index, close + 1);
 					current += slice;
 					braceBuf += slice;
+					pushSpan(slice, "double");
 					substitutions.push(command.slice(after + 1, close));
 					index = close;
 					continue;
 				}
 			}
-			appendQuoted(char);
+			appendQuoted(char, quote === '"' ? "double" : "literal");
 			continue;
 		}
 
@@ -544,10 +566,12 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 					wordStart = index - 1;
 					current = previous.value;
 					braceBuf = previous.value;
+					spans = [{ text: previous.value, kind: "plain" }];
 				}
 				const slice = command.slice(index, close + 1);
 				current += slice;
 				braceBuf += slice;
+				pushSpan(slice, "plain");
 				substitutions.push(command.slice(index + 1, close));
 				index = close;
 				continue;
@@ -573,6 +597,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		bareDollar = char === "$" && !bareDollar;
 		current += char;
 		braceBuf += char;
+		pushSpan(char, "plain");
 	}
 	const unterminated = quote !== null;
 	pushCurrent(command.length);

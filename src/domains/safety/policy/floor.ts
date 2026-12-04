@@ -17,7 +17,7 @@ import { resolveScratchDeleteOperands } from "../action-classifier.js";
 import { extractCommandPathWalks, shellCommandSteps } from "../command-path-walks.js";
 import { expandsOnlyParameters, pinnedPancodeCommand } from "../command-pins.js";
 import { SHELL_MOVES } from "../command-readings.js";
-import { type ReadWord, recursiveReadTargets, walkQuotedWord } from "../credential-recursive-read.js";
+import { type ReadWord, recursiveReadTargets } from "../credential-recursive-read.js";
 import type { DamageControlMatch } from "../damage-control.js";
 import { decodedLocaleQuoting } from "../heredoc-scan.js";
 import {
@@ -506,8 +506,8 @@ function isBareWildcardGlob(token: string): boolean {
 	return /^[/*?]+$/u.test(token) && /[*?]/u.test(token);
 }
 
-/** Quote-aware expansion of one shell word: expands only unquoted tilde/globs/braces and un-single-quoted vars. */
-function expandReadWord(raw: string, base: string, home: string, cfgDir: string) {
+/** Quote-aware expansion of one word from lexer spans: expands only plain tilde/globs/braces and non-literal vars. */
+function expandReadWord(word: ReadWord, base: string, home: string, cfgDir: string) {
 	const vars: Record<string, string> = {
 		HOME: home,
 		PWD: base,
@@ -527,38 +527,41 @@ function expandReadWord(raw: string, base: string, home: string, cfgDir: string)
 			c === "{" ? "\ue003" : c === "}" ? "\ue004" : c === "," ? "\ue005" : `\\${c}`,
 		);
 	};
-	let start = 0;
-	if (!/^['"\\]/u.test(raw) && raw.startsWith("~")) {
-		const head = raw.split("/", 1)[0] ?? "";
-		const exp = head === "~" ? home : head === "~+" ? base : accountHomeExpanded(head);
-		if (exp !== head) {
-			lit(exp);
-			start = head.length;
+	for (const [spanIdx, { text, kind }] of word.spans.entries()) {
+		if (kind === "literal") {
+			lit(text);
+			continue;
 		}
-	}
-	walkQuotedWord(
-		raw,
-		(ch, q, idx) => {
-			if ((q === null || q === '"') && (ch === "$" || ch === "`")) {
-				const m = ch === "$" ? /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/u.exec(raw.slice(idx)) : null;
+		let i = 0;
+		if (spanIdx === 0 && kind === "plain" && text.startsWith("~")) {
+			const head = text.split("/", 1)[0] ?? "";
+			const exp = head === "~" ? home : head === "~+" ? base : accountHomeExpanded(head);
+			if (exp !== head) {
+				lit(exp);
+				i = head.length;
+			}
+		}
+		for (; i < text.length; i += 1) {
+			const ch = text[i] ?? "";
+			if (ch === "$" || ch === "`") {
+				const m = ch === "$" ? /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/u.exec(text.slice(i)) : null;
 				const v = m ? vars[m[1] ?? m[2] ?? ""] : undefined;
 				if (m && v !== undefined) {
 					lit(v);
-					return m[0].length - 1;
+					i += m[0].length - 1;
+				} else {
+					hasDynamic = true;
+					dynamicCfg ||= m !== null && PANCODE_CONFIG_VARIABLE.test(m[0]);
+					lit(ch);
 				}
-				hasDynamic = true;
-				dynamicCfg ||= m !== null && PANCODE_CONFIG_VARIABLE.test(m[0]);
-				lit(ch);
-			} else if (q === null) {
+			} else if (kind === "plain") {
 				if (ch === "{") allowBrace = true;
 				else if ("*?[".includes(ch)) hasGlob = true;
 				out += ch;
 				glob += ch;
 			} else lit(ch);
-			return undefined;
-		},
-		start,
-	);
+		}
+	}
 	const norm = normalizeProcPath(out);
 	const pr = PROC_ROOT_PREFIX.exec(norm);
 	if (pr !== null) {
@@ -759,7 +762,7 @@ function credentialReadHit(
 	// Items 229 + 230: recursive reads whose root contains the credential store (or reaches it through a link) hit the floor.
 	if (!listsOnly) {
 		const resolveStepDir = (word: ReadWord, base: string, physical: boolean): string[] => {
-			const exp = expandReadWord(word.raw, base, home, primaryConfigDir);
+			const exp = expandReadWord(word, base, home, primaryConfigDir);
 			if (exp.hasDynamic || exp.hasGlob) return [];
 			const lexical = path.resolve(base, exp.out);
 			const real = physical ? canonicalizeRawPath(exp.out, base, memo) : null;
@@ -771,7 +774,7 @@ function credentialReadHit(
 			callCwd,
 			resolveStepDir,
 		)) {
-			const exp = expandReadWord(word.raw, base, home, primaryConfigDir);
+			const exp = expandReadWord(word, base, home, primaryConfigDir);
 			if (exp.hasDynamic) {
 				if (exp.dynamicCfg) return hit(word.value);
 				continue;
@@ -786,36 +789,42 @@ function credentialReadHit(
 				);
 				const lexical = path.resolve(base, dirPart);
 				const real = canonicalizeRawPath(dirPart, base, memo);
-				const roots = [lexical, ...(real !== null && real !== lexical ? [real] : [])];
-				const matchers = roots.map((r) => compileRootGlob(r, suffix, exp.allowBrace));
+				const matchers = [lexical, ...(real !== null && real !== lexical ? [real] : [])].map((r) =>
+					compileRootGlob(r, suffix, exp.allowBrace),
+				);
 				if (matchers.some((m) => storeAndAncestors.some((c) => m.match(c)))) return hit(word.value);
 				const scanRoot = real ?? lexical;
 				const inCfg = underConfigDir(scanRoot);
 				const depth = suffix.includes("/") || suffix.includes("**") || followsInteriorLinks || inCfg ? (inCfg ? 8 : 4) : 0;
-				const scanPrefix = scanRoot.replaceAll("\\", "/").replace(/\/+$/u, "");
-				const linkMatch = findCredentialLinks([scanRoot], files, dirs, memo, depth, false, inCfg ? 4096 : 512).some(
-					({ full }) => {
+				const prefixLen = scanRoot.replaceAll("\\", "/").replace(/\/+$/u, "").length;
+				if (
+					findCredentialLinks([scanRoot], files, dirs, memo, depth, false, inCfg ? 4096 : 512).some(({ full }) => {
 						const norm = full.replaceAll("\\", "/");
 						if ((followsRootLink || followsInteriorLinks || inCfg) && matchers.some((m) => m.match(norm))) return true;
 						if (!followsInteriorLinks && !inCfg) return false;
-						for (let cur = path.posix.dirname(norm); cur.length > scanPrefix.length; cur = path.posix.dirname(cur))
+						for (let cur = path.posix.dirname(norm); cur.length > prefixLen; cur = path.posix.dirname(cur))
 							if (matchers.some((m) => m.match(cur))) return true;
 						return false;
-					},
-				);
-				if (linkMatch) return hit(word.value);
+					})
+				)
+					return hit(word.value);
 				continue;
 			}
 			const lexical = path.resolve(base, exp.out);
+			const parentReal = followsRootLink || exp.out.endsWith("/") ? null : canonicalizePath(path.dirname(lexical), memo);
 			const real =
 				followsRootLink || exp.out.endsWith("/")
 					? canonicalizeRawPath(exp.out, base, memo)
-					: ((p) => (p === null ? null : path.join(p, path.basename(lexical))))(
-							canonicalizePath(path.dirname(lexical), memo),
-						);
-			const candidates = real !== null && real !== lexical ? [lexical, real] : [lexical];
-			if (candidates.some((c) => dirs.has(c) || ancestorDirs.has(c) || reachesStoreIn(c, false))) return hit(word.value);
-			if (followsInteriorLinks && reachesStoreIn(real ?? lexical, true)) return hit(word.value);
+					: parentReal === null
+						? null
+						: path.join(parentReal, path.basename(lexical));
+			if (
+				[lexical, ...(real !== null && real !== lexical ? [real] : [])].some(
+					(c) => dirs.has(c) || ancestorDirs.has(c) || reachesStoreIn(c, false),
+				) ||
+				(followsInteriorLinks && reachesStoreIn(real ?? lexical, true))
+			)
+				return hit(word.value);
 		}
 	}
 	// Drop `cd`/`pushd`/`env -C` move operands from the token scan once per occurrence (first walk only, never store files).
