@@ -122,20 +122,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			scope.telemetry.bind(false);
 			const listed = await scope.config.listConnectionModels(session.connection);
 			scope.config.refreshThinkingOption(session, listed);
-			const opened = {
-				sessionId: id,
-				...sessionConfig(options, scope.listingFallbacks, session),
-				_meta: {
-					...ceilingEcho,
-					...modelsResultMeta(options, session),
-					[ACP_SESSION_META_KEY]: sessionResultMeta(session, false),
-					...(await scope.guards.workspaceResultMeta()),
-					...trustResultMeta(session.cwd),
-				},
-			};
-			// After the result is written, so the client has bound the session id the frame names.
-			setImmediate(() => scope.readoutFeed.publishReadouts(id));
-			return opened;
+			return finishSessionOpen(session, ceilingEcho, false);
 		});
 	});
 
@@ -200,6 +187,32 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 	const isHeldElsewhere = (meta: SessionMeta): boolean => meta.endedAt === null && liveSessionOwner(meta) !== null;
 
 	/** Whether a live process other than this one holds the session's ledger now, read from its record. */
+	const finishSessionOpen = async (
+		session: AcpServerSession,
+		ceilingEcho: ReturnType<typeof scope.guards.applySessionCeiling>,
+		resumed: boolean,
+		replay?: PreparedAcpReplay,
+	) => {
+		const result = {
+			...(!resumed ? { sessionId: session.id } : {}),
+			...sessionConfig(options, scope.listingFallbacks, session),
+			_meta: {
+				...ceilingEcho,
+				...modelsResultMeta(options, session),
+				[ACP_SESSION_META_KEY]: sessionResultMeta(
+					session,
+					resumed,
+					replay !== undefined ? { turns: replay.turns, truncated: replay.truncated } : undefined,
+				),
+				...(await scope.guards.workspaceResultMeta()),
+				...trustResultMeta(session.cwd),
+			},
+		};
+		// After the result is written, so the client has bound the session id the frame names.
+		setImmediate(() => scope.readoutFeed.publishReadouts(session.id));
+		return result;
+	};
+
 	const heldElsewhere = (id: string): boolean => {
 		try {
 			return isHeldElsewhere(scope.guards.workspaceMeta(id));
@@ -265,22 +278,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			for (const replayParams of replay.params) options.transport.notify("session/update", replayParams);
 			replayDispatchTerminals(scope.events.forwardEvent, replay.runs);
 		}
-		const reopened = {
-			...sessionConfig(options, scope.listingFallbacks, session),
-			_meta: {
-				...ceilingEcho,
-				...modelsResultMeta(options, session),
-				[ACP_SESSION_META_KEY]: sessionResultMeta(
-					session,
-					true,
-					replay !== undefined ? { turns: replay.turns, truncated: replay.truncated } : undefined,
-				),
-				...(await scope.guards.workspaceResultMeta()),
-				...trustResultMeta(session.cwd),
-			},
-		};
-		setImmediate(() => scope.readoutFeed.publishReadouts(session.id));
-		return reopened;
+		return finishSessionOpen(session, ceilingEcho, true, replay);
 	};
 	const restoreSession = async (params: unknown, replayToClient: boolean) => {
 		scope.guards.requireInitialized();
@@ -381,23 +379,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			// The first usage frame and the ledger read the view the next request would publish, not the saved snapshot.
 			await options.chat.nextRequestReady?.();
 			bindRestored(session, replay);
-			const loaded = {
-				...sessionConfig(options, scope.listingFallbacks, session),
-				_meta: {
-					...ceilingEcho,
-					...modelsResultMeta(options, session),
-					[ACP_SESSION_META_KEY]: sessionResultMeta(
-						session,
-						true,
-						replay !== undefined ? { turns: replay.turns, truncated: replay.truncated } : undefined,
-					),
-					...(await scope.guards.workspaceResultMeta()),
-					...trustResultMeta(session.cwd),
-				},
-			};
-			// After the result is written, so the client has bound the session id the frame names.
-			setImmediate(() => scope.readoutFeed.publishReadouts(id));
-			return loaded;
+			return finishSessionOpen(session, ceilingEcho, true, replay);
 		});
 	};
 	options.transport.onRequest("session/load", (params) => restoreSession(params, true));
