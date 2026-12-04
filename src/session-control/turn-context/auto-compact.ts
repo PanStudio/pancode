@@ -923,11 +923,14 @@ export function createAutoCompactSummary(
 		}
 		if (!summaryLifecycleStarted) startSummaryLifecycle();
 		emitCompactionActivity("running", "saving checkpoint and rebuilding context", "state");
-		// The flow names the checkpoint it confirmed; a compactor that does not is read back from the ledger.
-		const checkpointId =
-			result.checkpointId ??
-			findLastEntry(deps.readSessionEntries?.() ?? [], (entry) => entry.kind === "compactionSummary")?.turnId;
-		if (checkpointId === undefined) throw new Error("compaction returned a summary but no checkpoint is on the ledger");
+		const reportedId = result.checkpointId ?? summaryRecordId;
+		const checkpoint = findLastEntry(
+			deps.readSessionEntries?.() ?? [],
+			(entry) => entry.kind === "compactionSummary" && (reportedId === undefined || entry.turnId === reportedId),
+		);
+		if (checkpoint?.kind !== "compactionSummary")
+			throw new Error("compaction returned a summary but no checkpoint is on the ledger");
+		const checkpointId = checkpoint.turnId;
 
 		if (deps.memoryCommitBridge && !handoff && deps.session?.flushAppends) {
 			deps.session.flushAppends();
@@ -962,7 +965,11 @@ export function createAutoCompactSummary(
 		shared.autoCompactFailures = 0;
 		shared.autoCompactWindowPaused = false;
 		shared.noGainSummaryDigest = null;
-		shared.summaryRearm = { tokensAfter, band: rearmBand(result.summary.length) };
+		// Publishing can change the prompt size. Arm from the same ledger figures a resume will read.
+		shared.summaryRearm =
+			checkpoint.tokensAfter === undefined
+				? null
+				: { tokensAfter: checkpoint.tokensAfter, band: rearmBand(checkpoint.summary.length) };
 
 		compaction.compactionNotice = renderCompactionSummaryLine({
 			messagesSummarized: result.conversationMessagesSummarized,
