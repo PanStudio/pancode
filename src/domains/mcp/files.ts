@@ -77,7 +77,7 @@ export interface McpFileArgument {
 	required: boolean;
 }
 
-export type McpFileSchema =
+type McpFileSchema =
 	| { kind: "none" }
 	| { kind: "files"; arguments: McpFileArgument[] }
 	| { kind: "unsupported"; reason: string };
@@ -333,7 +333,7 @@ export function mcpFileAccepted(accept: ReadonlyArray<string> | null, name: stri
 // ---------------------------------------------------------------------------
 // Targets
 
-export type McpTargetLocation = { url: string } | { path: string };
+type McpTargetLocation = { url: string } | { path: string };
 
 interface McpTargetBase {
 	location: McpTargetLocation;

@@ -73,7 +73,7 @@ const PROGRESS_MESSAGE_BYTES = 512;
 /** The elicitation capability PanCode declares when an operator can answer: both modes (client/elicitation, Capabilities). */
 export const ELICITATION_CAPABILITY = { form: {}, url: {} };
 
-export interface PendingRequest {
+interface PendingRequest {
 	method: string;
 	sent: boolean;
 	resolve(value: unknown): void;
@@ -92,13 +92,13 @@ export interface ActiveCall {
 	consentedUrls: Set<string>;
 }
 
-export interface ActiveSubscription {
+interface ActiveSubscription {
 	acknowledged: boolean;
 	acknowledge(honored: Record<string, unknown>): void;
 	handler: (method: string, params: unknown) => void;
 }
 
-export interface ActiveEventStream {
+interface ActiveEventStream {
 	handlers: McpEventStreamHandlers;
 	/** Any notification of the stream re-arms its silence watchdog. */
 	touch(): void;
@@ -106,7 +106,7 @@ export interface ActiveEventStream {
 	end(error: McpError, cancel: boolean): void;
 }
 
-export interface ProgressRoute {
+interface ProgressRoute {
 	last: number;
 	onProgress: (update: McpProgressUpdate) => void;
 }
@@ -183,7 +183,7 @@ export function serverAnswerError(method: string, error: JsonRpcErrorObject): Mc
 }
 
 /** The state every lifetime of one client reads and moves forward. */
-export interface McpSessionState {
+interface McpSessionState {
 	status: McpClientStatus;
 	failure: McpError | null;
 	info: McpServerInfo | null;
@@ -256,7 +256,7 @@ export interface McpSession extends McpSessionState {
 }
 
 /** What the session hands to the other lifetimes it routes frames for. */
-export interface McpSessionHooks {
+interface McpSessionHooks {
 	/** A legacy server's own `elicitation/create` request, answered by the elicitation lifetime. */
 	serverElicitation(requestId: JsonRpcId, params: unknown): void;
 }

@@ -56,7 +56,7 @@ import {
 
 const DEFAULT_TIMEOUT_MS = 5 * 60_000;
 
-export interface McpOAuthLoginIO {
+interface McpOAuthLoginIO {
 	/** One line for the operator: the sign-in URL, and what PanCode waits for. */
 	notice(line: string): void;
 	/** Open `url` in a local browser; false when there is none. */

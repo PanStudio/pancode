@@ -15,7 +15,7 @@ import { MCP_CONFIG_VERSION, mcpConfigPaths, parseMcpConfigText } from "./config
 
 export type McpEditScope = "user" | "project";
 
-export interface McpConfigEditOptions {
+interface McpConfigEditOptions {
 	cwd: string;
 	configDir?: string;
 	scope: McpEditScope;
@@ -26,7 +26,7 @@ export type McpAddedServer =
 	| { id: string; command: string; args: string[] }
 	| { id: string; url: string; headers: Record<string, string> };
 
-export type McpConfigEditResult = { ok: true; path: string } | { ok: false; message: string };
+type McpConfigEditResult = { ok: true; path: string } | { ok: false; message: string };
 
 function destination(options: McpConfigEditOptions): { path: string; root: string } {
 	const paths = mcpConfigPaths({ cwd: options.cwd, ...(options.configDir ? { configDir: options.configDir } : {}) });

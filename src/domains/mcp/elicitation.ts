@@ -80,7 +80,7 @@ export type McpElicitationHost = (
  * request gets -32602); `declined` is well formed but PanCode will not put it
  * in front of the operator, and answers decline with the reason.
  */
-export type McpElicitationParse =
+type McpElicitationParse =
 	| { kind: "ok"; request: McpElicitationRequest }
 	| { kind: "invalid"; reason: string }
 	| { kind: "declined"; mode: "form" | "url"; reason: string };

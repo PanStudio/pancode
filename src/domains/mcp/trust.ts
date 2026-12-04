@@ -61,7 +61,7 @@ export const MCP_TRUST_CAPS = Object.freeze({
 export const MCP_TRUST_ACTION_CLASSES = ["read", "execute", "destructive", "unknown"] as const;
 export type McpTrustActionClass = (typeof MCP_TRUST_ACTION_CLASSES)[number];
 
-export interface McpTrustRecord {
+interface McpTrustRecord {
 	/** Canonical (realpath) project root the record applies to. */
 	projectRoot: string;
 	id: string;
@@ -80,7 +80,7 @@ export interface McpTrustRecord {
 }
 
 /** A surface the operator approved, or an attended session recorded on first sight of a user-scope server. */
-export interface McpApprovedSurface extends McpSurface {
+interface McpApprovedSurface extends McpSurface {
 	approvedAt: string;
 }
 
@@ -89,7 +89,7 @@ export interface McpApprovedSurface extends McpSurface {
  * it was recorded under and grants nothing about launch, which authorship
  * already decides; a changed declaration has no recorded surface.
  */
-export interface McpUserSurfaceRecord {
+interface McpUserSurfaceRecord {
 	id: string;
 	digest: string;
 	surface: McpApprovedSurface;
@@ -116,7 +116,7 @@ export interface McpSkillApproval {
 	approvedAt: string;
 }
 
-export interface McpTrustState {
+interface McpTrustState {
 	version: typeof MCP_TRUST_VERSION;
 	records: McpTrustRecord[];
 	/** Absent when empty, so a file without user-scope surfaces keeps its earlier shape. */
@@ -152,7 +152,7 @@ export interface McpTrustOptions {
 	configDir?: string;
 }
 
-export interface McpTrustReadResult {
+interface McpTrustReadResult {
 	state: McpTrustState;
 	/** Non-empty when the file exists but could not be used; the state is then empty. */
 	diagnostics: string[];
@@ -451,7 +451,7 @@ function trustStatusFor(server: McpServerDeclaration, projectRoot: string, state
 	};
 }
 
-export interface ResolvedMcpServers {
+interface ResolvedMcpServers {
 	servers: ResolvedMcpServer[];
 	diagnostics: McpConfigDiagnostic[];
 	/** Trust-file problems, separate from config diagnostics. */
@@ -485,7 +485,7 @@ export function currentMcpSurfaceApproval(
 	return status.status === "trusted" ? status.surface : undefined;
 }
 
-export interface TrustMcpServerOptions extends McpTrustOptions {
+interface TrustMcpServerOptions extends McpTrustOptions {
 	id: string;
 	actionClass?: McpTrustActionClass;
 	/** Grant the server's sandboxed process network in fleet workers; omitting it records no grant. */
@@ -495,7 +495,7 @@ export interface TrustMcpServerOptions extends McpTrustOptions {
 	now?: () => Date;
 }
 
-export type TrustMcpServerResult =
+type TrustMcpServerResult =
 	/**
 	 * `entry` lists the project files the record binds; empty when it pins none.
 	 * `entryScripts` carries each binding's real path and hash for display, and
@@ -584,7 +584,7 @@ function trustMcpServerLocked(options: TrustMcpServerOptions): TrustMcpServerRes
 	};
 }
 
-export type UntrustMcpServerResult = { ok: true; removed: boolean } | { ok: false; message: string };
+type UntrustMcpServerResult = { ok: true; removed: boolean } | { ok: false; message: string };
 
 /** Remove the trust record for one server in this project, whether or not it is still declared. */
 export function untrustMcpServer(options: McpTrustOptions & { id: string }): UntrustMcpServerResult {
@@ -632,7 +632,7 @@ export function revokeMcpUserTrust(options: McpTrustOptions & { id: string }): U
 	});
 }
 
-export interface ApproveMcpSurfaceOptions extends McpTrustOptions {
+interface ApproveMcpSurfaceOptions extends McpTrustOptions {
 	id: string;
 	/** The surface the server serves now, as the operator reviewed it. */
 	surface: McpSurface;
@@ -641,7 +641,7 @@ export interface ApproveMcpSurfaceOptions extends McpTrustOptions {
 	now?: () => Date;
 }
 
-export type ApproveMcpSurfaceResult = { ok: true; surface: McpApprovedSurface } | { ok: false; message: string };
+type ApproveMcpSurfaceResult = { ok: true; surface: McpApprovedSurface } | { ok: false; message: string };
 
 /**
  * Record the operator's approval of the surface a launch-trusted server serves.
@@ -767,14 +767,14 @@ export function mcpSkillApprovalsFor(server: McpServerDeclaration, options: McpT
 	return (trust.state.skills ?? []).filter((entry) => entry.id === server.id && entry.projectRoot === root);
 }
 
-export interface ApproveMcpSkillOptions extends McpTrustOptions {
+interface ApproveMcpSkillOptions extends McpTrustOptions {
 	id: string;
 	/** The skill version the operator reviewed. */
 	skill: { uri: string; name: string; manifestDigest: string; files: number; bytes: number };
 	now?: () => Date;
 }
 
-export type ApproveMcpSkillResult = { ok: true; approval: McpSkillApproval } | { ok: false; message: string };
+type ApproveMcpSkillResult = { ok: true; approval: McpSkillApproval } | { ok: false; message: string };
 
 /**
  * Record the operator's approval of one skill version a launch-trusted server

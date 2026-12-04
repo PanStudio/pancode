@@ -117,7 +117,7 @@ function unknownOutcome(error: unknown): string | null {
 	}
 }
 
-export interface McpToolCalls {
+interface McpToolCalls {
 	listTools(signal?: AbortSignal): Promise<McpToolListing>;
 	callTool(name: string, args: Record<string, unknown>, callOptions?: McpCallToolOptions): Promise<McpToolCallResult>;
 }

@@ -36,7 +36,7 @@ import {
 } from "./resources.js";
 import { MCP_SKILLS_EXTENSION, type McpSkillsTransport, mcpSkillsSettings } from "./skills.js";
 
-export interface McpReads {
+interface McpReads {
 	listResources(signal?: AbortSignal): Promise<McpResourceListing>;
 	readResource(uri: string, options?: McpRequestOptions): Promise<McpResourceRead>;
 	listPrompts(signal?: AbortSignal): Promise<McpPromptListing>;
