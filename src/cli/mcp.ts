@@ -19,6 +19,7 @@ import {
 	approveMcpSkill,
 	approveMcpSurface,
 	boundedMcpSkillText,
+	createMcpClient,
 	currentMcpSkillApproval,
 	currentMcpSurfaceApproval,
 	findMcpSkill,
@@ -47,9 +48,9 @@ import {
 	readMcpServerCatalog,
 } from "../domains/mcp/metadata-cache.js";
 import { canonicalProjectRoot } from "../domains/mcp/trust.js";
-import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
+import type { McpCapabilitySource, McpCapabilitySourceOptions } from "../tools/gateway/mcp-capability-types.js";
 import { isMcpPromptCommandName } from "../tools/gateway/mcp-resources.js";
-import type { RegistryVerdict } from "../tools/registry/contract.js";
+import type { RegistryVerdict, ToolRegistry } from "../tools/registry/contract.js";
 import { printError } from "./argv.js";
 import { mcpEditOutput, mcpLoginOutput, mcpLogoutOutput } from "./mcp-credentials.js";
 
@@ -250,6 +251,37 @@ List retains its response shape on failure and exits 1 when config or trust
  error shape with a one-line reason. --help prints this text even when --json
  is supplied.
 `;
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+async function openMcpCapabilitySource(
+	options: Omit<McpCapabilitySourceOptions, "registry">,
+): Promise<{ source: McpCapabilitySource; registry: ToolRegistry }> {
+	const [{ createMcpCapabilitySource }, { createRegistry }, { createWorkerSafety }] = await Promise.all([
+		import("../tools/gateway/mcp-capabilities.js"),
+		import("../tools/registry.js"),
+		import("../engine/worker-tools.js"),
+	]);
+	const registry = createRegistry({ safety: createWorkerSafety({ cwd: options.cwd }) });
+	return { source: createMcpCapabilitySource({ ...options, registry }), registry };
+}
+
+function trustedServerForApproval(
+	options: McpTrustOptions & { id: string },
+): { server: ResolvedMcpServer; trustOptions: McpTrustOptions } | string {
+	const trustOptions: McpTrustOptions = {
+		cwd: options.cwd,
+		...(options.configDir ? { configDir: options.configDir } : {}),
+	};
+	const server = resolveMcpServers(trustOptions).servers.find((entry) => entry.id === options.id);
+	if (server === undefined) return `no declared MCP server with id '${options.id}'`;
+	if (server.trust.status !== "trusted") {
+		return `server '${options.id}' is ${server.trust.status}; approve its launch first: pancode mcp trust ${options.id}`;
+	}
+	return { server, trustOptions };
+}
 
 /**
  * The worker network grant as one per-server field. Only a trusted server
@@ -664,17 +696,15 @@ export function mcpCommandOutput(
 				data,
 			};
 		}
-		const resolved = resolveMcpServers(options);
-		const server = resolved.servers.find((entry) => entry.id === id);
-		if (!server) return fail(1, `no declared MCP server with id '${id}'`);
-		if (server.scope === "user")
+		if (!declared) return fail(1, `no declared MCP server with id '${id}'`);
+		if (declared.scope === "user")
 			return fail(1, `server '${id}' is a user-scope declaration; it is trusted by authorship`);
 		const result = untrustMcpServer({ ...options, id });
 		return result.ok
 			? { code: 0, text: `mcp: untrusted ${id} (record ${result.removed ? "removed" : "already absent"})`, data: result }
 			: fail(1, result.message);
 	} catch (error) {
-		return fail(1, error instanceof Error ? error.message : String(error));
+		return fail(1, errorMessage(error));
 	}
 }
 
@@ -811,18 +841,9 @@ async function mcpTestOutput(id: string, calls: ReadonlyArray<McpTestCall>): Pro
 		return fail(`server '${id}' is ${trust.status}; it is never launched until trusted: pancode mcp trust ${id}`, {
 			server: described,
 		});
-	const [{ createMcpCapabilitySource }, { createRegistry }, { createWorkerSafety }, { createMcpClient }] =
-		await Promise.all([
-			import("../tools/gateway/mcp-capabilities.js"),
-			import("../tools/registry.js"),
-			import("../engine/worker-tools.js"),
-			import("../domains/mcp/index.js"),
-		]);
 	let client: McpClient | null = null;
-	const registry = createRegistry({ safety: createWorkerSafety({ cwd }) });
-	const source = createMcpCapabilitySource({
+	const { source, registry } = await openMcpCapabilitySource({
 		cwd,
-		registry,
 		// An operator command, as `pancode store put` is: it may write every tag.
 		store: { writable: true },
 		clientFactory: (spec, options) => {
@@ -867,7 +888,7 @@ async function mcpTestOutput(id: string, calls: ReadonlyArray<McpTestCall>): Pro
 			try {
 				verdict = await registry.invoke({ tool: capability, args: call.args });
 			} catch (error) {
-				results.push({ tool: call.tool, error: error instanceof Error ? error.message : String(error) });
+				results.push({ tool: call.tool, error: errorMessage(error) });
 				break;
 			}
 			const record = mcpTestCallRecord(server, call.tool, capability, verdict);
@@ -923,7 +944,7 @@ async function mcpTestOutput(id: string, calls: ReadonlyArray<McpTestCall>): Pro
 		];
 		return { code: data.ok ? 0 : 1, text: lines.join("\n"), data };
 	} catch (error) {
-		return fail(error instanceof Error ? error.message : String(error), { server: described });
+		return fail(errorMessage(error), { server: described });
 	} finally {
 		await source.close();
 	}
@@ -968,8 +989,9 @@ async function liveResourcesAndPrompts(
 			promptCount = { count: prompts.length, ...(listing.truncated ? { truncated: true as const } : {}) };
 			data.prompts = { ...promptCount, listed: prompts.slice(0, MCP_TEST_LISTED) };
 		} catch (error) {
-			data.prompts = { error: error instanceof Error ? error.message : String(error) };
-			lines.push(`  prompts: ${errorLine(String((data.prompts as { error: unknown }).error))}`);
+			const message = errorMessage(error);
+			data.prompts = { error: message };
+			lines.push(`  prompts: ${errorLine(message)}`);
 		}
 	}
 	const line = resourcesAndPromptsLine(resources, promptCount);
@@ -1072,28 +1094,17 @@ export async function mcpSurfaceOutput(options: McpSurfaceApprovalOptions): Prom
 		text: `mcp trust ${id} --surface: ${message}`,
 		data: { ok: false, message, ...data },
 	});
-	const trustOptions = {
-		cwd: options.cwd,
-		...(options.configDir ? { configDir: options.configDir } : {}),
-	};
-	const server = resolveMcpServers(trustOptions).servers.find((entry) => entry.id === id);
-	if (server === undefined) return fail(`no declared MCP server with id '${id}'`);
-	if (server.trust.status !== "trusted")
-		return fail(`server '${id}' is ${server.trust.status}; approve its launch first: pancode mcp trust ${id}`);
-	const [{ createMcpCapabilitySource }, { createRegistry }, { createWorkerSafety }] = await Promise.all([
-		import("../tools/gateway/mcp-capabilities.js"),
-		import("../tools/registry.js"),
-		import("../engine/worker-tools.js"),
-	]);
-	const registry = createRegistry({ safety: createWorkerSafety({ cwd: options.cwd }) });
-	const source = createMcpCapabilitySource({ ...trustOptions, registry, attended: false, persistCatalog: false });
+	const resolved = trustedServerForApproval(options);
+	if (typeof resolved === "string") return fail(resolved);
+	const { server, trustOptions } = resolved;
+	const { source } = await openMcpCapabilitySource({ ...trustOptions, attended: false, persistCatalog: false });
 	let served: McpSurface | null;
 	try {
 		const refreshed = await source.refresh(id);
 		served = source.servedSurface(id);
 		if (served === null) return fail(refreshed.reason ?? "the server listed no tools");
 	} catch (error) {
-		return fail(error instanceof Error ? error.message : String(error));
+		return fail(errorMessage(error));
 	} finally {
 		await source.close();
 	}
@@ -1158,21 +1169,10 @@ export async function mcpSkillApprovalOutput(options: McpSkillApprovalOptions): 
 		text: `mcp trust ${id} --skill: ${message}`,
 		data: { ok: false, message, ...data },
 	});
-	const trustOptions = {
-		cwd: options.cwd,
-		...(options.configDir ? { configDir: options.configDir } : {}),
-	};
-	const server = resolveMcpServers(trustOptions).servers.find((entry) => entry.id === id);
-	if (server === undefined) return fail(`no declared MCP server with id '${id}'`);
-	if (server.trust.status !== "trusted")
-		return fail(`server '${id}' is ${server.trust.status}; approve its launch first: pancode mcp trust ${id}`);
-	const [{ createMcpCapabilitySource }, { createRegistry }, { createWorkerSafety }] = await Promise.all([
-		import("../tools/gateway/mcp-capabilities.js"),
-		import("../tools/registry.js"),
-		import("../engine/worker-tools.js"),
-	]);
-	const registry = createRegistry({ safety: createWorkerSafety({ cwd: options.cwd }) });
-	const source = createMcpCapabilitySource({ ...trustOptions, registry, attended: false });
+	const resolved = trustedServerForApproval(options);
+	if (typeof resolved === "string") return fail(resolved);
+	const { server, trustOptions } = resolved;
+	const { source } = await openMcpCapabilitySource({ ...trustOptions, attended: false });
 	let entry: McpSkillEntry;
 	let displayName: string;
 	try {
@@ -1196,7 +1196,7 @@ export async function mcpSkillApprovalOutput(options: McpSkillApprovalOptions): 
 			);
 		entry = got.entry;
 	} catch (error) {
-		return fail(boundedMcpSkillText(error instanceof Error ? error.message : String(error), 4096));
+		return fail(boundedMcpSkillText(errorMessage(error), 4096));
 	} finally {
 		await source.close();
 	}
@@ -1359,33 +1359,27 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 		return 0;
 	}
 	const json = head.includes("--json");
+	const emit = (result: McpCommandOutput, stderrOnFailure = true): number => {
+		if (json) process.stdout.write(`${JSON.stringify(result.data, null, 2)}\n`);
+		else if (result.code !== 0 && stderrOnFailure) printError(result.text);
+		else process.stdout.write(`${result.text}\n`);
+		return result.code;
+	};
+	const usage = (message: string): McpCommandOutput => ({ code: 2, text: message, data: { ok: false, message } });
+	const withoutJson = argv.filter((arg) => arg !== "--json");
 	if (argv[0] === "test") {
-		const parsed = parseMcpTestArgs(argv.filter((arg) => arg !== "--json"));
-		const result =
-			typeof parsed === "string"
-				? { code: 2, text: parsed, data: { ok: false, message: parsed } }
-				: await mcpTestOutput(parsed.id, parsed.calls);
-		if (json) process.stdout.write(`${JSON.stringify(result.data, null, 2)}\n`);
-		else if (result.code !== 0 && !("protocolVersion" in (result.data as object))) printError(result.text);
-		else process.stdout.write(`${result.text}\n`);
-		return result.code;
+		const parsed = parseMcpTestArgs(withoutJson);
+		const result = typeof parsed === "string" ? usage(parsed) : await mcpTestOutput(parsed.id, parsed.calls);
+		return emit(result, !("protocolVersion" in (result.data as object)));
 	}
-	if (argv[0] === "login") {
-		const result = await mcpLoginOutput(argv.filter((arg) => arg !== "--json"));
-		if (json) process.stdout.write(`${JSON.stringify(result.data, null, 2)}\n`);
-		else if (result.code !== 0) printError(result.text);
-		else process.stdout.write(`${result.text}\n`);
-		return result.code;
-	}
+	if (argv[0] === "login") return emit(await mcpLoginOutput(withoutJson));
 	const interactive = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
 	const agentTrustRefusal = (sub: string): number => {
 		const message = `mcp ${sub}: MCP trust changes are operator-only and cannot run from a PanCode agent shell; use /mcp trust in the session or run pancode mcp ${sub} from your own terminal`;
-		if (json) process.stdout.write(`${JSON.stringify({ ok: false, message }, null, 2)}\n`);
-		else printError(message);
-		return 1;
+		return emit({ code: 1, text: message, data: { ok: false, message } });
 	};
 	if ((argv[0] === "trust" || argv[0] === "untrust") && argv.includes("--skill")) {
-		const parsed = parseSkillArgs(argv.filter((arg) => arg !== "--json"));
+		const parsed = parseSkillArgs(withoutJson);
 		if (
 			typeof parsed !== "string" &&
 			startedUnderPancodeAgent() &&
@@ -1394,27 +1388,21 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 			return agentTrustRefusal(argv[0]);
 		const result =
 			typeof parsed === "string"
-				? { code: 2, text: parsed, data: { ok: false, message: parsed } }
+				? usage(parsed)
 				: argv[0] === "untrust"
 					? mcpSkillRevokeOutput({ cwd: process.cwd(), id: parsed.id, skill: parsed.skill })
 					: await mcpSkillApprovalOutput({ cwd: process.cwd(), ...parsed, record: interactive });
-		if (json) process.stdout.write(`${JSON.stringify(result.data, null, 2)}\n`);
-		else if (result.code !== 0) printError(result.text);
-		else process.stdout.write(`${result.text}\n`);
-		return result.code;
+		return emit(result);
 	}
 	if (argv[0] === "trust" && (argv.includes("--surface") || argv.includes("--hash"))) {
-		const parsed = parseSurfaceArgs(argv.filter((arg) => arg !== "--json"));
+		const parsed = parseSurfaceArgs(withoutJson);
 		if (typeof parsed !== "string" && startedUnderPancodeAgent() && (interactive || parsed.hash !== undefined))
 			return agentTrustRefusal("trust");
 		const result =
 			typeof parsed === "string"
-				? { code: 2, text: parsed, data: { ok: false, message: parsed } }
+				? usage(parsed)
 				: await mcpSurfaceOutput({ cwd: process.cwd(), ...parsed, record: interactive });
-		if (json) process.stdout.write(`${JSON.stringify(result.data, null, 2)}\n`);
-		else if (result.code !== 0) printError(result.text);
-		else process.stdout.write(`${result.text}\n`);
-		return result.code;
+		return emit(result);
 	}
 	if ((argv[0] === "trust" || argv[0] === "untrust") && startedUnderPancodeAgent()) {
 		return agentTrustRefusal(argv[0]);
@@ -1427,13 +1415,7 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 		argv.includes("--refresh") &&
 		argv.slice(1).every((arg) => arg === "--refresh" || arg === "--json");
 	if (refresh) {
-		const [{ createMcpCapabilitySource }, { createRegistry }, { createWorkerSafety }] = await Promise.all([
-			import("../tools/gateway/mcp-capabilities.js"),
-			import("../tools/registry.js"),
-			import("../engine/worker-tools.js"),
-		]);
-		const registry = createRegistry({ safety: createWorkerSafety({ cwd: process.cwd() }) });
-		const source = createMcpCapabilitySource({ cwd: process.cwd(), registry });
+		const { source } = await openMcpCapabilitySource({ cwd: process.cwd() });
 		try {
 			const listing = await source.list();
 			for (const server of listing.servers) {
@@ -1474,9 +1456,6 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 		result.code = 1;
 		(result.data as { trustDiagnostics: string[] }).trustDiagnostics.push(refreshFailure);
 	}
-	if (json) process.stdout.write(`${JSON.stringify(result.data, null, 2)}\n`);
 	// List prints its own failing rows on stdout; a usage error goes to stderr like every other verb's (C3).
-	else if (result.code && (argv[0] !== "list" || result.code === 2)) printError(result.text);
-	else process.stdout.write(`${result.text}\n`);
-	return result.code;
+	return emit(result, argv[0] !== "list" || result.code === 2);
 }
