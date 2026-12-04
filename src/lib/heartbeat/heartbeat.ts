@@ -27,7 +27,7 @@ export const HEARTBEAT_STALE_MS = 180_000;
 /** `at` and the file mtime further apart than this point at writer and reader clocks that disagree. */
 export const HEARTBEAT_SKEW_MS = 5_000;
 
-export type SessionSurface = "tui" | "run" | "acp";
+type SessionSurface = "tui" | "run" | "acp";
 
 export interface LiveSessionRecord {
 	schema: 1;
@@ -280,7 +280,7 @@ export function listLiveSessions(
 	return { sessions, malformed };
 }
 
-export type OwnerOnThisHost = "alive" | "gone" | "foreign";
+type OwnerOnThisHost = "alive" | "gone" | "foreign";
 
 export function ownerOnThisHost(view: LiveSessionView): OwnerOnThisHost {
 	const { host, pid, birth } = view.record;

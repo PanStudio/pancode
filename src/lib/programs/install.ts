@@ -44,7 +44,7 @@ import type { PinnedProgram, PinnedProgramDownload, ProgramPlatform } from "./ty
 /** How a URL becomes bytes. Injectable so the contract tests never touch the network. */
 export type ProgramFetcher = (url: string) => Promise<Buffer>;
 
-export interface ProgramInstallOptions {
+interface ProgramInstallOptions {
 	/** Re-download and replace an already-installed version. */
 	force?: boolean;
 	/** Install the asset for a platform other than the running one. */
@@ -63,7 +63,7 @@ export interface ProgramInstallOptions {
 	onProgress?: (message: string) => void;
 }
 
-export type ProgramInstallFailureKind = "offline" | "checksum" | "disk" | "unsupported" | "other";
+type ProgramInstallFailureKind = "offline" | "checksum" | "disk" | "unsupported" | "other";
 
 export interface ProgramInstallResult {
 	ok: boolean;

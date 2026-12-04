@@ -25,7 +25,7 @@ import { findPinnedProgram } from "./registry.js";
  * only by an operator who went reading under the data root.
  */
 
-export interface ProgramRemoveOptions {
+interface ProgramRemoveOptions {
 	/** Vendor root override. Defaults to the data root's `tools` directory. */
 	root?: string;
 }
@@ -49,7 +49,7 @@ export interface ProgramRemoveOptions {
 const STALE_STAGING_MS = 3_600_000;
 
 /** What one sweep of a tool's directory deleted, and what it could not. */
-export interface ProgramRemoveResult {
+interface ProgramRemoveResult {
 	ok: boolean;
 	id: string;
 	/** `<root>/<id>`, whether or not it exists. */

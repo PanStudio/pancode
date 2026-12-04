@@ -18,7 +18,7 @@ import { cutHeadGuard, dropShortCutHead, holdCutOffText, secretUrlParamValues } 
  * How the end of a text stands. `open` text is a frame of output still growing, `cut-off` text stopped where nothing more
  * will come (a kill, a timeout or a byte cap), and `complete` text ended where the program left it.
  */
-export type OutputEnding = "complete" | "open" | "cut-off";
+type OutputEnding = "complete" | "open" | "cut-off";
 
 // What a credential's own characters are: every shape below draws on these, and none on whitespace or quotes.
 const VALUE_CHAR_RE = /[A-Za-z0-9._~+/=-]/u;

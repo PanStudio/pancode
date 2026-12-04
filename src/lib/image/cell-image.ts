@@ -8,7 +8,7 @@ import { loadPhoton } from "./photon.js";
 /** The upper half block: its foreground paints a cell's top pixel and its background the bottom one. */
 const UPPER_HALF = "\u2580";
 
-export interface CellImageBounds {
+interface CellImageBounds {
 	maxColumns: number;
 	maxRows: number;
 	depth: ColorDepth;

@@ -4,13 +4,13 @@ import type { ImageContent } from "../../engine/types.js";
 import { applyExifOrientation } from "./exif-orientation.js";
 import { loadPhoton } from "./photon.js";
 
-export interface ImageResizeOptions {
+interface ImageResizeOptions {
 	maxWidth?: number;
 	maxHeight?: number;
 	maxBytes?: number;
 }
 
-export interface ResizedImage {
+interface ResizedImage {
 	data: string;
 	mimeType: string;
 	originalWidth: number;
