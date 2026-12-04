@@ -140,7 +140,7 @@ async function cacheEntries(cacheDir: string): Promise<CacheEntry[]> {
 	return entries;
 }
 
-export interface SandboxCacheMeasure {
+interface SandboxCacheMeasure {
 	cacheDir: string;
 	bytes: number;
 	unreadable: number;

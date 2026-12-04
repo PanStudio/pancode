@@ -186,7 +186,7 @@ interface FleetRouteSettings {
  *   - systemPrompt: optional path to a prompt-override file; resolved to
  *     text at call time, not at settings load.
  */
-export interface DurableCompactionSettings {
+interface DurableCompactionSettings {
 	/** Opt-in opaque Codex checkpoints; portable summaries remain the default (#423). */
 	provider?: "off" | "native";
 	auto: boolean;

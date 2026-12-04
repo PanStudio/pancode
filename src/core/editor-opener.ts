@@ -40,7 +40,7 @@ const CLI_LABELS: Readonly<Record<string, string>> = {
 
 const DEFAULT_VSCODE_CLIS = ["code", "code-insiders", "cursor", "windsurf", "codium"] as const;
 
-export interface EditorCli {
+interface EditorCli {
 	readonly name: string;
 	readonly label: string;
 	readonly command: string;
@@ -155,7 +155,7 @@ function defaultReadText(file: string): string | null {
 	}
 }
 
-export interface ResolveEditorCliOptions {
+interface ResolveEditorCliOptions {
 	findOnPath?: (command: string) => string | null;
 	readText?: (file: string) => string | null;
 	fileExists?: (file: string) => boolean;
@@ -186,7 +186,7 @@ export function resolveEditorCli(
 	return null;
 }
 
-export type EditorLaunchSeam = (
+type EditorLaunchSeam = (
 	file: string,
 	args: ReadonlyArray<string>,
 	options: {
@@ -196,7 +196,7 @@ export type EditorLaunchSeam = (
 	},
 ) => boolean;
 
-export interface OpenFileInEditorOptions {
+interface OpenFileInEditorOptions {
 	env?: NodeJS.ProcessEnv;
 	platform?: NodeJS.Platform;
 	cli?: EditorCli | null;

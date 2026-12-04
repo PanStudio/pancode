@@ -181,7 +181,7 @@ export function yoloContainedNotice(
 	return `YOLO runs contained: ${notes.sandbox}; ${notes.judge}; nothing waits for you, and a call that would need you is refused back to PanCode instead of asking. To run YOLO unconfined, set safety.yoloConfinement: unconfined and safety.yoloUnconfinedAccepted: true in your user settings, or choose it in /settings.`;
 }
 
-export interface MainSandboxPolicyInput {
+interface MainSandboxPolicyInput {
 	/** The session workspace root. */
 	workspace: string;
 	/** Effective scratch roots: the built-in temp roots, the real /tmp among them, plus `safety.scratchRoots`. */
@@ -360,7 +360,7 @@ export function deserializeMainSandboxPolicy(raw: unknown): MainSandboxPolicy | 
  * aliases, filter drivers), so those stay read-only while objects, refs and
  * the index stay writable for commit, fetch, pull and checkout (#419).
  */
-export interface MainSandboxGitLayout {
+interface MainSandboxGitLayout {
 	/**
 	 * Bound writable as mounts of their own: every git dir, the `worktrees`
 	 * and `modules` directories on the way to one, and submodule checkouts in
@@ -895,10 +895,7 @@ export function mainSandboxPolicy(roots: {
 }
 
 /** How a confined integration reaches the network: not at all, the host's network unmonitored, or only `allow` through PanCode's proxy. */
-export type ConfinedNetwork =
-	| "off"
-	| "open"
-	| { allow: ReadonlyArray<string>; denyHint: string; upstreamProxy?: string };
+type ConfinedNetwork = "off" | "open" | { allow: ReadonlyArray<string>; denyHint: string; upstreamProxy?: string };
 
 /**
  * The policy an integration the operator confined (`safety.confine`, P8) runs
@@ -1130,7 +1127,7 @@ export function mainSandboxInvocationSpec(
 	};
 }
 
-export type MainSandboxSpawnPlan = (
+type MainSandboxSpawnPlan = (
 	| {
 			kind: "sandboxed";
 			file: string;
@@ -1807,7 +1804,7 @@ function writableTempDir(roots: ReadonlyArray<string>): string | null {
 }
 
 /** What one doctor run's secret-file discovery found for the main sandbox. */
-export interface MainSandboxSecretFiles {
+interface MainSandboxSecretFiles {
 	count: number;
 	capped: boolean;
 	/** The roots whose search stopped at its limit, as {@link discoverSecretMasks} reports them. */

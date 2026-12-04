@@ -104,7 +104,7 @@ export type TurnAnswerEntry =
 	/** The host's citation check sent the answer so far back for corrected line ranges. */
 	| { kind: "citation_check" };
 
-export interface TurnAnswer {
+interface TurnAnswer {
 	/** The replies, and only the replies: empty for a turn that wrote none. */
 	text: string;
 	/** The turn has a reply (or a checked answer), so a quiet closing round leaves it standing. */

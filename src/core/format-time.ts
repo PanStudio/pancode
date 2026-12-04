@@ -157,7 +157,7 @@ export function wallClockLocal(instant: Instant, now: number = Date.now()): stri
 	return `${zoneFormatter("day").format(ms)}${year} ${clock}`;
 }
 
-export interface RelativeTimeOptions {
+interface RelativeTimeOptions {
 	/** Short unit without "ago" (`12s`, `5m`, `2h`, `3d`) for tight list rows. */
 	compact?: boolean;
 	/** Returned when the instant is absent or unparseable; defaults to `—`. */

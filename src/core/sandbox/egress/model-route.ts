@@ -44,12 +44,12 @@ const DEFAULT_MAX_CONNECTIONS = 16;
 const ROUTE_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
 /** What the route injects on one request; `headers` are the connection's own `auth.headers`, set over the worker's. */
-export interface ModelRouteCredential {
+interface ModelRouteCredential {
 	apiKey: string;
 	headers?: Readonly<Record<string, string>>;
 }
 
-export interface ModelRouteOptions {
+interface ModelRouteOptions {
 	/** The admitted origin, `scheme://host[:port]`; every request goes there with its path unchanged. */
 	origin: string;
 	/** The launch's surrogate, as `modelRouteSurrogate` shaped it. */
@@ -62,7 +62,7 @@ export interface ModelRouteOptions {
 	resolve(rejectedApiKey?: string): Promise<ModelRouteCredential>;
 }
 
-export interface ModelRouteReceipt {
+interface ModelRouteReceipt {
 	at: string;
 	method: string;
 	/** Path without the query. */

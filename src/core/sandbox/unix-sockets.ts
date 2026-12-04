@@ -24,7 +24,7 @@ import type { SandboxAvailability, SandboxInvocationSpec, SandboxMaskedPath, Uni
  */
 
 /** Where a launch looks for sockets to mask when the filter cannot load. */
-export interface UnixSocketRoots {
+interface UnixSocketRoots {
 	/** Trees the command works in (workspace, worker cwd, worktree, checkouts). Scanned, never masked whole. */
 	workspaceRoots: ReadonlyArray<string>;
 	/** Writable trees beyond the temp roots, such as `safety.scratchRoots`. */
@@ -259,14 +259,14 @@ function discoverUnixSocketMasks(
 }
 
 /** How one launch treats Unix-domain sockets. */
-export type UnixSocketState =
+type UnixSocketState =
 	| { kind: "allowed" }
 	| { kind: "filter" }
 	| { kind: "profile" }
 	| { kind: "owned"; capped: boolean }
 	| { kind: "masks"; reason: string; capped: boolean };
 
-export interface SandboxLaunchFilters {
+interface SandboxLaunchFilters {
 	/** Spread into the launch's invocation spec. */
 	fields: Pick<SandboxInvocationSpec, "seccompFilter" | "denyUnixSockets">;
 	/** Masks for the sockets found, when bubblewrap cannot load the `block` rules or under `owned`. */

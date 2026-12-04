@@ -19,7 +19,7 @@ import { readTaskWorktreeGitLayout, taskWorktreeGitWritablePaths } from "./workt
  * start under their own bwrap inside it, each with the full seccomp baseline.
  */
 
-export interface IsolatedWorkerLaunchInput {
+interface IsolatedWorkerLaunchInput {
 	/** The run's child sandbox policy; the worker gets the same roots and masks, and its settings file masked. */
 	policy: WorkerSandboxSpec;
 	command: ReadonlyArray<string>;
@@ -34,7 +34,7 @@ export interface IsolatedWorkerLaunchInput {
 	availability?: SandboxAvailability;
 }
 
-export type IsolatedWorkerLaunch =
+type IsolatedWorkerLaunch =
 	| { kind: "isolated"; file: string; args: string[]; env: NodeJS.ProcessEnv; ports: number[]; executable: string }
 	| { kind: "refused"; message: string };
 
@@ -139,7 +139,7 @@ export function isolatedChildPolicy(policy: WorkerSandboxSpec): WorkerSandboxSpe
 }
 
 /** The host side of one isolated worker, alive until the worker exits. */
-export interface IsolatedWorkerSession {
+interface IsolatedWorkerSession {
 	/** What the worker and its children reached through the egress proxy. */
 	egressReceipts(): EgressReceipt[];
 	close(): void;

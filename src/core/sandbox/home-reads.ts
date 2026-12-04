@@ -46,7 +46,7 @@ function safePackageRoot(): string | null {
 	}
 }
 
-export interface HomeReadPlanInput {
+interface HomeReadPlanInput {
 	list: HomeReadList;
 	/** Only bubblewrap reads Linux's mount table, for WSL's drives and other mounts of the hidden trees. */
 	backend: SandboxBackend;

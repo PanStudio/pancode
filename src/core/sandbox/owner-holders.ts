@@ -80,7 +80,7 @@ function moveCorruptRecordAside(recordPath: string): boolean {
 	}
 }
 
-export interface AcquireOwnerHoldsOptions {
+interface AcquireOwnerHoldsOptions {
 	recordPath: string;
 	candidates: ReadonlyArray<string>;
 	exists: (entryPath: string) => boolean;

@@ -23,7 +23,7 @@ import type { SandboxMaskedPath } from "./types.js";
  */
 
 /** Masks past this many are not added; bubblewrap's argv and Seatbelt's profile grow with each one. */
-export const SECRET_MASK_LIMIT = 512;
+const SECRET_MASK_LIMIT = 512;
 /** Directory levels below a root a scan descends. */
 const SCAN_DEPTH = 6;
 /**
@@ -678,7 +678,7 @@ function nestedLinkedWorktrees(root: string, linked: Map<string, string[]>): str
 	);
 }
 
-export interface SecretMaskScan {
+interface SecretMaskScan {
 	masks: SandboxMaskedPath[];
 	/** True when a walk ran out of budget or more than {@link SECRET_MASK_LIMIT} secrets were found. */
 	capped: boolean;

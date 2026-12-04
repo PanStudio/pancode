@@ -582,7 +582,7 @@ export function composeWorkerSandboxInvocation(
 	return buildSandboxInvocation(spec, availability.backend, availability.executable);
 }
 
-export type SandboxedSpawnPlan =
+type SandboxedSpawnPlan =
 	/** `launch` is set when a worker policy let the command run unconfined; absent, no policy applied. */
 	| { kind: "direct"; launch?: SandboxPlanFacts }
 	| {

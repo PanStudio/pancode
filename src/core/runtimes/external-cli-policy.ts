@@ -4,7 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export interface CodexSubprocessPermissionConfig {
+interface CodexSubprocessPermissionConfig {
 	sandbox: "read-only" | "workspace-write";
 }
 
