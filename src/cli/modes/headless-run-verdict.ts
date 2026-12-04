@@ -173,7 +173,7 @@ function blockedCallsNotice(stats: HeadlessMainAgentRunStats): string | null {
 
 function noopFailureMessage(stats: HeadlessMainAgentRunStats, failOnNoop: boolean): string {
 	const totals = toolTotals(stats.toolStats);
-	const unchanged = !changedWorkspace(stats);
+	const unchanged = (stats.unresolvedBlocks.size > 0 || stats.failedDispatch !== null) && !changedWorkspace(stats);
 	const cause =
 		stats.unresolvedBlocks.size > 0 && unchanged
 			? `${totals.blocked} tool call${totals.blocked === 1 ? " was" : "s were"} blocked without recovery and no write succeeded`

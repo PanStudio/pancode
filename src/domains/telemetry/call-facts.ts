@@ -450,7 +450,7 @@ export function callSettlementFromMessage(
 							? counts.input.kind === "measured" && counts.cacheWrite.kind === "measured"
 								? { ...counts.input, value: counts.input.value + counts.cacheWrite.value }
 								: counts.input
-							: unknown,
+							: { kind: "unknown", reason: "provider-omitted" },
 			...(useBackendTiming ? { timedReadTokens: backend.promptTokens - backendEvaluated } : {}),
 			verdict,
 		},

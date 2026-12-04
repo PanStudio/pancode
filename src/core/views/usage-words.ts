@@ -119,13 +119,11 @@ export function usageLineCoverage(
 	running = 0,
 ): string | null {
 	// A call still out has not reported yet, which is not the same as a call that never will.
-	const gaps = figures.map((entry) => ({
-		label: entry.label,
-		quantity: entry.quantity,
-		gap: Math.max(0, usageGap(entry.quantity) - running),
-	}));
+	const gaps = figures.map((entry) => ({ label: entry.label, gap: Math.max(0, usageGap(entry.quantity) - running) }));
 	const base = gaps[0]?.gap ?? 0;
-	const wider = gaps.filter((entry) => entry.gap > base && !usageUnmeasured(entry.quantity));
+	const wider = gaps.filter(
+		(entry) => entry.gap > base && !usageUnmeasured(figures.find((item) => item.label === entry.label)?.quantity),
+	);
 	const lead = usageCoverage(base, data);
 	// `4 no out` read as a stray fragment beside the lead clause; the extra gap is a sentence of its own words.
 	const extra = wider.map((entry) => `${entry.gap.toLocaleString("en-US")} had no ${entry.label} figure`);

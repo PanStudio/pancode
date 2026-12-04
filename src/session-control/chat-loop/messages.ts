@@ -104,10 +104,8 @@ function isAssistantMessage(
 function joinTextBlocks(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	return content
-		.map((item) => {
-			const block = asRecord(item);
-			return block?.type === "text" && typeof block.text === "string" ? block.text : "";
-		})
+		.filter((item): item is { type: "text"; text: string } => item?.type === "text" && typeof item.text === "string")
+		.map((item) => item.text)
 		.join("");
 }
 
@@ -1040,7 +1038,7 @@ export function hasPersistableAssistantContent(
 	failure: TerminalAssistantFailure | null,
 ): boolean {
 	return (
-		failure !== null ||
+		Boolean(failure) ||
 		payload.stopReason === "length" ||
 		(typeof payload.text === "string" && payload.text.trim().length > 0) ||
 		(typeof payload.thinking === "string" && payload.thinking.trim().length > 0) ||
@@ -1048,9 +1046,19 @@ export function hasPersistableAssistantContent(
 	);
 }
 
+function textFromToolResultContent(content: unknown): string {
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((block) => {
+			const item = asRecord(block);
+			return item?.type === "text" && typeof item.text === "string" ? item.text : "";
+		})
+		.join("");
+}
+
 export function toolResultSummary(result: unknown): Record<string, unknown> {
 	const obj = asRecord(result);
-	const text = joinTextBlocks(obj?.content) || (typeof result === "string" ? result : "");
+	const text = textFromToolResultContent(obj?.content) || (typeof result === "string" ? result : "");
 	const bytes = Buffer.byteLength(text, "utf8");
 	const details = asRecord(obj?.details);
 	const size = asRecord(details?.resultSize);

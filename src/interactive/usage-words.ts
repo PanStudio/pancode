@@ -159,7 +159,8 @@ export const NO_VERIFIED_OUTCOME = "no judged outcome this session; command chec
 /** The session's seat credits split over its outcomes, or null when no call measured or estimated a debit. */
 function seatCreditShare(view: TelemetryView, outcomes: number): string | null {
 	const credits = view.economy().total.seatCredits;
-	if ("refused" in credits || !("unit" in credits) || !economyTotalKnown(credits)) return null;
+	if ("refused" in credits || !("unit" in credits)) return null;
+	if (credits.sum.coverage.measured + credits.sum.coverage.estimated === 0) return null;
 	return renderUnitTotal({ unit: credits.unit, sum: perVerifiedOutcome(credits.sum, outcomes) });
 }
 
