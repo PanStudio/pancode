@@ -17,11 +17,10 @@ import type {
 } from "./types.js";
 
 const PROBE_TIMEOUT_MS = 5000;
-const APPARMOR_RESTRICT_USERNS_PATH = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
 function apparmorRestrictsUnprivilegedUserns(): boolean {
 	try {
-		return readFileSync(APPARMOR_RESTRICT_USERNS_PATH, "utf8").trim() === "1";
+		return readFileSync("/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "utf8").trim() === "1";
 	} catch {
 		return false;
 	}
@@ -81,14 +80,16 @@ export function untrustedBwrapReason(candidate: string, uid: number = process.ge
 	return null;
 }
 
+function pathCandidates(name: string, defaults: readonly string[], env: NodeJS.ProcessEnv): Set<string> {
+	const dirs = (env.PATH ?? "").split(path.delimiter).filter((dir) => dir.length > 0 && path.isAbsolute(dir));
+	return new Set([...defaults, ...dirs.map((dir) => path.join(dir, name))]);
+}
+
 /** The first trusted bwrap, /usr/bin/bwrap before PATH order, or why none was taken. */
 function findBwrap(env: NodeJS.ProcessEnv): { path: string } | { skipped: string[] } {
 	const skipped: string[] = [];
-	const seen = new Set<string>();
-	const dirs = (env.PATH ?? "").split(path.delimiter).filter((dir) => dir.length > 0 && path.isAbsolute(dir));
-	for (const candidate of [DEFAULT_BWRAP_PATH, ...dirs.map((dir) => path.join(dir, "bwrap"))]) {
-		if (seen.has(candidate) || !executable(candidate)) continue;
-		seen.add(candidate);
+	for (const candidate of pathCandidates("bwrap", [DEFAULT_BWRAP_PATH], env)) {
+		if (!executable(candidate)) continue;
 		const untrusted = untrustedBwrapReason(candidate);
 		if (untrusted === null) {
 			// Return the verified real path so a symlink in a writable PATH directory cannot be swapped before launch.
@@ -101,19 +102,14 @@ function findBwrap(env: NodeJS.ProcessEnv): { path: string } | { skipped: string
 
 /**
  * Resolve and probe `setpriv --pdeathsig KILL` once per process on Linux.
- * Older util-linux (< 2.33) and busybox setpriv lack `--pdeathsig`, so probing once keeps masked launches
- * from failing there while arming PR_SET_PDEATHSIG(SIGKILL) everywhere it is supported.
+ * Older util-linux (< 2.33) and busybox setpriv lack `--pdeathsig`.
  */
 export function pdeathsigHelperPath(): string | null {
 	if (process.platform !== "linux") return null;
 	if (cachedPdeathsigHelper !== undefined) return cachedPdeathsigHelper;
-	const seen = new Set<string>();
-	const dirs = (process.env.PATH ?? "").split(path.delimiter).filter((dir) => dir.length > 0 && path.isAbsolute(dir));
 	let resolved: string | null = null;
-	for (const candidate of ["/usr/bin/setpriv", "/bin/setpriv", ...dirs.map((dir) => path.join(dir, "setpriv"))]) {
-		if (seen.has(candidate) || !executable(candidate)) continue;
-		seen.add(candidate);
-		if (untrustedBwrapReason(candidate) !== null) continue;
+	for (const candidate of pathCandidates("setpriv", ["/usr/bin/setpriv", "/bin/setpriv"], process.env)) {
+		if (!executable(candidate) || untrustedBwrapReason(candidate) !== null) continue;
 		let real: string;
 		try {
 			real = realpathSync(candidate);
@@ -190,9 +186,16 @@ function probe(invocation: SandboxInvocation, input?: Buffer): { failure: string
 	return first.timedOut ? probeOnce(invocation, input) : first;
 }
 
-function bwrapProbe(bwrap: string, network: boolean): SandboxInvocation {
+function bwrapProbe(bwrap: string, network: boolean, seccomp = false): SandboxInvocation {
 	return buildBwrapInvocation(
-		{ command: { argv: ["/bin/true"] }, cwd: "/", writableRoots: [], network, maskedPaths: [] },
+		{
+			command: { argv: ["/bin/true"] },
+			cwd: "/",
+			writableRoots: [],
+			network,
+			maskedPaths: [],
+			...(seccomp ? { seccompFilter: SECCOMP_FILTER_STDIN } : {}),
+		},
 		bwrap,
 	);
 }
@@ -207,26 +210,26 @@ function fullBackend(backend: SandboxBackend, executable: string): SandboxAvaila
 	};
 }
 
-/**
- * The probe that bubblewrap loads the full seccomp program here, which proves the kernel accepts it; null where no
- * program covers this machine. The program travels on stdin, so the probe writes no file. With `network` false it
- * also unshares the network, the one extra requirement a network-off sandbox adds.
- */
+function unavailable(reason: string, extra?: { found?: string; timedOut?: boolean }): Detected {
+	const timedOut = extra?.timedOut === true;
+	return {
+		availability: {
+			available: false,
+			backend: null,
+			executable: null,
+			reason,
+			...(extra?.found !== undefined ? { found: extra.found } : {}),
+			...(timedOut ? { timedOut: true } : {}),
+		},
+		timedOut,
+	};
+}
+
+/** Probe that bwrap loads the seccomp program on stdin (and unshares network when `network` is false). */
 function seccompProbe(bwrap: string, network = true): { invocation: SandboxInvocation; program: Buffer } | null {
 	const program = sandboxFilterProgram({ unixSockets: true });
 	if (program === null || !SECCOMP_COVERED_MACHINES.has(machine())) return null;
-	const invocation = buildBwrapInvocation(
-		{
-			command: { argv: ["/bin/true"] },
-			cwd: "/",
-			writableRoots: [],
-			network,
-			maskedPaths: [],
-			seccompFilter: SECCOMP_FILTER_STDIN,
-		},
-		bwrap,
-	);
-	return { invocation, program };
+	return { invocation: bwrapProbe(bwrap, network, true), program };
 }
 
 type Detected = {
@@ -237,74 +240,41 @@ type Detected = {
 };
 
 /**
- * The bwrap verdict. The combined probe (the seccomp filter loaded and the network unshared, on top of the namespaces
- * every sandbox uses) proves all three at once, so on a host where the sandbox fully works one launch answers. It is
- * only a shortcut: when it fails or times out, the probes run exactly as they always did (base with its retry, which
- * alone decides unavailable, then the seccomp filter once base passed), so every verdict and reason is the one they
- * gave. A hung host pays the combined probe's one timeout on top.
+ * Combined bwrap shortcut: probes namespaces, seccomp and network isolation in one launch on working hosts;
+ * any failure or timeout falls back to the base probe (with retry) and seccomp probe so verdicts stay identical.
  */
 function bwrapVerdict(bwrap: string): Detected {
 	const combined = seccompProbe(bwrap, false);
 	if (combined !== null && probeOnce(combined.invocation, combined.program).failure === null)
 		return { availability: fullBackend("bwrap", bwrap), timedOut: false, networkIsolation: null };
-	// The probe uses the namespaces every sandbox does, so a kernel that
-	// forbids unprivileged user namespaces (or an outer container that
-	// strips them) reports unavailable here instead of failing every call.
-	// The network namespace only a network-off sandbox needs is probed
-	// separately (sandboxNetworkIsolation), so a main session, whose network
-	// stays on, does not lose its sandbox to it.
-	const base = bwrapProbe(bwrap, true);
-	const { failure, timedOut } = probe(base);
+	// Probe base namespaces without --unshare-net so network-on main sessions keep their sandbox.
+	const { failure, timedOut } = probe(bwrapProbe(bwrap, true));
 	if (failure !== null) {
-		if (timedOut) {
-			return {
-				availability: {
-					available: false,
-					backend: null,
-					executable: null,
-					reason: `sandbox probe timed out: ${failure}`,
-					found: bwrap,
-					timedOut: true,
-				},
-				timedOut: true,
-			};
-		}
-		// EPERM/EACCES is policy, not a broken install: bwrap's own line (often
-		// `pivot_root: Operation not permitted` in a container, or `setting up uid map:
-		// Permission denied` under Ubuntu 24.04 AppArmor userns restrictions) does not say so.
+		if (timedOut) return unavailable(`sandbox probe timed out: ${failure}`, { found: bwrap, timedOut: true });
+		// EPERM/EACCES is policy (container mount/userns restriction or Ubuntu 24.04 AppArmor userns), not a broken install.
 		const cause =
 			/Permission denied/u.test(failure) && apparmorRestrictsUnprivilegedUserns()
 				? ` (AppArmor restricts unprivileged user namespaces; add an AppArmor profile granting userns to ${bwrap}, e.g. \`profile bwrap ${bwrap} flags=(unconfined) { userns, }\`, and load it with \`apparmor_parser -r\`)`
 				: /Operation not permitted/u.test(failure)
 					? " (the kernel or an enclosing container forbids the namespaces or mounts bubblewrap needs)"
 					: "";
+		return unavailable(`bubblewrap cannot create a sandbox here: ${failure}${cause}`, { found: bwrap });
+	}
+	const filter = seccompProbe(bwrap);
+	if (filter === null) {
 		return {
-			availability: {
-				available: false,
-				backend: null,
-				executable: null,
-				reason: `bubblewrap cannot create a sandbox here: ${failure}${cause}`,
-				found: bwrap,
-			},
+			availability: { ...fullBackend("bwrap", bwrap), degraded: `no seccomp filter for ${machine()} (${endianness()})` },
 			timedOut: false,
 		};
 	}
-	const filter = seccompProbe(bwrap);
-	const seccomp =
-		filter === null
-			? { failure: `no seccomp filter for ${machine()} (${endianness()})`, timedOut: false }
-			: probe(filter.invocation, filter.program);
+	const seccomp = probe(filter.invocation, filter.program);
 	if (seccomp.failure === null) return { availability: fullBackend("bwrap", bwrap), timedOut: false };
-	const degraded =
-		filter === null
-			? seccomp.failure
-			: seccomp.timedOut
-				? `sandbox probe timed out: ${seccomp.failure}`
-				: `bubblewrap did not load the seccomp filter: ${seccomp.failure}`;
 	return {
 		availability: {
 			...fullBackend("bwrap", bwrap),
-			degraded,
+			degraded: seccomp.timedOut
+				? `sandbox probe timed out: ${seccomp.failure}`
+				: `bubblewrap did not load the seccomp filter: ${seccomp.failure}`,
 			...(seccomp.timedOut ? { timedOut: true } : {}),
 		},
 		timedOut: seccomp.timedOut,
@@ -314,35 +284,23 @@ function bwrapVerdict(bwrap: string): Detected {
 function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: string): Detected {
 	if (platform === "linux") {
 		if (wslKind(osrelease) === "wsl1") {
-			return {
-				availability: {
-					available: false,
-					backend: null,
-					executable: null,
-					reason: "WSL1 is unsupported: its kernel has no user namespaces for bubblewrap; convert the distribution to WSL2",
-				},
-				timedOut: false,
-			};
+			return unavailable(
+				"WSL1 is unsupported: its kernel has no user namespaces for bubblewrap; convert the distribution to WSL2",
+			);
 		}
 		const found = findBwrap(env);
 		if (!("path" in found)) {
-			const reason =
+			return unavailable(
 				found.skipped.length === 0
 					? "bubblewrap (bwrap) is not installed; install it with your package manager (e.g. `apt install bubblewrap`)"
-					: `no trusted bubblewrap (bwrap): ${found.skipped.join("; ")}`;
-			return { availability: { available: false, backend: null, executable: null, reason }, timedOut: false };
+					: `no trusted bubblewrap (bwrap): ${found.skipped.join("; ")}`,
+			);
 		}
 		return bwrapVerdict(found.path);
 	}
 	if (platform === "darwin") {
-		if (!executable(SEATBELT_EXECUTABLE)) {
-			return {
-				availability: { available: false, backend: null, executable: null, reason: "sandbox-exec is not present" },
-				timedOut: false,
-			};
-		}
-		// The network grant and the unix-socket rules ride along, so a kernel
-		// that rejects any rule a real launch uses reports unavailable here.
+		if (!executable(SEATBELT_EXECUTABLE)) return unavailable("sandbox-exec is not present");
+		// Include network and unix-socket rules so a kernel rejecting any launch rule reports unavailable here.
 		const { failure, timedOut } = probe(
 			buildSeatbeltInvocation({
 				command: { argv: ["/usr/bin/true"] },
@@ -355,29 +313,14 @@ function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: s
 			}),
 		);
 		if (failure !== null) {
-			return {
-				availability: {
-					available: false,
-					backend: null,
-					executable: null,
-					reason: timedOut ? `sandbox probe timed out: ${failure}` : `sandbox-exec rejected the worker profile: ${failure}`,
-					found: SEATBELT_EXECUTABLE,
-					...(timedOut ? { timedOut: true } : {}),
-				},
-				timedOut,
-			};
+			return unavailable(
+				timedOut ? `sandbox probe timed out: ${failure}` : `sandbox-exec rejected the worker profile: ${failure}`,
+				{ found: SEATBELT_EXECUTABLE, timedOut },
+			);
 		}
 		return { availability: fullBackend("seatbelt", SEATBELT_EXECUTABLE), timedOut: false };
 	}
-	return {
-		availability: {
-			available: false,
-			backend: null,
-			executable: null,
-			reason: `no worker sandbox backend for platform '${platform}'`,
-		},
-		timedOut: false,
-	};
+	return unavailable(`no worker sandbox backend for platform '${platform}'`);
 }
 
 /**
