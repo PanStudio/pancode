@@ -134,8 +134,8 @@ export async function openConversationHeld(input: {
 	tools: ReadonlyArray<Tool>;
 	reasoningEffort: string | undefined;
 	contextTier: ContextTier;
-	/** An earlier process's conversation to continue instead of creating one. */
-	resume?: CopilotConversationRecord;
+	/** An earlier process's conversation (or a provisional leaf-fork clone) to continue instead of creating one. */
+	resume?: Pick<CopilotConversationRecord, "sessionId" | "synced" | "policies" | "lastAssistantMessageId">;
 	/** Explicit opt-out for provisional clones so the runtime never fabricates a recovered transcript. */
 	allowTranscriptRecovery?: boolean;
 }): Promise<Conversation> {
@@ -178,6 +178,7 @@ export async function openConversationHeld(input: {
 	conversation = opened;
 	if (input.resume) {
 		opened.synced = [...input.resume.synced];
+		opened.lastAssistantMessageId = input.resume.lastAssistantMessageId;
 		for (const id of input.resume.policies) opened.policiesSent.add(id);
 	}
 	await settleMetrics(opened, false);

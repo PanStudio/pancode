@@ -6,27 +6,36 @@
  * runtime-gone cleanup.
  */
 
-import { readSessionMeta } from "../../session.js";
+import { lstatSync } from "node:fs";
+import { isRecord } from "../../../core/type-guards.js";
+import {
+	isSessionJsonlHeader,
+	readSessionFileEntriesRange,
+	readSessionMeta,
+	sessionCurrentPath,
+} from "../../session.js";
 import { onCopilotRuntimeGone } from "../client.js";
 import {
 	type CopilotConversationRecord,
 	copilotConversationResumeAllowed,
 	copilotSessionRecordsExist,
-	peekCopilotConversationRecord,
 	readCopilotConversationRecord,
 	removeCopilotConversationRecord,
 	removeCopilotSessionRecordsSync,
+	sameFileStat,
 	sweepCopilotConversationRecords,
 	writeCopilotConversationRecord,
 } from "../session-fs.js";
 import type { ContextTier, Conversation } from "./conversation.js";
 import { openConversation, type openConversationHeld } from "./open.js";
-import { type CoreMessage, hash, imagesOf, textOf, toolsSignature } from "./transcript.js";
+import { type CoreMessage, hash, imagesOf, textOf, toolsSignature, withoutHostFraming } from "./transcript.js";
 
 const MAX_CONVERSATIONS_PER_KEY = 4;
 const MAX_CONVERSATIONS = 16;
 
 export const conversations: Conversation[] = [];
+/** SDK session ids currently running `dispose()` (`abort`/`disconnect`), so leaf forks never read a closing log. */
+const closingSessionIds = new Set<string>();
 let exitCleanupInstalled = false;
 
 /** A process that exits with conversations still open (headless run, a killed TUI) leaves no records behind. */
@@ -104,7 +113,9 @@ export function openSpare(base: Parameters<typeof openConversationHeld>[0], anno
 export function remove(conversation: Conversation, reason = "PanCode closed this Copilot conversation"): void {
 	const index = conversations.indexOf(conversation);
 	if (index >= 0) conversations.splice(index, 1);
-	void conversation.dispose(reason);
+	const sessionId = conversation.session.sessionId;
+	closingSessionIds.add(sessionId);
+	void conversation.dispose(reason).finally(() => closingSessionIds.delete(sessionId));
 }
 
 /** The conversation each PanCode session's record names, among those this process opened or resumed. */
@@ -132,6 +143,10 @@ export function persist(conversation: Conversation): void {
 			model: conversation.model,
 			...(conversation.reasoningEffort !== undefined ? { reasoningEffort: conversation.reasoningEffort } : {}),
 			contextTier: conversation.contextTier,
+			accountScope: conversation.accountScope,
+			...(conversation.lastAssistantMessageId !== undefined
+				? { lastAssistantMessageId: conversation.lastAssistantMessageId }
+				: {}),
 			synced: conversation.synced,
 			policies: [...conversation.policiesSent],
 			updatedAt: Date.now(),
@@ -206,81 +221,174 @@ export function forgetStored(record: CopilotConversationRecord): void {
 	removeCopilotSessionRecordsSafely(record.sessionId);
 }
 
-export type LeafForkSource =
-	| { kind: "live"; conversation: Conversation; synced: string[] }
-	| { kind: "stored"; record: CopilotConversationRecord; synced: string[] };
+export interface LeafForkSource {
+	readonly record: CopilotConversationRecord & { accountScope: string; lastAssistantMessageId: string };
+	readonly signatures: ReadonlyArray<string>;
+	readonly stillImmutable: () => boolean;
+}
 
-/**
- * Resolve an immutable settled-leaf parent source for a forked child session, read-only. Requires exact system,
- * tool-surface, model, effort and tier parity, zero host policies, and an exact settled leaf prefix before trailing
- * user messages. Never mutates or deletes the parent's record or files.
- */
-export function leafForkSource(input: {
-	key: string;
-	systemHash: string;
-	toolsHash: string;
-	modelId: string;
-	reasoningEffort: string | undefined;
-	contextTier: ContextTier;
-	core: ReadonlyArray<CoreMessage>;
-	kept: ReadonlyArray<CoreMessage>;
-	prints: ReadonlyArray<string>;
-}): LeafForkSource | null {
-	if (!copilotConversationResumeAllowed() || input.key === "default") return null;
-	let parentId: string | null = null;
-	let parentTurnId: string | null = null;
+const DISALLOWED_LEDGER_KINDS = new Set(["compactionSummary", "branchSummary", "contextEviction", "contextRecall"]);
+const nonEmpty = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+function leafSignature(print: string): string {
+	if (print.startsWith("u:")) {
+		const [, h, imgs = ""] = print.split(":");
+		return `u:${h}:${imgs ? imgs.split(",").length : 0}`;
+	}
+	return print.startsWith("r:") ? `r:${print.split(":")[1] ?? ""}` : print;
+}
+
+function readMetaRecord(id: string): Record<string, unknown> | null {
 	try {
-		const meta = readSessionMeta(input.key) as { parentSessionId?: unknown; parentTurnId?: unknown };
-		if (typeof meta.parentSessionId === "string" && meta.parentSessionId.length > 0) parentId = meta.parentSessionId;
-		if (typeof meta.parentTurnId === "string" && meta.parentTurnId.length > 0) parentTurnId = meta.parentTurnId;
+		return readSessionMeta(id) as unknown as Record<string, unknown>;
 	} catch {
-		// Synthetic or not-yet-written session keys have no fork lineage on disk.
 		return null;
 	}
-	if (!parentId || !parentTurnId || parentId === input.key) return null;
-	const matchesLeaf = (synced: ReadonlyArray<string>): boolean => {
-		if (synced.length === 0 || synced.length >= input.prints.length) return false;
-		if (!synced.every((print, index) => input.prints[index] === print)) return false;
-		const lastSeen = input.kept[synced.length - 1];
-		if (!lastSeen) return false;
-		const tailIndex = input.core.indexOf(lastSeen);
-		if (tailIndex < 0) return false;
+}
+
+function verifyParentLedgerBoundary(
+	parentId: string,
+	parentTurnId: string,
+	expected: ReadonlyArray<string>,
+	lastSynced: Extract<CoreMessage, { role: "assistant" }>,
+) {
+	let path: string;
+	let stat: ReturnType<typeof lstatSync>;
+	let raw: unknown[];
+	let malformed = false;
+	try {
+		path = sessionCurrentPath(parentId);
+		stat = lstatSync(path, { throwIfNoEntry: false });
+		if (!stat || stat.isSymbolicLink() || !stat.isFile()) return null;
+		raw = readSessionFileEntriesRange(path, 0, 0, {
+			retainBytes: false,
+			onWarning: () => {
+				malformed = true;
+			},
+		}).entries;
+	} catch {
+		return null;
+	}
+	if (malformed || !isSessionJsonlHeader(raw[0]) || raw[0].id !== parentId) return null;
+	const committed: string[] = [];
+	let prevMsgId: string | null = null;
+	let lastEntry: Record<string, unknown> | null = null;
+	for (const e of raw.slice(1)) {
+		if (!isRecord(e) || (typeof e.kind === "string" && DISALLOWED_LEDGER_KINDS.has(e.kind))) return null;
+		if (e.kind !== "message") continue;
+		const id = nonEmpty(e.turnId);
+		const p = isRecord(e.payload) ? e.payload : null;
+		if (!id || e.parentTurnId !== prevMsgId || !p) return null;
+		prevMsgId = id;
+		lastEntry = e;
+		if (e.role === "user") {
+			const c = Array.isArray(p.content) ? (p.content as Parameters<typeof textOf>[0]) : null;
+			const trimmed = withoutHostFraming(typeof p.text === "string" ? p.text : c ? textOf(c) : "");
+			const imgs = c ? imagesOf(c as Parameters<typeof imagesOf>[0]).length : 0;
+			if (trimmed.length > 0 || imgs > 0) committed.push(`u:${hash(trimmed)}:${imgs}`);
+		} else if (e.role === "assistant") {
+			if (p.terminalToolResult === true) continue;
+			const ids = Array.isArray(p.content)
+				? p.content.flatMap((b) => (isRecord(b) && b.type === "toolCall" && nonEmpty(b.id) ? [b.id as string] : []))
+				: [];
+			committed.push(`a:${ids.join(",")}`);
+		} else if (e.role === "tool_result") {
+			const callId = nonEmpty(p.toolCallId);
+			if (!callId) return null;
+			committed.push(`r:${callId}`);
+		} else if (e.role !== "tool_call") return null;
+	}
+	const fp = lastEntry?.role === "assistant" && isRecord(lastEntry.payload) ? lastEntry.payload : null;
+	const lastRid = nonEmpty((lastSynced as { responseId?: unknown }).responseId);
+	if (
+		prevMsgId !== parentTurnId ||
+		!fp ||
+		fp.terminalToolResult === true ||
+		fp.failure !== undefined ||
+		(fp.stopReason !== undefined && fp.stopReason !== "stop") ||
+		(typeof fp.text === "string" && fp.text.trim() !== textOf(lastSynced.content).trim()) ||
+		(nonEmpty(fp.responseId) && lastRid && fp.responseId !== lastRid) ||
+		committed.length !== expected.length ||
+		!committed.every((s, i) => expected[i] === s)
+	)
+		return null;
+	return { path, stat };
+}
+
+/** Resolve a closed, immutable, boundary-bound stored parent snapshot for a settled leaf fork, read-only. */
+export function leafForkSource(
+	key: string,
+	systemHash: string,
+	toolsHash: string,
+	modelId: string,
+	reasoningEffort: string | undefined,
+	contextTier: ContextTier,
+	core: ReadonlyArray<CoreMessage>,
+	kept: ReadonlyArray<CoreMessage>,
+	prints: ReadonlyArray<string>,
+): LeafForkSource | null {
+	if (!copilotConversationResumeAllowed() || key === "default") return null;
+	const childMeta = readMetaRecord(key);
+	const parentId = nonEmpty(childMeta?.parentSessionId);
+	const parentTurnId = nonEmpty(childMeta?.parentTurnId);
+	const parentMeta = parentId && parentId !== key ? readMetaRecord(parentId) : null;
+	const endedAt = nonEmpty(parentMeta?.endedAt);
+	const pinnedLeaf = nonEmpty(parentMeta?.pinnedLeafTurnId);
+	const childConn = nonEmpty(childMeta?.connection);
+	const parentConn = nonEmpty(parentMeta?.connection);
+	if (
+		!parentId ||
+		!parentTurnId ||
+		!endedAt ||
+		(pinnedLeaf && pinnedLeaf !== parentTurnId) ||
+		(childConn && parentConn && childConn !== parentConn)
+	)
+		return null;
+	const record = readCopilotConversationRecord(parentId, false);
+	const openOrClosing = (id: string) =>
+		conversations.some((o) => o.session.sessionId === id) || closingSessionIds.has(id);
+	const accountScope = nonEmpty(record?.accountScope);
+	const lastAssistantMessageId = nonEmpty(record?.lastAssistantMessageId);
+	if (!record || openOrClosing(record.sessionId) || !accountScope || !lastAssistantMessageId) return null;
+	const len = record.synced.length;
+	const lastSeen = kept[len - 1];
+	const tailIndex = lastSeen ? core.indexOf(lastSeen) : -1;
+	if (
+		record.systemHash !== systemHash ||
+		record.toolsHash !== toolsHash ||
+		record.model !== modelId ||
+		record.reasoningEffort !== reasoningEffort ||
+		(record.contextTier ?? "default") !== contextTier ||
+		record.policies.length !== 0 ||
+		len === 0 ||
+		len >= prints.length ||
+		record.synced[len - 1] !== "a:" ||
+		!record.synced.every((print, i) => prints[i] === print) ||
+		lastSeen?.role !== "assistant" ||
+		tailIndex < 0 ||
+		!kept.slice(len).every((m) => m.role === "user") ||
+		!core.slice(tailIndex + 1).every((m) => m.role === "user") ||
+		!copilotSessionRecordsExist(record.sessionId)
+	)
+		return null;
+	const signatures = record.synced.map(leafSignature);
+	const ledger = verifyParentLedgerBoundary(parentId, parentTurnId, signatures, lastSeen);
+	if (!ledger) return null;
+	const stillImmutable = (): boolean => {
+		if (openOrClosing(record.sessionId)) return false;
+		const m = readMetaRecord(parentId);
+		const r = readCopilotConversationRecord(parentId, false);
 		return (
-			input.kept.slice(synced.length).every((message) => message.role === "user") &&
-			input.core.slice(tailIndex + 1).every((message) => message.role === "user")
+			m?.endedAt === endedAt &&
+			nonEmpty(m?.pinnedLeafTurnId) === pinnedLeaf &&
+			r?.sessionId === record.sessionId &&
+			r.updatedAt === record.updatedAt &&
+			r.lastAssistantMessageId === lastAssistantMessageId &&
+			r.synced.length === len &&
+			sameFileStat(ledger.stat, lstatSync(ledger.path, { throwIfNoEntry: false }) ?? null)
 		);
 	};
-	const live = conversations.find(
-		(open) =>
-			open.key === parentId &&
-			!open.busy &&
-			!open.disposed &&
-			open.state === "idle" &&
-			open.pendingToolCallIds.length === 0 &&
-			open.activeStep === null &&
-			!open.hasParkedHandlers &&
-			open.systemHash === input.systemHash &&
-			open.toolsHash === input.toolsHash &&
-			open.model === input.modelId &&
-			open.reasoningEffort === input.reasoningEffort &&
-			open.contextTier === input.contextTier &&
-			open.policiesSent.size === 0 &&
-			matchesLeaf(open.synced),
-	);
-	if (live) return { kind: "live", conversation: live, synced: [...live.synced] };
-	const record = peekCopilotConversationRecord(parentId);
-	if (!record) return null;
-	if (conversations.some((open) => open.session.sessionId === record.sessionId)) return null;
-	const usable =
-		record.systemHash === input.systemHash &&
-		record.toolsHash === input.toolsHash &&
-		record.model === input.modelId &&
-		record.reasoningEffort === input.reasoningEffort &&
-		(record.contextTier ?? "default") === input.contextTier &&
-		record.policies.length === 0 &&
-		matchesLeaf(record.synced) &&
-		copilotSessionRecordsExist(record.sessionId);
-	return usable ? { kind: "stored", record, synced: [...record.synced] } : null;
+	return { record: { ...record, accountScope, lastAssistantMessageId }, signatures, stillImmutable };
 }
 
 interface Plan {

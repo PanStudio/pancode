@@ -49,6 +49,8 @@ export class Conversation {
 	contextTier: ContextTier;
 	/** `copilotAccountScope` of the account this session was opened under. */
 	readonly accountScope: string;
+	/** Canonical SDK `assistant.message` `messageId` last settled on this conversation. */
+	lastAssistantMessageId: string | undefined;
 	synced: string[] = [];
 	state: ConversationState = "idle";
 	pendingToolCallIds: string[] = [];

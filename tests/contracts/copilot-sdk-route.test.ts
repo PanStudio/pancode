@@ -73,7 +73,7 @@ import { normalizeContext } from "../../src/engine/context.js";
 import {
 	copilotSessionFsConfig,
 	createCopilotSessionFs,
-	peekCopilotConversationRecord,
+	readCopilotConversationRecord,
 	removeCopilotSessionRecords,
 	removeCopilotSessionRecordsSync,
 } from "../../src/engine/copilot/session-fs.js";
@@ -494,8 +494,9 @@ class FakeSession {
 			this.usage({ model: "fake-model", inputTokens: 20, outputTokens: 2, cost: 1, copilotUsage: { totalNanoAiu: 100 } });
 		}
 		const reply = typeof state.replyText === "string" ? state.replyText : "hello";
-		this.emit("assistant.message_delta", { messageId: "a1", deltaContent: reply });
-		this.emit("assistant.message", { messageId: "a1", content: reply });
+		const messageId = "a" + this.prompts.length;
+		this.emit("assistant.message_delta", { messageId, deltaContent: reply });
+		this.emit("assistant.message", { messageId, content: reply });
 		this.emit("session.idle", {});
 	}
 }
@@ -2289,22 +2290,31 @@ test("same-session branch navigation keeps settled idle Copilot conversations wh
 	ok(await eventually(() => fake().disconnected.includes(tipSession.sessionId), 5_000));
 });
 
-test("settled leaf fork clones the parent Copilot SDK session for a delta send and rejects unproven boundaries", async () => {
+test("settled leaf fork clones a boundary-bound parent SDK snapshot, rejects mismatches, and cleans up on failure", async () => {
 	const parentHandle = createSession({ cwd: process.cwd(), model: "fake-model", connection: "copilot" });
-	const childHandle = createSession({ cwd: process.cwd(), model: "fake-model", connection: "copilot" });
-	const midChildHandle = createSession({ cwd: process.cwd(), model: "fake-model", connection: "copilot" });
-	await Promise.all([parentHandle.writer.close(), childHandle.writer.close(), midChildHandle.writer.close()]);
-	const stampFork = (childMeta: typeof childHandle.meta, parentTurnId: string) => {
-		const metaPath = sessionPaths(childMeta).meta;
-		const parsed = JSON.parse(readFileSync(metaPath, "utf8")) as Record<string, unknown>;
-		writeFileSync(metaPath, JSON.stringify({ ...parsed, parentSessionId: parentHandle.meta.id, parentTurnId }));
-	};
-	stampFork(childHandle.meta, "turn-leaf");
-	stampFork(midChildHandle.meta, "turn-earlier");
-
+	const now = new Date().toISOString();
+	parentHandle.writer.append({ id: "t1", parentId: null, at: now, kind: "user", payload: { text: "parent one" } });
+	parentHandle.writer.append({ id: "t2", parentId: "t1", at: now, kind: "assistant", payload: { text: "hello" } });
+	parentHandle.writer.append({ id: "t3", parentId: "t2", at: now, kind: "user", payload: { text: "parent two" } });
+	parentHandle.writer.append({ id: "t4", parentId: "t3", at: now, kind: "assistant", payload: { text: "hello" } });
+	await parentHandle.writer.close();
 	const parentKey = parentHandle.meta.id;
-	const childKey = childHandle.meta.id;
-	const midKey = midChildHandle.meta.id;
+	const makeForkChild = async (parentTurnId: string) => {
+		const h = createSession({ cwd: process.cwd(), model: "fake-model", connection: "copilot" });
+		await h.writer.close();
+		const metaPath = sessionPaths(h.meta).meta;
+		writeFileSync(
+			metaPath,
+			JSON.stringify({ ...JSON.parse(readFileSync(metaPath, "utf8")), parentSessionId: parentKey, parentTurnId }),
+		);
+		return h.meta.id;
+	};
+	const [mismatchKey, childKey, failKey] = await Promise.all([
+		makeForkChild("t4"),
+		makeForkChild("t4"),
+		makeForkChild("t4"),
+	]);
+
 	const turn1 = await step({ messages: [user("parent one")] }, parentKey);
 	const turn2 = await step({ messages: [user("parent one"), turn1, user("parent two")] }, parentKey);
 	const parentSdk = fake().sessions.at(-1);
@@ -2312,68 +2322,77 @@ test("settled leaf fork clones the parent Copilot SDK session for a delta send a
 	disposeCopilotConversations(parentKey);
 	ok(await eventually(() => fake().disconnected.includes(parentSdk.sessionId), 60_000));
 
-	// Write a realistic settled events.jsonl for the persisted parent session.
 	const sessionsRoot = join(resolvePancodeDirs().cache, "copilot-sdk", "sessions");
 	const parentEventsPath = join(sessionsRoot, parentSdk.sessionId, "events.jsonl");
-	const settledEvents = [
+	const parentCurrentPath = sessionPaths(parentHandle.meta).current;
+	const parentCurrentBefore = readFileSync(parentCurrentPath, "utf8");
+	const turn1Events = [
 		{ type: "session.start", data: { sessionId: parentSdk.sessionId } },
 		{ type: "user.message", data: { content: "parent one" } },
-		{ type: "system.message", data: { content: "You are PanCode." } },
 		{ type: "assistant.turn_start", data: {} },
-		{ type: "assistant.message", data: { content: "hello", toolRequests: [] } },
+		{ type: "assistant.message", data: { messageId: "a1", content: "hello", toolRequests: [] } },
+		{ type: "assistant.turn_end", data: {} },
+	];
+
+	// 1. Mismatched snapshot (2-turn parent record over a 1-turn SDK log) fails closed to a full seed.
+	writeFileSync(parentEventsPath, `${turn1Events.map((e) => JSON.stringify(e)).join("\n")}\n`);
+	const dirsBeforeMismatch = new Set(readdirSync(sessionsRoot));
+	await step({ messages: [user("parent one"), turn1, user("parent two"), turn2, user("mismatch next")] }, mismatchKey);
+	const mismatchSdk = fake().sessions.at(-1);
+	ok(mismatchSdk && mismatchSdk.resumed !== true);
+	match(mismatchSdk.prompts[0] ?? "", /conversation-history[\s\S]*parent two/);
+	ok(readdirSync(sessionsRoot).every((name) => dirsBeforeMismatch.has(name) || name === mismatchSdk.sessionId));
+
+	// 2. Complete 2-turn settled parent log clones for a delta send, leaves parent untouched, and publishes child after turn.
+	const twoTurnLog = `${[
+		...turn1Events,
+		{ type: "user.message", data: { content: "parent two" } },
+		{ type: "assistant.turn_start", data: {} },
+		{ type: "assistant.message", data: { messageId: "a2", content: "hello", toolRequests: [] } },
 		{ type: "assistant.turn_end", data: {} },
 		{ type: "session.usage_checkpoint", data: {} },
 		{ type: "session.shutdown", data: {} },
 	]
-		.map((event) => JSON.stringify(event))
-		.join("\n");
-	writeFileSync(parentEventsPath, `${settledEvents}\n`);
-	const parentRecordBefore = peekCopilotConversationRecord(parentKey);
+		.map((e) => JSON.stringify(e))
+		.join("\n")}\n`;
+	writeFileSync(parentEventsPath, twoTurnLog);
+	const parentRecordBefore = readCopilotConversationRecord(parentKey, false);
 	ok(parentRecordBefore);
-
-	// Exact settled leaf fork resumes a unique cloned SDK session with allowTranscriptRecovery: false and sends a delta.
-	const childReply = await step(
-		{ messages: [user("parent one"), turn1, user("parent two"), turn2, user("child next")] },
-		childKey,
-	);
+	await step({ messages: [user("parent one"), turn1, user("parent two"), turn2, user("child next")] }, childKey);
 	const childSdk = fake().sessions.at(-1);
-	ok(childSdk && childSdk.sessionId !== parentSdk.sessionId);
-	strictEqual(childSdk.resumed, true);
+	ok(childSdk && childSdk.sessionId !== parentSdk.sessionId && childSdk.resumed === true);
 	strictEqual(childSdk.config.allowTranscriptRecovery, false);
 	deepStrictEqual(childSdk.prompts, ["child next"]);
-	strictEqual((childReply as { copilotContinuation?: string }).copilotContinuation, "delta");
-	// Parent's record and events.jsonl stay completely untouched; child published its own record after settling.
-	deepStrictEqual(peekCopilotConversationRecord(parentKey), parentRecordBefore);
-	strictEqual(readFileSync(parentEventsPath, "utf8"), `${settledEvents}\n`);
-	strictEqual(peekCopilotConversationRecord(childKey)?.sessionId, childSdk.sessionId);
-	const clonedFirst = JSON.parse(
-		readFileSync(join(sessionsRoot, childSdk.sessionId, "events.jsonl"), "utf8").split("\n")[0] ?? "{}",
-	) as { data?: { sessionId?: string } };
-	strictEqual(clonedFirst.data?.sessionId, childSdk.sessionId);
-
-	// Unproven boundary (mid-history fork shorter than parent.synced, or tool-surface change) fails closed to full seed.
-	const dirsBeforeReject = new Set(readdirSync(sessionsRoot));
-	const midReply = await step({ messages: [user("parent one"), turn1, user("branched earlier")] }, midKey);
-	const midSdk = fake().sessions.at(-1);
-	ok(midSdk && midSdk.resumed !== true);
-	strictEqual((midReply as { copilotContinuation?: string }).copilotContinuation, "full");
-	match(midSdk.prompts[0] ?? "", /conversation-history[\s\S]*parent one/);
-
-	// Changed tool surface on a leaf fork also fails closed to full seed and leaves no stray clone dir.
-	disposeCopilotConversations(midKey);
-	const toolChanged = await step(
-		{ tools: [readTool], messages: [user("parent one"), turn1, user("parent two"), turn2, user("with tool")] },
-		midKey,
+	deepStrictEqual(readCopilotConversationRecord(parentKey, false), parentRecordBefore);
+	strictEqual(readFileSync(parentEventsPath, "utf8"), twoTurnLog);
+	strictEqual(readFileSync(parentCurrentPath, "utf8"), parentCurrentBefore);
+	strictEqual(readCopilotConversationRecord(childKey, false)?.sessionId, childSdk.sessionId);
+	strictEqual(
+		(
+			JSON.parse(readFileSync(join(sessionsRoot, childSdk.sessionId, "events.jsonl"), "utf8").split("\n")[0] ?? "{}") as {
+				data?: { sessionId?: string };
+			}
+		).data?.sessionId,
+		childSdk.sessionId,
 	);
-	strictEqual((toolChanged as { copilotContinuation?: string }).copilotContinuation, "full");
-	strictEqual(fake().sessions.at(-1)?.resumed, undefined);
-	ok(
-		readdirSync(sessionsRoot).every(
-			(name) => dirsBeforeReject.has(name) || name === midSdk.sessionId || name === fake().sessions.at(-1)?.sessionId,
-		),
-	);
-	disposeCopilotConversations(childKey);
-	disposeCopilotConversations(midKey);
+
+	// 3. Failure after clone creation (thrown awaited onPayload before open) cleans up the clone directory and writes no child record.
+	const dirsBeforeFail = readdirSync(sessionsRoot).sort();
+	const failed = await engineStreamSimple(
+		model,
+		normalizeContext({ messages: [user("parent one"), turn1, user("parent two"), turn2, user("fail next")] }),
+		{
+			sessionId: failKey,
+			onPayload(payload) {
+				if ((payload as { request?: unknown }).request === "resumeSession") throw new Error("payload hook failed");
+			},
+		},
+	).result();
+	strictEqual(failed.stopReason, "error");
+	deepStrictEqual(readdirSync(sessionsRoot).sort(), dirsBeforeFail);
+	strictEqual(readCopilotConversationRecord(failKey, false), null);
+	strictEqual(readFileSync(parentEventsPath, "utf8"), twoTurnLog);
+	for (const id of [mismatchKey, childKey, failKey]) disposeCopilotConversations(id);
 });
 
 test("a finish-ended Copilot conversation settles idle, persists across processes, and keeps the diverged-transcript guard", async () => {

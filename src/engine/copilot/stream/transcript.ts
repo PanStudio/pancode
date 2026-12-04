@@ -27,7 +27,7 @@ const REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/gu;
 const MIDDLEWARE_NOTE = /(?:^|\n)\[middleware:[a-z-]+\][^\n]*/gu;
 
 /** Request-only framing the host adds per call; it is not part of the transcript identity. */
-function withoutHostFraming(text: string): string {
+export function withoutHostFraming(text: string): string {
 	return text.replace(REMINDER_BLOCK, "").replace(MIDDLEWARE_NOTE, "").trim();
 }
 

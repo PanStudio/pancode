@@ -38,13 +38,10 @@ import type { CopilotSessionOrigin } from "../../core/telemetry/session-vocabula
 import type { EngineRegisteredApiProvider } from "../api-registry.js";
 import type { PinnedPromptPrefix } from "../apis/anthropic-system-split.js";
 import type { AgentMessage } from "../types.js";
-import { holdCopilotClient } from "./client.js";
-import {
-	type CopilotConversationRecord,
-	cloneCopilotSessionEventsForLeaf,
-	removeCopilotSessionRecords,
-} from "./session-fs.js";
-import { type Conversation, completedWithin, settleMetrics } from "./stream/conversation.js";
+import { copilotAccount, holdCopilotClient } from "./client.js";
+import { copilotAccountScope } from "./quota.js";
+import { cloneCopilotSessionEventsForKeepalive, removeCopilotSessionRecords } from "./session-fs.js";
+import { type Conversation, settleMetrics } from "./stream/conversation.js";
 import { bindCopilotKeepalive, clearDisabledCopilotKeepalive } from "./stream/keepalive.js";
 import {
 	CopilotOpenCanceled,
@@ -88,86 +85,52 @@ import {
 } from "./stream/transcript.js";
 
 const COPILOT_SDK_API = "copilot-sdk";
-const FORK_SAVE_TIMEOUT_MS = 3_000;
 
-async function openLeafForkClone(input: {
-	forkSource: LeafForkSource;
-	key: string;
-	base: Parameters<typeof openConversation>[0];
-	session: Record<string, unknown>;
-	systemHash: string;
-	toolsHash: string;
-	modelId: string;
-	reasoningEffort: string | undefined;
-	contextTier: "default" | "long_context";
-	signal: AbortSignal | undefined;
-	isFinished: () => boolean;
-	request: (payload: Record<string, unknown>) => Promise<boolean>;
-}): Promise<Conversation | "aborted" | null> {
-	const { forkSource } = input;
+async function openLeafForkClone(
+	forkSource: LeafForkSource,
+	base: Parameters<typeof openConversation>[0],
+	session: Record<string, unknown>,
+	signal: AbortSignal | undefined,
+	isFinished: () => boolean,
+	request: (payload: Record<string, unknown>) => Promise<boolean>,
+): Promise<Conversation | "aborted" | null> {
+	const { record, signatures, stillImmutable } = forkSource;
+	const account = await copilotAccount().catch(() => null);
+	if (!account || copilotAccountScope(account) !== record.accountScope) return null;
+	if (isFinished()) return "aborted";
+	if (!stillImmutable()) return null;
 	const cloneId = randomUUID();
-	let clonedDir = false;
-	if (forkSource.kind === "live") {
-		const parent = forkSource.conversation;
-		const sameSynced = () =>
-			!parent.disposed &&
-			parent.state === "idle" &&
-			parent.pendingToolCallIds.length === 0 &&
-			parent.synced.length === forkSource.synced.length &&
-			parent.synced.every((print, index) => forkSource.synced[index] === print);
-		if (!parent.busy && sameSynced()) {
-			parent.busy = true;
-			try {
-				const saved = await completedWithin(
-					parent.client.rpc.sessions.save({ sessionId: parent.session.sessionId }).then(() => true),
-					FORK_SAVE_TIMEOUT_MS,
-					false,
-				);
-				if (saved && !input.isFinished() && sameSynced()) {
-					const cloned = await cloneCopilotSessionEventsForLeaf(parent.session.sessionId, cloneId);
-					clonedDir = cloned.ok;
-					if (clonedDir && (input.isFinished() || !sameSynced())) {
-						await removeCopilotSessionRecords(cloneId).catch(() => {});
-						clonedDir = false;
-					}
-				}
-			} finally {
-				parent.busy = false;
-			}
-		}
-	} else {
-		const cloned = await cloneCopilotSessionEventsForLeaf(forkSource.record.sessionId, cloneId);
-		clonedDir = cloned.ok;
-		if (clonedDir && input.isFinished()) {
-			await removeCopilotSessionRecords(cloneId).catch(() => {});
-			clonedDir = false;
-		}
-	}
-	if (!clonedDir) return null;
-	const cloneRecord: CopilotConversationRecord = {
-		version: 1,
-		key: input.key,
-		sessionId: cloneId,
-		systemHash: input.systemHash,
-		toolsHash: input.toolsHash,
-		model: input.modelId,
-		...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
-		contextTier: input.contextTier,
-		synced: [...forkSource.synced],
-		policies: [],
-		updatedAt: Date.now(),
-	};
-	if (!(await input.request({ request: "resumeSession", sessionId: cloneId, ...input.session }))) {
-		await removeCopilotSessionRecords(cloneId).catch(() => {});
-		return "aborted";
-	}
-	return openConversation({ ...input.base, resume: cloneRecord, allowTranscriptRecovery: false }, input.signal).catch(
-		async (error: unknown) => {
-			await removeCopilotSessionRecords(cloneId).catch(() => {});
+	const cloned = await cloneCopilotSessionEventsForKeepalive(record.sessionId, cloneId, {
+		signatures,
+		lastAssistantMessageId: record.lastAssistantMessageId,
+		stillImmutable,
+	});
+	if (!cloned.ok) return null;
+	let handoff = false;
+	try {
+		if (isFinished() || !(await request({ request: "resumeSession", sessionId: cloneId, ...session }))) return "aborted";
+		const opened = await openConversation(
+			{
+				...base,
+				resume: {
+					sessionId: cloneId,
+					synced: [...record.synced],
+					policies: [],
+					lastAssistantMessageId: record.lastAssistantMessageId,
+				},
+				allowTranscriptRecovery: false,
+			},
+			signal,
+		).catch((error: unknown) => {
 			if (error instanceof CopilotOpenCanceled) throw error;
 			return null;
-		},
-	);
+		});
+		if (!opened) return null;
+		handoff = true;
+		return opened;
+	} finally {
+		if (!handoff) await removeCopilotSessionRecords(cloneId).catch(() => {});
+	}
 }
 
 /** JSON-RPC 2.0 InvalidParams (-32602): the runtime rejected request params before admitting the send. */
@@ -411,18 +374,8 @@ async function runStep(
 			remove(stale, "PanCode's transcript moved past the calls this Copilot run waited on; its conversation was closed");
 		// No open conversation fits: one an earlier process left for this PanCode session may (bt-10).
 		stored = conversation ? null : storedConversation(key, systemHash, kept, prints);
-		if (!conversation && !stored && !sideCall && billableOption !== false && allPolicyIds.length === 0) {
-			forkSource = leafForkSource({
-				key,
-				systemHash,
-				toolsHash,
-				modelId: model.id,
-				reasoningEffort,
-				contextTier,
-				core,
-				kept,
-				prints,
-			});
+		if (!conversation && !stored && billableOption !== false && allPolicyIds.length === 0) {
+			forkSource = leafForkSource(key, systemHash, toolsHash, model.id, reasoningEffort, contextTier, core, kept, prints);
 		}
 	}
 	const reused = conversation !== null;
@@ -480,20 +433,7 @@ async function runStep(
 					persistedByKey.set(key, opened);
 				}
 			} else if (forkSource) {
-				const cloned = await openLeafForkClone({
-					forkSource,
-					key,
-					base,
-					session,
-					systemHash,
-					toolsHash,
-					modelId: model.id,
-					reasoningEffort,
-					contextTier,
-					signal,
-					isFinished: () => step.isFinished,
-					request,
-				});
+				const cloned = await openLeafForkClone(forkSource, base, session, signal, () => step.isFinished, request);
 				if (cloned === "aborted") return;
 				if (cloned) {
 					// Provisional clone stays unpersisted until the child's own canonical turn settles.
@@ -560,6 +500,7 @@ async function runStep(
 				active.synced = [...prints, `a:${toolCallIds.join(",")}`];
 				active.state = stop === "toolUse" ? "awaiting-tools" : "idle";
 				active.pendingToolCallIds = toolCallIds;
+				if (step.lastMessageId !== undefined) active.lastAssistantMessageId = step.lastMessageId;
 				// Only an idle conversation can be continued elsewhere; one waiting on tool results ends with its process.
 				if (stop === "stop") persist(active);
 				else bindCopilotKeepalive(step.message.usage, active);

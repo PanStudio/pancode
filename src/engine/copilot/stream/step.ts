@@ -159,6 +159,8 @@ export class Step {
 	settle: ((step: Step) => Promise<{ premiumRequests: number | null; nanoAiu: number | null }>) | null = null;
 	/** Copilot's ids for this step's model calls, from its messages and usage. */
 	readonly callIds = new Set<string>();
+	/** The canonical SDK `assistant.message` `messageId` last settled in this step, when reported. */
+	lastMessageId: string | undefined = undefined;
 	/** Set when a usage report that cannot be placed arrived during this step: its own counts are then uncertain. */
 	private usageUncertain = false;
 	/** Whether the tool-requesting call's own usage arrived before the step settled. */
@@ -448,6 +450,8 @@ export class Step {
 			case "assistant.message": {
 				if (event.data.parentToolCallId) return;
 				this.answered = true;
+				if (typeof event.data.messageId === "string" && event.data.messageId.length > 0)
+					this.lastMessageId = event.data.messageId;
 				if (typeof event.data.apiCallId === "string") this.callIds.add(event.data.apiCallId);
 				const streamed = this.textSeen.length > 0;
 				this.narration(event.data.reasoningBlocks);
