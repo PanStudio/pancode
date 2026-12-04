@@ -177,18 +177,13 @@ function compileSafeGlob(pattern: string, allowBrace: boolean): { match(candidat
 	if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
 		return new Minimatch("**", { dot: true, nobrace: true });
 	}
-	if (!allowBrace) return new Minimatch(pattern, { dot: true, nobrace: true, optimizationLevel: 2 });
-	const braceAt = pattern.indexOf("{");
-	if (braceAt < 0) return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
+	const braceAt = allowBrace ? pattern.indexOf("{") : -1;
+	if (braceAt < 0) return new Minimatch(pattern, { dot: true, nobrace: true, optimizationLevel: 2 });
 	const expanded = expandBracesPreservingNewlines(pattern);
 	if (expanded.length <= MAX_GLOB_BRACE_PRODUCT) {
 		if (!/[\r\n\ue003-\ue005]/u.test(pattern)) return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
 		// Minimatch's brace expander skips CR/LF and flattens quoted braces; match each restored arm directly with nobrace.
-		const matchers = expanded.map((arm) =>
-			arm.length > MAX_GLOB_PATTERN_LENGTH
-				? new Minimatch("**", { dot: true, nobrace: true })
-				: new Minimatch(arm, { dot: true, nobrace: true, optimizationLevel: 2 }),
-		);
+		const matchers = expanded.map((arm) => compileSafeGlob(arm, false));
 		return { match: (candidate) => matchers.some((matcher) => matcher.match(candidate)) };
 	}
 	const slash = pattern.lastIndexOf("/", braceAt);
@@ -643,7 +638,8 @@ function credentialReadHit(
 		const real = canonicalizePath(resolved, memo);
 		return dirs.has(resolved) || (real !== null && dirs.has(real));
 	};
-	const walkMoves = (extractCommandPathWalks(expandedCommand)[0] ?? []).filter((event) => event.kind === "cd");
+	const expandedWalk = extractCommandPathWalks(expandedCommand)[0] ?? [];
+	const walkMoves = expandedWalk.filter((event) => event.kind === "cd");
 	// Gate only on an actual cd/pushd/env -C landing in a config dir, never on the session's starting cwd.
 	const entersConfigDir =
 		walkMoves.length > 0 &&
@@ -668,7 +664,7 @@ function credentialReadHit(
 	}
 	// Drop `cd`/`pushd`/`env -C` move operands from the token scan once per occurrence (first walk only, never store files).
 	const moveTargetCounts = new Map<string, number>();
-	for (const event of extractCommandPathWalks(command)[0] ?? []) {
+	for (const event of expandedCommand === command ? expandedWalk : (extractCommandPathWalks(command)[0] ?? [])) {
 		if (event.kind === "cd" && !lands(event.target, false)) {
 			moveTargetCounts.set(event.target, (moveTargetCounts.get(event.target) ?? 0) + 1);
 		}
@@ -756,7 +752,7 @@ export function createEngineFloor(
 		gitOnly = false,
 		ownedReadings?: ReadonlyArray<string>,
 		homes: SettingsHomeScope | null = null,
-	): { match: DamageControlMatch; source: SafetyPolicySource } | null => {
+	): { match: DamageControlMatch; source: SafetyPolicySource; offset?: number } | null => {
 		if (gitOnly) {
 			for (const candidate of commands) {
 				const git = workspaceGitHit(candidate, callCwd, memo);
@@ -910,10 +906,9 @@ export function createEngineFloor(
 				const remedy = YOLO_FLOOR_AUTHORITY_RULE_IDS.has(hit.match.ruleId)
 					? YOLO_FLOOR_AUTHORITY_DATA_REMEDY
 					: "write that text to a file with the write tool and pass the file";
-				const hitOffset = "offset" in hit ? hit.offset : undefined;
 				const anchor =
-					hitOffset !== undefined && hitOffset < candidate.length
-						? hitOffset
+					hit.offset !== undefined && hit.offset < candidate.length
+						? hit.offset
 						: candidate.search(
 								hit.match.ruleId === YOLO_FLOOR_RULE_IDS.pancodeCredentials
 									? /credentials(?:\.yaml)?/iu
