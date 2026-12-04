@@ -91,7 +91,7 @@ function isScalar(value: unknown): boolean {
 function summarizeJsonValue(value: unknown, depth = 0): string {
 	if (isScalar(value)) return scalarText(value);
 	if (Array.isArray(value)) {
-		if (value.length > 0 && depth === 0 && value.every(isScalar)) return value.map(scalarText).join(` ${GLYPH.dot} `);
+		if (value.length > 0 && depth === 0 && value.every(isScalar)) return value.map(scalarText).join(` ${GLYPH.sep} `);
 		return String(value.length);
 	}
 	if (!isRecord(value)) return scalarText(value);
@@ -101,7 +101,7 @@ function summarizeJsonValue(value: unknown, depth = 0): string {
 			([key, field]) =>
 				`${scalarText(key)} ${depth === 0 ? summarizeJsonValue(field, 1) : isScalar(field) ? scalarText(field) : Array.isArray(field) ? field.length : GLYPH.ellipsis}`,
 		);
-	return parts.length === 0 ? "0" : parts.join(` ${GLYPH.dot} `);
+	return parts.length === 0 ? "0" : parts.join(` ${GLYPH.sep} `);
 }
 
 /**

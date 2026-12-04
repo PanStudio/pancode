@@ -256,7 +256,7 @@ function renderCommandReport(report: TranscriptReport, width: number, style: Out
 	if (remaining > 0 || clipped)
 		lines.push(
 			...cardRows(
-				`${GLYPH.ellipsis} ${remaining > 0 ? `${remaining} more ${GLYPH.dot} ` : ""}Detailed or /view for all`,
+				`${GLYPH.ellipsis} ${remaining > 0 ? `${remaining} more ${GLYPH.sep} ` : ""}Detailed or /view for all`,
 				safeWidth,
 				failure,
 				"commandHint",

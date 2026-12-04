@@ -29,7 +29,7 @@ export function renderDoctorReport(
 				`${warnings.length} warnings`,
 				`${passed.length} passed`,
 				`${information.length} info`,
-			].join(` ${GLYPH.dot} `),
+			].join(` ${GLYPH.sep} `),
 			level: errors.length > 0 ? "error" : warnings.length > 0 ? "warn" : "success",
 			rows: [
 				...errors.map((finding) => ({
@@ -51,13 +51,13 @@ export function renderDoctorReport(
 						]
 					: [
 							...(policy.evidence && passed.length > 0
-								? [{ label: "OK", value: passed.map((finding) => finding.name).join(` ${GLYPH.dot} `) }]
+								? [{ label: "OK", value: passed.map((finding) => finding.name).join(` ${GLYPH.sep} `) }]
 								: []),
 							...(routineCount > 0
 								? [
 										{
 											label: "",
-											value: `${routineCount} routine check${routineCount === 1 ? "" : "s"} folded ${GLYPH.dot} Detailed output shows all findings`,
+											value: `${routineCount} routine check${routineCount === 1 ? "" : "s"} folded ${GLYPH.sep} Detailed output shows all findings`,
 											token: "annotation" as const,
 										},
 									]

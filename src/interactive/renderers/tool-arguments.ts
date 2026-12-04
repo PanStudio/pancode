@@ -256,7 +256,7 @@ export function argumentFactRows(
 	const rail = failure ? RAIL_ERROR() : RAIL_NORMAL();
 	return factRows(
 		theme,
-		[{ label: "args", value: theme.fg("toolArgument", scalars.join(` ${GLYPH.dot} `)) }],
+		[{ label: "args", value: theme.fg("toolArgument", scalars.join(` ${GLYPH.sep} `)) }],
 		Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH),
 	).map((line) => `${rail}${line}`);
 }

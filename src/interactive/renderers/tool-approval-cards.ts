@@ -119,7 +119,7 @@ export function approvalReceiptRows(
 	const axis = "result" in call ? call.operatorGrant : undefined;
 	if (axis === undefined)
 		return "result" in call && call.autoApproved === "yolo"
-			? cardRows(`${yellow("YOLO")} ${toolMeta(`auto-approved ${GLYPH.dot} no prompt`)}`, width, failure)
+			? cardRows(`${yellow("YOLO")} ${toolMeta(`auto-approved ${GLYPH.sep} no prompt`)}`, width, failure)
 			: [];
 	// The operator's own mark: `?` is the class of a call that asks, and read as a question still open under a call
 	// that had already been allowed.

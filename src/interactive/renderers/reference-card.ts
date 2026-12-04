@@ -24,7 +24,7 @@ export function renderReferenceCard(
 ): string[] {
 	if (card.kind === "result")
 		return renderTranscriptReport(
-			transcriptReportFromText(card.text, `/${card.command} ${GLYPH.dot} ${card.source}`),
+			transcriptReportFromText(card.text, `/${card.command} ${GLYPH.sep} ${card.source}`),
 			width,
 			style,
 			unbounded,
@@ -33,7 +33,7 @@ export function renderReferenceCard(
 	const safeWidth = Math.max(8, width);
 	const header = `${theme.fg("toolMetadata", GLYPH.user)} ${theme.style("toolAction", `/${card.command}`, { bold: true })}  ${theme.fg(
 		"toolMetadata",
-		`${card.kind ?? "reference"} ${GLYPH.dot} ${card.source}`,
+		`${card.kind ?? "reference"} ${GLYPH.sep} ${card.source}`,
 	)}`;
 	const lines = cardHead(header, "", safeWidth);
 	const bodyWidth = Math.max(4, safeWidth - CARD_GUTTER.length);
