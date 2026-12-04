@@ -278,10 +278,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 				: resultContractRepairMessages(repairInput, { provider: model.provider, api: model.api, model: model.id });
 		for (const message of repairMessages) {
 			const repairMessage =
-				scope.helperForcedChoiceAvailable &&
-				!mutationResult &&
-				!revisionToolsAvailable &&
-				(message.role === "toolResult" || (model.api === "copilot-sdk" && message.role === "user"))
+				scope.helperForcedChoiceAvailable && !mutationResult && !revisionToolsAvailable && message.role === "toolResult"
 					? {
 							...message,
 							content: [
