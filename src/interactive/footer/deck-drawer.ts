@@ -347,7 +347,8 @@ function renderWorkIsland(
 				const parts = [
 					`${theme.fg("success", GLYPH.ok)} ${theme.fg("fieldValue", `Last ${formatElapsed(workMs)}`)}`,
 					...(calls > 0 ? [theme.fg("annotation", `${calls} ${calls === 1 ? "call" : "calls"}`)] : []),
-					...(turn?.input ? [theme.fg("metadata", `in ${turn.input}`)] : []),
+					// `in` is the uncached part, so it reads `new in` beside a cache read, as the turn receipt does.
+					...(turn?.input ? [theme.fg("metadata", `${turn.cacheRead === null ? "in" : "new in"} ${turn.input}`)] : []),
 					...(turn?.output ? [theme.fg("metadata", `out ${turn.output}`)] : []),
 				];
 				row1 = joinParts(theme, parts, contentWidth);
