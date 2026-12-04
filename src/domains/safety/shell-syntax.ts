@@ -674,3 +674,25 @@ export const BASH_BUILTINS: ReadonlySet<string> = new Set([
 	"unset",
 	"wait",
 ]);
+
+/** Returns `command` with every parsed heredoc redirect blanked and its body and delimiter line dropped. */
+export function stripShellHeredocs(command: string, script: ShellScript): string {
+	const spans: Array<{ start: number; end: number; text: string }> = [];
+	for (const item of script.items) {
+		for (const pipeline of item.andOr.pipelines) {
+			for (const step of pipeline.commands) {
+				for (const redirect of step.redirects) {
+					const doc = redirect.heredoc;
+					if (doc === undefined) continue;
+					spans.push({ start: redirect.start, end: redirect.end, text: " ".repeat(redirect.end - redirect.start) });
+					spans.push({ start: doc.bodyStart, end: doc.bodyEnd, text: "" });
+				}
+			}
+		}
+	}
+	let text = command;
+	for (const span of spans.sort((left, right) => right.start - left.start)) {
+		text = `${text.slice(0, span.start)}${span.text}${text.slice(span.end)}`;
+	}
+	return text;
+}

@@ -318,10 +318,31 @@ function parseGitSegment(
 	return { subcommandIndex: index, subcommand, aliasTarget: aliases.get(subcommand.toLowerCase()) };
 }
 
+function someShellSegment(command: string, visit: (words: string[]) => boolean): boolean {
+	let words: string[] = [];
+	for (const token of scanShellLike(command.replace(/\\\r?\n/gu, ""))) {
+		if (token.operator) {
+			if (visit(words)) return true;
+			words = [];
+		} else words.push(token.value);
+	}
+	return visit(words);
+}
+
+function gitShellAliasBody(
+	words: ReadonlyArray<string>,
+	subcommandIndex: number,
+	aliasTarget: string | undefined,
+): string | null {
+	const trimmed = aliasTarget?.trim();
+	if (!trimmed?.startsWith("!")) return null;
+	const restArgs = words.slice(subcommandIndex + 1).join(" ");
+	return restArgs.length > 0 ? `${trimmed.slice(1)} ${restArgs}` : trimmed.slice(1);
+}
+
 /** True when any Git segment (including inside nested `sh/bash -c` or `!shell` aliases) runs a non-builtin subcommand. */
 export function invokesUnknownGitSubcommand(command: string, depth = 0): boolean {
-	let words: string[] = [];
-	const check = (): boolean => {
+	return someShellSegment(command, (words) => {
 		const start = commandWordIndex(words);
 		const commandWords = words.slice(start);
 		if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
@@ -334,28 +355,17 @@ export function invokesUnknownGitSubcommand(command: string, depth = 0): boolean
 		if (git !== null) {
 			const sub = git.subcommand;
 			if (sub.length > 0 && !sub.startsWith("-") && !KNOWN_GIT_BUILTINS.has(sub.toLowerCase())) return true;
-			if (git.aliasTarget?.trim().startsWith("!") && depth < MAX_NESTED_GIT_SHELL_DEPTH) {
-				const restArgs = words.slice(git.subcommandIndex + 1).join(" ");
-				const body =
-					restArgs.length > 0 ? `${git.aliasTarget.trim().slice(1)} ${restArgs}` : git.aliasTarget.trim().slice(1);
-				if (invokesUnknownGitSubcommand(body, depth + 1)) return true;
-			}
+			const body =
+				depth < MAX_NESTED_GIT_SHELL_DEPTH ? gitShellAliasBody(words, git.subcommandIndex, git.aliasTarget) : null;
+			if (body !== null && invokesUnknownGitSubcommand(body, depth + 1)) return true;
 		}
-		words = [];
 		return false;
-	};
-	for (const token of scanShellLike(command.replace(/\\\r?\n/gu, ""))) {
-		if (token.operator) {
-			if (check()) return true;
-		} else words.push(token.value);
-	}
-	return check();
+	});
 }
 
 /** True when nested `sh/bash -c` scripts or `!shell` git aliases exceed `MAX_NESTED_GIT_SHELL_DEPTH` (fail closed). */
 export function exceedsGitShellNestingDepth(command: string, depth = 0): boolean {
-	let words: string[] = [];
-	const check = (): boolean => {
+	return someShellSegment(command, (words) => {
 		const start = commandWordIndex(words);
 		const commandWords = words.slice(start);
 		const nested = segmentShellScript(commandWords);
@@ -364,29 +374,19 @@ export function exceedsGitShellNestingDepth(command: string, depth = 0): boolean
 			if (exceedsGitShellNestingDepth(nested, depth + 1)) return true;
 		}
 		const git = parseGitSegment(words, start);
-		if (git?.aliasTarget?.trim().startsWith("!")) {
+		const body = git === null ? null : gitShellAliasBody(words, git.subcommandIndex, git.aliasTarget);
+		if (body !== null) {
 			if (depth >= MAX_NESTED_GIT_SHELL_DEPTH) return true;
-			const restArgs = words.slice(git.subcommandIndex + 1).join(" ");
-			const body =
-				restArgs.length > 0 ? `${git.aliasTarget.trim().slice(1)} ${restArgs}` : git.aliasTarget.trim().slice(1);
 			if (exceedsGitShellNestingDepth(body, depth + 1)) return true;
 		}
-		words = [];
 		return false;
-	};
-	for (const token of scanShellLike(command.replace(/\\\r?\n/gu, ""))) {
-		if (token.operator) {
-			if (check()) return true;
-		} else words.push(token.value);
-	}
-	return check();
+	});
 }
 
 /** Canonical Git scans cover alternate spellings, inline `-c alias.*` definitions, and nested `sh/bash -c` scripts. */
 export function normalizedGitCommands(command: string, depth = 0): string[] {
 	const candidates: string[] = [];
-	let words: string[] = [];
-	const flush = (): void => {
+	someShellSegment(command, (words) => {
 		const start = commandWordIndex(words);
 		const commandWords = words.slice(start);
 		if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
@@ -399,16 +399,12 @@ export function normalizedGitCommands(command: string, depth = 0): string[] {
 		if (git !== null) {
 			let resolvedWords = words.slice(git.subcommandIndex);
 			if (git.aliasTarget !== undefined) {
-				const trimmed = git.aliasTarget.trim();
-				if (trimmed.startsWith("!")) {
-					if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
-						const restArgs = words.slice(git.subcommandIndex + 1).join(" ");
-						const body = restArgs.length > 0 ? `${trimmed.slice(1)} ${restArgs}` : trimmed.slice(1);
-						candidates.push(...normalizedGitCommands(body, depth + 1));
-					}
+				const body = gitShellAliasBody(words, git.subcommandIndex, git.aliasTarget);
+				if (body !== null) {
+					if (depth < MAX_NESTED_GIT_SHELL_DEPTH) candidates.push(...normalizedGitCommands(body, depth + 1));
 					resolvedWords = [];
 				} else {
-					const expanded = scanShellLike(trimmed)
+					const expanded = scanShellLike(git.aliasTarget.trim())
 						.filter((token) => !token.operator)
 						.map((token) => token.value);
 					resolvedWords = [...expanded, ...words.slice(git.subcommandIndex + 1)];
@@ -418,13 +414,8 @@ export function normalizedGitCommands(command: string, depth = 0): string[] {
 				candidates.push(["git", ...normalizeGitFlags(resolvedWords)].join(" "));
 			}
 		}
-		words = [];
-	};
-	for (const token of scanShellLike(command.replace(/\\\r?\n/gu, ""))) {
-		if (token.operator) flush();
-		else words.push(token.value);
-	}
-	flush();
+		return false;
+	});
 	return candidates;
 }
 

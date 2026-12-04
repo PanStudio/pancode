@@ -35,6 +35,7 @@ import {
 	type ShellWord,
 	staticCommandName,
 	staticWordValue,
+	stripShellHeredocs,
 } from "./shell-syntax.js";
 
 /**
@@ -697,25 +698,7 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 	const script = parseShellScript(command);
 	if (script === null || script.heredocs.some((doc) => !doc.quoted || !doc.closed)) return unchanged;
 	// Closed quoted heredocs perform zero bash expansion: mask their redirects and bodies only for TMPDIR stability checks.
-	let tempCheckCommand = command;
-	if (script.heredocs.length > 0) {
-		const spans: Array<{ start: number; end: number; text: string }> = [];
-		for (const item of script.items) {
-			for (const pipeline of item.andOr.pipelines) {
-				for (const step of pipeline.commands) {
-					for (const redirect of step.redirects) {
-						const doc = redirect.heredoc;
-						if (doc === undefined) continue;
-						spans.push({ start: redirect.start, end: redirect.end, text: " ".repeat(redirect.end - redirect.start) });
-						spans.push({ start: doc.bodyStart, end: doc.bodyEnd, text: "" });
-					}
-				}
-			}
-		}
-		for (const span of spans.sort((left, right) => right.start - left.start)) {
-			tempCheckCommand = `${tempCheckCommand.slice(0, span.start)}${span.text}${tempCheckCommand.slice(span.end)}`;
-		}
-	}
+	const tempCheckCommand = script.heredocs.length > 0 ? stripShellHeredocs(command, script) : command;
 	// Base's own reading of TMPDIR mentions only ever withholds: a name written outside a reference stays the walk's.
 	if (!hasStableTempDirReferences(tempCheckCommand)) return unchanged;
 	const pins = new Map<string, ScratchPin>();
