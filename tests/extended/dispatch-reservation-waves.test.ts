@@ -42,7 +42,7 @@ beforeEach(async () => {
 afterEach(() => env.restore());
 
 const endpointKey = "http://127.0.0.1:8080";
-const limits: CapacityLimits = { global: 1, nodes: { local: 1 }, endpoints: { [endpointKey]: 1 } };
+const limits: CapacityLimits = { global: 1, hosts: { local: 1 }, endpoints: { [endpointKey]: 1 } };
 
 function reserve(waves = [0, 1], cap = limits, lockTimeoutMs?: number) {
 	return createDispatchReservation({
@@ -51,13 +51,13 @@ function reserve(waves = [0, 1], cap = limits, lockTimeoutMs?: number) {
 		tasks: waves.map((wave, index) => ({
 			memberId: `task-${index + 1}`,
 			wave,
-			nodeId: "local",
+			hostId: "local",
 			endpointKey,
 			costUpperBoundUsd: 1,
 		})),
 		capacity: {
 			global: { active: 0, limit: cap.global },
-			nodes: { local: { active: 0, limit: cap.nodes.local ?? 1 } },
+			hosts: { local: { active: 0, limit: cap.hosts.local ?? 1 } },
 			endpoints: { [endpointKey]: { active: 0, limit: cap.endpoints[endpointKey] ?? 1 } },
 			budget: { currentUsd: 0, ceilingUsd: 100 },
 		},
@@ -70,7 +70,7 @@ function transfer(ownerId: string, memberId: string, cap = limits) {
 			ownerId,
 			memberId,
 			assignmentId: memberId,
-			nodeId: "local",
+			hostId: "local",
 			endpointKey,
 			limits: cap,
 		}),
@@ -98,11 +98,11 @@ it("admits both pipeline waves at concurrency one without releasing the future r
 	strictEqual(getDispatchReservation(reservation.ownerId)?.status, "released");
 });
 
-for (const dimension of ["global", "node", "endpoint"] as const) {
+for (const dimension of ["global", "host", "endpoint"] as const) {
 	it(`does not charge its own future wave against the ${dimension} limit`, () => {
-		const cap = { global: 4, nodes: { local: 4 }, endpoints: { [endpointKey]: 4 } };
+		const cap = { global: 4, hosts: { local: 4 }, endpoints: { [endpointKey]: 4 } };
 		if (dimension === "global") cap.global = 1;
-		else if (dimension === "node") cap.nodes.local = 1;
+		else if (dimension === "host") cap.hosts.local = 1;
 		else cap.endpoints[endpointKey] = 1;
 		const reservation = reserve([0, 1], cap);
 		const lease = transfer(reservation.ownerId, "task-1", cap);
@@ -115,23 +115,23 @@ it("keeps unreserved work blocked and failed transfer atomic", () => {
 	const reservation = reserve();
 	const before = durableBytes();
 	throws(
-		() => acquireCapacityLease({ assignmentId: "outsider", nodeId: "local", endpointKey, limits }),
+		() => acquireCapacityLease({ assignmentId: "outsider", hostId: "local", endpointKey, limits }),
 		/capacity reached/,
 	);
 	throws(() => transfer(reservation.ownerId, "missing"), /is not held/);
 	deepStrictEqual(durableBytes(), before);
 });
 
-for (const dimension of ["global", "node", "endpoint"] as const) {
+for (const dimension of ["global", "host", "endpoint"] as const) {
 	for (const holder of ["other owner", "same-wave peer"] as const) {
 		it(`preserves ${holder} capacity at the ${dimension} limit`, () => {
-			const cap = { global: 2, nodes: { local: 2 }, endpoints: { [endpointKey]: 2 } };
+			const cap = { global: 2, hosts: { local: 2 }, endpoints: { [endpointKey]: 2 } };
 			// An earlier plan keeps its place: a later one waits behind it (M8).
 			if (holder === "other owner") reserve([0], cap);
 			const reservation = reserve(holder === "same-wave peer" ? [0, 0, 1, 1] : [0, 1], cap);
 			const constrained = structuredClone(cap);
 			if (dimension === "global") constrained.global = 1;
-			else if (dimension === "node") constrained.nodes.local = 1;
+			else if (dimension === "host") constrained.hosts.local = 1;
 			else constrained.endpoints[endpointKey] = 1;
 			const before = durableBytes();
 			throws(() => transfer(reservation.ownerId, "task-1", constrained), /capacity reached/);
@@ -166,18 +166,18 @@ it("keeps assignment retries on the same owned lease and holds the next wave unt
 	const reservation = reserve();
 	const first = transfer(reservation.ownerId, "task-1");
 	// Production retries retain the assignment lease and omit the first-attempt transfer reference.
-	const retry = acquireCapacityLease({ assignmentId: "task-1", nodeId: "local", endpointKey, limits });
+	const retry = acquireCapacityLease({ assignmentId: "task-1", hostId: "local", endpointKey, limits });
 	strictEqual(retry.leaseId, first.leaseId);
 	strictEqual(retry.reservationOwnerId, reservation.ownerId);
 	strictEqual(retry.reservationMemberId, "task-1");
 	throws(() => transfer(reservation.ownerId, "task-2"), /capacity reached/);
 	releaseCapacityLease(retry.leaseId);
 	throws(
-		() => acquireCapacityLease({ assignmentId: "outsider", nodeId: "local", endpointKey, limits }),
+		() => acquireCapacityLease({ assignmentId: "outsider", hostId: "local", endpointKey, limits }),
 		/capacity reached/,
 	);
 	rollbackDispatchReservation(reservation.ownerId);
-	const next = acquireCapacityLease({ assignmentId: "outsider", nodeId: "local", endpointKey, limits });
+	const next = acquireCapacityLease({ assignmentId: "outsider", hostId: "local", endpointKey, limits });
 	releaseCapacityLease(next.leaseId);
 	throws(() => transfer(reservation.ownerId, "task-2"), /is not active/);
 });
@@ -191,7 +191,7 @@ it("admits two waves through the real bounded admission controller", { timeout: 
 		for (const memberId of ["task-1", "task-2"]) {
 			const admitted = await controller.admit({
 				assignmentId: memberId,
-				nodeId: "local",
+				hostId: "local",
 				endpointKey,
 				deadlineAt: Date.now() + 1_000,
 				reservation: { ownerId: reservation.ownerId, memberId },
@@ -208,11 +208,11 @@ it("admits two waves through the real bounded admission controller", { timeout: 
 	}
 });
 
-for (const dimension of ["global", "node", "endpoint"] as const) {
+for (const dimension of ["global", "host", "endpoint"] as const) {
 	it(`does not overlap pipeline waves above the ${dimension} limit`, () => {
-		const cap = { global: 4, nodes: { local: 4 }, endpoints: { [endpointKey]: 4 } };
+		const cap = { global: 4, hosts: { local: 4 }, endpoints: { [endpointKey]: 4 } };
 		if (dimension === "global") cap.global = 1;
-		else if (dimension === "node") cap.nodes.local = 1;
+		else if (dimension === "host") cap.hosts.local = 1;
 		else cap.endpoints[endpointKey] = 1;
 		const reservation = reserve([0, 1], cap);
 		const first = transfer(reservation.ownerId, "task-1", cap);
@@ -235,7 +235,7 @@ it("another owner still sees the future reserved peak after the current wave rel
 	const before = durableBytes();
 	throws(() => transfer(later.ownerId, "task-1"), /capacity reached/);
 	throws(
-		() => acquireCapacityLease({ assignmentId: "outsider", nodeId: "local", endpointKey, limits }),
+		() => acquireCapacityLease({ assignmentId: "outsider", hostId: "local", endpointKey, limits }),
 		/capacity reached/,
 	);
 	deepStrictEqual(durableBytes(), before);
@@ -251,7 +251,7 @@ for (const identity of ["missing owner", "missing member", "held member", "relea
 			() =>
 				acquireCapacityLease({
 					assignmentId: "unvalidated",
-					nodeId: "local",
+					hostId: "local",
 					endpointKey,
 					limits,
 					...(identity === "no reference"
@@ -270,24 +270,24 @@ for (const identity of ["missing owner", "missing member", "held member", "relea
 }
 
 it("route-change retries use the stored lease reservation and still enforce destination capacity", () => {
-	const cap = { global: 4, nodes: { local: 1, remote: 1 }, endpoints: { [endpointKey]: 1 } };
+	const cap = { global: 4, hosts: { local: 1, remote: 1 }, endpoints: { [endpointKey]: 1 } };
 	const reservation = reserve([0, 1], cap);
 	const first = transfer(reservation.ownerId, "task-1", cap);
-	const blocker = acquireCapacityLease({ assignmentId: "remote-worker", nodeId: "remote", limits: cap });
+	const blocker = acquireCapacityLease({ assignmentId: "remote-worker", hostId: "remote", limits: cap });
 	const retryInput = {
 		assignmentId: "task-1",
-		nodeId: "remote",
+		hostId: "remote",
 		endpointKey,
 		limits: cap,
 		reservation: { ownerId: "untrusted-request-owner", memberId: "untrusted-request-member" },
 	};
 	const before = durableBytes();
-	throws(() => acquireCapacityLease(retryInput), /node 'remote' capacity reached/);
+	throws(() => acquireCapacityLease(retryInput), /host 'remote' capacity reached/);
 	deepStrictEqual(durableBytes(), before);
 	releaseCapacityLease(blocker.leaseId);
 	const retry = acquireCapacityLease(retryInput);
 	strictEqual(retry.leaseId, first.leaseId);
-	strictEqual(retry.nodeId, "remote");
+	strictEqual(retry.hostId, "remote");
 	strictEqual(retry.reservationOwnerId, reservation.ownerId);
 	strictEqual(retry.reservationMemberId, "task-1");
 	strictEqual(getDispatchReservation(reservation.ownerId)?.members[1]?.status, "held");
@@ -295,17 +295,17 @@ it("route-change retries use the stored lease reservation and still enforce dest
 });
 
 it("an unreserved lease cannot borrow another owner's consumed member when changing route", () => {
-	const cap = { global: 3, nodes: { local: 3, remote: 1 }, endpoints: { [endpointKey]: 3 } };
+	const cap = { global: 3, hosts: { local: 3, remote: 1 }, endpoints: { [endpointKey]: 3 } };
 	const reservation = reserve([0, 1], cap);
 	const first = transfer(reservation.ownerId, "task-1", cap);
-	const outsider = acquireCapacityLease({ assignmentId: "outsider", nodeId: "local", limits: cap });
+	const outsider = acquireCapacityLease({ assignmentId: "outsider", hostId: "local", limits: cap });
 	releaseCapacityLease(first.leaseId);
 	const before = durableBytes();
 	throws(
 		() =>
 			acquireCapacityLease({
 				assignmentId: "outsider",
-				nodeId: "remote",
+				hostId: "remote",
 				limits: { ...cap, global: 1 },
 				reservation: { ownerId: reservation.ownerId, memberId: "task-1" },
 			}),
@@ -327,7 +327,7 @@ it("keeps healthy collective reservations beyond their advisory lifetime", () =>
 it("drops invalid settled admission records on boot and refuses only an invalid live one, naming it and the repair", () => {
 	// The shape a pre-host build left behind: settled plans with no `host`, and a lease long past its expiry.
 	const old = "2026-10-09T19:03:47.821Z";
-	const member = { memberId: "steward", wave: 0, nodeId: "local", costUpperBoundUsd: 0, consumedAt: null };
+	const member = { memberId: "steward", wave: 0, hostId: "local", costUpperBoundUsd: 0, consumedAt: null };
 	const settled = (status: string, ownerId: string) => ({
 		ownerId,
 		ownerPid: 1788226,
@@ -341,7 +341,7 @@ it("drops invalid settled admission records on boot and refuses only an invalid 
 	const kept = reserve();
 	releaseDispatchReservation(kept.ownerId);
 	const state = readCapacityStateUnsafe();
-	const staleLease = { leaseId: "lease-old", assignmentId: "a", nodeId: "local", ownerPid: 1, expiresAt: old };
+	const staleLease = { leaseId: "lease-old", assignmentId: "a", hostId: "local", ownerPid: 1, expiresAt: old };
 	const write = (reservations: unknown[], leases: unknown[], cacheLanes?: unknown[]) =>
 		writeFileSync(
 			capacityStateLockPath(),
@@ -448,22 +448,22 @@ it("boot never waits on a live admission lock holder; the first plan admission r
 	releaseDispatchReservation(next.ownerId);
 });
 
-it("counts another host's loopback endpoint lease only when it runs on a named node", () => {
-	const cap = { global: 4, nodes: { local: 4, gpu07: 4 }, endpoints: { [endpointKey]: 1 } };
-	const onNamed = acquireCapacityLease({ assignmentId: "named", nodeId: "gpu07", endpointKey, limits: cap });
+it("counts another host's loopback endpoint lease only when it runs on a named host", () => {
+	const cap = { global: 4, hosts: { local: 4, gpu07: 4 }, endpoints: { [endpointKey]: 1 } };
+	const onNamed = acquireCapacityLease({ assignmentId: "named", hostId: "gpu07", endpointKey, limits: cap });
 	const state = readCapacityStateUnsafe();
 	for (const lease of state.leases) lease.host = "other-host.example";
 	writeCapacityStateUnsafe(state);
 	strictEqual(capacityLeaseUsage().endpoints[endpointKey], 1);
 	throws(
-		() => acquireCapacityLease({ assignmentId: "here", nodeId: "gpu07", endpointKey, limits: cap }),
+		() => acquireCapacityLease({ assignmentId: "here", hostId: "gpu07", endpointKey, limits: cap }),
 		/endpoint .* capacity reached \(1\/1 slots\)/,
 	);
 	const moved = readCapacityStateUnsafe();
-	for (const lease of moved.leases) lease.nodeId = "local";
+	for (const lease of moved.leases) lease.hostId = "local";
 	writeCapacityStateUnsafe(moved);
 	strictEqual(capacityLeaseUsage().endpoints[endpointKey], undefined);
-	const here = acquireCapacityLease({ assignmentId: "here", nodeId: "local", endpointKey, limits: cap });
+	const here = acquireCapacityLease({ assignmentId: "here", hostId: "local", endpointKey, limits: cap });
 	releaseCapacityLease(here.leaseId);
 	releaseCapacityLease(onNamed.leaseId);
 });
@@ -477,7 +477,7 @@ it("a running member's lease heartbeat keeps its plan current for hosts that can
 	try {
 		const admitted = await controller.admit({
 			assignmentId: "task-1",
-			nodeId: "local",
+			hostId: "local",
 			endpointKey,
 			deadlineAt: clock + 1_000,
 			reservation: { ownerId: reservation.ownerId, memberId: "task-1" },
@@ -533,46 +533,46 @@ it("another host's lease and plan hold until their expiry plus the clock skew to
 	const reservation = reserve();
 	const lease = acquireCapacityLease({
 		assignmentId: "far",
-		nodeId: "gpu07",
-		limits: { global: 4, nodes: { gpu07: 4 }, endpoints: {} },
+		hostId: "gpu07",
+		limits: { global: 4, hosts: { gpu07: 4 }, endpoints: {} },
 	});
 	const state = readCapacityStateUnsafe();
 	for (const entry of state.leases) entry.host = "other-host";
 	state.reservations = state.reservations.map((record) => ({ ...(record as object), host: "other-host" }));
 	writeCapacityStateUnsafe(state);
 	const leaseLapse = Date.parse(lease.expiresAt) + LEASE_CLOCK_SKEW_MS;
-	strictEqual(capacityLeaseUsage({ nowMs: leaseLapse - 1 }).nodes.gpu07, 1);
-	strictEqual(capacityLeaseUsage({ nowMs: leaseLapse }).nodes.gpu07, undefined);
+	strictEqual(capacityLeaseUsage({ nowMs: leaseLapse - 1 }).hosts.gpu07, 1);
+	strictEqual(capacityLeaseUsage({ nowMs: leaseLapse }).hosts.gpu07, undefined);
 	const planLapse = Date.parse(reservation.expiresAt) + LEASE_CLOCK_SKEW_MS;
 	strictEqual(cleanupDispatchReservations({ nowMs: planLapse - 1 }), 0);
 	strictEqual(cleanupDispatchReservations({ nowMs: planLapse }), 1);
 });
 
 it("another host's leases and reservations do not consume this host's global cap", () => {
-	const cap: CapacityLimits = { global: 1, nodes: { local: 2, gpu07: 2 }, endpoints: {} };
+	const cap: CapacityLimits = { global: 1, hosts: { local: 2, gpu07: 2 }, endpoints: {} };
 	const foreignLocal = acquireCapacityLease({
 		assignmentId: "foreign-local",
-		nodeId: "local",
+		hostId: "local",
 		limits: { ...cap, global: 4 },
 	});
 	const foreignNamed = acquireCapacityLease({
 		assignmentId: "foreign-named",
-		nodeId: "gpu07",
+		hostId: "gpu07",
 		limits: { ...cap, global: 4 },
 	});
 	const state = readCapacityStateUnsafe();
 	for (const lease of state.leases) lease.host = "other-host.example";
 	writeCapacityStateUnsafe(state);
 	strictEqual(capacityLeaseUsage().global, 0);
-	const here = acquireCapacityLease({ assignmentId: "here-local", nodeId: "local", limits: cap });
+	const here = acquireCapacityLease({ assignmentId: "here-local", hostId: "local", limits: cap });
 	releaseCapacityLease(here.leaseId);
 
 	const foreignPlan = createDispatchReservation({
 		topology: "sequential",
-		tasks: [{ memberId: "remote-1", wave: 0, nodeId: "gpu07", costUpperBoundUsd: 1 }],
+		tasks: [{ memberId: "remote-1", wave: 0, hostId: "gpu07", costUpperBoundUsd: 1 }],
 		capacity: {
 			global: { active: 0, limit: 2 },
-			nodes: { gpu07: { active: 1, limit: 2 } },
+			hosts: { gpu07: { active: 1, limit: 2 } },
 			endpoints: {},
 			budget: { currentUsd: 0, ceilingUsd: 100 },
 		},
@@ -585,62 +585,62 @@ it("another host's leases and reservations do not consume this host's global cap
 	writeCapacityStateUnsafe(withForeignPlan);
 	const localPlan = createDispatchReservation({
 		topology: "sequential",
-		tasks: [{ memberId: "local-1", wave: 0, nodeId: "local", costUpperBoundUsd: 1 }],
+		tasks: [{ memberId: "local-1", wave: 0, hostId: "local", costUpperBoundUsd: 1 }],
 		capacity: {
 			global: { active: 0, limit: 1 },
-			nodes: { local: { active: 0, limit: 1 } },
+			hosts: { local: { active: 0, limit: 1 } },
 			endpoints: {},
 			budget: { currentUsd: 0, ceilingUsd: 100 },
 		},
 	});
 	releaseDispatchReservation(localPlan.ownerId);
-	const afterForeignPlan = acquireCapacityLease({ assignmentId: "here-after-plan", nodeId: "local", limits: cap });
+	const afterForeignPlan = acquireCapacityLease({ assignmentId: "here-after-plan", hostId: "local", limits: cap });
 	releaseCapacityLease(afterForeignPlan.leaseId);
 	releaseDispatchReservation(foreignPlan.ownerId);
 	releaseCapacityLease(foreignNamed.leaseId);
 	releaseCapacityLease(foreignLocal.leaseId);
 });
 
-it("a named-node lease counts toward global capacity on its own host and not elsewhere", () => {
-	const cap: CapacityLimits = { global: 1, nodes: { local: 2, gpu07: 2 }, endpoints: {} };
-	const onNamed = acquireCapacityLease({ assignmentId: "named-own", nodeId: "gpu07", limits: cap });
+it("a named-host lease counts toward global capacity on its own host and not elsewhere", () => {
+	const cap: CapacityLimits = { global: 1, hosts: { local: 2, gpu07: 2 }, endpoints: {} };
+	const onNamed = acquireCapacityLease({ assignmentId: "named-own", hostId: "gpu07", limits: cap });
 	strictEqual(capacityLeaseUsage().global, 1);
-	strictEqual(capacityLeaseUsage().nodes.gpu07, 1);
+	strictEqual(capacityLeaseUsage().hosts.gpu07, 1);
 	throws(
-		() => acquireCapacityLease({ assignmentId: "second-here", nodeId: "local", limits: cap }),
+		() => acquireCapacityLease({ assignmentId: "second-here", hostId: "local", limits: cap }),
 		/global capacity reached \(1\/1\)/,
 	);
 	const state = readCapacityStateUnsafe();
 	for (const lease of state.leases) lease.host = "other-host.example";
 	writeCapacityStateUnsafe(state);
 	strictEqual(capacityLeaseUsage().global, 0);
-	strictEqual(capacityLeaseUsage().nodes.gpu07, 1);
-	const here = acquireCapacityLease({ assignmentId: "second-here", nodeId: "local", limits: cap });
+	strictEqual(capacityLeaseUsage().hosts.gpu07, 1);
+	const here = acquireCapacityLease({ assignmentId: "second-here", hostId: "local", limits: cap });
 	releaseCapacityLease(here.leaseId);
 	throws(
 		() =>
 			acquireCapacityLease({
 				assignmentId: "contend-gpu07",
-				nodeId: "gpu07",
-				limits: { global: 2, nodes: { gpu07: 1 }, endpoints: {} },
+				hostId: "gpu07",
+				limits: { global: 2, hosts: { gpu07: 1 }, endpoints: {} },
 			}),
-		/node 'gpu07' capacity reached \(1\/1\) \(held by other-host\.example;/,
+		/host 'gpu07' capacity reached \(1\/1\) \(held by other-host\.example;/,
 	);
 	releaseCapacityLease(onNamed.leaseId);
 });
 
 it("this host's own leases still enforce the global cap alongside another host's leases", () => {
-	const cap: CapacityLimits = { global: 2, nodes: { local: 4, gpu07: 4 }, endpoints: {} };
-	const foreignNamed = acquireCapacityLease({ assignmentId: "foreign-gpu07", nodeId: "gpu07", limits: cap });
+	const cap: CapacityLimits = { global: 2, hosts: { local: 4, gpu07: 4 }, endpoints: {} };
+	const foreignNamed = acquireCapacityLease({ assignmentId: "foreign-gpu07", hostId: "gpu07", limits: cap });
 	const state = readCapacityStateUnsafe();
 	for (const lease of state.leases) lease.host = "other-host.example";
 	writeCapacityStateUnsafe(state);
-	const first = acquireCapacityLease({ assignmentId: "own-local", nodeId: "local", limits: cap });
+	const first = acquireCapacityLease({ assignmentId: "own-local", hostId: "local", limits: cap });
 	strictEqual(capacityLeaseUsage().global, 1);
-	const second = acquireCapacityLease({ assignmentId: "own-gpu07", nodeId: "gpu07", limits: cap });
+	const second = acquireCapacityLease({ assignmentId: "own-gpu07", hostId: "gpu07", limits: cap });
 	strictEqual(capacityLeaseUsage().global, 2);
 	throws(
-		() => acquireCapacityLease({ assignmentId: "own-third", nodeId: "local", limits: cap }),
+		() => acquireCapacityLease({ assignmentId: "own-third", hostId: "local", limits: cap }),
 		/global capacity reached \(2\/2\)\.(?!.*other-host\.example)/,
 	);
 	releaseCapacityLease(second.leaseId);
@@ -649,19 +649,19 @@ it("this host's own leases still enforce the global cap alongside another host's
 });
 
 it("splits a 6-task plan on a 4-slot endpoint into two waves instead of refusing it (M8)", () => {
-	const cap = { global: 8, nodes: { local: 8 }, endpoints: { [endpointKey]: 4 } };
+	const cap = { global: 8, hosts: { local: 8 }, endpoints: { [endpointKey]: 4 } };
 	const reservation = createDispatchReservation({
 		topology: "parallel",
 		tasks: Array.from({ length: 6 }, (_, index) => ({
 			memberId: `task-${index + 1}`,
 			wave: 0,
-			nodeId: "local",
+			hostId: "local",
 			endpointKey,
 			costUpperBoundUsd: 0,
 		})),
 		capacity: {
 			global: { active: 0, limit: cap.global },
-			nodes: { local: { active: 0, limit: cap.nodes.local } },
+			hosts: { local: { active: 0, limit: cap.hosts.local } },
 			endpoints: { [endpointKey]: { active: 0, limit: 4 } },
 			budget: { currentUsd: 0, ceilingUsd: 100 },
 		},
@@ -680,7 +680,7 @@ it("splits a 6-task plan on a 4-slot endpoint into two waves instead of refusing
 
 it("sizes waves to the endpoint slots the main turn leaves free, so every wave admits (M8)", () => {
 	// Main and workers share one capped target: the main turn holds a slot for as long as its dispatch call runs.
-	const cap = { global: 8, nodes: { local: 8 }, endpoints: { [endpointKey]: 4 } };
+	const cap = { global: 8, hosts: { local: 8 }, endpoints: { [endpointKey]: 4 } };
 	const releaseMain = registerForegroundStream(endpointKey);
 	try {
 		const reservation = createDispatchReservation({
@@ -688,13 +688,13 @@ it("sizes waves to the endpoint slots the main turn leaves free, so every wave a
 			tasks: Array.from({ length: 6 }, (_, index) => ({
 				memberId: `task-${index + 1}`,
 				wave: 0,
-				nodeId: "local",
+				hostId: "local",
 				endpointKey,
 				costUpperBoundUsd: 0,
 			})),
 			capacity: {
 				global: { active: 0, limit: cap.global },
-				nodes: { local: { active: 0, limit: cap.nodes.local } },
+				hosts: { local: { active: 0, limit: cap.hosts.local } },
 				endpoints: { [endpointKey]: { active: 1, limit: 4, leases: 0, foregroundStreams: 1 } },
 				budget: { currentUsd: 0, ceilingUsd: 100 },
 			},

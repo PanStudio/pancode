@@ -387,7 +387,7 @@ for (const event of [
 				name === "context" ? { renderPromptContext } : base.getContract(name)) as typeof base.getContract,
 		},
 		{
-			resolveNode: (req) => {
+			resolveHost: (req) => {
 				if (lockWorktree && req.taskWorktree !== undefined) chmodSync(req.taskWorktree.path, 0o555);
 				return null;
 			},

@@ -30,7 +30,7 @@ function git(root: string, ...args: string[]): string {
 	}).trim();
 }
 
-const node = { id: "worker", host: "worker.invalid" };
+const host = { id: "worker", host: "worker.invalid" };
 
 describe("SSH task change return", () => {
 	let env: IsolatedPancodeEnv;
@@ -52,7 +52,7 @@ describe("SSH task change return", () => {
 		git(client, "commit", "-qm", "base");
 		git(client, "clone", "-q", client, server);
 		git(server, "config", "commit.gpgsign", "false");
-		// The fake channel maps identical node paths onto an independent local clone.
+		// The fake channel maps identical host paths onto an independent local clone.
 		// Upload-pack must keep its stdin live; only Node operations consume JSON.
 		writeFileSync(
 			join(bin, "ssh"),
@@ -79,7 +79,7 @@ process.exit(result.status??1);
 
 	it("imports an allowed commit only into the task tree before guarded application and cleanup", async () => {
 		const worktree = await createTaskWorktree(client, "allowed");
-		const remote = await prepareFleetChangeReturn(node, worktree);
+		const remote = await prepareFleetChangeReturn(host, worktree);
 		const remotePath = worktree.path.replace(client, server);
 		const content = "export const add = (a, b) => Number(a) + Number(b);\n";
 		writeFileSync(join(remotePath, "math.js"), content);
@@ -132,7 +132,7 @@ process.exit(result.status??1);
 		setGitCommitAttributionEnabled(true);
 		const importOne = async (label: string) => {
 			const worktree = await createTaskWorktree(client, label);
-			const remote = await prepareFleetChangeReturn(node, worktree);
+			const remote = await prepareFleetChangeReturn(host, worktree);
 			writeFileSync(join(worktree.path.replace(client, server), `${label}.txt`), `${label}\n`);
 			const { commit } = await importFleetChanges(remote, null, [worktree.path], []);
 			return git(worktree.path, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%(trailers:only)", commit);
@@ -162,19 +162,19 @@ process.exit(result.status??1);
 		}
 	});
 
-	it("refuses a changed node baseline before creating a remote branch", async () => {
+	it("refuses a changed host baseline before creating a remote branch", async () => {
 		const worktree = await createTaskWorktree(client, "wrong-base");
 		writeFileSync(join(server, "math.js"), "export const add = () => 0;\n");
 		git(server, "add", ".");
 		git(server, "-c", "user.name=Contract", "-c", "user.email=contract@example.invalid", "commit", "-qm", "changed base");
-		await rejects(prepareFleetChangeReturn(node, worktree), /baseline or clean tree changed/);
+		await rejects(prepareFleetChangeReturn(host, worktree), /baseline or clean tree changed/);
 		strictEqual(git(client, "rev-parse", "HEAD"), worktree.base);
 		strictEqual(git(server, "branch", "--list", "--format=%(refname:short)", worktree.branch), "");
 	});
 
 	it("refuses a path outside the permit and preserves the remote branch and worktree", async () => {
 		const worktree = await createTaskWorktree(client, "outside-permit");
-		const remote = await prepareFleetChangeReturn(node, worktree);
+		const remote = await prepareFleetChangeReturn(host, worktree);
 		const remotePath = worktree.path.replace(client, server);
 		writeFileSync(join(remotePath, "outside.txt"), "preserve this rejected change\n");
 		await rejects(importFleetChanges(remote, null, [join(worktree.path, "math.js")], []), /path outside write permit/);

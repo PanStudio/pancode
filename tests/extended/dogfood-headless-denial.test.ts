@@ -589,7 +589,7 @@ describe("headless no-op contract through the built binary", () => {
 				{
 					id: "call-dispatch",
 					name: "dispatch",
-					arguments: { agent: "coder", task: "Apply the change.", node: "no-such-node" },
+					arguments: { agent: "coder", task: "Apply the change.", host: "no-such-host" },
 				},
 			],
 			failOnNoop: false,
@@ -598,7 +598,7 @@ describe("headless no-op contract through the built binary", () => {
 		strictEqual(turn.code, 1, turn.stderr);
 		strictEqual(envelope.outcome, "failed");
 		strictEqual(envelope.outcomeDetail, "noop");
-		match(turn.stderr, /no-op: the delegated task never started \([^)]*unknown fleet node 'no-such-node'/u);
+		match(turn.stderr, /no-op: the delegated task never started \([^)]*unknown fleet host 'no-such-host'/u);
 	});
 
 	test("--require-priced passes a priced main route and refuses an unpriced dispatch at admission, back to the model", async () => {

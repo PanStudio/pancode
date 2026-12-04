@@ -198,7 +198,7 @@ describe("worker boundary", () => {
 		deepStrictEqual(verifyWorkerAttestation(attestation as never, approved), { ok: true });
 		const drift = verifyWorkerAttestation({ ...attestation, toolSignature: "changed" } as never, approved);
 		strictEqual(drift.ok, false);
-		// FL-21: same tool names under different schemas (another build on a fleet node) is drift too.
+		// FL-21: same tool names under different schemas (another build on a fleet host) is drift too.
 		match(approved.toolSchemaSignature ?? "", /^[0-9a-f]{64}$/u);
 		const schemaDrift = verifyWorkerAttestation(
 			{ ...attestation, toolSchemaSignature: "0".repeat(64) } as never,
@@ -723,7 +723,7 @@ describe("worker channel facts", () => {
 			strictEqual(pre.channelFailure, "ssh_connect");
 			strictEqual(
 				resolveRunOutcome(ev(pre.exitCode, pre.channelFailure)).detail,
-				"SSH connection to remote node failed before worker started",
+				"SSH connection to remote host failed before worker started",
 			);
 			strictEqual(resolveRunTerminalReason(ev(pre.exitCode, pre.channelFailure), null).terminalReason, "channel_failure");
 
@@ -734,7 +734,7 @@ describe("worker channel facts", () => {
 			);
 			strictEqual(drop.channelFailure, "ssh_link");
 			strictEqual(drop.remoteCleanupIncomplete, undefined);
-			strictEqual(resolveRunOutcome(ev(drop.exitCode, drop.channelFailure)).detail, "SSH link to remote node lost");
+			strictEqual(resolveRunOutcome(ev(drop.exitCode, drop.channelFailure)).detail, "SSH link to remote host lost");
 			match(readFileSync(killMarker, "utf8"), /kill -TERM -515151/);
 
 			// 2b. Failed killRemote on link loss flags remoteCleanupIncomplete so retry cannot duplicate work.
@@ -750,7 +750,7 @@ describe("worker channel facts", () => {
 			// 3. Post-announce exit 255 without link-loss stderr (remote signal/OOM) is not mislabeled ssh_link.
 			const oom = await runSsh(makeShim("ssh-oom", announceThen("process.exit(255);")));
 			strictEqual(oom.channelFailure, undefined);
-			doesNotMatch(oom.stderrTail ?? "", /SSH link to node/);
+			doesNotMatch(oom.stderrTail ?? "", /SSH link to host/);
 		} finally {
 			env.restore();
 		}
@@ -940,7 +940,7 @@ describe("worker channel facts", () => {
 			const abortedResult = await abortWorker.promise;
 			strictEqual(abortedResult.channelFailure, undefined);
 
-			// Orphan recovery collects remoteOrphans for abandoned SSH rows (`--reap` enforces freshness on the remote node).
+			// Orphan recovery collects remoteOrphans for abandoned SSH rows (`--reap` enforces freshness on the remote host).
 			const ledger = openRunRegistry({ maxRuns: 10 });
 			const orphanRow = ledger.create({
 				agentId: "coder",
@@ -956,13 +956,13 @@ describe("worker channel facts", () => {
 			ledger.update(orphanRow.id, {
 				status: "running",
 				pid: 999_999,
-				node: { id: "ws", kind: "ssh", host: "ws.invalid" },
+				host: { id: "ws", kind: "ssh", host: "ws.invalid" },
 				remotePid: 818181,
 				remoteProcessGroupId: 818181,
 			});
 			const recovered = recoverAbandonedRuns(ledger);
 			strictEqual(recovered.remoteOrphans.length, 1);
-			strictEqual(recovered.remoteOrphans[0]?.nodeId, "ws");
+			strictEqual(recovered.remoteOrphans[0]?.hostId, "ws");
 			strictEqual(recovered.remoteOrphans[0]?.processGroupId, 818181);
 		} finally {
 			releaseModel();

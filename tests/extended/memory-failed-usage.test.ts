@@ -400,10 +400,10 @@ test("production callbacks use gateway capacity evidence and count foreground, l
 	callbacks.getModelClient();
 	const reservation = createDispatchReservation({
 		topology: "parallel",
-		tasks: [{ memberId: "held", wave: 0, nodeId: "node", endpointKey: key, costUpperBoundUsd: 0 }],
+		tasks: [{ memberId: "held", wave: 0, hostId: "host", endpointKey: key, costUpperBoundUsd: 0 }],
 		capacity: {
 			global: { active: 0, limit: 10 },
-			nodes: {},
+			hosts: {},
 			endpoints: { [key]: { active: 1, limit: 2 } },
 			budget: { currentUsd: 0, ceilingUsd: 10 },
 		},
@@ -414,9 +414,9 @@ test("production callbacks use gateway capacity evidence and count foreground, l
 	assert.equal(callbacks.backgroundEndpointBusy(), false);
 	const lease = acquireCapacityLease({
 		assignmentId: "worker",
-		nodeId: "node",
+		hostId: "host",
 		endpointKey: key,
-		limits: { global: 10, nodes: {}, endpoints: { [key]: 2 } },
+		limits: { global: 10, hosts: {}, endpoints: { [key]: 2 } },
 	});
 	assert.equal(callbacks.backgroundEndpointBusy(), true, "active workers use capacity");
 	releaseCapacityLease(lease.leaseId);

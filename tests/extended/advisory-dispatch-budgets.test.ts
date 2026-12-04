@@ -22,7 +22,7 @@ import { closeCollective, openPeerCollective, readCollective } from "../../src/d
 import { createAdmissionQueue } from "../../src/domains/dispatch/admission-queue.js";
 import { normalizeDispatchIntent } from "../../src/domains/dispatch/intent.js";
 import { resolveRunWall, runWallCapMs, wallClockMessage } from "../../src/domains/dispatch/run-limits.js";
-import type { RunNodeIdentity } from "../../src/domains/dispatch/types.js";
+import type { RunHostIdentity } from "../../src/domains/dispatch/types.js";
 import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
 import { openStoreBackend } from "../../src/domains/store/index.js";
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
@@ -313,11 +313,11 @@ describe("dispatch advisory admission and explicit authority", () => {
 		ok(larger > small, `${larger} > ${small}`);
 		ok(unset > larger, `an unset budget prices the model's own output cap: ${unset} > ${larger}`);
 	});
-	it("previews the run's store-grant, budget, remote-node and outside-read admission (FL-13)", async () => {
+	it("previews the run's store-grant, budget, remote-host and outside-read admission (FL-13)", async () => {
 		const cwd = realpathSync(mkdtempSync(join(tmpdir(), "fl13-preview-")));
-		let node: RunNodeIdentity = { id: "local", kind: "local" };
+		let host: RunHostIdentity = { id: "local", kind: "local" };
 		const bundle = makeDispatchBundle(dispatchStubContext(), {
-			previewNode: () => ({ node, sandbox: { available: true, backend: "bwrap", reason: null, network: null } }),
+			previewHost: () => ({ host, sandbox: { available: true, backend: "bwrap", reason: null, network: null } }),
 		});
 		await bundle.extension.start();
 		try {
@@ -327,9 +327,9 @@ describe("dispatch advisory admission and explicit authority", () => {
 			throws(() => preview(writer), /store tag 'results' does not exist/u);
 			await (await openStoreBackend(cwd)).getOrCreateTag("results");
 			equal(preview(writer).checkedAtRun, undefined);
-			node = { id: "gpu", kind: "ssh", host: "gpu.example" };
-			throws(() => preview(writer), /node 'gpu' is remote.*store\.projectId/u);
-			node = { id: "local", kind: "local" };
+			host = { id: "gpu", kind: "ssh", host: "gpu.example" };
+			throws(() => preview(writer), /host 'gpu' is remote.*store\.projectId/u);
+			host = { id: "local", kind: "local" };
 			const bounded = {
 				posture: "balanced" as const,
 				maxCostUsd: 0.000001,

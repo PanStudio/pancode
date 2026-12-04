@@ -11,7 +11,7 @@ import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { declaredScopeIntent } from "../../src/domains/dispatch/intent.js";
 import { declaredScopeReplacementDiagnostic, resolveDispatchPathScope } from "../../src/domains/dispatch/path-scope.js";
-import { localNodeIdentity } from "../../src/domains/dispatch/transport.js";
+import { localHostIdentity } from "../../src/domains/dispatch/transport.js";
 import type { WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { workerSpecToolNames } from "../../src/lib/worker-wire/spec-contract.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
@@ -290,19 +290,19 @@ it("places unconfined rooted coders in their own worktrees with bash and verify,
 	}
 });
 
-it("a worker placed on this host expects its sandbox backend even with fleet nodes configured", async (t) => {
+it("a worker placed on this host expects its sandbox backend even with fleet hosts configured", async (t) => {
 	if (!sandboxAvailability().available) return t.skip("no OS sandbox backend on this host");
 	const env = await isolatePancodeEnv("placed-here-backend-");
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.fleet.nodes = [{ id: "gpu1", host: "gpu1.invalid", maxWorkers: 1 }];
+	settings.fleet.hosts = [{ id: "gpu1", host: "gpu1.invalid", maxWorkers: 1 }];
 	const sandboxes: Array<WorkerSpec["sandbox"]> = [];
 	const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
 		spawnWorker: (spec) => {
 			sandboxes.push(spec.sandbox);
 			throw new Error("fixture: placed");
 		},
-		resolveNode: () => ({ node: localNodeIdentity() }),
-		previewNode: () => ({ node: localNodeIdentity() }),
+		resolveHost: () => ({ host: localHostIdentity() }),
+		previewHost: () => ({ host: localHostIdentity() }),
 	});
 	try {
 		await bundle.extension.start();
@@ -319,20 +319,20 @@ it("a worker placed on this host expects its sandbox backend even with fleet nod
 	}
 });
 
-it("a local writer with write roots keeps bash and verify when fleet nodes are configured (M6)", async (t) => {
+it("a local writer with write roots keeps bash and verify when fleet hosts are configured (M6)", async (t) => {
 	const availability = sandboxAvailability();
 	if (!availability.available || availability.backend !== "bwrap") return t.skip("no bubblewrap on this host");
 	const env = await isolatePancodeEnv("placed-here-confined-");
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.fleet.nodes = [{ id: "gpu1", host: "gpu1.invalid", maxWorkers: 1 }];
+	settings.fleet.hosts = [{ id: "gpu1", host: "gpu1.invalid", maxWorkers: 1 }];
 	const tools: Array<ReadonlyArray<string>> = [];
 	const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
 		spawnWorker: (spec) => {
 			tools.push(workerSpecToolNames(spec));
 			throw new Error("fixture: placed");
 		},
-		resolveNode: () => ({ node: localNodeIdentity() }),
-		previewNode: () => ({ node: localNodeIdentity() }),
+		resolveHost: () => ({ host: localHostIdentity() }),
+		previewHost: () => ({ host: localHostIdentity() }),
 	});
 	try {
 		await bundle.extension.start();
