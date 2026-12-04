@@ -1786,16 +1786,18 @@ describe("production compaction controls", () => {
 			attempts++;
 			return f.run(...args);
 		});
-		// The request-context baseline holds this checkpoint without starting
-		// another operation (#422).
+		// The six long prompts cross the fixture's low trigger but fit a 64K window.
+		// The request-context baseline holds this checkpoint without starting another operation (#422).
+		runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 65_536;
+		runtime.agent.state.model = { ...runtime.agent.state.model, contextWindow: 65_536 };
 		const eviction = appendEntry(f.state, {
 			kind: "contextEviction",
 			basis: "request-context",
 			policyId: "structural-v2",
 			trigger: "pressure",
 			evicted: [],
-			tokensBefore: 2_000_000,
-			tokensAfter: 1_000_000,
+			tokensBefore: 41_000,
+			tokensAfter: 35_000,
 			pressureBefore: 0.9,
 			snapshotIdBefore: null,
 			parentTurnId: state.lastTurnId,
