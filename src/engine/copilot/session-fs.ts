@@ -233,14 +233,10 @@ export async function cloneCopilotSessionEventsForKeepalive(
 	targetSessionId: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
 	let root: string;
-	try {
-		root = await trustedRoot();
-	} catch (error) {
-		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
-	}
 	let raw: string;
 	let sourceDir: string | null;
 	try {
+		root = await trustedRoot();
 		sourceDir = await walkDirectories(root, sessionParts(sourceSessionId), false);
 		if (sourceDir === null) return { ok: false, reason: "source session directory is absent" };
 		await verifySession(root, sourceDir);
@@ -262,6 +258,7 @@ export async function cloneCopilotSessionEventsForKeepalive(
 		.filter((line) => line.length > 0);
 	if (lines.length === 0) return { ok: false, reason: "events.jsonl is empty" };
 	const events: Array<Record<string, unknown>> = [];
+	let cut = -1;
 	for (const line of lines) {
 		let parsed: unknown;
 		try {
@@ -274,6 +271,7 @@ export async function cloneCopilotSessionEventsForKeepalive(
 		const record = parsed as Record<string, unknown>;
 		if (typeof record.type !== "string" || record.type.length === 0)
 			return { ok: false, reason: "events.jsonl entry is missing a string type" };
+		if (record.type === "assistant.turn_start") cut = events.length;
 		events.push(record);
 	}
 	const first = events[0];
@@ -284,21 +282,12 @@ export async function cloneCopilotSessionEventsForKeepalive(
 	if (first?.type !== "session.start" || firstData?.sessionId !== sourceSessionId) {
 		return { ok: false, reason: "events.jsonl does not start with a matching session.start record" };
 	}
-	let cut = -1;
-	for (let i = events.length - 1; i >= 0; i -= 1) {
-		if (events[i]?.type === "assistant.turn_start") {
-			cut = i;
-			break;
-		}
-	}
 	if (cut <= 0) return { ok: false, reason: "events.jsonl has no assistant.turn_start boundary" };
 	const prefix = events.slice(0, cut);
-	const hasPromptContext = prefix.some(
-		(event) => event.type === "user.message" || event.type === "tool.execution_complete",
-	);
-	if (!hasPromptContext) return { ok: false, reason: "cloned prefix has no user.message or tool.execution_complete" };
-	const cloned = [{ ...first, data: { ...firstData, sessionId: targetSessionId } }, ...prefix.slice(1)];
-	const payload = `${cloned.map((event) => JSON.stringify(event)).join("\n")}\n`;
+	if (!prefix.some((event) => event.type === "user.message" || event.type === "tool.execution_complete"))
+		return { ok: false, reason: "cloned prefix has no user.message or tool.execution_complete" };
+	prefix[0] = { ...first, data: { ...firstData, sessionId: targetSessionId } };
+	const payload = `${prefix.map((event) => JSON.stringify(event)).join("\n")}\n`;
 	try {
 		const targetDir = join(sourceDir, "..", validSessionId(targetSessionId));
 		await verifySession(root, sourceDir);
