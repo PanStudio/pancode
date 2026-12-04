@@ -102,12 +102,13 @@ function transportFacts(raw: Record<string, unknown>, sent: boolean): CallSettle
 	// seen (`src/engine/copilot/stream/step.ts`). The SDK runs its own runtime as PanCode's child process; what that runtime
 	// does on the wire to GitHub (connection reuse, SSE or WebSocket) it does not report.
 	const copilotSession = COPILOT_SESSION_ORIGINS.find((value) => value === raw.copilotSession);
-	const copilotRequest = raw.copilotContinuation === "delta" || raw.copilotContinuation === "full";
+	const copilotContinuation =
+		raw.copilotContinuation === "delta" || raw.copilotContinuation === "full" ? raw.copilotContinuation : undefined;
 	const continuation =
 		codex.request === "delta" || codex.request === "full"
 			? codex.request
-			: copilotSession !== undefined && copilotRequest
-				? (raw.copilotContinuation as "delta" | "full")
+			: copilotSession !== undefined && copilotContinuation !== undefined
+				? copilotContinuation
 				: thread === undefined
 					? undefined
 					: thread === "continue"
@@ -412,17 +413,14 @@ export function callSettlementFromMessage(
 			? uncachedPrefillTokens(backend)
 			: null;
 	const useBackendTiming = backendEvaluated !== null && backend !== null;
-	const verdict: CallSettled["cache"]["verdict"] =
-		disposition === "settled"
-			? useBackendTiming
-				? backendCacheVerdict(0, 0, 0, backend)
-				: counts.input.kind === "measured" && counts.cacheRead.kind === "measured"
-					? backendCacheVerdict(
-							counts.input.value,
-							counts.cacheRead.value,
-							counts.cacheWrite.kind === "measured" ? counts.cacheWrite.value : 0,
-						)
-					: "unknown"
+	const verdict: CallSettled["cache"]["verdict"] = useBackendTiming
+		? backendCacheVerdict(0, 0, 0, backend)
+		: disposition === "settled" && counts.input.kind === "measured" && counts.cacheRead.kind === "measured"
+			? backendCacheVerdict(
+					counts.input.value,
+					counts.cacheRead.value,
+					counts.cacheWrite.kind === "measured" ? counts.cacheWrite.value : 0,
+				)
 			: "unknown";
 	return {
 		disposition,
@@ -452,7 +450,7 @@ export function callSettlementFromMessage(
 							? counts.input.kind === "measured" && counts.cacheWrite.kind === "measured"
 								? { ...counts.input, value: counts.input.value + counts.cacheWrite.value }
 								: counts.input
-							: { kind: "unknown", reason: "provider-omitted" },
+							: unknown,
 			...(useBackendTiming ? { timedReadTokens: backend.promptTokens - backendEvaluated } : {}),
 			verdict,
 		},

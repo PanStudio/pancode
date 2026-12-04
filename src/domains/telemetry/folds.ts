@@ -344,6 +344,9 @@ function runScopeOf(calls: JournalFold, aggregates: readonly TelemetryRecord<"ru
 				FactSum
 			>)
 		: callTotals.usage;
+	const amountCoverageUnknown = aggregate
+		? conflict || aggregate.coverage !== "complete"
+		: calls.coverage.gapRecords > 0 || callTotals.incomplete > 0 || calls.unresolvedCallIds.length > 0;
 	return {
 		calls,
 		aggregate: conflict ? null : (aggregate ?? null),
@@ -367,18 +370,14 @@ function runScopeOf(calls: JournalFold, aggregates: readonly TelemetryRecord<"ru
 				: choose(aggregate.apiCalls)
 			: fromFact(observed(apiCalls)),
 		unmeteredCalls: aggregate ? choose(aggregate.unmeteredCalls) : fromFact(observed(missingCalls)),
-		amountCoverageUnknown: aggregate
-			? conflict || aggregate.coverage !== "complete"
-			: calls.coverage.gapRecords > 0 || callTotals.incomplete > 0 || calls.unresolvedCallIds.length > 0,
+		amountCoverageUnknown,
 		unknownCoverage:
-			conflict ||
-			(aggregate
-				? aggregate.coverage !== "complete" ||
-					aggregate.apiCalls.unknownCount > 0 ||
+			amountCoverageUnknown ||
+			(aggregate !== undefined &&
+				(aggregate.apiCalls.unknownCount > 0 ||
 					absentOnly(aggregate.apiCalls) ||
 					aggregate.unmeteredCalls.unknownCount > 0 ||
-					absentOnly(aggregate.unmeteredCalls)
-				: calls.coverage.gapRecords > 0 || callTotals.incomplete > 0 || calls.unresolvedCallIds.length > 0),
+					absentOnly(aggregate.unmeteredCalls))),
 	};
 }
 

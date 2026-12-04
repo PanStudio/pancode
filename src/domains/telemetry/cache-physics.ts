@@ -56,6 +56,14 @@ export function serverTimedUsage(
 	};
 }
 
+/** Index of the first entry where `current` parts from `previous`, or `Math.min(previous.length, current.length)`. */
+function firstDifferentEntry(previous: readonly string[], current: readonly string[]): number {
+	const shared = Math.min(previous.length, current.length);
+	let index = 0;
+	while (index < shared && previous[index] === current[index]) index += 1;
+	return index;
+}
+
 /** Request order is the leading prompt, its tools, then the transcript; a shorter transcript diverges where it ends. */
 export function firstDivergentSection(previous: CacheRequestStructure, current: CacheRequestStructure): string | null {
 	if (previous.system !== current.system) {
@@ -64,11 +72,7 @@ export function firstDivergentSection(previous: CacheRequestStructure, current: 
 		return section ?? "system-prompt";
 	}
 	if (previous.tools !== current.tools) return "tools";
-	const shared = Math.min(previous.entries.length, current.entries.length);
-	for (let index = 0; index < shared; index += 1) {
-		if (previous.entries[index] !== current.entries[index]) return "messages";
-	}
-	return current.entries.length < previous.entries.length ? "messages" : null;
+	return firstDifferentEntry(previous.entries, current.entries) < previous.entries.length ? "messages" : null;
 }
 
 /**
@@ -79,9 +83,7 @@ function firstChangedElement(
 	previous: CacheRequestStructure,
 	current: CacheRequestStructure,
 ): CallSettled["cache"]["firstChangedElement"] {
-	const shared = Math.min(previous.entries.length, current.entries.length);
-	let index = 0;
-	while (index < shared && previous.entries[index] === current.entries[index]) index += 1;
+	const index = firstDifferentEntry(previous.entries, current.entries);
 	if (index === previous.entries.length) return undefined;
 	const role = (index < current.entries.length ? current.roles : previous.roles)?.[index];
 	return { index, role: role === "user" || role === "assistant" || role === "toolResult" ? role : "entry" };
@@ -100,11 +102,7 @@ export function journaledStructure(
 	/** The attempt that sent `previous`, named so a reader can chain the `base` entries. */
 	previousAttemptId?: string,
 ): NonNullable<CallSettled["cache"]["structure"]> {
-	let base = 0;
-	if (previous) {
-		const shared = Math.min(previous.entries.length, structure.entries.length);
-		while (base < shared && previous.entries[base] === structure.entries[base]) base += 1;
-	}
+	const base = previous ? firstDifferentEntry(previous.entries, structure.entries) : 0;
 	return {
 		system: short(structure.system),
 		tools: short(structure.tools),
