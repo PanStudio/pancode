@@ -219,12 +219,33 @@ function doctorKeyRenameTarget(
 	return undefined;
 }
 
+function reserveDoctorRenameTargets(
+	doc: ReturnType<typeof parseDocument>,
+	unknowns: ReadonlyArray<SettingsIssue>,
+): Map<YAMLMap<unknown, unknown>, Set<string>> {
+	const reserved = new Map<YAMLMap<unknown, unknown>, Set<string>>();
+	if (doc.errors.length > 0) return reserved;
+	for (const issue of unknowns) {
+		const hit = findYamlTarget(doc.contents, issue.path)?.pair ?? null;
+		const doctorTarget = doctorKeyRenameTarget(doc, issue.path, hit);
+		if (doctorTarget === undefined || doctorTarget.parent === null) continue;
+		let targets = reserved.get(doctorTarget.parent);
+		if (targets === undefined) {
+			targets = new Set();
+			reserved.set(doctorTarget.parent, targets);
+		}
+		targets.add(doctorTarget.targetLeaf);
+	}
+	return reserved;
+}
+
 function claimRenameTarget(
 	issuePath: string,
 	suggestedKey: string | undefined,
 	hit: { parent: YAMLMap<unknown, unknown>; pair: Pair<unknown, unknown> } | null,
 	doc: ReturnType<typeof parseDocument>,
 	claimed: Map<YAMLMap<unknown, unknown>, Set<string>>,
+	reserved?: Map<YAMLMap<unknown, unknown>, Set<string>>,
 ): string | undefined {
 	if (
 		suggestedKey === undefined ||
@@ -238,7 +259,11 @@ function claimRenameTarget(
 		return undefined;
 	}
 	const targetLeaf = keyLeafName(suggestedKey);
-	if (mapHasKey(hit.parent, targetLeaf) || claimed.get(hit.parent)?.has(targetLeaf) === true) {
+	if (
+		mapHasKey(hit.parent, targetLeaf) ||
+		claimed.get(hit.parent)?.has(targetLeaf) === true ||
+		reserved?.get(hit.parent)?.has(targetLeaf) === true
+	) {
 		return undefined;
 	}
 	let claimedInParent = claimed.get(hit.parent);
@@ -259,6 +284,7 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	const unknowns = readIssuesForFile(file).filter((issue) => issue.unknownKey === true);
 	if (unknowns.length === 0) return { file, keys: [] };
 	const doc = parseDocument(readFileSync(file, "utf8"));
+	const reserved = reserveDoctorRenameTargets(doc, unknowns);
 	const claimed = new Map<YAMLMap<unknown, unknown>, Set<string>>();
 	return {
 		file,
@@ -273,7 +299,7 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 					...(suggestedKey !== undefined ? { suggestedKey } : { blockedRenameTo: doctorTarget.targetPath }),
 				};
 			}
-			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, hit, doc, claimed);
+			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, hit, doc, claimed, reserved);
 			return {
 				path: issue.path,
 				...(issue.line !== undefined ? { line: issue.line } : {}),
@@ -382,9 +408,11 @@ function spliceUnknownKeyEdits(
 	text: string,
 	unknowns: ReadonlyArray<SettingsIssue>,
 	renameSuggested = false,
+	allUnknowns: ReadonlyArray<SettingsIssue> = unknowns,
 ): { next: string; removed: UnknownSettingsKeyEntry[]; renamed: UnknownSettingsKeyRename[]; skipped: string[] } | null {
 	const document = parseDocument(text);
 	if (document.errors.length > 0) return null;
+	const reserved = renameSuggested ? reserveDoctorRenameTargets(document, allUnknowns) : undefined;
 	const byParent = new Map<YAMLMap<unknown, unknown>, Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }>>();
 	const skipped: string[] = [];
 	for (const issue of unknowns) {
@@ -418,7 +446,9 @@ function spliceUnknownKeyEdits(
 			const hit = { parent, pair: entry.pair };
 			const doctorTarget = doctorKeyRenameTarget(document, entry.issue.path, hit);
 			const candidate = doctorTarget?.targetPath ?? entry.issue.suggestedKey;
-			const target = renameSuggested ? claimRenameTarget(entry.issue.path, candidate, hit, document, claimed) : undefined;
+			const target = renameSuggested
+				? claimRenameTarget(entry.issue.path, candidate, hit, document, claimed, doctorTarget ? undefined : reserved)
+				: undefined;
 			const keyNode = entry.pair.key;
 			if (target !== undefined && isScalar(keyNode) && Array.isArray(keyNode.range)) {
 				renameEntries.push({ ...entry, target, targetLeaf: keyLeafName(target) });
@@ -537,11 +567,10 @@ function removeUnknownKeysFromText(
 	const beforeValidation = validate(parsedBefore);
 	const allBeforeIssues = [...beforeValidation.issues, ...extraIssues];
 	const located = attachSettingsIssueLocations(allBeforeIssues, file, text);
-	const unknowns = located.filter(
-		(issue) => issue.unknownKey === true && (onlyPaths === undefined || onlyPaths.has(issue.path)),
-	);
+	const allUnknowns = located.filter((issue) => issue.unknownKey === true);
+	const unknowns = onlyPaths === undefined ? allUnknowns : allUnknowns.filter((issue) => onlyPaths.has(issue.path));
 	if (unknowns.length === 0) return { removed: [], skipped: [] };
-	const spliced = spliceUnknownKeyEdits(text, unknowns, renameSuggested);
+	const spliced = spliceUnknownKeyEdits(text, unknowns, renameSuggested, allUnknowns);
 	if (spliced === null) return { removed: [], skipped: unknowns.map((issue) => issue.path) };
 	const { next, removed, renamed, skipped } = spliced;
 	if (removed.length === 0 && renamed.length === 0) return { removed: [], skipped };

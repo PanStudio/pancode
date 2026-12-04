@@ -335,3 +335,30 @@ test("project fleet repair inherits user hosts only when the project omits fleet
 		home.restore();
 	}
 });
+
+test("explicit doctor fleet renames win over competing typo suggestions regardless of key order", async () => {
+	const home = await isolatePancodeEnv("pancode-doctor-explicit-wins-typo-");
+	try {
+		const userFile = settingsPath();
+		writeFileSync(
+			userFile,
+			["fleet:", "  hsts: []", "  nodes:", "    - id: blade", "      host: blade.lan", ""].join("\n"),
+		);
+		const listed = listUnknownSettingsKeys(userFile);
+		const byPath = new Map(listed.keys.map((entry) => [entry.path, entry]));
+		strictEqual(byPath.get("fleet.nodes")?.suggestedKey, "fleet.hosts");
+		strictEqual(byPath.get("fleet.hsts")?.suggestedKey, undefined);
+
+		const repaired = removeUnknownSettingsKeys(undefined, { renameSuggested: true });
+		strictEqual(repaired.renamed?.length, 1);
+		strictEqual(repaired.renamed?.[0]?.from, "fleet.nodes");
+		strictEqual(repaired.renamed?.[0]?.to, "fleet.hosts");
+		strictEqual(repaired.removed.length, 1);
+		strictEqual(repaired.removed[0]?.path, "fleet.hsts");
+		const after = readFileSync(userFile, "utf8");
+		ok(after.includes("hosts:\n    - id: blade\n      host: blade.lan\n"), after);
+		ok(!after.includes("hsts"), after);
+	} finally {
+		home.restore();
+	}
+});
