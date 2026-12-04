@@ -105,8 +105,8 @@ export function readDispatchPlan(text: string): PlanSummary | null {
 		if (task) {
 			const role = task[1];
 			const beforePreview = line.slice(0, line.indexOf("task_preview="));
-			const host = /\bhost=(\S+)/u.exec(beforePreview)?.[1] ?? null;
-			const sshHost = /\bsshHost=(\S+)/u.exec(beforePreview)?.[1] ?? null;
+			const host = /(?:^|\s)host=(\S+)/u.exec(beforePreview)?.[1] ?? null;
+			const sshHost = /(?:^|\s)sshHost=(\S+)/u.exec(beforePreview)?.[1] ?? null;
 			members.push({
 				// `task` and `member` are a slot, not a name: the row's index already numbers it and the agent names it.
 				label: role === undefined || /^(?:task|member)(?:#|$)/u.test(role) ? null : role,

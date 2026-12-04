@@ -23,7 +23,7 @@ function evidence(item: FleetHostInspection): string {
 	const record = item.record;
 	const age = item.ageMs === null ? "never" : `${Math.floor(item.ageMs / 60_000)} minutes ago`;
 	return [
-		`${item.host.host}: ${item.readiness}. Checked ${item.checkedAt ?? "never"} (${age}).`,
+		`Host ${item.host.id} ${GLYPH.sep} SSH ${item.host.host}: ${item.readiness}. Checked ${item.checkedAt ?? "never"} (${age}).`,
 		item.reason ?? "Connection and project checks passed.",
 		`Declared labels: ${item.host.labels?.join(", ") || "none"}.`,
 		...(record
@@ -276,7 +276,7 @@ export function fleetHostSettingsSubmenu(
 					);
 				root(
 					pickStep(
-						`SSH host ${id}`,
+						`Host ${id}`,
 						[
 							{ value: "test", label: "Test and record readiness for this project" },
 							{ value: "install", label: "Preview exact client installation" },
