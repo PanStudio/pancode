@@ -278,8 +278,12 @@ function internalGitSummary(snapshot: Pick<ExitSummarySnapshot, "internalGit">):
 function autonomyFacts(snapshot: ExitSummarySnapshot, tier: OutputStyle): string[] | null {
 	const facts: string[] = [];
 	const report = snapshot.autonomy;
-	if (report !== undefined) {
-		const total = report.openDecisions.length + report.openDecisionsOmitted;
+	const total = report === undefined ? 0 : report.openDecisions.length + report.openDecisionsOmitted;
+	// A visit with no turn and nothing run, halted or left open has no window to disclose: `yolo for 0ms · 0 calls ran
+	// unasked` said nothing and sat above the totals and the resume command.
+	const idleWindow =
+		report !== undefined && snapshot.turns === 0 && report.usage.toolCalls === 0 && report.halted === null && total === 0;
+	if (report !== undefined && !idleWindow) {
 		facts.push(
 			`yolo for ${formatElapsed(report.usage.activeMs)}`,
 			`${countLabel(report.usage.toolCalls, "call")} ran unasked`,
@@ -541,8 +545,17 @@ export function renderExitSummary(
 				]),
 			],
 		};
-		routine.push(work);
-		core.push(work);
+		// A visit that ran nothing has no work to state; a row of zeros buried the totals and the resume command.
+		const idleVisit =
+			snapshot.turns === 0 &&
+			snapshot.workers.length === 0 &&
+			snapshot.files.length === 0 &&
+			snapshot.compactions === 0 &&
+			(spend.kind !== "ready" || spend.visitCalls + spend.visitNeverSent === 0);
+		if (!idleVisit) {
+			routine.push(work);
+			core.push(work);
+		}
 		const glanceSpend = [
 			spend.kind === "ready" ? spendTokens(spend) : `tokens ${SPEND_NOT_AVAILABLE}`,
 			glanceCost(spend, tier),
