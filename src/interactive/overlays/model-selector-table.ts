@@ -217,7 +217,20 @@ export function modelTableLines(rows: ReadonlyArray<ModelRow>, selectedIndex: nu
 		modelColumnWidth,
 		Math.max(visibleWidth(columns[0]?.label ?? ""), ...table.map((cells) => visibleWidth(String(cells[0] ?? "")))),
 	);
-	const whole = selectedRowLines(chosen, layout, width, drawnModel - SELECTED_PREFIX_WIDTH);
+	const drawnContext = Math.min(
+		CONTEXT_COL_WIDTH,
+		Math.max(visibleWidth("ctx"), ...table.map((cells) => visibleWidth(String(cells[1] ?? "")))),
+	);
+	const drawnCaps = Math.min(
+		CAPS_COL_WIDTH,
+		Math.max(visibleWidth("caps"), ...rows.map((row) => visibleWidth(row.badges))),
+	);
+	// The focused row rebuilt below keeps the column stops the table drew, which follow its content, not the maximums.
+	const whole = selectedRowLines(chosen, layout, width, {
+		model: drawnModel - SELECTED_PREFIX_WIDTH,
+		context: drawnContext,
+		caps: drawnCaps,
+	});
 	return whole === null ? lines : [...lines.slice(0, at), ...whole, ...lines.slice(at + 1)];
 }
 
@@ -245,7 +258,12 @@ function alignRight(text: string, width: number): string {
  * connection still does not fit beside them it moves to a continuation row under the id, and an id wider than the row
  * wraps rather than being cut.
  */
-function selectedRowLines(row: ModelRow, layout: ModelLayout, width: number, drawnModelWidth: number): string[] | null {
+function selectedRowLines(
+	row: ModelRow,
+	layout: ModelLayout,
+	width: number,
+	drawn: { model: number; context: number; caps: number },
+): string[] | null {
 	const theme = pancodeTheme();
 	const { id, distinctName, plain } = modelLabelParts(row);
 	const idRoom = Math.max(1, layout.modelWidth - MODEL_COL_GUTTER);
@@ -259,11 +277,8 @@ function selectedRowLines(row: ModelRow, layout: ModelLayout, width: number, dra
 		: theme.style("selectedOption", id, { bold: true, bg: "selectionBackground" });
 	const connection = theme.fg("modelIdentity", row.connection);
 	// While the id fits its column the row keeps the column stops; past it the cells follow the id at the gap.
-	const modelCell = idFits ? padAnsi(model, drawnModelWidth) : `${model}${" ".repeat(MODEL_COL_GUTTER)}`;
-	const facts = [
-		alignRight(contextCell(row), CONTEXT_COL_WIDTH),
-		padAnsi(chip(theme, row.badges, "muted"), CAPS_COL_WIDTH),
-	];
+	const modelCell = idFits ? padAnsi(model, drawn.model) : `${model}${" ".repeat(MODEL_COL_GUTTER)}`;
+	const facts = [alignRight(contextCell(row), drawn.context), padAnsi(chip(theme, row.badges, "muted"), drawn.caps)];
 	const state = layout.showState ? padAnsi(residencyCell(row), STATE_COL_WIDTH) : null;
 	const runtime = layout.showRuntime ? chip(theme, row.runtimeShortName, "muted") : null;
 	const fit = (line: string): boolean => visibleWidth(line) <= width;
