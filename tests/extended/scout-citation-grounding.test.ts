@@ -203,9 +203,14 @@ test("multi-file read({ paths }) records a citation span per delivered text file
 		for (const [rel, content] of Object.entries(fixture.files)) writeFileSync(join(scratch.dir, rel), content);
 		writeFileSync(join(scratch.dir, "secret.py"), "TOKEN = 'x'\n");
 		writeFileSync(join(scratch.dir, "shot.png"), "png\n");
+		writeFileSync(
+			join(scratch.dir, "tail.py"),
+			Array.from({ length: 20 }, (_, i) => `line_${String(i + 1).padStart(2, "0")} = ${i + 1}\n`).join(""),
+		);
 		const grids = await readTool.run({ path: join(scratch.dir, "findiff/grids.py"), limit: 10 });
 		const iface = await readTool.run({ path: join(scratch.dir, "findiff/interface.py"), limit: 10 });
-		ok(grids.kind === "ok" && iface.kind === "ok");
+		const tailRead = await readTool.run({ path: join(scratch.dir, "tail.py"), tail: 10 });
+		ok(grids.kind === "ok" && iface.kind === "ok" && tailRead.kind === "ok");
 		const allow = { kind: "allow" as const, classification: { actionClass: "read" as const, reasons: [] } };
 		const block = {
 			kind: "block" as const,
@@ -254,6 +259,14 @@ test("multi-file read({ paths }) records a citation span per delivered text file
 		ok(request !== null);
 		const observed = new Map<string, Array<readonly [number, number]>>();
 		recordObservedRead(scratch.dir, observed, request, joined.result);
+		const tailCap = "== tail.py ==\n".length + tailRead.output.split("\n").slice(0, 3).join("\n").length + 4;
+		const clippedTail = joinReadFanOut(
+			[{ path: "tail.py", verdict: { kind: "ok", result: tailRead, decision: allow }, text: tailRead.output }],
+			tailCap,
+		);
+		const tailRequest = readCitationRequest({ paths: ["tail.py"], tail: 10 });
+		ok(clippedTail.kind === "ok" && clippedTail.result.kind === "ok" && tailRequest !== null);
+		recordObservedRead(scratch.dir, observed, tailRequest, clippedTail.result);
 		const validate = (findings: Array<{ claim: string; path: string; line: number }>) =>
 			validateResultContract({
 				contract: { kind: "scout-report" },
@@ -263,16 +276,24 @@ test("multi-file read({ paths }) records a citation span per delivered text file
 				observedReadRanges: observed,
 				output: JSON.stringify({ findings, needsSplit: false, proposedSubtasks: [] }),
 			});
-		strictEqual(
-			validate([
-				{ claim: "Reads grids", path: "findiff/grids.py", line: 5 },
-				{ claim: "Reads interface", path: "findiff/interface.py", line: 10 },
-			]).conformance,
-			"pass",
+		deepStrictEqual(
+			[
+				validate([
+					{ claim: "Reads grids", path: "findiff/grids.py", line: 5 },
+					{ claim: "Reads interface", path: "findiff/interface.py", line: 10 },
+				]).conformance,
+				validate([{ claim: "Unread line", path: "findiff/interface.py", line: 11 }]).conformance,
+				validate([{ claim: "Unshown image", path: "shot.png", line: 1 }]).conformance,
+				validate([{ claim: "Refused file", path: "secret.py", line: 1 }]).conformance,
+				validate([
+					{ claim: "Clipped tail start", path: "tail.py", line: 11 },
+					{ claim: "Clipped tail last visible", path: "tail.py", line: 13 },
+				]).conformance,
+				validate([{ claim: "Clipped tail first unseen", path: "tail.py", line: 14 }]).conformance,
+				validate([{ claim: "Clipped tail EOF unseen", path: "tail.py", line: 20 }]).conformance,
+			],
+			["pass", "fail", "fail", "fail", "pass", "fail", "fail"],
 		);
-		strictEqual(validate([{ claim: "Unread line", path: "findiff/interface.py", line: 11 }]).conformance, "fail");
-		strictEqual(validate([{ claim: "Unshown image", path: "shot.png", line: 1 }]).conformance, "fail");
-		strictEqual(validate([{ claim: "Refused file", path: "secret.py", line: 1 }]).conformance, "fail");
 	} finally {
 		scratch.cleanup();
 	}

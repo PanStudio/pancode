@@ -159,16 +159,6 @@ function statusOf(verdict: RegistryVerdict | null): ReadStatus {
 	return isImageRead(verdict) ? "not_shown" : verdict.result.kind === "ok" ? "ok" : "error";
 }
 
-function clampShownLines(
-	raw: Readonly<Record<string, unknown>> | undefined,
-	cutText: string | null,
-): Readonly<Record<string, unknown>> | undefined {
-	if (raw === undefined || cutText === null) return raw;
-	const obs = raw.observation as Record<string, unknown> | undefined;
-	if (!obs || typeof obs.shownCount !== "number" || !Number.isFinite(obs.shownCount)) return raw;
-	return { ...raw, observation: { ...obs, shownCount: Math.min(obs.shownCount, cutText.split("\n").length - 1) } };
-}
-
 /**
  * Join the per-path verdicts into the one verdict the call returns.
  * - Every started path refused: the call is blocked, with the first refusal's decision and each path's reason.
@@ -181,16 +171,14 @@ function clampShownLines(
  */
 export function joinReadFanOut(reads: ReadonlyArray<ReadFanOutEntry>, capBytes: number): RegistryVerdict {
 	let cursor = 0;
-	const chunks: string[] = [];
 	const spans = reads.map((entry, index) => {
 		const header = readFanOutHeader(entry.path);
-		chunks.push(`${header}${entry.text}`);
 		const bodyStart = cursor + (index > 0 ? 2 : 0) + header.length;
 		const bodyEnd = bodyStart + entry.text.length;
 		cursor = bodyEnd;
-		return { entry, bodyStart, bodyEnd };
+		return { entry, chunk: `${header}${entry.text}`, bodyStart, bodyEnd };
 	});
-	const joined = chunks.join("\n\n");
+	const joined = spans.map((span) => span.chunk).join("\n\n");
 	// The balance already holds the sum under the cap; this is the backstop if a caller skipped it.
 	const output = truncateUtf8(joined, capBytes, FAN_OUT_CUT_MARKER);
 	const visible =
@@ -220,19 +208,16 @@ export function joinReadFanOut(reads: ReadonlyArray<ReadFanOutEntry>, capBytes: 
 			const status = statusOf(entry.verdict);
 			if (status !== "ok" || entry.verdict?.kind !== "ok") return { path: entry.path, status };
 			if (visible.length <= bodyStart) return { path: entry.path, status: "not_started" as const };
-			const survivedEnd = Math.min(bodyEnd, visible.length);
-			const cutText =
-				survivedEnd < bodyEnd
-					? visible.slice(bodyStart, survivedEnd)
-					: entry.text.endsWith(FAN_OUT_CUT_MARKER)
-						? entry.text.slice(0, -FAN_OUT_CUT_MARKER.length)
-						: null;
-			const entryDetails = clampShownLines(entry.verdict.result.details, cutText);
+			const settledCut = entry.text.endsWith(FAN_OUT_CUT_MARKER);
+			const survivedEnd = Math.min(settledCut ? bodyEnd - FAN_OUT_CUT_MARKER.length : bodyEnd, visible.length);
+			const visibleLines =
+				settledCut || survivedEnd < bodyEnd ? visible.slice(bodyStart, survivedEnd).split("\n").length - 1 : undefined;
 			return {
 				path: entry.path,
 				status,
 				textRange: [bodyStart, survivedEnd] as const,
-				...(entryDetails !== undefined ? { details: entryDetails } : {}),
+				...(visibleLines !== undefined ? { visibleLines } : {}),
+				...(entry.verdict.result.details !== undefined ? { details: entry.verdict.result.details } : {}),
 			};
 		}),
 	};

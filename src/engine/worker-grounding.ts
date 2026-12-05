@@ -77,6 +77,7 @@ interface FanOutReadDetail {
 	path?: unknown;
 	status?: unknown;
 	textRange?: unknown;
+	visibleLines?: unknown;
 	details?: { observation?: Record<string, unknown> };
 }
 
@@ -95,13 +96,8 @@ function recordSpan(
 	const shown = visibleLines === null ? returned : Math.min(returned, visibleLines);
 	if (shown <= 0) return;
 	// A tail read lands at the end of the file, so it can only be placed once the total line count is known.
-	let start: number;
-	if (request.tail) {
-		if (typeof total !== "number" || !Number.isFinite(total)) return;
-		start = Math.max(1, Math.floor(total) - returned + 1);
-	} else {
-		start = request.offset ?? 1;
-	}
+	if (request.tail && (typeof total !== "number" || !Number.isFinite(total))) return;
+	const start = request.tail ? Math.max(1, Math.floor(total as number) - returned + 1) : (request.offset ?? 1);
 	const key = path.resolve(cwd, readPath);
 	const spans = ranges.get(key) ?? [];
 	spans.push([start, start + shown - 1] as const);
@@ -121,13 +117,17 @@ export const recordObservedRead = (
 		for (const entry of details.reads as ReadonlyArray<FanOutReadDetail>) {
 			const entryPath = entry?.status === "ok" && typeof entry.path === "string" ? entry.path.trim() : "";
 			if (entryPath.length === 0) continue;
-			let visibleLines: number | null = null;
+			let visibleLines =
+				typeof entry.visibleLines === "number" && Number.isFinite(entry.visibleLines) ? entry.visibleLines : null;
 			if (visibleText !== null) {
 				const range = Array.isArray(entry.textRange) ? entry.textRange : null;
 				const [start, end] = [Number(range?.[0] ?? -1), Number(range?.[1] ?? -1)];
 				if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || visibleText.length <= start)
 					continue;
-				if (visibleText.length < end) visibleLines = visibleText.slice(start).split("\n").length - 1;
+				if (visibleText.length < end) {
+					const chainLines = visibleText.slice(start).split("\n").length - 1;
+					visibleLines = visibleLines === null ? chainLines : Math.min(visibleLines, chainLines);
+				}
 			}
 			recordSpan(contractCwd, observedReadRanges, entryPath, request, entry.details?.observation, visibleLines);
 		}
