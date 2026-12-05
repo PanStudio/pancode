@@ -1067,7 +1067,8 @@ main() {
 	if [ "$post_install" = 1 ]; then
 		# --no-gui reaches the post-install too, so it leaves an existing desktop setup and its shortcut alone (F-C17).
 		# A bundle install makes no network call, so the post-install restores no SDK component from npm (PANCODE_BUNDLE).
-		PANCODE_BUNDLE="$bundle_file" PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
+		# bundle_file is set by an online download too, so only --bundle or PANCODE_BUNDLE sets it here.
+		PANCODE_BUNDLE="${bundle_arg:+$bundle_file}" PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
 	fi
 	provision_workspace
 	offer_gui
