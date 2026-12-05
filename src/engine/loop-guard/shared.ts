@@ -32,7 +32,7 @@ export const LOOP_SYNTHESIS_BACKSTOP_DENIALS = 2;
 export const WIDE_BATCH_DENIAL_FLOOR = 32;
 
 /** Bounded turn-id memory, matching the registry's dispatch-guard policy. */
-export const LOOP_GUARD_TURN_LIMIT = 32;
+const LOOP_GUARD_TURN_LIMIT = 32;
 
 /** Direct `finish` attempts a turn may make past its spent tool-call budget (CLI-P43). */
 export const FINISH_ATTEMPTS_PAST_BUDGET = 2;
@@ -44,7 +44,7 @@ export const SUCCEEDED_FINGERPRINT_LIMIT = 128;
 export const NO_TURN_BUCKET = "no-turn";
 
 /** Minimum time a pending collect must have blocked to earn another repeat epoch. */
-export const COLLECT_BLOCKED_EPOCH_MS = 5_000;
+const COLLECT_BLOCKED_EPOCH_MS = 5_000;
 
 /**
  * A bash call that ran this long spent real time rather than tokens, so a slow

@@ -9,7 +9,7 @@ import type { ChatLoopScope } from "./scope.js";
 import { INTERRUPT_CANCEL_REASON, TRIAGE_INTERRUPT_REASON } from "./submit-turn.js";
 
 /** What `submit` hands its streaming path: the submitted text and how to give back an unstarted queued message. */
-export interface SubmitStreamingInput {
+interface SubmitStreamingInput {
 	options: ChatSubmitOptions;
 	text: string;
 	continuedMessage: Pick<QueuedChatMessage, "id" | "enqueuedAt"> | undefined;

@@ -49,7 +49,7 @@ function watchdogScopeIntent(paths: ReadonlyArray<string>): DispatchIntent {
 }
 
 /** The one line an operator gets when dispatch refuses the review, so an enabled watchdog never goes quiet unseen. */
-export function watchdogRefusedNotice(error: unknown): string {
+function watchdogRefusedNotice(error: unknown): string {
 	const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0]?.trim() || "no reason given";
 	return `[watchdog] This turn's review did not run: dispatch refused it (${reason}). Nothing was changed or queued.`;
 }

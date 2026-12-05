@@ -3,7 +3,7 @@
 import type { RefreshModelsContext } from "@earendil-works/pi-ai/models";
 import type { Api, Model } from "./types.js";
 
-export interface OpenRouterKeyCatalogInput {
+interface OpenRouterKeyCatalogInput {
 	/** The ids the connection's `/models` listed; each is a catalog row or a minimal chat row. */
 	models: ReadonlyArray<Model<Api>>;
 	apiKey: string;

@@ -44,7 +44,7 @@ export const SUBPROCESS_WORKER_CAPABILITIES: Readonly<WorkerAdapterCapabilities>
 	abort: true,
 });
 
-export interface WorkerRuntimeCapabilitiesOptions {
+interface WorkerRuntimeCapabilitiesOptions {
 	/** False when tools are unsupported on this route or `ledger` is not on the run's admitted surface. */
 	readonly ledgerAdmitted?: boolean;
 	/** False when live steering is disabled on this run. */

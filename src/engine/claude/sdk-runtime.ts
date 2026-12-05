@@ -389,7 +389,7 @@ interface PermissionGateInput {
 	mutationHold: MutationHoldTracker;
 }
 
-export interface ClaudeWorkerBudgetGate {
+interface ClaudeWorkerBudgetGate {
 	/** Check one logical SDK tool attempt against the advisory ceiling. */
 	attempt(canonicalToolName: string): { kind: "allow" } | { kind: "deny"; reason: string };
 	/** Admit a call that passed profile, autonomy, and safety evaluation. */

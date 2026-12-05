@@ -74,7 +74,7 @@ export type CompactionLifecycle = {
 export const compactionFailureMessage = (error: unknown): string =>
 	`compaction failed: ${error instanceof Error ? error.message : String(error)}`;
 
-export type EmitCompactionActivity = (
+type EmitCompactionActivity = (
 	status: ContextActivityStatus,
 	message: string,
 	phase?: ContextActivityPhase,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** How many failed checks a watchdog notice names before it counts the rest. */
-export const WATCHDOG_NOTICE_CHECK_LIMIT = 3;
+const WATCHDOG_NOTICE_CHECK_LIMIT = 3;
 
 /**
  * The watchdog's finding, as the one transcript line it is allowed.

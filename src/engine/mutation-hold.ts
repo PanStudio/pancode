@@ -73,7 +73,7 @@ function isStructuredRefusal(details: unknown): boolean {
 	return isRecord(details) && isRecord(details.refusal) && typeof details.refusal.kind === "string";
 }
 
-export interface MutationOutcome {
+interface MutationOutcome {
 	mutating: boolean;
 	isError: boolean;
 	details?: unknown;

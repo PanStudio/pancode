@@ -720,7 +720,7 @@ function buildMeta(input: { cwd: string; model?: string | null; connection?: str
 	};
 }
 
-export type SessionMetaReadResult =
+type SessionMetaReadResult =
 	| { readonly ok: true; readonly meta: PancodeSessionMeta }
 	| {
 			readonly ok: false;
