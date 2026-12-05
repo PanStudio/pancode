@@ -17,8 +17,8 @@ import type { AskUserAnswer, AskUserQuestion, AskUserResult } from "../../tools/
 import { cancelledAskUserResult, unavailableAskUserResult } from "../../tools/ask-user.js";
 import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "../card.js";
-import { ISLAND_FRAME, ISLAND_MAX_WIDTH, type IslandClock, islandFrame, islandVerdict } from "../decision-island.js";
-import { dockGrowthRows } from "../dock.js";
+import { type IslandClock, islandVerdict, timerFill } from "../decision-island.js";
+import { dockCanvasRows } from "../dock.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
 import { scrollTranscriptPage } from "../layout.js";
 import { DEFAULT_SELECT_THEME, showPancodeOverlayFrame } from "../overlay-frame.js";
@@ -48,8 +48,6 @@ import {
 /** An interview owns the viewport for every round, including one-question rounds. */
 const ASK_USER_FRAME_AND_MARGIN_ROWS = 4;
 const MIN_INNER_ROWS = 6;
-/** The island's two edges, out of the rows the dock gives the body; the verdict counts its own rows. */
-const ISLAND_EDGE_ROWS = 2;
 const MAX_LABEL_COLUMN = 30;
 const MIN_LABEL_COLUMN = 12;
 
@@ -363,20 +361,17 @@ class AskUserOverlayView implements Component {
 		const key = `${width}|${maxRows}|${this.railRoom}|${this.phase}|${countdownKey}|${skinEpoch()}|${tierRevision()}`;
 		if (this.memo?.key === key) return this.memo.lines;
 		const theme = pancodeTheme();
-		const island = Math.min(width, ISLAND_MAX_WIDTH);
-		const inner = Math.max(1, island - ISLAND_FRAME);
+		const inner = Math.max(1, width);
 		const verdict = this.verdict(theme, inner);
 		this.verdictRows = verdict.length;
-		// While the round's timer runs, its edge names the key that opens what running out does.
+		const room = this.maxInnerRows();
+		const lines = [...verdict, ...this.renderFresh(inner, room)];
+		// The clock stays just above the key rail; navigating a short question must not move it.
 		const clock = this.clock();
-		const explain = clock === null ? null : { key: "?", verb: "details" };
-		const lines = islandFrame(
-			theme,
-			[...verdict, ...this.renderFresh(inner, this.maxInnerRows())],
-			island,
-			clock,
-			explain,
-		);
+		if (clock !== null) {
+			while (lines.length < room + verdict.length) lines.push("");
+			lines.push(timerFill(theme, clock, { key: "?", verb: "details" }, inner));
+		}
 		this.memo = { key, lines };
 		return lines;
 	}
@@ -561,7 +556,10 @@ class AskUserOverlayView implements Component {
 		if (!Number.isFinite(rows) || rows <= 0) return 40;
 		return Math.max(
 			MIN_INNER_ROWS,
-			Math.floor(rows) - ASK_USER_FRAME_AND_MARGIN_ROWS - ISLAND_EDGE_ROWS - this.verdictRows,
+			Math.floor(rows) -
+				ASK_USER_FRAME_AND_MARGIN_ROWS -
+				(this.countdown && this.phase === "asking" ? 1 : 0) -
+				this.verdictRows,
 		);
 	}
 
@@ -989,9 +987,7 @@ export function openAskUserOverlay(tui: TUI, deps: OpenAskUserOverlayDeps): AskU
 
 	const view = new AskUserOverlayView({
 		...deps,
-		// The dock's growth ceiling, spelled as the terminal height the body subtracts its frame rows from.
-		// A pending decision fills the screen, the way the composer grants it (`awaitingInput` below).
-		getTerminalRows: () => dockGrowthRows(tui, view.isDecisionPending()) + ASK_USER_FRAME_AND_MARGIN_ROWS,
+		getTerminalRows: () => dockCanvasRows(tui) + ASK_USER_FRAME_AND_MARGIN_ROWS,
 		requestRender: () => tui.requestRender(),
 		tui,
 		defaultInputGuardMs: PERMISSION_SETTLE_MS,
@@ -1004,9 +1000,7 @@ export function openAskUserOverlay(tui: TUI, deps: OpenAskUserOverlayDeps): AskU
 		// Not derived from the title: this modal swaps between a waiting title
 		// and a classified decision title without ever changing hands.
 		markerId: "ask-user",
-		// Option-heavy interviews grow toward half the terminal; a short question stays compact.
-		adaptiveHeight: true,
-		island: true,
+		canvas: true,
 		// The interview names waiting, sent and between-rounds in its own body.
 		ownsStatus: true,
 		// Chrome per spec 2.5: the rule names the surface, and the body's own rows say who asks and what kind of

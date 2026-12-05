@@ -1012,7 +1012,7 @@ export function openTasksOverlay(
 		markerId: "tasks",
 		title: () => "Tasks",
 		footerHint: () => body.footerHint(),
-		adaptiveHeight: true,
+		canvas: true,
 	});
 	// The board mutates mid-turn as the agent works; a coarse ticker keeps the
 	// open overlay live without wiring a dedicated event channel.

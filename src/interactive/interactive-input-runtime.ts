@@ -589,7 +589,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			}
 			if (matchesKey(data, "left")) {
 				deps.actions.recordFeature?.("/fleet");
-				(deps.actions.toggleWorkersDock ?? deps.overlay.toggleDispatchBoardOverlay)();
+				deps.overlay.toggleDispatchBoardOverlay();
 				return true;
 			}
 			if (matchesKey(data, "down")) {

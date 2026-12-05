@@ -10,7 +10,15 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
-import { type DockEntry, decisionRows, dockAdaptiveRows, dockBodyRows, dockGrowthRows, dockTop } from "./dock.js";
+import {
+	type DockEntry,
+	decisionRows,
+	dockAdaptiveRows,
+	dockBodyRows,
+	dockCanvasRows,
+	dockGrowthRows,
+	dockTop,
+} from "./dock.js";
 import { guardPastedEditorOperator, remapPastedBangOffsets, startsWithPastedOperator } from "./editor-bash.js";
 import type { SuggestionEngine } from "./editor-completion.js";
 import {
@@ -649,7 +657,11 @@ export class PancodeEditor extends Editor {
 		const grows = adaptive || entry.frame.dockWantsGrowth?.() === true;
 		// An adaptive surface waiting on the operator's answer (the interview) may fill the screen, so its question reads whole.
 		const fill = adaptive && entry.frame.dockAwaitingInput?.() === true;
-		const bodyRows = grows ? dockGrowthRows(this.dockHost, fill) : dockBodyRows(this.dockHost);
+		const bodyRows = entry.canvas
+			? dockCanvasRows(this.dockHost)
+			: grows
+				? dockGrowthRows(this.dockHost, fill)
+				: dockBodyRows(this.dockHost);
 		// Islands have no top rail. Reserve the mode on their key rail before the body lays out any overflow hints.
 		const mode = entry.island && rail.yolo ? theme.fg("yoloLabel", "YOLO") : "";
 		const room = mode ? Math.max(visibleWidth(mode), width - OVERLAY_RULE_BARE) : this.approvalLabelRoom(width);
@@ -660,18 +672,20 @@ export class PancodeEditor extends Editor {
 		// has used so far, so a filter that narrows a list or a tab with less to show does not make the rails jump. That
 		// height belongs to the layout it was measured in: a resize or a tier change starts it again, or the rows a wider
 		// or fuller layout needed stay on screen as blank rows above the keys (FX-10).
-		let used = body.length;
-		while (used > 1 && stripTerminalSequences(body[used - 1] ?? "").trim() === "") used -= 1;
-		const layout = `${contentWidth}|${bodyRows}|${tierRevision()}`;
-		if (entry.rowsUsedLayout !== layout) {
-			entry.rowsUsedLayout = layout;
-			entry.rowsUsed = 0;
+		if (!entry.canvas) {
+			let used = body.length;
+			while (used > 1 && stripTerminalSequences(body[used - 1] ?? "").trim() === "") used -= 1;
+			const layout = `${contentWidth}|${bodyRows}|${tierRevision()}`;
+			if (entry.rowsUsedLayout !== layout) {
+				entry.rowsUsedLayout = layout;
+				entry.rowsUsed = 0;
+			}
+			entry.rowsUsed = Math.max(entry.rowsUsed ?? 0, used);
+			// A body that stops asking to grow returns to the shared height, so the slice is also capped at what it was given.
+			const shown = adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : Math.min(entry.rowsUsed, bodyRows);
+			// An island is framed, so it takes the rows it uses and no compact floor.
+			body = body.slice(0, entry.island ? Math.min(used, shown) : shown);
 		}
-		entry.rowsUsed = Math.max(entry.rowsUsed ?? 0, used);
-		// A body that stops asking to grow returns to the shared height, so the slice is also capped at what it was given.
-		const shown = adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : Math.min(entry.rowsUsed, bodyRows);
-		// An island is framed, so it takes the rows it uses and no compact floor.
-		body = body.slice(0, entry.island ? Math.min(used, shown) : shown);
 		const pad = " ".repeat(gutter);
 		// A title that can shorten itself is told the room it may take.
 		const tone = entry.frame.dockTone() ?? "sectionHeading";

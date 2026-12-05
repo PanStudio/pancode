@@ -695,19 +695,11 @@ export function renderDeckDrawer(
 
 	const theme = options.themeOverride ?? pancodeTheme();
 	let islandRows: string[];
-	if (w >= DECK_WIDE_MIN) {
-		const w1 = 35;
-		const w2 = 49;
-		const w3 = w - w1 - w2 - 2;
-		islandRows = joinIslandsHorizontal(theme, [
-			renderRouteIsland(theme, state, w1, w, detailed),
-			renderWorkIsland(theme, state, w2, w, detailed),
-			renderContextIsland(theme, state, w3, w, detailed),
-		]);
-	} else if (w >= DECK_THREE_COL_MIN) {
+	if (w >= DECK_THREE_COL_MIN) {
+		// Grow Route and Work along with Context rather than leaving long model and task names in fixed columns.
 		const inner = w - 2;
-		const w1 = Math.max(24, Math.round((inner * 27) / 94));
-		const w3 = Math.max(23, Math.round((inner * 27) / 94));
+		const w1 = Math.max(24, Math.round(inner * 0.32));
+		const w3 = Math.max(23, Math.round(inner * 0.28));
 		const w2 = inner - w1 - w3;
 		islandRows = joinIslandsHorizontal(theme, [
 			renderRouteIsland(theme, state, w1, w, detailed),

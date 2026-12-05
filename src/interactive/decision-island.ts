@@ -96,7 +96,7 @@ export function islandFrame(
  * hold that still ends at a ceiling keeps draining and shows that clock. Without a known window the bar reads full: it
  * never claims a share of a wait it cannot measure.
  */
-function timerFill(
+export function timerFill(
 	theme: PancodeTheme,
 	clock: IslandClock | null,
 	explain: { key: string; verb: string } | null,

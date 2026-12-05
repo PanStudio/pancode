@@ -18,7 +18,15 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
-import { type DockTitleContext, dockBodyRows, dockMount, dockRaise, dockUnmount, dockViewportRows } from "./dock.js";
+import {
+	type DockTitleContext,
+	dockBodyRows,
+	dockCanvasRows,
+	dockMount,
+	dockRaise,
+	dockUnmount,
+	dockViewportRows,
+} from "./dock.js";
 import { keyboardOwner } from "./keyboard-owner.js";
 import { enterModal, type ModalMarkerSink } from "./modal-marker.js";
 import {
@@ -1033,6 +1041,8 @@ export function showPancodeOverlayFrame(
 		approval?: boolean;
 		/** Size the dock to the body between the compact floor and half the terminal (option-heavy lists). */
 		adaptiveHeight?: boolean;
+		/** A full-height editor page, distinct from a content-sized menu. */
+		canvas?: boolean;
 		/** Only unanswered decisions receive the small attention cue. */
 		awaitingInput?: boolean | (() => boolean);
 		/** The body states the run's lifecycle itself, so no live-work line joins it. */
@@ -1049,6 +1059,7 @@ export function showPancodeOverlayFrame(
 		markerId,
 		keepComposer,
 		adaptiveHeight,
+		canvas,
 		awaitingInput,
 		approval,
 		ownsStatus,
@@ -1065,6 +1076,7 @@ export function showPancodeOverlayFrame(
 		ownsStatus === true,
 		markerId,
 		island === true,
+		canvas === true,
 	);
 	// The engine keeps this overlay for focus and input routing only. It paints
 	// nothing: the composer draws the frame inline, in normal flow, so the
@@ -1087,10 +1099,10 @@ export function showPancodeOverlayFrame(
 		width: "100%",
 		margin: 0,
 		visible: (termWidth) => {
-			frame.setRowBudget(dockBodyRows(tui) + 2);
+			frame.setRowBudget((canvas ? dockCanvasRows(tui) : dockBodyRows(tui)) + 2);
 			// A body that lays itself out from the terminal height gets the dock's
 			// height instead, so it windows itself to the rows it will actually get.
-			return visible ? visible(termWidth, dockViewportRows(tui)) : true;
+			return visible ? visible(termWidth, canvas ? dockCanvasRows(tui) + 2 : dockViewportRows(tui)) : true;
 		},
 	});
 	const marker = enterModal(markerId, modalMarkerSink(tui));

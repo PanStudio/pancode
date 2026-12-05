@@ -62,6 +62,8 @@ export interface DockEntry {
 	ownsStatus?: boolean;
 	/** Stable surface marker id when mounted through `showPancodeOverlayFrame`. */
 	markerId?: string;
+	/** A page uses the whole editor viewport even when its contents are short. */
+	canvas?: boolean;
 	/** A decision island draws its own frame and its own wait, so the dock adds no rule above it. */
 	island?: boolean;
 }
@@ -95,6 +97,7 @@ export function dockMount(
 	ownsStatus = false,
 	markerId?: string,
 	island = false,
+	canvas = false,
 ): DockEntry {
 	const entry: DockEntry = {
 		frame,
@@ -106,6 +109,7 @@ export function dockMount(
 		...(ownsStatus ? { ownsStatus } : {}),
 		...(markerId ? { markerId } : {}),
 		...(island ? { island } : {}),
+		...(canvas ? { canvas } : {}),
 	};
 	entriesFor(tui).push(entry);
 	return entry;
@@ -144,6 +148,11 @@ export function dockBodyRows(tui: object): number {
 		DOCK_BODY_ROWS_MIN,
 		Math.min(DOCK_BODY_ROWS_MAX, terminalRows(tui) - DOCK_RESERVED_ROWS - (footerHeights.get(tui) ?? 2)),
 	);
+}
+
+/** Two editor rails and one line of transcript stay visible beside a page and the live footer. */
+export function dockCanvasRows(tui: object): number {
+	return Math.max(1, terminalRows(tui) - 3 - (footerHeights.get(tui) ?? 2));
 }
 
 /** Rows an adaptive surface keeps when its content is small, so one or two options never leave a tall empty dock. */
