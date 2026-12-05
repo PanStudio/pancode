@@ -9,6 +9,7 @@ import { stripTerminalSequences, type Terminal, TuiMainScreen, visibleWidth } fr
 import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
 import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
 import { renderCompactDashboard } from "../../src/interactive/footer/pages.js";
+import { renderStatusLineParts } from "../../src/interactive/footer/status-line.js";
 import {
 	createOverlayGeneralOpeners,
 	type OverlayGeneralOpenersDeps,
@@ -327,7 +328,7 @@ for (const width of widths) {
 		];
 		const rows = renderCompactDashboard(snapshot, width);
 		bounded(rows, width);
-		if (width >= 60) assert.match(plain(rows), /● 2 running/u);
+		assert.match(plain(renderStatusLineParts(snapshot, width).activityRows), /● 2 running/u);
 		if (width > 60) assert.match(plain(rows), /tree/u);
 		else assert.equal(rows.length, width < 44 ? 1 : 2);
 	});

@@ -8,9 +8,12 @@ import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js"
 import { renderDeckDrawer } from "../../src/interactive/footer/deck-drawer.js";
 import { createNotificationCenter } from "../../src/interactive/footer/notifications.js";
 import { dashboardPageViewport, machineBlock, renderCompactDashboard } from "../../src/interactive/footer/pages.js";
-import { renderStatusLine } from "../../src/interactive/footer/status-line.js";
+import { renderStatusLine, renderStatusLineParts } from "../../src/interactive/footer/status-line.js";
 import { createPancodeTheme, paletteRgb } from "../../src/interactive/theme/index.js";
 import { footerState } from "../harness/footer-fixture.js";
+
+const activity = (state: ReturnType<typeof footerState>, width: number): string =>
+	renderStatusLineParts(state, width).activityRows.map(stripTerminalSequences).join("\n");
 
 test("the narrow footer leads with the mark, keeps the model id at the right edge, and carries context on Row 1", () => {
 	const state = footerState();
@@ -159,12 +162,13 @@ test("compact tier stays at most 2 rows even when busy with alerts, and ASCII id
 		const rows = renderCompactDashboard(state, 96);
 		strictEqual(rows.length, 2);
 		match(stripTerminalSequences(rows[0] ?? ""), /Provider offline/);
-		match(stripTerminalSequences(rows[1] ?? ""), /writing/);
+		match(activity(state, 96), /writing/);
+		doesNotMatch(stripTerminalSequences(rows[1] ?? ""), /writing/);
 		state.notices = [];
 		const busyRows = renderCompactDashboard(state, 96);
-		strictEqual(busyRows.length, 2);
-		match(stripTerminalSequences(busyRows[0] ?? ""), /Esc cancels/);
-		match(stripTerminalSequences(busyRows[1] ?? ""), /▐∀▌/);
+		strictEqual(busyRows.length, 1);
+		match(activity(state, 96), /writing.*Esc cancels/);
+		match(stripTerminalSequences(busyRows[0] ?? ""), /▐∀▌/);
 	} finally {
 		setPresentationTier(prevTier);
 	}
@@ -217,9 +221,9 @@ test("shell draft omits duplicate Enter runs on status row 2 and dispatching sta
 		localRuntime: false,
 	};
 	dispatchState.now = 10_000;
-	const row96 = stripTerminalSequences(renderCompactDashboard(dispatchState, 96)[0] ?? "");
+	const row96 = activity(dispatchState, 96);
 	match(row96, /1 worker · 9s/u);
-	const row120 = stripTerminalSequences(renderCompactDashboard(dispatchState, 120)[0] ?? "");
+	const row120 = activity(dispatchState, 120);
 	match(row120, /waiting for 1 worker · 9s/u);
 });
 
@@ -249,28 +253,28 @@ test("busy row 1 keeps elapsed clock from 0s, matches width step-downs, and plac
 	state.workspace.cwd = "~/experiments/scratch/fw-v090/verify/project-dir";
 	const busy120Long = stripTerminalSequences(renderCompactDashboard(state, 120)[0] ?? "");
 	match(busy120Long, /~\/…\/verify\/project-dir/u);
-	match(busy120Long, /waiting for model · 0s/u);
+	doesNotMatch(busy120Long, /waiting for model/u);
 	match(busy120Long, /copilot · gpt-6-luna/u);
 	doesNotMatch(busy120Long, /low ●/u);
 	state.workspace.cwd = "/workspace/pancode";
 
 	// 120 busy: target kept, thinking omitted, clock from 0s
 	const busy120 = stripTerminalSequences(renderCompactDashboard(state, 120)[0] ?? "");
-	match(busy120, /waiting for model · 0s/u);
+	match(activity(state, 120), /waiting for model · 0s/u);
 	match(busy120, /copilot · gpt-6-luna/u);
 	doesNotMatch(busy120, /low ●/u);
 
 	// 96 busy: basename `<dir>`, clock from 0s
 	const busy96 = stripTerminalSequences(renderCompactDashboard(state, 96)[0] ?? "");
 	match(busy96, /▐∀▌ autonomy default · pancode · v050/u);
-	match(busy96, /waiting for model · 0s/u);
+	match(activity(state, 96), /waiting for model · 0s/u);
 
 	// 60 busy: drops `<dir>` and `ctx `, keeps `<branch>`, clock, and `<%>`
 	const busy60 = stripTerminalSequences(renderCompactDashboard(state, 60)[0] ?? "");
 	doesNotMatch(busy60, /pancode/u);
 	doesNotMatch(busy60, /\bctx\b/u);
 	match(busy60, /▐∀▌ v050/u);
-	match(busy60, /waiting · 0s/u);
+	match(activity(state, 60), /waiting · 0s/u);
 	match(busy60, /26% │ gpt-6-luna/u);
 
 	// Busy Row 2 omits duplicate Alt+Q queue (>= 60) and Alt+W fleet (when fleetBandVisible)
@@ -294,8 +298,8 @@ test("busy row 1 keeps elapsed clock from 0s, matches width step-downs, and plac
 		state.outputStyle = "compact";
 		state.status = { ...state.status, phase: "waiting_model" };
 		const compactBusy = renderCompactDashboard(state, 96).map(stripTerminalSequences);
-		strictEqual(compactBusy.length, 2);
-		match(compactBusy[1] ?? "", /26% · low · gpt-6-luna/u);
+		strictEqual(compactBusy.length, 1);
+		match(compactBusy[0] ?? "", /26% · low · gpt-6-luna/u);
 
 		// Compact busy setting feedback renders inline in Row 2 (<= 2 rows)
 		state.notices = [
@@ -310,8 +314,8 @@ test("busy row 1 keeps elapsed clock from 0s, matches width step-downs, and plac
 			},
 		];
 		const compactBusyFb = renderCompactDashboard(state, 96).map(stripTerminalSequences);
-		strictEqual(compactBusyFb.length, 2);
-		match(compactBusyFb[1] ?? "", /Output detail: compact/u);
+		strictEqual(compactBusyFb.length, 1);
+		match(compactBusyFb[0] ?? "", /Output detail: compact/u);
 
 		// Compact idle setting feedback renders BELOW status bar (never above)
 		state.status = { ...state.status, phase: "idle" };
@@ -394,7 +398,7 @@ test("Alt+U boxed island deck matches geometry, detailed default/welcome auto-fo
 		fleetOpen = true;
 		const fleetLines = footer.view.render(96).map(stripTerminalSequences);
 		strictEqual(fleetLines.length, 1);
-		match(fleetLines[0] ?? "", /✓ ready · ● 1 running/u);
+		match(footer.activity.render(96).map(stripTerminalSequences).join(""), /✓ ready · ● 1 running/u);
 		fleetOpen = false;
 		keyContext = "idle";
 
@@ -694,13 +698,11 @@ test("idle docked approval drops ready token while keeping live worker counts (8
 	const plain = footerState();
 	plain.dispatchRows = [];
 	plain.approvalDocked = true;
-	const plainRow = stripTerminalSequences(renderStatusLine(plain, 120, 30)[0] ?? "");
-	doesNotMatch(plainRow, /\bready\b/u);
-	doesNotMatch(plainRow, /│\s{2,}/u);
+	strictEqual(activity(plain, 120), "");
 
 	const withLive = footerState();
 	withLive.approvalDocked = true;
-	const liveRow = stripTerminalSequences(renderStatusLine(withLive, 120, 30)[0] ?? "");
+	const liveRow = activity(withLive, 120);
 	doesNotMatch(liveRow, /\bready\b/u);
 	match(liveRow, /1 running/u);
 });

@@ -9,6 +9,7 @@ import type { FooterDashboardRenderState } from "../../src/interactive/footer/da
 import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js";
 import { footerKeyHint } from "../../src/interactive/footer/key-hints.js";
 import { dashboardPageViewport, renderCompactDashboard } from "../../src/interactive/footer/pages.js";
+import { renderStatusLineParts } from "../../src/interactive/footer/status-line.js";
 import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
 import { renderToolExecution, renderToolPreview } from "../../src/interactive/renderers/tool-execution.js";
 import { renderToolSubline } from "../../src/interactive/renderers/tool-subline.js";
@@ -154,7 +155,8 @@ test("the footer exposes workspace, model identity and worker count in bounded r
 	idle.dispatchRows = [];
 	strictEqual(renderCompactDashboard(idle, 40).length, 1, "a narrow idle footer is one row");
 	const text = plain(renderCompactDashboard(state(), 160));
-	match(text, /✓ ready · ● 1 running/);
+	match(plain(renderStatusLineParts(state(), 160).activityRows), /✓ ready · ● 1 running/);
+	doesNotMatch(text, /✓ ready/);
 	match(text, /^\s*▐∀▌ /);
 	match(text, /ctx /);
 	match(text, /pancode.*v050/);
@@ -426,7 +428,7 @@ test("the status line stays calm and reports live workers cleanly at every width
 	snapshot.session.activeSkills = ["tdd", "perf-review"];
 	for (const width of [40, 60, 100]) {
 		const row = facts(width);
-		if (width >= 60) match(row, /● 1 running/u);
+		match(plain(renderStatusLineParts(snapshot, width).activityRows), /● 1 running/u);
 		doesNotMatch(row, /……|skill/u);
 		ok(visibleWidth(row) <= width, row);
 	}
@@ -453,11 +455,11 @@ test("the status line renders bounded context occupancy and never cuts a figure"
 		ok(visibleWidth(row) <= width, row);
 		doesNotMatch(row, /\d…/u, row);
 	}
-	match(line(60), /ctx ≈13%/u);
+	match(line(60), /ctx .*≈13%/u);
 	match(line(100), /ctx .*≈13%/u);
 });
 
-test("the status bar owns live activity and holds still within one animation step", () => {
+test("the activity row holds still within one animation step", () => {
 	let now = 10_000;
 	const footer = buildFooterDashboard({
 		providers: { list: () => [] } as never,
@@ -476,11 +478,11 @@ test("the status bar owns live activity and holds still within one animation ste
 	});
 	try {
 		footer.refresh();
-		const first = footer.view.render(120).join("\n");
-		match(stripTerminalSequences(first), /writing · 2s/u);
+		const first = footer.activity.render(120).join("\n");
+		match(stripTerminalSequences(first), /∀.*writing · 2s/u);
 		now = 10_050;
 		footer.refresh();
-		strictEqual(footer.view.render(120).join("\n"), first);
+		strictEqual(footer.activity.render(120).join("\n"), first);
 	} finally {
 		footer.dispose();
 	}
