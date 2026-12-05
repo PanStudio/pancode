@@ -288,8 +288,9 @@ export function buildSettingItems(
 			"integrations.providerPackages",
 			settings.integrations.providerPackages.length > 0 ? settings.integrations.providerPackages.join(", ") : "(none)",
 			{
-				submenu: editTextSubmenu("Edit provider packages comma-separated list", "Restart PanCode to load changes."),
-				affordance: "free text",
+				submenu: editTextSubmenu("Provider packages", "Restart PanCode to load changes.", "No extra packages"),
+				editValue: settings.integrations.providerPackages.join(", "),
+				affordance: "opens picker",
 			},
 		),
 		settingItem(
@@ -303,12 +304,22 @@ export function buildSettingItems(
 			values: ["auto", "human"],
 		}),
 		settingItem("context.compaction.model", compaction.model ?? "(orchestrator connection)", {
-			submenu: editTextSubmenu("Edit compaction model; blank uses the orchestrator"),
-			affordance: "free text",
+			submenu: editTextSubmenu(
+				"Model for summaries",
+				"Used to summarize older messages.",
+				"Use the chat model",
+				[
+					settings.chat.model,
+					settings.connections.find((connection) => connection.id === settings.chat.connection)?.defaultModel,
+				].filter((model): model is string => !!model),
+			),
+			editValue: compaction.model ?? "",
+			affordance: "opens picker",
 		}),
 		settingItem("context.compaction.systemPrompt", compaction.systemPrompt ?? "(built-in)", {
-			submenu: editTextSubmenu("Edit compaction prompt path; blank uses the built-in"),
-			affordance: "free text",
+			submenu: editTextSubmenu("Summary instructions", undefined, "Use built-in instructions"),
+			editValue: compaction.systemPrompt ?? "",
+			affordance: "opens picker",
 		}),
 		settingItem(
 			"integrations.externalAgents.defaults.connectTimeoutMs",
@@ -336,13 +347,13 @@ export function buildSettingItems(
 			...delegationAgentsAffordance(agents, options?.getInteropProposals?.() ?? []),
 		}),
 		settingItem("integrations.hub.catalog", hub.catalog ?? "(config directory)", {
-			submenu: editTextSubmenu("Edit the hub catalog path; blank uses the config directory"),
-			affordance: "free text",
+			submenu: editTextSubmenu("Hub catalog location", undefined, "Use the default location"),
+			affordance: "opens picker",
 			editValue: hub.catalog ?? "",
 		}),
 		settingItem("integrations.hub.remote", hub.remote ?? "(local only)", {
-			submenu: editTextSubmenu("Edit hub remote URL; blank keeps the hub local"),
-			affordance: "free text",
+			submenu: editTextSubmenu("Hub remote", undefined, "Keep the hub local"),
+			affordance: "opens picker",
 			editValue: hub.remote ?? "",
 		}),
 		// Confirming a remote from the settings row would be the trust record
@@ -504,8 +515,13 @@ function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): Sett
 		// an unset connection means the session's own, and an unset cadence means the
 		// watchdog fires at turn end only. Submitting an empty value clears them.
 		settingItem("safety.review.connection", watchdog.connection ?? "(session connection)", {
-			submenu: editTextSubmenu("Edit watchdog connection; blank uses the session's active connection"),
-			affordance: "free text",
+			submenu: editTextSubmenu(
+				"Connection for reviews",
+				undefined,
+				"Use the chat connection",
+				settings.connections.map((connection) => connection.id),
+			),
+			affordance: "opens picker",
 			editValue: watchdog.connection ?? "",
 		}),
 		settingItem(
@@ -536,7 +552,7 @@ function finalizeSettingItems(
 			["chat.modelPicker.favorites", "interface.keybindings", "fleet.adaptiveRouting.agentRoles"].includes(item.id)
 		) {
 			if (control) {
-				const replacement = commonControlItem(control, live);
+				const replacement = commonControlItem(control, live, item.values);
 				const value = getAtPath(settings, control.path);
 				Object.assign(item, replacement, {
 					id: item.id,
@@ -586,7 +602,7 @@ function finalizeSettingItems(
 function yoloAcceptanceNote(settings: Readonly<PancodeSettings>): string {
 	const yolo = settings.safety.yoloAccepted ? "accepted" : "not yet accepted";
 	const unconfined = settings.safety.yoloUnconfinedAccepted ? "accepted" : "not accepted";
-	return `YOLO is ${yolo}; unconfined YOLO is ${unconfined} (safety.yoloAccepted and safety.yoloUnconfinedAccepted in settings.yaml).`;
+	return `YOLO is ${yolo}; unconfined YOLO is ${unconfined}.`;
 }
 
 /** The one System One row. Choosing a hosted connection is the operator's consent to that evidence leaving the machine. */

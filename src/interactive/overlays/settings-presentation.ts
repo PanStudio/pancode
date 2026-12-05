@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PickerDetail } from "../../core/presentation-tier.js";
+import { parseReplyLanguage } from "../../core/reply-language.js";
 import { isRoutingPath } from "../../core/session-routing.js";
 import { settingsChangeKind } from "../../core/settings-change-kind.js";
 import { settingControl } from "../../core/settings-controls.js";
@@ -37,7 +38,7 @@ import type { SettingsCenterItem, SettingsValueSegment } from "./settings-center
 export type SettingValueOrigin = SettingsOrigin | "session";
 
 const SETTINGS_CHOICE_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-	"safety.autonomy": { default: "Default", yolo: "YOLO" },
+	"safety.autonomy": { default: "Ask when needed", yolo: "YOLO (no approval prompts)" },
 	"fleet.permissions.mode": {
 		judge: "Safety judge",
 		deny: "Deny the tool",
@@ -73,6 +74,12 @@ const SETTINGS_CHOICE_LABELS: Readonly<Record<string, Readonly<Record<string, st
 };
 
 export function formatSettingsValue(path: string, value: string): string {
+	if (path === "chat.replyLanguage") {
+		if (value === "" || value === "(automatic)") return "Match my language";
+		const language = parseReplyLanguage(value);
+		if (language.ok) return language.name;
+	}
+	if (path === "safety.review.cadenceToolCalls" && (value === "" || value === "(automatic)")) return "At turn end";
 	const control = settingControl(path);
 	const named = SETTINGS_CHOICE_LABELS[path]?.[value];
 	if (named) return named;
@@ -147,6 +154,7 @@ export function formatSettingsValue(path: string, value: string): string {
 		path === "context.compaction.threshold" ||
 		path === "context.workingSet.target" ||
 		path === "context.workingSet.rearmFraction" ||
+		path === "context.memory.sideShare" ||
 		path.endsWith(".ratio")
 	)
 		return `${Math.round(number * 100)}%`;
@@ -172,6 +180,7 @@ function isConnectionsCta(item: SettingsCenterItem): boolean {
  * after a value is chosen, stated before the operator opens the row.
  */
 export function effectTiming(item: SettingsCenterItem): string | null {
+	if (item.id === "settings.more") return null;
 	if (item.presentationKind === "group-header" || item.id === "connections" || isConnectionsCta(item)) return null;
 	if (item.id.startsWith("maintenance.")) return null;
 	if (item.scope === "restart") return "after restart";
@@ -770,6 +779,7 @@ function sourceFacts(context: InspectorContext, item: SettingsCenterItem, proven
  * keyboard, and was wrong the moment the filter took it.
  */
 function scopeNote(item: SettingsCenterItem, context: InspectorContext): string | null {
+	if (item.id === "settings.more") return null;
 	const pinWords = !context.pinnable
 		? ""
 		: context.pinned

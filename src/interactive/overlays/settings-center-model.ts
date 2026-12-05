@@ -104,6 +104,7 @@ export type SettingsCenterRowId =
 	| EditableSettingId
 	| GroupHeaderId
 	| ConnectionsCtaId
+	| "settings.more"
 	| "maintenance.diagnostics"
 	| "maintenance.editor";
 
