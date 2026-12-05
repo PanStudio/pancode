@@ -2,14 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { detectEditorTerminal } from "./editor-terminal.js";
 import { colorDisabled } from "./terminal-preferences.js";
-import { type Rgb, relativeLuminance, type ThemeBackground } from "./theme-token-hex.js";
+import { type Rgb, relativeLuminance, type ThemeBackground, xtermRgb } from "./theme-token-hex.js";
 
 /**
  * What the terminal paints behind us, so the theme can solve its palette for it.
  * Resolution order: the PANCODE_THEME override, the last OSC 11 or color
- * scheme report, COLORFGBG, then unknown, which selects the mid-luminance palette
- * that reads on either background. The reported color travels with the scheme,
- * and `terminalColorVersion` moves whenever either changes.
+ * scheme report, COLORFGBG, then unknown. OSC 11 and fixed xterm indices give
+ * an RGB color; an operator-defined ANSI slot only hints at the scheme.
+ * `terminalColorVersion` moves when the reported color or scheme changes.
  *
  * A leaf with no interactive imports: src/cli/pancode.ts probes before the terminal
  * lease loads, and the interactive shell reports later changes.
@@ -33,9 +33,12 @@ export function terminalBackground(env: NodeJS.ProcessEnv = process.env): ThemeB
 	return reportedScheme ?? backgroundFromColorFgBg(env.COLORFGBG);
 }
 
-/** The color the terminal last reported. A forced theme ignores it, since the operator overruled the terminal. */
+/** The reported color, or a fixed COLORFGBG color consistent with the terminal's last scheme report. */
 export function terminalBackgroundColor(env: NodeJS.ProcessEnv = process.env): Rgb | null {
-	return terminalThemeForced(env) ? null : reportedColor;
+	if (terminalThemeForced(env)) return null;
+	if (reportedColor !== null) return reportedColor;
+	const hint = colorFgBgHint(env.COLORFGBG);
+	return hint !== null && (reportedScheme === null || reportedScheme === hint.scheme) ? hint.color : null;
 }
 
 /**
@@ -44,18 +47,17 @@ export function terminalBackgroundColor(env: NodeJS.ProcessEnv = process.env): R
  */
 export const TERMINAL_HANDOVER_VARS = ["PANCODE_TERMINAL_BACKGROUND", "PANCODE_TERMINAL_SIZE"] as const;
 
-/** What the launcher hands over for a terminal that answered its probe with no background color. */
+/** No exact background color to hand over; a scheme hint alone is not RGB. */
 const NO_REPORTED_BACKGROUND = "none";
 
-/** The reported color and the terminal's size, as the variables for the session a launcher starts in a pane. */
+/** Hand over the terminal's size and exact background color, whether from OSC 11 or a fixed COLORFGBG index. */
 export function terminalHandover(
 	stdout: Pick<NodeJS.WriteStream, "columns" | "rows"> = process.stdout,
 	env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
 	const color = terminalBackgroundColor(env);
-	// A terminal that reported no color is handed over as such. Left unset, the session asked again from inside
-	// the pane, where nothing answers before the host's client attaches, and waited out the probe's timeout
-	// whenever it got there first.
+	// Send an explicit “none” when there is no exact color. An unset variable would make the session probe
+	// again inside the pane, where nothing answers before the host's client attaches.
 	const handed: Record<string, string> = {
 		PANCODE_TERMINAL_BACKGROUND:
 			color === null ? NO_REPORTED_BACKGROUND : color.map((channel) => channel.toString(16).padStart(2, "0")).join(""),
@@ -148,25 +150,44 @@ function schemeOf(rgb: Rgb): ThemeBackground {
 	return relativeLuminance(rgb) > 0.18 ? "light" : "dark";
 }
 
-/** COLORFGBG is `fg;bg` (rxvt, Konsole, some iTerm2 profiles); bg 7 and 9-15 are light. */
-export function backgroundFromColorFgBg(value: string | undefined): ThemeBackground | null {
+/** COLORFGBG ends with the background index. Only the fixed xterm cube and gray ramp give us an RGB color. */
+function colorFgBgHint(value: string | undefined): { scheme: ThemeBackground; color: Rgb | null } | null {
 	const last = value?.split(";").at(-1);
 	if (last === undefined || !/^\d+$/u.test(last)) return null;
 	const index = Number(last);
-	if (index > 15) return null;
-	return index === 7 || index >= 9 ? "light" : "dark";
+	if (index > 255) return null;
+	if (index < 16) return { scheme: index === 7 || index >= 9 ? "light" : "dark", color: null };
+	const color = xtermRgb(index);
+	return { scheme: schemeOf(color), color };
 }
 
-/** Parse an OSC 11 reply, `ESC ] 11 ; rgb:RRRR/GGGG/BBBB` with 1-4 hex digits per channel, to 8-bit channels. */
+export function backgroundFromColorFgBg(value: string | undefined): ThemeBackground | null {
+	return colorFgBgHint(value)?.scheme ?? null;
+}
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
+const OSC11_REPLY = /\u001b\]11;([^\u0007\u001b]*)(?:\u0007|\u001b\\)/gu;
+const RGB_PAYLOAD = /^rgb(a?):([0-9a-f]{1,4})\/([0-9a-f]{1,4})\/([0-9a-f]{1,4})(?:\/([0-9a-f]{1,4}))?$/iu;
+
+function hexChannel(text: string): number {
+	return Math.round((Number.parseInt(text, 16) / (16 ** text.length - 1)) * 255);
+}
+
+/** Decode the first valid, terminated OSC 11 reply, not an RGB prefix in an incomplete or malformed one. */
 function colorFromOsc11(reply: string): Rgb | null {
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
-	const match = /\u001b\]11;rgba?:([0-9a-f]{1,4})\/([0-9a-f]{1,4})\/([0-9a-f]{1,4})/iu.exec(reply);
-	if (match === null) return null;
-	const channel = (hex: string | undefined): number => {
-		const text = hex ?? "0";
-		return Math.round((Number.parseInt(text, 16) / (16 ** text.length - 1)) * 255);
-	};
-	return [channel(match[1]), channel(match[2]), channel(match[3])];
+	for (const [, payload = ""] of reply.matchAll(OSC11_REPLY)) {
+		if (/^#(?:[0-9a-f]{6}|[0-9a-f]{12})$/iu.test(payload)) {
+			const width = (payload.length - 1) / 3;
+			const channel = (at: number): number => hexChannel(payload.slice(1 + at * width, 1 + (at + 1) * width));
+			return [channel(0), channel(1), channel(2)];
+		}
+		const rgb = RGB_PAYLOAD.exec(payload);
+		if (rgb === null) continue;
+		const [, hasAlpha, red = "", green = "", blue = "", alpha] = rgb;
+		// rgb takes exactly three channels; rgba takes four, even though background contrast needs only the first three.
+		if (Boolean(hasAlpha) === Boolean(alpha)) return [hexChannel(red), hexChannel(green), hexChannel(blue)];
+	}
+	return null;
 }
 
 export function backgroundFromOsc11(reply: string): ThemeBackground | null {
@@ -174,8 +195,6 @@ export function backgroundFromOsc11(reply: string): ThemeBackground | null {
 	return color === null ? null : schemeOf(color);
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
-const OSC11_REPLY = /\u001b\]11;[^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
 const DA1_REPLY = /\u001b\[\?([\d;]*)c/gu;
 
@@ -219,7 +238,7 @@ export async function probeTerminalBackground(
 	const stdout = options.stdout ?? process.stdout;
 	const env = options.env ?? process.env;
 	// A pane host has no background to report until a client attaches, and a session its launcher starts is up
-	// before that. The launcher asked the real terminal and handed the answer over.
+	// before that. The launcher hands over the color it resolved for the real terminal, or “none”.
 	const handed = /^(?:[0-9a-f]{6}|none)$/iu.exec(env.PANCODE_TERMINAL_BACKGROUND ?? "")?.[0];
 	// Read once: a restarted session and every child asks the terminal for itself.
 	Reflect.deleteProperty(env, "PANCODE_TERMINAL_BACKGROUND");
@@ -243,7 +262,8 @@ export async function probeTerminalBackground(
 			resolve(buffer);
 		};
 		const onData = (chunk: Buffer | string): void => {
-			buffer += chunk.toString();
+			// Replies are ASCII. A one-byte view keeps a multibyte key split across reads intact for handback.
+			buffer += (typeof chunk === "string" ? Buffer.from(chunk) : chunk).toString("latin1");
 			if (DA1_REPLY.test(buffer)) finish();
 			DA1_REPLY.lastIndex = 0;
 		};
@@ -259,7 +279,7 @@ export async function probeTerminalBackground(
 	const sixel = da1SupportsSixel(reply);
 	if (sixel !== null) reportedSixel = sixel;
 	const rest = reply.replace(OSC11_REPLY, "").replace(DA1_REPLY, "");
-	if (rest.length > 0) stdin.unshift(Buffer.from(rest));
+	if (rest.length > 0) stdin.unshift(Buffer.from(rest, "latin1"));
 	if (!themeForced) {
 		const color = colorFromOsc11(reply);
 		if (color !== null) reportTerminalColors({ background: color });
