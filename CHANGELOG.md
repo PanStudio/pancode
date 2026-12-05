@@ -1,5 +1,118 @@
 # Changelog
 
+## 0.9.8 - unreleased
+
+### Presets
+
+- (presets: lead fills after land)
+
+### Removed and renamed
+
+- Remote fleet nodes are called hosts everywhere: in settings, the CLI, tools, the terminal, the desktop app and ACP.
+- `fleet.nodes` is now `fleet.hosts`, `fleet.defaultNode` is now `fleet.defaultHost`, and `fleet.profiles.<name>.node` is now `fleet.profiles.<name>.host`. The fields of each host entry are unchanged.
+- `pancode fleet nodes` is now `pancode fleet hosts`, with the same verbs: `setup`, `add`, `discover`, `install`, `programs install`, `list`, `remove` and `test`. `pancode fleet hosts list --json` prints `hosts`, and `pancode fleet status` names each run's host.
+- `dispatch` takes `host` instead of `node` on the call, on each task, and in `review` and `judge`. Dispatch and `monitor` results report `host=`.
+- The desktop app's Nodes page is Hosts, and ACP dispatch plans, fleet steps, ledger authors and agent attribution carry `host` and `hostKind`.
+- `pancode doctor --fix` renames `fleet.nodes`, `fleet.defaultNode` and `fleet.profiles.<name>.node` in place, profile names with dots included. When the new key already exists, it leaves both values alone and says to edit the file. Until then the old keys are reported as unknown.
+- A project settings file that `pancode doctor --fix` changed must be trusted again with `/trust`.
+- The `interface.demo` setting and the `--demo` and `--no-demo` flags are removed. Ask `Show me around PanCode` for a guided look, and use `interface.outputDetail: compact` to quiet tips and footer hints.
+- The `pancode-tour` hub skill is removed. PanCode follows the shipped `docs/guide/show-me-around.md` guide instead.
+- Inside a pane of your own herdr, bare `pancode` no longer opens a nested pane host. It stays in that pane, as it does under tmux, zellij or screen.
+
+### Hosts
+
+- When bubblewrap is denied by AppArmor's user namespace restriction, `pancode doctor` and host preflight explain the restriction and show an AppArmor profile that allows it. A missing bubblewrap names the package to install.
+- A failed host row in `pancode doctor` points at `pancode fleet hosts test <id> --record` or `pancode fleet hosts setup <id>`.
+- A host checkout at another commit names both commits and states that the host must be at the local commit with a clean tree, instead of suggesting `git pull`.
+- The `safety.scratchRoots` warning in `pancode doctor` tells a workspace that cannot be resolved apart from a root that contains the workspace, and names the fix for each.
+
+### Onboarding
+
+- Ask `Show me around PanCode` and Panos follows the shipped show-me-around guide. The first-boot welcome suggests it, and the desktop app's starter prompt and Home card offer it.
+- The first post-turn tip says tips retire as you learn, and no longer points at Compact.
+
+### Copilot, prompt cache and compaction
+
+- `chat.cacheKeepalive` is on by default. Copilot (`copilot-sdk`) routes send no keepalive refreshes.
+- A keepalive refresh checks the session cost ceiling at the refresh's cold price.
+- Keepalive refreshes appear under the `keepalive` role in `/usage` and `pancode telemetry cost`.
+- `pancode telemetry cost` shows seat credits when no USD cost was measured.
+- PanCode's own compaction summaries, the first attempt of a reseed after a fold, and memory's observe, reflect and history calls are sent to Copilot as non-billable requests.
+- Idle Copilot conversations stay open across branch navigation in the same session instead of being reseeded.
+- A leaf fork of a settled parent clones the parent's Copilot session and resumes its cached history instead of reseeding.
+- A Copilot runtime that exits mid-answer is reported as a dropped stream with advice to resend, not as a provider error.
+- Compaction summaries keep the facts a deliverable needs from tool results, recalled reads and earlier summaries, and a recalled code read survives a fold as its signatures.
+- Automatic compaction arms its next summary from the committed checkpoint, so a running session and a resumed one decide alike.
+- The local date reaches the model as a per-turn clock note instead of in the system prompt, so the prompt is not recompiled at midnight.
+- The Claude Code and Claude SDK runtimes list `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` beside the `sonnet`, `opus` and `haiku` aliases.
+- Full-window model notes also apply to `claude-opus-5-5`.
+
+### Headless runs and checks
+
+- `pancode run --exit-code` exits 1 with cause `incomplete` when a run that would exit 0 is assessed partly done or not done.
+- Host `--verify` results settle the run's completion: passing checks clear `unvalidated_mutation`, and a failing check replaces it with `failed_check`.
+- The `pancode run` usage line lists `--output <path>`, `--fail-on-verify` and `--exit-code`.
+- `pancode mcp trust` names an unknown flag and lists the flags it accepts, and `pancode mcp test --call` no longer says refused twice.
+- The settings-authority refusal names the one relocated-home command form it admits, and `pancode mcp trust` or `untrust` run from an agent shell says it is refused even in a relocated home.
+- A declared check whose launcher is not found, or whose Node launcher misses a declared package, is reported as not run instead of failed, and a worker may retry it after setup. Raw `bash` checks and host `--verify` stay strict.
+
+### Dispatch and loops
+
+- `--deny-tools` withholds a denied tool from workers instead of refusing recipes that only list it as optional.
+- Denying `gateway` keeps it and gateway-only tools out of workers, and `--allow-tools` ceiling refusals still apply.
+- A check named in the prompt is not attached when its command is piped, redirected or followed by `--`. Pipes in a Markdown table are still not read as pipes.
+- Read-only shadow recipes such as `oracle` do not inherit checks named in the prompt.
+- Worker citations into a multi-file `read` are grounded against the lines each file showed.
+- Bare `/loop cancel` cancels the one running loop and asks for an id when several are running. The hint after creating a loop no longer repeats its id.
+- When your prompt asks to repeat a command, the loop guard allows up to three identical attempts.
+- The read-streak batching note yields to an instruction to make single calls.
+
+### Safety
+
+- Under the yolo floor, recursive reads that reach PanCode's credential store are refused: `grep -r`, `rg`, `tar`, `zip -r`, `cp -r`, `find -exec` and `find` piped to `xargs`, `cpio` or `parallel`, through symlinks too. `rg` on stdin and `tar --no-recursion` stay allowed.
+- A bare wildcard such as `/**` in the body of a heredoc read by `python`, `node`, `ruby`, `perl` or `cat` is no longer read as a credential path.
+- An unmatched apostrophe inside a heredoc body no longer hides the words after the heredoc from the credential floor.
+- Single-quoted `$(...)`, `#` and `<<` no longer trip the raw-text floor rule, and a closed data heredoc read by an inert reader stays data.
+- The `bash` result states the confinement the command ran under: sandboxed with its backend, unconfined, or on the host.
+- Footer safety notices name the blocking rule.
+- On key- and token-shaped assignments, an empty value or a whole-value sentinel such as `None`, `True`, `False` or `NULL` stays readable instead of masked.
+
+### Security
+
+- `dompurify` is pinned to 3.5.1 for GHSA-hrxw-jjj6-2g2j and GHSA-qm7q-q8h9-jg8q.
+- `cross-spawn` is pinned to 7.1.1 for GHSA-w3gc-668g-rf8f.
+
+### Panes, herdr, ACP and release bundles
+
+- Inside a herdr pane, PanCode reports its state (working, blocked or idle) and its session to that herdr with the command that resumes it, and releases the pane on a clean quit.
+- The ACP registry `agent.json` pins the npm package to the released version, and the release build refuses a mismatch.
+- Release archives carry a `pancode` launcher at their root (`pancode.cmd` on Windows), so an unpacked archive runs without the installer.
+
+### Terminal and desktop app
+
+- The footer says window beside the pre-turn context figure, says compacts soon as the context nears its autocompact trigger, and names the default autonomy level.
+- A footer alert cut under 80 columns keeps its Alt+U more key.
+- The details deck names the autonomy level, says new in as the turn receipt does, shows YOLO meters whole or not at all, and shows the cached share at both tiers.
+- The turn receipt says new in for the uncached input of a cached turn, and follows the seal when the seal lowers a declared done.
+- The completion row reads declared done.
+- `/context` says no estimate yet before the first request and names the room left in the window.
+- `/view` opens on the newest tool call, marks a failed call in its list, previews a running call as running, and drops the requesting model from list titles.
+- A resumed session that opens past a compaction says earlier turns were summarized, and a resumed council replays as the card it was.
+- Empty states offer only the keys that do something, and an empty sessions list says there are no sessions instead of blaming a filter.
+- The exit summary leaves out the autonomy and work rows for a visit that ran nothing.
+- A silent command says no output on its row and points at no fuller output, and a failed command states its exit once.
+- A batch read row says how many files it read, and a `git -C` into the workspace drops the flag from its row.
+- An answered question's row names it by the card's header, and a waiting question's row leaves the question to its card.
+- A call you denied ends "you denied it". A judge-blocked call keeps its command and shows the judge's reason and rule.
+- An edit preview folds unchanged lines between its changes, and a list of flat records reads one row per record.
+- A run of task-board calls of one action folds to one row outside Detailed.
+- The status line names a running command without its workspace `cd`, says preparing once while a prompt is handed over, and holds the steer hint steady across tool steps.
+- The model picker names an unprobed route's health, and its focused row keeps the table's column stops.
+- The Fleet board says ended for a run that finished, run detail labels its connection and model as route, a failed worker's headline drops the obligation id, and a live dispatch card keeps the nested run row for every worker.
+- The fleet approval card states a shared task once, and a council member's gist drops raw heading and bold marks.
+- The loop band says +1 loop for one more loop and starts on the footer's margin, and a scheduled loop row keeps `/loop status` whole.
+- In ASCII mode, facts join with the one separator glyph.
+
 ## 0.9.7 - 2026-12-03
 
 ### Compete, envelopes and scored selection
