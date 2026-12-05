@@ -4,13 +4,14 @@
 
 # PanCode
 
-**One harness for the models and coding agents you already use.**
+**PanCode is a terminal coding agent for local and cloud models.**
 
-PanCode is a full coding agent with its own model and tool loop. Panos, its
-orchestrator, can do the work itself or delegate parts to workers, including
-coding agents you already use. PanCode routes requests to the models you
-connect, sandboxes commands, checks work against what ran and keeps memory
-across sessions.
+Start with a local model and switch to a hosted one mid-task without starting a
+new session. PanCode can fix a failing test itself or hand the job to Claude Code
+or Codex as a worker. Review the diff and see which tests ran before you keep the
+change.
+
+PanCode is [source-available](LICENSE) from PanStudio.
 
 <p align="center">
   <a href="LICENSE"><img alt="PanCode License 1.0" src="https://img.shields.io/badge/license-PanCode%201.0-07e4b4?labelColor=000000&amp;style=flat-square" /></a>
