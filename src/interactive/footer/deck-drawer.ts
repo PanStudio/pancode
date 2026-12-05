@@ -27,7 +27,7 @@ import { contextPercentRole, renderContextMeterBar } from "../context-meter.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import type { BoxIslandOptions } from "../theme/index.js";
 import { boxIsland, GLYPH, onRaisedTheme, type PancodeTheme, pancodeTheme } from "../theme/index.js";
-import { skinEpoch } from "../theme/tokens.js";
+import { type PancodeToken, skinEpoch } from "../theme/tokens.js";
 import {
 	type ContextOccupancyFacts,
 	contextBreakdownForBar,
@@ -58,6 +58,9 @@ const CONTEXT_METER_TARGET = 6;
 const CONTEXT_METER_MAX = 16;
 
 const clean = (value: string): string => sanitizeCallTargetText(redactSecretString(value));
+
+/** A card title stays neutral (`sectionHeading`) while the agent is idle; a live turn lends it the card's role accent. */
+const cardTitleToken = (busy: boolean, live: PancodeToken): PancodeToken => (busy ? live : "sectionHeading");
 
 const COMPACT_COUNT = /^(\d+(?:\.\d+)?)([kmgb]?)$/iu;
 const COUNT_SCALE: Readonly<Record<string, number>> = { "": 1, k: 1e3, m: 1e6, g: 1e9, b: 1e9 };
@@ -196,7 +199,14 @@ function routeBox(
 			rightMeta = contextMeta ?? "";
 		}
 	}
-	return { title, titleToken: "activeModelIdentity", width, lines, rightMeta, rightMetaRaw: true };
+	return {
+		title,
+		titleToken: cardTitleToken(isMainBusy(state.status), "activeModelIdentity"),
+		width,
+		lines,
+		rightMeta,
+		rightMetaRaw: true,
+	};
 }
 
 function routeThinkingLine(
@@ -444,7 +454,7 @@ function renderWorkIsland(
 		busy && state.status.phase !== "cancelling" ? theme.style("warning", "Esc cancels", { bold: true }) : "";
 	return {
 		title: "Work",
-		titleToken: "activity",
+		titleToken: cardTitleToken(busy, "activity"),
 		borderToken: busy ? "transcriptRule" : "border",
 		rightMeta,
 		rightMetaRaw: true,
@@ -570,7 +580,7 @@ function renderContextIsland(
 
 	return {
 		title,
-		titleToken: "metricValue",
+		titleToken: cardTitleToken(isMainBusy(state.status), "metricValue"),
 		rightMeta: contextHeaderMeta(theme, facts),
 		rightMetaRaw: true,
 		lines,
