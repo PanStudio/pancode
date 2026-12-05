@@ -1764,10 +1764,10 @@ describe("workflow policy", () => {
 	const directory = ".github/workflows";
 	/** No workflow job's GITHUB_TOKEN may write repository contents; releases and the signed hub index write with the App's token. */
 	const CONTENTS_WRITERS: readonly string[] = [];
-	/** The ci.yml aggregator jobs that publish the branch-protection checks ci (22) and ci (24). */
-	const CI_AGGREGATORS = [
-		{ id: "ci-22", name: "ci (22)", shardJob: "test-22" },
-		{ id: "ci-24", name: "ci (24)", shardJob: "test-24" },
+	/** The ci.yml jobs that publish the branch-protection checks ci (22) and ci (24). */
+	const CI_CHECKS = [
+		{ id: "ci-22", name: "ci (22)" },
+		{ id: "ci-24", name: "ci (24)" },
 	] as const;
 	const PINNED = /^[^@\s]+@[0-9a-f]{40}$/u;
 
@@ -1817,14 +1817,12 @@ describe("workflow policy", () => {
 		if (JSON.stringify(writers.sort()) !== JSON.stringify(CONTENTS_WRITERS))
 			problems.push(`contents: write is granted to ${writers.join(", ")}; no job may hold it`);
 		const ciJobs = workflows["ci.yml"]?.jobs;
-		const hasAggregators = CI_AGGREGATORS.every(({ id, name, shardJob }) => {
-			const aggregator = ciJobs?.[id] as { name?: unknown; needs?: unknown } | undefined;
-			const needs = Array.isArray(aggregator?.needs) ? aggregator.needs : [];
-			return (
-				aggregator?.name === name && needs.includes("build-npm") && needs.includes(shardJob) && Boolean(ciJobs?.[shardJob])
-			);
+		const hasCiChecks = CI_CHECKS.every(({ id, name }) => {
+			const ciJob = ciJobs?.[id] as { name?: unknown; needs?: unknown } | undefined;
+			const needs = Array.isArray(ciJob?.needs) ? ciJob.needs : ciJob?.needs ? [ciJob.needs] : [];
+			return ciJob?.name === name && needs.includes("build-npm");
 		});
-		if (!hasAggregators) problems.push("ci.yml has no ci (22) and ci (24) jobs");
+		if (!hasCiChecks) problems.push("ci.yml has no ci (22) and ci (24) jobs");
 		return problems;
 	}
 
@@ -1847,7 +1845,7 @@ describe("workflow policy", () => {
 		const cases: Array<[string, (workflows: Record<string, Workflow>) => void, RegExp]> = [
 			[
 				"step continue-on-error",
-				(w) => Object.assign(job(w, "ci.yml", "test-22").steps[0] ?? {}, { "continue-on-error": true }),
+				(w) => Object.assign(job(w, "ci.yml", "ci-22").steps[0] ?? {}, { "continue-on-error": true }),
 				/continue-on-error/u,
 			],
 			[
@@ -1877,7 +1875,7 @@ describe("workflow policy", () => {
 			],
 			[
 				"ignore-scripts",
-				(w) => job(w, "ci.yml", "test-22").steps.push({ run: "pnpm install --ignore-scripts" }),
+				(w) => job(w, "ci.yml", "ci-22").steps.push({ run: "pnpm install --ignore-scripts" }),
 				/install scripts/u,
 			],
 			[
@@ -1885,7 +1883,7 @@ describe("workflow policy", () => {
 				(w) => job(w, "hub-index.yml", "check").steps.push({ run: "pnpm run --if-present hub:check" }),
 				/--if-present/u,
 			],
-			["floating action", (w) => job(w, "ci.yml", "test-22").steps.push({ uses: "actions/checkout@v6" }), /not pinned/u],
+			["floating action", (w) => job(w, "ci.yml", "ci-22").steps.push({ uses: "actions/checkout@v6" }), /not pinned/u],
 		];
 		for (const [label, change, expected] of cases) {
 			const problems = mutated(change);
