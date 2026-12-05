@@ -37,29 +37,7 @@ import {
 } from "../domains/agentives/index.js";
 import { readCallJournalSync } from "../domains/telemetry/call-journal.js";
 
-export type {
-	AgentivesState,
-	AttemptView,
-	ClaimView,
-	CollectiveStatus,
-	CollectiveView,
-	DirectiveView,
-	FindingView,
-	GrantView,
-	GraphProposalView,
-	LedgerCursor,
-	LedgerReader,
-	LedgerSource,
-	LedgerViewEntry,
-	MemberView,
-	MessageView,
-	ReviewView,
-	StopView,
-	TaskState,
-	TaskView,
-	VerdictView,
-} from "../domains/agentives/index.js";
-export { DELTA_PAGE_MAX_BYTES } from "../domains/agentives/index.js";
+export type { CollectiveStatus, LedgerViewEntry } from "../domains/agentives/index.js";
 
 /** Default coalescing interval for live view notifications: 10 Hz, matching `telemetry-live.ts`. */
 export const COLLECTIVES_VIEW_COALESCE_MS = 100;
@@ -70,14 +48,14 @@ const DEFAULT_WAIT_FALLBACK_POLL_MS = 250;
 const MAX_FORK_DEPTH = 128;
 
 /** Separate read, collect, and control rights on one collective view (spec §8, D16). */
-export interface CollectiveRights {
+interface CollectiveRights {
 	readonly read: boolean;
 	readonly collect: boolean;
 	readonly control: boolean;
 }
 
 /** Cutoff freezing an inherited ancestor ledger at a fork turn (D16). */
-export interface ForkCutoff {
+interface ForkCutoff {
 	/** Inclusive ISO-8601 timestamp of the fork boundary turn (`parentTurnAt`). */
 	readonly cutoffAt?: string;
 	/** Optional inclusive ledger sequence ceiling. */
@@ -85,7 +63,7 @@ export interface ForkCutoff {
 }
 
 /** One ancestor ledger inherited by a forked session, frozen at its fork cutoff. */
-export interface InheritedLedgerSpec extends ForkCutoff {
+interface InheritedLedgerSpec extends ForkCutoff {
 	readonly ledger: string;
 	readonly parentTurnId?: string;
 }
@@ -99,7 +77,7 @@ export interface CollectivesViewScope {
 }
 
 /** Serializable cursor returned by `snapshot` and advanced by paged `deltas`. */
-export interface CollectivesCursor extends LedgerCursor {
+interface CollectivesCursor extends LedgerCursor {
 	readonly ledger: string;
 	/** Frozen ancestor watermarks at snapshot time; if an ancestor's epoch or prefix changes, `deltas` resyncs. */
 	readonly inherited?: Readonly<Record<string, LedgerCursor>>;
@@ -136,12 +114,12 @@ export type CollectivesDeltas =
 			readonly reason: string;
 	  };
 
-export interface CollectivesSignal {
+interface CollectivesSignal {
 	readonly ledger: string;
 	readonly seq: number;
 }
 
-export interface CollectivesSubscribeOptions {
+interface CollectivesSubscribeOptions {
 	/** Coalesce `ledger.appended` bursts to at most once per interval. Default 100 ms (10 Hz); 0 delivers immediately. */
 	readonly coalesceMs?: number;
 }
@@ -156,7 +134,7 @@ export interface CollectivesViewService {
 	): () => void;
 }
 
-export interface CollectivesViewServiceOptions {
+interface CollectivesViewServiceOptions {
 	/** Root directory holding `<ledgerId>/<n>.seg` files; defaults to `<state>/agentives`. */
 	readonly root?: string;
 	/**
@@ -463,7 +441,7 @@ export function createCollectivesViewService(options: CollectivesViewServiceOpti
 	};
 }
 
-export type CollectivesFollowUpdate =
+type CollectivesFollowUpdate =
 	| { readonly kind: "snapshot"; readonly snapshot: CollectivesSnapshot; readonly reason: string }
 	| {
 			readonly kind: "deltas";
@@ -480,7 +458,7 @@ export interface CollectivesViewFollower {
 	stop(): void;
 }
 
-export interface CollectivesFollowerOptions {
+interface CollectivesFollowerOptions {
 	readonly maxBytes?: number;
 	readonly coalesceMs?: number;
 	readonly onUpdate?: (update: CollectivesFollowUpdate) => void;
@@ -554,7 +532,7 @@ export function createCollectivesViewFollower(
 	};
 }
 
-export interface WaitForCollectivesOptions {
+interface WaitForCollectivesOptions {
 	/** Specific collective ids to wait on; absent means every owned (non-inherited) collective in `scope`. */
 	readonly collectiveIds?: ReadonlyArray<string>;
 	/** Stops waiting immediately when true (e.g., shutdown or `--timeout`). */
@@ -566,7 +544,7 @@ export interface WaitForCollectivesOptions {
 	readonly maxBytes?: number;
 }
 
-export interface CollectivesSettlementResult {
+interface CollectivesSettlementResult {
 	readonly snapshot: CollectivesSnapshot;
 	readonly collectives: ScopedCollectiveView[];
 	readonly live: ScopedCollectiveView[];

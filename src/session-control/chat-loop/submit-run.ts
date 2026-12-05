@@ -44,7 +44,7 @@ function operatorFacingEngineError(message: string): string {
 }
 
 /** What `submit` hands its prompt run: the admitted turn's runtime and the prompt it sends. */
-export interface SubmitRunInput {
+interface SubmitRunInput {
 	options: ChatSubmitOptions;
 	admissionCurrent: () => boolean;
 	pathMessage: PathMessage | null;

@@ -12,7 +12,7 @@ import { boardFactViews } from "../domains/board-facts/index.js";
 import { TOOL_PLANES } from "../tools/policy.js";
 import type { ArtifactProvider, ViewArtifact } from "./view-artifacts.js";
 
-export interface BoardViewContext {
+interface BoardViewContext {
 	cwd: string;
 	stateDir: string;
 	sessionId: string | null;

@@ -24,7 +24,7 @@ import type { ChatLoopScope } from "./scope.js";
 import type { SubmitTurn } from "./submit-turn.js";
 
 /** What `submit` hands its commit: the admitted request, fitted to the window, and the facts it compares against. */
-export interface SubmitCommitInput {
+interface SubmitCommitInput {
 	options: ChatSubmitOptions;
 	admissionCurrent: () => boolean;
 	agentRuntime: AgentRuntime;
@@ -45,7 +45,7 @@ export interface SubmitCommitInput {
 }
 
 /** The committed turn: its ledger identity, the prompt it runs and the policies its settlement restores. */
-export interface SubmitCommit {
+interface SubmitCommit {
 	userTurnId: string | null;
 	turnIndex: number;
 	runtimePromptText: string;

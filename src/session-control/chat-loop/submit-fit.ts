@@ -39,7 +39,7 @@ export function compactionFailureReason(err: unknown): string {
 }
 
 /** What `submit` hands its fit: the prepared request and what its admission is checked against. */
-export interface SubmitFitInput {
+interface SubmitFitInput {
 	options: ChatSubmitOptions;
 	owner: AbortController | null;
 	generation: number;
@@ -56,7 +56,7 @@ export interface SubmitFitInput {
 }
 
 /** The fitted request: its text as compaction left it, the session prompt it runs under and its snapshot. */
-export interface SubmitFit {
+interface SubmitFit {
 	submittedText: string;
 	compiledPrompt: CompiledSessionPrompt | null;
 	turnSnapshot: ContextSnapshot;

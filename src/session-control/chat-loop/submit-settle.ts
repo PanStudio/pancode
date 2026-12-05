@@ -49,7 +49,7 @@ export function stepPipelineEnd(
 }
 
 /** What `submit` hands its settlement: the turn's admission facts, fixed once its prompt has run. */
-export interface SubmitSettleInput {
+interface SubmitSettleInput {
 	options: ChatSubmitOptions;
 	owner: AbortController | null;
 	generation: number;
