@@ -9,6 +9,7 @@ import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { agentRoute, isPresetSlot, PRESET_SLOTS, presetNames, presetRoute, WORKER_SLOTS } from "../core/presets.js";
 import { keepConnectionOrigins } from "../core/project-connection-urls.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
@@ -27,6 +28,7 @@ import { runtimeNotRegistered } from "../domains/providers/runtime-not-registere
 import { SessionCostCeilingError } from "../domains/scheduling/budget.js";
 import type { ImageContent } from "../engine/types.js";
 import type { HeadlessRunDeadline } from "../entry/boot-options.js";
+import { applyRouteOverlay } from "../entry/route-overlay.js";
 import { redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { FileReferenceError, readFileArgsAsync } from "../tools/file-references.js";
 import { isToolProfileName } from "../tools/profiles.js";
@@ -131,6 +133,19 @@ export function explicitConnectionMissing(connectionId: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/** Why `--preset <name>` cannot apply, or null when the layered settings define it. */
+export function unknownPresetError(name: string): string | null {
+	let names: string[];
+	try {
+		names = presetNames(readStrictLayeredSettings(process.cwd()).settings);
+	} catch {
+		// Unreadable settings keep the boot path's own diagnostic.
+		return null;
+	}
+	if (names.includes(name)) return null;
+	return `preset '${name}' is not defined; ${names.length > 0 ? `defined: ${names.join(", ")}` : "settings define no presets"}`;
 }
 
 /**
@@ -615,6 +630,11 @@ async function executeRunCommand(
 
 				const assembled = await assemblePrompt(parsed);
 				if (typeof assembled === "number") return assembled;
+				const presetError = parsed.preset === undefined ? null : unknownPresetError(parsed.preset);
+				if (presetError !== null) {
+					writeRunDiagnostic(`pancode run: ${presetError}\n`);
+					return 2;
+				}
 
 				if (parsed.agentId === undefined) {
 					// Reject unknown and unsupported interactive commands before boot;
@@ -705,6 +725,7 @@ async function executeRunCommand(
 									: {}),
 								...(parsed.connection !== undefined ? { connection: parsed.connection } : {}),
 								...(parsed.model !== undefined ? { model: parsed.model } : {}),
+								...(parsed.preset !== undefined ? { preset: parsed.preset } : {}),
 								...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
 								...(parsed.autonomy !== undefined ? { autonomy: parsed.autonomy } : {}),
 								...(parsed.systemOne !== undefined ? { systemOne: parsed.systemOne } : {}),
@@ -859,9 +880,13 @@ async function runDispatch(
 		process.stderr.write(USAGE);
 		return 2;
 	}
-	if (parsed.connection && parsed.agentProfile) {
+	if (parsed.slot !== undefined && !isPresetSlot(parsed.slot)) {
+		writeRunDiagnostic(`pancode run: --slot must be one of: ${PRESET_SLOTS.join("|")}\n`);
+		return 2;
+	}
+	if (parsed.connection && parsed.slot) {
 		process.stderr.write(
-			`pancode run: --connection ${parsed.connection} takes precedence; --agent-profile ${parsed.agentProfile} will be ignored\n`,
+			`pancode run: --connection ${parsed.connection} takes precedence; --slot ${parsed.slot} will be ignored\n`,
 		);
 	}
 	if (parsed.connection && parsed.agentRuntime) {
@@ -961,7 +986,7 @@ async function runDispatch(
 	// dispatch event path, where a settings read would be both a cost and a
 	// throw site.
 	configureRunEventJournal(baseSettings.fleet.history.journal);
-	effectiveSettings = structuredClone(baseSettings);
+	effectiveSettings = applyRouteOverlay(baseSettings, parsed.preset !== undefined ? { preset: parsed.preset } : undefined);
 	keepConnectionOrigins(baseSettings.connections, effectiveSettings.connections);
 	// D1: headless takes yolo only from --autonomy on the command line, and the
 	// parser rejects --autonomy with --agent, so this path never takes it. Pin
@@ -980,18 +1005,20 @@ async function runDispatch(
 			return await stopDomains(1);
 		}
 		const settings = effectiveSettings;
-		const profileConnectionId = parsed.agentProfile
-			? settings.fleet?.profiles?.[parsed.agentProfile]?.connection
-			: undefined;
+		const slotConnectionId = agentRoute(
+			settings,
+			parsed.agentId,
+			parsed.slot !== undefined && isPresetSlot(parsed.slot) ? parsed.slot : undefined,
+		).route?.connection;
 		const runtimeByConnection = new Map(settings.connections.map(({ id, runtime }) => [id, runtime] as const));
 		const runtimeConnectionId = parsed.agentRuntime
-			? [settings.fleet?.default, ...Object.values(settings.fleet?.profiles ?? {})].find(
+			? [settings.fleet?.default, ...WORKER_SLOTS.map((slot) => presetRoute(settings, slot))].find(
 					(profile) => profile?.connection && runtimeByConnection.get(profile.connection) === parsed.agentRuntime,
 				)?.connection
 			: undefined;
 		const connectionId =
 			parsed.connection ??
-			profileConnectionId ??
+			slotConnectionId ??
 			runtimeConnectionId ??
 			settings.fleet?.default?.connection ??
 			settings.chat?.connection;
@@ -1053,7 +1080,7 @@ async function runDispatch(
 		runAgents ? agentRoleFactsResolver((id: string) => runAgents.getSpec(id)) : undefined,
 	);
 	if (parsed.record === true) dispatchReq.record = true;
-	if (parsed.agentProfile) dispatchReq.workerProfile = parsed.agentProfile;
+	if (parsed.slot) dispatchReq.slot = parsed.slot;
 	if (parsed.agentRuntime) dispatchReq.workerRuntime = parsed.agentRuntime;
 	if (parsed.connection) dispatchReq.connection = parsed.connection;
 	if (parsed.model) dispatchReq.model = parsed.model;
@@ -1086,7 +1113,7 @@ async function runDispatch(
 			route: {
 				agentId: parsed.agentId,
 				...(parsed.connection !== undefined ? { connection: parsed.connection } : {}),
-				...(parsed.agentProfile !== undefined ? { workerProfile: parsed.agentProfile } : {}),
+				...(parsed.slot !== undefined ? { slot: parsed.slot } : {}),
 				...(parsed.agentRuntime !== undefined ? { workerRuntime: parsed.agentRuntime } : {}),
 			},
 		});

@@ -7,6 +7,7 @@ import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../../core/config.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { parsePackagedYaml } from "../../core/packaged-yaml.js";
+import { presetRoute, WORKER_SLOTS } from "../../core/presets.js";
 import { BOOLEAN_CAPABILITY_KEYS } from "../../core/runtime-vocabulary.js";
 import { isRecord } from "../../core/type-guards.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
@@ -390,7 +391,7 @@ export function loadModelProfiles(
  * a difference means a `model-catalog.d` overlay disagrees with the profile.
  */
 export function compareConfiguredModelProfiles(
-	settings: Pick<PancodeSettings, "connections" | "chat" | "fleet" | "context">,
+	settings: Pick<PancodeSettings, "connections" | "chat" | "fleet" | "context" | "presets">,
 	profiles: ModelProfiles,
 	fallback: Pick<KnowledgeBase, "lookup">,
 ): ProfileComparison[] {
@@ -399,7 +400,11 @@ export function compareConfiguredModelProfiles(
 		const models = new Set<string>();
 		if (connection.defaultModel?.trim()) models.add(connection.defaultModel.trim());
 		if (settings.chat.connection === connection.id && settings.chat.model?.trim()) models.add(settings.chat.model.trim());
-		for (const route of [settings.fleet.default, ...Object.values(settings.fleet.profiles), settings.context.memory]) {
+		for (const route of [
+			settings.fleet.default,
+			...WORKER_SLOTS.flatMap((slot) => presetRoute(settings, slot) ?? []),
+			settings.context.memory,
+		]) {
 			if (route.connection === connection.id && route.model?.trim()) models.add(route.model.trim());
 		}
 		for (const modelId of models.size ? models : [null]) {

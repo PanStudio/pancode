@@ -55,7 +55,7 @@ function routingPointer(path: string): string | null {
 	if (path === "connections" || path.startsWith("connections."))
 		return "connections are created and edited with pancode configure";
 	if (path === "fleet" || path.startsWith("fleet."))
-		return "fleet routing is set with pancode connections use --fleet-connection, pancode connections profile, or pancode configure";
+		return "fleet routing is set with pancode connections use --fleet-connection, a preset, or pancode configure";
 	if (
 		path === "chat.connection" ||
 		path === "chat.model" ||

@@ -3,6 +3,7 @@
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
+import { agentRoute } from "../core/presets.js";
 import { isResponseSchemaRejection, UnsupportedResponseSchemaError } from "../core/response-schema.js";
 import { isRecord } from "../core/type-guards.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
@@ -81,31 +82,19 @@ interface BootstrapRoute {
 }
 
 /**
- * The bootstrap agent's route: an explicit `context-bootstrap` profile binding
- * first, then the main orchestrator's model, then `fleet.default`. The
- * orchestrator is the model the operator already chose for this work, so an
- * unbound install writes its handbook with it instead of a worker default
- * nobody picked for the job. A dangling binding still throws, because naming a
- * profile that does not resolve is an operator error.
+ * The bootstrap agent's route: its slot in the active preset first, then the main orchestrator's model, then
+ * `fleet.default`. The orchestrator is the model the operator already chose for this work, so an install whose preset
+ * leaves the slot unset writes its handbook with it instead of a worker default nobody picked for the job.
  */
 export function resolveBootstrapRoute(settings: Readonly<PancodeSettings>): BootstrapRoute {
-	const profileName = settings.fleet.agentProfiles[CONTEXT_BOOTSTRAP_AGENT_ID];
-	let route: { connection: string | null; model: string | null; thinkingLevel: ThinkingLevel } | undefined;
-	if (profileName) {
-		const profile = settings.fleet.profiles[profileName];
-		if (!profile)
-			throw new Error(`bootstrap profile '${profileName}' is not configured (bound to '${CONTEXT_BOOTSTRAP_AGENT_ID}')`);
-		if (!profile.connection)
-			throw new Error(`bootstrap profile '${profileName}' has no connection (bound to '${CONTEXT_BOOTSTRAP_AGENT_ID}')`);
-		route = profile;
-	} else {
-		route = [settings.chat, settings.fleet.default].find((candidate) => Boolean(candidate?.connection));
-	}
+	const slotted = agentRoute(settings, CONTEXT_BOOTSTRAP_AGENT_ID);
+	const route = slotted.route
+		? { ...slotted.route, thinkingLevel: slotted.route.thinkingLevel ?? undefined }
+		: [settings.chat, settings.fleet.default].find((candidate) => Boolean(candidate?.connection));
 	if (!route?.connection) {
 		throw new Error(
-			`bootstrap has no route: fleet.agentProfiles.${CONTEXT_BOOTSTRAP_AGENT_ID} is unbound, chat has no connection and ` +
-				`fleet.default has no connection; bind a profile with ` +
-				`'pancode connections profile bind ${CONTEXT_BOOTSTRAP_AGENT_ID} <profile>' or set fleet.default.connection or chat.connection`,
+			`bootstrap has no route: the active preset leaves slot ${slotted.slot} unset, chat has no connection and ` +
+				"fleet.default has no connection; set that slot in a preset or set fleet.default.connection or chat.connection",
 		);
 	}
 	return {

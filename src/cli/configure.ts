@@ -462,8 +462,6 @@ export async function runConfigureCommand(
 		args.id !== undefined ||
 		args.url !== undefined ||
 		args.model !== undefined ||
-		args.workerProfile !== undefined ||
-		args.workerProfileModel !== undefined ||
 		args.apiKey !== undefined ||
 		args.apiKeyEnv !== undefined ||
 		args.modelRouter ||
@@ -473,7 +471,6 @@ export async function runConfigureCommand(
 		args.backgroundModel !== undefined ||
 		args.orchestratorModel !== undefined ||
 		args.workerModel !== undefined ||
-		args.bindAgent !== undefined ||
 		args.setWorkerDefault ||
 		args.contextWindow !== undefined ||
 		args.maxTokens !== undefined ||

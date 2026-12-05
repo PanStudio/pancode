@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
+import { presetNames } from "../core/presets.js";
 import {
 	type OutputStyle,
 	type PanesSettings,
@@ -416,11 +417,7 @@ const CONTENT_PARTS = {
 				["Max retries", String(settings.fleet.retry.maxRetries)],
 				["Tool calls per run", String(settings.fleet.limits.toolCallsPerRun)],
 				["Run timeout", `${settings.fleet.limits.internalRunTimeoutMs / 1000}s`],
-				["Worker profiles", listOr(Object.keys(settings.fleet.profiles))],
-				[
-					"Agent routes",
-					listOr(Object.entries(settings.fleet.agentProfiles).map(([agent, profile]) => `${agent} -> ${profile}`)),
-				],
+				["Presets", listOr(presetNames(settings).map((name) => (name === settings.presets.use ? `${name} (active)` : name)))],
 				["Remote hosts", listOr(settings.fleet.hosts.map((host) => host.id))],
 			];
 		},

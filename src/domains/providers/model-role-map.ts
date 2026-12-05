@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { PancodeSettings } from "../../core/config.js";
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
+import { type PancodeSettings, settingsValuesEqual } from "../../core/config.js";
+import type { PresetBody, PresetSettings, PresetSlot } from "../../core/presets.js";
 import { formatControlValue } from "../../core/settings-controls.js";
-import type { ThinkingLevel } from "./types/capability-flags.js";
+import { isRecord } from "../../core/type-guards.js";
 
 /** Date the shipped vendor subscription tables below were verified against public vendor documentation. */
 export const SUBSCRIPTION_MODEL_INDEX_DATE = "2026-12-02";
@@ -506,10 +507,8 @@ export interface PanCodeRoleDefinition {
 	readonly desiredClass: ModelClass;
 	/** Chat, memory, and compaction require an orchestrator-eligible HTTP runtime. */
 	readonly requiresChatRuntime: boolean;
-	/** Key under `fleet.profiles` populated for this role, when applicable. */
-	readonly fleetProfileKey?: string;
-	/** Built-in PanCode agent ids bound to `fleetProfileKey` under `fleet.agentProfiles`. */
-	readonly agentIds: ReadonlyArray<string>;
+	/** The preset slot onboarding writes this role's route to. */
+	readonly slot: PresetSlot;
 }
 
 function roleDef(
@@ -517,39 +516,20 @@ function roleDef(
 	label: string,
 	desiredClass: ModelClass,
 	requiresChatRuntime: boolean,
-	fleetProfileKey?: string,
-	agentIds: ReadonlyArray<string> = [],
+	slot: PresetSlot,
 ): PanCodeRoleDefinition {
-	return { id, label, desiredClass, requiresChatRuntime, ...(fleetProfileKey ? { fleetProfileKey } : {}), agentIds };
+	return { id, label, desiredClass, requiresChatRuntime, slot };
 }
 
-/** Role mapping across PanCode's chat loop, side surfaces, and all 16 built-in agents. */
+/** Role mapping across PanCode's chat loop, side surfaces, and the built-in agents (their slots are `AGENT_SLOTS`). */
 export const PANCODE_ROLE_DEFINITIONS: ReadonlyArray<PanCodeRoleDefinition> = [
-	roleDef("panos-chat", "Panos main chat", "opus-class", true),
-	roleDef("critical-verdicts", "Critical safety and release verdicts", "opus-class", false, "critical", [
-		"oracle",
-		"debugger",
-	]),
-	roleDef(
-		"harness-mechanics",
-		"Shadow agents, context bootstrap, and harness mechanics",
-		"haiku-class",
-		false,
-		"harness",
-		["scout", "provenance", "researcher", "world-knowledge", "context-bootstrap", "wiki-repair"],
-	),
-	roleDef("memory", "Proactive memory", "haiku-class", true),
-	roleDef("portable-compaction", "Portable compaction", "haiku-class", true),
-	roleDef("workers", "Verifiers, testers, reviewers, and token-heavy workers", "sonnet-class", false, "worker", [
-		"verifier",
-		"tester",
-		"reviewer",
-		"coder",
-		"documenter",
-		"wiki-writer",
-		"git-master",
-	]),
-	roleDef("architect", "Architect and serious work", "fable-class", false, "architect", ["architect"]),
+	roleDef("panos-chat", "Panos main chat", "opus-class", true, "chat"),
+	roleDef("critical-verdicts", "Critical safety and release verdicts", "opus-class", false, "critical"),
+	roleDef("harness-mechanics", "Shadow agents, context bootstrap, and harness mechanics", "haiku-class", false, "harness"),
+	roleDef("memory", "Proactive memory", "haiku-class", true, "memory"),
+	roleDef("portable-compaction", "Portable compaction", "haiku-class", true, "compaction"),
+	roleDef("workers", "Verifiers, testers, reviewers, and token-heavy workers", "sonnet-class", false, "workers"),
+	roleDef("architect", "Architect and serious work", "fable-class", false, "architect"),
 ];
 
 /**
@@ -680,21 +660,8 @@ function selectInFamily(
 	return null;
 }
 
-/** The one role a fleet-workers vendor serves, and the agents of its group whose recipes edit the workspace. */
+/** The one role a fleet-workers vendor serves. */
 const FLEET_WORKERS_ROLE: PanCodeRoleId = "workers";
-const FLEET_WORKERS_AGENT_IDS: ReadonlySet<string> = new Set([
-	"tester",
-	"coder",
-	"documenter",
-	"wiki-writer",
-	"git-master",
-]);
-
-/** The agents a role binds on a vendor's connection: all of the group, or only the served ones on a fleet-workers vendor. */
-export function roleAgentIdsFor(role: PanCodeRoleDefinition, vendor: SubscriptionVendor): ReadonlyArray<string> {
-	if (SUBSCRIPTION_MODEL_INDEX[vendor].eligibility !== "fleet-workers") return role.agentIds;
-	return role.id === FLEET_WORKERS_ROLE ? role.agentIds.filter((id) => FLEET_WORKERS_AGENT_IDS.has(id)) : [];
-}
 
 /** Why a connection cannot serve a role, or null when it can. */
 function roleBlockedReason(conn: PreparedConnection, role: PanCodeRoleDefinition): string | null {
@@ -850,20 +817,10 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 	return { ...base, roles };
 }
 
-/** Existing settings leaves only; this module never introduces new settings keys. */
-export type RoleMapSettingsLeafPath =
-	| "chat.connection"
-	| "chat.model"
-	| "fleet.default.connection"
-	| "fleet.default.model"
-	| "fleet.profiles"
-	| "fleet.agentProfiles"
-	| "context.memory.connection"
-	| "context.memory.model"
-	| "context.compaction.provider"
-	| "context.compaction.model";
+/** Onboarding writes one leaf: the whole `presets` map, with the new preset named in `use`. */
+type RoleMapSettingsLeafPath = "presets";
 
-type RoleMapSettingsSnapshot = Pick<PancodeSettings, "chat" | "fleet" | "context">;
+type RoleMapSettingsSnapshot = Pick<PancodeSettings, "presets">;
 
 export interface SettingsLeafChange {
 	readonly path: RoleMapSettingsLeafPath;
@@ -882,25 +839,13 @@ interface CrossSubscriptionDiffProposal {
 }
 
 interface RoleMapSettingsDiff {
-	/** Ordered leaf edits safe for step-by-step approval and apply (connections before models, profiles before agentProfiles). */
+	/** The preset edit, safe for one approval and apply. */
 	readonly changes: ReadonlyArray<SettingsLeafChange>;
 	/** Unapproved cross-subscription proposals kept out of `changes` so no cross-account route applies silently. */
 	readonly proposals: ReadonlyArray<CrossSubscriptionDiffProposal>;
 	/** Roles that remained unassigned with no eligible route. */
 	readonly unassigned: ReadonlyArray<{ readonly role: PanCodeRoleId; readonly reason: string }>;
-	/** Partial patch covering only the six existing leaves touched by `changes`. */
-	readonly patch: {
-		chat?: { connection: string; model: string };
-		fleet?: {
-			default?: { connection: string; model: string };
-			profiles?: PancodeSettings["fleet"]["profiles"];
-			agentProfiles?: PancodeSettings["fleet"]["agentProfiles"];
-		};
-		context?: {
-			memory?: { connection: string; model: string };
-			compaction?: { provider?: "off"; model: string };
-		};
-	};
+	readonly patch: { presets?: PresetSettings };
 }
 
 interface BuildRoleMapDiffOptions {
@@ -908,146 +853,46 @@ interface BuildRoleMapDiffOptions {
 	acceptedProposals?: ReadonlyArray<PanCodeRoleId>;
 }
 
-function makeChange(path: RoleMapSettingsLeafPath, before: unknown, after: unknown, value: string): SettingsLeafChange {
-	return {
-		path,
-		value,
-		before,
-		after,
-		preview: `${path}: ${formatControlValue(before)} -> ${formatControlValue(after)}`,
-	};
-}
-
-type ConnectionModelPrefix = "chat" | "fleet.default" | "context.memory";
-
-function emitRouteChanges(
-	changes: SettingsLeafChange[],
-	prefix: ConnectionModelPrefix,
-	current: { connection: string | null; model: string | null },
-	route: { connectionId: string; modelId: string } | undefined,
-): { connection: string; model: string } | undefined {
-	if (!route) return undefined;
-	const connectionChanged = current.connection !== route.connectionId;
-	// Changing a route's connection clears its saved model in applyControlValue, so re-emit model whenever connection moves.
-	if (connectionChanged) {
-		changes.push(makeChange(`${prefix}.connection`, current.connection, route.connectionId, route.connectionId));
-	}
-	if (connectionChanged || current.model !== route.modelId) {
-		changes.push(makeChange(`${prefix}.model`, current.model, route.modelId, route.modelId));
-		return { connection: route.connectionId, model: route.modelId };
-	}
-	return undefined;
-}
-
 type RoleRoute = Pick<AssignedRoleRoute, "connectionId" | "modelId" | "vendor">;
 
-function servesFleetWorkersOnly(route: RoleRoute | undefined): boolean {
-	return route !== undefined && SUBSCRIPTION_MODEL_INDEX[route.vendor].eligibility === "fleet-workers";
+/** True for a vendor that runs its own agent and serves only workspace-edit workers (Antigravity). */
+export function servesFleetWorkersOnly(vendor: SubscriptionVendor): boolean {
+	return SUBSCRIPTION_MODEL_INDEX[vendor].eligibility === "fleet-workers";
 }
 
+/** The preset named for the primary seat, its slots replaced by the routes and every other slot and pin kept. */
 function buildChangesForRoutes(
+	presetName: string,
 	routes: Readonly<Partial<Record<PanCodeRoleId, RoleRoute>>>,
 	current: RoleMapSettingsSnapshot,
 ): { changes: SettingsLeafChange[]; patch: RoleMapSettingsDiff["patch"] } {
-	const changes: SettingsLeafChange[] = [];
-	const patch: RoleMapSettingsDiff["patch"] = {};
-
-	const chatPatch = emitRouteChanges(changes, "chat", current.chat, routes["panos-chat"]);
-	if (chatPatch) patch.chat = chatPatch;
-
-	// A fleet-workers route binds only the agents it serves; as the fleet default it would take every unbound agent.
-	const defaultRoute = servesFleetWorkersOnly(routes.workers) ? undefined : routes.workers;
-	const defaultPatch = emitRouteChanges(changes, "fleet.default", current.fleet.default, defaultRoute);
-	if (defaultPatch) patch.fleet = { default: defaultPatch };
-
-	const nextProfiles: PancodeSettings["fleet"]["profiles"] = structuredClone(current.fleet.profiles);
-	const nextAgentProfiles: PancodeSettings["fleet"]["agentProfiles"] = { ...current.fleet.agentProfiles };
-	let profilesChanged = false;
-	let agentsChanged = false;
+	const existing = current.presets[presetName];
+	const preset: PresetBody = isRecord(existing) ? structuredClone(existing as PresetBody) : {};
 	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
-		if (!roleDef.fleetProfileKey) continue;
 		const route = routes[roleDef.id];
-		if (!route) continue;
-		// Its own profile, so the agents of the group it does not serve keep the shared group profile.
-		const profileKey = servesFleetWorkersOnly(route) ? route.connectionId : roleDef.fleetProfileKey;
-		const existing = nextProfiles[profileKey];
-		const thinkingLevel: ThinkingLevel = existing?.thinkingLevel ?? "off";
-		if (
-			existing?.connection !== route.connectionId ||
-			existing?.model !== route.modelId ||
-			existing?.thinkingLevel !== thinkingLevel
-		) {
-			nextProfiles[profileKey] = {
-				connection: route.connectionId,
-				model: route.modelId,
-				thinkingLevel,
-				...(existing?.host !== undefined ? { host: existing.host } : {}),
-			};
-			profilesChanged = true;
-		}
-		for (const agentId of roleAgentIdsFor(roleDef, route.vendor)) {
-			if (nextAgentProfiles[agentId] !== profileKey) {
-				nextAgentProfiles[agentId] = profileKey;
-				agentsChanged = true;
-			}
-		}
+		if (route) preset[roleDef.slot] = `${route.connectionId}/${route.modelId}`;
 	}
-	// Profiles always precede agentProfiles because applyControlValue rejects bindings to missing profiles.
-	if (profilesChanged) {
-		changes.push(makeChange("fleet.profiles", current.fleet.profiles, nextProfiles, JSON.stringify(nextProfiles)));
-		patch.fleet = { ...patch.fleet, profiles: nextProfiles };
-	}
-	if (agentsChanged) {
-		changes.push(
-			makeChange("fleet.agentProfiles", current.fleet.agentProfiles, nextAgentProfiles, JSON.stringify(nextAgentProfiles)),
-		);
-		patch.fleet = { ...patch.fleet, agentProfiles: nextAgentProfiles };
-	}
-
-	const memoryPatch = emitRouteChanges(changes, "context.memory", current.context.memory, routes.memory);
-	if (memoryPatch) patch.context = { memory: memoryPatch };
-
-	const compactionRoute = routes["portable-compaction"];
-	if (compactionRoute) {
-		const modelRef = `${compactionRoute.connectionId}/${compactionRoute.modelId}`;
-		const providerChanged = current.context.compaction.provider === "native";
-		const modelChanged = current.context.compaction.model !== modelRef;
-		if (providerChanged) {
-			changes.push(makeChange("context.compaction.provider", current.context.compaction.provider, "off", "off"));
-		}
-		if (modelChanged) {
-			changes.push(makeChange("context.compaction.model", current.context.compaction.model, modelRef, modelRef));
-		}
-		if (providerChanged || modelChanged) {
-			patch.context = {
-				...patch.context,
-				compaction: { ...(providerChanged ? { provider: "off" as const } : {}), model: modelRef },
-			};
-		}
-	}
-
-	return { changes, patch };
-}
-
-function applyPatchToSnapshot(
-	current: RoleMapSettingsSnapshot,
-	patch: RoleMapSettingsDiff["patch"],
-): RoleMapSettingsSnapshot {
-	const next = structuredClone(current);
-	if (patch.chat) Object.assign(next.chat, patch.chat);
-	if (patch.fleet?.default) Object.assign(next.fleet.default, patch.fleet.default);
-	if (patch.fleet?.profiles) next.fleet.profiles = structuredClone(patch.fleet.profiles);
-	if (patch.fleet?.agentProfiles) next.fleet.agentProfiles = { ...patch.fleet.agentProfiles };
-	if (patch.context?.memory) Object.assign(next.context.memory, patch.context.memory);
-	if (patch.context?.compaction) Object.assign(next.context.compaction, patch.context.compaction);
-	return next;
+	const next: PresetSettings = { ...structuredClone(current.presets), [presetName]: preset, use: presetName };
+	if (settingsValuesEqual(next, current.presets)) return { changes: [], patch: {} };
+	return {
+		changes: [
+			{
+				path: "presets",
+				value: JSON.stringify(next),
+				before: current.presets,
+				after: next,
+				preview: `presets: ${formatControlValue(current.presets)} -> ${formatControlValue(next)}`,
+			},
+		],
+		patch: { presets: next },
+	};
 }
 
 /**
- * Convert a resolved subscription role map into ordered edits against PanCode's existing settings
- * leaves (`chat`, `fleet.default`, `fleet.profiles`, `fleet.agentProfiles`, `context.memory`, and
- * `context.compaction`). Unaccepted cross-subscription proposals are returned separately so they
- * can be presented for explicit operator approval without ever creating a silent cross-account route.
+ * Convert a resolved subscription role map into one edit of `presets`: a preset named for the primary connection,
+ * made active. Unaccepted cross-subscription proposals are returned separately so they can be presented for explicit
+ * operator approval without ever creating a silent cross-account route. A fleet-workers route (Antigravity) is left
+ * unassigned: it serves only the workspace-edit agents of its group, which the operator pins by hand.
  */
 export function buildRoleMapSettingsDiff(
 	plan: SubscriptionRoleMap,
@@ -1061,7 +906,13 @@ export function buildRoleMapSettingsDiff(
 
 	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
 		const assignment = plan.roles[roleDef.id];
-		if (assignment.assigned !== null) {
+		const route = assignment.assigned ?? (assignment.resolution === "cross-subscription-proposal" ? assignment.proposal : null);
+		if (route !== null && servesFleetWorkersOnly(route.vendor)) {
+			unassigned.push({
+				role: roleDef.id,
+				reason: `${route.connectionId} serves only workspace-edit agents; set a slot to it by hand and pin those agents to it with the preset's agents map`,
+			});
+		} else if (assignment.assigned !== null) {
 			activeRoutes[roleDef.id] = assignment.assigned;
 		} else if (assignment.resolution === "cross-subscription-proposal") {
 			if (accepted.has(assignment.role)) activeRoutes[roleDef.id] = assignment.proposal;
@@ -1071,12 +922,13 @@ export function buildRoleMapSettingsDiff(
 		}
 	}
 
-	const { changes, patch } = buildChangesForRoutes(activeRoutes, currentSettings);
-	const afterActive = changes.length > 0 ? applyPatchToSnapshot(currentSettings, patch) : currentSettings;
+	const presetName = plan.primaryConnectionId;
+	const { changes, patch } = buildChangesForRoutes(presetName, activeRoutes, currentSettings);
+	const afterActive = patch.presets ? { presets: patch.presets } : currentSettings;
 	const proposals: CrossSubscriptionDiffProposal[] = pendingProposals.map(({ role, proposal }) => ({
 		role,
 		proposal,
-		changes: buildChangesForRoutes({ [role]: proposal }, afterActive).changes,
+		changes: buildChangesForRoutes(presetName, { [role]: proposal }, afterActive).changes,
 	}));
 	return { changes, proposals, unassigned, patch };
 }
