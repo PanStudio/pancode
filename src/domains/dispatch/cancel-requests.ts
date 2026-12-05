@@ -37,22 +37,29 @@ function requestPath(runId: string): string {
 	return join(pancodeStateDir(), "cancel-requests", `${runId}.json`);
 }
 
-export function writeRunCancelRequest(runId: string, reason: string | null): RunCancelRequest {
-	const request: RunCancelRequest = {
-		version: 1,
-		runId,
-		requestedAt: new Date().toISOString(),
-		requestedByPid: process.pid,
-		reason: reason === null ? null : reason.slice(0, MAX_REASON_CHARS),
-	};
-	safeResourceWrite(requestPath(runId), `${JSON.stringify(request, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-	return request;
-}
-
 interface CancelRequestFields {
 	requestedAt: string;
 	requestedByPid: number;
 	reason: string | null;
+}
+
+function writeCancelRequestFile<T extends { version: 1 }>(
+	path: string,
+	header: T,
+	reason: string | null,
+): T & CancelRequestFields {
+	const request: T & CancelRequestFields = {
+		...header,
+		requestedAt: new Date().toISOString(),
+		requestedByPid: process.pid,
+		reason: reason === null ? null : reason.slice(0, MAX_REASON_CHARS),
+	};
+	safeResourceWrite(path, `${JSON.stringify(request, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+	return request;
+}
+
+export function writeRunCancelRequest(runId: string, reason: string | null): RunCancelRequest {
+	return writeCancelRequestFile(requestPath(runId), { version: 1, runId }, reason);
 }
 
 function readCancelRequestFile<T extends CancelRequestFields>(path: string, fallback: T): T | null {
@@ -117,15 +124,7 @@ function rootRequestPath(rootId: string): string {
 export function writeRootCancelRequest(rootId: string, reason: string | null): RootCancelRequest {
 	const existing = readRootCancelRequest(rootId);
 	if (existing !== null) return existing;
-	const request: RootCancelRequest = {
-		version: 1,
-		rootId,
-		requestedAt: new Date().toISOString(),
-		requestedByPid: process.pid,
-		reason: reason === null ? null : reason.slice(0, MAX_REASON_CHARS),
-	};
-	safeResourceWrite(rootRequestPath(rootId), `${JSON.stringify(request, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-	return request;
+	return writeCancelRequestFile(rootRequestPath(rootId), { version: 1, rootId }, reason);
 }
 
 /** The pending request for `rootId`, left in place. A malformed file still counts, as a run's does. */
