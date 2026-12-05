@@ -55,11 +55,6 @@ yazi (https://yazi-rs.github.io, https://github.com/sxyazi/yazi)
   Licensed under the MIT License.
   Used as the terminal file manager behind the file-picker pane.
 
-croc (https://schollz.com/software/croc6, https://github.com/schollz/croc)
-  Copyright Zack Scholl and the croc authors.
-  Licensed under the MIT License.
-  Used as the relay file-transfer backend for machine-to-machine transfers.
-
 --------------------------------------------------------------------
 Scientific-data readers fetched on first use
 
