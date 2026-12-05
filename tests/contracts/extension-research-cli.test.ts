@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { type ResearchHost, runResearchCli } from "./cli.ts";
+import { type ResearchHost, runResearchCli } from "../../hub/packs/extensions/research/runtime/cli.ts";
 
 function fakeHost(overrides: Partial<ResearchHost> = {}): {
 	host: () => ResearchHost;

@@ -1,4 +1,6 @@
-import type { ArenaChoice, ArenaMatch, ArenaVote } from "./types.ts";
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { ArenaChoice, ArenaMatch, ArenaVote } from "../../hub/packs/extensions/arena/runtime/types.ts";
 
 /** Shared fixtures for the pack's tests. */
 export const sum = (measured: number, unknownCount = 0) => ({

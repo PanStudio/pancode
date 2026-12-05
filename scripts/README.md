@@ -87,7 +87,7 @@ Catalogs and pins:
 
 - `pin-hub.ts`: `pnpm run hub:pin` and `hub:check`; builds the plugin servers, runs the skill pin and writes `hub/index.yaml`.
 - `pin-hub-remote.ts`: index rows for first-party and community packs.
-- `pin-skills.ts`: `pnpm run hub:skill:pin` and `hub:skill:check`; writes `hub/packs/skills/registry.yaml` and `skill-marketplace.json`.
+- `pin-skills.ts`: `pnpm run hub:skill:pin` and `hub:skill:check`; writes `hub/packs/skills/registry.yaml`.
 - `generate-hub-marketplace.ts`: writes `.claude-plugin/marketplace.json` from the pinned packs.
 - `hub-review.ts`: `pnpm run hub:review`.
 - `hub-root.mjs`: hub index root key tool, run by the maintainer on an offline machine.

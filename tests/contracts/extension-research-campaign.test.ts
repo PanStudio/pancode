@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
-import { foldAgentRunFrames, hypothesisFromSummary } from "./agent.ts";
-import { budgetStop, costFromPricing } from "./budget.ts";
-import { describeGrade } from "./format.ts";
-import { inScope } from "./glob.ts";
-import { aaIsNoisy, aaLabel, grade } from "./grader.ts";
-import { researchElapsedMs } from "./resume.ts";
-import { parseJournal } from "./store.ts";
+import { foldAgentRunFrames, hypothesisFromSummary } from "../../hub/packs/extensions/research/runtime/agent.ts";
+import { budgetStop, costFromPricing } from "../../hub/packs/extensions/research/runtime/budget.ts";
+import { describeGrade } from "../../hub/packs/extensions/research/runtime/format.ts";
+import { inScope } from "../../hub/packs/extensions/research/runtime/glob.ts";
+import { aaIsNoisy, aaLabel, grade } from "../../hub/packs/extensions/research/runtime/grader.ts";
+import { researchElapsedMs } from "../../hub/packs/extensions/research/runtime/resume.ts";
+import { parseJournal } from "../../hub/packs/extensions/research/runtime/store.ts";
 
 const base = { direction: "min" as const, minImprovement: 0.05, seed: 7, resamples: 2000 };
 
@@ -163,8 +163,10 @@ describe("research wall-deadline gate stop", () => {
 		const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
 		const { tmpdir } = await import("node:os");
 		const { join } = await import("node:path");
-		const { openResearchCampaign, runResearchCampaign } = await import("./loop.ts");
-		const { readJournal } = await import("./store.ts");
+		const { openResearchCampaign, runResearchCampaign } = await import(
+			"../../hub/packs/extensions/research/runtime/loop.ts"
+		);
+		const { readJournal } = await import("../../hub/packs/extensions/research/runtime/store.ts");
 
 		const dir = mkdtempSync(join(tmpdir(), "research-gate-deadline-"));
 		const wt = join(dir, "wt");

@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { parseRoster, RosterError, readRoster } from "./roster.ts";
+import { parseRoster, RosterError, readRoster } from "../../hub/packs/extensions/campaign/runtime/roster.ts";
 
 const yaml = async (text: string): Promise<unknown> => JSON.parse(text);
 

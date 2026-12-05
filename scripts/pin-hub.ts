@@ -143,15 +143,47 @@ for (const target of packages) {
 		);
 }
 
-// Validate all curated packages. The first pass learns every skill the catalog
-// ships, so the second can hold a routing clause to names that actually exist.
-const knownSkills = new Set(
-	packages.flatMap((target) =>
-		validateHubPack(target.directory)
-			.validation.resources.filter((resource) => resource.kind === "skill")
-			.map((resource) => resource.name),
-	),
-);
+// Collect every skill name the catalog ships in a lightweight scan so the
+// single validateHubPack pass below can hold routing clauses to real skill
+// names without validating every pack twice.
+function collectKnownSkills(targets: ReadonlyArray<PackageTarget>): Set<string> {
+	const names = new Set<string>();
+	const scanDir = (dir: string): void => {
+		const skillFile = path.join(dir, "SKILL.md");
+		if (existsSync(skillFile)) {
+			const raw = readFileSync(skillFile, "utf8");
+			const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+			let name = path.basename(dir);
+			if (fmMatch?.[1]) {
+				try {
+					const parsed = parse(fmMatch[1]) as { name?: unknown } | null;
+					if (parsed && typeof parsed.name === "string" && parsed.name.trim().length > 0) {
+						name = parsed.name.trim();
+					}
+				} catch {
+					// Full validation reports malformed frontmatter in the main pass.
+				}
+			}
+			names.add(name);
+			return;
+		}
+		for (const item of readdirSync(dir, { withFileTypes: true })) {
+			if (!item.isDirectory() || item.name.startsWith(".") || item.name === "node_modules") continue;
+			scanDir(path.join(dir, item.name));
+		}
+	};
+	for (const target of targets) {
+		if (existsSync(path.join(target.directory, "SKILL.md"))) {
+			scanDir(target.directory);
+			continue;
+		}
+		const skillsDir = path.join(target.directory, "skills");
+		if (existsSync(skillsDir)) scanDir(skillsDir);
+	}
+	return names;
+}
+
+const knownSkills = collectKnownSkills(packages);
 const validatedPackages: {
 	directory: string;
 	expectedKind: string;
@@ -309,9 +341,6 @@ if (!skillResult.ok) {
 			for (const line of skillResult.manifestDriftLines) {
 				process.stderr.write(`pin-skills:   ${line}\n`);
 			}
-		}
-		if (skillResult.indexDrift) {
-			process.stderr.write(`pin-skills: ${skillResult.indexPath} does not match the catalog\n`);
 		}
 		process.stderr.write("pin-skills: run `pnpm run hub:skill:pin` or `pnpm run hub:pin` and commit the result\n");
 	}

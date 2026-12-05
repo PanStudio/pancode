@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,8 +12,15 @@ import type {
 	ExtensionRuns,
 	ExtensionVerify,
 } from "pancode/sdk/extension";
-import { entryDirName, gradeEntry, readProbe, readRunEnd, runCampaign, statusOf } from "./runner.ts";
-import { type CampaignInput, emptyDigest } from "./types.ts";
+import {
+	entryDirName,
+	gradeEntry,
+	readProbe,
+	readRunEnd,
+	runCampaign,
+	statusOf,
+} from "../../hub/packs/extensions/campaign/runtime/runner.ts";
+import { type CampaignInput, emptyDigest } from "../../hub/packs/extensions/campaign/runtime/types.ts";
 
 const end = (overrides: Partial<ExtensionRunEnd> = {}): ExtensionRunEnd => ({
 	exitCode: 0,

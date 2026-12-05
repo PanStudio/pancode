@@ -1,13 +1,21 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { ArenaVoteError, listMatches, readVote, recordVote, writeMatch } from "./store.ts";
-import { match, vote } from "./test-fixtures.ts";
-import type { ArenaMatch } from "./types.ts";
-import { ArenaRevealRefused, arenaMatchView, fitArenaView } from "./view.ts";
+import {
+	ArenaVoteError,
+	listMatches,
+	readVote,
+	recordVote,
+	writeMatch,
+} from "../../hub/packs/extensions/arena/runtime/store.ts";
+import type { ArenaMatch } from "../../hub/packs/extensions/arena/runtime/types.ts";
+import { ArenaRevealRefused, arenaMatchView, fitArenaView } from "../../hub/packs/extensions/arena/runtime/view.ts";
+import { match, vote } from "../harness/arena-extension-fixtures.js";
 
 const scratch = (): string => join(mkdtempSync(join(tmpdir(), "arena-")), "arena");
 const pair: Array<[string, string]> = [
@@ -102,7 +110,7 @@ describe("arena vote lock", () => {
 		writeFileSync(
 			script,
 			`import { existsSync } from "node:fs";
-const { recordVote } = await import(${JSON.stringify(join(import.meta.dirname, "store.ts"))});
+const { recordVote } = await import(${JSON.stringify(join(import.meta.dirname, "../../hub/packs/extensions/arena/runtime/store.ts"))});
 while (!existsSync(${JSON.stringify(go)})) await new Promise((r) => setTimeout(r, 5));
 try { await recordVote(${JSON.stringify(root)}, ${JSON.stringify(id)}, { choice: process.argv[2], note: null, replace: false }); console.log("ok"); }
 catch (error) { console.log("refused " + error.message); }

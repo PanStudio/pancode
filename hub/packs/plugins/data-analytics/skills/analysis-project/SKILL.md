@@ -31,15 +31,16 @@ continuing, and never overwrite `pyproject.toml`, `uv.lock`, `.python-version`, 
 
 ## 2. Copy the assets
 
-Copy every file under `<base_dir>/assets/` into `<folder>/`, keeping relative paths (`pyproject.toml`, `uv.lock`,
-`.python-version`, `PANCODE.md`, `data/README.md`) with bytes unchanged so the lock pins hold. Create `out/` for
+Copy every file under `<base_dir>/assets/` into `<folder>/`, keeping relative paths (`pyproject.toml`,
+`.python-version`, `PANCODE.md`, `data/README.md`) with bytes unchanged so the project pin holds. Create `out/` for
 generated files and list what you wrote.
 
 ## 3. Sync only with the user's go
 
-`uv sync` installs the pinned Python and locked packages into `.venv` (needs the network and `uv` on `PATH`). Ask
-first. With the user's go, run `uv sync --frozen` (add `--extra export` for static Plotly PNGs) and report the result;
-without it, note that the first `uv run` does the same. Install nothing else yourself (section 4 lists platform fixes).
+`uv sync` installs the pinned Python, generates `uv.lock` on first sync, and populates `.venv` (needs the network and
+`uv` on `PATH`). Ask first. With the user's go, run `uv sync` on a new project (`uv sync --frozen` once `uv.lock`
+exists; add `--extra export` for static Plotly PNGs) and report the result; without it, note that the first `uv run`
+does the same. Install nothing else yourself (section 4 lists platform fixes).
 
 ## 4. Check this workspace
 
@@ -55,7 +56,7 @@ Jupyter, `uvx` and pypi.org, exiting 1 on any `FAIL`; the `charts` skill's `plot
 Kaleido and Chrome for PNG export. If `uv --version` fails, point the user to https://docs.astral.sh/uv/. Relay fixes
 without running them unless approved. pypi.org is needed only for the first sync and first MCP launch: the pack
 declares PanCode's `pypi` egress preset, which a user-scope install asks to add, or the user can run
-`uv sync --frozen` in their own terminal.
+`uv sync` in their own terminal.
 
 ## 5. Propose settings, never write them
 

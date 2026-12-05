@@ -84,7 +84,7 @@ problem.
 | `profile.yaml` | Operator profile, overridden field by field by the project `.pancode/profile.yaml` |
 | `agents/`, `skills/`, `prompts/`, `playbooks/`, `extensions/`, `runtimes/` | User-tier resources of each kind |
 | `plugins/` | Hub plugin pack state (`state.json`) and one directory per installed pack |
-| `hub.yaml`, `skill-marketplace.json`, `skill-promotion-declines.json` | The user hub catalog, the user skill index that overrides the shipped one in `hub/packs/skills/`, and declined skill promotions |
+| `hub.yaml`, `skill-marketplace.json`, `skill-promotion-declines.json` | The user hub catalog, an optional user skill index overriding `hub/index.yaml`, and declined skill promotions |
 | `mcp.yaml`, `mcp-trust.json` | User MCP servers and the trust records for project-declared servers |
 | `hooks.yaml` | User middleware hooks, trusted as the operator's own and loaded ahead of project hooks |
 | `PANCODE.md` | User handbook, loaded ahead of project handbooks in every session; `interop adopt` writes marked sections into it |

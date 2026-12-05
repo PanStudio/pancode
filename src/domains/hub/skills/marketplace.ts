@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 import { resolvePackageRoot } from "../../../core/package-root.js";
 import {
 	approveOperatorProjectInstall,
@@ -83,7 +84,7 @@ function packageCatalogDir(): string | null {
 
 function packageIndexPath(): string | null {
 	try {
-		return path.join(resolvePackageRoot(), "hub", "packs", "skills", "skill-marketplace.json");
+		return path.join(resolvePackageRoot(), "hub", "index.yaml");
 	} catch {
 		return null;
 	}
@@ -138,15 +139,32 @@ function indexAudit(value: unknown): MarketplaceSkill["audit"] {
 
 function parseMarketplaceIndex(indexPath: string, diagnostics: string[] = []): MarketplaceSkill[] {
 	try {
-		const parsed = JSON.parse(readFileSync(indexPath, "utf8")) as unknown;
+		const rawText = readFileSync(indexPath, "utf8");
+		const parsed = (
+			indexPath.endsWith(".yaml") || indexPath.endsWith(".yml") ? parseYaml(rawText) : JSON.parse(rawText)
+		) as unknown;
+		const isHubIndex =
+			parsed !== null &&
+			typeof parsed === "object" &&
+			!Array.isArray(parsed) &&
+			Array.isArray((parsed as { entries?: unknown }).entries);
 		const rawSkills = Array.isArray(parsed)
 			? parsed
-			: parsed && typeof parsed === "object" && Array.isArray((parsed as { skills?: unknown }).skills)
-				? (parsed as { skills: unknown[] }).skills
-				: [];
+			: isHubIndex
+				? (parsed as { entries: unknown[] }).entries.filter(
+						(entry) =>
+							entry !== null &&
+							typeof entry === "object" &&
+							!Array.isArray(entry) &&
+							(entry as { kind?: unknown }).kind === "skill",
+					)
+				: parsed && typeof parsed === "object" && Array.isArray((parsed as { skills?: unknown }).skills)
+					? (parsed as { skills: unknown[] }).skills
+					: [];
+		const indexBaseDir = path.dirname(indexPath);
 		return rawSkills.filter(isIndexSkill).flatMap((skill): MarketplaceSkill[] => {
 			const record = skill as unknown as Record<string, unknown>;
-			// Version, audit and category are published by `pnpm run hub:skill:pin`.
+			// Version, audit and category are published by `pnpm run hub:pin`.
 			// They are advisory display metadata; an index entry stays installable
 			// without them, which is why only name/description/sourceUrl gate.
 			const version = optionalString(record.version);
@@ -168,12 +186,17 @@ function parseMarketplaceIndex(indexPath: string, diagnostics: string[] = []): M
 			const requires = Array.isArray(record.requires)
 				? record.requires.filter((entry): entry is HubRequirementRef => typeof entry === "string")
 				: undefined;
+			const rawSourceUrl = skill.sourceUrl.trim();
+			const resolvedSourceUrl =
+				isHubIndex && !/^(?:[a-z][a-z0-9+.-]*:\/\/|git@)/i.test(rawSourceUrl) && !path.isAbsolute(rawSourceUrl)
+					? path.resolve(indexBaseDir, rawSourceUrl)
+					: rawSourceUrl;
 			return [
 				{
 					kind: "skill" as const,
 					name: skill.name.trim(),
 					description: skill.description.trim(),
-					sourceUrl: skill.sourceUrl.trim(),
+					sourceUrl: resolvedSourceUrl,
 					...(version ? { version } : {}),
 					...(audit ? { audit } : {}),
 					...(category ? { category } : {}),

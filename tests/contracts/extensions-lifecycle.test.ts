@@ -733,19 +733,18 @@ function packagesWithTests(parent: string): string[] {
 		);
 }
 
-test("the hub extension packs, examples and scaffold templates pass their own tests", {
+test("the example extensions and scaffold templates pass their own tests", {
 	concurrency: true,
 }, async (t) => {
 	const env = await isolatePancodeEnvForTest(t, "pancode-extension-package-tests-");
 	const root = resolvePackageRoot();
 	const packages = [
-		...packagesWithTests(path.join(root, "hub/packs/extensions")),
 		...packagesWithTests(path.join(root, "examples/extensions")),
 		...readdirSync(path.join(root, "src/domains/extensions/authoring/templates")).map((template) =>
 			scaffoldExtension(`template-${template}`, { template, dir: path.join(env.dir, template), workspace: env.dir }),
 		),
 	];
-	ok(packages.length >= 8, packages.join(", "));
+	ok(packages.length >= 7, packages.join(", "));
 	await Promise.all(
 		packages.map((dir) =>
 			t.test(

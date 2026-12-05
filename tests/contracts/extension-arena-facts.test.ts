@@ -1,9 +1,11 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { blindOrder } from "./blind.ts";
-import { contenderWrites, readArenaStream } from "./facts.ts";
-import { computeStandings } from "./standings.ts";
-import { match, sum, vote } from "./test-fixtures.ts";
+import { blindOrder } from "../../hub/packs/extensions/arena/runtime/blind.ts";
+import { contenderWrites, readArenaStream } from "../../hub/packs/extensions/arena/runtime/facts.ts";
+import { computeStandings } from "../../hub/packs/extensions/arena/runtime/standings.ts";
+import { match, sum, vote } from "../harness/arena-extension-fixtures.js";
 
 function frames(...values: unknown[]): string {
 	return values.map((value) => JSON.stringify(value)).join("\n");

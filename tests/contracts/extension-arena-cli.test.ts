@@ -1,12 +1,14 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { strict as assert } from "node:assert";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { ExtensionContextV2 } from "pancode/sdk/extension";
-import { type ArenaHost, type ArenaRunRequest, runArenaCli } from "./cli.ts";
-import { arenaHost } from "./runner.ts";
-import { readMatch } from "./store.ts";
+import { type ArenaHost, type ArenaRunRequest, runArenaCli } from "../../hub/packs/extensions/arena/runtime/cli.ts";
+import { arenaHost } from "../../hub/packs/extensions/arena/runtime/runner.ts";
+import { readMatch } from "../../hub/packs/extensions/arena/runtime/store.ts";
 
 function fakeHost(overrides: Partial<ArenaHost> = {}): { host: () => ArenaHost; runs: ArenaRunRequest[] } {
 	const runs: ArenaRunRequest[] = [];

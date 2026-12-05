@@ -42,7 +42,6 @@
 		"src/domains/prompts/fragments/identity/pancode-worker.md",
 		"docs/README.md",
 		"damage-control-rules.yaml",
-		"hub/packs/skills/skill-marketplace.json",
 		"hub/packs/skills/registry.yaml",
 		"README.md",
 		"LICENSE",

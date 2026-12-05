@@ -6,13 +6,11 @@
  * install-lifecycle frontmatter still compare equal to their audited source).
  * Run with `pnpm run hub:skill:pin` after editing any hub/packs/skills/<name>/SKILL.md.
  *
- * The same run publishes `skill-marketplace.json` for skill authoring and
- * content review. Runtime package discovery and installation use the
- * shared `hub/index.yaml`; this is not a second installation authority.
+ * Runtime package discovery and installation use the shared `hub/index.yaml`.
  *
  * Modes:
- *   default          rewrite the manifest and the published index from the catalog
- *   --check          verify both files match the catalog; exit 1 on drift
+ *   default          rewrite the manifest from the catalog
+ *   --check          verify the manifest matches the catalog; exit 1 on drift
  *   --dir <path>     operate on a different catalog directory (tests)
  *
  * Malformed frontmatter is a hard failure in both modes: a skill file whose
@@ -49,11 +47,8 @@ interface PinSkillsResult {
 	entries: CatalogEntry[];
 	errors: string[];
 	manifestPath: string;
-	indexPath: string;
 	manifest: string;
-	index: string;
 	manifestDrift: boolean;
-	indexDrift: boolean;
 	manifestDriftLines: string[];
 }
 
@@ -306,62 +301,6 @@ function renderManifest(entries: ReadonlyArray<CatalogEntry>): string {
 	].join("\n");
 }
 
-/**
- * The published marketplace index: what a PanCode install outside this repo reads
- * when `PANCODE_SKILL_MARKETPLACE_INDEX` points at the file this catalog serves.
- *
- * `sourceUrl` is each skill's own `pancode.source-url`, so a bare-name install
- * resolves to the same GitHub tree the audit and the pinned hash describe.
- * No hashes here: drift is measured against registry.yaml, which is the file
- * the audit signs, and duplicating hashes into a second published artifact
- * only creates a way for the two to disagree.
- */
-function renderIndex(entries: ReadonlyArray<CatalogEntry>): string {
-	const skills = catalogOrder(entries).map((entry) => ({
-		name: entry.name,
-		description: entry.description,
-		...(entry.triggers ? { triggers: entry.triggers } : {}),
-		sourceUrl: entry.sourceUrl,
-		...(entry.version ? { version: entry.version } : {}),
-		audit: entry.audit,
-		...(entry.category ? { category: entry.category } : {}),
-	}));
-	return `${collapseShortArrays(JSON.stringify({ generatedBy: "pnpm run hub:skill:pin", skills }, null, "\t"))}\n`;
-}
-
-/** biome's configured line width, which decides whether a JSON array stays on one line. */
-const BIOME_FORMAT = (() => {
-	try {
-		const config = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../biome.json"), "utf8")) as {
-			formatter?: { lineWidth?: number; indentWidth?: number };
-		};
-		return { lineWidth: config.formatter?.lineWidth ?? 80, indentWidth: config.formatter?.indentWidth ?? 2 };
-	} catch {
-		return { lineWidth: 80, indentWidth: 2 };
-	}
-})();
-
-/**
- * Print string arrays that fit the line width on one line, the way biome
- * formats them, so `hub:skill:check` compares against exactly what `lint` accepts.
- * A tab counts as biome's configured indent width toward the line width.
- */
-function collapseShortArrays(json: string): string {
-	return json.replace(
-		/^(\t*)("[^"\n]*": )\[\n((?:\t+"[^"\n]*",?\n)+)\1\]/gm,
-		(whole, indent: string, key: string, body: string) => {
-			const items = body
-				.split("\n")
-				.map((line) => line.trim().replace(/,$/, ""))
-				.filter((line) => line.length > 0);
-			const inline = `${indent}${key}[${items.join(", ")}]`;
-			const width = inline.length - indent.length + indent.length * BIOME_FORMAT.indentWidth;
-			// The trailing comma or closing brace after the array shares the line.
-			return width + 1 <= BIOME_FORMAT.lineWidth ? inline : whole;
-		},
-	);
-}
-
 /** Human drift summary: which pins are missing, stale, or orphaned. */
 function describeDrift(current: string, expected: ReadonlyArray<PinEntry>): string[] {
 	const lines: string[] = [];
@@ -403,15 +342,12 @@ export function pinSkillsCatalog(options: PinSkillsOptions = {}): PinSkillsResul
 		? path.resolve(options.catalogDir)
 		: path.join(repoRoot, "hub", "packs", "skills");
 	const manifestPath = path.join(catalogDir, "registry.yaml");
-	const indexPath = path.join(catalogDir, "skill-marketplace.json");
 	const checkMode = options.check === true;
 
 	const { entries, errors } = collectEntries(catalogDir);
 	const manifest = renderManifest(entries);
-	const index = renderIndex(entries);
 
 	let manifestDrift = false;
-	let indexDrift = false;
 	let manifestDriftLines: string[] = [];
 	let ok = errors.length === 0;
 
@@ -421,30 +357,21 @@ export function pinSkillsCatalog(options: PinSkillsOptions = {}): PinSkillsResul
 			entries,
 			errors,
 			manifestPath,
-			indexPath,
 			manifest,
-			index,
 			manifestDrift: false,
-			indexDrift: false,
 			manifestDriftLines: [],
 		};
 	}
 
 	if (checkMode) {
 		const currentManifest = readOrNull(manifestPath);
-		const currentIndex = readOrNull(indexPath);
 		if (currentManifest !== manifest) {
 			manifestDrift = true;
 			ok = false;
 			manifestDriftLines = describeDrift(currentManifest ?? "", entries);
 		}
-		if (currentIndex !== index) {
-			indexDrift = true;
-			ok = false;
-		}
 	} else {
 		writeFileSync(manifestPath, manifest, "utf8");
-		writeFileSync(indexPath, index, "utf8");
 	}
 
 	return {
@@ -452,11 +379,8 @@ export function pinSkillsCatalog(options: PinSkillsOptions = {}): PinSkillsResul
 		entries,
 		errors,
 		manifestPath,
-		indexPath,
 		manifest,
-		index,
 		manifestDrift,
-		indexDrift,
 		manifestDriftLines,
 	};
 }
@@ -487,14 +411,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
 				process.stderr.write(`pin-skills:   ${line}\n`);
 			}
 		}
-		if (result.indexDrift) {
-			process.stderr.write(`pin-skills: ${result.indexPath} does not match the catalog\n`);
-		}
 		process.stderr.write("pin-skills: run `pnpm run hub:skill:pin` and commit the result\n");
 		process.exit(1);
 	}
 
-	process.stdout.write(
-		`pinned ${result.entries.length} skills -> ${result.manifestPath}\npublished index -> ${result.indexPath}\n`,
-	);
+	process.stdout.write(`pinned ${result.entries.length} skills -> ${result.manifestPath}\n`);
 }

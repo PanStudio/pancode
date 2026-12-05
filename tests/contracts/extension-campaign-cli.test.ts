@@ -1,11 +1,22 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { type CampaignHost, CampaignUsageError, HELP, runCampaignCli } from "./cli.ts";
-import { emptyContextFacts } from "./context-facts.ts";
-import { type CampaignInput, type CampaignResult, emptyDigest } from "./types.ts";
+import {
+	type CampaignHost,
+	CampaignUsageError,
+	HELP,
+	runCampaignCli,
+} from "../../hub/packs/extensions/campaign/runtime/cli.ts";
+import { emptyContextFacts } from "../../hub/packs/extensions/campaign/runtime/context-facts.ts";
+import {
+	type CampaignInput,
+	type CampaignResult,
+	emptyDigest,
+} from "../../hub/packs/extensions/campaign/runtime/types.ts";
 
 interface Setup {
 	root: string;

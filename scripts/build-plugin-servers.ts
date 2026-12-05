@@ -16,9 +16,7 @@
  * `pnpm run hub:pin`, before the packs are pinned; `pnpm run hub:check` builds
  * in memory and reports a committed file that differs.
  */
-import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -56,16 +54,48 @@ function pluginDirectories(root: string): string[] {
 		.sort();
 }
 
-/** Formats generated JSON the way `biome check` wants it, so the lint gate accepts the committed file. */
-export function biomeJson(root: string, file: string, value: unknown): string {
-	const biome = createRequire(path.join(root, "package.json")).resolve("@biomejs/biome/bin/biome");
-	const formatted = spawnSync(process.execPath, [biome, "format", `--stdin-file-path=${file}`], {
-		cwd: root,
-		input: `${JSON.stringify(value, null, "\t")}\n`,
-		encoding: "utf8",
-	});
-	if (formatted.status !== 0) throw new Error(`biome format ${file}: ${formatted.stderr.trim()}`);
-	return formatted.stdout;
+const BIOME_FORMAT_CACHE = new Map<string, { lineWidth: number; indentWidth: number }>();
+
+function biomeFormatSettings(root: string): { lineWidth: number; indentWidth: number } {
+	const cached = BIOME_FORMAT_CACHE.get(root);
+	if (cached) return cached;
+	let settings = { lineWidth: 120, indentWidth: 1 };
+	try {
+		const config = JSON.parse(readFileSync(path.join(root, "biome.json"), "utf8")) as {
+			formatter?: { lineWidth?: number; indentWidth?: number };
+		};
+		settings = {
+			lineWidth: config.formatter?.lineWidth ?? 120,
+			indentWidth: config.formatter?.indentWidth ?? 1,
+		};
+	} catch {
+		// Fall back to repository defaults when invoked outside a checkout.
+	}
+	BIOME_FORMAT_CACHE.set(root, settings);
+	return settings;
+}
+
+/**
+ * Formats generated JSON in-process the way `biome check` wants it (tab-indented,
+ * collapsing short string arrays onto one line within `lineWidth`), avoiding
+ * per-file Biome subprocess spawns during `hub:pin` and `hub:check`.
+ */
+export function biomeJson(root: string, _file: string, value: unknown): string {
+	const { lineWidth, indentWidth } = biomeFormatSettings(root);
+	const raw = JSON.stringify(value, null, "\t");
+	const formatted = raw.replace(
+		/^(\t*)("[^"\n]*": )\[\n((?:\t+"(?:\\.|[^"\\\n])*",?\n)+)\1\]/gm,
+		(whole, indent: string, key: string, body: string) => {
+			const items = body
+				.split("\n")
+				.map((line) => line.trim().replace(/,$/, ""))
+				.filter((line) => line.length > 0);
+			const inline = `${indent}${key}[${items.join(", ")}]`;
+			const width = inline.length - indent.length + indent.length * indentWidth;
+			return width + 1 <= lineWidth ? inline : whole;
+		},
+	);
+	return `${formatted}\n`;
 }
 
 /** The PanCode `mcp.json` that launches the built server. */
@@ -96,6 +126,7 @@ async function buildOne(root: string, directory: string): Promise<PluginServerBu
 		entryPoints: [path.join(directory, ENTRY)],
 		outfile: path.join(directory, PLUGIN_SERVER_FILE),
 		bundle: true,
+		minify: true,
 		platform: "node",
 		format: "esm",
 		target: "node22",
