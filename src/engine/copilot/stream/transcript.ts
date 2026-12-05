@@ -19,7 +19,6 @@ import type { ToolResultObject } from "@github/copilot-sdk";
 import { canonicalJsonStrict } from "../../../core/canonical-json.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { isNarrationSummary } from "../../../core/narration-summary.js";
-import { TOOL_RESULT_NOTES_SEPARATOR } from "../../../core/reminder-framing.js";
 import { isRecord } from "../../../core/type-guards.js";
 
 export function hash(text: string): string {
@@ -43,11 +42,6 @@ export const canonicalToolArgs = (v: unknown): string | null =>
 		: v !== null && typeof v === "object" && !Array.isArray(v) && isPlainJson(v)
 			? canonicalJsonStrict(v)
 			: null;
-
-export const stripProvenHostNotes = (text: string, notes?: ReadonlyArray<string>): string => {
-	const suffix = notes?.length ? `${TOOL_RESULT_NOTES_SEPARATOR}${notes.join("\n")}` : "";
-	return suffix && text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
-};
 
 export const leafDigest = (tuple: readonly unknown[]): string => sha256Hex(JSON.stringify(tuple));
 

@@ -73,11 +73,13 @@ import { engineMainStreamSimple, engineStreamSimple } from "../../src/engine/api
 import { registerPancodeApiProviders } from "../../src/engine/apis/index.js";
 import { normalizeContext } from "../../src/engine/context.js";
 import {
+	cloneCopilotSessionEventsForKeepalive,
 	copilotSessionFsConfig,
 	createCopilotSessionFs,
 	readCopilotConversationRecord,
 	removeCopilotSessionRecords,
 	removeCopilotSessionRecordsSync,
+	sweepCopilotConversationRecords,
 	writeCopilotConversationRecord,
 } from "../../src/engine/copilot/session-fs.js";
 import { sweepPersistedConversations } from "../../src/engine/copilot/stream/pool.js";
@@ -2317,6 +2319,9 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 			pancodeCopilotPinnedPrefix: pinnedPrefix,
 		} as SimpleStreamOptions).result();
 	const toolBlk = { type: "toolCall", id: "call_1", name: "read", arguments: args };
+	const hostNote = "[middleware:warning] check source";
+	const toolText = `file body\n\n${hostNote}`;
+	const asstText = `tool said ${toolText}`;
 	const rows = [
 		["t1", null, "user", { text: "please use tool" }],
 		["t2", "t1", "assistant", { text: "", content: [toolBlk], stopReason: "toolUse", ...route }],
@@ -2328,7 +2333,7 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 			{
 				toolCallId: "call_1",
 				toolName: "read",
-				result: { content: [{ type: "text", text: "file body" }] },
+				result: { content: [{ type: "text", text: toolText }], details: { hostNotes: [hostNote] } },
 				isError: false,
 			},
 		],
@@ -2337,8 +2342,8 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 			"t4",
 			"assistant",
 			{
-				text: "tool said file body",
-				content: [{ type: "text", text: "tool said file body" }],
+				text: asstText,
+				content: [{ type: "text", text: asstText }],
 				stopReason: "stop",
 				...route,
 			},
@@ -2376,7 +2381,7 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 		makeChild(),
 	]);
 	const ask = user("please use tool");
-	const res1 = toolResult("call_1", "file body");
+	const res1 = toolResult("call_1", toolText);
 	let call1: AssistantMessage;
 	let done1: AssistantMessage;
 	let termCall: AssistantMessage;
@@ -2425,6 +2430,7 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 			rbOn?: "a1" | "a2";
 			sysBlocks?: Array<{ content: string; isStatic?: boolean; cacheBreakpoint?: boolean }>;
 			abort?: boolean;
+			toolErrorOnly?: boolean;
 		} = {},
 	) => {
 		const logSid = o.sid ?? sid;
@@ -2456,14 +2462,19 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 		const tail = o.abort
 			? [ev("abort", { reason: "user_initiated" }), ev("assistant.turn_end", { turnId: "0" }), ev("session.shutdown", {})]
 			: [
-					ev("tool.execution_complete", { toolCallId: "call_1", success: true, result: { content: o.tool ?? "file body" } }),
+					ev(
+						"tool.execution_complete",
+						o.toolErrorOnly
+							? { toolCallId: "call_1", success: false, error: { message: o.tool ?? toolText } }
+							: { toolCallId: "call_1", success: true, result: { content: o.tool ?? toolText } },
+					),
 					ev("assistant.turn_end", { turnId: "0" }),
 					ev("assistant.turn_start", { turnId: "1" }),
 					ev("assistant.message", {
 						messageId: "a2",
 						turnId: "1",
 						providerId: "copilot",
-						content: o.asst ?? "tool said file body",
+						content: o.asst ?? asstText,
 						toolRequests: [],
 						...(rbOn === "a2" && rb ? { reasoningBlocks: rb } : {}),
 					}),
@@ -2514,11 +2525,15 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 	strictEqual(cloned[0]?.data?.sessionId, childSdk.sessionId);
 	strictEqual(cloned.find((e) => e.type === "external_tool.requested")?.data?.sessionId, childSdk.sessionId);
 
-	// 2. Table-driven same-shape rejection: assistant text, tool result, non-ISO transformedContent, altered reasoningBlocks,
-	// terminal abort without result bytes, shifted system block boundary, moved reasoningBlocks, or unbound ISO timestamp each reseed.
+	// 2. Table-driven same-shape rejection: assistant text, tool result, missing delivered host note despite details.hostNotes,
+	// error-only SDK event without result.content, non-ISO transformedContent, altered reasoningBlocks, terminal abort without
+	// result bytes, shifted system block boundary, moved reasoningBlocks, or unbound ISO timestamp each reseed.
+	const expectedToolFrame = `<tool_result id="call_1" name="read">\n${toolText}\n</tool_result>`;
 	for (const row of [
 		{ log: buildLog({ asst: "tool said TAMPERED" }) },
 		{ log: buildLog({ tool: "TAMPERED body" }) },
+		{ log: buildLog({ tool: "file body" }) },
+		{ log: buildLog({ toolErrorOnly: true }) },
 		{ log: buildLog({ tc: "<current_datetime>injected</current_datetime>\n\nplease use tool" }) },
 		{ log: buildLog({ rb: { provider: "anthropic-messages", blocks: [{ type: "thinking", thinking: "extra" }] } }) },
 		{ log: buildLog({ sid: termSdk.sessionId, abort: true }), terminal: true },
@@ -2540,7 +2555,7 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 		);
 		const reseeded = fake().sessions.at(-1);
 		ok(reseeded && reseeded.resumed !== true);
-		match(reseeded.prompts[0] ?? "", /conversation-history[\s\S]*file body/);
+		ok((reseeded.prompts[0] ?? "").includes(expectedToolFrame));
 		disposeCopilotConversations(targetKey);
 	}
 
@@ -2565,6 +2580,114 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 	ok(cloneId && !existsSync(join(sessionsRoot, cloneId)));
 	strictEqual(readCopilotConversationRecord(failKey, false), null);
 	strictEqual(readFileSync(parentEventsPath, "utf8"), validLog);
+
+	// Failed proof keeps the aged parent pinned until the fallback reseed persists, then releases it; a second process
+	// sweeping the aged parent makes a later fork cleanly fall back to reseed with exact canonical content.
+	writeFileSync(parentEventsPath, buildLog({ tool: "file body" }));
+	writeCopilotConversationRecord(aged);
+	writeCopilotConversationRecord({ ...aged, key: "expired-other", sessionId: "expired-other-sdk" });
+	let sweptDuringFallback = false;
+	const fallbackReply = await engineStreamSimple(
+		model,
+		normalizeContext({ systemPrompt: sys, tools: [readTool], messages: [...prefix, user("fallback next")] }),
+		{
+			sessionId: failKey,
+			pancodeCopilotPinnedPrefix: pinnedPrefix,
+			onPayload(p) {
+				if ((p as { request?: unknown }).request === "send") {
+					sweepPersistedConversations();
+					strictEqual(readCopilotConversationRecord("expired-other", false), null);
+					deepStrictEqual(readCopilotConversationRecord(parentKey, false), aged);
+					ok(existsSync(parentEventsPath));
+					sweptDuringFallback = true;
+				}
+			},
+		} as SimpleStreamOptions,
+	).result();
+	strictEqual(fallbackReply.stopReason, "toolUse");
+	ok(sweptDuringFallback);
+	strictEqual(readCopilotConversationRecord(failKey, false), null);
+	sweepPersistedConversations();
+	deepStrictEqual(readCopilotConversationRecord(parentKey, false), aged);
+	ok(existsSync(parentEventsPath));
+	const fallbackDone = await leafStep(
+		{
+			systemPrompt: sys,
+			tools: [readTool],
+			messages: [...prefix, user("fallback next"), fallbackReply, toolResult("call_1", "fallback ok")],
+		},
+		failKey,
+	);
+	strictEqual(fallbackDone.stopReason, "stop");
+	ok(readCopilotConversationRecord(failKey, false) !== null);
+	sweepPersistedConversations();
+	strictEqual(readCopilotConversationRecord(parentKey, false), null);
+	strictEqual(existsSync(parentEventsPath), false);
+
+	mkdirSync(join(sessionsRoot, sid), { recursive: true });
+	writeFileSync(parentEventsPath, validLog);
+	writeCopilotConversationRecord(aged);
+	let sweptDuringLedgerReject = false;
+	const ledgerRejectReply = await engineStreamSimple(
+		model,
+		normalizeContext({
+			systemPrompt: sys,
+			tools: [readTool],
+			messages: [ask, call1, toolResult("call_1", "file body"), done1, user("ledger reject next")],
+		}),
+		{
+			sessionId: rejKey,
+			pancodeCopilotPinnedPrefix: pinnedPrefix,
+			onPayload(p) {
+				if ((p as { request?: unknown }).request === "send") {
+					sweepPersistedConversations();
+					deepStrictEqual(readCopilotConversationRecord(parentKey, false), aged);
+					ok(existsSync(parentEventsPath));
+					sweptDuringLedgerReject = true;
+				}
+			},
+		} as SimpleStreamOptions,
+	).result();
+	strictEqual(ledgerRejectReply.stopReason, "toolUse");
+	ok(sweptDuringLedgerReject);
+	disposeCopilotConversations(rejKey);
+
+	writeFileSync(parentEventsPath, buildLog({ toolErrorOnly: true }));
+	const errOnlyClone = await cloneCopilotSessionEventsForKeepalive(sid, "err-only-clone", {
+		entries: ["x"],
+		sdkMetaDigest: aged.sdkMetaDigest ?? "",
+		systemHash: aged.systemHash,
+		systemBlocksHash: aged.systemBlocksHash ?? "",
+		model: "fake-model",
+		reasoningEffort: undefined,
+		contextTier: "default",
+	});
+	deepStrictEqual(errOnlyClone, { ok: false, reason: "missing tool content" });
+	strictEqual(existsSync(join(sessionsRoot, "err-only-clone")), false);
+
+	writeFileSync(parentEventsPath, validLog);
+	sweepCopilotConversationRecords(new Set());
+	strictEqual(readCopilotConversationRecord(parentKey, false), null);
+	strictEqual(existsSync(parentEventsPath), false);
+	const absentClone = await cloneCopilotSessionEventsForKeepalive(sid, "vanished-mid-clone", {
+		entries: ["x"],
+		sdkMetaDigest: aged.sdkMetaDigest ?? "",
+		systemHash: aged.systemHash,
+		systemBlocksHash: aged.systemBlocksHash ?? "",
+		model: "fake-model",
+		reasoningEffort: undefined,
+		contextTier: "default",
+	});
+	strictEqual(absentClone.ok, false);
+	strictEqual(existsSync(join(sessionsRoot, "vanished-mid-clone")), false);
+	const vanishReply = await leafStep(
+		{ systemPrompt: sys, tools: [readTool], messages: [...prefix, user("after vanish")] },
+		rejKey,
+	);
+	strictEqual(vanishReply.stopReason, "toolUse");
+	const vanishedSdk = fake().sessions.at(-1);
+	ok(vanishedSdk && vanishedSdk.resumed !== true);
+	ok((vanishedSdk.prompts[0] ?? "").includes(expectedToolFrame));
 	for (const id of [childKey, rejKey, termRejKey, failKey]) disposeCopilotConversations(id);
 });
 

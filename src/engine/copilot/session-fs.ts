@@ -56,15 +56,7 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeCacheDir } from "../../core/xdg.js";
 import { narrationOf } from "./stream/reply-text.js";
-import {
-	canonicalToolArgs,
-	foldDigest,
-	hash,
-	leafDigest,
-	nonEmpty,
-	stripProvenHostNotes,
-	systemBlocksDigest,
-} from "./stream/transcript.js";
+import { canonicalToolArgs, foldDigest, hash, leafDigest, nonEmpty, systemBlocksDigest } from "./stream/transcript.js";
 
 /** Directories below the trusted cache root that lead to every session directory. */
 const SESSIONS_PATH = ["copilot-sdk", "sessions"] as const;
@@ -257,7 +249,6 @@ export interface LeafCloneExpectation {
 	readonly model: string;
 	readonly reasoningEffort: string | undefined;
 	readonly contextTier: "default" | "long_context";
-	readonly provenToolHostNotes?: ReadonlyMap<string, ReadonlyArray<string>>;
 	readonly stillImmutable?: () => boolean;
 }
 
@@ -564,18 +555,8 @@ function selectLeafPrefix(
 			if (res && (BAD_RES.some((k) => nonEmptyArr(res[k])) || BAD_RES_KEYS.some((k) => res[k] !== undefined)))
 				return fail("structured tool result");
 			calls.delete(id);
-			const errText = !d.success && isRecord(d.error) && typeof d.error.message === "string" ? d.error.message : null;
-			const text = res && typeof res.content === "string" ? res.content : errText;
-			if (text === null) return fail("missing tool content");
-			actual.push(
-				leafDigest([
-					"r",
-					id,
-					entry.name,
-					d.success ? "o" : "e",
-					stripProvenHostNotes(text, expected.provenToolHostNotes?.get(id)),
-				]),
-			);
+			if (!res || typeof res.content !== "string") return fail("missing tool content");
+			actual.push(leafDigest(["r", id, entry.name, d.success ? "o" : "e", res.content]));
 			turnSettled = calls.size === 0;
 		} else return fail(`unsupported event: ${t}`);
 	}

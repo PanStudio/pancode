@@ -101,14 +101,14 @@ function raceAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): Promis
 }
 
 async function openLeafForkClone(
-	{ record, expectation, releasePin }: LeafForkSource,
+	{ record, expectation }: LeafForkSource,
+	transferPin: () => (() => void) | undefined,
 	base: Parameters<typeof openConversation>[0],
 	session: Record<string, unknown>,
 	signal: AbortSignal | undefined,
 	step: Step,
 	request: (payload: Record<string, unknown>) => Promise<boolean>,
 ): Promise<Conversation | "aborted" | null> {
-	let pinOwned = true;
 	let cleanupId: string | null = null;
 	try {
 		if (step.isFinished || signal?.aborted) return "aborted";
@@ -119,11 +119,11 @@ async function openLeafForkClone(
 		const cloned = await raceAbort(cloneWork, signal).catch((error: unknown) => {
 			if (error instanceof CopilotOpenCanceled) {
 				// Keep the source pin live until the in-flight clone read/write and its late cleanup both finish.
-				pinOwned = false;
+				const releasePin = transferPin();
 				cleanupId = null;
 				void cloneWork
 					.then((r) => (r.ok ? removeCopilotSessionRecords(targetId).catch(() => {}) : undefined))
-					.finally(releasePin);
+					.finally(() => releasePin?.());
 			}
 			throw error;
 		});
@@ -143,13 +143,12 @@ async function openLeafForkClone(
 			return null;
 		});
 		if (!opened) return null;
-		opened.provisional = { releasePin };
-		pinOwned = false;
+		opened.provisional = {};
+		opened.releaseSourcePin = transferPin();
 		cleanupId = null;
 		return opened;
 	} finally {
 		if (cleanupId !== null) await removeCopilotSessionRecords(cleanupId).catch(() => {});
-		if (pinOwned) releasePin();
 	}
 }
 
@@ -162,7 +161,6 @@ export function commitCopilotLeafClone(sessionId: string, usage: object | undefi
 	if (!active?.provisional) return;
 	delete active.provisional.pendingUsage;
 	if (committed && persist(active)) {
-		active.provisional.releasePin();
 		active.provisional = undefined;
 	} else remove(active, "Provisional leaf-fork clone did not commit canonically; disposing so the next turn reseeds");
 }
@@ -384,7 +382,7 @@ async function runStep(
 	const hostSummary = billableOption === "host-summary";
 	let conversation: Conversation | null = null;
 	let stored: ReturnType<typeof storedConversation> = null;
-	let forkSource: ReturnType<typeof leafForkSource> = null;
+	let forkPlan: ReturnType<typeof leafForkSource> = null;
 	if (hostSummary) {
 		// Validate and reserve the exact idle host-summary delta before touching stale conversations, stored resume
 		// records (`storedConversation` deletes non-matching records), or opening any session.
@@ -430,11 +428,16 @@ async function runStep(
 			remove(stale, "PanCode's transcript moved past the calls this Copilot run waited on; its conversation was closed");
 		// No open conversation fits: one an earlier process left for this PanCode session may (bt-10).
 		stored = conversation ? null : storedConversation(key, systemHash, kept, prints);
-		if (!conversation && !stored && billableOption !== false && allPolicyIds.length === 0 && systemBlocksHash !== null) {
-			forkSource = leafForkSource({ ...base, ...parsed, systemBlocksHash });
+		if (!conversation && !stored && billableOption !== false) {
+			forkPlan = leafForkSource({
+				...base,
+				...parsed,
+				systemBlocksHash,
+				allowClone: allPolicyIds.length === 0 && systemBlocksHash !== null,
+			});
 		}
 	}
-	let releaseForkPin = forkSource?.releasePin;
+	let releaseForkPin = forkPlan?.releasePin;
 	const reused = conversation !== null;
 	// Whether the session already holds the transcript up to `fresh`, so only what follows is sent. A pooled spare
 	// holds nothing: it is reused, but everything goes.
@@ -475,10 +478,13 @@ async function runStep(
 					opened.persisted = true;
 					persistedByKey.set(key, opened);
 				}
-			} else if (forkSource) {
-				// Sole pin ownership moves synchronously into openLeafForkClone before any await.
-				releaseForkPin = undefined;
-				const cloned = await openLeafForkClone(forkSource, base, session, signal, step, request);
+			} else if (forkPlan?.source) {
+				const transferPin = () => {
+					const pin = releaseForkPin;
+					releaseForkPin = undefined;
+					return pin;
+				};
+				const cloned = await openLeafForkClone(forkPlan.source, transferPin, base, session, signal, step, request);
 				if (cloned === "aborted") return;
 				if (cloned) {
 					opened = cloned;
@@ -486,12 +492,16 @@ async function runStep(
 					origin = "resumed";
 				}
 			}
-			if (!opened && !(await request({ request: "createSession", ...session }))) return;
+			if (!opened && !(await raceAbort(request({ request: "createSession", ...session }), signal))) return;
 			opened ??= await openConversation(base, signal);
 			if (step.isFinished) {
 				// Ended another way while the session was being created: it never carries a message.
 				void opened.dispose("The Copilot step was cancelled before its session was used.");
 				return;
+			}
+			if (releaseForkPin) {
+				opened.releaseSourcePin = releaseForkPin;
+				releaseForkPin = undefined;
 			}
 			installRuntimeGoneHandler();
 			installExitCleanup();

@@ -54,7 +54,9 @@ export class Conversation {
 	/** Ordered SHA-256 chain of root `user.message` and `assistant.message` SDK metadata (`undefined` if unprovable). */
 	sdkMetaDigest: string | undefined = "";
 	/** Provisional leaf-fork clone state held until first canonical ledger `onAppend` publishes or disposes it. */
-	provisional: { releasePin: () => void; pendingUsage?: object } | undefined;
+	provisional: { pendingUsage?: object } | undefined;
+	/** Source parent SDK pin held across clone or fallback reseed until the child persists or disposes. */
+	releaseSourcePin: (() => void) | undefined;
 	synced: string[] = [];
 	state: ConversationState = "idle";
 	pendingToolCallIds: string[] = [];
@@ -275,8 +277,9 @@ export class Conversation {
 	async dispose(reason: string): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
-		this.provisional?.releasePin();
 		this.provisional = undefined;
+		this.releaseSourcePin?.();
+		this.releaseSourcePin = undefined;
 		this.keepalive?.abort();
 		const release = holdCopilotClient();
 		const step = this.activeStep;
