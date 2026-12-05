@@ -56,7 +56,7 @@ const EXIT_UNSEALED = 3;
 /** A --follow that stopped because the fleet can no longer append its seal. */
 const EXIT_WILL_NOT_SEAL = 4;
 
-export interface FleetEventsIo {
+interface FleetEventsIo {
 	out(text: string): void;
 	err(text: string): void;
 }

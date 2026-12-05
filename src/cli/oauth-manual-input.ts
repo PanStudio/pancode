@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Interface as ReadlineInterface } from "node:readline/promises";
 
-export interface DelayedManualCodeInput {
+interface DelayedManualCodeInput {
 	onManualCodeInput: () => Promise<string>;
 	cancel: () => void;
 }

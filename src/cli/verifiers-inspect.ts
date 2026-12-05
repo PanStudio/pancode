@@ -24,12 +24,8 @@
 
 import { isProjectVerifierCheckId } from "../core/verification-scripts.js";
 import { loadProjectVerifierCatalog, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "../tools/verify/catalog.js";
-import {
-	type AuthoringCheck,
-	discoverVerifierAuthoring,
-	type VerifierProposalAuthority,
-	type VerifierSignalKind,
-} from "./verifier-authoring.js";
+import type { VerifierProposalAuthority, VerifierSignalKind } from "../tools/verify/toolchain.js";
+import { type AuthoringCheck, discoverVerifierAuthoring } from "./verifier-authoring.js";
 
 /** Wire bound on the emitted check list, independent of the catalog's own 128-check cap. */
 const MAX_VERIFIERS_INSPECT_CHECKS = 64;
@@ -46,7 +42,7 @@ const REJECTION_LOCATION_PATTERN = /^(root|checks\[\d{1,3}\])(\.[a-zA-Z]{1,32}(\
  * it never establishes.
  */
 const VERIFIER_ORIGINS = ["package-script", "catalog", "proposed"] as const;
-export type VerifierOrigin = (typeof VERIFIER_ORIGINS)[number];
+type VerifierOrigin = (typeof VERIFIER_ORIGINS)[number];
 
 /**
  * The toolchain a check drives, classified from `command[0]`.
@@ -83,7 +79,7 @@ const VERIFIER_RUNNERS = [
 	"swift",
 	"other",
 ] as const;
-export type VerifierRunner = (typeof VERIFIER_RUNNERS)[number];
+type VerifierRunner = (typeof VERIFIER_RUNNERS)[number];
 
 const RUNNER_ALIASES = new Map<string, VerifierRunner>([
 	["python3", "python"],
@@ -99,7 +95,7 @@ const RUNNER_ALIASES = new Map<string, VerifierRunner>([
 
 /** Why discovery could not enumerate the check plane at all. */
 const VERIFIER_BLOCKS = ["catalog-rejected", "id-collision", "unclassified"] as const;
-export type VerifierBlock = (typeof VERIFIER_BLOCKS)[number];
+type VerifierBlock = (typeof VERIFIER_BLOCKS)[number];
 
 /**
  * Why the production parser refused the project catalog.
@@ -122,9 +118,9 @@ const VERIFIER_REJECTIONS = [
 	"invalid-value",
 	"unclassified",
 ] as const;
-export type VerifierRejection = (typeof VERIFIER_REJECTIONS)[number];
+type VerifierRejection = (typeof VERIFIER_REJECTIONS)[number];
 
-export interface VerifiersInspectCheck {
+interface VerifiersInspectCheck {
 	readonly id: string;
 	readonly description: string;
 	readonly origin: VerifierOrigin;
@@ -150,7 +146,7 @@ export interface VerifiersInspectCheck {
 	readonly tags: readonly string[];
 }
 
-export interface VerifiersInspectSnapshot {
+interface VerifiersInspectSnapshot {
 	readonly version: 1;
 	readonly generatedAt: string;
 	/** Whether the project catalog file exists at all. Its path stays host-side. */

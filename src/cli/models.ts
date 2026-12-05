@@ -13,9 +13,10 @@ import {
 	resolveRuntimeConnection,
 } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
+import type { CapabilityFlags } from "../domains/providers/types/capability-flags.js";
 import { printError } from "./argv.js";
 
-export interface ModelRow {
+interface ModelRow {
 	connectionId: string;
 	runtimeId: string;
 	modelId: string | null;
@@ -207,16 +208,16 @@ function formatCapabilities(
 	};
 }
 
-function capabilityBadges(c: ReturnType<typeof resolveRowCapabilities>): string {
+export function capabilityBadges(caps: CapabilityFlags): string {
 	const badge = (on: boolean, letter: string): string => (on ? letter : "-");
 	return [
-		badge(c.chat, "C"),
-		badge(c.tools, "T"),
-		badge(c.reasoning, "R"),
-		badge(c.vision, "V"),
-		badge(c.embeddings, "E"),
-		badge(c.rerank, "K"),
-		badge(c.fim, "F"),
+		badge(caps.chat, "C"),
+		badge(caps.tools, "T"),
+		badge(caps.reasoning, "R"),
+		badge(caps.vision, "V"),
+		badge(caps.embeddings, "E"),
+		badge(caps.rerank, "K"),
+		badge(caps.fim, "F"),
 	].join("");
 }
 

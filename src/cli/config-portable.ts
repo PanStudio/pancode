@@ -104,14 +104,14 @@ const PORTABLE_SETTING_PREFIXES: ReadonlySet<string> = new Set(
 	}),
 );
 
-export interface PortableSettingsExport {
+interface PortableSettingsExport {
 	readonly name: string;
 	readonly description: string;
 	readonly pancodeVersion: string;
 	readonly settings: Record<string, unknown>;
 }
 
-export type PortableSettingsParseResult =
+type PortableSettingsParseResult =
 	| { readonly ok: true; readonly document: PortableSettingsExport; readonly leafPaths: string[] }
 	| { readonly ok: false; readonly errors: string[] };
 
@@ -122,7 +122,7 @@ export interface SafetyLoosening {
 	readonly summary: string;
 }
 
-export interface PortableImportDiff {
+interface PortableImportDiff {
 	readonly candidate: PancodeSettings;
 	readonly changedPaths: string[];
 	readonly safetyLoosenings: ReadonlyArray<SafetyLoosening>;

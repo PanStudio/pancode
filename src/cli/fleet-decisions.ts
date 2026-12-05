@@ -19,7 +19,7 @@ import { type GateTopologyDecision, gateTopology } from "../domains/dispatch/gat
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import { fleetInspectionScope } from "./fleet-project-scope.js";
 
-export interface FleetDecisionsSnapshot {
+interface FleetDecisionsSnapshot {
 	readonly version: 1;
 	readonly generatedAt: string;
 	readonly available: boolean;

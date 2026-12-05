@@ -176,7 +176,7 @@ function parseUninstallArgs(argv: ReadonlyArray<string>): ParsedUninstallArgs {
 	return parsed;
 }
 
-export interface ProjectContextInventory {
+interface ProjectContextInventory {
 	/** Project directories the session store recorded, one per cwd hash. */
 	recorded: number;
 	/** Of those, the ones that still have a `.pancode/` on disk. */

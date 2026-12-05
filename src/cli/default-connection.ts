@@ -25,7 +25,7 @@ import { bootAuthStatus } from "../domains/providers/auth/boot-status.js";
  * This stays a cheap credential-presence check. Only an unusable verdict
  * loads route discovery; a configured user never pays for local probes.
  */
-export type DefaultConnectionVerdict =
+type DefaultConnectionVerdict =
 	| { kind: "usable" }
 	| { kind: "no-connection" }
 	| { kind: "no-model"; connectionId: string }

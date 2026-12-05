@@ -47,12 +47,12 @@ function proposalHint(proposal: InteropProposal): string {
 	return `${proposal.version === undefined ? "version unknown" : `v${proposal.version}`}${where}; runs ${command}`;
 }
 
-export interface InteropReviewStreams {
+interface InteropReviewStreams {
 	in: NodeJS.ReadableStream;
 	out: NodeJS.WritableStream;
 }
 
-export interface InteropReviewIo {
+interface InteropReviewIo {
 	/** Readline interface for the numbered fallback. Null means nothing can answer. */
 	rl: Pick<ReturnType<typeof createInterface>, "question"> | null;
 	streams?: InteropReviewStreams;
@@ -63,7 +63,7 @@ export interface InteropReviewIo {
 	quiet?: boolean;
 }
 
-export interface InteropReviewOutcome {
+interface InteropReviewOutcome {
 	code: number;
 	/** Agent ids that were wired, in the order they were written. */
 	wired: string[];

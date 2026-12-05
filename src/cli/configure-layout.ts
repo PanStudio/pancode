@@ -21,7 +21,7 @@ function maxLength(values: ReadonlyArray<string>): number {
 
 export type ConfigureCategory = "local-app" | "local-server" | "subscription" | "cloud-api" | "external-worker";
 
-export interface CategoryChoice {
+interface CategoryChoice {
 	category: ConfigureCategory;
 	label: string;
 	summary: string;
@@ -83,7 +83,7 @@ export function matchCategoryChoice(answer: string): ConfigureCategory | null {
 	return null;
 }
 
-export interface RuntimeMenuItem {
+interface RuntimeMenuItem {
 	/** Heading this item sits under. A change in value starts a new group. */
 	group: string;
 	runtimeId: string;

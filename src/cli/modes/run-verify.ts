@@ -273,7 +273,6 @@ export function acceptanceHostVerification(
 	stopped: ReadonlyArray<{ id: string; command: string }> = [],
 ): RunHostVerification | null {
 	if (results.length === 0 && stopped.length === 0) return null;
-	const argv = acceptanceArgv;
 	const failed = results.some((result) => !result.passed);
 	// CLI-4: every failure also present on the base reads not_implicated, as dispatch seals a task's checks.
 	const notImplicated = failed && results.every((result) => result.passed || verifyNotImplicated(result));
@@ -287,7 +286,7 @@ export function acceptanceHostVerification(
 		checks: [
 			...results.map((result) => ({
 				check: result.id,
-				argv: argv(result.command),
+				argv: acceptanceArgv(result.command),
 				cwd,
 				// A check that did not pass never seals exit 0, whether it timed out, was capped or ended by a signal.
 				exitCode: result.passed ? 0 : result.exitCode !== null && result.exitCode !== 0 ? result.exitCode : 1,
@@ -298,7 +297,7 @@ export function acceptanceHostVerification(
 			})),
 			...stopped.map((check) => ({
 				check: check.id,
-				argv: argv(check.command),
+				argv: acceptanceArgv(check.command),
 				cwd,
 				exitCode: 1,
 				durationMs: 0,

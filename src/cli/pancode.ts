@@ -72,7 +72,7 @@ async function stdinHasData(waitMs = 150): Promise<boolean> {
 	});
 }
 
-export interface PancodeCommandDependencies {
+interface PancodeCommandDependencies {
 	bootOrchestrator: typeof import("../entry/orchestrator.js").bootOrchestrator;
 	inspectRuntimeComponent?: RuntimeComponentInspector;
 }

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isMap, isSeq, parseDocument, stringify, type YAMLMap } from "yaml";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { compareCodepoints } from "../core/ordering.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../core/safe-exec.js";
 import type { DeclaredCheckKind } from "../core/telemetry/session-vocabulary.js";
@@ -24,6 +25,9 @@ import {
 	workspaceRelative,
 } from "../tools/verify/catalog.js";
 import { verifyTool } from "../tools/verify/index.js";
+import { type NumericTolerance, normalizeNumericTolerance } from "../tools/verify/numeric.js";
+import { type DeclaredReproduce, REPRODUCE_CATALOG_FIELDS, reproduceCatalogFields } from "../tools/verify/reproduce.js";
+import { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot } from "../tools/verify/scripts.js";
 import {
 	cargoProposals,
 	cmakeProposals,
@@ -38,13 +42,6 @@ import {
 	type VerifierProvenance,
 	type VerifierSignalKind,
 } from "../tools/verify/toolchain.js";
-
-export type { VerifierProposalAuthority, VerifierProvenance, VerifierSignalKind } from "../tools/verify/toolchain.js";
-
-import { makeDirectorySync } from "../core/make-directory.js";
-import { type NumericTolerance, normalizeNumericTolerance } from "../tools/verify/numeric.js";
-import { type DeclaredReproduce, REPRODUCE_CATALOG_FIELDS, reproduceCatalogFields } from "../tools/verify/reproduce.js";
-import { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot } from "../tools/verify/scripts.js";
 
 export interface AuthoringCheck {
 	id: string;
@@ -71,7 +68,7 @@ export interface AuthoringCheck {
  * tolerance are known, and the command is the operator's to supply. It never
  * enters the draft, so nothing about it runs until an explicit `add`.
  */
-export interface NumericProposal {
+interface NumericProposal {
 	id: string;
 	artifactPath: string;
 	reference: string;
@@ -80,7 +77,7 @@ export interface NumericProposal {
 	addCommand: string;
 }
 
-export interface VerifierAuthoringDiscovery {
+interface VerifierAuthoringDiscovery {
 	ok: true;
 	workspaceRoot: string;
 	catalogPath: string;
@@ -95,15 +92,15 @@ export interface VerifierAuthoringDiscovery {
 	catalogText?: string;
 }
 
-export interface VerifierAuthoringDiscoveryError {
+interface VerifierAuthoringDiscoveryError {
 	ok: false;
 	reason: string;
 	manualEntry: string;
 }
 
-export type VerifierAuthoringDiscoveryResult = VerifierAuthoringDiscovery | VerifierAuthoringDiscoveryError;
+type VerifierAuthoringDiscoveryResult = VerifierAuthoringDiscovery | VerifierAuthoringDiscoveryError;
 
-export interface VerifierDraft {
+interface VerifierDraft {
 	workspaceRoot: string;
 	catalogPath: string;
 	activeChecks: AuthoringCheck[];
@@ -130,32 +127,32 @@ export type VerifierRevision =
 	| { kind: "rename"; id: string; newId: string }
 	| { kind: "remove"; id: string };
 
-export type VerifierDraftValidation =
+type VerifierDraftValidation =
 	| { ok: true; text: string; checks: AuthoringCheck[] }
 	| { ok: false; reason: string; text: string };
 
-export type VerifierRevisionResult =
+type VerifierRevisionResult =
 	| { ok: true; draft: VerifierDraft; diagnostics: string[] }
 	| { ok: false; draft: VerifierDraft; reason: string };
 
-export type VerifierAuthoringDecision =
+type VerifierAuthoringDecision =
 	| { kind: "confirm"; dryRunCheckIds?: string[] }
 	| { kind: "reject" }
 	| { kind: "revise"; revisions: VerifierRevision[] };
 
-export interface VerifierAuthoringDecisionContext {
+interface VerifierAuthoringDecisionContext {
 	draft: VerifierDraft;
 	preview: string;
 	validation: VerifierDraftValidation;
 	revision: number;
 }
 
-export interface VerifierDryRunResult {
+interface VerifierDryRunResult {
 	id: string;
 	result: ToolResult;
 }
 
-export type VerifierAuthoringWorkflowResult =
+type VerifierAuthoringWorkflowResult =
 	| { status: "invalid"; reason: string; wrote: boolean; path?: string; preview?: string }
 	| { status: "rejected"; wrote: false; preview: string; diagnostics: string[] }
 	| {
@@ -167,7 +164,7 @@ export type VerifierAuthoringWorkflowResult =
 			dryRuns: VerifierDryRunResult[];
 	  };
 
-export interface VerifierAuthoringWorkflowOptions {
+interface VerifierAuthoringWorkflowOptions {
 	workspaceRoot?: string;
 	includeProposals?: boolean;
 	initialRevisions?: VerifierRevision[];
@@ -180,7 +177,7 @@ export interface VerifierAuthoringWorkflowOptions {
 	runCheck?: (id: string) => Promise<ToolResult>;
 }
 
-export interface DeclaredProjectCommand {
+interface DeclaredProjectCommand {
 	id: string;
 	command: string[];
 	provenance: VerifierProvenance;
@@ -276,7 +273,10 @@ function sourceProvenance(workspaceRoot: string, check: DeclaredCheck): Verifier
 	};
 }
 
-function projectedCheck(workspaceRoot: string, check: DeclaredCheck): AuthoringCheck {
+function authoringCheckFromDeclared(
+	check: DeclaredCheck,
+	meta: Pick<AuthoringCheck, "provenance" | "state" | "catalogId">,
+): AuthoringCheck {
 	return {
 		id: check.id,
 		description: check.description,
@@ -285,10 +285,18 @@ function projectedCheck(workspaceRoot: string, check: DeclaredCheck): AuthoringC
 		timeoutMs: check.timeoutMs,
 		tags: [...check.tags],
 		...kindFields(check),
+		provenance: meta.provenance,
+		state: meta.state,
+		...(meta.catalogId === undefined ? {} : { catalogId: meta.catalogId }),
+	};
+}
+
+function projectedCheck(workspaceRoot: string, check: DeclaredCheck): AuthoringCheck {
+	return authoringCheckFromDeclared(check, {
 		provenance: sourceProvenance(workspaceRoot, check),
 		state: check.source.kind === "package.json" ? "active" : "existing",
 		...(check.source.kind === "package.json" ? {} : { catalogId: check.id }),
-	};
+	});
 }
 
 /**
@@ -662,25 +670,16 @@ function validateVerifierDraft(draft: VerifierDraft): VerifierDraftValidation {
 	const byId = new Map(draft.checks.map((check) => [check.id, check]));
 	const checks = (parsed.source?.checks ?? []).map((check) => {
 		const original = byId.get(check.id);
-		return {
-			id: check.id,
-			description: check.description,
-			command: [...check.command],
-			cwd: check.cwd,
-			timeoutMs: check.timeoutMs,
-			tags: [...check.tags],
-			...kindFields(check),
-			provenance:
-				original?.provenance ??
-				({
-					kind: "manual-entry",
-					path: PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
-					detail: `manual check '${check.id}'`,
-					authority: "project-declared",
-				} satisfies VerifierProvenance),
+		return authoringCheckFromDeclared(check, {
+			provenance: original?.provenance ?? {
+				kind: "manual-entry",
+				path: PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
+				detail: `manual check '${check.id}'`,
+				authority: "project-declared",
+			},
 			state: original?.state ?? "manual",
 			...(original?.catalogId === undefined ? {} : { catalogId: original.catalogId }),
-		} satisfies AuthoringCheck;
+		});
 	});
 	return { ok: true, text, checks };
 }
@@ -840,7 +839,7 @@ function renderKind(check: AuthoringCheck): string[] {
 	return lines;
 }
 
-export interface VerifierPreviewOptions {
+interface VerifierPreviewOptions {
 	/** Suppress the unconfirmed-preview footer once the write is authorized. */
 	confirmed?: boolean;
 }

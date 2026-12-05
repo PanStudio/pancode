@@ -37,8 +37,6 @@ import { buildPutRecord, putHashObservation } from "../domains/store/provenance.
 import { printError, printOk } from "./argv.js";
 import { confirmAction } from "./lib/confirm.js";
 
-export type VerifyResult = StoreVerifyResult;
-
 /** A command run from a shell writes its records as `standalone`, whoever runs it. */
 function storeCliContext(cwd: string, openBackend: (cwd: string) => Promise<StoreBackend> = openStoreBackend) {
 	const projectRoot = storeProjectRoot(cwd);
@@ -84,7 +82,7 @@ export function storeVerify(
 	cwd: string,
 	tag: string,
 	options: { pattern?: string; hashLarge?: boolean; recordUnrecorded?: boolean; signal?: AbortSignal } = {},
-): Promise<VerifyResult> {
+): Promise<StoreVerifyResult> {
 	return storeCliVerify(storeCliContext(cwd), tag, options);
 }
 

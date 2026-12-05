@@ -22,7 +22,7 @@ export interface CommandSpec {
 }
 
 /** How a flag carries its value in `help --json`: a switch, free text, a number, a duration (C11), a path or one of a set. */
-export type FlagValue = "boolean" | "string" | "number" | "duration" | "path" | readonly string[];
+type FlagValue = "boolean" | "string" | "number" | "duration" | "path" | readonly string[];
 
 /**
  * One flag a spec curates for `help --json` (SPEC 6.4, review R08). `placement` says where the flag may stand;

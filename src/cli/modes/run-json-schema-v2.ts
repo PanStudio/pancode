@@ -102,7 +102,7 @@ export type RunExitFact = RunCause | RunForcedExitFact;
 
 export type RunOutcomeV2 = "succeeded" | "failed" | "canceled" | "timed_out" | "previewed" | "displayed";
 
-export interface RunExitResolution {
+interface RunExitResolution {
 	exitCode: number;
 	outcome: RunOutcomeV2;
 	causes: RunCause[];
@@ -192,10 +192,10 @@ export function resolveRunExit(
 	return { exitCode, outcome, causes };
 }
 
-export type RunVerifyStatus = "passed" | "failed" | "not_implicated" | "timed_out" | "skipped";
-export type RunVerifySkipReason = "interrupted" | "deadline" | "turn_failed";
+type RunVerifyStatus = "passed" | "failed" | "not_implicated" | "timed_out" | "skipped";
+type RunVerifySkipReason = "interrupted" | "deadline" | "turn_failed";
 
-export interface RunVerifyCheckV2 {
+interface RunVerifyCheckV2 {
 	id?: string;
 	command: string;
 	status: RunVerifyStatus;
@@ -319,27 +319,6 @@ export interface RunSteerFrameV2 {
 	line: number;
 	status: "accepted" | "queued" | "refused";
 	reason?: string;
-}
-
-/** What a main run hands the v2 writer once its turn settled, or once a shutdown sealed it. */
-export interface MainRunSettlementV2 {
-	runId: string;
-	startedAt: string;
-	endedAt: string;
-	sessionId?: string;
-	route?: { connection?: string; model?: string };
-	/** The answer exactly as text mode prints it, without the trailing newline; empty when there is none. */
-	text: string;
-	facts: RunExitFact[];
-	verify: { requested: number; checks: RunVerifyCheckV2[] };
-	tools?: { calls: number; refused: number; writes: number };
-	safety: {
-		decisions: { allowed: number; blocked: number; guardBlocked: number; permissionRequested: number };
-		blockedAttempts: unknown[];
-		judgeAllowedAttempts?: unknown[];
-	};
-	usage?: RunCallUsage;
-	dispatch: { live: RunJsonDispatchedRunOutcome[]; undelivered: RunJsonDispatchedRunOutcome[] };
 }
 
 /**
@@ -510,8 +489,12 @@ export interface RunResultEnvelopeV2 {
 	/** The compact scopes unless the run was given `--full-usage`. */
 	usage?: RunUsageV2 | RunUsageV2<RunScopeUsageCompactV2>;
 	tools?: { calls: number; refused: number; writes: number };
-	safety?: MainRunSettlementV2["safety"];
-	verify: MainRunSettlementV2["verify"];
+	safety?: {
+		decisions: { allowed: number; blocked: number; guardBlocked: number; permissionRequested: number };
+		blockedAttempts: unknown[];
+		judgeAllowedAttempts?: unknown[];
+	};
+	verify: { requested: number; checks: RunVerifyCheckV2[] };
 	dispatch: {
 		/**
 		 * Main run (row 164): every child run the main agent dispatched, retried attempts included, oldest first, each with

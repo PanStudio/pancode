@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 const STOP_SIGNALS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
-export type StopSignal = keyof typeof STOP_SIGNALS;
+type StopSignal = keyof typeof STOP_SIGNALS;
 
-export interface StopSignals {
+interface StopSignals {
 	received: () => StopSignal | null;
 	/** 130, 143 or 129 for the first signal received; 130 when none arrived. */
 	exitCode: () => number;

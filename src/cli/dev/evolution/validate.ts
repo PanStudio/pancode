@@ -29,14 +29,14 @@ export interface ManifestValidationIssue {
  * on `evidenceRefs` are skipped entirely (preserving the prior schema-only
  * behavior).
  */
-export interface ValidateChangeManifestOptions {
+interface ValidateChangeManifestOptions {
 	resolveEvidenceRef?: (ref: string) => boolean;
 }
 
 /** An evidence ref names a run whose sealed scope holds its assessment (#434). */
 const EVIDENCE_REF = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-export type ManifestValidationResult =
+type ManifestValidationResult =
 	| {
 			valid: true;
 			manifest: ChangeManifest;

@@ -260,37 +260,38 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			: undefined;
 	const oauthProfile =
 		runtime.auth === "oauth" ? (existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id) : undefined;
-	const seed: ConnectionDescriptor = {
-		...existing,
-		...buildDescriptor(runtime, args.id, {
-			...(url !== undefined ? { url } : {}),
-			...(args.model !== undefined
-				? { model: args.model }
-				: existing?.defaultModel
-					? { model: existing.defaultModel }
-					: support.defaultModel
-						? { model: support.defaultModel }
+	const connectionId = args.id;
+	const buildConnection = (modelOption: string | undefined): ConnectionDescriptor => {
+		const built: ConnectionDescriptor = {
+			...existing,
+			...buildDescriptor(runtime, connectionId, {
+				...(url !== undefined ? { url } : {}),
+				...(modelOption !== undefined ? { model: modelOption } : {}),
+				...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
+				...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
+				...(oauthProfile !== undefined ? { oauthProfile } : {}),
+				modelRouter: args.modelRouter || existing?.modelRouter === true,
+				...(args.lifecycle !== undefined
+					? { lifecycle: args.lifecycle }
+					: existing?.lifecycle !== undefined
+						? { lifecycle: existing.lifecycle }
 						: {}),
-			...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
-			...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
-			...(oauthProfile !== undefined ? { oauthProfile } : {}),
-			modelRouter: args.modelRouter || existing?.modelRouter === true,
-			...(args.lifecycle !== undefined
-				? { lifecycle: args.lifecycle }
-				: existing?.lifecycle !== undefined
-					? { lifecycle: existing.lifecycle }
-					: {}),
-			...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
-			...(args.maxTokens !== undefined ? { maxTokens: args.maxTokens } : {}),
-			...(args.reasoning !== undefined ? { reasoning: args.reasoning } : {}),
-			...(existing?.lmstudio ? { lmstudio: existing.lmstudio } : {}),
-			...(existing?.litellm ? { litellm: existing.litellm } : {}),
-			...(existing?.ollama ? { ollama: existing.ollama } : {}),
-		}),
+				...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
+				...(args.maxTokens !== undefined ? { maxTokens: args.maxTokens } : {}),
+				...(args.reasoning !== undefined ? { reasoning: args.reasoning } : {}),
+				...(existing?.lmstudio ? { lmstudio: existing.lmstudio } : {}),
+				...(existing?.litellm ? { litellm: existing.litellm } : {}),
+				...(existing?.ollama ? { ollama: existing.ollama } : {}),
+			}),
+		};
+		built.capabilities = { ...existing?.capabilities, ...built.capabilities };
+		if (built.auth) built.auth = { ...existing?.auth, ...built.auth };
+		applyContextTier(built, args.contextTier);
+		return built;
 	};
-	seed.capabilities = { ...existing?.capabilities, ...seed.capabilities };
-	if (seed.auth) seed.auth = { ...existing?.auth, ...seed.auth };
-	applyContextTier(seed, args.contextTier);
+	const seed = buildConnection(
+		args.model !== undefined ? args.model : existing?.defaultModel || support.defaultModel || undefined,
+	);
 	const inventory = await resolveSupportedWireModels(runtime, seed, existing, args.apiKey);
 	const model = args.model ?? existing?.defaultModel ?? preferredModelFor(inventory, support);
 	if (model === undefined && support.modelSource === "catalog") {
@@ -303,31 +304,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	}
 	if (!validateResolvedModel(runtime, seed, model, args.force, inventory)) return 2;
 	if (!validateContextWindowOverride(runtime, model, args.contextWindow, args.force)) return 2;
-	const descriptor: ConnectionDescriptor = {
-		...existing,
-		...buildDescriptor(runtime, args.id, {
-			...(url !== undefined ? { url } : {}),
-			...(model ? { model } : {}),
-			...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
-			...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
-			...(oauthProfile !== undefined ? { oauthProfile } : {}),
-			modelRouter: args.modelRouter || existing?.modelRouter === true,
-			...(args.lifecycle !== undefined
-				? { lifecycle: args.lifecycle }
-				: existing?.lifecycle !== undefined
-					? { lifecycle: existing.lifecycle }
-					: {}),
-			...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
-			...(args.maxTokens !== undefined ? { maxTokens: args.maxTokens } : {}),
-			...(args.reasoning !== undefined ? { reasoning: args.reasoning } : {}),
-			...(existing?.lmstudio ? { lmstudio: existing.lmstudio } : {}),
-			...(existing?.litellm ? { litellm: existing.litellm } : {}),
-			...(existing?.ollama ? { ollama: existing.ollama } : {}),
-		}),
-	};
-	descriptor.capabilities = { ...existing?.capabilities, ...descriptor.capabilities };
-	if (descriptor.auth) descriptor.auth = { ...existing?.auth, ...descriptor.auth };
-	applyContextTier(descriptor, args.contextTier);
+	const descriptor = buildConnection(model || undefined);
 	const setOrchestrator = args.setOrchestrator || args.orchestratorModel !== undefined;
 	const setBackground = args.setBackground || args.backgroundModel !== undefined;
 	if ((setOrchestrator || setBackground) && !isOrchestratorEligibleRuntime(runtime)) {
