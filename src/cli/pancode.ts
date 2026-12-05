@@ -185,14 +185,28 @@ export async function runPancodeCommand(
 	if (terminalLeaseEligible(options)) {
 		const existingHome = homeIsReturning();
 		initializePancodeHome();
+		const install = await import("../domains/install/index.js");
+		install.repairSettingsAfterUpgrade();
 		// The user file remains a strict gate. Project layers retain their
 		// established best-effort diagnostics, but every subsequent boot phase
 		// consumes this same effective snapshot.
 		startupSettings = readStartupSettings();
-		const verdict = classifyDefaultConnection(
-			applyRouteOverlay(startupSettings, options.route),
-			deps.inspectRuntimeComponent,
-		);
+		const routed = applyRouteOverlay(startupSettings, options.route);
+		let verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
+		// The first boot after an upgrade installs a component the new version needs instead of stopping on it,
+		// once per upgrade, unless updates are opted out or the install came from a bundle file.
+		if (
+			verdict.kind === "missing-component" &&
+			install.claimComponentRestore(install.inspectInstallation().installer?.pinSource === "bundle-file")
+		) {
+			const { restoreConfiguredRuntimeComponents } = await import("../domains/install/runtime-components.js");
+			const say = (text: string): void => void process.stderr.write(`PanCode: ${text}\n`);
+			await restoreConfiguredRuntimeComponents(
+				{ completedStep: say, note: say, warn: say, commandAdvice: () => undefined },
+				{ settings: routed },
+			);
+			verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
+		}
 		let detected = false;
 		// A saved chat route stays the user's choice when it cannot be used: no
 		// other connection is borrowed for the session. One that only lacks its

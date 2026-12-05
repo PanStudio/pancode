@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { isDevVersion } from "../../core/build-info.js";
+import { readSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
-import { PACKAGE_NAME } from "../../core/package-root.js";
+import { PACKAGE_NAME, readPancodeVersion } from "../../core/package-root.js";
 import { processAlive, processBirthToken } from "../../core/process-identity.js";
 import type { ReleaseSource } from "../../core/release-version.js";
 import {
@@ -17,6 +19,7 @@ import {
 	releaseChannelTags,
 } from "../../core/release-version.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
+import { resolvePancodeDirs } from "../../core/xdg.js";
 import {
 	DEFERRED_RUN_MS,
 	DEFERRED_WAIT_MS,
@@ -26,7 +29,12 @@ import {
 	spawnDeferredUpdate,
 } from "./deferred-update.js";
 import type { Installation } from "./install-method.js";
-import { installationCommand, installerPackageRoot, readInstallerRecord } from "./install-method.js";
+import {
+	inspectInstallation,
+	installationCommand,
+	installerPackageRoot,
+	readInstallerRecord,
+} from "./install-method.js";
 import { NATIVE_UPDATE_TIMEOUT_MS, nativeAutoUpdatePolicy, runNativeBackgroundUpdate } from "./native-update.js";
 
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60_000;
@@ -58,6 +66,8 @@ interface UpdateCache {
 	updateBirth?: string;
 	/** Lease length for this holder; a deferred wrapper may wait for sessions before it runs. */
 	updateLeaseMs?: number;
+	/** The native attempt holding the lease; only its wrapper's result releases it. */
+	updateAttempt?: string;
 	/** Outcome of the newest background install, read by later sessions and `doctor`. */
 	lastUpdate?: LastBackgroundUpdate;
 	/** A deferred wrapper gave up waiting; `detail` names what held it (pid@host). Not a failure. */
@@ -238,11 +248,13 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 	 * day-long back-off for that version (#436).
 	 */
 	async function mergeDeferredResult(signal: AbortSignal): Promise<void> {
-		const result = readDeferredResult(resultPath);
-		if (result === null) return;
+		if (!existsSync(resultPath)) return;
 		await withStateFileLock(
 			cachePath,
 			async () => {
+				// Read and consumed under the lock, so two probes never merge one result twice.
+				const result = readDeferredResult(resultPath);
+				if (result === null) return;
 				const cache = await readCache();
 				const {
 					updateAttemptedAt: _at,
@@ -250,8 +262,11 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					updateHost: _host,
 					updateBirth: _birth,
 					updateLeaseMs: _ms,
-					...rest
+					updateAttempt: _attempt,
+					...released
 				} = cache;
+				// Only the attempt that wrote this result releases the lease; a stale result never clears a successor's.
+				const rest = result.attempt === undefined || result.attempt === cache.updateAttempt ? released : cache;
 				const lastUpdate: LastBackgroundUpdate = {
 					at: result.at,
 					from: result.from,
@@ -263,10 +278,14 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					log: result.log,
 				};
 				const { deferredWait: _wait, ...settled } = rest;
+				// A native run that found install.sh's lock held (exit 75) is no verdict: the lease goes and a later probe retries.
+				const interrupted = installation.installer !== undefined && result.exitCode === 75;
 				await writeCache(
 					result.deferred
 						? { ...rest, deferredWait: { at: result.at, to: result.to, detail: result.detail } }
-						: { ...settled, lastUpdate },
+						: interrupted
+							? rest
+							: { ...settled, lastUpdate },
 					signal,
 				);
 				await rm(resultPath, { force: true });
@@ -276,8 +295,8 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 	}
 	async function probe(signal: AbortSignal): Promise<UpdateNotice | null> {
 		signal.throwIfAborted();
+		await mergeDeferredResult(signal).catch(() => {});
 		if (!installation.installer) {
-			await mergeDeferredResult(signal).catch(() => {});
 			const last = (await readCache()).lastUpdate;
 			if (last?.manager && last.ok && !last.announced && compareReleaseVersions(last.to, runningVersion) === 0)
 				return {
@@ -423,10 +442,9 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 				defer: !leaseLive(cache),
 			};
 		}
-		if (!installPolicy()?.enabled) {
-			const channelFlag = channel && channel !== "latest" ? ` --channel=${channel}` : "";
-			return { kind: "available", key, text: `v${available} available · pancode upgrade${channelFlag} to install` };
-		}
+		// Background installs off (or this version rolled back from) means ask: /upgrade shows its plan and asks first.
+		if (!installPolicy()?.enabled || native?.skipVersion === available)
+			return { kind: "available", key, text: `v${available} available · /upgrade to review and install` };
 		const installing = {
 			kind: "available" as const,
 			key,
@@ -439,10 +457,10 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 				return {
 					kind: "failed",
 					key: `failed:${runningVersion}:${available}:${last.at}`,
-					text: `v${available} available · background update failed: ${last.detail}; run pancode upgrade`,
+					text: `v${available} available · background update failed: ${last.detail}; PanCode retries tomorrow`,
 				};
-			// Installed today and then rolled back or replaced: leave it to the operator.
-			return { kind: "available", key, text: `v${available} available · pancode upgrade to install` };
+			// Installed today and then replaced: leave it to the operator.
+			return { kind: "available", key, text: `v${available} available · /upgrade to review and install` };
 		}
 		return { ...installing, install: true };
 	}
@@ -455,42 +473,69 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 	 */
 	async function maybeInstall(signal: AbortSignal): Promise<boolean> {
 		if (!installPolicy()?.enabled) return false;
-		const version = await withStateFileLock(
-			cachePath,
-			async () => {
-				const cache = await readCache();
-				if (
-					typeof cache.available !== "string" ||
-					compareReleaseVersions(cache.available, runningVersion) !== 1 ||
-					leaseLive(cache) ||
-					settledToday(cache, cache.available)
-				)
-					return null;
-				await writeCache(
-					{
-						...cache,
-						updateAttemptedAt: now(),
-						updatePid: process.pid,
-						updateHost: hostname(),
-						...(processBirthToken() ? { updateBirth: processBirthToken() as string } : {}),
+		const attempt = randomUUID();
+		// Quitting before the wrapper exists must not leave this attempt's provisional lease for its whole length.
+		// Synchronous, because the abort is the session quitting and nothing asynchronous outlives it.
+		const release = (): void => {
+			try {
+				withStateFileLockSync(
+					cachePath,
+					() => {
+						const cache = readCacheSync();
+						if (cache.updateAttempt !== attempt) return;
+						const { updateAttemptedAt: _at, updateHost: _host, updateLeaseMs: _ms, updateAttempt: _a, ...rest } = cache;
+						writeCacheSync(rest);
 					},
-					signal,
+					{ timeoutMs: 200 },
 				);
-				return cache.available;
-			},
-			{ timeoutMs: 50, signal },
-		);
-		if (version === null) return false;
-		const result = await (options.backgroundUpdate ?? runNativeBackgroundUpdate)(
-			installation,
-			version,
-			signal,
-			options.autoUpdate?.() ?? true,
-		);
+			} catch {
+				// A lease that cannot be released ages out on its own.
+			}
+		};
+		signal.addEventListener("abort", release, { once: true });
+		let version: string | null;
+		let result: Awaited<ReturnType<typeof runNativeBackgroundUpdate>>;
+		try {
+			version = await withStateFileLock(
+				cachePath,
+				async () => {
+					const cache = await readCache();
+					if (
+						typeof cache.available !== "string" ||
+						compareReleaseVersions(cache.available, runningVersion) !== 1 ||
+						leaseLive(cache) ||
+						settledToday(cache, cache.available) ||
+						(installation.installer && readInstallerRecord(installation.installer.root)?.skipVersion === cache.available)
+					)
+						return null;
+					// A provisional lease: no pid yet, so it holds for its whole length until the wrapper's pid is recorded.
+					const { updatePid: _pid, updateBirth: _birth, ...held } = cache;
+					await writeCache({ ...held, updateAttemptedAt: now(), updateHost: hostname(), updateAttempt: attempt }, signal);
+					return cache.available;
+				},
+				{ timeoutMs: 50, signal },
+			);
+			if (version === null) return false;
+			result = await (options.backgroundUpdate ?? runNativeBackgroundUpdate)(
+				installation,
+				version,
+				signal,
+				options.autoUpdate?.() ?? true,
+				{ resultPath, from: runningVersion, attempt },
+			);
+		} catch (error) {
+			// The lease write can still land after the abort listener ran.
+			if (signal.aborted) release();
+			throw error;
+		} finally {
+			signal.removeEventListener("abort", release);
+		}
+		const { pid } = result;
 		// Our own shutdown killed the run, or install.sh found its lock held
 		// (exit 75: another run in progress or a recent crash). Neither is a
 		// failure of the update: no record is written, the lease is released,
-		// and a later probe retries.
+		// and a later probe retries. A detached run hands the lease to its wrapper,
+		// whose result file the next probe merges.
 		const interrupted = signal.aborted || result.exitCode === 75;
 		await withStateFileLock(
 			cachePath,
@@ -502,9 +547,15 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					updateHost: _host,
 					updateBirth: _birth,
 					updateLeaseMs: _ms,
+					updateAttempt: _attempt,
 					...rest
 				} = cache;
-				if (cache.updatePid !== process.pid || cache.updateHost !== hostname()) return;
+				if (cache.updateAttempt !== attempt) return;
+				if (pid !== undefined) {
+					const birth = processBirthToken(pid);
+					await writeCache({ ...cache, updatePid: pid, ...(birth ? { updateBirth: birth } : {}) });
+					return;
+				}
 				const lastUpdate: LastBackgroundUpdate = {
 					at: now(),
 					from: runningVersion,
@@ -622,4 +673,39 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 		);
 	}
 	return { probe, claim, maybeInstall, spawnDeferred, updatePending };
+}
+
+/**
+ * The GUI server has no footer, so it only probes and installs: a minute after start, then a day after each
+ * check ends. Only a native install with background updates on is installed; every failure stays silent and the
+ * next tick retries.
+ * The server denies ambient fetch, so it hands in the fetch it kept, used here only for the release lookup.
+ */
+export function startDailyUpdates(releaseFetch: typeof fetch): void {
+	const env = process.env;
+	if (env.PANCODE_UPDATE_CHECK === "0" || env.NO_UPDATE_NOTIFIER || env.CI || env.NODE_ENV === "test") return;
+	const run = async (): Promise<void> => {
+		const check = createUpdateCheck({
+			installation: inspectInstallation(),
+			runningVersion: readPancodeVersion(),
+			cacheDir: resolvePancodeDirs().cache,
+			processStartedAt: Date.now() - performance.now(),
+			autoUpdate: () => readSettings().interface.autoUpdate,
+			fetchVersion: (channel, signal, source) => fetchTagVersion(channel, signal, source, releaseFetch),
+		});
+		const signal = new AbortController().signal;
+		if ((await check.probe(signal))?.install) await check.maybeInstall(signal);
+	};
+	// Each tick is scheduled from the end of the one before, so the day between lookups is never shorter than
+	// the cache's freshness window and a fresh check is never skipped for a second day.
+	const tick = (delay: number): void => {
+		setTimeout(
+			() =>
+				void run()
+					.catch(() => undefined)
+					.finally(() => tick(UPDATE_CHECK_INTERVAL_MS)),
+			delay,
+		).unref();
+	};
+	tick(60_000);
 }

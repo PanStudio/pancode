@@ -3,8 +3,11 @@
 export { inspectInstallation } from "./install-method.js";
 export { inspectRuntimeComponent } from "./runtime-components.js";
 export {
+	claimComponentRestore,
 	ensurePancodeState,
+	repairSettingsAfterUpgrade,
 	takeContainedYoloNotice,
+	takeSettingsRepairNote,
 	takeUpgradeNotice,
 } from "./state.js";
 export { describeUpgradeNotice } from "./upgrade-notice.js";

@@ -71,6 +71,9 @@ interface InstallMetadata {
 	noticedVersion?: string;
 	/** When the one-time contained-yolo notice was shown (`takeContainedYoloNotice`). */
 	containedYoloNoticedAt?: string;
+	/** The version whose first-boot settings repair and SDK restore already ran (`claimUpgradeStep`). */
+	settingsRepairedFor?: string;
+	componentsRestoredFor?: string;
 	platform: string;
 	nodeVersion: string;
 }
@@ -212,6 +215,17 @@ export function initializePancodeHome(): InitReport {
 					? { containedYoloNoticedAt: installMetadata.containedYoloNoticedAt }
 					: {}),
 				...(movedDown ? {} : { upgradedAt: new Date().toISOString() }),
+				// A Node or platform change alone is no new version: the first-boot repairs already done stay done.
+				...(installMetadata.version === currentVersion
+					? {
+							...(installMetadata.settingsRepairedFor !== undefined
+								? { settingsRepairedFor: installMetadata.settingsRepairedFor }
+								: {}),
+							...(installMetadata.componentsRestoredFor !== undefined
+								? { componentsRestoredFor: installMetadata.componentsRestoredFor }
+								: {}),
+						}
+					: {}),
 				platform: process.platform,
 				nodeVersion: process.version,
 			};
@@ -251,6 +265,10 @@ function readInstallMetadata(path: string): InstallMetadata | null {
 				...(typeof parsed.noticedVersion === "string" ? { noticedVersion: parsed.noticedVersion } : {}),
 				...(typeof parsed.containedYoloNoticedAt === "string"
 					? { containedYoloNoticedAt: parsed.containedYoloNoticedAt }
+					: {}),
+				...(typeof parsed.settingsRepairedFor === "string" ? { settingsRepairedFor: parsed.settingsRepairedFor } : {}),
+				...(typeof parsed.componentsRestoredFor === "string"
+					? { componentsRestoredFor: parsed.componentsRestoredFor }
 					: {}),
 				platform: parsed.platform,
 				nodeVersion: parsed.nodeVersion,

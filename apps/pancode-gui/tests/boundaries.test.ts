@@ -56,6 +56,7 @@ const httpModules = new Map([
 	["src/core/open-browser.ts", new Set(["isSshSession", "urlOpener"])],
 	["src/domains/install/install-method.ts", new Set(["readInstallerRecord"])],
 	["src/domains/install/version.ts", new Set(["getVersionInfo"])],
+	["src/domains/install/update-check.ts", new Set(["startDailyUpdates"])],
 	// The approval card reads the scope out of the session option the engine names with this prefix.
 	["src/domains/safety/escape-scope.ts", new Set(["ESCAPE_SCOPE_OPTION_PREFIX"])],
 	// A file preview withholds the same secret names the agent's read tool and shell sandbox refuse.

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { chmodSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { type PancodeSettings, savedYoloConfinementUnnamed } from "../../core/config.js";
+import { basename, join } from "node:path";
+import { type PancodeSettings, savedYoloConfinementUnnamed, settingsPath } from "../../core/config.js";
 import { initializePancodeHome } from "../../core/init.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { yoloContainedNotice } from "../../core/sandbox/main-session.js";
+import { listUnknownSettingsKeys, removeUnknownSettingsKeys } from "../../core/settings-repair.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStatePath } from "../../core/xdg.js";
 
@@ -68,6 +69,87 @@ export function ensurePancodeState(): StateInfo {
 	const info = readStateInfo();
 	if (!info) throw new Error("state metadata was not written by initializePancodeHome()");
 	return info;
+}
+
+/**
+ * The version transition the upgrade banner has not shown yet, read without claiming it, so the
+ * first interactive boot after an upgrade can repair what the new version needs before the banner.
+ */
+function pendingUpgrade(): UpgradeTransition | null {
+	const info = readStateInfo();
+	if (!info?.upgradedFrom || info.upgradedFrom === info.version || info.noticedVersion === info.version) return null;
+	return { from: info.upgradedFrom, to: info.version };
+}
+
+let settingsRepairNote: string | null = null;
+
+type UpgradeStep = "settingsRepairedFor" | "componentsRestoredFor";
+
+/**
+ * Stamps `step` in `home.json` for the upward transition the banner has not shown yet, so each first-boot
+ * repair runs once per transition however many boots it takes to get past it. Null when there is no such
+ * transition, the step already ran for it, or the record is busy.
+ */
+function claimUpgradeStep(step: UpgradeStep): UpgradeTransition | null {
+	const path = join(pancodeStatePath(), "home.json");
+	try {
+		return withStateFileLockSync(
+			path,
+			() => {
+				const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+				const { version, upgradedFrom, noticedVersion } = raw;
+				if (typeof version !== "string" || typeof upgradedFrom !== "string") return null;
+				if (upgradedFrom === version || noticedVersion === version || raw[step] === version) return null;
+				safeResourceWrite(path, `${JSON.stringify({ ...raw, [step]: version }, null, 2)}\n`, {
+					encoding: "utf8",
+					mode: 0o600,
+				});
+				return { from: upgradedFrom, to: version };
+			},
+			{ timeoutMs: 50 },
+		);
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The first boot after an upgrade removes the settings keys the new version no longer reads, so an update
+ * never stops at the strict settings gate until the user runs doctor. It runs once per transition and
+ * commits only a removal that leaves a file loading cleanly; the exact bytes before it are kept as
+ * settings.yaml.<from>.bak (or .bak.1, .bak.2 when an earlier transition left a different file there), and the
+ * upgrade banner names what changed and the backup. Any other boot leaves an unknown
+ * key for the user to see: there it is a typo, not a deleted setting.
+ */
+export function repairSettingsAfterUpgrade(): void {
+	if (pendingUpgrade() === null || listUnknownSettingsKeys().keys.length === 0) return;
+	const upgrade = claimUpgradeStep("settingsRepairedFor");
+	if (upgrade === null) return;
+	const base = `${settingsPath()}.${upgrade.from}.bak`;
+	try {
+		const { removed, backup } = removeUnknownSettingsKeys(undefined, { strictBackup: base });
+		if (removed.length > 0 && backup !== undefined)
+			settingsRepairNote = `settings.yaml: removed ${removed.map((key) => key.path).join(", ")}, which ${upgrade.to} no longer reads. The previous file is ${basename(backup)}.`;
+	} catch {
+		// The strict read that follows reports the file as it is, with doctor's advice.
+	}
+}
+
+/**
+ * Whether this boot may install an SDK component the saved route needs: once per upward transition, never
+ * with background updates opted out, and never for an install that came from a bundle file, which makes no
+ * network call.
+ */
+export function claimComponentRestore(bundleInstall: boolean): boolean {
+	if (process.env.PANCODE_AUTO_UPDATE === "0" || bundleInstall || pendingUpgrade() === null) return false;
+	return claimUpgradeStep("componentsRestoredFor") !== null;
+}
+
+/** The banner line for the repair this boot made, once. */
+export function takeSettingsRepairNote(): string | null {
+	const note = settingsRepairNote;
+	settingsRepairNote = null;
+	return note;
 }
 
 /**

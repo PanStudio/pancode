@@ -40,14 +40,36 @@ interface NativeUpdateResult {
 	exitCode: number | null;
 	/** Last non-empty stderr line of a failed run, at most 160 characters. */
 	detail: string;
+	/** The detached wrapper running the installer; its outcome arrives in the result file. */
+	pid?: number;
 }
 
-/** A new prefix is activated without touching state or restarting the current session. */
+/**
+ * Runs the installer and leaves its outcome where the next probe merges it. Plain JavaScript passed to
+ * `node -e`, so it imports nothing from the prefix the installer is about to replace.
+ */
+const WRAPPER = String.raw`
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const [file, args, out, from, to, attempt] = JSON.parse(process.argv[1]);
+const r = spawnSync(file, args, { stdio: ["ignore", "ignore", "pipe"], timeout: ${NATIVE_UPDATE_TIMEOUT_MS}, killSignal: "SIGTERM", windowsHide: true, maxBuffer: 1 << 20 });
+const last = String(r.stderr || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop();
+const detail = r.status === 0 ? "" : r.error && r.error.code === "ETIMEDOUT" ? "timed out after 10 minutes" : last || (r.signal ? "killed by " + r.signal : "exit " + r.status);
+fs.writeFileSync(out + ".tmp", JSON.stringify({ at: Date.now(), from, to, ok: r.status === 0, exitCode: r.status, detail: detail.slice(0, 160), pid: process.pid, attempt }));
+fs.renameSync(out + ".tmp", out);
+`;
+
+/**
+ * A new prefix is activated without touching state or restarting the current session. The installer runs
+ * under a detached wrapper, so quitting the session that started it no longer cancels a download the next
+ * boot is waiting for; install.sh's watchdog follows the wrapper, which lives exactly as long as the run.
+ */
 export async function runNativeBackgroundUpdate(
 	installation: Installation,
 	version: string,
 	signal: AbortSignal,
-	setting = true,
+	setting: boolean,
+	outcome: { resultPath: string; from: string; attempt: string },
 ): Promise<NativeUpdateResult> {
 	const skipped = (detail: string): NativeUpdateResult => ({ ok: false, exitCode: null, detail });
 	const policy = nativeAutoUpdatePolicy(installation, setting);
@@ -95,23 +117,23 @@ export async function runNativeBackgroundUpdate(
 	env.PANCODE_BACKGROUND_CURRENT = record.current;
 	delete env.PANCODE_BUNDLE;
 	delete env.PANCODE_VERSION;
-	const { runCommandVector } = await import("../../core/safe-exec.js");
-	const result = await runCommandVector(windows ? "powershell.exe" : "sh", args, {
-		env,
-		signal,
-		timeoutMs: NATIVE_UPDATE_TIMEOUT_MS,
-		maxOutputBytes: 1024 * 1024,
-	});
-	if (result.exitCode === 0) return { ok: true, exitCode: 0, detail: "" };
-	// A timeout names itself: the last stderr line of a killed run is whatever
-	// npm happened to print, not why it stopped.
-	const line = result.timedOut
-		? "timed out after 10 minutes"
-		: (result.stderr
-				.split(/\r?\n/u)
-				.map((entry) => entry.trim())
-				.filter(Boolean)
-				.pop() ??
-			(result.aborted ? "interrupted" : result.signal ? `killed by ${result.signal}` : `exit ${result.exitCode}`));
-	return { ok: false, exitCode: result.exitCode, detail: line.slice(0, 160) };
+	signal.throwIfAborted();
+	const { spawn } = await import("node:child_process");
+	// A session that quit while the module loaded starts no wrapper; its caller releases the lease.
+	signal.throwIfAborted();
+	try {
+		const payload = [windows ? "powershell.exe" : "sh", args, outcome.resultPath, outcome.from, version, outcome.attempt];
+		const child = spawn(process.execPath, ["-e", WRAPPER, JSON.stringify(payload)], {
+			detached: true,
+			stdio: "ignore",
+			windowsHide: true,
+			env,
+		});
+		child.on("error", () => undefined);
+		child.unref();
+		if (child.pid === undefined) return skipped("could not start the installer");
+		return { ok: true, exitCode: null, detail: "", pid: child.pid };
+	} catch (error) {
+		return skipped(error instanceof Error ? error.message : String(error));
+	}
 }
