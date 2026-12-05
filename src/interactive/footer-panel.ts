@@ -128,7 +128,7 @@ export function loopSegment(jobs: readonly JobRecord[], width: number, now: numb
 		const last = `last poll ${pollFailure.exitCode === null ? "failed" : `exit ${pollFailure.exitCode}`}`;
 		if (pollFailure.stderr === null || !append(`${last}: ${pollFailure.stderr}`)) append(last);
 	}
-	if (jobs.length > 1) append(`+${jobs.length - 1} loops`);
+	if (jobs.length > 1) append(`+${jobs.length - 1} ${jobs.length === 2 ? "loop" : "loops"}`);
 	if (dueAt !== null) append(dueAt <= now ? "due now" : `in ${formatElapsed(dueAt - now)}`);
 	return theme.base(tone, fitFooterText(text, width, GLYPH.ellipsis));
 }

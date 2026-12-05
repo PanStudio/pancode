@@ -299,7 +299,8 @@ function renderLoopOnlyRow(loops: readonly JobRecord[], width: number, now: numb
 			summary.countdown === "now" ? "due now" : width >= 96 ? `next in ${summary.countdown}` : summary.countdown;
 		parts.push(theme.fg("counter", when));
 	}
-	if (loops.length > 1) parts.push(theme.fg("metadata", `+${loops.length - 1} loops`));
+	if (loops.length > 1)
+		parts.push(theme.fg("metadata", `+${loops.length - 1} ${loops.length === 2 ? "loop" : "loops"}`));
 	// The status line and key row under it start one cell in; flush left, the row read as stray output.
 	const pad = width >= 4 ? " " : "";
 	return `${pad}${truncateToWidth(parts.join(sep), Math.max(1, width - pad.length), GLYPH.ellipsis, false)}`;
