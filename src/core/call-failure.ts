@@ -177,12 +177,14 @@ export function classifyCallFailure(
 					? "credential_expired"
 					: "credential_unavailable";
 	} else {
+		// Copilot's runtime restarts itself on the next call; its mid-call exit is a dropped stream, not a provider error.
+		const copilotRuntimeExited = /The GitHub Copilot runtime exited; its sessions were lost\./u.test(message);
 		stage = evidence.invoked ? "transport" : "admission";
 		errorClass = /timeout|timed out|deadline/iu.test(message)
 			? "timeout"
 			: evidence.aborted || /abort/iu.test(message)
 				? "aborted"
-				: /stream.*(?:drop|end|clos)|terminated|socket|ECONNRESET/iu.test(message)
+				: copilotRuntimeExited || /stream.*(?:drop|end|clos)|terminated|socket|ECONNRESET/iu.test(message)
 					? "stream_dropped"
 					: evidence.invoked
 						? "network_error"
@@ -191,6 +193,7 @@ export function classifyCallFailure(
 			evidence.invoked &&
 			!evidence.aborted &&
 			!evidence.transportFailed &&
+			!copilotRuntimeExited &&
 			!/fetch|network|socket|connect|ECONN|stream|abort|timeout|timed out|deadline|terminated/iu.test(message)
 		) {
 			stage = "provider";
