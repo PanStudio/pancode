@@ -241,8 +241,8 @@ fleet:
 ```
 
 A slot holds `connection/model[:thinking]`; a slot naming a connection that is not
-configured is dropped with a settings issue, and `pancode agents validate` reports
-it. A roster member needs a unique `label` matching `[a-z][a-z0-9_-]{0,31}` and an
+configured is a settings error that stops startup until fixed, and `pancode agents
+validate` reports it. A roster member needs a unique `label` matching `[a-z][a-z0-9_-]{0,31}` and an
 existing `connection`. `model`, `thinkingLevel` and `color` are optional, and `color`
 is a theme color name or a six-digit hex value. A roster that fails validation is
 dropped as a whole. A member's optional `agent` must name a loaded recipe; a
