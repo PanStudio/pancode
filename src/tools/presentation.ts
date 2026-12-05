@@ -366,11 +366,33 @@ export function commandPlacement(
 	const dir = match === null ? undefined : (match[1] ?? match[2] ?? match[3]);
 	const rest = match?.[4]?.trim();
 	if (dir === undefined || rest === undefined || rest.length === 0 || cwdArg !== null) {
-		return { command, scope: explicit === "" ? null : explicit };
+		const atRoot = explicit === null || explicit === "";
+		return {
+			command: command !== null && atRoot ? withoutWorkspaceGitC(command, context.cwd) : command,
+			scope: explicit === "" ? null : explicit,
+		};
 	}
 	const relative = workspaceRelative(dir, context.cwd);
 	if (relative === null) return { command, scope: null };
-	return { command: rest, scope: relative === "" ? null : relative };
+	return relative === ""
+		? { command: withoutWorkspaceGitC(rest, context.cwd), scope: null }
+		: { command: rest, scope: relative };
+}
+
+/** `git -C <dir>`: the flag, its directory in either quoting or bare, and the space before the subcommand. */
+const GIT_C = /(^|[\s;&|(])git\s+-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))(?=\s)/gu;
+/** A `cd` or `pushd` anywhere in the command, after which `-C <workspace>` would no longer be a no-op. */
+const DIRECTORY_CHANGE = /(?:^|[\s;&|(])(?:cd|pushd)\s/u;
+
+/**
+ * `git -C <workspace>` in a command that runs in the workspace names where git runs anyway, and the absolute path cut
+ * the row before its subcommand. The row drops the flag, as it drops a leading `cd` into the workspace.
+ */
+function withoutWorkspaceGitC(command: string, cwd: string | undefined): string {
+	if (DIRECTORY_CHANGE.test(command)) return command;
+	return command.replace(GIT_C, (whole: string, lead: string, dq?: string, sq?: string, bare?: string) =>
+		workspaceRelative(dq ?? sq ?? bare ?? "", cwd) === "" ? `${lead}git` : whole,
+	);
 }
 
 const TASK_VERBS: Readonly<Record<string, readonly [string, string]>> = {
