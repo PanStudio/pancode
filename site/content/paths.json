@@ -17,7 +17,7 @@
       "id": "path-hpc",
       "label": "Science and HPC",
       "title": "Check a numerical change",
-      "summary": "Fix a boundary case, test a speed-up against a baseline and send work to a cluster over SSH.",
+      "summary": "Check a floating-point tolerance, test a speed-up against a baseline and send work to a cluster over SSH.",
       "steps": [
         "first-session",
         "temperature-calibration",

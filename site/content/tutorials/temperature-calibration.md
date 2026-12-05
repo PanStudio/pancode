@@ -1,4 +1,4 @@
-Exactly zero kelvin is valid; negative kelvin is not. Use that boundary to find a bug in a temperature converter, fix the comparison and rerun its test without adding a dependency.
+Why can a correct Fahrenheit conversion fail an equality test? Run the supplied converter's tests and inspect the absolute-zero assertion. It uses a tolerance for floating-point rounding rather than testing for an exact decimal result.
 
 ::: needs
 - PanCode installed, with a connected model that supports tool calling.

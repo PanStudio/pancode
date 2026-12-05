@@ -4,7 +4,7 @@ What a sandboxed command may do, what it hides, and when PanCode asks you.
 
 ## Check your machine first
 
-Run `pancode doctor` and read `shell sandbox`. `OK` means containment is available; `WARN` means commands run uncontained and more calls ask for approval. Linux and WSL2 use bubblewrap. The macOS `sandbox-exec` profile is unverified on a real Mac. Native Windows has no command sandbox.
+Run `pancode doctor --verbose` to see `shell sandbox` even when it is healthy. `OK` means containment is available; `WARN` means commands run uncontained and more calls ask for approval. Linux and WSL2 use bubblewrap. The macOS `sandbox-exec` profile is unverified on a real Mac. Native Windows has no command sandbox.
 
 Then work at the `default` level. In your request, name anything that reaches beyond the project, such as "push the branch when the tests pass".
 

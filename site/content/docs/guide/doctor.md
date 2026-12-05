@@ -12,7 +12,7 @@ pancode doctor
 
 The default check reads your installation, connections, model lists, local worker capacity and tools. It sends no model generation request. Use `/doctor` to see the findings inside a session.
 
-Read three rows first: `chat` names your route and what is missing, each `connection <id>` row says whether the key is there and the endpoint answered, and `shell sandbox` says whether commands run in an OS sandbox. Fix `!!` rows first; a `WARN` row still lets PanCode work.
+Fix `!!` rows first; a `WARN` still lets PanCode work. Add `--verbose` to see healthy rows too. Read `chat` for the active route, `connection <id>` for credentials and reachability, and `shell sandbox` for command containment.
 
 | Flag | Effect |
 | --- | --- |

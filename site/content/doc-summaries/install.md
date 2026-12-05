@@ -84,7 +84,9 @@ pancode configure
 pancode
 ```
 
-On a new install, `pancode` opens **Guided setup** itself; `pancode configure` lets you run it again. Pick a subscription, API key, server or team setup file. Setup tests the connection. A discovered local server waits for your approval. You need no PanCode account; your provider sets its own prices.
+On a new install, `pancode` opens **Guided setup**; `pancode configure` runs it again. Pick a subscription, API key or server. Setup tests ordinary chat connections. A team setup file saves on confirmation without a chat test. A discovered local server waits for your approval. You need no PanCode account; your provider sets its prices.
+
+After importing settings, use `pancode connections --probe --connection <id>` to check that the endpoint answers. Substitute your connection's ID.
 
 Use `/config` to add another connection during a session. The [local desktop alpha](/docs/guide/gui.html) shares these settings and can run setup too.
 

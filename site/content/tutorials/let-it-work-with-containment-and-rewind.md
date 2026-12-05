@@ -1,4 +1,4 @@
-Run `pancode doctor` first and read the shell sandbox row. On a supported machine, `default` contains shell commands and snapshots files before edits. The safety judge reviews calls outside containment; decisions it cannot make come back to you.
+Run `pancode doctor --verbose` and read the shell sandbox row. On a supported machine, `default` can contain eligible shell commands and snapshot workspace files before edits. The safety judge reviews calls outside containment; decisions it cannot make come back to you.
 
 This guide shows how to check that setup, undo a change, and choose when to step up to `yolo`.
 

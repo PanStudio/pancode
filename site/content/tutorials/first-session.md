@@ -15,7 +15,9 @@ cd /path/to/your/project
 pancode
 ```
 
-On first launch, choose a detected sign-in, API key or model server, or pick **Set up something else**. A team setup file works too. Choose a model that supports tool calling. Setup sends a short test request before saving the connection.
+On first launch, choose a detected sign-in, API key or model server, or pick **Set up something else**. For an ordinary chat connection, setup sends a short test request. Choose a model that supports tool calling. Importing a [team setup file](/tutorials/set-up-a-lab-from-one-setup-file.html) saves the settings you confirm without that chat test.
+
+After an import, check reachability with `pancode connections --probe --connection <id>`, using the connection ID from your file.
 
 ::: capture tui-configure-saved
 :::

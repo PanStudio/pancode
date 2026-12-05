@@ -35,7 +35,7 @@
   {
     "slug": "let-it-work-with-containment-and-rewind",
     "title": "Let PanCode work without watching every call",
-    "description": "Check your machine's sandbox, give PanCode a bounded change and use /rewind to restore a file when you want the original back.",
+    "description": "Check your machine's sandbox, give PanCode a bounded change and use /rewind to preview and restore a workspace snapshot.",
     "category": "Safety and autonomy",
     "time": "7 min",
     "author": "Anthony Kougkas",
@@ -115,7 +115,7 @@
   {
     "slug": "temperature-calibration",
     "title": "A numerical change, checked with PanCode",
-    "description": "Run a small temperature converter and check its behavior at absolute zero. Inspect the boundary fix and the repository test that covers it.",
+    "description": "Run the tests for a temperature converter and inspect the tolerance that keeps floating-point rounding from failing the absolute-zero check.",
     "category": "Scientific software",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -262,7 +262,7 @@
   {
     "slug": "diffusion-models",
     "title": "Diffusion models in the terminal",
-    "description": "Connect a Mercury diffusion model for chat or workers. See how PanCode displays revisions to the whole answer in the terminal.",
+    "description": "Watch a Mercury diffusion model revise its answer in terminal chat. Use the same connection for workers that receive an ordinary text stream.",
     "category": "Models and agents",
     "time": "3 min",
     "author": "Anthony Kougkas",
@@ -299,8 +299,8 @@
   },
   {
     "slug": "information-flow-rules",
-    "title": "Keep named files with the models you chose",
-    "description": "Decide which models may receive a source file or tool result. Review the project policy and see what happens to a request outside it.",
+    "title": "Keep named files on approved connections",
+    "description": "Choose the connections that may receive a source file or tool result. Review the policy and see what happens to a request outside it.",
     "category": "Safety and autonomy",
     "time": "3 min",
     "author": "Anthony Kougkas",

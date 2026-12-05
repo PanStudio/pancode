@@ -1,4 +1,4 @@
-Mercury revises a rough answer in passes rather than appending one token at a time. Connect it for chat or workers and watch those revisions in PanCode's terminal.
+In terminal chat, Mercury revises a rough answer in passes rather than appending one token at a time. You can assign Mercury to a worker too; worker runs receive ordinary text, not the interactive refinement display.
 
 ::: note Version scope
 The frame-by-frame display exists only in the terminal, and diffusion models are less tested on long agentic work than the models most people use.

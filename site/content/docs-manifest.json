@@ -12,7 +12,7 @@
     {
       "path": "README.md",
       "source": "README.md",
-      "sha256": "0117923a64eb0ac63f178c0e1bc66974dd27bbd6b582982d55bcf499406b33b1",
+      "sha256": "6e19224ab36e710270987ba1acbc7975c2168b38df29110a68218b0cb413fd30",
       "sourceSha256": "269ef9006dfb1fe029c7f9739bf965054a9f70faceb2bf2f290b122792c974a1"
     },
     {
@@ -24,7 +24,7 @@
     {
       "path": "guide/configuration-and-connections.md",
       "source": "docs/guide/configuration-and-connections.md",
-      "sha256": "7f55fd71c8b98965fdc016f813734d01ef1ffc4bbc5afa6ee9e9eed749bf7c17",
+      "sha256": "3f60ef1fbd512379b9e3a47b516bfebfcdccc6583fc7ebb3bc3870cbab734601",
       "sourceSha256": "2b9e2d4b841d5137031b25bdfe10ffad546a61b750f86ec7e99078e0a73d4213"
     },
     {
@@ -48,7 +48,7 @@
     {
       "path": "guide/sandbox-and-safety.md",
       "source": "docs/guide/sandbox-and-safety.md",
-      "sha256": "889537b94d7143744749d84508304e2e73a1692208a8b1da7a5945ce1e462fbe",
+      "sha256": "0225e5ba4ff8ae343c6bfd48aa70d88ed802cf0412f55757a829dce741c4238a",
       "sourceSha256": "83db19a6936444f205b88b6428db5fcd471e5f62c663d0507b5bc9bd7be50ddd"
     },
     {
@@ -126,7 +126,7 @@
     {
       "path": "guide/doctor.md",
       "source": "docs/guide/doctor.md",
-      "sha256": "9bd6ba27ba598be444d9d24e9c01fce0b6826a1f227f9deb142de3633c0a30eb",
+      "sha256": "b00672363631e11c1dbc0fce4cd50fd6f3ca54f561ba83d8c5ebbc737fc3f633",
       "sourceSha256": "28bc2f346470cafa0ae4deb1372975402bc4e32bafd4806a9e51ff48fde87f3d"
     },
     {
