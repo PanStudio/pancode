@@ -62,7 +62,8 @@ Flags:
   --dry-run             print planned actions without changing anything
   --channel=<chan>      release channel to install (latest|beta). npm and install.sh installs.
   --post-install        apply local checks after a package-manager update; skip reinstall
-  --rollback            native installs: restore the previous working version, disable background updates
+  --rollback            native installs: restore the previous working version; when background updates are
+                        enabled, they skip the replaced one
   --restart             after success, launch the installed PanCode in this project as a fresh session;
                         pancode --continue picks up the last session instead
   --json                emit machine-readable JSON output
@@ -560,7 +561,15 @@ async function runUpgradeRollback(
 		);
 	}
 	if (opts.dryRun) {
-		presenter.note(`Would switch the launcher from ${fromLabel} to ${toLabel} and turn background updates off.`);
+		// The same outcome native-install.cjs writes: a pin moves to the restored version, and updates stay as recorded.
+		const pin = record.versionPin ? (installedVersionAt(record.previous) ?? record.versionPin) : null;
+		const updates =
+			pin !== null
+				? `the pin would move to ${pin}, so background updates stay off`
+				: record.autoUpdate
+					? `background updates would then skip ${before}`
+					: "background updates stay off";
+		presenter.note(`Would switch the launcher from ${fromLabel} to ${toLabel}; ${updates}.`);
 		presenter.warn("Dry run: no changes made");
 		presenter.done("Done");
 		return 0;

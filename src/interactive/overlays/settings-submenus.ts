@@ -120,13 +120,15 @@ export class ChoiceList implements Component, RowBudgetedBody {
 		const focusedStart = starts[this.selectedIndex] ?? 0;
 		const focusedHeight = blocks[this.selectedIndex]?.length ?? 1;
 		const visible = Math.max(1, Math.floor(budget));
-		const start = Math.max(0, Math.min(focusedStart - Math.floor((visible - focusedHeight) / 2), lines.length - visible));
-		const window = lines.slice(start, start + visible);
+		const contentRows = visible >= 3 ? visible - 1 : visible;
+		const start = Math.max(
+			0,
+			Math.min(focusedStart - Math.max(0, Math.floor((contentRows - focusedHeight) / 2)), lines.length - contentRows),
+		);
+		const window = lines.slice(start, start + contentRows);
 		if (visible >= 3) {
-			window[visible - 1] = positionRow(
-				theme,
-				{ start: start + 1, end: start + visible - 1, total: lines.length, unit: "lines" },
-				width,
+			window.push(
+				positionRow(theme, { start: start + 1, end: start + contentRows, total: lines.length, unit: "lines" }, width),
 			);
 		}
 		return window;

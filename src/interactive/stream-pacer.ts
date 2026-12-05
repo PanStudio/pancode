@@ -39,7 +39,17 @@ const NON_TRANSCRIPT_INPUT_TYPES: ReadonlySet<string> = new Set([
 export function classifyStreamEvent(event: StreamSemanticEvent): StreamEventClass {
 	if (event.type === "message_update") {
 		const innerType = event.assistantMessageEvent?.type;
-		if (innerType === "text_delta" || innerType === "thinking_delta") return "transparent-mirror";
+		if (
+			innerType === "text_start" ||
+			innerType === "text_delta" ||
+			innerType === "text_end" ||
+			innerType === "thinking_start" ||
+			innerType === "thinking_delta" ||
+			innerType === "thinking_end"
+		) {
+			return "transparent-mirror";
+		}
+		if (innerType === "toolcall_delta") return "cumulative-live-state";
 	}
 	if (event.type === "text_delta" || event.type === "thinking_delta") return "paced-display-content";
 	// A diffusion frame is the whole text so far, not a slice to pace: it
@@ -184,6 +194,46 @@ function nonnegativeFinite(value: number | undefined, fallback: number): number 
 	return value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** True when every code unit is ASCII and not CR, so each character is one 1-byte grapheme. */
+function isPlainAscii(text: string): boolean {
+	for (let index = 0; index < text.length; index += 1) {
+		const code = text.charCodeAt(index);
+		if (code >= 0x80 || code === 13) return false;
+	}
+	return true;
+}
+
+function segmentForPacer(text: string): { graphemes: string[]; graphemeBytes: number[]; itemBytes: number } {
+	if (isPlainAscii(text)) {
+		const len = text.length;
+		const graphemes = new Array<string>(len);
+		const graphemeBytes = new Array<number>(len);
+		for (let index = 0; index < len; index += 1) {
+			graphemes[index] = text.charAt(index);
+			graphemeBytes[index] = 1;
+		}
+		return { graphemes, graphemeBytes, itemBytes: len };
+	}
+	const graphemes = Array.from(GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
+	const graphemeBytes = new Array<number>(graphemes.length);
+	let itemBytes = 0;
+	for (let index = 0; index < graphemes.length; index += 1) {
+		const b = Buffer.byteLength(graphemes[index] as string);
+		graphemeBytes[index] = b;
+		itemBytes += b;
+	}
+	return { graphemes, graphemeBytes, itemBytes };
+}
+
+function countGraphemesFast(text: string): number {
+	if (isPlainAscii(text)) return text.length;
+	let count = 0;
+	for (const _part of GRAPHEME_SEGMENTER.segment(text)) count += 1;
+	return count;
+}
+
 export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 	const now = options.now ?? (() => performance.now());
 	const setTimer = options.setTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs));
@@ -208,7 +258,6 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 		0,
 		Math.floor(nonnegativeFinite(options.firstSliceGraphemes, DEFAULT_FIRST_SLICE_GRAPHEMES)),
 	);
-	const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 	let mode = options.mode;
 	let epoch = 0;
@@ -434,8 +483,9 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 				if (queue.length > 0) flush("mode-bypass");
 				lastSequence = admission.sequence;
 				const ingressAt = admission.ingressAt ?? now();
-				const graphemes = Array.from(segmenter.segment(admission.text), ({ segment }) => segment);
-				const bytes = Buffer.byteLength(admission.text);
+				const plainAscii = isPlainAscii(admission.text);
+				const graphemesCount = plainAscii ? admission.text.length : countGraphemesFast(admission.text);
+				const bytes = plainAscii ? admission.text.length : Buffer.byteLength(admission.text);
 				options.onSlice({
 					sequence: admission.sequence,
 					generation: admission.generation,
@@ -445,7 +495,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 					text: admission.text,
 					ingressAt,
 					reason: admission.folded ? "folded" : "off",
-					graphemes: graphemes.length,
+					graphemes: graphemesCount,
 					bytes,
 					remainingGraphemes: 0,
 					finalForItem: true,
@@ -453,10 +503,8 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 				return { accepted: true, epoch };
 			}
 
-			const graphemes = Array.from(segmenter.segment(admission.text), ({ segment }) => segment);
+			const { graphemes, graphemeBytes, itemBytes } = segmentForPacer(admission.text);
 			if (graphemes.length === 0) return { accepted: false, epoch };
-			const graphemeBytes = graphemes.map((grapheme) => Buffer.byteLength(grapheme));
-			const itemBytes = graphemeBytes.reduce((sum, value) => sum + value, 0);
 			const queueWasEmpty = queue.length === 0;
 			const item: QueueItem = {
 				sequence: admission.sequence,

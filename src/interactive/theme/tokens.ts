@@ -118,7 +118,7 @@ export const SGR_BOLD_OFF = "\u001b[22m";
 export const SGR_ITALIC = "\u001b[3m";
 
 /** End-of-sequence default foreground, including compound reset SGRs. */
-export function sgrResetsForeground(code: string): boolean {
+function sgrResetsForeground(code: string): boolean {
 	const values = code.slice(2, -1).split(";").map(Number);
 	let reset = false;
 	for (let index = 0; index < values.length; index += 1) {

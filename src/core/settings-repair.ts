@@ -5,7 +5,19 @@
  * blank lines and flow style stay byte for byte what the operator wrote.
  */
 
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+	closeSync,
+	existsSync,
+	fsyncSync,
+	linkSync,
+	lstatSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
 import { isMap, isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
@@ -18,7 +30,7 @@ import {
 	withSettingsLock,
 } from "./config.js";
 import { SETTINGS_FILE_MODE } from "./defaults.js";
-import { safeResourceWrite } from "./safe-resource-write.js";
+import { fsyncDirectory, safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, findYamlTarget, readSettingsDocument } from "./settings-document.js";
 import type { SettingsIssue, SettingsScalarRepair } from "./settings-issues.js";
 import { projectSettingsPath } from "./settings-layers.js";
@@ -51,6 +63,8 @@ export interface UnknownSettingsKeyRepairResult {
 	removed: UnknownSettingsKeyEntry[];
 	renamed?: UnknownSettingsKeyRename[];
 	skipped: string[];
+	/** The upgrade repair's backup of the exact file before it, when one was written or reused. */
+	backup?: string;
 	/** Set when a previously trusted project surface changed concurrently and could not be re-trusted. */
 	trustNotice?: string;
 }
@@ -521,6 +535,43 @@ function inheritedUserFleetHosts(): PancodeSettings["fleet"]["hosts"] {
 	return validateSettings({ fleet: { hosts: read.document.fleet.hosts } }).settings.fleet.hosts;
 }
 
+/**
+ * Publishes the preimage `bytes` whole and durably at `base`, or at `base.1`, `base.2`, ... when an earlier
+ * transition left a different file there; never replaces a file. A hard link of a fully written, fsynced
+ * temporary fails with EEXIST instead of replacing. An existing name counts only when it is a regular file
+ * holding exactly `bytes`. Returns the backup's path, or null when the repair must not proceed without its
+ * preimage.
+ */
+function publishExactBackup(base: string, bytes: Buffer, mode: number): string | null {
+	const temporary = `${base}.${randomUUID()}.tmp`;
+	try {
+		const fd = openSync(temporary, "wx", mode);
+		try {
+			writeFileSync(fd, bytes);
+			fsyncSync(fd);
+		} finally {
+			closeSync(fd);
+		}
+		for (let n = 0; n < 100; n += 1) {
+			const candidate = n === 0 ? base : `${base}.${n}`;
+			try {
+				linkSync(temporary, candidate);
+				fsyncDirectory(dirname(candidate));
+				return candidate;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+				// Only a regular file holds the preimage: a symlink (to settings.yaml itself, say) would not survive the replace.
+				if (lstatSync(candidate).isFile() && readFileSync(candidate).equals(bytes)) return candidate;
+			}
+		}
+		return null;
+	} catch {
+		return null;
+	} finally {
+		rmSync(temporary, { force: true });
+	}
+}
+
 function removeUnknownKeysFromText(
 	file: string,
 	text: string,
@@ -529,6 +580,7 @@ function removeUnknownKeysFromText(
 	onlyPaths?: ReadonlySet<string>,
 	renameSuggested = false,
 	validate: (doc: unknown) => ReturnType<typeof validateSettings> = validateSettings,
+	strictBackup?: { base: string; preimage: Buffer },
 ): UnknownSettingsKeyRepairResult & { written?: string; settingsUnchanged?: boolean } {
 	let parsedBefore: unknown;
 	try {
@@ -570,8 +622,22 @@ function removeUnknownKeysFromText(
 	) {
 		return rejected;
 	}
+	let backup: string | null = null;
+	if (strictBackup !== undefined) {
+		// The upgrade repair commits only a file that then loads cleanly, after its raw preimage is on disk.
+		if (checked.issues.length > 0 || extraIssues.some((issue) => issue.unknownKey !== true)) return rejected;
+		backup = publishExactBackup(strictBackup.base, strictBackup.preimage, mode ?? SETTINGS_FILE_MODE);
+		if (backup === null) return rejected;
+	}
 	safeResourceWrite(file, next, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
-	return { removed, ...(renamed.length > 0 ? { renamed } : {}), skipped, written: next, settingsUnchanged };
+	return {
+		removed,
+		...(renamed.length > 0 ? { renamed } : {}),
+		skipped,
+		...(backup !== null ? { backup } : {}),
+		written: next,
+		settingsUnchanged,
+	};
 }
 
 /**
@@ -581,18 +647,29 @@ function removeUnknownKeysFromText(
  */
 export function removeUnknownSettingsKeys(
 	onlyPaths?: ReadonlySet<string>,
-	options?: { renameSuggested?: boolean },
+	options?: { renameSuggested?: boolean; strictBackup?: string },
 ): UnknownSettingsKeyRepairResult {
 	const path = settingsPath();
 	if (!existsSync(path)) return { removed: [], skipped: [] };
 	return withSettingsLock(() => {
-		const text = readFileSync(path, "utf8");
+		// One read: the backup keeps these raw bytes, and only the splice works on their decoding.
+		const raw = readFileSync(path);
+		const text = raw.toString("utf8");
 		const extra = validateSettingsFile().issues.filter((issue) => issue.unknownKey !== true);
 		const {
 			written: _written,
 			settingsUnchanged: _unchanged,
 			...result
-		} = removeUnknownKeysFromText(path, text, extra, SETTINGS_FILE_MODE, onlyPaths, options?.renameSuggested === true);
+		} = removeUnknownKeysFromText(
+			path,
+			text,
+			extra,
+			SETTINGS_FILE_MODE,
+			onlyPaths,
+			options?.renameSuggested === true,
+			validateSettings,
+			options?.strictBackup !== undefined ? { base: options.strictBackup, preimage: raw } : undefined,
+		);
 		return result;
 	});
 }

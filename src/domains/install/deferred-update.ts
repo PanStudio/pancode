@@ -84,6 +84,8 @@ interface DeferredResult {
 	deferred?: boolean;
 	/** The wrapper that wrote it; the launcher ends its wait only on its lease holder's result. */
 	pid?: number;
+	/** The native update attempt that started the run; only its lease is released by this result. */
+	attempt?: string;
 }
 
 function real(path: string): string | null {

@@ -709,6 +709,7 @@ function writeManifest(root, old, node, current, previous, launcher, opts) {
 				versionPin: opts.pin,
 				...pinRecord(old, opts.pin, opts.pinSource),
 				autoUpdate: opts.autoUpdate,
+				...(opts.skipVersion ? { skipVersion: opts.skipVersion } : {}),
 				installedAt: opts.installedAt || new Date().toISOString(),
 			},
 			null,
@@ -881,15 +882,18 @@ async function main() {
 		// A pin follows the operator to the version they rolled back to. Left on the
 		// replaced version, the next upgrade or installer run reinstalled exactly it.
 		const pin = old.versionPin ? restoredVersion || old.versionPin : "";
+		// Background updates stay on and skip only the version rolled back from; the next release installs as usual.
+		const autoUpdate = old.autoUpdate === true && !pin;
 		writeManifest(root, old, node, old.previous, old.current, old.launcher, {
 			pin,
 			pinSource: "rollback",
-			autoUpdate: false,
+			autoUpdate,
+			skipVersion: replacedVersion,
 			installedAt: old.installedAt,
 		});
 		process.stdout.write(
 			`[install] rolled back to ${restored}; ${replaced} stays installed and another rollback returns to it\n` +
-				`[install] background updates disabled until explicitly enabled${pin ? `; pinned ${pin}` : ""}\n`,
+				`[install] background updates ${pin ? `disabled; pinned ${pin}` : autoUpdate ? `skip ${replaced}` : "disabled"}\n`,
 		);
 		pruneQuietly(root, []);
 		return;

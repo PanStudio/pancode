@@ -28,10 +28,8 @@ import {
 	thinkingLevelDisplayWord,
 } from "../../domains/providers/index.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
-import type { Component } from "../../engine/tui.js";
 import { Input } from "../../engine/tui.js";
 import { TURN_CONTROL_HOOKS } from "../../lib/turn-control/index.js";
-import { GLYPH } from "../theme/index.js";
 import {
 	cycleAffordance,
 	defaultValueFor,
@@ -46,8 +44,16 @@ import {
 	scopeForId,
 	sectionForSetting,
 } from "./settings-center-model.js";
-import { DRAFT_EDITOR_KEYS, joinNotes, keepDraftOnEscape, keptSettingDrafts } from "./settings-editors.js";
-import { ChoiceList, SubmenuWrapper } from "./settings-submenus.js";
+import {
+	DRAFT_EDITOR_KEYS,
+	editEnumListSubmenu,
+	joinNotes,
+	keepDraftOnEscape,
+	keptSettingDrafts,
+} from "./settings-editors.js";
+import { formatSettingsValue } from "./settings-presentation.js";
+import { SubmenuWrapper } from "./settings-submenus.js";
+import { chooseOrCustomize } from "./settings-value-picker.js";
 
 interface SettingItemOptions {
 	values?: readonly string[];
@@ -92,11 +98,9 @@ export function settingItem(
 		affordance:
 			options.affordance === "free text"
 				? "Enter to edit"
-				: options.affordance === "opens picker"
+				: options.affordance === "opens picker" || options.affordance?.startsWith("free text from ")
 					? "Enter to choose"
-					: options.affordance === "edit settings.yaml"
-						? "Edit in the settings file"
-						: (options.affordance ?? (options.values ? cycleAffordance() : "Enter to edit")),
+					: (options.affordance ?? (options.values ? cycleAffordance() : "Enter to edit")),
 		scope: scopeForId(id),
 		readOnly: options.readOnly ?? false,
 		presentationKind: options.presentationKind ?? (options.readOnly ? "read-only-fact" : "setting"),
@@ -177,43 +181,11 @@ const TURN_PREPARATION_LABELS: Readonly<Record<(typeof TURN_CONTROL_HOOKS)[numbe
 	"detached-collection": "Collect finished background runs",
 };
 
-const turnPreparationSubmenu: SettingSubmenuBuilder = (currentValue, done) => {
-	const selected = new Set(currentValue.split(",").map((value) => value.trim()));
-	let active: Component;
-	const showChoices = (selectedIndex: number): void => {
-		const choices = [
-			...TURN_CONTROL_HOOKS.map((hook) => ({
-				value: hook as string,
-				label: `${selected.has(hook) ? GLYPH.ok : GLYPH.hollow} ${TURN_PREPARATION_LABELS[hook]}`,
-			})),
-			{ value: "apply", label: "Apply these choices" },
-		];
-		const list = new ChoiceList(choices);
-		list.setSelectedIndex(selectedIndex);
-		list.onSelect = (choice) => {
-			if (choice.value === "apply") {
-				done(TURN_CONTROL_HOOKS.filter((hook) => selected.has(hook)).join(", "));
-				return;
-			}
-			if (selected.has(choice.value)) selected.delete(choice.value);
-			else selected.add(choice.value);
-			showChoices(choices.findIndex((entry) => entry.value === choice.value));
-		};
-		list.onCancel = () => done();
-		active = new SubmenuWrapper(
-			"Before PanCode answers",
-			list,
-			[{ key: "Enter", verb: "toggle or apply" }],
-			"Choose which preparation PanCode may start before responding.",
-		);
-	};
-	showChoices(0);
-	return {
-		render: (width: number) => active.render(width),
-		handleInput: (data: string) => active.handleInput?.(data),
-		invalidate: () => active.invalidate?.(),
-	};
-};
+const turnPreparationSubmenu = editEnumListSubmenu(
+	"Before PanCode answers",
+	TURN_CONTROL_HOOKS,
+	TURN_PREPARATION_LABELS,
+);
 
 export function thinkingChoices(
 	providers: ProvidersContract | undefined,
@@ -231,32 +203,68 @@ export function thinkingChoices(
 	return { display, values };
 }
 
-/**
- * Surface every configurable knob. Editable knobs carry values/submenus;
- * read-only pointer rows (maintenance and safety net) name the
- * surface that owns them so the Center has no dead-but-tappable rows.
- */
-function controlTextSubmenu(control: SettingControl, live: () => Readonly<PancodeSettings>): SettingSubmenuBuilder {
+const COMMON_VALUES: Readonly<Record<string, readonly string[]>> = {
+	"chat.replyLanguage": ["", "ar", "zh", "en", "fr", "de", "el", "hi", "it", "ja", "ko", "pt-BR", "es"],
+	"fleet.worktrees.root": ["disk", "auto", "tmpfs"],
+	"safety.limits.sessionCostUsd": ["1", "5", "10", "25", "50"],
+	"safety.limits.chatToolCallsPerTurn": ["20", "60", "120"],
+	"fleet.limits.toolCallsPerRun": ["100", "300", "600"],
+	"fleet.history.maxRuns": ["100", "500", "1000"],
+	"safety.limits.readBytesPerCall": ["16384", "51200", "131072"],
+	"safety.limits.observationBytesPerTurn": ["65536", "196608", "524288"],
+	"context.compaction.maxTokens": ["32000", "128000", "400000"],
+	"context.memory.sideShare": ["0.05", "0.15", "0.25"],
+	"safety.review.cadenceToolCalls": ["", "5", "10", "20"],
+	"safety.limits.autonomousMinutes": ["30", "60", "120"],
+	"safety.limits.autonomousTokens": ["100000", "1000000", "5000000"],
+	"safety.limits.autonomousToolCalls": ["100", "300", "600"],
+	"safety.sandboxCacheMaxGiB": ["1", "4", "8"],
+};
+
+function controlValueSubmenu(
+	control: SettingControl,
+	live: () => Readonly<PancodeSettings>,
+	steps?: readonly string[],
+): SettingSubmenuBuilder {
 	return (current, done) => {
-		const input = new Input();
-		input.focused = true;
-		const restored = keepDraftOnEscape(`control:${control.path}`, input, current, done);
-		const wrapper = new SubmenuWrapper(
-			control.label,
-			input,
-			DRAFT_EDITOR_KEYS("review"),
-			joinNotes(restored, controlInstructions(control, "settings")),
-		);
-		input.onSubmit = (value) => {
-			try {
-				applyControlValue(structuredClone(live()), control.path, value, settingsRuntimeFacts());
-				keptSettingDrafts.delete(`control:${control.path}`);
-				done(value);
-			} catch (error) {
-				wrapper.setProblem(valueProblem(error));
-			}
-		};
-		return wrapper;
+		const raw = getAtPath(DEFAULT_SETTINGS, control.path);
+		const shipped = raw == null ? "" : Array.isArray(raw) ? raw.join(", ") : formatControlValue(raw, control.path);
+		const suggestions =
+			steps ??
+			COMMON_VALUES[control.path] ??
+			(control.path.endsWith(".ratio")
+				? ["0.25", "0.34", "0.5"]
+				: control.path.endsWith("Ms")
+					? ["30000", "120000", "600000", "1800000"]
+					: []);
+		const values = new Set([...suggestions, shipped, current]);
+		const choices = [...values].map((value) => ({
+			value,
+			label: formatSettingsValue(control.path, value || (control.kind === "list" ? "(none)" : "(automatic)")),
+			...(value === shipped ? { meta: "Default" } : {}),
+		}));
+		return chooseOrCustomize(control.label, control.description, choices, current, done, (finish, replace) => {
+			const input = new Input();
+			input.focused = true;
+			const restored = keepDraftOnEscape(`control:${control.path}`, input, current, finish);
+			if (replace) input.setValue("");
+			const wrapper = new SubmenuWrapper(
+				control.label,
+				input,
+				DRAFT_EDITOR_KEYS("review"),
+				joinNotes(replace ? undefined : restored, controlInstructions(control, "settings")),
+			);
+			input.onSubmit = (value) => {
+				try {
+					applyControlValue(structuredClone(live()), control.path, value, settingsRuntimeFacts());
+					keptSettingDrafts.delete(`control:${control.path}`);
+					finish(value);
+				} catch (error) {
+					wrapper.setProblem(valueProblem(error));
+				}
+			};
+			return wrapper;
+		});
 	};
 }
 
@@ -295,23 +303,21 @@ function plainValueReason(message: string): string {
 	return message;
 }
 
-export function commonControlItem(control: SettingControl, live: () => Readonly<PancodeSettings>): SettingsCenterItem {
+export function commonControlItem(
+	control: SettingControl,
+	live: () => Readonly<PancodeSettings>,
+	steps?: readonly string[],
+): SettingsCenterItem {
 	const id = `setting.${control.path}` as const;
 	return {
 		id,
 		label: control.label,
 		description: control.description,
-		...(control.help
-			? { help: control.help }
-			: control.kind === "json"
-				? { help: "Edit this collection as JSON." }
-				: control.kind === "number"
-					? { help: "Enter a number. The change is checked before it is saved." }
-					: {}),
+		...(control.help ? { help: control.help } : {}),
 		section: settingsPlacementForRow(id, control.path).area,
 		configPath: control.path,
 		currentValue: "",
-		affordance: control.readOnly ? "Managed by its confirmation flow" : "Enter to edit",
+		affordance: control.readOnly ? "Managed by its confirmation flow" : "Enter to choose",
 		scope: settingsChangeKind(control.path) === "restartRequired" ? "restart" : "live",
 		defaultValue: formatControlValue(getAtPath(DEFAULT_SETTINGS, control.path), control.path),
 		readOnly: control.readOnly,
@@ -321,7 +327,7 @@ export function commonControlItem(control: SettingControl, live: () => Readonly<
 			? { submenu: turnPreparationSubmenu }
 			: control.choices || control.kind === "boolean"
 				? { values: [...(control.choices ?? ["true", "false"])] }
-				: { submenu: controlTextSubmenu(control, live) }),
+				: { submenu: controlValueSubmenu(control, live, steps) }),
 	};
 }
 

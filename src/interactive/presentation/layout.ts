@@ -35,6 +35,8 @@ export function createPresentationLayout(
 		() => dispatchBoardStore.rows(),
 		() => scope.telemetrySnapshot,
 	);
+	let lastPacingMode: string | undefined;
+	let lastPacingActive: boolean | undefined;
 	const chatRenderer = factories.createChatRenderer({
 		chatPanel,
 		requestRender,
@@ -44,8 +46,13 @@ export function createPresentationLayout(
 					getSmoothStreamingMode: () => {
 						const current = deps.getSettings?.();
 						const mode = current?.interface.smoothStreaming ?? "off";
-						const autoAllowed = processAutoPacingAllowed(deps.hasObservedBackpressure?.() ?? false);
-						deps.onSmoothStreamingMode?.(mode, mode === "on" || (mode === "auto" && autoAllowed));
+						const pacingActive =
+							mode === "on" || (mode === "auto" && processAutoPacingAllowed(deps.hasObservedBackpressure?.() ?? false));
+						if (mode !== lastPacingMode || pacingActive !== lastPacingActive) {
+							lastPacingMode = mode;
+							lastPacingActive = pacingActive;
+							deps.onSmoothStreamingMode?.(mode, pacingActive);
+						}
 						return mode;
 					},
 					isAutoPacingAllowed: () => processAutoPacingAllowed(deps.hasObservedBackpressure?.() ?? false),
@@ -80,6 +87,7 @@ export function createPresentationLayout(
 			chat: chatPanel,
 			...(deps.workspaceSurfaces ? { workspace: deps.workspaceSurfaces.board } : {}),
 			pending,
+			activity: scope.footer.activity,
 			editor,
 			footer: scope.footer.view,
 		},

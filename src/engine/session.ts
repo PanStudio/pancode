@@ -1042,6 +1042,7 @@ function createWriter(
 	// Descriptor cleanup must not discard accepted bytes or rollback changes
 	// still owed to the next debounce, checkpoint, flush, or close.
 	let pendingFsync = false;
+	let appendGeneration = 0;
 	let lastFsyncStat: BigIntStats | null = null;
 	let treeDirty = initial === undefined;
 	let treeStat: BigIntStats | null = initial?.treeStat ?? null;
@@ -1106,27 +1107,115 @@ function createWriter(
 		// Terminating the fragment keeps the reader's torn-tail behavior:
 		// it skips exactly one invalid line with a warning.
 		if (tornTail) {
+			appendGeneration += 1;
 			pendingFsync = true;
 			appendAll(appendFd, Buffer.from("\n"));
 		}
 		return appendFd;
 	}
 
+	let asyncFsyncInFlight = false;
+	let asyncFsyncReschedule = false;
+	let asyncFsyncRetries = 0;
+	const MAX_ASYNC_FSYNC_RETRIES = 3;
+
 	function scheduleFsync(): void {
 		if (fsyncTimer !== null) return;
 		fsyncTimer = setTimeout(() => {
 			fsyncTimer = null;
-			try {
-				flushPendingAppends();
-			} catch {
-				// Keep the obligation pending. Explicit flush/checkpoint/close
-				// retries and reports an error if storage is still unavailable.
-			}
+			void flushPendingAppendsAsync();
 		}, APPEND_FSYNC_DEBOUNCE_MS);
 		fsyncTimer.unref?.();
 	}
 
+	/**
+	 * Background debounce flush runs fsync in libuv on a separate handle so it never blocks the
+	 * event loop or aliases `appendFd` if `closeAppendFd` runs concurrently (#428). Explicit
+	 * flush, checkpoint, and close still call synchronous `flushPendingAppends()`.
+	 */
+	async function flushPendingAppendsAsync(): Promise<void> {
+		if (stateRootRemoved() || closed || closing !== null) return;
+		if (asyncFsyncInFlight) {
+			// A debounce tick fired while a previous fsync was still in libuv; rearm once it settles.
+			asyncFsyncReschedule = true;
+			return;
+		}
+		const syncGen = appendGeneration;
+		let observed: BigIntStats | null = null;
+		try {
+			if (appendFd !== null) {
+				observed = fstatSync(appendFd, { bigint: true });
+				if (!pendingFsync && sameFileSnapshot(lastFsyncStat, observed)) return;
+			} else if (!pendingFsync) {
+				return;
+			}
+		} catch {
+			return;
+		}
+		asyncFsyncInFlight = true;
+		let handle: Awaited<ReturnType<typeof fsOpen>> | undefined;
+		let failed = false;
+		try {
+			handle = await fsOpen(paths.current, process.platform === "win32" ? "r+" : "r");
+			const syncedStat = await handle.stat({ bigint: true });
+			await handle.sync();
+			asyncFsyncRetries = 0;
+			if (observed !== null) {
+				if (
+					appendGeneration === syncGen &&
+					appendFd !== null &&
+					syncedStat.dev === observed.dev &&
+					syncedStat.ino === observed.ino
+				) {
+					try {
+						const after = fstatSync(appendFd, { bigint: true });
+						if (sameFileSnapshot(observed, after)) {
+							lastFsyncStat = observed;
+							pendingFsync = false;
+						} else if (pendingFsync) {
+							asyncFsyncReschedule = true;
+						}
+					} catch {
+						// Descriptor closed or rotated while syncing; leave pendingFsync set for explicit flush/close.
+						if (pendingFsync) asyncFsyncReschedule = true;
+					}
+				} else if (pendingFsync) {
+					// A newer append, failure-detach, or inode replacement occurred mid-sync; keep pendingFsync set.
+					asyncFsyncReschedule = true;
+				}
+			} else if (appendGeneration === syncGen && appendFd === null && !closed && closing === null) {
+				pendingFsync = false;
+			} else if (pendingFsync) {
+				asyncFsyncReschedule = true;
+			}
+		} catch {
+			failed = true;
+			asyncFsyncRetries += 1;
+			// Keep the obligation pending. Retry transient errors up to the bound; explicit
+			// flush/checkpoint/close always retries synchronously and reports any error.
+			if (asyncFsyncRetries <= MAX_ASYNC_FSYNC_RETRIES) asyncFsyncReschedule = true;
+		} finally {
+			try {
+				await handle?.close();
+			} catch {
+				// Best-effort close of the background sync handle.
+			}
+			asyncFsyncInFlight = false;
+			const shouldRearm =
+				asyncFsyncReschedule &&
+				!closed &&
+				closing === null &&
+				!stateRootRemoved() &&
+				(pendingFsync || appendFd !== null) &&
+				(!failed || pendingFsync);
+			asyncFsyncReschedule = false;
+			if (shouldRearm) scheduleFsync();
+		}
+	}
+
 	function flushPendingAppends(): void {
+		asyncFsyncRetries = 0;
+		asyncFsyncReschedule = false;
 		if (appendFd !== null) {
 			const observed = fstatSync(appendFd, { bigint: true });
 			// The descriptor may also have received a peer's append. Metadata
@@ -1178,7 +1267,9 @@ function createWriter(
 		try {
 			const fd = openAppendFd();
 			const before = fstatSync(fd, { bigint: true });
+			appendGeneration += 1;
 			pendingFsync = true;
+			asyncFsyncRetries = 0;
 			appendAll(fd, Buffer.from(`${serialized}\n`, "utf8"));
 			observation = { before, after: fstatSync(fd, { bigint: true }) };
 		} catch (error) {
@@ -1228,6 +1319,7 @@ function createWriter(
 			if (isFenced()) return;
 			// The rename below replaces the inode; the held fd would keep
 			// appending to the orphaned old file. Drop it, reopen lazily.
+			appendGeneration += 1;
 			closeAppendFd({ flush: false });
 			const body = entries.filter((entry) => !isSessionJsonlHeader(entry));
 			const nextEntries = [header, ...body];

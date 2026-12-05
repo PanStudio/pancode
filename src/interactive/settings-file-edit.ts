@@ -3,12 +3,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
-import { settingsPath, withSettingsLock } from "../core/config.js";
+import { readSettings, settingsPath, withSettingsLock } from "../core/config.js";
 import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "../core/defaults.js";
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { assertProjectSettingsLimits } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
@@ -39,7 +40,9 @@ function overlay(base: unknown, top: unknown): unknown {
 	return out;
 }
 
-type Checked = { ok: true; settings: ReturnType<typeof validateSettings>["settings"] } | { ok: false; problem: string };
+type Checked =
+	| { ok: true; raw: Record<string, unknown>; settings: ReturnType<typeof validateSettings>["settings"] }
+	| { ok: false; problem: string };
 
 function check(scope: SettingsFileScope, text: string | null): Checked {
 	let raw: unknown;
@@ -54,7 +57,7 @@ function check(scope: SettingsFileScope, text: string | null): Checked {
 	const validated = validateSettings(candidate);
 	const first = validated.issues[0];
 	if (first) return { ok: false, problem: `${first.path ? `${first.path}: ` : ""}${first.message}` };
-	return { ok: true, settings: validated.settings };
+	return { ok: true, raw, settings: validated.settings };
 }
 
 /**
@@ -108,6 +111,7 @@ export function editSettingsFile(scope: SettingsFileScope, deps: SettingsFileEdi
 			if (trustBefore && captureProjectSurface(deps.cwd, "settings").contentHash !== trustBefore.contentHash) {
 				throw new Error("project settings changed while the editor was open; edit it again");
 			}
+			if (scope === "project") assertProjectSettingsLimits(checked.raw, "project", readSettings());
 			makeDirectorySync(dirname(file));
 			safeResourceWrite(file, next, { encoding: "utf8", mode: SETTINGS_FILE_MODE, backup: original !== null });
 			if (trustBefore) {

@@ -21,6 +21,7 @@ import {
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	runningBuildId,
+	startDailyUpdates,
 } from "./pancode/http-shims.js";
 import { autoOpenBrowser, focusAppWindow, isSshSession, openApp } from "./process-policy.js";
 import { relaunchWindow } from "./relaunch-model.js";
@@ -188,7 +189,7 @@ export async function main(args = process.argv.slice(2)) {
 	const port = persistent?.port ?? values.port;
 	// Read before anything starts, so a parent that sends nothing costs no workers or children.
 	const stdinToken = values.tokenStdin ? await readStdinToken(process.stdin) : undefined;
-	restrictNetwork();
+	const releaseFetch = restrictNetwork();
 	if (!existsSync(join(clientDir, "index.html")))
 		throw new Error("Client build is missing. Run pnpm --filter pancode-gui build before starting.");
 	const scratch = values.fixture ? await mkdtemp(join(tmpdir(), "pancode-gui-fixture-")) : undefined;
@@ -203,7 +204,11 @@ export async function main(args = process.argv.slice(2)) {
 			}
 		: process.env;
 	const settings = { fixture: values.fixture, installDelayMs: 900 };
-	if (!scratch) registerRunningBuild("gui");
+	if (!scratch) {
+		registerRunningBuild("gui");
+		// The GUI has no footer: a native install updates itself in the background, as a terminal session does.
+		startDailyUpdates(releaseFetch);
+	}
 	const compiledDirectory = bundled ? new URL("./", import.meta.url) : undefined;
 	const reads = new WorkerHost("reads", settings, env, compiledDirectory),
 		ops = new WorkerHost("ops", settings, env, compiledDirectory);

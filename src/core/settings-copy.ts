@@ -105,7 +105,7 @@ export const SETTINGS_LABELS_BY_ID = {
 } as const;
 
 export const SETTINGS_DESCRIPTIONS_BY_ID = {
-	"safety.autonomy": "How freely PanCode acts; the safety net always applies.",
+	"safety.autonomy": "Choose whether PanCode can pause and ask you to approve an action.",
 	"fleet.permissions.mode":
 		"Choose whether the safety judge reviews a worker's blocked tool, or the worker skips it, stops, or asks you to approve it.",
 	"fleet.permissions.escalation.timeoutMs": "How long PanCode waits for your answer when a worker asks permission.",
@@ -119,7 +119,7 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	safetyNet: "Always-on rails; tuned in .pancode/safety.yaml.",
 	"chat.thinkingLevel": "How much reasoning the chat model uses before answering.",
 	"chat.connection": "Connection that answers in chat.",
-	"chat.model": "Chat model override; unset uses the connection default.",
+	"chat.model": "Choose which model answers your messages, or let your connection choose.",
 	"context.memory.connection":
 		"Connection for task memory. With no memory connection or model set, memory uses the chat route.",
 	"context.memory.model":
@@ -158,8 +158,9 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"chat.modelPicker.recentLimit": "How many recently used models /model remembers.",
 	"chat.modelPicker.favorites": "Connections and models pinned in the model picker.",
 	"safety.limits.sessionCostUsd":
-		"Per-session cost cap for pay-per-token routes; subscription seats carry no spend ceiling.",
-	"chat.maxOutputTokens": "Output tokens requested per turn, applied to every connection.",
+		"Limit spending for this session on models that charge by usage. A project can lower your limit, not raise it. Subscription models are not capped.",
+	"chat.maxOutputTokens":
+		"Limit how long one answer can be. Choose Model limit to let each model use its full answer length.",
 	"context.toolResultMaxBytes": "Maximum bytes returned from one tool result before the full text spills to scratch.",
 	"fleet.concurrency": "Maximum number of workers running at the same time.",
 	"safety.limits.chatToolCallsPerTurn": "Maximum tool uses PanCode may make during one chat turn.",
@@ -190,12 +191,12 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"chat.retry.firstTokenStallMs": "How long PanCode waits for a model to start its answer.",
 	"interface.terminalProgress": "Show running-task progress in terminals that support tab or taskbar badges.",
 	"interface.outputDetail":
-		"How much evidence every terminal surface shows inline: outcomes, bounded evidence, or provenance and telemetry.",
+		"Choose how much you see while PanCode works: just the result, short previews, or the details of each step.",
 	"interface.mode": "Use regular terminal scrollback or a fullscreen transcript with a sticky composer and footer.",
 	"interface.fullscreenScrollbar": "When the draggable transcript scrollbar is visible in fullscreen mode.",
 	"interface.smoothStreaming": "Presentation-only pacing for streamed assistant text and thinking.",
 	"interface.desktopNotifications":
-		"Content-free desktop notification when a turn ends, a detached batch settles, or an approval parks.",
+		"Get a desktop alert when work finishes or PanCode needs your approval. The alert never includes your conversation.",
 	"safety.review.enabled": "After PanCode changes files, ask a read-only reviewer to check the work.",
 	"safety.review.connection": "Connection used for the review. Leave blank to use the chat connection.",
 	"safety.review.cadenceToolCalls":
@@ -316,10 +317,8 @@ export const SETTINGS_HELP_BY_ID: Partial<Record<string, string>> = {
 /** Per-value meaning, surfaced for the current value of an enum knob. */
 export const SETTINGS_VALUE_HELP_BY_ID: Partial<Record<string, Record<string, string>>> = {
 	"safety.autonomy": {
-		default:
-			"workspace edits, reads anywhere outside secret paths, and shell commands inside the OS sandbox run (without a sandbox, only recognized commands); outward actions, commands that leave the sandbox and former hard blocks go to the safety judge; larger dispatch plans and project settings ask you",
-		yolo:
-			"everything runs without asking, unsandboxed by default; only the yolo floor and your approved safety.yaml rules block",
+		default: "Let routine work proceed. When an action needs your approval, PanCode pauses and asks.",
+		yolo: "Skip approval prompts. In contained mode, actions that need your approval are refused instead.",
 	},
 	"fleet.permissions.mode": {
 		deny: "the worker skips the blocked tool and continues",
@@ -388,9 +387,9 @@ export const SETTINGS_VALUE_HELP_BY_ID: Partial<Record<string, Record<string, st
 		false: "no terminal progress badges",
 	},
 	"interface.outputDetail": {
-		compact: "outcomes: states, blockers and next actions",
-		standard: "adds bounded evidence and short previews",
-		detailed: "adds provenance, ids and telemetry",
+		compact: "Show the result, what is blocked, and what to do next.",
+		standard: "Also show short previews of what PanCode did.",
+		detailed: "Include identifiers and measurements for troubleshooting.",
 	},
 	"interface.mode": {
 		regular: "preserve terminal scrollback and render the composer below the transcript",
@@ -402,8 +401,8 @@ export const SETTINGS_VALUE_HELP_BY_ID: Partial<Record<string, Record<string, st
 		always: "reserve the rightmost column for the scrollbar",
 	},
 	"interface.desktopNotifications": {
-		true: "post a content-free desktop notification on turn end, batch settlement, and a parked approval",
-		false: "never post a desktop notification",
+		true: "Let me know when I can return to the terminal.",
+		false: "Keep updates in the terminal.",
 	},
 	"safety.review.enabled": {
 		true: "review every mutating turn with one read-only verifier run",
@@ -414,6 +413,12 @@ export const SETTINGS_VALUE_HELP_BY_ID: Partial<Record<string, Record<string, st
 		auto: "smooth text when the terminal supports it",
 		on: "smooth text as it appears, pausing if the terminal falls behind",
 	},
+};
+
+export const WORKER_HOST_PREFERENCE = {
+	label: "Standing worker host preference",
+	description:
+		"Choose the computer workers use when no host is set for the run or session. With no preference, they run here unless you choose another host when asked.",
 };
 
 /** A setting path's label and description; where a guided row names the path too, this pair wins. */
@@ -676,7 +681,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"interface.autoUpdate": [
 		"Background updates",
-		"A native install fetches and activates a newer release in the background; running sessions keep their version until restart, and upgrade --rollback undoes it. Off keeps the update notice and leaves the install to pancode upgrade. Package-manager installs only ever show their upgrade command.",
+		"A native install fetches and activates a newer release in the background; running sessions keep their version until restart, and upgrade --rollback undoes it. Off asks instead: the notice offers /upgrade, which shows its plan before installing. Package-manager installs only ever show their upgrade command.",
 	],
 	"integrations.externalAgents.entries": [
 		"Custom agent definitions",
@@ -754,10 +759,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Fleet rosters",
 		"Named teams of worker routes used by council and fleet runs. Edit the JSON object; each roster names its members.",
 	],
-	"fleet.defaultHost": [
-		"Standing worker host preference",
-		"Unpinned work stays local until chosen. Explicit and profile pins take priority; leave blank to allow a session placement question.",
-	],
+	"fleet.defaultHost": [WORKER_HOST_PREFERENCE.label, WORKER_HOST_PREFERENCE.description],
 	"fleet.hosts": [
 		"Remote worker hosts",
 		"A host is a machine PanCode can run workers on. Edit the JSON list of host details; adding one does not change the default model.",
@@ -804,7 +806,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"chat.replyLanguage": [
 		"Reply language",
-		"BCP 47 language tag for prose replies (such as el, en, or pt-BR); code, commands, file names, column names and quoted output stay literal. Leave blank to match the language you write in.",
+		"Choose the language for replies, or let PanCode match the language you write in. Code, commands and file names stay unchanged.",
 	],
 	"systemOne.use": [
 		"Decision engine",

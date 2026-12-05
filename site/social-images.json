@@ -155,6 +155,13 @@
 			"height": 630,
 			"sha256": "3aee8e77f30b1694be7fc08d06f2dbff84f3e7e86e49d2faf8945bf2a5eb5828"
 		},
+		"tui-settings-models": {
+			"source": "assets/guides/tui-settings-models.png",
+			"path": "assets/social/tui-settings-models.png",
+			"width": 1200,
+			"height": 630,
+			"sha256": "977be24bdde8a76b5834e035e9ff5f7863976227f4595a1bbcbdc78fdb7a2d6c"
+		},
 		"tui-usage": {
 			"source": "assets/guides/tui-usage.png",
 			"path": "assets/social/tui-usage.png",

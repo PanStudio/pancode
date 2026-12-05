@@ -68,12 +68,11 @@ export function startUpdateMonitor(options: UpdateMonitorOptions) {
 						.maybeInstall(options.signal)
 						.catch(() => false)
 						.then((ok) => {
-							// A cache-lock timeout, a sibling's lease or a held installer
-							// lock is not this session's verdict: the next scheduled probe
-							// (at most 60 s away) may start the install again. Success
+							// The install is in flight only until maybeInstall returns: the shared lease and the
+							// day-long back-off decide whether a later probe starts another (#436). Success
 							// re-probes at once to show the Updated notice.
+							installStarted = false;
 							if (ok) nextProbe = 0;
-							else installStarted = false;
 						});
 				}
 			}

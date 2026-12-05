@@ -25,6 +25,7 @@ import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { buildSegmentedContextBar } from "../context-bar.js";
 import { contextPercentRole, renderContextMeterBar } from "../context-meter.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
+import type { BoxIslandOptions } from "../theme/index.js";
 import { boxIsland, GLYPH, onRaisedTheme, type PancodeTheme, pancodeTheme } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import {
@@ -168,6 +169,29 @@ function routeMeta(theme: PancodeTheme, state: FooterDashboardRenderState, narro
 	return theme.fg("annotation", narrow ? clean(autonomy) : `autonomy ${clean(autonomy)}`);
 }
 
+function routeBox(
+	theme: PancodeTheme,
+	state: FooterDashboardRenderState,
+	width: number,
+	title: string,
+	lines: string[],
+	contextMeta?: string,
+): BoxIslandOptions {
+	const yolo = state.session.autonomy === "yolo";
+	const mode = contextMeta === undefined || yolo ? routeMeta(theme, state, width < 30 || contextMeta !== undefined) : "";
+	const room = width - visibleWidth(title) - 8;
+	let rightMeta = [mode, contextMeta].filter(Boolean).join(theme.fg("separator", ` ${GLYPH.sep} `));
+	if (mode && visibleWidth(rightMeta) > room) {
+		rightMeta = routeMeta(theme, state, true);
+		if (yolo && visibleWidth(rightMeta) > room) {
+			// The deck owns model identity while open; the disclosure gets a row without displacing it.
+			lines.push(rightMeta);
+			rightMeta = contextMeta ?? "";
+		}
+	}
+	return { title, width, lines, rightMeta, rightMetaRaw: true };
+}
+
 function routeThinkingLine(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
@@ -234,7 +258,7 @@ function renderRouteIsland(
 	islandWidth: number,
 	totalWidth: number,
 	detailed: boolean,
-): string[] {
+): BoxIslandOptions {
 	const theme = onRaisedTheme(baseTheme);
 	const contentWidth = Math.max(1, islandWidth - 4);
 	const rawModel = clean(state.session.modelId ?? state.session.connection ?? "not configured");
@@ -288,13 +312,7 @@ function renderRouteIsland(
 		lines.push(row3);
 	}
 
-	return boxIsland(baseTheme, {
-		title: "Route",
-		rightMeta: routeMeta(theme, state, islandWidth < 30),
-		rightMetaRaw: true,
-		lines,
-		width: islandWidth,
-	});
+	return routeBox(theme, state, islandWidth, "Route", lines);
 }
 
 function renderDetailedTaskRow(theme: PancodeTheme, state: FooterDashboardRenderState, room: number): string | null {
@@ -320,7 +338,7 @@ function renderWorkIsland(
 	islandWidth: number,
 	totalWidth: number,
 	detailed: boolean,
-): string[] {
+): BoxIslandOptions {
 	const theme = onRaisedTheme(baseTheme);
 	const contentWidth = Math.max(1, islandWidth - 4);
 	const busy = isMainBusy(state.status);
@@ -413,14 +431,14 @@ function renderWorkIsland(
 
 	const rightMeta =
 		busy && state.status.phase !== "cancelling" ? theme.style("warning", "Esc cancels", { bold: true }) : "";
-	return boxIsland(baseTheme, {
+	return {
 		title: "Work",
 		borderToken: busy ? "transcriptRule" : "border",
 		rightMeta,
 		rightMetaRaw: true,
 		lines,
 		width: islandWidth,
-	});
+	};
 }
 
 function contextHeaderMeta(theme: PancodeTheme, facts: ContextOccupancyFacts): string {
@@ -465,7 +483,7 @@ function renderContextIsland(
 	islandWidth: number,
 	totalWidth: number,
 	detailed: boolean,
-): string[] {
+): BoxIslandOptions {
 	const theme = onRaisedTheme(baseTheme);
 	const contentWidth = Math.max(1, islandWidth - 4);
 	const facts = contextOccupancyFrom(state);
@@ -533,13 +551,13 @@ function renderContextIsland(
 	}
 
 	const title = detailed && totalWidth >= DECK_WIDE_MIN ? "Context & Spend" : "Context";
-	return boxIsland(baseTheme, {
+	return {
 		title,
 		rightMeta: contextHeaderMeta(theme, facts),
 		rightMetaRaw: true,
 		lines,
 		width: islandWidth,
-	});
+	};
 }
 
 function renderRouteModelRow(theme: PancodeTheme, state: FooterDashboardRenderState, contentWidth: number): string {
@@ -564,7 +582,7 @@ function renderMergedRouteContextIsland(
 	state: FooterDashboardRenderState,
 	islandWidth: number,
 	detailed: boolean,
-): string[] {
+): BoxIslandOptions {
 	const theme = onRaisedTheme(baseTheme);
 	const contentWidth = Math.max(1, islandWidth - 4);
 	const facts = contextOccupancyFrom(state);
@@ -585,16 +603,8 @@ function renderMergedRouteContextIsland(
 	}
 	const nonDefaultAutonomy = (state.session.autonomy ?? "default") !== "default";
 	const ctxMeta = contextHeaderMeta(theme, facts);
-	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
-	const rightMeta = nonDefaultAutonomy ? [routeMeta(theme, state, true), ctxMeta].filter(Boolean).join(sep) : ctxMeta;
 	const title = nonDefaultAutonomy && islandWidth < 36 ? "Route" : "Route & Context";
-	return boxIsland(baseTheme, {
-		title,
-		rightMeta,
-		rightMetaRaw: true,
-		lines,
-		width: islandWidth,
-	});
+	return routeBox(theme, state, islandWidth, title, lines, ctxMeta);
 }
 
 function renderStackedCompactDeck(baseTheme: PancodeTheme, state: FooterDashboardRenderState, width: number): string[] {
@@ -617,13 +627,13 @@ function renderStackedCompactDeck(baseTheme: PancodeTheme, state: FooterDashboar
 	});
 }
 
-function joinIslandsHorizontal(islands: readonly (readonly string[])[]): string[] {
-	const height = Math.max(0, ...islands.map((island) => island.length));
-	const out: string[] = [];
-	for (let row = 0; row < height; row += 1) {
-		out.push(islands.map((island) => island[row] ?? "").join(" "));
-	}
-	return out;
+function joinIslandsHorizontal(theme: PancodeTheme, boxes: readonly BoxIslandOptions[]): string[] {
+	const height = Math.max(...boxes.map((box) => box.lines.length));
+	const islands = boxes.map((box) => {
+		const extra = height - box.lines.length;
+		return boxIsland(theme, extra ? { ...box, lines: [...box.lines, ...Array<string>(extra).fill("")] } : box);
+	});
+	return Array.from({ length: height + 2 }, (_, row) => islands.map((island) => island[row]).join(" "));
 }
 
 interface DeckDrawerOptions {
@@ -689,7 +699,7 @@ export function renderDeckDrawer(
 		const w1 = 35;
 		const w2 = 49;
 		const w3 = w - w1 - w2 - 2;
-		islandRows = joinIslandsHorizontal([
+		islandRows = joinIslandsHorizontal(theme, [
 			renderRouteIsland(theme, state, w1, w, detailed),
 			renderWorkIsland(theme, state, w2, w, detailed),
 			renderContextIsland(theme, state, w3, w, detailed),
@@ -699,7 +709,7 @@ export function renderDeckDrawer(
 		const w1 = Math.max(24, Math.round((inner * 27) / 94));
 		const w3 = Math.max(23, Math.round((inner * 27) / 94));
 		const w2 = inner - w1 - w3;
-		islandRows = joinIslandsHorizontal([
+		islandRows = joinIslandsHorizontal(theme, [
 			renderRouteIsland(theme, state, w1, w, detailed),
 			renderWorkIsland(theme, state, w2, w, detailed),
 			renderContextIsland(theme, state, w3, w, detailed),
@@ -707,7 +717,7 @@ export function renderDeckDrawer(
 	} else if (w >= DECK_TWO_COL_MIN) {
 		const w1 = Math.floor((w - 1) / 2);
 		const w2 = w - 1 - w1;
-		islandRows = joinIslandsHorizontal([
+		islandRows = joinIslandsHorizontal(theme, [
 			renderMergedRouteContextIsland(theme, state, w1, detailed),
 			renderWorkIsland(theme, state, w2, w, detailed),
 		]);

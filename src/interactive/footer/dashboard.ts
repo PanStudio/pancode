@@ -191,6 +191,7 @@ export interface FooterDashboardRenderState {
 }
 
 export interface FooterDashboardPanel extends FooterPanel {
+	readonly activity: Component;
 	mode(): FooterDashboardMode;
 	isExpanded(): boolean;
 	setExpanded(expanded: boolean): void;
@@ -335,6 +336,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	// Tracks whether the last composed state had any time-driven element (busy spinner/clock, loop countdown,
 	// background call, or expiring notice) so idle keystrokes return `"0"` in O(1) without reading `Date.now()`.
 	let lastTimeKind: "none" | "second" | "animate" = "none";
+	let activityLines: string[] = [];
 	const timeBucket = (): string => {
 		if (lastTimeKind === "none") return "0";
 		const now = deps.now?.() ?? Date.now();
@@ -480,7 +482,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const lifecycleLine = lifecycleHint ? [fitDashboardLine(pancodeTheme().fg("annotation", lifecycleHint), width)] : [];
 		// Footer stack order (top to bottom): Alert row -> Fleet band -> Context progress -> Deck drawer -> Status bar / Row 2.
 		// Workspace leave chord slots into the bottom bar (`workspaceLine`); extension facts get the deck's Extensions island.
-		const { alertRows, bodyRows } = renderStatusLineParts(current, width, rows);
+		const { activityRows, alertRows, bodyRows } = renderStatusLineParts(current, width, rows);
+		if (activityLines[0] !== activityRows[0]) activityLines = activityRows;
 		const fleetRows = deps.fleetBand ? deps.fleetBand.render(width) : [];
 		const contextProgressRows = deps.contextProgress && rows >= 20 ? deps.contextProgress.render(width) : [];
 		if (contextProgressRows.length > 0 && lastTimeKind !== "animate") {
@@ -537,6 +540,14 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	});
 	return {
 		view,
+		activity: {
+			render(width) {
+				// Both sides of the composer use the same frame, whichever the layout measures first.
+				view.render(width);
+				return activityLines;
+			},
+			invalidate: () => view.invalidate(),
+		},
 		refresh,
 		mode() {
 			return isExpanded() ? "open" : "closed";

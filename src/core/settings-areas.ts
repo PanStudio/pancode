@@ -10,8 +10,9 @@
 export const SETTINGS_AREAS = [
 	{
 		id: "recent",
-		label: "Recent & Pinned",
-		description: "Shortcuts to settings you pinned or changed lately, plus a few suggestions until you build your own.",
+		label: "Everyday settings",
+		description:
+			"Start here to change how PanCode looks, replies, and asks for permission. Your pins and recent changes appear here too.",
 	},
 	{
 		id: "models",

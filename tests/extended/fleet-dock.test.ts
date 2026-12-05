@@ -11,7 +11,7 @@ import { stripTerminalSequences, TuiAltScreen, visibleWidth } from "../../src/en
 import { fitRegionRows } from "../../src/interactive/bottom-region.js";
 import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js";
 import { createFleetBand } from "../../src/interactive/footer/fleet-band.js";
-import { renderCompactDashboard } from "../../src/interactive/footer/pages.js";
+import { renderStatusLineParts } from "../../src/interactive/footer/status-line.js";
 import { createInteractiveTickers } from "../../src/interactive/interactive-tickers.js";
 import { buildLayout } from "../../src/interactive/layout.js";
 import { footerState } from "../harness/footer-fixture.js";
@@ -254,7 +254,7 @@ test("transient Fleet band handles 4-worker overflow, watch-pane collapse, loops
 			},
 			{ ...step, phase: { wave: 0, stepId: "build" } },
 		];
-		const statusRow = stripTerminalSequences(renderCompactDashboard(snapshot, 96)[0] ?? "");
+		const statusRow = stripTerminalSequences(renderStatusLineParts(snapshot, 96).activityRows[0] ?? "");
 		match(statusRow, /✓ ready · ● 1 running/u);
 		doesNotMatch(statusRow, /worker/u);
 	} finally {

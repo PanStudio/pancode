@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { motionEnabled } from "../../core/terminal-preferences.js";
 import { GLYPH } from "./glyphs.js";
 import { rule } from "./rules.js";
 import type { PancodeTheme } from "./tokens.js";
@@ -23,6 +24,13 @@ export function brandMark(theme: PancodeTheme): string {
 	if (left !== "▐" || initial === undefined || right === undefined || !theme.sgr(tile).open.includes("48;"))
 		return theme.fg("wordmark", GLYPH.brand);
 	return `${theme.fg("wordmark", left)}${theme.paint(initial, tile)}${theme.fg("wordmark", right)}`;
+}
+
+/** The brackets close around the fixed for-all sign without moving the phase text. */
+export function activityMark(theme: PancodeTheme, tick: number): string {
+	if (!motionEnabled() || tick % 4 === 2) return brandMark(theme);
+	const edge = tick % 4 === 0 ? " " : GLYPH.dot;
+	return theme.fg("wordmark", `${edge}${GLYPH.brand.charAt(1)}${edge}`);
 }
 
 /** The name as live text: Pan in the brand green, Code in the secondary azure, as the wordmark sets it. */

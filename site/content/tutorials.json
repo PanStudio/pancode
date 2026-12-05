@@ -144,6 +144,25 @@
     "featured": true
   },
   {
+    "slug": "switch-models-with-presets",
+    "title": "Switch models with presets",
+    "description": "Name a template that maps each role to a model, keep one for a subscription, your own servers or a mix, and switch between them with one command.",
+    "category": "Models and agents",
+    "time": "6 min",
+    "author": "Anthony Kougkas",
+    "source": "switch-models-with-presets.md",
+    "cover": "tui-settings-models",
+    "basis": "Documented workflow",
+    "versionScope": "0.9.8",
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/configuration-and-connections.md",
+      "guide/fleet-dispatch.md"
+    ]
+  },
+  {
     "slug": "coordinate-your-coding-agents",
     "title": "Coordinate the coding agents you already use",
     "description": "Hand a bounded task to a coding agent you have installed, tell a managed run from an interactive handoff, and review what comes back before you combine it.",

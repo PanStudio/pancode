@@ -43,6 +43,7 @@ export {
 export { MAX_TIMER_DELAY_MS } from "../../../../src/core/timers.js";
 export { resolvePancodeDirs, xdgBaseDir } from "../../../../src/core/xdg.js";
 export { readInstallerRecord } from "../../../../src/domains/install/install-method.js";
+export { startDailyUpdates } from "../../../../src/domains/install/update-check.js";
 export { getVersionInfo } from "../../../../src/domains/install/version.js";
 export { ESCAPE_SCOPE_OPTION_PREFIX } from "../../../../src/domains/safety/escape-scope.js";
 export { redactCommandOutputSecrets } from "../../../../src/lib/secrets/redact.js";

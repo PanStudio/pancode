@@ -77,6 +77,7 @@ import {
 	settingsPathLabel,
 } from "./settings-presentation.js";
 import {
+	browsingPages,
 	buildSettingsSections,
 	isShortcutRow,
 	placementOf,
@@ -128,10 +129,15 @@ const MIN_LIST_ROWS = 6;
  * for "Add a connection" used to say `0 connections` over a table that had two.
  */
 function sectionCount(section: SettingsCenterSection, whole: SettingsCenterSection = section): string {
-	const matches = section.items.filter((item) => item.presentationKind !== "group-header").length;
+	const isSetting = (item: SettingsCenterItem): boolean => item.presentationKind !== "group-header";
+	const matches = section.items.filter(isSetting).length;
 	const filtered = whole !== section;
-	const count = whole.items.filter((item) => item.presentationKind !== "group-header").length;
-	const noun = count === 1 ? "setting" : "settings";
+	const count = whole.items.filter(isSetting).length;
+	const noun = section.items.some((row) => row.id === "settings.more")
+		? "entries"
+		: count === 1
+			? "setting"
+			: "settings";
 	return filtered ? `${matches} of ${count} ${noun}` : `${count} ${noun}`;
 }
 
@@ -195,6 +201,7 @@ export class SettingsCenter implements Component {
 	private renderMemo: { key: string; lines: string[] } | null = null;
 
 	private shortcuts: SettingsShortcuts;
+	private readonly expanded = new Set<SettingsSectionId>();
 
 	constructor(
 		private readonly items: SettingsCenterItem[],
@@ -244,9 +251,20 @@ export class SettingsCenter implements Component {
 
 	setSelection(sectionName: SettingsSectionId, rowIndex: number, lane: SettingsCenterLane = "rows"): void {
 		const sectionId = resolveSettingsArea(sectionName) ?? SETTINGS_SECTIONS[0].id;
-		if (this.sections().some((section) => section.id === sectionId)) this.selectedSectionId = sectionId;
+		const full = this.wholeSections().find((entry) => entry.id === sectionId);
+		const target = full?.items[rowIndex];
+		if (
+			full &&
+			target &&
+			target.presentationKind !== "group-header" &&
+			!this.sections()
+				.find((entry) => entry.id === sectionId)
+				?.items.includes(target)
+		)
+			this.expanded.add(sectionId);
+		this.selectedSectionId = sectionId;
 		const section = this.currentSection();
-		if (section) this.setRowIndex(section, this.selectableRowIndex(section, rowIndex));
+		if (section) this.setRowIndex(section, target ? Math.max(0, section.items.indexOf(target)) : 0);
 		this.level = lane;
 		this.rowsFromSections = false;
 		this.submenuComponent = null;
@@ -487,7 +505,7 @@ export class SettingsCenter implements Component {
 		return buildResponsiveHint(
 			[
 				...(editable ? [{ key: "Enter", verb: "open" }] : []),
-				...(twoLanes ? [{ key: "Tab", verb: "to sections", short: "sections", critical: true }] : []),
+				{ key: "Tab", verb: "to sections", short: "sections", critical: true },
 				{ key: `${GLYPH.up}${GLYPH.down}`, verb: "select", critical: false },
 				...(twoLanes && previewable(item) ? [{ key: "Space", verb: "preview", critical: false }] : []),
 				...(twoLanes && isShortcutRow(item) ? [{ key: "*", verb: "pin", critical: false }] : []),
@@ -534,9 +552,7 @@ export class SettingsCenter implements Component {
 	 * term matches on its own, in any order and any field, and filler words are not required: "Add connection" found
 	 * nothing while "Add a connection" found the wizard (B04).
 	 */
-	private matchesFilter(item: SettingsCenterItem, context: string): boolean {
-		const terms = settingsFilterTerms(this.effectiveFilterQuery());
-		if (terms.length === 0) return true;
+	private matchesFilter(item: SettingsCenterItem, context: string, terms: readonly string[]): boolean {
 		const haystack = [item.label ?? "", item.configPath ?? "", item.description ?? "", item.currentValue ?? "", context]
 			.join("\n")
 			.toLowerCase();
@@ -550,13 +566,26 @@ export class SettingsCenter implements Component {
 	 */
 	private sections(): SettingsCenterSection[] {
 		const all = this.wholeSections();
-		if (this.effectiveFilterQuery().length === 0) return all;
+		const query = this.effectiveFilterQuery();
+		if (query.length === 0)
+			return all.map((section) => {
+				const page = this.pages.get(section);
+				return this.expanded.has(section.id) ? (page?.full ?? section) : (page?.basic ?? section);
+			});
 		// Search reaches every setting at its home; the shortcut view would only repeat those rows.
-		return all
+		const cached = this.filtered;
+		if (cached && cached.all === all && cached.epoch === this.stateEpoch && cached.query === query) return cached.results;
+		const terms = settingsFilterTerms(query);
+		const results = all
 			.filter((section) => section.id !== "recent")
-			.map((section) => ({ ...section, items: this.filterSectionItems(section.items, section.label) }))
+			.map((section) => ({ ...section, items: this.filterSectionItems(section.items, section.label, terms) }))
 			.filter((section) => section.items.some((item) => this.isSelectableRow(item)));
+		this.filtered = { all, epoch: this.stateEpoch, query, results };
+		return results;
 	}
+	private filtered:
+		| { all: SettingsCenterSection[]; epoch: number; query: string; results: SettingsCenterSection[] }
+		| undefined;
 
 	/**
 	 * The unfiltered catalog, rebuilt only when a row's placement or the shortcuts change.
@@ -571,13 +600,22 @@ export class SettingsCenter implements Component {
 			rows: this.items.map(placementOf),
 			sections: buildSettingsSections(this.items, this.shortcuts),
 		};
+		for (const section of this.built.sections) this.pages.set(section, browsingPages(section));
 		return this.built.sections;
 	}
+	private readonly pages = new WeakMap<
+		SettingsCenterSection,
+		{ basic: SettingsCenterSection; full: SettingsCenterSection }
+	>();
 	private built:
 		| { shortcuts: SettingsShortcuts; rows: SettingsRowPlacement[]; sections: SettingsCenterSection[] }
 		| undefined;
 
-	private filterSectionItems(items: readonly SettingsCenterItem[], sectionLabel: string): SettingsCenterItem[] {
+	private filterSectionItems(
+		items: readonly SettingsCenterItem[],
+		sectionLabel: string,
+		terms: readonly string[],
+	): SettingsCenterItem[] {
 		const kept: SettingsCenterItem[] = [];
 		let pendingHeader: SettingsCenterItem | null = null;
 		let groupLabel = "";
@@ -587,7 +625,7 @@ export class SettingsCenter implements Component {
 				groupLabel = item.label;
 				continue;
 			}
-			if (!this.matchesFilter(item, `${sectionLabel} ${groupLabel}`)) continue;
+			if (!this.matchesFilter(item, `${sectionLabel} ${groupLabel}`, terms)) continue;
 			if (pendingHeader) {
 				kept.push(pendingHeader);
 				pendingHeader = null;
@@ -718,6 +756,27 @@ export class SettingsCenter implements Component {
 	private activateSelectedItem(): void {
 		const item = this.selectedItem();
 		if (!item || item.readOnly) return;
+		if (item.id === "settings.more") {
+			const section = this.currentSection();
+			if (!section) return;
+			if (section.id === "recent") {
+				this.selectedSectionId = "models";
+				this.level = "sections";
+				return;
+			}
+			const closing = this.expanded.delete(section.id);
+			if (!closing) this.expanded.add(section.id);
+			const next = this.currentSection();
+			if (next)
+				this.setRowIndex(
+					next,
+					next.items.findIndex((row) =>
+						closing ? row.id === item.id : this.isSelectableRow(row) && !section.items.includes(row),
+					),
+				);
+			this.pendingValue = null;
+			return;
+		}
 		if (item.id === "connections.add-cta") {
 			this.options.onAddConnection?.();
 			return;
@@ -792,16 +851,21 @@ export class SettingsCenter implements Component {
 	private openValueEditor(item: SettingsCenterItem, value: string): void {
 		const submenu = item.submenu;
 		if (!submenu) return;
-		this.submenuComponent = submenu(value, (selectedValue) => {
+		const editor = submenu(value, (selectedValue) => {
 			this.submenuComponent = null;
-			if (selectedValue !== undefined)
+			if (selectedValue !== undefined) {
+				const text = isSubmenuSurface(editor) && editor.editsText;
 				this.prepareScopeConfirm(item, selectedValue, {
-					verb: "back to edit",
-					short: "edit",
-					back: () => this.openValueEditor(item, selectedValue),
+					verb: text ? "back to edit" : "back to choices",
+					short: text ? "edit" : "choices",
+					back: () => {
+						this.submenuComponent = editor;
+					},
 				});
+			}
 			this.options.requestRender?.();
 		});
+		this.submenuComponent = editor;
 	}
 
 	private prepareScopeConfirm(item: SettingsCenterItem, value: string, back?: ScopeCardBack): void {
@@ -846,27 +910,25 @@ export class SettingsCenter implements Component {
 
 	/** Hold one immutable plan while the operator chooses its destination. */
 	private openScopeConfirm(plan: SettingsChangePlan, back?: ScopeCardBack): void {
-		const restart = !plan.sessionCapable && plan.propagation.some((entry) => entry.timing === "next-session");
-		const landing = restart ? "applied after a restart" : "live now";
 		const options: ChoiceItem[] = [
 			...(plan.sessionCapable
 				? [
 						{
 							value: "session",
-							label: "Apply this session",
-							description: "Live now and not saved; the next session starts from the saved value",
+							label: "Just this session",
+							description: "Try it without changing your saved settings.",
 						},
 					]
 				: []),
 			{
 				value: "project",
-				label: "Apply and save for this project",
-				description: `Saved in this project's .pancode/settings.local.yaml, ${landing}`,
+				label: "Save for this project",
+				description: "Use it the next time you open this project, too.",
 			},
 			{
 				value: "global",
-				label: "Apply and save globally",
-				description: `Saved in your user settings.yaml for every project, ${landing}`,
+				label: "Save as my default",
+				description: "Use it in every project unless that project has its own setting.",
 			},
 			{ value: "cancel", label: "Cancel", description: "Nothing changes" },
 		];
@@ -898,7 +960,7 @@ export class SettingsCenter implements Component {
 			return `${describe("chat route", paths("chat."))} ${GLYPH.sep} ${describe("fleet route", paths("fleet.default."))} ${GLYPH.sep} ${describe("memory route", paths("context.memory."))} ${GLYPH.sep} ${describe("presets", presets)} ${GLYPH.sep} `;
 		})();
 		const affected = [...new Set(plan.leaves.map((leaf) => settingsPathLabel(leaf.path)))];
-		const note = `${connectionRemovalPreflight}Affects ${affected.join(", ")} ${GLYPH.sep} ${plan.impact}`;
+		const note = `${connectionRemovalPreflight}${affected.length > 1 ? `Affects ${affected.join(", ")} ${GLYPH.sep} ` : ""}${plan.impact}`;
 		const card = new SubmenuWrapper(title, list, [{ key: "Enter", verb: "choose" }], note);
 		// Esc backs out one layer, to the value being reviewed; only the Cancel row ends the change.
 		if (back !== undefined) card.escape = back;
@@ -1090,7 +1152,7 @@ export class SettingsCenter implements Component {
 				`No settings match ${GLYPH.quoteOpen}${this.effectiveFilterQuery()}${GLYPH.quoteClose}`,
 				width,
 				{
-					remedy: `/ starts a new filter ${GLYPH.sep} an empty Enter clears it. Not every setting has a row. Edit settings file lists them all.`,
+					remedy: `Try a shorter word, like "model" or "alerts". Clear the filter to browse by section.`,
 				},
 			),
 			width,
@@ -1311,7 +1373,7 @@ export class SettingsCenter implements Component {
 					start: shown[0] ?? 0,
 					end: shown.at(-1) ?? 0,
 					total: ordinals.length,
-					unit: "settings",
+					unit: section.items.some((row) => row.id === "settings.more") ? "entries" : "settings",
 				},
 				width,
 			),

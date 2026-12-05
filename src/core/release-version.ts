@@ -83,12 +83,13 @@ async function readTagVersion(
 	channel: string,
 	signal: AbortSignal | undefined,
 	source: ReleaseSource,
+	fetcher: typeof fetch = fetch,
 ): Promise<string | null | undefined> {
 	if (!["latest", "beta"].includes(channel)) return null;
 	try {
 		const timeout = AbortSignal.timeout(2500);
 		const bundle = source === "bundle";
-		const response = await fetch(releaseVersionUrl(channel, source), {
+		const response = await fetcher(releaseVersionUrl(channel, source), {
 			headers: { Accept: bundle ? "text/plain" : "application/json" },
 			signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
 		});
@@ -107,8 +108,10 @@ export async function fetchTagVersion(
 	channel: string,
 	signal?: AbortSignal,
 	source: ReleaseSource = "registry",
+	/** A surface that denies ambient fetch (the GUI server) hands in the capability it kept for release lookups. */
+	fetcher?: typeof fetch,
 ): Promise<string | null> {
-	return (await readTagVersion(channel, signal, source)) ?? null;
+	return (await readTagVersion(channel, signal, source, fetcher)) ?? null;
 }
 
 /** A channel also follows more stable channels. */

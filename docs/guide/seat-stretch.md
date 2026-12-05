@@ -10,7 +10,7 @@ this playbook's default, which you edit), the one-worker width and the choice
 between the best-supported and the cheapest-adequate route are lines of text in
 [seat-stretch.md](../../src/domains/agents/playbooks/seat-stretch.md). It adds
 no agent, no playbook syntax and no dispatch default, and a user who changes
-the reserve, the bindings or the preference changes only content and settings.
+the reserve, the preset or the preference changes only content and settings.
 
 ## What it runs
 
@@ -118,41 +118,44 @@ Fresh provider denials and the existing USD limits bind every composition,
 this one included. With only percent windows there is no hard no-overage
 guarantee unless the provider enforces a stop.
 
-## Example bindings
+## Example routes
 
-The routes come from settings, not from the playbook. Each profile names one
-of your own connections; the coordinator's choice moves with the bindings. Every
-step in the chain runs `coder` or `verifier`, so those two bindings route it:
-the scout step follows `coder`, and the `scout` binding routes only an
-ordinary scout dispatch outside the chain. A conservative setup binds every
-role to the cheaper route and keeps the playbook's
+The routes come from settings, not from the playbook: the active preset's
+slots, each naming one of your own connections, so the coordinator's choice
+moves with the preset. Every step in the chain runs `coder` or `reviewer`, and
+both dispatch on the `workers` slot unless the preset's `agents` map pins them
+elsewhere. The scout step runs as `coder`, so the `harness` slot routes only an
+ordinary scout dispatch outside the chain. A conservative setup puts the
+cheaper route on the slots the chain uses and keeps the playbook's
 `Preference: cheapest-adequate`:
 
 ```yaml
-fleet:
-  profiles:
-    frugal:  {connection: codex, model: gpt-6-luna, thinkingLevel: low}
-    careful: {connection: codex, model: gpt-6-luna, thinkingLevel: high}
-  agentProfiles:
-    scout: frugal
-    coder: frugal
-    verifier: frugal
+presets:
+  use: frugal
+  frugal:
+    workers: codex/gpt-6-luna:low
+    harness: codex/gpt-6-luna:low
 ```
 
 A quality-first setup gives the chain's coder and reviewer the deeper route,
-so its scout step runs there too, keeps ordinary scout dispatches frugal, and
-changes the playbook line to `Preference: best-supported`:
+keeps ordinary scout dispatches frugal, and changes the playbook line to
+`Preference: best-supported`:
 
 ```yaml
-fleet:
-  agentProfiles:
-    scout: frugal
-    coder: careful
-    verifier: careful
+presets:
+  use: careful
+  careful:
+    workers: codex/gpt-6-luna:low
+    harness: codex/gpt-6-luna:low
+    critical: codex/gpt-6-luna:high
+    agents:
+      coder: critical
+      reviewer: critical
 ```
 
-`pancode connections profile set` and `pancode connections profile bind` write the
-same keys from the shell. A council across several seats names explicitly
+With both presets saved, `/preset frugal` or `/preset careful` switches the
+session between them, and `pancode run --preset <name>` picks one for a run.
+A council across several seats names explicitly
 approved, labelled members in `fleet.rosters`; a roster with one route is not
 a choice, so do not create one for a single seat:
 
@@ -165,7 +168,7 @@ fleet:
         - {label: copilot, connection: copilot, model: gpt-6-luna}
 ```
 
-See [Worker routing](fleet-dispatch.md#worker-routing-profiles-agent-bindings-and-per-call-pins)
+See [Worker routing](fleet-dispatch.md#worker-routing-presets-slots-and-per-call-pins)
 for the order in which a route resolves and who may save these keys.
 
 ## Changing the policy
