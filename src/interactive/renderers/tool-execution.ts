@@ -661,11 +661,6 @@ export function renderToolPreview(
 	return rows;
 }
 
-/**
- * The operator's view of a model-only note: no ledger entry ids and nothing
- * from the first diagnostic marker on, so a truncated digest never reaches the
- * transcript (flywheel F-Q3). /view keeps the note as the model read it.
- */
 /** The head of the judge's refusal (`safety-judge.ts` `safetyJudgeRefusal`); the row's tail already names the rule. */
 const JUDGE_REFUSAL_HEAD = /^PanCode's safety judge blocked this \S+ call \(rule [^)]{1,40}\): /u;
 /** Lines of a judge refusal written to steer the model, which the operator reading the row cannot act on. */
@@ -691,6 +686,11 @@ function judgeRefusalForOperator(text: string, refusal: string | undefined): str
 		.join("\n");
 }
 
+/**
+ * The operator's view of a model-only note: no ledger entry ids and nothing
+ * from the first diagnostic marker on, so a truncated digest never reaches the
+ * transcript (flywheel F-Q3). /view keeps the note as the model read it.
+ */
 function operatorNoteText(note: string): string {
 	const bare = note.replace(/\[[a-z]{1,4}-[\w-]+\]\s*/gu, "");
 	const cut = bare.search(/\s*(?:with\s+)?\[(?:diagnostic\b|…|\.\.\.)/u);
