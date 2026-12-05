@@ -36,12 +36,7 @@ import {
 	VStack,
 	visibleWidth,
 } from "../../src/engine/tui.js";
-import {
-	budgetAlertNotice,
-	middlewareHookFailedSessionNotice,
-	safetyBlockedNotice,
-	workerEscalationNotice,
-} from "../../src/interactive/bus-notices.js";
+import { budgetAlertNotice, safetyBlockedNotice } from "../../src/interactive/bus-notices.js";
 import { type ChatPanel, createChatPanel } from "../../src/interactive/chat-panel.js";
 import { createCoalescingChatRenderer } from "../../src/interactive/chat-renderer.js";
 import { appendNotice } from "../../src/interactive/command-output.js";
@@ -78,6 +73,7 @@ import {
 	workerSettledFields,
 	workerSettledFromData,
 } from "../../src/interactive/worker-replay.js";
+import { middlewareHookFailedSessionNotice } from "../../src/session-control/session-notices.js";
 import {
 	createWorkerStream,
 	type WorkerEntryState,
@@ -2885,14 +2881,6 @@ describe("transcript block grammar", () => {
 	// The emitter names the source, so a two-sentence bus notice is a titled callout and a
 	// one-line event keeps its gutter row at every width.
 	it("renders multi-sentence bus notices as titled callouts and leaves one-line events in the gutter", () => {
-		const escalation = workerEscalationNotice({
-			requestId: "req-1",
-			tool: "bash",
-			actionClass: "execute",
-			origin: "worker:run-9",
-			agentId: "scout",
-			axis: "autonomy:default",
-		});
 		const notices = [
 			[budgetAlertNotice({ level: "over", currentUsd: 5.12, ceilingUsd: 5 }), "Budget"],
 			[
@@ -2905,7 +2893,6 @@ describe("transcript block grammar", () => {
 				}),
 				"Safety",
 			],
-			[escalation, "Fleet"],
 			[
 				middlewareHookFailedSessionNotice(
 					{ kind: "hook_failed", registrationId: "guard", hook: "turn_end", message: "boom" },

@@ -7,13 +7,13 @@
  * Returning null means "ignore the event".
  */
 
-import type { PermissionRequestedPayload, SafetyBlockedPayload } from "../core/telemetry/live-events.js";
-import { actionClassWords, safetyNetRailText } from "../core/views/approval-words.js";
+import type { SafetyBlockedPayload } from "../core/telemetry/live-events.js";
+import { actionClassWords } from "../core/views/approval-words.js";
 import { describeBudgetBlock, readBudgetBlock } from "../domains/scheduling/budget.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import type { NoticeSource } from "../session-control/notice-source.js";
 
-export interface BusNotice {
+interface BusNotice {
 	level: "warn" | "error";
 	text: string;
 	/**
@@ -39,68 +39,6 @@ function isSafetyBlockedPayload(value: unknown): value is SafetyBlockedPayload {
 	if (typeof p.policySource !== "string" || p.policySource.length === 0) return false;
 	if (typeof p.reasonCode !== "string" || p.reasonCode.length === 0) return false;
 	return true;
-}
-
-function isWorkerEscalationPayload(value: unknown): value is PermissionRequestedPayload {
-	if (!value || typeof value !== "object") return false;
-	const p = value as Record<string, unknown>;
-	if (typeof p.requestId !== "string" || p.requestId.length === 0) return false;
-	if (typeof p.tool !== "string" || p.tool.length === 0) return false;
-	if (typeof p.actionClass !== "string" || p.actionClass.length === 0) return false;
-	if (p.origin !== undefined) {
-		if (typeof p.origin !== "string" || !p.origin.startsWith("worker:")) return false;
-	} else if (typeof p.requestedBy !== "string" || p.requestedBy.length === 0) {
-		return false;
-	}
-	if (p.agentId !== undefined && typeof p.agentId !== "string") return false;
-	if (p.axis !== undefined && typeof p.axis !== "string") return false;
-	if (p.ruleId !== undefined && typeof p.ruleId !== "string") return false;
-	if (p.reasonCode !== undefined && typeof p.reasonCode !== "string") return false;
-	return true;
-}
-
-function workerRunId(payload: PermissionRequestedPayload): string {
-	if (payload.origin?.startsWith("worker:")) return payload.origin.slice("worker:".length);
-	return payload.requestedBy ?? "worker";
-}
-
-function workerEscalationAxis(
-	payload: PermissionRequestedPayload,
-): { kind: "net"; ruleId: string } | { kind: "autonomy"; level: string } | null {
-	if (payload.axis?.startsWith("net:")) {
-		const ruleId = payload.axis.slice("net:".length);
-		return ruleId.length > 0 ? { kind: "net", ruleId } : null;
-	}
-	if (payload.axis?.startsWith("autonomy:")) {
-		const level = payload.axis.slice("autonomy:".length);
-		return level.length > 0 ? { kind: "autonomy", level } : null;
-	}
-	if (payload.ruleId !== undefined && payload.ruleId.length > 0) {
-		return { kind: "net", ruleId: payload.ruleId };
-	}
-	return null;
-}
-
-export { middlewareHookFailedSessionNotice } from "../session-control/session-notices.js";
-
-export function workerEscalationNotice(payload: unknown): BusNotice | null {
-	if (!isWorkerEscalationPayload(payload)) return null;
-	const axis = workerEscalationAxis(payload);
-	if (axis === null) return null;
-	const agentId = payload.agentId ?? "worker";
-	const runId = workerRunId(payload);
-	if (axis.kind === "net") {
-		return {
-			level: "warn",
-			text: `Worker ${agentId} asks to run ${payload.tool}, which ${actionClassWords(payload.actionClass)}: ${safetyNetRailText(axis.ruleId)} asks for confirmation. Approve once, or Esc denies this call. /view dispatch:${runId}`,
-			source: "fleet",
-		};
-	}
-	return {
-		level: "warn",
-		text: `Worker ${agentId} asks to run ${payload.tool}, which ${actionClassWords(payload.actionClass)}: autonomy ${axis.level} asks. Approve once, or Esc denies this call. /view dispatch:${runId}`,
-		source: "fleet",
-	};
 }
 
 /**

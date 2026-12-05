@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { formatElapsed } from "../core/format-time.js";
 import { tierPolicy } from "../core/presentation-tier.js";
 import type { QuotaStateV1, RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { factKnownValue } from "../core/telemetry/known.js";
@@ -89,7 +88,7 @@ function quotaTone(severity: QuotaSeverity): Tone | "meter" {
 	return severity === "critical" ? "error" : severity === "normal" ? "meter" : "warning";
 }
 
-export interface QuotaAccountRowsOptions {
+interface QuotaAccountRowsOptions {
 	/** One row per window with the account in its label, for a page that lists every account at once. */
 	compact?: boolean;
 	now?: number;
@@ -303,7 +302,7 @@ export function linkedQuotaAccounts(
 }
 
 /** The window that binds first: the fullest known one, then the earlier reset. */
-export interface BindingQuotaWindow {
+interface BindingQuotaWindow {
 	provider: string;
 	window: string;
 	used: string;
@@ -358,19 +357,6 @@ function bindingWindowWords(binding: BindingQuotaWindow, now = Date.now()): stri
 /** The binding window as a receipt part: its words, in the neutral unknown tone when the percent or reset is unknown. */
 export function bindingWindowPart(binding: BindingQuotaWindow, now = Date.now()): { text: string; unknown: boolean } {
 	return { text: bindingWindowWords(binding, now), unknown: binding.pct === null || binding.resetsAt === null };
-}
-
-/**
- * What a worker held back by its provider's limit waits on: the binding window with its last reading and reset, never
- * a bare "endpoint busy"; with no reading linked to the route it says the window is unknown.
- */
-export function quotaWaitWords(binding: BindingQuotaWindow | null, now = Date.now()): string {
-	if (binding === null)
-		return `waiting for quota ${GLYPH.sep} window unknown (no reading linked to this route) ${GLYPH.sep} reset unknown`;
-	const read = binding.observedAt === null ? null : Date.parse(binding.observedAt);
-	const age =
-		read === null || !Number.isFinite(read) ? "never read" : `read ${formatElapsed(Math.max(0, now - read))} ago`;
-	return `waiting for quota on ${bindingWindowWords(binding, now)} ${GLYPH.sep} ${age}`;
 }
 
 export function workerQuotaLabel(row: Pick<DispatchBoardRow, "runtimeId" | "host">, providers: QuotaProviders): string {

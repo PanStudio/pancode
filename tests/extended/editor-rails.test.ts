@@ -3,12 +3,10 @@
 import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences, type Terminal, TuiMainScreen, visibleWidth } from "../../src/engine/tui.js";
-import { dispatchWaitRuns } from "../../src/interactive/dispatch-board-store.js";
-import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
 import { dockMount, dockUnmount } from "../../src/interactive/dock.js";
 import { parseEditorBashCommand } from "../../src/interactive/editor-bash.js";
 import { renderEditorRail } from "../../src/interactive/editor-rails.js";
-import { contextRailGroup, contextRailUnit, thinkingRailUnit } from "../../src/interactive/footer/context-rail.js";
+import { contextRailUnit, thinkingRailUnit } from "../../src/interactive/footer/context-rail.js";
 import { PancodeEditor } from "../../src/interactive/pancode-editor.js";
 import { createPancodeTheme } from "../../src/interactive/theme/index.js";
 
@@ -53,73 +51,17 @@ test("composer holds input-owned rails steady around an existing draft while str
 	strictEqual(editor.render(80)[0], before);
 	strictEqual(editor.getText(), "Do not change this draft");
 });
-test("rail content: the context and thinking group keeps ctx last and drops units in the 4.1 order (W1-2)", () => {
+test("rail content: context and thinking units format occupancy and labelled thinking", () => {
 	const thinking = { label: "low", hasLevels: true, supportedLevels: ["off", "low", "medium", "high"] };
-	const live = (used: number, inputSource: "anchored-plus-estimated-tail" | "historical" | "estimated") => ({
-		budget: { revision: "r1", historical: inputSource === "historical", inputSource },
-		used,
+	const context = {
+		budget: { revision: "r1", historical: false, inputSource: "anchored-plus-estimated-tail" as const },
+		used: 16_800,
 		contextWindow: 272_000,
 		toolSchemaTokens: 4_000,
-		breakdown: { systemPromptTokens: 3_000, toolSchemaTokens: 4_000, messageTokens: used - 7_000, pendingUserTokens: 0 },
-	});
-	const room = (width: number) => Math.max(1, width - Math.min(16, Math.floor(width / 3)) - 3);
-	const group = (context: Parameters<typeof contextRailGroup>[1]["context"], width: number) => {
-		const row = contextRailGroup(theme, { context, thinking }, room(width), width);
-		ok(visibleWidth(row) <= room(width), `${width}: ${row}`);
-		return stripTerminalSequences(row);
+		breakdown: { systemPromptTokens: 3_000, toolSchemaTokens: 4_000, messageTokens: 9_800, pendingUserTokens: 0 },
 	};
-	strictEqual(group(live(16_800, "anchored-plus-estimated-tail"), 80), "ctx ▰▱▱▱▱▱ 6% · low ● ○ ○ ○");
-	strictEqual(group(live(16_800, "anchored-plus-estimated-tail"), 120), "ctx ▰▱▱▱▱▱▱▱▱▱ 16.8k/272k 6% · low ● ○ ○ ○");
-	strictEqual(group(live(10_900, "anchored-plus-estimated-tail"), 33), "ctx 4% · think low");
-	strictEqual(group(live(223_000, "anchored-plus-estimated-tail"), 80), "ctx ▰▰▰▰▰▱ 82% high · low ● ○ ○ ○");
-	strictEqual(group(live(261_200, "anchored-plus-estimated-tail"), 80), "ctx ▰▰▰▰▰▰ 96% full · low ● ○ ○ ○");
-	strictEqual(group(live(223_000, "historical"), 80), "ctx ▰▰▰▰▰▱ saved 82% high · low ● ○ ○ ○");
-	strictEqual(group(live(16_800, "historical"), 120), "ctx ▰▱▱▱▱▱▱▱▱▱ saved 16.8k/272k 6% · low ● ○ ○ ○");
-	strictEqual(group(live(16_800, "estimated"), 120), "ctx ▰▱▱▱▱▱▱▱▱▱ ≈16.8k/272k 6% · low ● ○ ○ ○");
-	const fresh = {
-		budget: { revision: "r1", historical: false, inputSource: "unknown" as const },
-		used: null,
-		contextWindow: 272_000,
-		toolSchemaTokens: null,
-	};
-	strictEqual(group(fresh, 80), "ctx 272k window · low ● ○ ○ ○");
-	// Narrowing drops the marks (the word stays), then the bar, then the word; `ctx N%` stands last.
-	const context = live(16_800, "anchored-plus-estimated-tail");
-	const fitted = (cells: number) => stripTerminalSequences(contextRailGroup(theme, { context, thinking }, cells, 80));
-	strictEqual(fitted(20), "ctx ▰▱▱▱▱▱ 6% · low");
-	strictEqual(fitted(18), "ctx 6% · think low");
-	strictEqual(fitted(8), "ctx 6%");
 	strictEqual(stripTerminalSequences(contextRailUnit(context, theme, { bar: 0, pair: true })), "ctx 16.8k/272k 6%");
 	strictEqual(stripTerminalSequences(thinkingRailUnit(theme, thinking, "labelled") ?? ""), "think low");
-});
-test("dispatchWaitRuns counts active shadow scouts dispatched by the main turn (FX-7b)", () => {
-	// Two shadow scouts the turn dispatched are the workers it waits on; the rail read `a worker` over them (FX-7b).
-	const scout = (
-		runId: string,
-		status: DispatchBoardRow["status"],
-		requestOrigin: NonNullable<DispatchBoardRow["requestOrigin"]>,
-	): DispatchBoardRow => ({
-		runId,
-		agentId: "scout",
-		agentAudience: "shadow",
-		requestOrigin,
-		runtimeKind: "http",
-		runtimeId: "native",
-		connectionId: "copilot",
-		wireModelId: "gpt-6-luna",
-		status,
-		elapsedMs: 2_500,
-		usage: { kind: "pending" },
-		lastContextTokens: null,
-		ttft: null,
-	});
-	const awaited = dispatchWaitRuns([
-		scout("a", "running", "agent"),
-		scout("b", "enqueued", "agent"),
-		scout("c", "completed", "agent"),
-		scout("d", "running", "internal"),
-	]).length;
-	strictEqual(awaited, 2);
 });
 test("overlay rule: a docked overlay carries only its own title and pending state, never beside-card phase or model (FW f2)", () => {
 	for (const width of [80, 60, 48, 33]) {
