@@ -1,7 +1,7 @@
 {
 	"name": "PanCode",
-	"tagline": "Every model, every agent, one session",
-	"summary": "Run coding work in your terminal with any model you have. Switch models mid-task, hand jobs to Claude Code or Codex, and see which checks ran.",
+	"tagline": "A terminal coding agent for local and cloud models",
+	"summary": "Switch models mid-task without losing your session. Delegate work to Claude Code or Codex and run your project checks before accepting a change.",
 	"description": "PanCode is a coding agent for your terminal, scripts and CI, and ACP editors. Connect a GitHub Copilot, ChatGPT or Claude plan, an API key or a local model server, and switch models mid-task. Hand work to Claude Code, Codex, OpenCode or Copilot CLI as workers, grade their results, see which declared checks ran and how they ended, run eligible shell commands in an OS sandbox and resume sessions. Install without root, including on HPC login nodes.",
 	"version": "0.9.8",
 	"origin": "https://pancode.dev",
@@ -16,8 +16,8 @@
 	},
 	"pages": {
 		"/compare.html": {
-			"title": "PanCode vs. one coding agent: what you add",
-			"description": "A coding agent works with the models and tools it ships with. PanCode adds every model, your other agents as workers, checks that run, a sandbox and memory.",
+			"title": "PanCode vs. a standalone coding agent: what changes",
+			"description": "Keep the coding agents you use. Compare model switching, worker delegation, sandbox permissions, project checks and session memory in one terminal.",
 			"preview": "tui-interop"
 		},
 		"/learn.html": {
