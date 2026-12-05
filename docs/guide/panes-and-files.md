@@ -11,7 +11,7 @@ The installer sets up panes; after an npm, pnpm or Bun install, run
 `pancode panes install` once. Bare `pancode` in an interactive terminal then opens
 its own private pane host, on that pinned herdr, with no setup question. When the host cannot start, PanCode prints
 one line and runs in the plain terminal, as it does for headless, non-terminal
-and `TERM=dumb` runs and inside tmux, Zellij or screen. Only the interactive
+and `TERM=dumb` runs and inside herdr, tmux, Zellij or screen. Only the interactive
 session activates panes. `pancode run`, `pancode acp` and dispatched
 workers never load the pane layer.
 
@@ -126,12 +126,15 @@ gaps, labels and scrollbars, and detailed draws outer borders. Changing the outp
 the session redraws the host's chrome live.
 
 Started from a pane of your own herdr (`HERDR_ENV=1` with a socket that is not
-PanCode's), bare `pancode` opens its private host nested inside that pane,
-with the prefix `ctrl+shift+b` (or `ctrl+]`) so your outer `ctrl+b` keeps
-working.
+PanCode's), bare `pancode` runs in that pane's plain terminal, as it does
+inside tmux, and never starts a pane host of its own there. It reports itself
+to your herdr as an agent: its state (`working`, `blocked` while a permission
+ask or question waits on you, `idle`) and its session, with
+`pancode --resume <session id>` as the command that resumes it, for herdr to
+show and reopen. A clean quit releases the pane.
 
 A launch stays in the plain terminal for `run`, `acp`, a non-terminal stdin or
-stdout, `TERM=dumb`, a session already inside tmux, zellij or screen, an
+stdout, `TERM=dumb`, a session already inside herdr, tmux, zellij or screen, an
 editor's integrated terminal (VS Code family via `TERM_PROGRAM=vscode`,
 including Cursor, Windsurf, VSCodium, Remote-SSH and WSL terminals; JetBrains
 via `TERMINAL_EMULATOR=JetBrains-JediTerm`; and Zed via `ZED_TERM`), and a
@@ -190,7 +193,7 @@ otherwise `files pane profile` reads `disabled by settings`. A missing croc is a
 doctor prints only `panes mode` and `panes layout` and does not probe a socket. Run inside PanCode's own pane host, it adds
 `panes socket`, `panes binary`, and `panes journal dir`. `panes binary` names the pinned herdr the private host runs, as the `external tool herdr` row does; a herdr on PATH is never that binary.
 The `panes mode` row reports what a bare `pancode` would do from where doctor runs, by the same rule the launcher uses.
-From a pane of your own herdr it reads ``nested; bare `pancode` opens PanCode's private pane host inside this herdr pane ...``; this row is OK even when your herdr does not answer.
+From a pane of your own herdr it reads ``plain; bare `pancode` stays in this terminal (already inside a terminal multiplexer (herdr))``.
 Inside PanCode's own host, or under tmux, zellij, screen, `TERM=dumb`, or an
 editor's integrated terminal (VS Code, JetBrains, Zed), it says the launch stays
 in the terminal and why; in an editor terminal it also names `/view` and the
