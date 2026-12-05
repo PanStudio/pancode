@@ -30,7 +30,7 @@ import { isInsidePancodePaneHost } from "../../src/core/pane-host-socket.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
-import { loadOuterHerdrReporter, type OuterHerdrReporterDeps } from "../../src/domains/panes/index.js";
+import { loadOuterHerdrReporter } from "../../src/domains/panes/index.js";
 import {
 	renderWorkspaceConfig,
 	rerenderWorkspaceConfig,
@@ -589,7 +589,6 @@ function hostOptions(
 	return {
 		herdrPath,
 		herdrVersion: options.version === undefined ? "fixture" : options.version,
-		nested: false,
 		...(options.ssh ? { ssh: true } : {}),
 		outputStyle: "standard",
 		cwd,
@@ -1162,79 +1161,51 @@ describe("launcher eligibility", () => {
 		);
 	});
 	it("resends a full report on retry after an ambiguous send error even when the turn settles back to idle", async (t) => {
-		const createOuterHerdrReporter = await loadOuterHerdrReporter();
 		t.mock.timers.enable({ apis: ["setTimeout"] });
-		const calls: Array<{ kind: string; state?: string; seq: number; resumeArgv?: ReadonlyArray<string> }> = [];
-		let herdrState: string | null = null;
-		let dropWorkingReply = true;
-		const client: NonNullable<OuterHerdrReporterDeps["client"]> = {
-			paneReportAgent: async (r) => {
-				calls.push({
-					kind: "report",
-					state: r.state,
-					seq: r.seq ?? 0,
-					...(r.resumeArgv ? { resumeArgv: r.resumeArgv } : {}),
-				});
-				herdrState = r.state;
-				if (r.state === "working" && dropWorkingReply) {
-					dropWorkingReply = false;
-					throw new Error("reply lost");
-				}
-			},
-			paneReportAgentSession: async () => {},
-			paneReleaseAgent: async (r) => {
-				calls.push({ kind: "release", seq: r.seq ?? 0 });
-				herdrState = null;
-			},
-			close: async () => {},
-		};
-		const settle = async () => {
-			for (let i = 0; i < 6; i += 1) await Promise.resolve();
-		};
+		const calls: Array<{ state: string; seq: number; resumeArgv?: ReadonlyArray<string> }> = [];
+		let dropWorking = true;
 		const bus = createTelemetryHub();
-		const emit = (phase: "thinking" | "idle") =>
-			bus.emit("agent.status_changed", {
-				runId: "s1",
-				phase,
-				prevPhase: "idle",
-				at: 0,
-				elapsedFromStart: 0,
-				watchdogTier: 0,
-			});
-		const rep = createOuterHerdrReporter({
+		const rep = (await loadOuterHerdrReporter())({
 			bus,
 			coords: { socketPath: "/x/h.sock", paneId: "p1" },
 			getSessionId: () => "s1",
-			client,
+			client: {
+				paneReportAgent: async (r) => {
+					calls.push({ state: r.state, seq: r.seq ?? 0, ...(r.resumeArgv ? { resumeArgv: r.resumeArgv } : {}) });
+					if (r.state === "working" && dropWorking) {
+						dropWorking = false;
+						throw new Error("reply lost");
+					}
+				},
+				paneReportAgentSession: async () => {},
+				paneReleaseAgent: async (r) => {
+					calls.push({ state: "release", seq: r.seq ?? 0 });
+				},
+				close: async () => {},
+			},
 		});
 		t.after(() => rep.dispose());
+		const settle = async (ms = 0) => {
+			if (ms) t.mock.timers.tick(ms);
+			for (let i = 0; i < 6; i += 1) await Promise.resolve();
+		};
+		const ev = { runId: "s1", prevPhase: "idle" as const, at: 0, elapsedFromStart: 0, watchdogTier: 0 as const };
 		await settle();
-		equal(herdrState, "idle");
-
-		emit("thinking");
+		bus.emit("agent.status_changed", { ...ev, phase: "thinking" });
 		await settle();
-		equal(herdrState, "working");
-
-		emit("idle");
-		t.mock.timers.tick(250);
-		await settle();
-		equal(calls.length, 2);
-
-		t.mock.timers.tick(749);
-		await settle();
-		equal(calls.length, 2);
-
-		t.mock.timers.tick(1);
-		await settle();
-		equal(herdrState, "idle");
+		bus.emit("agent.status_changed", { ...ev, phase: "idle" });
+		for (const ms of [250, 749]) {
+			await settle(ms);
+			equal(calls.length, 2);
+		}
+		await settle(1);
 		deepStrictEqual(
-			calls.map((c) => `${c.kind}:${c.state ?? ""}`),
-			["report:idle", "report:working", "report:idle"],
+			calls.map((c) => c.state),
+			["idle", "working", "idle"],
 		);
 		deepStrictEqual(calls[2]?.resumeArgv, ["pancode", "--resume", "s1"]);
-
 		await rep.release();
-		equal(calls[3]?.kind, "release");
+		equal(calls[3]?.state, "release");
 		ok(calls.every((c, i) => i === 0 || c.seq > (calls[i - 1]?.seq ?? 0)));
 	});
 	it("detects editor terminals, stays plain by default, honors the setting override, and explains /view", () => {

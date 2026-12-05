@@ -101,8 +101,6 @@ export interface WorkspaceLaunchOptions {
 	herdrPath: string;
 	/** That binary's version when it could be read; a running server must match it to be reused. */
 	herdrVersion: string | null;
-	/** True when this launch runs inside another herdr, so the host takes the nested prefix. */
-	nested?: boolean;
 	/** True when this launcher is attached over SSH, so a frozen SSH holder is detached for rejoin instead of spawning a second host. */
 	ssh?: boolean;
 	/** PanCode's output style, which decides the host's pane chrome. */
@@ -196,7 +194,7 @@ function resolveHost(
 	const layout = platform.hostLayout({ session: identity.session, env });
 	writeWorkspaceConfig(layout.configPath, {
 		shell: layout.shell,
-		nested: options.nested ?? false,
+		nested: false,
 		outputStyle: options.outputStyle,
 	});
 	return {
