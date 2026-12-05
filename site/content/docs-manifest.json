@@ -4,8 +4,8 @@
   "corpusPolicy": "site/public-docs.json",
   "source": {
     "version": "0.9.8",
-    "ref": "e8a0877ef6b7947b05ba4764b3ab1df6add41d65",
-    "commit": "e8a0877ef6b7947b05ba4764b3ab1df6add41d65",
+    "ref": "b901a674ff3eb2e59ba207d1803fb9fc4c82cf17",
+    "commit": "b901a674ff3eb2e59ba207d1803fb9fc4c82cf17",
     "mode": "repository"
   },
   "files": [
@@ -13,7 +13,7 @@
       "path": "README.md",
       "source": "README.md",
       "sha256": "6e19224ab36e710270987ba1acbc7975c2168b38df29110a68218b0cb413fd30",
-      "sourceSha256": "269ef9006dfb1fe029c7f9739bf965054a9f70faceb2bf2f290b122792c974a1"
+      "sourceSha256": "577df04fe65e4d88007c9125259579c225ffc667538782f67a72ca418424ada9"
     },
     {
       "path": "guide/hpc-clusters.md",
@@ -37,13 +37,13 @@
       "path": "guide/commands-and-modes.md",
       "source": "docs/guide/commands-and-modes.md",
       "sha256": "7411a6b0487df3e5e8cbdab6d0fa44b1a20804273a487f978ad443065cb0babd",
-      "sourceSha256": "7685430d9a8a921296eb7aa16cf10646072142a0ed12b6b1802e36807fb4efe3"
+      "sourceSha256": "5d8614048a417a62390ba23efe374413095549bb000bf9baeb1476479def2eeb"
     },
     {
       "path": "guide/tool-usage.md",
       "source": "docs/guide/tool-usage.md",
       "sha256": "79411fa70640dcae7daf38432358dbdb16778c67de8cafb665b2627810ba161d",
-      "sourceSha256": "8b7dda19dc84288aeb82d31775f5172ac3d81c16f33a7dffa78be58e259ecbf5"
+      "sourceSha256": "595e802fc8c27bf8d7ef5834572be6fc8494e61a59f4c2427f85796083bcb882"
     },
     {
       "path": "guide/sandbox-and-safety.md",
@@ -67,7 +67,7 @@
       "path": "guide/panes-and-files.md",
       "source": "docs/guide/panes-and-files.md",
       "sha256": "1e3f1dba3b55fac21e94d389500ef71683e8b2c8b394beff12ce4b1660c25490",
-      "sourceSha256": "a748c40c22affd11ac9519de38d7173e066261c4e17eb6c05054431fc39a2a70"
+      "sourceSha256": "7e937f98fa24f4496245e0661a4e58ef9f237c3f8ea3ab5c089b41998ab244d1"
     },
     {
       "path": "guide/gui.md",
@@ -97,7 +97,7 @@
       "path": "guide/fleet-dispatch.md",
       "source": "docs/guide/fleet-dispatch.md",
       "sha256": "3a0164b8207bdd1775e526c27b9a0683b9847966ce9d71a53f1e4faa47e9ea97",
-      "sourceSha256": "7ac1d262bd94311d6e81c80c4ca7f92ac02f16589b2d6f66afba79fc71041ab3"
+      "sourceSha256": "717dcce43fc2d797c11fc329904390f0a46089c377686e4c8351bb0bdcdf962d"
     },
     {
       "path": "guide/plugins.md",
@@ -127,7 +127,7 @@
       "path": "guide/doctor.md",
       "source": "docs/guide/doctor.md",
       "sha256": "b00672363631e11c1dbc0fce4cd50fd6f3ca54f561ba83d8c5ebbc737fc3f633",
-      "sourceSha256": "28bc2f346470cafa0ae4deb1372975402bc4e32bafd4806a9e51ff48fde87f3d"
+      "sourceSha256": "4f7b8f18507c93fc8ac2bab65635e5e3f0e55be6b5d5b1932cfc5800c0115f6a"
     },
     {
       "path": "guide/troubleshooting.md",
