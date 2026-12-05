@@ -162,7 +162,15 @@ export function createAssistantProseFilter(): AssistantProseFilter {
 			url = false;
 			angleLiteral = false;
 		} else if (!url) {
-			urlState = singleAscii ? advanceUrlState(urlState, code) : 0;
+			if (singleAscii) {
+				urlState = advanceUrlState(urlState, code);
+			} else {
+				// A UAX #29 Prepend character (e.g. U+0600) merges with a following ASCII letter into one grapheme,
+				// so step through every code unit to match the original `(word + grapheme).slice(-8)` suffix check.
+				for (let index = 0; index < grapheme.length; index += 1) {
+					urlState = advanceUrlState(urlState, grapheme.charCodeAt(index));
+				}
+			}
 			if (urlState === 8) {
 				url = true;
 				urlState = 0;

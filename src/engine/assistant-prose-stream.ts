@@ -23,7 +23,6 @@ export function filterAssistantProseStream(
 	projectedStreams.add(output);
 	const filters = new Map<number, ReturnType<typeof createAssistantProseFilter>>();
 	const text = new Map<number, string>();
-	const rawText = new Map<number, string>();
 	// Upstream wrappers such as `stripNeverReasoningFromStream` filter thinking blocks out of `partial.content`
 	// without renumbering `event.contentIndex`, so array indices can shift below `event.contentIndex`. Bind each
 	// streamed text block object to its `contentIndex` so `partial()` stays O(1) instead of re-sanitizing the
@@ -83,15 +82,13 @@ export function filterAssistantProseStream(
 			block.type === "text" ? { ...block, text: sanitizedBlockText(block, index) } : block,
 		),
 	});
+	// Settled messages always sanitize `block.text` whole so mid-block interleave flushes and rewritten
+	// `text_end` payloads settle byte-identical to one-shot `sanitizeAssistantProse`, memoized per block
+	// so `done` and `output.end(final(await source.result()))` sanitize each block at most once.
 	const final = (message: AssistantMessage): AssistantMessage => ({
 		...message,
-		content: message.content.map((block, index) => {
+		content: message.content.map((block) => {
 			if (block.type !== "text") return block;
-			const mapped = blockContentIndex.get(block) ?? index;
-			const incremental = text.get(mapped);
-			if (incremental !== undefined && !filters.has(mapped) && rawText.get(mapped) === block.text) {
-				return { ...block, text: incremental };
-			}
 			const cached = fallbackSanitized.get(block);
 			if (cached?.raw === block.text) return { ...block, text: cached.sanitized };
 			const sanitized = sanitizeAssistantProse(block.text);
@@ -118,7 +115,6 @@ export function filterAssistantProseStream(
 				if (event.type === "text_start") {
 					filters.set(event.contentIndex, createAssistantProseFilter());
 					text.set(event.contentIndex, "");
-					rawText.set(event.contentIndex, "");
 					bindTextBlock(event.partial, event.contentIndex);
 				}
 				if (event.type === "text_delta") {
@@ -127,7 +123,6 @@ export function filterAssistantProseStream(
 					if (frame) {
 						const projected = sanitizeAssistantProse(frame.text);
 						text.set(event.contentIndex, projected);
-						rawText.set(event.contentIndex, frame.text);
 						filters.delete(event.contentIndex);
 						const projectedEvent = {
 							...event,
@@ -139,7 +134,6 @@ export function filterAssistantProseStream(
 					}
 					const filter = filters.get(event.contentIndex) ?? createAssistantProseFilter();
 					filters.set(event.contentIndex, filter);
-					rawText.set(event.contentIndex, (rawText.get(event.contentIndex) ?? "") + event.delta);
 					const delta = filter.push(event.delta);
 					text.set(event.contentIndex, (text.get(event.contentIndex) ?? "") + delta);
 					if (delta) output.push({ ...event, delta, partial: partial(event.partial) });
@@ -152,7 +146,6 @@ export function filterAssistantProseStream(
 						? (text.get(event.contentIndex) ?? "") + tail
 						: sanitizeAssistantProse(event.content);
 					text.set(event.contentIndex, content);
-					rawText.set(event.contentIndex, event.content);
 					filters.delete(event.contentIndex);
 					const projected = partial(event.partial);
 					if (tail) output.push({ type: "text_delta", contentIndex: event.contentIndex, delta: tail, partial: projected });
@@ -160,20 +153,13 @@ export function filterAssistantProseStream(
 					continue;
 				}
 				if (event.type === "done" || event.type === "error") {
-					// Flush any text blocks terminated without text_end before finalizing so `final()` can reuse them.
-					const flushedDeltas: Array<{ index: number; tail: string }> = [];
+					const message = final(event.type === "done" ? event.message : event.error);
+					// Some adapters terminate without text_end, including aborted streams.
 					for (const [index, filter] of filters) {
 						const tail = filter.flush();
-						if (tail) {
-							text.set(index, (text.get(index) ?? "") + tail);
-							flushedDeltas.push({ index, tail });
-						}
+						if (tail) output.push({ type: "text_delta", contentIndex: index, delta: tail, partial: message });
 					}
 					filters.clear();
-					const message = final(event.type === "done" ? event.message : event.error);
-					for (const { index, tail } of flushedDeltas) {
-						output.push({ type: "text_delta", contentIndex: index, delta: tail, partial: message });
-					}
 					if (event.type === "done") output.push({ ...event, message });
 					else output.push({ ...event, error: message });
 				} else if ("partial" in event) output.push({ ...event, partial: partial(event.partial) });
