@@ -27,6 +27,7 @@ import type { MemoryConsumptionReceipt } from "../memory/contract.js";
 import { sha256Hex } from "../../core/hash.js";
 import { isMemoryConsumptionReceipt } from "../../core/memory-receipt.js";
 import { isProviderCheckpointHandle } from "../../core/provider-checkpoint-handle.js";
+import { hostFramedTexts } from "../../core/reminder-framing.js";
 import { isSkillActivation, type PendingSkillToolPolicy, type SkillActivation } from "../../core/skill-activation.js";
 import { PROTECTED_ARTIFACT_SOURCES, type ProtectedArtifactSource } from "../../core/telemetry/session-vocabulary.js";
 import type { PancodeTurnRecord } from "../../engine/session.js";
@@ -344,17 +345,17 @@ export interface CompactionUsage {
 }
 
 /** Exact historical skill context, independent of generated checkpoint prose. */
-export interface PreservedSkillContext {
+export type PreservedSkillContext = {
 	activationRef: string;
 	requestRef: string;
-	callRef: string;
-	resultRef: string;
 	activation: SkillActivation;
-	requestText: string;
 	content: Array<{ type: "text"; text: string }>;
 	/** Hash of the captured rendered text blocks, not the raw SKILL.md hash. */
 	contentHash: string;
-}
+} & (
+	| { hostReceiptRef: string; callRef?: never; resultRef?: never; requestText?: never }
+	| { hostReceiptRef?: never; callRef: string; resultRef: string; requestText: string }
+);
 
 export interface SkillContextCheckpoint {
 	version: 1;
@@ -392,9 +393,13 @@ function isSkillContextCheckpoint(value: unknown): value is SkillContextCheckpoi
 		value.skills.every(
 			(skill: unknown) =>
 				isRecord(skill) &&
-				[skill.activationRef, skill.requestRef, skill.callRef, skill.resultRef, skill.requestText, skill.contentHash].every(
-					isString,
-				) &&
+				[skill.activationRef, skill.requestRef, skill.contentHash].every(isString) &&
+				(skill.hostReceiptRef === undefined
+					? [skill.callRef, skill.resultRef, skill.requestText].every(isString)
+					: isString(skill.hostReceiptRef) &&
+						skill.callRef === undefined &&
+						skill.resultRef === undefined &&
+						skill.requestText === undefined) &&
 				isSkillActivation(skill.activation) &&
 				Array.isArray(skill.content) &&
 				skill.content.every((block: unknown) => isRecord(block) && block.type === "text" && typeof block.text === "string"),
@@ -409,9 +414,15 @@ export function verifiedSkillContextCheckpoint(value: unknown): value is SkillCo
 	return value.skills.every((skill) => {
 		const activation = skill.activation;
 		if (
-			![skill.activationRef, skill.requestRef, skill.callRef, skill.resultRef].every((ref) => ref.length > 0) ||
+			!skill.activationRef ||
+			!skill.requestRef ||
+			(skill.hostReceiptRef === undefined
+				? activation.triggeredBy !== "tool" || !skill.callRef || !skill.resultRef
+				: activation.triggeredBy !== "host" ||
+					activation.requestSource !== undefined ||
+					skill.hostReceiptRef !== skill.activationRef ||
+					skill.content.length !== 1) ||
 			activation.runId !== undefined ||
-			activation.triggeredBy !== "tool" ||
 			activation.turnId !== skill.requestRef ||
 			!activation.name ||
 			!activation.filePath ||
@@ -567,6 +578,38 @@ export interface ProtectedArtifactEntry extends BaseSessionEntry {
 export interface SkillActivationEntry extends BaseSessionEntry {
 	kind: "skillActivation";
 	activation: SkillActivation;
+	/** Only the host invocation writer attaches the rendered response; user text is never an activation. */
+	hostReceipt?: { body: string; digest: string };
+}
+
+/** A host receipt attests a load, but the exact response must also be present in the committed host frame. */
+export function hostSkillReceiptDigest(
+	request: SessionEntry | undefined,
+	activation: SkillActivation,
+	body: string,
+): string | null {
+	if (
+		request?.kind !== "message" ||
+		request.role !== "user" ||
+		request.turnId !== activation.turnId ||
+		!body ||
+		!isRecord(request.payload)
+	)
+		return null;
+	const { text, content, operatorText } = request.payload;
+	const first: unknown = Array.isArray(content) ? content[0] : undefined;
+	const submitted =
+		content === undefined ? text : isRecord(first) && first.type === "text" && text === undefined ? first.text : null;
+	if (typeof submitted !== "string" || typeof operatorText !== "string" || submitted === operatorText) return null;
+	// Operator text follows the composed host preambles. It may itself begin with a forged reminder,
+	// and a vision observation may follow it; never search those bytes for evidence of delivery.
+	const end = operatorText.length ? submitted.lastIndexOf(`\n\n${operatorText}`) : submitted.length;
+	if (end < 0) return null;
+	const [frame] = hostFramedTexts([{ role: "user", content: submitted.slice(0, end) }]);
+	if (frame === undefined || !`\n\n${frame}\n\n`.includes(`\n\n${body}\n\n`)) return null;
+	// Two loads may share a frame. Bind each invocation's identity and exact delivery so exchanging their
+	// receipts, or moving matching text into an operator-authored lookalike, cannot revalidate either one.
+	return sha256Hex(JSON.stringify([activation, body, submitted, operatorText]));
 }
 
 export type TaskLedgerStatus = "pending" | "active" | "completed" | "blocked" | "cancelled";
@@ -1166,7 +1209,11 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				isOptionalString(v.correlationId)
 			);
 		case "skillActivation":
-			return isSkillActivation(v.activation);
+			return (
+				isSkillActivation(v.activation) &&
+				(v.hostReceipt === undefined ||
+					(isRecord(v.hostReceipt) && isString(v.hostReceipt.body) && isString(v.hostReceipt.digest)))
+			);
 		case "taskLedger":
 			return (
 				isString(v.boardId) &&

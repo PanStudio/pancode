@@ -740,9 +740,9 @@ entries:
       - change the PanCode turn loop
       - update a PanHub pack
       - work a PanCode lane brief
-    version: 0.8.0
+    version: 0.8.1
     sourceUrl: packs/skills/meta/pancode-dev
-    sha256: cedb422f49414a42f1669d3bcd323882242d587f6077c3f3c725882cf59a435b
+    sha256: 40d50e3ba366fd5f95a17a341ce9a0938397f92c36ae3993661fb146f54ccf73
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -764,9 +764,9 @@ entries:
       - smoke the candidate build
       - check the live Copilot route
       - choose a focused PanCode test
-    version: 0.6.0
+    version: 0.6.1
     sourceUrl: packs/skills/meta/pancode-test
-    sha256: 1bdae8835c3a346d55cad396ad02edf9323cb1618f43a1fd7450e5b1064fa9bc
+    sha256: 8e09c95348155131684a3916fb934cc8b3e755796b453bdbcd8f3ff7812a91cb
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

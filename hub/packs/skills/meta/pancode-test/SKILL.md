@@ -6,7 +6,7 @@ triggers:
   - smoke the candidate build
   - check the live Copilot route
   - choose a focused PanCode test
-version: 0.6.0
+version: 0.6.1
 license: LicenseRef-PanCode-1.0
 pancode:
   registry-id: PanStudio/pancode

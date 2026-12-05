@@ -178,7 +178,7 @@
 			"name": "pancode-dev",
 			"source": "./hub/packs/skills/meta/pancode-dev",
 			"description": "Change PanCode in its own checkout, from finding the owning seam to handing a reviewable commit back to the lead. For proving the change, use pancode-test.",
-			"version": "0.8.0",
+			"version": "0.8.1",
 			"category": "meta",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -186,7 +186,7 @@
 			"name": "pancode-test",
 			"source": "./hub/packs/skills/meta/pancode-test",
 			"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
-			"version": "0.6.0",
+			"version": "0.6.1",
 			"category": "meta",
 			"license": "LicenseRef-PanCode-1.0"
 		},

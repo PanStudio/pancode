@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { readDispatchScopeNotice } from "../../core/dispatch-scope-notice.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { flushPackActivities, PLUGIN_RESOURCE_USE, recordPackActivity } from "../../core/pack-activity.js";
+import type { SkillActivation } from "../../core/skill-activation.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import type { SessionParkReason as ParkReason } from "../../core/telemetry/live-events.js";
 import { cwdHash, noteSessionDeleted, type PancodeSessionWriter } from "../../engine/session.js";
@@ -18,7 +19,13 @@ import type {
 	SessionMeta,
 	TurnInput,
 } from "./contract.js";
-import type { LabelEntry, SessionEntry, SessionInfoEntry } from "./entries.js";
+import {
+	hostSkillReceiptDigest,
+	type LabelEntry,
+	type SessionEntry,
+	type SessionInfoEntry,
+	type SkillActivationEntry,
+} from "./entries.js";
 import { listSessionListing, listSessionsForCwd, resolveSessionIdForCwd } from "./history.js";
 import {
 	appendEntry,
@@ -357,6 +364,33 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		return next.meta;
 	}
 
+	function recordSkillActivation(
+		activation: SkillActivation,
+		hostReceipt?: SkillActivationEntry["hostReceipt"],
+	): SkillActivation {
+		if (!state) throw new Error("session.recordSkillActivation: no current session");
+		appendEntry(state, {
+			kind: "skillActivation",
+			parentTurnId: activation.turnId ?? null,
+			activation,
+			...(hostReceipt ? { hostReceipt } : {}),
+		});
+		const existing = state.meta.skillActivations ?? [];
+		state.meta.skillActivations = [...existing, activation];
+		persistMetaSoon();
+		if (activation.owner)
+			recordPackActivity({
+				type: PLUGIN_RESOURCE_USE,
+				kind: "skill",
+				owner: activation.owner,
+				...(activation.turnId ? { turnId: activation.turnId } : {}),
+				...(activation.runId ? { runId: activation.runId } : {}),
+				details: { name: activation.name, hash: activation.hash },
+				outcome: "loaded",
+			});
+		return activation;
+	}
+
 	const contract: SessionContract = {
 		current: () => (state ? presented(state.meta) : null),
 		readEntries: () => (state ? readCurrentEntries(state) : []),
@@ -420,27 +454,17 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			if (!state) throw new Error("session.replaceEntries: no current session");
 			replaceEntries(state, entries);
 		},
-		recordSkillActivation(activation) {
-			if (!state) throw new Error("session.recordSkillActivation: no current session");
-			appendEntry(state, {
-				kind: "skillActivation",
-				parentTurnId: activation.turnId ?? null,
-				activation,
-			});
-			const existing = state.meta.skillActivations ?? [];
-			state.meta.skillActivations = [...existing, activation];
-			persistMetaSoon();
-			if (activation.owner)
-				recordPackActivity({
-					type: PLUGIN_RESOURCE_USE,
-					kind: "skill",
-					owner: activation.owner,
-					...(activation.turnId ? { turnId: activation.turnId } : {}),
-					...(activation.runId ? { runId: activation.runId } : {}),
-					details: { name: activation.name, hash: activation.hash },
-					outcome: "loaded",
-				});
-			return activation;
+		recordSkillActivation: (activation) => recordSkillActivation(activation),
+		recordHostSkillActivation(activation, turnId, body) {
+			const request =
+				state && currentTurnId === turnId ? readCurrentEntries(state).find((entry) => entry.turnId === turnId) : undefined;
+			const host: SkillActivation = { ...activation, triggeredBy: "host", turnId };
+			// The registry's model/operator policy attribution describes an ordinary tool call, not this host load.
+			delete host.requestSource;
+			const digest = hostSkillReceiptDigest(request, host, body);
+			if (host.runId !== undefined || digest === null)
+				throw new Error("session.recordHostSkillActivation: no matching response in the committed request");
+			return recordSkillActivation(host, { body, digest });
 		},
 		async checkpoint(reason) {
 			if (!state) throw new Error("session.checkpoint: no current session");

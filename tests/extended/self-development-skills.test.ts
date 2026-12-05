@@ -4,14 +4,10 @@ import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { it, type TestContext } from "node:test";
-import type { DomainContext } from "../../src/core/domain-loader.js";
 import { PANCODE_SELF_DEVELOPMENT_SKILLS } from "../../src/core/pancode-repo.js";
 import { agentSkillToolPolicy, withModelSkillActivation } from "../../src/core/skill-activation.js";
-import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { loadRecipesFromDir } from "../../src/domains/agents/registry.js";
-import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
 import { loadSkills, modelVisibleSkills } from "../../src/domains/hub/skills/loader.js";
-import { createSkillsReminderRegistration } from "../../src/domains/middleware/skills-reminder.js";
 import {
 	clearPluginSnapshots,
 	disablePlugin,
@@ -19,10 +15,14 @@ import {
 	listInstalledPlugins,
 	pluginContentDigest,
 } from "../../src/domains/plugins/index.js";
-import type { SessionPromptInputs } from "../../src/domains/prompts/compiler.js";
-import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
 import { AUTONOMY_LEVELS, modelMayActivateSkills } from "../../src/lib/autonomy/autonomy.js";
 import { createContextTool } from "../../src/tools/context/index.js";
+import { headlessScratch, runCli } from "../harness/headless-run.js";
+import {
+	closeServer,
+	seedOpenAICompatToolOrchestrator,
+	startOpenAICompatFixture,
+} from "../harness/openai-compat-fixture.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -197,85 +197,48 @@ for (const overridePath of ["pancode-dev/SKILL.md", "pancode-dev.md", "custom-na
 	});
 }
 
-it("repo guidance tracks actual skill capability, autonomy and turn restrictions without injecting skill bodies", async (t) => {
-	const { cwd } = await fixture(t);
-	const context: DomainContext = { bus: createTelemetryHub(), getContract: () => undefined };
-	const bundle = createPromptsBundle(context, { fleetInventory: renderFleetInventory });
-	await bundle.extension.start();
-	t.after(() => bundle.extension.stop?.());
-	async function prompt(sessionInputs: SessionPromptInputs, autonomy = "default", workspace = cwd) {
-		return bundle.contract.compileSessionPrompt({ sessionId: "self-dev", cwd: workspace, autonomy, sessionInputs });
+it("sends both self-development skill bodies on the first model request only in the enabled checkout", async (t) => {
+	const { env, cwd } = await fixture(t);
+	const scratch = headlessScratch("pancode-first-skill-request-");
+	t.after(scratch.cleanup);
+	const provider = await startOpenAICompatFixture("done");
+	t.after(() => closeServer(provider.server));
+	seedOpenAICompatToolOrchestrator(scratch.configDir, provider.url, "default");
+
+	// The checkout fixture copies these same packs. Outside it, each body is still available on request.
+	const outside = createContextTool({ getCwd: () => env.dir, skillMarketplace: false });
+	const bundled = loadSkills({ cwd: env.dir, home: env.dir }).items;
+	const bodies = [];
+	for (const name of ["pancode-dev", "pancode-test"]) {
+		const skill = bundled.find((item) => item.name === name && item.sourceInfo.source === "bundled");
+		ok(skill?.content, `missing bundled ${name}`);
+		const pendingSkillPolicy = withModelSkillActivation(undefined, true);
+		ok(pendingSkillPolicy);
+		const explicit = await outside.run({ scope: "skills", name }, { pendingSkillPolicy });
+		ok(explicit.kind === "ok" && explicit.output.includes(skill.content), `explicit load of ${name}`);
+		bodies.push({ name, content: skill.content });
 	}
-	const inputs = {
-		coordinatorCapabilities: ["context"],
-		toolNames: ["context"],
-		providerSupportsTools: true,
-		readySkillCount: 2,
-	};
-	const automatic = await prompt(inputs);
-	match(automatic.systemPrompt, /# Self-development skills/);
-	match(automatic.systemPrompt, /without waiting for a separate skill request/);
-	match(automatic.systemPrompt, /Never load both up front or for a step the task does not reach/);
-	// CLI-P56: the fixed prefix says a skill loaded this session by any route is never loaded again, and the per-turn
-	// list leaves out a skill the session already loaded.
-	match(
-		automatic.systemPrompt,
-		/unless it is already loaded this session \(by you, by the operator's \/skill, or by the host\)/,
-	);
-	const ranked = (loaded: string[]) =>
-		createSkillsReminderRegistration({
-			countModelVisibleSkills: () => 2,
-			modelMayActivateSkills: () => true,
-			rankSkills: () => PANCODE_SELF_DEVELOPMENT_SKILLS.map((id) => ({ id, description: `${id} workflow`, score: 1 })),
-			loadedSkillNames: () => loaded,
-		})
-			.evaluate({ hook: "turn_start", text: "Fix the parser in src", metadata: { conversationMessages: 0 } })
-			.map((effect) => ("message" in effect ? effect.message : ""))
-			.join("\n");
-	match(ranked([]), /- pancode-dev:/);
-	const afterLoad = ranked(["pancode-dev"]);
-	strictEqual(afterLoad.includes("- pancode-dev:"), false, afterLoad);
-	match(afterLoad, /- pancode-test:/);
-	strictEqual(automatic.systemPrompt.includes("## Establish the actual assignment"), false);
-	const headless = await prompt({ ...inputs, headless: true });
-	match(headless.systemPrompt, /load pancode-dev before the first edit/);
-	match(headless.systemPrompt, /skip one already loaded this session/);
-	strictEqual(headless.systemPrompt.includes("does not load these skills"), false);
-	const worker = await bundle.contract.compileWorkerPrompt({
-		cwd,
-		persona: { id: "agent.test", relPath: "inline/test", body: "Test worker.", contentHash: "test", dynamic: false },
-		providerSupportsTools: true,
-		toolNames: ["read"],
-		toolPromptHints: [],
-		hasCanonicalContext: false,
-		hasBoundSkills: false,
-		onPermission: "deny",
-	});
-	match(worker.systemPrompt, /# PanCode Source Tree/);
-	for (const disabled of [
-		{ ...inputs, skillDiscoveryEnabled: false },
-		{ ...inputs, providerSupportsTools: false },
-		{ ...inputs, readySkillCount: 0 },
-		{ ...inputs, toolNames: ["read"] },
-		{ ...inputs, turnConstraints: { skills: "disabled" } },
-		{ ...inputs, turnConstraints: { mode: "answer" } },
-		{ ...inputs, turnConstraints: { mode: "proposal" } },
-		{ ...inputs, turnConstraints: { allowedTools: ["read"] } },
-	] satisfies SessionPromptInputs[]) {
-		strictEqual(
-			(await prompt(disabled)).sections.some((section) => section.id === "context.self-development-skills"),
-			false,
-		);
+
+	for (const [workspace, flags, automatic] of [
+		[cwd, [], true],
+		[env.dir, [], false],
+		[cwd, ["--no-skills"], false],
+	] as const) {
+		const first = provider.requests.length;
+		const turn = await runCli(["--no-context-files", ...flags, "run", "Say hello."], {
+			cwd: workspace,
+			env: scratch.env,
+		});
+		strictEqual(turn.code, 0, turn.stderr);
+		const messages = provider.requests[first]?.messages;
+		ok(Array.isArray(messages), "expected a first chat request");
+		const text = JSON.stringify(messages);
+		for (const { name, content } of bodies) {
+			for (const line of content.split("\n").filter(Boolean)) {
+				strictEqual(text.includes(JSON.stringify(line).slice(1, -1)), automatic, `${name} in ${workspace} ${flags}`);
+			}
+		}
 	}
-	strictEqual(
-		(await prompt(inputs, "default", path.dirname(cwd))).systemPrompt.includes("# Self-development skills"),
-		false,
-	);
-	const noSkills = createPromptsBundle(context, { fleetInventory: renderFleetInventory, noSkills: true });
-	await noSkills.extension.start();
-	t.after(() => noSkills.extension.stop?.());
-	const suppressed = await noSkills.contract.compileSessionPrompt({ sessionId: "disabled", cwd, sessionInputs: inputs });
-	strictEqual(suppressed.systemPrompt.includes("# Self-development skills"), false);
 });
 
 it("binds the self-development skills to built-in edit recipes that require context only in PanCode's checkout", async (t) => {

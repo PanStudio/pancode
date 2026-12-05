@@ -8,7 +8,6 @@ import { writeDiagnostic } from "../core/diagnostics.js";
 import { GLYPH } from "../core/glyphs.js";
 import { discoveryScore } from "../core/harness-discovery.js";
 import { revokedHubDigests } from "../core/hub-revocations.js";
-import { detectPancodeRepo, PANCODE_SELF_DEVELOPMENT_SKILLS } from "../core/pancode-repo.js";
 import { projectPackagesTrusted } from "../core/workspace-trust.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines } from "../domains/extensions/envelope-review.js";
@@ -113,8 +112,7 @@ Sessions: a CLI never refreshes a running session. hub reload refreshes only
   its own process; inside a session use /reload hub.
 Search: list and search are pack-oriented; --kind and a query also match what
   a plugin provides and return the owning pack. --from <index.yaml> picks an index.
-  Outside PanCode's own checkout they leave out its authoring skills (pancode-dev,
-  pancode-test) unless installed; --all lists them.
+  The bundled authoring skills pancode-dev and pancode-test can be invoked from any project.
 Updates: a copy behind its catalog row says so; update --all brings every such
   copy forward except extensions, which are reviewed one at a time.
 Import: reads a portable, Claude Code or Codex plugin, or a bare skill directory,
@@ -921,19 +919,8 @@ async function executeHubCommand(
 			}
 			if (parsed.json) emit({ entries, diagnostics: discovery.diagnostics });
 			else {
-				// PanCode's own authoring skills load only in its checkout, so elsewhere the listing offers them on
-				// --all. The JSON document stays the whole catalog for the hosts that render their own.
-				const offersSelfDevelopment = parsed.all || detectPancodeRepo(options.cwd ?? process.cwd()).isPancodeRepo;
-				const selfDevelopment = new Set<string>(PANCODE_SELF_DEVELOPMENT_SKILLS);
 				const rows: HubListRow[] = [];
 				for (const entry of entries) {
-					if (
-						!offersSelfDevelopment &&
-						entry.kind === "skill" &&
-						selfDevelopment.has(entry.name) &&
-						entry.copies.length === 0
-					)
-						continue;
 					const primaryCopy = entry.copies.find((item) => item.state === "loadable") ?? entry.copies[0];
 					const columnVersion = primaryCopy?.version ?? entry.version ?? "-";
 					const states =

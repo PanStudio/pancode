@@ -29,7 +29,8 @@ export function createSkillActivationObserver(sink: (activation: SkillActivation
 		evidence: "observer:skill-activation@tool-result",
 		toolNames: [ToolNames.Context],
 		evaluate(input) {
-			if (input.metadata?.resultKind !== "ok") return NO_EFFECTS;
+			// A harness-initiated startup load is receipted with its actual first user row at commit.
+			if (input.metadata?.resultKind !== "ok" || input.metadata.origin === "harness") return NO_EFFECTS;
 			const activation = skillActivationFromToolDetails(input.toolResultDetails, input.turnId);
 			if (!activation) return NO_EFFECTS;
 			try {

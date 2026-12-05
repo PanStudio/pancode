@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
 import { INTEROP_AGENT_KINDS, interopSourceRank, interopUserRoot } from "../../../core/interop-agents.js";
+import { resolvePackageRoot } from "../../../core/package-root.js";
 import { detectPancodeRepo, PANCODE_SELF_DEVELOPMENT_SKILLS } from "../../../core/pancode-repo.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../../core/project-root.js";
@@ -296,14 +297,14 @@ export function defaultSkillRoots(input: LoadSkillsInput = {}): SkillRoot[] {
 	const trustProject = projectCompatTrusted(input.trustProjectCompatRoots);
 	const roots: SkillRoot[] = [];
 
-	// Source-checkout guidance is a narrow native discovery tier, not a package
-	// installation. An installed package owns its name even when disabled,
-	// damaged, or awaiting reload; never resurrect it through a source fallback.
+	// A contributor can request these skills from any project. Prefer the owning checkout's sources there,
+	// otherwise the running package's bytes. Neither fallback is a hub installation or an activation.
 	const selfRepo = detectPancodeRepo(cwd).repoRoot;
-	if (selfRepo) {
+	const skillHome = selfRepo ?? resolvePackageRoot();
+	{
 		// Copied: the set is extended below, and the pass keeps the names for the next catalog it loads.
 		const ownedNames = new Set(installedNamesInPass(cwd));
-		if (path.resolve(cwd) !== selfRepo) {
+		if (selfRepo && path.resolve(cwd) !== selfRepo) {
 			for (const name of installedNamesInPass(selfRepo)) ownedNames.add(name);
 			// Native skills can be flat Markdown files or directories whose
 			// frontmatter name differs from the path. Use the loader's names so
@@ -321,16 +322,16 @@ export function defaultSkillRoots(input: LoadSkillsInput = {}): SkillRoot[] {
 		}
 		for (const name of PANCODE_SELF_DEVELOPMENT_SKILLS) {
 			if (ownedNames.has(name)) continue;
-			const skillPath = path.join(selfRepo, "hub", "packs", "skills", "meta", name);
+			const skillPath = path.join(skillHome, "hub", "packs", "skills", "meta", name);
 			if (!existsSync(path.join(skillPath, "SKILL.md"))) continue;
 			roots.push({
 				path: skillPath,
-				scope: "project",
+				scope: selfRepo ? "project" : "package",
 				source: "pancode",
-				origin: "self-development",
+				origin: selfRepo ? "self-development" : "bundled",
 				precedence: SKILL_PRECEDENCE.package - 1,
 				trusted: true,
-				containment: selfRepo,
+				containment: skillHome,
 				strictContainment: true,
 			});
 		}

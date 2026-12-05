@@ -72,6 +72,7 @@ export type {
 } from "./entries.js";
 export {
 	type CompactionUsage,
+	hostSkillReceiptDigest,
 	isSessionEntry,
 	isSessionHeader,
 	latestSkillContextState,

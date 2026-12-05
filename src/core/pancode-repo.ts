@@ -15,7 +15,7 @@ interface PackageJsonShape {
 	repository?: unknown;
 }
 
-/** Only these authoring skills become native discovery in PanCode's own checkout. */
+/** Available everywhere; only the owning PanCode checkout activates these on startup. */
 export const PANCODE_SELF_DEVELOPMENT_SKILLS = ["pancode-dev", "pancode-test"] as const;
 
 const SOURCE_MARKERS = [

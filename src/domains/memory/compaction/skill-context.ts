@@ -3,6 +3,7 @@
 import { effectiveToolCall } from "../../../core/tool-surface.js";
 import { asRecord as payloadObject } from "../../../core/type-guards.js";
 import {
+	hostSkillReceiptDigest,
 	latestSkillContextState,
 	type SessionEntry,
 	type SkillContextCheckpoint,
@@ -214,7 +215,7 @@ export function captureSkillContext(
 		const activation = entry.activation;
 		if (
 			activation.runId !== undefined ||
-			activation.triggeredBy !== "tool" ||
+			(activation.triggeredBy !== "tool" && activation.triggeredBy !== "host") ||
 			!activation.turnId ||
 			activation.drift === "mismatch"
 		)
@@ -239,6 +240,27 @@ export function captureSkillContext(
 		);
 		const turn = entries.slice(start, next < 0 ? undefined : next);
 		if (!turn.includes(entry)) return undefined;
+		if (activation.triggeredBy === "host") {
+			const receipt = entry.hostReceipt;
+			if (
+				!receipt ||
+				entry.parentTurnId !== request.turnId ||
+				entries.filter((row) => row.turnId === request.turnId).length !== 1 ||
+				typeof receipt.digest !== "string" ||
+				hostSkillReceiptDigest(request, activation, receipt.body) !== receipt.digest
+			)
+				return undefined;
+			const content = [{ type: "text" as const, text: receipt.body }];
+			skills.push({
+				activationRef: ref,
+				requestRef: request.turnId,
+				hostReceiptRef: ref,
+				activation: structuredClone(activation),
+				content,
+				contentHash: skillContextContentHash(content),
+			});
+			continue;
+		}
 		const calls = turn.filter((candidate) => {
 			if (candidate.kind !== "message" || candidate.role !== "tool_call") return false;
 			const payload = payloadObject(candidate.payload);

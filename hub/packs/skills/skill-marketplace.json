@@ -266,7 +266,7 @@
 				"work a PanCode lane brief"
 			],
 			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-dev",
-			"version": "0.8.0",
+			"version": "0.8.1",
 			"audit": "pass",
 			"category": "meta"
 		},
@@ -280,7 +280,7 @@
 				"choose a focused PanCode test"
 			],
 			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-test",
-			"version": "0.6.0",
+			"version": "0.6.1",
 			"audit": "pass",
 			"category": "meta"
 		},
