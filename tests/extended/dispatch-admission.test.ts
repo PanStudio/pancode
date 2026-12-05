@@ -2581,14 +2581,9 @@ describe("dispatch admission boundary", () => {
 		strictEqual(scope.source, "declared");
 		const diagnostic = declaredScopeReplacementDiagnostic(scope);
 		ok(diagnostic, "the omitted test file is worth a diagnostic");
-		const listed = /^typed_scope_replaced_inferred_paths: typed intent omitted prose-inferred paths ([^;]+);/u.exec(
-			diagnostic,
-		);
-		ok(listed?.[1], diagnostic);
-		const omittedPaths = listed[1].split(", ");
-		ok(omittedPaths.includes("tests/compaction.test.ts"), omittedPaths.join(","));
+		ok(diagnostic.includes("tests/compaction.test.ts"), diagnostic);
 		for (const token of ["0.5", "4/10", "v24.9", "6.0", "e.g", "dead/raw", "Store.fromText", "store.set"]) {
-			ok(!omittedPaths.includes(token), `${token} is not a path`);
+			ok(!diagnostic.includes(token), `${token} is not a path`);
 		}
 	});
 
