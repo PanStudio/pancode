@@ -171,16 +171,18 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			return replay;
 		}
 	};
+	const announceAndReplay = (sessionId: string, replay: PreparedAcpReplay | undefined): void => {
+		scope.commands.announceCommands(sessionId);
+		if (replay === undefined) return;
+		for (const replayParams of replay.params) options.transport.notify("session/update", replayParams);
+		replayDispatchTerminals(scope.events.forwardEvent, replay.runs);
+	};
 	/** Bind `session` as the one this process hosts, then replay its branch to the client. */
 	const bindRestored = (session: AcpServerSession, replay: PreparedAcpReplay | undefined): void => {
 		scope.sessions.set(session.id, session);
 		scope.boundSessionId = session.id;
 		options.bindTelemetrySession?.(session.id);
-		scope.commands.announceCommands(session.id);
-		if (replay !== undefined) {
-			for (const replayParams of replay.params) options.transport.notify("session/update", replayParams);
-			replayDispatchTerminals(scope.events.forwardEvent, replay.runs);
-		}
+		announceAndReplay(session.id, replay);
 		// A restored session's meter goes out even when no history replays (session/resume), as session/load sends it.
 		scope.telemetry.bind(replay !== undefined, true);
 	};
@@ -282,11 +284,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 		if (replay !== undefined)
 			replay = withReplayUsage(replay, scope.guards.liveSessionView(), scope.handshake.fullUsageEnabled);
 		const ceilingEcho = scope.guards.applySessionCeiling(session);
-		scope.commands.announceCommands(session.id);
-		if (replay !== undefined) {
-			for (const replayParams of replay.params) options.transport.notify("session/update", replayParams);
-			replayDispatchTerminals(scope.events.forwardEvent, replay.runs);
-		}
+		announceAndReplay(session.id, replay);
 		const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
 		return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), {});
 	};
