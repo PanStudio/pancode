@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { performance } from "node:perf_hooks";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import {
 	Editor,
@@ -12,6 +13,8 @@ import {
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
 import {
+	type CanvasSpringController,
+	canvasSpringFor,
 	type DockEntry,
 	decisionRows,
 	dockAdaptiveRows,
@@ -30,8 +33,9 @@ import {
 	SUGGESTION_MIN_LIST_ROWS,
 	SUGGESTION_PANEL_ROWS,
 } from "./editor-completion.js";
-import { type EditorRailState, renderEditorRail } from "./editor-rails.js";
+import { type EditorRailMotion, type EditorRailState, renderEditorRail } from "./editor-rails.js";
 import { steerDraftToken } from "./editor-steer.js";
+import { MOTION_BASE_MS, MOTION_FRAME_MS, MOTION_SWEEP_MS, motionClockFor, tuiMotionAllowed } from "./motion.js";
 import { centeredWindow, fitHintEntries } from "./overlay-frame.js";
 import type { ComposerMode, EditorChrome, RuleUnit } from "./pancode-editor-model.js";
 import {
@@ -48,8 +52,8 @@ import {
 	SHELL_RAIL_LEARNED_FORMS,
 } from "./pancode-editor-model.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
-import type { PancodeTheme } from "./theme/index.js";
-import { editorTheme, GLYPH, padAnsi, pancodeTheme, rule } from "./theme/index.js";
+import type { PancodeTheme, PancodeToken } from "./theme/index.js";
+import { editorTheme, GLYPH, hasTruecolorMotionPalette, padAnsi, pancodeTheme, rule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import { createComposerSurfacePainter } from "./theme/yolo-surface.js";
 
@@ -197,6 +201,7 @@ export class PancodeEditor extends Editor {
 	}
 
 	override applyEdit(operation: Parameters<Editor["applyEdit"]>[0]): void {
+		this.canvasSpring.cancelCollapse();
 		const before = this.getText();
 		this.suggestionsAreStale();
 		super.applyEdit(operation);
@@ -209,6 +214,16 @@ export class PancodeEditor extends Editor {
 
 	/** The dock registry key; the base class keeps its own reference under a wider type. */
 	private readonly dockHost: TUI;
+	private readonly canvasSpring: CanvasSpringController;
+	private railMotion: {
+		fromTone: PancodeToken;
+		toTone: PancodeToken;
+		startedAt: number;
+		sweep: boolean;
+	} | null = null;
+	private lastRailTone: PancodeToken | null = null;
+	private lastWaitingEntry: DockEntry | null = null;
+	private composerRailMotion: EditorRailMotion | undefined = undefined;
 
 	constructor(
 		tui: TUI,
@@ -216,6 +231,65 @@ export class PancodeEditor extends Editor {
 	) {
 		super(tui, editorTheme(pancodeTheme()), { autocompleteMaxVisible: PancodeEditor.suggestionListRows(tui) });
 		this.dockHost = tui;
+		this.canvasSpring = canvasSpringFor(tui);
+	}
+
+	/**
+	 * Track discrete composer rail tone transitions (`composerRail` <-> `attentionRail`) and one-shot
+	 * arrival passes when a parked operator wait (approval or interview) mounts. Never loops; returns
+	 * `undefined` at rest so border caches stay 100% warm.
+	 */
+	private resolveRailMotion(targetTone: PancodeToken, waitingEntry: DockEntry | null): EditorRailMotion | undefined {
+		const isWaitingArrival = waitingEntry !== null && waitingEntry !== this.lastWaitingEntry;
+		this.lastWaitingEntry = waitingEntry;
+		const previousTone = this.lastRailTone;
+		this.lastRailTone = targetTone;
+		const toneChanged = previousTone !== null && previousTone !== targetTone;
+		const nowMs = performance.now();
+		if (
+			(toneChanged || isWaitingArrival) &&
+			process.stdout.isTTY === true &&
+			tuiMotionAllowed() &&
+			hasTruecolorMotionPalette(pancodeTheme())
+		) {
+			const fromTone = toneChanged ? previousTone : targetTone;
+			const duration = isWaitingArrival ? MOTION_SWEEP_MS : MOTION_BASE_MS;
+			this.railMotion = { fromTone, toTone: targetTone, startedAt: nowMs, sweep: isWaitingArrival };
+			const startedAt = nowMs;
+			motionClockFor(this.dockHost).start("editor-rail-motion", {
+				intervalMs: MOTION_FRAME_MS,
+				kind: "oneshot",
+				onTick: (tickAt) => {
+					if (this.railMotion === null || this.railMotion.startedAt !== startedAt) return false;
+					if (tickAt - startedAt >= duration) {
+						this.railMotion = null;
+						return false;
+					}
+					return true;
+				},
+				onFinish: () => {
+					if (this.railMotion?.startedAt === startedAt) this.railMotion = null;
+				},
+			});
+		}
+		const active = this.railMotion;
+		if (active === null) return undefined;
+		const elapsed = Math.max(0, nowMs - active.startedAt);
+		const duration = active.sweep ? MOTION_SWEEP_MS : MOTION_BASE_MS;
+		if (elapsed >= duration) {
+			this.railMotion = null;
+			return undefined;
+		}
+		return {
+			fromTone: active.fromTone,
+			toneProgress: Math.min(1, elapsed / MOTION_BASE_MS),
+			sweepPhase: active.sweep ? Math.min(1, elapsed / MOTION_SWEEP_MS) : null,
+		};
+	}
+
+	private railMotionKey(motion: EditorRailMotion | undefined): string {
+		if (motion === undefined) return "";
+		return `|rm:${motion.fromTone}:${Math.floor(motion.toneProgress * 30)}:${motion.sweepPhase === null ? -1 : Math.floor(motion.sweepPhase * 30)}`;
 	}
 
 	/** Rows the suggestion list may show: the dock's growth ceiling less the input, rule and detail panel, at most eight. */
@@ -341,10 +415,11 @@ export class PancodeEditor extends Editor {
 	/** Two-column gutter on each side of a docked body, the autocomplete's own indent. */
 	private static readonly DOCK_GUTTER = 2;
 
-	private railState(mode: ComposerMode): EditorRailState {
+	private railState(mode: ComposerMode, motion?: EditorRailMotion): EditorRailState {
 		return {
 			yolo: this.chrome.getAutonomy?.() === "yolo",
 			...(mode === "CONFIRM" ? { tone: "attentionRail" as const } : {}),
+			...(motion !== undefined ? { motion } : {}),
 		};
 	}
 
@@ -371,10 +446,11 @@ export class PancodeEditor extends Editor {
 		const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
 		const queueKey = queuedCount > 0 ? (this.chrome.getQueueReviewKeyLabel?.() ?? "") : "";
 		const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
-		const cacheKey = `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${text.length > 0 ? 1 : 0}|${draftOp}|${steerKey}|${noteKey}|${queuedCount}|${queueKey}`;
+		const railMotion = this.composerRailMotion;
+		const cacheKey = `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${text.length > 0 ? 1 : 0}|${draftOp}|${steerKey}|${noteKey}|${queuedCount}|${queueKey}${this.railMotionKey(railMotion)}`;
 		if (this.topBorderCache?.key === cacheKey) return this.topBorderCache.line;
 		const theme = pancodeTheme();
-		const rail = this.railState(mode);
+		const rail = this.railState(mode, railMotion);
 		const separator = theme.fg("separator", ` ${GLYPH.sep} `);
 		const position = hiddenLineCount > 0 ? theme.fg("positionCount", `${GLYPH.up}${hiddenLineCount}`) : "";
 		let left = "";
@@ -527,15 +603,16 @@ export class PancodeEditor extends Editor {
 		const inspection = mode === "CONFIRM" ? (this.chrome.getPermissionInspection?.() ?? "none") : "none";
 		const terms = mode === "CONFIRM" ? (this.chrome.getPermissionTerms?.() ?? "closed") : "closed";
 		const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
+		const railMotion = this.composerRailMotion;
 		const cacheKey = showingAutocomplete
 			? null
-			: `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${mode === "CONFIRM" ? `${text.length > 0 ? 1 : 0}|${inspection}|${terms}` : ""}|${steerKey}|${leadShellKind}|${leadShellLearned ? 1 : 0}|${leadLineCount}`;
+			: `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${mode === "CONFIRM" ? `${text.length > 0 ? 1 : 0}|${inspection}|${terms}` : ""}|${steerKey}|${leadShellKind}|${leadShellLearned ? 1 : 0}|${leadLineCount}${this.railMotionKey(railMotion)}`;
 		if (cacheKey !== null && this.bottomBorderCache?.key === cacheKey) {
 			this.renderedBottomRail = this.bottomBorderCache.line;
 			return this.renderedBottomRail;
 		}
 		const theme = pancodeTheme();
-		const rail = this.railState(mode);
+		const rail = this.railState(mode, railMotion);
 		const scroll = hiddenLineCount > 0 ? `${GLYPH.down}${hiddenLineCount}` : "";
 		const room = this.approvalLabelRoom(width);
 		const hint =
@@ -664,6 +741,7 @@ export class PancodeEditor extends Editor {
 			: grows
 				? dockGrowthRows(this.dockHost, fill)
 				: dockBodyRows(this.dockHost);
+		const visibleCanvasRows = entry.canvas ? this.canvasSpring.openRows(entry, bodyRows, 1) : bodyRows;
 		// Islands have no top rail. Reserve the mode on their key rail before the body lays out any overflow hints.
 		const mode = entry.island && rail.yolo ? theme.fg("yoloLabel", "YOLO") : "";
 		const room = mode ? Math.max(visibleWidth(mode), width - OVERLAY_RULE_BARE) : this.approvalLabelRoom(width);
@@ -702,22 +780,26 @@ export class PancodeEditor extends Editor {
 		const hint = keyRoom > 0 ? entry.frame.dockHint(keyRoom + 4) : "";
 		const keys = hint?.trim() ? theme.base("keyboardHint", truncateToWidth(hint, keyRoom, GLYPH.ellipsis, false)) : "";
 		const right = [keys, mode].filter(Boolean).join(theme.fg("separator", ` ${GLYPH.sep} `));
-		const lines = [
-			this.overlayRule(
-				width,
-				theme,
-				rail,
-				{
-					plain: (titleRoom) => entry.frame.dockTitle({ room: titleRoom, actor: "" }),
-					paint: (text) => theme.style(tone, text, { bold: true }),
-				},
-				pending,
-			),
-			...body.map((row) => padAnsi(`${pad}${row}${pad}`, width)),
-			// The dock's keys get the hint role like every other rail; unpainted, they took the terminal's own
-			// foreground, which a light scheme such as Solarized sets below 4.5:1.
-			this.bottomRail(width, theme, rail, right, room),
-		];
+		const topRail = this.overlayRule(
+			width,
+			theme,
+			rail,
+			{
+				plain: (titleRoom) => entry.frame.dockTitle({ room: titleRoom, actor: "" }),
+				paint: (text) => theme.style(tone, text, { bold: true }),
+			},
+			pending,
+		);
+		const paddedBody = body.map((row) => padAnsi(`${pad}${row}${pad}`, width));
+		// The dock's keys get the hint role like every other rail; unpainted, they took the terminal's own
+		// foreground, which a light scheme such as Solarized sets below 4.5:1.
+		const bottomRail = this.bottomRail(width, theme, rail, right, room);
+		if (entry.canvas) {
+			this.canvasSpring.captureFrame(entry, { topRail, body: paddedBody, bottomRail, width });
+		}
+		const displayedBody =
+			entry.canvas && visibleCanvasRows < paddedBody.length ? paddedBody.slice(0, visibleCanvasRows) : paddedBody;
+		const lines = [topRail, ...displayedBody, bottomRail];
 		// The run's state rides on the top rule, so nothing joins the dock under its key rail. An island is its own frame
 		// and says its own wait, so it has no rule.
 		const shownLines = entry.island ? lines.slice(1) : lines;
@@ -1060,8 +1142,30 @@ export class PancodeEditor extends Editor {
 		const text = this.getText();
 		const mode = composerMode(this.chrome, text);
 		const docked = dockTop(this.dockHost);
-		let surfaceKey: string | null = null;
+		if (docked !== null && !docked.canvas) {
+			this.canvasSpring.reset();
+		} else if (docked === null && this.isShowingAutocomplete()) {
+			this.canvasSpring.cancelCollapse();
+		}
 		if (docked === null && !this.isShowingAutocomplete()) {
+			const closing = this.canvasSpring.closingLines(safeWidth, Math.max(1, this.getLines().length));
+			if (closing !== null) {
+				this.autocompleteRowMap = closing.map(() => -1);
+				return this.paintComposerBody(closing, safeWidth, closing.length - 1, "menuOption");
+			}
+		}
+		this.composerRailMotion =
+			docked === null || docked.keepComposer
+				? this.resolveRailMotion(mode === "CONFIRM" ? "attentionRail" : "composerRail", null)
+				: undefined;
+		let surfaceKey: string | null = null;
+		if (
+			docked === null &&
+			!this.isShowingAutocomplete() &&
+			this.composerRailMotion === undefined &&
+			this.railMotion === null &&
+			!this.canvasSpring.isAnimating()
+		) {
 			const cursor = this.getCursor();
 			const yolo = this.chrome.getAutonomy?.() === "yolo";
 			const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
@@ -1096,9 +1200,13 @@ export class PancodeEditor extends Editor {
 		const theme = pancodeTheme();
 		if (docked !== null && !docked.keepComposer) {
 			this.autocompleteDockOpen = false;
+			const targetTone: PancodeToken = docked.approval && docked.island !== true ? "attentionRail" : "composerRail";
+			const waiting = docked.approval === true || docked.frame.dockAwaitingInput?.() === true ? docked : null;
+			const railMotion = this.resolveRailMotion(targetTone, waiting);
 			const rail: EditorRailState = {
 				yolo: this.chrome.getAutonomy?.() === "yolo",
 				...(docked.approval && docked.island !== true ? { tone: "attentionRail" as const } : {}),
+				...(railMotion !== undefined ? { motion: railMotion } : {}),
 			};
 			const { lines, bodyEnd } = this.renderDock(docked, safeWidth, theme, rail, imageRows);
 			this.autocompleteRowMap = lines.map(() => -1);
@@ -1264,6 +1372,7 @@ export class PancodeEditor extends Editor {
 
 	/** Paste is always literal; a later deliberate key submits it. */
 	override handleInput(data: string): void {
+		this.canvasSpring.cancelCollapse();
 		this.revision += 1;
 		if (this.restoredDraft && !this.bracketedPasteActive && (data === "/" || data === "!") && this.cursorAtEnd()) {
 			this.parkedDraft = this.getExpandedText();

@@ -23,6 +23,7 @@ import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js
 import type { ToolTallySnapshot } from "../footer/widgets.js";
 import { getActiveRenderTrace } from "../interactive-shell.js";
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
+import { motionClockFor } from "../motion.js";
 import { humanWaitTotalMs } from "../status/index.js";
 import { GLYPH } from "../theme/index.js";
 import type { WelcomeShellSandbox } from "../welcome-dashboard.js";
@@ -75,8 +76,10 @@ export function createPresentationPanels(scope: PresentationScope) {
 		},
 	});
 	const announcedPreloadCwds = new Set<string>();
+	const motionClock = motionClockFor(deps.tui);
 	const banner = factories.createBanner({
 		providers: deps.providers,
+		motionClock,
 		getTerminalRows: () => (deps.tui as Partial<Pick<TUI, "terminal">>).terminal?.rows,
 		...(deps.agents ? { getAgentCount: () => deps.agents?.listSpecs().filter(isUserVisibleAgent).length ?? 0 } : {}),
 		// The launchpad's Git row reads the same live probe as the scope.footer, so the two never disagree about the repository.
@@ -153,6 +156,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		...(deps.recordTurnTiming ? { recordTurnTiming: deps.recordTurnTiming } : {}),
 		...(deps.adoptLiveWorker ? { adoptLiveWorker: deps.adoptLiveWorker } : {}),
 		requestRender,
+		motionClock,
 		...(renderTrace ? { onRenderMetrics: (metrics) => renderTrace.recordPanelRender(metrics) } : {}),
 		// Rendering ahead yields to input between steps and waits out a stream.
 		// A width, height or style change re-lays out the rows around the viewport at once and the rest in these idle

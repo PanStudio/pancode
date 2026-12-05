@@ -9,7 +9,17 @@
 import { formatCountdown } from "../core/format-time.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
-import { GLYPH, keyName, type PancodeTheme, padAnsi, positionRow, toneRole } from "./theme/index.js";
+import { MOTION_BASE_MS, tuiMotionAllowed } from "./motion.js";
+import {
+	GLYPH,
+	keyName,
+	type PancodeTheme,
+	type PancodeToken,
+	padAnsi,
+	paintRoleTransition,
+	positionRow,
+	toneRole,
+} from "./theme/index.js";
 import { onRaisedTheme, paintRaisedSurfaceSpan } from "./theme/yolo-surface.js";
 
 /** Compact key label for decision answer bars (`↵`, `Esc`, `Alt+X` or `⌥X` on macOS); honors ASCII mode and rebinding. */
@@ -31,6 +41,8 @@ export const ISLAND_FRAME = 4;
 export const ISLAND_MAX_WIDTH = 120;
 /** The bottom edge shows the time in digits only this close to the end; before that the bar alone drains. */
 const TIMER_DIGITS_MS = 30_000;
+/** Final countdown urgency threshold where the bar eases from attention into error red. */
+const TIMER_CRITICAL_MS = 10_000;
 
 /** The risk hues of the lane's three-step scale, each with the glyph and word that travel with it. */
 export type IslandRisk = "info" | "warning" | "error";
@@ -103,14 +115,26 @@ export function timerFill(
 	cells: number,
 ): string {
 	const remaining = clock?.remainingMs ?? null;
-	const urgent = clock !== null && !clock.held && remaining !== null && remaining <= TIMER_DIGITS_MS;
+	const active = clock !== null && !clock.held && remaining !== null;
+	const urgent = active && remaining <= TIMER_DIGITS_MS;
+	const critical = active && remaining <= TIMER_CRITICAL_MS;
 	const time = remaining === null ? "" : formatCountdown(remaining);
 	const held = time ? `held ${GLYPH.sep} ${time}` : "held";
-	const tone = urgent ? "attention" : "annotation";
+	const tone: PancodeToken = critical ? "error" : urgent ? "attention" : "annotation";
+	const paintTone = (text: string): string => {
+		if (!active) return theme.fg(tone, text);
+		if (critical && TIMER_CRITICAL_MS - remaining < MOTION_BASE_MS) {
+			return paintRoleTransition(theme, text, "attention", "error", (TIMER_CRITICAL_MS - remaining) / MOTION_BASE_MS);
+		}
+		if (urgent && !critical && TIMER_DIGITS_MS - remaining < MOTION_BASE_MS) {
+			return paintRoleTransition(theme, text, "annotation", "attention", (TIMER_DIGITS_MS - remaining) / MOTION_BASE_MS);
+		}
+		return theme.fg(tone, text);
+	};
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const keyCap = explain === null ? "" : theme.fg("decisionKey", compactKeyLabel(explain.key));
 	const forms = (label: string): string[] => {
-		const painted = label ? theme.fg(tone, label) : "";
+		const painted = label ? paintTone(label) : "";
 		const join = (key: string): string => [painted, key].filter(Boolean).join(sep);
 		return explain === null ? [painted] : [join(`${keyCap} ${theme.fg("keyboardHint", explain.verb)}`), join(keyCap)];
 	};
@@ -121,16 +145,28 @@ export function timerFill(
 			: clock.held
 				? forms(held)
 				: urgent
-					? [...forms(`${time} ${GLYPH.sep} ${clock.outcome}`), ...forms(time), theme.fg(tone, time)]
+					? [...forms(`${time} ${GLYPH.sep} ${clock.outcome}`), ...forms(time), paintTone(time)]
 					: forms("");
 	const tail = candidates.find((form) => visibleWidth(form) + 4 <= cells) ?? "";
 	const track = Math.max(0, cells - (tail ? visibleWidth(tail) + 3 : 0));
 	const whole = Math.max(clock?.windowMs ?? remaining ?? 1, remaining ?? 0, 1);
-	const lit =
-		clock === null || remaining === null || remaining <= 0
-			? 0
-			: Math.min(track, Math.max(1, Math.round((track * remaining) / whole)));
-	const bar = `${theme.fg(tone, GLYPH.meterFull.repeat(lit))}${theme.fg("border", (clock === null ? GLYPH.rule : GLYPH.meterEmpty).repeat(track - lit))}`;
+	let barFilled = "";
+	let emptyCount = track;
+	if (clock !== null && remaining !== null && remaining > 0 && track > 0) {
+		if (!asciiOnly() && tuiMotionAllowed()) {
+			// Option B flush half-rule: `━` + `╸` + `─` doubles horizontal precision without thickening the border.
+			const subUnits = Math.min(track * 2, Math.max(1, Math.round((track * 2 * remaining) / whole)));
+			const full = Math.floor(subUnits / 2);
+			const half = subUnits % 2;
+			barFilled = GLYPH.meterFull.repeat(full) + (half === 1 ? GLYPH.meterHalf : "");
+			emptyCount = Math.max(0, track - full - half);
+		} else {
+			const lit = Math.min(track, Math.max(1, Math.round((track * remaining) / whole)));
+			barFilled = GLYPH.meterFull.repeat(lit);
+			emptyCount = Math.max(0, track - lit);
+		}
+	}
+	const bar = `${barFilled.length > 0 ? paintTone(barFilled) : ""}${theme.fg("border", (clock === null ? GLYPH.rule : GLYPH.meterEmpty).repeat(emptyCount))}`;
 	return tail ? `${bar} ${tail} ${theme.fg("border", GLYPH.rule)}` : bar;
 }
 

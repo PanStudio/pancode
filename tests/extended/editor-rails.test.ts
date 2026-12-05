@@ -66,16 +66,16 @@ test("rail content: context and thinking units format occupancy bars, fill bands
 		context: Parameters<typeof contextRailUnit>[0],
 		form: { bar: number; pair: boolean; prefix?: boolean },
 	) => stripTerminalSequences(contextRailUnit(context, theme, form));
-	strictEqual(unit(live(16_800, "anchored-plus-estimated-tail"), { bar: 6, pair: false }), "ctx ▰▱▱▱▱▱ 6%");
+	strictEqual(unit(live(16_800, "anchored-plus-estimated-tail"), { bar: 6, pair: false }), "ctx ▍───── 6%");
 	strictEqual(
 		unit(live(16_800, "anchored-plus-estimated-tail"), { bar: 10, pair: true }),
-		"ctx ▰▱▱▱▱▱▱▱▱▱ 16.8k/272k 6%",
+		"ctx ▋───────── 16.8k/272k 6%",
 	);
-	strictEqual(unit(live(223_000, "anchored-plus-estimated-tail"), { bar: 6, pair: false }), "ctx ▰▰▰▰▰▱ 82% high");
-	strictEqual(unit(live(261_200, "anchored-plus-estimated-tail"), { bar: 6, pair: false }), "ctx ▰▰▰▰▰▰ 96% full");
-	strictEqual(unit(live(223_000, "historical"), { bar: 6, pair: false }), "ctx ▰▰▰▰▰▱ saved 82% high");
-	strictEqual(unit(live(16_800, "historical"), { bar: 10, pair: true }), "ctx ▰▱▱▱▱▱▱▱▱▱ saved 16.8k/272k 6%");
-	strictEqual(unit(live(16_800, "estimated"), { bar: 10, pair: true }), "ctx ▰▱▱▱▱▱▱▱▱▱ ≈16.8k/272k 6%");
+	strictEqual(unit(live(223_000, "anchored-plus-estimated-tail"), { bar: 6, pair: false }), "ctx ████▉─ 82% high");
+	strictEqual(unit(live(261_200, "anchored-plus-estimated-tail"), { bar: 6, pair: false }), "ctx █████▊ 96% full");
+	strictEqual(unit(live(223_000, "historical"), { bar: 6, pair: false }), "ctx ████▉─ saved 82% high");
+	strictEqual(unit(live(16_800, "historical"), { bar: 10, pair: true }), "ctx ▋───────── saved 16.8k/272k 6%");
+	strictEqual(unit(live(16_800, "estimated"), { bar: 10, pair: true }), "ctx ▋───────── ≈16.8k/272k 6%");
 	const fresh = {
 		budget: { revision: "r1", historical: false, inputSource: "unknown" as const },
 		used: null,

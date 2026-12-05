@@ -7,7 +7,6 @@ import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profil
 import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
-import { motionEnabled } from "../../core/terminal-preferences.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ContextState } from "../../domains/context/index.js";
@@ -32,9 +31,10 @@ import type {
 	HarnessRouteReadinessData,
 } from "../harness-facts.js";
 import { createHarnessFactsSource } from "../harness-facts.js";
+import { continuousMotionAllowed, continuousStepMs, MOTION_SHIMMER_STEP_MS } from "../motion.js";
 import type { QuotaProviders } from "../quota-view.js";
 import type { AgentStatus, TurnSummary } from "../status/index.js";
-import { animationStep, pancodeTheme } from "../theme/index.js";
+import { animationStep, hasTruecolorMotionPalette, pancodeTheme } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { projectFooterRenderState } from "./chrome-projection.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
@@ -341,7 +341,13 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		if (lastTimeKind === "none") return "0";
 		const now = deps.now?.() ?? Date.now();
 		const sec = Math.floor(now / 1000);
-		return lastTimeKind === "animate" && motionEnabled() ? `${sec}:${animationStep(now)}` : `${sec}`;
+		if (lastTimeKind === "animate" && continuousMotionAllowed()) {
+			const step = hasTruecolorMotionPalette(pancodeTheme())
+				? Math.floor(now / continuousStepMs(MOTION_SHIMMER_STEP_MS))
+				: animationStep(now);
+			return `${sec}:${step}`;
+		}
+		return `${sec}`;
 	};
 	const extKey = (width: number): string => {
 		const extFacts = deps.getExtensionFacts?.();

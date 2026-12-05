@@ -27,3 +27,10 @@ export function terminalReportKind(data: string): TerminalReportKind | undefined
 	if (data.length === 6 && data.startsWith(X10_POINTER_PREFIX)) return "pointer";
 	return undefined;
 }
+
+/** Return `true` on focus-in (`ESC [ I`), `false` on focus-out (`ESC [ O`), or `undefined` otherwise. */
+export function terminalFocusState(data: string): boolean | undefined {
+	if (data === FOCUS_IN) return true;
+	if (data === FOCUS_OUT) return false;
+	return undefined;
+}

@@ -17,7 +17,7 @@
 import { formatElapsed, formatWaitClock } from "../../core/format-time.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, type TierPolicy, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
-import { asciiOnly, motionEnabled } from "../../core/terminal-preferences.js";
+import { asciiOnly } from "../../core/terminal-preferences.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
@@ -31,14 +31,17 @@ import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES, loopSegment } from "../footer-panel.js";
 import type { HarnessLearnedFacts, HarnessRouteReadinessData } from "../harness-facts.js";
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
+import { continuousMotionAllowed, continuousStepMs, MOTION_FLOW_MS, MOTION_SHIMMER_STEP_MS } from "../motion.js";
 import { routeWeeklyQuota } from "../quota-view.js";
 import type { AgentStatus } from "../status/index.js";
 import {
 	brandMark,
 	GLYPH,
+	hasTruecolorMotionPalette,
 	onRaisedTheme,
 	type PancodeTheme,
 	type PancodeToken,
+	paintBrandShimmer,
 	paintRaisedSurfaceRow,
 	pancodeTheme,
 } from "../theme/index.js";
@@ -247,10 +250,12 @@ export function renderPhaseSegment(
 	const start =
 		(status.phase === "tool_running" ? status.toolStartedAt : undefined) ?? status.phaseSince ?? status.since;
 	const clock = formatWaitClock(start > 0 ? Math.max(0, now - start) : 0);
+	const shimmerAllowed = continuousMotionAllowed();
+	const shimmerPhase = (((now % MOTION_FLOW_MS) + MOTION_FLOW_MS) % MOTION_FLOW_MS) / MOTION_FLOW_MS;
 	const withClock = (
 		lead: string,
 		subject: string,
-		options?: { token?: PancodeToken; shortSubject?: string; compactClockSep?: boolean },
+		options?: { token?: PancodeToken; shortSubject?: string; compactClockSep?: boolean; shimmer?: boolean },
 	): string => {
 		const token = options?.token ?? "fieldValue";
 		const clockSep = options?.compactClockSep === true && width < 80 ? " " : sep;
@@ -259,14 +264,19 @@ export function renderPhaseSegment(
 		const subjectRoom = Math.max(4, room - overhead);
 		const chosen = options?.shortSubject && visibleWidth(subject) > subjectRoom ? options.shortSubject : subject;
 		const fitted = truncateToWidth(chosen, subjectRoom, GLYPH.ellipsis, false);
-		return `${lead} ${theme.fg(token, fitted)}${tail}`;
+		// Shimmer only the active phase phrase at constant weight; elapsed clock and cancel hints stay static.
+		const paintedSubject =
+			options?.shimmer !== false && shimmerAllowed
+				? paintBrandShimmer(theme, fitted, shimmerPhase, token)
+				: theme.fg(token, fitted);
+		return `${lead} ${paintedSubject}${tail}`;
 	};
 
 	switch (status.phase) {
 		case "tool_blocked":
 			return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 96 ? "needs approval" : "approval")}`;
 		case "cancelling":
-			return withClock(theme.fg("counter", GLYPH.cancelled), "canceling", { token: "counter" });
+			return withClock(theme.fg("counter", GLYPH.cancelled), "canceling", { token: "counter", shimmer: false });
 		case "retrying": {
 			const count = retryCountLabel(status.retry);
 			const left = status.retry?.dueAt !== undefined ? formatWaitClock(Math.max(0, status.retry.dueAt - now)) : clock;
@@ -279,6 +289,7 @@ export function renderPhaseSegment(
 				token: "warning",
 				shortSubject: "quiet",
 				compactClockSep: true,
+				shimmer: false,
 			});
 		case "preparing":
 			return withClock(spin, "preparing");
@@ -1206,10 +1217,15 @@ export function renderStatusLineParts(
 	const deckOpen = state.deckOpen === true;
 	const hasExpiringNotice = state.notices.some((notice) => notice.expiresAt !== null);
 	const hasLoops = (state.loops?.length ?? 0) > 0;
-	const animating = busy && state.status.phase !== "tool_blocked" && motionEnabled();
+	const animating = busy && state.status.phase !== "tool_blocked" && continuousMotionAllowed();
 	const timed = busy || hasLoops || (state.background?.length ?? 0) > 0 || hasExpiringNotice;
+	const activeTheme = themeOverride ?? pancodeTheme();
+	const shimmerTick =
+		animating && hasTruecolorMotionPalette(activeTheme)
+			? Math.floor(state.now / continuousStepMs(MOTION_SHIMMER_STEP_MS))
+			: state.tick;
 	const timeKey = animating
-		? `${Math.floor(state.now / 1000)}:${state.tick}`
+		? `${Math.floor(state.now / 1000)}:${shimmerTick}`
 		: timed
 			? `${Math.floor(state.now / 1000)}`
 			: "0";

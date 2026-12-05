@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { motionEnabled } from "../../core/terminal-preferences.js";
+import { continuousMotionAllowed } from "../motion.js";
 import { GLYPH } from "./glyphs.js";
 import { rule } from "./rules.js";
 import type { PancodeTheme } from "./tokens.js";
@@ -28,9 +28,12 @@ export function brandMark(theme: PancodeTheme): string {
 	return `${theme.fg("wordmark", left)}${center}${theme.fg("wordmark", right)}`;
 }
 
-/** The brackets close around the fixed for-all sign without moving the phase text. */
+/**
+ * Keeps the PanCode mark permanently solid in truecolor (where the phase shimmer owns live motion);
+ * below truecolor, falls back to the 4-step bracket cycle when motion is enabled.
+ */
 export function activityMark(theme: PancodeTheme, tick: number): string {
-	if (!motionEnabled() || tick % 4 === 2) return brandMark(theme);
+	if (!continuousMotionAllowed() || theme.truecolor || tick % 4 === 2) return brandMark(theme);
 	const edge = tick % 4 === 0 ? " " : GLYPH.dot;
 	return theme.fg("wordmark", `${edge}${GLYPH.brand.charAt(1)}${edge}`);
 }

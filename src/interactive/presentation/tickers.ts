@@ -4,11 +4,12 @@
 /** The presentation's tickers stage: the footer and workspace refresh tickers, the silence row, and teardown. */
 
 import { performance } from "node:perf_hooks";
-import { motionEnabled } from "../../core/terminal-preferences.js";
 import { dockTop } from "../dock.js";
 import type { PresentationTickerHandle } from "../interactive-presentation.js";
+import { continuousMotionAllowed, continuousStepMs, MOTION_SHIMMER_STEP_MS, motionClockFor } from "../motion.js";
 import { createSilenceTranscriptRow } from "../silence-row.js";
 import { ACTIVITY_STEP_MS } from "../theme/glyphs.js";
+import { hasTruecolorMotionPalette, pancodeTheme } from "../theme/index.js";
 import { modelNickname } from "../theme/labels.js";
 import type { PresentationScope } from "./scope.js";
 
@@ -58,7 +59,37 @@ export function createPresentationTickers(
 		const phase = statusController.current().phase;
 		return phase !== "idle" && phase !== "ended" && phase !== "tool_blocked";
 	};
-	const presentationInterval = (): number => (motionEnabled() && workIsMoving() ? ACTIVITY_STEP_MS : 1_000);
+	const motionClock = motionClockFor(deps.tui);
+	let shimmerActive = false;
+	const shouldShimmer = (): boolean =>
+		workIsMoving() && continuousMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme());
+	const syncShimmer = (): void => {
+		if (scope.tickersStopped) return;
+		const want = shouldShimmer();
+		if (want === shimmerActive) return;
+		shimmerActive = want;
+		if (want) {
+			motionClock.start("status-shimmer", {
+				intervalMs: continuousStepMs(MOTION_SHIMMER_STEP_MS),
+				kind: "continuous",
+				onTick: () => {
+					if (scope.tickersStopped || !shouldShimmer()) {
+						shimmerActive = false;
+						return false;
+					}
+					return true;
+				},
+			});
+		} else {
+			motionClock.stop("status-shimmer");
+		}
+	};
+	const unsubscribeShimmerStatus =
+		typeof statusController.subscribe === "function" ? statusController.subscribe(() => syncShimmer()) : () => {};
+	syncShimmer();
+	// When truecolor shimmer is driven by the shared motion clock, or over SSH/reduced motion, the counter ticker stays on 1 s ticks.
+	const presentationInterval = (): number =>
+		continuousMotionAllowed() && workIsMoving() && !shouldShimmer() ? ACTIVITY_STEP_MS : 1_000;
 	let tickerInterval = presentationInterval();
 	// A minute of silence on a model call earns a transcript row that outlives the rail's escalation (F8).
 	const silenceRow = createSilenceTranscriptRow({
@@ -68,6 +99,7 @@ export function createPresentationTickers(
 	let lastActivitySecond = -1;
 	const tickPresentation = (): void => {
 		if (scope.tickersStopped) return;
+		syncShimmer();
 		const nextInterval = presentationInterval();
 		if (nextInterval !== tickerInterval) {
 			clearScheduledInterval(footerTicker);
@@ -106,6 +138,9 @@ export function createPresentationTickers(
 	const stopTickers = (): void => {
 		if (scope.tickersStopped) return;
 		scope.tickersStopped = true;
+		shimmerActive = false;
+		unsubscribeShimmerStatus();
+		motionClock.stop("status-shimmer");
 		clearScheduledInterval(footerTicker);
 		clearScheduledInterval(workspaceTicker);
 	};
@@ -114,6 +149,7 @@ export function createPresentationTickers(
 		beforeStatusDisposed = true;
 		// Before the subscriptions go: a project-context refresh already in flight
 		// must not land afterwards and ask a torn-down presentation for a frame.
+		motionClockFor(deps.tui).dispose();
 		quotaSummary.dispose();
 		banner.dispose();
 		scope.footer.dispose();
