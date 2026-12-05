@@ -63,8 +63,8 @@ type RepositoryProbe =
 	| { kind: "custom"; hooksPath: string }
 	| { kind: "default"; declaredDefaultHooksPath: string | null };
 
-const probeCache = new Map<string, { at: number; probe: RepositoryProbe }>();
-const committerCache = new Map<string, { at: number; human: string | null }>();
+const probeCache = new Map<string, { at: number; value: RepositoryProbe }>();
+const committerCache = new Map<string, { at: number; value: string | null }>();
 
 const PER_SPAWN_ENV_NAMES = [
 	ASSISTED_ENV,
@@ -828,8 +828,8 @@ function managedGitCmdScript(nodeExecutable: string, shimScript: string): string
 }
 
 /** The environment key holding the search path: `PATH`, or on Windows whichever case the source used. */
-function pathEnvKey(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string {
-	if (platform !== "win32") return "PATH";
+function pathEnvKey(env: NodeJS.ProcessEnv): string {
+	if (process.platform !== "win32") return "PATH";
 	return Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "Path";
 }
 
@@ -961,18 +961,28 @@ function probeRepositoryUncached(cwd: string, env: NodeJS.ProcessEnv): Repositor
 	return { kind: "default", declaredDefaultHooksPath: defaultHooksPath };
 }
 
-function probeRepository(cwd: string, env: NodeJS.ProcessEnv, now = Date.now()): RepositoryProbe {
+function cachedGitLookup<T>(
+	cache: Map<string, { at: number; value: T }>,
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+	compute: (cwd: string, env: NodeJS.ProcessEnv) => T,
+): T {
+	const now = Date.now();
 	const key = `${cwd}\0${gitEnvironmentFingerprint(env)}`;
-	const cached = probeCache.get(key);
-	if (cached !== undefined && now - cached.at < PROBE_CACHE_TTL_MS && now >= cached.at) return cached.probe;
-	const probe = probeRepositoryUncached(cwd, env);
-	if (cached === undefined && probeCache.size >= PROBE_CACHE_MAX_ENTRIES) {
-		const oldest = probeCache.keys().next().value;
-		if (oldest !== undefined) probeCache.delete(oldest);
+	const cached = cache.get(key);
+	if (cached !== undefined && now - cached.at < PROBE_CACHE_TTL_MS && now >= cached.at) return cached.value;
+	const value = compute(cwd, env);
+	if (cached === undefined && cache.size >= PROBE_CACHE_MAX_ENTRIES) {
+		const oldest = cache.keys().next().value;
+		if (oldest !== undefined) cache.delete(oldest);
 	}
-	probeCache.delete(key);
-	probeCache.set(key, { at: now, probe });
-	return probe;
+	cache.delete(key);
+	cache.set(key, { at: now, value });
+	return value;
+}
+
+function probeRepository(cwd: string, env: NodeJS.ProcessEnv): RepositoryProbe {
+	return cachedGitLookup(probeCache, cwd, env, probeRepositoryUncached);
 }
 
 function committerIdentUncached(cwd: string, env: NodeJS.ProcessEnv): string | null {
@@ -983,18 +993,8 @@ function committerIdentUncached(cwd: string, env: NodeJS.ProcessEnv): string | n
 	return humanCoAuthorTrailer(human) === null ? null : human;
 }
 
-function committerIdent(cwd: string, env: NodeJS.ProcessEnv, now = Date.now()): string | null {
-	const key = `${cwd}\0${gitEnvironmentFingerprint(env)}`;
-	const cached = committerCache.get(key);
-	if (cached !== undefined && now - cached.at < PROBE_CACHE_TTL_MS && now >= cached.at) return cached.human;
-	const human = committerIdentUncached(cwd, env);
-	if (cached === undefined && committerCache.size >= PROBE_CACHE_MAX_ENTRIES) {
-		const oldest = committerCache.keys().next().value;
-		if (oldest !== undefined) committerCache.delete(oldest);
-	}
-	committerCache.delete(key);
-	committerCache.set(key, { at: now, human });
-	return human;
+function committerIdent(cwd: string, env: NodeJS.ProcessEnv): string | null {
+	return cachedGitLookup(committerCache, cwd, env, committerIdentUncached);
 }
 
 /**

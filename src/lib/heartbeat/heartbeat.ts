@@ -27,7 +27,7 @@ export const HEARTBEAT_STALE_MS = 180_000;
 /** `at` and the file mtime further apart than this point at writer and reader clocks that disagree. */
 export const HEARTBEAT_SKEW_MS = 5_000;
 
-export type SessionSurface = "tui" | "run" | "acp";
+type SessionSurface = "tui" | "run" | "acp";
 
 export interface LiveSessionRecord {
 	schema: 1;
@@ -228,7 +228,7 @@ export interface LiveSessionView {
 function viewLiveRecord(
 	record: LiveSessionRecord,
 	mtimeMs: number,
-	nowMs = Date.now(),
+	nowMs: number,
 	dir = liveSessionsDir(),
 ): LiveSessionView {
 	const atMs = Date.parse(record.at);
@@ -280,15 +280,19 @@ export function listLiveSessions(
 	return { sessions, malformed };
 }
 
-export type OwnerOnThisHost = "alive" | "gone" | "foreign";
+type OwnerOnThisHost = "alive" | "gone" | "foreign";
+
+export function hostOwnerState(owner: { host: string; pid: number; birth: string | null }): OwnerOnThisHost {
+	if (owner.host !== hostname()) return "foreign";
+	if (!processAlive(owner.pid)) return "gone";
+	if (owner.birth === null) return "alive";
+	const current = processBirthToken(owner.pid);
+	return current === null || current === owner.birth ? "alive" : "gone";
+}
 
 export function ownerOnThisHost(view: LiveSessionView): OwnerOnThisHost {
 	const { host, pid, birth } = view.record;
-	if (host !== hostname()) return "foreign";
-	if (!processAlive(pid)) return "gone";
-	if (birth === null) return "alive";
-	const current = processBirthToken(pid);
-	return current === null || current === birth ? "alive" : "gone";
+	return hostOwnerState({ host, pid, birth });
 }
 
 /**

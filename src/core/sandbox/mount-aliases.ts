@@ -6,7 +6,7 @@ import { relativeWithin } from "../path-containment.js";
 import type { SandboxMaskedPath } from "./types.js";
 
 /** One `/proc/self/mountinfo` line: where a filesystem subtree (`root` of `device`) is mounted. */
-export interface MountRecord {
+interface MountRecord {
 	device: string;
 	root: string;
 	mountPoint: string;

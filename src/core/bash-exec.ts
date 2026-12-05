@@ -262,13 +262,13 @@ export function createBashOutputProgressController(
 export { AUTONOMY_CEILING_ENV, setToolEnvAutonomy } from "./tool-env-controls.js";
 
 /** What every bash command's environment drops, sandboxed or not: exported functions and PanCode's control keys. */
-function baseToolEnv(source: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+function baseToolEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const env = { ...source };
 	for (const key of Object.keys(env)) if (key.startsWith("BASH_FUNC_")) Reflect.deleteProperty(env, key);
 	// Bash commands have always run without ENV; safe-exec children keep it for the apps that read it.
 	Reflect.deleteProperty(env, "ENV");
 	env.AI_AGENT = AI_AGENT_NAME;
-	return prependSelfPancodeBin(applyToolEnvControls(applyWin32PythonUtf8(env, platform)));
+	return prependSelfPancodeBin(applyToolEnvControls(applyWin32PythonUtf8(env, process.platform)));
 }
 
 /**

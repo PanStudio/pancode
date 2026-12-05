@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Dirent, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { type Dirent, lstatSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { realpathOrNull } from "../path-canonical.js";
 import { isSameOrDescendant } from "../path-containment.js";
 import { sandboxFilterFile, sandboxFilterProgram } from "./seccomp.js";
 import type { SandboxAvailability, SandboxInvocationSpec, SandboxMaskedPath, UnixSocketMode } from "./types.js";
@@ -24,7 +25,7 @@ import type { SandboxAvailability, SandboxInvocationSpec, SandboxMaskedPath, Uni
  */
 
 /** Where a launch looks for sockets to mask when the filter cannot load. */
-export interface UnixSocketRoots {
+interface UnixSocketRoots {
 	/** Trees the command works in (workspace, worker cwd, worktree, checkouts). Scanned, never masked whole. */
 	workspaceRoots: ReadonlyArray<string>;
 	/** Writable trees beyond the temp roots, such as `safety.scratchRoots`. */
@@ -74,14 +75,6 @@ interface UnixSocketMaskScan {
 	masks: SandboxMaskedPath[];
 	/** True when the walk ran out of budget or more than the mask limit were found. */
 	capped: boolean;
-}
-
-function physical(entry: string): string | null {
-	try {
-		return realpathSync(entry);
-	} catch {
-		return null;
-	}
 }
 
 interface SocketWalk {
@@ -180,7 +173,7 @@ function scanSockets(
 	uid: number,
 ): UnixSocketMaskScan {
 	const unique = (entries: ReadonlyArray<string>): string[] => [
-		...new Set(entries.map(physical).filter((entry): entry is string => entry !== null)),
+		...new Set(entries.map(realpathOrNull).filter((entry): entry is string => entry !== null)),
 	];
 	const workspaceRoots = unique(roots.workspaceRoots);
 	const scratchRoots = unique(roots.scratchRoots ?? []);
@@ -259,14 +252,14 @@ function discoverUnixSocketMasks(
 }
 
 /** How one launch treats Unix-domain sockets. */
-export type UnixSocketState =
+type UnixSocketState =
 	| { kind: "allowed" }
 	| { kind: "filter" }
 	| { kind: "profile" }
 	| { kind: "owned"; capped: boolean }
 	| { kind: "masks"; reason: string; capped: boolean };
 
-export interface SandboxLaunchFilters {
+interface SandboxLaunchFilters {
 	/** Spread into the launch's invocation spec. */
 	fields: Pick<SandboxInvocationSpec, "seccompFilter" | "denyUnixSockets">;
 	/** Masks for the sockets found, when bubblewrap cannot load the `block` rules or under `owned`. */

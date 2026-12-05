@@ -27,6 +27,15 @@ export function createPathWalkMemo(): PathWalkMemo {
 	return { realpath: new Map(), readlink: new Map() };
 }
 
+/** Return `realpathSync(entry)`, or null when the entry does not exist or cannot be resolved. */
+export function realpathOrNull(entry: string): string | null {
+	try {
+		return realpathSync(entry);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Resolve an absolute path to where a read or write through it would land.
  * Existing targets return their real path. Otherwise the walk starts at the

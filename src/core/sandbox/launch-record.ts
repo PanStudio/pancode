@@ -34,7 +34,7 @@ import {
  * or upstream proxy reaches it.
  */
 export type SandboxLaunchRecord = Static<typeof SandboxLaunchedSchema>;
-export type SandboxDestination = Static<typeof SandboxDestinationSchema>;
+type SandboxDestination = Static<typeof SandboxDestinationSchema>;
 
 /** What a planner decided about one launch, before it runs. */
 export interface SandboxLaunchFacts {

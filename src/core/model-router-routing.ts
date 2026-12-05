@@ -8,7 +8,7 @@
  * base: LiteLLM deployments may embed paths, query credentials, or user-info
  * in the configured URL, none of which belongs in a session or sealed receipt.
  */
-interface LiteLLMRoutingObservation {
+export interface ModelRoutingObservation {
 	gateway: "litellm";
 	callId?: string;
 	modelGroup?: string;
@@ -21,8 +21,6 @@ interface LiteLLMRoutingObservation {
 	responseDurationMs?: number;
 	version?: string;
 }
-
-export type ModelRoutingObservation = LiteLLMRoutingObservation;
 
 /**
  * Preserve the provider's diagnostic while making PanCode's failure policy
@@ -132,17 +130,20 @@ function storedApiBaseHost(value: unknown): string | undefined {
 }
 
 /** Read LiteLLM's response headers without retaining sensitive API-base data. */
-export function liteLLMRoutingFromHeaders(headers: HeaderReader): ModelRoutingObservation | null {
-	const callId = nonEmptyString(headers.get("x-litellm-call-id"));
-	const modelGroup = nonEmptyString(headers.get("x-litellm-model-group"));
-	const modelName = nonEmptyString(headers.get("x-litellm-model-name"));
-	const host = apiBaseHost(headers.get("x-litellm-model-api-base"));
-	const deploymentId = nonEmptyString(headers.get("x-litellm-model-id"));
-	const attemptedFallbacks = nonnegativeInteger(headers.get("x-litellm-attempted-fallbacks"));
-	const attemptedRetries = nonnegativeInteger(headers.get("x-litellm-attempted-retries"));
-	const overheadMs = nonnegativeNumber(headers.get("x-litellm-overhead-duration-ms"));
-	const responseDurationMs = nonnegativeNumber(headers.get("x-litellm-response-duration-ms"));
-	const version = nonEmptyString(headers.get("x-litellm-version"));
+function buildLiteLLMRoutingObservation(
+	read: (field: string) => unknown,
+	readHost: () => string | undefined,
+): ModelRoutingObservation | null {
+	const callId = nonEmptyString(read("callId"));
+	const modelGroup = nonEmptyString(read("modelGroup"));
+	const modelName = nonEmptyString(read("modelName"));
+	const host = readHost();
+	const deploymentId = nonEmptyString(read("deploymentId"));
+	const attemptedFallbacks = nonnegativeInteger(read("attemptedFallbacks"));
+	const attemptedRetries = nonnegativeInteger(read("attemptedRetries"));
+	const overheadMs = nonnegativeNumber(read("overheadMs"));
+	const responseDurationMs = nonnegativeNumber(read("responseDurationMs"));
+	const version = nonEmptyString(read("version"));
 	const observation: ModelRoutingObservation = {
 		gateway: "litellm",
 		...(callId !== undefined ? { callId } : {}),
@@ -159,6 +160,25 @@ export function liteLLMRoutingFromHeaders(headers: HeaderReader): ModelRoutingOb
 	return Object.keys(observation).length > 1 ? observation : null;
 }
 
+const LITELLM_HEADER_FIELD: Readonly<Record<string, string>> = {
+	callId: "x-litellm-call-id",
+	modelGroup: "x-litellm-model-group",
+	modelName: "x-litellm-model-name",
+	deploymentId: "x-litellm-model-id",
+	attemptedFallbacks: "x-litellm-attempted-fallbacks",
+	attemptedRetries: "x-litellm-attempted-retries",
+	overheadMs: "x-litellm-overhead-duration-ms",
+	responseDurationMs: "x-litellm-response-duration-ms",
+	version: "x-litellm-version",
+};
+
+export function liteLLMRoutingFromHeaders(headers: HeaderReader): ModelRoutingObservation | null {
+	return buildLiteLLMRoutingObservation(
+		(field) => headers.get(LITELLM_HEADER_FIELD[field] ?? ""),
+		() => apiBaseHost(headers.get("x-litellm-model-api-base")),
+	);
+}
+
 /** Parse a live message, persisted session row, or receipt response defensively. */
 export function modelRoutingObservationFromRecord(
 	record: Readonly<Record<string, unknown>>,
@@ -167,30 +187,10 @@ export function modelRoutingObservationFromRecord(
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
 	const raw = value as Record<string, unknown>;
 	if (raw.gateway !== "litellm") return null;
-	const callId = nonEmptyString(raw.callId);
-	const modelGroup = nonEmptyString(raw.modelGroup);
-	const modelName = nonEmptyString(raw.modelName);
-	const host = storedApiBaseHost(raw.apiBaseHost);
-	const deploymentId = nonEmptyString(raw.deploymentId);
-	const attemptedFallbacks = nonnegativeInteger(raw.attemptedFallbacks);
-	const attemptedRetries = nonnegativeInteger(raw.attemptedRetries);
-	const overheadMs = nonnegativeNumber(raw.overheadMs);
-	const responseDurationMs = nonnegativeNumber(raw.responseDurationMs);
-	const version = nonEmptyString(raw.version);
-	const observation: ModelRoutingObservation = {
-		gateway: "litellm",
-		...(callId !== undefined ? { callId } : {}),
-		...(modelGroup !== undefined ? { modelGroup } : {}),
-		...(modelName !== undefined ? { modelName } : {}),
-		...(host !== undefined ? { apiBaseHost: host } : {}),
-		...(deploymentId !== undefined ? { deploymentId } : {}),
-		...(attemptedFallbacks !== undefined ? { attemptedFallbacks } : {}),
-		...(attemptedRetries !== undefined ? { attemptedRetries } : {}),
-		...(overheadMs !== undefined ? { overheadMs } : {}),
-		...(responseDurationMs !== undefined ? { responseDurationMs } : {}),
-		...(version !== undefined ? { version } : {}),
-	};
-	return Object.keys(observation).length > 1 ? observation : null;
+	return buildLiteLLMRoutingObservation(
+		(field) => raw[field],
+		() => storedApiBaseHost(raw.apiBaseHost),
+	);
 }
 
 /** Compact human projection for receipts and operator notices. */

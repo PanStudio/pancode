@@ -22,6 +22,7 @@ import type { DomainContractMap, DomainName } from "./domain-contracts.js";
 import type { TelemetryHub } from "./telemetry/hub.js";
 import { telemetryHub } from "./telemetry/hub.js";
 import { resolveShutdownHookBudgetMs, runWithBudget, writeShutdownNotice } from "./termination.js";
+import { MAX_TIMER_DELAY_MS } from "./timers.js";
 
 export type { DomainContractMap, DomainName } from "./domain-contracts.js";
 
@@ -117,7 +118,7 @@ export async function loadDomains<M extends object = DomainContractMap>(
 		const baseBudgetMs = resolveShutdownHookBudgetMs();
 		for (const [name, ext] of [...extensions].reverse()) {
 			if (!ext.stop) continue;
-			const budgetMs = Math.min(2 ** 31 - 1, baseBudgetMs + (ext.stopAllowanceMs?.() ?? 0));
+			const budgetMs = Math.min(MAX_TIMER_DELAY_MS, baseBudgetMs + (ext.stopAllowanceMs?.() ?? 0));
 			const stopFn = ext.stop.bind(ext);
 			const t0 = debug ? process.hrtime.bigint() : 0n;
 			const completed = await runWithBudget(

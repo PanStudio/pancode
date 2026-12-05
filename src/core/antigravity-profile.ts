@@ -44,7 +44,7 @@ function flagValue(args: ReadonlyArray<string>, flags: ReadonlySet<string>): str
 	return value;
 }
 
-export interface AntigravityProfile {
+interface AntigravityProfile {
 	/** The entry's args with `~` in the profile flags expanded. */
 	args: string[];
 	/** `<gemini-dir>`, agy's state root. */

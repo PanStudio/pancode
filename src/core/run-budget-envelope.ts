@@ -15,7 +15,7 @@ export interface DispatchBudgetRequest extends DispatchBudgetPhase {
 	retryRevision?: DispatchBudgetPhase;
 }
 
-export type BudgetEnvelopeReasonCode = "global-cap-clamp" | "retry-growth-authorized" | "revision-growth-authorized";
+type BudgetEnvelopeReasonCode = "global-cap-clamp" | "retry-growth-authorized" | "revision-growth-authorized";
 
 export interface BudgetEnvelopeReason {
 	code: BudgetEnvelopeReasonCode;
@@ -55,7 +55,7 @@ const EXTERNAL_PANCODE_CONTROLS = [
 	"result-contract",
 ] as const;
 
-export type BudgetAdmissionDenialCode = "ceiling-below-request";
+type BudgetAdmissionDenialCode = "ceiling-below-request";
 
 class BudgetAdmissionError extends Error {
 	readonly code: BudgetAdmissionDenialCode;
@@ -112,7 +112,7 @@ function samePhase(left: DispatchBudgetPhase, right: AgentBudgetPhase): boolean 
 	return left.toolCalls === right.toolCalls;
 }
 
-export interface ResolveToolBudgetEnvelopeInput {
+interface ResolveToolBudgetEnvelopeInput {
 	recipeId: string;
 	policy: AgentBudget;
 	request?: DispatchBudgetRequest;

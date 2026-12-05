@@ -21,7 +21,7 @@ function displayNames(): Intl.DisplayNames {
 	return englishLanguageNames;
 }
 
-export type ParsedReplyLanguage = { ok: true; tag: string; name: string } | { ok: false; reason: string };
+type ParsedReplyLanguage = { ok: true; tag: string; name: string } | { ok: false; reason: string };
 
 /** Parse and canonicalize a BCP 47 language tag, returning its canonical tag and English name. */
 export function parseReplyLanguage(value: unknown): ParsedReplyLanguage {

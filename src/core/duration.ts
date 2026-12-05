@@ -20,16 +20,14 @@ const UNIT_NAME: Readonly<Record<DurationUnit, string>> = {
 
 const DURATION = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/u;
 
-export interface DurationOptions {
+interface DurationOptions {
 	/** The unit of a bare number on this flag. */
 	readonly bareUnit: DurationUnit;
 	/** Accept a zero duration; refused by default because most flags mean "wait at least this long". */
 	readonly allowZero?: boolean;
 }
 
-export type DurationResult =
-	| { readonly ok: true; readonly ms: number }
-	| { readonly ok: false; readonly message: string };
+type DurationResult = { readonly ok: true; readonly ms: number } | { readonly ok: false; readonly message: string };
 
 /** Parse `30s`, `5m`, `1500ms`, `1.5h`, or a bare number in the flag's own unit, to whole milliseconds. */
 export function parseDuration(text: string, options: DurationOptions): DurationResult {
