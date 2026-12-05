@@ -228,7 +228,10 @@ export function previewArguments(
 			continue;
 		}
 		if (consumed.has(key)) {
-			if (typeof value === "string" && cutFromRow(value, display)) rest[key] = value;
+			// A command the row restated (a leading `cd` or `git -C` into the workspace dropped) and still had to cut keeps
+			// its whole text here too, verbatim.
+			const restatedCut = key === "command" && display?.style === "code" && display.shown !== display.full;
+			if (typeof value === "string" && (cutFromRow(value, display) || restatedCut)) rest[key] = value;
 			continue;
 		}
 		if (row.spec.dropsUnknownArgs === true || (inlineArgValue(value) !== null && !keepScalars)) continue;
