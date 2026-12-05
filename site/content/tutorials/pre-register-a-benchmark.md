@@ -72,7 +72,7 @@ A candidate is kept only when the median improves by at least 5% (the default) w
 :::
 
 ::: next
-- [Work from a laptop with remote workers](/tutorials/work-from-a-laptop-with-remote-workers.html)
+- [Run workers on another machine with hosts](/tutorials/run-workers-on-another-machine.html)
 - [Run a research campaign and a blind arena](/tutorials/run-a-research-campaign-and-a-blind-arena.html)
 - [Check a change against your repository](/tutorials/check-a-change-against-your-repository.html)
 - [Research campaigns and arena](/docs/guide/research-and-arena.html)
