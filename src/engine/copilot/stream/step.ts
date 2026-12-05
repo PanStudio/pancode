@@ -428,10 +428,17 @@ export class Step {
 		if ((event as { agentId?: string }).agentId) return;
 		switch (event.type) {
 			case "user.message": {
-				if (event.data.parentAgentTaskId) return;
+				const ud = event.data as { agentId?: unknown; parentToolCallId?: unknown };
+				if (
+					(ud.agentId !== undefined && ud.agentId !== null) ||
+					(ud.parentToolCallId !== undefined && ud.parentToolCallId !== null)
+				)
+					return;
 				const tc = event.data.transformedContent;
 				this.sdkMeta.push(
-					typeof event.data.content === "string" && (tc === undefined || typeof tc === "string")
+					event.data.source === undefined &&
+						typeof event.data.content === "string" &&
+						(tc === undefined || typeof tc === "string")
 						? ["u", event.data.content, tc ?? null, event.data.responsesReasoning ?? null]
 						: null,
 				);

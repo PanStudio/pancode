@@ -234,7 +234,7 @@ class FakeSession {
 	}
 	async run(prompt) {
 		if (state.userTransformedPrefix !== undefined)
-			this.emit("user.message", { content: prompt, delivery: "idle", ...(state.userTransformedPrefix ? { transformedContent: state.userTransformedPrefix + prompt } : {}) });
+			this.emit("user.message", { content: prompt, delivery: "idle", parentAgentTaskId: "a685425c-bd2a-49e1-b2b0-df902bc83039", ...(state.userTransformedPrefix ? { transformedContent: state.userTransformedPrefix + prompt } : {}) });
 		if (prompt.includes("over budget")) {
 			this.emit("session.error", { errorType: "query", message: "Execution failed: Request exceeds the model's prompt budget after reserving output (228300 tokens; limit 200000)" });
 			this.emit("session.idle", {});
@@ -2417,7 +2417,8 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 	const termEventsPath = join(sessionsRoot, termSdk.sessionId, "events.jsonl");
 	const parentCurrentPath = sessionPaths(parentHandle.meta).current;
 	const parentCurrentBefore = readFileSync(parentCurrentPath, "utf8");
-	const ev = (type: string, data: Record<string, unknown>) => JSON.stringify({ type, data });
+	const ev = (type: string, data: Record<string, unknown>, top?: Record<string, unknown>) =>
+		JSON.stringify({ type, data, ...top });
 	const req = { toolCallId: "call_1", name: "read", arguments: args, type: "function" };
 	const defaultBlocks = [{ content: "You are ", isStatic: true, cacheBreakpoint: true }, { content: "PanCode." }];
 	const buildLog = (
@@ -2431,6 +2432,7 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 			sysBlocks?: Array<{ content: string; isStatic?: boolean; cacheBreakpoint?: boolean }>;
 			abort?: boolean;
 			toolErrorOnly?: boolean;
+			extra?: string[];
 		} = {},
 	) => {
 		const logSid = o.sid ?? sid;
@@ -2444,9 +2446,11 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 			ev("user.message", {
 				content: "please use tool",
 				delivery: "idle",
+				parentAgentTaskId: "a685425c-bd2a-49e1-b2b0-df902bc83039",
 				transformedContent: o.tc ?? `${dtPrefix}please use tool`,
 			}),
 			ev("assistant.turn_start", { turnId: "0" }),
+			ev("session.usage_record", { usage: { interactionType: "conversation-agent", initiator: "user" } }),
 			ev("assistant.message", {
 				messageId: "a1",
 				turnId: "0",
@@ -2479,6 +2483,7 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 						...(rbOn === "a2" && rb ? { reasoningBlocks: rb } : {}),
 					}),
 					ev("assistant.turn_end", { turnId: "1" }),
+					...(o.extra ?? []),
 					ev("session.shutdown", {}),
 				];
 		return `${[...head, ...tail].join("\n")}\n`;
@@ -2544,6 +2549,11 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 		},
 		{ log: buildLog({ rbOn: "a1" }) },
 		{ log: buildLog({ tc: "<current_datetime>2026-12-04T14:00:00.000-06:00</current_datetime>\n\nplease use tool" }) },
+		{ log: buildLog({ extra: [ev("session.usage_info", {}, { agentId: "sub-1" })] }) },
+		{ log: buildLog({ extra: [ev("assistant.usage", { parentToolCallId: "call_parent" })] }) },
+		{ log: buildLog({ extra: [ev("subagent.started", { toolCallId: "call_parent", agentName: "explore" })] }) },
+		{ log: buildLog({ extra: [ev("session.usage_record", { usage: { interactionType: "conversation-subagent" } })] }) },
+		{ log: buildLog({ extra: [ev("session.usage_info", { parentAgentTaskId: "task-on-non-user" })] }) },
 	]) {
 		const targetPath = row.terminal ? termEventsPath : parentEventsPath;
 		const targetKey = row.terminal ? termRejKey : rejKey;
@@ -2696,6 +2706,19 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 	});
 	deepStrictEqual(errOnlyClone, { ok: false, reason: "missing tool content" });
 	strictEqual(existsSync(join(sessionsRoot, "err-only-clone")), false);
+
+	writeFileSync(parentEventsPath, buildLog({ extra: [ev("session.usage_info", {}, { agentId: "sub-1" })] }));
+	const subagentClone = await cloneCopilotSessionEventsForKeepalive(sid, "subagent-clone", {
+		entries: ["x"],
+		sdkMetaDigest: aged.sdkMetaDigest ?? "",
+		systemHash: aged.systemHash,
+		systemBlocksHash: aged.systemBlocksHash ?? "",
+		model: "fake-model",
+		reasoningEffort: undefined,
+		contextTier: "default",
+	});
+	deepStrictEqual(subagentClone, { ok: false, reason: "subagent" });
+	strictEqual(existsSync(join(sessionsRoot, "subagent-clone")), false);
 
 	writeFileSync(parentEventsPath, validLog);
 	sweepCopilotConversationRecords(new Set());

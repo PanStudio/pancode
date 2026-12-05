@@ -416,6 +416,22 @@ function validReasoningBlocks(rb: unknown, rText: string, opaque: unknown): bool
 	return opaque === undefined || (bs.length === 1 && (bs[0] as { signature?: unknown }).signature === opaque);
 }
 
+function isSubagentEvent(ev: Record<string, unknown>, d: Record<string, unknown> | null): boolean {
+	if (typeof ev.type === "string" && ev.type.startsWith("subagent.")) return true;
+	if ([ev.agentId, d?.agentId, d?.parentToolCallId].some((v) => v !== undefined && v !== null)) return true;
+	if (
+		d?.parentAgentTaskId !== undefined &&
+		d.parentAgentTaskId !== null &&
+		(ev.type !== "user.message" || typeof d.parentAgentTaskId !== "string")
+	)
+		return true;
+	const u = isRecord(d?.usage) ? d.usage : d;
+	const it = u?.interactionType;
+	if (it !== undefined && it !== null && it !== "conversation-agent" && it !== "conversation-user") return true;
+	const init = u?.initiator;
+	return init !== undefined && init !== null && init !== "user" && init !== "agent";
+}
+
 function selectLeafPrefix(
 	events: Array<Record<string, unknown>>,
 	sourceSessionId: string,
@@ -424,7 +440,7 @@ function selectLeafPrefix(
 	if (!expected.entries.length || !expected.sdkMetaDigest) return fail("empty leaf expectation");
 	for (const ev of events) {
 		const d = isRecord(ev.data) ? ev.data : null;
-		if ([ev.agentId, d?.agentId, d?.parentToolCallId, d?.parentAgentTaskId].some(nonEmpty)) return fail("subagent");
+		if (isSubagentEvent(ev, d)) return fail("subagent");
 	}
 	let end = events.length;
 	while (end > 0 && events[end - 1]?.type === "session.shutdown") end -= 1;
