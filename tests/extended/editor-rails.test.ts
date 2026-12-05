@@ -123,7 +123,7 @@ test("overlay rule: a docked overlay carries only its own title and pending stat
 		tui,
 		{
 			renderDockBody: (cells: number, rows: number) => Array.from({ length: Math.min(rows, 3) }, () => " ".repeat(cells)),
-			dockTitle: () => "Session questions",
+			dockTitle: (context) => ((context?.room ?? 80) >= "Session questions".length ? "Session questions" : "Questions"),
 			dockHint: () => "Enter answer · Esc cancel",
 			dockTone: () => undefined,
 			dockAwaitingInput: () => true,
@@ -139,6 +139,7 @@ test("overlay rule: a docked overlay carries only its own title and pending stat
 	for (const width of [16, 33, 40, 44, 80]) {
 		const top = stripTerminalSequences(editor.render(width)[0] ?? "");
 		match(top, / YOLO ━$/u);
+		if (width === 44) match(top, /^━ Questions ━+ ‖ waiting for you · YOLO ━$/u);
 		strictEqual(visibleWidth(top), width);
 	}
 	dockUnmount(tui, waiting);

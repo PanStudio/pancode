@@ -612,23 +612,14 @@ export class PancodeEditor extends Editor {
 		const cells = (units: readonly RuleUnit[]): number =>
 			units.reduce((sum, unit, index) => sum + visibleWidth(unit.text) + (index === 0 ? 0 : 3), 0);
 		const chrome = (units: readonly RuleUnit[]): number => (units.length > 0 ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE);
-		const whole = title.plain(Math.max(1, width - OVERLAY_RULE_BARE));
 		let fitted: { title: string; units: readonly RuleUnit[] } | null = null;
 		for (const units of choices) {
-			if (visibleWidth(whole) + cells(units) + chrome(units) <= width) {
-				fitted = { title: whole, units };
+			const room = width - cells(units) - chrome(units);
+			if (room <= 0) continue;
+			const label = title.plain(room);
+			if (visibleWidth(label) <= room) {
+				fitted = { title: label, units };
 				break;
-			}
-		}
-		// The title may shorten, but the mode must still be legible without color.
-		if (fitted === null) {
-			for (const units of choices) {
-				const room = width - cells(units) - chrome(units);
-				const shorter = room > 0 ? title.plain(room) : "";
-				if (room > 0 && visibleWidth(shorter) <= room) {
-					fitted = { title: shorter, units };
-					break;
-				}
 			}
 		}
 		const room = width - cells(required) - chrome(required);
