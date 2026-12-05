@@ -150,6 +150,7 @@ describe("evidence tool", () => {
 			axes: Object.fromEntries(TRUST_STATUS_AXES.map((axis) => [axis, run.trust[axis].state])),
 			quality: { verdict: "unmeasured", failedValidationCount: 0 },
 		});
+		deepStrictEqual(Object.keys(detail.axes), [...TRUST_STATUS_AXES]);
 		ok(inspected.findings.some((finding) => finding.tag === "proxy-validation"));
 		// bt-20 P-A: `evidence inspect --json` keeps the snapshot fields and adds the record the text form prints.
 		deepStrictEqual(JSON.parse(JSON.stringify(record)), inspected);
