@@ -30,7 +30,11 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { after, describe, it } from "node:test";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
-import { claudeMcpForm, generateClaudeMcpFiles, renderHubMarketplace } from "../../scripts/generate-hub-marketplace.js";
+import {
+	claudeMcpForm,
+	generateClaudeMcpFiles,
+	renderHubMarketplace,
+} from "../../scripts/hub/generate-hub-marketplace.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 describe("the portable inclusion rule", () => {

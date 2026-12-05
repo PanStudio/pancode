@@ -25,7 +25,7 @@ import {
 /**
  * The v1 recipe frontmatter schema, split into the keys every recipe must
  * declare and the keys it may. `audience` is required only of a shipped recipe;
- * any other recipe takes `custom` from where it lives. Exported because `scripts/check-release.mjs`
+ * any other recipe takes `custom` from where it lives. Exported because `scripts/release/check-release.mjs`
  * enforces the same schema against the built recipes in the tarball and used to
  * carry its own copy of the list, which drifted the moment `product` was added.
  * A contract test holds the gate against these two arrays.

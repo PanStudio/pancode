@@ -283,7 +283,7 @@ and [dispatch.ts](../../src/tools/dispatch.ts) owns a separate cached dynamic im
 
 ## Boundary invariants
 
-`pnpm run lint` runs `biome check --error-on-warnings .` and then [check-hygiene.ts](https://github.com/PanStudio/pancode/blob/main/scripts/check-hygiene.ts), which runs the boundary checker ([check-boundaries.ts](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/check-boundaries.ts)) against `src/` on a worker thread. Contract tests under `tests/contracts/` run it against synthetic fixtures that pin each rule's wording. Treat these checks as executable specifications. The checker reads import and export specifiers, dynamic `import("...")` calls, and `/// <reference>` directives in every `.ts`, `.tsx`, and `.mts` file under `src/`. Beyond `src/`, it scans `packages/` and `apps/` for the workspace package rules 19 to 21, and the graphical application's `client/` and `server/` for the telemetry rules 10 and 11. It does not scan `tests/` or `scripts/`.
+`pnpm run lint` runs `biome check --error-on-warnings .` and then [check-hygiene.ts](https://github.com/PanStudio/pancode/blob/main/scripts/ci/check-hygiene.ts), which runs the boundary checker ([check-boundaries.ts](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/check-boundaries.ts)) against `src/` on a worker thread. Contract tests under `tests/contracts/` run it against synthetic fixtures that pin each rule's wording. Treat these checks as executable specifications. The checker reads import and export specifiers, dynamic `import("...")` calls, and `/// <reference>` directives in every `.ts`, `.tsx`, and `.mts` file under `src/`. Beyond `src/`, it scans `packages/` and `apps/` for the workspace package rules 19 to 21, and the graphical application's `client/` and `server/` for the telemetry rules 10 and 11. It does not scan `tests/` or `scripts/`.
 
 The [Pi library boundary table](pi-boundary.md) lists which helpers PanCode owns
 and what to recheck when upgrading `pi-ai` or `pi-tui`.
@@ -478,4 +478,4 @@ pnpm run test
 pnpm run build
 ```
 
-The source checks validate documentation links, source paths, prose conventions, types and import boundaries. `node --import tsx scripts/check-hygiene.ts` enforces the static hygiene invariants.
+The source checks validate documentation links, source paths, prose conventions, types and import boundaries. `node --import tsx scripts/ci/check-hygiene.ts` enforces the static hygiene invariants.

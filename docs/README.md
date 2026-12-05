@@ -230,7 +230,7 @@ A project's `PANCODE.md` is different: PanCode loads it as workspace
 handbook context, not as packaged documentation. `pancode_docs` does not add it,
 and the npm package does not ship an arbitrary project's handbook.
 
-`scripts/check-hygiene.ts` requires every Markdown file under `docs/` to
+`scripts/ci/check-hygiene.ts` requires every Markdown file under `docs/` to
 appear in that corpus listing. A search returns sections, one per heading, ranked by
 BM25 over headings and bodies with PanCode vocabulary aliases and phrase
 boosts. The index is deterministic and needs no network or embedding service.
@@ -304,5 +304,5 @@ When updating these pages, follow the [contributor guide](../CONTRIBUTING.md) an
   several places.
 - Link every new page from this map. `pancode_docs` indexes any Markdown file under
   `docs/` without registration, and
-  `scripts/check-hygiene.ts` checks relative links, heading anchors, cited
+  `scripts/ci/check-hygiene.ts` checks relative links, heading anchors, cited
   source paths and the corpus listing.

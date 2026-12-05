@@ -32,7 +32,7 @@ const SLICES: ReadonlyArray<() => Promise<unknown>> = [
 /**
  * The merged files the slices and the composition root load, in the order Node would evaluate them, each after the
  * external packages it imports, a package's subpaths before its root. The build writes the list over this marker
- * (scripts/chunk-merge.ts); a source run and a watch build keep the marker and load by slice alone.
+ * (scripts/build/chunk-merge.ts); a source run and a watch build keep the marker and load by slice alone.
  */
 const MERGED = { files: "pancode:stage1-files" };
 

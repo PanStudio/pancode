@@ -416,7 +416,7 @@ interface EnforcementNames {
  * Every name under which the inventory shows a check failing a change: the
  * checks and coded failures check files define, and the lifecycle scripts npm
  * runs unasked. A check file's path is not one: a rule citing
- * `scripts/check-hygiene.ts` may name a check that file no longer defines.
+ * `scripts/ci/check-hygiene.ts` may name a check that file no longer defines.
  */
 export function enforcementNames(input: BootstrapGenerateInput): EnforcementNames {
 	const scripts = new Set(Object.keys(packageScripts(input.cwd)).filter((name) => LIFECYCLE_SCRIPTS.has(name)));

@@ -7,9 +7,9 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { isPackagedPath } from "../../scripts/package-files.js";
-import { shippedAdvisoryFindings } from "../../scripts/release-audit.mjs";
-import { readmeInstallVersion, releaseVersionErrors } from "../../scripts/release-version-policy.mjs";
+import { isPackagedPath } from "../../scripts/build/package-files.js";
+import { shippedAdvisoryFindings } from "../../scripts/release/release-audit.mjs";
+import { readmeInstallVersion, releaseVersionErrors } from "../../scripts/release/release-version-policy.mjs";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { incompleteInstallationAcpAdvice } from "../../src/core/incomplete-installation.js";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
@@ -140,8 +140,8 @@ describe("release-boundary", () => {
 			}
 			for (const repoOnly of [
 				"tests/boundaries/check-boundaries.ts",
-				"scripts/check-hygiene.ts",
-				"scripts/install-local.sh",
+				"scripts/ci/check-hygiene.ts",
+				"scripts/maint/install-local.sh",
 				"patches/README.md",
 				"apps/pancode-gui/server/ssh-model.ts",
 				"docs/pi-surface.json",
@@ -159,13 +159,13 @@ describe("release builds and pruned chunks", () => {
 	it("qualifies a release from a clean build while pnpm run build stays incremental", () => {
 		const pkg = JSON.parse(read("package.json"));
 		ok(!pkg.scripts.build.includes("--clean"));
-		match(pkg.scripts["build:release"], /scripts\/build\.ts --clean/u);
+		match(pkg.scripts["build:release"], /scripts\/build\/build\.ts --clean/u);
 		match(read("scripts/release/build.mjs"), /pnpmArgv\(\["run", "build:release"\]\)/u);
 	});
 
 	it("keeps per-build records out of the package and checks dist against build.json", () => {
 		ok(JSON.parse(read("package.json")).files.includes("!dist/builds"));
-		match(read("scripts/check-release.mjs"), /checkBuildInventory\(\);/u);
+		match(read("scripts/release/check-release.mjs"), /checkBuildInventory\(\);/u);
 	});
 
 	it("names the parent's build when a worker cannot load a chunk", () => {
@@ -179,7 +179,7 @@ describe("release-plan", () => {
 	const buildModule = "../../scripts/release/build.mjs";
 	const bundleModule = "../../scripts/release/bundle.mjs";
 	const publishModule = "../../scripts/release/publish.mjs";
-	const gateEnvModule = "../../scripts/gate-env.mjs";
+	const gateEnvModule = "../../scripts/ci/gate-env.mjs";
 
 	describe("release decisions", () => {
 		it("publishes a stable version to latest, an rc to beta, and a development version nowhere", async () => {

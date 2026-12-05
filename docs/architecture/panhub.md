@@ -44,9 +44,9 @@ The bundled index is trusted because it ships inside the published npm package. 
 
 ### Keys
 
-- **The root key.** Its private half is held offline by the maintainer. Its public half is compiled into PanCode as a base64 raw Ed25519 key in `HUB_ROOT_PUBLIC_KEYS`. The root signs only key certificates, issued with `node scripts/hub-root.mjs certify`.
+- **The root key.** Its private half is held offline by the maintainer. Its public half is compiled into PanCode as a base64 raw Ed25519 key in `HUB_ROOT_PUBLIC_KEYS`. The root signs only key certificates, issued with `node scripts/hub/hub-root.mjs certify`.
 - **CI signing keys.** A key certificate names the keys allowed to sign the index. The CI key exists only as the `HUB_SIGNING_KEY` secret of the protected `hub-signing` GitHub environment, which requires the owner as reviewer, admits only `v[0-9][0-9][0-9]*` and `main`, and also holds `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` for `pancode-agent`.
-- **The key certificate** is tracked at `hub/keys/signing.json` and checked with `node scripts/hub-root.mjs verify --certificate hub/keys/signing.json`.
+- **The key certificate** is tracked at `hub/keys/signing.json` and checked with `node scripts/hub/hub-root.mjs verify --certificate hub/keys/signing.json`.
 
 A key id is the first 16 hex characters of the SHA-256 of the raw 32-byte public key.
 
@@ -69,7 +69,7 @@ A signature covers the bytes `payloadType`, a newline, then the decoded payload.
 
 ### Publication
 
-The `hub index` workflow ([hub-index.yml](https://github.com/PanStudio/pancode/blob/main/.github/workflows/hub-index.yml)) runs on a push to `main` or a version branch that changes `hub/` outside Markdown, once the repository variable `HUB_SIGNING` is `on`. It treats the checked-out tree as data across two jobs: `check` installs dependencies with no secrets and runs `pnpm hub:check`; `publish` runs in the protected `hub-signing` environment with no dependency install, signs `hub/index.yaml` with `node scripts/hub-sign.mjs sign` (sequence from the run number, expiry 30 days, commit from the push), verifies the result against `hub/keys/signing.json` and the compiled root keys, and commits the three files under `/hub-index/` on `gh-pages` in one commit (pushed with the `pancode-agent` GitHub App token so GitHub Pages rebuilds `https://pancode.dev/hub-index/`):
+The `hub index` workflow ([hub-index.yml](https://github.com/PanStudio/pancode/blob/main/.github/workflows/hub-index.yml)) runs on a push to `main` or a version branch that changes `hub/` outside Markdown, once the repository variable `HUB_SIGNING` is `on`. It treats the checked-out tree as data across two jobs: `check` installs dependencies with no secrets and runs `pnpm hub:check`; `publish` runs in the protected `hub-signing` environment with no dependency install, signs `hub/index.yaml` with `node scripts/hub/hub-sign.mjs sign` (sequence from the run number, expiry 30 days, commit from the push), verifies the result against `hub/keys/signing.json` and the compiled root keys, and commits the three files under `/hub-index/` on `gh-pages` in one commit (pushed with the `pancode-agent` GitHub App token so GitHub Pages rebuilds `https://pancode.dev/hub-index/`):
 
 | File | Content |
 | --- | --- |
@@ -113,9 +113,9 @@ Revocation is stronger than takedown: a takedown removes a listing and leaves in
 
 | Script | What it does |
 | --- | --- |
-| `pnpm hub:pin` ([pin-hub.ts](https://github.com/PanStudio/pancode/blob/main/scripts/pin-hub.ts)) | Validates every pack under `hub/packs/<kind>/` and the authoring templates; computes full-tree pins and refuses changed bytes under a version the last `v*` tag already shipped and a pack directory with no file under it; refreshes skill evidence (`hub/packs/skills/registry.yaml`); fetches each community row's exact commit and regenerates its row, keeping the committed row and failing when a fetch fails; writes `hub/index.yaml` with the `revoked` list; regenerates `.claude-plugin/marketplace.json`. |
+| `pnpm hub:pin` ([pin-hub.ts](https://github.com/PanStudio/pancode/blob/main/scripts/hub/pin-hub.ts)) | Validates every pack under `hub/packs/<kind>/` and the authoring templates; computes full-tree pins and refuses changed bytes under a version the last `v*` tag already shipped and a pack directory with no file under it; refreshes skill evidence (`hub/packs/skills/registry.yaml`); fetches each community row's exact commit and regenerates its row, keeping the committed row and failing when a fetch fails; writes `hub/index.yaml` with the `revoked` list; regenerates `.claude-plugin/marketplace.json`. |
 | `pnpm hub:check` | The same stages as checks, without fetching; fails on any stale pin. Part of `pnpm lint` and the first step of publication. |
-| `pnpm hub:review` ([hub-review.ts](https://github.com/PanStudio/pancode/blob/main/scripts/hub-review.ts)) | Run by the hub review workflow on pull requests that touch `hub/community/`, with `--base <ref>` and `--submission` for a fork. A fork may change one row file and nothing else. Each named commit is fetched as untrusted data with hooks off. Schema, path, digest, licence and launcher-pin failures fail the review; growth of an extension envelope and hits from the body scan are reported as findings for the maintainer. |
+| `pnpm hub:review` ([hub-review.ts](https://github.com/PanStudio/pancode/blob/main/scripts/hub/hub-review.ts)) | Run by the hub review workflow on pull requests that touch `hub/community/`, with `--base <ref>` and `--submission` for a fork. A fork may change one row file and nothing else. Each named commit is fetched as untrusted data with hooks off. Schema, path, digest, licence and launcher-pin failures fail the review; growth of an extension envelope and hits from the body scan are reported as findings for the maintainer. |
 
 The review checks that every `uvx` or `npx` launch in a pack's `mcp.json` pins an exact version (`pkg==x.y.z`, `--from pkg==x.y.z` or `pkg@x.y.z`). The pin fixes the launcher's input, not the bytes the package registry later serves.
 

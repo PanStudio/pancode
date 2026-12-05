@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { stripLicenseHeader } from "../../scripts/license-headers.mjs";
+import { stripLicenseHeader } from "../../scripts/maint/license-headers.mjs";
 import { REPORT_BUNDLE_ENVELOPE_SCHEMA } from "../../src/domains/report/bundle.js";
 import { closedSchemaErrors, shareProjectionErrors } from "../../src/domains/telemetry/share-soundness.js";
 import { LAYER_EXEMPTIONS } from "./layer-exemptions.js";

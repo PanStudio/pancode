@@ -68,7 +68,7 @@ export function lintFormatScopeArgv(check: Pick<ResolvedCheck, "argv" | "cwd" | 
 /**
  * A package script's `&&`-joined commands as token lists when its first command
  * runs a known linter or formatter, else null. `biome check . && node --import
- * tsx scripts/check-hygiene.ts` yields the Biome run and the hygiene check.
+ * tsx scripts/ci/check-hygiene.ts` yields the Biome run and the hygiene check.
  */
 function lintScriptSegments(cwd: string, name: string): string[][] | null {
 	let script: unknown;

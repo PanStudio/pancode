@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// Generated from packages/sdk/src/testing/registration.ts by scripts/build-runtime-registration.ts,
+// Generated from packages/sdk/src/testing/registration.ts by scripts/build/build-runtime-registration.ts,
 // which pnpm run build runs. Do not edit; change the source and rebuild.
 const MAX_ACTIONS = 64;
 const MAX_INTERVIEWS = 16;

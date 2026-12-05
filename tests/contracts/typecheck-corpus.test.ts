@@ -16,7 +16,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const corpus = join(root, "tests/fixtures/typecheck-corpus");
 const expectedPath = join(corpus, "expected.txt");
 const projects = ["node", "tsx", "declaration"];
-const wrapper = join(root, "scripts/typecheck.mjs");
+const wrapper = join(root, "scripts/ci/typecheck.mjs");
 
 interface Toolchain {
 	resolveTsc(): string;

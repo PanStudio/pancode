@@ -17,8 +17,8 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineConfig } from "tsup";
-import { artifactBytes, buildVerbose, reportBuildStage } from "./scripts/build-output.js";
-import { chunkMergePlugin } from "./scripts/chunk-merge.js";
+import { artifactBytes, buildVerbose, reportBuildStage } from "./scripts/build/build-output.js";
+import { chunkMergePlugin } from "./scripts/build/chunk-merge.js";
 import {
 	FETCHED_GRAMMAR_PACKAGE,
 	FETCHED_GRAMMARS,
@@ -291,7 +291,7 @@ export default defineConfig({
 	metafile: true,
 	// A rebuild keeps the hashed chunks of the previous build so a running
 	// process can still load the ones it has not imported yet; onSuccess prunes
-	// every chunk no live process needs. `scripts/build.ts --clean` restores a
+	// every chunk no live process needs. `scripts/build/build.ts --clean` restores a
 	// full clean.
 	clean: false,
 	// The `pancode/sdk/<subpath>` types ship as self-contained bundled

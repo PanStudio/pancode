@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { pnpmArgv } from "../../../scripts/pnpm.mjs";
+import { pnpmArgv } from "../../../scripts/ci/pnpm.mjs";
 import { fontFiles } from "../../../site/tokens.mjs";
 
 const file = (path) => new URL(path, import.meta.url);

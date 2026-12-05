@@ -27,7 +27,7 @@ import {
 	scoreHandbook,
 	scoreReplay,
 	unsafeEnvironment,
-} from "../../scripts/handbook-bench.mjs";
+} from "../../scripts/evals/handbook-bench.mjs";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { codemapPath, codewikiNeedsBackfill, readCodewiki } from "../../src/domains/context/codewiki/artifact.js";
 import { executeCodewikiBuildOutcome } from "../../src/domains/context/codewiki/build-operation.js";
@@ -650,7 +650,7 @@ describe("handbook discovery", () => {
 });
 
 describe("packed source directory", () => {
-	/** A pack in the layout scripts/build-source-pack.ts writes: magic, u32 LE index length, JSON index, brotli members. */
+	/** A pack in the layout scripts/build/build-source-pack.ts writes: magic, u32 LE index length, JSON index, brotli members. */
 	function writePack(file: string, members: Record<string, string>): void {
 		const blobs: Buffer[] = [];
 		const files: Array<{ path: string; offset: number; length: number; size: number }> = [];

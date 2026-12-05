@@ -1176,7 +1176,7 @@ one such command with no shell operators, quotes or globs (`biome check .` quali
 script of `&&`-joined commands also qualifies when its first command is such a linter or
 formatter and no command has shell operators, quotes or globs: only that first command is
 scoped to the task's files, and each later command (for example
-`node --import tsx scripts/check-hygiene.ts`) runs as its own whole-repo check named
+`node --import tsx scripts/ci/check-hygiene.ts`) runs as its own whole-repo check named
 `<check>: <command>`, compared with the base like any whole-repo check. The declared id is
 not consulted. The changed files are the
 task worktree's diff against its base plus untracked files, deleted files excluded, limited to

@@ -60,7 +60,7 @@ Tests live in `tests/contracts/` (behavior contracts), `tests/extended/` (slower
    ```
 4. Before requesting review, run `pnpm run typecheck`, `pnpm run lint`, focused `pnpm run test:file` runs for the behavior you changed, and `pnpm run test`. `pnpm run ci` is the whole gate CI runs; it is slow and not a routine check.
 
-Every source file opens with two SPDX lines naming its license (`LicenseRef-PanCode-1.0`, or `Apache-2.0` under `packages/sdk/`) and the copyright holder. For a new file, run `node scripts/license-headers.mjs --write`; `pnpm run lint` fails on a file without them.
+Every source file opens with two SPDX lines naming its license (`LicenseRef-PanCode-1.0`, or `Apache-2.0` under `packages/sdk/`) and the copyright holder. For a new file, run `node scripts/maint/license-headers.mjs --write`; `pnpm run lint` fails on a file without them.
 
 Contributions are accepted under the [Contributor License Agreement](CLA.md): you keep your copyright and grant the maintainer the rights to ship your work under the PanCode License 1.0 and its commercial license, and changes to `packages/sdk/` are also licensed under the Apache License 2.0. Once the `license/cla` check is enabled, your first pull request asks you to sign through it, and it must pass before a pull request is merged.
 
@@ -102,7 +102,7 @@ Contributions are accepted under the [Contributor License Agreement](CLA.md): yo
 
 1. The change is judged by `tsc`'s diagnostics.
 2. Reduce the difference to a minimal case and file it at [oxc-project/tsrs](https://github.com/oxc-project/tsrs/issues). The project takes issues, not pull requests.
-3. If only `--fast` differs, drop `--fast` in `scripts/typecheck.mjs`. Otherwise set `typecheck` back to `tsc -p tsconfig.tests.json`, which leaves the `--fast` speed behind but changes nothing else.
+3. If only `--fast` differs, drop `--fast` in `scripts/ci/typecheck.mjs`. Otherwise set `typecheck` back to `tsc -p tsconfig.tests.json`, which leaves the `--fast` speed behind but changes nothing else.
 4. Add the case to the corpus in the commit that moves to a tsrs release that fixes it.
 
 ## GUI development

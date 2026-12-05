@@ -17,7 +17,7 @@ import { sha256Hex } from "./hash.js";
 import { resolvePackageRoot } from "./package-root.js";
 
 const ASSET_VERSION = 1;
-/** Package-relative path of the asset `scripts/build-preparsed-yaml.ts` writes. */
+/** Package-relative path of the asset `scripts/build/build-preparsed-yaml.ts` writes. */
 export const PREPARSED_YAML_ASSET = "dist/assets/preparsed-yaml.json";
 
 let table: ReadonlyMap<string, string> | null | undefined;

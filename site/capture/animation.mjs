@@ -249,7 +249,7 @@ if (alts.misses.length) {
 	const at = manifest.assets.findIndex((asset) => asset.id === item.id);
 	if (at < 0) manifest.assets.push(item);
 	else manifest.assets[at] = item;
-	// The layout matches scripts/media-assets.py (json.dumps with a tab indent), the manifest's generator.
+	// The layout matches scripts/maint/media-assets.py (json.dumps with a tab indent), the manifest's generator.
 	writeFileSync(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`);
 	console.log(`${scenario.id}: published to site/assets, content/captures.json and ${gifPath}`);
 }

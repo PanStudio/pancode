@@ -30,8 +30,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
-import { DEV_VERSION } from "../release-version-policy.mjs";
 import { hostTarget } from "./bundle.mjs";
+import { DEV_VERSION } from "./release-version-policy.mjs";
 
 const windows = process.platform === "win32";
 const macos = process.platform === "darwin";

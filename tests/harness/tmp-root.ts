@@ -37,14 +37,14 @@ import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread } from "node:worker_threads";
-import { pinGateEnv } from "../../scripts/gate-env.mjs";
+import { pinGateEnv } from "../../scripts/ci/gate-env.mjs";
 
 const ROOT_ENV = "PANCODE_TEST_TMP_ROOT";
 
 // One time zone and one locale for every test process, here and in CI. A fixture dated midnight UTC rendered
 // "Jan 1" on the runners and "Dec 31" in America/Chicago, so the suite passed locally and failed both CI legs.
 // Assigning TZ takes effect in this process at once. The default locale is fixed at process start, so the
-// launchers in scripts/ set it in the environment they spawn (see scripts/gate-env.mjs).
+// launchers in scripts/ set it in the environment they spawn (see scripts/ci/gate-env.mjs).
 pinGateEnv(process.env);
 // src/ imports the workspace packages (@pancode/sdk, @pancode/store, ...) through the root tsconfig
 // `paths`, and tsx finds a tsconfig from the cwd. A test that runs src/ under tsx from a scratch cwd
@@ -318,7 +318,7 @@ function confinedPath(value: string, realRunRoot: string): string | null {
  * The four per-role `PANCODE_*_DIR` variables beat `PANCODE_HOME`, so a
  * shell that exported only `PANCODE_STATE_DIR` used to skip the home
  * override below and send every state write through that variable into a real
- * home. A runner is never handed a home on purpose (scripts/ci-tests.mjs and
+ * home. A runner is never handed a home on purpose (scripts/ci/ci-tests.mjs and
  * the package.json test scripts pass none), and operators routinely export a
  * test or live home in the same shell, so refusing would stop every such shell
  * from running tests. The values are overridden instead, with one notice.

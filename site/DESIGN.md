@@ -247,6 +247,6 @@ Run the browser check for layout, keyboard, touch, both themes, and reduced moti
 
 ## Regenerating and adopting the identity
 
-After a palette or artwork change: `node site/tokens.mjs`, `node site/render-brand.mjs`, `python3 site/image-variants.py`, `node site/render-cards.mjs`, then `python3 scripts/media-assets.py --sync`. `site/assets/brand/provenance.json` records the rendered mark's hash and dimensions.
+After a palette or artwork change: `node site/tokens.mjs`, `node site/render-brand.mjs`, `python3 site/image-variants.py`, `node site/render-cards.mjs`, then `python3 scripts/maint/media-assets.py --sync`. `site/assets/brand/provenance.json` records the rendered mark's hash and dimensions.
 
 Other PanCode surfaces adopt the mark, the tokens, the fonts and their licenses through `node site/export-brand.mjs --out <directory>`, which exports no site layout CSS. The desktop app projects that kit with its own sync scripts.

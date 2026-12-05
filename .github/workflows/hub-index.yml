@@ -4,7 +4,7 @@ name: hub index
 # or main. `check` installs dependencies and runs hub:check with no secrets; `publish` runs in the protected
 # hub-signing environment (owner required reviewer, v[0-9][0-9][0-9]* and main branch policy) with no dependency
 # install, signing and verifying with bare Node before minting the pancode-agent App token to push gh-pages.
-# The checked-out tree is data: this workflow runs hub:check and scripts/hub-sign.mjs, never a script from hub/.
+# The checked-out tree is data: this workflow runs hub:check and scripts/hub/hub-sign.mjs, never a script from hub/.
 on:
   push:
     branches: ['v[0-9][0-9][0-9]*', main]
@@ -74,7 +74,7 @@ jobs:
           chmod 600 "$RUNNER_TEMP/hub-signing.key.pem"
       - name: Sign the index
         run: >-
-          node scripts/hub-sign.mjs sign
+          node scripts/hub/hub-sign.mjs sign
           --key-file "$RUNNER_TEMP/hub-signing.key.pem"
           --index hub/index.yaml
           --commit "$GITHUB_SHA"
@@ -87,7 +87,7 @@ jobs:
       # Against the tracked certificate and the root keys compiled into PanCode, through the verification PanCode runs.
       - name: Verify the signed index
         run: >-
-          node scripts/hub-sign.mjs verify
+          node scripts/hub/hub-sign.mjs verify
           --envelope "$RUNNER_TEMP/hub-index/index.envelope.json"
           --index hub/index.yaml
           --certificate hub/keys/signing.json

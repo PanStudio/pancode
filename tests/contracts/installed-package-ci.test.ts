@@ -64,7 +64,7 @@ test("the pipeline builds the release once and every later job consumes that art
 		ok(
 			job.steps.some(
 				(step) =>
-					step.run?.includes("scripts/ci.mjs test") &&
+					step.run?.includes("scripts/ci/ci.mjs test") &&
 					step.run.includes("--tier package") &&
 					step.run.includes("--packed-install"),
 			),
@@ -85,7 +85,7 @@ test("the pipeline builds the release once and every later job consumes that art
 });
 
 test("the package's license files are the committed bytes and LICENSE is the only one", async () => {
-	const module = "../../scripts/packed-license.mjs";
+	const module = "../../scripts/build/packed-license.mjs";
 	const { packedLicenseProblems } = await import(module);
 	const root = process.cwd();
 	const report = JSON.parse(
@@ -133,7 +133,7 @@ test("the package's license files are the committed bytes and LICENSE is the onl
 });
 
 test("check-packed-install passes extensions init flags accepted by the authoring CLI", async () => {
-	const script = readFileSync("scripts/check-packed-install.mjs", "utf8");
+	const script = readFileSync("scripts/ci/check-packed-install.mjs", "utf8");
 	const match = /run\(bin\("pancode"\),\s*\[([^\]]*"extensions",\s*"init"[^\]]*)\]/u.exec(script);
 	ok(match?.[1], "check-packed-install.mjs must invoke pancode extensions init");
 	const scratch = mkdtempSync(join(tmpdir(), "pancode-check-packed-init-"));

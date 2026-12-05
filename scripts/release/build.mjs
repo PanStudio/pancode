@@ -28,8 +28,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { egressSetupPinProblems, egressSetupPins } from "../build-egress-setup.mjs";
-import { pnpmArgv } from "../pnpm.mjs";
+import { egressSetupPinProblems, egressSetupPins } from "../build/build-egress-setup.mjs";
+import { pnpmArgv } from "../ci/pnpm.mjs";
 import { buildBundles, hostTarget, runtime, TARGETS } from "./bundle.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -131,7 +131,7 @@ function packAndCheckNpm({ out, assets }) {
 	const tarball = join(assets, report.filename);
 	const reportPath = join(out, "pack-report.json");
 	writeFileSync(reportPath, JSON.stringify(report));
-	run(process.execPath, ["scripts/check-release.mjs", "--tarball", tarball, "--report", reportPath]);
+	run(process.execPath, ["scripts/release/check-release.mjs", "--tarball", tarball, "--report", reportPath]);
 	rmSync(reportPath);
 	// Build metadata the Stage 0 budget test reads; it describes the tarball's chunks and is not published.
 	writeFileSync(join(out, "metafile-esm.json"), readFileSync(join(root, "dist", "metafile-esm.json")));

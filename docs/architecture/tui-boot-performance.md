@@ -33,7 +33,7 @@ Loading the skill catalog parses each `SKILL.md` file's YAML frontmatter, which 
 
 ### Preparsed package YAML
 
-The YAML the package ships is parsed once at build time: prompt fragment frontmatter, the damage-control rules, the packaged model profiles, the bundled hub index (`hub/index.yaml`, which also backs the hub revocation list) and the builtin playbooks' frontmatter. `scripts/build-preparsed-yaml.ts` runs those loaders and writes what they parsed to `dist/assets/preparsed-yaml.json`, keyed by the SHA-256 of each exact text ([packaged-yaml.ts](../../src/core/packaged-yaml.ts)). At runtime a loader hands its text to that table, so a CLI start or a worker start skips the YAML parser for package-owned bytes. A digest match returns the recorded value; an edited source, a missing asset or a source checkout that never built one parses the YAML at runtime. Operator and project overlays always parse at runtime.
+The YAML the package ships is parsed once at build time: prompt fragment frontmatter, the damage-control rules, the packaged model profiles, the bundled hub index (`hub/index.yaml`, which also backs the hub revocation list) and the builtin playbooks' frontmatter. `scripts/build/build-preparsed-yaml.ts` runs those loaders and writes what they parsed to `dist/assets/preparsed-yaml.json`, keyed by the SHA-256 of each exact text ([packaged-yaml.ts](../../src/core/packaged-yaml.ts)). At runtime a loader hands its text to that table, so a CLI start or a worker start skips the YAML parser for package-owned bytes. A digest match returns the recorded value; an edited source, a missing asset or a source checkout that never built one parses the YAML at runtime. Operator and project overlays always parse at runtime.
 
 ### Compile cache
 

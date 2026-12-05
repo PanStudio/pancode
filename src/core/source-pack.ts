@@ -13,7 +13,7 @@ import { relativePathEscapes } from "./path-containment.js";
  * the tarball paying an entry per file. A checkout never has this file in its
  * source tree and always reads the real files.
  *
- * Layout (written by scripts/build-source-pack.ts): the 8-byte magic, a u32 LE
+ * Layout (written by scripts/build/build-source-pack.ts): the 8-byte magic, a u32 LE
  * index length, the UTF-8 JSON index, then each member as its own brotli
  * stream. One member decompresses alone, so a
  * read inflates one file and never the corpus.

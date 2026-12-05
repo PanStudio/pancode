@@ -44,7 +44,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Typecheck, lint, GUI check and hub check
-        run: node scripts/ci.mjs check
+        run: node scripts/ci/ci.mjs check
 
   build-npm:
     name: build npm
@@ -104,13 +104,13 @@ jobs:
         with:
           name: npm-tarball
           path: ${{ runner.temp }}/npm-tarball
-      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci-tools.mjs, never from apt.
+      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci/ci-tools.mjs, never from apt.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/pancode-search-tools
-          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-tools.mjs') }}
+          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/ci-tools.mjs') }}
       - name: Verify package smoke and packed npm install on Node 22
-        run: node scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier package --packed-install
+        run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier package --packed-install
 
   ci-24:
     name: ci (24)
@@ -143,13 +143,13 @@ jobs:
         with:
           name: npm-tarball
           path: ${{ runner.temp }}/npm-tarball
-      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci-tools.mjs, never from apt.
+      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci/ci-tools.mjs, never from apt.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/pancode-search-tools
-          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-tools.mjs') }}
+          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/ci-tools.mjs') }}
       - name: Verify package smoke and packed npm install on Node 24
-        run: node scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier package --packed-install
+        run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier package --packed-install
 
   test:
     name: test
@@ -173,11 +173,11 @@ jobs:
         with:
           name: npm-tarball
           path: ${{ runner.temp }}/npm-tarball
-      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci-tools.mjs, never from apt.
+      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci/ci-tools.mjs, never from apt.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/pancode-search-tools
-          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-tools.mjs') }}
+          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/ci-tools.mjs') }}
       # The state-file-lock pid-namespace contracts skip unless `unshare -Urpf` works; Ubuntu 24.04 blocks it through
       # AppArmor. Each key is set only where the kernel has it, and the probe fails this step instead of a silent skip.
       - name: Allow unprivileged user namespaces
@@ -189,9 +189,9 @@ jobs:
           unshare -Urpf --kill-child --mount-proc true
       # A release publishes only from a push run whose core and GUI tiers passed against the tarball it ships.
       - name: Run the core tier against the built tarball
-        run: node scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier core
+        run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier core
       - name: Run the GUI tier against the built tarball
-        run: node scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier gui
+        run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier gui
 
   build:
     name: build
@@ -216,15 +216,15 @@ jobs:
           name: npm-tarball
           path: ${{ runner.temp }}/npm-tarball
       # The committed native binaries rebuild byte for byte with the pinned zig. Its archive is pinned by SHA-256 in
-      # scripts/pinned-zig.mjs and checked on every use.
+      # scripts/build/pinned-zig.mjs and checked on every use.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/pancode-zig-cache
-          key: zig-${{ hashFiles('scripts/pinned-zig.mjs') }}
+          key: zig-${{ hashFiles('scripts/build/pinned-zig.mjs') }}
       - name: Rebuild the native binaries and compare them with their pins
         run: |
-          node scripts/build-egress-setup.mjs --check
-          node scripts/build-windows-launcher.mjs --check
+          node scripts/build/build-egress-setup.mjs --check
+          node scripts/build/build-windows-launcher.mjs --check
       # The Node archives are pinned by SHA-256 in scripts/release/node-runtime.json and checked on every use.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:

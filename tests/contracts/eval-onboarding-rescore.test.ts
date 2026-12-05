@@ -57,10 +57,14 @@ describe("eval-onboarding --rescore restores truncated ACP results from the ledg
 		const ledger = [call, result("first"), call, result("second")].map((entry) => JSON.stringify(entry));
 		writeFileSync(join(session, "current.jsonl"), `${ledger.join("\n")}\n`);
 
-		execFileSync(process.execPath, ["--import", "tsx", join(ROOT, "scripts", "eval-onboarding.ts"), "--rescore", dir], {
-			cwd: ROOT,
-			stdio: "pipe",
-		});
+		execFileSync(
+			process.execPath,
+			["--import", "tsx", join(ROOT, "scripts", "evals", "eval-onboarding.ts"), "--rescore", dir],
+			{
+				cwd: ROOT,
+				stdio: "pipe",
+			},
+		);
 
 		const rescored = JSON.parse(readFileSync(join(run, "record.json"), "utf8")) as {
 			tools: Array<{ settled: { truncated?: true; details: { runs?: Array<{ marker: string }> } } }>;

@@ -1006,6 +1006,6 @@ function syncManifest(entry) {
 		changed = true;
 	}
 	if (!changed) return;
-	// The layout matches scripts/media-assets.py (json.dumps with a tab indent), the manifest's generator.
+	// The layout matches scripts/maint/media-assets.py (json.dumps with a tab indent), the manifest's generator.
 	writeFileSync(path, `${JSON.stringify(manifest, null, "\t")}\n`);
 }

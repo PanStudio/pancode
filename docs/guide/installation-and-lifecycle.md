@@ -555,7 +555,7 @@ hash -r
 pancode --version
 ```
 
-[install-local.sh](https://github.com/PanStudio/pancode/blob/main/scripts/install-local.sh) is idempotent and auditable. Its flags are `--skip-deps`, `--no-build`, `--dry-run`, `--force` (`-f`) and `--help` (`-h`); an unknown option exits 1. It:
+[install-local.sh](https://github.com/PanStudio/pancode/blob/main/scripts/maint/install-local.sh) is idempotent and auditable. Its flags are `--skip-deps`, `--no-build`, `--dry-run`, `--force` (`-f`) and `--help` (`-h`); an unknown option exits 1. It:
 
 - verifies `node` satisfies `package.json` `engines.node`;
 - runs `pnpm install --frozen-lockfile` to sync dependencies with the workspace lockfile unless `--skip-deps` is passed;
@@ -891,7 +891,7 @@ the build that lists them. Each long-lived process records its build in
 running the result equals a clean build. A session that outlives a rebuild
 therefore keeps loading its own features; workers, pane viewers and GUI
 sessions started afterwards run the new build.
-`node --import tsx scripts/build.ts --clean` empties `dist/` first, and `pnpm run build:release`, which release packages are built with, runs it that way; a session still running from that checkout can then miss a feature it has not loaded yet. In PanCode's
+`node --import tsx scripts/build/build.ts --clean` empties `dist/` first, and `pnpm run build:release`, which release packages are built with, runs it that way; a session still running from that checkout can then miss a feature it has not loaded yet. In PanCode's
 own source tree, running from that tree's build, the model is also told once
 that the code it edited is not what runs and to `/restart` before verifying.
 

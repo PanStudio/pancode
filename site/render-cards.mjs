@@ -59,7 +59,7 @@ try {
 } finally {
 	await browser.close();
 }
-const recorded = spawnSync("python3", [join(root, "scripts/media-assets.py"), "--record-hashes"], {
+const recorded = spawnSync("python3", [join(root, "scripts/maint/media-assets.py"), "--record-hashes"], {
 	cwd: root,
 	stdio: "inherit",
 });

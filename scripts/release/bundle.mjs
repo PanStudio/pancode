@@ -32,7 +32,7 @@ import { availableParallelism } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { pnpmArgv } from "../pnpm.mjs";
+import { pnpmArgv } from "../ci/pnpm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 export const runtime = JSON.parse(readFileSync(new URL("node-runtime.json", import.meta.url), "utf8"));

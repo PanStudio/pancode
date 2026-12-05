@@ -8,7 +8,7 @@ import { resolvePackageRoot } from "./package-root.js";
 /**
  * The native Windows launcher ships prebuilt in
  * `assets/windows-launcher/win32-<arch>/launcher.exe`, built reproducibly from
- * `assets/windows-launcher/launcher.c` by `scripts/build-windows-launcher.mjs`,
+ * `assets/windows-launcher/launcher.c` by `scripts/build/build-windows-launcher.mjs`,
  * which records each binary's SHA-256 in `assets/windows-launcher/pins.json`.
  * PanCode installs a copy only when its bytes match the pin. A copy named
  * `<name>.exe` starts what `<name>.launch` beside it names, with the caller's

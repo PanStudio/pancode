@@ -32,6 +32,6 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           FROM_FORK: ${{ github.event.pull_request.head.repo.fork }}
         run: >-
-          node --import tsx scripts/hub-review.ts
+          node --import tsx scripts/hub/hub-review.ts
           --base "origin/$BASE_REF"
           $([ "$FROM_FORK" = "true" ] && echo --submission)

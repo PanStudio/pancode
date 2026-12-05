@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { releaseVersionErrors } from "../release-version-policy.mjs";
+import { releaseVersionErrors } from "./release-version-policy.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const REPOSITORY = "PanStudio/pancode";

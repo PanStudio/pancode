@@ -1,9 +1,11 @@
 # Repository tooling
 
 These tools build the checkout, check source and package contents, maintain
-catalogs, install PanCode, and build, test and publish a release. The installer
-scripts named in `release-manifest.json` also ship in the npm package and in
-every bundle. The release flow itself is described in
+catalogs, install PanCode, and build, test and publish a release. The four
+shipped installer scripts named in `release/release-manifest.json` stay at the
+`scripts/` root (`install.sh`, `install.ps1`, `install.cmd`, `native-install.cjs`);
+checkout-only scripts live under `build/`, `ci/`, `hygiene/`, `hub/`, `evals/`,
+`maint/`, and `release/`. The release flow itself is described in
 [release/README.md](release/README.md).
 
 Keep disposable output in a scratch directory you own outside the checkout, and
@@ -36,7 +38,7 @@ use system `/tmp` or commit run output under `scripts/`.
 | `pnpm run herdr:pin` | Download and hash upstream Herdr's latest release, report whether a wire method PanCode sends is gone, and print the values a pin update needs. Edits nothing. |
 | `pnpm run site:dev` | Build and serve the website at `http://localhost:4321/`, regenerating the public guides from current files and rebuilding on change; it rewrites `site/content/` when a guide changed. See `site/README.md`. |
 | `pnpm run install:local -- --dry-run` | Preview installing this checkout. A real run can build, replace the launcher and run local repair. |
-| `pnpm run ci` | The whole gate on this machine's Node, with the time zone, locale and pinned `rg` and `fd` that CI uses: the checks (`typecheck:compare`, `lint` with the hub pins, `check:gui`) beside a release build, the core, GUI and package test tiers against the built tarball, the npm install check, then the install smoke of this machine's bundle. `node scripts/ci.mjs check` and `node scripts/ci.mjs test <release dir>` run one part. |
+| `pnpm run ci` | The whole gate on this machine's Node, with the time zone, locale and pinned `rg` and `fd` that CI uses: the checks (`typecheck:compare`, `lint` with the hub pins, `check:gui`) beside a release build, the core, GUI and package test tiers against the built tarball, the npm install check, then the install smoke of this machine's bundle. `node scripts/ci/ci.mjs check` and `node scripts/ci/ci.mjs test <release dir>` run one part. |
 | `pnpm run release:build -- --out <dir>` | Build the release directory: the npm tarball, the bundle for this machine (`--targets all` builds every platform), the installers, `SHA256SUMS` and the website. |
 | `pnpm run release:smoke -- <dir>/assets` | Install this machine's bundle in a throwaway home with the release's installer, then run it, upgrade it, roll it back and uninstall it. |
 | `pnpm run eval:onboarding` | Run the onboarding prompts against a live model in isolated homes and score each run. Calls the model. |
@@ -44,81 +46,92 @@ use system `/tmp` or commit run output under `scripts/`.
 
 ## Files
 
-Build:
+`build/` — Build and bundling:
 
-- `build.ts`: `pnpm run build`. Regenerates the runtime registration module, runs tsup for the CLI and worker bundles, then the three asset steps below in order; `--clean` empties `dist/` first and `--watch` rebuilds the bundles on change.
-- `build-runtime-registration.ts`: generates `src/domains/extensions/runtime-registration.mjs` from the SDK's registration rules; lint checks the committed module.
-- `build-plugin-servers.ts`: bundles each first-party plugin's `src/main.ts` into its committed `server.mjs` and `mcp.json`; `hub:pin` runs it and `hub:check` reports a stale file.
-- `build-output.ts`: shared stage timing, size and color output for the build steps.
-- `chunk-merge.ts`: tsup plugin that merges esbuild's split chunks into the few files each boot path loads.
-- `build-source-pack.ts`: packs the TypeScript source PanCode never reads at runtime into `dist/assets/source.pack`.
-- `source-pack-plan.mjs` (+ `.d.mts`): decides which source files ship loose and which go into the source pack.
-- `build-codewiki-asset.ts`: writes the package's own code map, `dist/assets/codemap.json.gz`.
-- `build-preparsed-yaml.ts`: writes `dist/assets/preparsed-yaml.json` so startup skips parsing package-owned YAML.
-- `build-windows-launcher.mjs`: builds and checks the native Windows launchers under `assets/windows-launcher/`.
-- `build-egress-setup.mjs`: builds and checks the native Linux egress setup helpers under `assets/egress-setup/`; `scripts/release/build.mjs` stops on a binary that misses its pin, CI's build job rebuilds them with `--check`, and `check-release.mjs` requires them executable in the tarball.
-- `pinned-zig.mjs`: the zig release both native builds use, pinned by SHA-256 per build host; the archive is kept in `$TMPDIR/pancode-zig-cache` (cached by CI) and checked on every use.
+- `build/build.ts`: `pnpm run build`. Regenerates the runtime registration module, runs tsup for the CLI and worker bundles, then the three asset steps below in order; `--clean` empties `dist/` first and `--watch` rebuilds the bundles on change.
+- `build/build-runtime-registration.ts`: generates `src/domains/extensions/runtime-registration.mjs` from the SDK's registration rules; lint checks the committed module.
+- `build/build-output.ts`: shared stage timing, size and color output for the build steps.
+- `build/chunk-merge.ts`: tsup plugin that merges esbuild's split chunks into the few files each boot path loads.
+- `build/build-source-pack.ts`: packs the TypeScript source PanCode never reads at runtime into `dist/assets/source.pack`.
+- `build/source-pack-plan.mjs` (+ `.d.mts`): decides which source files ship loose and which go into the source pack.
+- `build/build-codewiki-asset.ts`: writes the package's own code map, `dist/assets/codemap.json.gz`.
+- `build/build-preparsed-yaml.ts`: writes `dist/assets/preparsed-yaml.json` so startup skips parsing package-owned YAML.
+- `build/build-windows-launcher.mjs`: builds and checks the native Windows launchers under `assets/windows-launcher/`.
+- `build/build-egress-setup.mjs` (+ `.d.mts`): builds and checks the native Linux egress setup helpers under `assets/egress-setup/`; `scripts/release/build.mjs` stops on a binary that misses its pin, CI's build job rebuilds them with `--check`, and `release/check-release.mjs` requires them executable in the tarball.
+- `build/pinned-zig.mjs`: the zig release both native builds use, pinned by SHA-256 per build host; the archive is kept in `$TMPDIR/pancode-zig-cache` (cached by CI) and checked on every use.
+- `build/package-files.ts`: decides whether a repository path ships, from the `package.json` `files` list.
+- `build/packed-license.mjs`: checks the packed LICENSE and NOTICE against the committed files.
+- `build/third-party-notices.mjs`: writes or checks `THIRD-PARTY-NOTICES.md` for every third-party package the build copies into `dist/`; lint runs the check.
 
-Checks and tests:
+`ci/` and `hygiene/` — Checks, tests, and CI:
 
-- `doctor-dev.mjs`: `pnpm run doctor:dev`.
-- `check.mjs`: `pnpm run check`.
-- `typecheck.mjs`: `pnpm run typecheck`.
-- `typecheck-compare.mjs`: `pnpm run typecheck:compare`.
-- `check-hygiene.ts`: the source, documentation and packaging checks `pnpm run lint` runs after Biome, including `python3 site/sync-docs.py --check` for the website's documentation snapshot.
-- `check-lane.mjs` (+ `.d.mts`): `pnpm run check:lane`.
-- `ci-tests.mjs`: the root, GUI, package and full test selections and their runner.
-- `ci-tools.mjs`: fetches the pinned ripgrep and fd release archives the test tiers use, locally and in CI.
-- `gate-env.mjs` (+ `.d.mts`): pins one time zone and locale for every gate process.
-- `check-dist.mjs`: refuses a `dist/` built from another commit before `test:full`.
-- `check-economy-rates.ts`: `pnpm run economy:check`.
-- `check-packed-install.mjs`: `pnpm run check:packed-install`.
-- `pnpm.mjs` (+ `.d.mts`): starts pnpm from scripts, falling back to `corepack pnpm` when no `pnpm` command is on `PATH`.
-- `package-files.ts`: decides whether a repository path ships, from the `package.json` `files` list.
-- `license-headers.mjs` (+ `.d.mts`): inserts or checks the two SPDX lines on every tracked source file in scope; lint runs the check.
-- `third-party-notices.mjs`: writes or checks `THIRD-PARTY-NOTICES.md` for every third-party package the build copies into `dist/`; lint runs the check.
-- `git-guard.mjs`: the git hooks `pnpm run hooks:install` installs.
-- `bench-tui.ts`: provider-free terminal UI render benchmarks (see `docs/architecture/tui-design.md`).
-- `handbook-bench.mjs` (+ `.d.mts`): scores a handbook by what it does for the agents that read it.
-- `eval-onboarding.ts`: `pnpm run eval:onboarding`.
-- `prompt-eval/`: `pnpm run eval:prompts`; see its README.
+- `ci/check.mjs`: `pnpm run check`.
+- `ci/typecheck.mjs`: `pnpm run typecheck`.
+- `ci/typecheck-compare.mjs`: `pnpm run typecheck:compare`.
+- `ci/check-hygiene.ts`: thin entrypoint `pnpm run lint` runs after Biome, dispatching the checks in `hygiene/`:
+  - `hygiene/context.ts`: shared repo root, process runner, file scanners, and failure accumulator.
+  - `hygiene/code-contracts.ts`: boundaries, case-portable paths, export hygiene, theme/tier/glyph discipline, recursive mkdir.
+  - `hygiene/docs-and-inventories.ts`: documentation links, settings/env/state-root inventories, README install block, prompts and preconditions.
+  - `hygiene/packaging.ts`: `package.json` allowlist vs `release-manifest.json` and `resolvePackageRoot()` call sites.
+  - `hygiene/repo-and-ci.ts`: CI workflow invariants, hub pin, third-party notices, license headers, runtime registration, site docs snapshot, gitignored references, tracked-ignored paths.
+- `ci/check-lane.mjs` (+ `.d.mts`): `pnpm run check:lane`.
+- `ci/ci.mjs`: `pnpm run ci`, and the `check` and `test` steps `.github/workflows/ci.yml` runs.
+- `ci/ci-tests.mjs`: the root, GUI, package, coverage, local, and full test selections and their runner.
+- `ci/ci-tools.mjs`: fetches the pinned ripgrep and fd release archives the test tiers use, locally and in CI.
+- `ci/gate-env.mjs` (+ `.d.mts`): pins one time zone and locale for every gate process.
+- `ci/check-dist.mjs`: refuses a `dist/` built from another commit before `test:full`.
+- `ci/check-packed-install.mjs`: `pnpm run check:packed-install`.
+- `ci/pnpm.mjs` (+ `.d.mts`): starts pnpm from scripts, falling back to `corepack pnpm` when no `pnpm` command is on `PATH`.
 
-Catalogs and pins:
+`hub/` — Hub catalogs, plugin servers, and signing:
 
-- `pin-hub.ts`: `pnpm run hub:pin` and `hub:check`; builds the plugin servers, runs the skill pin and writes `hub/index.yaml`.
-- `pin-hub-remote.ts`: index rows for first-party and community packs.
-- `pin-skills.ts`: `pnpm run hub:skill:pin` and `hub:skill:check`; writes `hub/packs/skills/registry.yaml`.
-- `generate-hub-marketplace.ts`: writes `.claude-plugin/marketplace.json` from the pinned packs.
-- `hub-review.ts`: `pnpm run hub:review`.
-- `hub-root.mjs`: hub index root key tool, run by the maintainer on an offline machine.
-- `hub-sign.mjs`: hub index signing tool, run by CI with a certified signing key.
-- `acp-schema.ts`, `acp-schema.pin.json`: `pnpm run acp:schema` and the upstream schema pin it reads.
-- `herdr-pin.ts`: `pnpm run herdr:pin`.
-- `pi-surface-diff.ts`: `pnpm run pi:surface-diff` and `pi:surface-snapshot`.
-- `media-assets.py`: synchronizes and verifies tracked media assets (see `assets/README.md`).
+- `hub/build-plugin-servers.ts`: bundles each first-party plugin's `src/main.ts` into its committed minified `server.mjs` and `mcp.json`; `hub:pin` runs it and `hub:check` reports a stale file.
+- `hub/pin-hub.ts`: `pnpm run hub:pin` and `hub:check`; builds the plugin servers, runs the skill pin and writes `hub/index.yaml`.
+- `hub/pin-hub-remote.ts`: index rows for first-party and community packs.
+- `hub/pin-skills.ts`: `pnpm run hub:skill:pin` and `hub:skill:check`; writes `hub/packs/skills/registry.yaml`.
+- `hub/generate-hub-marketplace.ts`: writes `.claude-plugin/marketplace.json` from the pinned packs.
+- `hub/hub-review.ts`: `pnpm run hub:review`.
+- `hub/hub-root.mjs`: hub index root key tool, run by the maintainer on an offline machine.
+- `hub/hub-sign.mjs`: hub index signing tool, run by CI with a certified signing key.
 
-Install:
+`evals/` — Benchmarks and prompt evaluations:
+
+- `evals/bench-tui.ts`: provider-free terminal UI render benchmarks (see `docs/architecture/tui-design.md`).
+- `evals/handbook-bench.mjs` (+ `.d.mts`): scores a handbook by what it does for the agents that read it.
+- `evals/eval-onboarding.ts`: `pnpm run eval:onboarding`.
+- `evals/prompt-eval/`: `pnpm run eval:prompts`; see its README.
+
+`maint/` — Maintenance and local setup:
+
+- `maint/doctor-dev.mjs`: `pnpm run doctor:dev`.
+- `maint/check-economy-rates.ts`: `pnpm run economy:check`.
+- `maint/license-headers.mjs` (+ `.d.mts`): inserts or checks the two SPDX lines on every tracked source file in scope; lint runs the check.
+- `maint/git-guard.mjs`: the git hooks `pnpm run hooks:install` installs.
+- `maint/install-local.sh`: `pnpm run install:local`.
+- `maint/acp-schema.ts`, `maint/acp-schema.pin.json`: `pnpm run acp:schema` and the upstream schema pin it reads.
+- `maint/herdr-pin.ts`: `pnpm run herdr:pin`.
+- `maint/pi-surface-diff.ts`: `pnpm run pi:surface-diff` and `pi:surface-snapshot`.
+- `maint/media-assets.py`: synchronizes and verifies tracked media assets (see `assets/README.md`).
+- `maint/report-credits.mjs`: lists reporters who opted in to credit and regenerates `CHAMPIONS.md`.
+- `maint/report-dataset.ts`: turns consented report bundles into a dataset release.
+
+Shipped installers (root):
 
 - `install.sh`, `install.ps1`, `install.cmd`: the installers for Unix, PowerShell and CMD. They are release assets, the website serves them, and they ship in the package, where `pancode upgrade` runs them.
 - `native-install.cjs`: the installers' step inside the installed package that writes the launcher and install record and switches versions.
-- `install-local.sh`: `pnpm run install:local`.
 
-Release (see [release/README.md](release/README.md)):
+`release/` — Release (see [release/README.md](release/README.md)):
 
-- `ci.mjs`: `pnpm run ci`, and the `check` and `test` steps `.github/workflows/ci.yml` runs.
 - `release/build.mjs`: `pnpm run release:build`. Builds the npm tarball, the bundles, the installers, `SHA256SUMS` and the website into one directory.
 - `release/bundle.mjs`: assembles one bundle per target from the pinned Node.js, the npm tarball and the lockfile's production dependencies.
 - `release/node-runtime.json`, `release/pin-node.mjs`: the Node.js release every bundle carries, with the SHA-256 of its archive per target, and the script that writes that file after checking the Node.js release signature.
 - `release/smoke.mjs`: `pnpm run release:smoke`.
 - `release/publish.mjs`: the `publish` job's step: npm, the GitHub release, `main`, then the website and the channel files.
 - `release/tested-run.mjs`: the `tested run` and `publish` jobs' check: finds the green push run of the commit being released and checks its `release` artifact against `SHA256SUMS` and the commit.
-- `release-version-policy.mjs` (+ `.d.mts`): which package versions and changelog headings a checkout or release accepts.
-- `check-release.mjs`: audits the built `dist/` and the packed tarball's contents.
-- `release-manifest.json`: runtime files the installed package must contain.
-- `release-audit.mjs` (+ `.d.mts`): audits the exact bundled dependency versions for advisories.
-- `packed-license.mjs`: checks the packed LICENSE and NOTICE against the committed files.
-- `report-credits.mjs`: lists reporters who opted in to credit and regenerates `CHAMPIONS.md`.
-- `report-dataset.ts`: turns consented report bundles into a dataset release.
+- `release/release-version-policy.mjs` (+ `.d.mts`): which package versions and changelog headings a checkout or release accepts.
+- `release/check-release.mjs`: audits the built `dist/` and the packed tarball's contents.
+- `release/release-manifest.json`: runtime files the installed package must contain.
+- `release/release-audit.mjs` (+ `.d.mts`): audits the exact bundled dependency versions for advisories.
 
 CI builds the npm tarball once in `build-npm` and assembles the platform bundles
 and website from it in `build`. The required checks `ci (22)` and `ci (24)` run
