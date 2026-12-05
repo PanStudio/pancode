@@ -294,7 +294,7 @@ export function fleetHostSettingsSubmenu(
 											{ value: "cancel", label: "Cancel" },
 											{ value: "remove", label: "Remove the saved host" },
 										],
-										"Remote files remain in place. Profile pins or a standing preference must be cleared first.",
+										"Remote files remain in place. If this host is your standing preference, clear that preference first.",
 										(choice) => {
 											if (choice !== "remove") return back();
 											run(`Removing ${id}`, async () => {
