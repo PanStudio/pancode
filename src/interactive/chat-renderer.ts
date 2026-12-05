@@ -130,7 +130,21 @@ const DELTA_TYPES: ReadonlySet<ChatLoopEvent["type"]> = new Set([
 function isTransparentAssistantWrapper(event: ChatLoopEvent): boolean {
 	if (event.type !== "message_update") return false;
 	const inner = (event as { assistantMessageEvent?: { type?: unknown } }).assistantMessageEvent;
-	return inner?.type === "text_delta" || inner?.type === "thinking_delta";
+	return (
+		inner?.type === "text_start" ||
+		inner?.type === "text_delta" ||
+		inner?.type === "text_end" ||
+		inner?.type === "thinking_start" ||
+		inner?.type === "thinking_delta" ||
+		inner?.type === "thinking_end"
+	);
+}
+
+function isCoalescedDeltaEvent(event: ChatLoopEvent): boolean {
+	if (DELTA_TYPES.has(event.type)) return true;
+	if (event.type !== "message_update") return false;
+	const inner = (event as { assistantMessageEvent?: { type?: unknown } }).assistantMessageEvent;
+	return inner?.type === "toolcall_delta";
 }
 
 export interface CreateCoalescingChatRendererDeps {
@@ -347,7 +361,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			deps.onPanelApplied?.(visibleEventSeq);
 			deps.onQueue?.(visibleEventSeq, "dequeue");
 		}
-		if (DELTA_TYPES.has(event.type)) {
+		if (isCoalescedDeltaEvent(event)) {
 			requestTransactionalRender(true);
 			return;
 		}

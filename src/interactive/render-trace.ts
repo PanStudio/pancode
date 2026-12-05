@@ -379,10 +379,20 @@ function rounded(value: number): number {
 	return Math.round(value * 1_000) / 1_000;
 }
 
+const TRACE_GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function graphemeCount(text: string): number {
-	const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+	let ascii = true;
+	for (let index = 0; index < text.length; index += 1) {
+		const code = text.charCodeAt(index);
+		if (code >= 0x80 || code === 13) {
+			ascii = false;
+			break;
+		}
+	}
+	if (ascii) return text.length;
 	let count = 0;
-	for (const _part of segmenter.segment(text)) count += 1;
+	for (const _part of TRACE_GRAPHEME_SEGMENTER.segment(text)) count += 1;
 	return count;
 }
 

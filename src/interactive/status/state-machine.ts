@@ -488,6 +488,8 @@ function callMarkupOpen(prev: boolean, partialText: string | undefined): boolean
 	// An event without the accumulated text has nothing to read, so what was already open stays open.
 	if (partialText === undefined) return prev;
 	const tail = partialText.slice(-CALL_MARKUP_TAIL_CHARS);
+	// Both opener and closer tags start with `<`; normal prose without one cannot change state.
+	if (!tail.includes("<")) return prev;
 	const open = lastMatchIndex(CALL_MARKUP_OPEN, tail);
 	const close = lastMatchIndex(CALL_MARKUP_CLOSE, tail);
 	if (close > open) return false;
@@ -577,10 +579,20 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 			return refreshMeaningful(prev, ctx);
 		case "message_update": {
 			const streamed = event.assistantMessageEvent;
-			const answered = streamed.type === "toolcall_start" || streamed.type === "toolcall_delta";
+			const answered =
+				streamed.type === "toolcall_start" ||
+				streamed.type === "toolcall_delta" ||
+				streamed.type === "thinking_start" ||
+				streamed.type === "text_start";
 			const current = answered ? leaveRetryOnOutput(prev, ctx) : prev;
 			const next = refreshMeaningful(current, ctx);
 			const base = activePhaseAfterStuck(current);
+			if (streamed.type === "thinking_start") {
+				return transitionToStreamPhase({ ...next, phase: base, preparingToolCall: false }, base, "thinking");
+			}
+			if (streamed.type === "text_start") {
+				return transitionToStreamPhase({ ...next, phase: base, preparingToolCall: false }, base, "writing");
+			}
 			if (
 				(streamed.type === "toolcall_start" || streamed.type === "toolcall_delta") &&
 				CORE_ACTIVE_PHASES.has(base) &&
