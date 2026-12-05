@@ -15,9 +15,9 @@ import {
 	sandboxUsable,
 } from "../../core/sandbox/availability.js";
 import type { SandboxAvailability } from "../../core/sandbox/types.js";
-import { isHarnessExtensionToolName, isMcpToolName, type ToolName } from "../../core/tool-names.js";
+import { isHarnessExtensionToolName, isMcpToolName, type ToolName, ToolNames } from "../../core/tool-names.js";
 import { runtimeAttachesGateway } from "../../core/tool-surface.js";
-import { turnDelegatesTool } from "../../core/turn-constraints.js";
+import { turnDelegatesTool, turnDeniesTool } from "../../core/turn-constraints.js";
 import { isClaudeSdkTool } from "../../engine/claude/tool-safety.js";
 import { attestedToolSchemaSignature } from "../../engine/worker-tools.js";
 import { type AutonomyLevel, admissionAutonomy, effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
@@ -30,6 +30,7 @@ import type { normalizeAgentSpec } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
 import { enabledHarnessExtensionToolNames } from "../extensions/command-tools.js";
 import { type RuntimeDescriptor, runtimeEnforcement } from "../providers/index.js";
+import { roleHeldTools } from "../safety/index.js";
 import {
 	mainGrantsUnavailable,
 	resolveWorkerPermit,
@@ -192,7 +193,12 @@ export function resolveDispatchEnvelopeStage(input: {
 		recipeTools: (recipe.tools ?? []) as ReadonlyArray<ToolName>,
 		profiledTools: admission.allowedTools,
 		...(admission.toolProfile !== undefined ? { toolProfile: admission.toolProfile } : {}),
-		denied: deniedToolNames(req),
+		denied: deniedToolNames(req, [
+			ToolNames.Gateway,
+			...(recipe.tools ?? []),
+			...admission.allowedTools,
+			...roleHeldTools(role, spec.capabilityClass),
+		]),
 		delegates: (tool) => turnDelegatesTool(req.turnConstraints, tool),
 		ledger: req.ledger !== undefined,
 		write: { mode, roots: facts.roots },
@@ -409,14 +415,19 @@ function resolveDispatchPermitOnce(
  * that matches no PanCode tool subtracts nothing, which is correct: this list
  * only ever removes, so an unmatched entry is inert rather than an error.
  */
-function deniedToolNames(req: DispatchRequest): ReadonlySet<string> {
-	if (!req.denyTools || req.denyTools.length === 0) return new Set();
-	return new Set(
-		req.denyTools.map((tool) => {
+function deniedToolNames(req: DispatchRequest, candidates: ReadonlyArray<string>): ReadonlySet<string> {
+	const denied = new Set<string>(
+		(req.denyTools ?? []).map((tool) => {
 			const name = tool.trim();
 			return isMcpToolName(name) ? name : name.toLowerCase();
 		}),
 	);
+	// A turn-level --deny-tools without --delegate-tools withholds matching tools from the worker surface,
+	// matching dispatch-level denyTools instead of refusing recipes that list them as optional.
+	for (const tool of candidates) {
+		if (turnDeniesTool(req.turnConstraints, tool)) denied.add(tool);
+	}
+	return denied;
 }
 
 /**

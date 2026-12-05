@@ -3511,4 +3511,71 @@ describe("dispatch admission boundary", () => {
 			rmSync(checkout, { recursive: true, force: true });
 		}
 	});
+
+	it("withholds turn-denied optional and synthesized tools while keeping allow-list and required-tool refusals", async () => {
+		const captured: WorkerSpec[] = [];
+		const bundle = makeDispatchBundle(dispatchStubContext(), {
+			spawnWorker: (spec): never => {
+				captured.push(spec);
+				throw new Error("fixture: coder passed turn deny-tools admission");
+			},
+		});
+		await bundle.extension.start();
+		try {
+			await rejects(
+				bundle.contract.dispatch({
+					agentId: "coder",
+					task: "Edit src/a.ts",
+					executionRole: "builder",
+					turnConstraints: { deniedTools: ["web_fetch"] },
+				}),
+				/fixture: coder passed turn deny-tools admission/u,
+			);
+			strictEqual(captured.length, 1);
+			const launched = captured[0];
+			ok(launched);
+			const surface = [...launched.envelope.tools.direct, ...launched.envelope.tools.gateway];
+			strictEqual(surface.includes("web_fetch"), false);
+			ok(
+				launched.envelope.withheld.some((entry) => entry.capability === "web_fetch" && entry.reason === "denied"),
+				"withheld web_fetch should record reason denied",
+			);
+			await rejects(
+				bundle.contract.dispatch({
+					agentId: "coder",
+					task: "Edit src/a.ts",
+					executionRole: "builder",
+					turnConstraints: { deniedTools: ["gateway"] },
+				}),
+				/fixture: coder passed turn deny-tools admission/u,
+			);
+			strictEqual(captured.length, 2);
+			const noGateway = captured[1];
+			ok(noGateway);
+			strictEqual(noGateway.envelope.tools.direct.includes("gateway"), false);
+			strictEqual(noGateway.envelope.tools.gateway.length, 0);
+			ok(noGateway.envelope.withheld.some((entry) => entry.capability === "gateway" && entry.reason === "denied"));
+			await rejects(
+				bundle.contract.dispatch({
+					agentId: "coder",
+					task: "Edit src/a.ts",
+					executionRole: "builder",
+					turnConstraints: { allowedTools: ["dispatch", "read"], deniedTools: ["web_fetch"] },
+				}),
+				/worker tool surface exceeds.*web_fetch/u,
+			);
+			await rejects(
+				bundle.contract.dispatch({
+					agentId: "coder",
+					task: "Edit src/a.ts",
+					executionRole: "builder",
+					turnConstraints: { deniedTools: ["read"] },
+				}),
+				/missing required tools: read/u,
+			);
+			strictEqual(captured.length, 2);
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
 });

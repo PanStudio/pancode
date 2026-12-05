@@ -44,6 +44,7 @@ export function assertTurnConstraintCompatibility(
 		!mediated &&
 		(constraints.allowedTools !== undefined ||
 			constraints.delegatedTools !== undefined ||
+			(constraints.deniedTools?.length ?? 0) > 0 ||
 			constraints.skills === "disabled")
 	) {
 		throw new Error(
