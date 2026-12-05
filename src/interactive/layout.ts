@@ -516,7 +516,11 @@ class RegularRoot implements Component {
 		this.keptRowCount = Math.min(this.keptRowCount, top);
 		for (let i = previous === undefined ? 0 : this.keptRowCount; i < top; i++) canvas.rows[i] = out[i] as string;
 		let row = top;
-		for (let i = tail; i < out.length; i++) canvas.rows[row++] = out[i] as string;
+		// A tool row often has blank separators on both sides. Keep its preceding conversation line rather
+		// than spending the first row of the transcript sliver on the gap between them.
+		const leadingGap = room > 1 && tail > top && out[tail] === "";
+		if (leadingGap) canvas.rows[row++] = out[tail - 1] as string;
+		for (let i = tail + (leadingGap ? 1 : 0); i < out.length; i++) canvas.rows[row++] = out[i] as string;
 		canvas.rows.length = row;
 		canvas.top = top;
 		this.bottomRows = row - bottomStart;
