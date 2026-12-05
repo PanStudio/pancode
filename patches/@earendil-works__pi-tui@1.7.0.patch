@@ -1,5 +1,5 @@
 diff --git a/dist/alt-screen-search.d.ts b/dist/alt-screen-search.d.ts
-index 7bdab98c02b263c26ae44bf70b41772d2c4a26b7..3e9bf40e6048a126918842d1552ea8022fd8f2cf 100644
+index 7bdab98..3e9bf40 100644
 --- a/dist/alt-screen-search.d.ts
 +++ b/dist/alt-screen-search.d.ts
 @@ -39,6 +39,7 @@ export declare class AltScreenSearchComponent implements Component, Focusable {
@@ -11,7 +11,7 @@ index 7bdab98c02b263c26ae44bf70b41772d2c4a26b7..3e9bf40e6048a126918842d1552ea802
      invalidate(): void;
      render(width: number): string[];
 diff --git a/dist/alt-screen-search.js b/dist/alt-screen-search.js
-index 29318b3224bb8346991569caa0fc6277fda4117b..b11f8b3bb5cd369907c625170c89df71d2cff42e 100644
+index 29318b3..b11f8b3 100644
 --- a/dist/alt-screen-search.js
 +++ b/dist/alt-screen-search.js
 @@ -205,6 +205,10 @@ export class AltScreenSearchComponent {
@@ -26,7 +26,7 @@ index 29318b3224bb8346991569caa0fc6277fda4117b..b11f8b3bb5cd369907c625170c89df71
          const previous = this.input.getValue();
          this.input.handleInput(data);
 diff --git a/dist/components/alt-screen-flash.js b/dist/components/alt-screen-flash.js
-index 129d94a2223d6957b2eb79962f65b3adbdd4e9fc..05357b515c3b23a1e3f75953eeeee09fa5a95714 100644
+index 129d94a..05357b5 100644
 --- a/dist/components/alt-screen-flash.js
 +++ b/dist/components/alt-screen-flash.js
 @@ -9,7 +9,12 @@ export class AltScreenFlashContainer {
@@ -56,7 +56,7 @@ index 129d94a2223d6957b2eb79962f65b3adbdd4e9fc..05357b515c3b23a1e3f75953eeeee09f
      }
      dispose() {
 diff --git a/dist/components/editor.d.ts b/dist/components/editor.d.ts
-index 577a578a838815382d14447f8581826e618f1f1d..b00039690e2f5167b069377982a2933dce83051a 100644
+index 577a578..b000396 100644
 --- a/dist/components/editor.d.ts
 +++ b/dist/components/editor.d.ts
 @@ -100,6 +100,7 @@ export declare class Editor implements Component, Focusable {
@@ -68,7 +68,7 @@ index 577a578a838815382d14447f8581826e618f1f1d..b00039690e2f5167b069377982a2933d
      private layoutText;
      getText(): string;
 diff --git a/dist/components/editor.js b/dist/components/editor.js
-index 33970b53660e13ed50fe4f14ca47dedf1cc18805..597dfdc3b3539bda5359553ea873fcd058b9b762 100644
+index 33970b5..597dfdc 100644
 --- a/dist/components/editor.js
 +++ b/dist/components/editor.js
 @@ -550,6 +550,18 @@ export class Editor {
@@ -91,7 +91,7 @@ index 33970b53660e13ed50fe4f14ca47dedf1cc18805..597dfdc3b3539bda5359553ea873fcd0
          const kb = getKeybindings();
          // Handle character jump mode (awaiting next character to jump to)
 diff --git a/dist/components/input.d.ts b/dist/components/input.d.ts
-index 982a3d9888fa79ed008f643beaf9461b068aed9e..4df94e925f63c8d9cfd2a4e40189b0a938d8557f 100644
+index 982a3d9..4df94e9 100644
 --- a/dist/components/input.d.ts
 +++ b/dist/components/input.d.ts
 @@ -26,6 +26,7 @@ export declare class Input implements Component, Focusable {
@@ -103,7 +103,7 @@ index 982a3d9888fa79ed008f643beaf9461b068aed9e..4df94e925f63c8d9cfd2a4e40189b0a9
      handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined;
      private insertCharacter;
 diff --git a/dist/components/input.js b/dist/components/input.js
-index a27023e070788d2f143b77743eef1c8a5ad0de58..1c8341115ccc621b5a916bf2bb96da1a929fd514 100644
+index a27023e..1c83411 100644
 --- a/dist/components/input.js
 +++ b/dist/components/input.js
 @@ -40,6 +40,26 @@ export class Input {
@@ -134,72 +134,112 @@ index a27023e070788d2f143b77743eef1c8a5ad0de58..1c8341115ccc621b5a916bf2bb96da1a
          // Handle bracketed paste mode
          // Start of paste: \x1b[200~
 diff --git a/dist/layout.js b/dist/layout.js
-index 8b8ffcf18dda28a1d94814dad40b10568196b450..ddcdcf8cd24baa67e5f8100fa21ef2af8fbf8cc3 100644
+index 8b8ffcf..0d96c32 100644
 --- a/dist/layout.js
 +++ b/dist/layout.js
-@@ -4,6 +4,9 @@ import { cropKittyImageLine, getKittyImageMetadata, getMaxKittyImageRows, isImag
+@@ -4,6 +4,26 @@ import { cropKittyImageLine, getKittyImageMetadata, getMaxKittyImageRows, isImag
  import { CURSOR_MARKER, compositeTuiLine } from "./tui.js";
  import { extractAnsiCode, getActiveBackgroundAnsi, getGraphemeCellRange, sliceByColumn, visibleWidth, } from "./utils.js";
  const OSC133_ZONE_PREFIX = /^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+/;
 +const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
-+/** Each scroll view's painted scrollbar rows from the last frame, by track offset. */
++/** Each scroll view's painted scrollbar rows from the last frame, keyed by `(replacement, line)` so scrolling reuses shifted rows. */
 +const scrollbarRows = new WeakMap();
++/** Bounded 2-generation width cache for fullscreen layout rows (`visibleWidth` is pure). */
++let prevLineWidths = new Map();
++let currLineWidths = new Map();
++function cachedVisibleWidth(line) {
++    let width = currLineWidths.get(line);
++    if (width !== undefined)
++        return width;
++    width = prevLineWidths.get(line);
++    if (width === undefined)
++        width = visibleWidth(line);
++    if (currLineWidths.size >= 256) {
++        prevLineWidths = currLineWidths;
++        currLineWidths = new Map();
++    }
++    currLineWidths.set(line, width);
++    return width;
++}
  function intersect(a, b) {
      const x = Math.max(a.x, b.x);
      const y = Math.max(a.y, b.y);
-@@ -209,6 +212,15 @@ function paintScrollbar(box, screen, totalWidth) {
+@@ -209,6 +229,25 @@ function paintScrollbar(box, screen, totalWidth) {
      const geometry = getScrollbarGeometry(box);
      if (!geometry || !box.scrollView)
          return;
 +    const preserveTargetBackground = box.scrollView.scrollbar !== "always";
-+    // A row whose string, glyph and placement match the last frame's reuses that frame's result instead of
-+    // slicing the row three times again.
++    // Content-keyed 2-generation memo: scrolling shifts the same lines across screen offsets, so keying by
++    // `(replacement, line)` reuses every shifted row whose track/thumb glyph stayed the same.
 +    let cache = scrollbarRows.get(box.scrollView);
-+    if (!cache) {
-+        cache = [];
++    if (!cache ||
++        cache.column !== geometry.column ||
++        cache.totalWidth !== totalWidth ||
++        cache.preserveTargetBackground !== preserveTargetBackground) {
++        cache = {
++            column: geometry.column,
++            totalWidth,
++            preserveTargetBackground,
++            previous: new Map(),
++        };
 +        scrollbarRows.set(box.scrollView, cache);
 +    }
-+    cache.length = Math.min(cache.length, geometry.trackHeight);
++    const previous = cache.previous;
++    const next = new Map();
++    const atRightEdge = geometry.column === totalWidth - 1;
      for (let offset = 0; offset < geometry.trackHeight; offset++) {
          const row = geometry.trackTop + offset;
          if (row < box.clip.y || row >= box.clip.y + box.clip.height || row < 0 || row >= screen.length)
-@@ -217,7 +229,20 @@ function paintScrollbar(box, screen, totalWidth) {
+@@ -217,8 +256,24 @@ function paintScrollbar(box, screen, totalWidth) {
          const replacement = isThumb
              ? box.scrollView.scrollbarThumbStyle(box.scrollView.isScrollbarActive ? "█" : "┃")
              : box.scrollView.scrollbarTrackStyle("│");
 -        screen[row] = replaceScrollbarCell(screen[row] ?? "", geometry.column, totalWidth, replacement, box.scrollView.scrollbar !== "always");
 +        const line = screen[row] ?? "";
-+        const cached = cache[offset];
-+        if (cached &&
-+            cached.line === line &&
-+            cached.replacement === replacement &&
-+            cached.column === geometry.column &&
-+            cached.totalWidth === totalWidth &&
-+            cached.preserveTargetBackground === preserveTargetBackground) {
-+            screen[row] = cached.output;
-+            continue;
++        const key = `${replacement}\0${line}`;
++        let output = next.get(key) ?? previous.get(key);
++        if (output === undefined) {
++            if (atRightEdge && !isImageLine(line) && (line.length === 0 || line.endsWith(SEGMENT_RESET))) {
++                const width = line.length === 0 ? 0 : cachedVisibleWidth(line);
++                output = width < geometry.column
++                    ? `${line}${" ".repeat(geometry.column - width)}${SEGMENT_RESET}${replacement}`
++                    : replaceScrollbarCell(line, geometry.column, totalWidth, replacement, preserveTargetBackground);
++            }
++            else {
++                output = replaceScrollbarCell(line, geometry.column, totalWidth, replacement, preserveTargetBackground);
++            }
 +        }
-+        const output = replaceScrollbarCell(line, geometry.column, totalWidth, replacement, preserveTargetBackground);
-+        cache[offset] = { line, replacement, column: geometry.column, totalWidth, preserveTargetBackground, output };
++        next.set(key, output);
 +        screen[row] = output;
      }
++    cache.previous = next;
  }
  function paintBox(box, screen, totalWidth) {
-@@ -245,6 +270,12 @@ function paintBox(box, screen, totalWidth) {
+     if (box.lines) {
+@@ -229,7 +284,7 @@ function paintBox(box, screen, totalWidth) {
+             const sourceLine = box.lines[offset + row - box.rect.y];
+             if (sourceLine === undefined)
+                 continue;
+-            let line = sourceLine.replace(OSC133_ZONE_PREFIX, "");
++            let line = sourceLine.startsWith("\x1b]133;") ? sourceLine.replace(OSC133_ZONE_PREFIX, "") : sourceLine;
+             const imageMetadata = getKittyImageMetadata(line);
+             if (imageMetadata) {
+                 const clipBottom = Math.min(screen.length, box.clip.y + box.clip.height);
+@@ -245,6 +300,12 @@ function paintBox(box, screen, totalWidth) {
              if (box.rect.x === 0 && box.rect.width >= totalWidth && (isImageLine(line) || !screen[row])) {
                  screen[row] = line;
              }
 +            // A box at column 0 narrower than the screen, such as a transcript beside its scrollbar column, takes
 +            // the same path on an untouched row when the line already fits it. The reset keeps the line's style
 +            // from reaching cells painted after it, as compositing's own reset does.
-+            else if (box.rect.x === 0 && !screen[row] && !isImageLine(line) && visibleWidth(line) <= box.rect.width) {
++            else if (box.rect.x === 0 && !screen[row] && !isImageLine(line) && cachedVisibleWidth(line) <= box.rect.width) {
 +                screen[row] = `${line}${SEGMENT_RESET}`;
 +            }
              else {
                  screen[row] = compositeTuiLine(screen[row] ?? "", line, box.rect.x, box.rect.width, totalWidth);
              }
 diff --git a/dist/tui-alt-screen.d.ts b/dist/tui-alt-screen.d.ts
-index e1f117f6d6b731aa0f29ddeca084c34172484c3d..911ede5b0bbabadacfc8c5e4d786ce3667efd3df 100644
+index e1f117f..911ede5 100644
 --- a/dist/tui-alt-screen.d.ts
 +++ b/dist/tui-alt-screen.d.ts
 @@ -109,11 +109,13 @@ export declare class TuiAltScreen extends TuiBase implements ViewportTUI {
@@ -260,7 +300,7 @@ index e1f117f6d6b731aa0f29ddeca084c34172484c3d..911ede5b0bbabadacfc8c5e4d786ce36
      private copyTextToClipboard;
      private applySearchTextHighlight;
 diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
-index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc2bce5a7a 100644
+index 00161ec..94687ae 100644
 --- a/dist/tui-alt-screen.js
 +++ b/dist/tui-alt-screen.js
 @@ -32,7 +32,8 @@ const COPY_ERROR_FLASH_DURATION_MS = 5000;
@@ -273,16 +313,28 @@ index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc
  const wordSegmenter = getWordSegmenter();
  // Terminals that forward the right-click to mouse-tracking apps and also paste
  // the clipboard themselves. pi's synthetic paste would duplicate their paste.
-@@ -49,6 +50,8 @@ export class TuiAltScreen extends TuiBase {
+@@ -49,6 +50,11 @@ export class TuiAltScreen extends TuiBase {
      lastDocument = [];
      previousScreenWidth = 0;
      previousScreenHeight = 0;
 +    /** The primary scroll view, its scroll offset and its visible rows at the last frame, for `scrollRegionShift`. */
 +    previousPrimaryScroll;
++    /** Last frame's normalized+clamped rows by raw input string so unchanged and shifted rows skip reset/width work. */
++    previousNormalizedRows = new Map();
++    normalizedWidth = 0;
      layoutRoot;
      currentLayout;
      implicitDocument;
-@@ -332,6 +335,13 @@ export class TuiAltScreen extends TuiBase {
+@@ -303,6 +309,8 @@ export class TuiAltScreen extends TuiBase {
+         this.previousScreen = [];
+         this.previousScreenWidth = 0;
+         this.previousScreenHeight = 0;
++        this.previousNormalizedRows = new Map();
++        this.normalizedWidth = 0;
+         this.currentLayout = undefined;
+     }
+     scrollBy(lines) {
+@@ -332,6 +340,13 @@ export class TuiAltScreen extends TuiBase {
              return;
          }
      }
@@ -296,7 +348,7 @@ index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc
      toggleSearch() {
          if (this.activeSearch) {
              this.closeSearch();
-@@ -1072,7 +1082,11 @@ export class TuiAltScreen extends TuiBase {
+@@ -1072,7 +1087,11 @@ export class TuiAltScreen extends TuiBase {
          const visibleTop = Math.max(0, box.rect.y, box.clip.y);
          const visibleBottom = Math.min(this.terminal.rows - 1, box.rect.y + box.rect.height - 1, box.clip.y + box.clip.height - 1);
          this.selectionDragPointer = { x: event.x, y: event.y };
@@ -309,7 +361,7 @@ index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc
          if (this.selectionAutoScrollDirection === 0) {
              this.stopSelectionAutoScroll();
              return;
-@@ -1173,7 +1187,13 @@ export class TuiAltScreen extends TuiBase {
+@@ -1173,7 +1192,13 @@ export class TuiAltScreen extends TuiBase {
          }
          this.stopSelectionAutoScroll();
          this.selectionPressActive = true;
@@ -324,7 +376,7 @@ index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc
              ? getScrollViewsAt(this.currentLayout, event.x, event.y)[0]
              : undefined;
          const anchor = this.getSelectionPoint(event, scrollView);
-@@ -1232,15 +1252,18 @@ export class TuiAltScreen extends TuiBase {
+@@ -1232,15 +1257,18 @@ export class TuiAltScreen extends TuiBase {
                  return undefined;
              sourceLines = box.scrollContentLines;
          }
@@ -346,7 +398,7 @@ index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc
      async copySelectionToClipboard() {
          const text = this.getActiveSelectionText();
          if (!text)
-@@ -1383,6 +1406,10 @@ export class TuiAltScreen extends TuiBase {
+@@ -1383,6 +1411,10 @@ export class TuiAltScreen extends TuiBase {
              maxRow = Math.min(screen.length - 1, box.rect.y + box.rect.height - 1, box.clip.y + box.clip.height - 1);
              minColumn = Math.max(0, box.rect.x, box.clip.x);
              maxColumn = Math.min(this.terminal.columns, box.rect.x + box.rect.width, box.clip.x + box.clip.width);
@@ -357,7 +409,7 @@ index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc
              screenSelection = {
                  start: {
                      ...selection.start,
-@@ -1460,6 +1487,49 @@ export class TuiAltScreen extends TuiBase {
+@@ -1460,6 +1492,49 @@ export class TuiAltScreen extends TuiBase {
          }
          return result;
      }
@@ -407,7 +459,58 @@ index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc
      doRender() {
          if (this.stopped || !this.altScreenActive)
              return;
-@@ -1534,6 +1604,10 @@ export class TuiAltScreen extends TuiBase {
+@@ -1474,7 +1549,7 @@ export class TuiAltScreen extends TuiBase {
+             nextLayout = renderLayoutFrame(root, width, height, requestViewRender, nextLayout.renderCache);
+         }
+         // Resolve fake cursors before highlighting and compositing, which only track SGR codes
+-        let screen = this.resolveFakeCursors(nextLayout.lines.map((line) => line.replace(OSC133_ZONE_PREFIX, "")));
++        let screen = this.resolveFakeCursors(nextLayout.lines.map((line) => (line.startsWith("\x1b]133;") ? line.replace(OSC133_ZONE_PREFIX, "") : line)));
+         screen = this.applySearchHighlights(screen, nextLayout);
+         screen = this.compositeScrollToEndIndicator(screen, nextLayout, width);
+         screen = this.compositeOverlays(screen, width, height);
+@@ -1483,11 +1558,36 @@ export class TuiAltScreen extends TuiBase {
+         screen = this.applySelection(screen, nextLayout);
+         screen = this.compositeFlashes(screen, width, height);
+         const cursorPos = this.extractCursorPosition(screen, height);
+-        screen = this.applyLineResets(screen).map((line) => {
+-            if (isImageLine(line) || visibleWidth(line) <= width)
+-                return line;
+-            return sliceByColumn(line, 0, width, true);
+-        });
++        const prevNorm = this.normalizedWidth === width ? this.previousNormalizedRows : new Map();
++        const nextNorm = new Map();
++        const missed = [];
++        const missedRows = [];
++        const normalizedScreen = new Array(screen.length);
++        for (let row = 0; row < screen.length; row++) {
++            const rawLine = screen[row];
++            const hit = prevNorm.get(rawLine);
++            if (hit !== undefined) {
++                normalizedScreen[row] = hit;
++                nextNorm.set(rawLine, hit);
++            }
++            else {
++                missed.push(rawLine);
++                missedRows.push(row);
++            }
++        }
++        if (missed.length > 0) {
++            const reset = this.applyLineResets(missed);
++            for (let index = 0; index < missed.length; index++) {
++                const row = missedRows[index];
++                const line = reset[index];
++                const clamped = isImageLine(line) || visibleWidth(line) <= width ? line : sliceByColumn(line, 0, width, true);
++                normalizedScreen[row] = clamped;
++                nextNorm.set(screen[row], clamped);
++            }
++        }
++        this.previousNormalizedRows = nextNorm;
++        this.normalizedWidth = width;
++        screen = normalizedScreen;
+         const fullRedraw = this.previousScreen.length === 0 || this.previousScreenWidth !== width || this.previousScreenHeight !== height;
+         const changedRows = screen.map((line, row) => line !== this.previousScreen[row]);
+         const imageAnchorsNeedRedraw = screen.some((line, row) => changedRows[row] && (isImageLine(line) || isImageLine(this.previousScreen[row] ?? "")));
+@@ -1534,6 +1634,10 @@ export class TuiAltScreen extends TuiBase {
          // and text write so nothing later intersects them. Terminals that keep images on a separate layer
          // (Kitty, Ghostty) render the same result; text-only frames keep the interleaved output.
          const drawKittyImagesLast = redrawImages && this.imageProtocol === "kitty" && screen.some(isImageLine);
@@ -418,7 +521,7 @@ index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc
          if (drawKittyImagesLast) {
              for (let row = 0; row < height; row++) {
                  if (!fullRedraw && !imagesNeedRedraw && screen[row] === this.previousScreen[row])
-@@ -1557,7 +1631,7 @@ export class TuiAltScreen extends TuiBase {
+@@ -1557,7 +1661,7 @@ export class TuiAltScreen extends TuiBase {
          }
          else {
              for (let row = 0; row < height; row++) {
@@ -428,7 +531,7 @@ index 00161ec9766382c4abdfa85a080b2d76480d01bc..b06fdf8b2481f4d9ddaa30517bf96ccc
                  buffer += `\x1b[${row + 1};1H\x1b[2K${preparedKittyScreen.lines[row] ?? ""}`;
              }
 diff --git a/dist/tui-main-screen.d.ts b/dist/tui-main-screen.d.ts
-index 6ab7f63586dfa034ec6c30a40d475909d2d950e2..17f8278d77842cd7926fe9514c47319bdc28c5fd 100644
+index 6ab7f63..17f8278 100644
 --- a/dist/tui-main-screen.d.ts
 +++ b/dist/tui-main-screen.d.ts
 @@ -21,6 +21,10 @@ export declare class TuiMainScreen extends TuiBase implements TUI {
@@ -443,7 +546,7 @@ index 6ab7f63586dfa034ec6c30a40d475909d2d950e2..17f8278d77842cd7926fe9514c47319b
      protected beforeTerminalStop(options: TuiStopOptions): void;
      private collectKittyImageIds;
 diff --git a/dist/tui-main-screen.js b/dist/tui-main-screen.js
-index 0040e19c95788ffe95ab1e369f6a364edac1a1e0..9844e0ec3df046ae58197fe8458e21815b61c26e 100644
+index 0040e19..ec3fb3d 100644
 --- a/dist/tui-main-screen.js
 +++ b/dist/tui-main-screen.js
 @@ -2,8 +2,9 @@ import * as fs from "node:fs";
@@ -576,7 +679,7 @@ index 0040e19c95788ffe95ab1e369f6a364edac1a1e0..9844e0ec3df046ae58197fe8458e2181
                  if (extractKittyImageIds(lines[i]).length === 0)
                      continue;
                  const blockEnd = i + this.getKittyImageReservedRows(lines, i) - 1;
-@@ -230,7 +315,27 @@ export class TuiMainScreen extends TuiBase {
+@@ -230,14 +315,44 @@ export class TuiMainScreen extends TuiBase {
          // Render all components to get new lines
          // Resolve fake cursors before compositing so overlays and line slicing see plain SGR codes
          // Drop OSC 133 markers: the terminal reads 133;A as a new shell prompt, which ends program status (OSC 7501)
@@ -587,7 +690,12 @@ index 0040e19c95788ffe95ab1e369f6a364edac1a1e0..9844e0ec3df046ae58197fe8458e2181
 +        // and with no overlay, since the cursor marker, overlays and the viewport are a row's only other inputs.
 +        const rendered = this.render(width);
 +        const zoneStripped = this.zoneStrippedRows;
-+        const kept = widthChanged || heightChanged || this.previousWidth !== width || this.hasOverlayEntries
++        const resetMemoOut = this.lineResetMemo.out;
++        // Overlays only touch the bottom viewport (`rendered.length - height .. rendered.length - 1`) and
++        // `hideImagesUnderOverlay` only touches image lines, so when the transcript holds no image rows and
++        // fills at least one screen, offscreen leading rows stay kept even while a modal overlay is open.
++        const noImages = (this.lineImageRows.get(resetMemoOut)?.length ?? 1) === 0;
++        const kept = widthChanged || heightChanged || this.previousWidth !== width || (this.hasOverlayEntries && (!noImages || rendered.length < height))
 +            ? 0
 +            : Math.max(0, Math.min(this.keptRenderedRows(rendered), zoneStripped.length - height, rendered.length - height));
 +        const stripped = zoneStripped;
@@ -596,7 +704,6 @@ index 0040e19c95788ffe95ab1e369f6a364edac1a1e0..9844e0ec3df046ae58197fe8458e2181
 +            stripped[i] = line.startsWith("\x1b]133;") ? line.replace(OSC133_ZONE_PREFIX, "") : line;
 +        }
 +        stripped.length = rendered.length;
-+        const resetMemoOut = this.lineResetMemo.out;
 +        this.keptLeadingRows = kept;
 +        let newLines = this.resolveFakeCursors(stripped);
 +        // The rest of the frame rewrites what `resolveFakeCursors` returns, so a memo it returned is the frame's now.
@@ -605,17 +712,20 @@ index 0040e19c95788ffe95ab1e369f6a364edac1a1e0..9844e0ec3df046ae58197fe8458e2181
          // Composite overlays into the rendered lines (before differential compare)
          if (this.hasOverlayEntries) {
              newLines = this.compositeOverlays(newLines, width, height);
-@@ -238,6 +343,9 @@ export class TuiMainScreen extends TuiBase {
++            if (newLines.length !== rendered.length)
++                this.keptLeadingRows = 0;
+         }
          // Extract cursor position before applying line resets (marker must be found first)
          const cursorPos = this.extractCursorPosition(newLines, height);
++        const effectiveKept = this.keptLeadingRows;
          newLines = this.applyLineResets(newLines);
 +        this.keptLeadingRows = 0;
 +        // PanCode patch: the kept rows equal the baseline's when the previous frame's reset output is the baseline.
-+        const diffFrom = kept > 0 && this.previousLines === resetMemoOut ? kept : 0;
++        const diffFrom = effectiveKept > 0 && this.previousLines === resetMemoOut ? effectiveKept : 0;
          // Helper to clear scrollback and viewport and render all new lines
          const fullRender = (clear) => {
              this.fullRedrawCount += 1;
-@@ -325,7 +433,7 @@ export class TuiMainScreen extends TuiBase {
+@@ -325,7 +440,7 @@ export class TuiMainScreen extends TuiBase {
          let firstChanged = -1;
          let lastChanged = -1;
          const maxLines = Math.max(newLines.length, this.previousLines.length);
@@ -624,8 +734,60 @@ index 0040e19c95788ffe95ab1e369f6a364edac1a1e0..9844e0ec3df046ae58197fe8458e2181
              const oldLine = i < this.previousLines.length ? this.previousLines[i] : "";
              const newLine = i < newLines.length ? newLines[i] : "";
              if (oldLine !== newLine) {
+diff --git a/dist/tui.js b/dist/tui.js
+index e36f266..4573f68 100644
+--- a/dist/tui.js
++++ b/dist/tui.js
+@@ -273,6 +273,8 @@ export class TuiBase extends Container {
+         return this.overlayStack.length > 0;
+     }
+     overlayFocusRestore = { status: "inactive" };
++    /** Per-overlay composited row cache from the last frame so navigating a modal recomposites only changed rows. */
++    overlayCompositeCache = new WeakMap();
+     constructor(terminal, showHardwareCursor, logDirectory) {
+         super();
+         this.terminal = terminal;
+@@ -1122,15 +1124,35 @@ export class TuiBase extends Container {
+         }
+         const viewportStart = Math.max(0, workingHeight - termHeight);
+         // Composite each overlay, back to front. Hiding images per overlay also hides images drawn by overlays below it.
+-        for (const { overlayLines, row, col, w } of rendered) {
++        for (const { entry, overlayLines, row, col, w } of rendered) {
+             hideImagesUnderOverlay(result, { row, col, width: w, height: overlayLines.length }, viewportStart);
++            let rowCache = this.overlayCompositeCache.get(entry.component);
++            if (!rowCache) {
++                rowCache = [];
++                this.overlayCompositeCache.set(entry.component, rowCache);
++            }
++            rowCache.length = Math.min(rowCache.length, overlayLines.length);
+             for (let i = 0; i < overlayLines.length; i++) {
+                 const idx = viewportStart + row + i;
+                 if (idx >= 0 && idx < result.length) {
++                    const baseLine = result[idx];
++                    const rawOverlay = overlayLines[i];
++                    const cached = rowCache[i];
++                    if (cached &&
++                        cached.base === baseLine &&
++                        cached.overlay === rawOverlay &&
++                        cached.col === col &&
++                        cached.w === w &&
++                        cached.termWidth === termWidth) {
++                        result[idx] = cached.out;
++                        continue;
++                    }
+                     // Defensive: truncate overlay line to declared width before compositing
+                     // (components should already respect width, but this ensures it)
+-                    const truncatedOverlayLine = visibleWidth(overlayLines[i]) > w ? sliceByColumn(overlayLines[i], 0, w, true) : overlayLines[i];
+-                    result[idx] = this.compositeLineAt(result[idx], truncatedOverlayLine, col, w, termWidth);
++                    const truncatedOverlayLine = visibleWidth(rawOverlay) > w ? sliceByColumn(rawOverlay, 0, w, true) : rawOverlay;
++                    const out = this.compositeLineAt(baseLine, truncatedOverlayLine, col, w, termWidth);
++                    rowCache[i] = { base: baseLine, overlay: rawOverlay, col, w, termWidth, out };
++                    result[idx] = out;
+                 }
+             }
+         }
 diff --git a/dist/utils.js b/dist/utils.js
-index 20a0ec9b9a25b2f1a252503d3b8a85473c449ed4..c89feca384746a3f2b0961c4637ca2864379cec5 100644
+index 20a0ec9..c89feca 100644
 --- a/dist/utils.js
 +++ b/dist/utils.js
 @@ -39,6 +39,8 @@ const markCharRegex = /^\p{Mark}$/v;
