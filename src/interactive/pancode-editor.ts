@@ -607,8 +607,8 @@ export class PancodeEditor extends Editor {
 	): string {
 		const separator = theme.fg("separator", ` ${GLYPH.sep} `);
 		const yolo = rail.yolo ? { text: "YOLO", paint: (text: string) => theme.fg("yoloLabel", text) } : null;
-		const head = [...(pending ? [pending] : []), ...(yolo ? [yolo] : [])];
-		const choices = pending && yolo ? [head, [pending], []] : [head, []];
+		const required = yolo ? [yolo] : [];
+		const choices = pending ? [[pending, ...required], required] : [required];
 		const cells = (units: readonly RuleUnit[]): number =>
 			units.reduce((sum, unit, index) => sum + visibleWidth(unit.text) + (index === 0 ? 0 : 3), 0);
 		const chrome = (units: readonly RuleUnit[]): number => (units.length > 0 ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE);
@@ -620,7 +620,7 @@ export class PancodeEditor extends Editor {
 				break;
 			}
 		}
-		// Past that the title shortens to keep the pending state, and is cut only when nothing else is left on the rule.
+		// The title may shorten, but the mode must still be legible without color.
 		if (fitted === null) {
 			for (const units of choices) {
 				const room = width - cells(units) - chrome(units);
@@ -631,13 +631,16 @@ export class PancodeEditor extends Editor {
 				}
 			}
 		}
-		const room = Math.max(1, width - OVERLAY_RULE_BARE);
-		const shown = fitted ?? { title: truncateToWidth(title.plain(room), room, GLYPH.ellipsis, false), units: [] };
+		const room = width - cells(required) - chrome(required);
+		const shown = fitted ?? {
+			title: room > 0 ? truncateToWidth(title.plain(room), room, GLYPH.ellipsis, false) : "",
+			units: required,
+		};
 		const right = shown.units.map((unit) => unit.paint(unit.text)).join(separator);
 		return renderEditorRail(
 			theme,
 			width,
-			{ left: title.paint(shown.title), leftRaw: true, leftLead: 1, right, rightRaw: true },
+			{ left: shown.title ? title.paint(shown.title) : "", leftRaw: true, leftLead: 1, right, rightRaw: true },
 			rail,
 		);
 	}

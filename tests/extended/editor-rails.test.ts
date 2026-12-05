@@ -114,14 +114,16 @@ test("overlay rule: a docked overlay carries only its own title and pending stat
 	}
 	// A docked surface waiting on the operator keeps its own pending state on the right end.
 	const tui = new TuiMainScreen({ columns: 80, rows: 24, write() {} } as unknown as Terminal);
+	let autonomy = "default";
 	const editor = new PancodeEditor(tui, {
 		isStreaming: () => true,
+		getAutonomy: () => autonomy,
 	});
 	const waiting = dockMount(
 		tui,
 		{
 			renderDockBody: (cells: number, rows: number) => Array.from({ length: Math.min(rows, 3) }, () => " ".repeat(cells)),
-			dockTitle: () => "Question",
+			dockTitle: () => "Session questions",
 			dockHint: () => "Enter answer · Esc cancel",
 			dockTone: () => undefined,
 			dockAwaitingInput: () => true,
@@ -130,9 +132,15 @@ test("overlay rule: a docked overlay carries only its own title and pending stat
 		false,
 	);
 	const waitingTop = stripTerminalSequences(editor.render(80)[0] ?? "");
-	match(waitingTop, /^━ Question ━+ ‖ waiting for you ━$/u);
+	match(waitingTop, /^━ Session questions ━+ ‖ waiting for you ━$/u);
 	doesNotMatch(waitingTop, /stopping|GPT-6-luna/u);
 	strictEqual(visibleWidth(waitingTop), 80);
+	autonomy = "yolo";
+	for (const width of [16, 33, 40, 44, 80]) {
+		const top = stripTerminalSequences(editor.render(width)[0] ?? "");
+		match(top, / YOLO ━$/u);
+		strictEqual(visibleWidth(top), width);
+	}
 	dockUnmount(tui, waiting);
 });
 test("rail content: a multi-line `!` draft is a prompt, so its bottom rail has no shell unit (W1-10, FX-11)", () => {
