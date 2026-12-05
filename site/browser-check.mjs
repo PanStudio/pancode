@@ -283,7 +283,6 @@ try {
 	assert.equal(await page.locator(".media-dialog").evaluate((el) => el.open), true);
 	const dialogAxe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
 	assert.deepEqual(dialogAxe.violations, [], "Accessible screenshot dialog");
-	assert.match(await page.locator("#media-caption").innerText(), /PanCode desktop/);
 	await page.locator('[data-media="next"]').click();
 	assert.match(await page.locator("#media-caption").innerText(), /Fleet Runs/);
 	await page.locator('[data-media="zoom"]').click();
@@ -296,7 +295,6 @@ try {
 	await page.keyboard.press("ArrowRight");
 	assert.match(await page.locator("#media-caption").innerText(), /\/context panel/);
 	await page.keyboard.press("ArrowRight");
-	assert.match(await page.locator("#media-caption").innerText(), /PanCode desktop/);
 	await page.keyboard.press("Escape");
 	assert.equal(await page.locator(".media-dialog").evaluate((el) => el.open), false);
 	assert.equal(

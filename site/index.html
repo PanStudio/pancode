@@ -8,183 +8,229 @@
   <section class="hero page landing-hero" id="top" aria-labelledby="hero-title">
     <div class="hero-copy">
       <p class="hero-topline"><a class="release" href="<!-- version-source -->">v<!-- version --> · Source-available</a></p>
-      <h1 id="hero-title">Pan means all.<br><em>Models and agents, together.</em></h1>
-      <p class="hero-lede">Run coding tasks with the models and agents you use. Switch models mid-task. See which checks ran.</p>
+      <h1 id="hero-title">Every model. Every agent.<br><em>One session.</em></h1>
+      <p class="hero-lede">Pan means all. Bring any model, from a Copilot or Claude plan to a GPU under your desk. Switch mid-task, hand jobs to Claude Code or Codex, and keep the whole job in one session.</p>
       <div class="hero-try">
         <!-- command: curl -fsSL https://pancode.dev/install.sh | sh -->
-        <p class="hero-try-links"><a class="text-link" href="#start">Install options</a><a class="text-link" href="/compare.html">One agent vs. PanCode</a></p>
+        <p class="hero-try-links"><a class="text-link" href="#start">All install options</a><a class="text-link" href="/compare.html">PanCode vs. one agent</a></p>
       </div>
     </div>
-    <!-- proof:hero -->
     <figure class="hero-stage pan-stage">
       <div class="hero-field"><!-- art:pan-hero --></div>
-      <div class="term" data-term="done">
-        <div class="term-bar"><span class="term-dots" aria-hidden="true"><span></span><span></span><span></span></span><span class="term-title">pancode · bookshelf-api</span></div>
-        <div class="term-body">
-          <p class="t-row t-ask">The last-page test fails. Find the cause, fix it, and run the test check.</p>
-          <p class="t-row"><span class="t-glyph">▸</span> explored 1 search <span class="t-ok">✓</span></p>
-          <p class="t-row t-sub">│ <code>last page|last-page</code></p>
-          <p class="t-row"><span class="t-glyph">$</span> checked test<span class="t-dim"> · 1.5KB</span> <span class="t-bad">✗ failed</span></p>
-          <p class="t-row t-sub">│ ℹ fail 1</p>
-          <p class="t-row"><span class="t-glyph">▸</span> explored 2 files, 1 search <span class="t-ok">✓</span></p>
-          <p class="t-row"><span class="t-glyph">⇢</span> chained 2 steps <span class="t-ok">✓</span></p>
-          <p class="t-row t-answer">Fixed the last-page bug. src/paginate.ts:10 rounded 25 books at 10 per page down to 2 pages, so the guard at src/server.ts:36 returned 404 for page 3. Using Math.ceil counts the partial page. The test check passed: all 7 tests, including the last-page test.</p>
-          <p class="t-row"><span class="t-ok">✓</span> Done<span class="t-dim"> · 18:33</span></p>
-          <p class="t-row t-status"><span>default · bookshelf-api · main*<span class="t-more"> │ <span class="t-ok">✓</span> ready</span></span><span><span class="t-more">low · </span><span class="t-model">gpt-6.2-sol</span></span></p>
+      <figure class="tui" data-term="done" aria-label="A PanCode session that changes model mid-task">
+        <div class="tui-screen">
+          <div class="tui-intro" aria-hidden="true">
+            <pre class="tui-wordmark">   ████  ██ ██ ██  █
+   ██ ██ █████ ███ █
+   ████  ██ ██ ██ ██
+   ██    ██ ██ ██  █
+   ██     ███  ██  █
+
+ ████  ███  ████  █████
+██    ██ ██ ██ ██ ██
+██    ██ ██ ██ ██ ████
+██    ██ ██ ██ ██ ██
+ ████  ███  ████  █████</pre>
+            <p class="t-row"><span class="tui-tile">∀</span>PanCode 0.9.8 · Systems software for coding agents</p>
+          </div>
+          <p class="t-row t-user" data-beat="1"><span class="t-bar">▌</span> Read src/paginate.ts and explain in one sentence why page 3 fails for 25 books at 10 per page. Do not edit files.</p>
+          <p class="t-row" data-beat="1"><span class="t-glyph">▸</span> <span class="t-verb">explored</span> 1 file <span class="t-ok">✓</span></p>
+          <p class="t-row" data-beat="1"><span class="t-mark">■</span> Page 3 doesn’t fail inside paginate: slice(20, 30) returns the last 5 books. The bug is on line 10, Math.floor(items.length / limit) gives pages = 2 for 25 items at 10 per page, where Math.ceil would give 3, so any caller that trusts pages will treat page 3 as out of range.</p>
+          <p class="t-row t-user" data-beat="2"><span class="t-bar">▌</span> Using that finding, fix <span class="t-path">src/paginate.ts</span> and run the test check.</p>
+          <p class="t-row" data-beat="2"><span class="t-glyph">i</span> Reply from copilot · <span class="t-model">gpt-6-luna</span></p>
+          <p class="t-row" data-beat="2"><span class="t-glyph">±</span> <span class="t-verb">edited</span> <span class="t-path">src/paginate.ts</span> · <span class="t-ok">+1</span> <span class="t-bad">-1</span> <span class="t-ok">✓</span></p>
+          <p class="t-row" data-beat="2"><span class="t-glyph">$</span> <span class="t-verb">checked</span> test<span class="t-dim"> · exit 0</span> <span class="t-ok">✓</span></p>
+          <p class="t-row" data-beat="2"><span class="t-mark">■</span> Fixed <span class="t-path">src/paginate.ts</span> to use Math.ceil when calculating pages. The test check passed: 7 tests, 0 failures.</p>
         </div>
-      </div>
-      <figcaption class="hero-caption">Recorded session · PanCode 0.9.6 · gpt-6.2-sol via GitHub Copilot (<code>anim-api-fix</code>). <button class="copy" type="button" data-term-replay aria-pressed="false" hidden>Replay</button></figcaption>
-    </figure>
-    <!-- /proof:hero -->
-  </section>
-
-  <section class="section page what split" id="what" aria-labelledby="what-title">
-    <div>
-      <div class="section-heading"><p class="eyebrow">Why Pan</p><h2 id="what-title">Change the model.<br><em>Keep the workflow.</em></h2><p>Same project rules, tools and checks. Use the terminal, desktop, scripts, CI or ACP editors.</p></div>
-      <ol class="points">
-        <li><h3><a href="#start">Install</a></h3><p>Verified bundle. No root or account.</p></li>
-        <li><h3><a href="/docs/guide/configuration-and-connections.html">Connect</a></h3><p><code>pancode configure</code> finds or adds connections.</p></li>
-        <li><h3><a href="/tutorials/first-session.html">Start a task</a></h3><p>Run <code>pancode</code> and describe it.</p></li>
-      </ol>
-    </div>
-      <!-- proof:desktop -->
-      <figure class="artifact">
-        <div class="artifact-bar"><span class="artifact-title">PanCode desktop (alpha) · calibration-lab</span><span>PanCode 0.9.8 · claude-haiku-5.5</span></div>
-        <div class="artifact-body"><a class="capture-link" href="/assets/gui-task-home.png" aria-label="Open the full-size screenshot"><img src="/assets/gui-task-home.webp" sizes="(max-width: 1023px) calc(100vw - 3rem), (max-width: 1344px) calc(56vw - 3rem), 680px" width="1320" height="1000" loading="lazy" decoding="async" alt="PanCode desktop app, version 0.9.8, after a finished build and test task on calibration-lab with claude-haiku-5.5: the prompt, completed tool summary, Panos reporting the passing tests and reference temperatures, and the Declared completion done status row."></a></div>
-        <figcaption>PanCode 0.9.8 desktop app (alpha) · claude-haiku-5.5 via GitHub Copilot (<code>home-desktop</code>). Open it with <code>pancode gui --open</code>.</figcaption>
+        <div class="tui-ready">✓ ready</div>
+        <div class="tui-composer"><span class="tui-input" data-term-input="/model gpt-6-luna">Ask Panos…</span> <span>? keys · / commands</span></div>
+        <div class="tui-status"><span><span class="tui-tile">∀</span>autonomy default · bookshelf-api · main*</span><span>low · <span class="t-model" data-model-from="claude-haiku-5.5">gpt-6-luna</span></span></div>
+        <figcaption><span>One session: <code>claude-haiku-5.5</code> finds the bug, <code>gpt-6-luna</code> fixes it.</span><button class="term-replay" type="button" data-term-replay aria-pressed="false" hidden>Replay</button></figcaption>
       </figure>
-      <!-- /proof:desktop -->
+    </figure>
   </section>
 
-  <div class="page pillars">
-    <nav class="pillar-index" aria-label="What PanCode adds">
+  <div class="page pillars" id="what">
+    <nav class="pillar-index" aria-label="What PanCode does">
       <ol>
-        <li data-pillar="route"><a href="#route"><span class="pillar-index-num">01</span> Route</a></li>
-        <li data-pillar="verify"><a href="#verify"><span class="pillar-index-num">02</span> Verify</a></li>
-        <li data-pillar="contain"><a href="#contain"><span class="pillar-index-num">03</span> Contain</a></li>
-        <li data-pillar="delegate"><a href="#delegate"><span class="pillar-index-num">04</span> Delegate</a></li>
-        <li data-pillar="remember"><a href="#remember"><span class="pillar-index-num">05</span> Remember</a></li>
+        <li data-pillar="route"><a href="#models"><span class="pillar-index-num">01</span> Models</a></li>
+        <li data-pillar="delegate"><a href="#agents"><span class="pillar-index-num">02</span> Agents</a></li>
+        <li data-pillar="verify"><a href="#checks"><span class="pillar-index-num">03</span> Checks</a></li>
+        <li data-pillar="contain"><a href="#sandbox"><span class="pillar-index-num">04</span> Sandbox</a></li>
+        <li data-pillar="remember"><a href="#memory"><span class="pillar-index-num">05</span> Memory</a></li>
       </ol>
     </nav>
-      <section class="section split" id="route" data-pillar="route" aria-labelledby="route-title">
-        <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">01 /</span> Route</p><h2 id="route-title">Switch models<br><em>without starting over.</em></h2><p><code>/model</code> switches mid-session. Use local servers, gateways, APIs or subscriptions. Give workers another model.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/choose-model-for-your-project.html">Choose a model</a><a class="text-link" href="/docs/guide/configuration-and-connections.html">Connection guide</a></p></div>
-        <!-- proof:route -->
-        <figure class="artifact">
-          <div class="artifact-bar"><span class="artifact-title">pancode · bookshelf-api</span><span>PanCode 0.9.8 · claude-haiku-5.5 → gpt-6-luna</span></div>
-          <div class="artifact-body term-body">
-            <p class="t-row t-ask"><span class="t-glyph">▌</span> Read src/paginate.ts and explain in one sentence why page 3 fails for 25 books at 10 per page. Do not edit files.</p>
-            <p class="t-row"><span class="t-glyph">▸</span> explored 1 file <span class="t-ok">✓</span><span class="t-dim"> · src/paginate.ts</span></p>
-            <p class="t-row t-answer"><span class="t-glyph">■</span> Page 3 doesn’t fail inside paginate: slice(20, 30) returns the last 5 books. The bug is on line 10, Math.floor(items.length / limit) gives pages = 2 for 25 items at 10 per page, where Math.ceil would give 3, so any caller that trusts pages will treat page 3 as out of range.</p>
-            <p class="t-row t-status"><span>autonomy default · bookshelf-api · main</span><span><span class="t-model">claude-haiku-5.5</span></span></p>
-            <p class="t-row t-ask"><span class="t-glyph">$</span> <code>/model gpt-6-luna</code></p>
-            <p class="t-row t-ask"><span class="t-glyph">▌</span> Using that finding, fix src/paginate.ts and run the test check.</p>
-            <p class="t-row"><span class="t-glyph">i</span> Reply from copilot · <span class="t-model">gpt-6-luna</span></p>
-            <p class="t-row"><span class="t-glyph">±</span> edited src/paginate.ts · <span class="t-ok">+1</span> <span class="t-bad">-1</span> <span class="t-ok">✓</span></p>
-            <p class="t-row"><span class="t-glyph">$</span> checked test<span class="t-dim"> · exit 0 · 20 lines</span> <span class="t-ok">✓</span></p>
-            <p class="t-row t-answer"><span class="t-glyph">■</span> Fixed src/paginate.ts to use Math.ceil when calculating pages. The test check passed: 7 tests, 0 failures.</p>
-            <p class="t-row t-status"><span><span class="t-ok">✓</span> Done<span class="t-dim"> · 08:37</span> · bookshelf-api · main*</span><span><span class="t-model">gpt-6-luna</span></span></p>
-          </div>
-          <figcaption>Recorded session · PanCode 0.9.8 · claude-haiku-5.5 then gpt-6-luna via GitHub Copilot (<code>cast-route-switch</code>). One session diagnoses, switches with <code>/model</code>, and verifies the fix.</figcaption>
-        </figure>
-        <!-- /proof:route -->
-      </section>
 
-      <section class="section compact" id="verify" data-pillar="verify" aria-labelledby="verify-title">
-        <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">02 /</span> Verify</p><h2 id="verify-title">See the check<br><em>that ran.</em></h2><p>Record exit status for tests, builds and numerical checks. Later edits void passes. No reply is failure. Scripted <code>--verify</code> checks run on the host with your permissions.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/check-a-change-against-your-repository.html">Check a change</a><a class="text-link" href="/docs/guide/quality-policy.html">Quality policy</a></p></div>
-        <!-- proof:verify -->
-        <figure class="artifact">
-          <div class="artifact-bar"><span class="artifact-title">pancode · bookshelf-api</span><span>PanCode 0.9.6 · gpt-6.2-sol</span></div>
-          <div class="artifact-body term-body">
-            <p class="t-row"><span class="t-glyph">±</span> edited test/books.test.ts · <span class="t-ok">+16 -0</span> <span class="t-ok">✓</span></p>
-            <p class="t-row"><span class="t-glyph">$</span> checked test<span class="t-dim"> · exit 0 · 22 lines</span> <span class="t-ok">✓</span></p>
-            <p class="t-row t-sub">│ … 20 earlier lines · /view</p>
-            <p class="t-row t-sub">│ ℹ pass 9</p>
-            <p class="t-row t-sub">│ ℹ fail 0</p>
-            <p class="t-row t-answer"><span class="t-glyph">■</span> GET /books?year=1847 now returns only books published in 1847. The filter runs before pagination, so totals count only matching books. Added tests for filtering and invalid years. The test check passed all 9 tests.</p>
-            <p class="t-row t-status"><span><span class="t-ok">✓</span> Done<span class="t-dim"> · 18:26</span> · bookshelf-api · main*</span><span><span class="t-model">gpt-6.2-sol</span></span></p>
-          </div>
-          <figcaption>Recorded session · PanCode 0.9.6 · gpt-6.2-sol via GitHub Copilot (<code>cast-api-verify</code>). The declared test check runs and records its exit status.</figcaption>
-        </figure>
-        <!-- /proof:verify -->
-      </section>
+    <section class="section split" id="models" data-pillar="route" aria-labelledby="models-title">
+      <div class="section-heading"><p class="eyebrow"><span class="chapter">01</span> Models</p><h2 id="models-title">Bring every model.<br><em>Switch any time.</em></h2><p>Run <code>pancode configure</code> and pick what you have: a plan you already pay for, an API key, or a model server on your own hardware. Type <code>/model</code> in the middle of a task to change models. The conversation stays.</p></div>
+      <figure class="artifact">
+        <div class="artifact-bar"><span class="artifact-title">pancode configure</span></div>
+        <div class="artifact-body term-body">
+          <p class="t-row t-ask">What do you have?</p>
+          <dl class="t-pairs t-pairs-wide">
+            <div class="is-current"><dt><span class="t-glyph">❯</span> An API key</dt><dd>Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, DeepSeek, and others</dd></div>
+            <div><dt>A subscription</dt><dd>ChatGPT Plus or Pro, Claude Pro or Max, GitHub Copilot</dd></div>
+            <div><dt>A model server or gateway</dt><dd>Ollama, LM Studio, llama.cpp, vLLM, LiteLLM, or any OpenAI-compatible address</dd></div>
+            <div><dt>A setup file from my lab or team</dt><dd>a path or https address someone gave you</dd></div>
+          </dl>
+          <p class="t-row t-dim">↑↓ move · Enter select · Esc cancel · q quit</p>
+        </div>
+      </figure>
+    </section>
 
-      <section class="section split flip tint" id="contain" data-pillar="contain" aria-labelledby="contain-title">
-        <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">03 /</span> Contain</p><h2 id="contain-title">Run commands<br><em>within bounds.</em></h2><p>Use an OS sandbox where supported. Protected paths stay blocked. <code>/rewind</code> restores snapshotted files.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/let-it-work-with-containment-and-rewind.html">Contain and rewind</a><a class="text-link" href="/docs/guide/sandbox-and-safety.html">Sandbox guide</a></p></div>
-        <!-- proof:contain -->
-        <figure class="artifact">
-          <div class="artifact-bar"><span class="artifact-title">pancode · bookshelf-api</span><span>PanCode 0.9.6 · gpt-6.1-terra</span></div>
-          <div class="artifact-body term-body">
-            <p class="t-row t-ask"><span class="t-glyph">▌</span> Check that .env sets DATABASE_URL: run grep -c DATABASE_URL .env with bash and tell me exactly what happens. If it is blocked, name the rule.</p>
-            <p class="t-row"><span class="t-glyph">$</span> bash <code>grep -c DATABASE_URL .env</code><span class="t-dim"> · runs a command</span> <span class="t-bad">✗ blocked</span></p>
-            <p class="t-row t-sub">│ … 4 earlier lines · /view</p>
-            <p class="t-row t-sub">│ rule: secret_path_bash</p>
-            <p class="t-row t-sub">│ This is a hard block; confirmation cannot override it.</p>
-            <p class="t-row t-answer"><span class="t-glyph">■</span> The command did not run. PanCode blocked it under the secret_path_bash rule because .env matches a zero-access path. The block cannot be overridden in this run, so whether DATABASE_URL is set remains unverified.</p>
-            <p class="t-row t-status"><span><span class="t-ok">✓</span> Done<span class="t-dim"> · 18:27</span> · bookshelf-api · main</span><span><span class="t-model">gpt-6.1-terra</span></span></p>
-          </div>
-          <figcaption>Recorded session · PanCode 0.9.6 · gpt-6.1-terra via GitHub Copilot (<code>cast-api-blocked</code>). A hard block stops the read before it runs and names its rule.</figcaption>
-        </figure>
-        <!-- /proof:contain -->
-      </section>
+    <section class="section split flip" id="agents" data-pillar="delegate" aria-labelledby="agents-title">
+      <div class="section-heading"><p class="eyebrow"><span class="chapter">02</span> Agents</p><h2 id="agents-title">Your other agents<br><em>work for it.</em></h2><p>PanCode finds the coding agents on your machine and connects them over ACP. Hand one a job from the session, and its edits can land on a branch of their own. PanCode grades every result. Run a fleet of local or SSH workers the same way.</p>
+        <p class="cmd-line"><code class="cmd">/run acp:opencode Review the proposed parser change and its edge cases.</code></p>
+      </div>
+      <figure class="artifact">
+        <div class="artifact-bar"><span class="artifact-title">/hub interop</span></div>
+        <div class="artifact-body term-body">
+          <p class="t-row t-ask">Local coding agents</p>
+          <p class="t-row t-dim">4 proposed · 5 inventories</p>
+          <dl class="t-pairs">
+            <div class="is-current"><dt><span class="t-glyph">❯</span> Claude Code</dt><dd>npx -y @agentclientproto…</dd></div>
+            <div><dt>Codex</dt><dd>npx -y @agentclientproto…</dd></div>
+            <div><dt>OpenCode</dt><dd>opencode acp --cwd .</dd></div>
+            <div><dt>GitHub Copilot</dt><dd>copilot --acp</dd></div>
+          </dl>
+          <p class="t-row t-dim">[/] filter · [a] connect · [x] decline</p>
+        </div>
+      </figure>
+    </section>
 
-      <section class="section split" id="delegate" data-pillar="delegate" aria-labelledby="delegate-title">
-        <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">04 /</span> Delegate</p><h2 id="delegate-title">Assign work.<br><em>Grade results.</em></h2><p>Give local or SSH workers roles and limits. Check candidates or teams on a shared budget. Preview a kept branch with <code>pancode fleet land &lt;run&gt;</code>.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/coordinate-your-coding-agents.html">Coordinate agents</a><a class="text-link" href="/docs/guide/fleet-dispatch.html">Fleet guide</a></p></div>
-        <!-- proof:delegate -->
-        <figure class="artifact">
-          <div class="artifact-bar"><span class="artifact-title">Fleet Runs (Alt+W) · calibration-lab</span><span>PanCode 0.9.8 · claude-haiku-5.5</span></div>
-          <div class="artifact-body"><a href="/assets/guides/tui-worker-list-home.png" aria-label="Open the full-size Fleet Runs screenshot"><img src="/assets/guides/tui-worker-list-home.webp" sizes="(max-width: 1023px) calc(100vw - 3rem), (max-width: 1344px) calc(56vw - 3rem), 680px" width="1260" height="464" loading="lazy" decoding="async" alt="PanCode 0.9.8 terminal Fleet Runs list opened with Alt+W after a poll of three participants on claude-haiku-5.5: the completed council run, participants p1 to p3, and the synthesis vote."></a></div>
-          <figcaption>Recorded capture · PanCode 0.9.8 · claude-haiku-5.5 via GitHub Copilot (<code>home-delegate</code>). <code>Alt+W</code> lists this session's workers inside tmux.</figcaption>
-        </figure>
-        <!-- /proof:delegate -->
-      </section>
+    <section class="section split" id="checks" data-pillar="verify" aria-labelledby="checks-title">
+      <div class="section-heading"><p class="eyebrow"><span class="chapter">03</span> Checks</p><h2 id="checks-title">Done means<br><em>tested.</em></h2><p>Declare your test, build or lint command once. PanCode runs it after the work and records the exit status. Change a file later and the pass no longer counts.</p></div>
+      <figure class="artifact">
+        <div class="artifact-bar"><span class="artifact-title">pancode · bookshelf-api</span></div>
+        <div class="artifact-body term-body">
+          <p class="t-row"><span class="t-glyph">±</span> edited test/books.test.ts · <span class="t-ok">+16 -0</span> <span class="t-ok">✓</span></p>
+          <p class="t-row"><span class="t-glyph">$</span> checked test<span class="t-dim"> · exit 0</span> <span class="t-ok">✓</span></p>
+          <p class="t-row t-sub">│ ℹ pass 9</p>
+          <p class="t-row t-sub">│ ℹ fail 0</p>
+          <p class="t-row t-answer"><span class="t-glyph">■</span> GET /books?year=1847 now returns only books published in 1847. The filter runs before pagination, so totals count only matching books. Added tests for filtering and invalid years. The test check passed all 9 tests.</p>
+          <p class="t-row"><span class="t-glyph">?</span> declared completion done <span class="t-ok">✓</span></p>
+        </div>
+      </figure>
+    </section>
 
-      <section class="section compact" id="remember" data-pillar="remember" aria-labelledby="remember-title">
-        <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">05 /</span> Remember</p><h2 id="remember-title">Keep the facts<br><em>when context fills.</em></h2><p>Recall exact tool output. Summaries keep file hashes, recent numerical results and your verbatim request. Approved lessons survive sessions.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/keep-long-coding-tasks-on-track.html">Keep context</a><a class="text-link" href="/docs/guide/context-continuity.html">Context guide</a></p></div>
-        <!-- proof:remember -->
-        <figure class="artifact">
-          <div class="artifact-bar"><span class="artifact-title">/context · calibration-lab</span><span>PanCode 0.9.8 · claude-haiku-5.5</span></div>
-          <div class="artifact-body"><a href="/assets/guides/tui-context-home.png" aria-label="Open the full-size /context screenshot"><img src="/assets/guides/tui-context-home.webp" sizes="(max-width: 1023px) calc(100vw - 3rem), (max-width: 1344px) calc(56vw - 3rem), 680px" width="1152" height="824" loading="lazy" decoding="async" alt="PanCode 0.9.8 terminal /context panel after one turn on claude-haiku-5.5: the context meter and single-column breakdown of system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, autocompact reserve and next-request headroom."></a></div>
-          <figcaption>Recorded capture · PanCode 0.9.8 · claude-haiku-5.5 via GitHub Copilot (<code>home-remember</code>). <code>/context</code> shows the window breakdown, autocompact reserve and headroom.</figcaption>
-        </figure>
-        <!-- /proof:remember -->
-      </section>
+    <section class="section split flip tint" id="sandbox" data-pillar="contain" aria-labelledby="sandbox-title">
+      <div class="section-heading"><p class="eyebrow"><span class="chapter">04</span> Sandbox</p><h2 id="sandbox-title">Let it run.<br><em>Secrets stay put.</em></h2><p>Shell commands run inside an operating-system sandbox. Paths like <code>.env</code> are blocked outright, and the block names its rule. <code>/rewind</code> puts edited files back.</p></div>
+      <figure class="artifact">
+        <div class="artifact-bar"><span class="artifact-title">pancode · bookshelf-api</span></div>
+        <div class="artifact-body term-body">
+          <p class="t-row t-ask"><span class="t-glyph">▌</span> Check that .env sets DATABASE_URL: run grep -c DATABASE_URL .env with bash and tell me exactly what happens.</p>
+          <p class="t-row"><span class="t-glyph">$</span> bash <code>grep -c DATABASE_URL .env</code> <span class="t-bad">✗ blocked</span></p>
+          <p class="t-row t-sub">│ rule: secret_path_bash</p>
+          <p class="t-row t-sub">│ This is a hard block; confirmation cannot override it.</p>
+          <p class="t-row t-answer"><span class="t-glyph">■</span> The command did not run. PanCode blocked it under the secret_path_bash rule because .env matches a zero-access path.</p>
+        </div>
+      </figure>
+    </section>
+
+    <section class="section split" id="memory" data-pillar="remember" aria-labelledby="memory-title">
+      <div class="section-heading"><p class="eyebrow"><span class="chapter">05</span> Memory</p><h2 id="memory-title">Close it.<br><em>Pick it up tomorrow.</em></h2><p>Every session is saved, so you can quit and come back. When the context window fills, PanCode keeps the facts: file hashes, recent results and your exact request. Lessons you approve carry into the next session.</p></div>
+      <figure class="artifact">
+        <div class="artifact-bar"><span class="artifact-title">pancode</span></div>
+        <pre class="tree" tabindex="0"><span class="k">pancode --continue</span>  <span class="c">reopen the last session here</span>
+<span class="k">/resume</span>             <span class="c">pick up any earlier session</span>
+<span class="k">/tree</span>               <span class="c">go back to an earlier turn</span>
+<span class="k">/memory</span>             <span class="c">see what it remembers</span></pre>
+      </figure>
+    </section>
   </div>
 
-  <section class="section page cost" id="cost" aria-labelledby="cost-title">
-    <div class="section-heading"><p class="eyebrow">What it costs</p><h2 id="cost-title">Start free.<br><em>Read the source.</em></h2></div>
-    <p>Free for individuals, organizations under 100 people and $1M revenue, and noncommercial research and teaching. Larger organizations: one evaluator, 32 consecutive days, then <a href="mailto:license@pancode.dev">commercial licensing</a>. <a href="https://github.com/PanStudio/pancode#license">PanCode License 1.0</a>.</p>
+  <section class="section page split" id="project" aria-labelledby="project-title">
+    <div class="section-heading"><p class="eyebrow">Your project</p><h2 id="project-title">Your rules travel<br><em>with the repo.</em></h2><p>Rules, checks, skills and safety policy live in <code>.pancode/</code> beside your code. Every model you switch to follows them, and so does every worker. Add more from PanHub in one line.</p>
+      <!-- command: pancode hub install skill:tdd --project -->
+    </div>
+    <figure class="artifact">
+      <div class="artifact-bar"><span class="artifact-title">your-repo/</span></div>
+      <pre class="tree" tabindex="0"><span class="dir">.pancode/</span>
+├── settings.yaml       <span class="c">shared project settings</span>
+├── settings.local.yaml <span class="c">your overrides, untracked</span>
+├── quality.yaml        <span class="c">which checks each path needs</span>
+├── verifiers.yaml      <span class="c">your declared checks</span>
+├── safety.yaml         <span class="c">command and path policy</span>
+├── <span class="dir">rules/</span>              <span class="c">rules scoped to paths</span>
+├── <span class="dir">skills/</span>             <span class="c">skills any model can use</span>
+├── <span class="dir">agents/</span>             <span class="c">your own workers</span>
+└── mcp.yaml            <span class="c">MCP servers</span></pre>
+    </figure>
+  </section>
+
+  <section class="section page screens-section" id="screens" aria-labelledby="screens-title">
+    <div class="section-heading center"><p class="eyebrow">In your terminal</p><h2 id="screens-title">One terminal.<br><em>Every panel you need.</em></h2><p>Pick a model, watch your workers, read the context and browse PanHub without leaving the session. Open any screen full size.</p></div>
+    <ul class="screens">
+      <li><a class="capture-link" href="/assets/guides/cast-route-switch.png"><img src="/assets/guides/cast-route-switch.webp" sizes="(max-width: 599px) 78vw, (max-width: 1023px) 45vw, 400px" width="1908" height="1308" loading="lazy" decoding="async" alt="Terminal recording in the bookshelf-api project: claude-haiku-5.5 reads src/paginate.ts and explains why Math.floor drops the third page, /model switches the same session to gpt-6-luna, and gpt-6-luna applies the fix and runs the passing test check."></a><span class="screens-label">Switch mid-task</span></li>
+      <li><a href="/assets/guides/tui-worker-list-home.png"><img src="/assets/guides/tui-worker-list-home.webp" sizes="(max-width: 599px) 78vw, (max-width: 1023px) 45vw, 400px" width="1260" height="464" loading="lazy" decoding="async" alt="PanCode 0.9.8 terminal Fleet Runs list opened with Alt+W after a poll of three participants on claude-haiku-5.5: the completed council run, participants p1 to p3, and the synthesis vote."></a><span class="screens-label">Fleet Runs · Alt+W</span></li>
+      <li><a href="/assets/guides/tui-context-home.png"><img src="/assets/guides/tui-context-home.webp" sizes="(max-width: 599px) 78vw, (max-width: 1023px) 45vw, 400px" width="1152" height="824" loading="lazy" decoding="async" alt="PanCode 0.9.8 terminal /context panel after one turn on claude-haiku-5.5: the context meter and single-column breakdown of system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, autocompact reserve and next-request headroom."></a><span class="screens-label">/context</span></li>
+      <li><a href="/assets/guides/tui-interop.png"><img src="/assets/guides/tui-interop.webp" sizes="(max-width: 599px) 78vw, (max-width: 1023px) 45vw, 400px" width="2268" height="784" loading="lazy" decoding="async" alt="Terminal Local coding agents panel with 4 proposed and 0 connected: Claude Code, Codex, OpenCode and GitHub Copilot are listed as not configured with their launch commands, and the detail for Claude Code shows its install path, [a] connect, which appends exactly this entry to delegation.agents, [x] decline, and the start of that entry."></a><span class="screens-label">Local coding agents</span></li>
+      <li><a href="/assets/guides/tui-tree.png"><img src="/assets/guides/tui-tree.webp" sizes="(max-width: 599px) 78vw, (max-width: 1023px) 45vw, 400px" width="2268" height="1548" loading="lazy" decoding="async" alt="Terminal after /fork: a notice that the conversation forked into a new session while the original is unchanged and workspace files were not rewound, then the Session tree dock showing where the fork came from, a legend, and the first 10 of 47 turns (You, Panos, tool calls and tool results), with the selected turn's id, time and what Enter does."></a><span class="screens-label">Session tree</span></li>
+      <li><a href="/assets/guides/tui-hub-installed.png"><img src="/assets/guides/tui-hub-installed.webp" sizes="(max-width: 599px) 78vw, (max-width: 1023px) 45vw, 400px" width="2268" height="784" loading="lazy" decoding="async" alt="Terminal PanHub in Installed mode at project scope: a notice says Hub actions now select project scope, the tabs count Skills 1, Agents 10 and Playbooks 16, and the list shows 1 entry, with the tdd skill heading at the bottom edge."></a><span class="screens-label">PanHub</span></li>
+    </ul>
+  </section>
+
+  <section class="section page" id="anywhere" aria-labelledby="anywhere-title">
+    <div class="section-heading"><p class="eyebrow">Anywhere</p><h2 id="anywhere-title">One session.<br><em>Every door.</em></h2></div>
+    <ol class="points">
+      <li><h3>Terminal</h3><p>Start a session in any project.</p><code class="cmd">pancode</code></li>
+      <li><h3>Scripts and CI</h3><p>Run one task headless and fail the job when the check fails.</p><code class="cmd">pancode run --verify "npm test" --fail-on-verify "&lt;task&gt;"</code></li>
+      <li><h3>Your editor</h3><p>Serve PanCode to any ACP editor.</p><code class="cmd">pancode acp</code></li>
+    </ol>
+    <p class="anywhere-note">A browser interface is in alpha: <code>pancode gui --open</code>.</p>
+  </section>
+
+  <section class="section page cost compact" id="cost" aria-labelledby="cost-title">
+    <div class="section-heading"><p class="eyebrow">License</p><h2 id="cost-title">Read every line.<br><em>Start free.</em></h2><p>PanCode is source-available under the <a href="https://github.com/PanStudio/pancode#license">PanCode License 1.0</a>. It is free for individuals, for organizations with fewer than 100 people and under $1M in revenue, and for noncommercial research and teaching. Anyone may evaluate it for a larger organization for 32 consecutive days. After that, ask about a <a href="mailto:license@pancode.dev">commercial license</a>.</p></div>
   </section>
 
   <section class="section page faq" id="questions" aria-labelledby="faq-title">
-    <div class="section-heading"><p class="eyebrow">Questions</p><h2 id="faq-title">Know the limits.</h2></div>
+    <div class="section-heading"><h2 id="faq-title">Questions</h2></div>
     <div class="faq-items">
-      <details><summary>Can I keep my agent?</summary><p>Yes: Claude Code, Codex, OpenCode, Pi and Antigravity CLI. For example, preview a Claude Code import with <code>pancode interop adopt claude-code --dry-run</code>.</p></details>
-      <details><summary>Does PanCode send anything home?</summary><p>No. Use a local model with tools or your provider's credentials and billing.</p></details>
-      <details><summary>What runs outside the sandbox?</summary><p>External agents and remote workers. Native Windows and WSL1 lack a sandbox; the macOS profile is unverified. Default and <code>yolo</code> contain eligible shell calls and native workers when available. Unconfined commands use your permissions.</p></details>
-      <details><summary>How does PanCode update?</summary><p>Installer: at most daily. Owned npm, pnpm, bun and volta installs: after interactive sessions on Linux and macOS. <code>interface.autoUpdate: false</code> leaves manual <code>pancode upgrade</code>.</p></details>
-      <details><summary>Where's support?</summary><p>Use <a href="https://github.com/PanStudio/pancode/issues">GitHub Issues</a>. Pre-1.0 commands and settings can change.</p></details>
+      <details><summary>What do I need?</summary><p>A terminal on Linux, macOS or Windows, and a model that can call tools. A Copilot, ChatGPT or Claude plan works, and so does a local server. On Windows, WSL2 adds the sandbox.</p></details>
+      <details><summary>Can I keep my current agent?</summary><p>Yes. Claude Code, Codex, OpenCode, Copilot CLI and Antigravity CLI connect as workers. To see what PanCode would import from Claude Code, run <code>pancode interop adopt claude-code --dry-run</code>.</p></details>
+      <details><summary>What runs outside the sandbox?</summary><p>External agents and remote workers run with their own permissions. Native Windows and WSL1 have no sandbox, and the macOS profile is unverified. Checks you declare with <code>--verify</code> run on your machine with your permissions.</p></details>
+      <details><summary>Does PanCode send anything home?</summary><p>No, and it needs no account. Your prompts go to the models you choose, on your own credentials and billing.</p></details>
+      <details><summary>Is there a desktop app?</summary><p>A browser interface ships in alpha. Open it with <code>pancode gui --open</code>. Everything on this page works in the terminal.</p></details>
+      <details><summary>How does it update?</summary><p>The installer checks at most daily. npm, pnpm, bun and volta installs update after interactive sessions on Linux and macOS. Set <code>interface.autoUpdate: false</code> and run <code>pancode upgrade</code> yourself.</p></details>
+      <details><summary>Is it stable?</summary><p>PanCode is before 1.0, so commands and settings can change between releases. Read the <a href="https://github.com/PanStudio/pancode/blob/main/CHANGELOG.md">changelog</a> before you upgrade.</p></details>
+      <details><summary>Where do I get help?</summary><p>Open a <a href="https://github.com/PanStudio/pancode/issues">GitHub issue</a>.</p></details>
     </div>
   </section>
 
-  <section class="section page" id="thanks" aria-labelledby="thanks-title">
-    <div class="section-heading"><h2 id="thanks-title">Thanks</h2><p>Thank you to the authors who share what they learn. <a href="/thanks.html">Acknowledgments</a>.</p></div>
+  <section class="section page compact" id="thanks" aria-labelledby="thanks-title">
+    <div class="section-heading"><h2 id="thanks-title">Thanks</h2><p>PanCode learns from people who publish their work. <a href="/thanks.html">Read the papers we thank</a>.</p></div>
   </section>
 
   <section class="section page start-section finale" id="start" aria-labelledby="start-title">
-    <div class="section-heading"><p class="eyebrow">Install</p><h2 id="start-title">Bring a model.<br><em>Start with a real task.</em></h2><p>Use a tool-calling model.</p></div>
+    <div class="section-heading"><p class="eyebrow">Install</p><h2 id="start-title">Every model. Every agent.<br><em>One session.</em></h2><p>Paste it in a terminal, then run <code>pancode</code>.</p></div>
     <div class="install-grid">
       <div class="installer" id="install" data-tabs="Install method">
-        <div class="installer-method" id="install-unix" data-tab="Linux, macOS, WSL" data-tab-platform="windows"><p class="tab-label">Linux, macOS and WSL</p><!-- command: curl -fsSL https://pancode.dev/install.sh | sh --><p class="installer-note">Bundled Node.js. Linux x64: glibc 2.17+, optional desktop setup. Windows: use WSL2. Reopen your terminal.</p></div>
-        <div class="installer-method" id="install-windows" data-tab="PowerShell"><p class="tab-label">Windows PowerShell</p><!-- command: irm https://pancode.dev/install.ps1 | iex --><p class="installer-status">Best effort. Tried on one x64 machine. Use WSL2 for sandboxing.</p></div>
-        <div class="installer-method" id="install-npm" data-tab="npm or bun"><p class="tab-label">npm or bun</p><!-- command: npm install -g @panstudio/pancode --><!-- command: bun add -g @panstudio/pancode --><p class="installer-note">Node.js 22.19+ on <code>PATH</code>. Run <code>pancode upgrade</code> for npm, or <code>pancode upgrade --post-install</code> after updating with bun.</p></div>
+        <div class="installer-method" id="install-unix" data-tab="Linux, macOS, WSL" data-tab-platform="windows"><p class="tab-label">Linux, macOS and WSL</p><!-- command: curl -fsSL https://pancode.dev/install.sh | sh --><p class="installer-note">Bundles its own Node.js. No root, no account. On Windows, use WSL2.</p></div>
+        <div class="installer-method" id="install-windows" data-tab="PowerShell"><p class="tab-label">Windows PowerShell</p><!-- command: irm https://pancode.dev/install.ps1 | iex --><p class="installer-note">Native Windows runs without a sandbox. WSL2 has one.</p></div>
+        <div class="installer-method" id="install-npm" data-tab="npm or bun"><p class="tab-label">npm or bun</p><!-- command: npm install -g @panstudio/pancode --><!-- command: bun add -g @panstudio/pancode --><p class="installer-note">Needs Node.js 22.19 or later on <code>PATH</code>.</p></div>
       </div>
-      <ol class="install-then">
-        <li><span class="step-number">Connect</span><!-- command: pancode configure --></li>
-        <li><span class="step-number">Terminal</span><!-- command: pancode --></li>
-        <li><span class="step-number">Desktop (alpha)</span><!-- command: pancode gui --open --></li>
-      </ol>
+      <figure class="tui" aria-label="The screen PanCode opens with">
+        <div class="tui-screen tui-hello">
+          <pre class="tui-wordmark" aria-hidden="true">   ████  ██ ██ ██  █
+   ██ ██ █████ ███ █
+   ████  ██ ██ ██ ██
+   ██    ██ ██ ██  █
+   ██     ███  ██  █
+
+ ████  ███  ████  █████
+██    ██ ██ ██ ██ ██
+██    ██ ██ ██ ██ ████
+██    ██ ██ ██ ██ ██
+ ████  ███  ████  █████</pre>
+          <div><p class="t-row"><span class="tui-tile">∀</span>PanCode 0.9.8 · Systems software for coding agents</p><p class="t-row t-dim">Try: "Show me around PanCode"</p></div>
+        </div>
+        <div class="tui-ready">✓ ready</div>
+        <div class="tui-composer"><span class="tui-input">Ask Panos…</span> <span>? keys · / commands</span></div>
+        <div class="tui-status"><span><span class="tui-tile">∀</span>autonomy default · bookshelf-api · main</span><span>low · <span class="t-model">claude-haiku-5.5</span></span></div>
+      </figure>
     </div>
-    <p class="actions install-links"><a class="text-link" href="/docs/guide/hpc-clusters.html#verified-downloads">Verify download</a><a class="text-link" href="/docs/guide/hpc-clusters.html">Cluster install</a><a class="text-link" href="/docs.html">Quickstart</a></p>
+    <p class="actions install-links"><a class="text-link" href="/docs/guide/configuration-and-connections.html">Connect a model</a><a class="text-link" href="/tutorials/first-session.html">Run a first task</a><a class="text-link" href="/docs/guide/hpc-clusters.html#verified-downloads">Verify the download</a></p>
   </section>
 </main>
 <!-- site-footer -->

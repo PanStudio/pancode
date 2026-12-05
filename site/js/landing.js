@@ -30,17 +30,31 @@
 		for (const stage of stages) stageObserver.observe(stage);
 	} else settleStages();
 
-	// Hero terminal: the final frame is visible on first paint; Replay plays the rows once on demand.
-	const term = document.querySelector(".term[data-term]");
-	const rows = term ? [...term.querySelectorAll(".t-row")] : [];
-	const replay =
-		term?.closest(".hero-stage")?.querySelector("[data-term-replay]") ?? term?.querySelector("[data-term-replay]");
-	let timer = 0;
+	// Hero terminal. The page ships the session's final screen. Replay plays the recording's own scenes from
+	// its first screen: the welcome, the first turn, /model typed into the composer as the status line's model
+	// changes, then the second turn. Every row is in the page already; the replay only reveals it in order.
+	const term = document.querySelector("[data-term]");
+	const replay = term?.querySelector("[data-term-replay]");
+	const rows = term ? [...term.querySelectorAll(".tui-screen .t-row")] : [];
+	const input = term?.querySelector("[data-term-input]");
+	const model = term?.querySelector("[data-model-from]");
+	const prompt = input?.textContent ?? "";
+	const finalModel = model?.textContent ?? "";
+	let timers = [];
+	const later = (ms, fn) => timers.push(window.setTimeout(fn, ms));
 	const finishTerm = () => {
-		clearTimeout(timer);
-		timer = 0;
+		for (const id of timers) clearTimeout(id);
+		timers = [];
 		for (const row of rows) row.classList.add("is-in");
-		if (term) term.dataset.term = "done";
+		if (input) input.textContent = prompt;
+		if (model) {
+			model.textContent = finalModel;
+			model.classList.remove("is-switched");
+		}
+		if (term) {
+			term.dataset.term = "done";
+			delete term.dataset.scene;
+		}
 		if (replay) {
 			replay.textContent = "Replay";
 			replay.setAttribute("aria-pressed", "false");
@@ -48,25 +62,51 @@
 	};
 	const startReplay = () => {
 		if (!term || !rows.length || reduced.matches) return;
-		clearTimeout(timer);
+		finishTerm();
 		for (const row of rows) row.classList.remove("is-in");
+		if (model) model.textContent = model.dataset.modelFrom;
 		term.dataset.term = "replay";
+		term.dataset.scene = "welcome";
 		if (replay) {
-			replay.textContent = "Show all";
+			replay.textContent = "Show the end";
 			replay.setAttribute("aria-pressed", "true");
 		}
-		let index = 0;
-		const next = () => {
-			rows[index++]?.classList.add("is-in");
-			if (index < rows.length) timer = window.setTimeout(next, 180);
-			else finishTerm();
+		const beat = (n) => rows.filter((row) => row.dataset.beat === String(n));
+		let at = 1600;
+		const reveal = (group, gap) => {
+			for (const row of group) {
+				later(at, () => row.classList.add("is-in"));
+				at += gap;
+			}
 		};
-		timer = window.setTimeout(next, 120);
+		later(at, () => {
+			term.dataset.scene = "session";
+		});
+		at += 200;
+		reveal(beat(1), 420);
+		at += 500;
+		const command = input?.dataset.termInput ?? "";
+		for (let i = 1; i <= command.length; i++) {
+			later(at, () => {
+				if (input) input.textContent = command.slice(0, i);
+			});
+			at += 55;
+		}
+		at += 450;
+		later(at, () => {
+			if (input) input.textContent = prompt;
+			if (model) {
+				model.textContent = finalModel;
+				model.classList.add("is-switched");
+			}
+		});
+		at += 900;
+		reveal(beat(2), 420);
+		later(at + 200, finishTerm);
 	};
 	if (term) finishTerm();
 	const syncReplayControl = () => {
-		if (!replay) return;
-		replay.hidden = reduced.matches;
+		if (replay) replay.hidden = reduced.matches;
 	};
 	if (replay) {
 		replay.addEventListener("click", () => {
@@ -75,6 +115,9 @@
 		});
 		syncReplayControl();
 	}
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden && term?.dataset.term === "replay") finishTerm();
+	});
 
 	reduced.addEventListener("change", () => {
 		syncReplayControl();

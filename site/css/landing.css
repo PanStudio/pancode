@@ -1,12 +1,17 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* The overview. It reads as one PanCode session: the hero is the terminal at work, each section below
+   shows one more thing the same session does, and the page closes on the screen PanCode opens with.
+   Only tokens and the shared components; nothing here is reused by another page. */
 @layer landing {
 	.landing [hidden] {
 		display: none;
 	}
+
+	/* Hero: the claim on the left, the session on the right under the route fan. */
 	.landing-hero {
 		display: grid;
-		grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
 		gap: var(--space-8);
 		align-items: center;
 		padding-block: var(--space-8) var(--space-9);
@@ -15,11 +20,9 @@
 	.hero-topline {
 		margin: 0 0 var(--space-6);
 	}
-	/* The hero headline stops short of the full display size so the sentence and the install
-	   command stay on the first screen beside the proof. */
 	.hero-copy h1 {
 		font: var(--type-display);
-		font-size: clamp(2.75rem, 5vw, 4.5rem);
+		font-size: clamp(2.75rem, 5.2vw, 4.75rem);
 		letter-spacing: var(--tracking-display);
 		margin: 0;
 	}
@@ -29,11 +32,11 @@
 	.hero-lede {
 		font: var(--type-lede);
 		color: var(--ink-soft);
-		max-inline-size: 34rem;
+		max-inline-size: 32rem;
 		margin: var(--space-5) 0 var(--space-6);
 	}
 	.hero-try {
-		max-inline-size: 34rem;
+		max-inline-size: 32rem;
 	}
 	.hero-try-links {
 		display: flex;
@@ -41,7 +44,6 @@
 		gap: var(--space-2) var(--space-6);
 		margin: var(--space-4) 0 0;
 	}
-	/* The hero figure is the art and the window, without the framed stage site.css gives .hero-stage. */
 	.hero-stage {
 		margin: 0;
 		min-inline-size: 0;
@@ -51,264 +53,245 @@
 		box-shadow: none;
 		container: hero-stage / inline-size;
 	}
-	/* The field draws over the window's top edge, so the mark sits on it. */
+	/* The fan draws over the terminal's top edge, so its routes land on the session. */
 	.hero-field {
 		position: relative;
 		z-index: 1;
 		margin-inline: var(--space-4);
 		pointer-events: none;
 	}
-	.term {
+	.hero-stage > .tui {
 		position: relative;
 		margin-block-start: calc(var(--space-6) * -1);
-		background: var(--code);
-		border: 1px solid var(--line-control);
-		border-radius: var(--radius-lg);
 		box-shadow: var(--glow-brand-soft);
-		color: var(--code-ink);
-		overflow: hidden;
 	}
-	.term-bar {
+	.hero-stage .tui-screen {
+		position: relative;
+		padding-block-start: var(--space-6);
+	}
+	.hero-stage .tui > figcaption {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-3);
-		padding: var(--space-3) var(--space-4);
-		border-block-end: 1px solid var(--code-border);
+		justify-content: space-between;
+		gap: var(--space-2) var(--space-4);
 	}
-	.term-dots {
-		display: inline-flex;
-		gap: var(--space-2);
-	}
-	.term-dots span {
-		inline-size: var(--space-2);
-		block-size: var(--space-2);
-		border: 1px solid var(--code-control);
-		border-radius: 50%;
-	}
-	/* Replays the recorded rows from the final frame; landing.js shows it when it can replay. */
+
+	/* Replay. The final screen ships; a replay hides rows in place, so the frame never changes size, and
+	   prints them again in the order they were recorded. The welcome screen opens it. */
 	.term-replay {
-		margin-inline-start: auto;
-		min-block-size: calc(var(--space-6) - var(--space-1));
+		min-block-size: calc(var(--space-6) + var(--space-1));
 		padding: 0 var(--space-3);
 		background: transparent;
 		border: 1px solid var(--code-control);
 		border-radius: var(--radius-sm);
-		color: var(--code-muted);
+		color: var(--code-ink);
 		font: var(--type-label);
 		letter-spacing: var(--tracking-label);
+		transition:
+			color var(--motion-fast) var(--motion-ease),
+			border-color var(--motion-fast) var(--motion-ease);
 	}
 	.term-replay:is(:hover, :focus-visible) {
 		color: var(--code-accent);
 		border-color: var(--code-accent);
-	}
-	.term-replay[hidden] {
-		display: none;
 	}
 	@media (pointer: coarse) {
 		.term-replay {
 			min-block-size: calc(var(--space-7) - var(--space-1));
 		}
 	}
-	.term-title {
-		font: var(--type-label);
-		letter-spacing: var(--tracking-label);
-		color: var(--code-muted);
-	}
-	.term-body {
-		padding: var(--space-4) var(--space-5) var(--space-5);
-	}
-	/* The hero keeps each status segment whole and hides the optional ones when narrow. */
-	.term .t-status > span {
-		white-space: nowrap;
-	}
-	.hero-caption {
-		font: var(--type-caption);
-		color: var(--muted);
-		margin-block-start: var(--space-3);
-	}
-	.term[data-term] .t-row {
-		transition: opacity var(--motion-base) var(--motion-ease);
-	}
-	/* The final frame shows first. A replay is something landing.js starts; only then do rows wait. */
-	.term[data-term="replay"] .t-row:not(.is-in) {
-		opacity: 0;
-	}
-
-	.what-body {
-		display: grid;
-		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-		gap: var(--space-8);
-		align-items: start;
-		margin-block-start: var(--space-7);
-	}
-	.what-steps {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-	.what-steps > li {
-		padding-block: var(--space-5);
-		border-block-start: 1px solid var(--line-strong);
-	}
-	.what-steps > li:first-child {
-		padding-block-start: var(--space-4);
-	}
-	.what-steps h3 {
-		font: var(--type-title);
-		letter-spacing: var(--tracking-title);
-		margin: var(--space-2) 0;
-	}
-	.what-steps p {
-		color: var(--ink-soft);
-		margin: 0 0 var(--space-3);
-	}
-	.premise-intro {
-		margin-block: var(--space-8) 0;
-		color: var(--ink-soft);
-	}
-	.premise-list {
-		list-style: none;
-		padding: 0;
-		margin: var(--space-4) 0 0;
-		display: grid;
-		grid-template-columns: repeat(5, minmax(0, 1fr));
-	}
-	.premise-list > li {
-		padding: var(--space-4) var(--space-5) var(--space-4) 0;
-		border-block-start: 1px solid var(--line-strong);
-	}
-	.premise-list a {
-		display: block;
-		min-block-size: calc(var(--space-7) - var(--space-1));
-		text-decoration: none;
-	}
-	.premise-q {
-		display: block;
-		font: var(--type-title);
-		color: var(--ink);
-		margin-block-start: var(--space-2);
-	}
-	.premise-list a:hover .premise-q,
-	.premise-list a:focus-visible .premise-q {
-		color: var(--accent);
-	}
-
-	/* Each pillar is the same shape: the words on the left, its one screen on the right. */
-	.pillar {
-		display: grid;
-		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-		gap: var(--space-8);
-		align-items: center;
-	}
-	.pillar-text > p:not(.eyebrow, .actions) {
-		max-inline-size: var(--measure);
-	}
-	.pillar-links {
-		flex-direction: column;
-		align-items: start;
-		gap: var(--space-2);
+	/* A new prompt opens a new block, as it does in the terminal. */
+	.tui-screen .t-user ~ .t-user {
 		margin-block-start: var(--space-5);
 	}
-	.pillar-links .text-link {
-		margin: 0;
+	/* The welcome lettering is drawn in cells, so it sits on the screen with no frame of its own and its rows
+	   touch, as full blocks do in a terminal. */
+	.landing .tui-wordmark {
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		line-height: 0.92;
+		letter-spacing: 0;
+		overflow: visible;
 	}
-	.pillar-shot {
-		margin: 0;
-	}
-	.pillar-shot > a {
-		display: block;
-		padding: var(--space-3);
-		background: var(--code);
-		border: 1px solid var(--line-control);
-		border-radius: var(--radius);
-	}
-	.pillar-shot img {
-		display: block;
-		inline-size: 100%;
-		block-size: auto;
-	}
-	.pillar-shot figcaption {
-		margin-block-start: var(--space-3);
-		font: var(--type-caption);
-		color: var(--muted);
-	}
-	.evidence .t-status {
-		margin-block-start: var(--space-3);
-	}
-	/* The evidence keeps every value on narrow screens, so its segments wrap instead of the hero's hiding. */
-	.evidence .t-status > span {
-		white-space: normal;
-	}
-	.evidence .t-status:first-child {
-		margin-block-start: 0;
-		padding-block-start: 0;
-		border-block-start: 0;
-	}
-	.evidence {
-		margin: 0;
-		background: var(--code);
-		border: 1px solid var(--code-border);
-		border-radius: var(--radius);
+	/* What you type in the composer is ink; only its key hints take the brand green. */
+	.tui-composer > .tui-input {
 		color: var(--code-ink);
 	}
-	.evidence figcaption {
-		padding: var(--space-3) var(--space-5);
-		border-block-start: 1px solid var(--code-border);
-		font: var(--type-caption);
+	.tui-intro {
+		display: none;
+	}
+	[data-term="replay"] .tui-screen .t-row:not(.is-in) {
+		visibility: hidden;
+	}
+	[data-term="replay"] .tui-screen .t-row {
+		animation: pancode-print var(--motion-base) var(--motion-ease) both;
+	}
+	[data-term="replay"] .tui-screen .t-row:not(.is-in) {
+		animation: none;
+	}
+	[data-scene="welcome"] .tui-intro {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-content: center;
+		justify-items: center;
+		gap: var(--space-4);
+		padding: var(--space-5);
+		animation: pancode-print var(--motion-entry) var(--motion-ease) both;
+	}
+	.tui-intro .t-row {
+		text-indent: 0;
+		padding: 0;
+		text-align: center;
 		color: var(--code-muted);
 	}
+	.is-switched {
+		animation: pancode-switch var(--motion-draw) var(--motion-ease);
+	}
+	@keyframes pancode-print {
+		from {
+			opacity: 0;
+		}
+	}
+	@keyframes pancode-switch {
+		from {
+			background: var(--accent-soft);
+			color: var(--accent);
+		}
+	}
 
-	.cost-terms {
+	/* A terminal list set as the terminal sets it: a name on the left, what goes with it beside it in the
+	   muted ink, the selected row in the brand green. On a phone the two stack, as a narrow terminal wraps. */
+	.t-pairs {
+		margin: var(--space-4) 0;
 		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-		gap: var(--space-6);
-		margin: var(--space-7) 0 var(--space-6);
+		gap: var(--space-2);
 	}
-	.cost-terms > div {
-		padding-block-start: var(--space-4);
-		border-block-start: 1px solid var(--line-strong);
+	.t-pairs > div {
+		display: grid;
+		grid-template-columns: 18ch minmax(0, 1fr);
+		gap: 0 2ch;
 	}
-	.cost-terms dt {
-		font: var(--type-title);
-		letter-spacing: var(--tracking-title);
-		margin-block-end: var(--space-2);
+	.t-pairs-wide > div {
+		grid-template-columns: 34ch minmax(0, 1fr);
 	}
-	.cost-terms dd {
+	.t-pairs dt {
+		padding-inline-start: 2ch;
+		color: var(--code-ink);
+	}
+	.t-pairs .is-current dt {
+		padding-inline-start: 0;
+		color: var(--code-accent);
+	}
+	.t-pairs dd {
 		margin: 0;
-		color: var(--ink-soft);
+		color: var(--code-muted);
+		overflow-wrap: anywhere;
 	}
 
-	/* Install: the method tabs on the left, the commands that follow on the right,
-	   under the heading rather than in the side column site.css gives .start-section. */
+	/* A short command under a section's words. */
+	.cmd-line {
+		margin: var(--space-5) 0 0;
+	}
+	.cmd-line .cmd {
+		white-space: normal;
+	}
+	.section-heading .sign-list {
+		margin-block-start: var(--space-5);
+	}
+	.section-heading .installer-command,
+	.section-heading .command {
+		margin-block-start: var(--space-5);
+	}
+
+	/* The wall of real screens. Each tile is a crop of a full terminal screen; it opens full size in the
+	   viewer. Wide screens set three across, phones swipe a row. */
+	.screens {
+		list-style: none;
+		margin: var(--space-7) 0 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: var(--space-5);
+	}
+	.screens > li {
+		margin: 0;
+		min-inline-size: 0;
+	}
+	.screens a {
+		display: block;
+		aspect-ratio: 16 / 10;
+		overflow: hidden;
+		background: var(--code);
+		border: 1px solid var(--code-border);
+		border-radius: var(--radius-lg);
+		transition:
+			border-color var(--motion-fast) var(--motion-ease),
+			translate var(--motion-fast) var(--motion-ease);
+	}
+	.screens a:is(:hover, :focus-visible) {
+		border-color: var(--accent);
+		translate: 0 calc(var(--space-1) * -0.5);
+	}
+	.screens img {
+		display: block;
+		inline-size: 100%;
+		block-size: 100%;
+		object-fit: cover;
+		object-position: left top;
+	}
+	.screens-label {
+		display: block;
+		margin-block-start: var(--space-3);
+		font: var(--type-label);
+		letter-spacing: var(--tracking-label);
+		color: var(--muted);
+	}
+
+	/* Every door: the three ways in sit in one row on wide screens. */
+	.anywhere-note {
+		margin: var(--space-6) 0 0;
+		color: var(--muted);
+	}
+
+	/* Install: the method tabs on the left, the screen PanCode opens with on the right. */
 	.landing .start-section {
 		display: block;
 	}
 	.install-grid {
 		display: grid;
-		grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-		gap: var(--space-6);
+		grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
+		gap: var(--space-7);
 		align-items: start;
-		margin-block-start: var(--space-6);
+		margin-block-start: var(--space-7);
 	}
 	.install-grid .installer {
 		margin: 0;
 		max-inline-size: none;
 	}
-	.install-then {
-		list-style: none;
-		margin: 0;
-		padding: 0;
+	.tui-hello {
 		display: grid;
-		gap: var(--space-4);
+		grid-template-columns: max-content minmax(0, 1fr);
+		align-items: end;
+		gap: var(--space-2) var(--space-5);
 	}
-	.install-then .step-number {
-		display: block;
-		margin-block-end: var(--space-2);
+	.tui-hello .t-row {
+		text-indent: 0;
+		padding: 0;
+	}
+	.tui-hello .t-dim {
+		color: var(--code-muted);
 	}
 	.install-links {
 		margin-block-start: var(--space-6);
 	}
-	/* The questions sit in two columns under their heading, not in the side column site.css gives .faq. */
+	.landing .finale .section-heading > p {
+		margin-block-start: var(--space-5);
+	}
+
+	/* The questions sit in two columns under their heading. */
 	.landing .faq {
 		display: block;
 	}
@@ -320,20 +303,14 @@
 	.faq .faq-items details {
 		break-inside: avoid;
 	}
+
 	@media (max-width: 1023px) {
 		.landing-hero,
-		.what-body,
-		.pillar,
 		.install-grid {
 			grid-template-columns: minmax(0, 1fr);
 			gap: var(--space-6);
 		}
-		.cost-terms {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-	}
-	@media (max-width: 1099px) {
-		.premise-list {
+		.screens {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 	}
@@ -343,37 +320,47 @@
 		}
 	}
 	@media (max-width: 599px) {
-		.premise-list,
-		.cost-terms {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
-	@media (max-width: 600px) {
 		.hero-field {
 			margin-inline: 0;
 		}
-		.term-body {
-			padding: var(--space-3) var(--space-4) var(--space-4);
+		.screens {
+			grid-template-columns: none;
+			grid-auto-flow: column;
+			grid-auto-columns: 78%;
+			overflow-x: auto;
+			scroll-snap-type: x mandatory;
+			padding-block-end: var(--space-3);
 		}
-		.term .t-more {
-			display: none;
+		.screens > li {
+			scroll-snap-align: start;
+		}
+		.tui-hello {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.t-pairs > div {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.t-pairs dd {
+			padding-inline-start: 2ch;
 		}
 	}
-	/* In a narrow column the centred mark would reach the window title, so the window overlaps less. */
 	@container hero-stage (max-width: 37.5rem) {
-		.term {
+		.hero-stage > .tui {
 			margin-block-start: calc((var(--space-4) + var(--space-1) / 2) * -1);
 		}
 	}
-	/* Action links get a full touch target where fingers do the tapping. */
 	@media (max-width: 767px), (pointer: coarse) {
 		.landing main .text-link {
 			min-block-size: calc(var(--space-7) - var(--space-1));
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.term[data-term] .t-row {
+		.screens a {
 			transition: none;
+		}
+		[data-term] .t-row,
+		.is-switched {
+			animation: none;
 		}
 	}
 }
