@@ -142,7 +142,21 @@ export function emitSettledDispatchEvent(
 	context.bus.emit("run.failed", { ...payload, reason: settled.outcome });
 }
 
-/** Judges the worker's last turn against the finish contract and audits the verdict; null when it said nothing. */
+/**
+ * The worker's task prompt row. A dispatch is one assignment, so its finish window runs from the task to the last turn:
+ * result-contract repairs and steering arrive as later user rows, and a window restarted at one of them dropped the
+ * edits made before it, grading a coder that also recorded a limitation as having changed nothing.
+ */
+function taskPromptTurnId(entries: ReadonlyArray<unknown>): string | undefined {
+	for (const entry of entries) {
+		if (typeof entry !== "object" || entry === null) continue;
+		const { role, turnId } = entry as { role?: unknown; turnId?: unknown };
+		if (role === "user" && typeof turnId === "string") return turnId;
+	}
+	return undefined;
+}
+
+/** Judges the worker's run, from its task to its last turn, against the finish contract and audits the verdict; null when it said nothing. */
 export function assessDispatchFinishContract(
 	{ safety }: Pick<RunFinishScope, "safety">,
 	input: {
@@ -159,9 +173,11 @@ export function assessDispatchFinishContract(
 	if (input.assistantText.trim().length === 0) return null;
 	const { gitHelpers } = input;
 	const rigor = resolveRigor({ cwd: input.cwd, override: parseRigorOverride(process.env.PANCODE_RIGOR) });
+	const taskTurnId = taskPromptTurnId(input.entries);
 	const assessment = assessFinishContract({
 		sessionEntries: input.entries,
 		assistantTurnId: input.assistantTurnId,
+		...(taskTurnId !== undefined ? { windowStartTurnId: taskTurnId } : {}),
 		workspaceRoot: input.cwd,
 		rigor,
 		...(gitHelpers === undefined ? {} : { readGitHelpers: () => gitHelpers }),
