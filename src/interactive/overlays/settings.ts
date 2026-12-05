@@ -470,6 +470,11 @@ export class SettingsCenter implements Component {
 		return this.level;
 	}
 
+	/** Enter applies the filter to a row even when the draft was opened from Sections. */
+	private listLane(): SettingsCenterLane {
+		return this.filterDraft !== null ? "rows" : this.level;
+	}
+
 	/**
 	 * The rail for the lane that owns the keys. It used to list Space and the pin key in the
 	 * section lane that ignores them, offer `open` on a read-only row where Enter does
@@ -1299,7 +1304,7 @@ export class SettingsCenter implements Component {
 			tabReaches: owner === "sections",
 		});
 		return fitRows(
-			[title, ...this.renderRowsBody(section, width, Math.max(1, height - 1), owner === "rows")],
+			[title, ...this.renderRowsBody(section, width, Math.max(1, height - 1), this.listLane() === "rows")],
 			width,
 			height,
 		);
@@ -1340,7 +1345,8 @@ export class SettingsCenter implements Component {
 					return;
 				}
 				const isSelected = index === selected && cursorVisible;
-				const display = this.displayValueFor(item, isSelected);
+				// A pending Space preview belongs to the row it was made on, so the filter keeps it hidden.
+				const display = this.displayValueFor(item, isSelected && this.filterDraft === null);
 				lines.push(
 					renderSettingRow(theme, item, width, labelWidth, {
 						selected: isSelected,
@@ -1399,7 +1405,7 @@ export class SettingsCenter implements Component {
 		const inspector = context ? renderNarrowInspector(pancodeTheme(), context, width, budget) : [];
 		const listHeight = Math.max(1, available - inspector.length);
 		const list =
-			this.level === "sections" ? this.renderSectionsPage(width, listHeight) : this.renderRowsPage(width, listHeight);
+			this.listLane() === "sections" ? this.renderSectionsPage(width, listHeight) : this.renderRowsPage(width, listHeight);
 		return [...head, ...list, ...inspector];
 	}
 
@@ -1408,7 +1414,7 @@ export class SettingsCenter implements Component {
 		const sections = this.sections();
 		const section = this.currentSection();
 		const trail: string[] = ["Settings"];
-		if (this.level === "sections" && !this.submenuComponent) trail.push("Sections");
+		if (this.listLane() === "sections" && !this.submenuComponent) trail.push("Sections");
 		else if (section) trail.push(section.label);
 		if (this.submenuComponent) {
 			const item = this.selectedItem();
@@ -1420,7 +1426,7 @@ export class SettingsCenter implements Component {
 		const meta =
 			query.length > 0
 				? `/${query}`
-				: this.level === "sections" && !this.submenuComponent
+				: this.listLane() === "sections" && !this.submenuComponent
 					? `${sections.length} sections`
 					: section && !this.submenuComponent
 						? this.sectionCount(section)
@@ -1450,7 +1456,7 @@ export class SettingsCenter implements Component {
 	private renderRowsPage(width: number, height: number): string[] {
 		const section = this.currentSection();
 		if (!section) return fitRows([], width, height);
-		return fitRows(this.renderRowsBody(section, width, height, this.keyOwner() === "rows"), width, height);
+		return fitRows(this.renderRowsBody(section, width, height, this.listLane() === "rows"), width, height);
 	}
 }
 
