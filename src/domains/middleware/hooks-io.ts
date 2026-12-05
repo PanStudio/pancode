@@ -73,7 +73,7 @@ export interface HookFileIssue {
 	trust?: true;
 }
 
-export interface ReadHookSourcesResult {
+interface ReadHookSourcesResult {
 	batches: UserHookDeclarationBatch[];
 	fileIssues: HookFileIssue[];
 	projectSurface: ProjectSurfaceSnapshot;
@@ -96,7 +96,7 @@ export interface CapturedHookSourceSet {
 	sources: ReadonlyArray<CapturedHookDeclarations>;
 }
 
-export interface ReadHookSourcesOptions {
+interface ReadHookSourcesOptions {
 	cwd: string;
 	/** Captured extension declarations; absent means no extension hooks. */
 	capturedSources?: CapturedHookSourceSet;
@@ -183,7 +183,7 @@ export function readHookSources(options: ReadHookSourcesOptions): ReadHookSource
 	return { batches, fileIssues, projectSurface };
 }
 
-export interface BuildUserHookRegistrationsOptions {
+interface BuildUserHookRegistrationsOptions {
 	cwd: string;
 	/** Absolute workspace root a command `cwd` must resolve under; defaults to `cwd`. */
 	workspaceRoot?: string;
@@ -245,7 +245,7 @@ export function buildUserHookRegistrations(
 }
 
 /** Where one command hook runs (P8): its label, and the policy when it runs in the sandbox; or why it may not start. */
-export type HookLaunch = { label: HostLaunchLabel; policy?: MainSandboxPolicy } | { refused: string };
+type HookLaunch = { label: HostLaunchLabel; policy?: MainSandboxPolicy } | { refused: string };
 
 /**
  * Where a command hook runs. The operator's own hooks.yaml is operator

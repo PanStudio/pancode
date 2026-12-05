@@ -28,7 +28,13 @@ import {
 	shellCommandWords,
 	splitSegments,
 } from "./shell-scan.js";
-import { expandedShellSegments, homeExpanded, INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
+import {
+	expandedShellSegments,
+	hasStandardInputRedirect,
+	homeExpanded,
+	INNER_SHELL_MAX_DEPTH,
+	segmentShellScript,
+} from "./shell-segments.js";
 import { pathArgs } from "./validation-check-match.js";
 
 /**
@@ -204,7 +210,7 @@ export type CommandPathEvent =
  * root is judged like `rm -rf` of it, while every other view keeps judging
  * the root's children.
  */
-export type FindRootFilter = "filtered" | "unfiltered";
+type FindRootFilter = "filtered" | "unfiltered";
 
 /**
  * What a delete event names. `path` is the operand itself. `children` is a
@@ -212,7 +218,7 @@ export type FindRootFilter = "filtered" | "unfiltered";
  * directory may be the workspace root. `input` is `xargs rm`, whose operands
  * the scanner never sees.
  */
-export type DeleteScope = "path" | "children" | "input" | "remote";
+type DeleteScope = "path" | "children" | "input" | "remote";
 
 /**
  * How a link event knows its sources. `text` is a link made from the words
@@ -221,10 +227,24 @@ export type DeleteScope = "path" | "children" | "input" | "remote";
  * the same text. `input` is `xargs` or `find -exec`, whose real operands come
  * from input the scanner never sees.
  */
-export type LinkOrigin = "text" | "copied" | "input";
+type LinkOrigin = "text" | "copied" | "input";
+
+type ScopedReadEvent =
+	| { kind: "subshell"; open: boolean; paren?: true; substitution?: true }
+	| { kind: "pipe-break" }
+	| {
+			kind: "segment";
+			words: ShellToken[];
+			precededBy: string;
+			followedBy: string;
+			envChdirs?: Array<{ index: number; prefix: number }>;
+			envCommandIndex?: number;
+			hasStdinRedirect?: true;
+	  };
 
 interface CommandPathWalkState {
 	events: CommandPathEvent[];
+	scoped?: ScopedReadEvent[];
 	/** Loops open around the current segment; their cds may run any number of times. */
 	loopDepth: number;
 	/** A function is defined before this point, so a later call can rerun any cd. */
@@ -269,9 +289,14 @@ function leadingShellWords(argv: ReadonlyArray<string>): string[] {
  * earlier cd can leave the shell in. A segment's substitutions and redirects
  * are opened before its command runs, so they come before its cd.
  */
-function extractCommandPathWalk(command: string, topLevelHeredocs = true): CommandPathEvent[] {
+function extractCommandPathWalk(
+	command: string,
+	topLevelHeredocs = true,
+	scoped?: ScopedReadEvent[],
+): CommandPathEvent[] {
 	const walk: CommandPathWalkState = {
 		events: [],
+		...(scoped !== undefined ? { scoped } : {}),
 		loopDepth: 0,
 		functionSeen: false,
 		cdpath: /\bCDPATH\b/u.test(command),
@@ -282,7 +307,34 @@ function extractCommandPathWalk(command: string, topLevelHeredocs = true): Comma
 		pipedFrom: null,
 	};
 	collectPathWalk(command, 0, walk);
+	if (scoped !== undefined && walk.caseSeen) {
+		for (let i = scoped.length - 1; i >= 0; i -= 1) {
+			const ev = scoped[i];
+			if (ev?.kind === "subshell" && ev.paren) scoped.splice(i, 1);
+		}
+	}
 	return walk.caseSeen ? walk.events.filter((event) => event.kind !== "subshell") : walk.events;
+}
+
+function selectHeredocWalks(command: string, reader: HeredocReader) {
+	const { text: withoutBodies, dataOutputs } = removeHeredocBodies(command, false);
+	if (withoutBodies === command) return { single: command, baseStrips: false, removedAll: true, withoutBodies };
+	const removedAll = !scanShellLike(withoutBodies).some((token) => token.operator && token.value === "<<");
+	const baseStrips = removedAll && dataOutputs !== null && !mayRunHeredocOutputs(withoutBodies, dataOutputs);
+	const single =
+		baseStrips && (reader === "base" || heredocDataTrusted(withoutBodies, dataOutputs ?? [])) ? withoutBodies : null;
+	return { single, baseStrips, removedAll, withoutBodies };
+}
+
+/** Scoped segment walks matching {@link extractCommandPathWalks}'s heredoc and subshell handling. */
+export function extractScopedReadWalks(command: string): ScopedReadEvent[][] {
+	const run = (text: string, top = true): ScopedReadEvent[] => {
+		const scoped: ScopedReadEvent[] = [];
+		extractCommandPathWalk(text, top, scoped);
+		return scoped;
+	};
+	const { single, removedAll, withoutBodies } = selectHeredocWalks(command, "rails");
+	return single !== null ? [run(single)] : [run(command, !removedAll), run(withoutBodies)];
 }
 
 /**
@@ -303,12 +355,8 @@ function extractCommandPathWalk(command: string, topLevelHeredocs = true): Comma
  * commands unless {@link heredocDataTrusted}; the finish contract reads it as b1c4855bf did ("base").
  */
 export function extractCommandPathWalks(command: string, reader: HeredocReader = "rails"): CommandPathEvent[][] {
-	const { text: withoutBodies, dataOutputs } = removeHeredocBodies(command, false);
-	if (withoutBodies === command) return [extractCommandPathWalk(command)];
-	const removedAll = !scanShellLike(withoutBodies).some((token) => token.operator && token.value === "<<");
-	const baseStrips = removedAll && dataOutputs !== null && !mayRunHeredocOutputs(withoutBodies, dataOutputs);
-	if (baseStrips && (reader === "base" || heredocDataTrusted(withoutBodies, dataOutputs ?? [])))
-		return [extractCommandPathWalk(withoutBodies)];
+	const { single, baseStrips, removedAll, withoutBodies } = selectHeredocWalks(command, reader);
+	if (single !== null) return [extractCommandPathWalk(single)];
 	const full = extractCommandPathWalk(command, !removedAll);
 	const stripped = extractCommandPathWalk(withoutBodies);
 	if (baseStrips) {
@@ -334,26 +382,33 @@ export function heredocDataWriteTargets(command: string): string[] {
 function collectPathWalk(command: string, depth: number, walk: CommandPathWalkState): void {
 	const tokens = scanShellLike(command);
 	let segment: ShellToken[] = [];
+	let precededBy = "";
 	for (const [index, token] of tokens.entries()) {
 		if (token.operator && COMMAND_SEPARATORS.has(token.value)) {
-			collectSegmentPathEvents(segment, depth, walk);
+			// A newline immediately after `|` continues the same pipeline for the scoped read collector only.
+			if (walk.scoped !== undefined && segment.length === 0 && precededBy === "|" && token.value === ";") continue;
+			collectSegmentPathEvents(segment, depth, walk, precededBy, token.value);
 			segment = [];
+			precededBy = token.value;
 			walk.pipedFrom = token.value === "|" ? walk.lastArgv : null;
+			if (token.value !== "|" && token.value !== "(" && token.value !== ")") walk.scoped?.push({ kind: "pipe-break" });
 			// `name()` defines a function whose body may run any number of times.
 			const next = tokens[index + 1];
 			if (token.value === "(" && next?.operator === true && next.value === ")") walk.functionSeen = true;
 			// After a here-document a parenthesis may be body text, and a false `)`
 			// would restore bases from before a real cd, so none are trusted.
-			if ((token.value === "(" || token.value === ")") && !walk.heredocSeen)
+			if ((token.value === "(" || token.value === ")") && !walk.heredocSeen) {
 				walk.events.push({ kind: "subshell", open: token.value === "(" });
+				walk.scoped?.push({ kind: "subshell", open: token.value === "(", paren: true });
+			}
 			continue;
 		}
 		segment.push(token);
 	}
-	collectSegmentPathEvents(segment, depth, walk);
+	collectSegmentPathEvents(segment, depth, walk, precededBy, "");
 }
 
-function collectChildScript(script: string, depth: number, walk: CommandPathWalkState): void {
+function collectChildScript(script: string, depth: number, walk: CommandPathWalkState, substitution = false): void {
 	if (depth >= INNER_SHELL_MAX_DEPTH) return;
 	const saved = { lastArgv: walk.lastArgv, pipedFrom: walk.pipedFrom };
 	const fresh = (): void => {
@@ -361,24 +416,39 @@ function collectChildScript(script: string, depth: number, walk: CommandPathWalk
 		walk.pipedFrom = null;
 	};
 	walk.events.push({ kind: "subshell", open: true });
+	walk.scoped?.push({ kind: "subshell", open: true, ...(substitution ? { substitution: true as const } : {}) });
 	fresh();
 	collectPathWalk(script, depth + 1, walk);
 	// A body line can hide a later command from the walk above, as a lone quote does.
 	const withoutBodies = withoutHeredocBodies(script);
 	fresh();
-	if (withoutBodies !== script) collectPathWalk(withoutBodies, depth + 1, walk);
+	if (withoutBodies !== script) {
+		walk.scoped?.push(
+			{ kind: "subshell", open: false },
+			{ kind: "subshell", open: true, ...(substitution ? { substitution: true as const } : {}) },
+		);
+		collectPathWalk(withoutBodies, depth + 1, walk);
+	}
 	Object.assign(walk, saved);
 	// A here-document body can move where the scanner thinks a substitution
 	// ends, so the script may hold commands of the parent: keep its cds.
 	if (!walk.heredocSeen) walk.events.push({ kind: "subshell", open: false });
+	walk.scoped?.push({ kind: "subshell", open: false });
 }
 
-function collectSegmentPathEvents(segment: ReadonlyArray<ShellToken>, depth: number, walk: CommandPathWalkState): void {
+function collectSegmentPathEvents(
+	segment: ReadonlyArray<ShellToken>,
+	depth: number,
+	walk: CommandPathWalkState,
+	precededBy: string,
+	followedBy: string,
+): void {
 	if (segment.length === 0) return;
 	for (const token of segment) {
-		for (const script of token.substitutions ?? []) collectChildScript(script, depth, walk);
+		for (const script of token.substitutions ?? []) collectChildScript(script, depth, walk, true);
 	}
-	const argv = shellCommandArguments(segment);
+	const words = shellCommandWords(segment);
+	const argv = words.map((token) => token.value);
 	if (argv[0] === "done" && walk.loopDepth > 0) walk.loopDepth -= 1;
 	if (argv[0] === "function") walk.functionSeen = true;
 	for (const word of leadingShellWords(argv)) {
@@ -392,7 +462,20 @@ function collectSegmentPathEvents(segment: ReadonlyArray<ShellToken>, depth: num
 	const chdirs = env?.chdirs ?? [];
 	if (chdirs.length > 0) {
 		walk.events.push({ kind: "subshell", open: true });
+		walk.scoped?.push({ kind: "subshell", open: true });
 		for (const target of chdirs) walk.events.push({ kind: "cd", target, unmodeled, viaEnv: true });
+	}
+	if (walk.scoped !== undefined) {
+		const effective = env?.effectiveChdirs ?? [];
+		walk.scoped.push({
+			kind: "segment",
+			words,
+			precededBy,
+			followedBy,
+			...(effective.length > 0 ? { envChdirs: effective } : {}),
+			...(env !== null ? { envCommandIndex: env.split === undefined ? env.commandIndex : words.length } : {}),
+			...(hasStandardInputRedirect(segment) ? { hasStdinRedirect: true as const } : {}),
+		});
 	}
 	const writes: string[] = [];
 	collectRedirectTargets(segment, writes);
@@ -436,7 +519,10 @@ function collectSegmentPathEvents(segment: ReadonlyArray<ShellToken>, depth: num
 	walk.lastArgv = argv;
 	const script = segmentShellScript(argv);
 	if (typeof script === "string") collectChildScript(script, depth, walk);
-	if (chdirs.length > 0 && !walk.heredocSeen) walk.events.push({ kind: "subshell", open: false });
+	if (chdirs.length > 0) {
+		if (!walk.heredocSeen) walk.events.push({ kind: "subshell", open: false });
+		walk.scoped?.push({ kind: "subshell", open: false });
+	}
 	// The body starts on the next line, so this segment's own cd is real.
 	if ((depth > 0 || walk.topLevelHeredocs) && segment.some((token) => token.operator && token.value === "<<"))
 		walk.heredocSeen = true;
@@ -467,8 +553,16 @@ const ENV_PREFIXES: ReadonlySet<string> = new Set([
  * A prefix's options and number-like values are skipped without knowing which take one. `commandIndex` is where the
  * command env runs stands. Null when no env stands there.
  */
-function envInvocation(argv: ReadonlyArray<string>): { chdirs: string[]; split?: string; commandIndex: number } | null {
-	const out: { chdirs: string[]; split?: string } = { chdirs: [] };
+function envInvocation(argv: ReadonlyArray<string>): {
+	chdirs: string[];
+	effectiveChdirs: Array<{ index: number; prefix: number }>;
+	split?: string;
+	commandIndex: number;
+} | null {
+	const out: { chdirs: string[]; effectiveChdirs: Array<{ index: number; prefix: number }>; split?: string } = {
+		chdirs: [],
+		effectiveChdirs: [],
+	};
 	let index = 0;
 	let found = false;
 	for (let hop = 0; hop < 16 && index < argv.length; hop += 1) {
@@ -481,6 +575,8 @@ function envInvocation(argv: ReadonlyArray<string>): { chdirs: string[]; split?:
 		}
 		if (name !== "env") break;
 		found = true;
+		// Preserve every -C in out.chdirs for legacy walks; keep only the last -C per env invocation in effectiveChdirs.
+		let lastChdir: { index: number; prefix: number } | null = null;
 		for (index += 1; index < argv.length; index += 1) {
 			const word = argv[index] ?? "";
 			if (word === "--") {
@@ -492,7 +588,10 @@ function envInvocation(argv: ReadonlyArray<string>): { chdirs: string[]; split?:
 				const option = eq === -1 ? word : word.slice(0, eq);
 				const takes = option === "--chdir" || option === "--split-string" || option === "--unset";
 				const value = eq !== -1 ? word.slice(eq + 1) : takes ? argv[++index] : undefined;
-				if (option === "--chdir" && value !== undefined) out.chdirs.push(value);
+				if (option === "--chdir" && value !== undefined) {
+					out.chdirs.push(value);
+					lastChdir = { index, prefix: eq !== -1 ? eq + 1 : 0 };
+				}
 				if (option === "--split-string" && value !== undefined) out.split = value;
 				if (out.split !== undefined) break;
 				continue;
@@ -503,7 +602,10 @@ function envInvocation(argv: ReadonlyArray<string>): { chdirs: string[]; split?:
 					if (!"uCS".includes(flag)) continue;
 					const rest = word.slice(at + 1);
 					const value = rest.length > 0 ? rest : argv[++index];
-					if (flag === "C" && value !== undefined) out.chdirs.push(value);
+					if (flag === "C" && value !== undefined) {
+						out.chdirs.push(value);
+						lastChdir = { index, prefix: rest.length > 0 ? at + 1 : 0 };
+					}
 					if (flag === "S" && value !== undefined) out.split = value;
 					break;
 				}
@@ -516,6 +618,7 @@ function envInvocation(argv: ReadonlyArray<string>): { chdirs: string[]; split?:
 			if (/^[A-Za-z_]\w*=/u.test(word)) continue;
 			break;
 		}
+		if (lastChdir !== null) out.effectiveChdirs.push(lastChdir);
 		if (out.split !== undefined) break;
 	}
 	if (!found) return null;
@@ -903,16 +1006,24 @@ function findRootDeletes(args: ReadonlyArray<string>): CommandPathEvent[] {
 	}));
 }
 
-export function findRoots(args: ReadonlyArray<string>): string[] {
-	const roots: string[] = [];
+/** Token-preserving root operands of `find`, skipping leading `-H/-L/-P/-O/-D` options. */
+export function findRootTokens<T>(args: ReadonlyArray<T>, text: (item: T) => string): T[] {
+	const roots: T[] = [];
 	// find's own leading options (`-L`, `-D tree`, `-O3`) come before the roots;
 	// stopping at them judged `find -L /x -delete` by `.` instead of `/x`.
 	let start = 0;
-	while (start < args.length && /^-(?:[HLP]|O\d*|D)$/u.test(args[start] ?? "")) start += args[start] === "-D" ? 2 : 1;
-	for (const token of args.slice(start)) {
+	while (start < args.length && /^-(?:[HLP]|O\d*|D)$/u.test(text(args[start] as T)))
+		start += text(args[start] as T) === "-D" ? 2 : 1;
+	for (let i = start; i < args.length; i += 1) {
+		const token = text(args[i] as T);
 		if (token === "-delete" || token.startsWith("-") || token === "(" || token === "!" || token === "not") break;
 		if (token === "--") continue;
-		roots.push(token);
+		roots.push(args[i] as T);
 	}
+	return roots;
+}
+
+export function findRoots(args: ReadonlyArray<string>): string[] {
+	const roots = findRootTokens(args, (token) => token);
 	return roots.length === 0 ? ["."] : roots;
 }

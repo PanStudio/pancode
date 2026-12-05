@@ -62,7 +62,7 @@ export interface AttachTransport {
 }
 
 /** Who may hold which role. `ceiling` is read at hello and again whenever `subscribe` fires. */
-export interface AttachConsent {
+interface AttachConsent {
 	ceiling(clientId: string): AttachRole | null;
 	subscribe(listener: () => void): () => void;
 }
@@ -91,7 +91,7 @@ export interface AttachSessionPort {
 	say(text: string, by: AttachActor): AttachSayOutcome | Promise<AttachSayOutcome>;
 }
 
-export interface AttachHostDeps {
+interface AttachHostDeps {
 	session: AttachSessionPort;
 	consent: AttachConsent;
 	/** Put one line in front of the host operator. */

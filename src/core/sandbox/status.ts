@@ -26,7 +26,7 @@ export type SandboxOutcome = "available" | "partial" | "lost" | "missing" | "off
  * doctor, the welcome and worker diagnostics read. The first four keys are
  * the line a fleet host has always printed; the rest were added after it.
  */
-export interface SandboxStatus {
+interface SandboxStatus {
 	available: boolean;
 	backend: SandboxBackend | null;
 	reason: string | null;
@@ -53,7 +53,7 @@ export interface SandboxStatus {
 	workerIsolation: "children" | "isolated" | "refused";
 }
 
-export interface SandboxStatusInput {
+interface SandboxStatusInput {
 	setting: SandboxMode;
 	availability: SandboxAvailability;
 	networkIsolation: string | null;

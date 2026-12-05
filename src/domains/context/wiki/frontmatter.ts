@@ -45,7 +45,7 @@ export interface WikiPageMetadata {
 	coverage_gaps?: string[];
 }
 
-export interface WikiPageDocument {
+interface WikiPageDocument {
 	metadata: WikiPageMetadata;
 	/** Page body with the front-matter block removed. */
 	body: string;
@@ -129,7 +129,7 @@ export function resolveSourcePath(sourceRoot: string, cited: string): string | n
 	return null;
 }
 
-export interface ReadWikiPageInput {
+interface ReadWikiPageInput {
 	/** Wiki-relative page path, used for the title fallback. */
 	pagePath: string;
 	content: string;

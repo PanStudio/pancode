@@ -13,8 +13,6 @@ import {
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import { pancodeDocsToolSurface, pancodeHubToolSurface } from "./pancode-context-surface.js";
 
-export { pancodeDocsToolSurface, pancodeHubToolSurface } from "./pancode-context-surface.js";
-
 /**
  * The two PanCode-internal reads that left the permanent `context` schema:
  * `pancode_docs` (bundled documentation) and `pancode_hub` (the recipe catalog).
@@ -42,7 +40,7 @@ export function createPancodeDocsTool(): ToolSpec {
 	};
 }
 
-export interface PancodeHubToolDeps {
+interface PancodeHubToolDeps {
 	getCwd?: () => string;
 	/** False on every worker registry: the read refuses there, as the context scope did. */
 	skillMarketplace?: boolean;

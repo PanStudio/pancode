@@ -11,7 +11,7 @@ import { gateDecision } from "./decisions.js";
 import { WORKER_SANDBOX_CONTAINED_RULE_ID } from "./resort.js";
 import type { createEngineScoped } from "./scoped.js";
 
-export interface TaskGateUnderJudgment {
+interface TaskGateUnderJudgment {
 	command: string;
 	/** The worker's OS sandbox writes nothing. */
 	confined: boolean;
@@ -25,7 +25,7 @@ export const TASK_GATE_RULE_ID = "verify-task-gate";
 /** Rule id of a task gate refused because bash would have asked for the same argv. */
 export const TASK_GATE_REFUSED_RULE_ID = "verify-task-gate-asks";
 
-export interface EngineTaskGateDeps {
+interface EngineTaskGateDeps {
 	evaluateScoped: ReturnType<typeof createEngineScoped>["evaluateScoped"];
 	evaluateOperatorDefault: ReturnType<typeof createEngineScoped>["evaluateOperatorDefault"];
 }

@@ -11,7 +11,7 @@ import {
 } from "./components.js";
 import { installCopilotSdk, resolveCopilotSdkEntry } from "./copilot-sdk-install.js";
 
-export type RuntimeComponentSettings = Readonly<{
+type RuntimeComponentSettings = Readonly<{
 	connections: ReadonlyArray<Pick<ConnectionDescriptor, "id" | "runtime">>;
 	chat: { connection?: string | null };
 }>;
@@ -21,26 +21,26 @@ export type RuntimeComponentInspection =
 	| { id: RuntimeComponentId; state: "missing"; command: string; preparedPrefix?: string }
 	| { id: RuntimeComponentId; state: "broken"; command: string; error: string };
 
-export interface RuntimeComponentRequirement {
+interface RuntimeComponentRequirement {
 	id: RuntimeComponentId;
 	connections: string[];
 }
 
-export interface MissingRuntimeComponent {
+interface MissingRuntimeComponent {
 	id: RuntimeComponentId;
 	connections: string[];
 	inspection: Exclude<RuntimeComponentInspection, { state: "installed" }>;
 }
 
 /** Where post-install and upgrade report component restoration. InstallPresenter satisfies it. */
-export interface RuntimeComponentRestoreOutput {
+interface RuntimeComponentRestoreOutput {
 	completedStep(text: string): void;
 	note(text: string): void;
 	warn(text: string): void;
 	commandAdvice(lead: string, command: string): void;
 }
 
-export interface RuntimeComponentRestoreOptions {
+interface RuntimeComponentRestoreOptions {
 	dryRun?: boolean;
 	settings?: RuntimeComponentSettings;
 	inspect?: (id: RuntimeComponentId) => RuntimeComponentInspection;
@@ -48,7 +48,7 @@ export interface RuntimeComponentRestoreOptions {
 	usesOperator?: () => boolean;
 }
 
-export interface RuntimeComponentRestoreSummary {
+interface RuntimeComponentRestoreSummary {
 	restored: RuntimeComponentId[];
 	missing: MissingRuntimeComponent[];
 }

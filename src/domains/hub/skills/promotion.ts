@@ -166,7 +166,7 @@ export function assertPromotionInstallSource(entry: MarketplaceSkill): void {
  */
 const PROMOTION_DECLINES_FILE = "skill-promotion-declines.json";
 
-export interface PromotionDeclineStore {
+interface PromotionDeclineStore {
 	/** decline key (name@version) -> ISO timestamp of the operator's "never" answer. */
 	never: Record<string, string>;
 }

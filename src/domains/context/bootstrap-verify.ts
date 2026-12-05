@@ -35,7 +35,7 @@ import { HANDBOOK_TARGETS, loadProjectPancodeMd, serializePancodeMd } from "./pa
 import { contradictingFact, forbidsCitation, type TreeFact, treeFacts } from "./tree-facts.js";
 
 /** A handbook compiled from the tree alone, for a repository that has none. */
-export interface TreeCompiledHandbook {
+interface TreeCompiledHandbook {
 	/** The handbook in PANCODE.md form, so it routes to workers like a written one. */
 	markdown: string;
 	/** Repository-relative files its rules came from, sorted. */
@@ -139,7 +139,7 @@ export function compileHandbookFromTree(input: {
 }
 
 /** The effective handbook's rules re-checked against the current tree by `context init --verify`. */
-export interface HandbookVerification {
+interface HandbookVerification {
 	/** The directory the handbook paths, citations and ledger are resolved from: the repository root. */
 	root: string;
 	/** Root-relative paths of the handbook files that were checked. */
@@ -179,14 +179,14 @@ function codewikiOnTree(codewiki: Codewiki, repositoryFiles: ReadonlyArray<strin
 }
 
 /** A handbook file to verify: its repository-relative name, its path and its text. */
-export interface HandbookToVerify {
+interface HandbookToVerify {
 	file: string;
 	path: string;
 	content: string;
 }
 
 /** Every rule of some handbooks judged against a tree, and the rules that tree's checkers declare. */
-export interface HandbookRuleVerdicts {
+interface HandbookRuleVerdicts {
 	entries: HandbookLedgerEntry[];
 	/** The checker rules as whole sentences, each naming its rule id and checker file. */
 	checkerRules: string[];
@@ -353,7 +353,7 @@ export async function judgeInstructionFiles(
 }
 
 /** One handbook file `--verify --apply` proposes to change, as a proposal `--accept` writes. */
-export interface HandbookVerificationProposal {
+interface HandbookVerificationProposal {
 	file: string;
 	proposalPath: string;
 	id: string;

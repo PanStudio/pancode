@@ -97,7 +97,7 @@ export interface FleetRunLaunchInput {
 }
 
 /** How the run's start went: its first step dispatched, it threw before starting, or it ended before any step. */
-export type FleetRunAdmission =
+type FleetRunAdmission =
 	| { readonly status: "started" }
 	| { readonly status: "refused"; readonly reason: string }
 	| { readonly status: "failed"; readonly reason: string };
@@ -137,7 +137,7 @@ export interface FleetRunUncollected {
 	readonly resultError?: string;
 }
 
-export interface FleetRunLauncherDeps {
+interface FleetRunLauncherDeps {
 	readonly dispatch: DispatchContract;
 	readonly agents: FleetRunAgentAccess;
 	readonly workspaceRoot: () => string;

@@ -16,7 +16,7 @@ export type ReportTransport = { kind: "gh"; login: string; path: string } | { ki
  * Where a report may go. This table is the only source of a destination: no caller text names a repository, and
  * `gh` is always pinned to github.com so a default enterprise host never receives the report.
  */
-export type ReportRoute =
+type ReportRoute =
 	| { name: "issue"; kind: "bug"; template: "bug_report.yml" }
 	| { name: "issue"; kind: "feature"; template: "feature_request.yml" }
 	| { name: "issue"; kind: "question"; template: "question.yml" }
@@ -56,7 +56,7 @@ export function ghEnvironment(env: NodeJS.ProcessEnv = process.env): Record<stri
 	return out;
 }
 
-export interface TransportDetectDeps {
+interface TransportDetectDeps {
 	run?: ReportCommandRunner;
 	findGh?: () => string | null;
 	browserAvailable?: (env: NodeJS.ProcessEnv) => boolean;
@@ -111,7 +111,7 @@ function cutToFit(text: string, room: number): string {
 	return prefix;
 }
 
-export interface PrefillLink {
+interface PrefillLink {
 	url: string;
 	/** True when `problem` was shortened or a field dropped; the full text is only in the written file. */
 	cut: boolean;
@@ -169,7 +169,7 @@ function newReportLink(route: ReportRoute): string {
 	return `${REPOSITORY_URL}/issues/new?template=${route.template}`;
 }
 
-export type ReportAction =
+type ReportAction =
 	| { kind: "create" }
 	/** Adds `body` as a comment and a +1 reaction to an existing issue (R-08's "add to it"). */
 	| { kind: "comment"; number: number; body: string }
@@ -288,7 +288,7 @@ export async function sendReport(
 
 type GhOptions = { timeoutMs: number; env: Record<string, string> };
 
-export type LastAttempt =
+type LastAttempt =
 	| { status: "filed"; url: string; number: number }
 	| { status: "unfiled" }
 	| { status: "unknown"; reason: string };

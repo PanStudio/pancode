@@ -22,9 +22,7 @@
 
 import { telemetryHub } from "./telemetry/hub.js";
 import { setTerminationPhase, type TerminationPhase, terminationPhase } from "./termination-phase.js";
-import { clampTimerDelayMs } from "./timers.js";
-
-export type { TerminationPhase };
+import { clampTimerDelayMs, MAX_TIMER_DELAY_MS } from "./timers.js";
 
 export type Hook = (signal: AbortSignal) => void | Promise<void>;
 interface RegisteredHook {
@@ -36,7 +34,7 @@ interface RegisteredHook {
 function registeredHook(hook: Hook, options?: { timeoutMs: number }): RegisteredHook {
 	if (
 		options &&
-		(!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0 || options.timeoutMs > 2 ** 31 - 1)
+		(!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0 || options.timeoutMs > MAX_TIMER_DELAY_MS)
 	) {
 		throw new RangeError("shutdown hook timeout must be a positive 32-bit timer delay");
 	}
@@ -59,7 +57,7 @@ export function terminationSignals(platform: NodeJS.Platform = process.platform)
 }
 
 /** ANSI-aware line wrapper for shutdown notices. Core cannot import the terminal engine, so the interactive terminal lease installs it; a run with no TUI writes notices unwrapped. */
-export type ShutdownTextWrapper = (text: string, width: number) => string[];
+type ShutdownTextWrapper = (text: string, width: number) => string[];
 
 let shutdownTextWrapper: ShutdownTextWrapper | null = null;
 
@@ -136,7 +134,7 @@ export async function runWithBudget(
 
 const STDOUT_FLUSH_TIMEOUT_MS = 1000;
 
-export type FlushableStream = {
+type FlushableStream = {
 	destroyed?: boolean;
 	writableEnded?: boolean;
 	write(chunk: string, cb?: (err?: Error | null) => void): boolean;
@@ -145,7 +143,7 @@ export type FlushableStream = {
 };
 
 /** How a flush ended: everything queued before it was handed to the OS, the stream failed or was closed, or the timeout passed. */
-export type StdoutFlushOutcome = { kind: "flushed" } | { kind: "failed"; error: Error } | { kind: "timed-out" };
+type StdoutFlushOutcome = { kind: "flushed" } | { kind: "failed"; error: Error } | { kind: "timed-out" };
 
 /**
  * Flush buffered stdout (e.g. JSON/print output piped to another process) before

@@ -3,9 +3,7 @@
 export {
 	budgetRemainingText,
 	describeBudgetBlock,
-	type RouteCostFunding,
 	readBudgetBlock,
-	routeCarriesSpendCeiling,
 	SESSION_COST_CEILING_SETTING,
 } from "./budget.js";
 export { createJobController } from "./job-controller.js";

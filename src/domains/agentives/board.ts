@@ -21,9 +21,9 @@ import {
 export const LEDGER_BOARD_MAX_CHARS = 4000;
 
 /** The fields the board reads; a view entry, a wire entry and a stored entry all have them. */
-export type BoardEntry = Pick<LedgerEntry, "id" | "seq" | "author" | "body" | "refs" | "to" | "collective" | "task">;
+type BoardEntry = Pick<LedgerEntry, "id" | "seq" | "author" | "body" | "refs" | "to" | "collective" | "task">;
 
-export interface BoardOptions {
+interface BoardOptions {
 	maxChars?: number;
 	/** Pre-rendered lines the caller owns, one per assignment. */
 	assignments?: ReadonlyArray<string>;

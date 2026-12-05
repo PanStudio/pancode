@@ -33,16 +33,16 @@ const BACKSLASH_PATH_RE = /\b[A-Za-z_.-][\w.-]*\\(?:(?:[\w.-]+\\)+[\w.-]+|[\w-]+
 const DOUBLE_SEPARATOR_PATH_RE = /\b[\w.-]+\/\/[\w./-]+/gu;
 const PARENT_PREFIX_RE = /^(?:\.\.\/)+/u;
 
-export type DispatchPathProvenanceKind = "declared" | "derived" | "inferred";
-export type DispatchPathConfidence = "certain" | "high" | "medium" | "low";
-export type DispatchPathProvenanceSource =
+type DispatchPathProvenanceKind = "declared" | "derived" | "inferred";
+type DispatchPathConfidence = "certain" | "high" | "medium" | "low";
+type DispatchPathProvenanceSource =
 	| "intent.read_roots"
 	| "intent.write_roots"
 	| "intent.relevant_paths"
 	| "writeRoots"
 	| "task"
 	| "briefing";
-export type DispatchPathProvenanceReason =
+type DispatchPathProvenanceReason =
 	| "explicit_intent"
 	| "request_write_roots"
 	| "task_path_token"
@@ -88,14 +88,7 @@ export interface DispatchPathScope {
 	provenance: DispatchPathScopeProvenance;
 }
 
-export interface DeclaredScopeReplacementNotice {
-	code: "typed_scope_replaced_inferred_paths";
-	level: "warning";
-	omittedPaths: ReadonlyArray<string>;
-	message: string;
-}
-
-export interface InferredScopeParentTokenNotice {
+interface InferredScopeParentTokenNotice {
 	code: "inferred_scope_parent_tokens";
 	level: "warning";
 	paths: ReadonlyArray<{
@@ -108,7 +101,7 @@ export interface InferredScopeParentTokenNotice {
 	message: string;
 }
 
-export type DispatchPathScopeInferenceErrorCode = "scope_path_absolute" | "scope_path_malformed";
+type DispatchPathScopeInferenceErrorCode = "scope_path_absolute" | "scope_path_malformed";
 
 /** How a task reaches a directory outside the workspace; the refusals that meet an absolute path teach it (#433). */
 export const OUTSIDE_READ_FORMS =
@@ -736,11 +729,6 @@ const REPORTABLE_OMITTED_PATH_RE =
 	/\.(?:[cm]?[jt]sx?|json|ya?ml|md|txt|py|go|rs|c|h|cc|cpp|hpp|java|rb|sh|toml|css|html|sql|lock)(?:\/|$)|\/$/u;
 const OMITTED_PATH_REPORT_CAP = 12;
 
-/** Omitted prose paths worth telling the operator about, capped for the transcript. */
-function reportableOmittedPaths(scope: DispatchPathScope): string[] {
-	return scope.inferredOnlyPaths.filter((path) => REPORTABLE_OMITTED_PATH_RE.test(path));
-}
-
 function renderOmittedPaths(paths: ReadonlyArray<string>): string {
 	if (paths.length <= OMITTED_PATH_REPORT_CAP) return paths.join(", ");
 	return `${paths.slice(0, OMITTED_PATH_REPORT_CAP).join(", ")} and ${paths.length - OMITTED_PATH_REPORT_CAP} more`;
@@ -749,26 +737,11 @@ function renderOmittedPaths(paths: ReadonlyArray<string>): string {
 /** Render the named diagnostic for the declared-scope replacement tradeoff. */
 export function declaredScopeReplacementDiagnostic(scope: DispatchPathScope): string | null {
 	if (scope.source !== "declared") return null;
-	const omitted = reportableOmittedPaths(scope);
+	const omitted = scope.inferredOnlyPaths.filter((path) => REPORTABLE_OMITTED_PATH_RE.test(path));
 	if (omitted.length === 0) return null;
 	return `typed_scope_replaced_inferred_paths: typed intent omitted prose-inferred paths ${renderOmittedPaths(
 		omitted,
 	)}; those paths did not select project rules or expand worker authority`;
-}
-
-/** Render the interactive warning for the declared-scope replacement tradeoff. */
-export function declaredScopeReplacementNotice(scope: DispatchPathScope): DeclaredScopeReplacementNotice | null {
-	if (scope.source !== "declared") return null;
-	const omittedPaths = reportableOmittedPaths(scope);
-	if (omittedPaths.length === 0) return null;
-	return {
-		code: "typed_scope_replaced_inferred_paths",
-		level: "warning",
-		omittedPaths,
-		message: `[dispatch scope] Typed intent replaced prose path inference; omitted paths: ${renderOmittedPaths(
-			omittedPaths,
-		)}. Those paths did not select project rules or expand worker authority.`,
-	};
 }
 
 /**
@@ -784,7 +757,7 @@ export function declaredScopeReplacementNotice(scope: DispatchPathScope): Declar
  *
  * Declared mode records none. The declaration is the scope there, and a prose
  * token that never entered it is already the subject of
- * `declaredScopeReplacementNotice`. That notice filters by
+ * `declaredScopeReplacementDiagnostic`. That diagnostic filters by
  * REPORTABLE_OMITTED_PATH_RE, so a declared-mode drop of "../data/blob.bin" or
  * "../src/helper" is in fact named nowhere; that is the accepted cost of not
  * spending a second per-dispatch notice on a token that took no part in a scope

@@ -7,15 +7,17 @@
  */
 
 import { rememberIdentity } from "./body.js";
-import type { ReportCommandRunner } from "./command.js";
 import type { ReportSessionFacts } from "./environment.js";
 import { observeSession } from "./observe.js";
 import { outboxEntry, updateOutbox } from "./outbox.js";
 import {
 	composeReportDraft,
+	detectHostReportTransport,
+	hostReportSendDeps,
 	planHeadline,
 	planReport,
 	REPORT_THANKS,
+	type ReportHostDeps,
 	type ReportPlan,
 	type ReportRow,
 	relatedLine,
@@ -24,33 +26,21 @@ import {
 	runReportSend,
 	sentLine,
 } from "./plan.js";
-import { type IdentitySettings, type ReportMask, SECRET_MASK_ID } from "./scrub.js";
+import { type ReportMask, SECRET_MASK_ID } from "./scrub.js";
 import { readReportDraft, saveReportDraft } from "./store.js";
-import { detectTransport, type ReportTransport } from "./transport.js";
 import type { ReportKind } from "./vocabulary.js";
 
-export interface ReportDialogDeps {
-	stateDir: string;
-	cwd: () => string;
+interface ReportDialogDeps extends ReportHostDeps {
 	session?: (id?: string) => { id: string; facts?: ReportSessionFacts } | null;
-	identitySettings?: () => IdentitySettings;
-	env?: NodeJS.ProcessEnv;
-	run?: ReportCommandRunner;
-	findGh?: () => string | null;
-	browserAvailable?: (env: NodeJS.ProcessEnv) => boolean;
-	detect?: (env: NodeJS.ProcessEnv) => Promise<ReportTransport>;
-	open?: (url: string) => boolean;
-	changelog?: string | null;
-	now?: () => Date;
 }
 
 /** One mask as the dialog's chip: kind and count only; the masked value never leaves the host. */
-export interface ReportDialogMask extends ReportMask {
+interface ReportDialogMask extends ReportMask {
 	masked: boolean;
 	locked: boolean;
 }
 
-export interface ReportDialogView {
+interface ReportDialogView {
 	draftId: string;
 	state: string;
 	/** "Public, posted from your gh account to github.com/..." */
@@ -62,7 +52,7 @@ export interface ReportDialogView {
 	sendable: boolean;
 }
 
-export interface ReportDialogEdits {
+interface ReportDialogEdits {
 	title?: string;
 	happened?: string;
 	expected?: string;
@@ -72,14 +62,14 @@ export interface ReportDialogEdits {
 	credit?: boolean;
 }
 
-export interface ReportDialogChoices {
+interface ReportDialogChoices {
 	/** The reporter pressed Send on this exact text; anything else sends nothing. */
 	consent: boolean;
 	replyCheck?: boolean;
 	duplicate?: { comment: number } | "new";
 }
 
-export type ReportDialogSent =
+type ReportDialogSent =
 	| { status: "sent"; draftId: string; state: string; line: string; url: string | null }
 	| { status: "failed"; draftId: string; state: string; line: string }
 	| { status: "duplicates"; draftId: string; state: string; related: string; comment: number | null; allowNew: boolean }
@@ -203,40 +193,30 @@ export function createReportDialogHost(deps: ReportDialogDeps): ReportDialogHost
 			const plan = planReport(draft, { identity: who, transport: { kind: "file" }, stateDir: deps.stateDir });
 			if (plan.gates.length > 0) return { status: "blocked", draftId, state: "draft", reasons: plan.gates };
 			const gh = await findGh();
-			const transport = await (deps.detect ?? ((e) => detectTransport(e, { findGh: () => gh })))(env).catch(
-				(): ReportTransport => ({ kind: "file" }),
-			);
+			const transport = await detectHostReportTransport(deps, env, gh);
 			let duplicate: Extract<ReportDialogSent, { status: "duplicates" }> | null = null;
-			const outcome = await runReportSend(draft, plan.rendered, {
-				stateDir: deps.stateDir,
-				identity: who,
-				transport,
-				env,
-				...(choices.replyCheck === true ? { replyCheck: true } : {}),
-				...(deps.run !== undefined ? { run: deps.run } : {}),
-				...(deps.open !== undefined ? { open: deps.open } : {}),
-				...(deps.now !== undefined ? { now: deps.now } : {}),
-				related: {
-					...(deps.changelog !== undefined ? { changelog: deps.changelog } : {}),
-					...(deps.now !== undefined ? { now: deps.now } : {}),
-				},
-				chooseDuplicate: async (verdict, options) => {
-					const allowed = options.map((option) => option.value);
-					const wanted = choices.duplicate;
-					const number = "issue" in verdict ? verdict.issue.number : null;
-					if (wanted === "new" && allowed.includes("new")) return "new";
-					if (typeof wanted === "object" && wanted.comment === number && allowed.includes("comment")) return "comment";
-					duplicate = {
-						status: "duplicates",
-						draftId,
-						state: "draft",
-						related: "issue" in verdict ? relatedLine(verdict.issue) : "",
-						comment: allowed.includes("comment") ? number : null,
-						allowNew: allowed.includes("new"),
-					};
-					return "stop";
-				},
-			});
+			const outcome = await runReportSend(
+				draft,
+				plan.rendered,
+				hostReportSendDeps({
+					deps,
+					env,
+					identity: who,
+					transport,
+					choices,
+					includeReplyCheck: true,
+					onDuplicate: (verdict, allowed, number) => {
+						duplicate = {
+							status: "duplicates",
+							draftId,
+							state: "draft",
+							related: "issue" in verdict ? relatedLine(verdict.issue) : "",
+							comment: allowed.includes("comment") ? number : null,
+							allowNew: allowed.includes("new"),
+						};
+					},
+				}),
+			);
 			if (outcome.kind === "stopped")
 				return duplicate ?? { status: "blocked", draftId, state: "draft", reasons: ["Nothing was sent."] };
 			const result = outcome.result;

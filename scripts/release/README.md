@@ -45,7 +45,7 @@ Provenance for every release asset, including `SHA256SUMS`, names the approved r
 
 ## Cutting a release
 
-1. Set the version in `package.json`, `apps/pancode-gui/package.json`, `assets/acp-registry/agent.json` and every `packages/*/package.json`; the build refuses manifests that disagree. For a stable release also set `version` and `publishedVersion` in `site/product.json` and the `--branch v<version>` pin in `README.md`.
+1. Set the version in `package.json`, `apps/pancode-gui/package.json`, `assets/acp-registry/agent.json` (both `version` and `distribution.npx.package`) and every `packages/*/package.json`; the build refuses manifests that disagree. For a stable release also set `version` and `publishedVersion` in `site/product.json` and the `--branch v<version>` pin in `README.md`.
 2. Retitle the first `CHANGELOG.md` section `## <version> - YYYY-MM-DD`. Its body becomes the GitHub release notes. To credit issue reporters, run `node scripts/report-credits.mjs --since v<previous> --until v<version> --until-rev HEAD --champions`: it rewrites `CHAMPIONS.md` and prints the `### Thanks` section to paste into the changelog section.
 3. Commit on the version branch, then commit the docs snapshot of that commit: `python3 site/sync-docs.py --snapshot-ref <release commit>`.
 4. Push the version branch and let the push run of `ci.yml` pass. That run is the release's build and test; the release publishes its `release` artifact, which it keeps for 14 days.

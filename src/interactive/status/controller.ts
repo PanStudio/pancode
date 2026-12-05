@@ -3,6 +3,7 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { ownerTelemetryContext } from "../../core/telemetry/context.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
+import { ToolNames } from "../../core/tool-names.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { ChatLoop, ChatLoopEvent } from "../../session-control/chat-loop.js";
 import {
@@ -67,7 +68,16 @@ function isWorkerStreamEvidence(raw: unknown): boolean {
 	return typeof type === "string" && type.length > 0 && !HEARTBEAT_EVENT_TYPES.has(type);
 }
 
+function isWaitingOnAskUser(status: AgentStatus): boolean {
+	if (status.phase === "idle" || status.phase === "ended") return false;
+	return (
+		status.tool?.toolName === ToolNames.AskUser ||
+		(status.activeTools ?? []).some((tool) => tool.toolName === ToolNames.AskUser)
+	);
+}
+
 function statusMetadata(status: AgentStatus): AgentStatusChangedPayload["metadata"] {
+	if (isWaitingOnAskUser(status)) return { toolName: ToolNames.AskUser };
 	if (status.tool) return { toolName: status.tool.toolName };
 	if (status.retry) return { attempt: status.retry.attempt };
 	if (status.dispatch) return { agentName: status.dispatch.agentName };
@@ -127,7 +137,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	};
 
 	const emitPhaseTransition = (prev: AgentStatus, next: AgentStatus, at: number): void => {
-		if (prev.phase === next.phase) return;
+		if (prev.phase === next.phase && isWaitingOnAskUser(prev) === isWaitingOnAskUser(next)) return;
 		const payload: AgentStatusChangedPayload = {
 			runId: next.runId ?? deps.chat.getSessionId() ?? null,
 			phase: next.phase,

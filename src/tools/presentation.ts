@@ -31,7 +31,7 @@ import {
 	TOOL_SUBJECTS,
 } from "../core/views/tool-words.js";
 
-export type ToolFoldDefault = "expanded" | "folded";
+type ToolFoldDefault = "expanded" | "folded";
 
 export interface ToolPresentationPolicy {
 	/** How a fresh block for this call renders before the operator touches it. */
@@ -158,13 +158,13 @@ export type ToolClass =
 	| "external";
 
 /** A call's arguments as the row composer sees them: always an object. */
-export type ToolRowArgs = Readonly<Record<string, unknown>>;
+type ToolRowArgs = Readonly<Record<string, unknown>>;
 
 /**
  * How one tool's action row reads. The renderer composes every row from this
  * and from the call's structured result; it never branches on a tool name.
  */
-export interface ToolRowSpec {
+interface ToolRowSpec {
 	class: ToolClass;
 	/** Progressive and past tense of the action, for a running and a settled row. */
 	verbs: readonly [running: string, settled: string];
@@ -216,7 +216,7 @@ export interface ToolRowSpec {
 }
 
 /** What the transcript knows about a call beyond its arguments. */
-export interface ToolRowContext {
+interface ToolRowContext {
 	/** A worker card sits under this call and states the run's task and outcome. */
 	cardAttached?: boolean;
 	/**

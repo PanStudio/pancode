@@ -64,7 +64,7 @@ const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
 const COPILOT_CACHE_MS = 300_000;
 
 /** A USD refresh is worth sending only when it is expected to save at least this much. */
-export const CACHE_KEEPALIVE_MIN_SAVINGS_USD = 0.05;
+const CACHE_KEEPALIVE_MIN_SAVINGS_USD = 0.05;
 /** A Copilot refresh is worth sending only when it is expected to save at least 1.25 AI credits (~$0.05 at $0.04/credit). */
 const CACHE_KEEPALIVE_MIN_SAVINGS_NANO_AIU = 1_250_000_000;
 
@@ -135,7 +135,7 @@ export function cacheKeepaliveRoute(request: CacheKeepaliveRequest): CacheKeepal
 	}
 }
 
-export type CacheKeepaliveUnit = "usd" | "nano-aiu";
+type CacheKeepaliveUnit = "usd" | "nano-aiu";
 
 export interface CacheKeepaliveEconomics {
 	/** The route's billing unit for `warm`, `miss`, `spent`, and `expectedSavings`. */
@@ -177,7 +177,7 @@ function copilotDiscountFactor(billing: CopilotListingBilling): number {
 	return base * promoFactor;
 }
 
-export type CopilotBillingTierResult =
+type CopilotBillingTierResult =
 	| { kind: "ok"; billing: CopilotListingBilling; tier: NonNullable<CopilotListingBilling["tokenPrices"]> }
 	| { kind: "missing" }
 	| { kind: "indeterminate" };

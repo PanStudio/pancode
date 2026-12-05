@@ -68,7 +68,7 @@ export interface GitHookDriftGuard {
 	executableConfig(dir: string): GitHookFile[];
 }
 
-export interface GitHookDriftDeps {
+interface GitHookDriftDeps {
 	fingerprint: () => GitHooksFingerprint;
 	/** One repository's executable config by entry id (GitHooksFingerprinter.config). */
 	config?: (dir: string) => ReadonlyMap<string, GitHookFile>;

@@ -69,7 +69,7 @@ export interface RawProposal {
 
 const DECLARED_FILE_CAP_BYTES = 1024 * 1024;
 
-export type RegularFileRead =
+type RegularFileRead =
 	| { ok: true; text: string }
 	| { ok: false; reason: "not-regular" }
 	| { ok: false; reason: "too-large"; size: number };
@@ -253,7 +253,7 @@ export function pythonInterpreter(workspaceRoot: string, launcher: string[]): st
 	return null;
 }
 
-export type CleanRunArgvResolution =
+type CleanRunArgvResolution =
 	| { ok: true; argv: string[]; interpreter?: string }
 	| { ok: false; reason: string; provisionCommand?: string[] };
 
@@ -615,7 +615,7 @@ export function goProposals(workspaceRoot: string, diagnostics: string[]): RawPr
 
 export { shellLikeArgv } from "../../core/shell-argv.js";
 
-export interface DeclaredProjectEntry {
+interface DeclaredProjectEntry {
 	id: string;
 	command: string[];
 	path: string;

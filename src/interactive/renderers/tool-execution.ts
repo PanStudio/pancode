@@ -28,7 +28,7 @@ import {
 	redactStreamingSecretString,
 	redactToolArgs,
 } from "../../lib/secrets/redaction.js";
-import { classifyResourceRead, workspaceRelative } from "../../tools/presentation.js";
+import { workspaceRelative } from "../../tools/presentation.js";
 import { cardHead, cardRows } from "../card.js";
 import { collapseHomePath, GLYPH } from "../theme/index.js";
 import type { TranscriptDetailPolicy } from "../transcript-detail.js";
@@ -100,11 +100,6 @@ import {
 	settledStatus,
 	UNATTENDED_REFUSAL,
 } from "./tool-subline.js";
-
-// The argument projection lives in the safety domain so the worker tool seam
-// scrubs by the same rules; re-exported here because this renderer is where
-// callers and tests have always reached for it.
-export { classifyResourceRead, redactToolArgs };
 
 /**
  * A test runner's pass or fail tally line: node's `ℹ pass 7` / `# fail 0`, jest's and vitest's `Tests: 1 failed, 6

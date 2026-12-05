@@ -17,10 +17,7 @@ import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
-import {
-	buildExtensionPromptGate,
-	buildExtensionRuntimeHookRegistrations,
-} from "../../src/entry/extension-runtime-hooks.js";
+import { buildExtensionPromptGate, buildExtensionRuntimeHooks } from "../../src/entry/extension-runtime-hooks.js";
 import type { CreateChatLoopDeps } from "../../src/session-control/chat-loop.js";
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
 import { createTurnMiddleware } from "../../src/session-control/turn-middleware.js";
@@ -111,7 +108,7 @@ test("chat-loop turn hooks are told who started the turn and name it by the user
 		bus: context.bus,
 		readSessionEntries: () => entries,
 		middleware: createMiddlewareBundle({
-			registrations: buildExtensionRuntimeHookRegistrations(packages, bridge, options),
+			registrations: buildExtensionRuntimeHooks(packages, bridge, options).registrations,
 		}).contract,
 		promptSubmit: async ({ typed, text, origin }) => {
 			const verdict = await gate.run(typed, typed === text, origin);
@@ -268,7 +265,7 @@ test("a turn_start hook that fails under a block policy refuses the turn, and tu
 	const outcomes: string[] = [];
 	const bridge = createExtensionRuntimeHookBridge();
 	bridge.bind({ hook: async () => ({ kind: "error", message: "boom" }), notify: (text) => notices.push(text) });
-	const registrations = buildExtensionRuntimeHookRegistrations(
+	const { registrations } = buildExtensionRuntimeHooks(
 		listInstalledExtensions(readServedPlugins, workspace, { all: true }),
 		bridge,
 		{

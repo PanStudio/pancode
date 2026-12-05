@@ -41,7 +41,7 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
 const ARTIFACT_KINDS = ["plan", "review", "report"] as const;
 type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
 
-export interface ArtifactToolDeps {
+interface ArtifactToolDeps {
 	getCwd?: () => string;
 }
 

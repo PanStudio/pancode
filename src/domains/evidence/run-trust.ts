@@ -23,9 +23,9 @@ import {
 } from "./trust-status.js";
 import type { EvidenceSeverity, EvidenceTag, EvidenceVerdict } from "./types.js";
 
-export type SealedRunAssessment = NonNullable<RunTelemetryV1["assessment"]>;
+type SealedRunAssessment = NonNullable<RunTelemetryV1["assessment"]>;
 
-export interface RunTrustFinding {
+interface RunTrustFinding {
 	id: string;
 	severity: EvidenceSeverity;
 	tag: EvidenceTag;
@@ -33,7 +33,7 @@ export interface RunTrustFinding {
 	message: string | null;
 }
 
-export interface RunTrustRead {
+interface RunTrustRead {
 	integrity: RunIntegrity;
 	trust: CanonicalTrustStatus;
 	/** The sealed assessment; null unless the seal verifies and the run was assessed before it sealed. */

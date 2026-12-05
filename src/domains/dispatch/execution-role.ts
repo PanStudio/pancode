@@ -73,7 +73,7 @@ export function agentRoleFactsResolver(
 }
 
 /** The request fields a run's role is resolved from: its seat, its gate position, its write scope and its contract. */
-export interface RunRoleRequest {
+interface RunRoleRequest {
 	agentId: string;
 	gate?: { role?: GateTopologyRole } | undefined;
 	readOnly?: boolean | undefined;
@@ -239,7 +239,7 @@ export interface DispatchResultSummaryAllowance {
 }
 
 /** The request fields the applied result contract is resolved from. */
-export interface DispatchResultContractRequest {
+interface DispatchResultContractRequest {
 	agentId: string;
 	gate?:
 		| {

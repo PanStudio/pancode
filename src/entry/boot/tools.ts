@@ -78,7 +78,7 @@ type SessionSettingsView = ReturnType<typeof createSessionSettingsView>;
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
  * the later writes, and a name built later is read only once it exists.
  */
-export interface BootToolsCells {
+interface BootToolsCells {
 	readonly askUserHandler: AskUserHandler | null;
 	readonly chat: ChatLoop;
 	readonly deferredWatchdogNoticeSink: ((text: string) => void) | null;
@@ -86,7 +86,7 @@ export interface BootToolsCells {
 }
 
 /** What registerBootTools reads from the names bootOrchestrator built before it. */
-export interface BootToolsInput {
+interface BootToolsInput {
 	acpElicitationChannel: AcpElicitationChannel | undefined;
 	acpInterviews: boolean;
 	acpMode: boolean;

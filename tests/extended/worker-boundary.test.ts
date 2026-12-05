@@ -12,7 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { projectDispatchJsonEvent } from "../../src/cli/modes/json-stream.js";
 import { createCliWorkerHooks, workerHookStartupFailure } from "../../src/cli/worker-extension-hooks.js";
-import { canonicalJson } from "../../src/core/canonical-json.js";
+import { canonicalJson, canonicalJsonStrict } from "../../src/core/canonical-json.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { processAlive } from "../../src/core/process-identity.js";
@@ -21,7 +21,7 @@ import type { EventPayload } from "../../src/core/telemetry/events.js";
 import { validPayload } from "../../src/core/telemetry/events.js";
 import type { FactSum } from "../../src/core/telemetry/fact.js";
 import { parseAgentRecipeSchema } from "../../src/domains/agents/recipe-schema.js";
-import { parseCodeReport } from "../../src/domains/agents/result-contract-code-report.js";
+import { validateCodeReport } from "../../src/domains/agents/result-contract-code-report.js";
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { computeSettingsFingerprint } from "../../src/domains/config/settings-fingerprint.js";
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/backoff.js";
@@ -180,8 +180,11 @@ describe("worker boundary", () => {
 			artifactPaths: ["src/index.ts"],
 			outputExcerpt: "ok",
 		};
-		deepStrictEqual(parseCodeReport(`\`\`\`json\n${JSON.stringify(report)}\n\`\`\``), report);
-		strictEqual(parseCodeReport(JSON.stringify({ ...report, exitCode: 1 })), null);
+		const contract = { kind: "code-report" } as const;
+		const fenced = validateCodeReport(contract, `\`\`\`json\n${JSON.stringify(report)}\n\`\`\``);
+		strictEqual(fenced.conformance, "pass");
+		strictEqual(fenced.validatorDigest, sha256Hex(canonicalJsonStrict({ contract, value: report })));
+		strictEqual(validateCodeReport(contract, JSON.stringify({ ...report, exitCode: 1 })).conformance, "fail");
 	});
 
 	it("binds transport admission to the entire approved worker identity", () => {

@@ -17,13 +17,13 @@ import { createFlowLedger } from "../flow-ledger.js";
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
  * the later writes, and a name built later is read only once it exists.
  */
-export interface BootSessionCells {
+interface BootSessionCells {
 	flowRestrictionsForDispatch: (() => FlowRestrictionSet | null) | null;
 	sessionOriginForDispatch: (() => { id: string; cwdHash: string; parentSessionId?: string | null } | null) | null;
 }
 
 /** What startBootSession reads from the names bootOrchestrator built before it. */
-export interface BootSessionInput {
+interface BootSessionInput {
 	heldTrustNotices: string[];
 	interactive: boolean;
 	middlewareDomain: MiddlewareDomain;

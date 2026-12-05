@@ -676,7 +676,7 @@ export function turnAllowsContinuation(constraints: TurnConstraints | undefined)
 }
 
 /** The per-turn metadata a host hands to a hook; only the string entries are read here. */
-export interface TurnMetadataSource {
+interface TurnMetadataSource {
 	readonly metadata?: Readonly<Record<string, unknown>>;
 }
 

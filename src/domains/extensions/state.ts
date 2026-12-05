@@ -406,12 +406,22 @@ function notInstalled(id: string, options: ExtensionListOptions, cwd: string): E
 	return { diagnostics: [{ type: "error", message: `extension ${id} is not installed` }] };
 }
 
-function mutateEnabled(id: string, enabled: boolean, options: ExtensionListOptions = {}): ExtensionMutationResult {
+function mutateInstalledState(
+	id: string,
+	options: ExtensionListOptions,
+	absentMessage: string,
+	apply: (
+		target: InstalledExtension,
+		state: ExtensionState,
+		diagnosticPath: () => string,
+	) => { ok: false; error: ExtensionDiagnostic } | { ok: true; afterWrite?: () => void },
+): ExtensionMutationResult {
 	const cwd = options.cwd ?? process.cwd();
 	const target = findInstalled(id, cwd, options.scope);
 	if (!target) return notInstalled(id, options, cwd);
 	const redirected = managedBaseError(target.scope, cwd);
 	if (redirected) return { diagnostics: [{ type: "error", message: redirected }] };
+	const diagnosticPath = (): string => statePath(target.scope, cwd);
 	const stateResult = readState(target.scope, cwd);
 	if (stateResult.status !== "valid") {
 		return {
@@ -419,45 +429,51 @@ function mutateEnabled(id: string, enabled: boolean, options: ExtensionListOptio
 				{
 					type: "error",
 					message:
-						stateResult.status === "corrupt"
-							? `extension install state is corrupt: ${stateResult.message}`
-							: "extension install state is absent",
-					path: statePath(target.scope, cwd),
+						stateResult.status === "corrupt" ? `extension install state is corrupt: ${stateResult.message}` : absentMessage,
+					path: diagnosticPath(),
 				},
 			],
 		};
 	}
-	const state = stateResult.state;
-	if (enabled) state.disabled = state.disabled.filter((entry) => entry !== id);
-	else if (!state.disabled.includes(id)) state.disabled.push(id);
+	const step = apply(target, stateResult.state, diagnosticPath);
+	if (!step.ok) return { diagnostics: [step.error] };
 	try {
-		writeState(target.scope, cwd, state, stateResult.bytes, stateResult.invalid);
+		writeState(target.scope, cwd, stateResult.state, stateResult.bytes, stateResult.invalid);
 	} catch (error) {
 		return {
 			diagnostics: [
-				{
-					type: "error",
-					message: error instanceof Error ? error.message : String(error),
-					path: statePath(target.scope, cwd),
-				},
+				{ type: "error", message: error instanceof Error ? error.message : String(error), path: diagnosticPath() },
 			],
 		};
 	}
 	const extension = findInstalled(id, cwd, target.scope) ?? undefined;
-	recordLifecycleReceipt(
-		{
-			operation: enabled ? "enable" : "disable",
-			kind: "extension",
-			id,
-			version: target.version,
-			contentDigest: state.installed[id]?.contentDigest ?? null,
-			envelopeDigest: state.installed[id]?.envelopeDigest ?? null,
-			scope: target.scope,
-			source: state.installed[id]?.source ?? target.rootPath,
-		},
-		options.lifecycle,
-	);
+	step.afterWrite?.();
 	return { ...(extension ? { extension } : {}), diagnostics: [] };
+}
+
+function mutateEnabled(id: string, enabled: boolean, options: ExtensionListOptions = {}): ExtensionMutationResult {
+	return mutateInstalledState(id, options, "extension install state is absent", (target, state) => {
+		if (enabled) state.disabled = state.disabled.filter((entry) => entry !== id);
+		else if (!state.disabled.includes(id)) state.disabled.push(id);
+		return {
+			ok: true,
+			afterWrite: () => {
+				recordLifecycleReceipt(
+					{
+						operation: enabled ? "enable" : "disable",
+						kind: "extension",
+						id,
+						version: target.version,
+						contentDigest: state.installed[id]?.contentDigest ?? null,
+						envelopeDigest: state.installed[id]?.envelopeDigest ?? null,
+						scope: target.scope,
+						source: state.installed[id]?.source ?? target.rootPath,
+					},
+					options.lifecycle,
+				);
+			},
+		};
+	});
 }
 
 /**
@@ -469,48 +485,20 @@ export function assignExtensionModel(
 	assignment: Omit<ExtensionModelAssignment, "assignedAt"> | null,
 	options: ExtensionListOptions = {},
 ): ExtensionMutationResult {
-	const cwd = options.cwd ?? process.cwd();
-	const target = findInstalled(id, cwd, options.scope);
-	if (!target) return notInstalled(id, options, cwd);
-	const redirected = managedBaseError(target.scope, cwd);
-	if (redirected) return { diagnostics: [{ type: "error", message: redirected }] };
-	const stateResult = readState(target.scope, cwd);
-	const record = stateResult.state.installed[id];
-	if (stateResult.status !== "valid" || !record)
-		return {
-			diagnostics: [
-				{
-					type: "error",
-					message:
-						stateResult.status === "corrupt"
-							? `extension install state is corrupt: ${stateResult.message}`
-							: `extension ${id} has no install record`,
-					path: statePath(target.scope, cwd),
-				},
-			],
-		};
-	if (assignment !== null && !target.runtimeV2?.services?.model)
-		return { diagnostics: [{ type: "error", message: `extension ${id} declares no runtime.services.model` }] };
-	const { services: _services, ...rest } = record;
-	stateResult.state.installed[id] =
-		assignment === null
-			? rest
-			: { ...rest, services: { model: { ...assignment, assignedAt: new Date().toISOString() } } };
-	try {
-		writeState(target.scope, cwd, stateResult.state, stateResult.bytes, stateResult.invalid);
-	} catch (error) {
-		return {
-			diagnostics: [
-				{
-					type: "error",
-					message: error instanceof Error ? error.message : String(error),
-					path: statePath(target.scope, cwd),
-				},
-			],
-		};
-	}
-	const extension = findInstalled(id, cwd, target.scope) ?? undefined;
-	return { ...(extension ? { extension } : {}), diagnostics: [] };
+	const missingRecord = `extension ${id} has no install record`;
+	return mutateInstalledState(id, options, missingRecord, (target, state, diagnosticPath) => {
+		const record = state.installed[id];
+		if (!record) return { ok: false, error: { type: "error", message: missingRecord, path: diagnosticPath() } };
+		if (assignment !== null && !target.runtimeV2?.services?.model) {
+			return { ok: false, error: { type: "error", message: `extension ${id} declares no runtime.services.model` } };
+		}
+		const { services: _services, ...rest } = record;
+		state.installed[id] =
+			assignment === null
+				? rest
+				: { ...rest, services: { model: { ...assignment, assignedAt: new Date().toISOString() } } };
+		return { ok: true };
+	});
 }
 
 export function enableExtension(id: string, options: ExtensionListOptions = {}): ExtensionMutationResult {

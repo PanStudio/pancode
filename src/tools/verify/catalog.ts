@@ -110,7 +110,7 @@ export interface DeclaredPerfBudget {
  * `toolchain` checks are derived from build and CI files at call time and never written to a catalog;
  * `task` checks are the gate commands a verifier's dispatched task names (task-gates.ts).
  */
-export type DeclaredCheckSourceKind = "package.json" | "project-catalog" | "toolchain" | "task";
+type DeclaredCheckSourceKind = "package.json" | "project-catalog" | "toolchain" | "task";
 
 export interface DeclaredCheckSourceRef {
 	kind: DeclaredCheckSourceKind;
@@ -144,7 +144,7 @@ export interface DeclaredCheckSource extends DeclaredCheckSourceRef {
 	checks: DeclaredCheck[];
 }
 
-export type ProjectCatalogLoadResult = { ok: true; source: DeclaredCheckSource | null } | { ok: false; reason: string };
+type ProjectCatalogLoadResult = { ok: true; source: DeclaredCheckSource | null } | { ok: false; reason: string };
 
 const ROOT_FIELDS = new Set(["version", "checks"]);
 const CHECK_FIELDS = new Set(["id", "description", "command", "cwd", "timeoutMs", "tags"]);

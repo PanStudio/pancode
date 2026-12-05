@@ -626,7 +626,7 @@ export async function withWorkerGitHookPathsAsync(
 	return hookDirsFor(spec, base, tops);
 }
 
-export interface GitHooksFingerprinter {
+interface GitHooksFingerprinter {
 	/** The hooks git could run now. Reuses listings and hashes whose stat identity held. */
 	fingerprint(): GitHooksFingerprint;
 	/**

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { sessionWorkspaceFile } from "../../core/extension-session-files.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 
-export interface SessionWorkspace {
+interface SessionWorkspace {
 	extensionId: string;
 	workspaceId: string;
 }

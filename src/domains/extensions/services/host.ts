@@ -19,7 +19,7 @@ export type ExtensionWorkCall = (request: Record<string, unknown>, scope: Extens
 
 export type ExtensionWorkHost = Partial<Record<ExtensionWorkKind, ExtensionWorkCall>>;
 
-export interface ExtensionWorkServices {
+interface ExtensionWorkServices {
 	runs?: ExtensionRunService;
 	worktrees?: ExtensionWorktreeService;
 	verify?: ExtensionVerifyService;

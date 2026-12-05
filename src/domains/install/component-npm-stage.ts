@@ -8,7 +8,7 @@ import type { runCommandVector as RunCommandVector, SafeCommandResult } from "..
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
-import { componentNpmEnv } from "./components.js";
+import { componentNpmEnv, componentSearchDirs, usesOperatorComponents } from "./components.js";
 import { inspectInstallation } from "./install-method.js";
 
 /** The package's resolved entry under a private install prefix, or null when the prefix lacks it. */
@@ -16,6 +16,52 @@ export function resolvePackageInPrefix(prefix: string, packageName: string): str
 	if (!existsSync(join(prefix, "node_modules", packageName))) return null;
 	// Once the package exists, bad exports, missing entry files and malformed metadata are broken installs.
 	return createRequire(join(prefix, "package.json")).resolve(packageName);
+}
+
+/** Per-user component (this process's, then the operator's), then a package-local or development install. */
+export function resolveNpmComponentEntry(componentId: string, version: string, packageName: string): string | null {
+	for (const prefix of componentSearchDirs(componentId, version)) {
+		const component = resolvePackageInPrefix(prefix, packageName);
+		if (component) return component;
+	}
+	const require = createRequire(join(inspectInstallation().root, "package.json"));
+	try {
+		return require.resolve(packageName);
+	} catch (error) {
+		const installed = require.resolve.paths(packageName)?.some((dir) => existsSync(join(dir, packageName)));
+		if (!installed && (error as NodeJS.ErrnoException).code === "MODULE_NOT_FOUND") return null;
+		throw error;
+	}
+}
+
+interface EnsureNpmComponentInput {
+	target: () => string;
+	resolveEntry: () => string | null;
+	blocked?: () => boolean;
+	confirmPrompt: string;
+	unavailableError: () => Error;
+	install: (options: { signal?: AbortSignal }) => Promise<string>;
+	attempts: Map<string, Promise<void>>;
+	options: { confirm?: (question: string) => Promise<boolean>; signal?: AbortSignal };
+}
+
+/** Single-flight component confirmation and install, shared across parallel callers for one target prefix. */
+export async function ensureNpmComponent(input: EnsureNpmComponentInput): Promise<void> {
+	input.options.signal?.throwIfAborted();
+	if (input.resolveEntry()) return;
+	const confirm = input.options.confirm;
+	if (!confirm || input.blocked?.() || usesOperatorComponents()) throw input.unavailableError();
+	const target = input.target();
+	let attempt = input.attempts.get(target);
+	if (!attempt) {
+		attempt = (async () => {
+			if (!(await confirm(input.confirmPrompt))) throw input.unavailableError();
+			await input.install(input.options);
+		})();
+		input.attempts.set(target, attempt);
+	}
+	await attempt;
+	input.options.signal?.throwIfAborted();
 }
 
 /** Managed installations must use their paired npm; unmanaged Linux may supply npm elsewhere. */
@@ -42,14 +88,14 @@ export function resolveComponentNpmCommand(
 	);
 }
 
-export interface StagedNpmContext {
+interface StagedNpmContext {
 	staging: string;
 	node: string;
 	env: Record<string, string>;
 	runCommandVector: typeof RunCommandVector;
 }
 
-export interface StageNpmComponentOptions {
+interface StageNpmComponentOptions {
 	target: string;
 	packageName: string;
 	version: string;

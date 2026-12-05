@@ -65,7 +65,7 @@ export const HIGH_RIGOR_REVALIDATION_MESSAGE =
 export const CONTAINED_YOLO_CHECK_WAIVER =
 	" If the operator asked you not to run checks, do neither: end the turn and say in your final reply that the change is unverified; it is recorded for them as unverified.";
 
-export interface CreateFinishContractRegistrationOptions {
+interface CreateFinishContractRegistrationOptions {
 	getTurnConstraints?: () => TurnConstraints | undefined;
 	/**
 	 * Current session entries for evidence collection, or null when no session

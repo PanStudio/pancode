@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { expandChainMessages } from "../../../core/tool-surface.js";
+import { asRecord } from "../../../core/type-guards.js";
 import { foldWorkingSet, recallableRefs } from "../../context/index.js";
 import type { ContinuityCheckpointPayload } from "../../session/continuity/contract.js";
 import {
@@ -165,7 +166,7 @@ function unescapeOperatorNote(note: string): string {
 
 export function operatorMessageText(entry: SessionEntry): string | null {
 	if (entry.kind !== "message" || entry.role !== "user") return null;
-	const payload = payloadObject(entry.payload);
+	const payload = asRecord(entry.payload);
 	if (payload === null || payload.synthetic === true) return null;
 	if (typeof payload.operatorText === "string") return payload.operatorText;
 	if (typeof payload.text === "string") return payload.text;
@@ -228,18 +229,14 @@ function recordFileOperation(fileOps: FileOperations, operation: unknown, filePa
 	}
 }
 
-export function payloadObject(payload: unknown): Record<string, unknown> | null {
-	return payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as Record<string, unknown>) : null;
-}
-
 export function contentBlocks(payload: unknown): ReadonlyArray<Record<string, unknown>> {
-	const content = payloadObject(payload)?.content;
+	const content = asRecord(payload)?.content;
 	if (!Array.isArray(content)) return [];
 	return content.filter((block): block is Record<string, unknown> => !!block && typeof block === "object");
 }
 
 function extractPathArg(args: unknown): string | null {
-	const obj = payloadObject(args);
+	const obj = asRecord(args);
 	if (!obj) return null;
 	const candidate = obj.path ?? obj.file_path ?? obj.filePath;
 	return typeof candidate === "string" && candidate.trim().length > 0 ? candidate.trim() : null;
@@ -248,7 +245,7 @@ function extractPathArg(args: unknown): string | null {
 function extractFileOpsFromMessage(entry: SessionEntry, fileOps: FileOperations): void {
 	if (entry.kind !== "message") return;
 	if (entry.role === "tool_call") {
-		const obj = payloadObject(entry.payload);
+		const obj = asRecord(entry.payload);
 		if (!obj) return;
 		const name = typeof obj.name === "string" ? obj.name : typeof obj.toolName === "string" ? obj.toolName : "";
 		recordFileOperation(fileOps, name, extractPathArg(obj.args ?? obj.arguments ?? obj.input));

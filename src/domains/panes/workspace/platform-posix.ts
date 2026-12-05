@@ -47,7 +47,7 @@ const SHIM_ARG = `${SHIM_PREFIX}ARG_`;
 /** Shells the macOS shim starts as login shells: the ones that accept `-l`. */
 const LOGIN_FLAG_SHELLS = "sh|bash|zsh|ksh|dash|ash|mksh|fish|csh|tcsh";
 
-export interface PosixHostOptions {
+interface PosixHostOptions {
 	platform?: NodeJS.Platform;
 	uid?: number;
 	/** PanCode's state root; the private host roots live under `<state>/mux/<hash>`. */
@@ -59,7 +59,7 @@ export interface PosixHostOptions {
 }
 
 /** A preferred runtime directory left out because herdr's client socket in it would not fit a Unix socket path. */
-export interface TooLongRuntimeDir {
+interface TooLongRuntimeDir {
 	dir: string;
 	/** The longest socket herdr would create there. */
 	socketPath: string;
@@ -76,19 +76,9 @@ export interface TooLongRuntimeDir {
  * `TMPDIR`; macOS uses its per-user `TMPDIR`. Both then try `<state>/mux/run`
  * and `<cache>/run`, which a launcher's write fence leaves writable when it
  * makes `/run/user/<uid>` read-only, and end at the short directories of
- * {@link shortRuntimeDirs}.
+ * {@link shortRuntimeDirs}. Also returns the preferred directories skipped
+ * because the socket path would be too long.
  */
-export function posixRuntimeDirCandidates(
-	env: NodeJS.ProcessEnv,
-	session: string,
-	platform: NodeJS.Platform,
-	uid: number,
-	pancodeRoots: { state?: string; cache?: string } = {},
-): string[] {
-	return posixRuntimeDirPlan(env, session, platform, uid, pancodeRoots).candidates;
-}
-
-/** The candidates, and the preferred directories skipped because the socket path would be too long. */
 export function posixRuntimeDirPlan(
 	env: NodeJS.ProcessEnv,
 	session: string,

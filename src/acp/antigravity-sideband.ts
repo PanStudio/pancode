@@ -32,7 +32,7 @@ type SqliteModule = typeof import("node:sqlite");
 /** agy's error-message step type (`CORTEX_STEP_TYPE_ERROR_MESSAGE`), observed as 17 on 1.5.13. */
 const ERROR_STEP_TYPE = 17;
 /** Error rows read per call, oldest first; a full page leaves the cursor on its last row so the rest come next call. */
-export const ANTIGRAVITY_SIDEBAND_MAX_ROWS = 32;
+const ANTIGRAVITY_SIDEBAND_MAX_ROWS = 32;
 /** Payload bytes read per row; observed quota payloads are about 3 KiB. */
 const MAX_ROW_BYTES = 16 * 1024;
 const MAX_DETAIL_CHARS = 4096;

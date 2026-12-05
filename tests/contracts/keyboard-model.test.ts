@@ -4,11 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import {
-	ACTION_BY_COMMAND,
-	PANCODE_APP_KEYBINDING_IDS,
-	PANCODE_APP_KEYBINDINGS,
-} from "../../src/domains/config/keybindings.js";
+import { PANCODE_APP_KEYBINDING_IDS, PANCODE_APP_KEYBINDINGS } from "../../src/domains/config/keybindings.js";
 import { getKeybindings, setKeybindings } from "../../src/engine/tui.js";
 import { actionKeyLabel, createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
 import {
@@ -45,11 +41,9 @@ test("menu letters are unique and leave the extension workspace letters free", (
 	for (const viewport of ["z", "r", "p", "n"]) ok(!letters.includes(viewport), `${viewport} is a viewport entry`);
 });
 
-test("an action's command exists, and a typed command can teach its key", () => {
+test("an action's command exists", () => {
 	const names = new Set(BUILTIN_SLASH_COMMANDS.map((command) => `/${command.name}`));
 	for (const { id, command } of descriptors) if (command) ok(names.has(command), `${id}: ${command} is not a command`);
-	strictEqual(ACTION_BY_COMMAND.get("/model"), "pancode.model.select");
-	strictEqual(ACTION_BY_COMMAND.has("/quit"), false);
 });
 
 test("hints spell one route: the direct key, the menu letter, or the menu in a terminal that eats Alt", () => {

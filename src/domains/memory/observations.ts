@@ -2,12 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { sha256Hex } from "../../core/hash.js";
-import {
-	isMemoryDigest as hash,
-	isMemoryId as id,
-	isMemoryConsumptionReceipt,
-	OBSERVATION_MAX_BATCHES,
-} from "../../core/memory-receipt.js";
+import { isMemoryDigest as hash, isMemoryId as id, OBSERVATION_MAX_BATCHES } from "../../core/memory-receipt.js";
 import { isRecord } from "../../core/type-guards.js";
 import { type MemoryRouteText, memoryRouteJson } from "../../lib/secrets/memory-route.js";
 import type { MemoryContentStamp } from "./commit-state.js";
@@ -24,7 +19,7 @@ import type { TaskMemoryRoute, TaskMemoryStepUsage } from "./task-memory-policy.
 export const observationDigest = (value: unknown): string => sha256Hex(JSON.stringify(value) ?? "null");
 export const observationTokens = (text: string): number => Math.ceil(text.length / 4);
 export const OBSERVATION_MAX_BYTES = 256 * 1024;
-export { isMemoryConsumptionReceipt, OBSERVATION_MAX_BATCHES };
+export { OBSERVATION_MAX_BATCHES };
 
 /** Notes one artifact may hold; a stored artifact is re-read through the same envelope check. */
 const OBSERVATION_MAX_NOTES = 16;

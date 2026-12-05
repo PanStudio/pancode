@@ -48,9 +48,9 @@ export const GITLAB_TOKEN_SHAPE: CredentialShape = {
 	kind: "gitlab-token",
 	re: /\bgl(?:pat|dt|rt|ptt|soat|ft)-[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]{2,})*/g,
 };
-export const SLACK_TOKEN_SHAPE: CredentialShape = { kind: "slack-token", re: /\bxox[bpars]-[A-Za-z0-9-]{8,}\b/g };
+const SLACK_TOKEN_SHAPE: CredentialShape = { kind: "slack-token", re: /\bxox[bpars]-[A-Za-z0-9-]{8,}\b/g };
 // A webhook URL is its own credential: whoever holds the path can post as the integration.
-export const SLACK_WEBHOOK_SHAPE: CredentialShape = {
+const SLACK_WEBHOOK_SHAPE: CredentialShape = {
 	kind: "slack-webhook",
 	re: /\b(?:https?:\/\/)?hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9_/-]{8,}/gi,
 };

@@ -38,7 +38,7 @@ export interface ExtensionProvenance {
 }
 
 /** What an extension's `plugin:` link resolves to while the served plugin is installed and in effect. */
-export interface ServedPlugin {
+interface ServedPlugin {
 	/** The plugin's prompt names, the only names a `replaces: prompt` command may take over. */
 	prompts: readonly string[];
 	/** The `plugin:<scope>:<id>` source label its prompts carry. */

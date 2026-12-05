@@ -7,7 +7,7 @@
 // `endLine` is the unit's last source line; a unit never spans a blank line, heading, table row, comment or fence.
 // With `keepUnjudged`, a unit longer than `maxChars` and an intro whose list could not join it are returned
 // with `unjudged` set instead of being left out, so a caller can still give them a verdict.
-export interface InstructionUnit {
+interface InstructionUnit {
 	text: string;
 	heading: string;
 	listItem: boolean;

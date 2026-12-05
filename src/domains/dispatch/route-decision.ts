@@ -431,7 +431,7 @@ export function routeCapabilityKey(candidate: RouteCandidate): string {
  * offline replay reconstructs exactly which prompt and settings produced it,
  * and they are checked for staleness, but they do not create parallel buckets.
  */
-export interface RouteDriftGuard {
+interface RouteDriftGuard {
 	promptCompositionHash: string;
 	settingsFingerprint: string;
 	toolSignature: string;

@@ -10,6 +10,7 @@ import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
+import { probeWithModelListing } from "../common/probe-helpers.js";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const OPENROUTER_HEADERS = {
@@ -186,13 +187,7 @@ const openrouterRuntime: RuntimeDescriptor = {
 	// The key's listing carries each model's window and output limit.
 	listsModelCapabilities: true,
 	defaultCapabilities,
-	probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		return fetchModels(connection, ctx);
-	},
-	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const result = await fetchModels(connection, ctx);
-		return result.ok && result.models ? [...result.models] : [];
-	},
+	...probeWithModelListing(fetchModels),
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
 			connection,

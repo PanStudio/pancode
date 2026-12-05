@@ -54,8 +54,8 @@ const JOINT_ROUTE_HARD_FILTERS = [
 	"cooldown",
 ] as const;
 
-export type JointRouteHardFilter = (typeof JOINT_ROUTE_HARD_FILTERS)[number];
-export type JointRouteHardFilterVerdicts = Readonly<Record<JointRouteHardFilter, string | null>>;
+type JointRouteHardFilter = (typeof JOINT_ROUTE_HARD_FILTERS)[number];
+type JointRouteHardFilterVerdicts = Readonly<Record<JointRouteHardFilter, string | null>>;
 
 export interface JointConnectionDimension {
 	connectionId: string;
@@ -158,7 +158,7 @@ export interface JointRouteResolverInput {
 	decisionDurationMs?: number;
 }
 
-export interface JointRouteResolution {
+interface JointRouteResolution {
 	decision: RouteDecisionV1;
 	/** Complete evaluated universe. No fallback bound is applied to this list. */
 	candidateCount: number;
@@ -166,7 +166,7 @@ export interface JointRouteResolution {
 	agentReadiness: ReturnType<typeof agentRoleReadinessReport>;
 }
 
-export interface EnumeratedJointRoute {
+interface EnumeratedJointRoute {
 	agent: JointAgentDimension;
 	projection: JointTupleProjection;
 	rejection: string | null;

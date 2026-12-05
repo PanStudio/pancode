@@ -129,11 +129,10 @@ function awsSecretKeyHolds(value: string): boolean {
 }
 
 const METRIC_KEYS: ReadonlySet<string> = new Set(["firstToken", "firstTokenMs", "firstTokenAt"]);
-const METRIC_HEAD_RE = /^(?:firstToken(?:Ms|At)?)$/u;
 
 /** Whether a match of `kind` is the credential its pattern describes, for the patterns whose shape alone is not enough. */
 function secretShapeHolds(kind: string, value: string, head = ""): boolean {
-	if (kind === "assignment" && METRIC_HEAD_RE.test(head.replace(/\s*(?:["']\s*)?[:=]\s*["']?$/u, ""))) return false;
+	if (kind === "assignment" && METRIC_KEYS.has(head.replace(/\s*(?:["']\s*)?[:=]\s*["']?$/u, ""))) return false;
 	return kind !== "aws-secret-key" || awsSecretKeyHolds(value);
 }
 

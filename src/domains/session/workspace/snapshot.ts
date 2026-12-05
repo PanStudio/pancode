@@ -107,7 +107,7 @@ function snapshotFrom(cwd: string, git: GitProbeResult): WorkspaceSnapshot {
  */
 export const WORKSPACE_PROBE_REUSE_MS = 5_000;
 
-export interface WorkspaceProbeOptions {
+interface WorkspaceProbeOptions {
 	/** Accept a snapshot of the same cwd that landed this recently, or join one in flight. */
 	reuseWithinMs?: number;
 }

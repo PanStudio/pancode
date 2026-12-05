@@ -144,7 +144,7 @@ export interface CoreToolBootstrapDeps {
 	readOnly?: boolean;
 }
 
-export interface CoreToolRegistration {
+interface CoreToolRegistration {
 	includeNetworkTools: boolean;
 	includeSessionTools: boolean;
 	includeInteractiveTools: boolean;

@@ -20,17 +20,16 @@
  */
 
 import { existsSync } from "node:fs";
-import { PROFILE_IDS } from "../../core/defaults.js";
+import type { PROFILE_IDS } from "../../core/defaults.js";
 import type { ReadoutKind, SemanticKind } from "./contract.js";
 import { MAX_CHOICE_OPTIONS } from "./questions.js";
 import type { EngineCapabilities, Question } from "./types.js";
 
-export { PROFILE_IDS };
 /** Selectable on a typed-wire engine. `llm-structured` is what any chat connection declares and is not chosen by hand. */
 export type ProfileId = (typeof PROFILE_IDS)[number] | "llm-structured";
 
 /** What a family declares; `engineCapabilities` adds the window of the connection it runs on. */
-export interface CapabilityProfile extends Omit<EngineCapabilities, "windowTokens"> {
+interface CapabilityProfile extends Omit<EngineCapabilities, "windowTokens"> {
 	readonly id: ProfileId;
 	/** Declared ceiling of one request's window; the connection's own window applies under it. */
 	readonly windowCeiling: number | null;
@@ -268,7 +267,7 @@ function sameShape(question: Question, compact: Question): boolean {
 	return true;
 }
 
-export type Rendered =
+type Rendered =
 	| {
 			readonly question: Question;
 			/** `exact`: no declared bound applies. `byte-bound`: proven by UTF-8 bytes. `token-count`: counted by the model's tokenizer. */

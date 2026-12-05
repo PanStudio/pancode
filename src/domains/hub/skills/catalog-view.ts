@@ -38,7 +38,7 @@ export type SkillCatalogRowKind = "ready" | "session" | "package" | "marketplace
 /** The same order {@link buildRows} emits, named so ranking can rebuild the blocks. */
 const ROW_KIND_ORDER: ReadonlyArray<SkillCatalogRowKind> = ["ready", "session", "package", "marketplace"];
 
-export interface SkillCatalogRow {
+interface SkillCatalogRow {
 	kind: SkillCatalogRowKind;
 	name: string;
 	/** The rendered bullet, exactly as it appears in the listing. */
@@ -66,7 +66,7 @@ export interface SkillCatalogPack {
 	path: string;
 }
 
-export interface SkillCatalogViewInput {
+interface SkillCatalogViewInput {
 	/** Model-visible skills, already filtered by trust and disable-model-invocation. */
 	skills: ReadonlyArray<Skill>;
 	packages: ReadonlyArray<SkillCatalogPack>;
@@ -94,7 +94,7 @@ export interface SkillCatalogViewInput {
 	capBytes: number;
 }
 
-export interface SkillCatalogView {
+interface SkillCatalogView {
 	text: string;
 	/** The rows actually rendered. */
 	rows: SkillCatalogRow[];

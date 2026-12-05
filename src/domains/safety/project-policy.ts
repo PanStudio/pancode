@@ -15,10 +15,10 @@ import type {
 import { EMPTY_INFORMATION_FLOW_INPUT, flowEndpointIdentity, isFlowRecipientRef } from "./information-flow.js";
 import type { PathPolicyInput } from "./path-policy.js";
 
-export type ShellOperatorPolicy = "deny" | "allow";
-export type EnvironmentPolicyMode = "none" | "allowlist";
+type ShellOperatorPolicy = "deny" | "allow";
+type EnvironmentPolicyMode = "none" | "allowlist";
 
-export interface ProjectEnvironmentPolicy {
+interface ProjectEnvironmentPolicy {
 	mode: EnvironmentPolicyMode;
 	allow: ReadonlyArray<string>;
 }

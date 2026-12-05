@@ -17,7 +17,6 @@ export {
 	type McpClient,
 	type McpClientOptions,
 	type McpProgressUpdate,
-	type McpServerInfo,
 	type McpServerSpec,
 	type McpToolListing,
 } from "./client.js";

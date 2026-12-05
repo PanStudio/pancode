@@ -444,6 +444,10 @@ function rgSearchStaysReadable(
 	if (!explicitPattern && positionals.length === 0) return false;
 	// Fed by a pipe and naming no file, rg reads stdin and opens nothing.
 	if (operands.length === 0) return piped;
+	return operandsStayReadable(operands, cwd, readScope);
+}
+
+function operandsStayReadable(operands: ReadonlyArray<string>, cwd: string, readScope: ReadScopeInputs): boolean {
 	return operands.every((operand) => {
 		try {
 			const target = path.resolve(cwd, operand);
@@ -640,16 +644,7 @@ function grepWalkStaysReadable(
 		}
 		operands.push(arg);
 	}
-	return (operands.length === 0 ? ["."] : operands).every((operand) => {
-		try {
-			const target = path.resolve(cwd, operand);
-			const stats = statSync(target);
-			return stats.isFile() || (stats.isDirectory() && directoryHoldsNoProtectedFile(target, readScope));
-		} catch {
-			// A path that cannot be stat'ed is not an existing file or directory.
-			return false;
-		}
-	});
+	return operandsStayReadable(operands.length === 0 ? ["."] : operands, cwd, readScope);
 }
 
 /**

@@ -64,7 +64,7 @@ interface UpdateCache {
 	deferredWait?: DeferredWait;
 }
 
-export interface LastBackgroundUpdate {
+interface LastBackgroundUpdate {
 	at: number;
 	from: string;
 	to: string;
@@ -88,7 +88,7 @@ export interface UpdateNotice {
 	defer?: boolean;
 }
 
-export interface UpdateCheckOptions {
+interface UpdateCheckOptions {
 	installation: Installation;
 	runningVersion: string;
 	cacheDir: string;
@@ -122,7 +122,7 @@ function leaseHolderAlive(pid: number, birth: string | undefined): boolean {
 	return current === null || current === birth;
 }
 
-export interface DeferredWait {
+interface DeferredWait {
 	at: number;
 	to: string;
 	detail: string;

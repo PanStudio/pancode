@@ -23,7 +23,7 @@ import type { MiddlewareEffect, MiddlewareHookInput } from "./types.js";
 
 const TASK_NUDGE_REGISTRATION_ID = "nudge.open-tasks";
 
-export interface CreateTaskNudgeRegistrationOptions {
+interface CreateTaskNudgeRegistrationOptions {
 	/** Live board snapshot, or null when no board has been declared. */
 	getBoard: () => TaskBoardSnapshot | null;
 	/** The operator's board edits not yet told to the model, drained by the digest rule. */

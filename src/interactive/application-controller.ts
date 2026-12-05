@@ -57,9 +57,9 @@ export const GLOBAL_ACTION_ORDER = [
 	"pancode.exit",
 ] as const satisfies ReadonlyArray<PancodeKeybinding>;
 
-export type CtrlCAction = "cancel-stream" | "close-overlay" | "arm-shutdown" | "shutdown" | "protect-queue";
+type CtrlCAction = "cancel-stream" | "close-overlay" | "arm-shutdown" | "shutdown" | "protect-queue";
 
-export interface CtrlCActionState {
+interface CtrlCActionState {
 	overlayState: OverlayState;
 	streaming: boolean;
 	lastCtrlCAt: number;

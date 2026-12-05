@@ -9,7 +9,7 @@ import { liveFleetRoot } from "./fleet-root-record.js";
 import { verifyReplayedStep } from "./fleet-step-run.js";
 import type { FleetRunRecord } from "./state.js";
 
-export interface FleetResumeStepDiff {
+interface FleetResumeStepDiff {
 	index: number;
 	prior: unknown;
 	current: unknown;
@@ -46,7 +46,7 @@ function changedStepFields(prior: unknown, current: unknown): string[] {
 		.sort();
 }
 
-export type FleetResumeRefusal =
+type FleetResumeRefusal =
 	| { ok: false; reason: "fleet-name"; priorFleet: string; currentFleet: string }
 	| { ok: false; reason: "workspace"; priorCwd: string; currentCwd: string }
 	| { ok: false; reason: "running"; pid: number }
@@ -59,7 +59,7 @@ export type FleetResumeRefusal =
 			diff: ReadonlyArray<FleetResumeStepDiff>;
 	  };
 
-export type FleetResumePlan = { ok: true; replayed: ReadonlyMap<string, ExecutionStepResult> } | FleetResumeRefusal;
+type FleetResumePlan = { ok: true; replayed: ReadonlyMap<string, ExecutionStepResult> } | FleetResumeRefusal;
 
 function sortedVars(vars: Readonly<Record<string, string>>): string {
 	return JSON.stringify(Object.entries(vars).sort());

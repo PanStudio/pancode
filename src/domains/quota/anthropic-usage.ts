@@ -27,7 +27,7 @@ export const ANTHROPIC_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
 
 /** What one usage read produced, before an adapter stamps its own identity on it. */
-export interface AnthropicUsageOutcome {
+interface AnthropicUsageOutcome {
 	status: UsageSnapshot["status"];
 	message: string | null;
 	windows: UsageWindow[];
@@ -37,7 +37,7 @@ export interface AnthropicUsageOutcome {
 	accountPseudonym?: string;
 }
 
-export interface AnthropicUsageDependencies {
+interface AnthropicUsageDependencies {
 	fetch: typeof globalThis.fetch;
 	timeoutMs: number;
 }

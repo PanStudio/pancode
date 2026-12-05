@@ -28,49 +28,65 @@ const WRITE_ROOT_LIMITATION_REASON = "write-root";
 /** The `tool` a write-root request carries in the grant broker and its views. */
 export const WRITE_ROOTS_GRANT_TOOL = "write_roots";
 
-export interface WriteRootRequest {
+interface WriteRootRequest {
 	/** Why the worker needs the paths, in its own words. */
 	scope: string;
 	/** Run-cwd-relative boundary entries the worker asked for. */
 	paths: string[];
 }
 
-export type WriteRootResolution = { ok: true; request: WriteRootRequest } | { ok: false; reason: string };
+type WriteRootResolution = { ok: true; request: WriteRootRequest } | { ok: false; reason: string };
 
 /**
  * The write-root request in a run's tool-call feed, merged across calls, or
  * null. Only a `limitation` call whose result was not an error counts, the
  * same rule the finish contract applies to limitation receipts.
  */
-export function writeRootRequestFromEntries(entries: ReadonlyArray<unknown>): WriteRootRequest | null {
-	const calls = new Map<string, { scope: string; paths: string[] }>();
-	const scopes: string[] = [];
-	const paths: string[] = [];
-	let found = false;
+function succeededLimitationArgs(
+	entries: ReadonlyArray<unknown>,
+	accept?: (args: Record<string, unknown>) => boolean,
+): Array<Record<string, unknown>> {
+	const calls = new Map<string, Record<string, unknown>>();
+	const succeeded: Array<Record<string, unknown>> = [];
 	for (const entry of entries) {
 		if (!isRecord(entry) || entry.kind !== "message" || !isRecord(entry.payload)) continue;
 		const payload = entry.payload;
 		const toolCallId = typeof payload.toolCallId === "string" ? payload.toolCallId : null;
 		if (toolCallId === null) continue;
 		if (entry.role === "tool_call") {
-			const args = isRecord(payload.args) ? payload.args : {};
 			if (payload.name !== ToolNames.Limitation) continue;
-			if (typeof args.reason !== "string" || args.reason.trim() !== WRITE_ROOT_LIMITATION_REASON) continue;
-			calls.set(toolCallId, {
-				scope: typeof args.scope === "string" ? args.scope.trim() : "",
-				paths: Array.isArray(args.paths)
-					? args.paths.filter((path): path is string => typeof path === "string" && path.trim().length > 0)
-					: [],
-			});
+			const args = isRecord(payload.args) ? payload.args : {};
+			if (accept !== undefined && !accept(args)) continue;
+			calls.set(toolCallId, args);
 			continue;
 		}
 		if (entry.role !== "tool_result" || payload.isError === true) continue;
-		const call = calls.get(toolCallId);
-		if (call === undefined) continue;
+		const args = calls.get(toolCallId);
+		if (args === undefined) continue;
 		calls.delete(toolCallId);
+		succeeded.push(args);
+	}
+	return succeeded;
+}
+
+export function writeRootRequestFromEntries(entries: ReadonlyArray<unknown>): WriteRootRequest | null {
+	const scopes: string[] = [];
+	const paths: string[] = [];
+	let found = false;
+	for (const args of succeededLimitationArgs(
+		entries,
+		(candidate) => typeof candidate.reason === "string" && candidate.reason.trim() === WRITE_ROOT_LIMITATION_REASON,
+	)) {
 		found = true;
-		if (call.scope.length > 0 && !scopes.includes(call.scope)) scopes.push(call.scope);
-		for (const path of call.paths) if (!paths.includes(path.trim())) paths.push(path.trim());
+		const scope = typeof args.scope === "string" ? args.scope.trim() : "";
+		if (scope.length > 0 && !scopes.includes(scope)) scopes.push(scope);
+		if (Array.isArray(args.paths)) {
+			for (const path of args.paths) {
+				if (typeof path !== "string") continue;
+				const trimmed = path.trim();
+				if (trimmed.length > 0 && !paths.includes(trimmed)) paths.push(trimmed);
+			}
+		}
 	}
 	return found ? { scope: scopes.join("; ") || "unspecified", paths } : null;
 }
@@ -82,26 +98,11 @@ export function writeRootRequestFromEntries(entries: ReadonlyArray<unknown>): Wr
 export function recordedLimitationsFromEntries(
 	entries: ReadonlyArray<unknown>,
 ): Array<{ scope: string; reason: string }> {
-	const calls = new Map<string, { scope: string; reason: string }>();
 	const recorded: Array<{ scope: string; reason: string }> = [];
-	for (const entry of entries) {
-		if (!isRecord(entry) || entry.kind !== "message" || !isRecord(entry.payload)) continue;
-		const payload = entry.payload;
-		const toolCallId = typeof payload.toolCallId === "string" ? payload.toolCallId : null;
-		if (toolCallId === null) continue;
-		if (entry.role === "tool_call") {
-			if (payload.name !== ToolNames.Limitation) continue;
-			const args = isRecord(payload.args) ? payload.args : {};
-			const scope = typeof args.scope === "string" ? args.scope.trim() : "";
-			const reason = typeof args.reason === "string" ? args.reason.trim() : "";
-			calls.set(toolCallId, { scope: scope || "unspecified", reason: reason || "other" });
-			continue;
-		}
-		if (entry.role !== "tool_result" || payload.isError === true) continue;
-		const call = calls.get(toolCallId);
-		if (call === undefined) continue;
-		calls.delete(toolCallId);
-		if (!recorded.some((item) => item.scope === call.scope && item.reason === call.reason)) recorded.push(call);
+	for (const args of succeededLimitationArgs(entries)) {
+		const scope = (typeof args.scope === "string" ? args.scope.trim() : "") || "unspecified";
+		const reason = (typeof args.reason === "string" ? args.reason.trim() : "") || "other";
+		if (!recorded.some((item) => item.scope === scope && item.reason === reason)) recorded.push({ scope, reason });
 	}
 	return recorded;
 }
@@ -208,7 +209,7 @@ function writeRootUnansweredDetail(
 	return `the worker's request for write roots ${request.paths.join(", ")} ${outcome}, so it changed nothing and the assignment was not done`;
 }
 
-export type WriteRootGrantVerdict =
+type WriteRootGrantVerdict =
 	| { kind: "grant" }
 	| { kind: "ask-operator"; reason: string }
 	| { kind: "deny"; reason: string };
@@ -249,7 +250,7 @@ export function writeRootOutcomeMessage(outcome: MainGrantOutcome): MainGrantOut
 }
 
 /** What the park needs of a finished attempt. */
-export interface ParkableRun {
+interface ParkableRun {
 	runId: string;
 	agentId: string;
 	req: DispatchRequest;
@@ -258,7 +259,7 @@ export interface ParkableRun {
 
 export type WriteRootContinuation = Pick<DispatchRequest, "writeRoots" | "intent" | "briefing">;
 
-export interface WriteRootParkDeps<Run extends ParkableRun, Receipt> {
+interface WriteRootParkDeps<Run extends ParkableRun, Receipt> {
 	broker: Pick<GrantBroker, "open" | "markExecution" | "revokeRun">;
 	now(): number;
 	/** How long a request may wait for a decision. */

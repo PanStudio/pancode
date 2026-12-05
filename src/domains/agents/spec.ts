@@ -64,7 +64,7 @@ export type AgentAudience = "base" | "shadow" | "custom" | "internal";
  */
 export type AgentProduct = "orientation";
 
-const AGENT_PRODUCTS: ReadonlyArray<AgentProduct> = ["orientation"];
+export const AGENT_PRODUCTS: ReadonlyArray<AgentProduct> = ["orientation"];
 
 /**
  * What a recipe declares about how the host treats its runs, so no code outside this domain asks which recipe a run
@@ -79,12 +79,12 @@ const AGENT_PRODUCTS: ReadonlyArray<AgentProduct> = ["orientation"];
  */
 export type AgentTrait = "context-generator" | "peer-tool-loop" | "inline-deliverable";
 
-const AGENT_TRAITS: ReadonlyArray<AgentTrait> = ["context-generator", "peer-tool-loop", "inline-deliverable"];
+export const AGENT_TRAITS: ReadonlyArray<AgentTrait> = ["context-generator", "peer-tool-loop", "inline-deliverable"];
 
 /** Handbook sections a worker of this recipe receives beyond the ones its capability class implies. */
 export type AgentHandbookAudience = "write" | "verify" | "docs" | "git" | "orchestrator";
 
-const AGENT_HANDBOOK_AUDIENCES: ReadonlyArray<AgentHandbookAudience> = [
+export const AGENT_HANDBOOK_AUDIENCES: ReadonlyArray<AgentHandbookAudience> = [
 	"write",
 	"verify",
 	"docs",
@@ -92,7 +92,7 @@ const AGENT_HANDBOOK_AUDIENCES: ReadonlyArray<AgentHandbookAudience> = [
 	"orchestrator",
 ];
 
-const AGENT_CATEGORIES: ReadonlyArray<AgentCategory> = [
+export const AGENT_CATEGORIES: ReadonlyArray<AgentCategory> = [
 	"explore",
 	"plan",
 	"research",
@@ -113,11 +113,11 @@ const AGENT_CAPABILITY_CLASSES: ReadonlyArray<AgentCapabilityClass> = [
 	"internal",
 ];
 
-const AGENT_LATENCY_CLASSES: ReadonlyArray<AgentLatencyClass> = ["fast", "balanced", "deep"];
+export const AGENT_LATENCY_CLASSES: ReadonlyArray<AgentLatencyClass> = ["fast", "balanced", "deep"];
 
-const AGENT_AUDIENCES: ReadonlyArray<AgentAudience> = ["base", "shadow", "custom", "internal"];
+export const AGENT_AUDIENCES: ReadonlyArray<AgentAudience> = ["base", "shadow", "custom", "internal"];
 
-const AGENT_PROJECT_CONTEXT_TIERS: ReadonlyArray<AgentProjectContextTier> = ["none", "bounded"];
+export const AGENT_PROJECT_CONTEXT_TIERS: ReadonlyArray<AgentProjectContextTier> = ["none", "bounded"];
 
 export interface AgentToolRequirements {
 	required: ReadonlyArray<ToolName | { anyOf: ReadonlyArray<ToolName> }>;
@@ -149,40 +149,8 @@ export interface AgentSpec {
 	body: string;
 }
 
-function includes<T extends string>(values: ReadonlyArray<T>, value: unknown): value is T {
-	return typeof value === "string" && (values as ReadonlyArray<string>).includes(value);
-}
-
-export function isAgentCategory(value: unknown): value is AgentCategory {
-	return includes(AGENT_CATEGORIES, value);
-}
-
 export function isAgentCapabilityClass(value: unknown): value is AgentCapabilityClass {
-	return includes(AGENT_CAPABILITY_CLASSES, value);
-}
-
-export function isAgentLatencyClass(value: unknown): value is AgentLatencyClass {
-	return includes(AGENT_LATENCY_CLASSES, value);
-}
-
-export function isAgentAudience(value: unknown): value is AgentAudience {
-	return includes(AGENT_AUDIENCES, value);
-}
-
-export function isAgentProjectContextTier(value: unknown): value is AgentProjectContextTier {
-	return includes(AGENT_PROJECT_CONTEXT_TIERS, value);
-}
-
-export function isAgentProduct(value: unknown): value is AgentProduct {
-	return includes(AGENT_PRODUCTS, value);
-}
-
-export function isAgentTrait(value: unknown): value is AgentTrait {
-	return includes(AGENT_TRAITS, value);
-}
-
-export function isAgentHandbookAudience(value: unknown): value is AgentHandbookAudience {
-	return includes(AGENT_HANDBOOK_AUDIENCES, value);
+	return typeof value === "string" && (AGENT_CAPABILITY_CLASSES as ReadonlyArray<string>).includes(value);
 }
 
 /** Whether a recipe declares `trait`; the one way code outside this domain tells recipes apart. */
@@ -247,7 +215,7 @@ function normalizeToolRequirements(recipe: AgentRecipe, tools: ReadonlyArray<Too
 	return { required, optional };
 }
 
-export interface AgentToolCompatibility {
+interface AgentToolCompatibility {
 	compatible: boolean;
 	missingRequired: ReadonlyArray<string>;
 	lostOptional: ReadonlyArray<ToolName>;

@@ -27,9 +27,9 @@ import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
 import type { BodyOf } from "../lib/worker-wire/agentives.js";
 import {
+	createDispatchAbortGuard,
 	fallbackProgressBus,
 	newGateGroupId,
-	PARENT_CANCEL,
 	type RegisteredDispatchToolDeps,
 	sessionLedgerId,
 } from "./dispatch-call.js";
@@ -99,27 +99,18 @@ export async function runSequential(
 	requests = seatSerialized(collective, requests);
 	let backgrounded = false;
 	const runs: CompletedRun[] = [];
-	let expired = false;
 	let activeRunId: string | null = null;
-	// The operator signal is a cancel; the timer is a timeout. Both stop the
-	// sequence, but the timeout carries a cause so the receipt names it.
-	const abortActive = (bySignal: boolean): void => {
-		expired = true;
-		if (activeRunId !== null) {
-			deps.dispatch.abort(
-				activeRunId,
-				bySignal ? PARENT_CANCEL : { cause: "timeout", detail: `timed out after ${timeoutMs}ms` },
-			);
-		}
-	};
-	const onSignalAbort = (): void => abortActive(true);
-	const timer = timeoutMs !== undefined ? setTimeout(() => abortActive(false), timeoutMs) : null;
-	signal?.addEventListener("abort", onSignalAbort, { once: true });
+	const abortGuard = createDispatchAbortGuard(
+		deps.dispatch,
+		() => (activeRunId === null ? [] : [activeRunId]),
+		timeoutMs,
+		signal,
+	);
 	try {
 		let chainedWorktreeBase: string | undefined;
 		let chainedLandBase: string | undefined;
 		for (const [index, request] of requests.entries()) {
-			if (expired || signal?.aborted) {
+			if (abortGuard.isExpired() || signal?.aborted) {
 				throw new Error(
 					`${mode} dispatch stopped after ${runs.length}/${requests.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
 				);
@@ -194,8 +185,7 @@ export async function runSequential(
 		}
 		return runs;
 	} finally {
-		if (timer) clearTimeout(timer);
-		signal?.removeEventListener("abort", onSignalAbort);
+		abortGuard.dispose();
 		if (collective !== null && !backgrounded)
 			await closeCollective(collective.ledger, collective.collective, signal?.aborted === true);
 	}
@@ -241,22 +231,13 @@ export async function runPipeline(
 	);
 	requests = seatSerialized(collective, requests);
 	const runs: CompletedRun[] = [];
-	let expired = false;
 	let activeRunId: string | null = null;
-	// The operator signal is a cancel; the timer is a timeout. Both stop the
-	// chain, but the timeout carries a cause so the receipt names it.
-	const abortActive = (bySignal: boolean): void => {
-		expired = true;
-		if (activeRunId !== null) {
-			deps.dispatch.abort(
-				activeRunId,
-				bySignal ? PARENT_CANCEL : { cause: "timeout", detail: `timed out after ${timeoutMs}ms` },
-			);
-		}
-	};
-	const onSignalAbort = (): void => abortActive(true);
-	const timer = timeoutMs !== undefined ? setTimeout(() => abortActive(false), timeoutMs) : null;
-	signal?.addEventListener("abort", onSignalAbort, { once: true });
+	const abortGuard = createDispatchAbortGuard(
+		deps.dispatch,
+		() => (activeRunId === null ? [] : [activeRunId]),
+		timeoutMs,
+		signal,
+	);
 	try {
 		let previous: { runId: string; text: string } | null = null;
 		let chainedWorktreeBase: string | undefined;
@@ -270,7 +251,7 @@ export async function runPipeline(
 			}
 		};
 		for (const [index, base] of requests.entries()) {
-			if (expired || signal?.aborted) {
+			if (abortGuard.isExpired() || signal?.aborted) {
 				throw new Error(
 					`pipeline dispatch stopped after ${runs.length}/${requests.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
 				);
@@ -390,8 +371,7 @@ export async function runPipeline(
 		}
 		return runs;
 	} finally {
-		if (timer) clearTimeout(timer);
-		signal?.removeEventListener("abort", onSignalAbort);
+		abortGuard.dispose();
 		if (collective !== null) await closeCollective(collective.ledger, collective.collective, signal?.aborted === true);
 	}
 }
@@ -568,8 +548,7 @@ export async function runBatch(
 	);
 	const board = { ledger: collective.ledger, collective: collective.collective };
 	const ledgered = seatRequests(collective, requests);
-	let timer: ReturnType<typeof setTimeout> | null = null;
-	let onSignalAbort: (() => void) | undefined;
+	let abortGuard: ReturnType<typeof createDispatchAbortGuard> | undefined;
 	// The board closes when the batch settles, in this call or, once
 	// backgrounded, when its still-live runs do; the converted record carries
 	// the board so a later collect can render it.
@@ -581,15 +560,7 @@ export async function runBatch(
 			ledgered.map((request) => request.agentId),
 			fallbackProgressBus(deps),
 		);
-		// The operator signal is a cancel; the timer is a timeout. The timeout
-		// carries a cause so each killed run's receipt names it.
-		const abort = (bySignal: boolean): void => {
-			const reason = bySignal ? PARENT_CANCEL : ({ cause: "timeout", detail: `timed out after ${timeoutMs}ms` } as const);
-			for (const runId of handle.assignmentIds) deps.dispatch.abort(runId, reason);
-		};
-		onSignalAbort = (): void => abort(true);
-		timer = timeoutMs !== undefined ? setTimeout(() => abort(false), timeoutMs) : null;
-		signal?.addEventListener("abort", onSignalAbort, { once: true });
+		abortGuard = createDispatchAbortGuard(deps.dispatch, () => handle.assignmentIds, timeoutMs, signal);
 		const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
 		const grantYield = watchGrantYield(deps.dispatch, () => handle.assignmentIds);
 		const settled = await Promise.race([
@@ -639,8 +610,7 @@ export async function runBatch(
 			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
 		};
 	} finally {
-		if (timer) clearTimeout(timer);
-		if (onSignalAbort) signal?.removeEventListener("abort", onSignalAbort);
+		abortGuard?.dispose();
 		if (!backgrounded) await closeBatchCollective(board, signal?.aborted === true, envelope, startedAtMs, []);
 	}
 }
@@ -684,13 +654,7 @@ export async function runWriterLimitedBatch(
 		completed.set(request, run);
 		return run;
 	};
-	const abort = (bySignal: boolean): void => {
-		const reason = bySignal ? PARENT_CANCEL : ({ cause: "timeout", detail: `timed out after ${timeoutMs}ms` } as const);
-		for (const runId of activeIds) deps.dispatch.abort(runId, reason);
-	};
-	const onSignalAbort = (): void => abort(true);
-	const timer = timeoutMs === undefined ? null : setTimeout(() => abort(false), timeoutMs);
-	signal?.addEventListener("abort", onSignalAbort, { once: true });
+	const abortGuard = createDispatchAbortGuard(deps.dispatch, () => activeIds, timeoutMs, signal);
 	try {
 		const readerPromises = readers.map((request) => start(request));
 		for (const writer of writers) await start(writer);
@@ -706,8 +670,7 @@ export async function runWriterLimitedBatch(
 			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
 		};
 	} finally {
-		if (timer !== null) clearTimeout(timer);
-		signal?.removeEventListener("abort", onSignalAbort);
+		abortGuard.dispose();
 		await closeBatchCollective(board, signal?.aborted === true, envelope, startedAtMs, [...completed.values()]);
 	}
 }

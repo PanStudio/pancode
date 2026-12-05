@@ -84,17 +84,29 @@ function buildSite(out, commit, version) {
 }
 
 /** Every manifest that carries the product version; a release bumps them together. */
-function versionProblems(version) {
+function versionProblems(version, packageName) {
+	const acpManifest = "assets/acp-registry/agent.json";
 	const manifests = [
 		"apps/pancode-gui/package.json",
-		"assets/acp-registry/agent.json",
+		acpManifest,
 		...readdirSync(join(root, "packages")).map((name) => `packages/${name}/package.json`),
 	];
-	return manifests
-		.filter((file) => existsSync(join(root, file)))
-		.map((file) => [file, JSON.parse(readFileSync(join(root, file), "utf8")).version])
-		.filter(([, found]) => found !== version)
-		.map(([file, found]) => `${file} is ${found}, package.json is ${version}`);
+	const problems = [];
+	for (const file of manifests) {
+		const path = join(root, file);
+		if (!existsSync(path)) {
+			if (file === acpManifest) problems.push(`${file} is missing`);
+			continue;
+		}
+		const parsed = JSON.parse(readFileSync(path, "utf8"));
+		if (parsed.version !== version) problems.push(`${file} is ${parsed.version}, package.json is ${version}`);
+		if (file === acpManifest) {
+			const expected = `${packageName}@${version}`;
+			const found = parsed.distribution?.npx?.package;
+			if (found !== expected) problems.push(`${file} distribution.npx.package is ${found}, expected ${expected}`);
+		}
+	}
+	return problems;
 }
 
 function readReleaseContext() {
@@ -102,7 +114,7 @@ function readReleaseContext() {
 	const dirty = read("git", ["status", "--porcelain", "--untracked-files=normal"]) !== "";
 	if (dirty && process.env.GITHUB_ACTIONS) throw new Error("the checkout has uncommitted changes; CI builds a commit");
 	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-	const disagree = versionProblems(pkg.version);
+	const disagree = versionProblems(pkg.version, pkg.name);
 	if (disagree.length) throw new Error(`versions disagree:\n  ${disagree.join("\n  ")}`);
 	// The committed egress setup helpers ship as they are: a binary that is not its pinned bytes stops the release.
 	const helperProblems = egressSetupPinProblems();

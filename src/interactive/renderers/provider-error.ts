@@ -231,20 +231,6 @@ function shownEndpoint(url: string): string {
 const SWITCH_ROUTE = "/model switches route";
 const RESEND = "Up recalls your message, Enter resends";
 
-/** A fact for the composer rail, with the form it takes when cells run short. */
-export interface ProviderFailureRailFact {
-	text: string;
-	short?: string;
-}
-
-/** What the rail says about a failure, so it never gives a different way out than the block in the transcript. */
-export interface ProviderFailureRailFacts {
-	cause: ProviderFailureRailFact;
-	way?: ProviderFailureRailFact;
-}
-
-const RESEND_RAIL: ProviderFailureRailFact = { text: "Up resends" };
-
 function httpStatusOf(errorClass: string): number | null {
 	const status = /^http_(\d{3})$/u.exec(errorClass)?.[1];
 	return status === undefined ? null : Number(status);
@@ -284,79 +270,6 @@ export function providerFailureHeadline(route: ProviderFailureRoute): string | n
 	if (status === 404) return "The provider does not know this model or endpoint (HTTP 404).";
 	if (status === 402) return "The provider wants payment or more quota (HTTP 402).";
 	return `The provider rejected the request (HTTP ${status}).`;
-}
-
-/** The same failure in rail cells. Null keeps the rail to the failure and the route switch. */
-/**
- * What kept a call PanCode never sent from going out, in rail cells. The residency refusal is the one with a cause worth a
- * name: the server's model slots are full and PanCode may not free one. The second pane of a two-PanCode residency run read
- * `Cold-b failed its last request` with the reason only in the transcript.
- */
-function admissionRailCause(reason: string | undefined, errorClass: string): ProviderFailureRailFact {
-	const text = reason ?? "";
-	const held = /holds (\d+) models? at a time/u.exec(text)?.[1];
-	if (held !== undefined || (/pinned/u.test(text) && /cannot load/u.test(text))) {
-		const slots = held === undefined ? "its models" : `${held} ${held === "1" ? "model" : "models"}`;
-		return { text: `server holds ${slots} and none can be unloaded`, short: "no free model slot" };
-	}
-	if (errorClass === "timeout") return { text: "timed out before it was sent", short: "timed out" };
-	return { text: "PanCode did not send it", short: "not sent" };
-}
-
-export function providerFailureRailFacts(
-	route: ProviderFailureRoute & { reason?: string },
-): ProviderFailureRailFacts | null {
-	const { errorClass } = route;
-	const status = httpStatusOf(errorClass);
-	if (route.stage === "admission") return { cause: admissionRailCause(route.reason, errorClass) };
-	if (route.stage === "auth") {
-		if (errorClass === "credential_refused") return { cause: { text: "credential withheld", short: "not sent" } };
-		const way = { text: `pancode configure --id ${route.connectionId}` };
-		if (status !== null && route.noCredential === true)
-			return {
-				cause: { text: "needs a credential", short: "needs key" },
-				way:
-					route.keyless === true
-						? { text: SWITCH_ROUTE, short: "/model" }
-						: route.projectFile !== undefined
-							? { text: "auth.apiKeyEnvVar in its project file", short: "project file" }
-							: way,
-			};
-		if (status !== null) return { cause: { text: "credential refused", short: "key refused" }, way };
-		return {
-			cause:
-				errorClass === "credential_expired"
-					? { text: "credential expired", short: "key expired" }
-					: { text: "no usable credential", short: "no key" },
-			way,
-		};
-	}
-	if (route.stage === "transport") {
-		const cause =
-			errorClass === "stream_dropped"
-				? { text: "connection dropped", short: "dropped" }
-				: errorClass === "timeout"
-					? { text: "request timed out", short: "timed out" }
-					: errorClass === "aborted"
-						? { text: "request cut off", short: "cut off" }
-						: { text: "connection failed", short: "no connection" };
-		return { cause, way: RESEND_RAIL };
-	}
-	if (errorClass === "usage_limit_reached")
-		return {
-			cause: {
-				text: route.quotaKind === "free-daily" ? "free daily quota used up" : "quota used up",
-				short: "quota used",
-			},
-			way: { text: `continue locally ${GLYPH.sep} /model`, short: "/model" },
-		};
-	if (status === 429)
-		return { cause: { text: "rate limited" }, way: { text: "Up resends once it clears", short: "Up resends" } };
-	if (status !== null && status >= 500)
-		return { cause: { text: "provider failing", short: "server error" }, way: RESEND_RAIL };
-	if (status === 404) return { cause: { text: "model or endpoint not found", short: "not found" } };
-	if (status !== null) return { cause: { text: "request rejected", short: "rejected" } };
-	return null;
 }
 
 /** What failed, what was kept and the next step, worded for this failure rather than for every failure. */

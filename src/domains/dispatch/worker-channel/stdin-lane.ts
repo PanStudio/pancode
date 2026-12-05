@@ -32,7 +32,7 @@ export interface StdinLane {
 	onIdle(listener: () => void): void;
 }
 
-export type StdinLaneScope = Pick<
+type StdinLaneScope = Pick<
 	WorkerChannelScope,
 	"child" | "opts" | "isAlive" | "leaderExit" | "closed" | "settled" | "abortStarted" | "channelFailure"
 >;

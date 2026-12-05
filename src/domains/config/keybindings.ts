@@ -335,12 +335,3 @@ export const PANCODE_KEYBINDINGS = {
 } as const satisfies KeybindingDefinitions;
 
 export const PANCODE_APP_KEYBINDING_IDS = Object.keys(PANCODE_APP_KEYBINDINGS) as ReadonlyArray<PancodeKeybinding>;
-
-/** The app action a slash command duplicates, so a typed command can teach its key. */
-export const ACTION_BY_COMMAND: ReadonlyMap<string, PancodeKeybinding> = new Map(
-	PANCODE_APP_KEYBINDING_IDS.flatMap((id) => {
-		const descriptor: AppActionDescriptor = PANCODE_APP_KEYBINDINGS[id];
-		// Only commands with a key worth learning: a menu letter or a direct default.
-		return descriptor.command !== undefined && descriptor.leader !== undefined ? [[descriptor.command, id] as const] : [];
-	}),
-);

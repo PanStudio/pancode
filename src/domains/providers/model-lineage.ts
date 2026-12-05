@@ -18,7 +18,7 @@
 
 import type { ConnectionHealthStatus } from "./contract.js";
 
-export type ModelLineage =
+type ModelLineage =
 	| "anthropic"
 	| "openai"
 	| "google"
@@ -83,7 +83,7 @@ export function modelLineage(modelId: string | null | undefined): ModelLineage {
 }
 
 /** Whether a second opinion from `advisorModel` is independent of `mainModel`. */
-export type SecondOpinionIndependence = "independent" | "same-lineage" | "unknown";
+type SecondOpinionIndependence = "independent" | "same-lineage" | "unknown";
 
 export function secondOpinionIndependence(
 	mainModel: string | null | undefined,
@@ -103,7 +103,7 @@ export interface SecondOpinionCandidate {
 	available: boolean;
 }
 
-export interface SecondOpinionRoute {
+interface SecondOpinionRoute {
 	connection: string;
 	model: string;
 	lineage: ModelLineage;

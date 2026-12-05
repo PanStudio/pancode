@@ -19,7 +19,7 @@ const VERSION_PATTERN = /(\d+)\.(\d+)\.(\d+)/;
 const PROBE_TIMEOUT_MS = 2000;
 
 /** The first dotted triple in some `--version` output. */
-export function parseVersion(output: string): string | null {
+function parseVersion(output: string): string | null {
 	const match = VERSION_PATTERN.exec(output);
 	if (!match) return null;
 	return `${match[1]}.${match[2]}.${match[3]}`;

@@ -17,7 +17,7 @@ export function workerObservationsDirectory(stateDir: string, runId?: string): s
 	return runId !== undefined && RUN_DIRECTORY.test(runId) ? join(root, runId) : root;
 }
 
-export interface WorkerObservationPruneOptions {
+interface WorkerObservationPruneOptions {
 	nowMs: number;
 	retentionMs: number;
 	/** The run ledger: when each run ended, null while it has not; a run it does not name is unknown. */

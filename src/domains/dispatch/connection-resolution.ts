@@ -76,14 +76,14 @@ type WorkerProfileMap = Record<string, WorkerConnectionConfig>;
 
 type WorkerAgentBindingMap = Record<string, string>;
 
-export interface WorkerConnections {
+interface WorkerConnections {
 	workerDefault: WorkerConnectionConfig | null;
 	workerProfiles: WorkerProfileMap;
 	agentBindings: WorkerAgentBindingMap;
 	connectionOrder: string[];
 }
 
-export interface ExplicitProfileBinding {
+interface ExplicitProfileBinding {
 	profileName: string;
 	connection: string | null;
 	model: string | null;
@@ -448,7 +448,6 @@ function compactRouteReason(reason: string | null | undefined): string {
 
 function resolveSelectedDispatchConnection(
 	req: DispatchRequest,
-	_recipe: AgentRecipe,
 	workerDefault: WorkerConnectionConfig | null,
 	selectedWorkerConnection: WorkerConnectionConfig | null,
 	providers: ProvidersContract,
@@ -580,7 +579,7 @@ function profileRouteSelection(agentId: string, profileName: string, workerProfi
 
 export function resolveDispatchConnection(
 	req: DispatchRequest,
-	recipe: AgentRecipe,
+	_recipe: AgentRecipe,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
 	providers: ProvidersContract,
 	workerConnections: WorkerConnections = readWorkerConnections(settings),
@@ -609,14 +608,7 @@ export function resolveDispatchConnection(
 			profileBinding !== null && profileBinding.connection === explicitConnection && modelMatches
 				? (workerProfiles[profileBinding.profileName] ?? null)
 				: null;
-		const attempt = resolveSelectedDispatchConnection(
-			req,
-			recipe,
-			workerDefault,
-			routeProfile,
-			providers,
-			explicitConnection,
-		);
+		const attempt = resolveSelectedDispatchConnection(req, workerDefault, routeProfile, providers, explicitConnection);
 		if (attempt.ok) return { ...attempt.connection, routeSource: "connection named in the call" };
 		throw new Error(attempt.message);
 	}
@@ -684,7 +676,6 @@ export function resolveDispatchConnection(
 	if (selection.connectionId) {
 		const attempt = resolveSelectedDispatchConnection(
 			req,
-			recipe,
 			workerDefault,
 			selection.selectedWorkerConnection,
 			providers,
@@ -713,7 +704,6 @@ export function resolveDispatchConnection(
 		const warning = `dispatch: ${selection.label} unavailable (${reason}); using best-available connection ${fallback.status.connection.id}`;
 		const attempt = resolveSelectedDispatchConnection(
 			req,
-			recipe,
 			workerDefault,
 			fallback.workerConnection,
 			providers,

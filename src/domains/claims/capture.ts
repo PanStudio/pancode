@@ -127,7 +127,7 @@ function commandText(argv: ReadonlyArray<string>): string {
 }
 
 /** The claim sentence. Every clause comes from the conditions, and an unrecorded condition is said to be unrecorded. */
-export function claimText(check: string, conditions: ClaimConditions, passed: boolean): string {
+function claimText(check: string, conditions: ClaimConditions, passed: boolean): string {
 	if (conditions.kind === "reproduce") {
 		const failed = conditions.metrics.filter((metric) => !metric.passed).map((metric) => outputToken(metric.metric));
 		const against =

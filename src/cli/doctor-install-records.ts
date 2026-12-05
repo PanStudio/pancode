@@ -16,10 +16,6 @@ const STORES = [
 
 const SCOPES = ["user", "project"] as const;
 
-function plural(count: number, one: string): string {
-	return `${count} ${one}${count === 1 ? "" : "s"}`;
-}
-
 function droppedDetail(file: string, entry: DroppedInstallRecord): string {
 	const files = entry.removed
 		? ` and removed its files ${entry.removed}`
@@ -52,7 +48,7 @@ export function installRecordFindings(options: { fix?: boolean; cwd?: string } =
 			}
 			if (report === null) continue;
 			const { path, valid, invalid, dropped = [] } = report;
-			findings.push({ ok: true, name: label, detail: `${plural(valid, "valid record")} in ${path}` });
+			findings.push({ ok: true, name: label, detail: `${valid} valid record${valid === 1 ? "" : "s"} in ${path}` });
 			for (const entry of dropped)
 				findings.push({
 					ok: true,

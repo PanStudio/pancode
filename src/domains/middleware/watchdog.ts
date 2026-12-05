@@ -61,13 +61,13 @@ export interface WatchdogTrigger {
 }
 
 /** The live settings view the registration reads on every boundary, so a hot reload lands immediately. */
-export interface WatchdogSettingsView {
+interface WatchdogSettingsView {
 	enabled: boolean;
 	connection?: string;
 	cadenceToolCalls?: number;
 }
 
-export interface WatchdogDeps {
+interface WatchdogDeps {
 	getSettings: () => Readonly<WatchdogSettingsView>;
 	/**
 	 * The directory the session's tools and the review run in. Mutating tools
@@ -90,7 +90,7 @@ export interface WatchdogDeps {
 	firesOnThisSurface?: boolean;
 }
 
-export interface WatchdogRegistration extends MiddlewareHookRegistration {
+interface WatchdogRegistration extends MiddlewareHookRegistration {
 	/** Triggers dropped because a watchdog run was already in flight. */
 	droppedTriggers(): number;
 	/** True while a watchdog run is outstanding. */

@@ -16,10 +16,9 @@ import {
 } from "./runtime.js";
 import { type SettleRuntime, settle } from "./settle.js";
 
-export type LaunchRuntime = SettleRuntime &
-	Pick<JobRuntime, "records" | "owned" | "live" | "canStart" | "startExecution">;
+type LaunchRuntime = SettleRuntime & Pick<JobRuntime, "records" | "owned" | "live" | "canStart" | "startExecution">;
 
-export function launch(rt: LaunchRuntime, id: string, kind: LiveExecution["kind"]): void {
+function launch(rt: LaunchRuntime, id: string, kind: LiveExecution["kind"]): void {
 	const {
 		current,
 		records,

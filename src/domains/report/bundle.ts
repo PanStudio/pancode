@@ -221,7 +221,7 @@ function textOf(value: unknown): string {
 	return JSON.stringify(value ?? null, withoutImages) ?? "null";
 }
 
-export interface TranscriptExcerpt {
+interface TranscriptExcerpt {
 	bytes: Buffer;
 	turns: number;
 	of: number;
@@ -316,7 +316,7 @@ function messageLine(
 // ---------------------------------------------------------------------------------------------------------------
 // Build
 
-export interface BundleOptions {
+interface BundleOptions {
 	/** Required on every call: there is no standing consent (D-REPORT 5.7). */
 	consent: { scopes: ConsentScopes };
 	/** Include the conversation excerpt: the last `turns` turns (default 3, at most 10). */
@@ -562,7 +562,7 @@ export function saveBuiltBundle(
 // ---------------------------------------------------------------------------------------------------------------
 // Preview, retention, deletion
 
-export interface BundlePreview {
+interface BundlePreview {
 	sha256: string;
 	bytes: number;
 	/** The members as the reporter reads them: the envelope, each telemetry member, then the transcript. */

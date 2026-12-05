@@ -43,7 +43,7 @@ function environmentCredentialPresent(providerId: string, explicitEnvVar?: strin
 	return Boolean(getEngineEnvApiKey(providerId)?.trim());
 }
 
-export interface BootAuthStatus {
+interface BootAuthStatus {
 	providerId: string;
 	required: boolean;
 	available: boolean;

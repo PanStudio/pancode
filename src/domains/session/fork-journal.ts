@@ -8,7 +8,7 @@ import { telemetryRunDirectory, telemetrySessionDirectory } from "../telemetry/i
 import type { SessionEntry } from "./entries.js";
 import { journalOwnsSideUsage } from "./journal-usage.js";
 
-export interface SessionCallJournalRead extends CallJournalRead {
+interface SessionCallJournalRead extends CallJournalRead {
 	runs: Map<string, CallJournalRead & { throughMs: number }>;
 }
 

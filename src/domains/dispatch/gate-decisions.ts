@@ -100,15 +100,15 @@ export interface GateDecisionArtifact {
  */
 export type GateCheck = VerifierCheck;
 
-export type ReviewGateResult = VerifierResult;
+type ReviewGateResult = VerifierResult;
 
-export interface CompeteGateResult {
+interface CompeteGateResult {
 	/** 1-based candidate ordinal, validated against the enumerated subjects. */
 	winner: number;
 	checks: ReadonlyArray<GateCheck>;
 }
 
-export type GateResultParse<T> = { ok: true; result: T } | { ok: false; reason: string };
+type GateResultParse<T> = { ok: true; result: T } | { ok: false; reason: string };
 
 /** Parse a reviewer answer under its review-verdict contract, or a Hoare verifier report a playbook check may return. */
 function parseReviewGateResult(output: string): GateResultParse<ReviewGateResult> {
@@ -145,7 +145,7 @@ export function reviewerInspectionOf(run: {
 	return { obligationUnmet: run.outcomeCode === "obligation_unmet" && run.verdict?.obligation === "cited-evidence" };
 }
 
-export interface ReviewGateDecisionInput {
+interface ReviewGateDecisionInput {
 	group: string;
 	cycle: number;
 	/** True when this cycle is the configured bound, so a failure is terminal. */
@@ -327,7 +327,7 @@ export type GateDecisionVerification = { ok: true } | { ok: false; reason: strin
  * settles. At this point the decider receipt may still be finalizing, so the
  * run id is durable but its receipt digest is intentionally not guessed.
  */
-export interface PendingGateOutputDraft {
+interface PendingGateOutputDraft {
 	telemetry?: TelemetryContext;
 	group: string;
 	topology: "review" | "compete";
@@ -342,7 +342,7 @@ export interface PendingGateOutputDraft {
 	createdAt?: string;
 }
 
-export interface PendingGateOutputRecord {
+interface PendingGateOutputRecord {
 	telemetry: TelemetryContext;
 	version: 1;
 	kind: "output";
@@ -364,7 +364,7 @@ export interface PendingGateOutputRecord {
  * already has its final id and digest, making replay safe when a process dies
  * after the artifact rename but before pending-file removal.
  */
-export interface PendingGateArtifactRecord {
+interface PendingGateArtifactRecord {
 	telemetry: TelemetryContext;
 	version: 1;
 	kind: "decision";
@@ -384,7 +384,7 @@ export interface PendingGateDecisionHandle {
 	stateDir: string;
 }
 
-export interface PendingGateDecisionReadResult {
+interface PendingGateDecisionReadResult {
 	records: PendingGateDecisionHandle[];
 	/** `runIds` are read leniently from a damaged record so it can still be attributed to its owner. */
 	errors: Array<{ path: string; message: string; runIds: string[] }>;
@@ -395,9 +395,9 @@ export interface PendingGateDecisionReadResult {
  * for a run it cannot see (evicted, or written by a process after this one
  * opened its ledger).
  */
-export type PendingGateRunOwnership = (runId: string) => boolean | null;
+type PendingGateRunOwnership = (runId: string) => boolean | null;
 
-export interface PendingGateDecisionRecoveryOptions {
+interface PendingGateDecisionRecoveryOptions {
 	/**
 	 * Recover only records this session owns. The journal is machine-wide, and
 	 * without this filter every dispatch call in every session recovered every
@@ -409,14 +409,14 @@ export interface PendingGateDecisionRecoveryOptions {
 	ownsRun?: PendingGateRunOwnership;
 }
 
-export interface PendingGateDecisionRecoveryPlan {
+interface PendingGateDecisionRecoveryPlan {
 	/** Resolved records that passed final-artifact collision checks but are not materialized yet. */
 	ready: PendingGateDecisionHandle[];
 	/** Output-first records need the caller's protocol/policy parser and receipt digest. */
 	unresolved: PendingGateDecisionHandle[];
 }
 
-export interface StagePendingGateDecisionOptions {
+interface StagePendingGateDecisionOptions {
 	telemetry?: TelemetryContext;
 	/** Exact final assistant output, retained until the artifact is durable. */
 	finalOutput?: string;
@@ -771,23 +771,31 @@ function cloneGateDecisionArtifact(artifact: GateDecisionArtifact): GateDecision
 	};
 }
 
+function pendingOutputWithoutIntegrity(
+	record: PendingGateOutputRecord | Omit<PendingGateOutputRecord, "integrity">,
+): Omit<PendingGateOutputRecord, "integrity"> {
+	return {
+		version: record.version,
+		telemetry: { ...record.telemetry },
+		kind: record.kind,
+		id: record.id,
+		group: record.group,
+		topology: record.topology,
+		cycle: record.cycle,
+		subjects: record.subjects.map(cloneSubjectRef),
+		deciderRunId: record.deciderRunId,
+		finalOutput: record.finalOutput,
+		...(record.terminalCycle !== undefined ? { terminalCycle: record.terminalCycle } : {}),
+		...(record.resourceRoot !== undefined ? { resourceRoot: record.resourceRoot } : {}),
+		createdAt: record.createdAt,
+	};
+}
+
 function pendingRecordPayload(record: PendingGateRecordWithoutIntegrity): Record<string, unknown> {
 	if (record.kind === "output") {
 		return {
 			contract: "pancode.gateDecision.pending",
-			version: record.version,
-			telemetry: { ...record.telemetry },
-			kind: record.kind,
-			id: record.id,
-			group: record.group,
-			topology: record.topology,
-			cycle: record.cycle,
-			subjects: record.subjects.map(cloneSubjectRef),
-			deciderRunId: record.deciderRunId,
-			finalOutput: record.finalOutput,
-			...(record.terminalCycle !== undefined ? { terminalCycle: record.terminalCycle } : {}),
-			...(record.resourceRoot !== undefined ? { resourceRoot: record.resourceRoot } : {}),
-			createdAt: record.createdAt,
+			...pendingOutputWithoutIntegrity(record),
 		};
 	}
 	const decisionWithoutIntegrity = artifactWithoutIntegrity(record.decision);
@@ -812,23 +820,7 @@ function pendingRecordDigest(record: PendingGateRecordWithoutIntegrity): string 
 }
 
 function pendingRecordWithoutIntegrity(record: PendingGateDecisionRecord): PendingGateRecordWithoutIntegrity {
-	if (record.kind === "output") {
-		return {
-			version: record.version,
-			telemetry: { ...record.telemetry },
-			kind: record.kind,
-			id: record.id,
-			group: record.group,
-			topology: record.topology,
-			cycle: record.cycle,
-			subjects: record.subjects.map(cloneSubjectRef),
-			deciderRunId: record.deciderRunId,
-			finalOutput: record.finalOutput,
-			...(record.terminalCycle !== undefined ? { terminalCycle: record.terminalCycle } : {}),
-			...(record.resourceRoot !== undefined ? { resourceRoot: record.resourceRoot } : {}),
-			createdAt: record.createdAt,
-		};
-	}
+	if (record.kind === "output") return pendingOutputWithoutIntegrity(record);
 	return {
 		version: record.version,
 		telemetry: { ...record.telemetry },
@@ -1002,6 +994,19 @@ function requireGateTelemetry(explicit: TelemetryContext | undefined): Telemetry
 	return { ...context };
 }
 
+function stagePendingRecord(
+	withoutIntegrity: PendingGateRecordWithoutIntegrity,
+	stateDir: string,
+): PendingGateDecisionHandle {
+	const record: PendingGateDecisionRecord = {
+		...withoutIntegrity,
+		integrity: { algorithm: "sha256", digest: pendingRecordDigest(withoutIntegrity) },
+	};
+	if (existsSync(decisionArtifactPath(record.id, stateDir)))
+		throw new Error(`gate decision artifact collision: ${record.id}`);
+	return persistPendingGateDecision(record, stateDir, false);
+}
+
 /**
  * Cross the output-loss boundary before waiting for the decider receipt. The
  * returned handle is later resolved with that receipt's authenticated digest.
@@ -1012,27 +1017,24 @@ export function stagePendingGateOutput(
 ): PendingGateDecisionHandle {
 	const telemetry = requireGateTelemetry(draft.telemetry);
 	const id = newDecisionId(draft.group);
-	const withoutIntegrity: Omit<PendingGateOutputRecord, "integrity"> = {
-		telemetry,
-		version: 1,
-		kind: "output",
-		id,
-		group: draft.group,
-		topology: draft.topology,
-		cycle: draft.cycle,
-		subjects: draft.subjects.map(cloneSubjectRef),
-		deciderRunId: draft.deciderRunId,
-		finalOutput: draft.finalOutput,
-		...(draft.terminalCycle !== undefined ? { terminalCycle: draft.terminalCycle } : {}),
-		...(draft.resourceRoot !== undefined ? { resourceRoot: draft.resourceRoot } : {}),
-		createdAt: draft.createdAt ?? new Date().toISOString(),
-	};
-	const record: PendingGateOutputRecord = {
-		...withoutIntegrity,
-		integrity: { algorithm: "sha256", digest: pendingRecordDigest(withoutIntegrity) },
-	};
-	if (existsSync(decisionArtifactPath(id, stateDir))) throw new Error(`gate decision artifact collision: ${id}`);
-	return persistPendingGateDecision(record, stateDir, false);
+	return stagePendingRecord(
+		{
+			telemetry,
+			version: 1,
+			kind: "output",
+			id,
+			group: draft.group,
+			topology: draft.topology,
+			cycle: draft.cycle,
+			subjects: draft.subjects.map(cloneSubjectRef),
+			deciderRunId: draft.deciderRunId,
+			finalOutput: draft.finalOutput,
+			...(draft.terminalCycle !== undefined ? { terminalCycle: draft.terminalCycle } : {}),
+			...(draft.resourceRoot !== undefined ? { resourceRoot: draft.resourceRoot } : {}),
+			createdAt: draft.createdAt ?? new Date().toISOString(),
+		},
+		stateDir,
+	);
 }
 
 /** Stage a fully parsed decision before attempting its final artifact write. */
@@ -1045,22 +1047,19 @@ export function stagePendingGateDecision(
 	const id = newDecisionId(draft.group);
 	const createdAt = draft.createdAt ?? new Date().toISOString();
 	const decision = buildGateDecisionArtifact(draft, id, createdAt);
-	const withoutIntegrity: Omit<PendingGateArtifactRecord, "integrity"> = {
-		telemetry,
-		version: 1,
-		kind: "decision",
-		id,
-		decision,
-		...(options.finalOutput !== undefined ? { finalOutput: options.finalOutput } : {}),
-		...(options.resourceRoot !== undefined ? { resourceRoot: options.resourceRoot } : {}),
-		createdAt,
-	};
-	const record: PendingGateArtifactRecord = {
-		...withoutIntegrity,
-		integrity: { algorithm: "sha256", digest: pendingRecordDigest(withoutIntegrity) },
-	};
-	if (existsSync(decisionArtifactPath(id, stateDir))) throw new Error(`gate decision artifact collision: ${id}`);
-	return persistPendingGateDecision(record, stateDir, false);
+	return stagePendingRecord(
+		{
+			telemetry,
+			version: 1,
+			kind: "decision",
+			id,
+			decision,
+			...(options.finalOutput !== undefined ? { finalOutput: options.finalOutput } : {}),
+			...(options.resourceRoot !== undefined ? { resourceRoot: options.resourceRoot } : {}),
+			createdAt,
+		},
+		stateDir,
+	);
 }
 
 /**

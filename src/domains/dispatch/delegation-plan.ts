@@ -4,7 +4,7 @@
 import { sha256Hex } from "../../core/hash.js";
 import { normalizePathBoundary, pathBoundaryCovers } from "../../core/path-boundary.js";
 
-export type DelegationTaskMode = "sequential" | "parallel";
+type DelegationTaskMode = "sequential" | "parallel";
 
 export interface DelegationPlanTask {
 	id: string;
@@ -19,7 +19,7 @@ export interface DelegationPlan {
 	tasks: ReadonlyArray<DelegationPlanTask>;
 }
 
-export type DelegationPlanReason =
+type DelegationPlanReason =
 	| "delegation_plan_malformed"
 	| "delegation_plan_over_max_tasks"
 	| "delegation_plan_duplicate_id"
@@ -28,11 +28,11 @@ export type DelegationPlanReason =
 	| "delegation_plan_dependency_cycle"
 	| "delegation_plan_writes_outside_boundary";
 
-export type DelegationPlanValidation =
+type DelegationPlanValidation =
 	| { ok: true; plan: DelegationPlan; hash: string }
 	| { ok: false; reason: DelegationPlanReason; detail: string };
 
-export interface ValidateDelegationPlanInput {
+interface ValidateDelegationPlanInput {
 	value: unknown;
 	roster: ReadonlyArray<string>;
 	maxTasks: number;

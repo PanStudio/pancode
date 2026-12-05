@@ -33,7 +33,7 @@ import {
 } from "../session-control/worker-stream.js";
 
 /** The `workerRun` entry a live block is worth, minus the fields the ledger stamps. */
-export type WorkerRunEntryInput = Extract<SessionEntryInput, { kind: "workerRun" }>;
+type WorkerRunEntryInput = Extract<SessionEntryInput, { kind: "workerRun" }>;
 
 /** The same entry minus its parent pointer, which only the session owner can resolve. */
 export type WorkerRunEntryFields = Omit<WorkerRunEntryInput, "parentTurnId">;
@@ -47,7 +47,7 @@ export type WorkerRunEntryFields = Omit<WorkerRunEntryInput, "parentTurnId">;
 export const WORKER_SETTLED_ENTRY = "workerSettled";
 
 /** One finished call as a settled card's trail states it: the tool and the safety layer's descriptor. */
-export interface WorkerSettledCall {
+interface WorkerSettledCall {
 	tool: string;
 	outcome?: "ok" | "error" | "blocked";
 	verb?: string;

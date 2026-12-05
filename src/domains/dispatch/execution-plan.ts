@@ -144,7 +144,7 @@ export interface ExecutionPlan {
 	waves: ReadonlyArray<ReadonlyArray<string>>;
 	hash: string;
 }
-export type ExecutionPlanInput = Omit<ExecutionPlan, "version" | "waves" | "hash" | "steps" | "loops"> & {
+type ExecutionPlanInput = Omit<ExecutionPlan, "version" | "waves" | "hash" | "steps" | "loops"> & {
 	steps: ReadonlyArray<ExecutionPlanStepInput>;
 	loops?: ReadonlyArray<ExecutionPlanLoop>;
 };

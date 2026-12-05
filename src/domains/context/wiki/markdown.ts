@@ -9,7 +9,7 @@ import { renderFrontmatter } from "./frontmatter.js";
 const options = { gfm: true, breaks: false, pedantic: false };
 const markdown = new Marked(options);
 
-export interface WikiMarkdown {
+interface WikiMarkdown {
 	tokens: TokensList;
 	citations: Tokens.Codespan[];
 	/** Raw inline text of the parent block (paragraph, heading, list item, table cell) holding each citation. */

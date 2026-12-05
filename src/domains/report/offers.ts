@@ -18,7 +18,7 @@ import { reportsDirectory } from "./store.js";
 
 export type ReportOffersSetting = "ask" | "off";
 
-export interface OfferLedger {
+interface OfferLedger {
 	version: 1;
 	lastOfferAt: string | null;
 	/** The session the last offer was made in, so a second candidate in it is refused. */
@@ -47,7 +47,7 @@ export interface OfferSession {
 	firstSession: boolean;
 }
 
-export type OfferRefusal =
+type OfferRefusal =
 	| "setting-off"
 	| "first-session"
 	| "offered-this-session"
@@ -293,7 +293,7 @@ export function createOfferTriggers(version: string) {
 export const HEADLESS_OFFER_LINE =
 	"pancode: this looks like a PanCode fault; `pancode report --last` shows what a report would send";
 
-export interface HeadlessOfferInput {
+interface HeadlessOfferInput {
 	stateDir: string;
 	sessionId: string | null;
 	offers: ReportOffersSetting;

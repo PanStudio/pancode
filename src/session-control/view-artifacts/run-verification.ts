@@ -10,7 +10,7 @@ import type { CanonicalTrustStatus, TrustStatusAxis } from "../../domains/eviden
 import { inspectRunTrustStatus, TRUST_STATUS_AXES } from "../../domains/evidence/trust-status.js";
 import { readRunRecord, telemetryRunDirectory } from "../../domains/telemetry/index.js";
 
-export interface RunRecordVerificationCheck {
+interface RunRecordVerificationCheck {
 	name: string;
 	ok: boolean;
 	evidence: string;

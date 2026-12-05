@@ -26,12 +26,12 @@ import {
  */
 
 /** Which caller's ceilings: the main session's agent commands, or a dispatched worker's. */
-export type ResourceLimitScope = "main" | "workers";
+type ResourceLimitScope = "main" | "workers";
 
 export type ResourceLimitState = { state: "enforced" } | { state: "unavailable" | "unsupported"; reason: string };
 
 /** What this host can bound per launch, limit by limit. */
-export interface ResourceCapability {
+interface ResourceCapability {
 	memoryMiB: ResourceLimitState;
 	tasks: ResourceLimitState;
 	cpuPercent: ResourceLimitState;
@@ -447,7 +447,7 @@ export function launchResourceRefusal(
 }
 
 /** One limited launch: what to spawn, and what settles its scope afterwards. */
-export interface ResourceScope {
+interface ResourceScope {
 	unit: string;
 	scope: ResourceLimitScope;
 	limits: ResourceLimits;
@@ -458,7 +458,7 @@ export interface ResourceScope {
 	systemctlEnv: NodeJS.ProcessEnv;
 }
 
-export type ResourceScopePlan =
+type ResourceScopePlan =
 	| { kind: "none" }
 	| { kind: "refused"; message: string }
 	| { kind: "scoped"; scope: ResourceScope };

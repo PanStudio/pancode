@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { FlowRestriction, FlowRestrictionSet } from "../../core/flow-restrictions.js";
 
-export type { FlowRestriction, FlowRestrictionSet } from "../../core/flow-restrictions.js";
+export type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 export { isFlowRestrictionSet } from "../../core/flow-restrictions.js";
 
 /**
@@ -77,9 +77,9 @@ export type FlowDestination =
 			readonly mcp?: string | null;
 	  };
 
-export type FlowVerdictKind = "permitted" | "blocked" | "unresolved";
+type FlowVerdictKind = "permitted" | "blocked" | "unresolved";
 
-export interface InformationFlowVerdict {
+interface InformationFlowVerdict {
 	readonly kind: FlowVerdictKind;
 	/** Actionable sentence naming the rule and the destination. Carries no restricted content. */
 	readonly reason: string;
@@ -231,7 +231,7 @@ export const EMPTY_INFORMATION_FLOW_POLICY: InformationFlowPolicy = {
 	refusal: null,
 };
 
-export interface InformationFlowInput {
+interface InformationFlowInput {
 	readonly restrictions: FlowRestrictionSet | ReadonlyArray<FlowRestrictionSet>;
 	readonly destination: FlowDestination;
 	/** The live, trust-gated policy. Used only to narrow a snapshot, never to widen it. */

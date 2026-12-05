@@ -36,7 +36,7 @@ export interface AnthropicMaxCredentials {
 	hasRefreshToken: boolean;
 }
 
-export interface AnthropicMaxQuotaOptions {
+interface AnthropicMaxQuotaOptions {
 	readCredentials?: () => Promise<AnthropicMaxCredentials | null>;
 	fetch?: typeof globalThis.fetch;
 	timeoutMs?: number;

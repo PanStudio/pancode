@@ -33,7 +33,7 @@ export interface FragmentTable {
 	rootDir: string;
 }
 
-export interface LoadFragmentsOptions {
+interface LoadFragmentsOptions {
 	rootDir?: string;
 }
 

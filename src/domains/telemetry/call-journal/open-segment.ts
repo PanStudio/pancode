@@ -43,7 +43,7 @@ import {
 	researchBytesIn,
 } from "./writer-state.js";
 
-export interface OpenedJournalSegment {
+interface OpenedJournalSegment {
 	handle: FileHandle;
 	capture: TelemetryCapture;
 	header: SegmentHeader;
@@ -60,7 +60,7 @@ export interface OpenedJournalSegment {
 	skipped: number;
 }
 
-export interface OpenJournalSegmentDeps {
+interface OpenJournalSegmentDeps {
 	directory: string;
 	path: string;
 	context: TelemetryContext;

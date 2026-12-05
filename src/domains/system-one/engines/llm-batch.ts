@@ -34,7 +34,7 @@ function renderState(state: Readonly<Record<string, unknown>>): string {
  * properties, under the 256 items one filter carries. `list` is one small schema at any
  * length and takes every id as data, so a route that holds replies through that API uses it.
  */
-export type ReplyShape = "by-id" | "list";
+type ReplyShape = "by-id" | "list";
 
 const SYSTEM_INTRO =
 	"You are a strict decision function. You receive a STATE and QUESTIONS. Each question lists the only labels it accepts and what each label means. Read the STATE and the question together and decide every question on its own.";
@@ -129,7 +129,7 @@ function replyMaxTokens(
 	return TOKENS_RESERVE + Object.keys(questions).length * TOKENS_PER_ANSWER[shape] + Math.ceil(chars / 2);
 }
 
-export interface Batch {
+interface Batch {
 	readonly prompt: Prompt;
 	readonly schema: Record<string, unknown>;
 	readonly maxTokens: number;

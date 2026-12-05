@@ -218,7 +218,7 @@ export interface WorkspaceSnapshots {
 	restore(n: number): Promise<RewindOutcome>;
 }
 
-export interface WorkspaceSnapshotsOptions {
+interface WorkspaceSnapshotsOptions {
 	stateDir: string;
 	sessionId: string;
 	/** Any directory inside the work tree; the snapshot covers the whole tree. */
@@ -666,7 +666,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 	};
 }
 
-export interface PruneWorkspaceSnapshotsOptions {
+interface PruneWorkspaceSnapshotsOptions {
 	stateDir: string;
 	/** The current workspace; orphaned snapshot refs in its repository are pruned too. */
 	cwd: string;

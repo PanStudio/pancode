@@ -21,7 +21,7 @@ import { buildPathIndex, callPathsByToolCallId, canonicalize } from "./path-inde
 import { offloadPathOf, primaryPathOf, toolResultPayload, toolResultText } from "./payload.js";
 import { compactionCut } from "./visible.js";
 
-export type RecallOutcome = { ok: true; result: RecallResult } | { ok: false; error: RecallError };
+type RecallOutcome = { ok: true; result: RecallResult } | { ok: false; error: RecallError };
 
 function isThinkingEntry(entry: SessionEntry): boolean {
 	return entry.kind === "message" && entry.role === "assistant";
@@ -143,7 +143,7 @@ export function buildRecallFields(
 	};
 }
 
-export interface RecallDiscoveryOptions {
+interface RecallDiscoveryOptions {
 	/** Case-insensitive terms matched against ref, tool name, and path; a row matching any term is listed. */
 	query?: string;
 	/** Default 8, maximum 12. */
@@ -153,7 +153,7 @@ export interface RecallDiscoveryOptions {
 	activeLeafTurnId?: string;
 }
 
-export interface RecallableRefListing {
+interface RecallableRefListing {
 	/** Bounded metadata rows; never result bodies or assistant thinking. */
 	refs: string[];
 	remaining: number;

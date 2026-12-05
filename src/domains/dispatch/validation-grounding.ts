@@ -56,7 +56,7 @@ const GROUNDED_CONTRACT_KINDS: ReadonlySet<ResultContract["kind"]> = new Set([
 /** Claimed check names quoted back in one outcome detail before it is truncated. */
 const UNGROUNDED_NAME_LIMIT = 4;
 
-export interface ValidationGrounding {
+interface ValidationGrounding {
 	/** Passing validation claims the terminal result carried. */
 	claimed: number;
 	/** Claims matched to a command this run ran to a clean exit. */

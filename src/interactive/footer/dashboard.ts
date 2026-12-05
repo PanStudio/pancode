@@ -12,8 +12,7 @@ import { runInOwnTurn } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ContextState } from "../../domains/context/index.js";
 import type { TaskMemoryOperatorStatus } from "../../domains/memory/index.js";
-import type { CapabilityFlags, ProvidersContract } from "../../domains/providers/index.js";
-import { acceptsImageInput } from "../../domains/providers/index.js";
+import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
 import type { LocalCapacity } from "../../domains/scheduling/local-capacity.js";
 import type { ContextUsageSnapshot } from "../../domains/session/context-accounting.js";
@@ -57,21 +56,8 @@ import {
 import type { AgentWorkFacts, ContextEngineFacts, SessionFacts, ToolTallySnapshot, WorkspaceFacts } from "./widgets.js";
 import { fitDashboardLine } from "./widgets.js";
 
-export function capabilityLabels(caps: CapabilityFlags | null): string[] {
-	if (!caps) return [];
-	const out: string[] = [acceptsImageInput({ vision: caps.vision }) ? "images yes" : "images no"];
-	if (caps.tools) out.push("tools");
-	if (caps.reasoning) out.push("reason");
-	if (caps.vision) out.push("vision");
-	if (caps.fim) out.push("fim");
-	if (caps.embeddings) out.push("embed");
-	if (typeof caps.contextWindow === "number" && caps.contextWindow > 0)
-		out.push(`ctx ${Math.round(caps.contextWindow / 1000)}k`);
-	return out.slice(0, 5);
-}
-
 /** Whether Alt+U has opened the dashboard; never a presentation tier. */
-export type FooterDashboardMode = "closed" | "open";
+type FooterDashboardMode = "closed" | "open";
 
 export interface FooterDashboardDeps {
 	/** Shared harness facts source; when supplied, all harness facts read from it. */

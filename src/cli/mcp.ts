@@ -496,7 +496,7 @@ export interface McpCommandOutput {
 	data: unknown;
 }
 
-export interface McpLiveStatus {
+interface McpLiveStatus {
 	status: string;
 	reason?: string;
 	remedy?: string;
@@ -1122,7 +1122,7 @@ export async function mcpSurfaceOutput(options: McpSurfaceApprovalOptions): Prom
 	};
 }
 
-export interface McpSkillApprovalOptions extends McpSurfaceApprovalOptions {
+interface McpSkillApprovalOptions extends McpSurfaceApprovalOptions {
 	/** The skill as the operator named it: its uri, the name PanCode shows, or its bare name. */
 	skill: string;
 }

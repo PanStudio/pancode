@@ -31,7 +31,7 @@ import { hasAssistantGenerationDelta } from "./generation-delta.js";
 import { zeroUsage } from "./types.js";
 
 /** The reason a stalled stream's message carries, read by the call journal as `stall_mid_stream`. */
-export const STREAM_STALL_ABORT_REASON = "stream_stall";
+const STREAM_STALL_ABORT_REASON = "stream_stall";
 
 export interface StreamIdleBound {
 	/** Silence allowed between stream events once output has begun; zero or less disables the bound. */

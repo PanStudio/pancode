@@ -354,10 +354,6 @@ export function entryRevision(entry: Pick<TaskMemoryEntry, "content">): string {
 	return sha256Hex(entry.content).slice(0, 16);
 }
 
-export function collapseWhitespace(value: string): string {
-	return value.replace(/\s+/gu, " ").trim();
-}
-
 export function setBounded<K, V>(map: Map<K, V>, key: K, value: V, capacity: number): void {
 	if (!map.has(key) && map.size >= capacity) {
 		const oldest = map.keys().next().value;

@@ -27,7 +27,7 @@ export type ViewArtifactCategory =
 export type ViewArtifactFormat = "markdown" | "text" | "json" | "image";
 
 /** The picture an `image` artifact shows; its `lines` describe it for a surface that draws no images. */
-export interface ViewArtifactImage {
+interface ViewArtifactImage {
 	mimeType: string;
 	data: string;
 	path: string;
@@ -136,9 +136,7 @@ export const VIEW_ARTIFACT_LINE_CAP = 50_000;
 /**
  * What a verify action reports: the run seal verified, or why it did not.
  */
-export type ViewArtifactVerification =
-	| { ok: true; detail: string; compromised?: boolean }
-	| { ok: false; detail: string };
+type ViewArtifactVerification = { ok: true; detail: string; compromised?: boolean } | { ok: false; detail: string };
 
 export function workspaceArtifactFormat(path: string): ViewArtifactFormat {
 	const lower = path.toLowerCase();

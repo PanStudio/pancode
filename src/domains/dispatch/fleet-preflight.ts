@@ -205,7 +205,7 @@ export function fleetConnectionHash(host: SshHostEndpoint): string {
 	);
 }
 
-export interface FleetPreflightVerdict {
+interface FleetPreflightVerdict {
 	ok: boolean;
 	reason: string | null;
 }

@@ -47,7 +47,7 @@ const CHARGE_AHEAD = 256;
 /** Decoded vectors for a loaded generation, shared by every index that reopens it. */
 const decodedVectors = new WeakMap<Generation, Map<string, Float32Array>>();
 
-export interface SemanticIndexOptions {
+interface SemanticIndexOptions {
 	projectId: string;
 	profile: SemanticProfile;
 	embed?: SemanticEmbed;

@@ -80,13 +80,12 @@ const REPLAY_SUMMARY_TOKENS = 1_500;
 /** Replay-only controls; every other id resolves through the policy registry, compositions included. */
 const CONTROL_POLICY_IDS = ["none", "random", "oracle"] as const;
 const DEFAULT_POLICY_IDS = ["none", "random", "age-horizon", "structural-v1", "structural-v2", "oracle"] as const;
-type ReplayPolicyId = string;
 
 class CliUsageError extends Error {}
 
 interface ReplayArgs {
 	sessions: string[];
-	policies: ReplayPolicyId[];
+	policies: string[];
 	profile: WorkingSetProfileId;
 	budgets: number[];
 	threshold: number;
@@ -124,22 +123,14 @@ function requiredValue(args: ReadonlyArray<string>, index: number, flag: string)
 	return value;
 }
 
-function isControlPolicy(id: string): boolean {
-	return (CONTROL_POLICY_IDS as ReadonlyArray<string>).includes(id);
-}
-
-function policyResolves(id: ReplayPolicyId): boolean {
-	return isControlPolicy(id) || resolveReplayPolicy(id) !== null;
-}
-
-function defaultPolicies(): ReplayPolicyId[] {
-	return DEFAULT_POLICY_IDS.filter(policyResolves);
+function policyResolves(id: string): boolean {
+	return (CONTROL_POLICY_IDS as ReadonlyArray<string>).includes(id) || resolveReplayPolicy(id) !== null;
 }
 
 function parseReplayArgs(args: ReadonlyArray<string>): ReplayArgs {
 	const parsed: ReplayArgs = {
 		sessions: [],
-		policies: defaultPolicies(),
+		policies: DEFAULT_POLICY_IDS.filter(policyResolves),
 		profile: DEFAULT_WORKING_SET_SETTINGS.profile,
 		budgets: [16_000, 32_000, 64_000],
 		threshold: 0.8,
@@ -153,7 +144,6 @@ function parseReplayArgs(args: ReadonlyArray<string>): ReplayArgs {
 		synthetic: [],
 		noFilter: false,
 	};
-	let policiesExplicit = false;
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index];
 		if (arg === "--no-filter") {
@@ -191,7 +181,6 @@ function parseReplayArgs(args: ReadonlyArray<string>): ReplayArgs {
 				const unknown = values.filter((entry) => !policyResolves(entry));
 				if (unknown.length > 0) throw new CliUsageError(`unknown replay policy: ${unknown.join(", ")}`);
 				parsed.policies = values;
-				policiesExplicit = true;
 			} else if (arg === "--profile") {
 				if (!(WORKING_SET_PROFILE_IDS as ReadonlyArray<string>).includes(value)) {
 					throw new CliUsageError(`unknown working-set profile: ${value}`);
@@ -265,16 +254,10 @@ function parseReplayArgs(args: ReadonlyArray<string>): ReplayArgs {
 		throw new CliUsageError("--sessions or --synthetic is required");
 	}
 	if (parsed.target >= parsed.threshold) throw new CliUsageError("--target must be less than --threshold");
-	if (policiesExplicit) {
-		const unavailable = parsed.policies.filter((id) => !policyResolves(id));
-		if (unavailable.length > 0) {
-			throw new CliUsageError(`replay policy is not available in this build: ${unavailable.join(", ")}`);
-		}
-	}
 	return parsed;
 }
 
-function policyForTrace(id: ReplayPolicyId, graph: ReferenceGraph, seed: number) {
+function policyForTrace(id: string, graph: ReferenceGraph, seed: number) {
 	if (id === "none") return nonePolicy;
 	if (id === "random") return makeRandomPolicy(seed);
 	if (id === "oracle") return makeOraclePolicy(graph);
@@ -450,33 +433,20 @@ async function sessionPath(selector: string): Promise<string> {
 	throw new Error(`session not found: ${value}`);
 }
 
-async function pinnedLeafForSession(source: string): Promise<string | undefined> {
+async function readSessionMetaString(source: string, key: "pinnedLeafTurnId" | "cwd"): Promise<string | undefined> {
 	try {
 		const raw = await readFile(join(dirname(source), "meta.json"), "utf8");
 		const value = JSON.parse(raw) as unknown;
 		if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-		const pinned = (value as Record<string, unknown>).pinnedLeafTurnId;
-		return typeof pinned === "string" && pinned.length > 0 ? pinned : undefined;
+		const field = (value as Record<string, unknown>)[key];
+		return typeof field === "string" && field.length > 0 ? field : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
-async function sessionCwdForSession(source: string): Promise<string | null> {
-	try {
-		const raw = await readFile(join(dirname(source), "meta.json"), "utf8");
-		const value = JSON.parse(raw) as unknown;
-		if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-		const cwd = (value as Record<string, unknown>).cwd;
-		return typeof cwd === "string" && cwd.length > 0 ? cwd : null;
-	} catch {
-		return null;
-	}
-}
-
-function formatWorkingSet(trace: Trace): string {
+function formatWorkingSet(trace: Trace, index: ReturnType<typeof buildPathIndex>): string {
 	const view = foldWorkingSet(trace.entries);
-	const index = buildPathIndex(trace.entries, { cwd: trace.cwd });
 	const graph = buildReferenceGraph(trace, index);
 	const evictedTokens = [...view.evicted.values()].reduce((sum, state) => sum + state.tokensFreed, 0);
 	const churn = view.itemsEvicted === 0 ? "n/a" : (view.recalls / view.itemsEvicted).toFixed(3);
@@ -598,16 +568,20 @@ export async function runContextWorkingSetCommand(args: string[]): Promise<numbe
 		const parsed = parseSessionEntries(raw, source);
 		if (parsed.errors.length > 0) throw new Error(parsed.errors.join("; "));
 		if (verify) return await verifySession(source, parsed.entries);
-		const entries = filterEntriesToActivePath(parsed.entries, await pinnedLeafForSession(source));
-		const cwd = await sessionCwdForSession(source);
+		const entries = filterEntriesToActivePath(parsed.entries, await readSessionMetaString(source, "pinnedLeafTurnId"));
+		const cwd = (await readSessionMetaString(source, "cwd")) ?? null;
+		const index = buildPathIndex(entries, { cwd });
 		process.stdout.write(
-			formatWorkingSet({
-				id: basename(dirname(source)),
-				source,
-				cwd,
-				entries,
-				turnCount: buildPathIndex(entries, { cwd }).turnCount,
-			}),
+			formatWorkingSet(
+				{
+					id: basename(dirname(source)),
+					source,
+					cwd,
+					entries,
+					turnCount: index.turnCount,
+				},
+				index,
+			),
 		);
 		return 0;
 	} catch (error) {

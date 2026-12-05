@@ -72,13 +72,13 @@ import {
 	providerFailureAdvice,
 	providerFailureEvidence,
 	providerFailureHeadline,
-	providerFailureRailFacts,
 } from "../../src/interactive/renderers/provider-error.js";
 import { formatRetryStatus } from "../../src/interactive/renderers/retry-status.js";
 import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-entry.js";
 import { lastTurnSummaryFromLedger } from "../../src/interactive/session-last-turn.js";
 import { createSilenceTranscriptRow } from "../../src/interactive/silence-row.js";
-import { buildSummary, reduceStatus, type StatusInputEvent } from "../../src/interactive/status/index.js";
+import { reduceStatus, type StatusInputEvent } from "../../src/interactive/status/state-machine.js";
+import { buildSummary } from "../../src/interactive/status/summary.js";
 import {
 	approvalWaitWords,
 	bindWorkerResponseLimit,
@@ -968,14 +968,12 @@ test("each provider failure names its own way out", () => {
 	);
 });
 
-test("a provider failure leads with a plain sentence and the rail gives the block's way out", () => {
+test("a provider failure leads with a plain sentence and its evidence", () => {
 	const route = { connectionId: "gw", url: "http://gw.test:4000" };
 	const dropped = { ...route, stage: "transport", errorClass: "stream_dropped", partialReply: true };
 	strictEqual(providerFailureHeadline(dropped), "The connection dropped before the reply finished.");
-	strictEqual(providerFailureRailFacts(dropped)?.cause.text, "connection dropped");
 	const refused = { ...route, stage: "auth", errorClass: "http_401" };
 	strictEqual(providerFailureHeadline(refused), "The provider refused the credential.");
-	strictEqual(providerFailureRailFacts(refused)?.way?.text, "pancode configure --id gw");
 	match(
 		providerFailureEvidence(refused, '401 {"error":{"message":"bad key"}}'),
 		/gw at http:\/\/gw\.test:4000 · HTTP 401; bad key/u,
@@ -1016,7 +1014,6 @@ test("terminal provider quota exhaustion skips retries, reports reset and local 
 	};
 	match(providerFailureHeadline(quotaRoute) ?? "", /free daily quota is used up\. Resets 2025-11-30 00:00 UTC\./u);
 	match(providerFailureAdvice(quotaRoute), /did not switch routes.*locally without the agent/u);
-	doesNotMatch(providerFailureRailFacts(quotaRoute)?.way?.text ?? "", /Up resends/u);
 	const headlessQuota = assistantError({
 		role: "assistant",
 		stopReason: "error",

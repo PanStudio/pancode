@@ -16,7 +16,7 @@ const MAX_FILES = 10_000;
 const MAX_PATH_COMPONENTS = 50_000;
 const MAX_GLOB_COMPARISONS = 1_000_000;
 
-export interface QualityRule {
+interface QualityRule {
 	id: string;
 	paths: string[];
 	inputs: string[];
@@ -24,7 +24,7 @@ export interface QualityRule {
 	allowLimitations: boolean;
 }
 
-export interface QualityPolicy {
+interface QualityPolicy {
 	digest: string;
 	rules: QualityRule[];
 }

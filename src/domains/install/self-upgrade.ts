@@ -43,7 +43,7 @@ function installedPackageRoot(installation: Installation): string {
 	return record === null ? installation.root : installerPackageRoot(record.current);
 }
 
-export interface PlanSelfUpgradeOptions {
+interface PlanSelfUpgradeOptions {
 	installation: Installation;
 	runningVersion: string;
 	fetchVersion?: (channel: string, signal?: AbortSignal, source?: ReleaseSource) => Promise<string | null>;
@@ -115,7 +115,7 @@ export async function planSelfUpgrade(options: PlanSelfUpgradeOptions): Promise<
 	return { status: deferred ? "deferred" : "available", current: runningVersion, available, installation };
 }
 
-export interface DeferredUpgrade {
+interface DeferredUpgrade {
 	manager: DeferredManager;
 	/** A wrapper, shell upgrade or background install for this install is already live. */
 	pending: boolean;
@@ -156,12 +156,12 @@ interface LifecycleUpgradeReport {
 	errors?: unknown;
 }
 
-export interface ApprovedSelfUpgradeResult {
+interface ApprovedSelfUpgradeResult {
 	from: string;
 	to: string;
 }
 
-export interface RunApprovedSelfUpgradeOptions {
+interface RunApprovedSelfUpgradeOptions {
 	plan: Extract<SelfUpgradePlan, { status: "available" }>;
 	signal?: AbortSignal;
 	cwd?: string;

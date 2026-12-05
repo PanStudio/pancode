@@ -4,6 +4,7 @@
 
 import type { AcpHandshake } from "../acp/server-options.js";
 import type { AcpJsonRpcPeerTransport, StdioServerTransportOptions } from "../acp/transport.js";
+import type { HeadlessSamplingOverrides } from "../cli/modes/headless-run-types.js";
 import type { ScriptedAnswers } from "../cli/run-answers.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { SessionToolLimits } from "../core/tool-limit-flags.js";
@@ -14,16 +15,6 @@ import type { HeadlessCompactionRequest } from "../domains/session/headless-comp
 import type { ImageContent } from "../engine/types.js";
 import type { TerminalLease } from "../interactive/terminal-lease.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
-
-export interface HeadlessSamplingOverrides {
-	temperature?: number;
-	topP?: number;
-	topK?: number;
-	minP?: number;
-	presencePenalty?: number;
-	frequencyPenalty?: number;
-	repeatPenalty?: number;
-}
 
 /**
  * The wall-clock limit `pancode run --timeout` arms before boot. The CLI owns

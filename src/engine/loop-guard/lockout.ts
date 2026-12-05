@@ -20,7 +20,7 @@ import {
 	WIDE_BATCH_DENIAL_FLOOR,
 } from "./shared.js";
 
-export type LoopGuardLockoutOptions = Pick<
+type LoopGuardLockoutOptions = Pick<
 	CreateLoopGuardRegistrationOptions,
 	| "bus"
 	| "turnBlockBudget"

@@ -10,17 +10,12 @@ import type { MiddlewareRegistrar } from "../../domains/middleware/contract.js";
 import { committedPluginSnapshot } from "../../domains/plugins/index.js";
 import { createSessionCodeConsent } from "../../domains/safety/session-code-consent.js";
 import type { SessionContract } from "../../domains/session/contract.js";
-import type {
-	WorkerExtensionHook,
-	WorkerHookEffect,
-	WorkerHookRequest,
-	WorkerHookRun,
-} from "../../lib/worker-wire/protocol.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
 import type { formatExtensionReloadNotice } from "../../session-control/slash-commands.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
 import { createFileMutationObserver } from "../../tools/observers.js";
 import type { BootOptions } from "../boot-options.js";
+import type { ExtensionReloadCoordinator } from "../extension-reload.js";
 import { createExtensionReloadCoordinator, extensionHookReceiptSink } from "../extension-reload.js";
 import { reloadPluginResourcesAndNotify } from "../plugin-reload.js";
 import { createReloadClasses } from "../reload-classes.js";
@@ -29,19 +24,14 @@ import { createReloadClasses } from "../reload-classes.js";
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
  * the later writes, and a name built later is read only once it exists.
  */
-export interface BootExtensionsCells {
+interface BootExtensionsCells {
 	readonly chat: ChatLoop;
 	readonly toolBootstrap: ToolBootstrapHandle;
-	workerHookSource: {
-		declarations(): ReadonlyArray<WorkerExtensionHook>;
-		dropped(): ReadonlyArray<WorkerExtensionHook>;
-		evaluate(request: WorkerHookRequest, run: WorkerHookRun): Promise<ReadonlyArray<WorkerHookEffect>>;
-		notify(message: string): void;
-	} | null;
+	workerHookSource: ExtensionReloadCoordinator["workerHooks"] | null;
 }
 
 /** What wireBootExtensions reads from the names bootOrchestrator built before it. */
-export interface BootExtensionsInput {
+interface BootExtensionsInput {
 	bus: TelemetryHub;
 	config: ConfigContract | undefined;
 	contextDomain: ContextContract | undefined;

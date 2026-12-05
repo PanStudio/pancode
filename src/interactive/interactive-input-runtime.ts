@@ -24,6 +24,7 @@ import type {
 import { createApplicationController, SURFACE_ACTION_ORDER } from "./application-controller.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { backOutOneLayer } from "./escape-layers.js";
+import type { KeyBindingDeps } from "./interactive-key-actions.js";
 import { formatKeyLabel } from "./keybinding-manager.js";
 import { focusedComponent, keyboardOwner } from "./keyboard-owner.js";
 import { scrollTranscriptPage } from "./layout.js";
@@ -37,33 +38,9 @@ import { createQuickHelp } from "./quick-help.js";
 import type { RenderInputAction } from "./render-trace.js";
 import { terminalReportKind } from "./terminal-reports.js";
 
-export interface InteractiveInputKeyActionDeps {
-	matches: (data: string, id: PancodeKeybinding) => boolean;
+type InteractiveInputKeyActionDeps = Omit<KeyBindingDeps, "canExit" | "toggleBoard"> & {
 	canExit: () => boolean;
-	cycleThinking: () => void;
-	requestShutdown: () => void;
-	suspendProcess?: () => void;
-	toggleStatus: () => void;
-	toggleDispatchBoard: () => void;
-	toggleFilesPane: () => void;
-	openTasks: () => void;
-	openDecisions: () => void;
-	backgroundDispatch: () => void;
-	openModelSelector: () => void;
-	openHub: () => void;
-	openTree: () => void;
-	cycleScopedModelForward: () => void;
-	cycleScopedModelBackward: () => void;
-	dismissNotifications: () => void;
-	cycleOutputStyle: () => void;
-	toggleAutonomy?: () => void;
-	recordFeature?: (feature: string) => void;
-	openExternalEditor: () => void;
-	clearDraft?: () => boolean;
-	interruptWithMessage: () => void;
-	restoreQueuedFollowUps: () => void;
-	openQueueNavigator: () => void;
-}
+};
 
 export interface InteractiveInputRuntimeDeps {
 	tui?: TUI;

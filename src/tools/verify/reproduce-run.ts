@@ -62,7 +62,7 @@ const ENVIRONMENT_OWNER_FILE = "owner.json";
 const UNOWNED_ENVIRONMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const ENVIRONMENT_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
-export type ReproduceRefusalReason =
+type ReproduceRefusalReason =
 	| "interpreter-unavailable"
 	| "input-unreadable"
 	| "input-digest-mismatch"
@@ -70,20 +70,20 @@ export type ReproduceRefusalReason =
 	| "not-a-repository"
 	| "environment-setup-failed";
 
-export interface ReproduceDigestMismatch {
+interface ReproduceDigestMismatch {
 	path: string;
 	expected: string;
 	actual: string;
 }
 
-export interface ReproduceRefusal {
+interface ReproduceRefusal {
 	reason: ReproduceRefusalReason;
 	message: string;
 	mismatches?: ReproduceDigestMismatch[];
 	provisionCommand?: string[];
 }
 
-export interface ReproduceRunFacts {
+interface ReproduceRunFacts {
 	argv: string[];
 	cwd: string;
 	/** Whether this run's process was created; false when spawn failed or the sandbox refused, so nothing ran. */
@@ -109,7 +109,7 @@ export type ReproduceOutcome =
 	| { kind: "unjudgeable"; message: string; facts: ReproduceRunFacts[] }
 	| { kind: "judged"; report: ReproduceReport; facts: ReproduceRunFacts[] };
 
-export interface ReproduceRunInput {
+interface ReproduceRunInput {
 	command: ReadonlyArray<string>;
 	/** Repository-relative directory, as declared. */
 	cwd: string;

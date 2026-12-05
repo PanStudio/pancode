@@ -38,7 +38,7 @@ const PREVIEW_LIMIT = 120;
  */
 export type MarkerReason = EvictionReason | "unseen_overflow";
 
-export interface MarkerInput {
+interface MarkerInput {
 	alias?: string;
 	ref: WorkingSetRef;
 	reason: MarkerReason;

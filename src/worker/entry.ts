@@ -97,13 +97,6 @@ const CHANNEL_CLOSE_EXIT_GRACE_MS = 5000;
 const DETACHED_ORPHAN_CAP_MS = 6 * 60_000;
 
 /**
- * The process group an abort must escalate against. A remote launch exports
- * the group leader the login shell established, because `exec` preserves it
- * across the shell replacement. A local launch is spawned detached, which
- * makes this process its own group leader. Windows has no process groups and
- * reports null rather than an id the orchestrator cannot signal.
- */
-/**
  * Operator-configured labels for this host. They ride the transport
  * environment rather than the WorkerSpec because the host, not the request,
  * is what they describe: the same spec dispatched to two hosts must attest two
@@ -116,6 +109,13 @@ function configuredHostLabels(): string[] {
 		.filter((label) => label.length > 0);
 }
 
+/**
+ * The process group an abort must escalate against. A remote launch exports
+ * the group leader the login shell established, because `exec` preserves it
+ * across the shell replacement. A local launch is spawned detached, which
+ * makes this process its own group leader. Windows has no process groups and
+ * reports null rather than an id the orchestrator cannot signal.
+ */
 function announcedProcessGroupId(): number | null {
 	const declared = Number.parseInt(process.env.PANCODE_WORKER_PGID ?? "", 10);
 	if (Number.isSafeInteger(declared) && declared > 0) return declared;
@@ -534,8 +534,8 @@ async function main(): Promise<number> {
 	const runHandle = handle;
 	// The demux buffers lines that landed before the runtime handle existed.
 	// Single-shot subprocesses expose no steer method, and an SDK query can race
-	// completion. The runtime emits the receipt-bearing pancode_steer_received event
-	// only after it accepts the message; rejected input is diagnostic-only.
+	// completion. The runtime emits pancode_steer_received when accepted and
+	// pancode_steer_rejected (with a stderr diagnostic) when rejected.
 	demux.onSteer(
 		createOrderedSteerHandler(
 			(text) => runHandle.steer?.(text) ?? false,

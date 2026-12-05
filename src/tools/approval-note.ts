@@ -52,7 +52,7 @@ export function isOperatorApprovalSource(requestedBy: string | undefined): boole
 	return requestedBy !== undefined && OPERATOR_APPROVAL_SOURCES.has(requestedBy);
 }
 
-export interface ApprovalNoteInput {
+interface ApprovalNoteInput {
 	actionClass: string;
 	/** `OneShotGrant.requestedBy`: which surface released the parked call. */
 	requestedBy: string;

@@ -142,7 +142,7 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): 
 	});
 }
 
-export interface CodexWindowReaderOptions {
+interface CodexWindowReaderOptions {
 	/** Monotonic clock in ms; the reuse span is measured on it. */
 	now?: () => number;
 	reuseMs?: number;

@@ -23,6 +23,7 @@ import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
 import { renderCount } from "../telemetry/render.js";
 import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
+import { isRecord } from "../type-guards.js";
 import {
 	assertPancodeDirLayout,
 	pancodeCachePath,
@@ -181,7 +182,7 @@ export function yoloContainedNotice(
 	return `YOLO runs contained: ${notes.sandbox}; ${notes.judge}; nothing waits for you, and a call that would need you is refused back to PanCode instead of asking. To run YOLO unconfined, set safety.yoloConfinement: unconfined and safety.yoloUnconfinedAccepted: true in your user settings, or choose it in /settings.`;
 }
 
-export interface MainSandboxPolicyInput {
+interface MainSandboxPolicyInput {
 	/** The session workspace root. */
 	workspace: string;
 	/** Effective scratch roots: the built-in temp roots, the real /tmp among them, plus `safety.scratchRoots`. */
@@ -306,16 +307,13 @@ export function serializeMainSandboxPolicy(policy: MainSandboxPolicy): Serialize
 	};
 }
 
-const isPolicyRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
-
 const isPolicyStringArray = (value: unknown): value is string[] =>
 	Array.isArray(value) && value.every((entry) => typeof entry === "string");
 
 /** Restore a {@link SerializedMainSandboxPolicy}, validating required fields and reconstructing `egress.grants` Sets. */
 export function deserializeMainSandboxPolicy(raw: unknown): MainSandboxPolicy | null {
 	if (
-		!isPolicyRecord(raw) ||
+		!isRecord(raw) ||
 		!isPolicyStringArray(raw.writableRoots) ||
 		!isPolicyStringArray(raw.readOnlyPaths) ||
 		!isPolicyStringArray(raw.absentGitHooks) ||
@@ -324,10 +322,10 @@ export function deserializeMainSandboxPolicy(raw: unknown): MainSandboxPolicy | 
 		typeof raw.network !== "boolean" ||
 		typeof raw.unixSockets !== "string" ||
 		!(UNIX_SOCKET_MODES as ReadonlyArray<string>).includes(raw.unixSockets) ||
-		!isPolicyRecord(raw.secretRoots) ||
+		!isRecord(raw.secretRoots) ||
 		typeof raw.secretRoots.workspace !== "string" ||
 		!isPolicyStringArray(raw.secretRoots.scratchRoots) ||
-		!isPolicyRecord(raw.env) ||
+		!isRecord(raw.env) ||
 		!isPolicyStringArray(raw.env.passEnv) ||
 		!isPolicyStringArray(raw.env.secretNames)
 	) {
@@ -335,7 +333,7 @@ export function deserializeMainSandboxPolicy(raw: unknown): MainSandboxPolicy | 
 	}
 	const { egress: rawEgress, ...rest } = raw;
 	if (rawEgress === undefined) return rest as unknown as MainSandboxPolicy;
-	if (!isPolicyRecord(rawEgress) || typeof rawEgress.denyHint !== "string" || !isPolicyRecord(rawEgress.grants)) {
+	if (!isRecord(rawEgress) || typeof rawEgress.denyHint !== "string" || !isRecord(rawEgress.grants)) {
 		return null;
 	}
 	const { origins, session } = rawEgress.grants;
@@ -360,7 +358,7 @@ export function deserializeMainSandboxPolicy(raw: unknown): MainSandboxPolicy | 
  * aliases, filter drivers), so those stay read-only while objects, refs and
  * the index stay writable for commit, fetch, pull and checkout (#419).
  */
-export interface MainSandboxGitLayout {
+interface MainSandboxGitLayout {
 	/**
 	 * Bound writable as mounts of their own: every git dir, the `worktrees`
 	 * and `modules` directories on the way to one, and submodule checkouts in
@@ -895,10 +893,7 @@ export function mainSandboxPolicy(roots: {
 }
 
 /** How a confined integration reaches the network: not at all, the host's network unmonitored, or only `allow` through PanCode's proxy. */
-export type ConfinedNetwork =
-	| "off"
-	| "open"
-	| { allow: ReadonlyArray<string>; denyHint: string; upstreamProxy?: string };
+type ConfinedNetwork = "off" | "open" | { allow: ReadonlyArray<string>; denyHint: string; upstreamProxy?: string };
 
 /**
  * The policy an integration the operator confined (`safety.confine`, P8) runs
@@ -1130,7 +1125,7 @@ export function mainSandboxInvocationSpec(
 	};
 }
 
-export type MainSandboxSpawnPlan = (
+type MainSandboxSpawnPlan = (
 	| {
 			kind: "sandboxed";
 			file: string;
@@ -1807,7 +1802,7 @@ function writableTempDir(roots: ReadonlyArray<string>): string | null {
 }
 
 /** What one doctor run's secret-file discovery found for the main sandbox. */
-export interface MainSandboxSecretFiles {
+interface MainSandboxSecretFiles {
 	count: number;
 	capped: boolean;
 	/** The roots whose search stopped at its limit, as {@link discoverSecretMasks} reports them. */

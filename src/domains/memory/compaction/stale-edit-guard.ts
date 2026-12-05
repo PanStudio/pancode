@@ -31,7 +31,7 @@ import { activePath, extendsSnapshot, findLastEntry, recordPriorFileOperations }
 
 const STALE_EDIT_GUARD_REGISTRATION_ID = "guard.stale-file-edit";
 
-export interface StaleEditGuardOptions {
+interface StaleEditGuardOptions {
 	/** The current session's active-path entries, in ledger order. */
 	readEntries: () => ReadonlyArray<SessionEntry>;
 	/** Directory relative tool paths resolve against. */

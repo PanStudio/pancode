@@ -40,9 +40,6 @@ import {
 	prepareDataArguments,
 } from "./data-surface.js";
 
-export { DATA_OBSERVATION_SELF_CAP_BYTES } from "./caps.js";
-export { DATA_TOOL_NAME, dataToolSurface, prepareDataArguments } from "./data-surface.js";
-
 /**
  * The `data` capability: structured-data inspection, selection, and
  * validation over CSV/TSV, xlsx, JSON, JSON Lines, Parquet and SQLite through the streaming readers
@@ -54,7 +51,7 @@ export { DATA_TOOL_NAME, dataToolSurface, prepareDataArguments } from "./data-su
  * converted) lives in the readers and is reported verbatim.
  */
 
-export interface DataToolDeps {
+interface DataToolDeps {
 	getCwd?: () => string;
 }
 

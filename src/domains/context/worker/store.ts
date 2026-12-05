@@ -22,7 +22,7 @@ export function persistWorkerContextSeed(input: WorkerContextSeed): string {
 	return file;
 }
 
-export interface WorkerContextSeedPruneOptions {
+interface WorkerContextSeedPruneOptions {
 	nowMs: number;
 	retentionMs: number;
 	/** Per content hash, when the ledger runs that used the seed ended; null while one has not. */

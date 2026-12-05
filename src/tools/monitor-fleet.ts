@@ -31,7 +31,7 @@ const DOCUMENT_MAX_BYTES = 14 * 1024;
 const STEP_ANSWER_MAX_BYTES = 2 * 1024;
 const STEP_ANSWERS_MAX_BYTES = 8 * 1024;
 
-export type FleetRootMonitorMode = "status" | "peek" | "record" | "answer" | "wait" | "collect" | "tools";
+type FleetRootMonitorMode = "status" | "peek" | "record" | "answer" | "wait" | "collect" | "tools";
 
 interface FleetRootView {
 	record: FleetRootRecord;

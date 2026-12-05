@@ -156,7 +156,7 @@ function changesShellState(step: CommandStep): boolean {
 }
 
 /** A declared check a shell command ran whole, and the indices of the steps that ran it. */
-export interface DeclaredCheckRun {
+interface DeclaredCheckRun {
 	check: DeclaredVerifierCommand;
 	steps: number[];
 }

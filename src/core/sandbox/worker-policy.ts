@@ -21,7 +21,7 @@ import {
 } from "./types.js";
 import { readTaskWorktreeGitLayout } from "./worktree-git.js";
 
-export interface WorkerSandboxPolicyInput {
+interface WorkerSandboxPolicyInput {
 	mode: SandboxMode;
 	readOnly: boolean;
 	/** The worker's working directory (inside the task worktree when it has one). */

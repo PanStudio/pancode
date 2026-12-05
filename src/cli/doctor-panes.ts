@@ -43,11 +43,9 @@ function journalWritabilityFinding(root = telemetryRunsDirectory(resolvePancodeD
 /**
  * The `panes mode` row: what a bare `pancode` started from this
  * environment would do. It asks the launcher's own eligibility rule
- * (workspace-launch.ts), because inside the operator's own herdr a bare launch
- * opens PanCode's private host nested in the pane. Doctor may itself be piped
- * (`--json`), so the rule is asked about a launch from a terminal.
- * `host` is the detection the boot gets inside PanCode's own pane host, and is
- * null outside one.
+ * (workspace-launch.ts). Doctor may itself be piped (`--json`), so the rule is
+ * asked about a launch from a terminal. `host` is the detection the boot gets
+ * inside PanCode's own pane host, and is null outside one.
  */
 export function panesModeFinding(
 	env: NodeJS.ProcessEnv,
@@ -65,23 +63,13 @@ export function panesModeFinding(
 		insidePancodeHost: isPancodeHostSocket(env.HERDR_SOCKET_PATH),
 		allowEditorTerminal,
 	});
-	if (eligibility.kind === "open" && !eligibility.nested) {
+	if (eligibility.kind === "open") {
 		const override =
 			editor !== null ? ` (enabled in ${editor.name} integrated terminal by \`${EDITOR_TERMINAL_PANES_SETTING}\`)` : "";
 		return {
 			ok: true,
 			name,
 			detail: `PanCode's private pane host opens with bare \`pancode\`${override}; this command is not running inside one`,
-		};
-	}
-	if (eligibility.kind === "open") {
-		const override =
-			editor !== null ? ` (enabled in ${editor.name} integrated terminal by \`${EDITOR_TERMINAL_PANES_SETTING}\`)` : "";
-		return {
-			ok: true,
-			level: "ok",
-			name,
-			detail: `nested; bare \`pancode\` opens PanCode's private pane host inside this herdr pane with the prefix ctrl+shift+b${override}`,
 		};
 	}
 	if (host === null) {
@@ -116,7 +104,7 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 		allowEditorTerminal = panes.inEditorTerminal;
 		if (panes.layout !== "off") {
 			const inactive =
-				editor !== null && !allowEditorTerminal && env.HERDR_ENV !== "1"
+				editor !== null && !allowEditorTerminal && !isInsidePancodePaneHost(env)
 					? `; inactive in ${editor.name} integrated terminal`
 					: "";
 			layoutRow = {
@@ -130,8 +118,8 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 		// this section answers on the shipped default (off) rather than throwing.
 	}
 
-	// Outside PanCode's own pane host there is no host socket to expect: bare
-	// `pancode` opens its own host (or nests one inside the operator's herdr).
+	// Outside PanCode's own pane host there is no private host socket to probe: bare
+	// `pancode` opens its own host in a plain terminal or stays plain inside another multiplexer.
 	if (!isInsidePancodePaneHost(env)) {
 		return [panesModeFinding(env, null, { allowEditorTerminal }), layoutRow];
 	}

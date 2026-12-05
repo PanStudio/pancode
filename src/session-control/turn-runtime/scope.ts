@@ -89,7 +89,7 @@ export interface TurnRuntimeScope {
 type RequestStructures = ReturnType<typeof createRequestStructures>;
 
 /** What one attempt handed Pi, digested only at settle so the hashing stays off the send path (#434). */
-export interface AttemptRequest {
+interface AttemptRequest {
 	/** The ledger as admission prepared this request (SPEC §1.1), or as a portable fallback rewrote it. */
 	cursor: RequestCursor | null;
 	model: Parameters<RequestStructures>[0];

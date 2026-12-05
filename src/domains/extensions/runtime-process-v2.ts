@@ -66,9 +66,9 @@ import { createExtensionRequestScope, type OwnedExtensionRequestScope } from "./
 import type { LoadableExtension } from "./types.js";
 
 /** A snapshot as a session host builds it; the runtime process adds the host's version. */
-export type HostRuntimeSnapshotV2 = Omit<ExtensionRuntimeSnapshotV2, "pancodeVersion">;
+type HostRuntimeSnapshotV2 = Omit<ExtensionRuntimeSnapshotV2, "pancodeVersion">;
 
-export interface RuntimeProcessV2Options {
+interface RuntimeProcessV2Options {
 	snapshot: HostRuntimeSnapshotV2;
 	/** Resolved values of the manifest's config fields. */
 	options: Readonly<Record<string, string | number | boolean>>;
@@ -113,7 +113,7 @@ export interface RuntimeProcessV2Options {
 	grants?: ReadonlyArray<ResolvedPathGrant>;
 }
 
-export interface RuntimeRoots {
+interface RuntimeRoots {
 	bootstrap: string;
 	packageCopy: string;
 	workspace: string;

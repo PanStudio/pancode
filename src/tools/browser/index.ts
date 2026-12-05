@@ -48,7 +48,7 @@ const RUN_MAX_TIMEOUT_MS = 1_800_000;
 const SERVE_DEFAULT_TIMEOUT_MS = 120_000;
 const OTHER_TIMEOUT_MS = 90_000;
 
-export interface BrowserToolDeps {
+interface BrowserToolDeps {
 	getWorkspaceRoot: () => string;
 }
 

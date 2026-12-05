@@ -11,7 +11,7 @@
 	"authors": ["Anthony Kougkas <a.kougkas@gmail.com>"],
 	"distribution": {
 		"npx": {
-			"package": "@panstudio/pancode",
+			"package": "@panstudio/pancode@0.9.7",
 			"args": ["acp"]
 		}
 	}

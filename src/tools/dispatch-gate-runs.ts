@@ -48,10 +48,6 @@ export function dispatchRoleFacts(
 	);
 }
 
-function rawAssistantTextFromEvent(event: unknown): string {
-	return durableAssistantTextFromEvent(event);
-}
-
 export function normalizedAssistantText(summary: EventSummary): string {
 	return summary.lastAssistantText.trim();
 }
@@ -76,7 +72,7 @@ export async function consumeGateSensitiveDispatchEvents(
 		if (type === "attempt_start" && isRecord(event) && typeof event.runId === "string" && event.runId.length > 0) {
 			summary.terminalAttemptRunId = event.runId;
 		}
-		const text = rawAssistantTextFromEvent(event);
+		const text = durableAssistantTextFromEvent(event);
 		if (text.trim().length > 0) summary.lastAssistantText = text;
 		deps.runEvents.recordEvent(runId, agentId, event);
 		if (type !== "heartbeat") bus?.emit("run.progressed", { runId, agentId, event });

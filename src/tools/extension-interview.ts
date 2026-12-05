@@ -113,7 +113,7 @@ function initialDrafts(
  * and an ACP client's interview channel. Only the terminal can draw a step's
  * intro view, so a surface without `renderIntro` asks the questions without it.
  */
-export interface ExtensionInterviewDeps {
+interface ExtensionInterviewDeps {
 	ask: AskUserHandler;
 	renderIntro?: (view: View, width: number) => string[];
 }

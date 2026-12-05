@@ -34,15 +34,11 @@ import type {
 	PermissionResolvedPayload,
 } from "../../core/telemetry/live-events.js";
 import { deferRecord } from "./deferred-writes.js";
+import { isSafeRunId } from "./run-id.js";
 
 const RUN_OWNER_FILE = "owner.json";
 export const RUN_GRANTS_DIR = "grants";
 const RECORD_VERSION = 1;
-
-/** Run and request ids are generated base36 or `grant-<hex>`; anything with a separator is refused before a path is built. */
-function isSafeId(id: string): boolean {
-	return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id) && id !== "." && id !== "..";
-}
 
 function runDirectory(stateDir: string, runId: string): string {
 	return join(stateDir, "runs", runId);
@@ -94,7 +90,7 @@ function recordedOwner(value: unknown): OwnerIdentity | null {
 // Owner record
 // ---------------------------------------------------------------------------
 
-export interface RunOwnerRecord {
+interface RunOwnerRecord {
 	v: typeof RECORD_VERSION;
 	runId: string;
 	owner: OwnerIdentity;
@@ -113,7 +109,7 @@ export function writeRunOwnerRecord(
 	location: { cwd: string; projectRoot: string },
 	owner: OwnerIdentity = ownerIdentity(),
 ): boolean {
-	if (!isSafeId(started.runId)) return false;
+	if (!isSafeRunId(started.runId)) return false;
 	const record = {
 		v: RECORD_VERSION,
 		runId: started.runId,
@@ -127,7 +123,7 @@ export function writeRunOwnerRecord(
 }
 
 export function readRunOwnerRecord(stateDir: string, runId: string): RunOwnerRecord | null {
-	if (!isSafeId(runId)) return null;
+	if (!isSafeRunId(runId)) return null;
 	const value = readJsonObjectFile(join(runDirectory(stateDir, runId), RUN_OWNER_FILE));
 	if (value === null || value.v !== RECORD_VERSION || value.runId !== runId) return null;
 	const owner = recordedOwner(value.owner);
@@ -173,7 +169,7 @@ export interface GrantRequestRecord extends GrantRecordBinding {
 	lastRefusal?: { at: string; reason: string };
 }
 
-export interface GrantAnswerRecord extends GrantRecordBinding {
+interface GrantAnswerRecord extends GrantRecordBinding {
 	v: typeof RECORD_VERSION;
 	decision: "approve" | "deny";
 	answeredBy: OwnerIdentity;
@@ -191,7 +187,7 @@ export function writeGrantRequestRecord(
 	owner: OwnerIdentity = ownerIdentity(),
 ): GrantRequestRecord | null {
 	const requestId = input.request.requestId;
-	if (requestId === undefined || !isSafeId(requestId) || !isSafeId(input.runId)) return null;
+	if (requestId === undefined || !isSafeRunId(requestId) || !isSafeRunId(input.runId)) return null;
 	const record: GrantRequestRecord = {
 		v: RECORD_VERSION,
 		requestId,
@@ -246,7 +242,7 @@ function bindingOf(value: Record<string, unknown>): GrantRecordBinding | null {
 
 /** Every ask recorded for a run, newest state of each; malformed files are skipped. */
 export function readGrantRequestRecords(stateDir: string, runId: string): GrantRequestRecord[] {
-	if (!isSafeId(runId)) return [];
+	if (!isSafeRunId(runId)) return [];
 	let names: string[];
 	try {
 		names = readdirSync(join(runDirectory(stateDir, runId), RUN_GRANTS_DIR));
@@ -257,7 +253,7 @@ export function readGrantRequestRecords(stateDir: string, runId: string): GrantR
 	for (const name of names) {
 		if (!name.endsWith(".json") || name.endsWith(".answer.json")) continue;
 		const requestId = name.slice(0, -".json".length);
-		if (!isSafeId(requestId)) continue;
+		if (!isSafeRunId(requestId)) continue;
 		const value = readJsonObjectFile(grantPath(stateDir, runId, requestId));
 		if (value === null || value.v !== RECORD_VERSION) continue;
 		const binding = bindingOf(value);
@@ -289,7 +285,7 @@ export function writeGrantAnswerRecord(
 	decision: "approve" | "deny",
 	answeredBy: OwnerIdentity = ownerIdentity(),
 ): boolean {
-	if (!isSafeId(binding.requestId) || !isSafeId(binding.runId)) return false;
+	if (!isSafeRunId(binding.requestId) || !isSafeRunId(binding.runId)) return false;
 	const record: GrantAnswerRecord = {
 		v: RECORD_VERSION,
 		requestId: binding.requestId,

@@ -8,6 +8,8 @@ import { relativePathEscapes } from "../../../core/path-containment.js";
 import { enumerateWorkspaceFilesAsync, filterWorkspaceFileCandidates } from "../../../core/workspace-files.js";
 import type { ProjectType } from "../../session/workspace/project-type.js";
 import { EXCLUDED_DIRS } from "../excluded-dirs.js";
+import { sourceLineCount } from "../preload-prefix.js";
+import { CODEWIKI_SIG_KINDS, compareCodewikiEdges, compareCodewikiFiles, compareCodewikiSymbols } from "./artifact.js";
 import { extractCMake, isCMakePath } from "./cmake.js";
 import { type CooperativeSlicer, createSlicer } from "./cooperative.js";
 import { grammarNowCached } from "./fetched-grammars.js";
@@ -32,8 +34,6 @@ import {
 import type { TreeSitterExtractor } from "./tree-sitter.js";
 
 export type { Codewiki, CodewikiFile, CodewikiSymbol } from "./schema.js";
-
-const CODEWIKI_SYMBOL_KINDS_WITH_SIG = new Set<CodewikiSymbolKind>(["func", "class", "method", "type"]);
 
 export interface CodewikiBuildOptions {
 	readFile?: CodewikiReadFile;
@@ -116,11 +116,6 @@ function normalizeRel(cwd: string, filePath: string): string {
 
 function normalizeInputPath(path: string): string {
 	return path.split("\\").join("/").replace(/^\.\//, "");
-}
-
-function lineCount(text: string): number {
-	if (text.length === 0) return 0;
-	return text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length;
 }
 
 export function roleFor(relPath: string, language: CodewikiLanguage, singleSourceFile = false): CodewikiFileRole {
@@ -834,7 +829,7 @@ function readFileMetadata(
 		id: stableFileId(relPath),
 		path: relPath,
 		lang: language,
-		loc: lineCount(text),
+		loc: sourceLineCount(text),
 		bytes: Buffer.byteLength(text),
 		role: roleFor(relPath, language, singleSourceFile),
 		hash: contentHash(text),
@@ -1014,24 +1009,7 @@ async function buildEdges(
 	slicer: CooperativeSlicer,
 ): Promise<CodewikiEdge[]> {
 	const pathToId = new Map(files.map((file) => [file.path, file.id] as const));
-	return (await resolveEdgesForFiles(files, pathToId, slicer, createImportResolver(cwd))).sort(compareEdges);
-}
-
-function compareFiles(a: CodewikiFile, b: CodewikiFile): number {
-	return a.path.localeCompare(b.path);
-}
-
-function compareCodewikiSymbols(a: CodewikiSymbol, b: CodewikiSymbol): number {
-	const pathCmp = a.fileId.localeCompare(b.fileId);
-	return pathCmp || a.line - b.line || a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind);
-}
-
-function compareEdges(a: CodewikiEdge, b: CodewikiEdge): number {
-	const fileCmp = a.fileId.localeCompare(b.fileId);
-	if (fileCmp !== 0) return fileCmp;
-	const aTarget = "toFileId" in a ? a.toFileId : `~${a.externalModule}`;
-	const bTarget = "toFileId" in b ? b.toFileId : `~${b.externalModule}`;
-	return aTarget.localeCompare(bTarget);
+	return (await resolveEdgesForFiles(files, pathToId, slicer, createImportResolver(cwd))).sort(compareCodewikiEdges);
 }
 
 /**
@@ -1092,7 +1070,7 @@ async function updateEdgesIncremental(
 	const keptEdges = previous.edges.filter((edge) => !invalidatedIds.has(edge.fileId));
 	const affected = files.filter((file) => invalidatedIds.has(file.id));
 	const nextEdges = await resolveEdgesForFiles(affected, pathToId, slicer, resolver);
-	return [...keptEdges, ...nextEdges].sort(compareEdges);
+	return [...keptEdges, ...nextEdges].sort(compareCodewikiEdges);
 }
 
 async function codewikiFromBuiltFiles(
@@ -1107,7 +1085,7 @@ async function codewikiFromBuiltFiles(
 		...item,
 		file: { ...item.file, role: roleFor(item.file.path, item.file.lang, singleSource) },
 	}));
-	const normalizedFiles = normalizedBuilt.map((item) => item.file).sort(compareFiles);
+	const normalizedFiles = normalizedBuilt.map((item) => item.file).sort(compareCodewikiFiles);
 	const edges = incrementalEdges
 		? await updateEdgesIncremental(
 				cwd,
@@ -1412,7 +1390,7 @@ export async function syncCodewiki(
 }
 
 function symbolSigFields(kind: CodewikiSymbolKind, sig: string | undefined): Pick<CodewikiSymbol, "sig"> {
-	if (!CODEWIKI_SYMBOL_KINDS_WITH_SIG.has(kind)) return {};
+	if (!CODEWIKI_SIG_KINDS.has(kind)) return {};
 	const clean = sig?.trim().slice(0, 240);
 	return clean && clean.length > 0 ? { sig: clean } : {};
 }

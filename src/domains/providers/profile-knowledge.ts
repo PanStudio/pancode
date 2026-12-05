@@ -81,7 +81,7 @@ export class ProfileKnowledgeBase implements KnowledgeBase {
 	}
 }
 
-export interface ProfileKnowledgeBaseOptions {
+interface ProfileKnowledgeBaseOptions {
 	/** Reports a profile file or overlay that failed to load; the failure is never fatal. */
 	onError?: (message: string) => void;
 	/** `model-catalog.d` roots, lowest precedence first; defaults to the operator's config, project and env dirs. */

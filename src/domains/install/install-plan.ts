@@ -14,7 +14,7 @@ import {
 } from "./install-method.js";
 
 /** Why background updates are off for an installer install; see nativeAutoUpdatePolicy. */
-export type TrackingAutoUpdate = { enabled: boolean; blocker: string | null } | null;
+type TrackingAutoUpdate = { enabled: boolean; blocker: string | null } | null;
 
 function pinOrigin(record: InstallerRecord, windows: boolean): string {
 	const pin = record.versionPin ?? "";

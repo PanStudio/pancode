@@ -51,7 +51,7 @@ export interface DoctorFinding {
 	repaired?: boolean;
 }
 
-export interface DoctorOptions {
+interface DoctorOptions {
 	fix?: boolean;
 }
 

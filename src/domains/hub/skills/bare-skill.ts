@@ -106,7 +106,7 @@ function declaredVersion(frontmatter: Record<string, unknown>): string | undefin
 	return undefined;
 }
 
-export interface BareSkillIdentity {
+interface BareSkillIdentity {
 	id: string;
 	version: string;
 	description: string;
@@ -144,7 +144,7 @@ export function bareSkillIdentity(
 	return { id, version, description, ...(license ? { license } : {}), notes };
 }
 
-export interface PackagedBareSkill {
+interface PackagedBareSkill {
 	identity: BareSkillIdentity;
 	manifestPath: string;
 	manifest: string;

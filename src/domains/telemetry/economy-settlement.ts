@@ -4,7 +4,7 @@ import { statSync } from "node:fs";
 import { Value } from "typebox/value";
 import type { PancodeSettings } from "../../core/config.js";
 import { settingsPath, validateSettingsFile } from "../../core/config.js";
-import type { FundingDefinitions, FundingPeriod, FundingPool, FundingResolution } from "../../core/funding-config.js";
+import type { FundingPeriod, FundingPool, FundingResolution } from "../../core/funding-config.js";
 import { resolveFundingBinding } from "../../core/funding-config.js";
 import type {
 	CallEconomics,
@@ -46,7 +46,7 @@ const unsupported: Missing = { kind: "unknown", reason: "unsupported" };
 const notApplicable: Missing = { kind: "absent", reason: "not-applicable" };
 
 /** The seat's prices for one model on the connection's tier, in AI credits per `batchSize` tokens, as its listing states. */
-export interface SeatTariff {
+interface SeatTariff {
 	prices: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cacheWrite1h?: number };
 	batchSize: number | undefined;
 	/** The listing's own discount on usage billed through the model. */
@@ -57,7 +57,7 @@ export interface SeatTariff {
 	readAt: string;
 }
 
-export interface CallEconomyInputs {
+interface CallEconomyInputs {
 	funding: FundingResolution;
 	runtime: { id: string; tier: string | undefined };
 	/**
@@ -376,59 +376,6 @@ function settleSpend(spend: Spend, at: Date, inputs: CallEconomyInputs): CallEco
 		comparison: { apiEquivalent: apiEquivalentOf(spend, at, inputs.cacheWriteRetention) },
 		funding: fundingOf(funding, inputs.runtime, at),
 	};
-}
-
-/**
- * A grant's share of a gross charge and the personal overage beyond what remains of it, in exact nano-units so the two
- * lines always sum to the gross. Both are local allocations of the provider's one charge, never a second charge. A
- * call settles no grant share until a remaining balance is known.
- */
-export function splitGrantCharge(
-	gross: { currency: string; amount: number },
-	grantRemaining: number,
-): { sponsor: MoneyFact; personal: MoneyFact } {
-	const nanos = Math.round(gross.amount * 1e9);
-	const covered = Math.min(nanos, Math.max(0, Math.round(grantRemaining * 1e9)));
-	const line = (value: number): MoneyFact => ({
-		currency: gross.currency,
-		amount: { kind: "estimated", value: value / 1e9, method: "grant-allocation" },
-	});
-	return { sponsor: line(covered), personal: line(nanos - covered) };
-}
-
-/** A pool's fixed fee for one billing period, declared by the user; it stands alone, never spread over calls. */
-export interface PeriodFee {
-	poolId: string;
-	currency: string;
-	amount: number;
-	period: { kind: Exclude<FundingPeriod, "one-time">; start: string; end: string };
-	evidence: "declared";
-}
-
-/**
- * Each pool's fee once for every billing period the window touches, whether or not a call ran in it. A one-time fee
- * has no period to place it in, so no window repeats it.
- */
-export function periodFees(definitions: Readonly<FundingDefinitions>, window: { start: Date; end: Date }): PeriodFee[] {
-	const fees: PeriodFee[] = [];
-	if (!(window.end.getTime() > window.start.getTime())) return fees;
-	for (const [poolId, pool] of Object.entries(definitions).sort(([a], [b]) => a.localeCompare(b))) {
-		const fee = pool.fee;
-		if (fee === undefined || fee.period === "one-time") continue;
-		let at = window.start;
-		for (let guard = 0; guard < 4096 && at.getTime() < window.end.getTime(); guard += 1) {
-			const { start, end } = calendarPeriod(fee.period, at);
-			fees.push({
-				poolId,
-				currency: fee.currency,
-				amount: fee.amount,
-				period: { kind: fee.period, start: start.toISOString(), end: end.toISOString() },
-				evidence: "declared",
-			});
-			at = end;
-		}
-	}
-	return fees;
 }
 
 /** One fact for a quantity folded over a run's attempts: unknown when any is, estimated when any is, else measured. */

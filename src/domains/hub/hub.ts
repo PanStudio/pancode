@@ -64,7 +64,7 @@ function validationReasons(candidate: HubPackValidationResult): string {
 	].join("; ");
 }
 
-export interface HubDiscoveryResult {
+interface HubDiscoveryResult {
 	entries: HubEntry[];
 	diagnostics: string[];
 	refusals: Readonly<Record<string, string>>;
@@ -239,7 +239,7 @@ export interface HubInstallPlan {
 	requiredBy?: HubRequirementRef[];
 }
 
-export interface HubScopeOptions {
+interface HubScopeOptions {
 	cwd?: string;
 	scope?: PluginScope;
 }
@@ -355,7 +355,7 @@ export function hubInstallPath(entry: Pick<HubEntry, "kind" | "name">, options: 
 	);
 }
 
-export interface HubRequirementStatus {
+interface HubRequirementStatus {
 	ordered: HubEntry[];
 	satisfied: HubEntry[];
 	unsatisfied: HubEntry[];
@@ -522,7 +522,7 @@ export function releaseHubPlan(plan: HubInstallPlan): void {
 }
 
 /** All surfaces commit the reviewed digest, including every bundle asset. */
-export interface HubInstallResult {
+interface HubInstallResult {
 	recovery?: { stateBackup?: string; packageBackup?: string };
 	/** The content digest the install wrote into its record. */
 	contentDigest?: string;
@@ -792,7 +792,7 @@ export function confirmHubRemote(url: string): string {
 	return url;
 }
 
-export type HubCommandRunner = (
+type HubCommandRunner = (
 	file: string,
 	args: ReadonlyArray<string>,
 	options: { cwd: string; workspaceRoot: string },

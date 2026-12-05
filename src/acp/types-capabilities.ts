@@ -238,7 +238,7 @@ export const AcpElicitationCapability = Type.Object(
 );
 export type AcpElicitationCapability = Static<typeof AcpElicitationCapability>;
 /** Echoed only to a client that opted in; `timeoutMs` only when it asked for one. */
-export const AcpWorkerPermissionsCapability = Type.Object(
+const AcpWorkerPermissionsCapability = Type.Object(
 	{
 		version: Type.Literal(1),
 		withdraw: Type.Literal(ACP_PERMISSION_WITHDRAW_METHOD),
@@ -253,7 +253,7 @@ const AcpOptInOutcome = Type.Union([
 	Type.Object({ accepted: Type.Literal(true) }, closed),
 	Type.Object({ accepted: Type.Literal(false), reason: Type.String({ minLength: 1 }) }, closed),
 ]);
-export const AcpOptInsCapability = Type.Object(
+const AcpOptInsCapability = Type.Object(
 	{
 		version: Type.Literal(1),
 		interviews: Type.Optional(AcpOptInOutcome),

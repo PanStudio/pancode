@@ -70,7 +70,7 @@ export function selectMemoryForPrompt(
 	return inspectMemoryPromptSelection(records, options).records;
 }
 
-export interface MemoryPromptDecision {
+interface MemoryPromptDecision {
 	id: string;
 	reason: "selected" | "token-budget" | "item-limit";
 	relevance?: Omit<RankedMemoryCandidate, "record">;

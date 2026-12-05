@@ -159,7 +159,7 @@ export function compactionBudget(
 }
 
 /** The runtime facts pricing reads: its id for the catalog, its tier for locality. */
-export type PricingRuntime = Pick<RuntimeDescriptor, "id" | "tier">;
+type PricingRuntime = Pick<RuntimeDescriptor, "id" | "tier">;
 
 const FREE_RATES = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as const;
 
@@ -254,7 +254,7 @@ export function catalogThinkingLevelsForRuntime(
 	return model ? (getEngineSupportedThinkingLevels(model) as ThinkingLevel[]) : undefined;
 }
 
-export interface CatalogBackedSynthesisInput {
+interface CatalogBackedSynthesisInput {
 	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;

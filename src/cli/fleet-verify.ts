@@ -21,7 +21,7 @@ import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
 
 /** A run's trust as of this check: still pending, verified, failed, or unavailable. */
-export type FleetVerifyState = "pending" | "verified" | "failed" | "unavailable";
+type FleetVerifyState = "pending" | "verified" | "failed" | "unavailable";
 
 /** Why a run did not authenticate, as a closed set: the part of its sealed scope that did not verify, or why none did. */
 const FLEET_VERIFY_REASONS = [
@@ -33,9 +33,9 @@ const FLEET_VERIFY_REASONS = [
 	"unsealed",
 	"run-unreadable",
 ] as const;
-export type FleetVerifyReason = (typeof FLEET_VERIFY_REASONS)[number];
+type FleetVerifyReason = (typeof FLEET_VERIFY_REASONS)[number];
 
-export interface FleetVerifySnapshot {
+interface FleetVerifySnapshot {
 	readonly version: 1;
 	readonly verifiedAt: string;
 	readonly runId: string;
@@ -50,7 +50,7 @@ export interface FleetVerifySnapshot {
  * step's record sits in the root's own scope, so the root seal covers it. The worst state wins: failed, then pending,
  * then unavailable.
  */
-export interface FleetRootVerifySnapshot {
+interface FleetRootVerifySnapshot {
 	readonly version: 1;
 	readonly kind: "fleet-root";
 	readonly verifiedAt: string;

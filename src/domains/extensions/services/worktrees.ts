@@ -29,7 +29,7 @@ import { excludeProjectWorktreesFromStatus } from "../../../tools/task-worktree.
 import { hostCommitIdentity } from "../../../tools/worktree-commit.js";
 import type { ExtensionRequestScope } from "./scope.js";
 
-export interface ExtensionWorktreeServiceDeps {
+interface ExtensionWorktreeServiceDeps {
 	extensionId: string;
 	workspace: string;
 	readOnly?: () => boolean;

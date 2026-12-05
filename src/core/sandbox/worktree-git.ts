@@ -3,7 +3,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-export interface TaskWorktreeGitLayout {
+interface TaskWorktreeGitLayout {
 	/** The worktree's own admin directory, `<common>/worktrees/<id>`. */
 	adminDir: string;
 	/** The shared repository directory every worktree of the checkout uses. */

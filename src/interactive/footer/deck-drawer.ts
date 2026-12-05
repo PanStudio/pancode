@@ -542,15 +542,7 @@ function renderContextIsland(
 	});
 }
 
-function renderMergedRouteContextIsland(
-	baseTheme: PancodeTheme,
-	state: FooterDashboardRenderState,
-	islandWidth: number,
-	detailed: boolean,
-): string[] {
-	const theme = onRaisedTheme(baseTheme);
-	const contentWidth = Math.max(1, islandWidth - 4);
-	const facts = contextOccupancyFrom(state);
+function renderRouteModelRow(theme: PancodeTheme, state: FooterDashboardRenderState, contentWidth: number): string {
 	const thinkWord =
 		state.thinking && !state.thinking.quiet && state.thinking.hasLevels
 			? thinkingRailUnit(theme, state.thinking, "word")
@@ -560,11 +552,23 @@ function renderMergedRouteContextIsland(
 		clean(state.session.modelId ?? state.session.connection ?? "not configured"),
 		contentWidth - thinkReserve,
 	);
-	const row1 = joinParts(
+	return joinParts(
 		theme,
 		[theme.style("activeModelIdentity", model, { bold: true }), ...(thinkWord ? [thinkWord] : [])],
 		contentWidth,
 	);
+}
+
+function renderMergedRouteContextIsland(
+	baseTheme: PancodeTheme,
+	state: FooterDashboardRenderState,
+	islandWidth: number,
+	detailed: boolean,
+): string[] {
+	const theme = onRaisedTheme(baseTheme);
+	const contentWidth = Math.max(1, islandWidth - 4);
+	const facts = contextOccupancyFrom(state);
+	const row1 = renderRouteModelRow(theme, state, contentWidth);
 	const row2 = contextBarRow(theme, facts, contentWidth);
 	const lines = [row1, row2];
 	if (detailed) {
@@ -596,20 +600,7 @@ function renderMergedRouteContextIsland(
 function renderStackedCompactDeck(baseTheme: PancodeTheme, state: FooterDashboardRenderState, width: number): string[] {
 	const theme = onRaisedTheme(baseTheme);
 	const contentWidth = Math.max(1, width - 4);
-	const thinkWord =
-		state.thinking && !state.thinking.quiet && state.thinking.hasLevels
-			? thinkingRailUnit(theme, state.thinking, "word")
-			: null;
-	const thinkReserve = thinkWord ? visibleWidth(thinkWord) + 3 : 0;
-	const model = elideModelId(
-		clean(state.session.modelId ?? state.session.connection ?? "not configured"),
-		contentWidth - thinkReserve,
-	);
-	const row1 = joinParts(
-		theme,
-		[theme.style("activeModelIdentity", model, { bold: true }), ...(thinkWord ? [thinkWord] : [])],
-		contentWidth,
-	);
+	const row1 = renderRouteModelRow(theme, state, contentWidth);
 	const row2 = renderPhaseSegment(theme, state, width, contentWidth);
 	const facts = contextOccupancyFrom(state);
 	const row3 = joinParts(
@@ -635,7 +626,7 @@ function joinIslandsHorizontal(islands: readonly (readonly string[])[]): string[
 	return out;
 }
 
-export interface DeckDrawerOptions {
+interface DeckDrawerOptions {
 	readonly themeOverride?: PancodeTheme;
 	/** Optional idle Capabilities map box lines (rendered below the islands when `!busy`). */
 	readonly capabilityMapLines?: readonly string[];

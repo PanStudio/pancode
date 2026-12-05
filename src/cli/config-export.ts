@@ -26,7 +26,7 @@ import type { ErrorSlug } from "./lib/slugs.js";
 
 const EXPORT_PATH = ["config", "export"] as const;
 
-export interface ConfigExportOptions {
+interface ConfigExportOptions {
 	cwd?: string;
 	stdout?: TextSink;
 	stderr?: TextSink;

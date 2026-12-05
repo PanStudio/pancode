@@ -24,7 +24,7 @@ export type ConfigurePancodeChange =
 	| { kind: "control"; path: string; value: string }
 	| { kind: "connection"; id: string; connection: ConnectionDescriptor; patchedKeys: string[] };
 
-export interface ConfigurePancodeProposal {
+interface ConfigurePancodeProposal {
 	id: string;
 	path: string;
 	paths: string[];

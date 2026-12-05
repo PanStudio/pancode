@@ -51,7 +51,7 @@ export interface McpOAuthClient {
 }
 
 /** What a token endpoint answered. */
-export interface McpTokenResponse {
+interface McpTokenResponse {
 	access: string;
 	refresh?: string;
 	expiresAt?: number;
@@ -67,7 +67,7 @@ export const MCP_OAUTH_DEFAULT_REDIRECT_PORT = 33418;
  * PanCode's Client ID Metadata Document for the default redirect port, published with pancode.dev
  * (`site/build.mjs`). Another port's document is `/oauth/<port>/client.json` beside it.
  */
-export const PANCODE_CLIENT_METADATA_URL = "https://pancode.dev/oauth/client.json";
+const PANCODE_CLIENT_METADATA_URL = "https://pancode.dev/oauth/client.json";
 
 const METADATA_BYTES = 256 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;

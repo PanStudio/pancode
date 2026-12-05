@@ -32,7 +32,7 @@ import { filterEntriesToActivePath } from "./tree/active-path.js";
  */
 
 /** Agents that run beside a session's own; worker and coordinator calls belong to their runs. */
-export type SideRole = Exclude<AgentRole, "main" | "coordinator" | "worker">;
+type SideRole = Exclude<AgentRole, "main" | "coordinator" | "worker">;
 /** Roles charged to a turn as one unsplit row: the side agents, and every call of a run the session dispatched. */
 type ChargedRole = SideRole | "worker";
 

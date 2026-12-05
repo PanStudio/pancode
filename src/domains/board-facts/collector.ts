@@ -83,7 +83,7 @@ interface TurnFacts {
 	recording?: boolean;
 }
 
-export interface BoardFactsDeps {
+interface BoardFactsDeps {
 	cwd: () => string;
 	now?: () => number;
 	/** The store file for a session; defaults to `board-facts.json` beside its transcript. */
@@ -92,7 +92,7 @@ export interface BoardFactsDeps {
 	onStored?: (sessionId: string) => void;
 }
 
-export interface BoardFactsRegistration extends MiddlewareHookRegistration {
+interface BoardFactsRegistration extends MiddlewareHookRegistration {
 	/** Settles once the passes turn ends started have written the store. */
 	whenIdle(): Promise<void>;
 }

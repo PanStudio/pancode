@@ -48,9 +48,9 @@ export interface SamplingQuirks {
  */
 export type ThinkingMechanism = "effort-levels" | "budget-tokens" | "on-off" | "always-on" | "none";
 
-export type ChatTemplateKwargValue = string | number | boolean;
+type ChatTemplateKwargValue = string | number | boolean;
 
-export interface ChatTemplateKwargsByLevel {
+interface ChatTemplateKwargsByLevel {
 	key: string;
 	values: Partial<Record<ThinkingLevel, string | number>>;
 	lmstudio?: "unsupported" | string;

@@ -66,7 +66,7 @@ export interface ExtensionHostServicesDeps {
 }
 
 /** The ask_user overlay, as much of it as choosing a model needs. */
-export type ExtensionServiceAsk = (
+type ExtensionServiceAsk = (
 	questions: ReadonlyArray<{
 		header: string;
 		question: string;

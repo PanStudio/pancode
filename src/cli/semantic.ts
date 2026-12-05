@@ -77,7 +77,7 @@ export interface SemanticCliContext {
 	updateSettings: typeof updateSettings;
 	signal: AbortSignal;
 }
-export type SemanticCliExecutor = (request: SemanticCliRequest, context: SemanticCliContext) => Promise<unknown>;
+type SemanticCliExecutor = (request: SemanticCliRequest, context: SemanticCliContext) => Promise<unknown>;
 interface Dependencies {
 	execute?: SemanticCliExecutor;
 	loadContext?: () => Promise<Omit<SemanticCliContext, "signal">>;

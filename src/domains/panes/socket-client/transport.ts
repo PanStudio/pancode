@@ -23,14 +23,14 @@ export interface MuxBackoffOptions {
 	factor: number;
 }
 
-export interface MuxTransportOptions {
+interface MuxTransportOptions {
 	socketPath: string;
 	requestTimeoutMs: number;
 	connectTimeoutMs: number;
 	backoff: MuxBackoffOptions;
 }
 
-export interface MuxTransport {
+interface MuxTransport {
 	connected(): boolean;
 	isDisposed(): boolean;
 	delayFor(failures: number): number;

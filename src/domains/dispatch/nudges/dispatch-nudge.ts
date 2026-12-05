@@ -125,17 +125,16 @@ function markScoutSuccess(state: ExplorationTurnState): void {
  * Keep a completed turn's advice pending until a short, explicit continuation;
  * a fresh task must never inherit it (#431).
  */
+function turnKey(input: MiddlewareHookInput): string {
+	const userTurnId = input.hook === "turn_end" ? input.metadata?.userTurnId : undefined;
+	return (typeof userTurnId === "string" && userTurnId.length > 0 ? userTurnId : input.turnId) ?? input.runId ?? NO_TURN;
+}
+
 export function createReadOnlyExplorationNudgeRegistration(deps: { workspaceRoot?: () => string } = {}): {
 	registration: MiddlewareHookRegistration;
 } {
 	let pending: { at: number; sessionId: string | undefined } | null = null;
 	const byTurn = new Map<string, ExplorationTurnState>();
-	const turnKey = (input: MiddlewareHookInput): string => {
-		const userTurnId = input.hook === "turn_end" ? input.metadata?.userTurnId : undefined;
-		return (
-			(typeof userTurnId === "string" && userTurnId.length > 0 ? userTurnId : input.turnId) ?? input.runId ?? NO_TURN
-		);
-	};
 	const remember = (key: string, state: ExplorationTurnState): ExplorationTurnState => {
 		if (byTurn.size >= EXPLORATION_NUDGE_TURN_LIMIT && !byTurn.has(key)) {
 			const oldest = byTurn.keys().next().value;
@@ -287,12 +286,6 @@ function buildUnbackedWorkerClaimMessage(): string {
  */
 export function createUnbackedWorkerClaimRegistration(): MiddlewareHookRegistration {
 	const dispatchedTurns = new Set<string>();
-	const turnKey = (input: MiddlewareHookInput): string => {
-		const userTurnId = input.hook === "turn_end" ? input.metadata?.userTurnId : undefined;
-		return (
-			(typeof userTurnId === "string" && userTurnId.length > 0 ? userTurnId : input.turnId) ?? input.runId ?? NO_TURN
-		);
-	};
 	const remember = (key: string): void => {
 		if (dispatchedTurns.size >= EXPLORATION_NUDGE_TURN_LIMIT && !dispatchedTurns.has(key)) {
 			const oldest = dispatchedTurns.values().next().value;
@@ -429,7 +422,7 @@ export function finishedDetachedBatchIds(
 }
 
 /** A batch this session dispatched that a fork of it collected first, which this session has not been told about. */
-export interface CollectedElsewhereView {
+interface CollectedElsewhereView {
 	id: string;
 	collectedBy: string;
 	/**
@@ -506,7 +499,7 @@ export function collectedElsewhereLine(view: CollectedElsewhereView): string {
 	);
 }
 
-export interface CreateDetachedDispatchNudgeRegistrationOptions {
+interface CreateDetachedDispatchNudgeRegistrationOptions {
 	/**
 	 * Live view of open detached batches; see openDetachedBatchViews. With `only`, the named batches and every
 	 * uncollected fleet root, read without the machine-wide scan.

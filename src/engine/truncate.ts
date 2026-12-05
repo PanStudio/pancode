@@ -59,6 +59,28 @@ export function splitLinesForCounting(content: string): string[] {
 /** Size words live with the views both surfaces render from. */
 export { formatSize } from "../core/views/tool-words.js";
 
+function untruncatedResult(
+	content: string,
+	totalLines: number,
+	totalBytes: number,
+	maxLines: number,
+	maxBytes: number,
+): TruncationResult {
+	return {
+		content,
+		truncated: false,
+		truncatedBy: null,
+		totalLines,
+		totalBytes,
+		outputLines: totalLines,
+		outputBytes: totalBytes,
+		lastLinePartial: false,
+		firstLineExceedsLimit: false,
+		maxLines,
+		maxBytes,
+	};
+}
+
 /**
  * Truncate content from the head (keep first N lines/bytes).
  * Suitable for file reads where you want to see the beginning.
@@ -76,19 +98,7 @@ export function truncateHead(content: string, options: TruncationOptions = {}): 
 
 	// Check if no truncation needed
 	if (totalLines <= maxLines && totalBytes <= maxBytes) {
-		return {
-			content,
-			truncated: false,
-			truncatedBy: null,
-			totalLines,
-			totalBytes,
-			outputLines: totalLines,
-			outputBytes: totalBytes,
-			lastLinePartial: false,
-			firstLineExceedsLimit: false,
-			maxLines,
-			maxBytes,
-		};
+		return untruncatedResult(content, totalLines, totalBytes, maxLines, maxBytes);
 	}
 
 	// Check if first line alone exceeds byte limit
@@ -182,19 +192,7 @@ export function truncateTail(content: string, options: TruncationOptions = {}): 
 
 	// Check if no truncation needed
 	if (totalLines <= maxLines && totalBytes <= maxBytes) {
-		return {
-			content,
-			truncated: false,
-			truncatedBy: null,
-			totalLines,
-			totalBytes,
-			outputLines: totalLines,
-			outputBytes: totalBytes,
-			lastLinePartial: false,
-			firstLineExceedsLimit: false,
-			maxLines,
-			maxBytes,
-		};
+		return untruncatedResult(content, totalLines, totalBytes, maxLines, maxBytes);
 	}
 
 	// Work backwards from the end

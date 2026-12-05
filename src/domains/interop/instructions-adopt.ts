@@ -18,7 +18,7 @@ import type { InteropAgentId, InteropInventoryItem } from "./types.js";
 const HEADER =
 	"# User handbook\n\nPanCode loads this file ahead of project handbooks in every session. Sections between pancode markers were adopted from other coding agents; `pancode interop adopt` replaces only its own sections.\n";
 
-export type InstructionsAdoption =
+type InstructionsAdoption =
 	| { ok: true; destination: string; digest: string; section: string; replaces: boolean; notes: string[] }
 	| { ok: false; reason: string };
 

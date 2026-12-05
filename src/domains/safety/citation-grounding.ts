@@ -35,12 +35,13 @@ import { CITATION_CHECK_PREFIX } from "./citation-check-prefix.js";
 import { mutationPathsForTool } from "./finish-mutations.js";
 
 export { CITATION_CHECK_PREFIX };
-export const CITATION_GROUNDING_REGISTRATION_ID = "assessor.citation-grounding";
+
+const CITATION_GROUNDING_REGISTRATION_ID = "assessor.citation-grounding";
 
 /** How many unbacked citations one nudge names before it counts the rest. */
 const NAMED_CITATION_LIMIT = 8;
 
-export interface LineCitation {
+interface LineCitation {
 	/** The path as written in the answer. */
 	path: string;
 	start: number;
@@ -50,7 +51,7 @@ export interface LineCitation {
 }
 
 /** What one session has shown the model, keyed by absolute path. */
-export interface CitationEvidence {
+interface CitationEvidence {
 	/** Lines a tool printed with their physical number. */
 	numbered: Map<string, Set<number>>;
 	/** Files read at least once without the line-number gutter. */
@@ -246,7 +247,7 @@ function buildCitationGroundingMessage(unbacked: ReadonlyArray<LineCitation>): s
 	);
 }
 
-export interface CreateCitationGroundingRegistrationOptions {
+interface CreateCitationGroundingRegistrationOptions {
 	/** Workspace root that relative read paths resolve against. Defaults to process.cwd(). */
 	cwd?: () => string;
 }

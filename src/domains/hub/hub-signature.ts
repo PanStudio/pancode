@@ -37,13 +37,13 @@ export type HubRefusalReason =
 	| "index-rollback"
 	| "expired";
 
-export interface HubRefusal {
+interface HubRefusal {
 	ok: false;
 	reason: HubRefusalReason;
 	message: string;
 }
 
-export interface HubSignature {
+interface HubSignature {
 	keyId: string;
 	sig: string;
 }
@@ -67,7 +67,7 @@ export interface HubKeyCertificate {
 	revoked: string[];
 }
 
-export interface HubIndexStatement {
+interface HubIndexStatement {
 	sequence: number;
 	generatedAt: string;
 	expires: string;

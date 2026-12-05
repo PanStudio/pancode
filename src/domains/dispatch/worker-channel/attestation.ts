@@ -35,7 +35,7 @@ export interface AttestationGate {
 	startAttestationGrace(): void;
 }
 
-export type AttestationGateScope = Pick<
+type AttestationGateScope = Pick<
 	WorkerChannelScope,
 	"opts" | "announceAccepted" | "announceFailed" | "appendStderr" | "forceOwnedKill"
 >;

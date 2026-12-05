@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { codemapPath, structuralCodewikiHash } from "../domains/context/codewiki/artifact.js";
 import { coordinateCodewikiWrite } from "../domains/context/codewiki/coordinator.js";
-import type { Codewiki } from "../domains/context/codewiki/schema.js";
 import { readPancodeState, statePath, writePancodeState } from "../domains/context/state.js";
 import { detectProjectProfile } from "../domains/session/workspace/project-type.js";
 
@@ -15,10 +14,6 @@ Writes .pancode/codemap.json and .pancode/state.json, then prints source coverag
 Options:
   --json          print machine-readable coverage and hash details
 `;
-
-function hasFlag(args: ReadonlyArray<string>, name: string): boolean {
-	return args.includes(name);
-}
 
 function languageCounts(profile: ReturnType<typeof detectProjectProfile>): Record<string, number> {
 	return Object.fromEntries(
@@ -33,12 +28,8 @@ function formatCounts(counts: Record<string, number>): string {
 	return parts.length > 0 ? parts.join(", ") : "none";
 }
 
-function indexedSourceCount(codewiki: Codewiki): number {
-	return codewiki.files.filter((file) => file.lang !== "config").length;
-}
-
 export async function runContextIndexCommand(args: string[]): Promise<number> {
-	if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
+	if (args.includes("--help") || args.includes("-h")) {
 		process.stdout.write(HELP);
 		return 0;
 	}
@@ -76,7 +67,7 @@ export async function runContextIndexCommand(args: string[]): Promise<number> {
 	});
 	if (!coordinated) throw new Error("codemap index transaction did not commit");
 	const codewiki = coordinated.codewiki;
-	const indexed = indexedSourceCount(codewiki);
+	const indexed = codewiki.files.filter((file) => file.lang !== "config").length;
 	const coverage = profile.sourceFiles === 0 ? 1 : indexed / profile.sourceFiles;
 	const counts = languageCounts(profile);
 	const payload = {
@@ -89,7 +80,7 @@ export async function runContextIndexCommand(args: string[]): Promise<number> {
 		statePath: statePath(cwd),
 		structuralHash: structuralCodewikiHash(codewiki),
 	};
-	if (hasFlag(args, "--json")) {
+	if (args.includes("--json")) {
 		process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
 		return 0;
 	}

@@ -36,7 +36,7 @@ export interface ResourceCandidate<T> {
 	source: ResourceSourceInfo;
 }
 
-export interface CollisionResolution<T> {
+interface CollisionResolution<T> {
 	winners: T[];
 	diagnostics: ResourceDiagnostic[];
 }

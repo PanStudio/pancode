@@ -10,7 +10,7 @@ import { yoloContainedNotice } from "../../core/sandbox/main-session.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStatePath } from "../../core/xdg.js";
 
-export interface StateInfo {
+interface StateInfo {
 	version: string;
 	/** Absent when this record was rebuilt over a state root whose install time was gone. */
 	installedAt?: string;
@@ -32,7 +32,7 @@ export interface UpgradeTransition {
 	to: string;
 }
 
-export interface StateInfoRead {
+interface StateInfoRead {
 	info: StateInfo | null;
 	/**
 	 * Why the metadata could not be read, or null when it is absent or fine.

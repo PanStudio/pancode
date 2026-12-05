@@ -20,10 +20,6 @@ Options:
   --yes, -y   answer every confirmation, required when stdin is not a terminal
 `;
 
-function hasFlag(args: ReadonlyArray<string>, name: string): boolean {
-	return args.includes(name);
-}
-
 async function confirm(question: string): Promise<boolean> {
 	if (!input.isTTY) return false;
 	const rl = createInterface({ input, output });
@@ -37,7 +33,7 @@ async function confirm(question: string): Promise<boolean> {
 }
 
 export async function runContextClearCommand(args: string[]): Promise<number> {
-	if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
+	if (args.includes("--help") || args.includes("-h")) {
 		process.stdout.write(HELP);
 		return 0;
 	}
@@ -48,8 +44,8 @@ export async function runContextClearCommand(args: string[]): Promise<number> {
 			return 2;
 		}
 	}
-	const all = hasFlag(args, "--all");
-	const assumeYes = hasFlag(args, "--yes") || hasFlag(args, "-y");
+	const all = args.includes("--all");
+	const assumeYes = args.includes("--yes") || args.includes("-y");
 	// Without a terminal there is nobody to answer, and the prompt resolves
 	// false, so the reset reports a cancellation the caller never asked for.
 	// Say which flag turns that into an answer instead of leaving it to be

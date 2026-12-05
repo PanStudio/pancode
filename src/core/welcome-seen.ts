@@ -5,14 +5,14 @@
  * later launch picks its brand form by fit. The launchpad paints at Stage 0, so this module stays a leaf: one
  * `existsSync` to answer, one empty marker file to record, and nothing else.
  */
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { sha256Hex } from "./hash.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { resolvePancodeDirs } from "./xdg.js";
 
 function markerPath(root: string): string {
-	return join(resolvePancodeDirs().state, "welcome", "seen", createHash("sha256").update(root).digest("hex"));
+	return join(resolvePancodeDirs().state, "welcome", "seen", sha256Hex(root));
 }
 
 /**

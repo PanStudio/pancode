@@ -139,7 +139,7 @@ export interface GateTopologyDecision {
 	readonly reason: GateDecisionReason | null;
 }
 
-export interface GateTopologyResult {
+interface GateTopologyResult {
 	/**
 	 * Whether this installation has a decision store at all.
 	 *

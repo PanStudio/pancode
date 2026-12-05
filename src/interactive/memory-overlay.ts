@@ -148,7 +148,7 @@ function decisionToken(decision: TaskMemoryTelemetryDecision): "success" | "warn
 	return decision === "silent" ? "annotation" : "warning";
 }
 
-export type MemoryReviewAction = "approve" | "reject";
+type MemoryReviewAction = "approve" | "reject";
 
 interface MemoryOverlayActions {
 	activeRepository?: () => MemoryRepositoryIdentity | null;
@@ -491,31 +491,13 @@ export class MemoryOverlayView implements Component, GrowableBody {
 			onChange();
 			return;
 		}
-		this.promotionInFlight = true;
-		this.promotionMessage = {
-			token: "activity",
-			text: `${action === "approve" ? "approving" : "rejecting"} ${record.id}`,
-		};
-		this.invalidate();
-		onChange();
-		void onReview(record, action)
-			.then((updated) => {
-				this.promotionMessage = {
-					token: "success",
-					text: `${action === "approve" ? "approved" : "rejected"} ${updated.id}`,
-				};
-			})
-			.catch((error: unknown) => {
-				this.promotionMessage = {
-					token: "error",
-					text: `${action} failed: ${error instanceof Error ? error.message : String(error)}`,
-				};
-			})
-			.finally(() => {
-				this.promotionInFlight = false;
-				this.invalidate();
-				onChange();
-			});
+		this.runMemoryAction(
+			() => `${action === "approve" ? "approving" : "rejecting"} ${record.id}`,
+			action,
+			() => onReview(record, action),
+			(updated) => `${action === "approve" ? "approved" : "rejected"} ${updated.id}`,
+			onChange,
+		);
 	}
 
 	private selectedRecord(item: ListOverlayItem): MemoryRecord | null {
@@ -546,24 +528,39 @@ export class MemoryOverlayView implements Component, GrowableBody {
 			return;
 		}
 		this.pendingGlobalEntryId = null;
-		this.promotionInFlight = true;
-		this.promotionMessage = { token: "activity", text: `proposing ${entry.id} with ${scope} scope` };
-		this.invalidate();
-		onChange();
-		void onPromote(entry, scope)
-			.then((result) => {
+		this.runMemoryAction(
+			() => `proposing ${entry.id} with ${scope} scope`,
+			"promotion",
+			() => onPromote(entry, scope),
+			(result) => {
 				const approval = this.handlers.onReview
 					? "review it in the Review tab, then press a to approve"
 					: `review, then run pancode memory approve ${result.record.id}`;
-				this.promotionMessage = {
-					token: "success",
-					text: `${result.created ? "proposed" : "found existing"} ${result.record.id}; ${approval}`,
-				};
+				return `${result.created ? "proposed" : "found existing"} ${result.record.id}; ${approval}`;
+			},
+			onChange,
+		);
+	}
+
+	private runMemoryAction<T>(
+		activityText: () => string,
+		failureLabel: string,
+		run: () => Promise<T>,
+		successText: (result: T) => string,
+		onChange: () => void,
+	): void {
+		this.promotionInFlight = true;
+		this.promotionMessage = { token: "activity", text: activityText() };
+		this.invalidate();
+		onChange();
+		void run()
+			.then((result) => {
+				this.promotionMessage = { token: "success", text: successText(result) };
 			})
 			.catch((error: unknown) => {
 				this.promotionMessage = {
 					token: "error",
-					text: `promotion failed: ${error instanceof Error ? error.message : String(error)}`,
+					text: `${failureLabel} failed: ${error instanceof Error ? error.message : String(error)}`,
 				};
 			})
 			.finally(() => {

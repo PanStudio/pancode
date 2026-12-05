@@ -165,7 +165,7 @@ export function createMuxBridge(deps: MuxBridgeDeps): MuxBridge {
 		// on an approval, so the self-report rides its transitions rather than
 		// growing a second turn-lifecycle listener.
 		deps.bus.subscribe("agent.status_changed", (payload) => {
-			const state = selfStateFor(payload.phase);
+			const state = selfStateFor(payload.phase, payload.metadata?.toolName);
 			if (state === reportedSelf && pendingSelf === null) return;
 			pendingSelf = state;
 			schedule();

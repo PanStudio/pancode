@@ -43,9 +43,9 @@ export interface YaziEventStreamStats {
 	stopReason: YaziEventStreamStopReason | null;
 }
 
-export type YaziStreamLog = (level: "debug" | "warning", message: string) => void;
+type YaziStreamLog = (level: "debug" | "warning", message: string) => void;
 
-export interface YaziEventStreamOptions {
+interface YaziEventStreamOptions {
 	path: string;
 	onEvent: (event: YaziEvent) => void;
 	isAlive: () => boolean | Promise<boolean>;

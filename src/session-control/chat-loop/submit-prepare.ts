@@ -42,7 +42,7 @@ import type { ChatLoopScope } from "./scope.js";
 import type { SubmitTurn } from "./submit-turn.js";
 
 /** What `submit` hands its preparation: the submitted text and the submit's admission. */
-export interface SubmitPrepareInput {
+interface SubmitPrepareInput {
 	options: ChatSubmitOptions;
 	text: string;
 	owner: AbortController;
@@ -52,7 +52,7 @@ export interface SubmitPrepareInput {
 }
 
 /** The prepared request: its runtime, its text and tool surface, and what the previous call used. */
-export interface SubmitPrepared {
+interface SubmitPrepared {
 	previousRunSnapshot: ChatLoopRunSnapshot | null;
 	previousThinkingLevel: string | undefined;
 	previousModel: { connectionId: string; modelId: string } | undefined;

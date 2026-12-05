@@ -195,7 +195,7 @@ interface PendingWrite {
 }
 
 /** One committed write, as the result lists it. */
-export interface StoredReference {
+interface StoredReference {
 	argument: string;
 	tag: string;
 	blob: string;
@@ -278,7 +278,7 @@ export async function removeTemporaries(prepared: PreparedStoreReferences): Prom
 	await Promise.all(prepared.writes.map((write) => rm(write.temp, { force: true, recursive: true })));
 }
 
-export interface StoreCommitResult {
+interface StoreCommitResult {
 	stored: StoredReference[];
 	/** Why the commit stopped, naming what it stored before; absent when every write committed. */
 	error?: string;

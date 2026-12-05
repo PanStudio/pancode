@@ -219,7 +219,7 @@ function selectsNothing(selection: ShareSelection): boolean {
 }
 
 /** What `telemetry share` reaches outside itself; tests replace it. */
-export interface TelemetryShareDeps {
+interface TelemetryShareDeps {
 	stateDir?: string;
 	interactive?: boolean;
 	stdout?: (text: string) => void;

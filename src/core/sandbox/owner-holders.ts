@@ -6,6 +6,7 @@ import { makeDirectorySync } from "../make-directory.js";
 import { type OwnerIdentity, ownerIdentity, ownerIsThisProcess, ownerState } from "../process-identity.js";
 import { safeResourceWrite } from "../safe-resource-write.js";
 import { withStateFileLockSync } from "../state-file-lock.js";
+import { isRecord } from "../type-guards.js";
 
 /** Map from managed host path to the live process identities holding it. */
 type OwnerHolders = Record<string, OwnerIdentity[]>;
@@ -49,7 +50,7 @@ function readOwnerHolders(recordPath: string): OwnerHolders | "corrupt" {
 	}
 	try {
 		const parsed: unknown = JSON.parse(raw);
-		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "corrupt";
+		if (!isRecord(parsed)) return "corrupt";
 		const holders: OwnerHolders = {};
 		for (const [entryPath, entries] of Object.entries(parsed)) {
 			if (!Array.isArray(entries) || !entries.every(isOwnerIdentity)) return "corrupt";
@@ -80,7 +81,7 @@ function moveCorruptRecordAside(recordPath: string): boolean {
 	}
 }
 
-export interface AcquireOwnerHoldsOptions {
+interface AcquireOwnerHoldsOptions {
 	recordPath: string;
 	candidates: ReadonlyArray<string>;
 	exists: (entryPath: string) => boolean;

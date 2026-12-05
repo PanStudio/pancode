@@ -26,7 +26,7 @@ function canonicalResponseSchemaDigest(schema: Record<string, unknown>): string 
 	return sha256Hex(canonicalJsonStrict(schema));
 }
 
-export interface CreateRunResultQualityInput {
+interface CreateRunResultQualityInput {
 	responseSchema?: Record<string, unknown>;
 	runtimeEnforceable: boolean;
 	enforcementPassed: boolean | null;

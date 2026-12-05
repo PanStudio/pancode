@@ -54,7 +54,7 @@ export interface LmStudioLoadSettings {
 	speculativeDraftMaxTokens?: number;
 }
 
-export type LmStudioReasoningSetting = "auto" | "off" | "on" | "low" | "medium" | "high";
+type LmStudioReasoningSetting = "auto" | "off" | "on" | "low" | "medium" | "high";
 
 export interface LmStudioRequestSettings {
 	ttlSeconds?: number;

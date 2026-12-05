@@ -78,7 +78,7 @@ export class BrowserComponentUnavailableError extends Error {
 	}
 }
 
-export interface BrowserInstallOptions {
+interface BrowserInstallOptions {
 	signal?: AbortSignal;
 	onProgress?: (message: string) => void;
 }

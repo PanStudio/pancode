@@ -98,7 +98,7 @@ export function chatBaseUrl(runtimeId: string, connection: ConnectionDescriptor)
 	return `${root.endsWith("/v1") ? root.slice(0, -"/v1".length) : root}/v1`;
 }
 
-export interface ChannelUsage {
+interface ChannelUsage {
 	readonly input: number;
 	readonly output: number;
 }
@@ -200,7 +200,7 @@ const schemaRejections = new Set<string>();
 // guess at an unknown server and a strict one refuses what it does not know.
 const thinkingRejections = new Set<string>();
 
-export interface HttpChannelInput {
+interface HttpChannelInput {
 	/** The engine this channel answers for. */
 	readonly engine: string;
 	readonly connection: ConnectionDescriptor;
@@ -325,7 +325,7 @@ export function createHttpChannel(input: HttpChannelInput): Channel {
 	};
 }
 
-export interface OneShotChannelInput {
+interface OneShotChannelInput {
 	/** The engine this channel answers for. */
 	readonly engine: string;
 	readonly connectionId: string;

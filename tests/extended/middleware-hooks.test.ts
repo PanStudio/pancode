@@ -29,7 +29,7 @@ import {
 	userHookToRegistration,
 } from "../../src/domains/middleware/hooks.js";
 import { buildUserHookRegistrations, readHookSources } from "../../src/domains/middleware/hooks-io.js";
-import { BUILTIN_MIDDLEWARE_RULE_IDS } from "../../src/domains/middleware/rules.js";
+import { listMiddlewareRules } from "../../src/domains/middleware/rules.js";
 import {
 	type MiddlewareDiagnostic,
 	type MiddlewareHookRegistration,
@@ -52,8 +52,8 @@ import { createSessionJournals } from "../../src/domains/telemetry/session-journ
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { capturedHookSourcesFor } from "../../src/entry/extension-hook-sources.js";
-import { middlewareHookFailedSessionNotice } from "../../src/interactive/bus-notices.js";
 import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
+import { middlewareHookFailedSessionNotice } from "../../src/session-control/session-notices.js";
 import { runTriageRound, type TriageSystemOne } from "../../src/session-control/steering-triage.js";
 import { createTurnMiddleware } from "../../src/session-control/turn-middleware.js";
 import { createTurnOutcomeCollector } from "../../src/session-control/turn-outcome-collector.js";
@@ -1025,7 +1025,7 @@ describe("middleware generation-owned registrations", () => {
 		const diagnostics: MiddlewareDiagnostic[] = [];
 		const middleware = ownedBundle(diagnostics);
 		middleware.registerHook(emitting("host.x"));
-		const builtinId = BUILTIN_MIDDLEWARE_RULE_IDS[0] as string;
+		const builtinId = listMiddlewareRules()[0]?.id as string;
 		const report = middleware.replaceRegistrations("user-hooks", 1, [
 			emitting(builtinId, "owned-builtin"),
 			emitting(FIXED_RULE_ID, "owned-fixed"),

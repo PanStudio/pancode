@@ -45,7 +45,7 @@ export interface DurableQualitySourceCache {
 	sourceOf(run: SettledRunFacts): DurableRunSource | null;
 }
 
-export interface CreateDurableQualitySourceCacheOptions {
+interface CreateDurableQualitySourceCacheOptions {
 	stateDir: string;
 	/** The route history fold to read; one over `stateDir` when absent. */
 	history?: RouteHistoryFold;

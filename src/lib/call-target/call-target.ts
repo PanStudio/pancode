@@ -388,7 +388,7 @@ export function describeCallAction(
 	if (known === undefined && bounded === null) return null;
 	const verb = known?.verb ?? "calling";
 	if (bounded === null) return { verb };
-	return { verb, object: bounded.object, ...(bounded.truncated ? { truncated: true } : {}) };
+	return { verb, ...describedObject(bounded) };
 }
 
 /** A dispatch approval names the entire grant, not the four-item preview used for ordinary list arguments. */

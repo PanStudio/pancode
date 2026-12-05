@@ -91,7 +91,7 @@ interface HostRuntimeState {
 	lastSeenMs: number | null;
 }
 
-export interface FleetRegistryOptions {
+interface FleetRegistryOptions {
 	now?: () => number;
 	/** Display-only limit for the implicit local host and what bound it. */
 	localCapacity?: () => LocalCapacity;

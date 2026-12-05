@@ -54,7 +54,7 @@ export interface BoardTextMeasure {
 	wrap(text: string, cells: number): string[];
 }
 
-export interface BoardLayoutOptions {
+interface BoardLayoutOptions {
 	width: number;
 	measure: BoardTextMeasure;
 	glyphs: BoardGlyphs;

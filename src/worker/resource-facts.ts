@@ -50,14 +50,8 @@ function probeNvidiaGpus(): { gpuCount: WorkerResourceValue<number>; vramBytes: 
 	}
 }
 
-function observeCpuCount(): WorkerResourceValue<number> {
-	const count = cpus().length;
-	return count > 0 ? knownResource(count) : UNKNOWN_RESOURCE;
-}
-
-function observeMemory(read: () => number): WorkerResourceValue<number> {
-	const bytes = read();
-	return Number.isFinite(bytes) && bytes > 0 ? knownResource(bytes) : UNKNOWN_RESOURCE;
+function observePositive(value: number): WorkerResourceValue<number> {
+	return Number.isFinite(value) && value > 0 ? knownResource(value) : UNKNOWN_RESOURCE;
 }
 
 /** Observe this host's bounded resource facts for the worker announcement. */
@@ -65,9 +59,9 @@ export function observeWorkerResourceFacts(labels: ReadonlyArray<string> = []): 
 	const gpu = probeNvidiaGpus();
 	return {
 		labels: [...labels].slice(0, WORKER_RESOURCE_LABEL_MAX),
-		cpuCount: observeCpuCount(),
-		totalMemoryBytes: observeMemory(totalmem),
-		freeMemoryBytes: observeMemory(freemem),
+		cpuCount: observePositive(cpus().length),
+		totalMemoryBytes: observePositive(totalmem()),
+		freeMemoryBytes: observePositive(freemem()),
 		gpuCount: gpu.gpuCount,
 		vramBytes: gpu.vramBytes,
 		residentModels: UNKNOWN_RESOURCE,

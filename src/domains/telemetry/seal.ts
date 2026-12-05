@@ -41,7 +41,7 @@ import {
  */
 
 const SCOPE_BUNDLE_FORMAT = "pancode.telemetry.bundle";
-export type TelemetryScopeKind = Static<typeof ScopeKindSchema>;
+type TelemetryScopeKind = Static<typeof ScopeKindSchema>;
 export const SEAL_EVENTS = {
 	session: "session.sealed",
 	run: "run.sealed",
@@ -242,11 +242,11 @@ export function readTelemetryScopeFilesSync(scopeDirectory: string): TelemetrySc
 	return { manifest, marker, segments, objects };
 }
 
-export type SealMismatch = Static<typeof SealMismatchSchema>;
+type SealMismatch = Static<typeof SealMismatchSchema>;
 export type SealVerdict = Static<typeof SealVerdictSchema>;
 
 /** One seal the chain holds, with the chain and the segment header it was written under. */
-export interface ChainSeal {
+interface ChainSeal {
 	record: TelemetryRecord;
 	/** Index of the segment holding the seal line. */
 	segment: number;
@@ -255,7 +255,7 @@ export interface ChainSeal {
 	headAfter: string;
 }
 
-export interface ChainWalk {
+interface ChainWalk {
 	chain: TelemetryChain;
 	/** Every seal in chain order; each was checked against the prefix it covers. */
 	seals: ChainSeal[];

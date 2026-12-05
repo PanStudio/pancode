@@ -8,8 +8,10 @@
  * and a pointer to the board. An entry is taken at most once. The host's per-inbox budget bounds what can wait.
  */
 
+import { isRecord } from "../../core/type-guards.js";
+
 /** Rendered bytes of the peer-data block one turn boundary carries, before the overflow line. */
-export const PEER_DATA_BOUNDARY_MAX_BYTES = 2 * 1024;
+const PEER_DATA_BOUNDARY_MAX_BYTES = 2 * 1024;
 const ENTRY_ID = /^e[1-9][0-9]*$/;
 const COLLECTIVE_ID = /^c[1-9][0-9]*$/;
 const SENDER = /^(m[1-9][0-9]*|main|operator)$/;
@@ -25,10 +27,6 @@ export interface LedgerDelivery {
 	/** The sender's run, when a member posted it. */
 	run?: string;
 	text: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parseDelivery(value: unknown): LedgerDelivery | null {
@@ -53,7 +51,7 @@ export function parseLedgerDeliveries(value: unknown): LedgerDelivery[] {
 	return deliveries;
 }
 
-export interface PeerDataInbox {
+interface PeerDataInbox {
 	/** Queue deliveries for the next boundary. An entry already queued or taken is ignored. */
 	push(deliveries: readonly LedgerDelivery[]): void;
 	/** The block for this boundary, or null when nothing waits. Taking empties the inbox. */
@@ -62,7 +60,7 @@ export interface PeerDataInbox {
 	clear(): void;
 }
 
-export interface PeerDataInboxOptions {
+interface PeerDataInboxOptions {
 	/** How the recipient reads the board, for the overflow pointer. */
 	board: string;
 	maxBytes?: number;
@@ -86,7 +84,7 @@ function overflow(left: readonly LedgerDelivery[], board: string): string {
 }
 
 /** Render one boundary's block: whole messages in arrival order while they fit, then the count of the rest. */
-export function renderPeerDataBlock(
+function renderPeerDataBlock(
 	deliveries: readonly LedgerDelivery[],
 	board: string,
 	maxBytes: number = PEER_DATA_BOUNDARY_MAX_BYTES,

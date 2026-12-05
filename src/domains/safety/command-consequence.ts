@@ -57,7 +57,7 @@ const MAX_DISTINCT_LINES = 1000;
 
 export type PathKind = "file" | "dir" | null;
 
-export interface CommandConsequenceOptions {
+interface CommandConsequenceOptions {
 	/**
 	 * What exists at a path, resolved by the caller against the directory the
 	 * command runs in. Absent when the caller cannot look (a worker describes
@@ -420,12 +420,19 @@ function operands(args: ReadonlyArray<string>, valueOptions: ReadonlySet<string>
 	return out;
 }
 
-/** Whether a short-option cluster (`-rf`) or one of the long names is present before `--`. */
-function hasFlag(args: ReadonlyArray<string>, shorts: string, longs: ReadonlyArray<string> = []): boolean {
+/** Whether a short-option cluster (`-rf`) or one of the long names (or a unique prefix from `knownLongs`) is present before `--`. */
+function hasFlag(
+	args: ReadonlyArray<string>,
+	shorts: string,
+	longs: ReadonlyArray<string> = [],
+	knownLongs?: ReadonlyArray<string>,
+): boolean {
 	for (const word of args) {
 		if (word === "--") return false;
 		if (word.startsWith("--")) {
-			if (longs.includes(word.split("=")[0] ?? word)) return true;
+			const name = word.split("=")[0] ?? word;
+			const option = knownLongs === undefined ? name : resolveLongOption(name, knownLongs);
+			if (option !== null && longs.includes(option)) return true;
 			continue;
 		}
 		if (word.startsWith("-") && word.length > 1) {
@@ -595,19 +602,7 @@ function resolveLongOption(name: string, known: ReadonlyArray<string>): string |
 
 /** Whether a short cluster or one of the long options (or a unique abbreviation of it) is present before `--`. */
 function gitHas(sub: string, args: ReadonlyArray<string>, shorts: string, longs: ReadonlyArray<string> = []): boolean {
-	const known = GIT_LONG_OPTIONS[sub] ?? [];
-	for (const word of args) {
-		if (word === "--") return false;
-		if (word.startsWith("--")) {
-			const option = resolveLongOption(word.split("=")[0] ?? word, known);
-			if (option !== null && longs.includes(option)) return true;
-			continue;
-		}
-		if (word.startsWith("-") && word.length > 1) {
-			for (const ch of word.slice(1)) if (shorts.includes(ch)) return true;
-		}
-	}
-	return false;
+	return hasFlag(args, shorts, longs, GIT_LONG_OPTIONS[sub] ?? []);
 }
 
 /** Where `.` and an omitted path mean, once `-C` and an earlier cd are considered. */

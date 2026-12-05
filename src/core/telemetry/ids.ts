@@ -8,8 +8,9 @@ type AttemptId = string & { readonly [telemetryId]: "attempt" };
 type RecordId = string & { readonly [telemetryId]: "record" };
 
 /** RFC 9562 UUIDv7, independent of the provider SDK and existing session/run ids (#434). */
-function uuidV7(bytes = randomBytes(16), epochMs = Date.now()): string {
-	bytes.writeUIntBE(Math.min(Math.max(0, Math.trunc(epochMs)), 2 ** 48 - 1), 0, 6);
+function uuidV7(): string {
+	const bytes = randomBytes(16);
+	bytes.writeUIntBE(Math.min(Math.max(0, Math.trunc(Date.now())), 2 ** 48 - 1), 0, 6);
 	bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x70;
 	bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
 	const hex = bytes.toString("hex");

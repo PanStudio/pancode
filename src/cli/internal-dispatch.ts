@@ -12,9 +12,16 @@
  */
 
 import { resolveGuardrail } from "../core/guardrails.js";
+import { isRecord } from "../core/type-guards.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 
-export interface InternalDispatchDeadline {
+export function eventPayloadString(event: unknown, key: string): string | null {
+	if (!isRecord(event) || !isRecord(event.payload)) return null;
+	const value = event.payload[key];
+	return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+interface InternalDispatchDeadline {
 	/** True once the deadline fired and the run was aborted. */
 	timedOut(): boolean;
 	/** Cancel the pending timer; call from a finally block. */

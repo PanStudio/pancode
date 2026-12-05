@@ -44,7 +44,7 @@ export function outcomeWord(outcome: ContextOperationOutcome): string {
 	}
 }
 
-export type OutcomeTone = "success" | "warning" | "error" | "annotation";
+type OutcomeTone = "success" | "warning" | "error" | "annotation";
 
 export function outcomeTone(outcome: ContextOperationOutcome): OutcomeTone {
 	if (outcome === "failed") return "error";
@@ -76,16 +76,6 @@ export function showsContextResult(operation: ContextOperation): boolean {
 export function compactionQualifier(operation: Pick<ContextOperation, "kind" | "outcome" | "facts">): string {
 	if (operation.kind !== "compaction" || operation.outcome !== "completed") return "";
 	return (operation.facts ?? []).some((fact) => fact.kind === "summarized") ? "" : ` ${GLYPH.sep} no summary`;
-}
-
-/** Runtime estimates on both sides of one accounting; the basis stays visible. */
-export function tokenRow(operation: ContextOperation): string | null {
-	const tokens = operation.tokens;
-	if (!tokens) return null;
-	const change = tokens.before > 0 ? Math.round(((tokens.after - tokens.before) / tokens.before) * 100) : undefined;
-	const delta =
-		change === undefined || change === 0 ? "" : ` ${GLYPH.sep} ${change < 0 ? GLYPH.minus : "+"}${Math.abs(change)}%`;
-	return `${formatCount(tokens.before)} ${GLYPH.next} ${formatCount(tokens.after)} tokens${delta} ${GLYPH.sep} estimate`;
 }
 
 /**

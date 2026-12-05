@@ -46,22 +46,22 @@ import { createBootWelcome } from "./welcome-dashboard.js";
 const INSTANT_SHELL_ENV = "PANCODE_INSTANT_SHELL";
 const DIAGNOSTIC_LIMIT_BYTES = 64 * 1024;
 
-export type TerminalLeaseState = "created" | "mounted" | "adopting" | "adopted" | "closing" | "closed";
+type TerminalLeaseState = "created" | "mounted" | "adopting" | "adopted" | "closing" | "closed";
 
-export interface BootSubmission {
+interface BootSubmission {
 	readonly sequence: number;
 	readonly rawText: string;
 	readonly submittedAt: number;
 }
 
-export interface BootDiagnostic {
+interface BootDiagnostic {
 	readonly stream: "stdout" | "stderr";
 	readonly text: string;
 }
 
-export type TuiInputDelegate = (data: string) => { consume?: boolean; data?: string } | undefined;
+type TuiInputDelegate = (data: string) => { consume?: boolean; data?: string } | undefined;
 
-export interface TerminalLeaseSignalCoordinator {
+interface TerminalLeaseSignalCoordinator {
 	takeInterruptOwnership(): () => void;
 	on(signal: "SIGINT", listener: () => void): void;
 	off(signal: "SIGINT", listener: () => void): void;
@@ -79,7 +79,7 @@ export interface BootInteractivity {
 	readonly inputBlockedMaxMs: number;
 }
 
-export interface TerminalLeaseAdoption {
+interface TerminalLeaseAdoption {
 	root: Component;
 	editorChrome: EditorChrome;
 	admitSubmission: (submission: BootSubmission) => Promise<void>;

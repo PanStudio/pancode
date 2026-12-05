@@ -59,7 +59,7 @@ export function routeQualityRun(result: RunResult): RouteQualityRun {
 	};
 }
 
-export interface ReduceRouteQualityInput {
+interface ReduceRouteQualityInput {
 	subject: RouteQualityRun;
 	/** Runs referenced by later evidence, including the subject. */
 	runs: ReadonlyArray<RouteQualityRun>;

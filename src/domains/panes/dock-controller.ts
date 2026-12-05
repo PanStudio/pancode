@@ -48,7 +48,7 @@ import {
 export const DOCK_SLOTS = ["files", "workers", "board", "extension"] as const;
 export type DockSlot = (typeof DOCK_SLOTS)[number];
 
-export interface DockSpec {
+interface DockSpec {
 	slot: DockSlot;
 	direction: "right" | "down";
 	/** Default share of the anchor's axis the dock takes when none is configured. */
@@ -245,7 +245,7 @@ function observedDockShare(
 	return dockIsSecond ? 1 - separating.ratio : separating.ratio;
 }
 
-export interface DockOpenPlan {
+interface DockOpenPlan {
 	direction: "right" | "down";
 	/** Wire ratio for `pane.split`: the share the anchor keeps. */
 	ratio: number;
@@ -283,9 +283,7 @@ function planDockOpen(
 const TUI_MIN_COLUMNS = 60;
 const MIN_PANE_SHARE = 0.1;
 
-export type AnchorRightSharePlan =
-	| { ok: true; share: number; capped: boolean }
-	| { ok: false; kept: number; needed: number };
+type AnchorRightSharePlan = { ok: true; share: number; capped: boolean } | { ok: false; kept: number; needed: number };
 
 /**
  * Bound a horizontal split beside PanCode's anchor pane so PanCode keeps at
@@ -317,7 +315,7 @@ export function fitDockColumnStackShare(requestedShare: number): { share: number
 	return { share, capped: share < clamped };
 }
 
-export type UtilityPanePlacement = { direction: "right" | "down"; targetPaneId: string } | { refused: string };
+type UtilityPanePlacement = { direction: "right" | "down"; targetPaneId: string } | { refused: string };
 
 /**
  * Where a utility pane that opens beside the anchor goes. A plain split hands the new pane half the anchor's width, so
@@ -338,7 +336,7 @@ export function planUtilityPlacement(
 	};
 }
 
-export interface DockControllerOptions {
+interface DockControllerOptions {
 	client: MuxClient;
 	anchorPaneId: string;
 	log?: MuxLog;

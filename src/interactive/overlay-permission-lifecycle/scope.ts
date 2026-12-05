@@ -20,7 +20,7 @@ import type {
 } from "../permission-overlay.js";
 import type { UnattendedTimers } from "../unattended-countdown.js";
 
-export type PermissionToolRegistry = Pick<
+type PermissionToolRegistry = Pick<
 	ToolRegistry,
 	| "cancelParkedCall"
 	| "cancelParkedCalls"
@@ -61,7 +61,7 @@ export interface WorkerEscalationEntry {
 	grant?: ApprovalRequestView["workerGrant"];
 }
 
-export interface PendingMainPermission {
+interface PendingMainPermission {
 	call: ClassifierCall;
 	decision: SafetyDecision;
 	meta?: PermissionRequiredMeta;
@@ -124,7 +124,7 @@ export interface OverlayPermissionLifecycleDeps {
 }
 
 /** Who answered a card from somewhere other than this terminal's keys: the journal's id and the row's words for it. */
-export interface ApprovalAnswerer {
+interface ApprovalAnswerer {
 	/** `approval.resolved.decidedBy`, such as `attach:c2`. */
 	decidedBy: string;
 	/** How the call's row names them, as their host notice does: `attach c2 (apr)`. */

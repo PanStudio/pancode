@@ -20,7 +20,7 @@ export const POLL_MS = 250;
  * continuation as pending; it is the same follow-up and the deadline must neither drop it and relabel the job
  * nor refuse to start it.
  */
-export const followUpContinuationPending = (job: JobRecord): boolean =>
+const followUpContinuationPending = (job: JobRecord): boolean =>
 	(job.reason === "condition" || job.reason === "deadline") &&
 	job.delivery?.state === "pending" &&
 	job.delivery.continuation !== undefined;

@@ -24,14 +24,14 @@ function followUpDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return env.PANCODE_UPDATE_CHECK === "0" || Boolean(env.NO_UPDATE_NOTIFIER) || Boolean(env.CI);
 }
 
-export interface FollowUpDeps {
+interface FollowUpDeps {
 	run?: ReportCommandRunner;
 	findGh?: () => string | null;
 	env?: NodeJS.ProcessEnv;
 	now?: () => Date;
 }
 
-export interface IssueStatus {
+interface IssueStatus {
 	state: "OPEN" | "CLOSED";
 	stateReason: string | null;
 	comments: number;
@@ -208,7 +208,7 @@ export function citesIssue(line: string, number: number): boolean {
 	).test(line);
 }
 
-export interface FixedReport {
+interface FixedReport {
 	id: string;
 	number: number;
 	version: string;

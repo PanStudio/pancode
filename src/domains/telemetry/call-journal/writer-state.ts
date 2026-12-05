@@ -19,7 +19,7 @@ import type { ScopeFileEntry, telemetryScopeOf } from "../seal.js";
 /** Research mode is capped per session apart from standard retention (#434, §14). */
 export const RESEARCH_SESSION_BYTES = 256 * 1024 * 1024;
 
-export type GapReason =
+type GapReason =
 	| "torn-tail"
 	| "writer-drop"
 	| "invalid-record"

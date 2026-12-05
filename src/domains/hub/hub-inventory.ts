@@ -214,7 +214,7 @@ function hubComponentKey(kind: HubComponentKind, name: string, sourceId: string,
 	return `${kind}:${name}@${sourceId}#${relativePath}`;
 }
 
-export interface HubComponentKeyParts {
+interface HubComponentKeyParts {
 	kind: HubComponentKind;
 	name: string;
 	sourceId: string;
@@ -318,7 +318,7 @@ function formatForHost(host: string | undefined): ForeignPackFormat | undefined 
 	return undefined;
 }
 
-export type HubOriginEvidence =
+type HubOriginEvidence =
 	| { kind: "catalog-row"; entry: HubPackEntry }
 	| { kind: "install-record"; record: PluginInstallRecord | undefined; rootPath: string }
 	| { kind: "resource-root"; sourceId: string; path: string };
@@ -480,11 +480,7 @@ function bundledCatalogVersions(): ReadonlyMap<HubRequirementRef, string> {
  * Bundled version when an installed copy's own manifest version is older than the bundled copy
  * in this PanCode build. Uses the same semver comparison as `catalogCopyUpdate`.
  */
-export function bundledPackBehindVersion(
-	kind: HubEntryKind,
-	name: string,
-	installedVersion: string,
-): string | undefined {
+function bundledPackBehindVersion(kind: HubEntryKind, name: string, installedVersion: string): string | undefined {
 	if (!isSemanticVersion(installedVersion)) return undefined;
 	const bundled = bundledCatalogVersions().get(`${kind}:${name}`);
 	if (!bundled || !satisfiesSemVerRange(bundled, `>${installedVersion}`)) return undefined;

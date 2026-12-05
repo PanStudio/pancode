@@ -74,9 +74,8 @@ export async function runHeadlessSurface(
 	const unsubscribeHeadlessLedgerWake = onHostLedgerAppend((ledger, seq) => {
 		bus.emit("ledger.appended", { ledger, seq });
 	});
-	const headlessPermissionReason = HEADLESS_PERMISSION_DENIED_REASON;
 	const headlessExtensions = createSessionExtensionHosting({
-		start: () => startSessionExtensionHost("headless", headless?.answers?.interview),
+		start: () => startSessionExtensionHost("headless", headless.answers?.interview),
 		commit: commitExtensionHooks,
 		idle: chatIdle,
 		bus,
@@ -121,7 +120,7 @@ export async function runHeadlessSurface(
 					decidedBy: "policy:no-operator",
 					tool: call.tool,
 					actionClass: decision.classification.actionClass,
-					reason: headlessPermissionReason,
+					reason: HEADLESS_PERMISSION_DENIED_REASON,
 					requestedBy: "headless",
 				},
 			},

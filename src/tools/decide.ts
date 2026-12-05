@@ -35,7 +35,7 @@ function kebabKey(key: string): string {
 	return key.toLowerCase().replaceAll("_", "-");
 }
 
-export interface DecideToolDeps {
+interface DecideToolDeps {
 	decisionBoard?: DecisionBoardStore;
 }
 

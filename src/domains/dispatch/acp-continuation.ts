@@ -8,7 +8,7 @@
 import type { RunEnvelope } from "./types.js";
 
 /** How a continuing run opens its peer session: the earlier one reopened, or a fresh one when it cannot take a turn. */
-export type AcpContinuation =
+type AcpContinuation =
 	| { kind: "reopen"; fromRunId: string; acpSessionId: string }
 	| { kind: "fresh"; fromRunId: string; acpSessionId: string; reason: string };
 

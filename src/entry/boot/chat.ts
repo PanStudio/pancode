@@ -76,7 +76,7 @@ type SessionSettingsView = ReturnType<typeof createSessionSettingsView>;
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
  * the later writes, and a name built later is read only once it exists.
  */
-export interface BootChatCells {
+interface BootChatCells {
 	readonly declaredCompletionFacts: readonly CompletionFact[];
 	deferredMemoryReminderSink: ((message: string, isCurrent?: () => boolean) => void) | null;
 	deferredWatchdogNoticeSink: ((text: string) => void) | null;
@@ -87,7 +87,7 @@ export interface BootChatCells {
 }
 
 /** What startBootChat reads from the names bootOrchestrator built before it. */
-export interface BootChatInput {
+interface BootChatInput {
 	acpInterviews: boolean;
 	acpMode: boolean;
 	admitModelFlow: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;

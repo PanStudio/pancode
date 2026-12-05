@@ -9,10 +9,7 @@ import type { McpTrustActionClass, ResolvedMcpServer } from "./trust.js";
  * for the hosted session and carry the `client` scope, which no trust record
  * can reach.
  */
-export type McpClassifiedServer = Pick<
-	ResolvedMcpServer,
-	"id" | "actionClassExplicit" | "trust" | "toolActionClasses"
-> & {
+type McpClassifiedServer = Pick<ResolvedMcpServer, "id" | "actionClassExplicit" | "trust" | "toolActionClasses"> & {
 	scope: ResolvedMcpServer["scope"] | "client";
 	url?: string | undefined;
 };

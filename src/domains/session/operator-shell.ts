@@ -21,9 +21,9 @@ import type { SessionEntryInput } from "./contract.js";
 
 export const OPERATOR_SHELL_TIMEOUT_MS = 300_000;
 
-export type OperatorShellEntryInput = Extract<SessionEntryInput, { kind: "bashExecution" }>;
+type OperatorShellEntryInput = Extract<SessionEntryInput, { kind: "bashExecution" }>;
 
-export interface OperatorShellLineInput {
+interface OperatorShellLineInput {
 	command: string;
 	cwd: string;
 	/** `!!cmd`: the output is recorded but never joins the model's context. */
@@ -41,7 +41,7 @@ export interface OperatorShellLineInput {
 	runBash?: typeof runBashCommand;
 }
 
-export interface OperatorShellLineRun {
+interface OperatorShellLineRun {
 	result: BashCommandResult;
 	entry: OperatorShellEntryInput;
 	/** Why output the operator meant to share was kept out of context, or null. */

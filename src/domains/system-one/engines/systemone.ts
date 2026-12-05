@@ -17,7 +17,7 @@ import type { DecisionEngine, EngineReply, EngineRequest, Question } from "../ty
 import type { EngineHost } from "./shared.js";
 import { resolveToken } from "./shared.js";
 
-export interface SystemOneEngineInput {
+interface SystemOneEngineInput {
 	readonly name: string;
 	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;

@@ -71,7 +71,7 @@ export interface DeferredTarget {
 	versionFile: string | null;
 }
 
-export interface DeferredResult {
+interface DeferredResult {
 	at: number;
 	from: string;
 	to: string;
@@ -484,7 +484,7 @@ say((ok ? "updated to " : "update failed: ") + (ok ? p.to : detail));
 finish({ ok, exitCode: run.status, detail });
 `;
 
-export interface InstallHold {
+interface InstallHold {
 	/** Path of the update lease the launcher waits on. */
 	readonly marker: string;
 	/** Every lease, registration or visible process holding the install, as "pid@host" ("update pid@host" for a lease); this process excluded. */

@@ -62,10 +62,10 @@ function normalizeParent(parent: string): BinaryParentKind {
 		: "unknown";
 }
 
-export type PackBinaryRefusalCode = "background-request" | "read-only" | "not-installed" | "no-sandbox";
+type PackBinaryRefusalCode = "background-request" | "read-only" | "not-installed" | "no-sandbox";
 
 /** Where one pinned program runs (P8): its label, and the policy when `safety.confine` names the extension. */
-export type PackLaunch = { label: HostLaunchLabel; policy?: MainSandboxPolicy } | { refused: string };
+type PackLaunch = { label: HostLaunchLabel; policy?: MainSandboxPolicy } | { refused: string };
 
 /**
  * Where an extension's program runs now. A confined one sees the session's

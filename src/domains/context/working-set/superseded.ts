@@ -34,7 +34,7 @@ export interface CallFacts {
 }
 export type ClassifyCall = (name: string, args: unknown) => CallFacts;
 
-export interface SupersededInput {
+interface SupersededInput {
 	/** The ledger the render read; each source id names one of its rows. */
 	entries: ReadonlyArray<SessionEntry>;
 	/** The render's source row id per element, in request order. */

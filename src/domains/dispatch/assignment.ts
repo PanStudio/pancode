@@ -45,7 +45,7 @@ export interface AssignmentPolicy {
 	allowedCandidates: ReadonlyArray<DispatchFailoverCandidate>;
 }
 
-export interface RoutingActivationSnapshot {
+interface RoutingActivationSnapshot {
 	roles: ReadonlyArray<ActiveRoutingRole>;
 	postures: ReadonlyArray<ActiveRoutingPosture>;
 	agentRoles: ReadonlyArray<ActiveAgentRole>;

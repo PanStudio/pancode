@@ -20,7 +20,7 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
  * outcome still standing: they neither settled nor cleared it, so the line names them beside it. `unclassifiedFailed`
  * names the ones that ran and failed, standing check or not, and the count leaves them out (x8-2).
  */
-export interface HeadlessObserved {
+interface HeadlessObserved {
 	toolCalls: number;
 	refused: number;
 	writes: number;

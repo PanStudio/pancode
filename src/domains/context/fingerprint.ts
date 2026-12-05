@@ -146,7 +146,7 @@ function accumulateFile(
 	return { loc, read };
 }
 
-export interface ComputeFingerprintOptions {
+interface ComputeFingerprintOptions {
 	/**
 	 * Line total recorded by an artifact the caller chose not to parse. The
 	 * tree hash never depends on it; it only keeps `loc` byte-identical to the

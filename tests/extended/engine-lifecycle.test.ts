@@ -1050,7 +1050,7 @@ describe("OSC 7501 program status", () => {
 			sessionName: () => "fix login",
 			env: {},
 		});
-		const phase = (next: StatusPhase): void => {
+		const phase = (next: StatusPhase, toolName?: string): void => {
 			bus.emit("agent.status_changed", {
 				runId: "r1",
 				phase: next,
@@ -1058,6 +1058,7 @@ describe("OSC 7501 program status", () => {
 				at: 0,
 				elapsedFromStart: 0,
 				watchdogTier: 0,
+				...(toolName ? { metadata: { toolName } } : {}),
 			});
 		};
 		// The idle between preparing and the turn is too short to show.
@@ -1075,6 +1076,7 @@ describe("OSC 7501 program status", () => {
 			if (next === "idle") t.mock.timers.tick(100);
 		}
 		t.mock.timers.tick(250);
+		phase("tool_running", "ask_user");
 		report.dispose();
 		phase("thinking");
 		deepStrictEqual(statuses, [
@@ -1083,6 +1085,7 @@ describe("OSC 7501 program status", () => {
 			{ state: "blocked", app: "pancode", kind: "permission", message: "fix login" },
 			{ state: "working", app: "pancode", message: "fix login" },
 			{ state: "idle", app: "pancode", message: "fix login" },
+			{ state: "blocked", app: "pancode", kind: "permission", message: "fix login" },
 		]);
 
 		const muted: ProgramStatus[] = [];

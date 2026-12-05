@@ -102,7 +102,7 @@ export interface WorkspaceLaunchOptions {
 	/** That binary's version when it could be read; a running server must match it to be reused. */
 	herdrVersion: string | null;
 	/** True when this launch runs inside another herdr, so the host takes the nested prefix. */
-	nested: boolean;
+	nested?: boolean;
 	/** True when this launcher is attached over SSH, so a frozen SSH holder is detached for rejoin instead of spawning a second host. */
 	ssh?: boolean;
 	/** PanCode's output style, which decides the host's pane chrome. */
@@ -123,7 +123,7 @@ export interface WorkspaceLaunchOptions {
 	notice?: (line: string) => void;
 }
 
-export type WorkspaceLaunchResult =
+type WorkspaceLaunchResult =
 	/**
 	 * The terminal was handed to the workspace and has come back. `exitSummary`
 	 * is the summary the PanCode in the pane printed on a clean quit, for the
@@ -196,7 +196,7 @@ function resolveHost(
 	const layout = platform.hostLayout({ session: identity.session, env });
 	writeWorkspaceConfig(layout.configPath, {
 		shell: layout.shell,
-		nested: options.nested,
+		nested: options.nested ?? false,
 		outputStyle: options.outputStyle,
 	});
 	return {
@@ -460,15 +460,7 @@ function cleanupHostFiles(host: Host): void {
 			// Best-effort cleanup of disposable host files.
 		}
 	}
-	if (host.layout.cleanupArgs !== null) {
-		spawnSync(host.options.herdrPath, [...host.layout.herdrArgs, ...host.layout.cleanupArgs], {
-			cwd: host.cwd,
-			env: host.hostEnv,
-			stdio: "ignore",
-			timeout: 10_000,
-			windowsHide: true,
-		});
-	}
+	if (host.layout.cleanupArgs !== null) runHerdr(host, host.layout.cleanupArgs);
 }
 
 /**

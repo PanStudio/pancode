@@ -116,6 +116,19 @@ async function sessionCompletion(
 	}
 }
 
+export function headlessSafetySummary(stats: HeadlessMainAgentRunStats) {
+	return {
+		decisions: { ...stats.decisions },
+		blockedAttempts: [...stats.blockedAttempts],
+		...(stats.blockedAttemptsTruncated > 0 ? { blockedAttemptsTruncated: stats.blockedAttemptsTruncated } : {}),
+		...(stats.guardBlockedAttempts.length > 0 ? { guardBlockedAttempts: [...stats.guardBlockedAttempts] } : {}),
+		...(stats.permissionRequestedAttempts.length > 0
+			? { permissionRequestedAttempts: [...stats.permissionRequestedAttempts] }
+			: {}),
+		...(stats.judgeAllowedAttempts.length > 0 ? { judgeAllowedAttempts: [...stats.judgeAllowedAttempts] } : {}),
+	};
+}
+
 /** The ledger row a headless main-agent run opens with, from the route its loop resolved. */
 function mainAgentRow(
 	runId: string,
@@ -279,22 +292,7 @@ export async function recordHeadlessMainAgentRun(input: {
 		autonomy: snapshot.autonomy,
 		// Recorded on every main-agent run, flag or no flag, so a driver can apply its own no-op rule to a run that
 		// exited 0.
-		safety: {
-			decisions: { ...input.stats.decisions },
-			blockedAttempts: [...input.stats.blockedAttempts],
-			...(input.stats.blockedAttemptsTruncated > 0
-				? { blockedAttemptsTruncated: input.stats.blockedAttemptsTruncated }
-				: {}),
-			...(input.stats.guardBlockedAttempts.length > 0
-				? { guardBlockedAttempts: [...input.stats.guardBlockedAttempts] }
-				: {}),
-			...(input.stats.permissionRequestedAttempts.length > 0
-				? { permissionRequestedAttempts: [...input.stats.permissionRequestedAttempts] }
-				: {}),
-			...(input.stats.judgeAllowedAttempts.length > 0
-				? { judgeAllowedAttempts: [...input.stats.judgeAllowedAttempts] }
-				: {}),
-		},
+		safety: headlessSafetySummary(input.stats),
 		noop: headlessNoop(input.stats),
 		...(unclassified !== null ? { unclassifiedAfterLastCheck: unclassified } : {}),
 		...(input.costCap !== undefined ? { costCap: input.costCap } : {}),

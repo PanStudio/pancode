@@ -183,7 +183,7 @@ export function mcpWritePathOnReadTool(
 }
 
 /** The installed plugin that ships a plugin-scope declaration. */
-export interface McpServerPlugin {
+interface McpServerPlugin {
 	id: string;
 	/** Where the plugin is installed, which is not the declaration's own scope. */
 	scope: "user" | "project";
@@ -308,7 +308,7 @@ export interface McpConfigLoadResult {
 	enabledOverrides?: Array<{ id: string; enabled: boolean }>;
 }
 
-export interface McpConfigLoadOptions {
+interface McpConfigLoadOptions {
 	cwd: string;
 	/** Override for the user config directory; defaults to pancodeConfigDir(). */
 	configDir?: string;
@@ -1073,7 +1073,7 @@ function baseDeclaration<S extends McpServerScope>(
 	};
 }
 
-export interface McpConfigTextInput {
+interface McpConfigTextInput {
 	scope: McpServerScope;
 	/** The config file path, for diagnostics and declarations. */
 	path: string;

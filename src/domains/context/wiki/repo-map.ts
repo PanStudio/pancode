@@ -3,18 +3,18 @@
 import { isBuiltin } from "node:module";
 import type { Codewiki, CodewikiFile, CodewikiSymbol } from "../codewiki/schema.js";
 
-export interface MapArea {
+interface MapArea {
 	id: string;
 	path: string;
 	responsibility: string;
 	files: CodewikiFile[];
 }
-export interface MapRelationship {
+interface MapRelationship {
 	from: string;
 	to: string;
 	imports: Array<{ path: string; target: string }>;
 }
-export interface RepoMap {
+interface RepoMap {
 	title: string;
 	areas: MapArea[];
 	symbols: CodewikiSymbol[];
@@ -135,7 +135,7 @@ function escapeHtml(value: string): string {
 	);
 }
 
-export interface MapRenderOptions {
+interface MapRenderOptions {
 	sourceState: "clean" | "dirty" | "unknown";
 	repository?: { url: string; revision: string };
 }

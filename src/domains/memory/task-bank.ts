@@ -53,13 +53,13 @@ export interface TaskMemorySnapshot {
 	procedural: TaskMemoryEntry[];
 }
 
-export interface TaskMemoryBankOptions {
+interface TaskMemoryBankOptions {
 	knowledgeCap?: number;
 	proceduralCap?: number;
 	now?: () => Date;
 }
 
-export interface SaveTaskMemoryOptions {
+interface SaveTaskMemoryOptions {
 	/** Update an existing entry while preserving its identity. */
 	id?: string;
 	/** File the entry as a repository lesson. Knowledge only. */

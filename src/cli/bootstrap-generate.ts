@@ -46,7 +46,7 @@ import { SchedulingDomainModule } from "../domains/scheduling/module.js";
 import { SessionDomainModule } from "../domains/session/module.js";
 import { createTelemetryDomainModule } from "../domains/telemetry/module.js";
 import { retentionPruners } from "../entry/retention-pruners.js";
-import { armInternalDispatchDeadline } from "./internal-dispatch.js";
+import { armInternalDispatchDeadline, eventPayloadString } from "./internal-dispatch.js";
 import { createCliWorkerHooks } from "./worker-extension-hooks.js";
 
 const BOOTSTRAP_MAX_OUTPUT_BYTES = 256 * 1024;
@@ -67,14 +67,14 @@ const CONTEXT_BOOTSTRAP_AGENT_ID = "context-bootstrap";
  * `pancode context init` and the interactive `/context init` command.
  */
 
-export interface ModelBootstrapGenerateOptions {
+interface ModelBootstrapGenerateOptions {
 	dispatch?: DispatchContract;
 	route?: BootstrapRoute;
 	resolveRoute?: () => BootstrapRoute;
 	onFallback?: (err: Error, mode: BootstrapFallbackMode) => void;
 }
 
-export interface BootstrapRoute {
+interface BootstrapRoute {
 	connection: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
@@ -144,11 +144,6 @@ function assistantTextFromMessage(message: unknown): string {
 		})
 		.join("")
 		.trim();
-}
-
-function eventPayloadString(event: Record<string, unknown>, key: string): string | null {
-	const value = isRecord(event.payload) ? event.payload[key] : undefined;
-	return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 class BootstrapAttemptError extends Error {

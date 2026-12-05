@@ -4,13 +4,13 @@ import type { ImageContent } from "../../engine/types.js";
 import { applyExifOrientation } from "./exif-orientation.js";
 import { loadPhoton } from "./photon.js";
 
-export interface ImageResizeOptions {
+interface ImageResizeOptions {
 	maxWidth?: number;
 	maxHeight?: number;
 	maxBytes?: number;
 }
 
-export interface ResizedImage {
+interface ResizedImage {
 	data: string;
 	mimeType: string;
 	originalWidth: number;
@@ -92,18 +92,17 @@ export async function resizeImage(img: ImageContent, options?: ImageResizeOption
 		}
 
 		const loadedImage = image;
-		function findFittingEncoding(width: number, height: number, jpegQualities: number[]): EncodedCandidate | null {
+		function findFittingEncoding(
+			width: number,
+			height: number,
+			[firstQuality, ...lowerQualities]: readonly [number, ...number[]],
+		): EncodedCandidate | null {
 			const resized = loadedPhoton.resize(loadedImage, width, height, loadedPhoton.SamplingFilter.Lanczos3);
 
 			try {
 				const png = encodeCandidate(resized.get_bytes(), "image/png");
-				const [firstQuality, ...lowerQualities] = jpegQualities;
-				const primaryJpeg =
-					firstQuality === undefined ? undefined : encodeCandidate(resized.get_bytes_jpeg(firstQuality), "image/jpeg");
-				const primary =
-					primaryJpeg !== undefined && primaryJpeg.encodedSize < png.encodedSize
-						? [primaryJpeg, png]
-						: [png, ...(primaryJpeg === undefined ? [] : [primaryJpeg])];
+				const primaryJpeg = encodeCandidate(resized.get_bytes_jpeg(firstQuality), "image/jpeg");
+				const primary = primaryJpeg.encodedSize < png.encodedSize ? [primaryJpeg, png] : [png, primaryJpeg];
 				for (const candidate of primary) {
 					if (candidate.encodedSize < opts.maxBytes) return candidate;
 				}
@@ -117,7 +116,7 @@ export async function resizeImage(img: ImageContent, options?: ImageResizeOption
 			}
 		}
 
-		const qualitySteps = [80, 70, 55, 40];
+		const qualitySteps = [80, 70, 55, 40] as const;
 		let currentWidth = targetWidth;
 		let currentHeight = targetHeight;
 
@@ -137,12 +136,8 @@ export async function resizeImage(img: ImageContent, options?: ImageResizeOption
 
 			if (currentWidth === 1 && currentHeight === 1) break;
 
-			const nextWidth = currentWidth === 1 ? 1 : Math.max(1, Math.floor(currentWidth * 0.75));
-			const nextHeight = currentHeight === 1 ? 1 : Math.max(1, Math.floor(currentHeight * 0.75));
-			if (nextWidth === currentWidth && nextHeight === currentHeight) break;
-
-			currentWidth = nextWidth;
-			currentHeight = nextHeight;
+			currentWidth = currentWidth === 1 ? 1 : Math.max(1, Math.floor(currentWidth * 0.75));
+			currentHeight = currentHeight === 1 ? 1 : Math.max(1, Math.floor(currentHeight * 0.75));
 		}
 
 		return null;

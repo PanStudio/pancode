@@ -24,7 +24,7 @@ import { renderHerdrThemeBlock } from "../yazi/theme.js";
 import { pancodeHostSessionOf } from "./exit-marker.js";
 import { type MuxHostPlatform, muxHostPlatform, type PaneShellSettings } from "./platform.js";
 
-export interface WorkspaceConfigInput {
+interface WorkspaceConfigInput {
 	shell: PaneShellSettings;
 	/** True when the host runs inside another herdr, whose prefix keeps `ctrl+b`. */
 	nested: boolean;

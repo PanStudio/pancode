@@ -24,7 +24,7 @@ import { newRunId } from "./state.js";
 import type { DispatchRequestOrigin, RunEnvelope, RunResult } from "./types.js";
 
 /** What sealing a council synthesis reads from the dispatch bundle; createDispatchBundle passes its own. */
-export interface CouncilSynthesisScope {
+interface CouncilSynthesisScope {
 	context: DomainContext;
 	requireLedger: () => RunRegistry;
 	collectReproducibility: typeof collectReproducibilityMetadata;

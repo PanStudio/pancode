@@ -24,13 +24,13 @@ interface ProcessFollowState {
 	hostSeeded: boolean;
 }
 
-export interface ProcessFollowDeps {
+interface ProcessFollowDeps {
 	loadHostQuotaRecords: () => Promise<TelemetryRecord[] | undefined>;
 	onQuotaUpdated: () => void;
 	markDirty: (topics: Iterable<TelemetryTopic>) => void;
 }
 
-export interface ProcessFollower {
+interface ProcessFollower {
 	ensure(): void;
 	quotaValues(): Iterable<TelemetryRecord>;
 	journaledAccounts(): Map<string, AccountQuota>;
@@ -119,7 +119,7 @@ export function createProcessFollower(deps: ProcessFollowDeps): ProcessFollower 
 	};
 }
 
-export interface QuotaWindowNode {
+interface QuotaWindowNode {
 	journal: {
 		records: TelemetryRecord[];
 		windowScan?: { records: TelemetryRecord[]; scan: QuotaWindowScan };

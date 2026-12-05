@@ -16,7 +16,7 @@ import { sha256Hex } from "../../core/hash.js";
  */
 
 /** Strings at or under this many UTF-8 bytes cross verbatim; longer ones cross as digests. */
-export const GRANT_EFFECT_INLINE_STRING_BYTES = 2048;
+const GRANT_EFFECT_INLINE_STRING_BYTES = 2048;
 
 export interface GrantEffectDescriptor {
 	tool: string;

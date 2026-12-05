@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { GLYPH } from "../../src/core/glyphs.js";
 import type { CallEconomics } from "../../src/core/telemetry/economy.js";
 import { callEconomicsOf } from "../../src/core/telemetry/economy.js";
 import { foldDuplicateAccounts, footerQuotaSegment, primaryWindow } from "../../src/domains/quota/presentation.js";
@@ -19,13 +20,12 @@ import {
 	linkedQuotaAccounts,
 	quotaMeter,
 	quotaResetLabel,
-	quotaWaitWords,
 	renderQuotaAccounts,
 	renderWorkerUsage,
 	routeWeeklyQuota,
 	workerQuotaLabel,
 } from "../../src/interactive/quota-view.js";
-import { economyEvidence, economyReceipt, receiptLine } from "../../src/interactive/usage-words.js";
+import { economyEvidence, economyReceipt } from "../../src/interactive/usage-words.js";
 import { runUsageOf } from "../harness/telemetry-view.js";
 
 const now = Date.parse("2026-09-21T14:00:00Z");
@@ -309,7 +309,7 @@ test("the receipt leads with the binding window, keeps sub-cent digits and leave
 	const binding = bindingQuotaWindow(linkedQuotaAccounts(quotaRows([account]), { runtimeIds: ["anthropic-max"] }));
 	ok(binding);
 	const receipt = economyReceipt(economy.total, bindingWindowPart(binding, now));
-	const line = receiptLine(receipt);
+	const line = receipt.map((part) => part.text).join(` ${GLYPH.sep} `);
 	match(
 		line,
 		/^Anthropic Max Opus models Weekly 96% used · resets in 1h 0m · included \(estimate\) for \d+ of \d+ calls · API equiv /,
@@ -328,11 +328,6 @@ test("the receipt leads with the binding window, keeps sub-cent digits and leave
 		"the fee appears once, in the evidence",
 	);
 	match(evidence.find(([label]) => label === "priced from")?.[1] ?? "", /google\/gemini-pro as of 2026-09-01/);
-	match(
-		quotaWaitWords(binding, now),
-		/^waiting for quota on Anthropic Max Opus models Weekly 96% used · resets in 1h 0m · read 1m00s ago$/,
-	);
-	match(quotaWaitWords(null, now), /window unknown/);
 
 	// A window whose percent or reset went unreported takes the neutral tone and never reads as a known percentage.
 	const unread = bindingWindowPart({ ...binding, pct: null, used: "unknown", resetsAt: null }, now);

@@ -2,10 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export { checkGraphEdit, writesWiden } from "./admission.js";
 export type { LedgerReader } from "./audience.js";
-export { visibleTo } from "./audience.js";
-export type { BoardEntry, BoardOptions } from "./board.js";
 export { answeredKey, boardContributions, LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "./board.js";
-export { memberCapabilities, SUBPROCESS_MEMBER_CAPABILITIES } from "./capabilities.js";
 export type { ContestBoard, ContestIsolation, CouncilBoard } from "./contests.js";
 export {
 	contestIsolationOf,
@@ -17,7 +14,6 @@ export {
 	openCouncilBoard,
 	openReviewBoard,
 } from "./contests.js";
-export type { PeerDelivery } from "./delivery.js";
 export { createPeerDelivery } from "./delivery.js";
 export type { SubmissionRecord } from "./derivation.js";
 export { classifySubmissions } from "./derivation.js";
@@ -68,7 +64,7 @@ export type { LedgerScan } from "./segment.js";
 export { agentivesRoot, ledgerDir } from "./segment.js";
 export type { LedgerSource } from "./store.js";
 export { AgentLedgerError, readAgentLedgerFiles } from "./store.js";
-export type { LedgerCursor, LedgerSnapshot, LedgerViewEntry, WorkerLedgerPage } from "./view.js";
+export type { LedgerCursor, LedgerViewEntry } from "./view.js";
 export { DELTA_PAGE_MAX_BYTES, deltas, snapshot, visibleEntries, workerPage } from "./view.js";
 export {
 	deleteLedger,

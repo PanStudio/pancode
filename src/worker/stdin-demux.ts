@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isRecord } from "../core/type-guards.js";
 import {
 	parseLedgerDeltaFrame,
 	parseWorkerHookResult,
@@ -62,11 +63,11 @@ interface WorkerStdinDemux {
 	/**
 	 * Resolve once the orchestrator's `admit` frame (`{"type":"admit","specDigest":"..."}`)
 	 * names `expectedDigest`. Rejects on a different or missing digest, on the
-	 * channel closing first, and after `timeoutMs`. Steers and permission
-	 * decisions that arrive while this waits stay buffered for their handlers.
+	 * channel closing first, and after `timeoutMs`. Steers, permission decisions,
+	 * and ledger deltas that arrive while this waits stay buffered for their handlers.
 	 */
 	awaitAdmission(expectedDigest: string, timeoutMs: number): Promise<void>;
-	/** Post-spec lines that were not valid steer or permission-decision messages. */
+	/** Post-spec lines that were malformed, unhandled, duplicate-admit, or oversized. */
 	droppedLineCount(): number;
 	/**
 	 * Register the handler for the control channel closing after the spec was
@@ -121,12 +122,14 @@ function parsePermissionHold(value: Record<string, unknown>): WorkerPermissionHo
 	return { requestId: value.requestId, holdMs: Number(holdMs) };
 }
 
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 function parseDecisionBinding(value: unknown): WorkerDecisionBinding | null {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
 	const record = value as Record<string, unknown>;
 	if (typeof record.attemptToken !== "string" || record.attemptToken.length === 0) return null;
 	if (!Number.isSafeInteger(record.attempt)) return null;
-	if (typeof record.argDigest !== "string" || !/^[0-9a-f]{64}$/.test(record.argDigest)) return null;
+	if (typeof record.argDigest !== "string" || !SHA256_HEX.test(record.argDigest)) return null;
 	if (record.issuer !== "main" && record.issuer !== "operator") return null;
 	return {
 		attemptToken: record.attemptToken,
@@ -180,6 +183,24 @@ export function createOrderedSteerHandler(
 	};
 }
 
+function createBufferedChannel<T>() {
+	let handler: ((value: T) => void) | null = null;
+	const pending: T[] = [];
+	return {
+		deliver(value: T): void {
+			if (handler) handler(value);
+			else pending.push(value);
+		},
+		on(next: (value: T) => void): void {
+			handler = next;
+			while (pending.length > 0) {
+				const item = pending.shift();
+				if (item !== undefined) next(item);
+			}
+		},
+	};
+}
+
 export function createWorkerStdinDemux(): WorkerStdinDemux {
 	let buffer = "";
 	let specResolve: ((spec: WorkerSpec) => void) | null = null;
@@ -188,14 +209,11 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 	let specError: Error | null = null;
 	let specReceived = false;
 	let closed = false;
-	let steerHandler: ((steer: WorkerSteerMessage) => void) | null = null;
-	const pendingSteers: WorkerSteerMessage[] = [];
-	let permissionHandler: ((decision: WorkerPermissionDecision) => void) | null = null;
-	const pendingPermissionDecisions: WorkerPermissionDecision[] = [];
-	let ledgerDeltaHandler: ((page: WorkerLedgerPage) => void) | null = null;
+	const steers = createBufferedChannel<WorkerSteerMessage>();
+	const permissionDecisions = createBufferedChannel<WorkerPermissionDecision>();
+	const ledgerDeltas = createBufferedChannel<WorkerLedgerPage>();
 	let hookResultHandler: ((result: WorkerHookResultFrame) => void) | null = null;
 	let holdHandler: ((hold: WorkerPermissionHold) => void) | null = null;
-	const pendingLedgerDeltas: WorkerLedgerPage[] = [];
 	let droppedLines = 0;
 	let channelCloseHandler: (() => void) | null = null;
 	let channelCloseDelivered = false;
@@ -246,30 +264,6 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 		specReject?.(err);
 	}
 
-	function deliverSteer(steer: WorkerSteerMessage): void {
-		if (steerHandler) {
-			steerHandler(steer);
-			return;
-		}
-		pendingSteers.push(steer);
-	}
-
-	function deliverPermissionDecision(entry: WorkerPermissionDecision): void {
-		if (permissionHandler) {
-			permissionHandler(entry);
-			return;
-		}
-		pendingPermissionDecisions.push(entry);
-	}
-
-	function deliverLedgerDelta(page: WorkerLedgerPage): void {
-		if (ledgerDeltaHandler) {
-			ledgerDeltaHandler(page);
-			return;
-		}
-		pendingLedgerDeltas.push(page);
-	}
-
 	function processPostSpecLine(line: string): void {
 		let value: unknown;
 		try {
@@ -278,52 +272,52 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			droppedLines += 1;
 			return;
 		}
+		if (!isRecord(value)) {
+			droppedLines += 1;
+			return;
+		}
 		if (
-			typeof value === "object" &&
-			value !== null &&
-			(value as { type?: unknown }).type === "steer" &&
-			typeof (value as { text?: unknown }).text === "string" &&
-			(value as { text: string }).text.trim().length > 0 &&
-			Number.isSafeInteger((value as { sequence?: unknown }).sequence) &&
-			Number((value as { sequence: number }).sequence) > 0
+			value.type === "steer" &&
+			typeof value.text === "string" &&
+			value.text.trim().length > 0 &&
+			Number.isSafeInteger(value.sequence) &&
+			Number(value.sequence) > 0
 		) {
-			deliverSteer({
-				text: (value as { text: string }).text,
-				sequence: (value as { sequence: number }).sequence,
+			steers.deliver({
+				text: value.text,
+				sequence: value.sequence as number,
 			});
 			return;
 		}
 		if (
-			typeof value === "object" &&
-			value !== null &&
-			(value as { type?: unknown }).type === "permission_decision" &&
-			typeof (value as { requestId?: unknown }).requestId === "string" &&
-			(value as { requestId: string }).requestId.length > 0 &&
-			((value as { decision?: unknown }).decision === "approve" || (value as { decision?: unknown }).decision === "deny")
+			value.type === "permission_decision" &&
+			typeof value.requestId === "string" &&
+			value.requestId.length > 0 &&
+			(value.decision === "approve" || value.decision === "deny")
 		) {
 			// A malformed binding is delivered as no binding, which a grant-bound
 			// park treats as a mismatch and denies.
-			const binding = parseDecisionBinding((value as { binding?: unknown }).binding);
-			const decision = (value as { decision: "approve" | "deny" }).decision;
-			const timedOut = decision === "deny" && (value as { cause?: unknown }).cause === "timeout";
-			deliverPermissionDecision({
-				requestId: (value as { requestId: string }).requestId,
+			const binding = parseDecisionBinding(value.binding);
+			const decision = value.decision;
+			const timedOut = decision === "deny" && value.cause === "timeout";
+			permissionDecisions.deliver({
+				requestId: value.requestId,
 				decision,
 				...(binding !== null ? { binding } : {}),
 				...(timedOut ? { cause: "timeout" as const } : {}),
 			});
 			return;
 		}
-		if (typeof value === "object" && value !== null && (value as { type?: unknown }).type === "ledger_delta") {
+		if (value.type === "ledger_delta") {
 			const page = parseLedgerDeltaFrame(value);
 			if (page === null) {
 				droppedLines += 1;
 				return;
 			}
-			deliverLedgerDelta(page);
+			ledgerDeltas.deliver(page);
 			return;
 		}
-		if (typeof value === "object" && value !== null && (value as { type?: unknown }).type === "hook_result") {
+		if (value.type === "hook_result") {
 			const result = parseWorkerHookResult(value);
 			if (result === null || hookResultHandler === null) {
 				droppedLines += 1;
@@ -332,8 +326,8 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			hookResultHandler(result);
 			return;
 		}
-		if (typeof value === "object" && value !== null && (value as { type?: unknown }).type === "permission_hold") {
-			const hold = parsePermissionHold(value as Record<string, unknown>);
+		if (value.type === "permission_hold") {
+			const hold = parsePermissionHold(value);
 			if (hold === null || holdHandler === null) {
 				droppedLines += 1;
 				return;
@@ -341,14 +335,14 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			holdHandler(hold);
 			return;
 		}
-		if (typeof value === "object" && value !== null && (value as { type?: unknown }).type === "admit") {
+		if (value.type === "admit") {
 			// Only the first verdict counts; a repeat cannot revoke or re-grant it.
 			if (admittedDigest !== undefined) {
 				droppedLines += 1;
 				return;
 			}
-			const digest = (value as { specDigest?: unknown }).specDigest;
-			admittedDigest = typeof digest === "string" && /^[0-9a-f]{64}$/.test(digest) ? digest : null;
+			const digest = value.specDigest;
+			admittedDigest = typeof digest === "string" && SHA256_HEX.test(digest) ? digest : null;
 			if (admission !== null) finishAdmission(admissionVerdict(admission.expected));
 			return;
 		}
@@ -437,39 +431,20 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 		readSpec(): Promise<WorkerSpec> {
 			if (specValue) return Promise.resolve(specValue);
 			if (specError) return Promise.reject(specError);
-			if (closed && !specReceived) return Promise.reject(new Error("worker stdin closed before spec received"));
 			return new Promise((resolve, reject) => {
 				specResolve = resolve;
 				specReject = reject;
 			});
 		},
-		onSteer(handler: (steer: WorkerSteerMessage) => void): void {
-			steerHandler = handler;
-			while (pendingSteers.length > 0) {
-				const steer = pendingSteers.shift();
-				if (steer !== undefined) handler(steer);
-			}
-		},
-		onPermissionDecision(handler: (decision: WorkerPermissionDecision) => void): void {
-			permissionHandler = handler;
-			while (pendingPermissionDecisions.length > 0) {
-				const entry = pendingPermissionDecisions.shift();
-				if (entry !== undefined) handler(entry);
-			}
-		},
+		onSteer: steers.on,
+		onPermissionDecision: permissionDecisions.on,
 		onHookResult(handler: (result: WorkerHookResultFrame) => void): void {
 			hookResultHandler = handler;
 		},
 		onPermissionHold(handler: (hold: WorkerPermissionHold) => void): void {
 			holdHandler = handler;
 		},
-		onLedgerDelta(handler: (page: WorkerLedgerPage) => void): void {
-			ledgerDeltaHandler = handler;
-			while (pendingLedgerDeltas.length > 0) {
-				const page = pendingLedgerDeltas.shift();
-				if (page !== undefined) handler(page);
-			}
-		},
+		onLedgerDelta: ledgerDeltas.on,
 		awaitAdmission(expectedDigest: string, timeoutMs: number): Promise<void> {
 			if (admission !== null) return Promise.reject(new Error("admission is already being awaited"));
 			if (admittedDigest !== undefined) {

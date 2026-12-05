@@ -34,7 +34,7 @@ import type { WorkerMcpAttestation, WorkerMcpToolAttestation } from "../safety/w
  * the worker loads it only while the server still serves that manifest.
  */
 
-export interface WorkerMcpAdmissionInput {
+interface WorkerMcpAdmissionInput {
 	agentId: string;
 	/** The checkout the dispatch belongs to; a task worktree resolves to the checkout it was cut from. */
 	projectCwd: string;
@@ -198,7 +198,7 @@ export interface WorkerMcpNetworkWithheld {
 	reason: string;
 }
 
-export interface WorkerMcpWriteScope {
+interface WorkerMcpWriteScope {
 	/** Where the run writes: its write boundaries, else its tree root; empty for a read-only run. */
 	writeRoots: ReadonlyArray<string>;
 	/** The tree the worker starts project servers in: its task worktree, else its cwd. */

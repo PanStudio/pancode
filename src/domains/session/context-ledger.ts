@@ -38,12 +38,12 @@ export type ContextLedgerCategory =
 	| "streaming";
 
 /** A compiled-prompt segment with its estimated token cost. */
-export interface ContextLedgerSegment {
+interface ContextLedgerSegment {
 	id: string;
 	tokenEstimate: number;
 }
 
-export interface BuildContextLedgerInput {
+interface BuildContextLedgerInput {
 	provider: string | null;
 	model: string | null;
 	/** Reported model context window in tokens; 0 or null when unknown. */

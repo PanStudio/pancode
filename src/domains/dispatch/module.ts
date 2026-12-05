@@ -8,7 +8,7 @@ import { createDeferredDispatchContract } from "./deferred-contract.js";
 import { dispatchDrainAllowanceMs } from "./drain-allowance.js";
 import { DispatchManifest } from "./manifest.js";
 
-export interface DispatchDomainModuleMode {
+interface DispatchDomainModuleMode {
 	/**
 	 * Publish the deferred contract (deferred-contract.ts) over the boot state and load the engine on loadEngine(),
 	 * so binding an ACP session never waits on it. The caller holds the requests that follow on loadEngine().
@@ -16,7 +16,7 @@ export interface DispatchDomainModuleMode {
 	deferEngine?: boolean;
 }
 
-export interface DispatchDomainModule extends DomainModule<"dispatch"> {
+interface DispatchDomainModule extends DomainModule<"dispatch"> {
 	/** Loads and starts a deferred engine once and settles when it answers, rejecting with its load failure. */
 	loadEngine(): Promise<void>;
 }

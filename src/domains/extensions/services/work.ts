@@ -22,7 +22,7 @@ import { createExtensionRunService, type ExtensionRunService } from "./runs.js";
 import { createExtensionCheckReceipts, createExtensionVerifyService } from "./verify.js";
 import { createExtensionWorktreeService, type ExtensionWorktreeService } from "./worktrees.js";
 
-export interface ExtensionWorkBinding {
+interface ExtensionWorkBinding {
 	extensionId: string;
 	/** The session's workspace, a real path. */
 	workspace: string;
@@ -46,7 +46,7 @@ export interface ExtensionWorkOptions {
 	};
 }
 
-export interface ExtensionWork {
+interface ExtensionWork {
 	host: ExtensionWorkHost;
 	/** End every run, then remove every worktree nobody kept. */
 	dispose(): Promise<void>;

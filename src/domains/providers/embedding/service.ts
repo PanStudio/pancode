@@ -14,7 +14,7 @@ import { embedOpenAIInputs } from "./transport.js";
 import type { EmbeddingInput, EmbeddingRequest, EmbeddingService } from "./types.js";
 import { EMBEDDING_AUDIO_MIME_TYPES, EMBEDDING_IMAGE_MIME_TYPES, EmbeddingError } from "./types.js";
 
-export interface EmbeddingRoute {
+interface EmbeddingRoute {
 	connection: ConnectionDescriptor;
 	model: string;
 	/** Explicit qualified modalities; text is required. Video is intentionally unsupported. */

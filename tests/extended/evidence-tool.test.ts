@@ -8,7 +8,7 @@ import { telemetryJournalPath, telemetryRunDirectory } from "../../src/core/tele
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { materializePendingGateDecision, stagePendingGateDecision } from "../../src/domains/dispatch/gate-decisions.js";
 import type { RunResultDraft } from "../../src/domains/dispatch/types.js";
-import { evidenceDetailSnapshot, evidenceInspectRecord } from "../../src/domains/evidence/detail.js";
+import { evidenceInspectRecord } from "../../src/domains/evidence/detail.js";
 import {
 	formatTrustSummary,
 	formatTrustSummaryLine,
@@ -139,14 +139,20 @@ describe("evidence tool", () => {
 		deepStrictEqual(inspected.unclassifiedAfterLastCheck, { count: 2, commands: ["node codemod.mjs", "./gen.sh"] });
 		ok(inspected.assessedAt !== null);
 		deepStrictEqual(inspected.verdicts, []);
-		const detail = await evidenceDetailSnapshot("fixture");
-		strictEqual(detail.assessed, true);
-		strictEqual(detail.integrity, "verified");
+		const { trustSummary, evidence: record, ...detail } = await evidenceInspectRecord("fixture", () => 0);
+		deepStrictEqual(detail, {
+			version: 1,
+			generatedAt: "1970-01-01T00:00:00.000Z",
+			runId: "fixture",
+			assessed: true,
+			integrity: "verified",
+			verdict: "compromised",
+			axes: Object.fromEntries(TRUST_STATUS_AXES.map((axis) => [axis, run.trust[axis].state])),
+			quality: { verdict: "unmeasured", failedValidationCount: 0 },
+		});
 		deepStrictEqual(Object.keys(detail.axes), [...TRUST_STATUS_AXES]);
 		ok(inspected.findings.some((finding) => finding.tag === "proxy-validation"));
 		// bt-20 P-A: `evidence inspect --json` keeps the snapshot fields and adds the record the text form prints.
-		const { trustSummary, evidence: record, ...snapshot } = await evidenceInspectRecord("fixture", () => 0);
-		deepStrictEqual(snapshot, await evidenceDetailSnapshot("fixture", () => 0));
 		deepStrictEqual(JSON.parse(JSON.stringify(record)), inspected);
 		strictEqual(trustSummary, formatTrustSummary(run.trust));
 	});
@@ -203,7 +209,7 @@ describe("evidence tool", () => {
 			failedValidations: ["unit tests before implementation"],
 			baselines: [{ name: "red baseline", passed: false }],
 		});
-		deepStrictEqual((await evidenceDetailSnapshot("fixture")).quality, { verdict: "fail", failedValidationCount: 1 });
+		deepStrictEqual((await evidenceInspectRecord("fixture")).quality, { verdict: "fail", failedValidationCount: 1 });
 	});
 
 	it("reports agent-managed delegation from a verified run", async () => {
@@ -408,7 +414,7 @@ describe("evidence tool", () => {
 		strictEqual(inspected.unclassifiedAfterLastCheck, undefined);
 		strictEqual(inspected.totals, null);
 		strictEqual(inspected.assessedAt, null);
-		strictEqual((await evidenceDetailSnapshot("fixture")).verdict, "compromised");
+		strictEqual((await evidenceInspectRecord("fixture")).verdict, "compromised");
 		ok(inspected.findings.some((finding) => finding.tag === "run-seal"));
 	});
 

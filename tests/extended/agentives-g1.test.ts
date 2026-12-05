@@ -21,7 +21,6 @@ import {
 	heldLedger,
 	hostLedger,
 	joinSeat,
-	memberCapabilities,
 	openContestBoard,
 	openCouncilBoard,
 	openPeerCollective,
@@ -702,12 +701,14 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 			const seat1 = await seat(1);
 			const seat2 = await seat(2);
 			assert.ok(seat1 && seat2);
-			const caps = memberCapabilities({
-				runtime: { id: "native", kind: "http" },
-				bridgesLedger: true,
+			const caps = {
+				hostFacts: true,
+				readBoard: true,
+				propose: true,
 				peerData: true,
-				steers: true,
-			});
+				directive: true,
+				abort: true,
+			};
 			for (const [slot, candidate] of [
 				[1, seat1],
 				[2, seat2],

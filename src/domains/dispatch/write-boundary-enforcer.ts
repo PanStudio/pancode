@@ -34,7 +34,7 @@ import {
 	writeWriteBoundaryVerdict,
 } from "./write-boundary.js";
 
-export interface WriteBoundaryEnforcerInput {
+interface WriteBoundaryEnforcerInput {
 	/** Absolute workspace root every declared path is relative to. */
 	root: string;
 	/** Run root id; verdicts are recorded under it beside the run ledger. */
@@ -54,7 +54,7 @@ export interface WriteBoundaryEnforcerInput {
 	onVerdict?(verdict: WriteBoundaryVerdict, path: string): void;
 }
 
-export interface WriteBoundaryEnforcer {
+interface WriteBoundaryEnforcer {
 	begin(window: string, stepIds: ReadonlyArray<string>): void;
 	verify(window: string, stepIds: ReadonlyArray<string>): Promise<ExecutionWriteBoundaryOutcome>;
 }

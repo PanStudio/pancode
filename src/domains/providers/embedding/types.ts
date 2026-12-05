@@ -50,7 +50,7 @@ export interface EmbeddingResponse {
 export interface EmbeddingService {
 	embed(request: EmbeddingRequest): Promise<EmbeddingResponse>;
 }
-export type EmbeddingErrorCode =
+type EmbeddingErrorCode =
 	| "invalid-input"
 	| "unsupported"
 	| "profile-mismatch"

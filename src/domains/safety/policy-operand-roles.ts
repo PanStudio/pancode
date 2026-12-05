@@ -375,14 +375,16 @@ interface SearchSyntax {
 	/** Long options that take a value (also as an unambiguous prefix). */
 	valueLong: ReadonlyArray<string>;
 	/** Options whose value is the pattern. */
-	patternShort: string;
-	patternLong: ReadonlyArray<string>;
+	patternShort?: string;
+	patternLong?: ReadonlyArray<string>;
 	/** Options whose value is a file of patterns: an explicit pattern, the file itself still read. */
-	patternFileShort: string;
-	patternFileLong: ReadonlyArray<string>;
+	patternFileShort?: string;
+	patternFileLong?: ReadonlyArray<string>;
+	/** Exact multi-letter single-dash flags that consume the next word (e.g. `zip -tt`, `-ws`). */
+	pairFlags?: ReadonlySet<string>;
 }
 
-const GREP_SEARCH_SYNTAX: SearchSyntax = {
+export const GREP_SEARCH_SYNTAX: SearchSyntax = {
 	valueLetters: "efmABCdD",
 	valueLong: [
 		"--regexp",
@@ -406,7 +408,7 @@ const GREP_SEARCH_SYNTAX: SearchSyntax = {
 	patternFileLong: ["--file"],
 };
 
-const RG_SEARCH_SYNTAX: SearchSyntax = {
+export const RG_SEARCH_SYNTAX: SearchSyntax = {
 	valueLetters: "efABCmgtTjMrE",
 	valueLong: [
 		"--regexp",
@@ -488,10 +490,16 @@ interface ParsedSearch {
 	values: Array<{ option: string; value: string; token: ShellToken; attached: boolean }>;
 	explicitPattern: boolean;
 	flags: string[];
+	/** Ordered decoded option entries (`-r`, `--follow`, `-d` with its value), with short clusters split before values. */
+	decoded: Array<{ option: string; arg: string; value?: string }>;
 }
 
-function parseSearchArgs(args: ReadonlyArray<ShellToken>, syntax: SearchSyntax): ParsedSearch {
-	const parsed: ParsedSearch = { positionals: [], values: [], explicitPattern: false, flags: [] };
+export function parseSearchArgs(
+	args: ReadonlyArray<ShellToken>,
+	syntax: SearchSyntax,
+	abbreviateLong = false,
+): ParsedSearch {
+	const parsed: ParsedSearch = { positionals: [], values: [], explicitPattern: false, flags: [], decoded: [] };
 	let optionsEnded = false;
 	for (let index = 0; index < args.length; index += 1) {
 		const token = args[index];
@@ -506,40 +514,50 @@ function parseSearchArgs(args: ReadonlyArray<ShellToken>, syntax: SearchSyntax):
 			continue;
 		}
 		parsed.flags.push(arg);
+		if (syntax.pairFlags?.has(arg) === true) {
+			const next = args[++index];
+			parsed.decoded.push({ option: arg, arg, ...(next !== undefined ? { value: next.value } : {}) });
+			continue;
+		}
 		if (arg.startsWith("--")) {
 			const eq = arg.indexOf("=");
 			const option = syntax.valueLong.find((candidate) =>
-				eq === -1 ? arg === candidate : arg.slice(0, eq) === candidate,
+				abbreviateLong ? abbreviatesLongOption(arg, candidate) : (eq === -1 ? arg : arg.slice(0, eq)) === candidate,
 			);
-			if (option === undefined) continue;
-			if (syntax.patternLong.includes(option) || syntax.patternFileLong.includes(option)) parsed.explicitPattern = true;
-			if (eq !== -1) parsed.values.push({ option, value: arg.slice(eq + 1), token, attached: true });
-			else {
-				const next = args[index + 1];
-				index += 1;
-				if (next !== undefined) parsed.values.push({ option, value: next.value, token: next, attached: false });
+			if (option === undefined) {
+				parsed.decoded.push({ option: eq === -1 ? arg : arg.slice(0, eq), arg });
+				continue;
 			}
+			if (syntax.patternLong?.includes(option) || syntax.patternFileLong?.includes(option)) parsed.explicitPattern = true;
+			const next = eq === -1 ? args[++index] : token;
+			const value = eq !== -1 ? arg.slice(eq + 1) : next?.value;
+			if (next !== undefined && value !== undefined)
+				parsed.values.push({ option, value, token: next, attached: eq !== -1 });
+			parsed.decoded.push({ option, arg, ...(value !== undefined ? { value } : {}) });
 			continue;
 		}
 		for (let offset = 1; offset < arg.length; offset += 1) {
 			const letter = arg[offset] ?? "";
-			if (!syntax.valueLetters.includes(letter)) continue;
-			if (syntax.patternShort.includes(letter) || syntax.patternFileShort.includes(letter)) parsed.explicitPattern = true;
-			const attached = arg.slice(offset + 1);
 			const option = `-${letter}`;
-			if (attached.length > 0) parsed.values.push({ option, value: attached, token, attached: true });
-			else {
-				const next = args[index + 1];
-				index += 1;
-				if (next !== undefined) parsed.values.push({ option, value: next.value, token: next, attached: false });
+			if (!syntax.valueLetters.includes(letter)) {
+				parsed.decoded.push({ option, arg });
+				continue;
 			}
+			if (syntax.patternShort?.includes(letter) || syntax.patternFileShort?.includes(letter))
+				parsed.explicitPattern = true;
+			const attached = arg.slice(offset + 1);
+			const next = attached.length > 0 ? token : args[++index];
+			const value = attached.length > 0 ? attached : next?.value;
+			if (next !== undefined && value !== undefined)
+				parsed.values.push({ option, value, token: next, attached: attached.length > 0 });
+			parsed.decoded.push({ option, arg, ...(value !== undefined ? { value } : {}) });
 			break;
 		}
 	}
 	return parsed;
 }
 
-const GREP_SEARCH_NAMES: ReadonlySet<string> = new Set(["grep", "egrep", "fgrep", "zgrep"]);
+export const GREP_SEARCH_NAMES: ReadonlySet<string> = new Set(["grep", "egrep", "fgrep", "zgrep"]);
 
 /** Options whose value only narrows what a search reads: it names no file to read. */
 const EXCLUSION_OPTIONS: ReadonlySet<string> = new Set([
@@ -594,13 +612,13 @@ function searchOperandRoles(
 	// The pattern (and an -e value) is a regular expression, never opened.
 	for (const entry of parsed.values) {
 		if (entry.attached) {
-			if (entry.option === `-${syntax.patternShort}` || syntax.patternLong.includes(entry.option))
+			if (entry.option === `-${syntax.patternShort ?? ""}` || syntax.patternLong?.includes(entry.option))
 				skipped.add(entry.token);
 			continue;
 		}
 		if (
-			(syntax.patternShort.length > 0 && entry.option === `-${syntax.patternShort}`) ||
-			syntax.patternLong.includes(entry.option) ||
+			((syntax.patternShort?.length ?? 0) > 0 && entry.option === `-${syntax.patternShort}`) ||
+			syntax.patternLong?.includes(entry.option) ||
 			EXCLUSION_OPTIONS.has(entry.option)
 		)
 			skipped.add(entry.token);

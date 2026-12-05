@@ -12,7 +12,7 @@ export type LeaderTarget =
 	| { key: string; id?: undefined; label: string; disabledReason?: string; run: () => void };
 export type LeaderKeyState = { status: "idle" } | { status: "pending"; selected: number; notice?: string };
 const IDLE_LEADER_STATE: LeaderKeyState = { status: "idle" };
-export interface LeaderKeyRouteDeps {
+interface LeaderKeyRouteDeps {
 	matchesLeader(data: string): boolean;
 	leaderTargets: ReadonlyArray<LeaderTarget>;
 	dispatchAction(id: Keybinding): boolean;
@@ -20,7 +20,7 @@ export interface LeaderKeyRouteDeps {
 	/** Rows the menu shows, so PgUp and PgDn move by what is on screen. */
 	pageSize?: number;
 }
-export interface LeaderKeyRouteResult {
+interface LeaderKeyRouteResult {
 	state: LeaderKeyState;
 	consumed: boolean;
 }

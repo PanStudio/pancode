@@ -9,7 +9,7 @@
 import { parseJsonObjectPayload, parseVerifierPayload } from "../../core/json-payload.js";
 
 /** The fields of a sealed result the readers below need: a receipt's, or a settled record's with its result object. */
-export interface SealedResultFields {
+interface SealedResultFields {
 	exitCode: number | null;
 	output?: {
 		state: string;

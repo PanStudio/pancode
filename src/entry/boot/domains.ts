@@ -50,7 +50,7 @@ import { retentionPruners } from "../retention-pruners.js";
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
  * the later writes, and a name built later is read only once it exists.
  */
-export interface BootDomainsCells {
+interface BootDomainsCells {
 	readonly askUserBridge: AskUserHandler;
 	readonly effectiveSettingsForDispatch: (() => Readonly<PancodeSettings>) | null;
 	readonly flowRestrictionsForDispatch: (() => FlowRestrictionSet | null) | null;
@@ -58,7 +58,6 @@ export interface BootDomainsCells {
 	readonly protectedArtifactStateForDispatch: (() => ProtectedArtifactState) | null;
 	readonly registryState: {
 		askUserHandler: AskUserHandler | null;
-		reportReviewOpener: ((draftId: string) => void) | null;
 	};
 	readonly safety: SafetyContract | undefined;
 	readonly sessionOriginForDispatch:
@@ -73,7 +72,7 @@ export interface BootDomainsCells {
 }
 
 /** What loadBootDomains reads from the names bootOrchestrator built before it. */
-export interface BootDomainsInput {
+interface BootDomainsInput {
 	bootPhaseBoundary: (() => Promise<void>) | undefined;
 	bootStderr: (text: string) => void;
 	BUILTIN_SLASH_COMMANDS: typeof BUILTIN_SLASH_COMMANDS;

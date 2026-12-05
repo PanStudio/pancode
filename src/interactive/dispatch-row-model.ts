@@ -34,12 +34,12 @@ export interface DispatchRetryPresentation {
 	reason: string;
 }
 
-export interface DispatchSteerAcknowledgement {
+interface DispatchSteerAcknowledgement {
 	receivedAtMs: number;
 	chars: number;
 }
 
-export interface DispatchWriteRecordDowngrade {
+interface DispatchWriteRecordDowngrade {
 	reason: "opaque_tool_ran";
 	tool: string;
 	toolCallId: string;
@@ -255,7 +255,7 @@ export function agentDisplayLabel(row: Pick<DispatchBoardRow, "agentId" | "agent
 	return row.agentId;
 }
 
-export interface AgentAudiencePresentation {
+interface AgentAudiencePresentation {
 	glyph: string;
 	token: PancodeToken;
 }
@@ -272,7 +272,7 @@ function agentAudiencePresentation(row: Pick<DispatchBoardRow, "agentAudience">)
 	return null;
 }
 
-export interface DispatchOriginPresentation {
+interface DispatchOriginPresentation {
 	glyph: string;
 	token: PancodeToken;
 }

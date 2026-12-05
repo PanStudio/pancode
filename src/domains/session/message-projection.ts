@@ -59,7 +59,7 @@ export function toolResultValue(record: Record<string, unknown>): unknown {
 	return record.result ?? record.output ?? record.out ?? record.content;
 }
 
-export interface MessageProjection {
+interface MessageProjection {
 	/** What the message contributed to the conversation, without private reasoning. */
 	readonly material: Record<string, unknown>;
 	/** Exact operator text of a user message, or null for any other role. */

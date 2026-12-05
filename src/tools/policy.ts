@@ -19,15 +19,7 @@ import type { ToolSpec } from "./tool-spec.js";
  * differently from what the policy engine assumes.
  */
 
-export type ToolPlane =
-	| "observe"
-	| "mutate"
-	| "execute"
-	| "orchestrate"
-	| "retrieve"
-	| "interact"
-	| "artifact"
-	| "gateway";
+type ToolPlane = "observe" | "mutate" | "execute" | "orchestrate" | "retrieve" | "interact" | "artifact" | "gateway";
 
 interface PlaneExpectation {
 	plane: ToolPlane;
@@ -224,7 +216,7 @@ const NETWORK_BOUND_TOOLS = new Set<ToolName>([ToolNames.WebRead, ToolNames.WebF
 /** Registered only where a bash resolves (core/bash-shell.ts). */
 const SHELL_BOUND_TOOLS = new Set<ToolName>([ToolNames.Bash]);
 
-export interface BuiltinToolPolicyOptions {
+interface BuiltinToolPolicyOptions {
 	includeSessionTools?: boolean;
 	includeDispatchTools?: boolean;
 	includeInteractiveTools?: boolean;

@@ -47,7 +47,7 @@ export function resumedSessionRoute(
 }
 
 /** What restoring a resumed session's route reads and writes; the composition root supplies each. */
-export interface ResumedRouteRestorePorts {
+interface ResumedRouteRestorePorts {
 	session: Pick<SessionContract, "current" | "readEntries" | "leafId" | "appendEntry"> | null;
 	/** The live effective settings, re-read after `applyPatch`. */
 	currentSettings(): Readonly<PancodeSettings>;

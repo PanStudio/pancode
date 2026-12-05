@@ -44,7 +44,7 @@ function describe(entry: PreservedTaskWorktree, now: number, root: string, inRam
 	);
 }
 
-export interface TaskWorktreeFindingOptions {
+interface TaskWorktreeFindingOptions {
 	now?: number;
 	/** `fleet.worktrees.root`; read from settings when absent. */
 	rootSetting?: string;

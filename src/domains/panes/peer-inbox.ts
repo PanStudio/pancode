@@ -57,7 +57,7 @@ const INBOX_ID = /^[0-9a-f]{32}$/u;
 const REQUEST_ID = /^[0-9a-f-]{36}$/u;
 const RECEIPT_POLL_MS = 100;
 
-export interface PeerInboxOwner {
+interface PeerInboxOwner {
 	version: 1;
 	paneId: string;
 	/** The pane host socket the receiver is bound to; a sender on another server is not its peer. */
@@ -67,7 +67,7 @@ export interface PeerInboxOwner {
 	birthToken: string | null;
 }
 
-export interface PeerPromptRequest {
+interface PeerPromptRequest {
 	version: 1;
 	id: string;
 	text: string;
@@ -240,7 +240,7 @@ function readPeerReceipt(dir: string, id: string): PeerReceipt | null {
 	return null;
 }
 
-export type PeerDelivery =
+type PeerDelivery =
 	/** The peer confirmed the prompt is on its turn path. */
 	| { status: "accepted"; via: "turn" | "queue"; requestId: string }
 	/** The peer answered no. */
@@ -254,7 +254,7 @@ export type PeerDelivery =
 	 */
 	| { status: "unconfirmed"; reason: string; requestId: string };
 
-export interface PeerDeliveryRequest {
+interface PeerDeliveryRequest {
 	stateDir: string;
 	/** The token the pane host recorded for the target pane. */
 	token: string | undefined;

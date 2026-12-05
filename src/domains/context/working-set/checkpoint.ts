@@ -72,7 +72,7 @@ export function checkpointPositions(entries: ReadonlyArray<SessionEntry>): numbe
 	return positions;
 }
 
-export interface RearmBandInput {
+interface RearmBandInput {
 	/** Projected working-set tokens now, priced like `tokensAfter` was. */
 	projectedTokens: number;
 	contextWindow: number;

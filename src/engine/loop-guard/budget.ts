@@ -16,7 +16,7 @@ import {
 	setBoundedEntry,
 } from "./shared.js";
 
-export type LoopGuardBudgetOptions = Pick<CreateLoopGuardRegistrationOptions, "bus" | "turnToolCallBudget">;
+type LoopGuardBudgetOptions = Pick<CreateLoopGuardRegistrationOptions, "bus" | "turnToolCallBudget">;
 
 export function createLoopGuardBudget(options: LoopGuardBudgetOptions) {
 	const callsByTurn = new Map<string, number>();

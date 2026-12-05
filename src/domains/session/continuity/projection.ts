@@ -135,7 +135,7 @@ export interface ProjectedContinuityNote {
 	authority: ContinuityAuthority;
 }
 
-export type ContinuityRecallProvenance = "inherited" | "inherited_prior";
+type ContinuityRecallProvenance = "inherited" | "inherited_prior";
 
 /**
  * One inherited note, published for recall and nothing else.

@@ -10,8 +10,8 @@ import {
 	type ToolCall,
 } from "@earendil-works/pi-ai";
 import { ToolNames } from "../core/tool-names.js";
+import { emitStreamCatchError } from "./assistant-prose-stream.js";
 import { explainToolArgumentsError } from "./tool-argument-refusal.js";
-import { zeroUsage } from "./types.js";
 
 /**
  * Turn a call to a tool that carries no attached schema into the gateway call
@@ -56,22 +56,7 @@ export function routeUnattachedToolCalls(
 			}
 			output.end(route(await source.result()));
 		} catch (cause) {
-			const reason = cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error";
-			const message: AssistantMessage = {
-				...(lastPartial ?? {
-					role: "assistant" as const,
-					content: [],
-					api: model.api,
-					provider: model.provider,
-					model: model.id,
-					usage: zeroUsage(),
-					timestamp: Date.now(),
-				}),
-				stopReason: reason,
-				errorMessage: cause instanceof Error ? cause.message : String(cause),
-			};
-			output.push({ type: "error", reason, error: message });
-			output.end(message);
+			emitStreamCatchError(output, model, cause, lastPartial);
 		}
 	})();
 	return output;

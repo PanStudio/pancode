@@ -19,7 +19,7 @@ export type SourceProjectType =
 
 export type ProjectType = SourceProjectType | "polyglot" | "dotfiles" | "unknown";
 
-export interface ProjectTypeProfile {
+interface ProjectTypeProfile {
 	projectType: ProjectType;
 	sourceFiles: number;
 	languageCounts: Record<SourceProjectType, number>;

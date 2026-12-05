@@ -55,7 +55,6 @@ import { repoOwner, withSettledCalls } from "../../src/domains/telemetry/read-mo
 import { timeline } from "../../src/domains/telemetry/read-model-timeline.js";
 import { sessionOperatorMetrics, usageReport } from "../../src/domains/telemetry/read-model-usage.js";
 import { whyStopped } from "../../src/domains/telemetry/read-model-why-stopped.js";
-import { conformingAnonymous, shareEconomy } from "../../src/domains/telemetry/share-projection.js";
 import { createLiveTelemetryModel } from "../../src/domains/telemetry/telemetry-live.js";
 import { loadSessionTelemetrySource } from "../../src/domains/telemetry/telemetry-source.js";
 import {
@@ -1098,10 +1097,6 @@ test("economics fold once: unknown history survives, cuts reconcile, a run's agg
 	);
 	const own = economyReport(session);
 	deepStrictEqual([own.sources, own.total.energyKwh.estimated], [{ attempts: 2, runs: 0, gaps: 0 }, 0.25]);
-	const shared = JSON.stringify(shareEconomy(economy, conformingAnonymous));
-	for (const leak of ["team-plan", "idle-grant", "personal", "marginalCharge", "providerCharge", "fees", "cash"])
-		ok(!shared.includes(leak), leak);
-	ok(shared.includes("openai/gpt-6-luna"), "the API equivalent keeps the public row it was priced from");
 	// One attempt seen unsettled through one part and settled through another counts as its settlement. A plan-covered
 	// zero beside an unknown keeps its known part; electricity in two currencies is not summed, not unknown.
 	const covered = economics(0, 0.25);

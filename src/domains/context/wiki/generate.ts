@@ -21,6 +21,7 @@ import { ensureProjectIgnore } from "../../../core/project-root.js";
 import type { ContextActivityPayload } from "../../../core/telemetry/live-events.js";
 import type { DecisionLedgerEntry } from "../../session/entries.js";
 import { detectProjectType } from "../../session/workspace/project-type.js";
+import { indexedSourceFileCount } from "../bootstrap-project.js";
 import type { BootstrapProgressSink } from "../bootstrap-types.js";
 import { coordinateCodewikiWrite } from "../codewiki/coordinator.js";
 import type { Codewiki } from "../codewiki/schema.js";
@@ -54,7 +55,7 @@ import type { WikiGenerateMode } from "./prompts.js";
 import { captureWikiSourceContent, type WikiSourceContent, wikiSourcesMatch } from "./source-content.js";
 import { changedPathsSince } from "./staleness.js";
 
-export type { WikiDepth, WikiGenerateMode };
+export type { WikiGenerateMode };
 
 export interface WikiGenerateInput {
 	/** The current session board, already scoped to its active branch. */
@@ -125,10 +126,6 @@ type ProgressEvent = Omit<ContextActivityPayload, "kind" | "at" | "operation">;
 
 function progress(input: RunWikiGenerateInput, event: ProgressEvent): void {
 	input.onProgress?.(event);
-}
-
-function indexedSourceFileCount(codewiki: Codewiki): number {
-	return codewiki.files.filter((file) => file.lang !== "config").length;
 }
 
 async function loadOrBuildCodewiki(

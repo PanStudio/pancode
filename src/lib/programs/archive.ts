@@ -141,11 +141,7 @@ export function readTarGzEntries(buffer: Buffer): Map<string, ArchiveEntry> {
 			pendingLongName = tar.toString("utf8", dataStart, dataStart + size).replace(/\0+$/, "");
 			continue;
 		}
-		// PAX headers and directories carry no file content PanCode wants.
-		if (typeFlag === "x" || typeFlag === "g" || typeFlag === "5") {
-			pendingLongName = null;
-			continue;
-		}
+		// Regular files only; PAX headers, directories, and other non-file entries carry no file content PanCode wants.
 		if (typeFlag !== "0" && typeFlag !== "\0") {
 			pendingLongName = null;
 			continue;

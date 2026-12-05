@@ -148,7 +148,7 @@ function modelIdParts(id: string): { model: string; snapshot: string | null } {
  * variant (`gpt-4o-mini` is not `gpt-4o`) or another pinned snapshot (`gpt-4o-2024-05-13` is not
  * `gpt-4o-2024-08-06`) is another model.
  */
-export function sameServedModel(requested: string, reported: string): boolean {
+function sameServedModel(requested: string, reported: string): boolean {
 	const a = modelIdParts(requested);
 	const b = modelIdParts(reported);
 	if (a.model.length === 0 || b.model.length === 0) return true;

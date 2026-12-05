@@ -61,7 +61,7 @@ export type DecisionFlowCheck = (request: {
 	readonly inherited?: unknown;
 }) => { readonly allowed: true } | { readonly allowed: false; readonly reason: string };
 
-export interface RunnerDeps {
+interface RunnerDeps {
 	/** The session current now, read once when an ask starts, so a late answer names the session that asked. */
 	currentSession?: () => string | null;
 	flowCheck?: DecisionFlowCheck;
@@ -69,7 +69,7 @@ export interface RunnerDeps {
 	slotsFull?: (destination: EngineDestination) => boolean;
 }
 
-export interface Runner {
+interface Runner {
 	ask<O, V>(
 		routes: ReadonlyArray<RunnerRoute>,
 		point: DecisionPoint<O, V>,

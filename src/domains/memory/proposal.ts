@@ -36,7 +36,7 @@ const TAG_PRIORITY = [
  * What the run ledger says of the run it proposes from: its task and workspace. They scope and word the lesson only;
  * every claim the lesson makes comes from the run's sealed evidence (#434).
  */
-export interface EvidenceRunContext {
+interface EvidenceRunContext {
 	task: string | null;
 	cwd: string | null;
 }

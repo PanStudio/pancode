@@ -28,12 +28,9 @@ import type { GrantRecord } from "./grant-broker.js";
  * - Operator-authority asks, hard blocks, and effects the parent cannot
  *   evaluate are never main-grantable.
  */
-export type MainGrantVerdict =
-	| { kind: "grant" }
-	| { kind: "ask-operator"; reason: string }
-	| { kind: "deny"; reason: string };
+type MainGrantVerdict = { kind: "grant" } | { kind: "ask-operator"; reason: string } | { kind: "deny"; reason: string };
 
-export interface MainGrantInput {
+interface MainGrantInput {
 	record: GrantRecord;
 	/** The level admission runs at, where contained yolo reads as default; it decides. */
 	autonomy: AutonomyLevel;
@@ -165,13 +162,13 @@ export function judgeWithheldCause(input: Parameters<typeof effectiveWorkerPermi
 	return null;
 }
 
-export type JudgedGrantVerdict =
+type JudgedGrantVerdict =
 	| { kind: "grant"; reason: string }
 	| { kind: "deny"; reason: string }
 	/** Git hooks changed since the operator's baseline: only the operator answers, and an allow accepts `drift`. */
 	| { kind: "ask-operator"; reason: string; drift: GitHookDriftReport };
 
-export interface JudgedGrantInput {
+interface JudgedGrantInput {
 	record: GrantRecord;
 	/** The main session's live autonomy when the ask arrives. */
 	autonomy: AutonomyLevel;

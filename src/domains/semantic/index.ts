@@ -12,13 +12,7 @@ export {
 	searchSemantic,
 	statusSemantic,
 } from "./app.js";
-export type {
-	ExtractionResult,
-	InboxRegistration,
-	SampledMediaPiece,
-} from "./ingestion.js";
 export {
-	eligibleSemanticMemory,
 	extractInbox,
 	extractProjectSources,
 	extractRecording,
@@ -33,7 +27,6 @@ export type {
 	SemanticEmbed,
 	SemanticFilters,
 	SemanticHit,
-	SemanticInput,
 	SemanticProfile,
 	SemanticRecord,
 	SemanticSearchResult,
