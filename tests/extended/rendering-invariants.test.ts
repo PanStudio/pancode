@@ -2894,6 +2894,15 @@ describe("transcript block grammar", () => {
 				"Safety",
 			],
 			[
+				{
+					level: "warn" as const,
+					text:
+						"Worker scout asks to run bash, which runs a shell command: autonomy default asks. Approve once, or Esc denies this call. /view dispatch:run-9",
+					source: "fleet" as const,
+				},
+				"Fleet",
+			],
+			[
 				middlewareHookFailedSessionNotice(
 					{ kind: "hook_failed", registrationId: "guard", hook: "turn_end", message: "boom" },
 					new Set(),

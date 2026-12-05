@@ -608,14 +608,7 @@ export class ListOverlayView implements Component {
 				this.onChange();
 				return;
 			}
-			if (matchesKey(data, "enter") || data === "\n") {
-				if (this.options.explicitSearch) {
-					this.isFilterFocused = false;
-					this.onChange();
-					return;
-				}
-			}
-			if (this.handleCommonSelectionKey(data, filtered)) return;
+			if (this.handleCommonSelectionKey(data, filtered, true)) return;
 
 			this.inputEpoch += 1;
 			this.input.handleInput(data);
@@ -644,23 +637,33 @@ export class ListOverlayView implements Component {
 				this.onChange();
 				return;
 			}
-			if (this.handleCommonSelectionKey(data, filtered)) return;
+			if (this.handleCommonSelectionKey(data, filtered, false)) return;
 
 			if (this.runAction(data, filtered)) return;
 
-			if (
-				this.options.filterable &&
-				!this.options.explicitSearch &&
-				(matchesKey(data, "backspace") || (data.length === 1 && !matchesKey(data, "space")))
-			) {
+			if (this.options.filterable && !this.options.explicitSearch && matchesKey(data, "backspace")) {
+				this.focusFilterAndInput(data);
+				return;
+			}
+
+			if (this.options.filterable && !this.options.explicitSearch && data.length === 1 && !matchesKey(data, "space")) {
 				this.focusFilterAndInput(data);
 				return;
 			}
 		}
 	}
 
-	private handleCommonSelectionKey(data: string, filtered: ReadonlyArray<ListOverlayItem>): boolean {
+	private handleCommonSelectionKey(
+		data: string,
+		filtered: ReadonlyArray<ListOverlayItem>,
+		fromFilter: boolean,
+	): boolean {
 		if (matchesKey(data, "enter") || data === "\n") {
+			if (fromFilter && this.options.explicitSearch) {
+				this.isFilterFocused = false;
+				this.onChange();
+				return true;
+			}
 			if (this.options.onSelect) {
 				const selectedItem = filtered[this.selectedIndex];
 				if (selectedItem) {

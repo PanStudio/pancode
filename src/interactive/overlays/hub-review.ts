@@ -993,9 +993,9 @@ export function openHubReviewOverlay(tui: TUI, options: OpenHubReviewOptions): O
 					},
 				}
 			: {}),
-		retryRefresh: options.retryRefresh,
+		retryRefresh: () => options.retryRefresh(),
 		onCancel: options.onCancel,
-		onDone: options.onDone,
+		onDone: (result) => options.onDone(result),
 	});
 }
 
@@ -1026,8 +1026,8 @@ export function openHubImportOverlay(tui: TUI, options: OpenHubImportOptions): O
 		applicable: options.plan.action === "install",
 		review: (width, detail) => formatHubImportReview(options.plan, width, { detail }),
 		commit: () => options.outcome(options.plan, options.commit(options.plan)),
-		retryRefresh: options.retryRefresh,
+		retryRefresh: () => options.retryRefresh(),
 		onCancel: options.onCancel,
-		onDone: options.onDone,
+		onDone: (result) => options.onDone(result),
 	});
 }

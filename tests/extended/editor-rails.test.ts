@@ -51,16 +51,38 @@ test("composer holds input-owned rails steady around an existing draft while str
 	strictEqual(editor.render(80)[0], before);
 	strictEqual(editor.getText(), "Do not change this draft");
 });
-test("rail content: context and thinking units format occupancy and labelled thinking", () => {
+test("rail content: context and thinking units format occupancy bars, fill bands, source qualifiers and labelled thinking", () => {
 	const thinking = { label: "low", hasLevels: true, supportedLevels: ["off", "low", "medium", "high"] };
-	const context = {
-		budget: { revision: "r1", historical: false, inputSource: "anchored-plus-estimated-tail" as const },
-		used: 16_800,
+	const live = (used: number, inputSource: "anchored-plus-estimated-tail" | "historical" | "estimated") => ({
+		budget: { revision: "r1", historical: inputSource === "historical", inputSource },
+		used,
 		contextWindow: 272_000,
 		toolSchemaTokens: 4_000,
-		breakdown: { systemPromptTokens: 3_000, toolSchemaTokens: 4_000, messageTokens: 9_800, pendingUserTokens: 0 },
+		breakdown: { systemPromptTokens: 3_000, toolSchemaTokens: 4_000, messageTokens: used - 7_000, pendingUserTokens: 0 },
+	});
+	const unit = (
+		context: Parameters<typeof contextRailUnit>[0],
+		form: { bar: number; pair: boolean; prefix?: boolean },
+	) => stripTerminalSequences(contextRailUnit(context, theme, form));
+	strictEqual(unit(live(16_800, "anchored-plus-estimated-tail"), { bar: 6, pair: false }), "ctx ▰▱▱▱▱▱ 6%");
+	strictEqual(
+		unit(live(16_800, "anchored-plus-estimated-tail"), { bar: 10, pair: true }),
+		"ctx ▰▱▱▱▱▱▱▱▱▱ 16.8k/272k 6%",
+	);
+	strictEqual(unit(live(223_000, "anchored-plus-estimated-tail"), { bar: 6, pair: false }), "ctx ▰▰▰▰▰▱ 82% high");
+	strictEqual(unit(live(261_200, "anchored-plus-estimated-tail"), { bar: 6, pair: false }), "ctx ▰▰▰▰▰▰ 96% full");
+	strictEqual(unit(live(223_000, "historical"), { bar: 6, pair: false }), "ctx ▰▰▰▰▰▱ saved 82% high");
+	strictEqual(unit(live(16_800, "historical"), { bar: 10, pair: true }), "ctx ▰▱▱▱▱▱▱▱▱▱ saved 16.8k/272k 6%");
+	strictEqual(unit(live(16_800, "estimated"), { bar: 10, pair: true }), "ctx ▰▱▱▱▱▱▱▱▱▱ ≈16.8k/272k 6%");
+	const fresh = {
+		budget: { revision: "r1", historical: false, inputSource: "unknown" as const },
+		used: null,
+		contextWindow: 272_000,
+		toolSchemaTokens: null,
 	};
-	strictEqual(stripTerminalSequences(contextRailUnit(context, theme, { bar: 0, pair: true })), "ctx 16.8k/272k 6%");
+	strictEqual(unit(fresh, { bar: 6, pair: false }), "ctx 272k window");
+	strictEqual(unit(live(16_800, "anchored-plus-estimated-tail"), { bar: 0, pair: true }), "ctx 16.8k/272k 6%");
+	strictEqual(stripTerminalSequences(thinkingRailUnit(theme, thinking, "marks") ?? ""), "low ● ○ ○ ○");
 	strictEqual(stripTerminalSequences(thinkingRailUnit(theme, thinking, "labelled") ?? ""), "think low");
 });
 test("overlay rule: a docked overlay carries only its own title and pending state, never beside-card phase or model (FW f2)", () => {

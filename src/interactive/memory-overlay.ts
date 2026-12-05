@@ -492,7 +492,7 @@ export class MemoryOverlayView implements Component, GrowableBody {
 			return;
 		}
 		this.runMemoryAction(
-			`${action === "approve" ? "approving" : "rejecting"} ${record.id}`,
+			() => `${action === "approve" ? "approving" : "rejecting"} ${record.id}`,
 			action,
 			() => onReview(record, action),
 			(updated) => `${action === "approve" ? "approved" : "rejected"} ${updated.id}`,
@@ -529,7 +529,7 @@ export class MemoryOverlayView implements Component, GrowableBody {
 		}
 		this.pendingGlobalEntryId = null;
 		this.runMemoryAction(
-			`proposing ${entry.id} with ${scope} scope`,
+			() => `proposing ${entry.id} with ${scope} scope`,
 			"promotion",
 			() => onPromote(entry, scope),
 			(result) => {
@@ -543,14 +543,14 @@ export class MemoryOverlayView implements Component, GrowableBody {
 	}
 
 	private runMemoryAction<T>(
-		activityText: string,
+		activityText: () => string,
 		failureLabel: string,
 		run: () => Promise<T>,
 		successText: (result: T) => string,
 		onChange: () => void,
 	): void {
 		this.promotionInFlight = true;
-		this.promotionMessage = { token: "activity", text: activityText };
+		this.promotionMessage = { token: "activity", text: activityText() };
 		this.invalidate();
 		onChange();
 		void run()
