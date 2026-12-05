@@ -123,7 +123,7 @@ The curated model of a route found through steps 1 to 3 is the runtime's `defaul
 
 ## Advanced settings
 
-Configure, desktop app Settings and TUI `/settings` share one set of areas; the TUI adds **Recent & Pinned** in front. The desktop app hides or identifies controls specific to terminal presentation. The areas are:
+Configure, desktop app Settings and TUI `/settings` share one set of areas; the TUI adds **Everyday settings** in front. The desktop app hides or identifies controls specific to terminal presentation. The areas are:
 
 | Area | Owns |
 | --- | --- |
@@ -184,7 +184,7 @@ A slot that names a connection that is not configured is dropped with a settings
 
 ## Settings Center
 
-Open `/settings` in the TUI, `pancode configure --settings`, or Settings in the desktop app. The TUI command `/config` opens `/settings models` (see [commands and modes](commands-and-modes.md)). The TUI starts with **Recent & Pinned**, then seven areas: **Models**, **Chat and display**, **Workers**, **Context and memory**, **Safety and limits**, **Workspace**, and **Advanced**. Configure and the desktop app list the same seven areas. A connection is the provider, app or server entry stored under `connections`; the CLI's `pancode connections` commands and the YAML keys use the same name.
+Open `/settings` in the TUI, `pancode configure --settings`, or Settings in the desktop app. The TUI command `/config` opens `/settings models` (see [commands and modes](commands-and-modes.md)). The TUI starts with **Everyday settings** (common settings, your pins and recent changes), then seven areas: **Models**, **Chat and display**, **Workers**, **Context and memory**, **Safety and limits**, **Workspace**, and **Advanced**. Configure and the desktop app list the same seven areas. A connection is the provider, app or server entry stored under `connections`; the CLI's `pancode connections` commands and the YAML keys use the same name.
 
 Use **Models → Connections → Add a connection** to reopen Guided setup inside the TUI. It runs the same setup flow as configure, including model inventories, passive checks, and review before Save. **Models → Chat model** selects the connection and model that answer you. **Workers → Default worker** selects the connection, model, and thinking level for delegated work; the active preset is under **Models → Presets**. **Safety and limits** opens with **Autonomy**, then **Safety judge**, worker approvals, **Sandbox**, review and spending/tool limits.
 
