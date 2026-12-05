@@ -166,7 +166,11 @@ export function workerFailureHeadline(detail: string | null | undefined): string
 	const text = (detail ?? "").replace(/\s+/gu, " ").trim();
 	if (text.length === 0) return null;
 	const exit = /^(?:exit=\d+ )?(exit code \d+)(?: \(stopReason=[^)]*\))?;? ?/u.exec(text);
-	const body = (exit === null ? text : text.slice(exit[0].length)).replace(/^permission_required; /u, "");
+	// Grading names the obligation a run left unmet (`obligation change-or-declared unmet: …`); the reason after it is
+	// what the plain words below are written for, and the obligation's id is the validator's vocabulary.
+	const body = (exit === null ? text : text.slice(exit[0].length))
+		.replace(/^permission_required; /u, "")
+		.replace(/^obligation [a-z][a-z-]* unmet: /u, "");
 	if (body.length === 0) return exit === null ? null : "the worker stopped with an error before it gave an answer";
 	const plain = plainFailure(body);
 	if (plain !== null) return clip(plain);
