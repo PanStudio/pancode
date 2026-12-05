@@ -673,7 +673,7 @@ function coldTail(
 	const { options, transcript, entryRenderCache } = scope;
 	const { entryCacheCapacity, rememberRender } = scope.cache;
 	const { workerRenderOptions, queuedRows } = scope.workers;
-	const wanted = viewport.fromEnd + 2 * (viewport.rows > 0 ? viewport.rows : terminalRows);
+	const wanted = viewport.fromEnd + 2 * Math.max(viewport.rows, terminalRows);
 	const capacity = entryCacheCapacity();
 	let rendered = 0;
 	let rows = 0;
