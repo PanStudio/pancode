@@ -80,7 +80,7 @@ export interface JobSpec {
 	/** Bounded parent-composed context delivered as untrusted dynamic task data. */
 	briefing?: string;
 	context?: WorkerContextPolicy;
-	workerProfile?: string;
+	slot?: string;
 	workerRuntime?: string;
 	delegationAgentId?: string;
 	connection?: string;
@@ -198,7 +198,7 @@ const KNOWN_KEYS = new Set([
 	"task",
 	"briefing",
 	"context",
-	"workerProfile",
+	"slot",
 	"workerRuntime",
 	"delegationAgentId",
 	"connection",
@@ -309,9 +309,9 @@ export function validateJobSpec(spec: unknown): Validated {
 		}
 	}
 
-	if ("workerProfile" in spec && spec.workerProfile !== undefined) {
-		if (typeof spec.workerProfile !== "string" || spec.workerProfile.length === 0) {
-			errors.push("workerProfile must be a non-empty string");
+	if ("slot" in spec && spec.slot !== undefined) {
+		if (typeof spec.slot !== "string" || spec.slot.length === 0) {
+			errors.push("slot must be a non-empty string");
 		}
 	}
 
@@ -616,7 +616,7 @@ export function validateJobSpec(spec: unknown): Validated {
 	};
 	if (briefing !== undefined) out.briefing = briefing;
 	if (context !== undefined) out.context = context;
-	if (typeof spec.workerProfile === "string") out.workerProfile = spec.workerProfile;
+	if (typeof spec.slot === "string") out.slot = spec.slot;
 	if (typeof spec.workerRuntime === "string") out.workerRuntime = spec.workerRuntime;
 	if (typeof spec.delegationAgentId === "string") out.delegationAgentId = spec.delegationAgentId;
 	if (typeof spec.connection === "string") out.connection = spec.connection;

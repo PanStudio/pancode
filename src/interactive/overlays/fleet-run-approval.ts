@@ -141,8 +141,8 @@ function stepFacts(step: FleetRunPreviewStep, plan: Pick<ExecutionPlan, "isolati
 	const declaredRoute =
 		step.connection !== undefined
 			? `${sep()}connection ${step.connection}`
-			: step.profile !== undefined
-				? `${sep()}profile ${step.profile}`
+			: step.slot !== undefined
+				? `${sep()}slot ${step.slot}`
 				: "";
 	const gate =
 		step.gate !== undefined

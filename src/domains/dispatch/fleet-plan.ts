@@ -45,7 +45,7 @@ interface FleetPlanAgentContext {
 	/** Set when this node is a loop's verification, which is a gate position. */
 	gateRole?: "reviewer";
 	connection?: string;
-	profile?: string;
+	slot?: string;
 	planRole?: true;
 	gateAuthorRole?: true;
 }
@@ -246,13 +246,13 @@ export function compileFleetExecutionPlan(input: CompileFleetPlanInput): Executi
 			...boundary(context.scope, writes),
 			...(loop !== undefined ? { loop } : {}),
 			...(context.connection !== undefined ? { connection: context.connection } : {}),
-			...(context.profile !== undefined ? { profile: context.profile } : {}),
+			...(context.slot !== undefined ? { slot: context.slot } : {}),
 			...extra,
 		};
 	};
-	const routeOf = (value: { connection?: string; profile?: string }): { connection?: string; profile?: string } => ({
+	const routeOf = (value: { connection?: string; slot?: string }): { connection?: string; slot?: string } => ({
 		...(value.connection !== undefined ? { connection: value.connection } : {}),
-		...(value.profile !== undefined ? { profile: value.profile } : {}),
+		...(value.slot !== undefined ? { slot: value.slot } : {}),
 	});
 
 	for (const step of playbook.steps) {

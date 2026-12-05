@@ -124,8 +124,7 @@ function dispatchFingerprint(args: MiddlewareHookInput["toolArgs"]): string | nu
 		task,
 		target: stringValue(record.target) ?? "",
 		model: stringValue(record.model) ?? "",
-		profile:
-			stringValue(record.agent_profile) ?? stringValue(record.worker_profile) ?? stringValue(record.workerProfile) ?? "",
+		slot: stringValue(record.slot) ?? "",
 		runtime:
 			stringValue(record.agent_runtime) ?? stringValue(record.worker_runtime) ?? stringValue(record.workerRuntime) ?? "",
 		toolProfile: stringValue(record.tool_profile) ?? stringValue(record.toolProfile) ?? "",

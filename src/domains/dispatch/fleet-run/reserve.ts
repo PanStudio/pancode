@@ -43,7 +43,7 @@ export function reserveFleetMembers(
 						resultContractOverride: { kind: "text-report" },
 						...(input.turnConstraints !== undefined ? { turnConstraints: input.turnConstraints } : {}),
 						...(step.connection !== undefined ? { connection: step.connection } : {}),
-						...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
+						...(step.slot !== undefined ? { slot: step.slot } : {}),
 					},
 					(id) => agents.getSpec(id),
 				);
@@ -63,7 +63,7 @@ export function reserveFleetMembers(
 				...fleetStepIntent(step.writes, input.intent),
 				...(decisionRefs.length > 0 ? { decisionRefs } : {}),
 				...(step.connection !== undefined ? { connection: step.connection } : {}),
-				...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
+				...(step.slot !== undefined ? { slot: step.slot } : {}),
 			}) as DispatchPlanTaskResolution,
 		});
 	}

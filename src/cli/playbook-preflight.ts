@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
+import { isPresetSlot, PRESET_SLOTS, type PresetSlot, presetRoute } from "../core/presets.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import {
 	loadPlaybook,
@@ -49,28 +50,28 @@ export function playbookAgents(playbook: Playbook): Array<{ id: string; agent: s
 }
 
 /**
- * The one preflight `playbook validate` and `fleet run` share: every step route names a known connection and profile, and
+ * The one preflight `playbook validate` and `fleet run` share: every step route names a known connection and a slot the
+ * active preset routes, and
  * every agent is a known, non-shadow recipe. Returns the first diagnostic, or null. `agentSpec` answers undefined for
  * an unknown agent. `fleet run` adds the checks that need a booted session (scope, budget) after this one.
  */
 export function playbookPreflightDiagnostic(
 	playbook: Playbook,
 	deps: {
-		settings: Pick<Readonly<PancodeSettings>, "connections" | "fleet">;
+		settings: Pick<Readonly<PancodeSettings>, "connections" | "presets">;
 		agentSpec: (id: string) => AgentSpec | null | undefined;
 	},
 ): string | null {
 	const connections = new Set(deps.settings.connections.map((connection) => connection.id));
-	const profiles = new Set(Object.keys(deps.settings.fleet?.profiles ?? {}));
-	// A step that names its own connection or profile does not use its agent's fleet.agentProfiles binding.
-	const routed = new Set<string>();
-	const checkRoute = (id: string, route: { connection?: string; profile?: string }): string | null => {
-		if (route.connection !== undefined || route.profile !== undefined) routed.add(id);
+	const checkRoute = (id: string, route: { connection?: string; slot?: string }): string | null => {
 		if (route.connection !== undefined && !connections.has(route.connection)) {
 			return `unknown connection '${route.connection}' at step '${id}'`;
 		}
-		if (route.profile !== undefined && !profiles.has(route.profile)) {
-			return `unknown profile '${route.profile}' at step '${id}'`;
+		if (route.slot !== undefined && !isPresetSlot(route.slot)) {
+			return `unknown slot '${route.slot}' at step '${id}'; slots are ${PRESET_SLOTS.join(", ")}`;
+		}
+		if (route.slot !== undefined && presetRoute(deps.settings, route.slot as PresetSlot) === null) {
+			return `slot '${route.slot}' at step '${id}' is not set by the active preset`;
 		}
 		return null;
 	};
@@ -94,10 +95,6 @@ export function playbookPreflightDiagnostic(
 		}
 		if (spec !== null && isShadowAgent(spec)) {
 			return `${userOriginAudienceRefusal(spec, null)} (step '${step.id}')`;
-		}
-		const bound = deps.settings.fleet?.agentProfiles?.[step.agent];
-		if (bound !== undefined && !routed.has(step.id) && !profiles.has(bound)) {
-			return `agent '${step.agent}' at step '${step.id}' is bound by fleet.agentProfiles to profile '${bound}', which fleet.profiles does not define`;
 		}
 	}
 	return null;
@@ -144,7 +141,7 @@ export function inspectPlaybook(name: string, vars?: Readonly<Record<string, str
 	const specs = discoverAgentRecipes(loadSkills, cwd).map(normalizeAgentSpec);
 	const byId = new Map(specs.map((spec) => [spec.id, spec]));
 	const resolved = new Set<string>();
-	// The same effective stack fleet run boots with, so a connection or profile a
+	// The same effective stack fleet run boots with, so a connection or preset a
 	// trusted project layer declares validates here exactly as it runs there.
 	const settings = readStrictLayeredSettings(cwd).settings;
 	const diagnostic = playbookPreflightDiagnostic(playbook, { settings, agentSpec: (id) => byId.get(id) });

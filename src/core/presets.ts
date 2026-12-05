@@ -88,9 +88,14 @@ export function presetRoute(settings: Readonly<Pick<PancodeSettings, "presets">>
 	return typeof text === "string" ? parseSlotRoute(text) : null;
 }
 
+/** The slot the active preset pins an agent to, when it pins one. */
+export function presetAgentPin(settings: Readonly<Pick<PancodeSettings, "presets">>, agentId: string): PresetSlot | undefined {
+	return activePreset(settings)?.agents?.[agentId];
+}
+
 /** The slot an agent dispatches on: the active preset's pin, else the built-in table, else `workers`. */
 export function agentSlot(settings: Readonly<Pick<PancodeSettings, "presets">>, agentId: string): PresetSlot {
-	return activePreset(settings)?.agents?.[agentId] ?? AGENT_SLOTS[agentId] ?? "workers";
+	return presetAgentPin(settings, agentId) ?? AGENT_SLOTS[agentId] ?? "workers";
 }
 
 /** The active preset's route for an agent (its slot, or the named slot), null when that slot is unset. */

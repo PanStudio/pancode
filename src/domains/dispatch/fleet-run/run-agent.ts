@@ -119,7 +119,7 @@ export async function runFleetAgentStep(
 			: {}),
 		...(step.scope === "readonly" ? { readOnly: true as const } : {}),
 		...(step.connection !== undefined ? { connection: step.connection } : {}),
-		...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
+		...(step.slot !== undefined ? { slot: step.slot } : {}),
 		...(step.expect === "red" ? { expect: "red" as const } : {}),
 		...(step.plan !== undefined
 			? { resultContractOverride: { kind: "delegation-plan" as const } }

@@ -81,7 +81,7 @@ function preflightAgentStep(
 		lineage: { parentRunId: input.resume?.record.id ?? fleetRootId, rootRunId: fleetRootId, attempt: 0, depth: 1 },
 		...(step.scope === "readonly" ? { readOnly: true as const } : {}),
 		...(step.connection !== undefined ? { connection: step.connection } : {}),
-		...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
+		...(step.slot !== undefined ? { slot: step.slot } : {}),
 	};
 	const resolution = input.dispatch.preview?.(request);
 	if (!resolution) throw new Error(`fleet preflight cannot resolve step '${step.id}'`);

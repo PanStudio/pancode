@@ -72,7 +72,7 @@ export interface PlaybookAgentStep {
 	dependencies: ReadonlyArray<string>;
 	writes?: ReadonlyArray<string>;
 	connection?: string;
-	profile?: string;
+	slot?: string;
 	/**
 	 * A test-first step: it writes a test that must fail, and hands it to a step that depends on it. The grade
 	 * passes the failure the host observed on its final tree, and the step fails if the host observed none.
@@ -89,7 +89,7 @@ export interface PlaybookGateStep {
 	scope: "workspace";
 	dependencies: ReadonlyArray<string>;
 	connection?: string;
-	profile?: string;
+	slot?: string;
 }
 
 export interface PlaybookPlanStep {
@@ -103,7 +103,7 @@ export interface PlaybookPlanStep {
 	dependencies: ReadonlyArray<string>;
 	writes?: ReadonlyArray<string>;
 	connection?: string;
-	profile?: string;
+	slot?: string;
 }
 
 /**
@@ -143,7 +143,7 @@ type PlaybookLoopCheck =
 			scope: PlaybookStepScope;
 			writes?: ReadonlyArray<string>;
 			connection?: string;
-			profile?: string;
+			slot?: string;
 			/** What this check judges beyond the request; it never sees the playbook body. */
 			instructions?: string;
 	  }
@@ -159,7 +159,7 @@ interface PlaybookLoopRepair {
 	scope: PlaybookStepScope;
 	writes?: ReadonlyArray<string>;
 	connection?: string;
-	profile?: string;
+	slot?: string;
 }
 
 /**
@@ -242,7 +242,7 @@ function writesSchema() {
 function routeSchema() {
 	return {
 		connection: Type.Optional(Type.String({ minLength: 1 })),
-		profile: Type.Optional(Type.String({ minLength: 1 })),
+		slot: Type.Optional(Type.String({ minLength: 1 })),
 	};
 }
 
@@ -407,7 +407,7 @@ type RawStep = {
 		scope: PlaybookStepScope;
 		writes?: string[];
 		connection?: string;
-		profile?: string;
+		slot?: string;
 		instructions?: string;
 	};
 	repair?: {
@@ -416,10 +416,10 @@ type RawStep = {
 		scope: PlaybookStepScope;
 		writes?: string[];
 		connection?: string;
-		profile?: string;
+		slot?: string;
 	};
 	connection?: string;
-	profile?: string;
+	slot?: string;
 	path?: string;
 	run?: string;
 	roster?: string[];
@@ -434,9 +434,9 @@ function normalizedWrites(writes: string[] | undefined): { writes?: ReadonlyArra
 }
 
 function normalizeStep(step: RawStep): PlaybookStep {
-	const route = (value: { connection?: string; profile?: string }): { connection?: string; profile?: string } => ({
+	const route = (value: { connection?: string; slot?: string }): { connection?: string; slot?: string } => ({
 		...(value.connection !== undefined ? { connection: value.connection } : {}),
-		...(value.profile !== undefined ? { profile: value.profile } : {}),
+		...(value.slot !== undefined ? { slot: value.slot } : {}),
 	});
 	if (step.kind === "gate") {
 		return {
@@ -872,9 +872,9 @@ function validateWorktreeScope(playbook: Pick<Playbook, "steps" | "path">): void
 }
 
 function validateStepDeclarations(playbook: Playbook): void {
-	const route = (id: string, value: { connection?: string; profile?: string }): void => {
-		if (value.connection !== undefined && value.profile !== undefined) {
-			throw new Error(`playbook ${playbook.path}: step '${id}' may declare connection or profile, never both`);
+	const route = (id: string, value: { connection?: string; slot?: string }): void => {
+		if (value.connection !== undefined && value.slot !== undefined) {
+			throw new Error(`playbook ${playbook.path}: step '${id}' may declare connection or slot, never both`);
 		}
 	};
 	for (const step of playbook.steps) {

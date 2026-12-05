@@ -138,10 +138,6 @@ export function removeFleetHost(id: string): void {
 		if (!settings.fleet.hosts.some((host) => host.id === id)) throw new Error(`unknown fleet host '${id}'`);
 		if (settings.fleet.defaultHost === id)
 			throw new Error(`host '${id}' is the standing fleet.defaultHost preference; clear that preference first`);
-		const pins = Object.entries(settings.fleet.profiles)
-			.filter(([, profile]) => profile.host === id)
-			.map(([name]) => name);
-		if (pins.length) throw new Error(`host '${id}' is pinned by profiles ${pins.join(", ")}; remove those pins first`);
 		settings.fleet.hosts = settings.fleet.hosts.filter((host) => host.id !== id);
 	});
 }
@@ -157,11 +153,7 @@ async function fleetPreflightConnections(hostId: string): Promise<FleetPreflight
 	registerBuiltinRuntimes(registry);
 	const auth = openAuthStorage();
 	const settings = readSettings();
-	const pinned = new Set(
-		Object.values(settings.fleet.profiles)
-			.filter((profile) => profile.host === hostId)
-			.map((profile) => profile.connection),
-	);
+	const pinned = new Set<string | null>();
 	if (settings.fleet.defaultHost === hostId) pinned.add(settings.fleet.default.connection);
 	const connections: FleetPreflightConnection[] = [];
 	for (const connection of settings.connections) {

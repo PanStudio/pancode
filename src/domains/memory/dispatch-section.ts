@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
 import { type PancodeSettings, readSettings } from "../../core/config.js";
+import { agentRoute, isPresetSlot } from "../../core/presets.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import type { DispatchContract, DispatchRequest } from "../dispatch/contract.js";
 import { canonicalMemoryRepositoryIdentity } from "./operations.js";
@@ -15,28 +16,31 @@ const DISPATCH_MEMORY_SCOPES: ReadonlyArray<MemoryScope> = ["global", "repo", "r
 interface DispatchMemoryRoute {
 	agentId: string;
 	connection?: string;
-	workerProfile?: string;
+	slot?: string;
 	workerRuntime?: string;
 }
 
 /**
  * The memory section is compiled before fleet routing settles. Admit a
  * runtime-scoped record only when every permitted initial and fallback route is
- * constrained to the same runtime: a pinned connection, or a bound profile whose
+ * constrained to the same runtime: a pinned connection, or a preset slot route whose
  * connection runtime the request also names.
  */
 function dispatchMemoryRuntimeId(
-	settings: Pick<PancodeSettings, "connections" | "fleet">,
+	settings: Pick<PancodeSettings, "connections" | "presets">,
 	route: DispatchMemoryRoute,
 ): string | undefined {
-	const boundProfileName = route.workerProfile ?? settings.fleet.agentProfiles[route.agentId];
-	const boundProfile = boundProfileName ? settings.fleet.profiles[boundProfileName] : undefined;
+	const slotRoute = agentRoute(
+		settings,
+		route.agentId,
+		route.slot !== undefined && isPresetSlot(route.slot) ? route.slot : undefined,
+	).route;
 	const configuredRuntime = (connectionId: string | null | undefined): string | undefined =>
 		settings.connections.find((connection) => connection.id === connectionId)?.runtime;
 	if (route.connection !== undefined) return configuredRuntime(route.connection);
-	if (boundProfileName === undefined) return route.workerRuntime;
-	const profileRuntimeId = configuredRuntime(boundProfile?.connection);
-	return route.workerRuntime === profileRuntimeId ? profileRuntimeId : undefined;
+	if (slotRoute === null) return route.workerRuntime;
+	const slotRuntimeId = configuredRuntime(slotRoute.connection);
+	return route.workerRuntime === slotRuntimeId ? slotRuntimeId : undefined;
 }
 
 /**
@@ -53,7 +57,7 @@ export function buildDispatchMemorySection(input: {
 	cwd: string;
 	/** The request's own `cwd`, when it names one. */
 	workerCwd?: string;
-	settings: Pick<PancodeSettings, "connections" | "fleet" | "context">;
+	settings: Pick<PancodeSettings, "connections" | "presets" | "context">;
 	route: DispatchMemoryRoute;
 }): string {
 	if (!input.settings.context.memory.enabled) return "";
@@ -93,7 +97,7 @@ export function withDispatchMemory(
 				route: {
 					agentId: request.agentId,
 					...(request.connection !== undefined ? { connection: request.connection } : {}),
-					...(request.workerProfile !== undefined ? { workerProfile: request.workerProfile } : {}),
+					...(request.slot !== undefined ? { slot: request.slot } : {}),
 					...(request.workerRuntime !== undefined ? { workerRuntime: request.workerRuntime } : {}),
 				},
 			});

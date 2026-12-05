@@ -62,7 +62,7 @@ export interface ExecutionPlanAgentStep {
 	writes?: ReadonlyArray<string>;
 	/** Exact per-step route defaults from a version 5 playbook. */
 	connection?: string;
-	profile?: string;
+	slot?: string;
 	/** Resolved inference scheduler bound used when waves are packed. */
 	endpoint?: { key: string; limit: number; foregroundHeld?: number };
 	/** Version 5 gate authoring and baseline execution facts. */
@@ -457,7 +457,7 @@ export function spliceExecutionPlan(
 		dependencies: ReadonlyArray<string>;
 		writes: ReadonlyArray<string>;
 		connection?: string;
-		profile?: string;
+		slot?: string;
 		requestedAuthority: AgentAutomationAuthority;
 		approvedAuthority: AgentAutomationAuthority | null;
 		expectedResultContract: ResultContract["kind"];
@@ -483,7 +483,7 @@ export function spliceExecutionPlan(
 		task: task.task,
 		writes: [...task.writes],
 		...(task.connection !== undefined ? { connection: task.connection } : {}),
-		...(task.profile !== undefined ? { profile: task.profile } : {}),
+		...(task.slot !== undefined ? { slot: task.slot } : {}),
 		planParentId: parentId,
 	}));
 	// A step that depends on the plan step builds on what the plan produced:
@@ -521,7 +521,7 @@ export interface ExecutionPlanGraphEdit {
 		approvedAuthority?: AgentAutomationAuthority | null;
 		expectedResultContract?: ResultContract["kind"];
 		connection?: string;
-		profile?: string;
+		slot?: string;
 	}>;
 	rewire?: ReadonlyArray<{ id: string; dependencies: ReadonlyArray<string> }>;
 	cancel?: ReadonlyArray<string>;
@@ -571,7 +571,7 @@ export function applyGraphEditToExecutionPlan(
 			...(change.approvedAuthority === undefined ? {} : { approvedAuthority: change.approvedAuthority }),
 			...(change.expectedResultContract === undefined ? {} : { expectedResultContract: change.expectedResultContract }),
 			...(change.connection === undefined ? {} : { connection: change.connection }),
-			...(change.profile === undefined ? {} : { profile: change.profile }),
+			...(change.slot === undefined ? {} : { slot: change.slot }),
 		});
 	}
 	for (const change of edit.rewire ?? []) {

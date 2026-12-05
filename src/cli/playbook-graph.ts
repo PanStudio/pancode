@@ -41,7 +41,7 @@ function graphRoute(step: ExecutionPlanStep, resolveRoute: PlaybookGraphRouteRes
 			task: step.task,
 			scope: step.scope,
 			...(step.connection !== undefined ? { connection: step.connection } : {}),
-			...(step.profile !== undefined ? { profile: step.profile } : {}),
+			...(step.slot !== undefined ? { slot: step.slot } : {}),
 		});
 		if (route === null) return { unresolved: "no dispatch route preview in this process" };
 		return { connectionId: route.connectionId, model: route.wireModelId, hostId: route.hostId };
@@ -75,7 +75,7 @@ function projectedStep(
 			? { plan: { roster: [...step.plan.roster], maxTasks: step.plan.maxTasks, proposals: step.plan.proposals } }
 			: {}),
 		...(step.kind === "agent" && step.connection !== undefined ? { connection: step.connection } : {}),
-		...(step.kind === "agent" && step.profile !== undefined ? { profile: step.profile } : {}),
+		...(step.kind === "agent" && step.slot !== undefined ? { slot: step.slot } : {}),
 		...(step.kind === "agent" && step.expect === "red" ? { expect: "red" } : {}),
 		...(route !== null ? { route } : {}),
 		scope: executionPlanStepScope(plan, step.scope),
@@ -239,8 +239,8 @@ export function runPlaybookGraph(args: ReadonlyArray<string>, resolveRoute?: Pla
 				const route =
 					step.connection !== undefined
 						? ` connection=${step.connection}`
-						: step.profile !== undefined
-							? ` profile=${step.profile}`
+						: step.slot !== undefined
+							? ` slot=${step.slot}`
 							: "";
 				process.stdout.write(
 					`  ${step.id} kind=${step.kind} ${subject}${route}${routeText(step.route)} scope=${step.scope} writes=${JSON.stringify(step.writes)}${detail}${step.expect === "red" ? " expect=red" : ""}\n`,
