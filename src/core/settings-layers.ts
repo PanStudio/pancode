@@ -567,6 +567,17 @@ function stripProjectLimits(
 	return stripProjectResources(stripProjectReview(cleaned, origin, issues, userBlob), origin, issues, userBlob);
 }
 
+/** A limit the reader would discard must not be written or trusted by either project editor. */
+export function assertProjectSettingsLimits(
+	draft: Record<string, unknown>,
+	origin: "project" | "project.local",
+	user: Record<string, unknown> | undefined,
+): void {
+	const issues: SettingsLayerIssue[] = [];
+	stripProjectLimits(draft, origin, issues, user);
+	if (issues[0]) throw new Error(`${issues[0].path}: a project can only tighten a limit from your user settings.`);
+}
+
 /**
  * Resource ceilings bound the operator's machine against the commands a session runs, so a repository may set or
  * lower one and never raise or clear one the operator set (D13).
@@ -1642,6 +1653,7 @@ export function updateProjectLocalSettings(
 		}
 		const userIssues: SettingsLayerIssue[] = [];
 		const user = readRawLayer("user", settingsPath(), userIssues);
+		assertProjectSettingsLimits(saved as Record<string, unknown>, "project.local", user.blob);
 		const stackIssues: SettingsLayerIssue[] = [];
 		const prepared = prepareProjectLayers(cwd, stackIssues, user.blob);
 		if (stackIssues.length > 0) throw new Error(`project settings cannot be saved: ${stackIssues[0]?.message}`);

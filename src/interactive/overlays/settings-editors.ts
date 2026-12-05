@@ -25,6 +25,7 @@ import type {
 	SettingsPresentationKind,
 } from "./settings-center-model.js";
 import { type ChoiceItem, ChoiceList, SubmenuWrapper } from "./settings-submenus.js";
+import { chooseOrCustomize } from "./settings-value-picker.js";
 
 export const DELEGATION_ADD_PREFIX = "add ";
 export const DELEGATION_REMOVE_PREFIX = "remove ";
@@ -51,7 +52,7 @@ export function delegationAgentsAffordance(
 			presentationKind: "destructive-action" as const,
 		})),
 	];
-	if (choices.length === 0) return { affordance: "edit settings.yaml", readOnly: true };
+	if (choices.length === 0) return { affordance: "No external agents detected", readOnly: true };
 	return {
 		affordance: "opens picker",
 		submenu: selectListSubmenu(
@@ -104,16 +105,25 @@ export function joinNotes(...notes: Array<string | undefined>): string | undefin
 export const DRAFT_EDITOR_KEYS = (verb: string): HintEntry[] => [{ key: "Enter", verb }];
 
 export function textInputSubmenu(title: string, note?: string): SettingSubmenuBuilder {
-	return (currentValue: string, done: (val?: string) => void) => {
-		const input = new Input();
-		input.focused = true;
-		const restored = keepDraftOnEscape(`text:${title}`, input, currentValue, done);
-		input.onSubmit = (val) => {
-			keptSettingDrafts.delete(`text:${title}`);
-			done(val);
-		};
-		return new SubmenuWrapper(title, input, DRAFT_EDITOR_KEYS("confirm"), joinNotes(restored, note));
+	return (currentValue, done) => textEditor(title, currentValue, done, note);
+}
+
+function textEditor(
+	title: string,
+	currentValue: string,
+	done: (value?: string) => void,
+	note?: string,
+	replace = false,
+): SubmenuWrapper {
+	const input = new Input();
+	input.focused = true;
+	const restored = keepDraftOnEscape(`text:${title}`, input, currentValue, done);
+	if (replace) input.setValue("");
+	input.onSubmit = (val) => {
+		keptSettingDrafts.delete(`text:${title}`);
+		done(val);
 	};
+	return new SubmenuWrapper(title, input, DRAFT_EDITOR_KEYS("confirm"), joinNotes(replace ? undefined : restored, note));
 }
 
 /** A connection picker over the connections whose runtime `eligible` admits for the setting it writes. */
@@ -124,7 +134,14 @@ export function selectConnectionSubmenu(
 	return (currentValue: string, done: (val?: string) => void) => {
 		const statuses = providers.list().filter((status) => status.runtime !== null && eligible(status.runtime));
 		if (statuses.length === 0) {
-			return textInputSubmenu("Type connection id")(currentValue, done);
+			const list = new ChoiceList([{ value: "back", label: "Back to settings" }]);
+			list.onSelect = list.onCancel = () => done();
+			return new SubmenuWrapper(
+				"No connections available",
+				list,
+				undefined,
+				"In Models, choose Add a connection. Once a compatible connection is set up, it will appear here.",
+			);
 		}
 		const items = statuses.map((status) => ({
 			value: status.connection.id,
@@ -160,22 +177,54 @@ export function selectModelSubmenu(
 		const connectionId = getActiveConnection();
 		const status = providers.list().find((s) => s.connection.id === connectionId);
 		const models = status ? modelsForConnection(status) : [];
-		if (models.length === 0) {
-			return textInputSubmenu(
-				"Model override",
-				"Leave blank to use the connection default; a typed model id is unverified.",
-			)(currentValue, done);
-		}
+		const current = currentValue || "(unset)";
 		const items = [
 			{ value: "(unset)", label: "Use connection default" },
 			...models.map((model) => ({ value: model, label: model })),
 		];
-		return selectListSubmenu(`Select model for ${connectionId}`, items)(currentValue, done);
+		if (currentValue && currentValue !== "(unset)" && !models.includes(currentValue))
+			items.push({ value: currentValue, label: `${currentValue} (current)` });
+		return chooseOrCustomize(
+			connectionId ? `Select model for ${connectionId}` : "Choose a model",
+			models.length
+				? "Choose a listed model or enter an exact model id."
+				: "No models are listed. Use the connection default or enter a model id you know.",
+			items.map((item) =>
+				item.value === current ? { ...item, mark: pancodeTheme().fg("selectedOption", GLYPH.ok) } : item,
+			),
+			current,
+			done,
+			(finish, replace) =>
+				textEditor(
+					connectionId ? `Model id for ${connectionId}` : "Model id",
+					current === "(unset)" ? "" : current,
+					finish,
+					"A typed model id is unverified. Leave blank to use the connection default.",
+					replace,
+				),
+			"Type a model id",
+		);
 	};
 }
 
-export function editTextSubmenu(title: string, note?: string): SettingSubmenuBuilder {
-	return textInputSubmenu(title, note);
+export function editTextSubmenu(
+	title: string,
+	note?: string,
+	defaultLabel = "Use default",
+	suggestions: readonly string[] = [],
+): SettingSubmenuBuilder {
+	return (current, done) => {
+		const values = new Set(["", ...suggestions, ...(current ? [current] : [])]);
+		const choices = [...values].map((value) => ({ value, label: value || defaultLabel }));
+		return chooseOrCustomize(
+			title,
+			note ?? "Choose a value, or enter your own.",
+			choices,
+			current,
+			done,
+			(finish, replace) => textEditor(title, current, finish, note, replace),
+		);
+	};
 }
 
 /**
@@ -201,28 +250,29 @@ export function parseEnumListSetting(
 	return { values: entries };
 }
 
-export function editEnumListSubmenu(title: string, legal: readonly string[]): SettingSubmenuBuilder {
-	return (currentValue: string, done: (val?: string) => void) => {
-		const input = new Input();
-		input.focused = true;
-		const restored = keepDraftOnEscape(`list:${title}`, input, currentValue, done);
-		const wrapper = new SubmenuWrapper(
-			title,
-			input,
-			DRAFT_EDITOR_KEYS("confirm"),
-			joinNotes(restored, `Comma-separated, from ${legal.join(", ")}; blank activates none.`),
-		);
-		input.onSubmit = (val) => {
-			const outcome = parseEnumListSetting(val, legal);
-			if ("refusal" in outcome) {
-				wrapper.setProblem(outcome.refusal);
-				return;
-			}
-			wrapper.setProblem(null);
-			keptSettingDrafts.delete(`list:${title}`);
-			done(outcome.values.join(", "));
+export function editEnumListSubmenu(
+	title: string,
+	legal: readonly string[],
+	labels?: Readonly<Record<string, string>>,
+): SettingSubmenuBuilder {
+	return (current, done) => {
+		const selected = new Set(current.split(",").map((value) => value.trim()));
+		const label = (value: string): string =>
+			`${selected.has(value) ? GLYPH.ok : GLYPH.hollow} ${labels?.[value] ?? value}`;
+		const apply = { value: "", label: "Use these choices" };
+		const list = new ChoiceList([...legal.map((value) => ({ value, label: label(value) })), apply]);
+		list.onSelect = (choice) => {
+			if (choice === apply) return done(legal.filter((value) => selected.has(value)).join(", "));
+			if (!selected.delete(choice.value)) selected.add(choice.value);
+			choice.label = label(choice.value);
 		};
-		return wrapper;
+		list.onCancel = () => done();
+		return new SubmenuWrapper(
+			title,
+			list,
+			[{ key: "Enter", verb: "toggle or continue" }],
+			"Select any you want, then choose Use these choices. Leave all unchecked to use none.",
+		);
 	};
 }
 
