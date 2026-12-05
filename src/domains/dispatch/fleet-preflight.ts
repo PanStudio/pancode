@@ -236,10 +236,7 @@ export function fleetPreflightVerdict(
 		return deny(
 			`host '${host.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${readPancodeVersion()}); run 'pancode fleet hosts setup ${host.id} --yes'`,
 		);
-	if (
-		record.localBuild !== undefined &&
-		sameFleetBuild(record.localBuild, localFleetBuild()) === false
-	)
+	if (record.localBuild !== undefined && sameFleetBuild(record.localBuild, localFleetBuild()) === false)
 		return deny(
 			`host '${host.id}' preflight predates a local rebuild of ${record.localVersion}; run 'pancode fleet hosts setup ${host.id} --yes'`,
 		);
