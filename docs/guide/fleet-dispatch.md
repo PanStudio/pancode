@@ -554,9 +554,13 @@ workstation ([Panes and the Files Pane](panes-and-files.md)):
   `ServerAliveInterval=15` and `ServerAliveCountMax=3` automatically. If you run
   PanCode on the laptop and place workers on the workstation anyway, the
   heartbeat watchdog excludes host-suspend gaps where the monotonic clock counts
-  through sleep, and unrequested SSH link drops classify as `host-channel`
-  failures with remote cleanup; for unattended work across long sleeps, run
-  PanCode on the workstation.
+  through sleep. A worker whose SSH link drops keeps running on its host to its
+  own time limit and keeps its output; when the laptop wakes, PanCode reattaches
+  and collects it. A run that finished while the link was down exits and leaves
+  its output and exit code under the host's PanCode state directory, and the
+  host decides nothing more until PanCode returns to collect it. Only a run
+  PanCode cannot reattach to within five minutes of trying fails as a
+  `host-channel` failure with remote cleanup.
 
 ## Doctor preflight
 

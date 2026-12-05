@@ -93,7 +93,7 @@ import { createOrderedSteerHandler, createWorkerStdinDemux } from "./stdin-demux
 
 /** Bound between channel-close abort and forced exit for a hung run. */
 const CHANNEL_CLOSE_EXIT_GRACE_MS = 5000;
-/** Cap on autonomous detached execution after SSH link loss (5 m reconnect window + 1 m slack). */
+/** Cap on autonomous detached execution after SSH link loss, for a spec without a wall-clock deadline. */
 const DETACHED_ORPHAN_CAP_MS = 6 * 60_000;
 
 /**
@@ -575,11 +575,10 @@ async function main(): Promise<number> {
 			demux.reopen();
 			process.stderr.write("[worker] control channel closed; continuing detached in spool mode\n");
 			detachSpool.startInboxTail((line) => demux.feed(`${line}\n`));
+			// The run keeps working to its own deadline rather than a short orphan cap: a client asleep overnight
+			// reattaches on waking, and the run's time limit already bounds one whose client never returns.
 			const deadlineAt = spec.limits.time?.deadlineAt;
-			detachedCapMs =
-				typeof deadlineAt === "number"
-					? Math.min(DETACHED_ORPHAN_CAP_MS, Math.max(1_000, deadlineAt - Date.now()))
-					: DETACHED_ORPHAN_CAP_MS;
+			detachedCapMs = typeof deadlineAt === "number" ? Math.max(1_000, deadlineAt - Date.now()) : DETACHED_ORPHAN_CAP_MS;
 			detachedSinceAt = performance.now();
 			return;
 		}
@@ -616,12 +615,9 @@ async function main(): Promise<number> {
 		const dropped = demux.droppedLineCount();
 		if (dropped > 0) process.stderr.write(`[worker] dropped ${dropped} unrecognized stdin line(s) after the spec\n`);
 		const keepForAttach = !capFired && !signalAbort.signal.aborted && (channelDetached || configureStdoutSpool());
+		// A run that finished while its client was away rests: it exits and leaves its spool, marked exited with its
+		// code, as the evidence and notice `pancode worker --attach` replays whenever the client comes back.
 		detachSpool?.finish(finalExitCode, keepForAttach);
-		if (keepForAttach && detachSpool !== null) {
-			const remainingMs =
-				detachedSinceAt !== null ? Math.max(0, detachedCapMs - (performance.now() - detachedSinceAt)) : detachedCapMs;
-			await detachSpool.waitForAttachOrExpire(remainingMs, signalAbort.signal);
-		}
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);
 	}
