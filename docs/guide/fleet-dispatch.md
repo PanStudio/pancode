@@ -465,6 +465,8 @@ on the workstation, and treat the laptop as an SSH terminal client:
    cd /path/to/project
    pancode
    ```
+   PanCode runs in that pane's plain terminal and reports its state and session
+   to your `herdr`, so it can show whether the turn is working, waiting on you or idle.
 3. Detach from `herdr` before closing the lid, or let the SSH link drop. The
    `herdr` server, PanCode, in-flight shell commands and dispatched workers keep
    running on the workstation.
@@ -1432,9 +1434,12 @@ package manager's script run), a backticked `` `<id>` ``, or
 task from that turn, after the coordinator's own entries and without
 duplicates, up to the 8-entry cap. Names the project does not declare are
 ignored, never invented. A script run followed by `--` arguments (such as
-`pnpm run test:file -- <path>`) is not attached, because a verification entry
-seals the declared argv and cannot carry the arguments; sweep checks and
-external or read-only Scouts are skipped
+`pnpm run test:file -- <path>`), a pipe (`npm test | head -5`) or a redirect
+(`pnpm run lint > lint.log`) is not attached, because a verification entry
+seals the declared argv and cannot carry them; a `|` that is a Markdown table
+cell border does not count as a pipe. Sweep checks, external Scouts and the
+read-only shadow recipes (`scout`, `oracle`, `researcher`, `world-knowledge`,
+`provenance`) are skipped, as is a verification recipe's run that the task keeps read-only
 ([operator-checks.ts](../../src/domains/dispatch/operator-checks.ts)).
 
 After a successful worker attempt, the orchestrator runs the frozen checks with
@@ -2386,7 +2391,7 @@ hard block.
   attributed worker block. The typed command is echoed dim above the block.
   Header units display `<agentId>` (a council member shows its roster label)
   then `<connectionId>/<wireModelId>` then `run <runId>`, plus `attempt <n>` after a
-  failover, for fleet workers (such as `◇ coder · node-a/example-coder-model · run 2mkas6s`),
+  failover, for fleet workers (such as `◇ coder · lab/example-coder-model · run 2mkas6s`),
   or `<id> (acp) · run <runId>` with no route for ACP delegation peers. The header
   ends with the execution outcome (`✓ execution ok`, `✗` with the outcome code,
   `○ ran no tools`, or canceled) and the duration. The block body renders the worker

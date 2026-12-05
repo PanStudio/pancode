@@ -378,7 +378,9 @@ host they run on has a backend. Without one, admission refuses them, naming
 the reason and the fix, unless you allowed that host in your user settings:
 `safety.sandboxUnconfinedLocalWorkers: true` for this machine, or
 `allowUnsandboxed: true` on a `fleet.hosts` entry. An allowed worker runs its
-commands unconfined and says so. `required` ignores both and also refuses a
+commands unconfined and says so: a `bash` result names the confinement its
+command actually ran under (`sandboxed: <backend>`, `unconfined` or `host`).
+`required` ignores both and also refuses a
 partial sandbox. Subprocess and SDK runtimes are not sandboxed by PanCode. A
 sandboxed worker's commands have no network unless `safety.egress.workers.mode`
 says otherwise, whatever web tools the worker holds; an MCP server it starts
