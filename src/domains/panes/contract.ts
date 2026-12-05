@@ -223,7 +223,7 @@ export interface MuxContract extends DomainContract {
 	shutdown(): Promise<void>;
 }
 
-export interface MuxRuntimeOptions {
+interface MuxRuntimeOptions {
 	detection: MuxDetection;
 	client: MuxClient | null;
 	log?: MuxLog;
@@ -231,7 +231,7 @@ export interface MuxRuntimeOptions {
 }
 
 /** The contract plus the lifecycle handles the domain extension drives. */
-export interface MuxRuntime {
+interface MuxRuntime {
 	contract: MuxContract;
 	start(): Promise<void>;
 	stop(): Promise<void>;

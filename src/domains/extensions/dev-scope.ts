@@ -31,9 +31,9 @@ export interface DevConsentRequest {
 	growth: string[] | null;
 }
 
-export type DevExtensionState = "approved" | "pending" | "declined" | "invalid";
+type DevExtensionState = "approved" | "pending" | "declined" | "invalid";
 
-export interface DevExtensionStatus {
+interface DevExtensionStatus {
 	id: string;
 	source: string;
 	state: DevExtensionState;
@@ -44,7 +44,7 @@ export interface DevExtensionStatus {
 }
 
 /** What one refresh did: ids whose loaded copy changed, and saves kept out because they did not build. */
-export interface DevRefresh {
+interface DevRefresh {
 	changed: string[];
 	failed: Array<{ id: string; message: string }>;
 }

@@ -4,7 +4,7 @@ import { sep } from "node:path";
 import { readRunRecordAsync } from "../telemetry/run-record.js";
 import { inspectRunTrustStatus } from "./trust-status.js";
 
-export type AuthenticatedRunWorktree =
+type AuthenticatedRunWorktree =
 	| {
 			branch: string;
 			changedPaths?: string[];

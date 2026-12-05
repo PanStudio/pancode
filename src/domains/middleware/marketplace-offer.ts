@@ -58,7 +58,7 @@ import { type MiddlewareEffect, type MiddlewareHookInput, metadataNumber } from 
 
 export const MARKETPLACE_OFFER_REGISTRATION_ID = "observer.marketplace-offer";
 
-export interface MarketplaceOfferInstallResult {
+interface MarketplaceOfferInstallResult {
 	path: string;
 	warnings?: ReadonlyArray<string>;
 	/** The source the skill was fetched from; retained with the installation result for provenance. */

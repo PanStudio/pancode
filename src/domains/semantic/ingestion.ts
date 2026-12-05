@@ -18,7 +18,7 @@ import type { SemanticInput, SemanticLocation, SemanticRecord } from "./types.js
 
 const SEMANTIC_EXTRACTION_VERSION = "semantic-v1";
 const SEMANTIC_FRAME_EXTRACTION_VERSION = "semantic-frames-v1-1s-512px";
-export interface ExtractionLimits {
+interface ExtractionLimits {
 	maxFiles: number;
 	maxFileBytes: number;
 	maxTotalBytes: number;
@@ -46,7 +46,7 @@ export interface ExtractionResult {
 	sources: SourceState[];
 	truncated: boolean;
 }
-export interface ExtractionOptions {
+interface ExtractionOptions {
 	limits?: Partial<ExtractionLimits>;
 	signal?: AbortSignal;
 	pathPolicy?: CompiledPathPolicy;
@@ -66,7 +66,7 @@ export interface SampledMediaPiece {
 	location: SemanticLocation;
 	text?: string;
 }
-export interface InboxOptions extends ExtractionOptions {
+interface InboxOptions extends ExtractionOptions {
 	/** Explicit qualification is required before a multimodal input is emitted. */
 	modalities?: readonly ("image" | "audio" | "video")[];
 	pdfPages?: (
@@ -497,7 +497,7 @@ function notebookPieces(
 	return records.slice(0, limits.maxPieces);
 }
 
-export interface ProjectSourcesOptions extends ExtractionOptions {
+interface ProjectSourcesOptions extends ExtractionOptions {
 	projectRoot: string;
 	projectId: string;
 	memoryRecords?: readonly MemoryRecord[];
@@ -659,7 +659,7 @@ export async function extractProjectSources(options: ProjectSourcesOptions): Pro
 	return result;
 }
 
-export interface RecordingSource {
+interface RecordingSource {
 	projectId: string;
 	runId: string;
 	root: string;

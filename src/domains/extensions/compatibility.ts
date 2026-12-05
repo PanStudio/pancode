@@ -276,7 +276,7 @@ export function satisfiesSemVerRange(version: string, range: string): boolean {
 	});
 }
 
-export interface PancodeCompatibilityEvaluation {
+interface PancodeCompatibilityEvaluation {
 	rangeValid: boolean;
 	satisfied: boolean;
 	runningVersion: string;

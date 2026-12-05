@@ -16,22 +16,11 @@ import { renderPricing } from "../../core/telemetry/render.js";
  * than present one budget twice.
  */
 
-import type { QuotaSeverity } from "./severity.js";
-import { anthropicRateLimitSeverity, compareQuotaSeverity, primaryWindow, windowSeverity } from "./severity.js";
+import { primaryWindow } from "./severity.js";
 import type { UsageSnapshot, UsageWindow } from "./types.js";
 
 export type { QuotaSeverity } from "./severity.js";
 export { primaryWindow, severityForPct, windowSeverity } from "./severity.js";
-
-/** The snapshot's worst severity, which is what a single indicator should show. */
-export function snapshotSeverity(snapshot: UsageSnapshot): QuotaSeverity {
-	let worst: QuotaSeverity = anthropicRateLimitSeverity(snapshot.rateLimit?.status) ?? "normal";
-	for (const window of snapshot.windows) {
-		const severity = windowSeverity(window);
-		if (compareQuotaSeverity(severity, worst) > 0) worst = severity;
-	}
-	return worst;
-}
 
 /** Whole percent, so a footer never jitters on a fractional change. */
 export function formatPct(usedPct: number): string {

@@ -160,7 +160,7 @@ export interface MuxSelfLocation {
  * untouched so a herdr version that grows a new code is legible in logs
  * without a PanCode release.
  */
-export type MuxErrorKind =
+type MuxErrorKind =
 	| "not_found"
 	| "invalid_params"
 	| "agent_blocked"

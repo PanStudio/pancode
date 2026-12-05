@@ -21,7 +21,6 @@ import { listPlaybooks } from "../agents/playbook.js";
 import { type AgentSpec, isUserVisibleAgent, SHADOW_AGENT_OPERATOR_STAND_IN } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
 import {
-	type ContextContract,
 	type LoadedOperatorProfile,
 	loadOperatorProfile,
 	loadProjectRules,
@@ -32,7 +31,6 @@ import {
 	selectActiveRules,
 	selectProjectPreload,
 } from "../context/index.js";
-import type { HubContract } from "../hub/contract.js";
 import { readHubInventory } from "../hub/index.js";
 import { suggestableSkills } from "../hub/skills/loader.js";
 import { interopAgentKind, peerModeCapabilities } from "../interop/index.js";
@@ -96,6 +94,10 @@ interface SessionPromptSourceSnapshot {
 	catalogs: CatalogSnapshot;
 }
 
+function inlineFragment(id: string, relPath: string, body: string): RenderedPromptFragment {
+	return { id, relPath, body, contentHash: sha256Hex(body), dynamic: true };
+}
+
 export function createPromptsBundle(
 	context: DomainContext,
 	options: PromptsBundleOptions,
@@ -118,16 +120,8 @@ export function createPromptsBundle(
 		return context.getContract("config");
 	}
 
-	function contextDomain(): ContextContract | undefined {
-		return context.getContract("context");
-	}
-
 	function agentsDomain(): AgentsContract | undefined {
 		return context.getContract("agents");
-	}
-
-	function resourcesDomain(): HubContract | undefined {
-		return context.getContract("hub");
 	}
 
 	/** Names and purposes only; every route below re-checks readiness and admission when used. */
@@ -143,7 +137,7 @@ export function createPromptsBundle(
 			bundledPacks: [],
 		};
 		try {
-			const list = resourcesDomain()?.skills(cwd);
+			const list = context.getContract("hub")?.skills(cwd);
 			if (list) {
 				// Explicit CLI `--skill` paths ride a per-invocation tail catalog so resuming with or without `--skill`
 				// keeps compiled `context.catalogs` byte-identical, even when an explicit skill overrides an ambient one.
@@ -257,7 +251,7 @@ export function createPromptsBundle(
 		const orientationCutoff = Number.isFinite(createdAt) ? createdAt : capturedAt;
 		let projectContext: ProjectPromptContext | null = null;
 		if (!suppressContextFiles) {
-			projectContext = contextDomain()?.renderPromptContext(cwd) ?? null;
+			projectContext = context.getContract("context")?.renderPromptContext(cwd) ?? null;
 			for (const warning of projectContext?.warnings ?? []) writeDiagnostic(`${warning}\n`);
 		}
 		let workspace: WorkspaceSnapshot | null = null;
@@ -398,10 +392,13 @@ export function createPromptsBundle(
 				additionalFragments: [
 					...sources.workspaceRoot,
 					...(sessionInputs.hasFleetHosts && sessionInputs.toolNames?.includes("dispatch")
-						? (() => {
-								const body = options.fleetInventory(settings, context.getContract("scheduling"), cwd, input.sessionId);
-								return [{ id: "context.fleet", relPath: "inline/fleet", body, contentHash: sha256Hex(body), dynamic: true }];
-							})()
+						? [
+								inlineFragment(
+									"context.fleet",
+									"inline/fleet",
+									options.fleetInventory(settings, context.getContract("scheduling"), cwd, input.sessionId),
+								),
+							]
 						: []),
 					...sources.pancodeRepoAwareness,
 					...selfDevelopmentSkillFragments(sources.pancodeRepoAwareness.length > 0, sessionInputs, safety),
@@ -427,10 +424,10 @@ export function createPromptsBundle(
 			}
 			const { cwd: inputCwd, workingContextPaths, projectCustomization, ...workerInputs } = input;
 			const cwd = inputCwd ?? process.cwd();
-			const customization = customizationFragments(
+			const customization = renderCustomizationFragments(
+				captureCustomizationSources(cwd, projectCustomization === "operator-only"),
 				cwd,
 				workingContextPaths ?? [],
-				projectCustomization === "operator-only",
 			);
 			const profile = config()?.get().prompts?.profile;
 			const compiled = compileWorker(table, {
@@ -497,7 +494,7 @@ export function createPromptsBundle(
 }
 
 /** Fragments plus the provenance of which customization sources actually rendered. */
-export interface CustomizationFragmentsResult {
+interface CustomizationFragmentsResult {
 	fragments: RenderedPromptFragment[];
 	/** Rule ids (posix path under `.pancode/rules`) selected into `fragments`, in load order. */
 	activeRuleIds: string[];
@@ -516,14 +513,6 @@ export interface CustomizationFragmentsResult {
  * `operatorProfileApplied` off the result rather than re-deriving them, so the
  * receipt can never disagree with what actually rendered.
  */
-function customizationFragments(
-	cwd: string,
-	workingContextPaths: ReadonlyArray<string>,
-	operatorOnly = false,
-): CustomizationFragmentsResult {
-	return renderCustomizationFragments(captureCustomizationSources(cwd, operatorOnly), cwd, workingContextPaths);
-}
-
 function captureCustomizationSources(cwd: string, operatorOnly = false): CustomizationSourceSnapshot {
 	let rules: ProjectRulesLoad["rules"] = [];
 	let operatorProfile: LoadedOperatorProfile | null = null;
@@ -552,13 +541,7 @@ function renderCustomizationFragments(
 		const active = selectActiveRules(sources.rules, normalizeWorkingContextPaths(cwd, workingContextPaths));
 		if (active.length > 0) {
 			const body = ["# Project rules", ...active.map((rule) => rule.body)].join("\n\n");
-			fragments.push({
-				id: "context.project-rules",
-				relPath: "inline/project-rules",
-				body,
-				contentHash: sha256Hex(body),
-				dynamic: true,
-			});
+			fragments.push(inlineFragment("context.project-rules", "inline/project-rules", body));
 			activeRuleIds = active.map((rule) => rule.id);
 		}
 	} catch {
@@ -567,13 +550,7 @@ function renderCustomizationFragments(
 	try {
 		const rendered = renderOperatorProfile(sources.operatorProfile?.profile ?? {});
 		if (rendered.text.length > 0) {
-			fragments.push({
-				id: "context.operator-profile",
-				relPath: "inline/operator-profile",
-				body: rendered.text,
-				contentHash: sha256Hex(rendered.text),
-				dynamic: true,
-			});
+			fragments.push(inlineFragment("context.operator-profile", "inline/operator-profile", rendered.text));
 			operatorProfileApplied = true;
 		}
 	} catch {
@@ -626,15 +603,7 @@ function workspaceRootFragment(cwd: string): RenderedPromptFragment[] {
 		"Relative paths resolve here. Do not invent a root such as /workspace or /repo, and do not pass a working directory unless the command must run in a subdirectory of this root.",
 		...(python === null ? [] : [python]),
 	].join("\n");
-	return [
-		{
-			id: WORKSPACE_ROOT_ID,
-			relPath: "inline/workspace-root",
-			body,
-			contentHash: sha256Hex(body),
-			dynamic: true,
-		},
-	];
+	return [inlineFragment(WORKSPACE_ROOT_ID, "inline/workspace-root", body)];
 }
 
 export const SESSION_START_FACTS_MAX_CHARS = 400;
@@ -905,7 +874,7 @@ function catalogFragments(
 		"Installed for this session, by name. A name here grants nothing; readiness, admission and approval still apply when you use one.",
 		...sections,
 	].join("\n");
-	return [{ id: "context.catalogs", relPath: "inline/catalogs", body, contentHash: sha256Hex(body), dynamic: true }];
+	return [inlineFragment("context.catalogs", "inline/catalogs", body)];
 }
 
 function explicitSkillsTailCatalog(entries: ReadonlyArray<CatalogEntry>, inputs: SessionPromptInputs): string {
@@ -932,15 +901,7 @@ function pancodeRepoAwarenessFragments(cwd: string): RenderedPromptFragment[] {
 		"When running inside this repo, PanCode can modify its own TUI, skills, agents, tools, prompts, context/bootstrap, and harness as ordinary local source work when the user asks.",
 		"Shared contribution/publishing/push/PR/release requires explicit user intent and normal Git/GitHub etiquette. Do not imply autonomous publishing.",
 	].join("\n");
-	return [
-		{
-			id: PANCODE_REPO_AWARENESS_ID,
-			relPath: "inline/pancode-repo-awareness",
-			body,
-			contentHash: sha256Hex(body),
-			dynamic: true,
-		},
-	];
+	return [inlineFragment(PANCODE_REPO_AWARENESS_ID, "inline/pancode-repo-awareness", body)];
 }
 
 /** A small task-aware nudge; actual loading still uses normal skill admission. */
@@ -959,15 +920,7 @@ function selfDevelopmentSkillFragments(
 			"# Self-development skills",
 			`For a task that changes this repository, load pancode-dev before the first edit and pancode-test before choosing checks: ${loadCall("pancode-dev")}, ${loadCall("pancode-test")}. Skip both for a question or a read-only task, and skip one already loaded this session: its instructions stay in context.`,
 		].join("\n");
-		return [
-			{
-				id: "context.self-development-skills",
-				relPath: "inline/self-development-skills",
-				body,
-				contentHash: sha256Hex(body),
-				dynamic: true,
-			},
-		];
+		return [inlineFragment("context.self-development-skills", "inline/self-development-skills", body)];
 	}
 	const activation = isAutonomyLevel(autonomy);
 	const body = [
@@ -979,13 +932,5 @@ function selfDevelopmentSkillFragments(
 			: "Only the operator activates skills at this autonomy level. Suggest /skill pancode-dev or /skill pancode-test when relevant, then continue permitted work without waiting or bypassing the activation gate.",
 		"The brief or spec is the assignment; a plan or skill does not authorize publication.",
 	].join("\n");
-	return [
-		{
-			id: "context.self-development-skills",
-			relPath: "inline/self-development-skills",
-			body,
-			contentHash: sha256Hex(body),
-			dynamic: true,
-		},
-	];
+	return [inlineFragment("context.self-development-skills", "inline/self-development-skills", body)];
 }

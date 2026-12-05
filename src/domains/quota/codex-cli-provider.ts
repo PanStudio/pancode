@@ -30,7 +30,7 @@ export const CODEX_CLI_QUOTA_PROVIDER_ID = "codex-cli";
 
 const DISPLAY_NAME = "Codex CLI";
 
-export interface CodexCliQuotaOptions {
+interface CodexCliQuotaOptions {
 	/** Override the credential file location; defaults to `$CODEX_HOME/auth.json` or `~/.codex/auth.json`. */
 	credentialsPath?: string;
 	/** Replace credential reading entirely, which is how tests supply a token. */

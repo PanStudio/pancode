@@ -18,7 +18,6 @@ import {
 	readPluginInstallRecord,
 	readPluginManifest,
 	removePlugin,
-	updatePlugin,
 } from "../../src/domains/plugins/index.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -84,7 +83,7 @@ for (const kind of HUB_PLUGIN_BACKED_KINDS)
 			trustProjectPackages(cwd, "plugins");
 			ok(listInstalledPlugins(cwd, { scope: "project" }).find((p) => p.id === "example")?.loadable);
 			fixture(source, kind, "1.1.0");
-			ok(updatePlugin("example", { cwd, scope: "project" }).plugin?.version === "1.1.0");
+			ok(installPlugin(source, { cwd, scope: "project", force: true }).plugin?.version === "1.1.0");
 			const installed = listInstalledPlugins(cwd, { scope: "project", all: true })[0];
 			ok(installed);
 			write(installed.rootPath, "plugin.json", "invalid manifest");
@@ -96,7 +95,7 @@ for (const kind of HUB_PLUGIN_BACKED_KINDS)
 			equal(existsSync(installed.rootPath), false);
 			ok(removed.recovery?.packageBackup);
 			equal(listInstalledPlugins(cwd, { scope: "user", all: true }).find((p) => p.id === "example")?.kind, kind);
-			ok(updatePlugin("example", { cwd, scope: "user" }).plugin?.version === "1.1.0");
+			ok(installPlugin(source, { cwd, scope: "user", force: true }).plugin?.version === "1.1.0");
 			ok(disablePlugin("example", { cwd, scope: "user" }).plugin?.enabled === false);
 			ok(enablePlugin("example", { cwd, scope: "user" }).plugin?.loadable);
 			ok(!removePlugin("example", { cwd, scope: "user" }).diagnostics.some((d) => d.type === "error"));
@@ -160,10 +159,6 @@ for (const kind of ["skill", "prompt"] as const)
 			});
 			equal(loaded(), false);
 			write(source, "host-executable.sh", "dangerous host hook\n");
-			match(
-				updatePlugin("example", { cwd, scope: "user", force: true }).diagnostics[0]?.message ?? "",
-				/reviewed adoption/,
-			);
 			const direct = installPlugin(source, {
 				cwd,
 				scope: "user",

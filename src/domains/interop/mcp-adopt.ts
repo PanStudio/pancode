@@ -63,7 +63,7 @@ function adoptedHeaderKey(id: string, header: string): string {
 	return `${id}-${header.toLowerCase().replace(/[^a-z0-9_.-]+/gu, "-")}`.slice(0, MCP_CREDENTIAL_KEY_CHARS);
 }
 
-export type McpAdoptionMapping =
+type McpAdoptionMapping =
 	| { ok: true; server: AdoptedMcpServer; destination: string; digest: string; omittedFields: string[] }
 	| { ok: false; reason: string };
 

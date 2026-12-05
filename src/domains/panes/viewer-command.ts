@@ -26,7 +26,7 @@ function pancodeCliEntryPath(): string {
 	return join(resolvePackageRoot(), "dist/cli/index.js");
 }
 
-export interface ViewerCommandOptions {
+interface ViewerCommandOptions {
 	/** Override for tests and for a caller that already resolved the entry. */
 	entryPath?: string;
 	/** Node binary to run it with; defaults to the one running this process. */

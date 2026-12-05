@@ -14,7 +14,7 @@ export interface RuntimeLookup {
 	get(id: string): { readonly id: string; readonly decide?: unknown } | null;
 }
 
-export interface StatusInput {
+interface StatusInput {
 	readonly settings: Readonly<PancodeSettings>;
 	readonly settingsOrigin?: string;
 	readonly runtimes?: RuntimeLookup;
@@ -24,7 +24,7 @@ export interface StatusInput {
 	readonly refusedEngines?: ReadonlyMap<string, string>;
 }
 
-export interface SystemOneStatus {
+interface SystemOneStatus {
 	/** The named routes as the operator wrote them, or null when none is chosen. */
 	readonly use: string | null;
 	readonly scope: string;

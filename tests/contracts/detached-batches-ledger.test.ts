@@ -19,7 +19,6 @@ import {
 	openPeerCollective,
 	readAgentLedgerFiles,
 	releaseHostLedger,
-	SUBPROCESS_MEMBER_CAPABILITIES,
 	workerPage,
 } from "../../src/domains/agentives/index.js";
 import {
@@ -92,7 +91,14 @@ describe("D2 detached batches on the agent ledger", () => {
 				role: "worker",
 				host: "local",
 				route: { connection: "openai-codex", model: "gpt-6-luna" },
-				capabilities: SUBPROCESS_MEMBER_CAPABILITIES,
+				capabilities: {
+					hostFacts: true,
+					readBoard: false,
+					propose: false,
+					peerData: false,
+					directive: false,
+					abort: true,
+				},
 			});
 
 			const batchId = `${detached.ledger}/${detached.collective}`;

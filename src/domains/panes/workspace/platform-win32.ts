@@ -53,7 +53,7 @@ interface RestoreStdin {
 	pause(): unknown;
 }
 
-export interface Win32HostOptions {
+interface Win32HostOptions {
 	/** PanCode's state root; the managed config lives under `<state>/mux/<hash>`. */
 	stateDir?: () => string;
 	stdout?: Pick<NodeJS.WriteStream, "write">;
@@ -88,15 +88,7 @@ function psLiteral(value: string): string {
 	return `'${value.replace(/['\u2018\u2019\u201a\u201b]/gu, "$&$&")}'`;
 }
 
-/**
- * What PowerShell 5.1 (and 7 before 7.3, or with `Legacy` passing) must be
- * handed so the command line it builds parses back to `value`: it wraps an
- * argument holding whitespace in quotes, but escapes neither embedded quotes
- * nor the backslashes before its closing quote, and drops an empty argument.
- */
-function legacyNativeArg(value: string): string {
-	if (value === "") return '""';
-	const quoted = /\s/u.test(value);
+function escapeWin32Arg(value: string, doubleTrailing: boolean): string {
 	let out = "";
 	let backslashes = 0;
 	for (const ch of value) {
@@ -107,7 +99,17 @@ function legacyNativeArg(value: string): string {
 		out += ch === '"' ? `${"\\".repeat(backslashes * 2 + 1)}"` : `${"\\".repeat(backslashes)}${ch}`;
 		backslashes = 0;
 	}
-	return out + "\\".repeat(quoted ? backslashes * 2 : backslashes);
+	return out + "\\".repeat(doubleTrailing ? backslashes * 2 : backslashes);
+}
+
+/**
+ * What PowerShell 5.1 (and 7 before 7.3, or with `Legacy` passing) must be
+ * handed so the command line it builds parses back to `value`: it wraps an
+ * argument holding whitespace in quotes, but escapes neither embedded quotes
+ * nor the backslashes before its closing quote, and drops an empty argument.
+ */
+function legacyNativeArg(value: string): string {
+	return value === "" ? '""' : escapeWin32Arg(value, /\s/u.test(value));
 }
 
 /** One argument to a native command, as PowerShell source that passes it unchanged on every PowerShell. */
@@ -119,21 +121,7 @@ function psNativeArg(value: string): string {
 
 /** A Windows command line that `CommandLineToArgvW` and the C runtime split back into exactly `args`. */
 function windowsCommandLine(args: ReadonlyArray<string>): string {
-	return args
-		.map((value) => {
-			let out = '"';
-			let backslashes = 0;
-			for (const ch of value) {
-				if (ch === "\\") {
-					backslashes += 1;
-					continue;
-				}
-				out += ch === '"' ? `${"\\".repeat(backslashes * 2 + 1)}"` : `${"\\".repeat(backslashes)}${ch}`;
-				backslashes = 0;
-			}
-			return `${out}${"\\".repeat(backslashes * 2)}"`;
-		})
-		.join(" ");
+	return args.map((value) => `"${escapeWin32Arg(value, true)}"`).join(" ");
 }
 
 /** The pane environment variable that carries a Windows utility pane's command. */

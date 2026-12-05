@@ -4,6 +4,13 @@ import { parseWorkerPermissionDeclaration } from "../safety/worker-permit.js";
 import { type AgentRecipe, type AgentToolRequirement, parseAgentBudget } from "./recipe.js";
 import { parseResultContract } from "./result-contract.js";
 import {
+	AGENT_AUDIENCES,
+	AGENT_CATEGORIES,
+	AGENT_HANDBOOK_AUDIENCES,
+	AGENT_LATENCY_CLASSES,
+	AGENT_PRODUCTS,
+	AGENT_PROJECT_CONTEXT_TIERS,
+	AGENT_TRAITS,
 	type AgentAudience,
 	type AgentCapabilityClass,
 	type AgentCategory,
@@ -12,14 +19,7 @@ import {
 	type AgentProduct,
 	type AgentProjectContextTier,
 	type AgentTrait,
-	isAgentAudience,
 	isAgentCapabilityClass,
-	isAgentCategory,
-	isAgentHandbookAudience,
-	isAgentLatencyClass,
-	isAgentProduct,
-	isAgentProjectContextTier,
-	isAgentTrait,
 } from "./spec.js";
 
 /**
@@ -49,7 +49,7 @@ const RECIPE_KEYS = [
 const OPTIONAL_RECIPE_KEYS = ["product", "permissions", "traits", "handbook"] as const;
 const ALL_RECIPE_KEYS = [...RECIPE_KEYS, ...OPTIONAL_RECIPE_KEYS] as const;
 
-export interface ParseRecipeSchemaInput {
+interface ParseRecipeSchemaInput {
 	id: string;
 	source: AgentRecipe["source"];
 	filepath: string;
@@ -70,15 +70,24 @@ function requiredStringArray(value: unknown, path: string): string[] {
 	return entries;
 }
 
-function enumValue<T extends string>(value: unknown, path: string, predicate: (value: unknown) => value is T): T {
-	if (!predicate(value)) throw new Error(`agent recipe: ${path} has an unsupported value`);
-	return value;
+function enumValue<T extends string>(
+	value: unknown,
+	path: string,
+	allowed: ReadonlyArray<T> | ((value: unknown) => value is T),
+): T {
+	if (typeof allowed === "function") {
+		if (allowed(value)) return value;
+	} else if (typeof value === "string") {
+		const matched = allowed.find((candidate) => candidate === value);
+		if (matched !== undefined) return matched;
+	}
+	throw new Error(`agent recipe: ${path} has an unsupported value`);
 }
 
-function enumArray<T extends string>(value: unknown, path: string, predicate: (value: unknown) => value is T): T[] {
+function enumArray<T extends string>(value: unknown, path: string, allowed: ReadonlyArray<T>): T[] {
 	const entries = requiredStringArray(value, path);
 	if (entries.length === 0) throw new Error(`agent recipe: ${path} must not be empty`);
-	return entries.map((entry, index) => enumValue(entry, `${path}[${index}]`, predicate));
+	return entries.map((entry, index) => enumValue(entry, `${path}[${index}]`, allowed));
 }
 
 /**
@@ -99,7 +108,7 @@ function parseAudience(value: unknown, source: AgentRecipe["source"], filepath: 
 			`agent recipe: ${filepath}: audience is set by where the recipe lives, and a ${source} recipe is always 'custom'; remove the audience line`,
 		);
 	}
-	const audience = enumValue<AgentAudience>(value, `${filepath}: audience`, isAgentAudience);
+	const audience = enumValue<AgentAudience>(value, `${filepath}: audience`, AGENT_AUDIENCES);
 	if (audience === "custom") {
 		throw new Error(`agent recipe: ${filepath}: a builtin recipe must not declare audience 'custom'`);
 	}
@@ -161,12 +170,12 @@ export function parseAgentRecipeSchema(input: ParseRecipeSchemaInput): AgentReci
 	return parsed.recipe;
 }
 /** One frontmatter problem. `message` is the exact text the throwing parser raises for it. */
-export interface RecipeSchemaIssue {
+interface RecipeSchemaIssue {
 	field: string;
 	message: string;
 }
 
-export interface ParsedRecipeSchema {
+interface ParsedRecipeSchema {
 	/** The recipe when every field parsed; null when `issues` is non-empty. */
 	recipe: AgentRecipe | null;
 	issues: RecipeSchemaIssue[];
@@ -336,12 +345,14 @@ export function parseAgentRecipeSchemaIssues(input: ParseRecipeSchemaInput): Par
 			: undefined;
 	const category =
 		"category" in frontmatter
-			? attempt("category", () => enumValue<AgentCategory>(frontmatter.category, `${filepath}: category`, isAgentCategory))
+			? attempt("category", () =>
+					enumValue<AgentCategory>(frontmatter.category, `${filepath}: category`, AGENT_CATEGORIES),
+				)
 			: undefined;
 	const latencyClass =
 		"latencyClass" in frontmatter
 			? attempt("latencyClass", () =>
-					enumValue<AgentLatencyClass>(frontmatter.latencyClass, `${filepath}: latencyClass`, isAgentLatencyClass),
+					enumValue<AgentLatencyClass>(frontmatter.latencyClass, `${filepath}: latencyClass`, AGENT_LATENCY_CLASSES),
 				)
 			: undefined;
 	const projectContextTier =
@@ -350,7 +361,7 @@ export function parseAgentRecipeSchemaIssues(input: ParseRecipeSchemaInput): Par
 					enumValue<AgentProjectContextTier>(
 						frontmatter.projectContextTier,
 						`${filepath}: projectContextTier`,
-						isAgentProjectContextTier,
+						AGENT_PROJECT_CONTEXT_TIERS,
 					),
 				)
 			: undefined;
@@ -361,16 +372,16 @@ export function parseAgentRecipeSchemaIssues(input: ParseRecipeSchemaInput): Par
 	const product =
 		frontmatter.product === undefined
 			? undefined
-			: attempt("product", () => enumValue<AgentProduct>(frontmatter.product, `${filepath}: product`, isAgentProduct));
+			: attempt("product", () => enumValue<AgentProduct>(frontmatter.product, `${filepath}: product`, AGENT_PRODUCTS));
 	const traits =
 		frontmatter.traits === undefined
 			? undefined
-			: attempt("traits", () => enumArray<AgentTrait>(frontmatter.traits, `${filepath}: traits`, isAgentTrait));
+			: attempt("traits", () => enumArray<AgentTrait>(frontmatter.traits, `${filepath}: traits`, AGENT_TRAITS));
 	const handbook =
 		frontmatter.handbook === undefined
 			? undefined
 			: attempt("handbook", () =>
-					enumArray<AgentHandbookAudience>(frontmatter.handbook, `${filepath}: handbook`, isAgentHandbookAudience),
+					enumArray<AgentHandbookAudience>(frontmatter.handbook, `${filepath}: handbook`, AGENT_HANDBOOK_AUDIENCES),
 				);
 	const tagProblems = "tags" in frontmatter ? stringArrayIssues(frontmatter.tags, `${filepath}: tags`, "tags") : [];
 	issues.push(...tagProblems);

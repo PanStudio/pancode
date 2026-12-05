@@ -44,7 +44,7 @@ export interface VerifiedOutcomeCount {
 }
 
 /** A sealed review or compete gate decision, as `readRunGateIndex` reads it. */
-export type ReviewGateFacts = Pick<GateReview, "topology" | "outcome" | "subjects" | "independent">;
+type ReviewGateFacts = Pick<GateReview, "topology" | "outcome" | "subjects" | "independent">;
 
 /**
  * The gate decisions sealed about a session's runs, read once through the gate index: each run's coordinators and

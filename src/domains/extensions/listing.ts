@@ -36,8 +36,8 @@ import type {
 	InstalledExtension,
 } from "./types.js";
 
-export type ExtensionInstallRecord = ExtensionState["installed"][string];
-export type StateReadResult = InstallStateRead<ExtensionInstallRecord>;
+type ExtensionInstallRecord = ExtensionState["installed"][string];
+type StateReadResult = InstallStateRead<ExtensionInstallRecord>;
 
 export interface InstalledExtensionRecord {
 	entry: InstalledExtension;

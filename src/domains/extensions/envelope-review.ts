@@ -116,7 +116,7 @@ function formatAltKey(key: string): string {
 		.join("+");
 }
 
-export interface ExtensionEnvelopeReview {
+interface ExtensionEnvelopeReview {
 	id: string;
 	version: string;
 	/** The plugin this extension serves, when it names one. */

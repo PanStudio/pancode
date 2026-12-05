@@ -19,7 +19,7 @@ import type { UsageSnapshot } from "./types.js";
 
 const QUOTA_SUMMARY_TTL_MS = 5 * 60_000;
 
-export interface QuotaSummaryFeedOptions {
+interface QuotaSummaryFeedOptions {
 	service?: QuotaService;
 	/** Called after a background read changed any snapshot detail. */
 	onUpdate?: () => void;
@@ -27,7 +27,7 @@ export interface QuotaSummaryFeedOptions {
 	now?: () => number;
 }
 
-export interface QuotaSummaryFeed {
+interface QuotaSummaryFeed {
 	/** The current line, or null until the first reading lands. Never blocks. */
 	peek(): string | null;
 	peekSnapshots(): ReadonlyArray<UsageSnapshot>;

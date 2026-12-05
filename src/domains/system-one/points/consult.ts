@@ -38,7 +38,7 @@ const CONSULT_MAX_FILES = 12;
 export const CONSULT_MAX_FILE_CHARS = 6000;
 const MAX_PATH_CHARS = 200;
 
-export interface ConsultObject {
+interface ConsultObject {
 	/** The evidence the agent supplied. The engine sees this and nothing else. */
 	readonly state: Readonly<Record<string, unknown>>;
 	/** File contents by path, read by the caller, sent under `state.files`. */
@@ -46,7 +46,7 @@ export interface ConsultObject {
 }
 
 /** One question's reading, in the shape the consult tool has always returned. */
-export type ConsultReading =
+type ConsultReading =
 	| { readonly kind: "yesNo"; readonly pTrue: number; readonly certainty: number }
 	| { readonly kind: "pick"; readonly distribution: Readonly<Record<string, number>>; readonly certainty: number }
 	| {
@@ -186,17 +186,17 @@ const FILTER_WHEN_FALSE = "The item as shown does not meet the criterion";
 /** Room for one answer line in the reply, which shares the window with the prompt (`engines/llm-batch.ts`). */
 const REPLY_TOKENS_PER_ITEM = 10;
 
-export interface ConsultFilterObject {
+interface ConsultFilterObject {
 	readonly source: string;
 }
 
-export interface ConsultFilterMatch {
+interface ConsultFilterMatch {
 	readonly id: string;
 	/** Absent when the engine answered with a label, which has no scale. */
 	readonly score?: number;
 }
 
-export interface ConsultFilterValue {
+interface ConsultFilterValue {
 	/** Every item at or over the yes boundary, highest first. */
 	readonly matches: ReadonlyArray<ConsultFilterMatch>;
 	/** Items that got a usable reading, match or not. */

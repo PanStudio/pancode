@@ -41,7 +41,7 @@ function failureHoldMs(ttlMs: number, retryAfterSeconds: number | null | undefin
 	return Math.max(backoff, Math.min(retryAfterSeconds * 1000, QUOTA_HOLD_CAP_MS));
 }
 
-export interface QuotaCacheOptions {
+interface QuotaCacheOptions {
 	ttlMs?: number;
 	/** Clock source in milliseconds, injected so tests can advance time. */
 	now?: () => number;

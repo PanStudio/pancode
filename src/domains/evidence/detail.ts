@@ -20,7 +20,7 @@ import { formatTrustSummary, type TrustVerdict, trustVerdict } from "./trust-pro
 import { TRUST_STATUS_AXES, type TrustStatusAxis } from "./trust-status.js";
 import type { RunEvidence } from "./types.js";
 
-export interface EvidenceDetailSnapshot {
+interface EvidenceDetailSnapshot {
 	readonly version: 1;
 	readonly generatedAt: string;
 	readonly runId: string;
@@ -35,17 +35,9 @@ export interface EvidenceDetailSnapshot {
 }
 
 /** The snapshot fields, then the run evidence the text output renders and its one-line trust summary. */
-export interface EvidenceInspectRecord extends EvidenceDetailSnapshot {
+interface EvidenceInspectRecord extends EvidenceDetailSnapshot {
 	readonly trustSummary: string;
 	readonly evidence: RunEvidence;
-}
-
-export async function evidenceDetailSnapshot(
-	runId: string,
-	now: () => number = Date.now,
-	stateDir: string = pancodeStateDir(),
-): Promise<EvidenceDetailSnapshot> {
-	return detailSnapshot(await inspectRunEvidence(stateDir, runId), now);
 }
 
 export async function evidenceInspectRecord(

@@ -25,8 +25,4 @@ export async function openStoreBackend(cwd: string): Promise<StoreBackend> {
 	return kind === "shared" ? createSharedStoreBackend(cwd) : createLocalStoreBackend(cwd);
 }
 
-/** Run fn while holding the store lock for key in the project `cwd` belongs to. */
-export async function withStoreLock<T>(cwd: string, key: string, fn: () => Promise<T>): Promise<T> {
-	return (await openStoreBackend(cwd)).withLock(key, fn);
-}
 export { workspaceCapabilitySignals, workspaceStoreTags } from "./workspace-signal.js";

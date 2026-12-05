@@ -24,7 +24,7 @@ import {
 } from "../../claims/index.js";
 import type { ExtensionCheckReceipts } from "./verify.js";
 
-export interface ExtensionClaimsServiceDeps {
+interface ExtensionClaimsServiceDeps {
 	extensionId: string;
 	workspace: string;
 	sessionId: string | null;

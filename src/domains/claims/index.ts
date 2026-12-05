@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export type { ClaimSealBinding } from "./binding.js";
 export { claimSealReader } from "./binding.js";
-export { claimCheckLabel, claimFromVerifyResult, claimRecordId, claimText } from "./capture.js";
+export { claimCheckLabel, claimFromVerifyResult, claimRecordId } from "./capture.js";
 export { claimsDeliveryMessage, createClaimsDeliveryRegistrations } from "./delivery.js";
 export {
 	claimStatuses,

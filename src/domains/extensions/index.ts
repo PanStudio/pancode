@@ -18,7 +18,7 @@ export {
 } from "@pancode/sdk/pack";
 export type { ExtensionsContract } from "./contract.js";
 export { discoverExtensionPackages, loadManifestFromRoot } from "./discovery.js";
-export { ENVELOPE_SEAT_BELT, envelopeLines, reviewExtensionEnvelope } from "./envelope-review.js";
+export { reviewExtensionEnvelope } from "./envelope-review.js";
 export type { McpToolOwnerLookup } from "./hook-tool-match.js";
 export { extensionHookToolMatcher } from "./hook-tool-match.js";
 export {
@@ -40,7 +40,6 @@ export {
 	enableExtension,
 	installExtension,
 	installedExtensionClaims,
-	listInstalledExtensionRecords,
 	listInstalledExtensions,
 	readExtensionInstallRecord,
 	removeExtension,
@@ -57,7 +56,6 @@ export {
 	type InstalledExtension,
 	isLoadableExtension,
 	type LoadableExtension,
-	type ServedPlugin,
 	type ServedPluginReader,
 } from "./types.js";
 /** Brings one extension's vendored binaries in line with its installed copies; loaded on demand off the barrel path. */

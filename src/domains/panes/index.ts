@@ -11,17 +11,11 @@ export async function loadOuterHerdrReporter(): Promise<
 }
 export { createMuxClient } from "./socket-client.js";
 export type {
-	MuxLog,
 	MuxOpenedPaneRef,
-	MuxOwnedTab,
 	MuxPaneKind,
 	MuxPanePlacement,
 	MuxPaneRecord,
 	MuxPaneRef,
-	MuxResizePaneResult,
-	MuxTabLayout,
-	MuxWakePaneResult,
-	PanesShareCapReason,
 } from "./types.js";
 export { findOwnedTabByName, NO_ANCHOR_BACKGROUND_REFUSAL, PANE_LAYOUTS, PANE_PLACEMENTS } from "./types.js";
 export {

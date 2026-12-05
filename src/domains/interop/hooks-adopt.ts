@@ -36,7 +36,7 @@ import type { InteropAgentId, InteropInventoryItem } from "./types.js";
 /** A PanCode hook declaration as `hooks.yaml` spells it. */
 export type PortedHookDeclaration = Record<string, unknown> & { id: string; argv: string[] };
 
-export type HookAdoptionMapping =
+type HookAdoptionMapping =
 	| { ok: true; hooks: PortedHookDeclaration[]; destination: string; digest: string; notes: string[] }
 	| { ok: false; reason: string };
 

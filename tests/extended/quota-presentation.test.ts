@@ -10,7 +10,6 @@ import {
 	localQuotaSnapshot,
 	primaryWindow,
 	severityForPct,
-	snapshotSeverity,
 	windowByKey,
 	windowSeverity,
 } from "../../src/domains/quota/presentation.js";
@@ -42,12 +41,6 @@ it("classifies severity by threshold and prefers the provider's own word", () =>
 	assert.equal(windowSeverity(window("weekly", "Weekly", 99, { severity: "normal" })), "normal");
 	assert.equal(windowSeverity(window("weekly", "Weekly", 99, { severity: "nonsense" })), "critical");
 	assert.equal(windowSeverity(window("weekly", "Weekly", 12)), "normal");
-});
-
-it("reports a snapshot's worst window as its severity", () => {
-	const mixed = snapshot("codex", "Codex", [window("session", "5h", 3), window("weekly", "Weekly", 88)]);
-	assert.equal(snapshotSeverity(mixed), "warning");
-	assert.equal(snapshotSeverity(snapshot("x", "X", [])), "normal");
 });
 
 it("picks the window closest to biting as the compact one", () => {

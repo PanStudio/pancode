@@ -9,7 +9,7 @@ import type { MiddlewareDiagnosticSink, MiddlewareHookRegistration, MiddlewareRu
 import { createSisterRepositoryReminderRegistration } from "./sister-repository-reminder.js";
 import { createMiddlewareHost } from "./snapshot.js";
 
-export interface MiddlewareBundleOptions {
+interface MiddlewareBundleOptions {
 	/**
 	 * In-process rule definitions registered by the composition root, appended
 	 * after the builtin definitions. A definition whose rule id collides with
@@ -39,7 +39,7 @@ export interface MiddlewareBundleOptions {
  * built the bundle, which is how the composition root keeps the right to add
  * and replace hooks to itself.
  */
-export type MiddlewareBundle = DomainBundle<MiddlewareContract> & { registrar: MiddlewareRegistrar };
+type MiddlewareBundle = DomainBundle<MiddlewareContract> & { registrar: MiddlewareRegistrar };
 
 export function createMiddlewareBundle(options: MiddlewareBundleOptions = {}): MiddlewareBundle {
 	const ruleDefinitions = combineRuleDefinitions(listMiddlewareRuleDefinitions(), options.ruleDefinitions ?? []);

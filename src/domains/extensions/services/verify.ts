@@ -62,7 +62,7 @@ export function createExtensionCheckReceipts(max = 256): ExtensionCheckReceipts 
 	};
 }
 
-export interface ExtensionVerifyServiceDeps {
+interface ExtensionVerifyServiceDeps {
 	settings(): Readonly<Pick<PancodeSettings, "safety" | "connections">> | undefined;
 	resolvePlace(place: ExtensionWorkPlace): Promise<{ cwd: string; root: string }>;
 	receipts: ExtensionCheckReceipts;

@@ -129,7 +129,7 @@ export interface PlaybookCodeStep {
 }
 
 /** The verification half of a loop: the question that decides continuation. */
-export type PlaybookLoopCheck =
+type PlaybookLoopCheck =
 	| {
 			kind: "code";
 			command: string;
@@ -150,10 +150,10 @@ export type PlaybookLoopCheck =
 	| { kind: "gate"; gate: string };
 
 /** Bound on an agent check's `instructions`, which reach every attempt of the check verbatim. */
-export const PLAYBOOK_CHECK_INSTRUCTIONS_MAX_CHARS = 4000;
+const PLAYBOOK_CHECK_INSTRUCTIONS_MAX_CHARS = 4000;
 
 /** The repair half. Always an agent: a deterministic repair is just a check. */
-export interface PlaybookLoopRepair {
+interface PlaybookLoopRepair {
 	kind: "agent";
 	agent: string;
 	scope: PlaybookStepScope;
@@ -647,7 +647,7 @@ export function validatePlaybookGraph(playbook: Pick<Playbook, "steps" | "path">
 }
 
 /** One declared position that runs, with the boundary it declared. */
-export interface PlaybookStepBoundary {
+interface PlaybookStepBoundary {
 	/** Playbook-level position id: a loop half is named `<loop>.check` / `<loop>.repair`. */
 	id: string;
 	scope: PlaybookStepScope;

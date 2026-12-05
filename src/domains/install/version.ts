@@ -12,7 +12,7 @@ interface PackageJsonShape {
 
 let cached: VersionInfo | null = null;
 
-export interface VersionInfo {
+interface VersionInfo {
 	pancode: string;
 	node: string;
 	platform: string;

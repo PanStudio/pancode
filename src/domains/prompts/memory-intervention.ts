@@ -128,7 +128,7 @@ Example. A source read establishes that a repository's verification script requi
 
 Temporary task tags and progress in that same excerpt are separate facts and do not invalidate a reusable setup recipe.`;
 
-export interface MemoryInterventionPromptInput {
+interface MemoryInterventionPromptInput {
 	task: string;
 	bank: string;
 	trajectory: string;

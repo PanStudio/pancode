@@ -42,7 +42,7 @@ export interface GitCall {
 	config?: ReadonlyArray<string>;
 }
 
-export interface GitResult {
+interface GitResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
@@ -139,7 +139,7 @@ export function splitNul(text: string): string[] {
 
 export const GITLINK_MODE = "160000";
 
-export interface RawDiffEntry {
+interface RawDiffEntry {
 	/** Mode and status read from `<from>` to `<to>`: A is only in `<to>`, D only in `<from>`. */
 	fromMode: string;
 	toMode: string;

@@ -8,7 +8,7 @@ import { readInstallerRecord } from "./install-method.js";
 export const NATIVE_UPDATE_TIMEOUT_MS = 10 * 60_000;
 
 /** Which switch turned background installs off; null when they are on (#436). */
-export type AutoUpdateBlocker = "env" | "setting" | "installer" | "pin";
+type AutoUpdateBlocker = "env" | "setting" | "installer" | "pin";
 
 /**
  * The effective background-install policy of a native install: the
@@ -35,7 +35,7 @@ export function nativeAutoUpdatePolicy(
 	return { enabled: blocker === null, blocker };
 }
 
-export interface NativeUpdateResult {
+interface NativeUpdateResult {
 	ok: boolean;
 	exitCode: number | null;
 	/** Last non-empty stderr line of a failed run, at most 160 characters. */

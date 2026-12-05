@@ -50,7 +50,6 @@ import { launchWorkspace, type WorkspaceLaunchOptions } from "../../src/domains/
 import {
 	createPosixHostPlatform,
 	noRuntimeDirMessage,
-	posixRuntimeDirCandidates,
 	posixRuntimeDirPlan,
 	renderPosixShellShim,
 } from "../../src/domains/panes/workspace/platform-posix.js";
@@ -71,6 +70,8 @@ after(() => {
 });
 
 const SESSION = "pancode-0123456789ab";
+const posixRuntimeDirCandidates = (...args: Parameters<typeof posixRuntimeDirPlan>): string[] =>
+	posixRuntimeDirPlan(...args).candidates;
 /** The hashed name the short fallbacks carry: the uid and PanCode's state root. */
 const short = (uid: number, state = "") => createHash("sha256").update(`${uid}\0${state}`).digest("hex").slice(0, 8);
 const shell = { defaultShell: "/state/mux/0123456789ab/pane-shell", shellMode: "non_login" } as const;

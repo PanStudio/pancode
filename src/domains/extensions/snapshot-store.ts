@@ -8,7 +8,7 @@ import type { ExtensionSnapshot } from "./types.js";
  * snapshot is strictly newer belongs to the candidate that prepared it, on
  * the same stack, immediately before publishing.
  */
-export interface ExtensionSnapshotStore {
+interface ExtensionSnapshotStore {
 	current(): ExtensionSnapshot | null;
 	publish(snapshot: ExtensionSnapshot): void;
 	/** Reserve and return the next process-local generation. Reservations are never reused. */

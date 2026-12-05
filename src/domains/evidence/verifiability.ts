@@ -18,9 +18,9 @@
 
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 
-export type VerifiabilityKind = "executable" | "numeric" | "reproducible" | "judgment";
+type VerifiabilityKind = "executable" | "numeric" | "reproducible" | "judgment";
 
-export interface Verifiability {
+interface Verifiability {
 	kind: VerifiabilityKind;
 	/** Check families the text names (`test`, `typecheck`, ...), in a stable order; on a judgment, the checks that inform it. */
 	checks: string[];
@@ -60,7 +60,7 @@ export function classifyVerifiability(text: string): Verifiability {
 	return { kind: "judgment", checks: [], reason: "names no check that would settle it" };
 }
 
-export type VerifiabilityRoute = "closed-loop" | "second-opinion" | "ask-operator";
+type VerifiabilityRoute = "closed-loop" | "second-opinion" | "ask-operator";
 
 /**
  * Where a step goes. Anything a check settles runs closed-loop at every

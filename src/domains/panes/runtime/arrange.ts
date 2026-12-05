@@ -26,7 +26,7 @@ import { METADATA_SOURCE, type MuxRuntimeContext, pruneOwnedTabs, safeMuxFailure
 const ARRANGE_STAGING_LABEL = "pancode arrange";
 const MAIN_SHARE = 0.55;
 
-export interface ArrangeMoveStep {
+interface ArrangeMoveStep {
 	paneId: string;
 	targetPaneId: string;
 	direction: "right" | "down";
@@ -216,7 +216,7 @@ export type MuxPaneOutputWaitOutcome =
 	| { status: "invalid-pattern"; reason: string }
 	| { status: "failed"; reason: string };
 
-export interface MuxTabLayoutOps {
+interface MuxTabLayoutOps {
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
 	resizePane(paneId: string, share: number): Promise<MuxResizePaneResult>;
 	parkPane(paneId: string): Promise<boolean>;

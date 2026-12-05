@@ -21,7 +21,7 @@ export function isHubKind(value: unknown): value is HubEntryKind {
 	);
 }
 
-export { HUB_COMPONENT_KINDS, type HubComponentKind };
+export type { HubComponentKind };
 
 export function isHubComponentKind(value: unknown): value is HubComponentKind {
 	return typeof value === "string" && (HUB_COMPONENT_KINDS as readonly string[]).includes(value);

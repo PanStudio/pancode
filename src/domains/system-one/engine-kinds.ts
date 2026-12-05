@@ -20,7 +20,7 @@ import type { EngineHost } from "./engines/shared.js";
 import { createSystemOneEngine } from "./engines/systemone.js";
 import type { DecisionEngine, EngineKind } from "./types.js";
 
-export interface EngineKindInput {
+interface EngineKindInput {
 	readonly name: string;
 	readonly cfg: SystemOneEngineSettings;
 	readonly connection: ConnectionDescriptor;
@@ -29,7 +29,7 @@ export interface EngineKindInput {
 	readonly oneShot?: OneShotPort | undefined;
 }
 
-export interface EngineKindDefinition {
+interface EngineKindDefinition {
 	/** How long one request on this kind may take. Unmeasured: a bound, not a fit to any recorded latency. The point's total caps it. */
 	readonly routeTimeoutMs: number;
 	/** Why this configuration cannot answer, or null when it can. Reads no credential beyond what `missingKey` was given. */

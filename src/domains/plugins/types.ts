@@ -224,12 +224,6 @@ interface PluginInstallFacts {
 
 export type PluginInstallRecord = PluginInstallFacts & { kind?: HubEntryKind };
 
-export interface PluginState {
-	version: 1;
-	disabled: string[];
-	installed: Record<string, PluginInstallRecord>;
-}
-
 export interface PluginSnapshot {
 	version: 1;
 	generation: number;

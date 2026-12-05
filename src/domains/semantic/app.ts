@@ -41,7 +41,7 @@ import { SemanticIndex } from "./service.js";
 import { embeddingProfileToSemanticProfile, SemanticStorage } from "./storage.js";
 import type { SemanticFilters, SemanticInput } from "./types.js";
 
-export interface SemanticAppOptions {
+interface SemanticAppOptions {
 	projectRoot: string;
 	settings?: PancodeSettings;
 	/** Inspect an existing generation without making a model request. */
@@ -125,19 +125,19 @@ async function openSemanticRoute(options: SemanticAppOptions) {
 	return { profile, profileIdentity: embeddingProfileIdentity(profile), projectId, config, connection, service };
 }
 
+function realRoot(root: string): string[] {
+	try {
+		return [realpathSync(root)];
+	} catch {
+		// A missing root admits nothing; its records are dropped at the next refresh.
+		return [];
+	}
+}
+
 export async function openSemanticApp(options: SemanticAppOptions) {
 	const route = await openSemanticRoute(options);
 	const { config, projectId, profile, profileIdentity, service } = route;
-	const allowedMediaRoots = config.inboxes
-		.filter((inbox) => inbox.scope === "global" || inbox.project === projectId)
-		.flatMap((inbox) => {
-			try {
-				return [realpathSync(inbox.root)];
-			} catch {
-				// A removed inbox is reported by refresh; an existing generation stays searchable.
-				return [];
-			}
-		});
+	const allowedMediaRoots = registeredInboxes(config, projectId).flatMap((inbox) => realRoot(inbox.root));
 	const pathPolicy = createSafetyPolicyEngine({ cwd: projectId });
 	const index = new SemanticIndex({
 		projectId,
@@ -369,14 +369,6 @@ export async function searchSemantic(
 	const { telemetryRunsDirectory } = await import("../../core/telemetry/paths.js");
 	const evidenceRoot = telemetryRunsDirectory(pancodeStateDir());
 	const recordingRoot = join(pancodeStateDir(), "runs");
-	const realRoot = (root: string) => {
-		try {
-			return [realpathSync(root)];
-		} catch {
-			// A missing root admits nothing; its records are dropped at the next refresh.
-			return [];
-		}
-	};
 	// Recording paths are canonical, evidence surface paths are not; a symlinked state directory needs both.
 	const evidenceRoots = [evidenceRoot, ...realRoot(evidenceRoot), recordingRoot, ...realRoot(recordingRoot)];
 	const inboxRoots = registeredInboxes(app.config, app.projectId).flatMap((inbox) => realRoot(inbox.root));

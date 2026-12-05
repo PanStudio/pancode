@@ -31,9 +31,9 @@ import { installExtension } from "../extensions/state.js";
 import type { ExtensionScope } from "../extensions/types.js";
 
 export type ShareScope = "project" | "user";
-export type ShareEntryType = "project-context" | "prompt" | "skill" | "agent" | "playbook" | "settings" | "extension";
+type ShareEntryType = "project-context" | "prompt" | "skill" | "agent" | "playbook" | "settings" | "extension";
 
-export interface ShareArchiveFile {
+interface ShareArchiveFile {
 	type: ShareEntryType;
 	scope: ShareScope;
 	archivePath: string;
@@ -53,7 +53,7 @@ export interface ShareArchiveManifestFile {
 	size: number;
 }
 
-export interface ShareArchiveManifest {
+interface ShareArchiveManifest {
 	format: "pancode.share.v1";
 	pancodeVersion: string;
 	createdAt: string;
@@ -92,7 +92,7 @@ export interface ShareImportOptions {
 	force?: boolean;
 }
 
-export interface ShareImportAction {
+interface ShareImportAction {
 	action: "write" | "overwrite" | "skip" | "settings";
 	type: ShareEntryType;
 	scope: ShareScope;
@@ -106,7 +106,7 @@ export interface ShareImportPlan {
 	recovery?: ShareImportRecovery;
 }
 
-export interface ShareImportRecovery {
+interface ShareImportRecovery {
 	written: string[];
 	backups: string[];
 	failed?: string;
@@ -299,28 +299,17 @@ export function createShareArchive(options: ShareExportOptions = {}): PancodeSha
 		}
 	}
 
-	if (includes.includePrompts) {
+	const treeEntries: ReadonlyArray<readonly [boolean, ShareEntryType, string]> = [
+		[includes.includePrompts, "prompt", "prompts"],
+		[includes.includeSkills, "skill", "skills"],
+		[includes.includeAgents, "agent", "agents"],
+		[includes.includePlaybooks, "playbook", "playbooks"],
+	];
+	for (const [enabled, type, dir] of treeEntries) {
+		if (!enabled) continue;
 		for (const scope of scopes) {
-			const root = scope === "user" ? path.join(pancodeConfigDir(), "prompts") : path.join(cwd, ".pancode", "prompts");
-			addTree(files, "prompt", scope, root, `${scope}/prompts`);
-		}
-	}
-	if (includes.includeSkills) {
-		for (const scope of scopes) {
-			const root = scope === "user" ? path.join(pancodeConfigDir(), "skills") : path.join(cwd, ".pancode", "skills");
-			addTree(files, "skill", scope, root, `${scope}/skills`);
-		}
-	}
-	if (includes.includeAgents) {
-		for (const scope of scopes) {
-			const root = scope === "user" ? path.join(pancodeConfigDir(), "agents") : path.join(cwd, ".pancode", "agents");
-			addTree(files, "agent", scope, root, `${scope}/agents`);
-		}
-	}
-	if (includes.includePlaybooks) {
-		for (const scope of scopes) {
-			const root = scope === "user" ? path.join(pancodeConfigDir(), "playbooks") : path.join(cwd, ".pancode", "playbooks");
-			addTree(files, "playbook", scope, root, `${scope}/playbooks`);
+			const root = scope === "user" ? path.join(pancodeConfigDir(), dir) : path.join(cwd, ".pancode", dir);
+			addTree(files, type, scope, root, `${scope}/${dir}`);
 		}
 	}
 	if (includes.includeExtensions) {

@@ -75,7 +75,7 @@ export function continuationCause(
 	return uncontinued && options.continuation?.allowed(job) === true ? cause : null;
 }
 
-export const CONTINUATION_REASON: Record<TurnContinuationCause, string> = {
+const CONTINUATION_REASON: Record<TurnContinuationCause, string> = {
 	clock: "the job's default timeout ended it",
 	failure: "it failed",
 	tool_budget: "it reached the per-turn tool budget",

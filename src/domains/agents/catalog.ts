@@ -8,7 +8,7 @@ import { isUserVisibleAgent, SHADOW_AGENT_OPERATOR_STAND_IN } from "./spec.js";
 export const FLEET_EVIDENCE_GUIDANCE =
 	'Use sealed worker results for synthesis, keeping reported findings distinct from independent verification. Spot-check consequential or uncertain claims only within the operator\'s scope. If repeated inspection is forbidden, report worker evidence and limitations without re-reading source or rerunning searches. Repeat a "tests pass" claim only when the named validation evidence supports it.';
 
-export interface AgentCatalogSections {
+interface AgentCatalogSections {
 	stable: string;
 	volatile: string;
 }

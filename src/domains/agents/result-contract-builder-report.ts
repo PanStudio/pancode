@@ -21,7 +21,7 @@ import type {
 } from "./result-contract-types.js";
 
 /** Authored prose a work-product contract may carry beside its evidence. */
-export interface ResultAuthorship {
+interface ResultAuthorship {
 	/** The agent's proposed commit message for the work it just produced. */
 	commitMessage: string | null;
 	/** One-line description, used to build a deterministic fallback message. */
@@ -97,7 +97,7 @@ export function resultContractAuthorship(contract: ResultContract, output: strin
 }
 
 /** What a mutation report says about checks, read from the parsed result. */
-export interface MutationReportChecks {
+interface MutationReportChecks {
 	/** Checks the worker named but did not run, in report order. */
 	declaredChecks: string[];
 	/** True when at least one executed validation entry reports passed. */

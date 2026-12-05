@@ -40,7 +40,7 @@ const SPECIFIC_SCORE = 2.5;
 /** A long turn that fits a worker outranks the generic /view lesson it also triggers. */
 const WORKER_SCORE = 1.5;
 
-export interface GuidanceTurn {
+interface GuidanceTurn {
 	/** The operator's prompt for this turn. */
 	prompt: string;
 	/** Model-visible conversation before this prompt; 0 on a session's opening turn. */
@@ -59,7 +59,7 @@ export interface GuidanceTurn {
 	writes: number;
 }
 
-export interface GuidanceContext {
+interface GuidanceContext {
 	autonomy: string;
 	/** Effective yolo confinement; absent reads as contained. */
 	yoloConfinement?: YoloConfinement;
@@ -74,7 +74,7 @@ export interface GuidanceContext {
 	promptPath: string | null;
 }
 
-export interface GuidanceLesson {
+interface GuidanceLesson {
 	id: string;
 	/** The feature this lesson teaches; once the operator uses it, the lesson retires. */
 	feature: string;

@@ -74,40 +74,17 @@ export function councilVerdictKey(verdict: string): string {
 		.replace(/[\s_-]+/gu, " ");
 }
 
-interface CouncilBallot {
-	/** The comparable token the tally counts. */
-	verdict: string;
-	/** The member's answer in prose, which is what the council report shows. */
-	text: string;
-}
-
-/**
- * Read a council member's ballot. The council reads a verdict out of the
- * member's terminal text with its own reader, because the judge synthesis
- * carries the same two fields under no contract at all; this one is what
- * decides whether the member is allowed to seal that text as its result.
- */
-function parseCouncilBallot(output: string | null): CouncilBallot | null {
-	const parsed = parseJson(output);
-	if (!parsed.ok) return null;
-	const value = parsed.value;
-	if (!hasOnlyKeys(value, ["verdict", "text"]) || !string(value.verdict) || !string(value.text)) return null;
-	const verdict = value.verdict.trim();
-	if (verdict.includes("\n") || Buffer.byteLength(verdict, "utf8") > COUNCIL_BALLOT_VERDICT_MAX_BYTES) return null;
-	return { verdict, text: value.text.trim() };
-}
-
 export function validateCouncilBallot(contract: ResultContract, output: string | null): ResultContractValidation {
 	const parsed = parseJson(output);
 	if (!parsed.ok) return failure(contract, "unmeasured", parsed.reason);
 	const value = parsed.value;
 	const unexpected = unexpectedResultKeyReason("Council ballot", value, ["verdict", "text"]);
 	if (unexpected !== null) return failure(contract, "unmeasured", unexpected);
-	for (const key of ["verdict", "text"] as const) {
-		if (!string(value[key])) return failure(contract, "unmeasured", `Council ballot ${key} must be a non-empty string`);
-	}
-	const ballot = parseCouncilBallot(output);
-	if (ballot === null) {
+	if (!string(value.verdict))
+		return failure(contract, "unmeasured", "Council ballot verdict must be a non-empty string");
+	if (!string(value.text)) return failure(contract, "unmeasured", "Council ballot text must be a non-empty string");
+	const ballot = { verdict: value.verdict.trim(), text: value.text.trim() };
+	if (ballot.verdict.includes("\n") || Buffer.byteLength(ballot.verdict, "utf8") > COUNCIL_BALLOT_VERDICT_MAX_BYTES) {
 		return failure(
 			contract,
 			"unmeasured",

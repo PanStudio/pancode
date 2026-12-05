@@ -133,7 +133,7 @@ export type AttachCommand =
 	| { type: "say"; text: string }
 	| { type: "bye" };
 
-export type AttachParse<T> = { ok: true; value: T } | { ok: false; code: AttachErrorCode; message: string };
+type AttachParse<T> = { ok: true; value: T } | { ok: false; code: AttachErrorCode; message: string };
 
 /** A client-chosen name, for the host's notices: only the characters a pane id holds, bounded. */
 function sanitizeLabel(value: string): string {

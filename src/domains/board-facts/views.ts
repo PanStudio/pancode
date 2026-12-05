@@ -17,7 +17,7 @@ import { factsDirectory, readBoardFacts } from "./fact-files.js";
 import { boardFactsFile, emptyBoardFacts, readBoardFactsStore, writeBoardFactsStore } from "./store.js";
 import type { BoardDataset, BoardFact, BoardFactsRead, BoardFactsStore, BoardFigure, ExperimentFact } from "./types.js";
 
-export interface BoardFactsContext {
+interface BoardFactsContext {
 	cwd: string;
 	sessionId: string | null;
 }

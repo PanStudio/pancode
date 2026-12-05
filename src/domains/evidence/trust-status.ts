@@ -28,7 +28,7 @@ const TRUST_STATUS_MAX_ARTIFACT_REFERENCES = 16;
 const TRUST_STATUS_MAX_IDENTIFIER_LENGTH = 512;
 
 export type { TrustStatusAxis } from "../../core/telemetry/trust-vocabulary.js";
-export { TRUST_STATUS_AXES, TRUST_STATUS_STATES } from "../../core/telemetry/trust-vocabulary.js";
+export { TRUST_STATUS_AXES } from "../../core/telemetry/trust-vocabulary.js";
 
 type TrustStatusSourceKind = (typeof TRUST_STATUS_SOURCE_KINDS)[number];
 

@@ -123,7 +123,7 @@ export interface WorkspaceLaunchOptions {
 	notice?: (line: string) => void;
 }
 
-export type WorkspaceLaunchResult =
+type WorkspaceLaunchResult =
 	/**
 	 * The terminal was handed to the workspace and has come back. `exitSummary`
 	 * is the summary the PanCode in the pane printed on a clean quit, for the
@@ -460,15 +460,7 @@ function cleanupHostFiles(host: Host): void {
 			// Best-effort cleanup of disposable host files.
 		}
 	}
-	if (host.layout.cleanupArgs !== null) {
-		spawnSync(host.options.herdrPath, [...host.layout.herdrArgs, ...host.layout.cleanupArgs], {
-			cwd: host.cwd,
-			env: host.hostEnv,
-			stdio: "ignore",
-			timeout: 10_000,
-			windowsHide: true,
-		});
-	}
+	if (host.layout.cleanupArgs !== null) runHerdr(host, host.layout.cleanupArgs);
 }
 
 /**

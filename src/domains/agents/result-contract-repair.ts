@@ -141,7 +141,7 @@ export function resultContractReminder(contract: ResultContract): string | null 
 	return `[result contract: ${contract.kind}] When you finish, your final message is exactly one JSON object of the form ${form} and nothing else: no Markdown, code fences or commentary. Until then, keep working with the admitted tools.`;
 }
 
-export interface ResultContractRepairInput {
+interface ResultContractRepairInput {
 	contract: ResultContract;
 	/** The validator's own reason; never a paraphrase. */
 	reason: string;

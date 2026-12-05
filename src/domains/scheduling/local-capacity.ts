@@ -158,7 +158,7 @@ export function describeHostCapacity(facts: HostCapacityFacts, capacity: LocalCa
 }
 
 /** The host reads behind `observeHostCapacityFacts`; tests replace them. */
-export interface HostCapacityProbe {
+interface HostCapacityProbe {
 	cpus?: () => number;
 	freeMemory?: () => number;
 	totalMemory?: () => number;
@@ -265,7 +265,7 @@ export interface LocalCapacitySamplerOptions {
 	intervalMs?: number;
 }
 
-export interface LocalCapacitySampler {
+interface LocalCapacitySampler {
 	resolve(configured: "auto" | number | undefined): LocalCapacity;
 }
 
