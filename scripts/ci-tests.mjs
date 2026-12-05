@@ -35,36 +35,41 @@ function testFilesIn(dir) {
 		.map((name) => `${dir}/${name}`);
 }
 
-// Measured slowest files (>= 15 s in CI run 46533798386), scheduled first (LPT) so heavy
-// files never land at the tail of a 2-worker queue and round-robin sharding balances evenly.
+// Measured slowest files, scheduled first (LPT) so heavy files never land at the tail of a worker queue
+// and round-robin sharding balances evenly.
 const SLOW_FIRST = [
 	"tests/smoke/installed-package.test.ts",
-	"tests/contracts/campaign-pack.test.ts",
-	"tests/session-controls.test.ts",
-	"tests/connections-http.test.ts",
 	"tests/contracts/read-only-user-files.test.ts",
-	"tests/artifact-window.test.ts",
-	"tests/evidence-http.test.ts",
+	"tests/contracts/campaign-pack.test.ts",
+	"tests/contracts/yolo-sandbox.test.ts",
+	"tests/contracts/secret-containment.test.ts",
+	"tests/contracts/compaction-core.test.ts",
+	"tests/contracts/dispatch-lifecycle.test.ts",
 	"tests/contracts/bootstrap-grounding.test.ts",
+	"tests/contracts/mux-private-host.test.ts",
+	"tests/contracts/copilot-sdk-route.test.ts",
+	"tests/contracts/safety-gates.test.ts",
+	"tests/contracts/acp-protocol.test.ts",
+	"tests/contracts/store-core.test.ts",
+	"tests/contracts/extensions-host.test.ts",
+	"tests/contracts/bash-and-tools.test.ts",
+	"tests/contracts/turn-and-session.test.ts",
+	"tests/contracts/mcp-core.test.ts",
 	"tests/contracts/receipt-verify-latest-outcome.test.ts",
 	"tests/contracts/cli-leaf-help.test.ts",
+	"tests/session-controls.test.ts",
+	"tests/settings-and-system-http.test.ts",
+	"tests/artifact-window.test.ts",
+	"tests/ops-and-review-http.test.ts",
 	"tests/worker-rpc.test.ts",
 	"tests/hub-http.test.ts",
-	"tests/settings-inspection.test.ts",
 	"tests/idle-exit.test.ts",
 	"tests/sessions-http.test.ts",
 	"tests/kill-parent.test.ts",
 	"tests/extended/dogfood-doctor-readonly.test.ts",
-	"tests/contracts/copilot-sdk-route.test.ts",
-	"tests/contracts/mux-private-host.test.ts",
-	"tests/contracts/bash-and-tools.test.ts",
-	"tests/traces-pagination.test.ts",
-	"tests/review-http.test.ts",
 	"tests/smoke/native-call-timing.test.ts",
-	"tests/contracts/overflow-fit-pin.test.ts",
 	"tests/client-auth.test.ts",
 	"tests/telemetry-http.test.ts",
-	"tests/system-http.test.ts",
 ];
 const SLOW_RANK = new Map(SLOW_FIRST.map((file, index) => [file, index]));
 
@@ -119,11 +124,12 @@ export function selectTestFiles(tier, shard) {
 	return files.filter((_, position) => position % total === index - 1);
 }
 
-// Qualification runs the core, GUI and package tiers at once. Core at four
-// (da71294f7) was measured alone on 24 CPUs; on a 4-vCPU hosted runner the
-// combined eight test processes pushed timing-bound ACP, idle-exit and RPC
-// deadline tests past their limits in ci (22), so small hosts keep two.
-const rootConcurrency = availableParallelism() >= 8 ? 4 : 2;
+// Local workstations scale up cleanly with consolidated suites; small hosted CI runners (<=4 vCPU) stay at 2.
+const cpus = availableParallelism();
+const envConcurrency = Number(process.env.PANCODE_TEST_CONCURRENCY);
+const rootConcurrency =
+	Number.isInteger(envConcurrency) && envConcurrency > 0 ? envConcurrency : cpus >= 16 ? 8 : cpus >= 8 ? 6 : 2;
+const guiConcurrency = Number.isInteger(envConcurrency) && envConcurrency > 0 ? envConcurrency : cpus >= 8 ? 4 : 2;
 
 /** `skipped`, when given, receives the tier's skipped-test count: skips are how a missing tool or sandbox hides. */
 export async function runTests(tier, { skipped, shard } = {}) {
@@ -156,7 +162,7 @@ export async function runTests(tier, { skipped, shard } = {}) {
 	const results = await runFiles(files, {
 		cwd,
 		preloads,
-		concurrency: tier === "core" || tier === "full" ? rootConcurrency : 2,
+		concurrency: tier === "core" || tier === "full" ? rootConcurrency : gui ? guiConcurrency : 2,
 	}).finally(() => {
 		if (fixtureClient) rmSync(fixtureClient, { recursive: true, force: true });
 	});
@@ -260,6 +266,60 @@ function runFile(file, { cwd, preloads }) {
 	});
 }
 
+/**
+ * Runs a tier in one multi-file `node --test` process with Node's native V8 coverage collector so line, branch and
+ * function coverage aggregate cleanly across all files under `src/**`.
+ */
+export async function runCoverage(tier = "core") {
+	if (tier !== "core" && tier !== "full") throw new Error(`Coverage supports tier "core" or "full", not "${tier}"`);
+	if (!["dist/cli/index.js", "dist/worker/entry.js"].every((file) => existsSync(join(root, file))))
+		throw new Error(
+			`${tier} coverage spawns dist/cli/index.js and dist/worker/entry.js; run \`pnpm run build\` once in this checkout first`,
+		);
+	const files = selectTestFiles(tier);
+	const started = performance.now();
+	const args = [
+		"--import",
+		"tsx",
+		"--import",
+		join(root, "tests/harness/tmp-root.ts"),
+		"--test",
+		"--experimental-test-coverage",
+		"--test-coverage-include=src/**/*.ts",
+		"--test-coverage-exclude=tests/**",
+		"--test-coverage-exclude=scripts/**",
+		"--test-coverage-exclude=apps/**",
+		`--test-concurrency=${rootConcurrency}`,
+		"--test-reporter=dot",
+		...files,
+	];
+	const code = await new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, args, {
+			cwd: root,
+			stdio: "inherit",
+			env: pinGateEnv({ ...process.env, NODE_DISABLE_COMPILE_CACHE: "1" }),
+		});
+		child.once("error", reject);
+		child.once("close", (status) => resolve(status ?? 1));
+	});
+	const seconds = ((performance.now() - started) / 1000).toFixed(1);
+	console.log(`ℹ coverage_tier ${tier} (${files.length} files) in ${seconds} s`);
+	if (code !== 0) throw new Error(`coverage (${tier}) failed with exit code ${code}`);
+}
+
+/** Runs the full local developer suite (core + gui + package) with a single summary. */
+export async function runLocalSuite() {
+	const started = performance.now();
+	const skipped = {};
+	const counts = {};
+	for (const tier of ["core", "gui", "package"]) {
+		console.log(`\n══ local suite: ${tier} ══`);
+		counts[tier] = await runTests(tier, { skipped });
+	}
+	const seconds = ((performance.now() - started) / 1000).toFixed(1);
+	console.log(`\nLOCAL SUITE PASSED in ${seconds} s: ${JSON.stringify(counts)}, skipped ${JSON.stringify(skipped)}`);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	try {
 		const args = process.argv.slice(2);
@@ -270,7 +330,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 			if (!shard || shard.startsWith("-")) throw new Error("--shard requires a value (e.g. --shard 1/2)");
 		}
 		const positional = shardFlag >= 0 ? args.filter((_, index) => index !== shardFlag && index !== shardFlag + 1) : args;
-		if (positional[0] === "list") {
+		if (positional[0] === "coverage") {
+			await runCoverage(positional[1] ?? "core");
+		} else if (positional[0] === "local") {
+			await runLocalSuite();
+		} else if (positional[0] === "list") {
 			if (positional[1]) {
 				for (const file of selectTestFiles(positional[1], shard)) console.log(file);
 			} else {

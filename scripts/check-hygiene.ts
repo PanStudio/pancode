@@ -273,13 +273,13 @@ function checkCiScripts(): void {
 	// A release dispatch runs only these two: it publishes what the push run of its commit built and tested.
 	const releaseJobs = ["tested-run", "publish"];
 	const releaseOnly = `\${{ github.event_name == 'workflow_dispatch' && inputs.release }}`;
-	const aggregatorJobs = new Set(["ci-22", "ci-24", "browser-smoke"]);
+	const pushOnlyJobs = new Set(["build", "install"]);
 	const nonReleaseIf = `\${{ !inputs.release }}`;
-	const aggregatorIf = `\${{ always() && !inputs.release }}`;
+	const pushOnlyIf = `\${{ !inputs.release && github.event_name != 'pull_request' }}`;
 	for (const [name, job] of Object.entries(jobs)) {
 		if (!releaseJobs.includes(name) && job.permissions !== undefined)
 			fail("ci-scripts", `only the release jobs declare permissions; ${name} inherits read-only contents`);
-		const expectedIf = aggregatorJobs.has(name) ? aggregatorIf : nonReleaseIf;
+		const expectedIf = pushOnlyJobs.has(name) ? pushOnlyIf : nonReleaseIf;
 		if (!releaseJobs.includes(name) && (job.if ?? "") !== expectedIf)
 			fail("ci-scripts", `a release dispatch builds and tests nothing; ${name} must use ${expectedIf}`);
 		if (name !== "publish" && job.environment !== undefined)
@@ -294,13 +294,11 @@ function checkCiScripts(): void {
 	if (jobs["ci-22"]?.name !== "ci (22)" || jobs["ci-24"]?.name !== "ci (24)")
 		fail("ci-scripts", "preserve the branch-protection check names ci (22) and ci (24)");
 	for (const major of ["22", "24"] as const) {
-		const aggregator = jobs[`ci-${major}`];
-		const shards = jobs[`test-${major}`];
-		const needed = Array.isArray(aggregator?.needs) ? aggregator.needs : aggregator?.needs ? [aggregator.needs] : [];
-		if (aggregator?.if !== `\${{ always() && !inputs.release }}` || !needed.includes(`test-${major}`))
-			fail("ci-scripts", `ci (${major}) must aggregate test-${major} with always() && !inputs.release`);
-		if (!shards?.steps?.some((step) => step.run?.includes("scripts/ci.mjs test")))
-			fail("ci-scripts", `test-${major} must test the built release`);
+		const job = jobs[`ci-${major}`];
+		const needed = Array.isArray(job?.needs) ? job.needs : job?.needs ? [job.needs] : [];
+		if (!needed.includes("build-npm")) fail("ci-scripts", `ci (${major}) must consume build-npm`);
+		if (!job?.steps?.some((step) => step.run?.includes("scripts/ci.mjs test") && step.run.includes("--packed-install")))
+			fail("ci-scripts", `ci (${major}) must verify the built npm tarball with --packed-install`);
 	}
 	const tested = jobs["tested-run"];
 	const publish = jobs.publish;

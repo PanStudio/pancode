@@ -1,10 +1,10 @@
 name: ci
 run-name: ${{ inputs.release && 'release' || 'ci' }} ${{ github.ref_name }} ${{ github.sha }}
 
-# One pipeline. Every push builds the release once (the npm tarball, a bundle per platform, the installers and
-# the website), tests those files and installs them on every platform. A release builds and tests nothing: a
-# dispatch with `release` checked takes the `release` artifact of the green push run of the same commit, checks
-# it, and `publish` ships it once the owner approves the `release` environment. See scripts/release/README.md.
+# Minimal release-focused pipeline. Heavy unit, GUI and browser suites run locally (`pnpm run test:local`,
+# `pnpm run test:coverage`, `pnpm run ci`). GitHub CI focuses on static gates, building the release once,
+# verifying the packed npm tarball on Node 22 and Node 24, smoke-testing platform release bundles on version
+# branches, and immutable release publication once approved. See scripts/release/README.md.
 on:
   push:
     branches: ['v[0-9][0-9][0-9]*']
@@ -73,9 +73,69 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  ci-22:
+    name: ci (22)
+    if: ${{ !inputs.release }}
+    needs: build-npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Use runner scratch for temporary files
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/npm-tarball
+      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci-tools.mjs, never from apt.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/pancode-search-tools
+          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-tools.mjs') }}
+      - name: Verify package smoke and packed npm install on Node 22
+        run: node scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier package --packed-install
+
+  ci-24:
+    name: ci (24)
+    if: ${{ !inputs.release }}
+    needs: build-npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Use runner scratch for temporary files
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/npm-tarball
+      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci-tools.mjs, never from apt.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/pancode-search-tools
+          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-tools.mjs') }}
+      - name: Verify package smoke and packed npm install on Node 24
+        run: node scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier package --packed-install
+
   build:
     name: build
-    if: ${{ !inputs.release }}
+    if: ${{ !inputs.release && github.event_name != 'pull_request' }}
     needs: build-npm
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -122,154 +182,9 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  test-22:
-    name: ci (22) ${{ matrix.label }}
-    if: ${{ !inputs.release }}
-    needs: build-npm
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        # GUI unit tier runs on Node 24 only (browser smoke and gui api smoke exercise GUI on Node 22).
-        include:
-          - { label: core-1, tier: core, shard: '1/2', packed: false }
-          - { label: core-2, tier: core, shard: '2/2', packed: false }
-          - { label: package, tier: package, shard: '', packed: true }
-    steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: npm-tarball
-          path: ${{ runner.temp }}/npm-tarball
-      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci-tools.mjs, never from apt.
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ runner.temp }}/pancode-search-tools
-          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-tools.mjs') }}
-      # The state-file-lock pid-namespace contracts skip unless `unshare -Urpf` works; Ubuntu 24.04 blocks it through
-      # AppArmor. Each key is set only where the kernel has it, and the probe fails this step instead of a silent skip.
-      - name: Allow unprivileged user namespaces
-        run: |
-          for setting in kernel.unprivileged_userns_clone=1 kernel.apparmor_restrict_unprivileged_userns=0; do
-            key="${setting%%=*}"
-            if test -e "/proc/sys/${key//.//}"; then sudo sysctl -w "$setting"; fi
-          done
-          unshare -Urpf --kill-child --mount-proc true
-      - name: Run shard against the built tarball
-        env:
-          TEST_TIER: ${{ matrix.tier }}
-          TEST_SHARD: ${{ matrix.shard }}
-          TEST_PACKED: ${{ matrix.packed }}
-        run: |
-          args=(scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier "$TEST_TIER")
-          if [ -n "$TEST_SHARD" ]; then args+=(--shard "$TEST_SHARD"); fi
-          if [ "$TEST_PACKED" = "true" ]; then args+=(--packed-install); fi
-          node "${args[@]}"
-
-  ci-22:
-    name: ci (22)
-    if: ${{ always() && !inputs.release }}
-    needs: [build-npm, test-22]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Verify Node 22 shards passed
-        env:
-          BUILD_RESULT: ${{ needs.build-npm.result }}
-          TEST_RESULT: ${{ needs.test-22.result }}
-        run: |
-          if [ "$BUILD_RESULT" != "success" ] || [ "$TEST_RESULT" != "success" ]; then
-            echo "ci (22) failed: build-npm=$BUILD_RESULT test-22=$TEST_RESULT" >&2
-            exit 1
-          fi
-
-  test-24:
-    name: ci (24) ${{ matrix.label }}
-    if: ${{ !inputs.release }}
-    needs: build-npm
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { label: core-1, tier: core, shard: '1/2', packed: false }
-          - { label: core-2, tier: core, shard: '2/2', packed: false }
-          - { label: gui-1, tier: gui, shard: '1/2', packed: false }
-          - { label: gui-2, tier: gui, shard: '2/2', packed: false }
-          - { label: package, tier: package, shard: '', packed: true }
-    steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: npm-tarball
-          path: ${{ runner.temp }}/npm-tarball
-      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci-tools.mjs, never from apt.
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ runner.temp }}/pancode-search-tools
-          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-tools.mjs') }}
-      # The state-file-lock pid-namespace contracts skip unless `unshare -Urpf` works; Ubuntu 24.04 blocks it through
-      # AppArmor. Each key is set only where the kernel has it, and the probe fails this step instead of a silent skip.
-      - name: Allow unprivileged user namespaces
-        run: |
-          for setting in kernel.unprivileged_userns_clone=1 kernel.apparmor_restrict_unprivileged_userns=0; do
-            key="${setting%%=*}"
-            if test -e "/proc/sys/${key//.//}"; then sudo sysctl -w "$setting"; fi
-          done
-          unshare -Urpf --kill-child --mount-proc true
-      - name: Run shard against the built tarball
-        env:
-          TEST_TIER: ${{ matrix.tier }}
-          TEST_SHARD: ${{ matrix.shard }}
-          TEST_PACKED: ${{ matrix.packed }}
-        run: |
-          args=(scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier "$TEST_TIER")
-          if [ -n "$TEST_SHARD" ]; then args+=(--shard "$TEST_SHARD"); fi
-          if [ "$TEST_PACKED" = "true" ]; then args+=(--packed-install); fi
-          node "${args[@]}"
-
-  ci-24:
-    name: ci (24)
-    if: ${{ always() && !inputs.release }}
-    needs: [build-npm, test-24]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Verify Node 24 shards passed
-        env:
-          BUILD_RESULT: ${{ needs.build-npm.result }}
-          TEST_RESULT: ${{ needs.test-24.result }}
-        run: |
-          if [ "$BUILD_RESULT" != "success" ] || [ "$TEST_RESULT" != "success" ]; then
-            echo "ci (24) failed: build-npm=$BUILD_RESULT test-24=$TEST_RESULT" >&2
-            exit 1
-          fi
-
   install:
     name: install (${{ matrix.target }})
-    if: ${{ !inputs.release }}
+    if: ${{ !inputs.release && github.event_name != 'pull_request' }}
     needs: build
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
@@ -328,104 +243,6 @@ jobs:
             tar -xzf /release/assets/pancode-*-"$TARGET".tar.gz -C /bundle
             /bundle/bin/node /src/scripts/release/smoke.mjs /release/assets
           '
-
-  browser-smoke-shard:
-    name: browser smoke (${{ matrix.label }})
-    if: ${{ !inputs.release }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { label: '1600', perf: true }
-          - { label: '1050', perf: false }
-          - { label: zoom-200, perf: false }
-    steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter pancode-gui build
-      # The fixture harness runs the checkout's CLI from source, so the smoke needs no root build.
-      - name: Drive the GUI in the runner's Chrome
-        env:
-          SMOKE_SHARD: ${{ matrix.label }}
-        run: |
-          case "$SMOKE_SHARD" in
-            1600) flags=(--widths 1600 --no-zoom) ;;
-            1050) flags=(--widths 1050 --no-zoom) ;;
-            zoom-200) flags=(--zoom-only) ;;
-            *) echo "unknown browser smoke shard: $SMOKE_SHARD" >&2; exit 1 ;;
-          esac
-          pnpm --filter pancode-gui smoke:browser --chrome /usr/bin/google-chrome --out "$RUNNER_TEMP/browser-smoke" "${flags[@]}"
-      # --check fails on a behavior that must hold (draft kept, scroll held, live edge, whole answer, no page error);
-      # frame, input and paint timings vary by runner and are kept as figures in the uploaded report.
-      - name: Stream turns while typing and scrolling, checking what must not regress
-        if: ${{ matrix.perf }}
-        run: pnpm --filter pancode-gui perf --client dist/client --chrome /usr/bin/google-chrome --out "$RUNNER_TEMP/gui-perf" --label stream --check
-      - name: Resume and page back through a 200-turn conversation
-        if: ${{ matrix.perf }}
-        run: pnpm --filter pancode-gui perf --client dist/client --chrome /usr/bin/google-chrome --out "$RUNNER_TEMP/gui-perf" --label history --history 200 --page-back --check
-      - if: ${{ always() && matrix.perf }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: gui-perf-output
-          path: ${{ runner.temp }}/gui-perf
-          if-no-files-found: ignore
-          retention-days: 14
-      - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: browser-smoke-output-${{ matrix.label }}
-          path: ${{ runner.temp }}/browser-smoke
-          if-no-files-found: ignore
-          retention-days: 14
-
-  browser-smoke:
-    name: browser smoke
-    if: ${{ always() && !inputs.release }}
-    needs: browser-smoke-shard
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Verify all browser smoke shards passed
-        env:
-          SHARD_RESULT: ${{ needs.browser-smoke-shard.result }}
-        run: |
-          if [ "$SHARD_RESULT" != "success" ]; then
-            echo "browser smoke shards did not succeed: $SHARD_RESULT" >&2
-            exit 1
-          fi
-
-  gui-api-smoke:
-    name: gui api smoke
-    if: ${{ !inputs.release }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # The app's server drives the built CLI as its ACP child, against a local OpenAI-compatible fixture.
-      - run: pnpm run build
-      - name: Open, stream, reload, configure and delete a conversation through the HTTP API
-        run: pnpm --filter pancode-gui test:acp-real
 
   # A release dispatch starts here: the files to publish are the ones the push run of this commit built and
   # tested. No such run, or one that did not pass, stops the release before it asks for approval.

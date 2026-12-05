@@ -23,8 +23,6 @@ test("the pipeline builds the release once and every later job consumes that art
 	const {
 		"build-npm": buildNpm,
 		build,
-		"test-22": test22,
-		"test-24": test24,
 		"ci-22": ci22,
 		"ci-24": ci24,
 		install,
@@ -58,28 +56,28 @@ test("the pipeline builds the release once and every later job consumes that art
 					: step.with?.name === artifact && step.with["run-id"] === undefined),
 		);
 	ok(build && downloads(build, "npm-tarball"), "build downloads the npm-tarball artifact");
-	for (const [name, job] of Object.entries({ test22, test24 })) {
+	ok(ci22?.name === "ci (22)" && ci24?.name === "ci (24)", "preserve branch-protection check names");
+	for (const [name, job] of Object.entries({ ci22, ci24 })) {
 		ok(job, name);
 		ok([job.needs].flat().includes("build-npm"), `${name} needs build-npm`);
 		ok(downloads(job, "npm-tarball"), `${name} downloads the built npm-tarball`);
 		ok(
-			job.strategy?.matrix?.include?.some((shard) => shard.tier === "package" && shard.packed === true),
-			`${name} runs installed-package check against the built tarball`,
-		);
-		ok(
-			job.steps.some((step) => step.run?.includes("scripts/ci.mjs test") && step.run.includes("--packed-install")),
-			`${name} passes --packed-install to ci.mjs test`,
+			job.steps.some(
+				(step) =>
+					step.run?.includes("scripts/ci.mjs test") &&
+					step.run.includes("--tier package") &&
+					step.run.includes("--packed-install"),
+			),
+			`${name} runs package smoke and --packed-install against the built tarball`,
 		);
 	}
-	ok(ci22?.name === "ci (22)" && [ci22.needs].flat().includes("build-npm") && [ci22.needs].flat().includes("test-22"));
-	ok(ci24?.name === "ci (24)" && [ci24.needs].flat().includes("build-npm") && [ci24.needs].flat().includes("test-24"));
 	ok(install && [install.needs].flat().includes("build"), "install needs build");
 	ok(install && downloads(install, "release"), "install downloads the built release");
 	// A release takes the artifact of the push run that built and tested its commit.
 	ok(tested && downloads(tested, "release", "steps.find.outputs"), "tested-run downloads the push run's release");
 	ok(publish?.needs === "tested-run", "publish needs tested-run");
 	ok(downloads(publish, "release", "needs.tested-run.outputs"), "publish downloads the release tested-run checked");
-	for (const [name, job] of Object.entries({ test22, test24, install, tested, publish }))
+	for (const [name, job] of Object.entries({ ci22, ci24, install, tested, publish }))
 		ok(!job?.steps.some((step) => /build\.mjs|npm pack|run build/u.test(step.run ?? "")), `${name} builds nothing`);
 	ok(install?.steps.some((step) => step.run?.includes("scripts/release/smoke.mjs")));
 	ok(tested.steps.some((step) => step.run?.includes("scripts/release/tested-run.mjs find")));
