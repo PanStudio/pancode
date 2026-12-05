@@ -463,7 +463,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 							minItems: 2,
 							maxItems: 5,
 							description:
-								"Explicit council members, 2 to 5; set per-member connection/model for model diversity when multiple recipes share one fleet profile.",
+								"Explicit council members, 2 to 5; set per-member connection/model for model diversity when multiple recipes share one preset slot.",
 						}),
 					),
 					synthesis: Type.Optional(StringEnum(["none", "judge", "vote"] as const, { description: "Council synthesis." })),

@@ -9,6 +9,7 @@ import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { agentRoute, presetNames, presetRoute, WORKER_SLOTS } from "../core/presets.js";
 import { keepConnectionOrigins } from "../core/project-connection-urls.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
@@ -27,6 +28,7 @@ import { runtimeNotRegistered } from "../domains/providers/runtime-not-registere
 import { SessionCostCeilingError } from "../domains/scheduling/budget.js";
 import type { ImageContent } from "../engine/types.js";
 import type { HeadlessRunDeadline } from "../entry/boot-options.js";
+import { applyRouteOverlay } from "../entry/route-overlay.js";
 import { redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { FileReferenceError, readFileArgsAsync } from "../tools/file-references.js";
 import { isToolProfileName } from "../tools/profiles.js";
@@ -133,6 +135,19 @@ export function explicitConnectionMissing(connectionId: string): boolean {
 	}
 }
 
+/** Why `--preset <name>` cannot apply, or null when the layered settings define it. */
+export function unknownPresetError(name: string): string | null {
+	let names: string[];
+	try {
+		names = presetNames(readStrictLayeredSettings(process.cwd()).settings);
+	} catch {
+		// Unreadable settings keep the boot path's own diagnostic.
+		return null;
+	}
+	if (names.includes(name)) return null;
+	return `preset '${name}' is not defined; ${names.length > 0 ? `defined: ${names.join(", ")}` : "settings define no presets"}`;
+}
+
 /**
  * A home with no saved chat route borrows the one usable credentialed route for this run only (S-74),
  * in memory, so a CI job with one key in its environment runs without a setup step. Null leaves the
@@ -141,12 +156,14 @@ export function explicitConnectionMissing(connectionId: string): boolean {
 export async function borrowHeadlessRoute(
 	connectionId: string | undefined,
 	model: string | undefined,
+	preset?: string,
 ): Promise<{ settings: PancodeSettings; notice: string } | number | null> {
 	let settings: PancodeSettings;
 	let projectConnections: boolean;
 	try {
 		const layered = readStrictLayeredSettings(process.cwd());
-		settings = layered.settings;
+		// The routes the run will take: the active preset (`--preset`, else `presets.use`) over the saved leaves.
+		settings = applyRouteOverlay(layered.settings, preset !== undefined ? { preset } : undefined);
 		// `connections` replaces wholesale across layers, so a project origin means every saved connection is the project's.
 		projectConnections = settingsSourceFor(layered.sources, "connections").startsWith("project");
 	} catch {
@@ -615,6 +632,11 @@ async function executeRunCommand(
 
 				const assembled = await assemblePrompt(parsed);
 				if (typeof assembled === "number") return assembled;
+				const presetError = parsed.preset === undefined ? null : unknownPresetError(parsed.preset);
+				if (presetError !== null) {
+					writeRunDiagnostic(`pancode run: ${presetError}\n`);
+					return 2;
+				}
 
 				if (parsed.agentId === undefined) {
 					// Reject unknown and unsupported interactive commands before boot;
@@ -635,14 +657,16 @@ async function executeRunCommand(
 					// operator config error, not an assistant response. Reject it before the
 					// headless turn so the resolver diagnostic never streams to stdout as a
 					// message_end/agent_end assistant turn.
-					const borrowed = await borrowHeadlessRoute(parsed.connection, parsed.model);
+					const borrowed = await borrowHeadlessRoute(parsed.connection, parsed.model, parsed.preset);
+					const presetRouted = (settings: PancodeSettings): PancodeSettings =>
+						applyRouteOverlay(settings, parsed.preset !== undefined ? { preset: parsed.preset } : undefined);
 					if (typeof borrowed === "number") return borrowed;
 					if (borrowed !== null) process.stderr.write(`pancode run: ${borrowed.notice}\n`);
 					// --dry-run (CLI-L4): resolve and print, before any session, model call or --verify command.
 					if (parsed.dryRun === true) {
 						const { buildRunPlan, dryRunPricingRefusal, writeRunPlan } = await import("./run-plan.js");
 						// The same layered stack the real run boots from, so a trusted project's chat route is the one previewed.
-						const settings = borrowed?.settings ?? readStrictLayeredSettings(process.cwd()).settings;
+						const settings = borrowed?.settings ?? presetRouted(readStrictLayeredSettings(process.cwd()).settings);
 						// CLI-P16: a run the require-priced preflight would refuse is refused here too, not previewed.
 						const pricing = await dryRunPricingRefusal(parsed, settings);
 						if (pricing !== undefined) {
@@ -660,7 +684,8 @@ async function executeRunCommand(
 						let unconfigured = false;
 						try {
 							unconfigured =
-								classifyDefaultConnection(readStrictLayeredSettings(process.cwd()).settings).kind === "no-connection";
+								classifyDefaultConnection(presetRouted(readStrictLayeredSettings(process.cwd()).settings)).kind ===
+								"no-connection";
 						} catch {
 							// Unreadable settings keep the boot path's own diagnostic.
 						}
@@ -705,6 +730,7 @@ async function executeRunCommand(
 									: {}),
 								...(parsed.connection !== undefined ? { connection: parsed.connection } : {}),
 								...(parsed.model !== undefined ? { model: parsed.model } : {}),
+								...(parsed.preset !== undefined ? { preset: parsed.preset } : {}),
 								...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
 								...(parsed.autonomy !== undefined ? { autonomy: parsed.autonomy } : {}),
 								...(parsed.systemOne !== undefined ? { systemOne: parsed.systemOne } : {}),
@@ -859,15 +885,14 @@ async function runDispatch(
 		process.stderr.write(USAGE);
 		return 2;
 	}
-	if (parsed.connection && parsed.agentProfile) {
-		process.stderr.write(
-			`pancode run: --connection ${parsed.connection} takes precedence; --agent-profile ${parsed.agentProfile} will be ignored\n`,
-		);
-	}
-	if (parsed.connection && parsed.agentRuntime) {
-		process.stderr.write(
-			`pancode run: --connection ${parsed.connection} takes precedence; --agent-runtime ${parsed.agentRuntime} will be ignored\n`,
-		);
+	for (const [flag, value] of [
+		["--slot", parsed.slot],
+		["--agent-runtime", parsed.agentRuntime],
+	] as const) {
+		if (parsed.connection && value)
+			process.stderr.write(
+				`pancode run: --connection ${parsed.connection} takes precedence; ${flag} ${value} will be ignored\n`,
+			);
 	}
 
 	// The dispatch graph loads after the usage checks above, in the order these were once static imports.
@@ -961,7 +986,10 @@ async function runDispatch(
 	// dispatch event path, where a settings read would be both a cost and a
 	// throw site.
 	configureRunEventJournal(baseSettings.fleet.history.journal);
-	effectiveSettings = structuredClone(baseSettings);
+	effectiveSettings = applyRouteOverlay(
+		baseSettings,
+		parsed.preset !== undefined ? { preset: parsed.preset } : undefined,
+	);
 	keepConnectionOrigins(baseSettings.connections, effectiveSettings.connections);
 	// D1: headless takes yolo only from --autonomy on the command line, and the
 	// parser rejects --autonomy with --agent, so this path never takes it. Pin
@@ -980,18 +1008,16 @@ async function runDispatch(
 			return await stopDomains(1);
 		}
 		const settings = effectiveSettings;
-		const profileConnectionId = parsed.agentProfile
-			? settings.fleet?.profiles?.[parsed.agentProfile]?.connection
-			: undefined;
+		const slotConnectionId = agentRoute(settings, parsed.agentId, parsed.slot).route?.connection;
 		const runtimeByConnection = new Map(settings.connections.map(({ id, runtime }) => [id, runtime] as const));
 		const runtimeConnectionId = parsed.agentRuntime
-			? [settings.fleet?.default, ...Object.values(settings.fleet?.profiles ?? {})].find(
+			? [settings.fleet?.default, ...WORKER_SLOTS.map((slot) => presetRoute(settings, slot))].find(
 					(profile) => profile?.connection && runtimeByConnection.get(profile.connection) === parsed.agentRuntime,
 				)?.connection
 			: undefined;
 		const connectionId =
 			parsed.connection ??
-			profileConnectionId ??
+			slotConnectionId ??
 			runtimeConnectionId ??
 			settings.fleet?.default?.connection ??
 			settings.chat?.connection;
@@ -1053,7 +1079,7 @@ async function runDispatch(
 		runAgents ? agentRoleFactsResolver((id: string) => runAgents.getSpec(id)) : undefined,
 	);
 	if (parsed.record === true) dispatchReq.record = true;
-	if (parsed.agentProfile) dispatchReq.workerProfile = parsed.agentProfile;
+	if (parsed.slot) dispatchReq.slot = parsed.slot;
 	if (parsed.agentRuntime) dispatchReq.workerRuntime = parsed.agentRuntime;
 	if (parsed.connection) dispatchReq.connection = parsed.connection;
 	if (parsed.model) dispatchReq.model = parsed.model;
@@ -1086,7 +1112,7 @@ async function runDispatch(
 			route: {
 				agentId: parsed.agentId,
 				...(parsed.connection !== undefined ? { connection: parsed.connection } : {}),
-				...(parsed.agentProfile !== undefined ? { workerProfile: parsed.agentProfile } : {}),
+				...(parsed.slot !== undefined ? { slot: parsed.slot } : {}),
 				...(parsed.agentRuntime !== undefined ? { workerRuntime: parsed.agentRuntime } : {}),
 			},
 		});

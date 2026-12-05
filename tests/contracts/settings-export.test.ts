@@ -79,10 +79,10 @@ test("config export builds strictly from the allowlist and strips every excluded
 			modelPicker: { cycleSet: ["gw/corp-private-model"], favorites: ["gw/corp-private-model"], recentLimit: 20 },
 			steering: { triage: { enabled: true, connection: "gw", model: "corp-private-model" } },
 		},
+		presets: { use: "fast", fast: { workers: "gw/corp-private-model:low", agents: { coder: "workers" } } },
 		fleet: {
 			defaultHost: "gpu1",
 			default: { connection: "gw", model: "corp-private-model", thinkingLevel: "medium" },
-			profiles: { fast: { connection: "gw", model: "corp-private-model", thinkingLevel: "low", host: "gpu1" } },
 			rosters: {
 				council: {
 					members: [
@@ -91,7 +91,6 @@ test("config export builds strictly from the allowlist and strips every excluded
 					],
 				},
 			},
-			agentProfiles: { coder: "fast" },
 			hosts: [
 				{
 					id: "gpu1",

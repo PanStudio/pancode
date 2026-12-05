@@ -72,7 +72,7 @@ it("the packaged profiles and their substring fallback tier agree on upstream lo
 		settings.chat.model = "dynamo/nvidia-nemotron-3.5-lightning-30b-a3b";
 		settings.fleet.default.connection = "blade";
 		settings.fleet.default.model = "local/gemma-4-26b-a4b-it-q4_k_m";
-		settings.fleet.profiles.worker = { connection: "cloud", model: "gpt-6-luna", thinkingLevel: "low" };
+		settings.presets = { use: "p", p: { workers: "cloud/gpt-6-luna:low" } };
 		const comparison = compareConfiguredModelProfiles(settings, profiles, legacy);
 		deepStrictEqual(
 			comparison.map((row) => [row.connectionId, row.profileId, row.differentFields]),

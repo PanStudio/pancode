@@ -280,32 +280,6 @@ test("unknown-key repair never records trust for a project settings file replace
 	}
 });
 
-test("doctor fleet key repair renames dotted profile pin in place instead of deleting it", async () => {
-	const home = await isolatePancodeEnv("pancode-doctor-dotted-profile-");
-	try {
-		const userFile = settingsPath();
-		writeFileSync(
-			userFile,
-			["fleet:", "  profiles:", '    "gpu.prod":', "      model: stable", "      node: local", ""].join("\n"),
-		);
-		const listed = listUnknownSettingsKeys(userFile);
-		strictEqual(listed.keys.length, 1);
-		strictEqual(listed.keys[0]?.path, "fleet.profiles.gpu.prod.node");
-		strictEqual(listed.keys[0]?.suggestedKey, "fleet.profiles.gpu.prod.host");
-		strictEqual(listed.keys[0]?.blockedRenameTo, undefined);
-
-		const repaired = removeUnknownSettingsKeys(undefined, { renameSuggested: true });
-		strictEqual(repaired.removed.length, 0);
-		strictEqual(repaired.renamed?.length, 1);
-		strictEqual(repaired.renamed?.[0]?.from, "fleet.profiles.gpu.prod.node");
-		strictEqual(repaired.renamed?.[0]?.to, "fleet.profiles.gpu.prod.host");
-		const after = readFileSync(userFile, "utf8");
-		ok(after.includes('"gpu.prod":\n      model: stable\n      host: local\n'), after);
-	} finally {
-		home.restore();
-	}
-});
-
 test("project fleet repair inherits user hosts only when the project omits fleet.hosts", async () => {
 	const home = await isolatePancodeEnv("pancode-doctor-project-hosts-replace-");
 	try {

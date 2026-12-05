@@ -70,7 +70,7 @@ export function openHelpOverlay(
 				const needsArgument = ref.args?.positionals?.some((positional) => positional.required) === true;
 				picks.set(ref.name, `/${ref.name}${needsArgument ? " " : ""}`);
 				// Below 80 columns the flags are dropped before the description is cut:
-				// `/run [--agent-profile <profile>] …` left nothing of what /run does.
+				// `/run [--slot <slot>] …` left nothing of what /run does.
 				const { flags, ...withoutFlags } = ref.args ?? {};
 				const positionals = ref.args ? compactArgumentHint(withoutFlags) : undefined;
 				// The flags fold into one word so the row still says that it takes them.

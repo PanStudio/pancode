@@ -423,21 +423,6 @@ export function assertOrchestratorReplacementEligible(
 	}
 }
 
-export function setWorkerProfilePointer(
-	settings: PancodeSettings,
-	name: string,
-	descriptor: ConnectionDescriptor,
-	model?: string | null,
-): void {
-	const trimmed = name.trim();
-	if (trimmed.length === 0) throw new Error("fleet profile name must be non-empty");
-	settings.fleet.profiles[trimmed] = {
-		connection: descriptor.id,
-		model: model ?? descriptor.defaultModel ?? null,
-		thinkingLevel: "off",
-	};
-}
-
 /**
  * Whether a connection that was probed successfully still has no context window to
  * work from, in which case it will run against the runtime descriptor's

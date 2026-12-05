@@ -64,21 +64,14 @@ export const Routing = Type.Object(
 			),
 			{ maxItems: 2000 },
 		),
-		profiles: Type.Array(
-			Type.Object(
-				{
-					name: text,
-					connection: nullable,
-					runtime: nullable,
-					model: nullable,
-					thinkingLevel: text,
-					source: Type.Optional(SettingsOrigin),
-				},
-				closed,
-			),
+		/** The active preset, null when none is chosen. */
+		preset: nullable,
+		/** The active preset's routed slots. */
+		slots: Type.Array(
+			Type.Object({ slot: text, connection: text, runtime: nullable, model: nullable, thinkingLevel: text }, closed),
 			{ maxItems: 2000 },
 		),
-		/** The fleet default a run without a profile uses; null when no default connection is set. */
+		/** The fleet default an agent whose slot is unset uses; null when no default connection is set. */
 		default: Type.Union([
 			Type.Object(
 				{
@@ -93,10 +86,7 @@ export const Routing = Type.Object(
 			Type.Null(),
 		]),
 		bindings: Type.Array(
-			Type.Object(
-				{ agentId: text, profile: text, connection: nullable, model: nullable, resolved: Type.Boolean() },
-				closed,
-			),
+			Type.Object({ agentId: text, slot: text, connection: nullable, model: nullable, resolved: Type.Boolean() }, closed),
 			{ maxItems: 2000 },
 		),
 		truncated: Type.Boolean(),

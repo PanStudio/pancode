@@ -64,7 +64,6 @@ async function fixture(
 	settings.fleet.retry.maxRetries = transientFailure ? 1 : 0;
 	settings.connections = [{ id: "fixture", runtime: "fixture", defaultModel: "fixture-model" }];
 	settings.fleet.default = { connection: "fixture", model: "fixture-model", thinkingLevel: "off" };
-	settings.fleet.profiles = {};
 	const capabilities = { ...EMPTY_CAPABILITIES, chat: true, tools: true, contextWindow: 131072, maxTokens: 4096 };
 	const runtime: RuntimeDescriptor = {
 		id: "fixture",

@@ -137,6 +137,8 @@ export const ACP_COMMAND_RULES: ReadonlyArray<AcpCommandRule> = BUILTIN_SLASH_CO
 /** Host capabilities required by each advertised operation. Grammar stays in the slash registry. */
 const COMMAND_REQUIREMENTS: Record<string, ReadonlyArray<keyof AcpCommandHost>> = {
 	eggs: ["eggsCommand"],
+	// Advertised only where the session can switch: a listing alone would offer a switch that cannot happen.
+	preset: ["getPresets", "applyPreset"],
 	doctor: ["runDoctor"],
 	share: ["listWorkerRuns", "submitOperatorNote"],
 	fleet: ["listWorkerRuns", "submitOperatorNote"],
@@ -334,7 +336,8 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 			| "getChatModel"
 			| "getChatConnection"
 			| "getDecisionBoard"
-			| "getFleetAgentProfiles"
+			| "getPresets"
+			| "applyPreset"
 			| "importShareArchive"
 			| "isTurnInFlight"
 			| "standingTurnConstraints"
@@ -745,7 +748,8 @@ function sessionCommandContext(
 		...(host.operatorMemory ? { operatorMemory: host.operatorMemory } : {}),
 		...(host.getChatConnection ? { getChatConnection: host.getChatConnection } : {}),
 		...(host.getChatModel ? { getChatModel: host.getChatModel } : {}),
-		...(host.getFleetAgentProfiles ? { getFleetAgentProfiles: host.getFleetAgentProfiles } : {}),
+		...(host.getPresets ? { getPresets: host.getPresets } : {}),
+		...(host.applyPreset ? { applyPreset: host.applyPreset } : {}),
 		...(host.getAutonomy ? { getAutonomy: host.getAutonomy } : {}),
 		...(host.isTurnInFlight ? { isTurnInFlight: host.isTurnInFlight } : {}),
 		...(host.standingTurnConstraints ? { standingTurnConstraints: host.standingTurnConstraints } : {}),

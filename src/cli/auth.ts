@@ -6,6 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { readSettings } from "../core/config.js";
 import { canOpenBrowser, openBrowser } from "../core/open-browser.js";
 import { proxyEnvSummary } from "../core/proxy-env.js";
+import { presetLeaves } from "../core/session-routing.js";
 import {
 	authNotRequiredStatus,
 	connectionRequiresAuth,
@@ -179,7 +180,7 @@ function statusRows(rows: ReadonlyArray<ConnectableProviderRow>, auth: ReturnTyp
 }
 
 function defaultAuthConnection(rows: ReadonlyArray<ConnectableProviderRow>): string | undefined {
-	const settings = readSettings();
+	const settings = presetLeaves(readSettings());
 	const activeConnection = settings.chat.connection
 		? settings.connections.find((entry) => entry.id === settings.chat.connection)
 		: undefined;
@@ -255,7 +256,7 @@ function statusForResolvedConnection(
 
 /** The row holding the active chat connection's key, else its runtime's row, else the first choice. */
 function defaultLogoutChoice(choices: ReadonlyArray<LogoutChoice>): LogoutChoice | undefined {
-	const settings = readSettings();
+	const settings = presetLeaves(readSettings());
 	const active = settings.chat.connection ? resolveCliProviderReference(settings.chat.connection) : null;
 	const runtime = active ? resolveLogoutReference(`${RUNTIME_LOGOUT_PREFIX}${active.runtime.id}`) : null;
 	const holds = (reference: typeof active) =>

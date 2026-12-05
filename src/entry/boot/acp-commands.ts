@@ -21,6 +21,7 @@ type AcpCommandHostInput = Pick<
 	| "bus"
 	| "captureRunIo"
 	| "chat"
+	| "commitSetting"
 	| "config"
 	| "contextDomain"
 	| "decisionBoard"
@@ -58,6 +59,7 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 		bus,
 		captureRunIo,
 		chat,
+		commitSetting,
 		config,
 		contextDomain,
 		decisionBoard,
@@ -165,7 +167,14 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 		reportHost: lazyReportTextHost(reportSession),
 		getChatConnection: () => getCurrentSettings().chat.connection,
 		getChatModel: () => getCurrentSettings().chat.model,
-		getFleetAgentProfiles: () => getCurrentSettings().fleet.agentProfiles,
+		getPresets: () => getCurrentSettings().presets,
+		applyPreset: (name) => {
+			const next = structuredClone(getCurrentSettings());
+			next.presets.use = name;
+			// Session scope, as in the terminal: the client's session switches and settings.yaml stays as saved.
+			commitSetting("presets.use", next, "session", "acp");
+			return true;
+		},
 		getAutonomy: resolveEffectiveAutonomy,
 		...(session
 			? {

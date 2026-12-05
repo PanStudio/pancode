@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
+import { PRESET_SLOTS } from "../../core/presets.js";
 import { forcedAcpAgentId } from "../../domains/interop/peer-modes.js";
 import { isToolProfileName, TOOL_PROFILE_NAMES } from "../../tools/profiles.js";
 import {
@@ -46,7 +47,7 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		args: {
 			parseFlagsBeforeRest: true,
 			flags: [
-				{ name: "--agent-profile", takesValue: true, valueName: "profile" },
+				{ name: "--slot", takesValue: true, values: PRESET_SLOTS, valueName: "slot" },
 				{ name: "--runtime", takesValue: true, valueName: "runtimeId" },
 				{ name: "--connection", takesValue: true, valueName: "id" },
 				{ name: "--worktree" },
@@ -66,8 +67,8 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			if (parsed.error) return usageError("run", parsed.error);
 			const options: RunCommandOptions = {};
 
-			const workerProfile = parsed.flags.get("--agent-profile");
-			if (typeof workerProfile === "string") options.workerProfile = workerProfile;
+			const slot = parsed.flags.get("--slot");
+			if (typeof slot === "string") options.slot = slot;
 
 			const workerRuntime = parsed.flags.get("--runtime");
 			if (typeof workerRuntime === "string") options.workerRuntime = workerRuntime;

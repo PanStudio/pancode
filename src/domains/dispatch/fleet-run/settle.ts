@@ -167,7 +167,7 @@ export function spliceFleetPlan(
 			dependencies: task.depends_on,
 			writes: task.writes,
 			...(step.connection !== undefined ? { connection: step.connection } : {}),
-			...(step.profile !== undefined ? { profile: step.profile } : {}),
+			...(step.slot !== undefined ? { slot: step.slot } : {}),
 			requestedAuthority: spec.capabilityClass,
 			approvedAuthority: spec.capabilityClass,
 			expectedResultContract: spec.resultContract.kind,

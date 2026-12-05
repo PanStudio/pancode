@@ -177,21 +177,12 @@ describe("fleet lifecycle boundary", () => {
 		]);
 	});
 
-	it("explains when a host pin names a profile or a target id in execution and preview", () => {
+	it("explains when a host pin names a target id in execution and preview", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.fleet.profiles["worker-luna"] = {
-			connection: "openai-codex",
-			model: "gpt-6-luna",
-			thinkingLevel: "off",
-		};
 		settings.connections = [{ id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-luna" }];
 		const deps = { getSettings: () => settings, fleet: undefined };
-		const request = { agentId: "coder", executionRole: "builder", task: "build", host: "worker-luna" } as const;
+		const request = { agentId: "coder", executionRole: "builder", task: "build", host: "openai-codex" } as const;
 		for (const place of [createFleetPlacementResolver(deps), createFleetPlacementPreviewResolver(deps)]) {
-			throws(
-				() => place(request),
-				/unknown fleet host 'worker-luna'; 'worker-luna' is a fleet profile.*Select the profile connection\/model/u,
-			);
 			throws(
 				() => place({ ...request, host: "openai-codex" }),
 				/unknown fleet host 'openai-codex'; 'openai-codex' is a connection id\..*Put 'openai-codex' in connection and omit host\.$/u,

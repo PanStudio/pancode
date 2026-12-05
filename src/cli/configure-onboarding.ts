@@ -26,6 +26,7 @@
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
+import { presetLeaves } from "../core/session-routing.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
@@ -235,7 +236,8 @@ export async function runOnboardingWizard(
 	if (options.mode === "first" && !options.runtime) {
 		const settings = readSettings();
 		const { classifyDefaultConnection } = await import("./default-connection.js");
-		if (classifyDefaultConnection(settings).kind !== "usable") {
+		// Readiness reads the projected route; discovery below gets the saved settings, so nothing projected is persisted.
+		if (classifyDefaultConnection(presetLeaves(settings)).kind !== "usable") {
 			const { collectOnboardingRoutes } = await import("./detect-chat-routes.js");
 			offered.push(...(await collectOnboardingRoutes(settings)));
 		}

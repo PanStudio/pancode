@@ -57,6 +57,7 @@ export interface Methods {
 	"collectives.read": { params: CollectivesReadRequest; result: unknown };
 	"sessions.transcript": { params: { cwd: string; id: string }; result: unknown };
 	"settings.read": { params: { cwd?: string }; result: unknown };
+	"routing.read": { params: { cwd?: string }; result: unknown };
 	"settings.controls": { params: { cwd?: string }; result: unknown };
 	"settings.write": { params: { cwd?: string; write: SettingWrite }; result: unknown };
 	"config.graph": { params: { cwd: string }; result: unknown };

@@ -68,8 +68,8 @@ test("invalid typed values, references, and cross-field edits leave the original
 		["chat.connection", "typo"],
 		["fleet.defaultHost", "typo"],
 		["chat.modelPicker.favorites", "typo/model"],
-		["fleet.profiles", '{"reviewer":{"connection":"typo"}}'],
-		["fleet.agentProfiles", '{"scout":"typo"}'],
+		["presets", '{"p":{"nope":"typo/model"}}'],
+		["presets", '{"p":{"agents":{"scout":"typo"}}}'],
 		["integrations.hub.confirmedRemote", "https://example.com"],
 	] as const) {
 		const settings = fixture();

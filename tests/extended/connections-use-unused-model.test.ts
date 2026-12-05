@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, strictEqual, throws } from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { runConnectionsCommand } from "../../src/cli/connections.js";
 import { ConnectionUseRefusal, updateSettings, useConnectionInSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 let env: IsolatedPancodeEnv;
@@ -80,39 +77,6 @@ it("exits 2 from the CLI, names the flag that sets chat, and writes nothing", as
 	match(message, /drop the role flags/u);
 });
 
-it("lists an agent binding kept only in trusted project-local settings", async () => {
-	const workspace = join(env.dir, "workspace");
-	mkdirSync(join(workspace, ".pancode"), { recursive: true });
-	writeFileSync(
-		join(workspace, ".pancode", "settings.local.yaml"),
-		"fleet:\n  profiles:\n    local-fast:\n      connection: blade\n      model: dynamo/main\n      thinkingLevel: low\n  agentProfiles:\n    coder: local-fast\n",
-	);
-	const snapshot = captureProjectSurface(workspace, "settings");
-	if (!snapshot.contentHash) throw new Error("missing project settings hash");
-	recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
-	const written: string[] = [];
-	const cwd = process.cwd();
-	const original = process.stdout.write.bind(process.stdout);
-	let pending: Promise<number>;
-	process.chdir(workspace);
-	process.stdout.write = ((chunk: string | Uint8Array) => {
-		written.push(String(chunk));
-		return true;
-	}) as typeof process.stdout.write;
-	try {
-		// The bindings listing writes synchronously, so stdout is restored before the await.
-		pending = runConnectionsCommand(["profile", "bindings", "--json"]);
-	} finally {
-		process.stdout.write = original;
-		process.chdir(cwd);
-	}
-	strictEqual(await pending, 0);
-	const rows = JSON.parse(written.join("")) as Array<{ agentId: string; profile: string; source: string }>;
-	const coder = rows.find((row) => row.agentId === "coder");
-	strictEqual(coder?.profile, "local-fast");
-	strictEqual(coder?.source, "project.local");
-});
-
 async function stdoutOf(args: string[]): Promise<{ code: number; output: string }> {
 	const written: string[] = [];
 	const original = process.stdout.write.bind(process.stdout);
@@ -127,31 +91,6 @@ async function stdoutOf(args: string[]): Promise<{ code: number; output: string 
 		process.stdout.write = original;
 	}
 }
-
-it("shows the fleet default that targets use --fleet-model sets, with no profiles configured", async () => {
-	updateSettings((value) => {
-		value.connections = [{ id: "blade", runtime: "litellm", url: "http://127.0.0.1:9", defaultModel: "dynamo/main" }];
-	});
-	const unset = await stdoutOf(["profile", "list"]);
-	strictEqual(unset.code, 0);
-	match(unset.output, /^fleet default: not set\. run `pancode connections use <id> --fleet-model <model>`/mu);
-
-	updateSettings((value) => {
-		value.fleet.default = { connection: "blade", model: "dynamo/fast", thinkingLevel: "off" };
-	});
-	const text = await stdoutOf(["profile", "list"]);
-	match(text.output, /^fleet default: connection blade \(litellm\), model dynamo\/fast, thinking off, from user$/mu);
-	match(text.output, /no fleet profiles configured/u);
-	const json = JSON.parse((await stdoutOf(["profile", "list", "--json"])).output) as {
-		default: { connection: string; model: string | null; source: string } | null;
-		profiles: unknown[];
-	};
-	deepStrictEqual(
-		{ connection: json.default?.connection, model: json.default?.model, source: json.default?.source },
-		{ connection: "blade", model: "dynamo/fast", source: "user" },
-	);
-	deepStrictEqual(json.profiles, []);
-});
 
 it("names the Copilot sign-in as the auth of a copilot-sdk target", async () => {
 	updateSettings((value) => {

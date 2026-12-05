@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Value } from "typebox/value";
 import { CliConnections, type ConnectionOperationResult, Routing } from "../../contracts/connections-cli.js";
-import { SettingsOrigin } from "../../contracts/settings.js";
 import {
 	ACP_CONNECTION_MODEL_LIMIT,
 	ACP_CONNECTIONS_LIST_METHOD,
@@ -176,16 +175,11 @@ export class ConnectionsService {
 	}
 	async routing(workspaceId: string | null): Promise<Routing> {
 		const cwd = await this.workspaces.cwd(workspaceId);
-		const [rawModels, rawProfiles, rawBindings] = await Promise.all([
+		const [rawModels, presets] = await Promise.all([
 			this.runner.run({ kind: "routing.models" }, cwd),
-			this.runner.run({ kind: "routing.profiles" }, cwd),
-			this.runner.run({ kind: "routing.bindings" }, cwd),
+			this.settings.routing(workspaceId),
 		]);
-		// `connections profile list --json` reads `{ default, profiles }`; the fleet default is not a named profile.
-		const profileList = object(rawProfiles);
-		const models = items(rawModels),
-			profiles = items(profileList.profiles),
-			bindings = items(rawBindings);
+		const models = items(rawModels);
 		const result = {
 			models: models.slice(0, 2000).map((value) => {
 				const row = object(value);
@@ -199,41 +193,8 @@ export class ConnectionsService {
 					state: optionalText(row.state),
 				};
 			}),
-			profiles: profiles.slice(0, 2000).map((value) => {
-				const row = object(value);
-				return {
-					name: text(row.name),
-					connection: optionalText(row.connection),
-					runtime: optionalText(row.runtime),
-					model: optionalText(row.model),
-					thinkingLevel: text(row.thinkingLevel),
-					...(Value.Check(SettingsOrigin, row.source) ? { source: row.source } : {}),
-				};
-			}),
-			default:
-				profileList.default == null
-					? null
-					: (() => {
-							const row = object(profileList.default);
-							return {
-								connection: text(row.connection),
-								runtime: optionalText(row.runtime),
-								model: optionalText(row.model),
-								thinkingLevel: text(row.thinkingLevel),
-								...(Value.Check(SettingsOrigin, row.source) ? { source: row.source } : {}),
-							};
-						})(),
-			bindings: bindings.slice(0, 2000).map((value) => {
-				const row = object(value);
-				return {
-					agentId: text(row.agentId),
-					profile: text(row.profile),
-					connection: optionalText(row.connection),
-					model: optionalText(row.model),
-					resolved: row.warning === null,
-				};
-			}),
-			truncated: models.length > 2000 || profiles.length > 2000 || bindings.length > 2000,
+			...object(presets),
+			truncated: models.length > 2000,
 		};
 		if (!Value.Check(Routing, result))
 			throw new AppProblem("operation_failed", "PanCode returned an invalid routing projection.");

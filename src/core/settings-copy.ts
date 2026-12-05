@@ -30,8 +30,7 @@ export const SETTINGS_LABELS_BY_ID = {
 	"fleet.default.connection": "Default fleet connection",
 	"fleet.default.model": "Default fleet model",
 	"fleet.default.thinkingLevel": "Default thinking level",
-	"fleet.profiles": "Add profile",
-	"fleet.agentProfiles": "Bind agent",
+	"presets.use": "Active preset",
 	"fleet.retry.maxRetries": "Fleet retries",
 	"fleet.staggerSharedPrefix": "Stagger shared-prefix workers",
 	"fleet.retry.routeCooldownMs": "Wait after a route fails",
@@ -134,8 +133,7 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"fleet.default.connection": "Default connection for delegated fleet work.",
 	"fleet.default.model": "Default fleet model override; unset uses the connection default.",
 	"fleet.default.thinkingLevel": "Reasoning budget for dispatched workers.",
-	"fleet.profiles": "Saved connection, model, and reasoning choices for workers. Enter adds one.",
-	"fleet.agentProfiles": "Choose which saved profile each PanCode agent uses. Enter adds one.",
+	"presets.use": "The preset whose routes chat, memory, and every agent use; /preset switches it for this session.",
 	"fleet.retry.maxRetries": "Automatic retries for a retryable worker outcome.",
 	"fleet.staggerSharedPrefix":
 		"On by default; workers that share a prompt prefix start after the leader streams (at most 15 s), so they reuse its cache.",
@@ -299,8 +297,6 @@ export const SETTINGS_HELP_BY_ID: Partial<Record<string, string>> = {
 		"Each entry names one agent and worker role. Edit these pairs in the settings file. The agent name auto is reserved.",
 	"chat.prewarm":
 		"For a supported local connection, prepare the next prompt when a session starts, resumes, or finishes summarizing. It does not run during an active turn.",
-	"fleet.agentProfiles":
-		"Bind base, custom, and shadow native agents such as scout, researcher, and provenance to profiles. ACP delegation agents cannot be bound.",
 	"integrations.externalAgents.defaults.toolGovernance":
 		"PanCode permissions check external agent tools. Agent permissions let that agent decide. Deny all tools blocks every tool request.",
 	"chat.modelPicker.cycleSet":
@@ -686,17 +682,13 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Custom agent definitions",
 		"Add an external coding agent with its launch command and options as JSON. The command runs when you connect, so choose agents you trust. Use Available agents for guided setup.",
 	],
-	"fleet.profiles": [
-		"Worker profiles",
-		"Named connection, model, thinking, and placement choices. Use Fleet's profile actions for guided edits, or edit this JSON object.",
+	presets: [
+		"Presets",
+		'Named route templates as JSON: each maps slots (chat, architect, critical, workers, harness, memory, compaction, judge, triage, vision) to "connection/model:thinking", plus an optional agents map pinning an agent to a slot.',
 	],
 	models: [
 		"Model tiers",
 		'Map a model id to its tier (small, standard or frontier) for hooks and prompt template variants, as JSON such as {"qwen3-32b": {"tier": "small"}}. Unlisted models get a tier from their context window, size and catalog entry.',
-	],
-	"fleet.agentProfiles": [
-		"Agent profile assignments",
-		"Map native agent names to existing worker profile names. Use Fleet's binding actions or edit this JSON object.",
 	],
 	"chat.steering.triage.enabled": [
 		"Steering triage",
@@ -760,7 +752,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"fleet.rosters": [
 		"Fleet rosters",
-		"Named teams of worker profiles used by council and fleet runs. Edit the JSON object; each roster names its members.",
+		"Named teams of worker routes used by council and fleet runs. Edit the JSON object; each roster names its members.",
 	],
 	"fleet.defaultHost": [
 		"Standing worker host preference",

@@ -139,7 +139,7 @@ function rowLabel(item: ListOverlayItem, focused: boolean, width: number, leadWi
 	const theme = pancodeTheme();
 	const narrow = width <= NARROW_ROW_WIDTH;
 	// A lead the column would cut takes its short form at any width: a whole
-	// `/run <agent> <task>` says more than `/run [--agent-profile <profile>] […`.
+	// `/run <agent> <task>` says more than `/run [--slot <slot>] […`.
 	const lead =
 		cells.narrowLead !== undefined && (narrow || visibleWidth(cells.lead) > leadWidth) ? cells.narrowLead : cells.lead;
 	const fitted = padAnsi(truncateToWidth(lead, leadWidth, GLYPH.ellipsis, false), leadWidth);

@@ -21,6 +21,8 @@ import {
 	THINKING_LEVELS,
 } from "./defaults.js";
 import { MODEL_TIERS } from "./model-tier.js";
+import type { PresetBody, PresetSettings, PresetSlot } from "./presets.js";
+import { isReservedPresetName, PRESET_SLOTS, parseSlotRoute } from "./presets.js";
 import { parseEgressAllowEntry, upstreamProxyProblem } from "./sandbox/egress/policy.js";
 import { homeReadRootProblem } from "./sandbox/home-read-roots.js";
 import { EGRESS_MODES, EGRESS_PRESET_NAMES, HOME_READ_MODES, HOME_READ_TOOLCHAINS } from "./sandbox/types.js";
@@ -46,7 +48,6 @@ import { isRecord } from "./type-guards.js";
  * every session that still mentions it.
  */
 type FleetRoute = PancodeSettings["fleet"]["default"];
-type ProfileRoute = PancodeSettings["fleet"]["profiles"][string];
 type ExternalAgentDefaults = PancodeSettings["integrations"]["externalAgents"]["defaults"];
 export type ExternalAgent = PancodeSettings["integrations"]["externalAgents"]["entries"][number];
 export type FleetHostConfig = PancodeSettings["fleet"]["hosts"][number];
@@ -57,31 +58,9 @@ export function validateRoute(
 	value: unknown,
 	defaults: FleetRoute,
 	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
-): FleetRoute;
-export function validateRoute(
-	issues: Issues,
-	path: string,
-	value: unknown,
-	defaults: ProfileRoute,
-	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
-	options: { hostIds: ReadonlySet<string> },
-): ProfileRoute;
-export function validateRoute(
-	issues: Issues,
-	path: string,
-	value: unknown,
-	defaults: ProfileRoute,
-	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
-	options?: { hostIds?: ReadonlySet<string> },
-): ProfileRoute {
+): FleetRoute {
 	const out = structuredClone(defaults);
-	const allowHost = options?.hostIds !== undefined;
-	const raw = expectMap(
-		issues,
-		path,
-		value,
-		allowHost ? ["connection", "model", "thinkingLevel", "host"] : ["connection", "model", "thinkingLevel"],
-	);
+	const raw = expectMap(issues, path, value, ["connection", "model", "thinkingLevel"]);
 	if (!raw) return out;
 	if ("connection" in raw) {
 		if (raw.connection === null) out.connection = null;
@@ -99,13 +78,6 @@ export function validateRoute(
 	}
 	const read = fieldReader(issues, path, raw, out);
 	read.oneOf("thinkingLevel", THINKING_LEVELS);
-	if (allowHost && "host" in raw) {
-		if (raw.host === null) delete out.host;
-		else {
-			const parsed = expectString(issues, `${path}.host`, raw.host);
-			if (parsed !== undefined && (parsed === "local" || options.hostIds?.has(parsed) === true)) out.host = parsed;
-		}
-	}
 	if (!out.connection) out.model = null;
 	else if (out.model === null)
 		out.model = connections.find((entry) => entry.id === out.connection)?.defaultModel ?? null;
@@ -493,6 +465,56 @@ export function validateTelemetry(issues: Issues, rawValue: unknown, settings: P
 	if (!("research" in raw)) return;
 	const research = expectMap(issues, "telemetry.research", raw.research, TELEMETRY_CAPTURE_FLAGS);
 	if (research) fieldReader(issues, "telemetry.research", research, next.research).bool(...TELEMETRY_CAPTURE_FLAGS);
+}
+
+/**
+ * `presets`: each named preset maps slots to `connection[/model][:thinking]` routes and may pin agents to slots. A route
+ * on a connection this file does not define is dropped with an issue, as `safety.review.connection` reports one.
+ */
+export function validatePresets(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
+	if (!isRecord(rawValue)) {
+		issues.add("presets", `expected a map, got ${describe(rawValue)}`);
+		return;
+	}
+	const out: PresetSettings = { use: null };
+	for (const [rawName, rawBody] of Object.entries(rawValue)) {
+		const name = rawName.trim();
+		if (name === "use") continue;
+		if (isReservedPresetName(name)) {
+			issues.add("presets", `'${name}' is a reserved name and cannot name a preset`);
+			continue;
+		}
+		const path = `presets.${name}`;
+		const body = expectMap(issues, path, rawBody, [...PRESET_SLOTS, "agents"]);
+		if (!name || !body) {
+			if (!name) issues.add("presets", "empty preset name");
+			continue;
+		}
+		const preset: PresetBody = {};
+		for (const slot of PRESET_SLOTS) {
+			const text = slot in body ? expectString(issues, `${path}.${slot}`, body[slot]) : undefined;
+			if (text === undefined) continue;
+			const route = parseSlotRoute(text);
+			if (route === null) issues.add(`${path}.${slot}`, "expected connection/model[:thinking]");
+			else if (settings.connections.some((entry) => entry.id === route.connection)) preset[slot] = text.trim();
+			else issues.add(`${path}.${slot}`, `unknown connection '${route.connection}'; the slot is dropped`);
+		}
+		if ("agents" in body) {
+			const agents = expectMap(issues, `${path}.agents`, body.agents);
+			const pins: Record<string, PresetSlot> = {};
+			for (const [agentId, slot] of Object.entries(agents ?? {})) {
+				const parsed = expectEnum(issues, `${path}.agents.${agentId}`, slot, PRESET_SLOTS);
+				if (parsed !== undefined) pins[agentId] = parsed;
+			}
+			preset.agents = pins;
+		}
+		out[name] = preset;
+	}
+	const use =
+		rawValue.use === undefined || rawValue.use === null ? null : expectString(issues, "presets.use", rawValue.use);
+	if (use && Object.hasOwn(out, use) && isRecord(out[use])) out.use = use;
+	else if (use) issues.add("presets.use", `no preset named '${use}'`);
+	settings.presets = out;
 }
 
 export function validatePrompts(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {

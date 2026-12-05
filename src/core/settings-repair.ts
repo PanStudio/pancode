@@ -191,18 +191,6 @@ function doctorKeyRenameTarget(
 				if (leaf === "nodes") return "fleet.hosts";
 				if (leaf === "defaultNode") return "fleet.defaultHost";
 			}
-			const profilesNode = mapValueByKey(fleetNode, "profiles");
-			if (isMap(profilesNode)) {
-				for (const profilePair of profilesNode.items) {
-					const profileName = scalarKeyText(profilePair.key);
-					if (profileName.length === 0) continue;
-					const matched =
-						hit !== null
-							? isMap(profilePair.value) && hit.parent === profilePair.value && leaf === "node"
-							: issuePath === `fleet.profiles.${profileName}.node`;
-					if (matched) return `fleet.profiles.${profileName}.host`;
-				}
-			}
 			if (hit !== null) return undefined;
 		}
 	}

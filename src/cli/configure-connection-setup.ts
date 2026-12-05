@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
-	bindAgentProfileInSettings,
 	type PancodeSettings,
 	readSettings,
 	removeConnectionFromSettings,
@@ -9,6 +8,8 @@ import {
 	updateSettings,
 } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
+import type { PresetBody } from "../core/presets.js";
+import { PRESET_SLOTS, parseSlotRoute, presetNames } from "../core/presets.js";
 import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";
 import {
 	applyConnectionCredentialPlan,
@@ -67,7 +68,6 @@ import {
 	setBackgroundPointer,
 	setOrchestratorPointer,
 	setWorkerDefaultPointer,
-	setWorkerProfilePointer,
 	validateContextWindowOverride,
 	validateResolvedModel,
 	type WireModelInventory,
@@ -121,9 +121,6 @@ function printSummary(settings: PancodeSettings, descriptor: ConnectionDescripto
 	if (settings.chat.connection === descriptor.id) process.stdout.write("  orchestrator connection\n");
 	if (settings.context.memory.connection === descriptor.id) process.stdout.write("  background memory connection\n");
 	if (settings.fleet.default.connection === descriptor.id) process.stdout.write("  fleet default\n");
-	for (const [name, profile] of Object.entries(settings.fleet.profiles)) {
-		if (profile.connection === descriptor.id) process.stdout.write(`  fleet profile ${name}\n`);
-	}
 	process.stdout.write(`\nsettings written to ${settingsPath()}\n`);
 }
 
@@ -168,24 +165,6 @@ function refuseCatalogSeededModel(runtime: RuntimeDescriptor, support: ProviderS
 export async function runNonInteractive(runtime: RuntimeDescriptor, args: ParsedArgs): Promise<number> {
 	if (!args.id) {
 		printError("--id is required when passing flags non-interactively");
-		return 2;
-	}
-	if (args.workerProfileModel !== undefined && args.workerProfile === undefined) {
-		printError("--agent-profile-model requires --agent-profile");
-		return 2;
-	}
-	if (args.bindAgent !== undefined && args.workerProfile === undefined) {
-		printError("--bind-agent requires --agent-profile");
-		return 2;
-	}
-	if (args.workerProfile !== undefined && args.workerProfile.trim().length === 0) {
-		printError("--agent-profile must be non-empty");
-		return 2;
-	}
-	if (args.workerProfile !== undefined && args.workerModel !== undefined) {
-		printError(
-			"--fleet-model and --agent-profile conflict; use --agent-profile-model for the profile, or drop --agent-profile to set the fleet default",
-		);
 		return 2;
 	}
 	const tierProblem = contextTierProblem(runtime, args.contextTier);
@@ -358,7 +337,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			return 1;
 		printPlaintextCredentialWarning();
 	}
-	const setWorkerDefault = args.setWorkerDefault || (args.workerProfile === undefined && args.workerModel !== undefined);
+	const setWorkerDefault = args.setWorkerDefault || args.workerModel !== undefined;
 	const applyConfiguration = (connection: PancodeSettings): void => {
 		applyConnection(connection, descriptor);
 		if (setOrchestrator)
@@ -367,15 +346,6 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			setBackgroundPointer(connection, descriptor, args.backgroundModel ?? descriptor.defaultModel ?? null);
 		if (setWorkerDefault)
 			setWorkerDefaultPointer(connection, descriptor, args.workerModel ?? descriptor.defaultModel ?? null);
-		if (args.workerProfile !== undefined) {
-			setWorkerProfilePointer(
-				connection,
-				args.workerProfile,
-				descriptor,
-				args.workerProfileModel ?? descriptor.defaultModel ?? null,
-			);
-			if (args.bindAgent !== undefined) bindAgentProfileInSettings(connection, args.bindAgent, args.workerProfile);
-		}
 	};
 	// Apply to the local snapshot for the summary below, then persist the same
 	// mutation against the freshest on-disk state under the settings lock so a
@@ -964,8 +934,13 @@ export function runConnectionRename(oldId: string, newId: string): number {
 		if (settings.chat.connection === oldId) settings.chat.connection = newId;
 		if (settings.context.memory.connection === oldId) settings.context.memory.connection = newId;
 		if (settings.fleet.default.connection === oldId) settings.fleet.default.connection = newId;
-		for (const profile of Object.values(settings.fleet.profiles)) {
-			if (profile.connection === oldId) profile.connection = newId;
+		for (const name of presetNames(settings)) {
+			const preset = settings.presets[name] as PresetBody;
+			for (const slot of PRESET_SLOTS) {
+				const text = preset[slot];
+				if (text !== undefined && parseSlotRoute(text)?.connection === oldId)
+					preset[slot] = `${newId}${text.slice(oldId.length)}`;
+			}
 		}
 		for (const roster of Object.values(settings.fleet.rosters)) {
 			for (const member of roster.members) if (member.connection === oldId) member.connection = newId;

@@ -11,21 +11,6 @@ export type StructuredSettingEditor = {
 	fields: readonly StructuredField[];
 };
 export const STRUCTURED_SETTINGS: Readonly<Record<string, StructuredSettingEditor>> = {
-	"fleet.profiles": {
-		kind: "map",
-		name: "Profile",
-		fields: [
-			{ key: "connection", label: "Connection" },
-			{ key: "model", label: "Model" },
-			{ key: "thinkingLevel", label: "Thinking", choices: THINKING_LEVELS },
-			{ key: "host", label: "Worker host" },
-		],
-	},
-	"fleet.agentProfiles": {
-		kind: "values",
-		name: "Agent assignment",
-		fields: [{ key: "value", label: "Worker profile" }],
-	},
 	"fleet.rosters": {
 		kind: "rosters",
 		name: "Roster",

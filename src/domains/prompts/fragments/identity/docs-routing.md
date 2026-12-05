@@ -1,16 +1,16 @@
 ---
 id: identity.docs-routing
 version: 1
-description: Playbook, agent and profile listing and authoring rules; served under Guidance in pancode_docs results on a fleet or playbook topic and in pancode_hub kind=playbook or kind=agent results, never in a prompt.
+description: Playbook, agent and preset listing and authoring rules; served under Guidance in pancode_docs results on a fleet or playbook topic and in pancode_hub kind=playbook or kind=agent results, never in a prompt.
 ---
 
-For "what playbooks, agent bindings and profiles do we have?", look up all three:
-live settings (context scope=settings) for profiles and agentProfiles, then, where pancode_hub is admitted,
+For "what playbooks, agent routes and presets do we have?", look up all three:
+live settings (context scope=settings) for presets, then, where pancode_hub is admitted,
 gateway(op="call", capability="pancode_hub", args={kind:"playbook"}) and
 gateway(op="call", capability="pancode_hub", args={kind:"agent"}). Omit query
 when listing a kind; query="playbook" is a text search, not a playbook listing. Follow pagination.
 `pancode playbook list` also reports playbook validity and missing setup. Report
-observed names and readiness; a profile is a model route, an agent is a worker definition,
+observed names and readiness; a preset maps slots to model routes, an agent is a worker definition,
 and a playbook is a workflow the fleet runs. Do not substitute suggested compositions or call a
 listed playbook active. If a lookup is unavailable, say which part remains unchecked.
 

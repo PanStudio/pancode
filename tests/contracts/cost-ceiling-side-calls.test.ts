@@ -336,7 +336,7 @@ it("the triage side round passes the cost ceiling under purpose triage, and the 
 	};
 	const visionSettings = structuredClone(DEFAULT_SETTINGS);
 	visionSettings.connections.push(visionConnection);
-	visionSettings.fleet.profiles.vision = { connection: visionConnection.id, model: "minicpm", thinkingLevel: "off" };
+	visionSettings.presets = { use: "p", p: { vision: `${visionConnection.id}/minicpm` } };
 	const visionProviders = {
 		getConnection: (id: string) => (id === visionConnection.id ? visionConnection : null),
 		getRuntime: (id: string) => (id === "llamacpp" ? llamacpp : null),

@@ -7,6 +7,8 @@ import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import type { CatalogRanker } from "../../core/precomputed-rank.js";
+import type { PresetBody } from "../../core/presets.js";
+import { presetNames } from "../../core/presets.js";
 import { protectedResidencyModels } from "../../core/residency-protection.js";
 import { sandboxAvailability, sandboxUsable } from "../../core/sandbox/availability.js";
 import { mainSandboxEnvPolicy } from "../../core/sandbox/env-scrub.js";
@@ -270,7 +272,8 @@ export function registerBootTools(input: BootToolsInput) {
 		jobTool: jobHost.tool,
 		jobs: jobHost.operations,
 		flow: flowPort,
-		...(resolvedSettings.fleet.profiles.vision?.connection
+		// Any preset with a vision slot registers the tool; it resolves the active preset's slot per call.
+		...(presetNames(resolvedSettings).some((name) => (resolvedSettings.presets[name] as PresetBody).vision)
 			? {
 					visionSidecar,
 					getRecentVisionImages: () => {

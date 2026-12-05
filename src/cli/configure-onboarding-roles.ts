@@ -2,22 +2,27 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import { readSettings } from "../core/config.js";
+import type { PresetSettings } from "../core/presets.js";
+import { PRESET_SLOTS } from "../core/presets.js";
+import { isRecord } from "../core/type-guards.js";
 import { runtimeComponentForRuntime } from "../domains/install/components.js";
 import { inspectRuntimeComponent } from "../domains/install/index.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { isOrchestratorEligibleRuntime, readConnectionModelSnapshot } from "../domains/providers/index.js";
+import type {
+	PanCodeRoleDefinition,
+	PanCodeRoleId,
+	SettingsLeafChange,
+	SubscriptionConnectionInput,
+	SubscriptionRoleMap,
+	SubscriptionVendor,
+} from "../domains/providers/model-role-map.js";
 import {
 	buildRoleMapSettingsDiff,
 	classifyModelId,
 	PANCODE_ROLE_DEFINITIONS,
-	type PanCodeRoleDefinition,
-	type PanCodeRoleId,
 	resolveSubscriptionRoleMap,
-	roleAgentIdsFor,
-	type SettingsLeafChange,
-	type SubscriptionConnectionInput,
-	type SubscriptionRoleMap,
-	type SubscriptionVendor,
+	servesFleetWorkersOnly,
 	subscriptionVendorForRuntime,
 } from "../domains/providers/model-role-map.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -124,10 +129,9 @@ function connectedOtherSubscriptions(
 	return others;
 }
 
-/** The agents a route binds, named when the connection serves only part of the role's group (Antigravity). */
-function boundAgentsNote(role: PanCodeRoleDefinition, vendor: SubscriptionVendor): string {
-	const bound = roleAgentIdsFor(role, vendor);
-	return bound.length === role.agentIds.length ? "" : ` for ${bound.join(", ")}`;
+/** A route onboarding does not write: Antigravity serves only part of its role's agents, which the operator pins. */
+function boundAgentsNote(vendor: SubscriptionVendor): string {
+	return servesFleetWorkersOnly(vendor) ? " (not written: workspace-edit agents only; pin them with agents)" : "";
 }
 
 function formatRoleLine(plan: SubscriptionRoleMap, role: PanCodeRoleDefinition): string {
@@ -135,11 +139,11 @@ function formatRoleLine(plan: SubscriptionRoleMap, role: PanCodeRoleDefinition):
 	const entry = plan.roles[role.id];
 	switch (entry.resolution) {
 		case "exact":
-			return `${label}: ${entry.assigned.connectionId}/${entry.assigned.modelId}${boundAgentsNote(role, entry.assigned.vendor)}`;
+			return `${label}: ${entry.assigned.connectionId}/${entry.assigned.modelId}${boundAgentsNote(entry.assigned.vendor)}`;
 		case "same-family-fallback":
-			return `${label}: ${entry.assigned.connectionId}/${entry.assigned.modelId}${boundAgentsNote(role, entry.assigned.vendor)} (same-family fallback from ${entry.desiredClass})`;
+			return `${label}: ${entry.assigned.connectionId}/${entry.assigned.modelId}${boundAgentsNote(entry.assigned.vendor)} (same-family fallback from ${entry.desiredClass})`;
 		case "cross-subscription-proposal":
-			return `${label}: proposed ${entry.proposal.connectionId}/${entry.proposal.modelId}${boundAgentsNote(role, entry.proposal.vendor)} (${entry.proposal.vendor}, optional)`;
+			return `${label}: proposed ${entry.proposal.connectionId}/${entry.proposal.modelId}${boundAgentsNote(entry.proposal.vendor)} (${entry.proposal.vendor}, optional)`;
 		case "unassigned":
 			return entry.sameSeatAlternative
 				? `${label}: unassigned (other family available: ${entry.sameSeatAlternative.modelId})`
@@ -148,15 +152,11 @@ function formatRoleLine(plan: SubscriptionRoleMap, role: PanCodeRoleDefinition):
 }
 
 function formatDiffLine(change: SettingsLeafChange): string {
-	if (change.path === "fleet.profiles" && change.after && typeof change.after === "object") {
-		const keys = Object.keys(change.after as Record<string, unknown>);
-		return `fleet.profiles: ${keys.join(", ")}`;
-	}
-	if (change.path === "fleet.agentProfiles" && change.after && typeof change.after === "object") {
-		const count = Object.keys(change.after as Record<string, unknown>).length;
-		return `fleet.agentProfiles: ${count} agent bindings`;
-	}
-	return change.preview;
+	const after = change.after as PresetSettings;
+	const preset = after.use === null ? undefined : after[after.use];
+	if (!isRecord(preset)) return change.preview;
+	const slots = PRESET_SLOTS.flatMap((slot) => (typeof preset[slot] === "string" ? [`${slot} ${preset[slot]}`] : []));
+	return `preset ${after.use} (active): ${slots.join(", ")}`;
 }
 
 type RoleMapAction = "apply" | "apply-proposals" | "skip";

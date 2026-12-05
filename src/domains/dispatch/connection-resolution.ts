@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Resolves the connection a dispatch runs on: worker connections and profiles from settings, capability info and
+ * Resolves the connection a dispatch runs on: worker connections and preset slots from settings, capability info and
  * capability gates, tool-call capability, best-available and capability-matched picks, and the resolved connection.
  */
 
+import type { PresetSettings, PresetSlot } from "../../core/presets.js";
+import { agentSlot, isPresetSlot, PRESET_SLOTS, presetRoute, WORKER_SLOTS } from "../../core/presets.js";
 import { acpFleetDefaultRefusal } from "../../core/runtime-vocabulary.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { ConfigContract } from "../config/contract.js";
@@ -52,7 +54,7 @@ export interface ResolvedConnection {
 	/** Why the route this run got is not the route it asked for. Belongs in the outcome. */
 	routeWarning?: string;
 	/**
-	 * Which setting chose this route (`fleet default`, a fleet profile, a connection named in the call), so a plan card can
+	 * Which setting chose this route (`fleet default`, a preset slot, a connection named in the call), so a plan card can
 	 * say why a worker does not run on the session's model. Absent where no dispatch selection ran.
 	 */
 	routeSource?: string;
@@ -72,20 +74,19 @@ interface WorkerConnectionConfig {
 	thinkingLevelExplicit?: boolean;
 }
 
-type WorkerProfileMap = Record<string, WorkerConnectionConfig>;
-
-type WorkerAgentBindingMap = Record<string, string>;
+type SlotRouteMap = Partial<Record<PresetSlot, WorkerConnectionConfig>>;
 
 interface WorkerConnections {
 	workerDefault: WorkerConnectionConfig | null;
-	workerProfiles: WorkerProfileMap;
-	agentBindings: WorkerAgentBindingMap;
+	/** The active preset's routed slots. */
+	slotRoutes: SlotRouteMap;
+	presets: Readonly<PresetSettings>;
 	connectionOrder: string[];
 }
 
-interface ExplicitProfileBinding {
-	profileName: string;
-	connection: string | null;
+interface SlotBinding {
+	slot: PresetSlot;
+	connection: string;
 	model: string | null;
 }
 
@@ -243,7 +244,7 @@ function readWorkerConnectionConfig(entry: {
 		connection: entry.connection ?? null,
 		model: entry.model ?? null,
 		thinkingLevel: (entry.thinkingLevel ?? "off") as ThinkingLevel,
-		// `off` is the built-in default merged into effective settings and new profiles;
+		// `off` is the built-in default merged into effective settings and preset slots without a level;
 		// treat it as implicit unless the dispatch request itself passes thinkingLevel.
 		thinkingLevelExplicit: entry.thinkingLevel !== undefined && entry.thinkingLevel !== "off",
 	};
@@ -251,52 +252,40 @@ function readWorkerConnectionConfig(entry: {
 
 export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]> | undefined): WorkerConnections {
 	const workerDefault = settings?.fleet?.default ? readWorkerConnectionConfig(settings.fleet.default) : null;
-	const workerProfiles: WorkerProfileMap = {};
-	for (const [name, profile] of Object.entries(settings?.fleet?.profiles ?? {})) {
-		workerProfiles[name] = readWorkerConnectionConfig(profile);
-	}
-	const agentBindings: WorkerAgentBindingMap = {};
-	for (const [agentId, profileName] of Object.entries(settings?.fleet?.agentProfiles ?? {})) {
-		const id = agentId.trim();
-		const profile = profileName.trim();
-		if (id.length > 0 && profile.length > 0) agentBindings[id] = profile;
+	const slotRoutes: SlotRouteMap = {};
+	for (const slot of PRESET_SLOTS) {
+		const route = settings ? presetRoute(settings, slot) : null;
+		if (route) slotRoutes[slot] = readWorkerConnectionConfig({ ...route, thinkingLevel: route.thinkingLevel ?? "off" });
 	}
 	const connectionOrder = settings?.connections?.map((connection) => connection.id) ?? [];
-	return { workerDefault, workerProfiles, agentBindings, connectionOrder };
+	return { workerDefault, slotRoutes, presets: settings?.presets ?? { use: null }, connectionOrder };
 }
 
 /**
- * Resolve an explicit configured fleet profile binding for a dispatch request:
- * `req.workerProfile` takes precedence over `settings.fleet.agentProfiles[req.agentId]`.
- * Returns null when the request has no profile binding or the named profile is not defined.
+ * The preset slot a dispatch request routes by and its route: `req.slot` when the call names one, else the agent's
+ * slot under the active preset. Null when that slot is unset, so the request falls back to the fleet default.
  */
-export function resolveExplicitProfileBinding(
-	req: Pick<DispatchRequest, "agentId" | "workerProfile">,
+export function resolveSlotBinding(
+	req: Pick<DispatchRequest, "agentId" | "slot">,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
 	workerConnections: WorkerConnections = readWorkerConnections(settings),
-): ExplicitProfileBinding | null {
-	const fromRequest = req.workerProfile?.trim();
-	const hasRequestProfile = fromRequest !== undefined && fromRequest.length > 0;
-	const profileName = hasRequestProfile ? fromRequest : workerConnections.agentBindings[req.agentId];
-	if (!profileName) return null;
-	const profile = workerConnections.workerProfiles[profileName];
-	if (!profile) return null;
-	return {
-		profileName,
-		connection: profile.connection,
-		model: profile.model,
-	};
+): SlotBinding | null {
+	const named = req.slot?.trim();
+	const slot = named ? named : agentSlot(workerConnections, req.agentId);
+	const route = isPresetSlot(slot) ? workerConnections.slotRoutes[slot] : undefined;
+	if (!isPresetSlot(slot) || !route?.connection) return null;
+	return { slot, connection: route.connection, model: route.model };
 }
 
 /**
  * Identify side-role/utility connections that general dispatch failover and best-available fallback must not pick:
  * connections wired to `context.memory`, `context.semantic`, `context.compaction`, `chat.steering.triage`,
- * `safety.judge`, `safety.review`, or `systemOne.engines`, as well as connections exclusively bound to another
- * fleet profile. `fleet.default.connection` and the request's own bound profile connection are never excluded.
+ * `safety.judge`, `safety.review`, or `systemOne.engines`, as well as connections routed by another worker slot of the
+ * active preset. `fleet.default.connection` and the request's own slot connection are never excluded.
  */
 export function sideRoleConnectionIds(
 	settings: ReturnType<ConfigContract["get"]> | undefined,
-	ownProfile?: ExplicitProfileBinding | null,
+	ownSlot?: SlotBinding | null,
 	workerConnections: WorkerConnections = readWorkerConnections(settings),
 ): ReadonlySet<string> {
 	const excluded = new Set<string>();
@@ -322,15 +311,13 @@ export function sideRoleConnectionIds(
 		}
 	}
 
-	const ownProfileName = ownProfile?.profileName ?? null;
-	for (const [profileName, profile] of Object.entries(workerConnections.workerProfiles)) {
-		if (profileName === ownProfileName) continue;
-		add(profile.connection);
+	for (const slot of WORKER_SLOTS) {
+		if (slot !== ownSlot?.slot) add(workerConnections.slotRoutes[slot]?.connection);
 	}
 
 	const defaultConn = workerConnections.workerDefault?.connection?.trim();
 	if (defaultConn) excluded.delete(defaultConn);
-	const ownConn = ownProfile?.connection?.trim();
+	const ownConn = ownSlot?.connection?.trim();
 	if (ownConn) excluded.delete(ownConn);
 
 	return excluded;
@@ -340,7 +327,7 @@ function pickCapabilityMatchedWorker(
 	required: ReadonlyArray<string> | undefined,
 	runtimeId: string | undefined,
 	workerDefault: WorkerConnectionConfig | null,
-	workerProfiles: WorkerProfileMap,
+	slotRoutes: SlotRouteMap,
 	providers: ProvidersContract,
 ): WorkerConnectionConfig | null {
 	if ((!required || required.length === 0) && !runtimeId) return null;
@@ -355,12 +342,12 @@ function pickCapabilityMatchedWorker(
 	) {
 		return workerDefault;
 	}
-	for (const profile of Object.values(workerProfiles)) {
-		if (!profile.connection) continue;
-		if (runsThroughAcpAgent(providers, profile.connection)) continue;
-		if (runtimeId && runtimeIdForConnection(providers, profile.connection) !== runtimeId) continue;
-		if (supportsRequiredCapabilities(capabilityInfoForModel(providers, profile.connection, profile.model), required)) {
-			return profile;
+	for (const route of WORKER_SLOTS.flatMap((slot) => slotRoutes[slot] ?? [])) {
+		if (!route.connection) continue;
+		if (runsThroughAcpAgent(providers, route.connection)) continue;
+		if (runtimeId && runtimeIdForConnection(providers, route.connection) !== runtimeId) continue;
+		if (supportsRequiredCapabilities(capabilityInfoForModel(providers, route.connection, route.model), required)) {
+			return route;
 		}
 	}
 	return null;
@@ -501,7 +488,7 @@ function resolveSelectedDispatchConnection(
 		return {
 			ok: false,
 			reason: `no model for connection '${connectionId}'`,
-			message: `dispatch: no model for connection '${connectionId}' (set a fleet profile model or connection.defaultModel)`,
+			message: `dispatch: no model for connection '${connectionId}' (set a model on the preset slot or connection.defaultModel)`,
 		};
 	}
 	const wireModelId = status ? canonicalizeWireModelId(status, requestedWireModelId) : requestedWireModelId;
@@ -551,32 +538,6 @@ function resolveSelectedDispatchConnection(
 	return { ok: true, connection: resolvedConnection };
 }
 
-function profileRouteSelection(agentId: string, profileName: string, workerProfiles: WorkerProfileMap): RouteSelection {
-	const profile = workerProfiles[profileName];
-	if (!profile) {
-		return {
-			label: `agent ${agentId} profile ${profileName}`,
-			connectionId: null,
-			selectedWorkerConnection: null,
-			problem: `fleet profile '${profileName}' not configured`,
-		};
-	}
-	if (!profile.connection) {
-		return {
-			label: `agent ${agentId} profile ${profileName}`,
-			connectionId: null,
-			selectedWorkerConnection: profile,
-			problem: `fleet profile '${profileName}' has no connection`,
-		};
-	}
-	return {
-		label: `agent ${agentId} profile ${profileName}`,
-		connectionId: profile.connection,
-		selectedWorkerConnection: profile,
-		problem: null,
-	};
-}
-
 export function resolveDispatchConnection(
 	req: DispatchRequest,
 	_recipe: AgentRecipe,
@@ -584,54 +545,53 @@ export function resolveDispatchConnection(
 	providers: ProvidersContract,
 	workerConnections: WorkerConnections = readWorkerConnections(settings),
 ): ResolvedConnection {
-	const { workerDefault, workerProfiles, agentBindings, connectionOrder } = workerConnections;
-	const profileBinding = resolveExplicitProfileBinding(req, settings, workerConnections);
+	const { workerDefault, slotRoutes, connectionOrder } = workerConnections;
+	const slotBinding = resolveSlotBinding(req, settings, workerConnections);
 	const explicitConnection = req.connection ?? null;
 	if (explicitConnection) {
-		// A call naming the route of the profile it would use anyway (an active route decision previews each candidate by
-		// connection and model) keeps that profile's thinking level; another route takes only the fleet default's (pc-rc2).
+		// A call naming the route of the slot it would use anyway (an active route decision previews each candidate by
+		// connection and model) keeps that slot's thinking level; another route takes only the fleet default's (pc-rc2).
 		const status = providers.list().find((entry) => entry.connection.id === explicitConnection);
-		const profileWireModel =
-			profileBinding?.model != null
+		const slotWireModel =
+			slotBinding?.model != null
 				? status
-					? canonicalizeWireModelId(status, profileBinding.model)
-					: profileBinding.model
+					? canonicalizeWireModelId(status, slotBinding.model)
+					: slotBinding.model
 				: null;
 		const reqWireModel =
 			req.model !== undefined ? (status ? canonicalizeWireModelId(status, req.model) : req.model) : null;
 		const modelMatches =
 			req.model === undefined ||
-			profileBinding?.model === null ||
-			profileBinding?.model === req.model ||
-			(profileWireModel !== null && reqWireModel !== null && profileWireModel === reqWireModel);
-		const routeProfile =
-			profileBinding !== null && profileBinding.connection === explicitConnection && modelMatches
-				? (workerProfiles[profileBinding.profileName] ?? null)
+			slotBinding?.model === null ||
+			slotBinding?.model === req.model ||
+			(slotWireModel !== null && reqWireModel !== null && slotWireModel === reqWireModel);
+		const routeSlot =
+			slotBinding !== null && slotBinding.connection === explicitConnection && modelMatches
+				? (slotRoutes[slotBinding.slot] ?? null)
 				: null;
-		const attempt = resolveSelectedDispatchConnection(req, workerDefault, routeProfile, providers, explicitConnection);
+		const attempt = resolveSelectedDispatchConnection(req, workerDefault, routeSlot, providers, explicitConnection);
 		if (attempt.ok) return { ...attempt.connection, routeSource: "connection named in the call" };
 		throw new Error(attempt.message);
 	}
 
+	// A slot the call names but the active preset leaves unset is a configuration error, not an unavailable route:
+	// falling back would run the worker somewhere the operator never chose.
+	if (req.slot && slotBinding === null) {
+		const preset = workerConnections.presets.use;
+		throw new Error(
+			`dispatch: route admission refused: slot '${req.slot}' named in the call ${isPresetSlot(req.slot) ? `is not set by ${preset === null ? "any active preset" : `preset '${preset}'`}` : `is not one of ${PRESET_SLOTS.join(", ")}`}`,
+		);
+	}
 	let selection: RouteSelection | null = null;
 	let source = "fleet default";
-	if (req.workerProfile) {
-		selection = profileRouteSelection(req.agentId, req.workerProfile, workerProfiles);
-		source = `fleet profile ${req.workerProfile} named in the call`;
-	}
-
-	const boundProfile = agentBindings[req.agentId];
-	if (!selection && boundProfile) {
-		selection = profileRouteSelection(req.agentId, boundProfile, workerProfiles);
-		source = `fleet profile ${boundProfile} bound to agent ${req.agentId}`;
-	}
-	// A profile that is missing or has no connection is a configuration error, not an unavailable route: falling back to
-	// the best-available connection would run the worker somewhere the operator never chose.
-	if (selection !== null && selection.connectionId === null) {
-		const defined = Object.keys(workerProfiles);
-		throw new Error(
-			`dispatch: route admission refused: ${selection.label}: ${selection.problem}; ${defined.length > 0 ? `define it in fleet.profiles or name one of ${defined.map((name) => `'${name}'`).join(", ")}` : "fleet.profiles defines none"}`,
-		);
+	if (slotBinding !== null) {
+		selection = {
+			label: `agent ${req.agentId} slot ${slotBinding.slot}`,
+			connectionId: slotBinding.connection,
+			selectedWorkerConnection: slotRoutes[slotBinding.slot] ?? null,
+			problem: null,
+		};
+		source = req.slot ? `preset slot ${slotBinding.slot} named in the call` : `preset slot ${slotBinding.slot}`;
 	}
 
 	if (!selection) {
@@ -639,7 +599,7 @@ export function resolveDispatchConnection(
 			req.requiredCapabilities,
 			req.workerRuntime,
 			workerDefault,
-			workerProfiles,
+			slotRoutes,
 			providers,
 		);
 		if (capabilityMatchedWorker?.connection) {
@@ -688,7 +648,7 @@ export function resolveDispatchConnection(
 	const selectedModel = req.model ?? selection.selectedWorkerConnection?.model ?? null;
 	const selectedThinkingLevel = (selection.selectedWorkerConnection?.thinkingLevel ?? "off") as ThinkingLevel;
 	const selectedThinkingLevelExplicit = selection.selectedWorkerConnection?.thinkingLevelExplicit === true;
-	const excludedConnections = sideRoleConnectionIds(settings, profileBinding, workerConnections);
+	const excludedConnections = sideRoleConnectionIds(settings, slotBinding, workerConnections);
 	const fallback = pickBestAvailableWorker(
 		providers,
 		connectionOrder,
@@ -721,7 +681,7 @@ export function resolveDispatchConnection(
 	const runtimeSuffix = req.workerRuntime ? ` for runtime '${req.workerRuntime}'` : "";
 	const base = `dispatch: ${selection.label} unavailable (${compactRouteReason(selection.problem)}); no best-available dispatch connection found${runtimeSuffix}`;
 	if (selection.label === "fleet default" && selection.problem === "not configured") {
-		throw new Error(`${base} (set the fleet default, add a fleet profile, or pass connection)`);
+		throw new Error(`${base} (set the fleet default, a preset's workers slot, or pass connection)`);
 	}
 	throw new Error(base);
 }

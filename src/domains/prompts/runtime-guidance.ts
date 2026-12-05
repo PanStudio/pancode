@@ -16,7 +16,7 @@ export function guidanceForDocs(query: string): ReadonlyArray<{ id: string; text
 	return guidanceByIds(ids);
 }
 
-const PLAYBOOK_TOPIC = /\b(?:playbooks?|fleets?|workflows?|agent\s+bindings?|agentProfiles|profiles?)\b/iu;
+const PLAYBOOK_TOPIC = /\b(?:playbooks?|fleets?|workflows?|agent\s+(?:bindings?|routes?)|presets?|slots?)\b/iu;
 
 /** Listing and authoring rules for a `kind=playbook` or `kind=agent` catalog read (S-84). */
 export function guidanceForHubKind(kind: string | undefined): ReadonlyArray<{ id: string; text: string }> {

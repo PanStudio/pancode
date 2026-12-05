@@ -12,6 +12,7 @@ import type { ExtensionRunDigest, ExtensionWorkPlace } from "@pancode/sdk/extens
 import type { ExtensionRuntimeDeclarationV2 } from "@pancode/sdk/pack";
 import { canonicalizeRawPath } from "../../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
+import { presetLeaves } from "../../../core/session-routing.js";
 import { readLayeredSettings } from "../../../core/settings-layers.js";
 import { containedYoloRefusal } from "../../safety/contained-yolo.js";
 import type { ResolvedPathGrant } from "../path-grants.js";
@@ -90,7 +91,7 @@ export function createExtensionWork(
 		return {
 			connections: current.connections,
 			passEnv: current.safety.sandboxPassEnv,
-			defaultConnection: current.chat.connection,
+			defaultConnection: presetLeaves(current).chat.connection,
 		};
 	};
 	let launch: PancodeLaunch | undefined = options.launch;
@@ -138,7 +139,7 @@ export function createExtensionWork(
 						envPolicy: {
 							connections: own.connections,
 							passEnv: own.safety.sandboxPassEnv,
-							defaultConnection: own.chat.connection,
+							defaultConnection: presetLeaves(own).chat.connection,
 						},
 					};
 				},

@@ -66,11 +66,14 @@ function setupFactsFor(
 	settings: Readonly<PancodeSettings>,
 	inspectComponent: RuntimeComponentInspector = inspectRuntimeComponent,
 ): SetupFacts {
-	const connectionId = settings.chat.connection;
+	// The route as given: callers project the active preset first (`presetLeaves`, `applyRouteOverlay`), so an explicit
+	// override such as `--connection` or a named connection is classified as itself.
+	const chat = settings.chat;
+	const connectionId = chat.connection;
 	// A chat connection naming an id that is not in `connections` cannot arrive here: the schema normalizes dangling
 	// routing references to null, so deleting a connection reaches `setupStatus` as an unchosen route.
 	const connection = connectionId ? settings.connections.find((entry) => entry.id === connectionId) : undefined;
-	if (!connection) return { chat: settings.chat };
+	if (!connection) return { chat };
 	const runtime = findBuiltinRuntimeBootMetadata(connection.runtime);
 	const facts: SetupConnectionFacts = {
 		id: connection.id,
@@ -79,7 +82,7 @@ function setupFactsFor(
 		...(connection.defaultModel !== undefined ? { defaultModel: connection.defaultModel } : {}),
 		drivesChat: runtime?.kind === "http",
 	};
-	if (runtime?.kind !== "http") return { chat: settings.chat, connection: facts };
+	if (runtime?.kind !== "http") return { chat, connection: facts };
 	const componentId = runtimeComponentForRuntime(connection.runtime);
 	if (componentId !== null) {
 		const inspected = inspectComponent(componentId);
@@ -105,7 +108,7 @@ function setupFactsFor(
 			...(auth.redeclared !== undefined ? { redeclared: auth.redeclared } : {}),
 		};
 	}
-	return { chat: settings.chat, connection: facts };
+	return { chat, connection: facts };
 }
 
 export function classifyDefaultConnection(

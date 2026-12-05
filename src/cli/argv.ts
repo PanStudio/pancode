@@ -88,8 +88,8 @@ interface GlobalCliFlags {
 	maxContextTokens?: number;
 	/** `--resume [id]`/`-r` or `--continue`/`-c` before any subcommand: the session the interactive app opens on. */
 	resume?: StartupResume;
-	/** `--connection <id>` and `--model <ref>` before any subcommand: the interactive session's chat route, as `run` reads them. */
-	route?: { connection?: string; model?: string };
+	/** `--connection <id>`, `--model <ref>` and `--preset <name>` before any subcommand: the interactive session's routes, as `run` reads them. */
+	route?: { connection?: string; model?: string; preset?: string };
 	/**
 	 * The boot-option flags (`--api-key`, `--skill`, `--no-context-files`/`-nc`,
 	 * `--no-skills`, `--no-mcp`) as typed, in order, so a
@@ -160,7 +160,7 @@ export function extractGlobalFlags(
 	let sessionFile: string | undefined;
 	let maxContextTokens: number | undefined;
 	let resume: StartupResume | undefined;
-	let route: { connection?: string; model?: string } | undefined;
+	let route: { connection?: string; model?: string; preset?: string } | undefined;
 	let fork = false;
 	const skillPaths: string[] = [];
 	const bootFlags: string[] = [];
@@ -254,13 +254,20 @@ export function extractGlobalFlags(
 			}
 			continue;
 		}
-		if (arg === "--connection" || arg === "--model" || arg.startsWith("--connection=") || arg.startsWith("--model=")) {
-			const name = arg.startsWith("--connection") ? "--connection" : "--model";
+		if (
+			arg === "--connection" ||
+			arg === "--model" ||
+			arg === "--preset" ||
+			arg.startsWith("--connection=") ||
+			arg.startsWith("--model=") ||
+			arg.startsWith("--preset=")
+		) {
+			const name = (["--connection", "--model", "--preset"] as const).find((flag) => arg.startsWith(flag)) ?? "--model";
 			const inline = arg !== name;
 			const value = inline ? arg.slice(name.length + 1) : argv[i + 1];
 			if (value === undefined || value.trim() === "" || value.startsWith("-") || isSubcommand(value))
 				return failed(`${name} requires a value`);
-			route = { ...route, [name === "--connection" ? "connection" : "model"]: value };
+			route = { ...route, [name.slice(2)]: value };
 			if (!inline) i += 1;
 			continue;
 		}

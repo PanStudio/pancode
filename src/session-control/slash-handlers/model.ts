@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
+import { presetNames } from "../../core/presets.js";
 import { resolveSettingsArea, SETTINGS_AREAS } from "../../core/settings-areas.js";
 import {
 	acceptsImageInput,
@@ -108,6 +109,37 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				ctx.notice("error", `model not changed: ${error instanceof Error ? error.message : String(error)}`);
 				ctx.render?.();
 			});
+		},
+	},
+	{
+		name: "preset",
+		rank: 2,
+		// ACP clients switch their own session; the notice is the reply they show.
+		acp: {},
+		description: "Switch this session to a preset, or list them",
+		group: "Model and context",
+		kinds: ["preset"],
+		args: { positionals: [{ name: "name", required: false }] },
+		fromArgs(parsed) {
+			if (parsed.error) return { kind: "usage-error", command: "preset", reason: parsed.error };
+			const name = parsed.positionals[0];
+			return name ? { kind: "preset", name } : { kind: "preset" };
+		},
+		handle(command, ctx) {
+			if (command.kind !== "preset") return;
+			const presets = ctx.getPresets?.() ?? { use: null };
+			const names = presetNames({ presets });
+			if (command.name === undefined) {
+				const listed = names.map((name) => (name === presets.use ? `${name} (active)` : name)).join(", ");
+				ctx.notice("info", listed ? `presets: ${listed}` : "no presets defined; add them under presets in settings");
+			} else if (!names.includes(command.name)) {
+				ctx.notice("error", `no preset named '${command.name}'; defined: ${names.join(", ") || "none"}`);
+			} else if (ctx.applyPreset?.(command.name)) {
+				ctx.notice("success", `active this session: preset ${command.name}`);
+			} else {
+				ctx.notice("error", "preset cannot be switched right now");
+			}
+			ctx.render?.();
 		},
 	},
 	{

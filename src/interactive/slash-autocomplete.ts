@@ -216,7 +216,6 @@ export function compactArgumentHint(args: CommandArgsSpec | undefined): string |
 /** Explicit attachment manifest: grammar owns positions, providers only own values. */
 const COMPLETION_SLOT_MANIFEST: Readonly<Record<string, CompletionSlotName>> = {
 	"run:pos:agent": "agents",
-	"run:flag:--agent-profile": "agent-profiles",
 	"run:flag:--connection": "connections",
 	"run:flag:--model": "models",
 	"council:flag:--roster": "rosters",
@@ -229,6 +228,7 @@ const COMPLETION_SLOT_MANIFEST: Readonly<Record<string, CompletionSlotName>> = {
 	"view/verify:pos:runId": "runs",
 	"panes/open:pos:preset-or-argv": "pane-presets",
 	"model:pos:pattern": "models",
+	"preset:pos:name": "presets",
 	"thinking:pos:level": "thinking-levels",
 	"archive/export:pos:path": "paths",
 	"archive/import:pos:path": "paths",

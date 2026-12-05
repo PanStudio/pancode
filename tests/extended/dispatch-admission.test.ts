@@ -2871,11 +2871,10 @@ describe("dispatch admission boundary", () => {
 			},
 		];
 		settings.connections = [{ id: "agy-conn", runtime: "antigravity" }];
-		settings.fleet.profiles = {
-			agy: { connection: "agy-conn", model: "gemini-4-neon", thinkingLevel: "off" },
-			native: { connection: "copilot", model: "claude-haiku-5.5", thinkingLevel: "off" },
+		settings.presets = {
+			use: "p",
+			p: { workers: "agy-conn/gemini-4-neon", harness: "copilot/claude-haiku-5.5", agents: { tester: "harness" } },
 		};
-		settings.fleet.agentProfiles = { coder: "agy", reviewer: "agy", tester: "native" };
 		const started: Array<{ id: string; args: ReadonlyArray<string>; model?: string; thinkingLevel?: string }> = [];
 		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
 			startAcpDelegationRun: (input) => {
@@ -2914,7 +2913,7 @@ describe("dispatch admission boundary", () => {
 				setAutonomousCommitProcess(false);
 			}
 			match(await outcome(request("antigravity", { requestOrigin: "internal" })), /captured ACP start/u);
-			// A role bound by a fleet profile to the agy connection runs there with the profile's model; `off` sends none.
+			// A role whose preset slot routes to the agy connection runs there with the slot's model; none sends none.
 			match(await outcome(request("coder")), /captured ACP start/u);
 			deepStrictEqual(started.at(-1), {
 				id: "agy-conn",
@@ -2925,7 +2924,7 @@ describe("dispatch admission boundary", () => {
 			match(await outcome(request("reviewer")), /'reviewer' is a verification recipe and cannot run on Antigravity/u);
 			match(
 				await outcome(request("tester")),
-				/routed to Antigravity by .*'antigravity' roles and bound to fleet profile 'native'/u,
+				/routed to Antigravity by .*'antigravity' roles and pinned to slot 'harness' by the active preset's agents/u,
 			);
 			fs.chmodSync(geminiDir, 0o777);
 			match(await outcome(request("antigravity")), /is writable by other users/u);
@@ -3074,10 +3073,9 @@ describe("dispatch admission boundary", () => {
 			await tool.run(prepared, {});
 			tool.disposeAdmissionArguments?.(prepared);
 		});
-		// A fleet profile bound to the role is the operator's native choice and wins.
+		// An agent the active preset pins to a slot is the operator's native choice and wins.
 		const bound = peerSettings();
-		bound.fleet.profiles.local = { connection: "default", model: "gpt-4o", thinkingLevel: "medium" };
-		bound.fleet.agentProfiles.reviewer = "local";
+		bound.presets = { use: "p", p: { critical: "default/gpt-4o:medium", agents: { reviewer: "critical" } } };
 		bound.connections = [{ id: "default", runtime: "openai", defaultModel: "gpt-4o" }];
 		await withBundle(bound, async (bundle) => {
 			match(await outcome(bundle, review()), /captured native start/u);

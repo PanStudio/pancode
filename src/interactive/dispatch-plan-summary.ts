@@ -38,7 +38,7 @@ export interface PlanMember {
 	forecasts: string[];
 	/** Where the run writes, in the plan's own words (`none (read-only)`, `workspace`, `roots src`); null when unstated. */
 	writes: string | null;
-	/** Which setting chose the route (`fleet default`, a fleet profile, a connection named in the call); null when unstated. */
+	/** Which setting chose the route (`fleet default`, a preset slot, a connection named in the call); null when unstated. */
 	route: string | null;
 }
 

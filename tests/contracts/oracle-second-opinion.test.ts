@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AcpCommandHost, acpCommandControl } from "../../src/acp/commands.js";
+import type { PresetSettings } from "../../src/core/presets.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/index.js";
 import {
@@ -58,7 +59,7 @@ const ANSWER = {
 	citedDecisions: [],
 };
 
-function oracleHost(options: { refusePinned?: boolean; profiles?: Record<string, string>; chatModel: string }): {
+function oracleHost(options: { refusePinned?: boolean; presets?: PresetSettings; chatModel: string }): {
 	host: AcpCommandHost;
 	requests: DispatchRequest[];
 	notes: string[];
@@ -105,7 +106,7 @@ function oracleHost(options: { refusePinned?: boolean; profiles?: Record<string,
 		oracleBriefing: () => ({ decisions: [], tasks: [], compactionSummary: null }),
 		getChatConnection: () => "gw",
 		getChatModel: () => options.chatModel,
-		getFleetAgentProfiles: () => options.profiles ?? {},
+		getPresets: () => options.presets ?? { use: null },
 	};
 	return { host, requests, notes };
 }
@@ -124,7 +125,7 @@ test("/oracle asks a model of another family than the live chat model and says h
 	assert.equal(switched.requests[0]?.connection, "gw");
 	assert.match(switched.requests[0]?.model ?? "", /^qwen3/);
 
-	const bound = oracleHost({ chatModel: "qwen3-27b", profiles: { oracle: "local" } });
+	const bound = oracleHost({ chatModel: "qwen3-27b", presets: { use: "p", p: { critical: "gw/qwen3-27b" } } });
 	await acpCommandControl(bound.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
 	assert.equal(bound.requests[0]?.connection, undefined, "an operator binding is kept");
 	assert.match(bound.notes[0] ?? "", /same model family as the main model; its agreement is weak/);

@@ -10,10 +10,10 @@ export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
 /**
  * Why an ACP agent connection cannot be the fleet default: it serves only workspace-edit recipes, so it is assigned
- * to roles through a fleet profile, which the role map in `pancode configure` writes.
+ * to agents through a preset slot and its agents map.
  */
 export function acpFleetDefaultRefusal(connectionId: string): string {
-	return `Connection ${connectionId} runs its own agent over ACP and serves only workspace-edit workers, so it cannot be the fleet default; assign it to roles with a fleet profile (fleet.profiles bound in fleet.agentProfiles), which the role map in \`pancode configure\` writes for you.`;
+	return `Connection ${connectionId} runs its own agent over ACP and serves only workspace-edit workers, so it cannot be the fleet default; pin the agents it serves to a preset slot with that preset's agents map.`;
 }
 
 export const RUNTIME_API_FAMILIES = [

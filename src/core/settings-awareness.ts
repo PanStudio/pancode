@@ -61,11 +61,10 @@ export function settingsAwareness(
 		.filter(({ control, score }) => (area ? settingsAreaForPath(control.path) === area : terms.length === 0 || score > 0))
 		.sort((a, b) => (area ? a.index - b.index : b.score - a.score || a.index - b.index))
 		.map(({ control }) => control);
-	const route = (value: PancodeSettings["fleet"]["profiles"][string]) => ({
+	const route = (value: PancodeSettings["fleet"]["default"]) => ({
 		connection: value.connection ?? null,
 		model: value.model ?? null,
 		thinkingLevel: value.thinkingLevel,
-		...(value.host ? { host: value.host } : {}),
 	});
 	// Active value, its source, and the saved route a session override hides (DF-7).
 	const sourced = (route: RouteName, value: Record<string, unknown>) => {
@@ -105,15 +104,14 @@ export function settingsAwareness(
 			memory: sourced("memory", routeFields("memory", settings)),
 			compaction: sourced("compaction", routeFields("compaction", settings)),
 			fleetDefault: sourced("fleet", route(settings.fleet.default)),
-			profiles: Object.fromEntries(Object.entries(settings.fleet.profiles).map(([name, value]) => [name, route(value)])),
-			agentProfiles: { ...settings.fleet.agentProfiles },
+			presets: structuredClone(settings.presets),
 			connections: settings.connections.map((connection) => ({
 				id: connection.id,
 				runtime: connection.runtime,
 				defaultModel: connection.defaultModel ?? null,
 			})),
 			note:
-				"These are configured routes, not backend health or a guarantee of a particular dispatch. Shadow helpers use fleet routing; do not substitute the chat model for the fleet default. Agent/profile bindings, explicit requests, recipe requirements and admission can affect a run. Null means not explicitly configured; a null compaction model uses the chat route. When no memory connection and model are set, the memory tier uses the active chat route because no memory model is set. context.memory.enabled: false turns proactive memory off." +
+				"These are configured routes, not backend health or a guarantee of a particular dispatch. Shadow helpers use fleet routing; do not substitute the chat model for the fleet default. The active preset's slots, agent pins, explicit requests, recipe requirements and admission can affect a run. Null means not explicitly configured; a null compaction model uses the chat route. When no memory connection and model are set, the memory tier uses the active chat route because no memory model is set. context.memory.enabled: false turns proactive memory off." +
 				(provenance
 					? " source says where each active route comes from: session = applied for this session only and not saved; user = saved user settings; project = this workspace's .pancode settings; built-in = default; chat = follows the chat route. saved is the saved route a session override hides; when absent, the active route is the saved one. fleetDefault is the worker route, never the saved chat route."
 					: ""),

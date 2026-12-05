@@ -17,7 +17,7 @@ import {
 	readWorkerConnections,
 	requiredCapabilityFailureDetail,
 	resolveDispatchConnection,
-	resolveExplicitProfileBinding,
+	resolveSlotBinding,
 	sideRoleConnectionIds,
 } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
@@ -155,13 +155,11 @@ export function eligibleAlternateRoute(
 ): (DispatchFailoverCandidate & { contextWindow: number }) | null {
 	const settings = getEffectiveSettings();
 	const workerConnections = readWorkerConnections(settings);
-	const profileBinding = resolveExplicitProfileBinding(req, settings, workerConnections);
+	const slotBinding = resolveSlotBinding(req, settings, workerConnections);
 	const inApprovedEnvelope = allowed !== undefined && recovery.effectiveFailoverMode(req) === "approved";
-	const excludedSideRoles = inApprovedEnvelope
-		? null
-		: sideRoleConnectionIds(settings, profileBinding, workerConnections);
-	const pinnedProfileModel =
-		!inApprovedEnvelope && profileBinding !== null && profileBinding.model !== null ? profileBinding.model : null;
+	const excludedSideRoles = inApprovedEnvelope ? null : sideRoleConnectionIds(settings, slotBinding, workerConnections);
+	const pinnedSlotModel =
+		!inApprovedEnvelope && slotBinding !== null && slotBinding.model !== null ? slotBinding.model : null;
 	const failed = {
 		connectionId: run.connectionId,
 		modelId: run.wireModelId,
@@ -203,13 +201,13 @@ export function eligibleAlternateRoute(
 			if (otherModel && identity.wireModelId === run.wireModelId) {
 				return { candidate, unavailable: "route resolved to the failed model" };
 			}
-			if (pinnedProfileModel !== null) {
+			if (pinnedSlotModel !== null) {
 				const status = providers.list().find((entry) => entry.connection.id === identity.connectionId);
-				const expectedWireModel = status ? canonicalizeWireModelId(status, pinnedProfileModel) : pinnedProfileModel;
+				const expectedWireModel = status ? canonicalizeWireModelId(status, pinnedSlotModel) : pinnedSlotModel;
 				if (identity.wireModelId !== expectedWireModel && identity.wireModelId !== run.wireModelId) {
 					return {
 						candidate,
-						unavailable: `profile '${profileBinding?.profileName}' binds model '${pinnedProfileModel}', not '${identity.wireModelId}'`,
+						unavailable: `slot '${slotBinding?.slot}' binds model '${pinnedSlotModel}', not '${identity.wireModelId}'`,
 					};
 				}
 			}
@@ -255,8 +253,8 @@ export function eligibleAlternateRoute(
  * connection. A model the caller named is a pin too, though only a connection or
  * host pin turns the request's failover to none; a route the domain moved
  * around a cooling connection is not. An approved plan moves only inside its
- * envelope, in envelope order. Requests bound via `workerProfile` or
- * `fleet.agentProfiles` stay on their bound profile rather than switching models.
+ * envelope, in envelope order. Requests routed by a preset slot (named by `slot` or
+ * the agent's own) stay on that slot's route rather than switching models.
  */
 export function planObligationRetry(
 	{
@@ -285,7 +283,7 @@ export function planObligationRetry(
 	const failedRoute = `${run.connectionId}/${run.wireModelId}`;
 	const mode = failoverModeFor(run.req);
 	const settings = getEffectiveSettings();
-	const profileBinding = resolveExplicitProfileBinding(run.req, settings);
+	const slotBinding = resolveSlotBinding(run.req, settings);
 	const callerPin = mode === "automatic" && run.req.routeMove === undefined && run.req.model !== undefined;
 	if ((mode === "none" && run.req.routeFree !== true) || callerPin) {
 		return unmet(`the route is explicitly pinned to ${failedRoute}`);
@@ -303,7 +301,7 @@ export function planObligationRetry(
 			? { routes, otherModelFallThrough: true }
 			: unmet(`the approved failover envelope has no model other than ${run.wireModelId}, which left it unmet`);
 	}
-	if (profileBinding !== null) {
+	if (slotBinding !== null) {
 		return {
 			routes: [{ agentId: run.agentId, connection: run.connectionId, model: run.wireModelId, host }],
 			otherModelFallThrough: false,

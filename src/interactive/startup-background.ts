@@ -3,6 +3,7 @@
 import { publishPancodeCompileCache } from "../core/compile-cache.js";
 import type { PancodeSettings } from "../core/config.js";
 import { canonicalEndpointUrl } from "../core/endpoint-key.js";
+import { presetRoute, WORKER_SLOTS } from "../core/presets.js";
 import { telemetryHub } from "../core/telemetry/hub.js";
 import { endpointCapacityUsage } from "../domains/dispatch/index.js";
 import { observeCacheDeployment } from "../domains/providers/cache-deployment.js";
@@ -108,7 +109,7 @@ export async function prepareWorkerConnections(input: StartupPreparation): Promi
 	publishPancodeCompileCache();
 	const routes = [
 		settings.fleet.default,
-		...Object.values(settings.fleet.profiles),
+		...WORKER_SLOTS.flatMap((slot) => presetRoute(settings, slot) ?? []),
 		...Object.values(settings.fleet.rosters).flatMap((roster) => roster.members),
 	];
 	const mainConnection = settings.chat.connection ? providers.getConnection(settings.chat.connection) : null;
@@ -120,7 +121,7 @@ export async function prepareWorkerConnections(input: StartupPreparation): Promi
 	let remaining = 4;
 	for (const route of routes) {
 		if (signal.aborted || isBusy()) return;
-		if (!route.connection || route.connection === settings.chat.connection || ("host" in route && route.host)) continue;
+		if (!route.connection || route.connection === settings.chat.connection) continue;
 		const status = providers.list().find((entry) => entry.connection.id === route.connection);
 		if (!status?.available || !status.runtime || status.runtime.kind !== "http") continue;
 		if (

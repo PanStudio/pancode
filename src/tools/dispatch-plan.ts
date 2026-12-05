@@ -128,7 +128,7 @@ export interface DispatchPlanTaskView {
 	limits?: string;
 	/** Where the run writes, from its envelope (M7). */
 	writes?: string;
-	/** Which setting chose the route (`fleet default`, a fleet profile, a connection named in the call). */
+	/** Which setting chose the route (`fleet default`, a preset slot, a connection named in the call). */
 	route?: string;
 	/** Capabilities the run's envelope withheld, one line each (M7). */
 	withheld?: ReadonlyArray<string>;

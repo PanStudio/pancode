@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Deterministic placement: explicit host, profile pin, session choice, standing preference, then local. Registration alone never moves work. Durable leases own capacity admission. */
+/** Deterministic placement: explicit host, session choice, standing preference, then local. Registration alone never moves work. Durable leases own capacity admission. */
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
@@ -39,12 +39,6 @@ function admissionError(reason: string): Error {
 }
 
 function unknownHostError(requested: string, settings: Readonly<PancodeSettings> | undefined): Error {
-	if (Object.hasOwn(settings?.fleet?.profiles ?? {}, requested)) {
-		return admissionError(
-			`unknown fleet host '${requested}'; '${requested}' is a fleet profile. ` +
-				"The dispatch host field takes 'local' or a fleet.hosts id. Select the profile connection/model in dispatch, or use --agent-profile in the CLI.",
-		);
-	}
 	if (settings?.connections.some((entry) => entry.id === requested)) {
 		return admissionError(
 			`unknown fleet host '${requested}'; '${requested}' is a connection id. ` +
@@ -74,9 +68,6 @@ function requestedHostId(
 	if (req.host !== undefined && req.host.trim().length > 0) return req.host.trim();
 	const workers = settings?.fleet;
 	if (!workers) return null;
-	const profileName = req.workerProfile ?? workers.agentProfiles?.[req.agentId];
-	const pin = profileName ? workers.profiles?.[profileName]?.host : undefined;
-	if (pin !== undefined && pin.trim().length > 0) return pin.trim();
 	return sessionFleetHost(req.ownerSessionId ?? sessionId) ?? workers.defaultHost ?? null;
 }
 
@@ -131,7 +122,7 @@ export function createFleetPlacementResolver(
 		// hosts are excluded from re-selection so a host-scoped failure moves to a
 		// different eligible host instead of landing back on the failed one.
 		const excludedHostIds = new Set((req.reroutes ?? []).map((hop) => hop.fromHost).filter((id) => id.length > 0));
-		// A profile/agent-binding pin that names an excluded host is overridden by
+		// A session or standing host preference that names an excluded host is overridden by
 		// the exclusion (an explicit req.host pin is dropped by the retry path
 		// before this runs, so any surviving request is a soft pin).
 		let requested = requestedHostId(req, settings, deps.getSessionId?.());

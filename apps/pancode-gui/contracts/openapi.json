@@ -13351,7 +13351,7 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["models", "profiles", "default", "bindings", "truncated"],
+									"required": ["models", "preset", "slots", "default", "bindings", "truncated"],
 									"properties": {
 										"models": {
 											"type": "array",
@@ -13418,26 +13418,30 @@
 											},
 											"maxItems": 2000
 										},
-										"profiles": {
+										"preset": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 256
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"slots": {
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["name", "connection", "runtime", "model", "thinkingLevel"],
+												"required": ["slot", "connection", "runtime", "model", "thinkingLevel"],
 												"properties": {
-													"name": {
+													"slot": {
 														"type": "string",
 														"maxLength": 256
 													},
 													"connection": {
-														"anyOf": [
-															{
-																"type": "string",
-																"maxLength": 256
-															},
-															{
-																"type": "null"
-															}
-														]
+														"type": "string",
+														"maxLength": 256
 													},
 													"runtime": {
 														"anyOf": [
@@ -13464,9 +13468,6 @@
 													"thinkingLevel": {
 														"type": "string",
 														"maxLength": 256
-													},
-													"source": {
-														"$ref": "#/components/schemas/Union_aebda74a"
 													}
 												},
 												"additionalProperties": false
@@ -13524,13 +13525,13 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["agentId", "profile", "connection", "model", "resolved"],
+												"required": ["agentId", "slot", "connection", "model", "resolved"],
 												"properties": {
 													"agentId": {
 														"type": "string",
 														"maxLength": 256
 													},
-													"profile": {
+													"slot": {
 														"type": "string",
 														"maxLength": 256
 													},
@@ -14057,7 +14058,7 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["models", "profiles", "default", "bindings", "truncated"],
+									"required": ["models", "preset", "slots", "default", "bindings", "truncated"],
 									"properties": {
 										"models": {
 											"type": "array",
@@ -14124,26 +14125,30 @@
 											},
 											"maxItems": 2000
 										},
-										"profiles": {
+										"preset": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 256
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"slots": {
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["name", "connection", "runtime", "model", "thinkingLevel"],
+												"required": ["slot", "connection", "runtime", "model", "thinkingLevel"],
 												"properties": {
-													"name": {
+													"slot": {
 														"type": "string",
 														"maxLength": 256
 													},
 													"connection": {
-														"anyOf": [
-															{
-																"type": "string",
-																"maxLength": 256
-															},
-															{
-																"type": "null"
-															}
-														]
+														"type": "string",
+														"maxLength": 256
 													},
 													"runtime": {
 														"anyOf": [
@@ -14170,9 +14175,6 @@
 													"thinkingLevel": {
 														"type": "string",
 														"maxLength": 256
-													},
-													"source": {
-														"$ref": "#/components/schemas/Union_aebda74a"
 													}
 												},
 												"additionalProperties": false
@@ -14230,13 +14232,13 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["agentId", "profile", "connection", "model", "resolved"],
+												"required": ["agentId", "slot", "connection", "model", "resolved"],
 												"properties": {
 													"agentId": {
 														"type": "string",
 														"maxLength": 256
 													},
-													"profile": {
+													"slot": {
 														"type": "string",
 														"maxLength": 256
 													},
@@ -22059,7 +22061,7 @@
 																			"type": "string",
 																			"maxLength": 520
 																		},
-																		"profile": {
+																		"slot": {
 																			"type": "string",
 																			"maxLength": 520
 																		},

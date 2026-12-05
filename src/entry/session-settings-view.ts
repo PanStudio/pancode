@@ -309,7 +309,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		commitRoutingPatch(
 			sessionRouting,
 			patch,
-			() => persistSavedMutation((saved) => mergeRoutingPatchIntoSettings(saved, patch), source),
+			() => persistSavedMutation((saved) => mergeRoutingPatchIntoSettings(saved, patch, sessionRouting.preset), source),
 			bumpSessionState,
 		);
 		persistCurrentThinkingLevel();
@@ -338,7 +338,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			return;
 		}
 		if (scope === "project") {
-			persistProjectMutation((saved) => mergeRoutingPatchIntoSettings(saved, patch), source);
+			persistProjectMutation((saved) => mergeRoutingPatchIntoSettings(saved, patch, sessionRouting.preset), source);
 		}
 		const previous = getCurrentSettings();
 		applyRoutingPatch(sessionRouting, patch);
@@ -403,7 +403,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		}
 		const routingPatch: RoutingPatch | null = Object.keys(orchestrator).length > 0 ? { orchestrator } : null;
 		persistSavedMutation((saved) => {
-			if (routingPatch !== null) mergeRoutingPatchIntoSettings(saved, routingPatch);
+			if (routingPatch !== null) mergeRoutingPatchIntoSettings(saved, routingPatch, sessionRouting.preset);
 			if (patch["safety.autonomy"] !== undefined) saved.safety.autonomy = patch["safety.autonomy"];
 		}, source);
 		if (routingPatch !== null) {
@@ -420,7 +420,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	 * persisted without leaking this session's routing into the saved defaults.
 	 */
 	const applySettingsBlob = (next: PancodeSettings, source: ConfigChangeSource): void => {
-		const patch = diffRouting(getCurrentSettings(), next);
+		const patch = diffRouting(getCurrentSettings(), next, config?.get() ?? readSettings());
 		commitRoutingPatch(
 			sessionRouting,
 			patch ?? {},
@@ -434,7 +434,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 					for (const path of [...startupOverrides.keys(), ...sessionOverrides.keys()]) {
 						setAtPath(persisted, path, getAtPath(fresh, path));
 					}
-					if (patch) mergeRoutingPatchIntoSettings(persisted, patch);
+					if (patch) mergeRoutingPatchIntoSettings(persisted, patch, sessionRouting.preset);
 					return persisted;
 				}, source),
 			bumpSessionState,
@@ -460,7 +460,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			// routing state, so a diff would be empty and the global save would
 			// silently no-op. Only the touched fields are persisted, so concurrent
 			// sessions never clobber each other's saved routing.
-			const patch = routingPatchForId(id, next);
+			const patch = routingPatchForId(id, next, config?.get() ?? readSettings());
 			if (!patch) return;
 			if (scope === "global") {
 				updateSessionRouting(patch, source);

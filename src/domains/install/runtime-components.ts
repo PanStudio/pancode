@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../../core/config.js";
+import { presetLeaves } from "../../core/session-routing.js";
 import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import { installClaudeAgentSdk, resolveClaudeAgentSdkEntry } from "./claude-sdk-install.js";
 import {
@@ -134,7 +135,7 @@ export async function restoreConfiguredRuntimeComponents(
 	let settings = options.settings;
 	if (settings === undefined) {
 		try {
-			settings = readSettings();
+			settings = presetLeaves(readSettings());
 		} catch {
 			// Unreadable or absent settings are handled by the settings integrity check.
 			return { restored: [], missing: [] };

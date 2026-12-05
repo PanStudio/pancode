@@ -157,19 +157,6 @@ export function settingsPathLabel(path: string): string {
 	const control = settingControl(path);
 	if (control) return control.label;
 	if (path === "connections" || path.startsWith("connections.")) return "Connections";
-	if (path.startsWith("fleet.agentProfiles.")) return `Agent ${path.slice("fleet.agentProfiles.".length)} profile`;
-	if (path.startsWith("fleet.profiles.")) {
-		const [, name, field] = path.match(/^fleet\.profiles\.([^.]+)(?:\.(.+))?$/) ?? [];
-		const part =
-			field === "connection"
-				? "connection"
-				: field === "thinkingLevel"
-					? "thinking level"
-					: field === "host"
-						? "placement"
-						: field;
-		return `Profile ${name ?? ""}${part ? ` ${part}` : ""}`;
-	}
 	const last = path.split(".").at(-1) ?? path;
 	return last.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (letter) => letter.toUpperCase());
 }
@@ -339,8 +326,6 @@ function isIdentityValue(item: SettingsCenterItem, value: string): boolean {
 		last === "model" ||
 		last === "connection" ||
 		last === "defaultModel" ||
-		item.id.startsWith("fleet.profiles") ||
-		item.id.startsWith("fleet.agentProfiles") ||
 		item.configPath === "chat.modelPicker.cycleSet"
 	);
 }

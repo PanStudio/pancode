@@ -39,10 +39,6 @@ Non-interactive flags:
   --orchestrator-model <id>        model to use when setting chat default
   --background-model <id>          model to use for proactive task memory
   --fleet-model <id>               model to use when setting fleet default
-                                   (mutually exclusive with --agent-profile)
-  --agent-profile <name>           save this connection as a named fleet profile
-  --agent-profile-model <id>       model to use for --agent-profile
-  --bind-agent <agentId>           bind this --agent-profile to an agent
   --api-key-env <VAR>              read API key from this env var at call time
   --api-key <literal>              store API key in credentials.yaml
   --force                          save a model outside the runtime catalog, or one the
@@ -84,9 +80,6 @@ export interface ParsedArgs {
 	orchestratorModel?: string;
 	backgroundModel?: string;
 	workerModel?: string;
-	workerProfile?: string;
-	workerProfileModel?: string;
-	bindAgent?: string;
 	apiKeyEnv?: string;
 	apiKey?: string;
 	force: boolean;
@@ -189,15 +182,6 @@ export function parseSetupArgs(argv: ReadonlyArray<string>): ParsedArgs {
 				break;
 			case "--fleet-model":
 				out.workerModel = need();
-				break;
-			case "--agent-profile":
-				out.workerProfile = need();
-				break;
-			case "--agent-profile-model":
-				out.workerProfileModel = need();
-				break;
-			case "--bind-agent":
-				out.bindAgent = need();
 				break;
 			case "--api-key-env":
 				out.apiKeyEnv = need();

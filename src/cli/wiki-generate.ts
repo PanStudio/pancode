@@ -7,6 +7,7 @@ import { loadDomains } from "../core/domain-loader.js";
 import { formatElapsed } from "../core/format-time.js";
 import { sha256Hex } from "../core/hash.js";
 import { asDirectoryPathBoundary } from "../core/path-boundary.js";
+import { agentRoute, isPresetSlot } from "../core/presets.js";
 import { cloneRunToolBudgetEnvelope, formatEffectiveBudget } from "../core/run-budget-envelope.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import type { Fact, FactSum } from "../core/telemetry/fact.js";
@@ -90,7 +91,7 @@ const PLAN_ESTIMATE_MS = 8 * 60 * 1000;
 const RUN_ESTIMATE_MS = 60 * 60 * 1000;
 
 export interface WikiModelRoute {
-	workerProfile?: string;
+	slot?: string;
 	connection?: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
@@ -110,9 +111,9 @@ interface ModelWikiGenerateOptions {
  * and every page writer are pinned identically, so a wiki never silently mixes
  * models across its own pages.
  */
-function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model" | "thinkingLevel" | "workerProfile"> {
+function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model" | "thinkingLevel" | "slot"> {
 	return {
-		...(route.workerProfile !== undefined ? { workerProfile: route.workerProfile } : {}),
+		...(route.slot !== undefined ? { slot: route.slot } : {}),
 		...(route.connection !== undefined ? { connection: route.connection } : {}),
 		...(route.model !== undefined ? { model: route.model } : {}),
 		...(route.thinkingLevel !== undefined ? { thinkingLevel: route.thinkingLevel } : {}),
@@ -1059,7 +1060,6 @@ async function generateWikiWithDocumenter(
 async function loadWikiDispatch(): Promise<{
 	dispatch: DispatchContract;
 	stop(): Promise<void>;
-	workerProfile?: string;
 }> {
 	const workerHooks = createCliWorkerHooks("context wiki");
 	const loaded = await loadDomains([
@@ -1105,16 +1105,15 @@ async function loadWikiDispatch(): Promise<{
 		await stop();
 		throw new Error(`pancode context wiki: ${refusal}`);
 	}
-	const workerProfile = loaded.getContract("config")?.get().fleet?.agentProfiles?.[WIKI_AGENT_ID];
-	return { dispatch, stop, ...(workerProfile ? { workerProfile } : {}) };
+	return { dispatch, stop };
 }
 
 /**
  * Resolve the wire model id the wiki dispatches will run on, so wiki metadata
  * records the real model instead of a placeholder. Mirrors dispatch's
- * default-connection precedence for a request with no explicit connection: agent
- * binding profile, then the worker default, then the first configured connection;
- * the model follows the same profile/default/connection.defaultModel order and is
+ * default-connection precedence for a request with no explicit connection: the
+ * agent's preset slot, then the worker default, then the first configured connection;
+ * the model follows the same slot/default/connection.defaultModel order and is
  * canonicalized through providers. This approximates dispatch resolution: it
  * does not replicate the best-available health-ranking fallback that only
  * matters when the primary connection is unavailable. Best-effort and never throws.
@@ -1127,12 +1126,13 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		if (!config || !providers) return UNRESOLVED_DOCUMENTER_MODEL;
 		const settings = config.get();
 		const workers = settings.fleet;
-		// Keyed on the dispatched agent id and nothing else, because that is what
-		// `placement.ts` reads. Falling back to another agent's binding here would
-		// record a model in wiki metadata that no dispatch ever ran.
-		const bindingProfileName = workers?.agentProfiles?.[WIKI_AGENT_ID];
-		const profileName = route.workerProfile ?? bindingProfileName;
-		const profile = profileName ? workers?.profiles?.[profileName] : undefined;
+		// Keyed on the dispatched agent id and nothing else, because that is what dispatch
+		// reads. Another agent's slot here would record a model no dispatch ever ran.
+		const profile = agentRoute(
+			settings,
+			WIKI_AGENT_ID,
+			route.slot !== undefined && isPresetSlot(route.slot) ? route.slot : undefined,
+		).route;
 		const connectionId =
 			route.connection ?? profile?.connection ?? workers?.default?.connection ?? settings.connections?.[0]?.id ?? null;
 		if (!connectionId) return UNRESOLVED_DOCUMENTER_MODEL;
@@ -1221,10 +1221,9 @@ export function modelWikiGenerate(options: ModelWikiGenerateOptions = {}): WikiG
 				await generateWikiWithDocumenter(options.dispatch, input, receipts, options.route, deadline);
 				return;
 			}
-			const { dispatch, stop, workerProfile } = await loadWikiDispatch();
-			const route = { ...(workerProfile ? { workerProfile } : {}), ...options.route };
+			const { dispatch, stop } = await loadWikiDispatch();
 			await withWikiDispatchLifecycle({ dispatch, stop }, (signal) =>
-				generateWikiWithDocumenter(dispatch, input, receipts, route, deadline, signal),
+				generateWikiWithDocumenter(dispatch, input, receipts, options.route, deadline, signal),
 			);
 		} finally {
 			input.progress?.({

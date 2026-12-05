@@ -54,12 +54,12 @@ function refusalReason(call: () => unknown): string {
 	throw new Error("expected a refusal");
 }
 
-test("the catalog projects all eighteen allowlisted commands", async () => {
+test("the catalog projects all nineteen allowlisted commands", async () => {
 	const catalog = acpCommandCatalog();
 	assert.equal(catalog.version, 1);
-	assert.equal(ACP_COMMAND_RULES.length, 18);
-	assert.equal(catalog.commands.length, 18);
-	assert.equal(ACP_COMMANDS_CAPABILITY.count, 18);
+	assert.equal(ACP_COMMAND_RULES.length, 19);
+	assert.equal(catalog.commands.length, 19);
+	assert.equal(ACP_COMMANDS_CAPABILITY.count, 19);
 	assert.deepEqual(
 		catalog.commands.map((command) => command.name),
 		[
@@ -79,6 +79,7 @@ test("the catalog projects all eighteen allowlisted commands", async () => {
 			"tasks",
 			"memory",
 			"remember",
+			"preset",
 			"report",
 			"export",
 		],
@@ -92,7 +93,7 @@ test("the catalog projects all eighteen allowlisted commands", async () => {
 test("the projection carries the real flag and positional grammar", async () => {
 	const run = descriptor("run");
 	const flags = new Map((run.args.flags ?? []).map((flag) => [flag.name, flag]));
-	assert.deepEqual(flags.get("--agent-profile"), { name: "--agent-profile", takesValue: true, valueName: "profile" });
+	assert.deepEqual(flags.get("--slot")?.valueName, "slot");
 	assert.equal(flags.get("--require")?.repeatable, true);
 	assert.equal(flags.get("--share")?.takesValue, undefined);
 	assert.ok((flags.get("--thinking")?.values ?? []).includes("high"), "--thinking must carry its closed value set");
@@ -333,7 +334,7 @@ test("the announced capability names the two methods a client calls", async () =
 			version: 1,
 			list: "_pancode/commands/list",
 			invoke: "_pancode/commands/invoke",
-			count: 18,
+			count: 19,
 		},
 	);
 });

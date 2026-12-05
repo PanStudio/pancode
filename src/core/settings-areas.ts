@@ -27,7 +27,7 @@ export const SETTINGS_AREAS = [
 	{
 		id: "workers",
 		label: "Workers",
-		description: "Workers and agents: default worker, profiles, agent routes, hosts, limits, run history, and loops.",
+		description: "Workers and agents: default worker, hosts, limits, run history, and loops.",
 	},
 	{
 		id: "context",
@@ -64,12 +64,19 @@ export function resolveSettingsArea(name: string): SettingsAreaId | undefined {
 /** Group labels in display order, per area. A row's group is the one its placement names. */
 export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly string[]>> = {
 	recent: ["Pinned", "Recent", "Suggested"],
-	models: ["Connections", "Chat model", "Reasoning & length", "Speed", "Quick switch", "Model tiers", "Funding"],
+	models: [
+		"Connections",
+		"Presets",
+		"Chat model",
+		"Reasoning & length",
+		"Speed",
+		"Quick switch",
+		"Model tiers",
+		"Funding",
+	],
 	chat: ["Replies", "Alerts", "Recovery", "Transcript", "Keyboard", "Guidance", "Updates", "Graphical app"],
 	workers: [
 		"Default worker",
-		"Profiles",
-		"Agent routes",
 		"Automatic routing",
 		"Hosts",
 		"Limits & retries",
@@ -107,17 +114,12 @@ interface SettingsPlacement {
 const RAW_COLLECTIONS: ReadonlySet<string> = new Set([
 	"fleet.rosters",
 	"fleet.hosts",
-	"fleet.profiles",
-	"fleet.agentProfiles",
+	"presets",
 	"fleet.adaptiveRouting.agentRoles",
 	"integrations.externalAgents.entries",
 	"funding",
 ]);
-const GUIDED_ROW_IDS: ReadonlySet<string> = new Set([
-	"fleet.profiles",
-	"fleet.agentProfiles",
-	"integrations.externalAgents.entries",
-]);
+const GUIDED_ROW_IDS: ReadonlySet<string> = new Set(["integrations.externalAgents.entries"]);
 
 const under = (path: string, prefix: string): boolean => path === prefix || path.startsWith(`${prefix}.`);
 const place = (area: SettingsAreaId, group = ""): SettingsPlacement => ({ area, group });
@@ -134,6 +136,8 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 	if (id.startsWith("maintenance.")) return place("advanced", "Maintenance");
 	if (RAW_COLLECTIONS.has(path) && !GUIDED_ROW_IDS.has(id)) return place("advanced", "Raw collections");
 	switch (path) {
+		case "presets.use":
+			return place("models", "Presets");
 		case "chat.connection":
 		case "chat.model":
 			return place("models", "Chat model");
@@ -269,9 +273,7 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 	if (under(path, "store")) return place("workspace", "Store");
 	if (under(path, "integrations.hub")) return place("workspace", "Hub");
 	if (under(path, "turnControl")) return place("workers", "Before PanCode answers");
-	if (under(path, "fleet.agentProfiles")) return place("workers", "Agent routes");
 	if (under(path, "fleet.default")) return place("workers", "Default worker");
-	if (under(path, "fleet.profiles")) return place("workers", "Profiles");
 	if (path === "fleet.defaultHost" || under(path, "fleet.hosts") || under(path, "fleet.endpoints"))
 		return place("workers", "Hosts");
 	if (under(path, "fleet.history")) return place("workers", "Run history");

@@ -19,7 +19,10 @@
  */
 
 import type { PancodeSettings } from "./config.js";
+import type { PresetBody, PresetSlot } from "./presets.js";
+import { parseSlotRoute, presetModelRef, presetRoute } from "./presets.js";
 import { keepConnectionOrigins } from "./project-connection-urls.js";
+import { isRecord } from "./type-guards.js";
 
 type SessionThinkingLevel = PancodeSettings["chat"]["thinkingLevel"];
 
@@ -30,6 +33,8 @@ interface SessionRoutingConnection {
 }
 
 export interface SessionRoutingState {
+	/** The session's active preset: `--preset`, `/preset`, or the saved `presets.use`. */
+	preset: string | null;
 	orchestrator: SessionRoutingConnection;
 	background: Pick<SessionRoutingConnection, "connection" | "model">;
 	workersDefault: SessionRoutingConnection;
@@ -57,6 +62,7 @@ export function resolveMemoryRoute(settings: Readonly<PancodeSettings>): Effecti
  * never clobbers a default model another session saved a minute earlier.
  */
 export interface RoutingPatch {
+	preset?: string | null;
 	orchestrator?: Partial<SessionRoutingConnection>;
 	background?: Partial<Pick<SessionRoutingConnection, "connection" | "model">>;
 	workersDefault?: Partial<SessionRoutingConnection>;
@@ -75,8 +81,37 @@ function connectionFrom(source: {
 	};
 }
 
+/** A slot's route from the named preset, or the saved leaf when the preset leaves the slot unset. */
+function slotOrLeaf(
+	saved: Readonly<PancodeSettings>,
+	preset: string | null,
+	slot: PresetSlot,
+	leaf: { connection: string | null; model: string | null; thinkingLevel: SessionThinkingLevel },
+): SessionRoutingConnection {
+	const route = presetRoute({ presets: { ...saved.presets, use: preset } }, slot);
+	if (route === null) return connectionFrom(leaf);
+	const model = route.model ?? saved.connections.find((entry) => entry.id === route.connection)?.defaultModel ?? null;
+	return { connection: route.connection, model, thinkingLevel: route.thinkingLevel ?? leaf.thinkingLevel ?? "off" };
+}
+
+/** The routing a preset gives a session: its chat, memory and workers slots, the saved leaves for any it leaves unset. */
+function presetRoutingPatch(
+	saved: Readonly<PancodeSettings>,
+	preset: string | null,
+): Omit<SessionRoutingState, "scope"> {
+	const memory = slotOrLeaf(saved, preset, "memory", { ...saved.context.memory, thinkingLevel: "off" });
+	return {
+		preset,
+		orchestrator: slotOrLeaf(saved, preset, "chat", saved.chat),
+		background: { connection: memory.connection, model: memory.model },
+		workersDefault: slotOrLeaf(saved, preset, "workers", saved.fleet.default),
+	};
+}
+
+/** Seed from settings whose leaves already carry the preset's routes (`applyRouteOverlay`). */
 export function seedSessionRouting(saved: Readonly<PancodeSettings>): SessionRoutingState {
 	return {
+		preset: saved.presets.use,
 		orchestrator: connectionFrom(saved.chat),
 		background: { connection: saved.context.memory.connection, model: saved.context.memory.model },
 		workersDefault: connectionFrom(saved.fleet.default),
@@ -101,10 +136,43 @@ export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: S
 	view.fleet.default.model = routing.workersDefault.model;
 	view.fleet.default.thinkingLevel = routing.workersDefault.thinkingLevel;
 	view.chat.modelPicker.cycleSet = [...routing.scope];
+	view.presets.use = routing.preset;
+	applyPresetSideRoutes(view);
 	return view;
 }
 
+/**
+ * Settings with the active preset's routes on the leaves their readers take. The one resolver every reader outside the
+ * session view uses (doctor, setup, auth, onboarding, the headless and boot route checks), so none reads a bare leaf.
+ */
+export function presetLeaves(settings: Readonly<PancodeSettings>): PancodeSettings {
+	const next = structuredClone(settings) as PancodeSettings;
+	const routed = presetRoutingPatch(next, next.presets.use);
+	Object.assign(next.chat, routed.orchestrator);
+	Object.assign(next.context.memory, routed.background);
+	Object.assign(next.fleet.default, routed.workersDefault);
+	applyPresetSideRoutes(next);
+	return next;
+}
+
+/**
+ * The active preset's judge, triage and compaction slots onto the leaves their features read, in place. These have no
+ * session state of their own: the preset is their only source when it sets them, the saved leaf otherwise.
+ */
+function applyPresetSideRoutes(view: PancodeSettings): void {
+	const judge = presetRoute(view, "judge");
+	if (judge) Object.assign(view.safety.judge, { connection: judge.connection, model: judge.model });
+	const triage = presetRoute(view, "triage");
+	if (triage) {
+		Object.assign(view.chat.steering.triage, { connection: triage.connection, model: triage.model });
+		if (triage.thinkingLevel) view.chat.steering.triage.thinkingLevel = triage.thinkingLevel;
+	}
+	const compaction = presetModelRef(view, "compaction");
+	if (compaction) view.context.compaction.model = compaction;
+}
+
 export function applyRoutingPatch(routing: SessionRoutingState, patch: RoutingPatch): void {
+	if (patch.preset !== undefined) routing.preset = patch.preset;
 	if (patch.orchestrator) Object.assign(routing.orchestrator, patch.orchestrator);
 	if (patch.background) Object.assign(routing.background, patch.background);
 	if (patch.workersDefault) Object.assign(routing.workersDefault, patch.workersDefault);
@@ -247,6 +315,7 @@ export function isRoutingPath(path: string): boolean {
 }
 
 const ROUTING_PATHS = new Set<string>([
+	"presets.use",
 	"chat.connection",
 	"chat.model",
 	"chat.thinkingLevel",
@@ -301,11 +370,48 @@ export function applyOverrides(base: Readonly<PancodeSettings>, overrides: Sessi
 	return view;
 }
 
-/** Write-through of a routing patch onto a (cloned) saved-settings blob. */
-export function mergeRoutingPatchIntoSettings(settings: PancodeSettings, patch: RoutingPatch): void {
-	if (patch.orchestrator) Object.assign(settings.chat, patch.orchestrator);
-	if (patch.background) Object.assign(settings.context.memory, patch.background);
-	if (patch.workersDefault) Object.assign(settings.fleet.default, patch.workersDefault);
+/**
+ * Write a route change onto the active preset's slot, so the template stays the one place its routes live; onto the
+ * saved leaf only when no preset is active.
+ */
+function writeRoute(
+	settings: PancodeSettings,
+	preset: string | null,
+	slot: PresetSlot,
+	patch: Partial<SessionRoutingConnection>,
+	leaf: { connection: string | null; model: string | null },
+): void {
+	if (preset === null) {
+		Object.assign(leaf, patch);
+		return;
+	}
+	// With a preset active, a save lands in its slot, created from the saved leaf when the slot was unset.
+	const existing = settings.presets[preset];
+	const body = (isRecord(existing) ? existing : {}) as PresetBody;
+	settings.presets[preset] = body;
+	const text = body[slot];
+	const route = (text === undefined ? null : parseSlotRoute(text)) ?? { ...leaf, thinkingLevel: null };
+	const connection = patch.connection === undefined ? route.connection : patch.connection;
+	const model = patch.model === undefined ? route.model : patch.model;
+	const thinking = patch.thinkingLevel ?? route.thinkingLevel;
+	if (connection === null) delete body[slot];
+	else body[slot] = `${connection}${model ? `/${model}` : ""}${thinking ? `:${thinking}` : ""}`;
+}
+
+/** Write-through of a routing patch onto a (cloned) saved-settings blob; `preset` is the session's active preset. */
+export function mergeRoutingPatchIntoSettings(
+	settings: PancodeSettings,
+	patch: RoutingPatch,
+	preset: string | null = settings.presets.use,
+): void {
+	// Choosing a preset saves the choice; its routes already live in the preset.
+	if (patch.preset !== undefined) {
+		settings.presets.use = patch.preset;
+		return;
+	}
+	if (patch.orchestrator) writeRoute(settings, preset, "chat", patch.orchestrator, settings.chat);
+	if (patch.background) writeRoute(settings, preset, "memory", patch.background, settings.context.memory);
+	if (patch.workersDefault) writeRoute(settings, preset, "workers", patch.workersDefault, settings.fleet.default);
 	if (patch.scope) settings.chat.modelPicker.cycleSet = [...patch.scope];
 }
 
@@ -321,8 +427,14 @@ export function mergeRoutingPatchIntoSettings(settings: PancodeSettings, patch: 
  * merged alone into settings.yaml lands beside whatever connection the file holds
  * and names a route that was never chosen. Returns null for non-routing ids.
  */
-export function routingPatchForId(path: string, settings: Readonly<PancodeSettings>): RoutingPatch | null {
+export function routingPatchForId(
+	path: string,
+	settings: Readonly<PancodeSettings>,
+	saved: Readonly<PancodeSettings> = settings,
+): RoutingPatch | null {
 	switch (path) {
+		case "presets.use":
+			return presetRoutingPatch(saved, settings.presets.use);
 		case "chat.connection":
 			return { orchestrator: { connection: settings.chat.connection, model: settings.chat.model } };
 		case "chat.model":
@@ -367,7 +479,13 @@ function scopeEquals(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolea
  * overlay) into the session state without letting unrelated edits persist the
  * session's routing as new defaults.
  */
-export function diffRouting(prev: Readonly<PancodeSettings>, next: Readonly<PancodeSettings>): RoutingPatch | null {
+export function diffRouting(
+	prev: Readonly<PancodeSettings>,
+	next: Readonly<PancodeSettings>,
+	// A preset switch reads the saved leaves: the effective view already carries the previous preset's routes.
+	saved: Readonly<PancodeSettings> = next,
+): RoutingPatch | null {
+	if (prev.presets.use !== next.presets.use) return presetRoutingPatch(saved, next.presets.use);
 	const patch: RoutingPatch = {};
 	const orchestrator = diffConnection(prev.chat, next.chat);
 	if (orchestrator) patch.orchestrator = orchestrator;
@@ -390,6 +508,12 @@ export function diffRouting(prev: Readonly<PancodeSettings>, next: Readonly<Panc
  * saved routing defaults with this session's live routing.
  */
 export function restoreRoutingFields(target: PancodeSettings, source: Readonly<PancodeSettings>): void {
+	target.presets.use = source.presets.use;
+	target.safety.judge.connection = source.safety.judge.connection;
+	target.safety.judge.model = source.safety.judge.model;
+	target.chat.steering.triage = structuredClone(source.chat.steering.triage);
+	if (source.context.compaction.model === undefined) delete target.context.compaction.model;
+	else target.context.compaction.model = source.context.compaction.model;
 	target.chat.connection = source.chat.connection;
 	target.chat.model = source.chat.model;
 	target.chat.thinkingLevel = source.chat.thinkingLevel;
@@ -406,6 +530,7 @@ const ROUTING_FIELD_LABELS: ReadonlyArray<{
 	label: string;
 	read: (settings: Readonly<PancodeSettings>) => unknown;
 }> = [
+	{ field: "presets.use", label: "preset", read: (s) => s.presets.use },
 	{ field: "chat.connection", label: "chat connection", read: (s) => s.chat.connection ?? null },
 	{ field: "chat.model", label: "chat model", read: (s) => s.chat.model ?? null },
 	{ field: "chat.thinkingLevel", label: "chat thinking", read: (s) => s.chat.thinkingLevel ?? "off" },

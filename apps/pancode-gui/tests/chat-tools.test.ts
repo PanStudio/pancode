@@ -813,11 +813,11 @@ test("settings rows name the proposed or saved path without echoing value or str
 			title: "configure_pancode",
 			text: "configure_pancode",
 			toolKind: "other",
-			rawInput: { action: "preview", path: "fleet.profiles", value: "private routing blob", extra: "ignored" },
+			rawInput: { action: "preview", path: "presets", value: "private routing blob", extra: "ignored" },
 		}),
 	);
 	assert.equal(preview.verb, "Preview");
-	assert.equal(preview.headline, "setting fleet.profiles");
+	assert.equal(preview.headline, "setting presets");
 	const applied = presentTool(
 		toolItem({
 			title: "configure_pancode",
@@ -826,13 +826,13 @@ test("settings rows name the proposed or saved path without echoing value or str
 			status: "completed",
 			rawInput: { action: "apply", proposalId: "opaque" },
 			rawOutput: {
-				result: { content: [{ type: "text", text: "Saved fleet.profiles." }], details: { path: "fleet.profiles" } },
+				result: { content: [{ type: "text", text: "Saved presets." }], details: { path: "presets" } },
 				isError: false,
 			},
 		}),
 	);
 	assert.equal(applied.verb, "Configure");
-	assert.equal(applied.headline, "setting fleet.profiles");
+	assert.equal(applied.headline, "setting presets");
 });
 
 test("a settled call carries the span the engine measured, and only once it settles", () => {

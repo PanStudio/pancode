@@ -7,12 +7,13 @@
  */
 
 import type { PancodeSettings } from "./config.js";
+import { presetRoute, WORKER_SLOTS } from "./presets.js";
 
 /**
  * Which plane of the operator's configuration references a model:
  *   - `chat`: the orchestrator model, the one the interactive session talks to.
  *   - `memory`: the background plane for proactive task memory.
- *   - `worker`: the worker default or one of the worker profiles.
+ *   - `worker`: the worker default or a worker slot of the active preset.
  *   - `connection-default`: a connection's `defaultModel`, the fallback any session picks up.
  */
 export type ResidencyRole = "chat" | "memory" | "worker" | "connection-default";
@@ -37,7 +38,7 @@ export function protectedResidencyModels(settings: PancodeSettings): ProtectedMo
 	add(settings.chat.model, "chat");
 	add(settings.context.memory.model, "memory");
 	add(settings.fleet.default.model, "worker");
-	for (const profile of Object.values(settings.fleet.profiles ?? {})) add(profile.model, "worker");
+	for (const slot of WORKER_SLOTS) add(presetRoute(settings, slot)?.model, "worker");
 	for (const connection of settings.connections) add(connection.defaultModel, "connection-default");
 	return [...byId].map(([modelId, role]) => ({ modelId, role }));
 }

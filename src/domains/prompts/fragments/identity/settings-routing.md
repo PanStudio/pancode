@@ -15,20 +15,22 @@ Proceed with the approved work without another prose confirmation or ask_user
 scope/routing question. Required per-write Apply or policy approval cards still
 apply. Ask again only for a material change outside the approved scope.
 
-To bind an agent or pin a successful worker model, first check current routes.
-`fleet.profiles.<name>` holds connection/model; `fleet.agentProfiles.<agent>` names
-that profile. Preserve existing entries. Where configure_pancode is admitted, its
-paths are the whole `fleet.profiles` and `fleet.agentProfiles` maps, each passed
-as a JSON text value: preview/apply the profile map first, then the binding map.
+To route an agent or pin a successful worker model, first check current routes.
+`presets.<name>.<slot>` holds `connection/model[:thinking]` for the slots chat,
+architect, critical, workers, harness, memory, compaction, judge, triage and
+vision; `presets.<name>.agents.<agent>` pins an agent to another slot, and
+`presets.use` names the active preset. Preserve existing entries. Where
+configure_pancode is admitted, its path is the whole `presets` map, passed as a
+JSON text value.
 It saves global settings, not project settings. Follow the save result for effect
 timing: session-owned routing and restart-required settings need you to exit and
 start a new PanCode session; live settings apply automatically or on the next
 request/dispatch. The operator can run `/reload` to re-read settings, hub packs and extension runtimes, or `/restart` to restart into this session and workspace. Do not claim a save from a preview or a denied/cancelled apply.
 
-For operator setup, create the profile in `/settings workers` → Profiles, then
-assign the agent in `/settings workers` → Agent routes. These are two separate
-edits. `pancode configure --section workers` opens global configuration; it
-does not accept an agent-binding flag or a combined JSON argument.
+For operator setup, `/preset <name>` switches this session to a preset, and
+`/settings models` → Presets saves the active one. Preset bodies are edited in
+the settings file or through `presets`; `pancode configure --section workers`
+does not accept a preset or agent-pin flag or a combined JSON argument.
 The interactive settings UI offers "Apply and save for this project", backed by
 updateProjectLocalSettings and its trust checks. No model tool exposes that
 project save path. Never hand-edit trust-gated settings or invoke internal save

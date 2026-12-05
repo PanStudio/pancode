@@ -7,6 +7,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import type { PancodeSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { AGENT_SLOTS, type PresetBody } from "../../src/core/presets.js";
 import { applyControlValue, type SettingsRuntimeFacts } from "../../src/core/settings-controls.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import {
@@ -17,7 +18,6 @@ import {
 	PANCODE_ROLE_DEFINITIONS,
 	type PanCodeRoleId,
 	type RoleAssignment,
-	type RoleMapSettingsLeafPath,
 	resolveSubscriptionRoleMap,
 	type SettingsLeafChange,
 	SUBSCRIPTION_MODEL_INDEX,
@@ -28,19 +28,6 @@ import {
 	type SubscriptionVendor,
 	subscriptionVendorForRuntime,
 } from "../../src/domains/providers/model-role-map.js";
-
-const ALLOWED_DIFF_PATHS: ReadonlySet<RoleMapSettingsLeafPath> = new Set([
-	"chat.connection",
-	"chat.model",
-	"fleet.default.connection",
-	"fleet.default.model",
-	"fleet.profiles",
-	"fleet.agentProfiles",
-	"context.memory.connection",
-	"context.memory.model",
-	"context.compaction.provider",
-	"context.compaction.model",
-]);
 
 const RUNTIME_FACTS: SettingsRuntimeFacts = {
 	localNative: () => false,
@@ -108,7 +95,7 @@ describe("subscription model index and classification", () => {
 			.filter((name) => name.endsWith(".md"))
 			.map((name) => name.slice(0, -".md".length))
 			.sort();
-		deepStrictEqual(PANCODE_ROLE_DEFINITIONS.flatMap((role) => role.agentIds).sort(), builtinAgents);
+		deepStrictEqual(Object.keys(AGENT_SLOTS).sort(), builtinAgents);
 	});
 
 	it("maps subscription runtimes and filters usage-credit and admin-opt-in models cleanly", () => {
@@ -432,75 +419,59 @@ describe("subscription role resolver", () => {
 });
 
 describe("role map settings diff builder", () => {
-	it("emits only the six existing leaves in applyControlValue order, validates, and stays idempotent", () => {
+	const preset = (settings: PancodeSettings, name: string) => settings.presets[name] as PresetBody;
+
+	it("emits one presets change for the primary seat, keeps other presets and pins, validates, and stays idempotent", () => {
 		const current = settingsWithConnections([{ id: "codex-plus", runtime: "openai-codex", defaultModel: "gpt-6-luna" }]);
-		current.fleet.profiles = {
-			custom: { connection: "codex-plus", model: "gpt-6-luna", thinkingLevel: "low" },
-			worker: { connection: "codex-plus", model: "gpt-6-luna", thinkingLevel: "medium" },
+		current.presets = {
+			use: null,
+			other: { workers: "codex-plus/gpt-6-luna" },
+			"codex-plus": { judge: "codex-plus/gpt-6-luna", agents: { "my-custom-agent": "critical" } },
 		};
-		current.fleet.agentProfiles = { "my-custom-agent": "custom" };
-		current.context.compaction.provider = "native";
 
 		const plan = resolveSubscriptionRoleMap({ primary: CODEX_PLUS });
 		const diff = buildRoleMapSettingsDiff(plan, current);
 		strictEqual(diff.proposals.length, 0);
 		strictEqual(diff.unassigned.length, 0);
-
-		const paths = diff.changes.map((change) => change.path);
-		for (const changePath of paths) ok(ALLOWED_DIFF_PATHS.has(changePath), `unexpected leaf ${changePath}`);
-		ok(paths.indexOf("chat.connection") < paths.indexOf("chat.model"));
-		ok(paths.indexOf("fleet.default.connection") < paths.indexOf("fleet.default.model"));
-		ok(paths.indexOf("fleet.profiles") < paths.indexOf("fleet.agentProfiles"));
-		ok(paths.indexOf("context.memory.connection") < paths.indexOf("context.memory.model"));
-		ok(paths.includes("context.compaction.provider") && paths.includes("context.compaction.model"));
+		deepStrictEqual(
+			diff.changes.map((change) => change.path),
+			["presets"],
+		);
 
 		const applied = applyAndValidate(current, diff.changes);
-		strictEqual(`${applied.chat.connection}/${applied.chat.model}`, "codex-plus/gpt-6.2-sol");
-		strictEqual(`${applied.fleet.default.connection}/${applied.fleet.default.model}`, "codex-plus/gpt-6.1-terra");
-		strictEqual(applied.fleet.profiles.custom?.model, "gpt-6-luna");
-		strictEqual(applied.fleet.profiles.worker?.model, "gpt-6.1-terra");
-		strictEqual(applied.fleet.profiles.worker?.thinkingLevel, "medium");
-		strictEqual(applied.fleet.profiles.architect?.model, "gpt-6.2-astra");
-		strictEqual(applied.fleet.profiles.critical?.model, "gpt-6.2-sol");
-		strictEqual(applied.fleet.profiles.harness?.model, "gpt-6-luna");
-		for (const [agent, profile] of [
-			["my-custom-agent", "custom"],
-			["architect", "architect"],
-			["verifier", "worker"],
-			["tester", "worker"],
-			["reviewer", "worker"],
-			["scout", "harness"],
-			["context-bootstrap", "harness"],
-			["oracle", "critical"],
-		] as const) {
-			strictEqual(applied.fleet.agentProfiles[agent], profile);
-		}
-		strictEqual(`${applied.context.memory.connection}/${applied.context.memory.model}`, "codex-plus/gpt-6-luna");
-		strictEqual(applied.context.compaction.provider, "off");
-		strictEqual(applied.context.compaction.model, "codex-plus/gpt-6-luna");
+		strictEqual(applied.presets.use, "codex-plus");
+		deepStrictEqual(preset(applied, "codex-plus"), {
+			judge: "codex-plus/gpt-6-luna",
+			agents: { "my-custom-agent": "critical" },
+			chat: "codex-plus/gpt-6.2-sol",
+			critical: "codex-plus/gpt-6.2-sol",
+			harness: "codex-plus/gpt-6-luna",
+			memory: "codex-plus/gpt-6-luna",
+			compaction: "codex-plus/gpt-6-luna",
+			workers: "codex-plus/gpt-6.1-terra",
+			architect: "codex-plus/gpt-6.2-astra",
+		});
+		deepStrictEqual(preset(applied, "other"), { workers: "codex-plus/gpt-6-luna" });
 
-		// Re-building the diff against applied settings (including reordered profile keys) is a no-op.
-		const reordered = structuredClone(applied);
-		reordered.fleet.profiles.worker = { model: "gpt-6.1-terra", thinkingLevel: "medium", connection: "codex-plus" };
-		const idempotent = buildRoleMapSettingsDiff(plan, reordered);
+		const idempotent = buildRoleMapSettingsDiff(plan, applied);
 		deepStrictEqual(idempotent.changes, []);
 		deepStrictEqual(idempotent.patch, {});
 	});
 
-	it("re-emits model when switching connections even if the model id string is identical", () => {
+	it("writes a new connection's routes to its own preset and makes it active", () => {
 		const current = settingsWithConnections([
 			{ id: "old-codex", runtime: "openai-codex", defaultModel: "gpt-6.2-sol" },
 			{ id: "new-codex", runtime: "openai-codex", defaultModel: "gpt-6-luna" },
 		]);
-		Object.assign(current.chat, { connection: "old-codex", model: "gpt-6.2-sol" });
-		Object.assign(current.fleet.default, { connection: "old-codex", model: "gpt-6.1-terra" });
-		Object.assign(current.context.memory, { connection: "old-codex", model: "gpt-6-luna" });
+		current.presets = { use: "old-codex", "old-codex": { chat: "old-codex/gpt-6.2-sol" } };
 
 		const plan = resolveSubscriptionRoleMap({ primary: { ...CODEX_PLUS, connectionId: "new-codex" } });
 		const applied = applyAndValidate(current, buildRoleMapSettingsDiff(plan, current).changes);
-		strictEqual(`${applied.chat.connection}/${applied.chat.model}`, "new-codex/gpt-6.2-sol");
-		strictEqual(`${applied.fleet.default.connection}/${applied.fleet.default.model}`, "new-codex/gpt-6.1-terra");
-		strictEqual(`${applied.context.memory.connection}/${applied.context.memory.model}`, "new-codex/gpt-6-luna");
+		strictEqual(applied.presets.use, "new-codex");
+		strictEqual(preset(applied, "new-codex").chat, "new-codex/gpt-6.2-sol");
+		strictEqual(preset(applied, "new-codex").workers, "new-codex/gpt-6.1-terra");
+		strictEqual(preset(applied, "new-codex").memory, "new-codex/gpt-6-luna");
+		deepStrictEqual(preset(applied, "old-codex"), { chat: "old-codex/gpt-6.2-sol" });
 	});
 
 	it("withholds cross-subscription proposals until accepted and bases remaining proposal previews on post-active state", () => {
@@ -527,51 +498,29 @@ describe("role map settings diff builder", () => {
 		const approved = buildRoleMapSettingsDiff(plan, current, { acceptedProposals: acceptedRoles });
 		strictEqual(approved.proposals.length, PANCODE_ROLE_DEFINITIONS.length - acceptedRoles.length);
 		const applied = applyAndValidate(current, approved.changes);
-		strictEqual(`${applied.chat.connection}/${applied.chat.model}`, "claude-max/claude-opus-5-5");
-		strictEqual(
-			`${applied.fleet.profiles.architect?.connection}/${applied.fleet.profiles.architect?.model}`,
-			"claude-max/claude-fable-5-2",
-		);
-		strictEqual(applied.fleet.agentProfiles.architect, "architect");
-		strictEqual(applied.context.memory.connection, null);
+		strictEqual(preset(applied, "copilot-org").chat, "claude-max/claude-opus-5-5");
+		strictEqual(preset(applied, "copilot-org").architect, "claude-max/claude-fable-5-2");
+		strictEqual(preset(applied, "copilot-org").memory, undefined);
 
 		const workerProposal = approved.proposals.find((entry) => entry.role === "workers");
 		ok(workerProposal);
 		const afterWorker = applyAndValidate(applied, workerProposal.changes);
-		strictEqual(afterWorker.fleet.profiles.architect?.model, "claude-fable-5-2");
-		strictEqual(afterWorker.fleet.profiles.worker?.model, "claude-sonnet-5-5");
-		strictEqual(afterWorker.fleet.agentProfiles.architect, "architect");
-		strictEqual(afterWorker.fleet.agentProfiles.verifier, "worker");
+		strictEqual(preset(afterWorker, "copilot-org").architect, "claude-max/claude-fable-5-2");
+		strictEqual(preset(afterWorker, "copilot-org").workers, "claude-max/claude-sonnet-5-5");
 	});
 
-	it("binds only Antigravity's workspace-edit workers to its own profile and validates mixed worker-only primary plus accepted chat proposals", () => {
+	it("leaves Antigravity's workers role unassigned and validates mixed worker-only primary plus accepted chat proposals", () => {
 		const agyCurrent = settingsWithConnections([
 			{ id: "agy", runtime: "antigravity" },
 			{ id: "cop", runtime: "copilot-sdk", defaultModel: "claude-sonnet-5.5" },
 		]);
-		agyCurrent.fleet.profiles = { worker: { connection: "cop", model: "claude-sonnet-5.5", thinkingLevel: "off" } };
-		agyCurrent.fleet.agentProfiles = { verifier: "worker", reviewer: "worker" };
 		const agyDiff = buildRoleMapSettingsDiff(
 			resolveSubscriptionRoleMap({ primary: seat("agy", "antigravity", { reportedModels: ["gemini-4-neon"] }) }),
 			agyCurrent,
 		);
-		deepStrictEqual(
-			agyDiff.changes.map((change) => change.path),
-			["fleet.profiles", "fleet.agentProfiles"],
-		);
-		const agyApplied = applyAndValidate(agyCurrent, agyDiff.changes);
-		deepStrictEqual(agyApplied.fleet.profiles.agy, { connection: "agy", model: "gemini-4-neon", thinkingLevel: "off" });
-		deepStrictEqual(agyApplied.fleet.agentProfiles, {
-			verifier: "worker",
-			reviewer: "worker",
-			tester: "agy",
-			coder: "agy",
-			documenter: "agy",
-			"wiki-writer": "agy",
-			"git-master": "agy",
-		});
-		strictEqual(agyApplied.fleet.default.connection, null);
-		strictEqual(agyApplied.chat.connection, null);
+		deepStrictEqual(agyDiff.changes, []);
+		const workers = agyDiff.unassigned.find((entry) => entry.role === "workers");
+		ok(workers && /serves only workspace-edit agents/u.test(workers.reason));
 
 		const current = settingsWithConnections([
 			{ id: "claude-sdk-seat", runtime: "claude-sdk", defaultModel: "claude-sonnet-5-5" },
@@ -582,7 +531,8 @@ describe("role map settings diff builder", () => {
 			otherConnections: [CODEX_PLUS],
 		});
 		const baseDiff = buildRoleMapSettingsDiff(plan, current);
-		ok(!baseDiff.changes.some((change) => change.path.startsWith("chat.") || change.path.startsWith("context.")));
+		const base = applyAndValidate(current, baseDiff.changes);
+		ok(preset(base, "claude-sdk-seat").chat === undefined && preset(base, "claude-sdk-seat").memory === undefined);
 		strictEqual(baseDiff.proposals.length, 3);
 
 		const mergedDiff = buildRoleMapSettingsDiff(plan, current, {
@@ -590,16 +540,10 @@ describe("role map settings diff builder", () => {
 		});
 		strictEqual(mergedDiff.proposals.length, 0);
 		const applied = applyAndValidate(current, mergedDiff.changes);
-		strictEqual(`${applied.chat.connection}/${applied.chat.model}`, "codex-plus/gpt-6.2-sol");
-		strictEqual(`${applied.context.memory.connection}/${applied.context.memory.model}`, "codex-plus/gpt-6-luna");
-		strictEqual(applied.context.compaction.model, "codex-plus/gpt-6-luna");
-		strictEqual(
-			`${applied.fleet.default.connection}/${applied.fleet.default.model}`,
-			"claude-sdk-seat/claude-sonnet-5-5",
-		);
-		strictEqual(
-			`${applied.fleet.profiles.architect?.connection}/${applied.fleet.profiles.architect?.model}`,
-			"claude-sdk-seat/claude-fable-5-2",
-		);
+		strictEqual(preset(applied, "claude-sdk-seat").chat, "codex-plus/gpt-6.2-sol");
+		strictEqual(preset(applied, "claude-sdk-seat").memory, "codex-plus/gpt-6-luna");
+		strictEqual(preset(applied, "claude-sdk-seat").compaction, "codex-plus/gpt-6-luna");
+		strictEqual(preset(applied, "claude-sdk-seat").workers, "claude-sdk-seat/claude-sonnet-5-5");
+		strictEqual(preset(applied, "claude-sdk-seat").architect, "claude-sdk-seat/claude-fable-5-2");
 	});
 });

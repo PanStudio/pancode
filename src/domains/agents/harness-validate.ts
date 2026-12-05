@@ -5,6 +5,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { readSettings } from "../../core/config.js";
 import { isStrictDescendant, relativePathEscapes } from "../../core/path-containment.js";
+import { PRESET_SLOTS, parseSlotRoute } from "../../core/presets.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { readLayeredSettings } from "../../core/settings-layers.js";
 import {
@@ -73,8 +74,6 @@ export interface HarnessInput {
 	ownedSkillRoots: ReadonlyArray<string>;
 	localSettings: HarnessLocalSettings | null;
 	connections: ReadonlyArray<{ id: string; wireModels?: ReadonlyArray<string> }>;
-	/** Every `fleet.profiles` key a binding may name, effective layers plus the local file's own. */
-	profileNames: ReadonlyArray<string>;
 	externalAgentIds: ReadonlyArray<string>;
 	/** `package.json` script names at the workspace root; null when there is no package.json. */
 	packageScripts: ReadonlySet<string> | null;
@@ -414,29 +413,46 @@ function settingsIssues(input: HarnessInput): HarnessIssue[] {
 	if (local === null) return [];
 	const file = displayPath(input.workspaceRoot, local.path);
 	const issues: HarnessIssue[] = local.layerIssues.map((issue) => ({ file, field: issue.path, message: issue.message }));
-	if (!isRecord(local.blob) || !isRecord(local.blob.fleet)) return issues;
-	const fleet = local.blob.fleet;
+	if (!isRecord(local.blob)) return issues;
+	const fleet = isRecord(local.blob.fleet) ? local.blob.fleet : {};
 	const connectionIds = input.connections.map((connection) => connection.id);
-	if (isRecord(fleet.profiles)) {
-		for (const [name, profile] of Object.entries(fleet.profiles)) {
-			if (!isRecord(profile)) continue;
-			const field = `fleet.profiles.${name}`;
-			if (typeof profile.connection === "string" && !connectionIds.includes(profile.connection)) {
+	const recipeIds = new Set(input.catalog.map((recipe) => recipe.id));
+	for (const [name, preset] of Object.entries(isRecord(local.blob.presets) ? local.blob.presets : {})) {
+		if (name === "use" || !isRecord(preset)) continue;
+		for (const slot of PRESET_SLOTS) {
+			const text = preset[slot];
+			const route = typeof text === "string" ? parseSlotRoute(text) : null;
+			if (route === null) continue;
+			const field = `presets.${name}.${slot}`;
+			if (!connectionIds.includes(route.connection)) {
 				issues.push({
 					file,
-					field: `${field}.connection`,
-					message: `names connection '${profile.connection}', which is not configured${suggestion(profile.connection, connectionIds)}; the profile is dropped silently and every agent bound to it falls back to fleet.default, so use one of ${listOf(connectionIds)} or add the connection with \`pancode configure\``,
+					field,
+					message: `names connection '${route.connection}', which is not configured${suggestion(route.connection, connectionIds)}; the slot is dropped silently and its agents fall back to fleet.default, so use one of ${listOf(connectionIds)} or add the connection with \`pancode configure\``,
 				});
 				continue;
 			}
-			if (typeof profile.connection === "string") {
-				const issue = modelIssue(file, `${field}.model`, profile.model, profile.connection, input);
-				if (issue !== null) issues.push(issue);
+			const issue = modelIssue(file, field, route.model, route.connection, input);
+			if (issue !== null) issues.push(issue);
+		}
+		for (const agentId of Object.keys(isRecord(preset.agents) ? preset.agents : {})) {
+			const field = `presets.${name}.agents.${agentId}`;
+			if (input.externalAgentIds.includes(agentId)) {
+				issues.push({
+					file,
+					field,
+					message: `pins '${agentId}', which is an ACP delegation agent; delegation agents ignore native routing, so the pin does nothing and should be removed`,
+				});
+			} else if (!recipeIds.has(agentId)) {
+				issues.push({
+					file,
+					field,
+					message: `pins agent '${agentId}', which is not a loaded recipe${suggestion(agentId, recipeIds)}; the pin does nothing until a recipe with that id loads, so fix the id or add .pancode/agents/${agentId}.md (loaded recipes: ${listOf(recipeIds, 12)})`,
+				});
 			}
 		}
 	}
 	if (isRecord(fleet.rosters)) {
-		const recipeIds = new Set(input.catalog.map((recipe) => recipe.id));
 		for (const [name, roster] of Object.entries(fleet.rosters)) {
 			if (!isRecord(roster) || !Array.isArray(roster.members)) continue;
 			for (const [index, member] of roster.members.entries()) {
@@ -458,35 +474,6 @@ function settingsIssues(input: HarnessInput): HarnessIssue[] {
 					input,
 				);
 				if (issue !== null) issues.push(issue);
-			}
-		}
-	}
-	if (isRecord(fleet.agentProfiles)) {
-		const recipeIds = new Set(input.catalog.map((recipe) => recipe.id));
-		const profileNames = new Set(input.profileNames);
-		for (const [rawAgentId, rawProfile] of Object.entries(fleet.agentProfiles)) {
-			const agentId = rawAgentId.trim();
-			const field = `fleet.agentProfiles.${agentId}`;
-			if (agentId.length === 0 || agentId === "auto") continue;
-			if (input.externalAgentIds.includes(agentId)) {
-				issues.push({
-					file,
-					field,
-					message: `binds '${agentId}', which is an ACP delegation agent; delegation agents ignore native routing, so the binding does nothing and should be removed`,
-				});
-			} else if (!recipeIds.has(agentId)) {
-				issues.push({
-					file,
-					field,
-					message: `binds agent '${agentId}', which is not a loaded recipe${suggestion(agentId, recipeIds)}; the binding does nothing until a recipe with that id loads, so fix the id or add .pancode/agents/${agentId}.md (loaded recipes: ${listOf(recipeIds, 12)})`,
-				});
-			}
-			if (typeof rawProfile === "string" && rawProfile.trim().length > 0 && !profileNames.has(rawProfile.trim())) {
-				issues.push({
-					file,
-					field,
-					message: `names profile '${rawProfile.trim()}', which fleet.profiles does not define${suggestion(rawProfile.trim(), profileNames)}; dispatch of '${agentId}' fails with "fleet profile not configured", so define the profile or name one of ${listOf(profileNames)}`,
-				});
 			}
 		}
 	}
@@ -651,13 +638,6 @@ export function collectHarnessInput(workspaceRoot: string, options: CollectHarne
 		}
 		localSettings = { path: localPath, blob, layerIssues };
 	}
-	const localProfileNames =
-		localSettings !== null &&
-		isRecord(localSettings.blob) &&
-		isRecord(localSettings.blob.fleet) &&
-		isRecord(localSettings.blob.fleet.profiles)
-			? Object.keys(localSettings.blob.fleet.profiles).filter((name) => name.trim().length > 0)
-			: [];
 	return {
 		workspaceRoot,
 		recipes,
@@ -670,7 +650,6 @@ export function collectHarnessInput(workspaceRoot: string, options: CollectHarne
 		],
 		localSettings,
 		connections: layered?.settings.connections ?? [],
-		profileNames: [...new Set([...Object.keys(layered?.settings.fleet.profiles ?? {}), ...localProfileNames])],
 		externalAgentIds: layered?.settings.integrations.externalAgents.entries.map((agent) => agent.id) ?? [],
 		packageScripts: readPackageScripts(workspaceRoot),
 		fileExists: existsSync,

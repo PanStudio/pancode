@@ -2,22 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import {
-	bindAgentProfileInSettings,
 	type ConnectionSelectionRole,
-	type PancodeSettings,
 	readSettings,
-	removeFleetProfileFromSettings,
-	setFleetProfileInSettings,
 	type UseConnectionOptions,
 	unusedSharedModelReason,
 	updateSettings,
 	useConnectionInSettings,
 } from "../core/config.js";
-import { THINKING_LEVELS, type ThinkingLevel } from "../core/defaults.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
 import { acpFleetDefaultRefusal } from "../core/runtime-vocabulary.js";
-import { readLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
+import { presetLeaves } from "../core/session-routing.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
@@ -52,14 +47,6 @@ Usage:
   pancode connections [--json] [--probe [--reasoning] [--tools [--tools-timeout <duration>]]] [--connection <id>]
   pancode connections use <id> [--model <id>] [--orchestrator-model <id>] [--background-model <id>]
                            [--fleet-connection <id>] [--fleet-model <id>]
-  pancode connections profile list [--json]
-  pancode connections profile set <name> <id> [--model <id>] [--thinking <level>]
-  pancode connections profile <name> <id> [--model <id>] [--thinking <level>]
-  pancode connections profile remove <name> [--force]
-  pancode connections profile rename <old> <new>
-  pancode connections profile bind <agentId> <profileName>
-  pancode connections profile unbind <agentId>
-  pancode connections profile bindings [--json]
   pancode connections convert <id> --runtime <runtimeId>
   pancode connections remove <id>
   pancode connections rename <old> <new>
@@ -72,7 +59,7 @@ const USE_USAGE =
  * `--help` anywhere on a connections subcommand is a question, not an argument.
  *
  * `use --help` and `remove --help` read it as the connection id and answered
- * `no connection with id --help`; `rename`, `profile`, and `convert` answered their
+ * `no connection with id --help`; `rename` and `convert` answered their
  * usage as an error on stderr. Each now prints the same usage on stdout with
  * status 0 and executes nothing.
  */
@@ -103,34 +90,6 @@ interface UseArgs {
 	workerModel?: string;
 	workerConnection?: string;
 }
-
-type WorkerThinkingLevel = ThinkingLevel;
-
-const VALID_THINKING = new Set<WorkerThinkingLevel>(THINKING_LEVELS);
-
-interface WorkerProfileArgs {
-	name: string;
-	connectionId: string;
-	model?: string;
-	thinkingLevel?: WorkerThinkingLevel;
-}
-
-interface ProfileRemoveArgs {
-	name: string;
-	force: boolean;
-}
-
-interface ProfileRenameArgs {
-	oldName: string;
-	newName: string;
-}
-
-interface ProfileBindArgs {
-	agentId: string;
-	profileName: string;
-}
-
-const PROFILE_SUBCOMMANDS = new Set(["list", "set", "remove", "rename", "bind", "unbind", "bindings"]);
 
 function parseListArgs(args: ReadonlyArray<string>): ListArgs {
 	const parsed: ListArgs = { json: false, probe: false, reasoning: false, tools: false, help: false };
@@ -184,7 +143,6 @@ function parseListArgs(args: ReadonlyArray<string>): ListArgs {
 export async function runConnectionsCommand(args: ReadonlyArray<string>): Promise<number> {
 	const subcommand = args[0];
 	if (subcommand === "use") return runUse(args.slice(1));
-	if (subcommand === "profile") return runProfile(args.slice(1));
 	if (subcommand === "remove") return runRemove(args.slice(1));
 	if (subcommand === "rename") return runRename(args.slice(1));
 	if (subcommand === "convert") return runConvert(args.slice(1));
@@ -241,7 +199,7 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 	const filtered = parsed.connection ? entries.filter((e) => e.connection.id === parsed.connection) : entries;
 
 	if (parsed.json) {
-		const settings = readSettings();
+		const settings = presetLeaves(readSettings());
 		const candidateFor = (status: ConnectionStatus): string | null => {
 			const orchestratorModel = settings.chat?.connection === status.connection.id ? (settings.chat?.model ?? null) : null;
 			return orchestratorModel ?? status.connection.defaultModel ?? null;
@@ -429,420 +387,6 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 			? "no role settings changed"
 			: `using ${[...changedByConnection].map(([id, names]) => `connection ${id} for ${names.join(" and ")}`).join("; ")}`,
 	);
-	return 0;
-}
-
-function parseWorkerArgs(args: ReadonlyArray<string>): WorkerProfileArgs | null {
-	const name = args[0];
-	const connectionId = args[1];
-	if (!name || !connectionId) return null;
-	const parsed: WorkerProfileArgs = { name, connectionId };
-	for (let i = 2; i < args.length; i += 1) {
-		const arg = args[i];
-		const need = (): string => {
-			const value = args[i + 1];
-			if (!value) throw new Error(`${arg} requires a value`);
-			i += 1;
-			return value;
-		};
-		if (arg === "--model") {
-			parsed.model = need();
-			continue;
-		}
-		if (arg === "--thinking") {
-			const value = need();
-			if (!VALID_THINKING.has(value as WorkerThinkingLevel)) {
-				throw new Error("--thinking must be one of: off|minimal|low|medium|high|xhigh|max");
-			}
-			parsed.thinkingLevel = value as WorkerThinkingLevel;
-			continue;
-		}
-		if (arg?.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-		throw new Error(`unknown connections profile argument: ${arg}`);
-	}
-	return parsed;
-}
-
-function requireTrimmed(value: string | undefined, label: string): string {
-	const trimmed = value?.trim() ?? "";
-	if (trimmed.length === 0) throw new Error(`${label} must be non-empty`);
-	return trimmed;
-}
-
-function parseProfileRemoveArgs(args: ReadonlyArray<string>): ProfileRemoveArgs | null {
-	const name = args[0];
-	if (!name) return null;
-	const parsed: ProfileRemoveArgs = { name: name.trim(), force: false };
-	if (parsed.name.length === 0) throw new Error("profile name must be non-empty");
-	for (let i = 1; i < args.length; i += 1) {
-		const arg = args[i];
-		if (arg === "--force") {
-			parsed.force = true;
-			continue;
-		}
-		if (arg?.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-		throw new Error(`unknown connections profile remove argument: ${arg}`);
-	}
-	return parsed;
-}
-
-function parseProfileRenameArgs(args: ReadonlyArray<string>): ProfileRenameArgs | null {
-	if (args.length !== 2) return null;
-	const oldName = requireTrimmed(args[0], "old profile name");
-	const newName = requireTrimmed(args[1], "new profile name");
-	return { oldName, newName };
-}
-
-function parseProfileBindArgs(args: ReadonlyArray<string>): ProfileBindArgs | null {
-	if (args.length !== 2) return null;
-	return {
-		agentId: requireTrimmed(args[0], "agent id"),
-		profileName: requireTrimmed(args[1], "profile name"),
-	};
-}
-
-function resolveDispatchProfileConnection(
-	settings: PancodeSettings,
-	connectionId: string,
-	role = "fleet profile connection",
-): { connection: PancodeSettings["connections"][number] } | { exitCode: number } {
-	const connection = settings.connections.find((entry) => entry.id === connectionId);
-	if (!connection) {
-		printError(`no connection with id ${connectionId}`);
-		return { exitCode: 2 };
-	}
-	const registry = getRuntimeRegistry();
-	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
-	const runtime = registry.get(connection.runtime);
-	if (!runtime) {
-		printError(`cannot use connection '${connection.id}' as ${role} because ${runtimeNotRegistered(connection.runtime)}`);
-		return { exitCode: 1 };
-	}
-	if (!isConnectionEligibleRuntime(runtime)) {
-		printError(
-			`cannot use connection '${connection.id}' as ${role} because runtime '${runtime.id}' is not a fleet-dispatch connection`,
-		);
-		return { exitCode: 1 };
-	}
-	return { connection };
-}
-
-function runProfileSet(
-	args: ReadonlyArray<string>,
-	usage = "pancode connections profile <name> <id> [--model <id>] [--thinking <level>]",
-): number {
-	if (wantsHelp(args)) return printUsage(usage);
-	let parsed: WorkerProfileArgs | null;
-	try {
-		parsed = parseWorkerArgs(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 2;
-	}
-	if (!parsed) {
-		printError(`usage: ${usage}`);
-		return 2;
-	}
-	ensurePancodeState();
-	const settings = readSettings();
-	const resolved = resolveDispatchProfileConnection(settings, parsed.connectionId);
-	if ("exitCode" in resolved) return resolved.exitCode;
-	const { connection } = resolved;
-	updateSettings((fresh) => {
-		setFleetProfileInSettings(fresh, parsed.name, connection.id, {
-			...(parsed.model !== undefined ? { model: parsed.model } : {}),
-			...(parsed.thinkingLevel !== undefined ? { thinkingLevel: parsed.thinkingLevel } : {}),
-		});
-	});
-	printOk(`fleet profile ${parsed.name} -> ${connection.id}`);
-	return 0;
-}
-
-function runProfileRemove(args: ReadonlyArray<string>): number {
-	if (wantsHelp(args)) return printUsage("pancode connections profile remove <name> [--force]");
-	let parsed: ProfileRemoveArgs | null;
-	try {
-		parsed = parseProfileRemoveArgs(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 2;
-	}
-	if (!parsed) {
-		printError("usage: pancode connections profile remove <name> [--force]");
-		return 2;
-	}
-	ensurePancodeState();
-	const settings = readSettings();
-	if (!settings.fleet.profiles[parsed.name]) {
-		printError(`no fleet profile named ${parsed.name}`);
-		return 1;
-	}
-	const boundAgents = Object.entries(settings.fleet.agentProfiles)
-		.filter(([, profileName]) => profileName === parsed.name)
-		.map(([agentId]) => agentId);
-	if (boundAgents.length > 0 && !parsed.force) {
-		printError(
-			`fleet profile ${parsed.name} is bound to ${boundAgents.length} agent${boundAgents.length === 1 ? "" : "s"}; use --force to remove profile and bindings`,
-			boundAgents.join(", "),
-		);
-		return 1;
-	}
-	let removedBindings = 0;
-	updateSettings((fresh) => {
-		removedBindings = removeFleetProfileFromSettings(fresh, parsed.name);
-	});
-	printOk(
-		`removed fleet profile ${parsed.name} (${removedBindings} binding${removedBindings === 1 ? "" : "s"} removed)`,
-	);
-	return 0;
-}
-
-function runProfileRename(args: ReadonlyArray<string>): number {
-	if (wantsHelp(args)) return printUsage("pancode connections profile rename <old> <new>");
-	let parsed: ProfileRenameArgs | null;
-	try {
-		parsed = parseProfileRenameArgs(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 2;
-	}
-	if (!parsed) {
-		printError("usage: pancode connections profile rename <old> <new>");
-		return 2;
-	}
-	if (parsed.oldName === parsed.newName) {
-		printError("old and new profile names are identical");
-		return 2;
-	}
-	ensurePancodeState();
-	const settings = readSettings();
-	if (!settings.fleet.profiles[parsed.oldName]) {
-		printError(`no fleet profile named ${parsed.oldName}`);
-		return 1;
-	}
-	if (settings.fleet.profiles[parsed.newName]) {
-		printError(`fleet profile already exists: ${parsed.newName}`);
-		return 2;
-	}
-	let updatedBindings = 0;
-	updateSettings((fresh) => {
-		const profile = fresh.fleet.profiles[parsed.oldName];
-		if (!profile) return;
-		fresh.fleet.profiles[parsed.newName] = profile;
-		delete fresh.fleet.profiles[parsed.oldName];
-		for (const [agentId, profileName] of Object.entries(fresh.fleet.agentProfiles)) {
-			if (profileName !== parsed.oldName) continue;
-			fresh.fleet.agentProfiles[agentId] = parsed.newName;
-			updatedBindings += 1;
-		}
-	});
-	printOk(
-		`renamed fleet profile ${parsed.oldName} to ${parsed.newName} (${updatedBindings} binding${updatedBindings === 1 ? "" : "s"} updated)`,
-	);
-	return 0;
-}
-
-function runProfileBind(args: ReadonlyArray<string>): number {
-	if (wantsHelp(args)) return printUsage("pancode connections profile bind <agentId> <profileName>");
-	let parsed: ProfileBindArgs | null;
-	try {
-		parsed = parseProfileBindArgs(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 2;
-	}
-	if (!parsed) {
-		printError("usage: pancode connections profile bind <agentId> <profileName>");
-		return 2;
-	}
-	ensurePancodeState();
-	const settings = readSettings();
-	if (settings.integrations.externalAgents.entries.some((agent) => agent.id === parsed.agentId)) {
-		printError(
-			`cannot bind ACP delegation agent '${parsed.agentId}' to a fleet profile; ACP agents use their own runner and ignore native connection routing`,
-		);
-		return 1;
-	}
-	if (!settings.fleet.profiles[parsed.profileName]) {
-		process.stderr.write(
-			`${chalk.yellow("warning:")} fleet profile '${parsed.profileName}' is not configured; binding will resolve after the profile exists\n`,
-		);
-	}
-	updateSettings((fresh) => {
-		bindAgentProfileInSettings(fresh, parsed.agentId, parsed.profileName);
-	});
-	printOk(`bound agent ${parsed.agentId} -> fleet profile ${parsed.profileName}`);
-	return 0;
-}
-
-function runProfileUnbind(args: ReadonlyArray<string>): number {
-	if (wantsHelp(args)) return printUsage("pancode connections profile unbind <agentId>");
-	let parsed: string;
-	try {
-		if (args.length !== 1) throw new Error("usage: pancode connections profile unbind <agentId>");
-		parsed = requireTrimmed(args[0], "agent id");
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 2;
-	}
-	ensurePancodeState();
-	const settings = readSettings();
-	if (!settings.fleet.agentProfiles[parsed]) {
-		printError(`agent ${parsed} is not bound to a fleet profile`);
-		return 1;
-	}
-	updateSettings((fresh) => {
-		delete fresh.fleet.agentProfiles[parsed];
-	});
-	printOk(`unbound agent ${parsed}`);
-	return 0;
-}
-
-function runProfileBindings(args: ReadonlyArray<string>): number {
-	let json = false;
-	for (const arg of args) {
-		if (arg === "--json") {
-			json = true;
-			continue;
-		}
-		if (arg === "--help" || arg === "-h") {
-			process.stdout.write("usage: pancode connections profile bindings [--json]\n");
-			return 0;
-		}
-		printError(`unknown connections profile bindings argument: ${arg}`);
-		return 2;
-	}
-	ensurePancodeState();
-	// Dispatch routes from the merged trusted layers, so a binding kept in
-	// .pancode/settings.local.yaml must list here too. Mutations stay on the
-	// user layer.
-	const { settings, sources } = readLayeredSettings(process.cwd());
-	const rows = Object.entries(settings.fleet.agentProfiles)
-		.sort(([a], [b]) => a.localeCompare(b))
-		.map(([agentId, profileName]) => {
-			const profile = settings.fleet.profiles[profileName];
-			return {
-				agentId,
-				profile: profileName,
-				connection: profile?.connection ?? null,
-				model: profile?.model ?? null,
-				source: settingsSourceFor(sources, `fleet.agentProfiles.${agentId}`),
-				warning: profile ? null : "missing profile",
-			};
-		});
-	if (json) {
-		process.stdout.write(`${JSON.stringify(rows, null, 2)}\n`);
-		return 0;
-	}
-	if (rows.length === 0) {
-		process.stdout.write(
-			"no agent profile bindings configured. run `pancode connections profile bind <agentId> <profile>` to add one.\n",
-		);
-		return 0;
-	}
-	process.stdout.write(
-		`${column("agent", 18)}${column("profile", 20)}${column("connection", 16)}${column("model", 30)}${column("source", 15)}warning\n`,
-	);
-	for (const row of rows) {
-		process.stdout.write(
-			`${column(row.agentId, 18)}${column(row.profile, 20)}${column(row.connection ?? "-", 16)}${column(row.model ?? "-", 30)}${column(row.source, 15)}${row.warning ?? "-"}\n`,
-		);
-	}
-	return 0;
-}
-
-function runProfile(args: ReadonlyArray<string>): number {
-	const subcommand = args[0];
-	// Ambiguity: a profile literally named like a subcommand must use
-	// `pancode connections profile set <name> ...`.
-	if (subcommand && PROFILE_SUBCOMMANDS.has(subcommand)) {
-		switch (subcommand) {
-			case "list":
-				return runFleet(args.slice(1), "pancode connections profile list [--json]");
-			case "set":
-				return runProfileSet(
-					args.slice(1),
-					"pancode connections profile set <name> <id> [--model <id>] [--thinking <level>]",
-				);
-			case "remove":
-				return runProfileRemove(args.slice(1));
-			case "rename":
-				return runProfileRename(args.slice(1));
-			case "bind":
-				return runProfileBind(args.slice(1));
-			case "unbind":
-				return runProfileUnbind(args.slice(1));
-			case "bindings":
-				return runProfileBindings(args.slice(1));
-		}
-	}
-	return runProfileSet(args);
-}
-
-function runFleet(args: ReadonlyArray<string>, usage = "pancode connections profile list [--json]"): number {
-	let json = false;
-	for (const arg of args) {
-		if (arg === "--json") {
-			json = true;
-			continue;
-		}
-		if (arg === "--help" || arg === "-h") {
-			process.stdout.write(`usage: ${usage}\n`);
-			return 0;
-		}
-		printError(`unknown connections profile list argument: ${arg}`);
-		return 2;
-	}
-	ensurePancodeState();
-	// Same merged trusted view dispatch resolves profiles from; see runProfileBindings.
-	const { settings, sources } = readLayeredSettings(process.cwd());
-	const byId = new Map(settings.connections.map((connection) => [connection.id, connection] as const));
-	const fleetDefault = settings.fleet.default;
-	const defaultConnection = fleetDefault.connection ? byId.get(fleetDefault.connection) : undefined;
-	const defaultRow = fleetDefault.connection
-		? {
-				connection: fleetDefault.connection,
-				runtime: defaultConnection?.runtime ?? null,
-				model: fleetDefault.model,
-				thinkingLevel: fleetDefault.thinkingLevel,
-				source: settingsSourceFor(sources, "fleet.default.connection"),
-			}
-		: null;
-	const rows = Object.entries(settings.fleet.profiles).map(([name, profile]) => {
-		const connection = profile.connection ? byId.get(profile.connection) : undefined;
-		return {
-			name,
-			connection: profile.connection,
-			runtime: connection?.runtime ?? null,
-			model: profile.model,
-			thinkingLevel: profile.thinkingLevel,
-			source: settingsSourceFor(sources, `fleet.profiles.${name}`),
-		};
-	});
-	if (json) {
-		process.stdout.write(`${JSON.stringify({ default: defaultRow, profiles: rows }, null, 2)}\n`);
-		return 0;
-	}
-	if (defaultRow) {
-		const model = defaultRow.model ?? "the connection's default";
-		process.stdout.write(
-			`fleet default: connection ${defaultRow.connection} (${defaultRow.runtime ?? "unknown runtime"}), model ${model}, thinking ${defaultRow.thinkingLevel}, from ${defaultRow.source}\n`,
-		);
-	} else {
-		process.stdout.write("fleet default: not set. run `pancode connections use <id> --fleet-model <model>` to set it.\n");
-	}
-	if (rows.length === 0) {
-		process.stdout.write("no fleet profiles configured. run `pancode connections profile <name> <id>` to add one.\n");
-		return 0;
-	}
-	process.stdout.write(
-		`${column("profile", 18)}${column("connection", 16)}${column("runtime", 20)}${column("model", 30)}${column("thinking", 10)}source\n`,
-	);
-	for (const row of rows) {
-		process.stdout.write(
-			`${column(row.name, 18)}${column(row.connection ?? "-", 16)}${column(row.runtime ?? "-", 20)}${column(row.model ?? "-", 30)}${column(row.thinkingLevel, 10)}${row.source}\n`,
-		);
-	}
 	return 0;
 }
 

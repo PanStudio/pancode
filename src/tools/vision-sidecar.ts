@@ -3,6 +3,7 @@
 /** Image perception on a separately configured llama.cpp connection. */
 
 import type { PancodeSettings } from "../core/config.js";
+import { presetRoute } from "../core/presets.js";
 import { pricingBasisFields } from "../core/telemetry/pricing.js";
 import { connectionRequiresAuth } from "../domains/providers/auth/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
@@ -34,7 +35,6 @@ export interface VisionSidecar {
 	analyze(images: ReadonlyArray<ImageContent>, question: string, signal?: AbortSignal): Promise<VisionAnalysis>;
 }
 
-const VISION_PROFILE = "vision";
 export const VISION_LIMITS = {
 	images: 4,
 	base64BytesPerImage: 4_718_592,
@@ -257,7 +257,7 @@ export function createVisionSidecar(input: {
 	telemetry?: Pick<TelemetryContract, "acquireTelemetrySession"> | undefined;
 	session?: Pick<SessionContract, "current"> | undefined;
 }): VisionSidecar {
-	const profile = () => input.getSettings().fleet.profiles[VISION_PROFILE];
+	const profile = () => presetRoute(input.getSettings(), "vision");
 	return {
 		configured: () => Boolean(profile()?.connection),
 		label: () => {
@@ -267,7 +267,7 @@ export function createVisionSidecar(input: {
 		},
 		async analyze(images, question, signal) {
 			const selected = profile();
-			if (!selected?.connection) throw new Error("fleet.profiles.vision is not configured");
+			if (!selected?.connection) throw new Error("the active preset sets no vision slot");
 			// Only the interactive app warms worker connections, after its first paint. A headless run
 			// would otherwise resolve the sidecar from runtime defaults, which carry no image input.
 			const status = input.providers.list().find((entry) => entry.connection.id === selected.connection);

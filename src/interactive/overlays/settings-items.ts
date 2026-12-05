@@ -3,8 +3,9 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import { ACTIVE_ROUTING_POSTURES, ACTIVE_ROUTING_ROLES, WORKER_PERMISSION_MODES } from "../../core/defaults.js";
+import { presetNames } from "../../core/presets.js";
 import { getAtPath, resolveMemoryRoute } from "../../core/session-routing.js";
-/** buildSettingItems: every row the settings center lists, with the fleet profile, agent binding and System 1 rows. */
+/** buildSettingItems: every row the settings center lists, with the preset and System 1 rows. */
 import {
 	formatControlValue,
 	hasRedactedControlCredentials,
@@ -15,33 +16,20 @@ import {
 } from "../../core/settings-controls.js";
 import { isFleetDefaultEligibleRuntime, isOrchestratorEligibleRuntime } from "../../domains/providers/index.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
-import type { Component } from "../../engine/tui.js";
-import { visibleWidth } from "../../engine/tui.js";
-import { GLYPH } from "../theme/index.js";
 import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";
 import {
-	AUTO_PLACEMENT_CHOICE,
 	type BuildSettingItemsOptions,
-	PROFILE_FIELD_SEPARATOR,
-	PROFILE_SUMMARY_VALUE_BUDGET,
-	REMOVE_PROFILE_CHOICE,
-	ROW_GAP,
-	type SettingSubmenuBuilder,
 	type SettingsCenterItem,
 	SHIPPED_ESCALATION,
 	SHIPPED_RESILIENCE_COOLDOWN_MS,
 	SITE_OFF_CHOICE,
-	UNBIND_CHOICE,
 } from "./settings-center-model.js";
-import { formatThreshold, truncateProfileFact } from "./settings-change-plan.js";
+import { formatThreshold } from "./settings-change-plan.js";
 import { connectionRows, fleetEndpointRows, fleetHostRows } from "./settings-connection-rows.js";
 import {
-	chainSubmenus,
 	delegationAgentsAffordance,
 	editEnumListSubmenu,
 	editTextSubmenu,
-	profileConnectionChoices,
-	profileNameChoices,
 	scopedModelsSubmenu,
 	selectConnectionSubmenu,
 	selectListSubmenu,
@@ -78,17 +66,6 @@ export function buildSettingItems(
 		settings.fleet.default.connection,
 		settings.fleet.default.model,
 		settings.fleet.default.thinkingLevel,
-	);
-	const profileCount = Object.keys(settings.fleet.profiles ?? {}).length;
-	const addProfileSubmenu = chainSubmenus(
-		textInputSubmenu("New profile name"),
-		() => selectListSubmenu("Select the profile's connection", profileConnectionChoices(live, options?.providers)),
-		(name, connection) => `${name} -> ${connection}`,
-	);
-	const addBindingSubmenu = chainSubmenus(
-		textInputSubmenu("Agent id to bind", "Native agents only, such as scout, researcher, or provenance."),
-		(agentId) => selectListSubmenu(`Select the profile for ${agentId}`, profileNameChoices(live)),
-		(agentId, profile) => `${agentId} -> ${profile}`,
 	);
 	const connectionSubmenu = options?.providers
 		? selectConnectionSubmenu(options.providers, isOrchestratorEligibleRuntime)
@@ -149,6 +126,10 @@ export function buildSettingItems(
 		settingItem("safetyNet", "always on", {
 			affordance: "tuned in .pancode/safety.yaml",
 			readOnly: true,
+		}),
+		settingItem("presets.use", settings.presets.use ?? "(none)", {
+			...(presetNames(settings).length > 0 ? { values: presetNames(settings) } : { readOnly: true }),
+			affordance: "this session; save to keep it",
 		}),
 		settingItem("chat.thinkingLevel", orchestratorThinking.display, {
 			values: orchestratorThinking.values,
@@ -213,23 +194,7 @@ export function buildSettingItems(
 		settingItem("fleet.retry.routeCooldownMs", String(resilienceCooldownMs), {
 			affordance: "free text",
 		}),
-		...fleetProfileRows(settings, live, options),
-		settingItem("fleet.profiles", "", {
-			label: "Add profile",
-			submenu: addProfileSubmenu,
-			affordance: "Enter: name and route a new profile",
-			presentationKind: "action",
-			valueSegments: [],
-		}),
-		...agentBindingRows(settings, live),
 		...systemOneRows(settings, live),
-		settingItem("fleet.agentProfiles", "", {
-			label: "Add agent route",
-			...(profileCount > 0 ? { submenu: addBindingSubmenu } : { readOnly: true }),
-			affordance: profileCount > 0 ? "Enter binds an agent" : "create a profile first",
-			presentationKind: profileCount > 0 ? "action" : "read-only-fact",
-			valueSegments: [],
-		}),
 		settingItem("fleet.adaptiveRouting.roles", routing.roles.length > 0 ? routing.roles.join(", ") : "(none)", {
 			submenu: editEnumListSubmenu("Edit active routing roles", ACTIVE_ROUTING_ROLES),
 			affordance: `free text from ${ACTIVE_ROUTING_ROLES.join(", ")}`,
@@ -622,159 +587,6 @@ function yoloAcceptanceNote(settings: Readonly<PancodeSettings>): string {
 	const yolo = settings.safety.yoloAccepted ? "accepted" : "not yet accepted";
 	const unconfined = settings.safety.yoloUnconfinedAccepted ? "accepted" : "not accepted";
 	return `YOLO is ${yolo}; unconfined YOLO is ${unconfined} (safety.yoloAccepted and safety.yoloUnconfinedAccepted in settings.yaml).`;
-}
-
-function fleetProfileRows(
-	settings: Readonly<PancodeSettings>,
-	live: () => Readonly<PancodeSettings>,
-	options: BuildSettingItemsOptions | undefined,
-): SettingsCenterItem[] {
-	const providers = options?.providers;
-	return Object.entries(settings.fleet.profiles)
-		.sort(([a], [b]) => a.localeCompare(b))
-		.map(([name, profile]) => {
-			const thinking = thinkingChoices(providers, profile.connection, profile.model, profile.thinkingLevel);
-			const connection = profile.connection ?? "(unset)";
-			const model = profile.model ?? "(unset)";
-			const placement = profile.host ?? "auto";
-			const summary = `${connection}/${model}  ${thinking.display}  ${placement}`;
-			const compactThinking = truncateProfileFact(thinking.display, 7);
-			const compactPlacement = truncateProfileFact(placement, 7);
-			const route = connection === settings.fleet.default.connection ? model : `${connection}/${model}`;
-			const routeBudget = Math.max(
-				8,
-				PROFILE_SUMMARY_VALUE_BUDGET -
-					visibleWidth(compactThinking) -
-					visibleWidth(compactPlacement) -
-					visibleWidth(ROW_GAP) * 2,
-			);
-			const compactRoute = truncateProfileFact(route, routeBudget);
-			return settingItem(`fleet.profiles.${name}`, summary, {
-				label: name,
-				description: `Profile ${name}. Enter to edit its connection, model, thinking level, placement, or remove it.`,
-				help: "Choose a connection, model, thinking level, and where this worker runs.",
-				submenu: profileWorkbenchSubmenu(name, settings, live, options),
-				affordance: "Enter: drill into profile fields",
-				valueSegments: [
-					{ text: compactRoute, tone: "neutral" },
-					{ text: `${ROW_GAP}${compactThinking}`, tone: "neutral" },
-					{ text: `${ROW_GAP}${compactPlacement}`, tone: "neutral" },
-				],
-			});
-		});
-}
-
-function profileWorkbenchSubmenu(
-	name: string,
-	settings: Readonly<PancodeSettings>,
-	live: () => Readonly<PancodeSettings>,
-	options: BuildSettingItemsOptions | undefined,
-): SettingSubmenuBuilder {
-	return (_currentValue: string, done: (value?: string) => void): Component => {
-		const fields = [
-			{ value: "connection", label: "Edit connection", presentationKind: "action" as const },
-			{ value: "model", label: "Edit model", presentationKind: "action" as const },
-			{ value: "thinkingLevel", label: "Edit thinking level", presentationKind: "action" as const },
-			{ value: "host", label: "Edit placement", presentationKind: "action" as const },
-			{
-				value: "remove",
-				label: "Remove profile",
-				presentationKind: "destructive-action" as const,
-			},
-		];
-		let active: Component;
-		const openField = (field?: string): void => {
-			if (!field) {
-				done();
-				return;
-			}
-			const profile = live().fleet.profiles[name];
-			if (!profile) {
-				done();
-				return;
-			}
-			if (field === "remove") {
-				done(REMOVE_PROFILE_CHOICE);
-				return;
-			}
-			const finish = (value?: string): void =>
-				done(value === undefined ? undefined : `${field}${PROFILE_FIELD_SEPARATOR}${value}`);
-			if (field === "connection") {
-				active = selectListSubmenu(
-					`Connection for profile ${name}`,
-					profileConnectionChoices(live, options?.providers),
-					"Changing the connection rebases the model on that connection's default.",
-				)(profile.connection ?? "(unset)", finish);
-				return;
-			}
-			if (field === "model") {
-				const submenu = options?.providers
-					? selectModelSubmenu(options.providers, () => live().fleet.profiles[name]?.connection ?? undefined)
-					: editTextSubmenu("Type model name");
-				active = submenu(profile.model ?? "(unset)", finish);
-				return;
-			}
-			if (field === "thinkingLevel") {
-				const thinking = thinkingChoices(options?.providers, profile.connection, profile.model, profile.thinkingLevel);
-				active = selectListSubmenu(
-					`Thinking level for profile ${name}`,
-					thinking.values.map((value) => ({ value, label: value })),
-				)(thinking.display, finish);
-				return;
-			}
-			active = selectListSubmenu(`Placement for profile ${name}`, profileHostChoices(settings, options))(
-				profile.host ?? AUTO_PLACEMENT_CHOICE,
-				finish,
-			);
-		};
-		const picker = selectListSubmenu(`Profile ${name}`, fields)("", openField);
-		active = picker;
-		return {
-			render: (width: number) => active.render(width),
-			handleInput: (data: string) => active.handleInput?.(data),
-			invalidate: () => active.invalidate?.(),
-		};
-	};
-}
-
-/** Pin choices: auto placement, never-remote local, then every declared host (with live state when known). */
-function profileHostChoices(
-	settings: Readonly<PancodeSettings>,
-	options: BuildSettingItemsOptions | undefined,
-): Array<{ value: string; label: string }> {
-	const live = new Map(options?.getFleetHosts?.().map((host) => [host.id, host] as const) ?? []);
-	return [
-		{ value: AUTO_PLACEMENT_CHOICE, label: "Let PanCode choose" },
-		{ value: "local", label: "local (never remote)" },
-		...settings.fleet.hosts.map((host) => {
-			const state = live.get(host.id);
-			return {
-				value: host.id,
-				label: `${host.id} (${host.host}${state ? `, ${state.state}` : ""})`,
-			};
-		}),
-	];
-}
-
-function agentBindingRows(
-	settings: Readonly<PancodeSettings>,
-	live: () => Readonly<PancodeSettings>,
-): SettingsCenterItem[] {
-	return Object.entries(settings.fleet.agentProfiles)
-		.sort(([a], [b]) => a.localeCompare(b))
-		.map(([agentId, profileName]) => {
-			const missing = !settings.fleet.profiles[profileName];
-			return settingItem(`fleet.agentProfiles.${agentId}`, profileName, {
-				label: `${agentId} ${GLYPH.sep} profile`,
-				description: missing
-					? `Agent ${agentId} is bound to profile ${profileName}, which does not exist; it dispatches on the fleet default until the profile is created.`
-					: `Profile agent ${agentId} dispatches with.`,
-				submenu: selectListSubmenu(`Profile for ${agentId}`, [
-					...profileNameChoices(live),
-					{ value: UNBIND_CHOICE, label: "Remove assignment" },
-				]),
-			});
-		});
 }
 
 /** The one System One row. Choosing a hosted connection is the operator's consent to that evidence leaving the machine. */
