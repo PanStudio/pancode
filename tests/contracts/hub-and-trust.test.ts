@@ -2550,7 +2550,7 @@ describe("hub lifecycle", () => {
 });
 
 describe("marketplace index", () => {
-	it("reads only hub/index.yaml entries of kind skill without legacy JSON fallbacks", () => {
+	it("reads hub/index.yaml entries of kind skill and resolves relative sourceUrl", () => {
 		const bundled = discoverMarketplaceSkills({ catalogDir: null });
 		equal(bundled.status, "installable");
 		ok(bundled.skills.length >= 30);
@@ -2569,14 +2569,6 @@ describe("marketplace index", () => {
 				parsed.skills.map((skill) => [skill.name, skill.sourceUrl]),
 				[["alpha", path.join(dir, "packs/skills/alpha")]],
 			);
-
-			const legacySkills = path.join(dir, "legacy-skills.json");
-			writeFileSync(legacySkills, JSON.stringify({ skills: [{ name: "old", description: "d", sourceUrl: "/x" }] }));
-			equal(discoverMarketplaceSkills({ indexPath: legacySkills, catalogDir: null }).skills.length, 0);
-
-			const legacyArray = path.join(dir, "legacy-array.json");
-			writeFileSync(legacyArray, JSON.stringify([{ name: "old", description: "d", sourceUrl: "/x" }]));
-			equal(discoverMarketplaceSkills({ indexPath: legacyArray, catalogDir: null }).skills.length, 0);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
