@@ -28,7 +28,9 @@ import { detectEditorTerminal, EDITOR_TERMINAL_PANES_SETTING } from "../../src/c
 import { sha256Hex } from "../../src/core/hash.js";
 import { isInsidePancodePaneHost } from "../../src/core/pane-host-socket.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
+import { loadOuterHerdrReporter, type OuterHerdrReporterDeps } from "../../src/domains/panes/index.js";
 import {
 	renderWorkspaceConfig,
 	rerenderWorkspaceConfig,
@@ -1123,9 +1125,12 @@ describe("launcher eligibility", () => {
 		stdoutIsTTY: true,
 		insidePancodeHost: false,
 	};
-	it("opens by default, nested inside the operator's herdr, and never inside its own host", () => {
-		deepStrictEqual(workspaceEligibility(base), { kind: "open", nested: false });
-		deepStrictEqual(workspaceEligibility({ ...base, env: { HERDR_ENV: "1" } }), { kind: "open", nested: true });
+	it("opens by default, stays plain inside the operator's herdr, and never nests inside its own host", () => {
+		deepStrictEqual(workspaceEligibility(base), { kind: "open" });
+		deepStrictEqual(workspaceEligibility({ ...base, env: { HERDR_ENV: "1" } }), {
+			kind: "plain",
+			reason: "already inside a terminal multiplexer (herdr)",
+		});
 		equal(workspaceEligibility({ ...base, env: { HERDR_ENV: "1" }, insidePancodeHost: true }).kind, "plain");
 	});
 	it("stays plain for non-interactive runs, pipes, dumb terminals and other multiplexers", () => {
@@ -1134,15 +1139,18 @@ describe("launcher eligibility", () => {
 		equal(workspaceEligibility({ ...base, env: { TERM: "dumb" } }).kind, "plain");
 		equal(workspaceEligibility({ ...base, env: { TMUX: "/tmp/tmux" } }).kind, "plain");
 	});
-	it("doctor reports what a bare launch does, nested inside the operator's herdr", () => {
+	it("doctor reports what a bare launch does, staying plain inside the operator's herdr", () => {
 		const operatorHerdr = { HERDR_ENV: "1", HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock" };
 		const host = {
 			socketPath: `/run/u/pancode/${SESSION}.sock`,
 			reason: "connected to PanCode's pane host (0.9.5)",
 		};
-		const nested = panesModeFinding(operatorHerdr, null);
-		equal(nested.level, "ok");
-		match(nested.detail, /^nested; bare `pancode` opens PanCode's private pane host inside this herdr pane/);
+		const outer = panesModeFinding(operatorHerdr, null);
+		equal(outer.ok, true);
+		match(
+			outer.detail,
+			/^plain; bare `pancode` stays in this terminal \(already inside a terminal multiplexer \(herdr\)\)/,
+		);
 		const own = panesModeFinding({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/run/u/pancode/${SESSION}.sock` }, host);
 		match(own.detail, /^active; bare `pancode` stays in this pane \(already inside PanCode's pane host\)/);
 		const outside = panesModeFinding({ TERM: "xterm-256color" }, null);
@@ -1151,6 +1159,82 @@ describe("launcher eligibility", () => {
 			panesModeFinding({ TMUX: "/x/tmux" }, null).detail,
 			/^plain; bare `pancode` stays in this terminal \(already inside a terminal multiplexer \(TMUX\)\)/,
 		);
+	});
+	it("resends a full report on retry after an ambiguous send error even when the turn settles back to idle", async (t) => {
+		const createOuterHerdrReporter = await loadOuterHerdrReporter();
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const calls: Array<{ kind: string; state?: string; seq: number; resumeArgv?: ReadonlyArray<string> }> = [];
+		let herdrState: string | null = null;
+		let dropWorkingReply = true;
+		const client: NonNullable<OuterHerdrReporterDeps["client"]> = {
+			paneReportAgent: async (r) => {
+				calls.push({
+					kind: "report",
+					state: r.state,
+					seq: r.seq ?? 0,
+					...(r.resumeArgv ? { resumeArgv: r.resumeArgv } : {}),
+				});
+				herdrState = r.state;
+				if (r.state === "working" && dropWorkingReply) {
+					dropWorkingReply = false;
+					throw new Error("reply lost");
+				}
+			},
+			paneReportAgentSession: async () => {},
+			paneReleaseAgent: async (r) => {
+				calls.push({ kind: "release", seq: r.seq ?? 0 });
+				herdrState = null;
+			},
+			close: async () => {},
+		};
+		const settle = async () => {
+			for (let i = 0; i < 6; i += 1) await Promise.resolve();
+		};
+		const bus = createTelemetryHub();
+		const emit = (phase: "thinking" | "idle") =>
+			bus.emit("agent.status_changed", {
+				runId: "s1",
+				phase,
+				prevPhase: "idle",
+				at: 0,
+				elapsedFromStart: 0,
+				watchdogTier: 0,
+			});
+		const rep = createOuterHerdrReporter({
+			bus,
+			coords: { socketPath: "/x/h.sock", paneId: "p1" },
+			getSessionId: () => "s1",
+			client,
+		});
+		t.after(() => rep.dispose());
+		await settle();
+		equal(herdrState, "idle");
+
+		emit("thinking");
+		await settle();
+		equal(herdrState, "working");
+
+		emit("idle");
+		t.mock.timers.tick(250);
+		await settle();
+		equal(calls.length, 2);
+
+		t.mock.timers.tick(749);
+		await settle();
+		equal(calls.length, 2);
+
+		t.mock.timers.tick(1);
+		await settle();
+		equal(herdrState, "idle");
+		deepStrictEqual(
+			calls.map((c) => `${c.kind}:${c.state ?? ""}`),
+			["report:idle", "report:working", "report:idle"],
+		);
+		deepStrictEqual(calls[2]?.resumeArgv, ["pancode", "--resume", "s1"]);
+
+		await rep.release();
+		equal(calls[3]?.kind, "release");
+		ok(calls.every((c, i) => i === 0 || c.seq > (calls[i - 1]?.seq ?? 0)));
 	});
 	it("detects editor terminals, stays plain by default, honors the setting override, and explains /view", () => {
 		deepStrictEqual(detectEditorTerminal({ TERM_PROGRAM: "vscode" }), {
@@ -1180,10 +1264,7 @@ describe("launcher eligibility", () => {
 			const plain = workspaceEligibility({ ...base, env });
 			equal(plain.kind, "plain");
 			match(plain.reason, new RegExp(name));
-			deepStrictEqual(workspaceEligibility({ ...base, env, allowEditorTerminal: true }), {
-				kind: "open",
-				nested: false,
-			});
+			deepStrictEqual(workspaceEligibility({ ...base, env, allowEditorTerminal: true }), { kind: "open" });
 
 			const doctor = panesModeFinding(env, null);
 			match(doctor.detail, new RegExp(`plain; bare \`pancode\` stays in this terminal \\(${name}`));

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { mcpLiveStatuses } from "../../cli/mcp.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
+import { outerHerdrCoords } from "../../core/pane-host-socket.js";
 import { armRestartHandoff } from "../../core/restart-handoff.js";
 import { resolveMemoryRoute } from "../../core/session-routing.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
@@ -102,6 +103,22 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 	});
 	termination.onTerminate(() => unsubscribeInteractiveLedgerWake());
 	const { startInteractive } = await seams.loadInteractiveIndex();
+	const outerHerdr = outerHerdrCoords();
+	const outerHerdrReporter =
+		outerHerdr !== null
+			? (await (await import("../../domains/panes/index.js")).loadOuterHerdrReporter())({
+					bus,
+					coords: outerHerdr,
+					getSessionId: () => session?.current()?.id ?? null,
+				})
+			: null;
+	if (outerHerdrReporter !== null) {
+		termination.onDrain((signal) =>
+			termination.getExitCode() === 0 && !termination.hasExitHandoff()
+				? outerHerdrReporter.release(signal)
+				: outerHerdrReporter.dispose(),
+		);
+	}
 	await startInteractive({
 		jobs: jobHost.operations,
 		getConnections: () => ({
@@ -313,6 +330,8 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		onShutdown: async () => {
 			await termination.shutdown(0);
 		},
+	}).finally(() => {
+		outerHerdrReporter?.dispose();
 	});
 	return { exitCode: 0, bootTimeMs: timer.snapshot().totalMs };
 }

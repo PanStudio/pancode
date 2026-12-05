@@ -24,3 +24,21 @@ export function isInsidePancodePaneHost(
 ): env is Readonly<Record<string, string | undefined>> & { readonly HERDR_SOCKET_PATH: string } {
 	return env.HERDR_ENV === "1" && isPancodeHostSocket(env.HERDR_SOCKET_PATH);
 }
+
+/** Coordinates of an operator's outer herdr pane (outside PanCode's own private pane host). */
+export interface OuterHerdrCoords {
+	readonly socketPath: string;
+	readonly paneId: string;
+}
+
+/** Non-null when this process sits in an operator's herdr pane rather than PanCode's own private host. */
+export function outerHerdrCoords(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): OuterHerdrCoords | null {
+	if (env.HERDR_ENV !== "1") return null;
+	const socketPath = env.HERDR_SOCKET_PATH;
+	const paneId = env.HERDR_PANE_ID;
+	if (!socketPath || !paneId) return null;
+	if (isPancodeHostSocket(socketPath)) return null;
+	return { socketPath, paneId };
+}
