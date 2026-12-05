@@ -378,6 +378,34 @@ export function fromFirstChange(rows: readonly string[]): readonly string[] {
 	return first > 0 ? rows.slice(first) : rows;
 }
 
+const DIFF_CONTEXT_ROW = new RegExp(`^[\\s${GLYPH.rail}]*\\d+ `, "u");
+
+/**
+ * A preview too short for the whole diff folds each run of two or more unchanged lines between changes into one row,
+ * so a second change is not pushed behind the preview's marker by the context around the first.
+ */
+export function foldUnchangedRuns(lines: ReadonlyArray<readonly string[]>): string[][] {
+	const firstRow = (line: readonly string[] | undefined): string => stripTerminalSequences(line?.[0] ?? "");
+	let lastChange = -1;
+	lines.forEach((line, at) => {
+		if (DIFF_CHANGE_ROW.test(firstRow(line))) lastChange = at;
+	});
+	const out: string[][] = [];
+	let index = 0;
+	while (index < lines.length) {
+		let end = index;
+		while (end < lastChange && DIFF_CONTEXT_ROW.test(firstRow(lines[end]))) end += 1;
+		if (end - index >= 2) {
+			out.push([`${RAIL_NORMAL()}${theme.fg("foldedHint", `${GLYPH.ellipsis} ${end - index} unchanged lines`)}`]);
+			index = end;
+			continue;
+		}
+		out.push([...(lines[index] ?? [])]);
+		index += 1;
+	}
+	return out;
+}
+
 /** A diff's rows as file lines: a wrapped line's continuation rows belong to the line above them. */
 export function diffLines(rows: readonly string[]): string[][] {
 	return groupWrappedRows(rows, (row) => DIFF_CONTINUATION_ROW.test(stripTerminalSequences(row)));

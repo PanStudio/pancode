@@ -76,6 +76,7 @@ import {
 	asBashArgs,
 	diffLines,
 	exitMeansKilled,
+	foldUnchangedRuns,
 	fromFirstChange,
 	renderBashResultBlock,
 	renderMutationDiffBlock,
@@ -566,7 +567,7 @@ export function renderToolPreview(
 		const budget = previewBudget(detail.diffRows, options.terminalRows);
 		rows.push(
 			...previewLines(
-				diffLines(diffRows.length > budget ? fromFirstChange(diffRows) : diffRows),
+				diffRows.length > budget ? foldUnchangedRuns(diffLines(fromFirstChange(diffRows))) : diffLines(diffRows),
 				budget,
 				width,
 				false,
