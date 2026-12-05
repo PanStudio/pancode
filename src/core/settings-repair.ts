@@ -6,7 +6,18 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, linkSync, lstatSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	fsyncSync,
+	linkSync,
+	lstatSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
 import { isMap, isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
@@ -19,7 +30,7 @@ import {
 	withSettingsLock,
 } from "./config.js";
 import { SETTINGS_FILE_MODE } from "./defaults.js";
-import { safeResourceWrite } from "./safe-resource-write.js";
+import { fsyncDirectory, safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, findYamlTarget, readSettingsDocument } from "./settings-document.js";
 import type { SettingsIssue, SettingsScalarRepair } from "./settings-issues.js";
 import { projectSettingsPath } from "./settings-layers.js";
@@ -52,6 +63,8 @@ export interface UnknownSettingsKeyRepairResult {
 	removed: UnknownSettingsKeyEntry[];
 	renamed?: UnknownSettingsKeyRename[];
 	skipped: string[];
+	/** The upgrade repair's backup of the exact file before it, when one was written or reused. */
+	backup?: string;
 	/** Set when a previously trusted project surface changed concurrently and could not be re-trusted. */
 	trustNotice?: string;
 }
@@ -523,23 +536,35 @@ function inheritedUserFleetHosts(): PancodeSettings["fleet"]["hosts"] {
 }
 
 /**
- * Publishes `text` at `path` whole or not at all, never replacing a file already there: a hard link of a
- * fully written temporary fails with EEXIST instead. An existing backup counts only when it holds exactly
- * `text`; a partial or foreign one would leave the repair without its preimage.
+ * Publishes the preimage `bytes` whole and durably at `base`, or at `base.1`, `base.2`, ... when an earlier
+ * transition left a different file there; never replaces a file. A hard link of a fully written, fsynced
+ * temporary fails with EEXIST instead of replacing. An existing name counts only when it holds exactly
+ * `bytes`. Returns the backup's path, or null when the repair must not proceed without its preimage.
  */
-function publishExactBackup(path: string, text: string, mode: number): boolean {
-	const temporary = `${path}.${randomUUID()}.tmp`;
+function publishExactBackup(base: string, bytes: Buffer, mode: number): string | null {
+	const temporary = `${base}.${randomUUID()}.tmp`;
 	try {
-		writeFileSync(temporary, text, { encoding: "utf8", flag: "wx", mode });
-		linkSync(temporary, path);
-		return true;
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "EEXIST") return false;
+		const fd = openSync(temporary, "wx", mode);
 		try {
-			return readFileSync(path, "utf8") === text;
-		} catch {
-			return false;
+			writeFileSync(fd, bytes);
+			fsyncSync(fd);
+		} finally {
+			closeSync(fd);
 		}
+		for (let n = 0; n < 100; n += 1) {
+			const candidate = n === 0 ? base : `${base}.${n}`;
+			try {
+				linkSync(temporary, candidate);
+				fsyncDirectory(dirname(candidate));
+				return candidate;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+				if (readFileSync(candidate).equals(bytes)) return candidate;
+			}
+		}
+		return null;
+	} catch {
+		return null;
 	} finally {
 		rmSync(temporary, { force: true });
 	}
@@ -553,7 +578,7 @@ function removeUnknownKeysFromText(
 	onlyPaths?: ReadonlySet<string>,
 	renameSuggested = false,
 	validate: (doc: unknown) => ReturnType<typeof validateSettings> = validateSettings,
-	strictBackup?: string,
+	strictBackup?: { base: string; preimage: Buffer },
 ): UnknownSettingsKeyRepairResult & { written?: string; settingsUnchanged?: boolean } {
 	let parsedBefore: unknown;
 	try {
@@ -595,13 +620,22 @@ function removeUnknownKeysFromText(
 	) {
 		return rejected;
 	}
+	let backup: string | null = null;
 	if (strictBackup !== undefined) {
-		// The upgrade repair commits only a file that then loads cleanly, and keeps the exact preimage once.
+		// The upgrade repair commits only a file that then loads cleanly, after its raw preimage is on disk.
 		if (checked.issues.length > 0 || extraIssues.some((issue) => issue.unknownKey !== true)) return rejected;
-		if (!publishExactBackup(strictBackup, text, mode ?? SETTINGS_FILE_MODE)) return rejected;
+		backup = publishExactBackup(strictBackup.base, strictBackup.preimage, mode ?? SETTINGS_FILE_MODE);
+		if (backup === null) return rejected;
 	}
 	safeResourceWrite(file, next, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
-	return { removed, ...(renamed.length > 0 ? { renamed } : {}), skipped, written: next, settingsUnchanged };
+	return {
+		removed,
+		...(renamed.length > 0 ? { renamed } : {}),
+		skipped,
+		...(backup !== null ? { backup } : {}),
+		written: next,
+		settingsUnchanged,
+	};
 }
 
 /**
@@ -616,7 +650,9 @@ export function removeUnknownSettingsKeys(
 	const path = settingsPath();
 	if (!existsSync(path)) return { removed: [], skipped: [] };
 	return withSettingsLock(() => {
-		const text = readFileSync(path, "utf8");
+		// One read: the backup keeps these raw bytes, and only the splice works on their decoding.
+		const raw = readFileSync(path);
+		const text = raw.toString("utf8");
 		const extra = validateSettingsFile().issues.filter((issue) => issue.unknownKey !== true);
 		const {
 			written: _written,
@@ -630,7 +666,7 @@ export function removeUnknownSettingsKeys(
 			onlyPaths,
 			options?.renameSuggested === true,
 			validateSettings,
-			options?.strictBackup,
+			options?.strictBackup !== undefined ? { base: options.strictBackup, preimage: raw } : undefined,
 		);
 		return result;
 	});

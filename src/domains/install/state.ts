@@ -116,18 +116,19 @@ function claimUpgradeStep(step: UpgradeStep): UpgradeTransition | null {
 /**
  * The first boot after an upgrade removes the settings keys the new version no longer reads, so an update
  * never stops at the strict settings gate until the user runs doctor. It runs once per transition and
- * commits only a removal that leaves a file loading cleanly; the exact file before it is kept once as
- * settings.yaml.<from>.bak, and the upgrade banner names what changed. Any other boot leaves an unknown
+ * commits only a removal that leaves a file loading cleanly; the exact bytes before it are kept as
+ * settings.yaml.<from>.bak (or .bak.1, .bak.2 when an earlier transition left a different file there), and the
+ * upgrade banner names what changed and the backup. Any other boot leaves an unknown
  * key for the user to see: there it is a typo, not a deleted setting.
  */
 export function repairSettingsAfterUpgrade(): void {
 	if (pendingUpgrade() === null || listUnknownSettingsKeys().keys.length === 0) return;
 	const upgrade = claimUpgradeStep("settingsRepairedFor");
 	if (upgrade === null) return;
-	const backup = `${settingsPath()}.${upgrade.from}.bak`;
+	const base = `${settingsPath()}.${upgrade.from}.bak`;
 	try {
-		const { removed } = removeUnknownSettingsKeys(undefined, { strictBackup: backup });
-		if (removed.length > 0)
+		const { removed, backup } = removeUnknownSettingsKeys(undefined, { strictBackup: base });
+		if (removed.length > 0 && backup !== undefined)
 			settingsRepairNote = `settings.yaml: removed ${removed.map((key) => key.path).join(", ")}, which ${upgrade.to} no longer reads. The previous file is ${basename(backup)}.`;
 	} catch {
 		// The strict read that follows reports the file as it is, with doctor's advice.
