@@ -196,7 +196,9 @@ function refusalTail(reason: string): string {
 	const judged = /^PanCode's safety judge blocked this \S+ call \(rule ([^)]{1,40})\)/u.exec(reason);
 	if (judged) return `safety judge: ${judged[1]}`;
 	const clause = blockReasonClause(reason);
-	if (/^User denied this call/u.test(clause)) return clause.replace(/^User denied/u, "you denied");
+	// The row already names the call and ends on `✗ blocked`; `this call at the permission prompt` only pushed the tail
+	// past an 82-column row.
+	if (/^User denied this call/u.test(clause)) return "you denied it";
 	// An attached approver's denial already names that client (`attach c2 (apr) denied this call…`).
 	// The row already leads with the tool and ends on `✗ blocked`, so the tail keeps only what was refused.
 	const blocked = /^\S+ blocked: ([a-z_]+)( in \S+)?$/u.exec(clause);
