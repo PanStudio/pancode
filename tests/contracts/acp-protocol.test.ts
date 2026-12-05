@@ -1,0 +1,2476 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import assert, { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { PassThrough, Writable } from "node:stream";
+import { afterEach, beforeEach, describe, it, test } from "node:test";
+import { setImmediate as immediate } from "node:timers/promises";
+import { promisify } from "node:util";
+import { Value } from "typebox/value";
+import type { AcpRequestError } from "../../src/acp/errors.js";
+import { AcpProcessError, AcpProtocolError, AcpTimeoutError } from "../../src/acp/errors.js";
+import { AcpEventMapper } from "../../src/acp/event-mapper.js";
+import { createAcpInterviewChannel } from "../../src/acp/host-members.js";
+import type { AcpAutonomyPosture } from "../../src/acp/readouts.js";
+import { servePancodeAcpAgent } from "../../src/acp/server.js";
+import type {
+	AcpCollectivesDeltasSource,
+	AcpCollectivesProvider,
+	AcpCollectivesScopedSource,
+	AcpCollectivesSignal,
+	AcpCollectivesSnapshotSource,
+	AcpCollectivesViewScope,
+} from "../../src/acp/server-collectives.js";
+import { createAcpHandshake } from "../../src/acp/server-handshake.js";
+import { safeConnectionProjection, safeProbeReason } from "../../src/acp/server-models.js";
+import type { AcpServerChat } from "../../src/acp/server-options.js";
+import type { AcpJsonRpcPeerTransport, StdioTransportOptions } from "../../src/acp/transport.js";
+import {
+	ACP_MAX_INPUT_LINE_BYTES,
+	boundAcpSessionUpdate,
+	createStdioServerTransport,
+	createStdioTransport,
+	routeNonJsonRpcStdout,
+} from "../../src/acp/transport.js";
+import {
+	ACP_COLLECTIVES_DELTAS_METHOD,
+	ACP_COLLECTIVES_FOLLOW_METHOD,
+	ACP_COLLECTIVES_META_KEY,
+	ACP_COLLECTIVES_SNAPSHOT_METHOD,
+	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
+} from "../../src/acp/types.js";
+import {
+	AcpCollectivesCapability,
+	AcpCollectivesDeltas,
+	AcpCollectivesFollowResult,
+	AcpCollectivesSnapshot,
+	AcpCollectivesUpdateNotification,
+} from "../../src/acp/types-collectives.js";
+import type { AcpReadoutsNotification as AcpReadoutsFrame } from "../../src/acp/types-readouts.js";
+import {
+	ACP_ADMISSION_META_KEY,
+	ACP_READOUTS_NOTIFICATION,
+	AcpReadoutsNotification,
+} from "../../src/acp/types-readouts.js";
+import { parseAcpFlags } from "../../src/cli/acp.js";
+import { readDispatchScopeNotice } from "../../src/core/dispatch-scope-notice.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { launchAutonomyRefusal } from "../../src/core/yolo-host.js";
+import type { LedgerViewEntry } from "../../src/domains/agentives/index.js";
+import { hostLedger, onHostLedgerAppend, releaseHostLedger } from "../../src/domains/agentives/index.js";
+import type { StartupHint } from "../../src/domains/context/contract.js";
+import type { ProvidersContract } from "../../src/domains/providers/contract.js";
+import type { AutonomyStatus } from "../../src/domains/safety/autonomy-window.js";
+import type { SessionContract } from "../../src/domains/session/contract.js";
+import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
+import { createCollectivesViewService } from "../../src/session-control/collectives-view.js";
+import { bashTool } from "../../src/tools/bash.js";
+import { createRegistry } from "../../src/tools/registry.js";
+import { writeTool } from "../../src/tools/write.js";
+import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
+
+describe("acp attended remote", () => {
+	let isolated: IsolatedPancodeEnv | undefined;
+	beforeEach(async () => {
+		isolated = await isolatePancodeEnv("pancode-acp-remote-");
+	});
+	afterEach(() => {
+		isolated?.restore();
+		isolated = undefined;
+	});
+
+	const INTERVIEWS = { version: 1, request: "_pancode/interview/request" };
+	const WORKER_PERMISSIONS = { version: 1, withdraw: "_pancode/permission/withdraw" };
+	const FEATURES = {
+		session: true,
+		loadSession: false,
+		settings: false,
+		providers: false,
+		steer: false,
+		dispatch: false,
+		toolRegistry: false,
+		bus: false,
+		interviews: true,
+		workerPermissions: true,
+	};
+	/** A write outside the workspace, which default autonomy parks for approval. */
+	const OUTSIDE_WRITE = { path: "../pancode-acp-remote-probe.txt", content: "hello\n" };
+
+	test("a client negotiates both request windows at initialize; the operator's flag wins and a bad value refuses the opt-in", () => {
+		const initialize = (meta: Record<string, unknown>, pinnedTimeoutMs?: number) => {
+			const handshake = createAcpHandshake({
+				...FEATURES,
+				...(pinnedTimeoutMs !== undefined ? { pinnedTimeoutMs } : {}),
+			});
+			const response = handshake.initialize({ protocolVersion: 1, clientCapabilities: { _meta: meta } });
+			return { handshake, echo: response.agentCapabilities?._meta as Record<string, unknown> };
+		};
+		const negotiated = initialize({
+			"pancode/interviews": { ...INTERVIEWS, timeoutMs: 900_000 },
+			"pancode/workerPermissions": { ...WORKER_PERMISSIONS, timeoutMs: 600_000 },
+		});
+		strictEqual(negotiated.handshake.interviewTimeoutMs, 900_000);
+		strictEqual(negotiated.handshake.permissionRequestTimeoutMs, 600_000);
+		deepStrictEqual(negotiated.echo["pancode/interviews"], {
+			...INTERVIEWS,
+			cancel: "_pancode/interview/cancel",
+			timeoutMs: 900_000,
+		});
+		deepStrictEqual(negotiated.echo["pancode/workerPermissions"], { ...WORKER_PERMISSIONS, timeoutMs: 600_000 });
+
+		// Without timeoutMs the host keeps its configured window and echoes none.
+		const plain = initialize({ "pancode/interviews": INTERVIEWS, "pancode/workerPermissions": WORKER_PERMISSIONS });
+		strictEqual(plain.handshake.interviewTimeoutMs, null);
+		strictEqual(plain.handshake.permissionRequestTimeoutMs, null);
+		deepStrictEqual(plain.echo["pancode/interviews"], { ...INTERVIEWS, cancel: "_pancode/interview/cancel" });
+		deepStrictEqual(plain.echo["pancode/workerPermissions"], WORKER_PERMISSIONS);
+
+		// The operator's explicit --permission-timeout is applied and echoed instead.
+		const pinned = initialize(
+			{
+				"pancode/interviews": { ...INTERVIEWS, timeoutMs: 900_000 },
+				"pancode/workerPermissions": { ...WORKER_PERMISSIONS, timeoutMs: 600_000 },
+			},
+			30_000,
+		);
+		strictEqual(pinned.handshake.interviewTimeoutMs, 30_000);
+		strictEqual(pinned.handshake.permissionRequestTimeoutMs, 30_000);
+		strictEqual((pinned.echo["pancode/workerPermissions"] as { timeoutMs: number }).timeoutMs, 30_000);
+
+		for (const bad of [0, -1, 1.5, "60000", 2 ** 31, null]) {
+			const refused = initialize({
+				"pancode/interviews": { ...INTERVIEWS, timeoutMs: bad },
+				"pancode/workerPermissions": { ...WORKER_PERMISSIONS, timeoutMs: bad },
+			});
+			strictEqual(refused.handshake.interviewsEnabled, false, `interviews refused for ${String(bad)}`);
+			strictEqual(refused.handshake.workerPermissionsEnabled, false, `workerPermissions refused for ${String(bad)}`);
+			strictEqual(refused.echo["pancode/interviews"], undefined);
+			strictEqual(refused.echo["pancode/workerPermissions"], undefined);
+		}
+	});
+
+	interface RemoteHarness {
+		asks: Array<{ params: Record<string, unknown>; timeoutMs: number | undefined }>;
+		notifications: Array<{ method: string; params: Record<string, unknown> }>;
+		verdict: string;
+		expired: boolean;
+	}
+
+	/**
+	 * One prompt whose write parks for approval, against a client that opted in
+	 * (or not) and answers the ask the way `answer` says.
+	 */
+	async function remoteAsk(input: {
+		clientMeta: Record<string, unknown>;
+		answer: "timeout" | "never";
+		/** Settle the parked call some other way once the ask is out. */
+		settleElsewhere?: boolean;
+	}): Promise<RemoteHarness> {
+		const registry = createRegistry({ safety: createWorkerSafety({ cwd: process.cwd() }), autonomy: () => "default" });
+		registry.register(writeTool);
+		const harness: RemoteHarness = { asks: [], notifications: [], verdict: "", expired: false };
+		const handlers = new Map<string, (params: unknown) => unknown>();
+		let close: () => void = () => {};
+		let asked: () => void = () => {};
+		const askSent = new Promise<void>((resolve) => {
+			asked = resolve;
+		});
+		const transport: AcpJsonRpcPeerTransport = {
+			closed: false,
+			request: async (_method, params, timeoutMs) => {
+				harness.asks.push({ params: params as Record<string, unknown>, timeoutMs });
+				asked();
+				if (input.answer === "timeout") throw new AcpTimeoutError("ACP request timed out");
+				return await new Promise<never>(() => {});
+			},
+			notify: (method, params) => harness.notifications.push({ method, params: params as Record<string, unknown> }),
+			onNotification: () => () => {},
+			onRequest: (method, handler) => {
+				handlers.set(method, handler);
+				return () => handlers.delete(method);
+			},
+			onClose: (handler) => {
+				close = handler;
+				return () => {};
+			},
+			close: () => close(),
+		};
+		let emit: (event: unknown) => void = () => {};
+		const chat: AcpServerChat = {
+			submit: async () => {
+				emit({ type: "tool_execution_start", toolCallId: "call-1", toolName: "write", args: OUTSIDE_WRITE });
+				const pending = registry.invoke({ tool: "write", args: OUTSIDE_WRITE }, { toolCallId: "call-1" });
+				if (input.settleElsewhere) {
+					await askSent;
+					registry.cancelParkedCalls("the turn ended elsewhere");
+				}
+				const result = await pending;
+				harness.verdict = result.kind;
+				emit({ type: "tool_execution_end", toolCallId: "call-1", toolName: "write", result, isError: false });
+			},
+			cancel: () => {
+				harness.expired = true;
+			},
+			onEvent: (handler) => {
+				emit = handler;
+				return () => {
+					emit = () => {};
+				};
+			},
+			isStreaming: () => false,
+			getSessionId: () => null,
+		};
+		const served = servePancodeAcpAgent({
+			transport,
+			chat,
+			toolRegistry: registry,
+			autonomy: () => "default",
+			cwd: process.cwd(),
+			permissionTimeoutMs: 120_000,
+			workerPermissions: { resolve: () => {} },
+		});
+		const call = async (method: string, params: unknown) => await handlers.get(method)?.(params);
+		await call("initialize", { protocolVersion: 1, clientCapabilities: { _meta: input.clientMeta } });
+		const session = (await call("session/new", { cwd: process.cwd(), mcpServers: [] })) as { sessionId: string };
+		try {
+			await call("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: "go" }] });
+		} catch (err) {
+			// An expired approval ends the prompt with `permission approval expired`, as it always has.
+			strictEqual(input.answer, "timeout", String(err));
+		}
+		// The settled-elsewhere poll runs on its own timer.
+		for (let tries = 0; tries < 40 && !harness.notifications.some((n) => n.method.endsWith("/withdraw")); tries += 1) {
+			if (!input.settleElsewhere) break;
+			await new Promise((resolve) => setTimeout(resolve, 25));
+		}
+		close();
+		await served;
+		return harness;
+	}
+
+	test("a main-session ask that times out is withdrawn by the id it carried, under the negotiated window", async () => {
+		const turn = await remoteAsk({
+			clientMeta: { "pancode/workerPermissions": { ...WORKER_PERMISSIONS, timeoutMs: 4242 } },
+			answer: "timeout",
+		});
+		const ask = turn.asks[0];
+		ok(ask, "the write was asked over session/request_permission");
+		strictEqual(ask.timeoutMs, 4242, "the request ran under the client's negotiated window");
+		const askMeta = (ask.params._meta as Record<string, { version: number; requestId: string }>)["pancode/permissionAsk"];
+		ok(askMeta?.requestId, "the request names an id the client can match");
+		strictEqual(askMeta.version, 1);
+		const withdrawn = turn.notifications.filter((frame) => frame.method === "_pancode/permission/withdraw");
+		deepStrictEqual(
+			withdrawn.map((frame) => frame.params),
+			[{ sessionId: ask.params.sessionId, requestId: askMeta.requestId }],
+		);
+		strictEqual(turn.expired, true, "the expiry still ends the turn as before");
+	});
+
+	test("a main-session ask settled elsewhere is withdrawn while the client still holds it", async () => {
+		const turn = await remoteAsk({
+			clientMeta: { "pancode/workerPermissions": WORKER_PERMISSIONS },
+			answer: "never",
+			settleElsewhere: true,
+		});
+		const requestId = (turn.asks[0]?.params._meta as Record<string, { requestId: string }>)["pancode/permissionAsk"]
+			?.requestId;
+		ok(requestId);
+		deepStrictEqual(
+			turn.notifications.filter((frame) => frame.method === "_pancode/permission/withdraw").map((f) => f.params.requestId),
+			[requestId],
+		);
+		strictEqual(turn.asks[0]?.timeoutMs, 120_000, "without a negotiated window the configured one applies");
+	});
+
+	test("a client that did not opt in sees the main-session ask exactly as before", async () => {
+		const turn = await remoteAsk({ clientMeta: {}, answer: "timeout" });
+		const meta = turn.asks[0]?.params._meta as Record<string, unknown>;
+		ok(meta?.["pancode/decision"]);
+		strictEqual("pancode/permissionAsk" in meta, false);
+		strictEqual(turn.notifications.filter((frame) => frame.method === "_pancode/permission/withdraw").length, 0);
+		strictEqual(turn.asks[0]?.timeoutMs, 120_000);
+	});
+
+	test("an interview round runs under the window the client negotiated", async () => {
+		const handlers = new Map<string, (params: unknown) => unknown>();
+		const timeouts: Array<number | undefined> = [];
+		let close: () => void = () => {};
+		const transport: AcpJsonRpcPeerTransport = {
+			closed: false,
+			request: async (_method, _params, timeoutMs) => {
+				timeouts.push(timeoutMs);
+				return { answers: [], cancelled: true } as never;
+			},
+			notify: () => {},
+			onNotification: () => () => {},
+			onRequest: (method, handler) => {
+				handlers.set(method, handler);
+				return () => handlers.delete(method);
+			},
+			onClose: (handler) => {
+				close = handler;
+				return () => {};
+			},
+			close: () => close(),
+		};
+		const interviews = createAcpInterviewChannel();
+		const served = servePancodeAcpAgent({
+			transport,
+			chat: {
+				submit: async () => {},
+				cancel: () => {},
+				onEvent: () => () => {},
+				isStreaming: () => false,
+				getSessionId: () => null,
+			},
+			cwd: process.cwd(),
+			permissionTimeoutMs: 120_000,
+			interviews,
+		});
+		const call = async (method: string, params: unknown) => await handlers.get(method)?.(params);
+		await call("initialize", {
+			protocolVersion: 1,
+			clientCapabilities: { _meta: { "pancode/interviews": { ...INTERVIEWS, timeoutMs: 4343 } } },
+		});
+		await call("session/new", { cwd: process.cwd(), mcpServers: [] });
+		await interviews.ask([{ question: "Continue?" }]);
+		close();
+		await served;
+		deepStrictEqual(timeouts, [4343]);
+	});
+
+	test("an interview names the option the host recommends in _meta, leaving the question shape unchanged", async () => {
+		const sent: Array<Record<string, unknown>> = [];
+		const channel = createAcpInterviewChannel();
+		channel.attach({
+			transport: {
+				request: async <T>(_method: string, params?: unknown) => {
+					sent.push(params as Record<string, unknown>);
+					return { answers: [], cancelled: true } as T;
+				},
+				notify: () => {},
+			},
+			sessionId: () => "session-1",
+			enabled: () => true,
+		});
+		await channel.ask([
+			// The harness's preselection wins, counted after an empty label is dropped.
+			{ question: "Merge?", defaultOption: 2, options: [{ label: "\u0007" }, { label: "Merge" }, { label: "Keep" }] },
+			// Else the label that says so, else the first.
+			{ question: "Scope?", options: [{ label: "All" }, { label: "Phase 1 (Recommended)" }] },
+			{ question: "Proceed?", options: [{ label: "Yes" }, { label: "No" }] },
+			{ question: "Anything else?" },
+		]);
+		deepStrictEqual(sent[0]?._meta, {
+			"pancode/interview": { version: 1, operatorOnly: false, recommended: [1, 1, 0, null] },
+		});
+		deepStrictEqual((sent[0]?.questions as unknown[])[0], {
+			question: "Merge?",
+			options: [{ label: "Merge" }, { label: "Keep" }],
+		});
+	});
+
+	test("acp --autonomy default caps the process: yolo is refused, and a write asks over session/request_permission", async () => {
+		deepStrictEqual(parseAcpFlags(["--autonomy", "default"]), { autonomyCeiling: "default" });
+		strictEqual(typeof parseAcpFlags(["--autonomy", "max"]), "string");
+		strictEqual(launchAutonomyRefusal("yolo"), null);
+		const refusal = launchAutonomyRefusal("default");
+		ok(refusal?.includes("--autonomy default"));
+
+		// What the orchestrator resolves under the cap: its baseline reads yolo from
+		// settings and the launch refusal turns it to default (resolveBaselineAutonomy).
+		const settingsAutonomy: AutonomyLevel = "yolo";
+		const baseline = (): AutonomyLevel =>
+			settingsAutonomy === "yolo" && refusal !== null ? "default" : settingsAutonomy;
+		let sessionLevel: AutonomyLevel | null = null;
+		const registry = createRegistry({
+			safety: createWorkerSafety({ cwd: process.cwd() }),
+			autonomy: () => sessionLevel ?? baseline(),
+		});
+		registry.register(writeTool);
+		const asks: string[] = [];
+		const handlers = new Map<string, (params: unknown) => unknown>();
+		let close: () => void = () => {};
+		const transport: AcpJsonRpcPeerTransport = {
+			closed: false,
+			request: async (method) => {
+				asks.push(method);
+				return { outcome: { outcome: "selected", optionId: "reject-once" } } as never;
+			},
+			notify: () => {},
+			onNotification: () => () => {},
+			onRequest: (method, handler) => {
+				handlers.set(method, handler);
+				return () => handlers.delete(method);
+			},
+			onClose: (handler) => {
+				close = handler;
+				return () => {};
+			},
+			close: () => close(),
+		};
+		let emit: (event: unknown) => void = () => {};
+		const served = servePancodeAcpAgent({
+			transport,
+			chat: {
+				submit: async () => {
+					emit({ type: "tool_execution_start", toolCallId: "call-1", toolName: "write", args: OUTSIDE_WRITE });
+					const result = await registry.invoke({ tool: "write", args: OUTSIDE_WRITE }, { toolCallId: "call-1" });
+					emit({ type: "tool_execution_end", toolCallId: "call-1", toolName: "write", result, isError: false });
+				},
+				cancel: () => {},
+				onEvent: (handler) => {
+					emit = handler;
+					return () => {
+						emit = () => {};
+					};
+				},
+				isStreaming: () => false,
+				getSessionId: () => null,
+			},
+			toolRegistry: registry,
+			cwd: process.cwd(),
+			autonomy: baseline,
+			yoloRefusal: () => refusal,
+			onActiveSessionAutonomyChange: (level) => {
+				sessionLevel = level;
+			},
+		});
+		const call = async (method: string, params: unknown) => await handlers.get(method)?.(params);
+		await call("initialize", { protocolVersion: 1 });
+		const session = (await call("session/new", { cwd: process.cwd(), mcpServers: [] })) as {
+			sessionId: string;
+			modes: { currentModeId: string };
+		};
+		strictEqual(session.modes.currentModeId, "default", "the session starts under the cap, not at the settings' yolo");
+		await rejects(
+			Promise.resolve(call("session/set_mode", { sessionId: session.sessionId, modeId: "yolo" })),
+			(err: { detail?: { code?: string } }) => err.detail?.code === "yolo_refused",
+		);
+		await rejects(
+			Promise.resolve(
+				call("session/set_config_option", { sessionId: session.sessionId, configId: "autonomy", value: "yolo" }),
+			),
+			(err: { detail?: { code?: string } }) => err.detail?.code === "yolo_refused",
+		);
+		await call("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: "write it" }] });
+		close();
+		await served;
+		deepStrictEqual(asks, ["session/request_permission"]);
+	});
+});
+
+describe("acp collectives", () => {
+	function sampleCollective(): AcpCollectivesScopedSource {
+		return {
+			id: "c1",
+			ledger: "s1",
+			status: "open",
+			policy: {
+				form: "competitors",
+				audience: "slot",
+				carry: "none",
+				failure: "continue",
+				settle: { kind: "winner", confirm: "policy" },
+				limits: { workers: 4, writers: 2 },
+				origin: "dispatch",
+				isolation: "unenforced",
+			},
+			opened: "2026-11-28T17:00:00.000Z",
+			tasks: [
+				{
+					id: "t1",
+					rev: 1,
+					state: "running",
+					def: {
+						title: "Candidate A",
+						writes: ["src/secret-path.ts"],
+						dependsOn: [],
+						brief: "b".repeat(64),
+					},
+					attempts: ["e2"],
+				},
+			],
+			members: [
+				{
+					id: "m1",
+					join: {
+						agent: "worker-a",
+						role: "worker",
+						run: "run-1",
+						host: "local",
+						route: { connection: "openai", model: "gpt-5" },
+						capabilities: {
+							hostFacts: true,
+							readBoard: true,
+							propose: true,
+							peerData: true,
+							directive: false,
+							abort: true,
+						},
+					},
+					attempts: ["e2"],
+					live: true,
+				},
+			],
+			attempts: [
+				{
+					id: "e2",
+					task: "t1",
+					rev: 1,
+					slot: 1,
+					member: "m1",
+					run: "run-1",
+					joined: true,
+					end: {
+						entry: "e3",
+						run: "run-1",
+						outcome: "succeeded",
+						settlement: "c".repeat(64),
+						preview: "sensitive output snippet",
+						evidence: "ev-bundle-1",
+					},
+				},
+			],
+			board: {
+				claims: [
+					{
+						id: "e4",
+						at: "2026-11-28T17:00:03.000Z",
+						author: { principal: "member", member: "m1" },
+						scope: ["src/a.ts"],
+						intent: "working on a",
+						active: true,
+					},
+				],
+				findings: [
+					{
+						id: "e5",
+						at: "2026-11-28T17:00:04.000Z",
+						author: { principal: "member", member: "m1" },
+						claim: "found a bug",
+						path: "src/a.ts",
+						line: 12,
+					},
+				],
+				messages: [],
+				reviews: [],
+				proposals: [],
+				submissions: [],
+			},
+			round: 1,
+			barriers: [{ round: 1, present: ["m1"], missing: [] }],
+			verdicts: [
+				{
+					id: "e6",
+					task: "t1",
+					outcome: "winner",
+					winner: "m1",
+					cycle: 1,
+					decision: "clean diff",
+					packet: "d".repeat(64),
+					decisions: [],
+				},
+			],
+			directives: [
+				{
+					id: "e7",
+					target: "m1",
+					sequence: 1,
+					bytes: 42,
+					hash: "a".repeat(64),
+					status: "applied",
+				},
+			],
+			grants: [
+				{
+					entry: "e8",
+					member: "m1",
+					request: "req-1",
+					tool: "bash",
+					actionClass: "exec",
+					state: "authorized",
+				},
+			],
+			stops: [],
+			told: false,
+			rights: { read: true, collect: true, control: true },
+			runLifecycles: {
+				"run-1": { phase: "settled", outcome: "completed", view: "done" },
+			},
+		};
+	}
+
+	function sampleDeltaEntries(): LedgerViewEntry[] {
+		return [
+			{
+				v: 1,
+				epoch: 1,
+				seq: 2,
+				id: "e2",
+				at: "2026-11-28T17:00:02.000Z",
+				collective: "c1",
+				author: { principal: "host" },
+				aud: "all",
+				task: "t1",
+				body: {
+					kind: "attempt.end",
+					member: "m1",
+					attempt: "e1",
+					run: "run-1",
+					outcome: "succeeded",
+					preview: "internal preview",
+					evidence: "ev-bundle-1",
+				},
+			},
+			{
+				v: 1,
+				epoch: 1,
+				seq: 3,
+				id: "e3",
+				at: "2026-11-28T17:00:03.000Z",
+				collective: "c1",
+				author: { principal: "member", member: "m1" },
+				aud: "all",
+				body: { kind: "finding", claim: "peer board finding" },
+			},
+			{
+				v: 1,
+				epoch: 1,
+				seq: 4,
+				id: "e4",
+				at: "2026-11-28T17:00:04.000Z",
+				collective: "c1",
+				author: { principal: "host" },
+				aud: "coord",
+				restricted: true,
+				body: { kind: "collective.close", outcome: "succeeded", manifest: "e".repeat(64) },
+			},
+			{
+				v: 1,
+				epoch: 1,
+				seq: 5,
+				id: "e5",
+				at: "2026-11-28T17:00:05.000Z",
+				collective: "c1",
+				author: { principal: "host" },
+				aud: "coord",
+				body: {
+					kind: "directive",
+					target: "m1",
+					sequence: 1,
+					bytes: 12,
+					hash: "b".repeat(64),
+				},
+			},
+		];
+	}
+
+	function harness(options: { surface?: string; withCollectives?: boolean; resync?: boolean } = {}) {
+		const requests = new Map<string, (params: unknown) => unknown>();
+		const sent: Array<{ method: string; params: unknown }> = [];
+		const closeHandlers: Array<() => void> = [];
+		let closed = false;
+		const transport: AcpJsonRpcPeerTransport = {
+			get closed() {
+				return closed;
+			},
+			request: async () => ({}) as never,
+			notify: (method, params) => {
+				sent.push({ method, params });
+			},
+			onRequest: (method, handler) => {
+				requests.set(method, handler);
+				return () => requests.delete(method);
+			},
+			onNotification: () => () => {},
+			onClose: (handler) => {
+				closeHandlers.push(handler);
+				return () => {};
+			},
+			close: () => {
+				closed = true;
+				for (const h of closeHandlers) h();
+			},
+		};
+
+		const listeners = new Set<(signal: AcpCollectivesSignal) => void>();
+		const scopesSeen: AcpCollectivesViewScope[] = [];
+		let unsubscribed = 0;
+
+		const collectives: AcpCollectivesProvider | undefined =
+			options.withCollectives === false
+				? undefined
+				: {
+						resolveScope: (sessionId, reader) => ({ ledger: sessionId, reader }),
+						service: {
+							snapshot: (scope): AcpCollectivesSnapshotSource => {
+								scopesSeen.push(scope);
+								return {
+									ledger: scope.ledger,
+									cursor: { ledger: scope.ledger, epoch: 1, seq: 7 },
+									collectives: [sampleCollective()],
+									damage: { [scope.ledger]: "hash chain break at /var/state/agentives/s1/0.seg seq 4" },
+								};
+							},
+							deltas: (scope, _from, _maxBytes): AcpCollectivesDeltasSource => {
+								scopesSeen.push(scope);
+								if (options.resync) {
+									return { resync: true, ledger: scope.ledger, reason: "epoch changed" };
+								}
+								return {
+									resync: false,
+									ledger: scope.ledger,
+									cursor: { ledger: scope.ledger, epoch: 1, seq: 5 },
+									entries: sampleDeltaEntries(),
+									more: false,
+								};
+							},
+							subscribe: (scope, listener) => {
+								scopesSeen.push(scope);
+								listeners.add(listener);
+								return () => {
+									if (listeners.delete(listener)) unsubscribed += 1;
+								};
+							},
+						},
+					};
+
+		const chat: AcpServerChat = {
+			submit: async () => {},
+			cancel: () => {},
+			onEvent: () => () => {},
+			isStreaming: () => false,
+			getSessionId: () => "s1",
+		};
+
+		const done = servePancodeAcpAgent({
+			transport,
+			chat,
+			cwd: process.cwd(),
+			...(collectives ? { collectives } : {}),
+		});
+
+		const call = async (method: string, params: unknown): Promise<unknown> => {
+			const handler = requests.get(method);
+			if (!handler) throw new Error(`missing handler: ${method}`);
+			return await handler(params);
+		};
+
+		return {
+			sent,
+			listeners,
+			scopesSeen,
+			unsubscribed: () => unsubscribed,
+			call,
+			close: () => transport.close(),
+			done,
+			initialize: () =>
+				call("initialize", {
+					protocolVersion: 1,
+					clientCapabilities: {},
+					clientInfo: {
+						name: options.surface === "gui" ? "pancode-gui" : "external-acp-client",
+						version: "1.0.0",
+					},
+				}),
+			newSession: async (): Promise<string> => {
+				const res = (await call("session/new", { cwd: process.cwd(), mcpServers: [] })) as { sessionId: string };
+				return res.sessionId;
+			},
+		};
+	}
+
+	describe("ACP collectives read-only view contract (V3)", () => {
+		it("advertises pancode/collectives capability only when a collectives provider is wired", async () => {
+			const wired = harness({ surface: "gui", withCollectives: true });
+			const initWired = (await wired.initialize()) as {
+				agentCapabilities?: { _meta?: Record<string, unknown> };
+			};
+			const cap = initWired.agentCapabilities?._meta?.[ACP_COLLECTIVES_META_KEY];
+			ok(Value.Check(AcpCollectivesCapability, cap));
+			strictEqual(cap.version, 1);
+			strictEqual(cap.snapshot, ACP_COLLECTIVES_SNAPSHOT_METHOD);
+			strictEqual(cap.deltas, ACP_COLLECTIVES_DELTAS_METHOD);
+			strictEqual(cap.follow, ACP_COLLECTIVES_FOLLOW_METHOD);
+			strictEqual(cap.notification, ACP_COLLECTIVES_UPDATE_NOTIFICATION);
+			wired.close();
+			await wired.done;
+
+			const unwired = harness({ surface: "gui", withCollectives: false });
+			const initUnwired = (await unwired.initialize()) as {
+				agentCapabilities?: { _meta?: Record<string, unknown> };
+			};
+			strictEqual(initUnwired.agentCapabilities?._meta?.[ACP_COLLECTIVES_META_KEY], undefined);
+			unwired.close();
+			await unwired.done;
+		});
+
+		it("returns full operator view for the trusted GUI surface", async () => {
+			const h = harness({ surface: "gui" });
+			await h.initialize();
+			const sessionId = await h.newSession();
+
+			const snap = await h.call(ACP_COLLECTIVES_SNAPSHOT_METHOD, { sessionId });
+			ok(Value.Check(AcpCollectivesSnapshot, snap));
+			strictEqual(snap.audience, "operator");
+			strictEqual(snap.collectives.length, 1);
+			const c = snap.collectives[0];
+			ok(c);
+			deepStrictEqual(c.rights, { read: true, collect: true, control: true });
+			strictEqual(c.board.claims.length, 1);
+			strictEqual(c.board.findings.length, 1);
+			strictEqual(c.verdicts.length, 1);
+			strictEqual(c.directives.length, 1);
+			strictEqual(c.grants.length, 1);
+			deepStrictEqual(c.tasks[0]?.def.writes, ["src/secret-path.ts"]);
+			strictEqual(c.attempts[0]?.end?.preview, "sensitive output snippet");
+			strictEqual(c.runLifecycles?.["run-1"]?.terminal, true);
+			ok(snap.damage?.[sessionId]?.includes("hash chain break"));
+
+			const deltas = await h.call(ACP_COLLECTIVES_DELTAS_METHOD, {
+				sessionId,
+				cursor: { ledger: sessionId, epoch: 1, seq: 1 },
+			});
+			ok(Value.Check(AcpCollectivesDeltas, deltas));
+			strictEqual(deltas.resync, false);
+			strictEqual(deltas.entries.length, 4);
+
+			h.close();
+			await h.done;
+		});
+
+		it("enforces narrower read-only acp-client projection and redaction for non-GUI ACP clients", async () => {
+			const h = harness({ surface: "acp" });
+			await h.initialize();
+			const sessionId = await h.newSession();
+
+			const snap = await h.call(ACP_COLLECTIVES_SNAPSHOT_METHOD, { sessionId });
+			ok(Value.Check(AcpCollectivesSnapshot, snap));
+			strictEqual(snap.audience, "acp-client");
+			const c = snap.collectives[0];
+			ok(c);
+			deepStrictEqual(c.rights, { read: true, collect: false, control: false });
+			strictEqual(c.board.claims.length, 0);
+			strictEqual(c.board.findings.length, 0);
+			strictEqual(c.verdicts.length, 0);
+			strictEqual(c.directives.length, 0);
+			strictEqual(c.grants.length, 0);
+			deepStrictEqual(c.tasks[0]?.def.writes, []);
+			strictEqual(c.attempts[0]?.end?.preview, undefined);
+			strictEqual(c.attempts[0]?.end?.evidence, undefined);
+			strictEqual(snap.damage?.[sessionId], "ledger damaged");
+			// Flow reader passed to V1 denies restricted flows for external ACP clients.
+			strictEqual(h.scopesSeen[0]?.reader.flowAdmits?.("restricted" as never), false);
+
+			const deltas = await h.call(ACP_COLLECTIVES_DELTAS_METHOD, {
+				sessionId,
+				cursor: { ledger: sessionId, epoch: 1, seq: 1 },
+			});
+			ok(Value.Check(AcpCollectivesDeltas, deltas));
+			strictEqual(deltas.resync, false);
+			// Only structural non-restricted entries survive: attempt.end (with preview & evidence stripped).
+			strictEqual(deltas.entries.length, 1);
+			const deltaBody = deltas.entries[0]?.body as Record<string, unknown> | undefined;
+			strictEqual(deltaBody?.kind, "attempt.end");
+			strictEqual(deltaBody?.preview, undefined);
+			strictEqual(deltaBody?.evidence, undefined);
+
+			h.close();
+			await h.done;
+		});
+
+		it("returns explicit resync pages from deltas when V1 reports epoch or barrier resync", async () => {
+			const h = harness({ surface: "gui", resync: true });
+			await h.initialize();
+			const sessionId = await h.newSession();
+
+			const deltas = await h.call(ACP_COLLECTIVES_DELTAS_METHOD, {
+				sessionId,
+				cursor: { ledger: sessionId, epoch: 0, seq: 5 },
+			});
+			ok(Value.Check(AcpCollectivesDeltas, deltas));
+			strictEqual(deltas.resync, true);
+			strictEqual(deltas.reason, "epoch changed");
+
+			h.close();
+			await h.done;
+		});
+
+		it("follows live ledger signals, pushes _pancode/collectives/updated, and unsubscribes on unfollow or close", async () => {
+			const h = harness({ surface: "gui" });
+			await h.initialize();
+			const sessionId = await h.newSession();
+
+			const on = await h.call(ACP_COLLECTIVES_FOLLOW_METHOD, { sessionId, follow: true });
+			ok(Value.Check(AcpCollectivesFollowResult, on));
+			strictEqual(on.following, true);
+			strictEqual(h.listeners.size, 1);
+
+			for (const listener of h.listeners) listener({ ledger: sessionId, seq: 9 });
+			const notices = h.sent.filter((frame) => frame.method === ACP_COLLECTIVES_UPDATE_NOTIFICATION);
+			strictEqual(notices.length, 1);
+			ok(Value.Check(AcpCollectivesUpdateNotification, notices[0]?.params));
+			strictEqual(notices[0].params.sessionId, sessionId);
+			strictEqual(notices[0].params.ledger, sessionId);
+			strictEqual(notices[0].params.seq, 9);
+
+			const off = await h.call(ACP_COLLECTIVES_FOLLOW_METHOD, { sessionId, follow: false });
+			ok(Value.Check(AcpCollectivesFollowResult, off));
+			strictEqual(off.following, false);
+			strictEqual(h.unsubscribed(), 1);
+			strictEqual(h.listeners.size, 0);
+
+			// Re-follow and verify transport close disposes the subscription automatically.
+			await h.call(ACP_COLLECTIVES_FOLLOW_METHOD, { sessionId, follow: true });
+			strictEqual(h.listeners.size, 1);
+			h.close();
+			await h.done;
+			strictEqual(h.unsubscribed(), 2);
+			strictEqual(h.listeners.size, 0);
+		});
+
+		it("advertises pancode/collectives on the deferred CLI ACP initialize handshake", async () => {
+			const child = spawn(process.execPath, ["--import", "tsx", "src/cli/index.ts", "acp"], {
+				cwd: process.cwd(),
+				stdio: ["pipe", "pipe", "pipe"],
+			});
+			try {
+				const rl = createInterface({ input: child.stdout });
+				const reply = new Promise<Record<string, unknown>>((resolve, reject) => {
+					const timer = setTimeout(() => reject(new Error("deferred ACP initialize timed out")), 10_000);
+					rl.once("line", (line) => {
+						clearTimeout(timer);
+						resolve(JSON.parse(line) as Record<string, unknown>);
+					});
+					child.once("exit", (code) => {
+						clearTimeout(timer);
+						reject(new Error(`ACP exited before initialize reply (code ${String(code)})`));
+					});
+				});
+				child.stdin.write(
+					`${JSON.stringify({
+						jsonrpc: "2.0",
+						id: 1,
+						method: "initialize",
+						params: {
+							protocolVersion: 1,
+							clientCapabilities: {},
+							clientInfo: { name: "pancode-gui", version: "1.0.0" },
+						},
+					})}\n`,
+				);
+				const response = await reply;
+				const result = response.result as { agentCapabilities?: { _meta?: Record<string, unknown> } };
+				const cap = result?.agentCapabilities?._meta?.[ACP_COLLECTIVES_META_KEY];
+				ok(
+					Value.Check(AcpCollectivesCapability, cap),
+					"deferred pancode acp initialize must advertise pancode/collectives",
+				);
+				strictEqual(cap.snapshot, ACP_COLLECTIVES_SNAPSHOT_METHOD);
+				strictEqual(cap.deltas, ACP_COLLECTIVES_DELTAS_METHOD);
+				strictEqual(cap.follow, ACP_COLLECTIVES_FOLLOW_METHOD);
+				strictEqual(cap.notification, ACP_COLLECTIVES_UPDATE_NOTIFICATION);
+				child.stdin.end();
+			} finally {
+				child.kill("SIGTERM");
+			}
+		});
+
+		it("bridges hostLedger appends to bus ledger.appended and wakes collectives followers immediately", async () => {
+			const root = mkdtempSync(path.join(tmpdir(), "pancode-acp-col-wake-"));
+			const ledgerId = "sess-live-wake";
+			const bus = createTelemetryHub();
+			const stopBridge = onHostLedgerAppend((ledger, seq) => {
+				bus.emit("ledger.appended", { ledger, seq });
+			});
+			let openLedger: Awaited<ReturnType<typeof hostLedger>> | undefined;
+			try {
+				const service = createCollectivesViewService({
+					root,
+					hub: bus,
+					liveSource: (id) => (id === ledgerId ? openLedger?.source : undefined),
+				});
+				const received: Array<{ ledger: string; seq: number }> = [];
+				const unsub = service.subscribe(
+					{ ledger: ledgerId, reader: { role: "coord" } },
+					(signal) => received.push(signal),
+					{
+						coalesceMs: 0,
+					},
+				);
+				try {
+					openLedger = await hostLedger(ledgerId, root);
+					openLedger.record({
+						collective: "c1",
+						body: {
+							kind: "collective.open",
+							form: "peers",
+							audience: "all",
+							carry: "none",
+							failure: "continue",
+							settle: { kind: "all" },
+							limits: { workers: 2, writers: 2 },
+							origin: "test-wake",
+							isolation: "unenforced",
+						},
+					});
+					// Wait one microtask turn for AgentLedger.onAppend -> onHostLedgerAppend -> bus -> subscribe.
+					await new Promise<void>((resolve) => queueMicrotask(() => queueMicrotask(resolve)));
+					strictEqual(received.length, 1);
+					deepStrictEqual(received[0], { ledger: ledgerId, seq: 1 });
+					// liveSource must reflect the in-memory entry immediately without waiting for disk flush.
+					const snap = service.snapshot({ ledger: ledgerId, reader: { role: "coord" } });
+					strictEqual(snap.collectives.length, 1);
+					strictEqual(snap.collectives[0]?.id, "c1");
+					openLedger.record({
+						collective: "c1",
+						body: { kind: "collective.close", outcome: "canceled", manifest: "0".repeat(64) },
+					});
+				} finally {
+					unsub();
+				}
+			} finally {
+				stopBridge();
+				await releaseHostLedger(ledgerId, root);
+				rmSync(root, { recursive: true, force: true });
+			}
+		});
+	});
+});
+
+describe("acp readouts", () => {
+	type AdmissionListener = (event: { toolCallId: string; state: "judging" | "admitted" }) => void;
+
+	interface Turn {
+		emit(event: unknown): void;
+		/** Sets the injected clock the throttle measures against. */
+		at(ms: number): void;
+		admission(event: Parameters<AdmissionListener>[0]): void;
+		/** Readouts frames sent so far. */
+		frames(): AcpReadoutsFrame[];
+	}
+
+	const TICK = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+	/** A served agent the test plays the client to: handlers are called directly and every notification is kept. */
+	function harness(input: { optIn: boolean }) {
+		const requests = new Map<string, (params: unknown) => unknown>();
+		const sent: Array<{ method: string; params: unknown }> = [];
+		let close: () => void = () => {};
+		const transport: AcpJsonRpcPeerTransport = {
+			closed: false,
+			request: async () => ({}) as never,
+			notify: (method, params) => {
+				sent.push({ method, params });
+			},
+			onRequest: (method, handler) => {
+				requests.set(method, handler);
+				return () => requests.delete(method);
+			},
+			onNotification: () => () => {},
+			onClose: (handler) => {
+				close = handler;
+				return () => {};
+			},
+			close: () => close(),
+		};
+		let clock = 0;
+		let script: (turn: Turn) => void = () => {};
+		let admission: AdmissionListener = () => {};
+		const handlers = new Set<(event: unknown) => void>();
+		const state = {
+			posture: { confinement: "contained", osSandbox: true } as AcpAutonomyPosture,
+			status: null as AutonomyStatus | null,
+			skills: [] as string[],
+		};
+		const frames = (): AcpReadoutsFrame[] =>
+			sent.filter((entry) => entry.method === ACP_READOUTS_NOTIFICATION).map((entry) => entry.params as AcpReadoutsFrame);
+		const chat: AcpServerChat = {
+			submit: async () => {
+				script({
+					emit: (event) => {
+						for (const handler of [...handlers]) handler(event);
+					},
+					at: (ms) => {
+						clock = ms;
+					},
+					admission: (event) => admission(event),
+					frames,
+				});
+			},
+			cancel: () => {},
+			onEvent: (handler) => {
+				handlers.add(handler);
+				return () => handlers.delete(handler);
+			},
+			isStreaming: () => false,
+			getSessionId: () => null,
+			autonomyStatus: () => state.status,
+			activeSkillSurface: () => state.skills,
+		};
+		const done = servePancodeAcpAgent({
+			transport,
+			chat,
+			cwd: process.cwd(),
+			now: () => clock,
+			autonomyPosture: () => state.posture,
+			toolRegistry: {
+				onPermissionRequired: () => () => {},
+				onAdmissionReview: (listener: AdmissionListener) => {
+					admission = listener;
+					return () => {
+						admission = () => {};
+					};
+				},
+				cancelParkedCalls: () => {},
+			} as never,
+		});
+		const call = async (method: string, params: unknown): Promise<unknown> => {
+			const handler = requests.get(method);
+			if (!handler) throw new Error(`missing handler: ${method}`);
+			return await handler(params);
+		};
+		return {
+			sent,
+			state,
+			frames,
+			call,
+			initialize: () =>
+				call("initialize", {
+					protocolVersion: 1,
+					...(input.optIn ? { clientCapabilities: { _meta: { "pancode/readouts": { version: 1 } } } } : {}),
+				}) as Promise<{ agentCapabilities: { _meta: Record<string, unknown> } }>,
+			open: async (): Promise<string> => {
+				const opened = (await call("session/new", { cwd: process.cwd(), mcpServers: [] })) as { sessionId: string };
+				await TICK();
+				return opened.sessionId;
+			},
+			prompt: async (sessionId: string, turn: (turn: Turn) => void) => {
+				script = turn;
+				return await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "go" }] });
+			},
+			stop: async () => {
+				close();
+				strictEqual(await done, 0);
+			},
+		};
+	}
+
+	function delta(text: string): Record<string, unknown> {
+		return {
+			type: "message_update",
+			message: { role: "assistant" },
+			assistantMessageEvent: {
+				type: "text_delta",
+				delta: text.slice(-1),
+				partial: { role: "assistant", content: [{ type: "text", text }] },
+			},
+		};
+	}
+
+	const AGENT_START = { type: "agent_start" };
+	const MESSAGE_START = { type: "message_start", message: { role: "assistant" } };
+	const TOOL_START = { type: "tool_execution_start", toolCallId: "call-1", toolName: "bash", args: { command: "ls" } };
+	const TOOL_END = {
+		type: "tool_execution_end",
+		toolCallId: "call-1",
+		toolName: "bash",
+		result: { output: "ok" },
+		isError: false,
+	};
+	const WAITING = {
+		type: "retry_status",
+		status: { phase: "waiting", seconds: 4, attempt: 1, maxAttempts: 3, errorMessage: "HTTP 503 secret body" },
+	};
+	const RECOVERED = { type: "retry_status", status: { phase: "recovered", attempt: 1, maxAttempts: 3 } };
+
+	function assertWellFormed(frames: AcpReadoutsFrame[]): void {
+		for (const frame of frames) ok(Value.Check(AcpReadoutsNotification, frame), JSON.stringify(frame));
+		for (let i = 1; i < frames.length; i += 1) {
+			const previous = frames[i - 1];
+			const current = frames[i];
+			ok(previous !== undefined && current !== undefined);
+			strictEqual(current.sequence, previous.sequence + 1);
+			if (current.sessionId === previous.sessionId)
+				ok(JSON.stringify(current.readouts) !== JSON.stringify(previous.readouts), "two identical frames in a row");
+		}
+	}
+
+	describe("contracts/acp pushes live readouts and judge admission to a client that opted in", () => {
+		it("advertises the readouts capability", async () => {
+			const agent = harness({ optIn: false });
+			const init = await agent.initialize();
+			deepStrictEqual(init.agentCapabilities._meta["pancode/readouts"], {
+				version: 1,
+				notification: "_pancode/session/readouts",
+				minIntervalMs: 250,
+				admission: "pancode/admission",
+			});
+			await agent.stop();
+		});
+
+		it("sends nothing new to a client that did not opt in", async () => {
+			const agent = harness({ optIn: false });
+			await agent.initialize();
+			const sessionId = await agent.open();
+			await agent.call("session/set_mode", { sessionId, modeId: "yolo" });
+			await agent.prompt(sessionId, (turn) => {
+				turn.emit(AGENT_START);
+				turn.emit(MESSAGE_START);
+				turn.emit(WAITING);
+				turn.emit(TOOL_START);
+				turn.admission({ toolCallId: "call-1", state: "judging" });
+				turn.admission({ toolCallId: "call-1", state: "admitted" });
+				turn.emit(TOOL_END);
+				turn.emit({ type: "agent_end" });
+			});
+			await TICK();
+			strictEqual(agent.frames().length, 0);
+			ok(!JSON.stringify(agent.sent).includes(ACP_ADMISSION_META_KEY));
+			await agent.stop();
+		});
+
+		it("opens a session with one frame, null autonomy outside yolo, and names the armed skills", async () => {
+			const agent = harness({ optIn: true });
+			agent.state.skills = ["review", "tdd"];
+			await agent.initialize();
+			const sessionId = await agent.open();
+			const frames = agent.frames();
+			strictEqual(frames.length, 1);
+			assertWellFormed(frames);
+			strictEqual(frames[0]?.sessionId, sessionId);
+			strictEqual(frames[0]?.readouts.autonomy, null);
+			strictEqual(frames[0]?.readouts.throughput, null);
+			strictEqual(frames[0]?.readouts.retry, null);
+			deepStrictEqual(frames[0]?.readouts.skills, { names: ["review", "tdd"], display: "skill review, tdd" });
+			agent.state.skills = [];
+			await agent.call("session/set_mode", { sessionId, modeId: "yolo" });
+			strictEqual(agent.frames().at(-1)?.readouts.skills, null);
+			assertWellFormed(agent.frames());
+			await agent.stop();
+		});
+
+		it("labels the yolo posture after each mode change", async () => {
+			const agent = harness({ optIn: true });
+			await agent.initialize();
+			const sessionId = await agent.open();
+			const cases: Array<[AcpAutonomyPosture, string, string]> = [
+				[{ confinement: "contained", osSandbox: true }, "YOLO · contained", "warning"],
+				[{ confinement: "contained", osSandbox: false }, "YOLO · contained (no OS sandbox)", "warning"],
+				[{ confinement: "unconfined", osSandbox: true }, "YOLO · UNCONFINED", "error"],
+			];
+			for (const [posture, label, tone] of cases) {
+				agent.state.posture = posture;
+				await agent.call("session/set_mode", { sessionId, modeId: "yolo" });
+				const autonomy = agent.frames().at(-1)?.readouts.autonomy;
+				strictEqual(autonomy?.label, label);
+				strictEqual(autonomy?.tone, tone);
+				strictEqual(autonomy?.confinement, posture.confinement);
+				strictEqual(autonomy?.osSandbox, posture.osSandbox);
+				await agent.call("session/set_mode", { sessionId, modeId: "default" });
+				strictEqual(agent.frames().at(-1)?.readouts.autonomy, null);
+			}
+			assertWellFormed(agent.frames());
+			await agent.stop();
+		});
+
+		it("carries the yolo window while it runs and the pause once it halts", async () => {
+			const agent = harness({ optIn: true });
+			await agent.initialize();
+			const sessionId = await agent.open();
+			await agent.call("session/set_mode", { sessionId, modeId: "yolo" });
+			const usage = { toolCalls: 412, activeMs: 38 * 60_000, tokens: 1_900_000 };
+			agent.state.status = {
+				usage,
+				caps: { toolCalls: 600, minutes: 120, tokens: 5_000_000 },
+				halted: null,
+				osSandbox: true,
+			};
+			let running: AcpReadoutsFrame | undefined;
+			await agent.prompt(sessionId, (turn) => {
+				turn.emit(AGENT_START);
+				running = turn.frames().at(-1);
+				const status = agent.state.status;
+				ok(status !== null);
+				agent.state.status = {
+					...status,
+					halted: { kind: "calls", limit: 600, detail: "the run reached 600 tool calls.", usage },
+				};
+				turn.emit({ type: "agent_end" });
+			});
+			const window = running?.readouts.autonomy?.window;
+			strictEqual(window?.display, "412/600 calls · 38/120 min · 1.9M/5.0M tok");
+			strictEqual(window?.halted, false);
+			const halted = agent.frames().at(-1)?.readouts.autonomy?.window;
+			strictEqual(halted?.halted, true);
+			ok(halted?.haltDetail?.startsWith("YOLO paused:"), halted?.haltDetail);
+			assertWellFormed(agent.frames());
+			await agent.stop();
+		});
+
+		it("throttles a rate-only change to the interval and sends a stop in the flow at once", async () => {
+			const agent = harness({ optIn: true });
+			await agent.initialize();
+			const sessionId = await agent.open();
+			const counts: number[] = [];
+			await agent.prompt(sessionId, (turn) => {
+				// No rate reads until 500 ms of generation, so the 100/300/310 ms steps start there.
+				turn.at(0);
+				turn.emit(AGENT_START);
+				turn.emit(MESSAGE_START);
+				turn.emit(delta("x".repeat(40)));
+				const before = turn.frames().length;
+				turn.at(600);
+				turn.emit(delta("x".repeat(400)));
+				turn.at(700);
+				turn.emit(delta("x".repeat(440)));
+				counts.push(turn.frames().length - before);
+				turn.at(900);
+				turn.emit(delta("x".repeat(800)));
+				counts.push(turn.frames().length - before);
+				turn.at(910);
+				turn.emit(TOOL_START);
+				counts.push(turn.frames().length - before);
+				turn.emit(TOOL_END);
+				turn.emit({ type: "agent_end" });
+			});
+			deepStrictEqual(counts, [1, 2, 3]);
+			const rates = agent
+				.frames()
+				.map((frame) => frame.readouts.throughput)
+				.filter((throughput) => throughput !== null);
+			strictEqual(rates[0]?.flowing, true);
+			strictEqual(rates[1]?.flowing, true);
+			strictEqual(rates[2]?.flowing, false);
+			ok(rates[2]?.display.startsWith("last "), rates[2]?.display);
+			assertWellFormed(agent.frames());
+			await agent.stop();
+		});
+
+		it("closes the turn with a frame after its last update and before the response, with no rate or retry", async () => {
+			const agent = harness({ optIn: true });
+			await agent.initialize();
+			const sessionId = await agent.open();
+			await agent.prompt(sessionId, (turn) => {
+				turn.emit(AGENT_START);
+				turn.emit(MESSAGE_START);
+				turn.at(0);
+				turn.emit(delta("x".repeat(40)));
+				turn.at(800);
+				turn.emit(delta("x".repeat(800)));
+				turn.emit(WAITING);
+				turn.emit({ type: "agent_end" });
+			});
+			// The handler resolving is the response: everything it sent precedes it.
+			const sentAtResponse = agent.sent.length;
+			const methods = agent.sent.map((entry) => entry.method);
+			const lastUpdate = methods.lastIndexOf("session/update");
+			const lastFrame = methods.lastIndexOf(ACP_READOUTS_NOTIFICATION);
+			ok(lastFrame > lastUpdate, "the closing frame follows the turn's last update");
+			ok(lastFrame < sentAtResponse, "the closing frame precedes the response");
+			const closing = agent.sent[lastFrame]?.params as AcpReadoutsFrame;
+			strictEqual(closing.readouts.throughput, null);
+			strictEqual(closing.readouts.retry, null);
+			assertWellFormed(agent.frames());
+			await agent.stop();
+		});
+
+		it("shows a provider retry in the terminal's words and never its error text", async () => {
+			const agent = harness({ optIn: true });
+			await agent.initialize();
+			const sessionId = await agent.open();
+			let waiting: AcpReadoutsFrame | undefined;
+			let recovered: AcpReadoutsFrame | undefined;
+			await agent.prompt(sessionId, (turn) => {
+				turn.emit(AGENT_START);
+				turn.emit(WAITING);
+				waiting = turn.frames().at(-1);
+				turn.emit(RECOVERED);
+				recovered = turn.frames().at(-1);
+				turn.emit({ type: "agent_end" });
+			});
+			deepStrictEqual(waiting?.readouts.retry, {
+				phase: "waiting",
+				active: true,
+				display: "provider retry 1/3 in 4s",
+			});
+			ok(!JSON.stringify(waiting).includes("secret"));
+			strictEqual(recovered?.readouts.retry?.phase, "recovered");
+			strictEqual(recovered?.readouts.retry?.active, false);
+			ok(!JSON.stringify(agent.frames()).includes("secret"));
+			assertWellFormed(agent.frames());
+			await agent.stop();
+		});
+
+		it("marks a call the judge holds on its open row, and nothing for a call the client never saw", async () => {
+			const agent = harness({ optIn: true });
+			await agent.initialize();
+			const sessionId = await agent.open();
+			await agent.prompt(sessionId, (turn) => {
+				turn.emit(AGENT_START);
+				turn.emit(TOOL_START);
+				turn.admission({ toolCallId: "call-1", state: "judging" });
+				turn.admission({ toolCallId: "call-1", state: "admitted" });
+				turn.admission({ toolCallId: "never-drawn", state: "judging" });
+				turn.emit(TOOL_END);
+				turn.emit({ type: "agent_end" });
+			});
+			const updates = agent.sent
+				.filter((entry) => entry.method === "session/update")
+				.map((entry) => (entry.params as { update: Record<string, unknown> }).update);
+			const drawn = updates.find((update) => update.sessionUpdate === "tool_call");
+			ok(drawn !== undefined);
+			const admissions = updates.filter(
+				(update) => (update._meta as Record<string, unknown> | undefined)?.[ACP_ADMISSION_META_KEY] !== undefined,
+			);
+			strictEqual(admissions.length, 2);
+			for (const update of admissions) {
+				strictEqual(update.sessionUpdate, "tool_call_update");
+				strictEqual(update.toolCallId, drawn.toolCallId);
+			}
+			// The judge's review still awaits approval; its allow lets the call run.
+			deepStrictEqual(
+				admissions.map((update) => update.status),
+				["pending", "in_progress"],
+			);
+			deepStrictEqual((admissions[0]?._meta as Record<string, unknown>)[ACP_ADMISSION_META_KEY], {
+				version: 1,
+				state: "judging",
+				display: "waiting for the safety judge",
+			});
+			deepStrictEqual((admissions[1]?._meta as Record<string, unknown>)[ACP_ADMISSION_META_KEY], {
+				version: 1,
+				state: "admitted",
+			});
+			await agent.stop();
+		});
+
+		it("resets live rate, retry state, and session cache on session/close so a new session starts clean (259)", async () => {
+			const agent = harness({ optIn: true });
+			await agent.initialize();
+			const first = await agent.open();
+			// Stream deltas without emitting agent_end, leaving live/flowing/timing active when the session closes.
+			await agent.prompt(first, (turn) => {
+				turn.at(0);
+				turn.emit(AGENT_START);
+				turn.emit(MESSAGE_START);
+				turn.emit(delta("x".repeat(40)));
+				turn.at(600);
+				turn.emit(delta("x".repeat(400)));
+			});
+			await agent.call("session/close", { sessionId: first });
+			const beforeSecond = agent.frames().length;
+			const second = await agent.open();
+			const secondFrames = agent.frames().slice(beforeSecond);
+			strictEqual(secondFrames.length, 1);
+			strictEqual(secondFrames[0]?.sessionId, second);
+			strictEqual(secondFrames[0]?.readouts.throughput, null, "stale throughput must not leak into new session");
+			strictEqual(secondFrames[0]?.readouts.retry, null, "stale retry must not leak into new session");
+			await agent.stop();
+		});
+	});
+});
+
+describe("acp v1 basics", () => {
+	function server(options: { startupHints?: () => ReadonlyArray<StartupHint> } = {}) {
+		const requests = new Map<string, (params: unknown) => unknown>();
+		const notifications = new Map<string, (params: unknown) => void>();
+		let close: () => void = () => {};
+		let submitted = "";
+		const sent: Array<{ method: string; params: unknown }> = [];
+		const transport: AcpJsonRpcPeerTransport = {
+			closed: false,
+			request: async () => ({}) as never,
+			notify: (method, params) => {
+				sent.push({ method, params });
+			},
+			onRequest: (method, handler) => {
+				requests.set(method, handler);
+				return () => requests.delete(method);
+			},
+			onNotification: (method, handler) => {
+				notifications.set(method, handler);
+				return () => notifications.delete(method);
+			},
+			onClose: (handler) => {
+				close = handler;
+				return () => {};
+			},
+			close: () => close(),
+		};
+		const done = servePancodeAcpAgent({
+			transport,
+			chat: {
+				submit: async (text) => {
+					submitted = text;
+				},
+				cancel: () => {},
+				onEvent: () => () => {},
+				isStreaming: () => false,
+				getSessionId: () => null,
+			},
+			...options,
+		});
+		return {
+			requests,
+			notifications,
+			sent,
+			get submitted() {
+				return submitted;
+			},
+			call: async (method: string, params: unknown) => {
+				const handler = requests.get(method);
+				if (!handler) throw new Error(`missing handler: ${method}`);
+				return await handler(params);
+			},
+			stop: async () => {
+				close();
+				await done;
+			},
+		};
+	}
+
+	test("ACP v1 negotiates the supported version and terminal auth only with client support", async () => {
+		// The ACP registry's validator and older clients announce it as `_meta["terminal-auth"]` (#418).
+		for (const [terminal, clientCapabilities] of [
+			[false, { auth: { terminal: false } }],
+			[true, { auth: { terminal: true } }],
+			[true, { _meta: { "terminal-auth": true } }],
+		] as const) {
+			const peer = server();
+			try {
+				const response = (await peer.call("initialize", {
+					protocolVersion: 42,
+					clientCapabilities,
+					_meta: { fixture: true },
+				})) as {
+					protocolVersion: number;
+					authMethods: Array<{ args?: string[] }>;
+					agentCapabilities: { sessionCapabilities: { close?: object }; auth?: { logout?: object } };
+				};
+				strictEqual(response.protocolVersion, 1);
+				deepStrictEqual(
+					response.authMethods.map((method) => method.args),
+					terminal ? [["auth", "login"]] : [],
+				);
+				strictEqual(response.agentCapabilities.sessionCapabilities.close !== undefined, true);
+				// Terminal auth cannot be passed to authenticate, so a logout could never be undone: none is offered.
+				strictEqual(response.agentCapabilities.auth?.logout, undefined);
+				await rejects(peer.call("authenticate", { methodId: "unknown", _meta: {} }), (error: unknown) => {
+					strictEqual((error as AcpRequestError).rpcCode, -32602);
+					return true;
+				});
+				strictEqual(peer.requests.has("logout"), false);
+			} finally {
+				await peer.stop();
+			}
+		}
+	});
+
+	test("ACP accepts metadata and resource links, and registers only prefixed extensions", async () => {
+		const peer = server();
+		try {
+			await peer.call("initialize", { protocolVersion: 1 });
+			await rejects(peer.call("_pancode/settings/get_safe", { _meta: {} }), (error: unknown) => {
+				strictEqual((error as AcpRequestError).rpcCode, -32601);
+				return true;
+			});
+			strictEqual(peer.requests.has("_pancode/settings/get_safe"), true);
+			strictEqual(peer.requests.has("pancode/settings/get_safe"), false);
+			for (const method of peer.requests.keys()) {
+				if (!method.startsWith("session/") && !["initialize", "authenticate"].includes(method)) {
+					strictEqual(method.startsWith("_pancode/"), true, method);
+				}
+			}
+			await rejects(peer.call("session/new", { cwd: "relative", mcpServers: [] }), (error: unknown) => {
+				strictEqual((error as AcpRequestError).rpcCode, -32602);
+				return true;
+			});
+			await rejects(peer.call("session/close", { sessionId: "missing" }), (error: unknown) => {
+				strictEqual((error as AcpRequestError).rpcCode, -32002);
+				return true;
+			});
+			const opened = (await peer.call("session/new", { cwd: process.cwd(), mcpServers: [], _meta: {} })) as {
+				sessionId: string;
+			};
+			await rejects(peer.call("session/new", { cwd: process.cwd(), mcpServers: [] }), (error: unknown) => {
+				strictEqual((error as AcpRequestError).rpcCode, -32010);
+				strictEqual((error as AcpRequestError).detail.code, "session_limit");
+				return true;
+			});
+			await peer.call("session/prompt", {
+				sessionId: opened.sessionId,
+				prompt: [
+					{ type: "text", text: "Inspect" },
+					{ type: "resource_link", name: "guide", uri: "file:///repo/guide.md" },
+				],
+				_meta: {},
+			});
+			strictEqual(peer.submitted.includes("file:///repo/guide.md"), true);
+			peer.notifications.get("session/cancel")?.({ sessionId: opened.sessionId, _meta: {} });
+		} finally {
+			await peer.stop();
+		}
+	});
+
+	test("ACP transport reports unclassified handler failures as internal errors", async () => {
+		const input = new PassThrough();
+		const output = new PassThrough();
+		const transport = createStdioServerTransport({ input, output });
+		try {
+			transport.onRequest("explode", () => {
+				throw new Error("private failure detail");
+			});
+			const response = once(output, "data");
+			input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "explode", params: {} })}\n`);
+			const [chunk] = await response;
+			const frame = JSON.parse(String(chunk)) as { error: { code: number; message: string } };
+			strictEqual(frame.error.code, -32603);
+			strictEqual(frame.error.message, "internal error");
+		} finally {
+			transport.close();
+			input.destroy();
+			output.destroy();
+		}
+	});
+
+	test("ACP counts a client as attended only when it advertises interviews at initialize", () => {
+		const features = {
+			session: true,
+			loadSession: false,
+			settings: false,
+			providers: false,
+			steer: false,
+			dispatch: false,
+			toolRegistry: false,
+			bus: false,
+			interviews: true,
+			workerPermissions: true,
+		};
+		const request = "_pancode/interview/request";
+		const initialize = (meta: Record<string, unknown> | undefined) => {
+			const handshake = createAcpHandshake(features);
+			const response = handshake.initialize({
+				protocolVersion: 1,
+				...(meta !== undefined ? { clientCapabilities: { _meta: meta } } : {}),
+			});
+			return {
+				handshake,
+				announced: (response.agentCapabilities?._meta as Record<string, unknown> | undefined)?.["pancode/interviews"],
+			};
+		};
+		const plain = initialize(undefined);
+		strictEqual(plain.handshake.interviewsEnabled, false);
+		strictEqual(plain.handshake.workerPermissionsEnabled, false);
+		strictEqual(plain.announced, undefined);
+		const attended = initialize({
+			"pancode/interviews": { version: 1, request },
+			"pancode/workerPermissions": { version: 1, withdraw: "_pancode/permission/withdraw" },
+		});
+		strictEqual(attended.handshake.interviewsEnabled, true);
+		strictEqual(attended.handshake.workerPermissionsEnabled, true);
+		deepStrictEqual(attended.announced, { version: 1, request, cancel: "_pancode/interview/cancel" });
+		// A client that cannot take a withdrawn ask would be left holding a stale card, so it is not asked.
+		strictEqual(initialize({ "pancode/workerPermissions": { version: 1 } }).handshake.workerPermissionsEnabled, false);
+		// A client naming a request method this host does not speak is not attended.
+		strictEqual(
+			initialize({ "pancode/interviews": { version: 1, request: "other/request" } }).handshake.interviewsEnabled,
+			false,
+		);
+	});
+
+	test("ACP interview channel maps the client's reply, its cancel and a turn abort onto ask_user results", async () => {
+		const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+		const notifications: Array<{ method: string; params: Record<string, unknown> }> = [];
+		let enabled = true;
+		let reply: unknown = { answers: [{ question: "Merge?", answer: "Keep branch", options: ["Keep branch"] }] };
+		const channel = createAcpInterviewChannel();
+		channel.attach({
+			transport: {
+				request: async <T>(method: string, params?: unknown) => {
+					requests.push({ method, params: params as Record<string, unknown> });
+					return (typeof reply === "function" ? await (reply as () => Promise<unknown>)() : reply) as T;
+				},
+				notify: (method, params) => notifications.push({ method, params: params as Record<string, unknown> }),
+			},
+			sessionId: () => "session-1",
+			enabled: () => enabled,
+		});
+		const question = {
+			question: "Merge?",
+			header: "Merge task branch?",
+			defaultOption: 1,
+			options: [{ label: "Merge" }, { label: "Keep branch", description: "Leave it." }],
+		};
+		deepStrictEqual(await channel.ask([question]), reply);
+		strictEqual(requests[0]?.method, "_pancode/interview/request");
+		strictEqual(requests[0]?.params.sessionId, "session-1");
+		// The wire question keeps its shape; the harness's preselected option rides in _meta.
+		deepStrictEqual((requests[0]?.params.questions as unknown[])[0], {
+			question: "Merge?",
+			header: "Merge task branch?",
+			options: [{ label: "Merge" }, { label: "Keep branch", description: "Leave it." }],
+		});
+		deepStrictEqual(requests[0]?.params._meta, {
+			"pancode/interview": { version: 1, operatorOnly: false, recommended: [1] },
+		});
+		await channel.ask([{ ...question, operator_only: true }]);
+		deepStrictEqual(requests[1]?.params._meta, {
+			"pancode/interview": { version: 1, operatorOnly: true, recommended: [1] },
+		});
+		strictEqual("operator_only" in ((requests[1]?.params.questions as unknown[])[0] as object), false);
+
+		reply = { answers: [], cancelled: true };
+		deepStrictEqual(await channel.ask([question]), { answers: [], cancelled: true });
+		reply = { answers: "not a list" };
+		deepStrictEqual(await channel.ask([question]), { answers: [], cancelled: true });
+
+		for (const malformed of [
+			{ answers: [{ question: "Another question", answer: "Merge", options: ["Merge"] }] },
+			{ answers: [{ question: "Merge?", answer: "Merge", options: ["Merge", "Keep branch"] }] },
+			{ answers: [{ question: "Merge?", answer: "Merge", options: ["Unoffered"] }] },
+			{ answers: [{ question: "Merge?", answer: "Merge", options: "Merge" }] },
+			{ answers: [{ question: "Merge?", answer: "Keep branch", options: ["Merge"] }] },
+			{ answers: [{ question: "Merge?", answer: "Merge; Merge", options: ["Merge", "Merge"] }] },
+			{ answers: [] },
+		]) {
+			reply = malformed;
+			deepStrictEqual(await channel.ask([question]), { answers: [], cancelled: true });
+		}
+		reply = { answers: [{ question: "Clean?", answer: "Keep", options: ["Keep"] }] };
+		deepStrictEqual(await channel.ask([{ question: "\u001b[31mClean?", options: [{ label: "\u001b[31mKeep" }] }]), {
+			answers: [{ question: "\u001b[31mClean?", answer: "Keep", options: ["\u001b[31mKeep"] }],
+		});
+
+		const controller = new AbortController();
+		reply = () => new Promise(() => {});
+		const aborted = channel.ask([question], { signal: controller.signal });
+		await new Promise((resolve) => setImmediate(resolve));
+		controller.abort();
+		deepStrictEqual(await aborted, { answers: [], cancelled: true });
+		strictEqual(notifications[0]?.method, "_pancode/interview/cancel");
+		strictEqual(notifications[0]?.params.interviewId, requests.at(-1)?.params.interviewId);
+
+		enabled = false;
+		const asked = requests.length;
+		deepStrictEqual(await channel.ask([question]), { answers: [], cancelled: true });
+		strictEqual(requests.length, asked);
+	});
+
+	test("shared scope notice text neutralizes display controls and bounds long path prose", () => {
+		const notice = readDispatchScopeNotice({
+			code: "inferred_scope_parent_tokens",
+			message: `\u001b[31mScope\u001b[0m \u202e${"x".repeat(8192)}`,
+		});
+		strictEqual(notice?.message.startsWith("Scope \\u{202e}"), true);
+		strictEqual(notice?.message.length, 4096);
+	});
+
+	test("ACP interview text neutralizes display controls before applying wire bounds", async () => {
+		let sent: Record<string, unknown> | undefined;
+		const channel = createAcpInterviewChannel();
+		channel.attach({
+			transport: {
+				request: async <T>(_method: string, params?: unknown) => {
+					sent = params as Record<string, unknown>;
+					return { answers: [], cancelled: true } as T;
+				},
+				notify: () => {},
+			},
+			sessionId: () => "session-1",
+			enabled: () => true,
+		});
+		await channel.ask([
+			{
+				question: "\u001b[31mDelete\u001b[0m \u202efile?",
+				header: "Choice\u009b",
+				options: [{ label: "Keep\u202e", description: "\u001b]0;spoof\u0007Leave\u200b it." }],
+			},
+			{ question: "\u202e".repeat(8192), options: [{ label: "\u202e".repeat(512) }] },
+		]);
+		const questions = sent?.questions as Array<{
+			question: string;
+			header?: string;
+			options: Array<{ label: string; description?: string }>;
+		}>;
+		deepStrictEqual(questions[0], {
+			question: "Delete \\u{202e}file?",
+			header: "Choice\\u{9b}",
+			options: [{ label: "Keep\\u{202e}", description: "Leave\\u{200b} it." }],
+		});
+		strictEqual(questions[1]?.question.length, 8192);
+		strictEqual(questions[1]?.options[0]?.label.length, 512);
+	});
+
+	test("ACP interview timeout and detach cancel rounds without a caller abort signal", async () => {
+		const channel = createAcpInterviewChannel();
+		const notifications: string[] = [];
+		let timeout: number | undefined;
+		let fail = true;
+		const detach = channel.attach({
+			transport: {
+				request: async <T>(_method: string, _params?: unknown, timeoutMs?: number): Promise<T> => {
+					timeout = timeoutMs;
+					if (fail) throw new Error("Interview request timed out");
+					return await new Promise<T>(() => {});
+				},
+				notify: (method) => notifications.push(method),
+			},
+			sessionId: () => "session-1",
+			enabled: () => true,
+			timeoutMs: 25,
+		});
+		deepStrictEqual(await channel.ask([{ question: "Continue?" }]), { answers: [], cancelled: true });
+		strictEqual(timeout, 25);
+		fail = false;
+		const cancelled = channel.ask([{ question: "Continue?" }]);
+		await new Promise((resolve) => setImmediate(resolve));
+		channel.cancel();
+		deepStrictEqual(await cancelled, { answers: [], cancelled: true });
+		const detached = channel.ask([{ question: "Continue?" }]);
+		await new Promise((resolve) => setImmediate(resolve));
+		detach();
+		deepStrictEqual(await detached, { answers: [], cancelled: true });
+		deepStrictEqual(notifications, Array(3).fill("_pancode/interview/cancel"));
+	});
+
+	// A GUI or ACP operator who steps away gets the terminal's outcome: the round lapses and ask_user takes the recommendation.
+	test("ACP interview of an ask_user round waits the shorter window and lapses to timedOut, not a cancel", async () => {
+		let unattendedMs = 30_000;
+		const channel = createAcpInterviewChannel({ unattendedWindowMs: () => unattendedMs });
+		const timeouts: Array<number | undefined> = [];
+		channel.attach({
+			transport: {
+				request: async <T>(_method: string, _params?: unknown, timeoutMs?: number): Promise<T> => {
+					timeouts.push(timeoutMs);
+					throw new AcpTimeoutError("Interview request timed out");
+				},
+				notify: () => {},
+			},
+			sessionId: () => "session-1",
+			enabled: () => true,
+			timeoutMs: 605_000,
+		});
+		const round = [{ question: "Which scope?", options: [{ label: "Phase 1" }, { label: "All" }] }];
+		deepStrictEqual(await channel.ask(round, { unattendedFallback: true }), {
+			answers: [],
+			timedOut: { afterSeconds: 30 },
+		});
+		unattendedMs = 0;
+		deepStrictEqual(await channel.ask(round, { unattendedFallback: true }), {
+			answers: [],
+			timedOut: { afterSeconds: 605 },
+		});
+		// A round nobody's ask_user tool asked (a harness confirmation) keeps the cancel and the client's own timeout.
+		unattendedMs = 30_000;
+		deepStrictEqual(await channel.ask(round), { answers: [], cancelled: true });
+		// F-C1: an operator_only round outlasts the unattended window; only the client's request timeout bounds it.
+		deepStrictEqual(await channel.ask([{ ...round[0], operator_only: true }] as never, { unattendedFallback: true }), {
+			answers: [],
+			timedOut: { afterSeconds: 605 },
+		});
+		deepStrictEqual(timeouts, [30_000, 605_000, 605_000, 605_000]);
+	});
+
+	test("ACP sends startup notices once as session metadata, never as reply text", async () => {
+		const peer = server({ startupHints: () => [{ level: "info", text: "No PANCODE.md detected." }] });
+		try {
+			await peer.call("initialize", { protocolVersion: 1 });
+			const { sessionId } = (await peer.call("session/new", { cwd: process.cwd(), mcpServers: [] })) as {
+				sessionId: string;
+			};
+			await peer.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "one" }] });
+			await peer.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "two" }] });
+			const updates = peer.sent
+				.filter((frame) => frame.method === "session/update")
+				.map((frame) => (frame.params as { update: Record<string, unknown> }).update);
+			const chunks = updates.filter((update) => update.sessionUpdate === "agent_message_chunk");
+			strictEqual(JSON.stringify(chunks).includes("PANCODE.md"), false);
+			const notices = updates.filter(
+				(update) =>
+					update.sessionUpdate === "session_info_update" &&
+					(update._meta as Record<string, unknown> | undefined)?.["pancode/notice"] !== undefined,
+			);
+			deepStrictEqual(
+				notices.map((update) => (update._meta as Record<string, unknown>)["pancode/notice"]),
+				[{ level: "info", text: "No PANCODE.md detected." }],
+			);
+		} finally {
+			await peer.stop();
+		}
+	});
+
+	test("ACP connection probe counts a serving-window probe as a probe, as the providers domain runs it", () => {
+		const providers = { auth: { statusForConnection: () => ({ available: true }) } } as unknown as ProvidersContract;
+		const status = (runtime: Record<string, unknown> | null) =>
+			({
+				connection: { id: "codex", runtime: "openai-codex" },
+				runtime: runtime === null ? null : { auth: "oauth", ...runtime },
+				available: true,
+				health: { status: "healthy" },
+			}) as unknown as ReturnType<ProvidersContract["list"]>[number];
+		strictEqual(safeProbeReason(providers, status({ probeServingWindows: async () => ({ ok: true }) })), null);
+		strictEqual(safeProbeReason(providers, status({ probe: async () => ({ ok: true }) })), null);
+		strictEqual(safeProbeReason(providers, status({})), "unsupported");
+		strictEqual(safeProbeReason(providers, status(null)), "unsupported");
+	});
+
+	test("ACP connection inventory reports a runtime's placeholder window as unknown", () => {
+		const status = (contextWindowProvenance: string) =>
+			({
+				connection: { id: "compat", runtime: "openai-compat", defaultModel: "model-a" },
+				runtime: null,
+				capabilities: { contextWindow: 131_072 },
+				contextWindowProvenance,
+				discoveredModels: [],
+			}) as unknown as ReturnType<ProvidersContract["list"]>[number];
+		strictEqual(safeConnectionProjection(status("runtime-default"))?.contextWindow, null);
+		strictEqual(safeConnectionProjection(status("discovered"))?.contextWindow, 131_072);
+	});
+});
+
+describe("acp transport", () => {
+	let isolatedEnv: IsolatedPancodeEnv | null = null;
+
+	beforeEach(async () => {
+		isolatedEnv = await isolatePancodeEnv("pancode-acp-transport-env-");
+	});
+
+	afterEach(() => {
+		isolatedEnv?.restore();
+		isolatedEnv = null;
+	});
+
+	for (const scenario of ["drain", "overflow", "initial", "initial-ascii", "write-error", "fast"] as const) {
+		test(`ACP guarded production stdout handles ${scenario}`, async () => {
+			const home = makeScratchHome("pancode-acp-output-");
+			try {
+				const env = { ...process.env, ...home.env };
+				delete env.NODE_TEST_CONTEXT;
+				await promisify(execFile)(process.execPath, ["--import", "tsx", "tests/fixtures/acp-output.mjs", scenario], {
+					env,
+					timeout: 5_000,
+				});
+			} finally {
+				home.cleanup();
+			}
+		});
+	}
+
+	test("ACP pauses output until drain and delivers queued UTF-8 frames in order", async () => {
+		const received: string[] = [];
+		let release: (() => void) | undefined;
+		const output = new Writable({
+			highWaterMark: 1,
+			write(chunk, _encoding, callback) {
+				received.push(chunk.toString());
+				release = callback;
+			},
+		});
+		const input = new PassThrough();
+		const transport = createStdioServerTransport({ input, output });
+		try {
+			const expected: string[] = [];
+			let bufferedBytes = 0;
+			for (let index = 0; index < 16; index++) {
+				const params = { index, text: "界".repeat(10_000) };
+				const frame = `${JSON.stringify({ jsonrpc: "2.0", method: "update", params })}\n`;
+				expected.push(frame);
+				bufferedBytes += Buffer.byteLength(frame);
+				transport.notify("update", params);
+				assert.ok(bufferedBytes <= ACP_MAX_INPUT_LINE_BYTES);
+				assert.equal(output.writableLength, Buffer.byteLength(expected[0] ?? ""));
+				assert.equal(received.length, 1);
+			}
+			for (let index = 0; index < expected.length; index++) {
+				assert.ok(release);
+				release();
+				await immediate();
+				bufferedBytes -= Buffer.byteLength(expected[index] ?? "");
+				assert.ok(output.writableLength <= bufferedBytes);
+				assert.equal(received.length, Math.min(index + 2, expected.length));
+			}
+			assert.deepEqual(received, expected);
+			assert.equal(transport.closed, false);
+			assert.equal(output.writableLength, 0);
+			assert.equal(output.listenerCount("drain"), 0);
+		} finally {
+			transport.close();
+			input.destroy();
+			output.destroy();
+		}
+	});
+
+	test("ACP closes with a typed error when a sink never drains and its byte budget is crossed", async () => {
+		const output = new Writable({ highWaterMark: 1, write() {} });
+		const input = new PassThrough();
+		const transport = createStdioServerTransport({ input, output });
+		let closes = 0;
+		transport.onClose(() => closes++);
+		try {
+			const pending = transport.request("pending", undefined, 10_000);
+			const rejected = assert.rejects(pending, (error: unknown) => {
+				assert.ok(error instanceof AcpProcessError);
+				assert.equal(error.code, "acp_process_error");
+				assert.match(error.message, /output buffer exceeded byte limit/);
+				return true;
+			});
+			const sinkBytes = output.writableLength;
+			const overhead = Buffer.byteLength(`${JSON.stringify({ jsonrpc: "2.0", method: "update", params: "" })}\n`);
+			const available = ACP_MAX_INPUT_LINE_BYTES - sinkBytes - overhead;
+			const params = "界".repeat(Math.floor(available / 3)) + "x".repeat(available % 3);
+			transport.notify("update", params);
+			assert.equal(transport.closed, false);
+			assert.equal(output.writableLength, sinkBytes);
+			transport.notify("overflow");
+			await rejected;
+			assert.equal(transport.closed, true);
+			assert.equal(closes, 1);
+			assert.equal(output.listenerCount("drain"), 0);
+			output.emit("drain");
+			transport.notify("ignored");
+			assert.equal(output.writableLength, sinkBytes);
+		} finally {
+			transport.close();
+			input.destroy();
+			output.destroy();
+		}
+	});
+
+	test("ACP fast sinks receive frames immediately", () => {
+		const received: string[] = [];
+		const output = new Writable({
+			write(chunk, _encoding, callback) {
+				received.push(chunk.toString());
+				callback();
+			},
+		});
+		const input = new PassThrough();
+		const transport = createStdioServerTransport({ input, output });
+		try {
+			transport.notify("first");
+			transport.notify("second");
+			assert.deepEqual(
+				received.map((line) => JSON.parse(line).method),
+				["first", "second"],
+			);
+			assert.equal(output.listenerCount("drain"), 0);
+		} finally {
+			transport.close();
+			input.destroy();
+			output.destroy();
+		}
+	});
+
+	test("ACP rejects the first oversized frame that stalls an ordinary sink", async () => {
+		const input = new PassThrough();
+		const output = new Writable({ highWaterMark: 1, write() {} });
+		const transport = createStdioServerTransport({ input, output });
+		try {
+			await assert.rejects(transport.request("large", "界".repeat(400_000), 2_000), (error: unknown) => {
+				assert.ok(error instanceof AcpProcessError);
+				assert.match(error.message, /output buffer exceeded byte limit/);
+				return true;
+			});
+			assert.equal(transport.closed, true);
+			assert.equal(output.listenerCount("drain"), 0);
+		} finally {
+			transport.close();
+			input.destroy();
+			output.destroy();
+		}
+	});
+
+	test("ACP stdio hooks route stray stdout and bound tool updates, and leave every frame as sent when unset", async () => {
+		const update = {
+			sessionUpdate: "tool_call_update",
+			toolCallId: "call-1",
+			status: "completed",
+			content: [{ type: "content", content: { type: "image", mimeType: "image/png", data: "A".repeat(5_000) } }],
+			rawOutput: { output: "done", formatted_output: "done", log: "x".repeat(500), items: [1, 2, 3, 4, 5] },
+		};
+		const sent = { sessionId: "s-1", update };
+		// Before each reply the peer sends one heavy tool update. A noisy peer first prints an OAuth URL,
+		// a brace-prefixed fragment, a JSON-RPC-shaped log record, two malformed responses for the pending
+		// id and an overlong line, all of them no frame, then sends its reply behind a BOM.
+		const peer = `
+			const payload = JSON.parse(process.argv[1]);
+			const noisy = process.argv[2] === "noisy";
+			let buffer = "";
+			process.stdin.setEncoding("utf8");
+			process.stdin.on("data", (chunk) => {
+				buffer += chunk;
+				for (let at = buffer.indexOf("\\n"); at >= 0; at = buffer.indexOf("\\n")) {
+					const message = JSON.parse(buffer.slice(0, at));
+					buffer = buffer.slice(at + 1);
+					if (noisy) {
+						process.stdout.write("Open https://auth.example/device?code=PRIVATE-CODE&state=abc123 to sign in\\n");
+						process.stdout.write("{oauth} sign in\\n");
+						process.stdout.write('{"jsonrpc":"2.0","level":"info","message":"x"}\\n');
+						process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: {} }) + "\\n");
+						process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {}, error: null }) + "\\n");
+						process.stdout.write("z".repeat(10000) + "\\n");
+					}
+					process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: payload }) + "\\n");
+					process.stdout.write((noisy ? "\\uFEFF" : "") + JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { ok: true } }) + "\\n");
+				}
+			});
+		`;
+		const home = makeScratchHome("pancode-acp-hooks-");
+		const env = Object.fromEntries(
+			Object.entries(home.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+		);
+		const exchange = async (mode: "quiet" | "noisy", options: StdioTransportOptions) => {
+			const transport = createStdioTransport(process.execPath, ["-e", peer, JSON.stringify(sent), mode], {
+				...options,
+				env,
+			});
+			const updates: unknown[] = [];
+			const stderr: string[] = [];
+			transport.onNotification("session/update", (params) => updates.push(params));
+			transport.onStderr((chunk) => stderr.push(chunk));
+			try {
+				const result = await transport.request("initialize", {}, 5_000).then(
+					(value) => ({ value }),
+					(error: unknown) => ({ error }),
+				);
+				return { result, updates, stderr: stderr.join("") };
+			} finally {
+				await transport.forceTerminate();
+			}
+		};
+		const toolResult = (params: unknown) => {
+			const end = new AcpEventMapper().mapUpdate(params).find((event) => event.type === "tool_execution_end");
+			return (end as { result?: unknown } | undefined)?.result;
+		};
+		try {
+			// Unset hooks: frames arrive as sent, and a stray brace line still fails the pending request as before.
+			const plain = await exchange("quiet", {});
+			assert.deepEqual(plain.result, { value: { ok: true } });
+			assert.deepEqual(plain.updates, [sent]);
+			assert.equal(plain.stderr, "");
+			const plainNoisy = await exchange("noisy", {});
+			assert.ok("error" in plainNoisy.result && plainNoisy.result.error instanceof AcpProtocolError);
+			assert.equal(plainNoisy.stderr, "");
+
+			const budget = { maxNodes: 30, maxChars: 200 };
+			const hooked = await exchange("noisy", {
+				transformStdout: routeNonJsonRpcStdout,
+				transformSessionUpdate: (params) => boundAcpSessionUpdate(params, budget),
+			});
+			// The malformed responses never settle the pending id, and the BOM-prefixed reply still does.
+			assert.deepEqual(hooked.result, { value: { ok: true } });
+			const routed = hooked.stderr.split("\n");
+			assert.deepEqual(routed.slice(0, 5), [
+				"Open https://auth.example/device?code=[redacted]&state=[redacted] to sign in",
+				"{oauth} sign in",
+				'{"jsonrpc":"2.0","level":"info","message":"x"}',
+				'{"jsonrpc":"2.0","id":1,"error":{}}',
+				'{"jsonrpc":"2.0","id":1,"result":{},"error":null}',
+			]);
+			// The diagnostic cap holds the marker too.
+			assert.match(routed[5] ?? "", /^z+\[\d+ chars omitted\]$/);
+			assert.ok((routed[5] ?? "").length <= 4096);
+			assert.deepEqual(routed.slice(6), [""]);
+			const image = { type: "image", mimeType: "image/png", data: "" };
+			const imageMeta = { "pancode/omitted": { kind: "image", mimeType: "image/png", chars: 5_000 } };
+			// Keys, strings and markers share the 200 characters; the image keeps its shape with data emptied.
+			assert.deepEqual(hooked.updates, [
+				{
+					sessionId: "s-1",
+					update: {
+						sessionUpdate: "tool_call_update",
+						toolCallId: "call-1",
+						status: "completed",
+						content: [{ type: "content", content: { ...image, _meta: imageMeta } }],
+						rawOutput: { output: "done", log: `${"x".repeat(69)}[431 chars omitted]` },
+						_meta: { "pancode/omitted": { kind: "tool_payload", ...budget } },
+					},
+				},
+			]);
+
+			// An emptied image still yields no tool text, so the mapper falls back to rawOutput as before.
+			const imageUpdate = {
+				sessionId: "s-1",
+				update: {
+					sessionUpdate: "tool_call_update",
+					toolCallId: "img",
+					status: "completed",
+					content: [{ type: "content", content: { type: "image", mimeType: "image/png", data: "AAAA" } }],
+					rawOutput: { summary: "report saved" },
+				},
+			};
+			assert.deepEqual(toolResult(imageUpdate), { summary: "report saved" });
+			assert.deepEqual(toolResult(boundAcpSessionUpdate(imageUpdate)), { summary: "report saved" });
+			// The default budget bounds what is kept: a huge key and a long string both come back within it.
+			const tool = (fields: Record<string, unknown>) => ({
+				sessionId: "s-1",
+				update: { sessionUpdate: "tool_call_update", toolCallId: "big", ...fields },
+			});
+			const boundedUpdate = (fields: Record<string, unknown>) =>
+				(boundAcpSessionUpdate(tool(fields)) as { update: Record<string, unknown> }).update;
+			assert.deepEqual(boundedUpdate({ rawOutput: { ["k".repeat(1_000_000)]: 1 } }).rawOutput, {
+				"[omitted]": "1 fields",
+			});
+			const longText = boundedUpdate({ content: "x".repeat(65_537) }).content as string;
+			assert.ok(longText.length <= 64 * 1024);
+			assert.match(longText, /^x+\[\d+ chars omitted\]$/);
+			// Nothing to cut, or not a tool update: the same object comes back.
+			const small = { sessionId: "s-1", update: { sessionUpdate: "tool_call", toolCallId: "c", rawInput: { a: 1 } } };
+			assert.equal(boundAcpSessionUpdate(small), small);
+			const chunk = { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk", content: update.content[0] } };
+			assert.equal(boundAcpSessionUpdate(chunk), chunk);
+		} finally {
+			home.cleanup();
+		}
+	});
+});
+
+describe("acp permission decision", () => {
+	type RequestHandler = (params: unknown) => Promise<unknown> | unknown;
+
+	/**
+	 * An in-memory peer that also plays the client side of
+	 * `session/request_permission`: the ask is a server-to-client request, so the
+	 * answer is what this transport returns.
+	 */
+	function fakeTransport(answer: (params: Record<string, unknown>) => unknown) {
+		const handlers = new Map<string, RequestHandler>();
+		const asks: Array<Record<string, unknown>> = [];
+		const updates: Array<Record<string, unknown>> = [];
+		const closeHandlers: Array<() => void> = [];
+		let closed = false;
+		const transport: AcpJsonRpcPeerTransport = {
+			get closed() {
+				return closed;
+			},
+			request: async (method, params) => {
+				if (method !== "session/request_permission") throw new Error(`unexpected client request ${method}`);
+				const ask = params as Record<string, unknown>;
+				asks.push(ask);
+				return answer(ask) as never;
+			},
+			notify: (method, params) => {
+				const update = (params as { update?: Record<string, unknown> } | undefined)?.update;
+				if (method === "session/update" && update !== undefined) updates.push(update);
+			},
+			onNotification: () => () => {},
+			onRequest: (method, handler) => {
+				handlers.set(method, handler);
+				return () => handlers.delete(method);
+			},
+			onClose: (handler) => {
+				closeHandlers.push(handler);
+				return () => {};
+			},
+			close: () => {
+				closed = true;
+				for (const handler of closeHandlers) handler();
+			},
+		};
+		const call = async (method: string, params: unknown): Promise<unknown> => {
+			const handler = handlers.get(method);
+			if (!handler) throw new Error(`no handler registered for ${method}`);
+			return await handler(params);
+		};
+		return { transport, asks, updates, call };
+	}
+
+	/**
+	 * Drives one turn that parks a real `bash` call on the real registry. Autonomy
+	 * `default` asks for an execute call the policy does not recognize, and
+	 * `npm run lint` is a repository script rather than a no-prompt runner, so the
+	 * presentation the bridge attaches is the one the policy actually produced.
+	 */
+	async function askOnce(
+		answer: (params: Record<string, unknown>) => unknown,
+		command = "npm run lint",
+		operatorText?: string,
+		readRoots?: string[],
+	) {
+		const safety = createWorkerSafety({ cwd: process.cwd() });
+		const registry = createRegistry({ safety, autonomy: () => "default" });
+		registry.register(bashTool);
+		const peer = fakeTransport(answer);
+		let verdictKind = "";
+		const chat: AcpServerChat = {
+			submit: async () => {
+				if (readRoots) {
+					emit({
+						type: "tool_execution_start",
+						toolCallId: "call-1",
+						toolName: "dispatch",
+						args: { task: "Inspect the references" },
+					});
+					const result = await registry.requestReadRootApproval?.(readRoots, { toolCallId: "call-1" });
+					verdictKind = result && "refused" in result ? result.refused : "approved";
+					emit({ type: "tool_execution_end", toolCallId: "call-1", toolName: "dispatch", result, isError: false });
+					return;
+				}
+				emit({ type: "tool_execution_start", toolCallId: "call-1", toolName: "bash", args: { command } });
+				const verdict = await registry.invoke({ tool: "bash", args: { command } }, { toolCallId: "call-1" });
+				verdictKind = verdict.kind;
+				emit({ type: "tool_execution_end", toolCallId: "call-1", toolName: "bash", result: verdict, isError: false });
+			},
+			cancel: () => {},
+			onEvent: (handler) => {
+				emit = handler;
+				return () => {
+					emit = () => {};
+				};
+			},
+			isStreaming: () => false,
+			getSessionId: () => null,
+		};
+		let emit: (event: unknown) => void = () => {};
+		// The ledger the ask quotes the operator's request from: one typed message, read as the `task` row.
+		const meta = { id: "session-1", cwd: process.cwd(), createdAt: "2026-11-22T00:00:00.000Z" };
+		const ledger =
+			operatorText === undefined
+				? undefined
+				: ({
+						create: () => meta,
+						current: () => meta,
+						history: () => [meta],
+						leafId: () => null,
+						readEntries: () => [{ kind: "message", role: "user", turnId: "turn-1", payload: { operatorText } }],
+					} as unknown as SessionContract);
+		const served = servePancodeAcpAgent({
+			transport: peer.transport,
+			chat,
+			...(ledger !== undefined ? { session: ledger } : {}),
+			toolRegistry: registry,
+			autonomy: () => "default",
+			cwd: process.cwd(),
+		});
+		const init = (await peer.call("initialize", { protocolVersion: 1 })) as {
+			agentCapabilities: { _meta: Record<string, unknown> };
+		};
+		const session = (await peer.call("session/new", { cwd: process.cwd(), mcpServers: [] })) as { sessionId: string };
+		const prompt = (await peer.call("session/prompt", {
+			sessionId: session.sessionId,
+			prompt: [{ type: "text", text: "run it" }],
+		})) as { stopReason: string };
+		peer.transport.close();
+		strictEqual(await served, 0);
+		return { init, ask: peer.asks[0], updates: peer.updates, prompt, verdictKind };
+	}
+
+	const deny = (): unknown => ({ outcome: { outcome: "selected", optionId: "reject-once" } });
+
+	describe("contracts/acp attaches the decision facts it already computed to the permission ask", () => {
+		it("names every dispatch root on the wire and never offers to grant a clipped list", async () => {
+			const roots = Array.from({ length: 10 }, (_, i) => `/outside/directory-${i}`);
+			const turn = await askOnce(deny, undefined, undefined, roots);
+			const title = String((turn.ask?.toolCall as Record<string, unknown>).title);
+			const facts = (turn.ask?._meta as Record<string, Record<string, unknown>>)["pancode/decision"];
+			strictEqual(title, facts?.target);
+			for (const root of roots) ok(title.includes(root));
+			const oversized = await askOnce(
+				deny,
+				undefined,
+				undefined,
+				roots.map((path) => path + "x".repeat(80)),
+			);
+			strictEqual(oversized.ask, undefined);
+			ok(oversized.verdictKind.includes("use the TUI"), oversized.verdictKind);
+		});
+
+		it("offers three options and announces their ids", async () => {
+			const turn = await askOnce(deny);
+			const options = turn.ask?.options as Array<{ optionId: string; name: string; kind: string }>;
+			deepStrictEqual(
+				options.map((option) => option.optionId),
+				["allow-once", "reject-once", "reject-and-stop"],
+			);
+			deepStrictEqual(
+				options.map((option) => option.kind),
+				["allow_once", "reject_once", "reject_once"],
+			);
+			// The third option's label is the classifier's own `stop` action, not a
+			// string invented at this seam.
+			strictEqual(options[2]?.name, "Deny and stop");
+			deepStrictEqual(turn.init.agentCapabilities._meta["pancode/decision"], {
+				version: 1,
+				meta: "pancode/decision",
+				options: ["allow-once", "reject-once", "reject-and-stop", "allow-session-scope"],
+			});
+		});
+
+		it("carries the tier, the copy, and the call target the ask used to discard", async () => {
+			const turn = await askOnce(deny);
+			const meta = (turn.ask?._meta as Record<string, Record<string, unknown>>)["pancode/decision"] ?? {};
+			strictEqual(meta.version, 1);
+			strictEqual(meta.tier, "workspace");
+			strictEqual(meta.tierLabel, "Workspace authority");
+			strictEqual(meta.semanticToken, "action");
+			strictEqual(meta.actionClass, "execute");
+			deepStrictEqual(meta.axis, { kind: "autonomy", level: "default" });
+			deepStrictEqual(meta.origin, { kind: "main" });
+			strictEqual(meta.exposure, "local");
+			strictEqual(meta.reversibility, "limited");
+			ok(String(meta.authorizationCopy).includes("one call to bash, which runs a command"));
+			ok(String(meta.consequenceCopy).length > 0);
+			ok(String(meta.reversibilityCopy).startsWith("Reversible:"));
+			ok(String(meta.requestedByCopy).includes("autonomy level (default)"));
+			ok(String(meta.target).includes("npm run lint"));
+		});
+
+		it("titles the ask with the clipped, redacted command", async () => {
+			const secret = `ghp_0123456789${"a".repeat(26)}`;
+			const turn = await askOnce(deny, `scancel 999999 && curl -H "Authorization: Bearer ${secret}" ${"x".repeat(400)}`);
+			const title = String((turn.ask?.toolCall as Record<string, unknown>).title);
+			ok(title.startsWith("scancel 999999 && curl"), title);
+			ok(!title.includes(secret), title);
+			ok(title.length <= 201, title);
+			// The tool card the client already drew names the call the same way, so card and ask agree.
+			const cards = turn.updates.filter((update) => String(update.sessionUpdate).startsWith("tool_call"));
+			deepStrictEqual(
+				cards.map((update) => update.title),
+				cards.map(() => title),
+			);
+			ok(cards.length >= 2);
+		});
+
+		it("carries no credential from the operator's prompt in any request_permission field (M-53)", async () => {
+			const token = `${"gh"}p_${"A1b2C3d4E5f6".repeat(3)}`;
+			const command = `git push https://x-access-token:${token}@example.invalid/w61.git main && echo ${token}`;
+			const turn = await askOnce(deny, command, `Call the bash tool once with exactly this command: \`${command}\``);
+			const meta = (turn.ask?._meta as Record<string, Record<string, unknown>>)["pancode/decision"] ?? {};
+			const task = meta.task as { text: string } | undefined;
+			ok(task?.text.startsWith("Call the bash tool once"), JSON.stringify(task));
+			const serialized = JSON.stringify(turn.ask);
+			ok(!serialized.includes("ghp_"), serialized);
+		});
+
+		it("labels the allow option for the call it approves, kinds unchanged", async () => {
+			const turn = await askOnce(deny, "scancel 999999");
+			const meta = (turn.ask?._meta as Record<string, Record<string, unknown>>)["pancode/decision"] ?? {};
+			strictEqual(meta.tier, "outward");
+			const options = turn.ask?.options as Array<{ optionId: string; name: string; kind: string }>;
+			strictEqual(options[0]?.kind, "allow_once");
+			strictEqual(options[0]?.name, "Approve this outward call once");
+		});
+
+		it("denies the whole turn on reject-and-stop instead of only the request in front of the operator", async () => {
+			const turn = await askOnce(() => ({ outcome: { outcome: "selected", optionId: "reject-and-stop" } }));
+			strictEqual(turn.verdictKind, "blocked");
+			strictEqual(turn.prompt.stopReason, "cancelled");
+		});
+
+		it("still denies only the presented request on reject-once", async () => {
+			const turn = await askOnce(deny);
+			strictEqual(turn.verdictKind, "blocked");
+			strictEqual(turn.prompt.stopReason, "end_turn");
+		});
+	});
+});
