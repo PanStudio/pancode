@@ -55,7 +55,7 @@ In the terminal, an unanswered approval card is denied after `safety.unattendedA
 /loop
 ```
 
-A bare `/loop` lists the jobs. A loop runs only while its conversation is idle and never replays missed runs. The `--command` form polls a program directly, with no shell.
+A bare `/loop` lists the jobs, and `/loop pause`, `/loop resume` or `/loop cancel` with a job id controls one. With only one loop running, `/loop cancel` alone ends it after its current run, and `--now` aborts that run too. A loop runs only while its conversation is idle and never replays missed runs. The `--command` form polls a program directly, with no shell.
 :::
 
 ::: result What you should see
@@ -110,7 +110,7 @@ The real frame carries more fields, such as usage, timings, and tool counts. `pa
 :::
 
 ::: limits Boundaries
-- A contained command starts without credential variables and cannot open secret files, so name tools that need them. PanCode may rerun with `unsandboxed: true`, which the judge reviews. At unconfined `yolo` under `safety.sandbox: required`, that retry is refused.
+- A contained command starts without credential variables and cannot open secret files, so name tools that need them. PanCode may rerun with `unsandboxed: true`, which the judge reviews. At unconfined `yolo` commands run unsandboxed whatever `safety.sandbox` says.
 - `yolo` does not carry over from `settings.yaml` to a headless run. It comes only from that run's own `--autonomy yolo`, and it exits 2 as root outside a detected container.
 :::
 

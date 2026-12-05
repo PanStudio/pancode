@@ -24,6 +24,8 @@ The same request in the temperature-calibration example, with the check's workin
 
 Read the resolved command and working directory in the tool activity. A recognized test runner runs without a card, and other commands may ask first. `verify` is subject to command admission: naming a check does not grant permission to run it, and a denied command is not a validation result.
 
+A check that cannot start is not a failed check. When the shell cannot find the check's program, or a Node script stops on a package the project declares but never installed, `verify` reports the check as unverified. Install the project's dependencies and run it again.
+
 When a command does ask, the terminal approval card names the tool and the exact command. Its **effect** row says in plain words what a recognized command changes, and warns when PanCode cannot classify the command at all.
 
 ::: capture tui-approval-effect

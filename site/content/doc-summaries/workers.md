@@ -41,6 +41,16 @@ For a script, `fleet run --output-format json` prints one result document. `flee
 
 A playbook combines workers into a workflow such as a review gate, competing solutions, or a council. The fleet runs it. Copy a built-in playbook with `pancode playbook new <name> --from sdlc`, check it with `pancode playbook validate <name>`, and inspect the approval preview before starting. Its steps work and commit in your checkout, so there is nothing to land afterwards. See [the playbook tutorial](/tutorials/run-a-playbook-and-land-it.html).
 
+When Panos starts a playbook with read roots, write roots or relevant paths, every step gets them. A playbook call that also names expected outputs or checks is refused rather than dropping them. A playbook whose steps run in worktrees can start while another plan is running.
+
+## Compete, score and share a budget
+
+Ask Panos for competing attempts when one try at a change is not enough. Each candidate works in its own scratch worktree, and a read-only judge picks the winner. Name a declared check that prints a number, the metric, and whether lower or higher is better: PanCode then measures every verified candidate itself and keeps the best score. An exact tie goes to the judge.
+
+Scoring runs in a clean sandboxed checkout that keeps your check files, test configuration and scripts, so a candidate cannot change the scorer. A candidate can be a team of up to four members, each in its own worktree. Candidates times members is at most eight, and a team larger than one needs a scoring check.
+
+A parallel batch or a competition can share one envelope: a deadline, a token allowance and a run count, with retries counted. An envelope with fewer runs than tasks is refused before anything starts. To drop kept branches or compete groups you no longer want, ask Panos to discard them. One Discard card asks you once. From the shell, `pancode fleet land <run id> --discard` previews dropping one kept run's branch and worktree, and adding `--yes` deletes them.
+
 ## Give workers MCP tools
 
 A recipe names exact `mcp_<id>__<tool>` capabilities, and admission refuses an untrusted or stale server. Grant one project server with `pancode mcp trust <id>`, then check it with `pancode mcp test <id>`, which launches only a trusted server. Add `--network` to `mcp trust` to allow it network inside the worker sandbox.

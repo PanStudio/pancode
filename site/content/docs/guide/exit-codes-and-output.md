@@ -20,7 +20,7 @@ Stdin is read only when you pass `-`. `pancode run -` takes the task from stdin,
 | Code | Meaning |
 | --- | --- |
 | `0` | The run finished. |
-| `1` | The task failed, including a run that changed nothing because its actions were refused. With `--fail-on-verify`, a failed check also exits 1, and with `--exit-code`, so does a run the agent declared unfinished. |
+| `1` | The task failed, including a run that changed nothing because its actions were refused. With `--fail-on-verify`, a failed check also exits 1, and with `--exit-code`, so does a run the agent declared unfinished, with cause `incomplete`. |
 | `2` | Nothing started: an unknown flag, connection or agent, an empty task, a session open in another process, or a refused admission or capability request. |
 | `3` | A worker was stopped by permission refusals, the safety judge kept blocking, or `--on-permission fail` met a request nobody could approve. |
 | `4` | A limit stopped the run: a spend ceiling, `--max-requests`, `--max-tool-calls`, or a `yolo` run's autonomous tool-call, time, or token cap. |

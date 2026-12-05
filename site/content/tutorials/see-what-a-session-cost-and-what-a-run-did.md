@@ -20,6 +20,8 @@ Costs are shown with their provenance: a measured figure, an estimate, and an un
 
 `/usage` covers session usage and supported subscription quotas. `/context` shows context use and the newest call's cache evidence. `/usage health` shows process health and route state.
 
+By default, PanCode refreshes a hosted provider's prompt cache while a turn waits on its own tools, such as an attached worker, so the cache does not expire mid-turn. Each refresh is itself a request to the provider. Set `chat.cacheKeepalive: false` to turn it off.
+
 ### Read it from the shell
 
 ```sh

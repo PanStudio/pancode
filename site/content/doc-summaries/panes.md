@@ -39,4 +39,4 @@ An installed extension can open its own pane below the conversation, in the `ext
 | `/panes show <run-or-agent>` | A live worker view |
 | `/panes peer <agent> [brief]` | An interactive coding-agent handoff |
 
-A session started inside tmux, Zellij, or screen stays in the plain terminal without panes. For editor and agent connections, see [interoperability](/docs/guide/interop.html).
+A session started inside tmux, Zellij, screen or your own Herdr stays in the plain terminal without panes. Inside your own Herdr it reports its state and session to that Herdr's pane. For editor and agent connections, see [interoperability](/docs/guide/interop.html).

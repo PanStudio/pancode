@@ -94,12 +94,12 @@ After 600 tool calls since you last spoke, set by `safety.limits.autonomousToolC
 
 Unconfined yolo is the skip-permissions mode for a container or another disposable environment: nothing asks, and commands run unsandboxed with your credentials. It takes effect only with `safety.yoloConfinement: unconfined` in your user settings and its own one-time acceptance. The footer shows which one is active.
 
-To keep unconfined yolo inside the sandbox, also set `safety.sandbox: required`. Commands then run contained, and a retry with `unsandboxed: true` is refused. An outward command such as `git push` or `gh pr create` leaves the sandbox only as one literal command on that tool's short option list, with no pipe, redirect, or substitution. `doctor` reports which rule applies.
+Unconfined yolo ignores `safety.sandbox`: its commands run unsandboxed even when that setting is `required`. The setting still governs `default`, contained yolo and dispatched workers, so stay on contained yolo when commands must stay in the sandbox. `doctor` and the welcome screen say which applies.
 
 ::: compare
 | | `default` | `yolo`, contained | `yolo`, unconfined |
 | --- | --- | --- | --- |
-| Shell commands | In the OS sandbox when a backend exists | As at `default` | Unsandboxed as you, unless `safety.sandbox: required` |
+| Shell commands | In the OS sandbox when a backend exists | As at `default` | Unsandboxed as you |
 | Would-be approvals | Judge first, then you | Judge first, then refused back to PanCode | None |
 | Your questions | Wait, then resolve after the timeout | Answered at once | Answered at once |
 | Workers | Own sandbox, asks go to the judge | Dispatched as at `default` | Own sandbox, run the yolo way in their scope |

@@ -25,7 +25,6 @@
     "author": "Anthony Kougkas",
     "source": "desktop-and-terminal.md",
     "cover": "gui-task",
-    "basis": "Product tour",
     "versionScope": "0.9.0",
     "guides": [
       "guide/gui.md",

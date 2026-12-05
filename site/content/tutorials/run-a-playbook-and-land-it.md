@@ -68,7 +68,7 @@ git show --stat HEAD~2 HEAD~1 HEAD
 
 The three `commit` steps commit the plan, the code, and the docs on the branch you have checked out, so there is nothing to merge or land afterwards. If you do not want the result, reset the branch to where it was before the run.
 
-`pancode fleet land` is for something else: the task branch a worker dispatched with its own worktree keeps when its change was not merged.
+`pancode fleet land` is for something else: the task branch a worker dispatched with its own worktree keeps when its change was not merged. `pancode fleet land <run id> --discard` previews dropping such a branch and its worktree, and `--yes` deletes them.
 :::
 
 ::: capture cli-playbook-graph
@@ -77,6 +77,10 @@ The three `commit` steps commit the plan, the code, and the docs on the branch y
 ::: result What you should see
 A summary with each loop's terminal reason and any steps that need your decision, and three new commits on your branch. A finished run shows the playbook ran and its checks passed. It does not show the change is right, so read the diff.
 :::
+
+## Start it from the conversation
+
+You can also ask Panos to run a playbook in a session. Name the folders it may read and change, and every step gets the same read roots, write roots and relevant paths. A request that also sets expected outputs or checks for the whole playbook is refused rather than silently dropping them. A resumed playbook keeps the scope it started with.
 
 ## Make it yours
 
@@ -88,7 +92,7 @@ This copies the built-in playbook to `.pancode/playbooks/parser-fix.md`, where y
 
 ::: limits Boundaries
 - Under `fleet run` nobody is attached, so a worker's ordinary ask is denied, not judged.
-- One lock per Git checkout keeps two fleets out of the same workspace.
+- One lock per Git checkout keeps two fleets out of the same workspace. A playbook whose steps run in their own worktrees can start beside a running plan.
 - `pancode telemetry verify --run <run-id>` checks the record of a run. The journals are hash-chained and unsigned, so they show consistency, not who wrote them.
 :::
 

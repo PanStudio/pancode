@@ -25,6 +25,15 @@
 		"summary": "connect-model.md"
 	},
 	{
+		"path": "guide/show-me-around.md",
+		"source": "docs/guide/show-me-around.md",
+		"title": "Show me around",
+		"group": "Start",
+		"excerpt": "Ask PanCode to walk you through itself, one stop at a time.",
+		"description": "Ask PanCode to show you around in your own words: it checks its live settings, asks what you want, and shows one stop at a time.",
+		"summary": "show-me-around.md"
+	},
+	{
 		"path": "guide/commands-and-modes.md",
 		"source": "docs/guide/commands-and-modes.md",
 		"title": "Commands and shortcuts",
