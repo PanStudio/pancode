@@ -158,7 +158,7 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"chat.modelPicker.recentLimit": "How many recently used models /model remembers.",
 	"chat.modelPicker.favorites": "Connections and models pinned in the model picker.",
 	"safety.limits.sessionCostUsd":
-		"Limit spending for this session on models that charge by usage. It does not limit subscription models.",
+		"Limit spending for this session on models that charge by usage. A project can lower your limit, not raise it. Subscription models are not capped.",
 	"chat.maxOutputTokens":
 		"Limit how long one answer can be. Choose Model limit to let each model use its full answer length.",
 	"context.toolResultMaxBytes": "Maximum bytes returned from one tool result before the full text spills to scratch.",

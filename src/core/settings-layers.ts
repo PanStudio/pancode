@@ -1642,6 +1642,11 @@ export function updateProjectLocalSettings(
 		}
 		const userIssues: SettingsLayerIssue[] = [];
 		const user = readRawLayer("user", settingsPath(), userIssues);
+		// A limit the reader would discard must not be written and trusted before the save reports failure.
+		const limitIssues: SettingsLayerIssue[] = [];
+		stripProjectLimits(saved as Record<string, unknown>, "project.local", limitIssues, user.blob);
+		if (limitIssues[0])
+			throw new Error(`${limitIssues[0].path}: a project can only tighten a limit from your user settings.`);
 		const stackIssues: SettingsLayerIssue[] = [];
 		const prepared = prepareProjectLayers(cwd, stackIssues, user.blob);
 		if (stackIssues.length > 0) throw new Error(`project settings cannot be saved: ${stackIssues[0]?.message}`);
