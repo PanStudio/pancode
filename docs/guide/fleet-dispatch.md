@@ -532,6 +532,23 @@ workstation ([Panes and the Files Pane](panes-and-files.md)):
 - Ending a hosted session intentionally (`/quit` or `SIGTERM`) stops PanCode and
   its running command, then tears down the host.
 
+#### Leave work on a host while the laptop sleeps
+
+When PanCode stays on the laptop, backgrounded work on a host survives the
+laptop sleeping:
+
+1. Set up the host from the project root (`pancode fleet hosts setup <id>
+   --host <address>`, then `--yes`).
+2. Run bare `pancode` in a plain terminal so it opens its own pane host, and
+   ask Panos to launch the work on that host in the background.
+3. Detach from the pane host ([Files and terminal panes](panes-and-files.md#a-second-terminal-in-the-same-folder-gets-its-own-panes))
+   and close the lid. Closing the window without detaching ends the session.
+4. Back at the laptop, run `pancode` in the same folder to rejoin the session.
+   PanCode reconnects to the host, and Panos collects the finished run and
+   offers to land it.
+5. Run `pancode fleet hosts setup --all --yes` before the next dispatch, so
+   each host checkout fast-forwards to the commit you landed.
+
 #### Synced folders and workstation readiness
 
 - **Keep PanCode state out of file-sync tools.** Never sync PanCode's state,

@@ -244,6 +244,24 @@
     ]
   },
   {
+    "slug": "run-work-overnight-on-a-remote-host",
+    "title": "Run work overnight on a remote host",
+    "description": "Send long work to a host, detach PanCode and close the laptop, then rejoin the session in the morning and land what the host finished.",
+    "category": "Workers and fleets",
+    "time": "6 min",
+    "author": "Anthony Kougkas",
+    "source": "run-work-overnight-on-a-remote-host.md",
+    "basis": "Recorded session",
+    "versionScope": "0.9.8",
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/fleet-dispatch.md",
+      "guide/panes-and-files.md"
+    ]
+  },
+  {
     "slug": "write-an-extension-with-declared-capabilities",
     "title": "Write an extension with declared capabilities",
     "description": "Build a small extension in its own process. Test its declared capabilities before approving and installing it in PanCode.",
