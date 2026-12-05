@@ -7,6 +7,7 @@ import {
 	type Rgb,
 	TERMINAL_PALETTE,
 	type ThemeBackground,
+	xtermRgb,
 } from "../../core/theme-token-hex.js";
 
 /**
@@ -92,10 +93,10 @@ function worstContrast(color: Rgb, surfaces: readonly Rgb[]): number {
 	return Math.min(...surfaces.map((surface) => contrastRatio(color, surface)));
 }
 
-/** The smallest mix toward white or black that reaches `level` on every surface, or the best end when none does. */
-function liftToContrast(color: Rgb, surfaces: readonly Rgb[], level: number): Rgb {
+/** Mix only as far as needed. Tints retreat toward the background; foregrounds choose the stronger ink. */
+function mixForContrast(color: Rgb, surfaces: readonly Rgb[], level: number, toward?: Rgb): Rgb {
 	if (worstContrast(color, surfaces) >= level) return color;
-	const end = worstContrast(WHITE, surfaces) >= worstContrast(BLACK, surfaces) ? WHITE : BLACK;
+	const end = toward ?? (worstContrast(WHITE, surfaces) >= worstContrast(BLACK, surfaces) ? WHITE : BLACK);
 	if (worstContrast(end, surfaces) < level) return end;
 	let low = 0;
 	let high = 1;
@@ -107,16 +108,6 @@ function liftToContrast(color: Rgb, surfaces: readonly Rgb[], level: number): Rg
 	return mix(color, end, high);
 }
 
-const CUBE = [0, 95, 135, 175, 215, 255] as const;
-/** The fixed xterm color at an index in 16-255. */
-function xtermRgb(index: number): Rgb {
-	if (index >= 232) {
-		const value = 8 + (index - 232) * 10;
-		return [value, value, value];
-	}
-	const cube = index - 16;
-	return [CUBE[Math.floor(cube / 36)] ?? 0, CUBE[Math.floor(cube / 6) % 6] ?? 0, CUBE[cube % 6] ?? 0];
-}
 const XTERM = Array.from({ length: 240 }, (_, offset) => ({ index: offset + 16, rgb: xtermRgb(offset + 16) }));
 
 function distance(a: Rgb, b: Rgb): number {
@@ -158,20 +149,26 @@ export function adaptPalette<Color extends ProjectedColor>(
 	fixed: ReadonlySet<PaletteColor> = new Set(),
 ): Record<PaletteColor, ProjectedColor> {
 	const adapted = { ...base } as Record<PaletteColor, ProjectedColor>;
+	// The stronger ink on the actual ground always clears 4.5:1. Keep that same ink viable
+	// on every owned tint, including its independently quantized indexed color.
+	const readingInk = [contrastRatio(WHITE, background) >= contrastRatio(BLACK, background) ? WHITE : BLACK];
 	for (const [color, tint] of Object.entries(SURFACE_TINT) as [
 		keyof typeof SURFACE_TINT,
 		(typeof SURFACE_TINT)[keyof typeof SURFACE_TINT],
 	][]) {
 		if (fixed.has(color)) continue;
-		const rgb = mix(background, base[tint.tint].rgb, tint[scheme]);
-		adapted[color] = { rgb, xterm: xtermForContrast(rgb, [], 0) };
+		const target = mix(background, base[tint.tint].rgb, tint[scheme]);
+		adapted[color] = {
+			rgb: mixForContrast(target, readingInk, CONTRAST_TEXT, background),
+			xterm: xtermForContrast(target, readingInk, CONTRAST_TEXT),
+		};
 	}
 	for (const color of Object.keys(TERMINAL_PALETTE) as PaletteColor[]) {
 		const rule = RULES.get(color);
 		if (rule === undefined || fixed.has(color)) continue;
 		const painted = (read: (surface: ProjectedColor) => Rgb): Rgb[] =>
 			rule.surfaces.map((surface) => (surface === "application" ? background : read(adapted[surface])));
-		const rgb = liftToContrast(
+		const rgb = mixForContrast(
 			base[color].rgb,
 			painted((surface) => surface.rgb),
 			rule.level,
