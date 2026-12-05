@@ -47,7 +47,7 @@
 - Ask `Show me around PanCode` and Panos follows the shipped show-me-around guide. The first-boot welcome suggests it, and the desktop app's starter prompt and Home card offer it.
 - The first post-turn tip says tips retire as you learn, and no longer points at Compact.
 
-### Copilot, prompt cache and compaction
+### Providers, prompt cache and compaction
 
 - `chat.cacheKeepalive` is on by default. Copilot (`copilot-sdk`) routes send no keepalive refreshes.
 - A keepalive refresh checks the session cost ceiling at the refresh's cold price.
@@ -62,6 +62,7 @@
 - The local date reaches the model as a per-turn clock note instead of in the system prompt, so the prompt is not recompiled at midnight.
 - The Claude Code and Claude SDK runtimes list `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` beside the `sonnet`, `opus` and `haiku` aliases.
 - Full-window model notes also apply to `claude-opus-5-5`.
+- A packaged profile for `qwen4-35b-a3b` sends the thinking level as `reasoning_effort` `off`, `low`, `high` or `xhigh`, which that model's chat template accepts. `medium` runs as `high` and `max` as `xhigh`.
 
 ### Headless runs and checks
 
