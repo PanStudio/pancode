@@ -206,7 +206,8 @@ Submit from the command the agent runs rather than from a wrapper script. See
 
 An approval card nobody answers within `safety.unattendedAfterMs` (300000
 milliseconds, five minutes, by default) is denied, and the turn continues. An unanswered question
-takes its recommended option, unless that option leaves the workspace. `0`
+closes with no option chosen; an outward question, or one whose recommended
+option leaves the workspace, is answered that the step is not approved. `0`
 waits forever, except that a question at `yolo` waits 300 seconds at most.
 Once a question lapses with no key pressed since, later questions wait at most
 30 seconds. A question only you may answer never times out.
