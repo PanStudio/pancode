@@ -15,8 +15,11 @@
 	.hero-topline {
 		margin: 0 0 var(--space-6);
 	}
+	/* The hero headline stops short of the full display size so the sentence and the install
+	   command stay on the first screen beside the proof. */
 	.hero-copy h1 {
 		font: var(--type-display);
+		font-size: clamp(2.75rem, 5vw, 4.5rem);
 		letter-spacing: var(--tracking-display);
 		margin: 0;
 	}

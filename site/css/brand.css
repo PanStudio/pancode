@@ -161,7 +161,7 @@
 	--tracking-code: 0;
 	--type-term: 400 clamp(0.8125rem, 0.75rem + 0.25vw, 0.875rem) / 1.6 var(--font-mono);
 	--tracking-term: 0;
-	--type-stat: 700 clamp(2rem, 1.5rem + 2vw, 3rem) / 1 var(--font-display);
+	--type-stat: 700 clamp(1.75rem, 1.25rem + 1.5vw, 2.5rem) / 1 var(--font-display);
 	--tracking-stat: -0.035em;
 	--page: 1248px;
 	--measure: 65ch;

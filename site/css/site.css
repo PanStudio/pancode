@@ -516,7 +516,13 @@
 			font: var(--type-caption);
 		}
 		.consent p {
-			flex: 1 1 100%;
+			flex: 1 1 18rem;
+		}
+	}
+	/* A phone stacks the words over the two buttons. */
+	@media (max-width: 599px) {
+		.consent p {
+			flex-basis: 100%;
 		}
 		body:has(> .consent:not([hidden])) {
 			padding-block-end: calc(var(--space-9) + var(--space-4));

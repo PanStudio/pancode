@@ -381,6 +381,7 @@
 		letter-spacing: var(--tracking-stat);
 		font-variant-numeric: tabular-nums;
 		color: var(--ink);
+		overflow-wrap: anywhere;
 	}
 	.stat-label {
 		color: var(--ink-soft);
@@ -577,6 +578,11 @@
 	}
 	.finale .actions {
 		justify-content: center;
+	}
+	/* Commands and their labels read from the start edge even in a centred closing. */
+	.finale > :is(.installer, .install-grid, .install-then) {
+		justify-self: stretch;
+		text-align: start;
 	}
 
 	@media (max-width: 1023px) {
