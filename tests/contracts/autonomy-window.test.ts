@@ -562,7 +562,7 @@ function footerAt(status: AutonomyStatus, width: number, tier: "compact" | "stan
 	const state = footerState();
 	state.outputStyle = tier === "deck" ? "standard" : tier;
 	state.session.connectionId = "copilot";
-	state.session.modelId = "gpt-6-luna";
+	state.session.modelId = "claude-sonnet-4.6";
 	state.session.autonomy = "yolo";
 	state.session.yoloConfinement = "contained";
 	state.session.autonomyWindow = status;
@@ -596,7 +596,10 @@ test("the deck names YOLO confinement; the footer only escalates ending and paus
 	for (const width of [60, 74, 80, 86, 96, 104, 160]) {
 		const deck = footerAt({ ...status, osSandbox: false }, width, "deck").split("\n");
 		match(deck.join("\n"), /YOLO · no sandbox/u, `${width} columns`);
-		ok(deck.every((row) => visibleWidth(row) <= width));
+		strictEqual(deck[1], footerAt(status, width, "deck").split("\n")[1], "disclosure never competes with the model row");
+		if (width === 74 || width === 80) match(deck[1] ?? "", /claude-sonnet-4\.6/u);
+		if (width === 96) match(deck[1] ?? "", /4\.6 · copilot/u);
+		ok(deck.every((row) => visibleWidth(row) === width));
 	}
 	const paused = footerAt(
 		{ ...status, halted: { kind: "calls", limit: 600, detail: "600-call cap", usage: status.usage } },
