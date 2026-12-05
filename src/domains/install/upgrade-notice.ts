@@ -22,11 +22,13 @@ const KEYBOARD_FACING_CHANGES: Readonly<Record<string, string>> = Object.freeze(
  * text, and "changed" is what makes this a sticky, dismissable notice rather
  * than one that fades in twelve seconds while the operator is still reading.
  */
-export function describeUpgradeNotice(transition: UpgradeTransition): string {
+export function describeUpgradeNotice(transition: UpgradeTransition, settingsNote: string | null = null): string {
 	const changes = KEYBOARD_FACING_CHANGES[transition.to];
 	const head = `pancode: upgraded ${transition.from} → ${transition.to}.`;
 	const tail = `Full notes: CHANGELOG.md, section ${transition.to}.`;
-	return changes === undefined
-		? `${head} What changed is in CHANGELOG.md, section ${transition.to}.`
-		: `${head} What changed at the keyboard: ${changes} ${tail}`;
+	const line =
+		changes === undefined
+			? `${head} What changed is in CHANGELOG.md, section ${transition.to}.`
+			: `${head} What changed at the keyboard: ${changes} ${tail}`;
+	return settingsNote === null ? line : `${line} ${settingsNote}`;
 }

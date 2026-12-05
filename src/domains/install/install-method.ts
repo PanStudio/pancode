@@ -47,6 +47,8 @@ export interface InstallerRecord {
 	pinnedAt?: string;
 	installedAt?: string;
 	autoUpdate?: boolean;
+	/** The version a rollback left; background updates skip it and install the next release. */
+	skipVersion?: string;
 	manager?: string;
 	pathAdded?: boolean;
 	pathEntry?: string;
@@ -121,6 +123,7 @@ export function readInstallerRecord(installRoot: string): InstallerRecord | null
 		pinnedAt: text("pinnedAt"),
 		installedAt: text("installedAt"),
 		autoUpdate: record.autoUpdate === true,
+		skipVersion: text("skipVersion"),
 		manager: text("manager"),
 		pathAdded: record.pathAdded === true,
 		pathEntry: text("pathEntry"),

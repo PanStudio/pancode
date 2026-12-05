@@ -5,9 +5,11 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { isDevVersion } from "../../core/build-info.js";
+import { readSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
-import { PACKAGE_NAME } from "../../core/package-root.js";
+import { PACKAGE_NAME, readPancodeVersion } from "../../core/package-root.js";
 import { processAlive, processBirthToken } from "../../core/process-identity.js";
 import type { ReleaseSource } from "../../core/release-version.js";
 import {
@@ -17,6 +19,7 @@ import {
 	releaseChannelTags,
 } from "../../core/release-version.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
+import { resolvePancodeDirs } from "../../core/xdg.js";
 import {
 	DEFERRED_RUN_MS,
 	DEFERRED_WAIT_MS,
@@ -26,7 +29,12 @@ import {
 	spawnDeferredUpdate,
 } from "./deferred-update.js";
 import type { Installation } from "./install-method.js";
-import { installationCommand, installerPackageRoot, readInstallerRecord } from "./install-method.js";
+import {
+	inspectInstallation,
+	installationCommand,
+	installerPackageRoot,
+	readInstallerRecord,
+} from "./install-method.js";
 import { NATIVE_UPDATE_TIMEOUT_MS, nativeAutoUpdatePolicy, runNativeBackgroundUpdate } from "./native-update.js";
 
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60_000;
@@ -263,10 +271,14 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					log: result.log,
 				};
 				const { deferredWait: _wait, ...settled } = rest;
+				// A native run that found install.sh's lock held (exit 75) is no verdict: the lease goes and a later probe retries.
+				const interrupted = installation.installer !== undefined && result.exitCode === 75;
 				await writeCache(
 					result.deferred
 						? { ...rest, deferredWait: { at: result.at, to: result.to, detail: result.detail } }
-						: { ...settled, lastUpdate },
+						: interrupted
+							? rest
+							: { ...settled, lastUpdate },
 					signal,
 				);
 				await rm(resultPath, { force: true });
@@ -276,8 +288,8 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 	}
 	async function probe(signal: AbortSignal): Promise<UpdateNotice | null> {
 		signal.throwIfAborted();
+		await mergeDeferredResult(signal).catch(() => {});
 		if (!installation.installer) {
-			await mergeDeferredResult(signal).catch(() => {});
 			const last = (await readCache()).lastUpdate;
 			if (last?.manager && last.ok && !last.announced && compareReleaseVersions(last.to, runningVersion) === 0)
 				return {
@@ -423,10 +435,9 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 				defer: !leaseLive(cache),
 			};
 		}
-		if (!installPolicy()?.enabled) {
-			const channelFlag = channel && channel !== "latest" ? ` --channel=${channel}` : "";
-			return { kind: "available", key, text: `v${available} available · pancode upgrade${channelFlag} to install` };
-		}
+		// Background installs off (or this version rolled back from) means ask: /upgrade shows its plan and asks first.
+		if (!installPolicy()?.enabled || native?.skipVersion === available)
+			return { kind: "available", key, text: `v${available} available · /upgrade to review and install` };
 		const installing = {
 			kind: "available" as const,
 			key,
@@ -439,10 +450,10 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 				return {
 					kind: "failed",
 					key: `failed:${runningVersion}:${available}:${last.at}`,
-					text: `v${available} available · background update failed: ${last.detail}; run pancode upgrade`,
+					text: `v${available} available · background update failed: ${last.detail}; PanCode retries tomorrow`,
 				};
-			// Installed today and then rolled back or replaced: leave it to the operator.
-			return { kind: "available", key, text: `v${available} available · pancode upgrade to install` };
+			// Installed today and then replaced: leave it to the operator.
+			return { kind: "available", key, text: `v${available} available · /upgrade to review and install` };
 		}
 		return { ...installing, install: true };
 	}
@@ -463,7 +474,8 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					typeof cache.available !== "string" ||
 					compareReleaseVersions(cache.available, runningVersion) !== 1 ||
 					leaseLive(cache) ||
-					settledToday(cache, cache.available)
+					settledToday(cache, cache.available) ||
+					(installation.installer && readInstallerRecord(installation.installer.root)?.skipVersion === cache.available)
 				)
 					return null;
 				await writeCache(
@@ -486,11 +498,14 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 			version,
 			signal,
 			options.autoUpdate?.() ?? true,
+			{ resultPath, from: runningVersion },
 		);
+		const { pid } = result;
 		// Our own shutdown killed the run, or install.sh found its lock held
 		// (exit 75: another run in progress or a recent crash). Neither is a
 		// failure of the update: no record is written, the lease is released,
-		// and a later probe retries.
+		// and a later probe retries. A detached run hands the lease to its wrapper,
+		// whose result file the next probe merges.
 		const interrupted = signal.aborted || result.exitCode === 75;
 		await withStateFileLock(
 			cachePath,
@@ -505,6 +520,11 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					...rest
 				} = cache;
 				if (cache.updatePid !== process.pid || cache.updateHost !== hostname()) return;
+				if (pid !== undefined) {
+					const birth = processBirthToken(pid);
+					await writeCache({ ...cache, updatePid: pid, ...(birth ? { updateBirth: birth } : {}) });
+					return;
+				}
 				const lastUpdate: LastBackgroundUpdate = {
 					at: now(),
 					from: runningVersion,
@@ -622,4 +642,26 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 		);
 	}
 	return { probe, claim, maybeInstall, spawnDeferred, updatePending };
+}
+
+/**
+ * The GUI server has no footer, so it only probes and installs: a minute after start, then daily. Only a
+ * native install with background updates on is installed; every failure stays silent and the next tick retries.
+ */
+export function startDailyUpdates(): void {
+	if (process.env.PANCODE_UPDATE_CHECK === "0" || process.env.NO_UPDATE_NOTIFIER || process.env.CI) return;
+	const run = async (): Promise<void> => {
+		const check = createUpdateCheck({
+			installation: inspectInstallation(),
+			runningVersion: readPancodeVersion(),
+			cacheDir: resolvePancodeDirs().cache,
+			processStartedAt: Date.now() - performance.now(),
+			autoUpdate: () => readSettings().interface.autoUpdate,
+		});
+		const signal = new AbortController().signal;
+		if ((await check.probe(signal))?.install) await check.maybeInstall(signal);
+	};
+	const tick = (): void => void run().catch(() => undefined);
+	setTimeout(tick, 60_000).unref();
+	setInterval(tick, UPDATE_CHECK_INTERVAL_MS).unref();
 }

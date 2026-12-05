@@ -6,7 +6,7 @@ import type { LoadResult } from "../../core/domain-loader.js";
 import { captureAdmits } from "../../core/telemetry/capture.js";
 import { registerResearchTraceSink } from "../../core/telemetry/research-trace.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { describeUpgradeNotice, takeUpgradeNotice } from "../../domains/install/index.js";
+import { describeUpgradeNotice, takeSettingsRepairNote, takeUpgradeNotice } from "../../domains/install/index.js";
 import type { MiddlewareDomain } from "../../domains/middleware/extension.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import { type FlowRestrictionSet, resolveModelDestination } from "../../domains/safety/index.js";
@@ -112,7 +112,7 @@ export async function startBootSession(input: BootSessionInput) {
 	// the keyboard to tell, and the record is left unclaimed for the boot that does.
 	const upgrade = interactive ? takeUpgradeNotice() : null;
 	if (upgrade !== null) {
-		initialNotices.push(describeUpgradeNotice(upgrade));
+		initialNotices.push(describeUpgradeNotice(upgrade, takeSettingsRepairNote()));
 		// No network: the packaged changelog says whether this upgrade fixes something the operator reported (R-14).
 		const { takeFixedReportNotices } = await import("../../domains/report/index.js");
 		initialNotices.push(...takeFixedReportNotices(pancodeStateDir(), upgrade));

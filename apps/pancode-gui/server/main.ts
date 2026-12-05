@@ -21,6 +21,7 @@ import {
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	runningBuildId,
+	startDailyUpdates,
 } from "./pancode/http-shims.js";
 import { autoOpenBrowser, focusAppWindow, isSshSession, openApp } from "./process-policy.js";
 import { relaunchWindow } from "./relaunch-model.js";
@@ -203,7 +204,11 @@ export async function main(args = process.argv.slice(2)) {
 			}
 		: process.env;
 	const settings = { fixture: values.fixture, installDelayMs: 900 };
-	if (!scratch) registerRunningBuild("gui");
+	if (!scratch) {
+		registerRunningBuild("gui");
+		// The GUI has no footer: a native install updates itself in the background, as a terminal session does.
+		startDailyUpdates();
+	}
 	const compiledDirectory = bundled ? new URL("./", import.meta.url) : undefined;
 	const reads = new WorkerHost("reads", settings, env, compiledDirectory),
 		ops = new WorkerHost("ops", settings, env, compiledDirectory);

@@ -386,7 +386,7 @@ interface InterfaceSettings {
 	desktopNotifications: boolean;
 	/**
 	 * Background install of a newer release for a native-installer install
-	 * (#436). Off keeps the update notice and leaves the install to the operator.
+	 * (#436). Off asks instead: the notice offers /upgrade.
 	 */
 	autoUpdate: boolean;
 	/**

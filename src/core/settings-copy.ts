@@ -676,7 +676,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"interface.autoUpdate": [
 		"Background updates",
-		"A native install fetches and activates a newer release in the background; running sessions keep their version until restart, and upgrade --rollback undoes it. Off keeps the update notice and leaves the install to pancode upgrade. Package-manager installs only ever show their upgrade command.",
+		"A native install fetches and activates a newer release in the background; running sessions keep their version until restart, and upgrade --rollback undoes it. Off asks instead: the notice offers /upgrade, which shows its plan before installing. Package-manager installs only ever show their upgrade command.",
 	],
 	"integrations.externalAgents.entries": [
 		"Custom agent definitions",
