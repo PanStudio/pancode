@@ -13,7 +13,7 @@ MANIFEST = SITE / "image-variants.json"
 SOCIAL_MANIFEST = SITE / "social-images.json"
 # Link previews use real product captures: every article cover, plus the overview
 # capture as the default for pages without one.
-SOCIAL_DEFAULT = "gui-task"
+SOCIAL_DEFAULT = "tui-configure-source"
 SOCIAL_SIZE = (1200, 630)
 ICON_SIZES = [180, 192, 512]
 INPUTS = {
@@ -47,6 +47,9 @@ INPUTS = {
     "assets/guides/cli-telemetry-session.webp": [640, 1024, 1600],
     "assets/guides/cli-extension-validate.webp": [640, 1024, 1600],
     "assets/guides/cli-store-stat.webp": [640, 1024, 1600],
+    "assets/guides/cast-route-switch.webp": [640, 1024],
+    "assets/guides/tui-worker-list-home.webp": [640, 960],
+    "assets/guides/tui-context-home.webp": [640, 960],
     "assets/gui-task.webp": [640, 960, 1280],
     "assets/guides/gui-home.webp": [640, 1024, 1600],
     "assets/guides/gui-approval.webp": [640, 1024, 1600],
