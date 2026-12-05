@@ -1,8 +1,4 @@
-When PanCode itself misbehaves, `/report` in a session and `pancode report` in a shell draft a bug report, a feature request or a question for its maintainers. You read the exact text before anything leaves your machine, with your paths, names and keys masked, and PanCode never sends a report on its own. This tutorial previews a report and never sends one.
-
-::: note Version scope
-The output below is from PanCode run with `--dry-run` against a fresh PanCode home and a small Git repository that had one finished session. Nothing was sent or saved.
-:::
+Use `/report` or `pancode report` to draft a bug report, feature request or question. Read the redacted text before choosing whether to share it. A dry run sends nothing.
 
 ::: needs
 - PanCode installed.

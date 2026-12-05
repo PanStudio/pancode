@@ -1,6 +1,6 @@
 ## Delegate a focused task
 
-A worker handles a bounded task while PanCode keeps the main conversation. Start with an explicit goal, files it may change, and the checks it should report.
+A worker can inspect tests while you continue the conversation. Give it a goal, the files it may change and the checks it should return.
 
 ```sh
 pancode agents

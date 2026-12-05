@@ -4,7 +4,7 @@ Install and write extensions that declare what they may do.
 
 ## Plugin or extension
 
-A plugin carries content such as skills, prompts, and playbooks. An extension is code that runs in its own process, declares everything it may do, and loads only after you approve those capabilities.
+Use a plugin for content such as skills and playbooks. Choose an extension for code that runs in a separate process. Review its declared capabilities before approving it.
 
 ## Manage extensions
 

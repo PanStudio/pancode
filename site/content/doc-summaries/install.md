@@ -1,6 +1,6 @@
 ## Install
 
-You need a model with tool calling. Linux, macOS and WSL are the primary platforms; native Windows is best effort. Every command below installs the latest release. Choose the tab for your system.
+Choose your terminal below and install the latest release. On Windows, use WSL2 for command sandboxing. Connect a tool-calling model when you first open a project.
 
 ::: tabs Install method
 ### macOS, Linux and WSL
@@ -9,9 +9,9 @@ You need a model with tool calling. Linux, macOS and WSL are the primary platfor
 curl -fsSL https://pancode.dev/install.sh | sh
 ```
 
-The installer needs no root, including on x64 HPC login nodes with glibc 2.17 or newer. It downloads one bundle for your platform, about 85 MB, that holds PanCode, the Node.js it runs on and every dependency, and checks the bundle's SHA-256 against the checksums published with the release before unpacking it. It installs under `~/.local/share/pancode-install` on Linux or `~/Library/Application Support/pancode/install` on macOS, and writes the launcher `~/.local/bin/pancode`.
+The installer verifies the release bundle's SHA-256 before unpacking it. It includes Node.js, needs no root and writes the launcher to `~/.local/bin/pancode`. Versions live under `~/.local/share/pancode-install` on Linux or `~/Library/Application Support/pancode/install` on macOS.
 
-On Linux, an install run from a terminal ends by offering the desktop app, which starts at login and appears in your app menu. The optional Claude Agent SDK, about 224 MB, is skipped; PanCode offers to fetch it the first time you need it.
+Linux offers an optional desktop app at the end. The Claude Agent SDK downloads only when you choose to install it.
 
 Pass options after `sh -s --`. For example, `--modify-path` adds the launcher directory to your shell profile, `--gui` sets up the desktop app without asking, and `--include-claude-sdk` installs the SDK now:
 
@@ -19,13 +19,13 @@ Pass options after `sh -s --`. For example, `--modify-path` adds the launcher di
 curl -fsSL https://pancode.dev/install.sh | sh -s -- --modify-path
 ```
 
-On a cluster, read [Install on a cluster](/docs/guide/hpc-clusters.html).
+On an x64 login node with glibc 2.17 or newer, see [Install on a cluster](/docs/guide/hpc-clusters.html).
 
-Commands PanCode runs are sandboxed with bubblewrap on Linux and WSL. On macOS they run under `sandbox-exec`, whose profile has not yet been verified on a real Mac. See [Sandbox and safety](/docs/guide/sandbox-and-safety.html).
+Linux and WSL2 use bubblewrap when available. The macOS `sandbox-exec` profile has not been verified on a real Mac. Check your machine with [Sandbox and safety](/docs/guide/sandbox-and-safety.html).
 
 ### PowerShell
 
-Native Windows is best effort, so use the current stable release. Release checks only start the package on Windows, Windows has no command sandbox, and WSL with the macOS, Linux and WSL command is the better-tested route. The install needs no administrator rights, downloads a bundle that carries its own Node.js, and adds the launcher to your user `PATH`.
+Native Windows runs without a command sandbox; WSL2 is the better-tested route. The native installer includes Node.js and adds the launcher to your user `PATH` without administrator rights. Release checks cover package startup on Windows.
 
 ```powershell
 irm https://pancode.dev/install.ps1 | iex
@@ -84,19 +84,11 @@ pancode configure
 pancode
 ```
 
-On first launch, **Guided setup** asks what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team. It sends the model one short test request and saves when the model answers. PanCode has no account of its own; your provider may require credentials and charge for inference.
+On a new install, `pancode` opens **Guided setup**; `pancode configure` runs it again. Pick a subscription, API key or server. Setup tests ordinary chat connections. A team setup file saves on confirmation without a chat test. A discovered local server waits for your approval. You need no PanCode account; your provider sets its prices.
 
-A new installation starts guided setup by itself, so `pancode configure` is optional. If you have used PanCode before and no chat route is saved, it looks for a route it can use, such as a provider key in your environment, and opens chat with it. A model server found on a local port is used only after you say yes.
+After importing settings, use `pancode connections --probe --connection <id>` to check that the endpoint answers. Substitute your connection's ID.
 
-`/config` opens your connections inside a session, where **Add a connection** runs setup again.
-
-Prefer the desktop alpha? It is served from your own machine, opens in your browser, and shares the terminal's saved connections and settings. See [the desktop app](/docs/guide/gui.html):
-
-```sh
-pancode gui --open
-```
-
-The browser has its own **Guided setup**; configuring in the terminal first is optional.
+Use `/config` to add another connection during a session. The [local desktop alpha](/docs/guide/gui.html) shares these settings and can run setup too.
 
 ## Update, roll back and remove
 

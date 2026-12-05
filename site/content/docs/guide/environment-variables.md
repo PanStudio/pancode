@@ -4,7 +4,7 @@ Use directory overrides and existing provider credentials when needed.
 
 ## Use settings for ordinary preferences
 
-Choose models, permissions, output style, and context behavior in [Settings](/docs/guide/configuration-and-connections.html). Environment variables are useful when a script, container, or separate installation needs a different directory or an existing credential.
+Use [Settings](/docs/guide/configuration-and-connections.html) for models, permissions, output and context. Use environment variables when a script or container needs a different directory or an existing credential.
 
 ## Locate or separate installation state
 

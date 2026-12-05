@@ -1,6 +1,6 @@
 ## Check your machine first
 
-Run `pancode doctor` and read the `shell sandbox` row. `OK` means shell commands run inside an OS sandbox: bubblewrap on Linux and WSL, `sandbox-exec` on macOS (not yet verified on a real Mac). `WARN` means they run uncontained, so more of them ask first. Windows has no sandbox.
+Run `pancode doctor --verbose` to see `shell sandbox` even when it is healthy. `OK` means containment is available; `WARN` means commands run uncontained and more calls ask for approval. Linux and WSL2 use bubblewrap. The macOS `sandbox-exec` profile is unverified on a real Mac. Native Windows has no command sandbox.
 
 Then work at the `default` level. In your request, name anything that reaches beyond the project, such as "push the branch when the tests pass".
 

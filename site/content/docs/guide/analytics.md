@@ -4,7 +4,7 @@ Profile tables with the data tool, install the data-analytics pack, and inspect 
 
 ## Query tables directly
 
-PanCode's built-in `data` tool profiles, filters and aggregates CSV, TSV, `.xlsx` and Parquet files without loading them whole or running Python. `inspect` reads schemas and workbook sheets. `stats` profiles columns, counts rows matching `where`, and runs `group_by` aggregates (`count`, `count_distinct`, `sum`, `mean`, `min`, `max`, and `A*B` products) with a reconciled grand `total`.
+Use the built-in `data` tool on CSV, TSV, `.xlsx` or Parquet without loading the whole file or running Python. `inspect` shows the schema or workbook sheets. `stats` profiles columns, filters rows with `where` and computes `group_by` counts, distinct counts, sums, means, extrema and `A*B` products with a reconciled `total`.
 
 Sums, means and standard deviations use exact decimal arithmetic, including Parquet `DECIMAL` columns. Missing-value sentinels (such as `NA`, `N/A`, `null`, `None`, `-` and `.xlsx` error cells) are counted apart from empty cells. Ambiguous day/month date columns are flagged in profiles and refused by `where` or `min`/`max` until `date_format` is given. See [Tools and permissions](/docs/guide/tool-usage.html) for every operator and format.
 

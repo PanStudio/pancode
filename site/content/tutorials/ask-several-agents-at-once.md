@@ -1,8 +1,4 @@
-Sometimes one agent's answer is not enough. `/poll` asks two to five agents the same question independently and shows how they vote. `/council` gives a roster of two to five agents the same task and can have a judge write one answer from theirs. Both are read-only: the members read your project, argue and vote, but never change a file.
-
-::: note Version scope
-The output below is from PanCode run against a fresh PanCode home and a one-file Node package, with participants seated on two models: Claude Haiku 5.5 on the `anthropic-max` route and GPT-6 Luna on the `openai-codex` route. The package's Git status was clean afterwards. The cover image comes from a later poll on PanCode 0.9.0-dev, run without `--models`, so all three participants ran on GPT-6 Luna through GitHub Copilot.
-:::
+Use `/poll` for independent votes from two to five agents. Use `/council` when you want members to discuss the task and a judge to combine their answers. Neither mode edits files.
 
 ::: needs
 - PanCode connected to at least one model. Every participant can run on the same one.
@@ -45,7 +41,7 @@ poll       3 of 3 voted; majority: node:test
 node:test  ### 3 (100%)
 ```
 
-The headline reads `majority` when one answer has more than half the votes, `plurality` when it leads without a majority, and `tie` when the top two are level.
+`majority` means an answer has more than half the votes; `plurality` means it leads without a majority. A `tie` means the top two are level. The terminal image in Guide details shows a separate poll using one model for all three seats.
 
 Here all three chose `node:test`, on both models, and gave the same reason: it ships with Node and adds no dependency. `/view` opens each full answer. A participant whose vote names none of the options is asked again, with the options quoted.
 

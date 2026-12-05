@@ -4,7 +4,7 @@ Find settings layers, save scopes, and the full configuration reference.
 
 ## Prefer the Settings Center
 
-Use `/settings`, desktop **Settings**, or:
+Open `/settings` in a session, choose **Settings** on the desktop, or launch the settings screen from a shell:
 
 ```sh
 pancode configure --settings
@@ -33,7 +33,7 @@ Saved routes seed a new session. A settings write from another process does not 
 
 ## Look up an exact key
 
-The full reference covers supported settings keys, defaults, CLI flags, project file ownership, and MCP trust. Use **Read the full guide** above or ask PanCode to retrieve the relevant bundled documentation before editing YAML.
+For defaults, CLI flags, project file ownership and MCP trust, follow **Full guide on GitHub** at the end of this page. You can also ask PanCode to look up a key in its bundled documentation.
 
 Settings validation is strict. For an older installation, `pancode upgrade` applies the registered migration and preserves a version-1 backup. For connection and installation diagnostics, use [doctor](/docs/guide/doctor.html).
 

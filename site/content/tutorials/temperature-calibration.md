@@ -1,4 +1,4 @@
-A small numerical task makes it easy to follow a change from code to a recorded check. This example converts temperatures between Celsius, Kelvin, and Fahrenheit, validates inputs, and tests physical boundaries without adding dependencies.
+Why can a correct Fahrenheit conversion fail an equality test? Run the supplied converter's tests and inspect the absolute-zero assertion. It uses a tolerance for floating-point rounding rather than testing for an exact decimal result.
 
 ::: needs
 - PanCode installed, with a connected model that supports tool calling.

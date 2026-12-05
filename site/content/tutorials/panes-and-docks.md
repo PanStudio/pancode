@@ -1,4 +1,4 @@
-PanCode in the terminal can open panes of its own beside the conversation: a file browser below and a live view of workers on the right. Each is a dock. One key shows or hides it, and hiding keeps it running. Herdr, a terminal multiplexer, hosts the panes.
+Open a file browser below your conversation or watch workers in a pane to its right. Herdr hosts these panes. Hiding a pane leaves its process running.
 
 ::: note Version scope
 Bare `pancode` in an interactive terminal opens its own private pane host, with no question to answer. The files dock is off until you enable it. Keys, commands, and settings may change. The pane host has builds for Linux, macOS, and Windows x64; elsewhere PanCode runs in the plain terminal.

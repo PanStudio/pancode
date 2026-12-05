@@ -1,4 +1,4 @@
-PanCode lets you choose the model connection around your project. Start with the place your code is allowed to go, then choose a model and runtime that can do the task. A local GPU, a model server, an institutional gateway, and a cloud API are different deployment choices.
+Decide where this repository's code may go: your GPU, a team server or a hosted provider. Then choose a tool-calling model on that connection.
 
 If you already connected a model, skip to **Separate conversation from worker models** below.
 
@@ -91,7 +91,7 @@ A [preset](/tutorials/switch-models-with-presets.html) names both, and the model
 Terminal settings keep the conversation model and the worker defaults apart.
 :::
 
-This helps when exploring a repository and changing code have different requirements, or when you want to keep a workflow while evaluating another model. The benefit depends on the task and environment; this guide makes no claim that a particular combination is cheaper or faster.
+For example, keep a hosted model in the conversation while a local worker inspects tests. Change one assignment at a time to compare results.
 
 A worker running on your machine against a remote model server is still a local worker: inference and tool execution are separate choices. To run the worker process on another machine, use the [fleet configuration](/docs/guide/fleet-dispatch.html).
 

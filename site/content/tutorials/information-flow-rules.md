@@ -1,12 +1,12 @@
-Some files should reach only a model you chose. An information-flow rule names a source, such as everything under `secrets/`, and the destinations its content may go to. Once a session has read that source, PanCode refuses to send the conversation to any other model, in every permission mode.
+Name a source path and the connections allowed to receive its content. Once PanCode observes a matching read, later requests in that session must use an allowed destination. The rule pins a connection's runtime and endpoint, not an individual model ID.
 
 ::: note Advanced, described for 0.9.0
 Information flow does nothing until a project declares source rules and you approve them. The policy format is new and may change. It tracks what a session has read; it is not an operating-system sandbox.
 :::
 
 ::: needs
-- A project where specific paths or tool results must stay with specific models.
-- A configured connection for each allowed model, usually a local or institutional one.
+- A project where specific paths or tool results must stay on approved connections.
+- A configured connection for each allowed destination, such as a local or team endpoint.
 - A restart after you approve the policy.
 :::
 
@@ -55,7 +55,7 @@ An edit you have not approved can only restrict more: a new, unapproved rule lab
 
 ## What happens in a session
 
-Reading `secrets/notes.txt` labels the session with `secrets-local`. Requests to the pinned `local` connection continue. Switch to a cloud model and the next request is refused before it is sent, with the rule, the source, and the allowed destinations named.
+Reading `secrets/notes.txt` labels the session with `secrets-local`. Requests through the pinned `local` connection continue. Switch to a different connection and PanCode refuses the next request before it is sent, naming the rule, source and allowed destinations.
 
 The label follows the session through summaries, compaction, resume, branches, and worker results. Changing the model, the policy, or the permission mode does not clear it. To work without it, start a new session.
 

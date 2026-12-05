@@ -7,7 +7,7 @@ Resolve common connection, terminal, and runtime problems.
 | You see | Do this |
 | --- | --- |
 | `pancode: command not found` after installing | Open a new shell, or run the `export PATH=...` line the installer printed last. |
-| `<connection> at <url> did not answer (...)` | Start the model server, or change the address with `/config`. |
+| `<connection> at <url> did not answer (...)` | Start the model server. If it is already running, check its address in `/config`. |
 | `<provider> has no key or sign-in stored.` or HTTP 401 | Run the `pancode auth login` command it names, or fix the key in `/config`. |
 | `... reports no tool support` | Pick a model that calls tools with `/model`. |
 | `shell sandbox` is `WARN` in doctor | On Linux, install `bubblewrap`. PanCode still works; more commands ask first. |

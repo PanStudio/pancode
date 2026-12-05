@@ -74,6 +74,37 @@ html[data-theme="light"] .mark-stop-point-b {
 	block-size: auto;
 	overflow: visible;
 }
+/* pan-hero.svg carries two cuts of one drawing: the wide fan and, for phones, a narrow one with fewer
+   nodes whose labels stay at least 12 px on a 320 px screen. */
+.pan-narrow {
+	display: none;
+}
+.pan-narrow .pan-label {
+	font-size: 16px;
+}
+.pan-narrow .pan-cap {
+	font-size: 15.5px;
+}
+@media (max-width: 600px) {
+	.pan-hero.pan-wide {
+		display: none;
+	}
+	.pan-hero.pan-narrow {
+		display: block;
+	}
+}
+/* The wide fan is drawn on a 640-unit grid. In a narrower hero column its 12-unit labels would render below
+   12 px, so they grow as the column shrinks (landing.css names the column the hero-stage container). */
+@container hero-stage (max-width: 42rem) {
+	.pan-wide .pan-label {
+		font-size: 14px;
+	}
+}
+@container hero-stage (max-width: 37rem) {
+	.pan-wide .pan-label {
+		font-size: 16px;
+	}
+}
 .pan-route,
 .pan-signal {
 	fill: none;

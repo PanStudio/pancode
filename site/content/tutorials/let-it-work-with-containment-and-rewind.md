@@ -1,4 +1,4 @@
-Most of a coding task should not need you. At the `default` level, PanCode runs shell work inside an OS sandbox, snapshots your files before it changes them, and has a safety judge review what escapes the sandbox. You are asked only when the judge has no verdict or the decision is yours.
+Run `pancode doctor --verbose` and read the shell sandbox row. On a supported machine, `default` can contain eligible shell commands and snapshot workspace files before edits. The safety judge reviews calls outside containment; decisions it cannot make come back to you.
 
 This guide shows how to check that setup, undo a change, and choose when to step up to `yolo`.
 

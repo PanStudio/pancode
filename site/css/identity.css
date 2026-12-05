@@ -1,0 +1,285 @@
+/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* The PanCode design language, drawn from the mark: one stone of four facets, the for-all channel cut
+   through it, and the ramp from Pan green to Code azure, spent on few things so it stays the signature.
+   This layer dresses the shared chrome every page uses, so a visitor meets one designed product on every page. It sits after the component layers and
+   before motion and responsive, which still tune it. DESIGN.md "Design language" is the reference;
+   specimen.html shows every piece in this CSS. */
+@layer identity {
+	/* Ramp payoff. The payoff of a page's h1 and of the closing headline is lit by the ramp, as Pan runs
+	   into Code. Both ends hold 5:1 or better on their paper in both themes. Where text cannot be clipped
+	   to a background, or in forced colours, the payoff keeps its solid role colour. */
+	@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+		:is(h1, .finale h2, .display) em {
+			background: var(--ramp);
+			-webkit-background-clip: text;
+			background-clip: text;
+			-webkit-box-decoration-break: clone;
+			box-decoration-break: clone;
+			color: transparent;
+		}
+	}
+
+	/* The sign. The for-all sign is PanCode's mark in one cell of a terminal; in the brand green it opens
+	   every page and section label, labelled code and the items of a sign list. */
+	:is(.page-intro, .section-heading, .finale, .spec-head, .doc-head) > .eyebrow::before,
+	.code-block .code-label::before,
+	.sign-list > li::before {
+		content: "∀" / "";
+		flex: none;
+		margin-inline-end: 0.6em;
+		color: var(--accent);
+		font-family: var(--font-mono);
+		font-weight: 500;
+	}
+	.sign-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: var(--space-3);
+	}
+	.sign-list > li {
+		display: flex;
+		align-items: baseline;
+		color: var(--ink-soft);
+	}
+
+	/* Stone corners: a quarter of the shorter side, capped at --radius-lg. */
+	:is(.btn, .consent-decline, .nav-more summary, .hub-filter input) {
+		border-radius: var(--radius);
+	}
+	.tag {
+		border-radius: var(--radius-sm);
+	}
+
+	/* The primary action is the solid brand fill that glows under the pointer; a second action is a quiet
+	   outline. */
+	.btn-ghost {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-3);
+		min-block-size: 3rem;
+		padding: 0.7rem 1.2rem;
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius);
+		color: var(--ink);
+		font-size: 0.9rem;
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.btn-ghost:is(:hover, :focus-visible) {
+		border-color: var(--accent);
+		color: var(--ink);
+	}
+
+	/* The stone. The mark's silhouette, its channel cut out, lit by the ramp at a whisper behind the header
+	   of every page but the overview, whose hero is the terminal, with the teal halo under it on dark. */
+	.page-intro {
+		position: relative;
+		isolation: isolate;
+		overflow: clip;
+		overflow-clip-margin: var(--space-2);
+	}
+	.page-intro::before,
+	.page-intro::after {
+		content: "";
+		position: absolute;
+		z-index: -1;
+		pointer-events: none;
+	}
+	.page-intro::before {
+		aspect-ratio: 1;
+		background: var(--ramp-diagonal);
+		-webkit-mask:
+			url("/assets/brand/pancode-mark.svg") center / contain no-repeat,
+			linear-gradient(160deg, var(--ink) 30%, transparent 92%);
+		-webkit-mask-composite: source-in;
+		mask:
+			url("/assets/brand/pancode-mark.svg") center / contain no-repeat,
+			linear-gradient(160deg, var(--ink) 30%, transparent 92%);
+		mask-composite: intersect;
+		opacity: 0.11;
+	}
+	.page-intro::after {
+		aspect-ratio: 1;
+		background: var(--glow-halo);
+	}
+	.page-intro {
+		padding-block: clamp(3rem, 7vw, 6rem) clamp(2.5rem, 5vw, 4.5rem);
+	}
+	/* The header stone is cropped by the header's edges, so it reads as light in the room rather than
+	   a placed logo. */
+	.page-intro::before {
+		inset-block-start: -18%;
+		inset-inline-end: -6%;
+		inline-size: clamp(14rem, 38vw, 32rem);
+		opacity: 0.09;
+	}
+	.page-intro::after {
+		inset-block-start: -40%;
+		inset-inline-end: -18%;
+		inline-size: clamp(20rem, 56vw, 46rem);
+	}
+	/* The 404 page draws its own field, so its header carries no stone. */
+	.not-found::before,
+	.not-found::after {
+		content: none;
+	}
+	/* A compact header for an article, a legal page or a guide: one-line title at headline size, a smaller
+	   stone, no promotional payoff required. */
+	:is(.page-intro.compact, .guide-head) {
+		padding-block: clamp(2.5rem, 5vw, 4rem) clamp(2rem, 4vw, 3rem);
+	}
+	:is(.page-intro.compact, .guide-head)::before {
+		inline-size: clamp(10rem, 26vw, 20rem);
+		inset-block-start: -10%;
+	}
+	.page-intro.compact h1 {
+		font: var(--type-headline);
+		letter-spacing: var(--tracking-headline);
+	}
+
+	/* A guide's masthead in the documentation reading column: its group after the sign, the title at
+	   headline size, the lede, then the contents, closed by a channel. No stone: the column is for reading. */
+	.doc-head {
+		padding-block: var(--space-5) var(--space-5);
+		margin-block-end: var(--space-5);
+		border-block-end: 1px solid transparent;
+		border-image: linear-gradient(90deg, var(--line-strong) 60%, transparent) 1;
+	}
+	.doc .doc-head h1 {
+		margin: var(--space-3) 0 var(--space-4);
+		font: var(--type-headline);
+		letter-spacing: var(--tracking-headline);
+	}
+	.doc .doc-head h1 + p {
+		margin: 0;
+		max-inline-size: var(--measure);
+		font: var(--type-lede);
+		color: var(--ink-soft);
+	}
+
+	/* The channel. Sections part on a hairline that fades at both ends, like the cut through the stone;
+	   the footer opens on the full ramp, the page's last light. */
+	.section {
+		border-block-start: 1px solid transparent;
+		border-image: linear-gradient(90deg, transparent, var(--line-strong) 18% 82%, transparent) 1;
+	}
+	:is(.landing-hero, .tint, .pillars > .section:first-of-type) {
+		border-image: none;
+	}
+	.colophon {
+		border-block-start: 2px solid transparent;
+		border-image: var(--ramp) 1;
+	}
+
+	/* Cards are facets. At rest a raised stone with a hairline; under the pointer or focus its edge lights
+	   in the brand green and it rises a step. */
+	:is(.card, .tutorial-card, .learning-path, .hub-featured-row) {
+		padding: var(--space-5);
+		background: var(--paper-raised);
+		border: 1px solid var(--line);
+		border-radius: var(--radius-lg);
+	}
+	:is(a.card, .tutorial-card) {
+		display: block;
+		color: inherit;
+		text-decoration: none;
+		transition:
+			translate var(--motion-fast) var(--motion-ease),
+			border-color var(--motion-fast) var(--motion-ease);
+	}
+	:is(a.card, .tutorial-card):is(:hover, :focus-visible) {
+		border-color: var(--accent);
+		translate: 0 -2px;
+	}
+	.card h3 {
+		margin: 0 0 var(--space-2);
+	}
+	.card > p {
+		margin: 0;
+		color: var(--ink-soft);
+	}
+	.card > :is(.cmd, .installer-command, .text-link):last-child {
+		margin-block-start: var(--space-4);
+	}
+	.cards {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+		gap: var(--space-5);
+	}
+	.tutorial-card img {
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius);
+		background: var(--code);
+	}
+	.tutorial-card .eyebrow {
+		margin-block: var(--space-5) var(--space-3);
+	}
+
+	/* Targets. Every control reaches 24 px; where fingers tap, 44 px. Inline links inside a sentence are
+	   exempt, as WCAG 2.5.8 allows. */
+	.text-link {
+		min-block-size: 1.5rem;
+	}
+	:is(.release, .doc-toolbar a, .doc-end a, .cast-download) {
+		display: inline-flex;
+		align-items: center;
+		min-block-size: 1.5rem;
+	}
+	.cast-transcript summary {
+		padding-block: var(--space-1);
+	}
+	@media (pointer: coarse) {
+		:is(main .text-link, .release, .doc-toolbar a, .doc-end a, .cast-download) {
+			min-block-size: 2.75rem;
+		}
+		:is(.hub-row-more, .cast-transcript) summary {
+			padding-block: 0.7rem;
+		}
+	}
+
+	/* Arrival. Above the fold, a page header settles once as it loads; nothing is hidden while it does. */
+	@media (prefers-reduced-motion: no-preference) {
+		.page-intro > * {
+			animation: pancode-arrive var(--motion-entry) var(--motion-ease) both;
+		}
+		.page-intro > :nth-child(2) {
+			animation-delay: var(--motion-stagger);
+		}
+		.page-intro > :nth-child(3) {
+			animation-delay: calc(var(--motion-stagger) * 2);
+		}
+		.page-intro > :nth-child(n + 4) {
+			animation-delay: calc(var(--motion-stagger) * 3);
+		}
+		.page-intro::before {
+			animation: pancode-stone var(--motion-draw) var(--motion-ease) both;
+		}
+	}
+	@keyframes pancode-stone {
+		from {
+			opacity: 0;
+			scale: 0.96;
+		}
+	}
+	@media (max-width: 600px) {
+		.page-intro::before {
+			inline-size: 12rem;
+			inset-block-start: -2rem;
+			inset-inline-end: -3rem;
+		}
+		.card,
+		.tutorial-card,
+		.learning-path,
+		.hub-featured-row {
+			padding: var(--space-4);
+		}
+	}
+}

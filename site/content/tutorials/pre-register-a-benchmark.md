@@ -1,4 +1,4 @@
-A benchmark is easy to fool once you have seen the result. The `experiment-protocol` skill has PanCode write down the outcome, thresholds, tolerances, and verdict conditions before any measurement, and then keep to them. Use it for a performance study, a numerical comparison, a parameter sweep, or a solver comparison.
+Before the first measurement, write down what would count as a win, a loss or no difference. The `experiment-protocol` skill turns your thresholds and tolerances into a contract you can commit.
 
 ::: note Version scope
 This guide describes skill version 0.3.3. To find out why one output is wrong, use `scientific-debugging` instead, since that is a diagnosis and not an experiment.

@@ -1,6 +1,6 @@
 ## See the agents
 
-PanCode dispatches focused agents from Markdown recipes. Each recipe declares the agent's tools, budget, and the result it must return.
+List the agents available in this project, then pick one for the job. Its Markdown recipe declares the tools it may use, its budget and what it must return.
 
 ```sh
 pancode agents

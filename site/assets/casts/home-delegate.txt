@@ -1,0 +1,33 @@
+Compact Fleet Runs view in PanCode
+Recorded with PanCode 0.9.8. Each section is the terminal screen at that moment.
+
+== tui-worker-list-home
+
+▌ /poll --options node:test|vitest|jest --rationale 3 Which
+▌ test runner should a small dependency-free ES module package
+▌ like this one use?
+
+↳ council · round 1
+  ✓ ◇ ↳ p1 · copilot · claude-haiku-5.5   3.7s  node:test: A s…
+  ✓ ◇ ↳ p2 · copilot · claude-haiku-5.5   3.6s  node:test: A s…
+  ✓ ◇ ↳ p3 · copilot · claude-haiku-5.5   3.8s  node:test: For…
+  ✓ ◇ council of 3                              vote: node:tes…
+    │ vote: node:test 3–0
+    │ members p1: /view dispatch:15709ghivvch · p2: /view
+    │ dispatch:2rc2phg5rqf1 · p3: /view dispatch:3onqnwjcix0y
+
+i poll · 2 entries
+  │ poll       3 of 3 voted; majority: node:test
+  │ node:test  ### 3 (100%)
+
+ ✓ ready
+━ Fleet Runs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    state   agent         time  now · task
+  ❯ ✓ done  council of 3  3.8s  You are one participant in an…
+  council of 3 · You are one participant in an opin… ─── 3.8s
+  ❯ p1 · ✓ answered, not verified · 3.7s · 258 out · node:tes…
+    p2 · ✓ answered, not verified · 3.6s · 242 out · node:tes…
+    p3 · ✓ answered, not verified · 3.8s · 272 out · node:tes…
+    synthesis · ✓ answered, not verified · 0ms · vote: node:t…
+━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Enter] detail · [Esc] close ━
+ ▐∀▌ calibration-lab · main  ctx 936k window │ claude-haiku-5.5

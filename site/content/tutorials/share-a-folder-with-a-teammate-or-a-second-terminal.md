@@ -1,8 +1,4 @@
-Two people can work in one project folder with PanCode, and so can you in two terminals. What they share is the folder: its files and the project settings committed under `.pancode/`. Each session, its transcript, its credentials and its approvals stay with the person who started it, and the project settings can make PanCode stricter for everyone but never looser.
-
-::: note Version scope
-The output below is from PanCode run against a fresh PanCode home and a new Git repository; paths are shortened to the default layout.
-:::
+Open a second conversation in the same folder. The files and committed project settings are shared, not a private copy for each session. Credentials and approvals belong to the user, and the project can only tighten their rules.
 
 ::: needs
 - PanCode installed for each person, in their own account.

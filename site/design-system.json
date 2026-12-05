@@ -327,8 +327,20 @@
 			"body": { "size": "1rem", "line": 1.65, "weight": 400, "tracking": "0", "face": "text" },
 			"small": { "size": "0.875rem", "line": 1.55, "weight": 400, "tracking": "0", "face": "text" },
 			"caption": { "size": "0.8rem", "line": 1.5, "weight": 400, "tracking": "0", "face": "text" },
-			"label": { "size": "0.72rem", "line": 1.5, "weight": 500, "tracking": "0.1em", "face": "mono", "case": "upper" },
-			"code": { "size": "0.84em", "line": 1.8, "weight": 400, "tracking": "0", "face": "mono" }
+			"label": { "size": "0.75rem", "line": 1.5, "weight": 500, "tracking": "0.1em", "face": "mono", "case": "upper" },
+			"code": { "size": "0.84em", "line": 1.8, "weight": 400, "tracking": "0", "face": "mono" },
+			"term": {
+				"size": "clamp(0.8125rem, 0.75rem + 0.25vw, 0.875rem)",
+				"line": 1.6,
+				"weight": 400,
+				"tracking": "0",
+				"face": "mono"
+			}
+		},
+		"twoTone": {
+			"h1": "accent",
+			"h2": "muted",
+			"use": "A headline is a claim, then its payoff on a second line in <em>. The payoff takes the brand green in an h1 and the muted ink in an h2. Headings never slant."
 		},
 		"steps": [12, 13, 14, 16, 18, 20, 24, 32, 44, 60, 88]
 	},
@@ -346,7 +358,22 @@
 	"layout": {
 		"page": "1248px",
 		"measure": "65ch",
-		"header": "4.5rem"
+		"header": "4.5rem",
+		"section": "clamp(4rem, 7vw, 7rem)",
+		"index": "3rem"
+	},
+	"ramp": {
+		"from": "accent",
+		"to": "secondary",
+		"use": "The wordmark's own gradient, Pan green to Code azure, and the signature of the site, so it is spent on few things: the payoff of a page's h1 and of the closing headline, the footer's top rule, the stone behind a page header and the terminal's welcome lettering. --ramp runs left to right, --ramp-down top to bottom, --ramp-diagonal corner to corner. It is never a fill behind running text and never a control."
+	},
+	"spectrum": {
+		"from": "accent",
+		"to": "secondary",
+		"space": "srgb",
+		"stops": ["0%", "25%", "50%", "75%", "100%"],
+		"threads": { "route": 1, "verify": 2, "contain": 3, "delegate": 4, "remember": 5 },
+		"use": "The wordmark ramp, Pan green to Code azure, sampled at five points and mixed in sRGB as the terminal ramp is. Its midpoint is teal400. It adds no palette value and follows the theme because it mixes --accent and --secondary. It is the one thread through the pillar index, the pillar sections and the footer lockup: numerals, rules and index markers, never a fill behind text. Every stop meets 4.5:1 on paper, paper-raised and paper-sunk in both themes."
 	},
 	"radius": {
 		"xs": "4px",
@@ -354,7 +381,7 @@
 		"md": "10px",
 		"lg": "16px",
 		"pill": "999px",
-		"use": "xs inline code and tags, sm buttons and inputs, md panels, code blocks, cards and menus, lg hero media and dialogs, pill status chips and switches only. A nested element takes the outer radius minus the gap."
+		"use": "Every container is a stone: its corners follow the mark's, a quarter of its shorter side, capped at lg. xs inline code, sm tags and small chips, md buttons, inputs, code blocks and menus, lg cards, panels, hero media and dialogs, pill status chips and switches only. A nested element takes the outer radius minus the gap."
 	},
 	"border": {
 		"hairline": "1px solid var(--line)",
@@ -391,7 +418,7 @@
 			"brand-soft": "0 0 64px color-mix(in srgb, var(--accent) 16%, transparent)",
 			"accent": "0 0 0 1px color-mix(in srgb, var(--secondary) 60%, transparent), 0 0 28px color-mix(in srgb, var(--secondary) 30%, transparent)",
 			"text": "0 0 28px color-mix(in srgb, var(--accent) 45%, transparent)",
-			"halo": "radial-gradient(closest-side, color-mix(in srgb, var(--accent) 22%, transparent), transparent)"
+			"halo": "radial-gradient(closest-side, color-mix(in srgb, var(--spectrum-3) 20%, transparent), transparent)"
 		},
 		"light": {
 			"brand": "none",
@@ -425,7 +452,7 @@
 			"Say what the reader can do, with the command that does it.",
 			"Short declarative sentences, present tense, second person. No exclamation marks.",
 			"Name real things: the file, the flag, the model, the limit.",
-			"State limits and alpha status where the reader chooses the feature.",
+			"Limits in the pitch (the overview and Compare) are stated once, plainly, in the FAQ answers, and nowhere else on those pages. A guide or a doc states a limit where the reader uses the feature.",
 			"Interface labels are verbs or nouns in sentence case; errors say what happened and what to do next.",
 			"Never use a dash to interrupt a sentence with a clause; write a second sentence."
 		]

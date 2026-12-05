@@ -4,7 +4,7 @@ Scaffold, validate and test extensions, and write MCP tool servers.
 
 ## What the extension API holds
 
-The extension API is how you write PanCode extensions, packs, tools and MCP servers. It is unstable: its imports, types and limits can change in any release, so pin the PanCode version an extension is tested against. It ships inside the `@panstudio/pancode` npm package, licensed Apache-2.0, as five imports:
+Pin the PanCode version you test against: extension imports, types and limits can change in any release. The Apache-2.0 extension API ships inside `@panstudio/pancode` with five imports:
 
 | Import | Holds |
 | --- | --- |

@@ -144,10 +144,24 @@
 			zoom.textContent = "Actual size";
 			viewport.scrollTo(0, 0);
 		};
+		const title = viewer.querySelector("#media-title");
 		const show = (position) => {
 			current = (position + captures.length) % captures.length;
 			const link = captures[current];
 			const source = link.querySelector("img");
+			// The dialog is named for what it shows: the figure's short caption without its tags, download
+			// or step number, cut to its first sentence, then its place in the set. The long alt stays the
+			// description.
+			const caption = link.closest("figure")?.querySelector("figcaption")?.cloneNode(true);
+			for (const extra of caption?.querySelectorAll(".tag, .cast-download, .step-number, a[download]") ?? [])
+				extra.remove();
+			let label = (caption?.textContent ?? "")
+				.trim()
+				.replace(/\s+/g, " ")
+				.split(/(?<=\.)\s/)[0];
+			if (label.length > 72) label = `${label.slice(0, 71).replace(/\s+\S*$/, "")}…`;
+			// The place in the set leads, so a narrow header that cuts the name never cuts the count.
+			title.textContent = `${captures.length > 1 ? `${current + 1} of ${captures.length} · ` : ""}${label || "Screenshot"}`;
 			// Load the full WebP only when a reader opens the viewer; keep the original PNG available.
 			image.src = source.getAttribute("src");
 			image.alt = source.alt;
@@ -355,4 +369,60 @@
 			reveals?.unobserve(el);
 		}
 	});
+
+	// Sticky pillar index: highlight the pillar section currently in view.
+	const pillarIndex = document.querySelector(".pillar-index");
+	const pillarLinks = pillarIndex ? [...pillarIndex.querySelectorAll('a[href^="#"]')] : [];
+	const pillarSections = pillarLinks
+		.map((link) => ({ link, section: document.getElementById(link.getAttribute("href").slice(1)) }))
+		.filter((item) => item.section);
+	if (pillarSections.length && "IntersectionObserver" in window) {
+		let queued = false;
+		let active = null;
+		const updatePillars = () => {
+			queued = false;
+			const styles = getComputedStyle(root);
+			const rem = parseFloat(styles.fontSize) || 16;
+			const toPx = (value) => (value.endsWith("rem") ? parseFloat(value) * rem : parseFloat(value) || 0);
+			const offset = Math.max(
+				toPx(styles.getPropertyValue("--header").trim()) + toPx(styles.getPropertyValue("--index").trim()) + 48,
+				innerHeight * 0.35,
+			);
+			const firstRect = pillarSections[0].section.getBoundingClientRect();
+			const lastRect = pillarSections.at(-1).section.getBoundingClientRect();
+			let next = null;
+			if (firstRect.top <= innerHeight * 0.65 && lastRect.bottom > offset) {
+				next = pillarSections[0].section.id;
+				for (const { section } of pillarSections) {
+					if (section.getBoundingClientRect().top > offset) break;
+					next = section.id;
+				}
+			}
+			if (next === active) return;
+			active = next;
+			const list = pillarIndex.querySelector("ol");
+			for (const { link, section } of pillarSections) {
+				if (section.id === active) {
+					link.setAttribute("aria-current", "true");
+					const item = link.closest("li");
+					if (list && item && list.scrollWidth > list.clientWidth) {
+						const left = item.offsetLeft - (list.clientWidth - item.offsetWidth) / 2;
+						list.scrollTo({ left: Math.max(0, left), behavior: reduced.matches ? "auto" : "smooth" });
+					}
+				} else link.removeAttribute("aria-current");
+			}
+		};
+		const schedulePillars = () => {
+			if (queued) return;
+			queued = true;
+			requestAnimationFrame(updatePillars);
+		};
+		window.addEventListener("scroll", schedulePillars, { passive: true });
+		window.addEventListener("resize", schedulePillars);
+		const initPillars = new IntersectionObserver(() => {
+			initPillars.disconnect();
+			updatePillars();
+		});
+		initPillars.observe(pillarIndex);
+	}
 })();

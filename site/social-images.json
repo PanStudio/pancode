@@ -1,5 +1,5 @@
 {
-	"default": "gui-task",
+	"default": "tui-configure-source",
 	"images": {
 		"cast-first-launch": {
 			"source": "assets/guides/cast-first-launch.png",
@@ -112,6 +112,13 @@
 			"width": 1200,
 			"height": 630,
 			"sha256": "3d9c4286d57625b8d4f179828b11d6a44c42208364949b754c583c0ade277ebb"
+		},
+		"tui-configure-source": {
+			"source": "assets/guides/tui-configure-source.png",
+			"path": "assets/social/tui-configure-source.png",
+			"width": 1200,
+			"height": 630,
+			"sha256": "d442fac789fc9525849c5b60334216aefdd3c3f57629b46101dd7f37ee9b4237"
 		},
 		"tui-context": {
 			"source": "assets/guides/tui-context.png",

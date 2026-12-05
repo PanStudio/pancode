@@ -1,11 +1,11 @@
 ## Connect the way you already work
 
-Run `pancode configure`, or choose **Guided setup** in the desktop alpha. First-time setup asks what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team. When PanCode finds a route first, such as a provider key in your environment, it lists that route for you to choose.
+Run `pancode configure`. Choose a detected connection or add an API key, subscription, model server, gateway or team setup file. In the local desktop alpha, choose **Guided setup**.
 
 1. Provide what the row asks for: paste a key, sign in to a subscription in the browser, or enter a server's address.
 2. For a model server or gateway, PanCode checks reachability and reads the model list.
 3. PanCode takes the provider's recommended model, or the only model a server lists. Otherwise you pick from the list. For a local server with no models, load one and choose **Check again**.
-4. PanCode sends the model one short test request and saves when it answers. After a failure you can try again, change the key or address, or choose **Save anyway**. The first connection supplies the chat and worker defaults.
+4. For an ordinary chat connection, setup sends a short test request. After a failure you can retry, change the key or address, or choose **Save anyway**. Importing a team setup file saves the confirmed settings without that request. The first connection supplies the chat and worker defaults.
 
 The test request shows that the model answers. It does not establish model quality or tool calling, and `--no-verify` skips it. Live, cached, and provider-catalog model lists are labeled separately. Choose a model that supports tool calling for repository work.
 

@@ -1,6 +1,6 @@
 ## Keep results out of your working tree
 
-Long analyses produce files you want to keep but not commit: datasets, model outputs, figures. PanStore, the project store, holds them outside the working tree. The main session, its workers and every linked worktree of the project see the same store, and each file keeps a record of where it came from.
+Keep a dataset or result without committing it. PanStore holds it outside the tree and records its origin. Your session, workers and linked worktrees can all read the same project store.
 
 A tag is a named container, classed input, output, cache or archive. A blob is a file in a tag. A reference reads `<tag>:<blob>`, such as `results:summary.parquet`.
 

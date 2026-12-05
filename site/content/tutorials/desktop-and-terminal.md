@@ -1,4 +1,4 @@
-PanCode has two interfaces to the same runtime. The terminal offers the primary workflow. The desktop alpha opens locally in your browser and gives you a visual workspace for projects and conversations.
+Start `pancode` in the project directory for a terminal session. Choose the desktop alpha when you want a browser window for your projects and conversations. It runs on your machine.
 
 ## PanCode in the terminal
 

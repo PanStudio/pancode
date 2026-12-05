@@ -1,6 +1,6 @@
 ## Run one task from a script
 
-`pancode run` does one task without opening the terminal interface, then exits. The answer goes to stdout; progress, warnings and errors go to stderr, so a script can capture the answer alone.
+Use `pancode run` for one task without an interactive window. A script can capture stdout for the answer and keep stderr for progress, warnings and errors.
 
 ```sh
 pancode run --timeout 15m --max-cost-usd 2 "Run the test check and fix the failing parser test."

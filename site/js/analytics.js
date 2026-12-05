@@ -41,10 +41,20 @@
 	else addEventListener("load", load, { once: true });
 
 	const banner = document.querySelector("[data-consent]");
+	// The page reserves exactly the bar's height below its content, so the bar covers nothing a reader
+	// needs at any width, font size or zoom; the stylesheet's fallbacks hold until this first measure.
+	const reserve = () => {
+		const fixed = banner && !banner.hidden && getComputedStyle(banner).position === "fixed";
+		if (fixed) document.documentElement.style.setProperty("--consent-block", `${Math.ceil(banner.offsetHeight)}px`);
+		else document.documentElement.style.removeProperty("--consent-block");
+	};
+	if (banner && "ResizeObserver" in window) new ResizeObserver(reserve).observe(banner);
+	addEventListener("resize", reserve, { passive: true });
 	const show = () => {
 		for (const state of document.querySelectorAll("[data-consent-state]"))
 			state.textContent = choice === "granted" ? "accepted" : choice === "denied" ? "declined" : "not made yet";
 		if (banner) banner.hidden = choice === "granted" || choice === "denied";
+		reserve();
 	};
 	// Google Analytics sets its cookies on the widest domain it can, so expire
 	// each one on every parent of this host as well as on the host itself.

@@ -1,6 +1,6 @@
 ## Add a file browser or companion shell
 
-The terminal can open a files pane, a live workers dashboard, logs, a shell, an extension's pane, or an installed coding peer beside the conversation.
+Keep a file browser or live worker dashboard beside the conversation. A pane can also hold logs, a shell, an extension or an installed coding agent.
 
 Bare `pancode` in an interactive terminal opens its own private pane host with no question to answer. The host is a pinned copy of **Herdr** that the installer provisions. When the host is not installed, PanCode starts in the plain terminal without a notice, and `/panes`, `/files`, and Alt+E name `pancode panes install`.
 

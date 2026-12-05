@@ -1,8 +1,8 @@
 {
 	"name": "PanCode",
-	"tagline": "Systems software for coding agents",
-	"summary": "PanCode is one harness for the models and coding agents you already use. It routes tasks, sandboxes commands and checks finished work against what ran.",
-	"description": "PanCode is one harness for the models and coding agents you already use. Panos, its orchestrator agent, routes work across providers, sandboxes commands, checks finished work against what ran, keeps memory and runs fleets of workers, in the terminal, in scripts and CI, in ACP editors and on the desktop (alpha). It installs on HPC login nodes without root and ships checks for numerical work.",
+	"tagline": "A terminal coding agent for local and cloud models",
+	"summary": "Switch models mid-task without losing your session. Delegate work to Claude Code or Codex and run your project checks before accepting a change.",
+	"description": "PanCode is a coding agent for your terminal, scripts and CI, and ACP editors. Connect a GitHub Copilot, ChatGPT or Claude plan, an API key or a local model server, and switch models mid-task. Hand work to Claude Code, Codex, OpenCode or Copilot CLI as workers, grade their results, see which declared checks ran and how they ended, run eligible shell commands in an OS sandbox and resume sessions. Install without root, including on HPC login nodes.",
 	"version": "0.9.8",
 	"origin": "https://pancode.dev",
 	"repository": "https://github.com/PanStudio/pancode",
@@ -11,7 +11,49 @@
 		"ga4": "G-65SSCG9E0G"
 	},
 	"hub": {
-		"title": "PanHub: packs for PanCode",
-		"description": "The PanHub marketplace: every pack in the index bundled with this PanCode release, with its tier, licence, source and the command that installs it."
+		"title": "PanHub: add skills, plugins and extensions to PanCode",
+		"description": "Find a pack for your project, preview what it installs and copy its command. Browse the skills, plugins and extensions in PanCode's bundled index."
+	},
+	"pages": {
+		"/compare.html": {
+			"title": "PanCode vs. a standalone coding agent: what changes",
+			"description": "Keep the coding agents you use. Compare model switching, worker delegation, sandbox permissions, project checks and session memory in one terminal.",
+			"preview": "tui-interop"
+		},
+		"/learn.html": {
+			"title": "PanCode tutorials: from first prompt to checked change",
+			"description": "Start with a question about your repository. Follow a path for coding agents, local models or cluster work, or jump to a task you need today.",
+			"preview": "cast-first-launch"
+		},
+		"/research.html": {
+			"title": "Inside the PanCode harness: designs and open questions",
+			"description": "Trace how PanCode routes a request, keeps context, assigns work and checks a change. Each design note links to the code and a question you can test.",
+			"preview": "tui-context"
+		},
+		"/docs.html": {
+			"title": "PanCode Docs: install and open your first project",
+			"description": "Install PanCode, connect a model and start in your repository. Search the guides for the command, permission or setting you need next.",
+			"preview": "tui-configure-saved"
+		},
+		"/hub.html": {
+			"title": "PanHub: add skills, plugins and extensions to PanCode",
+			"description": "Find a pack for your project, preview what it installs and copy its command. Browse the skills, plugins and extensions in PanCode's bundled index.",
+			"preview": "tui-hub-installed"
+		},
+		"/privacy.html": {
+			"title": "Website privacy: your analytics choice · PanCode",
+			"description": "Choose whether pancode.dev may store analytics cookies in this browser. See what the website sends with or without cookies and how to change your choice.",
+			"preview": "cast-first-launch"
+		},
+		"/404.html": {
+			"title": "Page not found · PanCode",
+			"description": "This address has no page. Find a command in the PanCode docs, start a tutorial or return to the product overview.",
+			"preview": "cast-first-launch"
+		},
+		"/thanks.html": {
+			"title": "Acknowledgments: a thank-you from PanCode",
+			"description": "Thank you to the authors who made their research available. Find their papers by title, author and year, with a link to each abstract.",
+			"preview": "tui-context"
+		}
 	}
 }

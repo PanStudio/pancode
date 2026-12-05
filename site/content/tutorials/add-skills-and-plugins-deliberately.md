@@ -1,8 +1,6 @@
-PanHub contains skills, agents, prompts, playbooks, and plugins. You can add a procedure to one project or install it for your user. Preview what will be written, inspect the resource, and load it when a task needs it.
+Choose one procedure you want to add, such as test-driven development. Preview its PanHub pack, inspect what it contains and decide whether it belongs in this project or in your user setup.
 
-::: note Version scope
-PanHub recipes and extensions have different roles, and installing either is not a grant of authority.
-:::
+## How a PanHub pack reaches your project
 
 ::: diagram hub-flow
 :::

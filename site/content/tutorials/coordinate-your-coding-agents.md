@@ -1,4 +1,4 @@
-You can use PanCode to coordinate the coding agents you already have installed. Give a peer a focused assignment, follow a managed run where the connector supports it, and review its output before accepting the change.
+Give an installed coding agent one part of a change. Use a managed run when you need a result back in PanCode, or open a peer pane when you want to drive its own interface.
 
 ::: note Version scope
 The supported peers are Claude Code, Codex, OpenCode, Pi, and Antigravity. Their modes and controls differ. Install and authenticate each peer's own CLI before configuring it in PanCode.
@@ -35,7 +35,7 @@ The three commands answer different needs. Pick by whether you want a recorded r
 | `/panes peer <agent> [brief]` | A pane opens beside the conversation for you to work in | No run record |
 :::
 
-The [panes tutorial](/tutorials/panes-and-docks.html) covers the pane host. Do not infer that a pane completed a task because it opened. Do not infer that a run record contains every internal reasoning step or mediates every operation inside a peer-owned loop.
+A [peer pane](/tutorials/panes-and-docks.html) is an interactive handoff. A managed run returns a result; the external agent still owns its internal tool loop.
 
 ## Give one bounded assignment
 

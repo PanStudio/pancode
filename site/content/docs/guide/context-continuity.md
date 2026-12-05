@@ -4,9 +4,9 @@ Resume conversations, manage context, and prepare a handoff.
 
 ## Pick up a conversation
 
-In the terminal, use `/resume` to choose a previous session, or `/rename` first so you can resume it by name. On the desktop, open a saved conversation from **Overview** or **Sessions**. Saved history lets you continue with the context of earlier work.
+Use `/resume` to reopen a terminal conversation. Give it a recognizable name with `/rename` before you leave. On the desktop, pick the conversation from **Overview** or **Sessions**.
 
-Use `/tree` to inspect terminal conversation branches and `/fork [name]` to fork from an assistant turn into a new session, optionally named. `/tree` rewinds the conversation; `/rewind` restores files. On the desktop, open **Branches** in the Session column. Branches let you explore another direction while preserving the earlier conversation.
+`/tree` revisits the conversation; `/rewind` restores files. Use `/fork [name]` at an assistant turn to try a different approach without changing the original conversation. The desktop shows **Branches** in the Session column.
 
 ## Find sessions from the shell
 

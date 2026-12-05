@@ -1,4 +1,4 @@
-Most language models write an answer one token at a time. A diffusion language model starts from a rough version of the whole answer and refines it in a few passes. PanCode can use Inception's Mercury models this way, for chat and for workers, with tool calling.
+In terminal chat, Mercury revises a rough answer in passes rather than appending one token at a time. You can assign Mercury to a worker too; worker runs receive ordinary text, not the interactive refinement display.
 
 ::: note Version scope
 The frame-by-frame display exists only in the terminal, and diffusion models are less tested on long agentic work than the models most people use.

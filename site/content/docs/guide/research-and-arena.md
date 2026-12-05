@@ -4,7 +4,7 @@ Improve a measured number with verified research campaigns, and compare models b
 
 ## Improve a number, and keep only real gains
 
-`pancode research start` runs PanCode's agent repeatedly to move one measured number in your project, such as the wall time of a benchmark. The number is a key in the JSON that a check in `.pancode/verifiers.yaml` prints. Correctness checks run as gates.
+Choose a metric such as benchmark wall time. A check in `.pancode/verifiers.yaml` prints it as a JSON field. `pancode research start` tries changes against that field while separate checks guard correctness.
 
 ```yaml
 version: 2

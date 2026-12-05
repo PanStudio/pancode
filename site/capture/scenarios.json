@@ -3319,6 +3319,398 @@
 				"model": "claude-sonnet-5.5",
 				"source": "Claude Sonnet 5.5 through GitHub Copilot (connection copilot, runtime copilot-sdk)"
 			}
+		},
+		{
+			"id": "cast-route-switch",
+			"summary": "a live mid-task model switch: claude-haiku-5.5 diagnoses the pagination bug, /model switches to gpt-6-luna in the same session, and gpt-6-luna fixes it and runs the test check",
+			"title": "Switching models mid-task in PanCode",
+			"live": true,
+			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
+			"profile": "configured",
+			"repo": "bookshelf-api",
+			"cols": 100,
+			"rows": 30,
+			"poster": "done",
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"steps": [
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 15
+				},
+				{
+					"pause": 0.6
+				},
+				{
+					"type": "pancode"
+				},
+				{
+					"pause": 0.3,
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "✓ ready|not checked yet",
+					"timeout": 60,
+					"pause": 1.2
+				},
+				{
+					"marker": "ready"
+				},
+				{
+					"type": "Read src/paginate.ts and explain in one sentence why page 3 fails for 25 books at 10 per page. Do not edit files.",
+					"delay": 25
+				},
+				{
+					"pause": 0.4,
+					"keys": ["Enter"]
+				},
+				{
+					"until": "✓ Done\\s·",
+					"approve": "↵ Allow|Enter\\]? allow",
+					"timeout": 240,
+					"pause": 1.5
+				},
+				{
+					"marker": "turn1"
+				},
+				{
+					"type": "/model gpt-6-luna",
+					"delay": 35
+				},
+				{
+					"pause": 0.4,
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "gpt-6-luna",
+					"timeout": 40,
+					"pause": 1.5
+				},
+				{
+					"marker": "switched"
+				},
+				{
+					"type": "Using that finding, fix src/paginate.ts and run the test check.",
+					"delay": 25
+				},
+				{
+					"pause": 0.4,
+					"keys": ["Enter"]
+				},
+				{
+					"until": "Reply from copilot · gpt-6-luna[\\s\\S]*✓ Done\\s·",
+					"approve": "↵ Allow|Enter\\]? allow",
+					"timeout": 300,
+					"pause": 2
+				},
+				{
+					"marker": "done"
+				},
+				{
+					"keys": ["C-d"]
+				},
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 20,
+					"pause": 0.5
+				},
+				{
+					"type": "exit"
+				},
+				{
+					"keys": ["Enter"]
+				}
+			],
+			"capture": {
+				"label": "Switch mid-task",
+				"alt": "Terminal recording in the bookshelf-api project: claude-haiku-5.5 reads src/paginate.ts and explains why Math.floor drops the third page, /model switches the same session to gpt-6-luna, and gpt-6-luna applies the fix and runs the passing test check.",
+				"caption": "One session in PanCode 0.9.8: claude-haiku-5.5 diagnoses the bug, /model switches to gpt-6-luna, and the same session finishes and verifies the fix."
+			},
+			"copilot": {
+				"model": "claude-haiku-5.5",
+				"source": "Claude Haiku 5.5 then GPT-6 Luna through GitHub Copilot (connection copilot, runtime copilot-sdk)"
+			}
+		},
+		{
+			"id": "home-delegate",
+			"summary": "compact Fleet Runs proof for the overview: /poll on three participants then Alt+W at 64 columns",
+			"title": "Compact Fleet Runs view in PanCode",
+			"live": true,
+			"settings": ["interface: { mode: fullscreen }", "safety: { sandboxUnconfinedLocalWorkers: true }"],
+			"stillsOnly": true,
+			"profile": "configured",
+			"repo": "calibration-lab",
+			"cols": 64,
+			"rows": 28,
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"steps": [
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 15
+				},
+				{
+					"pause": 0.4
+				},
+				{
+					"type": "pancode",
+					"delay": 20
+				},
+				{
+					"pause": 0.3,
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "✓ ready|not checked yet",
+					"timeout": 60,
+					"pause": 1
+				},
+				{
+					"type": "/poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module package like this one use?",
+					"delay": 15
+				},
+				{
+					"pause": 0.4,
+					"keys": ["Enter"]
+				},
+				{
+					"until": "voted",
+					"approve": "↵ Allow|Enter\\]? allow",
+					"timeout": 300,
+					"pause": 2.5
+				},
+				{
+					"keys": ["M-w"]
+				},
+				{
+					"pause": 2.5
+				},
+				{
+					"shot": "tui-worker-list-home",
+					"rows": [19, 28]
+				},
+				{
+					"keys": ["Escape"]
+				},
+				{
+					"pause": 0.5
+				},
+				{
+					"keys": ["C-d"]
+				},
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 20,
+					"pause": 0.4
+				},
+				{
+					"type": "exit"
+				},
+				{
+					"keys": ["Enter"]
+				}
+			],
+			"shots": {
+				"tui-worker-list-home": {
+					"label": "Fleet Runs",
+					"alt": "PanCode 0.9.8 terminal Fleet Runs list opened with Alt+W after a poll of three participants on claude-haiku-5.5: the completed council run, participants p1 to p3, and the synthesis vote.",
+					"caption": "Fleet Runs (Alt+W) after a three-worker poll in PanCode 0.9.8 on claude-haiku-5.5 via GitHub Copilot."
+				}
+			},
+			"copilot": {
+				"model": "claude-haiku-5.5",
+				"source": "Claude Haiku 5.5 through GitHub Copilot (connection copilot, runtime copilot-sdk)"
+			}
+		},
+		{
+			"id": "home-remember",
+			"summary": "compact /context panel proof for the overview at 58 columns",
+			"title": "Compact /context panel in PanCode",
+			"live": true,
+			"settings": ["interface: { mode: fullscreen }"],
+			"stillsOnly": true,
+			"profile": "configured",
+			"repo": "calibration-lab",
+			"cols": 58,
+			"rows": 30,
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"steps": [
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 15
+				},
+				{
+					"pause": 0.4
+				},
+				{
+					"type": "pancode",
+					"delay": 20
+				},
+				{
+					"pause": 0.3,
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "✓ ready|not checked yet",
+					"timeout": 60,
+					"pause": 1
+				},
+				{
+					"type": "List the files in this repository and say in one line what each is for. Do not change files.",
+					"delay": 20
+				},
+				{
+					"pause": 0.4,
+					"keys": ["Enter"]
+				},
+				{
+					"until": "✓ Done\\s·",
+					"approve": "↵ Allow|Enter\\]? allow",
+					"timeout": 240,
+					"pause": 1.5
+				},
+				{
+					"type": "/context",
+					"delay": 20
+				},
+				{
+					"pause": 0.3,
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "Next request",
+					"timeout": 15,
+					"pause": 1
+				},
+				{
+					"shot": "tui-context-home",
+					"rows": [12, 30]
+				},
+				{
+					"keys": ["Escape"]
+				},
+				{
+					"pause": 0.5
+				},
+				{
+					"keys": ["C-d"]
+				},
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 20,
+					"pause": 0.4
+				},
+				{
+					"type": "exit"
+				},
+				{
+					"keys": ["Enter"]
+				}
+			],
+			"shots": {
+				"tui-context-home": {
+					"label": "/context",
+					"alt": "PanCode 0.9.8 terminal /context panel after one turn on claude-haiku-5.5: the context meter and single-column breakdown of system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, autocompact reserve and next-request headroom.",
+					"caption": "/context panel after one turn in PanCode 0.9.8 on claude-haiku-5.5 via GitHub Copilot."
+				}
+			},
+			"copilot": {
+				"model": "claude-haiku-5.5",
+				"source": "Claude Haiku 5.5 through GitHub Copilot (connection copilot, runtime copilot-sdk)"
+			}
+		},
+		{
+			"id": "home-desktop",
+			"summary": "compact PanCode desktop app capture on calibration-lab cropped to the finished task and status footer",
+			"title": "Compact PanCode desktop app task on GitHub Copilot",
+			"live": true,
+			"profile": "configured",
+			"repo": "calibration-lab",
+			"fixture": "calibration-build",
+			"remote": true,
+			"stillsOnly": true,
+			"settings": ["safety: { judge: { enabled: false } }"],
+			"steps": [
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 15
+				},
+				{
+					"type": "pancode gui --foreground --no-open",
+					"delay": 10
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "\\[pancode:gui\\] http",
+					"timeout": 60
+				}
+			],
+			"gui": [
+				{
+					"see": "Open a workspace",
+					"timeout": 30
+				},
+				{
+					"click": "main >> role=button[name=\"Open project\"]"
+				},
+				{
+					"pause": 1,
+					"fill": "form.wb-open input",
+					"text": "/home/researcher/projects/calibration-lab"
+				},
+				{
+					"pause": 1,
+					"press": "Enter"
+				},
+				{
+					"see": "Your work in"
+				},
+				{
+					"click": "role=button[name=\"New session\"]"
+				},
+				{
+					"pause": 1.5,
+					"fill": "role=textbox[name=\"Message PanCode\"]",
+					"text": "Run npm run build and npm test, then state the pass count and the three reference temperatures in two short sentences."
+				},
+				{
+					"press": "Enter"
+				},
+				{
+					"see": "\\d+ tool calls?\\n",
+					"approve": "role=button[name=\"Approve once\"]",
+					"timeout": 180
+				},
+				{
+					"pause": 2
+				},
+				{
+					"resize": { "width": 660, "height": 860 },
+					"pause": 1
+				},
+				{
+					"shot": "gui-task-home",
+					"clip": { "x": 0, "y": 0, "width": 660, "height": 500 }
+				}
+			],
+			"shots": {
+				"gui-task-home": {
+					"image": "assets/gui-task-home.webp",
+					"label": "Desktop task",
+					"alt": "PanCode desktop app, version 0.9.8, after a finished build and test task on calibration-lab with claude-haiku-5.5: the prompt, completed tool summary, Panos reporting the passing tests and reference temperatures, and the Declared completion done status row.",
+					"caption": "PanCode desktop app (alpha), version 0.9.8, on claude-haiku-5.5 via GitHub Copilot. Open it with pancode gui --open."
+				}
+			},
+			"copilot": {
+				"model": "claude-haiku-5.5",
+				"source": "Claude Haiku 5.5 through GitHub Copilot (connection copilot, runtime copilot-sdk)"
+			}
 		}
 	]
 }

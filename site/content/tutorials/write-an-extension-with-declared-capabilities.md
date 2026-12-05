@@ -1,4 +1,4 @@
-A plugin carries content such as skills and prompts. An extension is code: it runs in its own process, declares everything it may do, and loads only after you approve those capabilities. This guide scaffolds a small extension, tests it, installs it, and shows what the approval covers.
+Write an extension when a pack of prompts or skills is not enough. Its code runs in a separate process. Start with a scaffold, test it, then review the capabilities it asks to use.
 
 ::: note Version scope
 This guide describes runtime api 2. The runtime runs inside bubblewrap on Linux or Seatbelt on macOS when a backend exists. Check `/extensions` for the confinement your host gives it.

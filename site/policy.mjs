@@ -53,16 +53,11 @@ export async function checkPolicy() {
 		)
 			errors.push(`art/${file}: literal colours are forbidden; use a class and a token in css/art.css`);
 	}
+	// Every top-level page template, partials.html included, so a new page gets the same checks the day it
+	// lands. No top-level .html file is excluded.
+	const pageTemplates = (await readdir(root)).filter((name) => name.endsWith(".html")).sort();
 	const templates = [
-		"index.html",
-		"learn.html",
-		"research.html",
-		"partials.html",
-		"docs.html",
-		"tutorial.html",
-		"hub.html",
-		"404.html",
-		"privacy.html",
+		...pageTemplates,
 		...articleFiles,
 		...(await readdir(join(root, "content/drafts")))
 			.filter((name) => name.endsWith(".md"))

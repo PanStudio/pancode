@@ -3,8 +3,8 @@
     {
       "id": "path-agents",
       "label": "Coding agents",
-      "title": "You already use a coding agent",
-      "summary": "Keep your agent and put the harness around it. By the end you can check a change against the tests you name, hand bounded work to the agents you already use, and leave a run unattended within limits.",
+      "title": "Put your agents to work",
+      "summary": "Give an installed agent a task, check its patch and set limits before you step away.",
       "steps": [
         "first-session",
         "let-it-work-with-containment-and-rewind",
@@ -16,8 +16,8 @@
     {
       "id": "path-hpc",
       "label": "Science and HPC",
-      "title": "You write research code and run it on a cluster",
-      "summary": "For research code, where a wrong number matters. By the end you can follow a numerical fix to recorded verification, keep a speed-up only when a measurement proves it, and coordinate workers on other machines over SSH.",
+      "title": "Check a numerical change",
+      "summary": "Check a floating-point tolerance, test a speed-up against a baseline and send work to a cluster over SSH.",
       "steps": [
         "first-session",
         "temperature-calibration",
@@ -28,8 +28,8 @@
     {
       "id": "path-local",
       "label": "Local models",
-      "title": "You run your own models",
-      "summary": "No account and no key. By the end you can choose models for conversation and for delegated work, read what each session cost, carry a long task through a handoff, and compare your models blind.",
+      "title": "Build a local model fleet",
+      "summary": "Connect your server, choose a model for each job and compare their answers without seeing their names.",
       "steps": [
         "run-on-a-local-model",
         "choose-model-for-your-project",

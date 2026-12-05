@@ -1,8 +1,4 @@
-A useful coding result includes more than "done." You need to know what changed, which checks ran, and whether those results still apply to the files you are reviewing. PanCode can use your repository's declared checks and a project quality policy to make those questions explicit.
-
-::: note What this establishes
-Recorded verification is evidence about named checks and named inputs. It is not proof of correctness; your tests still need to cover the behavior that matters.
-:::
+Pick the check that would catch this bug. Ask PanCode to run it by name, then inspect whether the result still applies after the last edit. A passing check only covers the behavior it tests.
 
 ::: needs
 - A Git repository with a test or build check it already declares, such as a package script or a CI step.
@@ -74,7 +70,7 @@ PanCode does not write this policy for you. Review it as a repository contract: 
 
 PanCode compares source, check-declaration, and policy fingerprints. A passing check becomes stale after relevant inputs change, and a later failure supersedes an earlier pass of the same check.
 
-This matters during an iterative fix. The agent might run a test, make another edit, and then summarize the earlier success. The current assessment should describe the work that exists now, not the best result observed along the way.
+If a worker edits a covered file after the pass, rerun the check before you accept the patch.
 
 Required checks run through `verify` without argument or working-directory overrides. Declare subproject checks with the correct working directory in the supported catalog or a root script. The [quality-policy guide](/docs/guide/quality-policy.html) explains check identity and freshness.
 

@@ -14,11 +14,20 @@ import * as markedModule from "./vendor/marked.min.js";
 const marked = markedModule.default ?? globalThis.marked;
 const root = dirname(fileURLToPath(import.meta.url));
 const { values } = parseArgs({
-	options: { out: { type: "string" }, revision: { type: "string" }, review: { type: "boolean", default: false } },
+	options: {
+		out: { type: "string" },
+		revision: { type: "string" },
+		review: { type: "boolean", default: false },
+		specimen: { type: "boolean", default: false },
+	},
 });
 // A review build adds the unregistered manuscripts in content/drafts. It must
 // name its own output so drafts can never enter the public directory.
 if (values.review && !values.out) throw new Error("A review build needs --out; drafts never enter site/public.");
+// The design specimen shows every component in the real CSS. It is built only on request, into its own
+// output, unlisted and unindexed, so it never reaches the published site.
+if (values.specimen && !values.out)
+	throw new Error("A specimen build needs --out; the specimen never enters site/public.");
 if (values.revision && !/^[a-f0-9]{40}$/.test(values.revision))
 	throw new Error("Site revision must be a full Git commit.");
 const out = resolve(values.out ?? join(root, "public"));
@@ -132,6 +141,20 @@ for (const item of articles)
 	if (item.cover && !social.images[item.cover])
 		throw new Error(`Article ${item.slug} has no social preview; run python3 site/image-variants.py --social.`);
 if (!social.images[social.default]) throw new Error("The default social preview is missing.");
+// product.json "pages" maps a top-level URL to its title, description and optional share card (a capture id
+// with a preview in social-images.json); an entry overrides what the build would otherwise write. A listed
+// page that no other part of this build writes is built from the template of the same name, so a new page is
+// a template plus an entry here.
+const pageMeta = product.pages ?? {};
+for (const [path, meta] of Object.entries(pageMeta)) {
+	if (!/^\/(?:[a-z0-9-]+\.html)?$/.test(path)) throw new Error(`product.json pages: ${path} is not a top-level page.`);
+	for (const key of Object.keys(meta))
+		if (!["title", "description", "preview"].includes(key))
+			throw new Error(`product.json pages ${path}: unknown key ${key}.`);
+	if (!meta.title || !meta.description) throw new Error(`product.json pages ${path}: needs a title and a description.`);
+	if (meta.preview && !social.images[meta.preview])
+		throw new Error(`product.json pages ${path}: preview ${meta.preview} has no social image.`);
+}
 // Sitemap lastmod and article dateModified come from the last commit that
 // touched a page's sources. Without Git history (a deploy snapshot) they are omitted.
 // product.json counts only when its version changes, the one field page text shows.
@@ -213,7 +236,8 @@ const ref = (product.linkRef ?? source.ref).split("/").map(encodeURIComponent).j
 const repository = product.repository.replace(/\/$/, "");
 // The badge's release-notes link: the CHANGELOG section of this version, by GitHub's heading anchor. A changelog
 // without that section leaves the badge without the link.
-const releaseHeading = (await readFile(join(root, "..", "CHANGELOG.md"), "utf8"))
+const changelog = await readFile(join(root, "..", "CHANGELOG.md"), "utf8");
+const releaseHeading = changelog
 	.split("\n")
 	.find((line) => line.startsWith(`## ${product.version} `))
 	?.slice(3);
@@ -223,6 +247,54 @@ const releaseNotes =
 		.toLowerCase()
 		.replace(/[^\w\- ]/g, "")
 		.replaceAll(" ", "-")}`;
+// content/thanks.json: the papers PanCode thanks, listed plainly as <!-- thanks-list -->. Each entry is an
+// arXiv paper with its own title, authors and year, checked against its abstract page before it is added.
+const thanks = await read("content/thanks.json").then(JSON.parse, (error) => {
+	if (error.code === "ENOENT") return null;
+	throw error;
+});
+if (thanks) {
+	if (!Array.isArray(thanks)) throw new Error("content/thanks.json must be a list of papers.");
+	const seen = new Set();
+	for (const paper of thanks) {
+		const id = paper.arxiv_id;
+		if (!/^\d{4}\.\d{4,5}$/.test(id ?? "") || seen.has(id))
+			throw new Error(`content/thanks.json: invalid or repeated arxiv_id ${id}.`);
+		seen.add(id);
+		if (paper.url !== `https://arxiv.org/abs/${id}`)
+			throw new Error(`content/thanks.json ${id}: url must be https://arxiv.org/abs/${id}.`);
+		if (typeof paper.title !== "string" || !paper.title.trim()) throw new Error(`content/thanks.json ${id}: no title.`);
+		if (!Array.isArray(paper.authors) || !paper.authors.length || paper.authors.some((name) => !String(name).trim()))
+			throw new Error(`content/thanks.json ${id}: authors must be a list of names.`);
+		// An arXiv id starts with the year and month of first submission; a paper is not from before it.
+		if (!Number.isInteger(paper.year) || paper.year < 2000 + Number(id.slice(0, 2)))
+			throw new Error(`content/thanks.json ${id}: year must be a number no earlier than its arXiv id.`);
+	}
+}
+const authorList = (names) =>
+	names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+const thanksList = (path) => {
+	if (!thanks) throw new Error(`${path} shows the thanks list, but content/thanks.json does not exist.`);
+	return `<ol class="thanks-list">${thanks
+		.map(
+			(paper) =>
+				`<li><a href="${paper.url}"><cite>${escapeHtml(paper.title)}</cite></a><span class="thanks-meta">${escapeHtml(authorList(paper.authors))} · ${paper.year} · arXiv:${paper.arxiv_id}</span></li>`,
+		)
+		.join("")}</ol>`;
+};
+// <!-- command: TEXT --> is one command on one line with its Copy button, as the overview's install line.
+const copyIcons =
+	'<svg class="copy-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg><svg class="copied-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 8.5l3.25 3.25L13 5"/></svg>';
+// Slots any page template may use; the FAQ's structured data reads the same expanded text.
+const expandSlots = (html, path) =>
+	html
+		.replace(/<!--\s*command:\s*([\s\S]*?)\s*-->/g, (_, text) => commandLine(text))
+		.replace(/<!--\s*thanks-list\s*-->/g, () => thanksList(path));
+const commandLine = (text) => {
+	const command = text.trim();
+	const prompt = /^(?:irm|iwr)\s/.test(command) ? "PS&gt;" : "$";
+	return `<div class="installer-command"><code tabindex="0"><span class="installer-prompt" aria-hidden="true">${prompt}</span>${escapeHtml(command)}</code><button class="copy copy-icon-button" type="button" data-copy="${escapeHtml(command)}" data-copy-icon aria-label="Copy ${escapeHtml(command)}" title="Copy" hidden>${copyIcons}</button></div>`;
+};
 const sourceMap = new Map([
 	...index.map((item) => [item.source, docUrl(item.path)]),
 	...articles.map((item) => [`site/${item.folder}/${item.source}`, item.url]),
@@ -399,9 +471,9 @@ const plainText = (html) =>
 		.trim();
 // The overview's question list is a real FAQ; its structured data is read from the same HTML.
 const faq = [
-	...((await read("index.html")).match(/<div class="faq-items">([\s\S]*?)<\/div>\s*<\/section>/)?.[1] ?? "").matchAll(
-		/<details><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g,
-	),
+	...(
+		expandSlots(await read("index.html"), "/").match(/<div class="faq-items">([\s\S]*?)<\/div>\s*<\/section>/)?.[1] ?? ""
+	).matchAll(/<details><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g),
 ].map(([, question, answer]) => ({
 	"@type": "Question",
 	name: plainText(question),
@@ -420,7 +492,8 @@ function head(
 	const image = social.images[preview];
 	const imageUrl = `${product.origin}/${image.path}`;
 	// The shared preview card is named for the product; article covers keep their own description.
-	const imageAlt = preview === social.default ? product.name : captures[preview].alt;
+	// Every share image is a real capture, so its alt is that capture's short caption.
+	const imageAlt = captures[preview].caption;
 	const graph = {
 		"@context": "https://schema.org",
 		"@graph": [
@@ -517,7 +590,7 @@ function head(
 			author: { "@id": publisher["@id"] },
 			publisher: { "@id": publisher["@id"] },
 			image: imageUrl,
-			screenshot: ["gui-task", "tui-verify"].map((id) => ({
+			screenshot: ["tui-verify", social.default].map((id) => ({
 				"@type": "ImageObject",
 				url: `${product.origin}/${captures[id].original}`,
 				caption: captures[id].alt,
@@ -533,7 +606,7 @@ ${path === "/404.html" ? "" : brand.type.preload.map((name) => `<link rel="prelo
 <link rel="stylesheet" href="/css/site.css"><link rel="stylesheet" href="/css/art.css"><script>${themeScript}</script>${analyticsId ? `<script src="/js/analytics.js" data-ga4="${analyticsId}" defer></script>` : ""}${cast ? `<script src="/js/cast.js" data-player-src="/assets/player/asciinema-player.min.js" data-player-css="/assets/player/asciinema-player.css" data-cast-css="/css/cast.css" defer></script>` : ""}
 <meta property="og:locale" content="en_US"><meta property="og:site_name" content="${escapeHtml(product.name)}"><meta property="og:type" content="${type === "Article" || type === "TechArticle" ? "article" : "website"}"><meta property="og:url" content="${url}"><meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(description)}"><meta property="og:image" content="${imageUrl}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="${image.width}"><meta property="og:image:height" content="${image.height}"><meta property="og:image:alt" content="${escapeHtml(imageAlt)}">${published && type !== "WebPage" ? `<meta property="article:published_time" content="${published}">` : ""}${lastmod && type !== "WebPage" ? `<meta property="article:modified_time" content="${lastmod}">` : ""}
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${escapeHtml(title)}"><meta name="twitter:description" content="${escapeHtml(description)}"><meta name="twitter:image" content="${imageUrl}"><meta name="twitter:image:alt" content="${escapeHtml(imageAlt)}">
-<meta name="robots" content="${path === "/404.html" ? "noindex" : "index,follow,max-image-preview:large,max-snippet:-1"}"><script type="application/ld+json">${JSON.stringify(graph).replace(/</g, "\\u003c")}</script>`;
+<meta name="robots" content="${["/404.html", "/specimen.html"].includes(path) ? "noindex" : "index,follow,max-image-preview:large,max-snippet:-1"}"><script type="application/ld+json">${JSON.stringify(graph).replace(/</g, "\\u003c")}</script>`;
 }
 function shell(html, path, title, description, type, options) {
 	const active = path.startsWith("/docs/")
@@ -544,7 +617,11 @@ function shell(html, path, title, description, type, options) {
 	);
 	let number = 0;
 	const result = inlineArt(
-		html.replace("<!-- site-header -->", consent + header).replace("<!-- site-footer -->", footer),
+		expandSlots(html, path)
+			// A command that scrolls sideways at narrow widths must take keyboard focus to be scrolled.
+			.replace(/(<div class="installer-command">\s*<code)(?![^>]*\stabindex=)/g, '$1 tabindex="0"')
+			.replace("<!-- site-header -->", consent + header)
+			.replace("<!-- site-footer -->", footer),
 		path,
 	)
 		.replace("<!-- site-head -->", head(path, title, description, type, options))
@@ -788,6 +865,10 @@ function docDescription(item, markdown) {
 		: item.excerpt;
 }
 async function writePage(path, html, title, description, type, { sources = [], preview } = {}) {
+	if (pageMeta[path]) {
+		({ title, description } = pageMeta[path]);
+		preview = pageMeta[path].preview ?? preview;
+	}
 	const file = join(out, path === "/" ? "index.html" : path.slice(1));
 	await mkdir(dirname(file), { recursive: true });
 	const lastmod = sources.length ? lastModified(sources) : null;
@@ -808,10 +889,10 @@ async function writePage(path, html, title, description, type, { sources = [], p
 		cast,
 		...(preview ? { preview } : {}),
 	});
-	if (/<!--\s*(?:site-|doc-|tutorial-|source-|hub-|footer-|version|art:)/.test(result))
+	if (/<!--\s*(?:site-|doc-|tutorial-|source-|hub-|footer-|version|art:|thanks-|command:)/.test(result))
 		throw new Error(`Unresolved template slot in ${path}`);
 	await writeFile(file, result);
-	if (path !== "/404.html") urls.push({ path, lastmod });
+	if (path !== "/404.html" && path !== "/specimen.html") urls.push({ path, lastmod });
 }
 
 const marker = ".pancode-site-build";
@@ -876,9 +957,15 @@ for (const asset of JSON.parse(await read("animation-assets.json"))) {
 	}
 }
 await mkdir(join(out, "css"));
-// One render-blocking stylesheet: the generated tokens, then the site styles, in
-// the order the two separate files cascaded.
-await writeFile(join(out, "css/site.css"), minifyCss(`${await read("css/brand.css")}\n${await read("css/site.css")}`));
+// One render-blocking stylesheet: the generated tokens, the site styles, the shared page blocks, then the
+// design language that dresses them. The
+// layer order declared at the top of site.css decides precedence, not this file order.
+await writeFile(
+	join(out, "css/site.css"),
+	minifyCss(
+		`${await read("css/brand.css")}\n${await read("css/site.css")}\n${await read("css/components.css")}\n${await read("css/identity.css")}`,
+	),
+);
 await writeFile(join(out, "css/landing.css"), minifyCss(await read("css/landing.css")));
 await writeFile(join(out, "css/art.css"), minifyCss(await read("css/art.css")));
 await mkdir(join(out, "js"));
@@ -948,12 +1035,17 @@ for (const item of index) {
 					.join("\n")}</details>`,
 		)
 		.join("\n");
+	// The guide's own h1 and its first paragraph open the article; the mobile contents follow them.
+	const intro = rendered.match(/^\s*<h1\b[\s\S]*?<\/h1>\s*(?:<p>[\s\S]*?<\/p>)?/)?.[0] ?? "";
+	const tocMobile = toc ? `<details class="doc-toc-mobile"><summary>On this page</summary>${toc}</details>` : "";
 	const slots = {
 		"doc-nav": nav,
-		"doc-title": escapeHtml(item.title),
+		"doc-group": escapeHtml(item.group),
+		"doc-intro": intro,
+		"doc-toc-mobile": tocMobile,
+		"doc-body": rendered.slice(intro.length),
 		"doc-source": `${repository}/blob/${ref}/${item.source}`,
 		"doc-path": escapeHtml(item.path),
-		"doc-content": `${toc ? `<details class="doc-toc-mobile"><summary>On this page</summary>${toc}</details>` : ""}${rendered}`,
 		"doc-toc": toc ? `<h2>On this page</h2>${toc}` : "",
 		"source-tree": `${repository}/tree/${ref}`,
 		"source-version": escapeHtml(source.version),
@@ -1019,10 +1111,14 @@ for (const item of articles) {
 		.map(([label, value]) => `<div><dt class="eyebrow">${label}</dt><dd>${escapeHtml(value)}</dd></div>`)
 		.join("")
 		.concat("<!-- updated-fact -->");
+	// The cover sits in the guide's end matter, so it loads lazily like any capture below the fold.
 	const cover = item.cover
 		? captureFigure(item.cover)
 				.replace('class="guide-capture"', 'class="guide-capture guide-cover"')
-				.replace(' loading="lazy"', ' fetchpriority="high"')
+				.replace(
+					' loading="lazy"',
+					' sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), min(1248px, calc(100vw - 96px))" loading="lazy"',
+				)
 		: item.image
 			? `<img class="cover" src="${escapeHtml(item.image)}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" />`
 			: "";
@@ -1277,12 +1373,44 @@ for (const collection of collections) {
 	);
 }
 
+// Pages listed in product.json that nothing above wrote: a top-level template with the page's own name.
+const listedPages = [];
+for (const [path, meta] of Object.entries(pageMeta)) {
+	if (path === "/404.html" || urls.some((url) => url.path === path)) continue;
+	const name = path.slice(1);
+	if (!name || ["docs.html", "tutorial.html", "partials.html"].includes(name))
+		throw new Error(`product.json pages ${path}: this template is not a page of its own.`);
+	await writePage(path, await read(name), meta.title, meta.description, "WebPage", {
+		sources: [name, "product.json"],
+	});
+	listedPages.push({ path, ...meta });
+}
+if (values.specimen) {
+	await writePage(
+		"/specimen.html",
+		await read("specimen.html"),
+		"Design language · PanCode",
+		"Every PanCode site component in the real CSS: colour, type, space, the stone, the channel and the ramp.",
+		"WebPage",
+	);
+	await writeFile(join(out, "css/specimen.css"), minifyCss(await read("css/specimen.css")));
+}
+// A top-level template that is neither a page nor one of the build's own templates was forgotten. The
+// specimen is built only with --specimen.
+for (const name of (await readdir(root)).filter((file) => file.endsWith(".html")))
+	if (
+		!["docs.html", "tutorial.html", "partials.html", "404.html", "index.html", "specimen.html"].includes(name) &&
+		!urls.some((url) => url.path === `/${name}`)
+	)
+		throw new Error(`site/${name} is not built; list /${name} in product.json pages.`);
 for (const [path, target] of Object.entries(redirects)) {
+	if (path === "/404.html" || urls.some((url) => url.path === path))
+		throw new Error(`${path} is a page and a redirect; remove it from redirects.json.`);
 	const file = join(out, path.slice(1));
 	await mkdir(dirname(file), { recursive: true });
 	await writeFile(
 		file,
-		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continue to PanCode</title><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0; url=${escapeHtml(target)}"><link rel="canonical" href="${product.origin}${escapeHtml(target)}"><link rel="stylesheet" href="/css/site.css"><script src="/js/redirect.js" defer></script></head><body><main class="page page-intro"><h1>This page has moved.</h1><p><a data-redirect href="${escapeHtml(target)}">Continue to PanCode →</a></p></main></body></html>`,
+		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continue to PanCode</title><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0; url=${escapeHtml(target)}"><link rel="canonical" href="${product.origin}${escapeHtml(target.replace(/#.*$/, ""))}"><link rel="stylesheet" href="/css/site.css"><script src="/js/redirect.js" defer></script></head><body><main class="page page-intro"><h1>This page has moved.</h1><p><a data-redirect href="${escapeHtml(target)}">Continue to PanCode →</a></p></main></body></html>`,
 	);
 }
 await writeFile(
@@ -1451,6 +1579,7 @@ await writeFile(
 				"every guide, the PanHub catalog, and every tutorial and research page above as Markdown in one file",
 			),
 			llmsLink("Overview", "/", "capabilities, models, installation, and common questions"),
+			...listedPages.map((page) => llmsLink(page.title.replace(titleSuffix, ""), page.path, page.description)),
 			llmsLink("Source repository", repository, "code, issues, and the full upstream guides"),
 			llmsLink("npm package", "https://www.npmjs.com/package/@panstudio/pancode"),
 			llmsLink("License", `${repository}/blob/main/LICENSE`, "PanCode License 1.0"),
@@ -1469,7 +1598,9 @@ for (const item of index) {
 for (const item of published) {
 	const url = absolute(item.url);
 	const markdown = llmMarkdown(await read(`${item.folder}/${item.source}`), `site/${item.folder}/${item.source}`, url);
-	fullSections.push({ url, text: `# ${item.title}\n\n> ${item.description}\n\n${markdown}` });
+	// An article written for an earlier release says so, as its page does.
+	const scope = item.versionScope ? `\n\nWritten for PanCode v${item.versionScope}.` : "";
+	fullSections.push({ url, text: `# ${item.title}\n\n> ${item.description}${scope}\n\n${markdown}` });
 }
 const llmsFull = `${llmsSummary}
 

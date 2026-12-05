@@ -4,15 +4,15 @@ Diagnose installation and connection problems with doctor.
 
 ## Start with the standard check
 
-Run doctor from your project:
+From the repository where the problem occurs, run:
 
 ```sh
 pancode doctor
 ```
 
-It checks the installation, configured connections, model-list evidence, local worker capacity, and relevant tools. Standard doctor is read-only, uses passive probes, and sends no model generation request. In the terminal, `/doctor` shows the findings in your session.
+The default check reads your installation, connections, model lists, local worker capacity and tools. It sends no model generation request. Use `/doctor` to see the findings inside a session.
 
-Read three rows first: `chat` names your route and what is missing, each `connection <id>` row says whether the key is there and the endpoint answered, and `shell sandbox` says whether commands run in an OS sandbox. Fix `!!` rows first; a `WARN` row still lets PanCode work.
+Fix `!!` rows first; a `WARN` still lets PanCode work. Add `--verbose` to see healthy rows too. Read `chat` for the active route, `connection <id>` for credentials and reachability, and `shell sandbox` for command containment.
 
 | Flag | Effect |
 | --- | --- |

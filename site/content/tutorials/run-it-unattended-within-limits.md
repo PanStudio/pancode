@@ -1,4 +1,4 @@
-You can start a task and leave. Headless `pancode run` does one turn with nobody attached, and the limits you set are enforced. This guide covers a bounded headless run, a read-only one, the timeouts that apply when you walk away from an open session, and scheduled turns.
+Use `pancode run` for a task you want to leave running. Set a time limit and a spending ceiling before you start. For a question that needs no edits, add `--read-only`.
 
 ::: note Version scope
 A headless run has no one to ask: it denies whatever the safety judge does not allow, and `ask_user` is not available.
@@ -68,7 +68,7 @@ Stderr names the session and prints an `observed:` line that counts tool calls, 
 
 When `--max-cost-usd` meets a route with no price, stderr says the cap cannot bound it; declare `connections[].pricing` to fix that.
 
-In a separate run of the first step, made for this guide apart from the session at the top of the page, Claude Haiku 5.5 on the `anthropic-max` route worked on a repository with one failing parser test. It split each line at the first `=`, ran the test check, committed on the branch, and pushed nothing.
+In a separate run, Claude Haiku 5.5 on the `anthropic-max` route fixed the parser by splitting each line at the first `=`. It ran the test check, committed on the branch and pushed nothing.
 
 That route carries a price estimate, so `--max-cost-usd` could bound it and stderr printed no unpriced-route notice. Stderr read:
 

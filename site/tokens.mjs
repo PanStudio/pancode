@@ -48,6 +48,32 @@ export async function tokenCSS() {
 			lines(glow[name], "glow-"),
 		].join("\n");
 	const family = (role) => `"${type.families[role].family}", ${type.families[role].fallback}`;
+	// The spectrum mixes the two themed roles, so one declaration follows the theme on the root element.
+	const { spectrum } = design;
+	if (!themes.dark[spectrum.from] || !themes.dark[spectrum.to])
+		throw new Error("spectrum.from and spectrum.to must name semantic roles.");
+	const stops = spectrum.stops.map((stop, i) => {
+		const share = Number.parseFloat(stop);
+		const value =
+			share === 0
+				? `var(--${spectrum.from})`
+				: share === 100
+					? `var(--${spectrum.to})`
+					: `color-mix(in ${spectrum.space}, var(--${spectrum.from}), var(--${spectrum.to}) ${stop})`;
+		return `\t--spectrum-${i + 1}: ${value};`;
+	});
+	// The ramp mixes themed roles too, so it is declared once on the root.
+	const { ramp } = design;
+	const rampStops = `var(--${ramp.from}), var(--${ramp.to})`;
+	const identity = [
+		`\t--ramp: linear-gradient(90deg, ${rampStops});`,
+		`\t--ramp-down: linear-gradient(180deg, ${rampStops});`,
+		`\t--ramp-diagonal: linear-gradient(135deg, ${rampStops});`,
+	];
+	const threads = Object.entries(spectrum.threads).map(([name, stop]) => {
+		if (!stops[stop - 1]) throw new Error(`spectrum thread ${name} names a missing stop ${stop}.`);
+		return `\t--thread-${name}: var(--spectrum-${stop});`;
+	});
 	return `/* Generated from design-system.json by tokens.mjs. Edit the source, then regenerate. */
 ${type.faces
 	.map(
@@ -75,6 +101,9 @@ ${lines(space, "space-")}
 	--radius-lg: ${radius.lg};
 	--radius-pill: ${radius.pill};
 ${lines(motion, "motion-")}
+${stops.join("\n")}
+${threads.join("\n")}
+${identity.join("\n")}
 	--selection-bg: var(--selection);
 	--selection-ink: var(--on-selection);
 	--menu-shadow: var(--elevation-2);

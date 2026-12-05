@@ -1,17 +1,22 @@
 <!doctype html>
 <html lang="en"><head><!-- site-head --></head><body>
 <a class="skip" href="#content">Skip to content</a><!-- site-header -->
-<main id="content" class="page privacy"><div class="page-intro"><p class="eyebrow"><span class="chapter">PanCode /</span> Privacy</p><h1>Privacy on pancode.dev</h1><p class="lede">pancode.dev counts its visitors with Google Analytics. PanCode, the program you install, needs no account and sends nothing home. This page is about the website only.</p></div>
-<article class="doc privacy-body">
-<h2 id="measured">What the site measures</h2>
-<p>The site uses Google Analytics 4. Its script loads from googletagmanager.com and reports to google-analytics.com. It records page views (the page address, its title and the page you came from) and three events: <code>outbound_click</code> when you follow a link to GitHub or npm, <code>copy_install</code> when you copy an install command, and <code>theme_toggle</code> when you switch between the dark and light themes.</p>
-<p>Google signals and ad personalization are off, and advertising storage is always denied. The site runs no ads and no other tracker. GitHub Pages hosts the site and serves its requests under GitHub's own privacy statement.</p>
-<h2 id="choice">Your choice</h2>
-<p>The site uses Google Consent Mode. Until you accept, analytics storage is denied: Google Analytics sets no cookies and receives only cookieless pings that carry no identifier for you. If you accept, it sets its first-party cookies (<code>_ga</code> and <code>_ga_</code> followed by the site's id) so it can tell a returning visit from a new one.</p>
-<p>The banner at the foot of the window asks once. Your answer stays in this browser's local storage under <code>pancode-analytics-consent</code>.</p>
-<h2 id="withdraw">Change or withdraw it</h2>
-<!-- analytics-choice -->
-</article>
+<main id="content" class="page privacy">
+  <header class="page-intro compact">
+    <p class="eyebrow">Website privacy</p><h1>Your analytics choice</h1>
+    <p class="lede">You decide whether this website may store analytics cookies in this browser. This choice is for pancode.dev, not the PanCode session on your machine.</p>
+  </header>
+  <article class="doc privacy-body">
+    <h2 id="choice"><span id="withdraw">Change your choice</span></h2>
+    <p>Storage starts off. Decline keeps it off; Google may still receive cookieless pings. Accept allows first-party <code>_ga</code> cookies to recognize return visits. The site saves either choice as <code>pancode-analytics-consent</code> in your browser.</p>
+    <!-- analytics-choice -->
+    <noscript><p>With JavaScript off, the Google tag does not run. To remove a saved choice or cookies, clear this site's data in your browser.</p></noscript>
+    <h2 id="measured">What the website measures</h2>
+    <p>Google Analytics 4 receives the page URL, title and referrer. It also counts clicks to GitHub or npm (<code>outbound_click</code>), copies of install commands (<code>copy_install</code>) and theme changes (<code>theme_toggle</code>).</p>
+    <p>The tag loads from googletagmanager.com and reports to Google Analytics. The site uses no ads, Google signals, advertising storage, personalization or other trackers. GitHub Pages hosts the site under <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>.</p>
+    <h2>What about my coding sessions?</h2>
+    <p>The installed program needs no PanCode account and does not send usage analytics to PanStudio. Your chosen model connection handles your requests.</p>
+  </article>
 </main>
 <!-- site-footer --><script src="/js/site.js" defer></script>
 </body></html>

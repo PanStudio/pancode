@@ -537,8 +537,8 @@
 			"id": "social-link-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-card.png",
-			"sourceSha256": "20c09ea613b90f36534564b168ed854fcb402b3229ae59d2d1787878f8470e62",
-			"sha256": "bfbe8c24556d10eaeef37a9ebc3655b36a21820b1025d581481ed646aec92b18",
+			"sourceSha256": "dc9892580aa8a5e796c3480867c2439335af703858554294592f2cce58fa2b6d",
+			"sha256": "8ac9a2519289206113da83d5e2ad2102e1b247fc6eaa0b468f1200352dd5002f",
 			"sources": [
 				"site/cards/link.html",
 				"site/css/cards.css",
@@ -561,15 +561,15 @@
 				"linkedin",
 				"release"
 			],
-			"altTextSeed": "PanCode: One harness, across the board. Every model you can reach and every coding agent you use, in the terminal, on the desktop (alpha), in CI and in ACP editors.",
+			"altTextSeed": "PanCode: every model, every agent, one session. Switch models mid-task and hand jobs to Claude Code or Codex, in the terminal, in CI and in ACP editors.",
 			"representation": "illustrative"
 		},
 		{
 			"id": "social-link-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-card-light.png",
-			"sourceSha256": "8fe36eef1b8bc28302389d99e06ff1807b4189036f196b6e620f2982c1c2db84",
-			"sha256": "7c0f75b38e0074f0ec5d4e931c8e3d4afbe8982b118a5d64cb92ca4e84243b0b",
+			"sourceSha256": "b80dcef40c5a2a3b8a7dd514620fb88cb0da601be6f657fc07e445d515dcd12a",
+			"sha256": "de4e35f027d2c0aa6bbf898bc5838f889dba94eafec944e107f29b15bb88a1eb",
 			"sources": [
 				"site/cards/link-light.html",
 				"site/css/cards.css",
@@ -592,15 +592,15 @@
 				"linkedin",
 				"release"
 			],
-			"altTextSeed": "PanCode: One harness, across the board. Every model you can reach and every coding agent you use, in the terminal, on the desktop (alpha), in CI and in ACP editors.",
+			"altTextSeed": "PanCode: every model, every agent, one session. Switch models mid-task and hand jobs to Claude Code or Codex, in the terminal, in CI and in ACP editors.",
 			"representation": "illustrative"
 		},
 		{
 			"id": "social-square-dark",
 			"template": "site/cards/square.html",
 			"output": "site/assets/social-square.png",
-			"sourceSha256": "9e6d072e3cd0005602accb8807a550bd0a0a9190111a7475178d1a5546d810f1",
-			"sha256": "629eb6a7a989ecd01664f0a01fabd510b227d433023dc00bef6cb53d097a4c26",
+			"sourceSha256": "f649fb258b86ba66e36f65da7103be53a5cc1f2a6a44a0849a7b7bb864a9b79c",
+			"sha256": "efe9d4c0f448cd0e8c0b6d5a7b180f66e1a9a9660845381125351529cfaea2f3",
 			"sources": [
 				"site/cards/square.html",
 				"site/css/cards.css",
@@ -623,15 +623,15 @@
 				"instagram",
 				"release"
 			],
-			"altTextSeed": "PanCode: One harness, across the board. Every model you can reach and every coding agent you use, in the terminal, on the desktop (alpha), in CI and in ACP editors.",
+			"altTextSeed": "PanCode: every model, every agent, one session. Switch models mid-task and hand jobs to Claude Code or Codex, in the terminal, in CI and in ACP editors.",
 			"representation": "illustrative"
 		},
 		{
 			"id": "social-square-light",
 			"template": "site/cards/square-light.html",
 			"output": "site/assets/social-square-light.png",
-			"sourceSha256": "c2a99612fb0746f56c5ee1d8e19fe226a682d21d30b3d870b8dd152e25dbbd1f",
-			"sha256": "ff6b290de49ec7aa64cdd7ce8f9890692e398b6dbb22393fc761b5cfd22c3477",
+			"sourceSha256": "97a350d4cda64779e3c2a0433c9e1b9583f6b46f33c78d1fa9abac0ec25da17e",
+			"sha256": "528e5ca740744996b227ba401e90272d8b1a4f7a9320f82da190524e43873fed",
 			"sources": [
 				"site/cards/square-light.html",
 				"site/css/cards.css",
@@ -654,7 +654,7 @@
 				"instagram",
 				"release"
 			],
-			"altTextSeed": "PanCode: One harness, across the board. Every model you can reach and every coding agent you use, in the terminal, on the desktop (alpha), in CI and in ACP editors.",
+			"altTextSeed": "PanCode: every model, every agent, one session. Switch models mid-task and hand jobs to Claude Code or Codex, in the terminal, in CI and in ACP editors.",
 			"representation": "illustrative"
 		}
 	]

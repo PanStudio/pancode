@@ -1,4 +1,4 @@
-You can run PanCode with a model on your own machine, with no account and no API key. This guide connects a local server, checks what PanCode learned about it, and shows what else to look at if your code must not leave the machine.
+Load a tool-calling model on your own server and point PanCode at its address. A local connection needs no provider account or API key.
 
 ::: note Version scope
 Supported local servers include Ollama, LM Studio, llama.cpp, vLLM, SGLang, and Lemonade. Whether a given model handles long agentic work is yours to test, and setup does not test it for you.
