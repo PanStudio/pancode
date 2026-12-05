@@ -694,13 +694,13 @@ The server side uses `AcpRequestError`, which owns the JSON-RPC code, the host-a
 
 To list PanCode in the upstream Agent Client Protocol registry (the registry the Zed editor consumes), repository assets live under `assets/acp-registry/`:
 
-- `assets/acp-registry/agent.json`: the registry manifest. It holds the agent id `pancode`, the display name, a version, a description, the repository, website, license (`LicenseRef-PanCode-1.0`) with its `license_url`, and author. The `distribution.npx` entry runs the `@panstudio/pancode` package with `args: ["acp"]`, so a client without a global install can fetch and start it.
+- `assets/acp-registry/agent.json`: the registry manifest. It holds the agent id `pancode`, the display name, a version, a description, the repository, website, license (`LicenseRef-PanCode-1.0`) with its `license_url`, and author. The `distribution.npx` entry pins `@panstudio/pancode@<version>` with `args: ["acp"]`, so a client without a global install can fetch and start it.
 - `assets/acp-registry/icon.svg`: a 16x16 monochrome icon, the canonical PanCode mark drawn as one filled `currentColor` path without its tile.
 
 The submission procedure:
 
 1. Fork `https://github.com/agentclientprotocol/registry`.
 2. Create an entry directory named for the agent id: `mkdir pancode`.
-3. Copy `assets/acp-registry/agent.json` and `assets/acp-registry/icon.svg` into it, and set `version` to the release npm serves. The release flow does not bump or check it.
+3. Copy `assets/acp-registry/agent.json` and `assets/acp-registry/icon.svg` into it. The release build checks that `version` and `distribution.npx.package` match `package.json`, so a released commit already carries the version npm serves.
 4. Check that `agent.json` matches the registry schema and that `icon.svg` stays monochrome with viewBox `0 0 16 16`.
 5. Open a pull request. Once merged, clients that consume the registry can discover and install PanCode.

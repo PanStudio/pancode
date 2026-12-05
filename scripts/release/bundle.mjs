@@ -6,6 +6,7 @@
  * package with the production dependencies the lockfile names. An install unpacks one archive and runs it;
  * nothing is resolved or downloaded from a registry on the user's machine.
  *
+ *   <bundle>/pancode                       (Windows: <bundle>/pancode.cmd)
  *   <bundle>/bin/node                      (Windows: <bundle>/node.exe)
  *   <bundle>/lib/node_modules/npm          (Windows: <bundle>/node_modules/npm)
  *   <bundle>/lib/node_modules/pancode      the npm tarball's files plus node_modules/
@@ -17,6 +18,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+	chmodSync,
 	createReadStream,
 	createWriteStream,
 	existsSync,
@@ -161,6 +163,52 @@ async function archive(file, trees, mtime) {
 	]);
 }
 
+const POSIX_LAUNCHER = `#!/bin/sh
+set -eu
+self="$0"
+case "$self" in
+	/*) ;;
+	*/*) self="./$self" ;;
+	*)
+		if [ -f "./$self" ]; then
+			self="./$self"
+		else
+			self="$(command -v -- "$self")"
+			case "$self" in
+				/*) ;;
+				*) self="./$self" ;;
+			esac
+		fi
+		;;
+esac
+while [ -L "$self" ]; do
+	parent="\${self%/*}"
+	dir="$(CDPATH= cd -P -- "\${parent:-/}" && pwd -P)"
+	target="$(readlink "$self")"
+	case "$target" in
+		/*) self="$target" ;;
+		*) self="$dir/$target" ;;
+	esac
+done
+parent="\${self%/*}"
+dir="$(CDPATH= cd -P -- "\${parent:-/}" && pwd -P)"
+exec "$dir/bin/node" "$dir/lib/node_modules/pancode/bin/pancode.cjs" "$@"
+`;
+
+const WINDOWS_LAUNCHER =
+	"@echo off\r\n" +
+	"setlocal DisableDelayedExpansion\r\n" +
+	'"%~dp0node.exe" "%~dp0lib\\node_modules\\pancode\\bin\\pancode.cjs" %*\r\n' +
+	"exit /b\r\n";
+
+/** Writes the self-locating bundle-root launcher so the unpacked archive is runnable directly. */
+function writeBundleLauncher(dir, target) {
+	const windows = target.startsWith("win-");
+	const file = join(dir, windows ? "pancode.cmd" : "pancode");
+	writeFileSync(file, windows ? WINDOWS_LAUNCHER : POSIX_LAUNCHER);
+	chmodSync(file, 0o755);
+}
+
 /**
  * Writes `pancode-<version>-<target>.tar.gz` into `out` for each target and returns their names.
  * `mtime` is the timestamp every archived file carries, in seconds.
@@ -181,6 +229,7 @@ export async function buildBundles({ tarball, out, targets = TARGETS, cache, mti
 				const node = join(work, `node-${target}`);
 				extractNode(await nodeArchive(target, cache), target, node);
 				writeFileSync(join(node, "bundle.json"), `${JSON.stringify({ version, target, node: runtime.version })}\n`);
+				writeBundleLauncher(node, target);
 				await archive(join(out, bundleName(version, target)), [node, tree], mtime);
 				rmSync(node, { recursive: true });
 				built.push(bundleName(version, target));
