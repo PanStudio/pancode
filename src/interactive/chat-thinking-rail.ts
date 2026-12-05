@@ -165,7 +165,7 @@ const THINKING_STREAM_TRIES = 16;
 // A redaction pattern crosses a line break only after a name, flag, `:`, `=`, quote or scheme word leads into a value, or
 // from a curl or docker command into the flag on the next line. A break after none of those, ahead of a token that holds no
 // `:`, `=` or quote, splits no secret and no match, so the text on each side redacts as it would whole. RAIL_FAMILIES in
-// tests/contracts/url-userinfo-hold.test.ts samples every redaction rule and compares each frame with the whole render.
+// tests/contracts/secret-containment.test.ts samples every redaction rule and compares each frame with the whole render.
 const STREAM_LEAD_TOKEN_RE =
 	/^-|[:="'`]|pass|pwd|secret|token|key|auth|credential|bearer|basic|cookie|login|sshpass|docker|curl/iu;
 const STREAM_LEAD_LINE_RE = /curl|docker/iu;

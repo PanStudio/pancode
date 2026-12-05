@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, notStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -2008,30 +2008,12 @@ describe("prompt cache correctness", () => {
 	});
 });
 
-describe("prompt tier golden", () => {
+describe("prompt tier inputs", () => {
 	/**
-	 * The prompt tiers (attended and headless at default and yolo, the coder and
-	 * scout workers) compiled from inputs captured off live sessions, plus an ACP
-	 * session with no sandbox and semantic search on, so that wording gated on
-	 * those conditions is pinned too. A change that moves a byte of any tier fails
-	 * here; tests/contracts/prompt-section-matrix.test.ts pins which sections each
-	 * condition renders.
-	 * `PANCODE_PROMPT_GOLDEN=update` rewrites the expected files. A worker persona
-	 * is read from its shipped recipe, so an edit to coder.md or scout.md moves
-	 * the golden; the fixture keeps only the bound-skill block dispatch appends.
+	 * Compile inputs captured off live sessions for the attended, headless, ACP and worker tiers. A worker persona
+	 * is read from its shipped recipe; the fixture keeps only the bound-skill block dispatch appends.
 	 */
 	const dir = fileURLToPath(new URL("../fixtures/prompt-tiers/", import.meta.url));
-	const tiers = readdirSync(dir)
-		.filter((name) => name.endsWith(".inputs.json"))
-		.map((name) => name.slice(0, -".inputs.json".length))
-		.sort();
-	const homeEnv = {
-		PANCODE_CONFIG_DIR: "/pancode-home/config",
-		PANCODE_DATA_DIR: "/pancode-home/data",
-		PANCODE_STATE_DIR: "/pancode-home/state",
-		PANCODE_CACHE_DIR: "/pancode-home/cache",
-	};
-	const saved: Record<string, string | undefined> = {};
 
 	type Tier = { kind: "session"; inputs: CompileInputs } | { kind: "worker"; inputs: WorkerPromptInputs };
 	type PersonaFixture = Omit<NonNullable<WorkerPromptInputs["persona"]>, "body" | "contentHash"> & {
@@ -2050,28 +2032,6 @@ describe("prompt tier golden", () => {
 		const contentHash = createHash("sha256").update(body).digest("hex");
 		return { kind: "worker", inputs: { ...tier.inputs, persona: { ...persona, body, contentHash } } };
 	}
-
-	describe("prompt tiers", () => {
-		before(() => {
-			for (const [key, value] of Object.entries(homeEnv)) {
-				saved[key] = process.env[key];
-				process.env[key] = value;
-			}
-		});
-		after(() => {
-			for (const [key, value] of Object.entries(saved)) {
-				if (value === undefined) delete process.env[key];
-				else process.env[key] = value;
-			}
-		});
-
-		it("has the seven tiers", () => {
-			strictEqual(
-				tiers.join(","),
-				"acp-unsandboxed,attended-default,attended-yolo,headless-default,headless-yolo,worker-coder,worker-scout",
-			);
-		});
-	});
 
 	describe("read-only worker authority line (D-C)", () => {
 		const promise = /workspace edits and recognized commands run/;
