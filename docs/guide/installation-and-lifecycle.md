@@ -156,7 +156,7 @@ installer, and every release carries its own `install.sh`, `install.ps1` and
 
 An explicit channel selection clears an installer's version pin.
 Installer installs retain the previous
-version for `pancode upgrade --rollback`; rollback turns background updates off.
+version for `pancode upgrade --rollback`; after a rollback, background updates skip only the version rolled back from.
 Global npm/Bun users reinstall `@panstudio/pancode@latest` with their package manager.
 
 ### The installer layout
@@ -400,7 +400,7 @@ Once setup finishes on an interactive desktop session with a ready graphical app
 | Diagnose the installation | `pancode doctor` | Read-only diagnosis. `pancode doctor --fix` repairs structure and permissions, and records fleet preflight results. |
 | Review an available update in the TUI | `/upgrade` | Recheck the release, show exactly what is preserved, and ask before replacing an npm-global or installer install. It follows the channel an installer install recorded and leaves a pinned install alone. After success, PanCode asks you to exit and restart. A user-writable npm, pnpm, Bun or Volta install on Linux or macOS is not replaced under the running session: `/upgrade` arms the update to run after every session of that install has quit. |
 | Finish a package-manager update | `pancode upgrade --post-install` | Apply the local installation checks. |
-| Undo the last installer upgrade | `pancode upgrade --rollback` | Make the previous version current again and turn background updates off. A version pin moves to the restored version. |
+| Undo the last installer upgrade | `pancode upgrade --rollback` | Make the previous version current again; background updates then skip the replaced version. A version pin moves to the restored version. |
 | Start configuration over | `pancode reset --settings` | Delete `settings.yaml`, keep credentials and history, then print `pancode configure` as the next step. |
 | Emulate a fresh user | `pancode reset --all` | Delete all four user roots and recreate the empty structure, then print `pancode configure` as the next step. |
 | Remove PanCode | `pancode uninstall` | Remove the config, data, state and cache roots. It also removes the launcher, and for an installer install every installed version with the Node inside it. |
@@ -703,8 +703,9 @@ Releasing the pin that way also turns background updates back on, unless
 `PANCODE_AUTO_UPDATE=0` is set.
 
 `pancode upgrade --rollback` makes the previous version current again after
-checking that it starts, and turns background updates off until you turn them on
-with the installer's `--auto-update`. It runs the installer's `--rollback` (`-Rollback`) and
+checking that it starts. Background updates keep their setting and skip only the
+version rolled back from, so the next release installs as usual; a pinned install
+keeps them off. It runs the installer's `--rollback` (`-Rollback`) and
 needs an installer install: any other layout exits 2 with
 `Rollback works only for native installer installs, made by install.sh or install.ps1`,
 and an npm, pnpm or Bun layout also gets the owning manager's command. That command names
@@ -712,10 +713,11 @@ the exact version this home ran before its last version change, from `upgradedFr
 state root's `home.json`, or `<version>` when none is recorded. An installer install with no previous version fails up front with
 `No previous version is installed, so there is nothing to roll back to` and exits 1,
 with or without `--dry-run`. Otherwise `--dry-run` prints
-`Would switch the launcher from <current> to <previous> and turn background updates off.`
-and exits 0. A real run relays the installer's lines,
+`Would switch the launcher from <current> to <previous>; background updates would then skip <current>.`
+(`the pin would move to <previous>, so background updates stay off.` for a pinned install,
+`background updates stay off.` when they are off) and exits 0. A real run relays the installer's lines,
 `Rolled back to <previous>; <replaced> stays installed and another rollback returns to it`
-and `Background updates disabled until explicitly enabled`, then notes that sessions
+and `Background updates skip <replaced>` (`Background updates disabled; pinned <version>` for a pinned install, `Background updates disabled` when they were off), then notes that sessions
 already running keep the old version and that `pancode --resume` in the project
 picks one up on the restored version. Sessions are not converted back: a version
 refuses a session in a newer format than it reads and asks for an upgrade. A failed installer run exits 1 with
@@ -906,6 +908,21 @@ than once a week. Cache records live under the resolved cache directory. The wor
 Set `PANCODE_UPDATE_CHECK=0` or `NO_UPDATE_NOTIFIER=1` to disable the monitor,
 and with it background updates. CI, headless runs, ACP, and CLI subcommands do
 not start it. Explicit upgrades remain available when the monitor is disabled.
+The desktop app's server (`pancode gui`) has no footer, so it runs the same check
+shortly after it starts and then daily, and installs in the background on the same
+terms as a terminal session; the same variables turn it off.
+
+#### The first boot after an upgrade
+
+The first interactive launch after the version changes repairs what the new
+version needs before it reads settings. Keys in the user `settings.yaml` that the
+new version no longer reads are removed; the exact file as it was is kept as
+`settings.yaml.<version>.bak`, named for the version upgraded from (`.1`, `.2` are
+added when an earlier upgrade left a different file under that name), and the
+upgrade banner adds a line naming each removed key and the backup. On any other launch
+an unknown key stops startup as usual, because there it is more likely a typo. When
+the chat route needs an SDK component the new version installs separately, that
+launch installs it instead of stopping.
 
 #### Background updates
 
@@ -949,13 +966,12 @@ to finish, printing `PanCode is updating (<manager>); waiting…`. When the wrap
 is still running after 120 seconds the launcher exits 75 and names the wrapper's log.
 `doctor` shows the auto-update state and the last background result; see [Doctor](doctor.md).
 
-Background updates are off for a pinned install and after a rollback. Turn them
+Background updates are off for a pinned install, and after a rollback they skip the version rolled back from. Turn them
 off with the installer's `--no-auto-update` (`-NoAutoUpdate`), which is recorded
 in `install.json`, with `interface.autoUpdate: false`, or for one process with
 `PANCODE_AUTO_UPDATE=0`. Turn the installer's recorded choice
 back on with `--auto-update` (`-AutoUpdate`) on an unpinned install. With updates
-off, the footer says `v<version> available · pancode upgrade to install` (with `--channel=<channel>`
-after `upgrade` for a recorded prerelease channel) for installer installs.
+off, or for a version rolled back from, the footer asks instead: `v<version> available · /upgrade to review and install`, and `/upgrade` shows its plan and asks before installing. A failed background install reads `v<version> available · background update failed: <detail>; PanCode retries tomorrow`.
 
 ### C. System Resets (`pancode reset`)
 Selective recovery wipes:
