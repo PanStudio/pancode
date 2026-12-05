@@ -474,33 +474,62 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 	async function maybeInstall(signal: AbortSignal): Promise<boolean> {
 		if (!installPolicy()?.enabled) return false;
 		const attempt = randomUUID();
-		const version = await withStateFileLock(
-			cachePath,
-			async () => {
-				const cache = await readCache();
-				if (
-					typeof cache.available !== "string" ||
-					compareReleaseVersions(cache.available, runningVersion) !== 1 ||
-					leaseLive(cache) ||
-					settledToday(cache, cache.available) ||
-					(installation.installer && readInstallerRecord(installation.installer.root)?.skipVersion === cache.available)
-				)
-					return null;
-				// A provisional lease: no pid yet, so it holds for its whole length until the wrapper's pid is recorded.
-				const { updatePid: _pid, updateBirth: _birth, ...held } = cache;
-				await writeCache({ ...held, updateAttemptedAt: now(), updateHost: hostname(), updateAttempt: attempt }, signal);
-				return cache.available;
-			},
-			{ timeoutMs: 50, signal },
-		);
-		if (version === null) return false;
-		const result = await (options.backgroundUpdate ?? runNativeBackgroundUpdate)(
-			installation,
-			version,
-			signal,
-			options.autoUpdate?.() ?? true,
-			{ resultPath, from: runningVersion, attempt },
-		);
+		// Quitting before the wrapper exists must not leave this attempt's provisional lease for its whole length.
+		// Synchronous, because the abort is the session quitting and nothing asynchronous outlives it.
+		const release = (): void => {
+			try {
+				withStateFileLockSync(
+					cachePath,
+					() => {
+						const cache = readCacheSync();
+						if (cache.updateAttempt !== attempt) return;
+						const { updateAttemptedAt: _at, updateHost: _host, updateLeaseMs: _ms, updateAttempt: _a, ...rest } = cache;
+						writeCacheSync(rest);
+					},
+					{ timeoutMs: 200 },
+				);
+			} catch {
+				// A lease that cannot be released ages out on its own.
+			}
+		};
+		signal.addEventListener("abort", release, { once: true });
+		let version: string | null;
+		let result: Awaited<ReturnType<typeof runNativeBackgroundUpdate>>;
+		try {
+			version = await withStateFileLock(
+				cachePath,
+				async () => {
+					const cache = await readCache();
+					if (
+						typeof cache.available !== "string" ||
+						compareReleaseVersions(cache.available, runningVersion) !== 1 ||
+						leaseLive(cache) ||
+						settledToday(cache, cache.available) ||
+						(installation.installer && readInstallerRecord(installation.installer.root)?.skipVersion === cache.available)
+					)
+						return null;
+					// A provisional lease: no pid yet, so it holds for its whole length until the wrapper's pid is recorded.
+					const { updatePid: _pid, updateBirth: _birth, ...held } = cache;
+					await writeCache({ ...held, updateAttemptedAt: now(), updateHost: hostname(), updateAttempt: attempt }, signal);
+					return cache.available;
+				},
+				{ timeoutMs: 50, signal },
+			);
+			if (version === null) return false;
+			result = await (options.backgroundUpdate ?? runNativeBackgroundUpdate)(
+				installation,
+				version,
+				signal,
+				options.autoUpdate?.() ?? true,
+				{ resultPath, from: runningVersion, attempt },
+			);
+		} catch (error) {
+			// The lease write can still land after the abort listener ran.
+			if (signal.aborted) release();
+			throw error;
+		} finally {
+			signal.removeEventListener("abort", release);
+		}
 		const { pid } = result;
 		// Our own shutdown killed the run, or install.sh found its lock held
 		// (exit 75: another run in progress or a recent crash). Neither is a

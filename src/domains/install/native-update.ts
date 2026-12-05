@@ -119,6 +119,8 @@ export async function runNativeBackgroundUpdate(
 	delete env.PANCODE_VERSION;
 	signal.throwIfAborted();
 	const { spawn } = await import("node:child_process");
+	// A session that quit while the module loaded starts no wrapper; its caller releases the lease.
+	signal.throwIfAborted();
 	try {
 		const payload = [windows ? "powershell.exe" : "sh", args, outcome.resultPath, outcome.from, version, outcome.attempt];
 		const child = spawn(process.execPath, ["-e", WRAPPER, JSON.stringify(payload)], {
