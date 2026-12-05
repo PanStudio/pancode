@@ -422,6 +422,10 @@
 		color: var(--accent);
 		text-decoration: underline;
 	}
+	/* A list that ends its page keeps the section rhythm above the footer. */
+	.thanks-list:last-child {
+		margin-block-end: var(--section);
+	}
 	.thanks-meta {
 		color: var(--muted);
 		font: var(--type-small);
