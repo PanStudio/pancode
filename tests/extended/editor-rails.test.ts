@@ -32,14 +32,16 @@ test("composer rails stay clean of harness facts and carry only input-owned fact
 	const bottom = () => stripTerminalSequences(editor.render(80).at(-1) ?? "");
 	strictEqual(top(), "━".repeat(80));
 	strictEqual(bottom(), "━".repeat(80));
+	const draftAndBottom = editor.render(80).slice(1);
 	autonomy = "yolo";
-	doesNotMatch(top(), /YOLO/u);
+	match(top(), / YOLO ━$/u);
+	strictEqual(editor.render(80).slice(1).join("\n"), draftAndBottom.join("\n"), "only the upper rail changes");
 	doesNotMatch(bottom(), /think|ctx|▰/u);
 	queued = 2;
 	match(top(), /2 queued · Alt\+Q review/u);
 	streaming = true;
 	editor.setText("Steer this run");
-	match(top(), /^━ STEER ━+ › 2 queued · Alt\+Q review ━$/u);
+	match(top(), /^━ STEER ━+ › 2 queued · Alt\+Q review · YOLO ━$/u);
 });
 test("composer holds input-owned rails steady around an existing draft while streaming", () => {
 	const editor = new PancodeEditor(new TuiMainScreen({ columns: 80, rows: 24, write() {} } as unknown as Terminal), {

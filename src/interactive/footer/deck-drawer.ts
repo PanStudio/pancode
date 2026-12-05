@@ -288,9 +288,13 @@ function renderRouteIsland(
 		lines.push(row3);
 	}
 
+	const title = "Route";
+	const meta = routeMeta(theme, state, islandWidth < 30);
+	// The box drops metadata that cannot fit whole; try the short safety disclosure before losing it.
+	const metaRoom = islandWidth - title.length - 8;
 	return boxIsland(baseTheme, {
-		title: "Route",
-		rightMeta: routeMeta(theme, state, islandWidth < 30),
+		title,
+		rightMeta: visibleWidth(meta) <= metaRoom ? meta : routeMeta(theme, state, true),
 		rightMetaRaw: true,
 		lines,
 		width: islandWidth,
