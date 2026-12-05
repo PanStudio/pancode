@@ -14,13 +14,13 @@ import type { ExitSummarySnapshot } from "./exit-summary-collector.js";
 export type SessionFileOutcome = "quit" | "interrupted" | "crashed";
 
 /** One usage figure as the telemetry read model reports it: its words and its fact, never re-added here. */
-export interface SessionFileQuantity {
+interface SessionFileQuantity {
 	display: string;
 	fact: Quantity["fact"];
 }
 
 /** The `--session-file` exit record. Version 1; a consumer should reject a version it does not know. */
-export interface SessionFileRecord {
+interface SessionFileRecord {
 	version: 1;
 	/** Null when the session never reached a model turn, so no session was created. */
 	sessionId: string | null;
@@ -38,10 +38,10 @@ export interface SessionFileRecord {
 }
 
 /** Where the session's lane stands: in a turn, between turns, parked on the operator, or over. */
-export type SessionLaneState = "working" | "idle" | "awaiting-approval" | "awaiting-answer" | "ended";
+type SessionLaneState = "working" | "idle" | "awaiting-approval" | "awaiting-answer" | "ended";
 
 /** How the last finished turn ended. */
-export interface SessionFileLastTurn {
+interface SessionFileLastTurn {
 	endedAt: string;
 	stopReason: string | null;
 	toolCalls: number;
@@ -49,7 +49,7 @@ export interface SessionFileLastTurn {
 }
 
 /** The live `--session-file` record, rewritten at every turn boundary and wait transition until the exit record replaces it. */
-export interface SessionFileLiveRecord {
+interface SessionFileLiveRecord {
 	version: 1;
 	sessionId: string | null;
 	sessionName: string | null;

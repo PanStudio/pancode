@@ -10,7 +10,7 @@ import { skinEpoch } from "./theme/tokens.js";
 import type { TranscriptViewport } from "./transcript-runs.js";
 
 /** A transcript that can hand over its rows as pieces it promises never to mutate. */
-export interface TranscriptComponent extends Component {
+interface TranscriptComponent extends Component {
 	renderRegions?(width: number, viewport?: TranscriptViewport, belowRows?: number): ChatPanelRegions;
 }
 
@@ -84,7 +84,7 @@ function bottomRegionManagerOf(parts: LayoutParts, options: LayoutOptions): Bott
 	});
 }
 
-export interface FullscreenLayout {
+interface FullscreenLayout {
 	root: VStack;
 	transcript: ScrollView;
 }

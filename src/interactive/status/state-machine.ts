@@ -32,34 +32,34 @@ export interface ReduceContext {
 	modelRequest?: ModelRequestFacts | null;
 }
 
-export interface WatchdogTickEvent {
+interface WatchdogTickEvent {
 	type: "watchdog_tick";
 }
 
-export interface OverlayPushEvent {
+interface OverlayPushEvent {
 	type: "overlay_push";
 	overlay: Exclude<OverlayPhase, "stuck" | "retrying">;
 	data?: unknown;
 }
 
-export interface OverlayPopEvent {
+interface OverlayPopEvent {
 	type: "overlay_pop";
 	overlay: Exclude<OverlayPhase, "stuck" | "retrying">;
 }
 
-export interface RunAbortedStatusEvent {
+interface RunAbortedStatusEvent {
 	type: "run_aborted";
 	source?: RunAbortSource | TurnAbortSource;
 	reason?: string;
 }
 
-export interface ForceCanceledStatusEvent {
+interface ForceCanceledStatusEvent {
 	type: "force_cancelled";
 	reason: string;
 }
 
 /** Worker stream evidence for a dispatch this turn is awaiting. */
-export interface DispatchProgressStatusEvent {
+interface DispatchProgressStatusEvent {
 	type: "dispatch_progress";
 }
 
@@ -69,31 +69,31 @@ export interface DispatchProgressStatusEvent {
  * that produces an engine event, so without this the footer kept reporting the
  * previous turn as done for the whole window (issue #251).
  */
-export interface SubmitAcceptedStatusEvent {
+interface SubmitAcceptedStatusEvent {
 	type: "submit_accepted";
 }
 
 /** The prepared turn was admitted, refused, or failed. Either way the window is over. */
-export interface SubmitSettledStatusEvent {
+interface SubmitSettledStatusEvent {
 	type: "submit_settled";
 	/** The window closed because the prompt became the live run, whose `agent_start` follows. */
 	admitted?: boolean;
 }
 
 /** The operator allowed a parked call, so it starts executing only now. */
-export interface ToolResumedStatusEvent {
+interface ToolResumedStatusEvent {
 	type: "tool_resumed";
 	toolCallId: string;
 }
 
 /** The safety judge holds a started call before admission, so nothing is executing yet. */
-export interface ToolJudgingStatusEvent {
+interface ToolJudgingStatusEvent {
 	type: "tool_judging";
 	toolCallId: string;
 }
 
 /** The cancelled submit has returned, so nothing of the turn is still running. */
-export interface CancelSettledStatusEvent {
+interface CancelSettledStatusEvent {
 	type: "cancel_settled";
 }
 
@@ -404,6 +404,22 @@ const ABORT_SOURCE_LABELS: Record<RunAbortSource | TurnAbortSource, string> = {
 	triage: "triage stop",
 };
 
+function transitionToStreamPhase(next: AgentStatus, base: StatusPhase, target: "thinking" | "writing"): AgentStatus {
+	const other = target === "thinking" ? "writing" : "thinking";
+	if (base === "preparing" || base === "waiting_model" || base === other || base === "tool_running") {
+		return {
+			...next,
+			phase: target,
+			resumePhase: undefined,
+			tool: undefined,
+			toolStartedAt: undefined,
+			activeTools: [],
+		};
+	}
+	if (CORE_ACTIVE_PHASES.has(base)) return { ...next, resumePhase: undefined };
+	return next;
+}
+
 function runAbortDetail(event: RunAbortedStatusEvent): string | undefined {
 	const label = event.source !== undefined ? ABORT_SOURCE_LABELS[event.source] : undefined;
 	if (label !== undefined && event.reason !== undefined) return `${label}: ${event.reason}`;
@@ -640,18 +656,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 			// Model reasoning arriving while a tool still shows as running means the
 			// tool is done (its end never landed or was an admission block): the
 			// model is generating, nothing is executing, so drop the tool display.
-			if (base === "preparing" || base === "waiting_model" || base === "writing" || base === "tool_running") {
-				return {
-					...next,
-					phase: "thinking",
-					resumePhase: undefined,
-					tool: undefined,
-					toolStartedAt: undefined,
-					activeTools: [],
-				};
-			}
-			if (CORE_ACTIVE_PHASES.has(base)) return { ...next, resumePhase: undefined };
-			return next;
+			return transitionToStreamPhase(next, base, "thinking");
 		}
 		// A diffusion frame is answer text arriving, whole rather than sliced.
 		case "text_frame":
@@ -672,18 +677,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 			);
 			// Streamed answer text while a tool still shows as running: same as
 			// above, the model is writing, so the running-tool spinner must clear.
-			if (base === "preparing" || base === "waiting_model" || base === "thinking" || base === "tool_running") {
-				return {
-					...next,
-					phase: "writing",
-					resumePhase: undefined,
-					tool: undefined,
-					toolStartedAt: undefined,
-					activeTools: [],
-				};
-			}
-			if (CORE_ACTIVE_PHASES.has(base)) return { ...next, resumePhase: undefined };
-			return next;
+			return transitionToStreamPhase(next, base, "writing");
 		}
 		case "tool_execution_start": {
 			// Name the capability, not the gateway wrapper: the operator-wait

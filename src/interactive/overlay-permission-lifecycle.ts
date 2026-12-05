@@ -21,7 +21,6 @@ import { createWorkerEscalations } from "./overlay-permission-lifecycle/worker-e
 import type { PermissionAdvisoryReader } from "./permission-overlay.js";
 
 export type {
-	ApprovalAnswerer,
 	OverlayPermissionLifecycle,
 	OverlayPermissionLifecycleDeps,
 } from "./overlay-permission-lifecycle/scope.js";

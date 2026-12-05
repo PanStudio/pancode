@@ -33,11 +33,11 @@ function transcriptFloor(terminalRows: number): number {
 }
 
 /** A region that offers whole variants of itself, largest first; the budget grants the first that fits. */
-export interface VariantRegion extends Component {
+interface VariantRegion extends Component {
 	renderVariants(width: number): string[][];
 }
 
-export interface RegionRows {
+interface RegionRows {
 	lines: readonly string[];
 	/** Whole variants, largest first. A region that offers them is granted one whole or none, never a cut. */
 	variants?: ReadonlyArray<readonly string[]>;
@@ -60,7 +60,7 @@ export interface BottomRegionSlot {
 	readonly selfMemoized?: boolean;
 }
 
-export interface RegionRowBudgetInput {
+interface RegionRowBudgetInput {
 	readonly terminalRows: number;
 	readonly width: number;
 	readonly tier?: OutputStyle;
@@ -69,7 +69,7 @@ export interface RegionRowBudgetInput {
 	readonly headerRows?: number;
 }
 
-export interface RegionRowBudget {
+interface RegionRowBudget {
 	readonly transcriptFloor: number;
 	readonly folded: boolean;
 	readonly headerCap: number;

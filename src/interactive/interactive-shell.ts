@@ -46,11 +46,11 @@ export interface InteractiveShellTui {
 	renderNow?(force?: boolean): void;
 }
 
-export interface InteractiveShellInterval {
+interface InteractiveShellInterval {
 	unref?(): void;
 }
 
-export interface InteractiveShellDeps<
+interface InteractiveShellDeps<
 	TTerminal extends Terminal = Terminal,
 	TTui extends InteractiveShellTui = InteractiveShellTui,
 > {

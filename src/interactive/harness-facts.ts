@@ -65,9 +65,9 @@ const EMPTY_LOOPS: ReadonlyArray<JobRecord> = [];
 const EMPTY_ROWS: ReadonlyArray<DispatchBoardRow> = [];
 const EMPTY_BACKGROUND: ReadonlyArray<BackgroundCall> = [];
 
-export type HarnessContextActivity = ContextActivitySnapshot | Exclude<AgentWorkFacts["contextActivity"], undefined>;
+type HarnessContextActivity = ContextActivitySnapshot | Exclude<AgentWorkFacts["contextActivity"], undefined>;
 
-export interface TurnPreparationSnapshot {
+interface TurnPreparationSnapshot {
 	readonly phase: TurnPreparationPhase;
 	readonly since: number;
 	readonly stage?: { readonly step: TurnPreparationStep; readonly since: number } | null;
@@ -75,7 +75,7 @@ export interface TurnPreparationSnapshot {
 
 const IDLE_TURN_PREPARATION: TurnPreparationSnapshot = { phase: "idle", since: 0, stage: null };
 
-export interface HarnessRouteFacts {
+interface HarnessRouteFacts {
 	readonly connectionId: string | null;
 	readonly modelId: string | null;
 	/** Effective model id, falling back to the connection's default model. */
@@ -111,13 +111,13 @@ export interface HarnessRouteReadinessData {
 	readonly missing?: Missing;
 }
 
-export interface HarnessAutonomyFacts {
+interface HarnessAutonomyFacts {
 	readonly mode: string;
 	readonly yoloConfinement: string;
 	readonly window: AutonomyStatus | null;
 }
 
-export interface HarnessActivityFacts {
+interface HarnessActivityFacts {
 	readonly hasStatusProducer: boolean;
 	readonly status: AgentStatus;
 	readonly isStreaming: boolean;
@@ -132,7 +132,7 @@ export interface HarnessActivityFacts {
 	readonly toolCounts: ToolTallySnapshot;
 }
 
-export interface HarnessContextFacts {
+interface HarnessContextFacts {
 	readonly budget?: Pick<LiveBudgetView, "revision" | "historical" | "inputSource">;
 	readonly used: number | null;
 	readonly contextWindow: number | null;
@@ -149,7 +149,7 @@ export interface HarnessContextFacts {
 	readonly extensions: { readonly active: number; readonly installed: number } | null;
 }
 
-export interface HarnessWorkFacts {
+interface HarnessWorkFacts {
 	readonly dispatchRows: ReadonlyArray<DispatchBoardRow>;
 	readonly liveRows: ReadonlyArray<DispatchBoardRow>;
 	readonly settledWorkerRows: ReadonlyArray<DispatchBoardRow>;
@@ -160,14 +160,14 @@ export interface HarnessWorkFacts {
 	readonly watchPaneVisible: boolean;
 }
 
-export interface HarnessTelemetryFacts {
+interface HarnessTelemetryFacts {
 	readonly view: TelemetryView | null;
 	readonly throughput: TokenThroughputSnapshot | null;
 	readonly quota: QuotaProviders;
 	readonly costCeilingUsd: number | undefined;
 }
 
-export interface HarnessWorkspaceFacts {
+interface HarnessWorkspaceFacts {
 	readonly snapshot: WorkspaceSnapshot | null;
 	readonly branchFallback: string | null;
 	readonly session: { readonly id: string | null; readonly name: string | null; readonly turns: number | null };
@@ -177,7 +177,7 @@ export interface HarnessWorkspaceFacts {
 	readonly connections: { readonly mcp: readonly string[]; readonly plugins: readonly string[] } | undefined;
 }
 
-export interface HarnessNoticeFacts {
+interface HarnessNoticeFacts {
 	readonly live: ReadonlyArray<Notification>;
 	readonly ended: ReadonlyArray<Notification>;
 	readonly leaderArmed: boolean;
@@ -185,11 +185,11 @@ export interface HarnessNoticeFacts {
 	readonly dismissKeyLabel: string | undefined;
 }
 
-export interface HarnessExtensionData {
+interface HarnessExtensionData {
 	readonly lifecycleHint: string | null;
 }
 
-export interface LearnedFeatureFact {
+interface LearnedFeatureFact {
 	readonly count: number;
 	readonly firstUsedAt: string | null;
 	readonly lastUsedAt: string | null;
@@ -673,22 +673,25 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		lastShell: producers.getLastShell?.() ?? null,
 		lastCompactionStop: producers.getLastCompactionStop?.() ?? null,
 	});
+	const contextUsageFields = (usage: ReturnType<NonNullable<HarnessFactsProducers["getContextUsage"]>>) => ({
+		...(usage?.revision
+			? {
+					budget: {
+						revision: usage.revision,
+						historical: usage.historical ?? true,
+						inputSource: usage.inputSource ?? "unknown",
+					},
+				}
+			: {}),
+		used: usage?.tokens ?? null,
+		contextWindow: usage?.contextWindow ?? null,
+		toolSchemaTokens: usage?.breakdown?.toolSchemaTokens ?? null,
+		breakdown: usage?.breakdown ?? null,
+	});
 	const contextOccupancy = (): ContextOccupancyFacts => {
 		const usage = producers.getContextUsage?.();
 		return {
-			...(usage?.revision
-				? {
-						budget: {
-							revision: usage.revision,
-							historical: usage.historical ?? true,
-							inputSource: usage.inputSource ?? "unknown",
-						},
-					}
-				: {}),
-			used: usage?.tokens ?? null,
-			contextWindow: usage?.contextWindow ?? null,
-			toolSchemaTokens: usage?.breakdown?.toolSchemaTokens ?? null,
-			breakdown: usage?.breakdown ?? null,
+			...contextUsageFields(usage),
 			ledger: usage?.revision ? null : (producers.getContextLedger?.() ?? null),
 		};
 	};
@@ -763,19 +766,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		const contextState = producers.getContextState?.() ?? null;
 		const compactionActive = status?.phase === "compacting" || (status?.activePhases?.has("compacting") ?? false);
 		return {
-			...(usage?.revision
-				? {
-						budget: {
-							revision: usage.revision,
-							historical: usage.historical ?? true,
-							inputSource: usage.inputSource ?? "unknown",
-						},
-					}
-				: {}),
-			used: usage?.tokens ?? null,
-			contextWindow: usage?.contextWindow ?? null,
-			toolSchemaTokens: usage?.breakdown?.toolSchemaTokens ?? null,
-			breakdown: usage?.breakdown ?? null,
+			...contextUsageFields(usage),
 			ledger,
 			railLedger: usage?.revision ? null : ledger,
 			compactionThreshold: settings?.context.compaction?.threshold ?? null,

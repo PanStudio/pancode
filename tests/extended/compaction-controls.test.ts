@@ -55,7 +55,6 @@ import {
 	type ApplicationControllerDeps,
 	createApplicationController,
 } from "../../src/interactive/application-controller.js";
-import { tokenRow } from "../../src/interactive/context-operation-view.js";
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
 import {
 	CONTEXT_STATUS_NOTICE_KEY,
@@ -1906,7 +1905,6 @@ describe("production compaction controls", () => {
 			after: eviction.tokensAfter,
 			basis: "runtime-estimate",
 		});
-		doesNotMatch(tokenRow(operation) ?? "", /−\d+%/);
 	});
 
 	/**

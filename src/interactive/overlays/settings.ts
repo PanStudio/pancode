@@ -88,10 +88,9 @@ import {
 } from "./settings-sections.js";
 import { type ChoiceItem, ChoiceList, isSubmenuSurface, SubmenuWrapper } from "./settings-submenus.js";
 
-export { SETTINGS_LABELS_BY_ID } from "../../core/settings-copy.js";
 export type { SettingsSectionId };
 
-export interface SettingsCenterOptions {
+interface SettingsCenterOptions {
 	getBodyHeight: () => number;
 	prepareChange: (item: SettingsCenterItem, newValue: string) => SettingsChangePlan | null;
 	onApply: (plan: SettingsChangePlan, scope: "session" | "project" | "global") => void;

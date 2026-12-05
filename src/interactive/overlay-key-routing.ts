@@ -49,7 +49,7 @@ export type OverlayState =
 	| "fleet-run-approval"
 	| "queue-navigator";
 
-export interface PermissionOverlayKeyDeps {
+interface PermissionOverlayKeyDeps {
 	cancelPermission: () => void;
 	confirmPermission: () => void;
 	/** Whether the card offers its sandbox escape's session option, and choosing it (M-7). */
@@ -90,7 +90,7 @@ export interface PermissionOverlayKeyDeps {
 	scrollTranscript?: (direction: -1 | 1) => boolean;
 }
 
-export interface DispatchBoardOverlayKeyDeps {
+interface DispatchBoardOverlayKeyDeps {
 	closeOverlay: () => void;
 	selectPreviousDispatch: () => void;
 	selectNextDispatch: () => void;
@@ -124,7 +124,7 @@ interface CloseOverlayKeyDeps {
 	closeOverlay: () => void;
 }
 
-export interface AskUserOverlayKeyDeps {
+interface AskUserOverlayKeyDeps {
 	cancelAskUser: () => void;
 }
 

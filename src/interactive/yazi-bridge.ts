@@ -25,7 +25,7 @@ const YAZI_PICK_MAX_PATHS = 32;
 const YAZI_PICK_MAX_CHARS = 4096;
 const YAZI_LIVENESS_MS = 5000;
 
-export interface YaziBridgeSettings {
+interface YaziBridgeSettings {
 	mode: YaziSessionMode;
 	profile: YaziProfileMode;
 	followCwd: boolean;
@@ -33,7 +33,7 @@ export interface YaziBridgeSettings {
 	ratio?: number;
 }
 
-export interface YaziMentionBatch {
+interface YaziMentionBatch {
 	text: string;
 	inserted: number;
 	mentions: number;
@@ -42,7 +42,7 @@ export interface YaziMentionBatch {
 	truncated: number;
 }
 
-export interface YaziBridgeStatus {
+interface YaziBridgeStatus {
 	mode: YaziSessionMode | "closed";
 	paneId: string | null;
 	paneCwd: string | null;
@@ -50,11 +50,11 @@ export interface YaziBridgeStatus {
 	droppedLines: number;
 }
 
-export type YaziBridgeOpenResult =
+type YaziBridgeOpenResult =
 	| { status: "opened"; mode: YaziSessionMode; paneId: string | null; existing: boolean; revealed?: boolean }
 	| Exclude<YaziSessionOpenResult, { status: "opened" }>;
 
-export type YaziBridgeHideResult = { status: "hidden" } | { status: "unavailable"; reason: string };
+type YaziBridgeHideResult = { status: "hidden" } | { status: "unavailable"; reason: string };
 
 export interface YaziBridge {
 	/**
@@ -95,14 +95,14 @@ export interface YaziBridgeDeps {
 	onDockKey?: () => void;
 }
 
-export type YaziTerminalChooserResult =
+type YaziTerminalChooserResult =
 	| { status: "chosen"; choice: { paths: ReadonlyArray<string>; cwd: string } }
 	| { status: "cancelled" }
 	| { status: "missing-binary"; binary: "yazi" | "ya"; detail: string }
 	| { status: "profile-error"; reason: string }
 	| { status: "unavailable"; reason: string };
 
-export interface YaziTerminalChooserOptions {
+interface YaziTerminalChooserOptions {
 	cwd: string;
 	profileMode: YaziProfileMode;
 	stopUi: () => void;

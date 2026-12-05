@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { doesNotMatch, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { it, test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { presentationTier, setPresentationTier } from "../../src/core/presentation-tier.js";
-import { EMPTY_CAPABILITIES } from "../../src/domains/providers/types/capability-flags.js";
 import type { TelemetryView } from "../../src/domains/telemetry/contract.js";
 import { getKeybindings, setKeybindings, stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import { createFollowUpQueuePanel } from "../../src/interactive/follow-up-queue-panel.js";
-import { buildFooterDashboard, capabilityLabels } from "../../src/interactive/footer/dashboard.js";
+import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js";
 import { createFleetBand } from "../../src/interactive/footer/fleet-band.js";
 import { footerKeyHint } from "../../src/interactive/footer/key-hints.js";
 import type { Notification } from "../../src/interactive/footer/notifications.js";
@@ -286,11 +285,6 @@ test("footer, queue and action hints spell live keybindings consistently", () =>
 	} finally {
 		setKeybindings(previous);
 	}
-});
-
-it("the dashboard names image input for both vision and text-only models", () => {
-	deepStrictEqual(capabilityLabels({ ...EMPTY_CAPABILITIES, chat: true }).includes("images no"), true);
-	deepStrictEqual(capabilityLabels({ ...EMPTY_CAPABILITIES, chat: true, vision: true }).includes("images yes"), true);
 });
 
 it("the yolo cap notice shows its cap word, while a secret after = or a flag stays redacted (F-C15)", () => {

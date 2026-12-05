@@ -43,7 +43,7 @@ import { GLYPH, pancodeTheme, positionRow, sectionRule, selectionRow } from "../
 
 const REPORT_REVIEW_TITLE = "Report to PanCode's maintainers";
 
-export type ReportReviewStep = "review" | "masks" | "attach" | "bundle" | "send" | "sending" | "duplicates" | "done";
+type ReportReviewStep = "review" | "masks" | "attach" | "bundle" | "send" | "sending" | "duplicates" | "done";
 
 /** The attach step's ticks. Only `attach` adds a bundle; the rest refine it and are off until ticked. */
 export interface ReportBundleChoice {
@@ -60,7 +60,7 @@ export interface ReportBundleView {
 	pages: string[];
 }
 
-export type ChooseDuplicate = (
+type ChooseDuplicate = (
 	verdict: RelatedVerdict,
 	options: Array<{ value: DuplicateChoice; label: string }>,
 ) => Promise<DuplicateChoice>;
@@ -103,7 +103,7 @@ export type ReportReviewDone =
 	| { kind: "outcome"; outcome: ReportFlowOutcome }
 	| { kind: "error"; message: string; draft: ReportDraft };
 
-export interface ReportReview {
+interface ReportReview {
 	step(): ReportReviewStep;
 	draft(): ReportDraft;
 	plan(): ReportPlan;

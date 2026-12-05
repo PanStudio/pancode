@@ -12,7 +12,6 @@ import { asciiOnly, colorDisabled, nerdFontEnabled } from "../../core/terminal-p
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ContextUsageBreakdown } from "../../domains/session/context-accounting.js";
 import type { ContextLedger } from "../../domains/session/context-ledger.js";
-import { visibleWidth } from "../../engine/tui.js";
 import { buildSegmentedContextBar, finiteNonNegative } from "../context-bar.js";
 import { contextPercentRole, renderContextMeterBar } from "../context-meter.js";
 import { GLYPH, type PancodeTheme } from "../theme/index.js";
@@ -128,7 +127,7 @@ function railPercent(percent: number): string {
 }
 
 /** How much of the context unit is drawn: the bar's cells (0 for none), `used/window` pair, and optional `ctx ` prefix. */
-export interface ContextRailForm {
+interface ContextRailForm {
 	bar: number;
 	pair: boolean;
 	/** Whether to prepend `ctx ` before the occupancy body (defaults to true). */
@@ -235,50 +234,4 @@ export function thinkingRailUnit(
 		theme.fg(index < count ? activeRole : "thinkingInactive", index < count || nerdFontEnabled() ? glyph : GLYPH.hollow),
 	).join(" ");
 	return `${theme.fg("thinkingLevel", level)} ${marks}`;
-}
-
-/** Below this many cells a surface is in the survival class (W1): the rail keeps its last units and draws no bar. */
-const RAIL_SURVIVAL_WIDTH = 44;
-/** From this many cells (W4) the context unit adds its `used/window` pair. */
-const RAIL_PAIR_WIDTH = 112;
-
-/**
- * The bottom rail's status group, context and thinking, fitted to `room` cells on a terminal `width` columns wide.
- * Context outranks thinking, and units leave in the order of 4.1: the `used/window` pair, the thinking marks (the word
- * stays), the bar, the thinking word. With the bar gone the word takes back its label, since `4% · low` would read as
- * a second fill reading. `ctx N%` is the last thing standing; empty when not even that fits.
- */
-export function contextRailGroup(
-	theme: PancodeTheme,
-	facts: { context: ContextOccupancyFacts | undefined; thinking: ThinkingRailFacts | undefined },
-	room: number,
-	width: number,
-): string {
-	const cells = width >= 100 ? 10 : 6;
-	const survival = width < RAIL_SURVIVAL_WIDTH;
-	type Form = { context: ContextRailForm; thinking: "marks" | "labelled" | "word" | null };
-	const bar = (thinking: Form["thinking"], pair = false): Form => ({ context: { bar: cells, pair }, thinking });
-	const bare = (thinking: Form["thinking"]): Form => ({ context: { bar: 0, pair: false }, thinking });
-	const forms: Form[] = [
-		...(survival ? [] : [...(width >= RAIL_PAIR_WIDTH ? [bar("marks", true)] : []), bar("marks"), bar("word")]),
-		bare("labelled"),
-		bare(null),
-	];
-	const separator = theme.fg("separator", ` ${GLYPH.sep} `);
-	const context = facts.context;
-	if (!context || !contextRailUnit(context, theme, { bar: 0, pair: false })) {
-		// Thinking alone: a bare `low` would name nothing, so the word keeps its label.
-		for (const form of ["marks", "labelled"] as const) {
-			const thinking = facts.thinking ? thinkingRailUnit(theme, facts.thinking, form) : null;
-			if (thinking && visibleWidth(thinking) <= room) return thinking;
-		}
-		return "";
-	}
-	for (const { context: form, thinking: thinkingForm } of forms) {
-		const unit = contextRailUnit(context, theme, form);
-		const thinking = facts.thinking && thinkingForm ? thinkingRailUnit(theme, facts.thinking, thinkingForm) : null;
-		const group = [unit, thinking ?? ""].filter(Boolean).join(separator);
-		if (visibleWidth(group) <= room) return group;
-	}
-	return "";
 }

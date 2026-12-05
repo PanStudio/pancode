@@ -5,7 +5,6 @@
 import { type FactMetric, factRef } from "../core/telemetry/dto-refs.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
 import type { TelemetryContract, TelemetryRunSummary, TelemetryView } from "../domains/telemetry/contract.js";
-import { isHelperRun } from "../session-control/worker-stream.js";
 import { withCouncilSiblings } from "./dispatch-board-items.js";
 import { planProgressText } from "./dispatch-plan-card.js";
 import {
@@ -19,49 +18,6 @@ import {
 } from "./dispatch-row-model.js";
 import { createFleetPlanRuns, type FleetPlanRuns, type FleetPlanRunView } from "./fleet-plan-runs.js";
 import { routeFirstOutput } from "./footer/silence-note.js";
-
-/**
- * A run the operator's fleet surfaces show. Helper runs are PanCode's own and stay off them, but a council member runs in
- * the helper audience while answering the operator's own /council question, so it counts: without it a running
- * council left the dock and the rail empty.
- */
-function isOperatorFleetRun(row: Pick<DispatchBoardRow, "agentAudience" | "council">): boolean {
-	return row.council !== undefined || !isHelperRun(row);
-}
-
-/**
- * The live runs a summary surface counts: a running plan already names the steps it is running, so the workers those
- * steps started are its own and not more work beside it. Counted apart they read `+ 2 running` under the plan that
- * listed them.
- */
-function summaryFleetRuns(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {
-	const operator = rows.filter(isOperatorFleetRun);
-	const planLive = operator.some((row) => row.plan !== undefined && !isTerminalStatus(row.status));
-	// A step's worker waiting on the operator stays: that wait is the part that blocks the plan.
-	const summary = planLive
-		? operator.filter(
-				(row) => row.plan !== undefined || row.phase === undefined || row.progress?.awaitingApproval === true,
-			)
-		: operator;
-	return summary.sort(
-		(a, b) => Number(b.progress?.awaitingApproval === true) - Number(a.progress?.awaitingApproval === true),
-	);
-}
-
-/**
- * The runs a turn's dispatch wait stands behind: the summary's runs and the helper-audience runs the turn dispatched
- * itself. A shadow recipe such as scout is the model's own worker, so leaving it out read `waiting for a worker` over
- * two running scouts while the footer counted 2 (FX-7b).
- */
-export function dispatchWaitRuns(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {
-	const summary = summaryFleetRuns(rows);
-	const counted = new Set(summary.map((row) => row.runId));
-	const dispatched = rows.filter(
-		(row) =>
-			!counted.has(row.runId) && isHelperRun(row) && row.requestOrigin === "agent" && !isTerminalStatus(row.status),
-	);
-	return [...summary, ...dispatched];
-}
 
 function toRow(
 	entry: TelemetryRunSummary,

@@ -249,13 +249,8 @@ export function economyReceipt(total: EconomyQuantities, window: ReceiptPart | n
 	];
 }
 
-/** The receipt as plain words, for a surface that draws it without tones. */
-export function receiptLine(parts: readonly ReceiptPart[]): string {
-	return parts.map((part) => part.text).join(` ${GLYPH.sep} `);
-}
-
 /** One evidence row: label, value, an optional note, and whether the value carries an unknown. */
-export type EvidenceRow = readonly [label: string, value: string, note: string | undefined, unknown: boolean];
+type EvidenceRow = readonly [label: string, value: string, note: string | undefined, unknown: boolean];
 
 /** Whose word the seat-credit debit is: the provider's report wins over the listing estimate, call by call. */
 function seatCreditsNote(total: EconomyQuantities["seatCredits"]): string | undefined {

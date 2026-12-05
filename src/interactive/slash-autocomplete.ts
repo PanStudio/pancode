@@ -67,9 +67,9 @@ export interface CompletionSourceRequest {
 	signal: AbortSignal;
 }
 
-export type CompletionSource = (request: CompletionSourceRequest) => Promise<ReadonlyArray<CompletionValue>>;
+type CompletionSource = (request: CompletionSourceRequest) => Promise<ReadonlyArray<CompletionValue>>;
 /** Every declared slot needs a source, so a slot added without one fails typecheck. */
-export type CompletionSources = Record<CompletionSlotName, CompletionSource>;
+type CompletionSources = Record<CompletionSlotName, CompletionSource>;
 
 export interface SlashCompletionItem extends AutocompleteItem {
 	id: string;
