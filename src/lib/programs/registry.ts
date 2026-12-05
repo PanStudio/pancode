@@ -226,60 +226,6 @@ export const PINNED_PROGRAMS: ReadonlyArray<PinnedProgram> = [
 		},
 		documents: [],
 	},
-	{
-		id: "croc",
-		version: "11.3.6",
-		summary: "relay file transfer between machines; the transfer primitive's first backend",
-		homepage: "https://schollz.com/software/croc6",
-		license: "MIT",
-		binaries: ["croc"],
-		primaryBinary: "croc",
-		// Croc negotiates its relay protocol by major version, so any 11.x on
-		// PATH speaks to a pinned 11.x relay.
-		minimumVersion: "11.0.0",
-		versionArgs: ["--version"],
-		downloads: {
-			"linux-x64": {
-				url: "https://github.com/schollz/croc/releases/download/v11.3.6/croc_v11.3.6_Linux-64bit.tar.gz",
-				sha256: "bd18e01024f5ccc8e101c08c8233d4cffbfda4ff59acad80eaa1fc2963efc0b2",
-				archive: "tar.gz",
-				binaryMembers: { croc: "croc" },
-				documentMembers: ["LICENSE", "THIRD_PARTY_NOTICES.md"],
-			},
-			"linux-arm64": {
-				url: "https://github.com/schollz/croc/releases/download/v11.3.6/croc_v11.3.6_Linux-ARM64.tar.gz",
-				sha256: "c26ac67207301ed75ae0ece63796ec8a2a002b1cf64f4e3d3d8e7bcee508b5b3",
-				archive: "tar.gz",
-				binaryMembers: { croc: "croc" },
-				documentMembers: ["LICENSE", "THIRD_PARTY_NOTICES.md"],
-			},
-			"darwin-x64": {
-				url: "https://github.com/schollz/croc/releases/download/v11.3.6/croc_v11.3.6_macOS-64bit.tar.gz",
-				sha256: "701817a20f4d2bb4312f3234e6d328e0bdd68d6d1311db3a4ab4daf10906c5b2",
-				archive: "tar.gz",
-				binaryMembers: { croc: "croc" },
-				documentMembers: ["LICENSE", "THIRD_PARTY_NOTICES.md"],
-			},
-			"darwin-arm64": {
-				url: "https://github.com/schollz/croc/releases/download/v11.3.6/croc_v11.3.6_macOS-ARM64.tar.gz",
-				sha256: "96c4ef67751b4387e3d44a7a559aafe54094f0089f34a6c71dfb5361bd48d368",
-				archive: "tar.gz",
-				binaryMembers: { croc: "croc" },
-				documentMembers: ["LICENSE", "THIRD_PARTY_NOTICES.md"],
-			},
-			// A zip rather than a tarball on Windows, and the only entry in the
-			// table whose hash is confirmed by upstream's own checksums file
-			// rather than only by the download this repository made.
-			"win32-x64": {
-				url: "https://github.com/schollz/croc/releases/download/v11.3.6/croc_v11.3.6_Windows-64bit.zip",
-				sha256: "ed22552d371d55a9e3c3b612b982484fa00adaff8fb32c3f19f36dbf8e248bbf",
-				archive: "zip",
-				binaryMembers: { croc: "croc.exe" },
-				documentMembers: ["LICENSE", "THIRD_PARTY_NOTICES.md"],
-			},
-		},
-		documents: [],
-	},
 ];
 
 /** The registry's platform key for the running process, or null when unmapped. */

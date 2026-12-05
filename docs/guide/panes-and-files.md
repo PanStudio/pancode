@@ -180,7 +180,6 @@ an outdated files engine, the diagnostics include:
 ```text
 OK   external tool herdr    pane host 0.9.5 (PanCode's pinned copy) at /home/you/.local/share/pancode/tools/herdr/0.9.5/herdr
 WARN external tool yazi     PATH copy /home/you/.local/bin/yazi is 26.1.22, below the 26.8.15 floor, and nothing is vendored (install with `pancode programs install yazi`)
-INFO external tool croc     not found (install with `pancode programs install croc`)
 INFO files pane profile     /home/you/.cache/pancode/yazi/profile (missing); user config /home/you/.config/yazi is separate and untouched
 OK   panes mode             PanCode's private pane host opens with bare `pancode`; this command is not running inside one
 OK   panes layout           off
@@ -189,7 +188,7 @@ OK   panes journal dir      /home/you/.local/state/pancode/telemetry/runs is wri
 
 A missing pinned herdr is a WARN that names `pancode panes install`; a bare launch installs it only in a home that already had panes, when the pinned version moved;
 on a platform with no pinned herdr the row is INFO. A missing yazi is a WARN only while the files pane is enabled;
-otherwise `files pane profile` reads `disabled by settings`. A missing croc is always INFO. Outside a pane host,
+otherwise `files pane profile` reads `disabled by settings`. A missing asciinema is always INFO. Outside a pane host,
 doctor prints only `panes mode` and `panes layout` and does not probe a socket. Run inside PanCode's own pane host, it adds
 `panes socket`, `panes binary`, and `panes journal dir`. `panes binary` names the pinned herdr the private host runs, as the `external tool herdr` row does; a herdr on PATH is never that binary.
 The `panes mode` row reports what a bare `pancode` would do from where doctor runs, by the same rule the launcher uses.

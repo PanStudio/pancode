@@ -157,6 +157,11 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 		"fleet stop <fleetRootId> [--json] [--reason <text>]",
 	],
 	[
+		"fleet transfer",
+		"copy a file or directory between this machine and a host, or host to host directly",
+		"fleet transfer <from> <to> [--json]",
+	],
+	[
 		"fleet verify",
 		"re-verify one run's sealed scope now and print its trust state",
 		"fleet verify <runId|fleetRootId> [--json] [--exit-code]",

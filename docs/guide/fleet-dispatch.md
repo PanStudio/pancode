@@ -580,6 +580,35 @@ laptop sleeping:
   PanCode cannot reattach to within five minutes of trying fails as a
   `host-channel` failure with remote cleanup.
 
+### Copy files between hosts
+
+`pancode fleet transfer <from> <to>` copies a file or directory between this
+machine and a registered host, or from one host straight to another, with
+`rsync` over SSH ([fleet-transfer.ts](../../src/domains/dispatch/fleet-transfer.ts)).
+In a session, Panos does the same copy with the `fleet_transfer` tool when asked,
+for example "copy results/run1 from host-a to host-b".
+
+```sh
+pancode fleet transfer host-a:/data/run1 host-b:/data/        # host to host
+pancode fleet transfer host-a:results/summary.csv ./          # host to this machine
+pancode fleet transfer ./inputs host-a:inputs                  # this machine to ~/inputs on host-a
+```
+
+Each side is `<host>:<path>`; `local:<path>` or a bare path is this machine, and
+a relative host path is relative to the SSH user's home. `<host>:` as the
+destination keeps the source path, and a destination that is an existing
+directory or ends in `/` receives the source under its own name.
+
+Host to host, `rsync` runs on the source host and connects to the destination
+with the destination's registered address, user and port, so the bytes never
+pass through this machine. The source host therefore needs its own
+noninteractive SSH access to the destination. PanCode checks that first; when
+the source cannot reach the destination it refuses, names both hosts, and
+prints the two commands that would relay the copy through this machine instead.
+After the copy it checks that the destination exists and reports the bytes,
+the file count, the time and where `rsync` ran. `--json` prints the same report
+as JSON. Both machines need `rsync`.
+
 ## Doctor preflight
 
 A remote host needs a passing recorded check for the current project before

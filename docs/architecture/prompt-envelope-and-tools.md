@@ -154,9 +154,9 @@ The worker compiler runs after connection capability and tool-profile admission.
 
 Project context, memory, bounded dispatch briefing, pipeline input, the assigned task, and the per-run safety-posture reminder remain dynamic user messages. A briefing is a separately delimited message labeled as untrusted task context/data; it is never concatenated into the task or stable system prompt. Dynamic ordering places shared project orientation and project context before per-run workspace (and approved external read roots), followed by safety posture, read-only and turn-scope messages, memory, briefing, the agent board, then predecessor handoffs and pipeline input, with pipeline input last. The board follows everything a batch's members share because its roster lists the members admitted so far, so it differs per member; `sharedPrefixSignature` groups non-fork members by the system prompt plus the contiguous dynamic prefix before the board, and fork members by the system prompt plus their inherited fork seed. These messages do not affect the stable composition hash. Persona, effective autonomy, connection tool capability, or final toolkit changes do affect it.
 
-## Eight planes, forty-four builtin tools
+## Eight planes, forty-five builtin tools
 
-The canonical builtin catalog contains 44 tools organized in eight planes. A
+The canonical builtin catalog contains 45 tools organized in eight planes. A
 particular session or worker receives the subset whose dependencies and policy
 allow it to register. The policy table records each tool's plane, action class, size posture, and concurrency rule; tools within a plane can differ.
 [policy.ts](../../src/tools/policy.ts) asserts these invariants at bootstrap, so drift between
@@ -173,7 +173,7 @@ so a tool whose declared action class disagrees with its plane or with the safet
 | OBSERVE | `evidence`, `store` | read | sequential |
 | MUTATE | `write`, `edit` | write | sequential |
 | EXECUTE | `bash`, `verify`, `run_script` | execute | sequential |
-| EXECUTE | `browser` | execute | sequential |
+| EXECUTE | `browser`, `fleet_transfer` | execute | sequential |
 | EXECUTE | `git` | read | sequential |
 | ORCHESTRATE | `dispatch`, `steer`, `job` | dispatch | sequential |
 | ORCHESTRATE | `monitor` | read | parallel |
@@ -296,7 +296,7 @@ Tool descriptions are tiered by how much a wrong call costs. The hot tools the m
 
 [tool-surface.ts](../../src/core/tool-surface.ts) owns placement independently of policy planes. A registered spec's explicit `placement` declaration wins. Otherwise a surface rule applies: `find`, `ls` and `count` are gateway-placed on any surface that admits `bash` (`SHELL_COVERED_TOOLS`), because bash already runs `find`, `ls` and `wc` as recognized commands on workspace paths and their schemas would cost every request; a surface without `bash` keeps them attached. Otherwise `TOOL_PLACEMENT` decides.
 
-`TOOL_PLACEMENT` makes these builtins direct: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `count`, `context`, `code_nav`, `self_compact`, `verify`, `run_script`, `gateway`, `dispatch`, `monitor`, `steer`, `tasks`, `ledger`, `panes`, `limitation`, `finish`, `decide`, `consult`, `memory_note` and `ask_user`, each when its dependencies are bound. Gateway capabilities are `artifact`, `web_read`, `web_fetch`, `browser`, `git`, `evidence`, `credential_present`, `pancode_docs`, `pancode_hub`, `data`, `store`, `memory_recall`, `detail`, `job`, `vision`, `configure_pancode`, `restart_session`, `report`, extension commands (`extension_<id>__<name>`), and trusted local MCP tools (`mcp_<id>__<tool>`).
+`TOOL_PLACEMENT` makes these builtins direct: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `count`, `context`, `code_nav`, `self_compact`, `verify`, `run_script`, `gateway`, `dispatch`, `monitor`, `steer`, `tasks`, `ledger`, `panes`, `limitation`, `finish`, `decide`, `consult`, `memory_note` and `ask_user`, each when its dependencies are bound. Gateway capabilities are `artifact`, `web_read`, `web_fetch`, `browser`, `fleet_transfer`, `git`, `evidence`, `credential_present`, `pancode_docs`, `pancode_hub`, `data`, `store`, `memory_recall`, `detail`, `job`, `vision`, `configure_pancode`, `restart_session`, `report`, extension commands (`extension_<id>__<name>`), and trusted local MCP tools (`mcp_<id>__<tool>`).
 
 The main session registry overrides that table: `registerAllTools` in [bootstrap.ts](../../src/tools/bootstrap.ts) applies `coordinatorToolPlacement` to every spec, so only `COORDINATOR_DIRECT_TOOLS` carry an attached schema: `read`, `bash`, `edit`, `write`, `grep`, `code_nav`, `context`, `gateway`, `dispatch`, `monitor`, `steer`, `tasks`, `verify`, `ask_user`, `finish`, `consult` when a route is named at startup, and `memory_note` when the session starts with memory on and `context.memory.surfaces.lessons: agent` (both defaults). `grep` and `code_nav` are attached so that finding code never goes through the shell, and `finish` registers only on this main registry. Everything else, `find`, `ls` and `count` included, is reached through the gateway. A promoted extension tool is the one addition: it is attached beside these. Workers keep the table placement plus the shell rule on their admitted surface. The permanent context schema retains workspace, settings, skills, recall and budget.
 

@@ -34,7 +34,7 @@ the tool:
 | Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-inspect-dispatched-runs), [`steer`](#steer-guide-cancel-or-approve-a-running-worker), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries) |
 | Track and record decisions | [`tasks`](#tasks-the-session-task-board), [`decide`](#decide-record-a-design-decision), [`artifact`](#artifact-plans-reviews-and-reports), [`memory_note`](#memorynote-keep-a-note-for-later-sessions) |
 | Look things up | [`gateway`](#gateway-discover-and-call-secondary-capabilities), [`pancode_docs`](#pancodedocs-retrieve-bundled-documentation-through-the-gateway), [`pancode_hub`](#pancodehub-inspect-the-component-catalog-through-the-gateway), [`context`](#context-workspace-skill-activation-and-recall), [`git`](#git-typed-inspection-staging-and-commits), [`data`](#data-inspect-structured-files-through-the-gateway) |
-| Reach outside the machine | [`web_read` and `web_fetch`](#webread-and-webfetch-read-web-pages-or-make-full-http-requests), [`credential_present`](#credentialpresent-check-environment-or-file-for-a-credential-key) |
+| Reach outside the machine | [`web_read` and `web_fetch`](#webread-and-webfetch-read-web-pages-or-make-full-http-requests), [`credential_present`](#credentialpresent-check-environment-or-file-for-a-credential-key), [`fleet_transfer`](#fleettransfer-copy-files-between-fleet-hosts) |
 | Talk to the operator | [`ask_user`](#askuser-host-owned-operator-interviews), [`panes`](#panes-manage-terminal-panes-owned-by-pancode), [`report`](#report-draft-a-pancode-report-for-the-operator) |
 | Configure and manage the session | [`configure_pancode`](#configurepancode-propose-pancode-settings-and-connections-with-an-approved-diff), [`restart_session`](#restartsession-restart-onto-a-rebuilt-pancode-checkout), [`self_compact`](#selfcompact-save-a-handoff-note-and-compact-context), [`vision`](#vision-ask-the-configured-vision-model-about-an-image), [`consult`](#consult-ask-a-fast-decision-model) |
 
@@ -101,6 +101,7 @@ Capabilities that the gateway directory implements itself, and the other gateway
 | `data` | `op` is `inspect`, `select`, `validate` or `stats`, plus format, window, table query (`where`, `group_by`, `aggregates`, `order_by`, `date_format`, `table`) and hyperslab arguments | [data](#data-inspect-structured-files-through-the-gateway) |
 | `store` | `op` is `tags`, `create`, `list`, `stat`, `get`, `put`, `note` or `remove`, with `tag`, `blob` (or `ref: "<tag>:<blob>"`), `path`, `pattern`, `offset`, `limit`, `description`, `class`, `note` and `derived_from` | [store](#store-keep-results-and-datasets-outside-the-working-tree) |
 | `browser` | `op` is `open`, `attach`, `run`, `look`, `serve` or `close`, with `url`, `endpoint`, `page`, `viewport`, `allow_hosts`, `script`, `file`, `timeout_ms`, `target`, `snapshot`, `screenshot`, `full_page`, `command`, `ready`, `cwd`, `stop` and `hermetic` | [browser](#browser-drive-a-headless-browser-session) |
+| `fleet_transfer` | `from` and `to`, each `<host>:<path>` | [fleet_transfer](#fleettransfer-copy-files-between-fleet-hosts) |
 | `artifact`, `web_read`, `web_fetch`, `git`, `evidence`, `credential_present`, `vision`, `configure_pancode`, `report`, `job`, `memory_recall` | Each tool's own schema | The tool's own section |
 | `detail` | `ref`, optional `offset` | [Reading a stored detail](#reading-a-stored-detail) |
 | `extension_<id>__<name>` | The tool's schema, from an extension command tool or an api 2 runtime tool | [Extensions](harness-extensions.md) |
@@ -225,6 +226,7 @@ Every name in `ToolNames` ([tool-names.ts](../../src/core/tool-names.ts)) has on
 | `verify` | direct | direct | execute | execute | sequential |
 | `run_script` | direct | gateway | execute | execute | sequential |
 | `browser` | gateway (main session only) | gateway | execute | execute; judged as the driver command, or as the dev server command for `serve` | sequential |
+| `fleet_transfer` | gateway (main session only) | not registered | execute | execute; judged as the `rsync` or `ssh` command it amounts to | sequential |
 | `dispatch` | direct | direct | orchestrate | dispatch | sequential |
 | `job` | gateway | gateway | orchestrate | dispatch | sequential |
 | `monitor` | direct | gateway | orchestrate | read | parallel |
@@ -247,7 +249,7 @@ Every name in `ToolNames` ([tool-names.ts](../../src/core/tool-names.ts)) has on
 | `artifact` | gateway | gateway | artifact | write | sequential |
 | `gateway` | direct | direct | gateway | read; the inner call keeps its class | sequential |
 
-There are 44 tools in eight planes. The action class is the tool's base class; admission still judges the effect of a particular call, so `bash`, `run_script`, `verify` and `git` mutations are classified by the command they would run. Where this page says a call runs at `yolo`, it means unconfined yolo (`safety.yoloConfinement: unconfined`). Contained yolo, the default, admits calls as `default` does and refuses a call that would wait for the operator. See [the safety model](../architecture/safety-model.md) for autonomy, and [Prompt Envelope and Tools](../architecture/prompt-envelope-and-tools.md) for why a tool sits in its plane.
+There are 45 tools in eight planes. The action class is the tool's base class; admission still judges the effect of a particular call, so `bash`, `run_script`, `verify` and `git` mutations are classified by the command they would run. Where this page says a call runs at `yolo`, it means unconfined yolo (`safety.yoloConfinement: unconfined`). Contained yolo, the default, admits calls as `default` does and refuses a call that would wait for the operator. See [the safety model](../architecture/safety-model.md) for autonomy, and [Prompt Envelope and Tools](../architecture/prompt-envelope-and-tools.md) for why a tool sits in its plane.
 
 ## Observation envelope: truncation notices, offload, next hints, and the turn budget
 
@@ -1098,6 +1100,17 @@ The main agent reaches `browser` through the gateway; dispatched workers do not 
 A call is admitted and contained as the `bash` command it stands for: the driver invocation, or for `serve` the server's own command line in its `cwd`. Pages reach loopback only (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`). A host beyond loopback, from `url` or `allow_hosts`, asks once and is then granted for the rest of the session; a `/new`, fork, resume or session switch drops every host and endpoint grant. A request the grant blocks is named in the result with the grant that would admit it. Every redirect hop is checked the same way before it leaves the machine: the session's own browser sends each request beyond loopback through a forward proxy inside the driver, which refuses a host outside loopback and the grant, so a granted host cannot redirect a page to an ungranted one, and link-local addresses go through that check too. `open` loads only `http` and `https` URLs (and `about:blank`); `file:` and other schemes are refused, in `open` and in a script's `goto` alike. While attached to an outside browser, pages reach loopback only: that browser cannot sit behind the proxy, so `open` refuses `allow_hosts` and hosts beyond loopback and earlier grants do not apply until `close` detaches. `hermetic: true` on `open` or `serve` keeps the session loopback-only until it closes, and under the OS sandbox the browser and its servers then share a private loopback with no other network. Page text is untrusted data.
 
 The browser component is provisioned by `pancode programs install browser`, and the first call offers the same install with one confirmation. Screenshots are drawn in tool cards where the terminal or client can show images, and a route without image input never receives them.
+
+## fleet_transfer: copy files between fleet hosts
+
+The main agent reaches `fleet_transfer` through the gateway; dispatched workers do not get it. It copies a file or directory between this machine and a registered [fleet host](fleet-dispatch.md#host-setup), or from one host straight to another, with `rsync` over SSH ([fleet-transfer.ts](../../src/tools/fleet-transfer.ts)). It is the same copy as [`pancode fleet transfer`](fleet-dispatch.md#copy-files-between-hosts).
+
+| Argument | Meaning |
+| --- | --- |
+| `from` | `<host>:<path>` on a registered host; `local:<path>` or a bare path is this machine. A relative host path is relative to the SSH user's home. |
+| `to` | The destination in the same form. `<host>:` keeps the source path. A destination that is an existing directory or ends in `/` receives the source under its own name. |
+
+Host to host, `rsync` runs on the source host, so the bytes never pass through this machine. Before copying, PanCode checks that the source host can reach the destination over SSH; when it cannot, the call is refused, the refusal names both hosts, and nothing is relayed. After the copy it checks that the destination exists, then reports the bytes, the file count, the time and the host `rsync` ran on. A call is admitted as the `ssh` or `rsync` command it amounts to, so at `default` the safety judge reviews it.
 
 ## web_read and web_fetch: read web pages or make full HTTP requests
 

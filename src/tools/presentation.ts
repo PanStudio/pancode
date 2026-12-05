@@ -88,6 +88,7 @@ const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentationPolicy>> = {
 	[ToolNames.Verify]: FOLDED,
 	[ToolNames.RunScript]: FOLDED,
 	[ToolNames.Browser]: FOLDED,
+	[ToolNames.FleetTransfer]: FOLDED,
 	[ToolNames.Dispatch]: FOLDED,
 	[ToolNames.Monitor]: FOLDED,
 	[ToolNames.Steer]: FOLDED,
@@ -605,6 +606,16 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		verbs: CLASS_VERBS.execute,
 		object: shared(ToolNames.Browser),
 		consumes: ["op", "url", "endpoint", "page", "target", "script", "file", "command"],
+	},
+	[ToolNames.FleetTransfer]: {
+		class: "execute",
+		verbs: ["copying", "copied"],
+		object: (args) => {
+			const from = argText(args, "from");
+			const to = argText(args, "to");
+			return from === null || to === null ? null : { text: `${from} to ${to}` };
+		},
+		consumes: ["from", "to"],
 	},
 	[ToolNames.Verify]: {
 		class: "execute",

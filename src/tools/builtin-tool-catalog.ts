@@ -323,6 +323,14 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			followUpHint: "Use look with a target to scope the snapshot, or read the offloaded full result.",
 		},
 	},
+	[ToolNames.FleetTransfer]: {
+		objective:
+			"Copy a file or directory between this machine and a fleet host, or directly from one host to another, and report bytes and time.",
+		uiLabel: "Transfer",
+		resultSizePolicy: { kind: "exact", maxBytes: 4_096 },
+		promptHint:
+			'To copy data between fleet hosts, call fleet_transfer through gateway with from and to as "<host>:<path>"; host to host the bytes go directly. Never relay through this machine with bash scp or rsync unless the tool refused and the operator agreed.',
+	},
 	// ORCHESTRATE: agent-class, receipts as evidence.
 	[ToolNames.Tasks]: {
 		objective: "Declare and track the session task board with completion claims and separate validation evidence.",

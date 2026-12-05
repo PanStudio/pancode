@@ -7,10 +7,10 @@ import { spawnSync } from "node:child_process";
  * Version reading and comparison for third-party binaries.
  *
  * Every tool in the registry answers `--version` with something different:
- * `herdr 0.8.2` on one line, `croc version 11.3.6`, and a six-line block from
- * yazi whose version sits on the second line after a label. Nothing here tries
- * to know those formats. The first dotted triple in the output is the version,
- * which is true of all three and of every convention they might move to.
+ * `herdr 0.8.2` on one line, and a six-line block from yazi whose version sits
+ * on the second line after a label. Nothing here tries to know those formats.
+ * The first dotted triple in the output is the version, which is true of every
+ * tool here and of every convention they might move to.
  */
 
 const VERSION_PATTERN = /(\d+)\.(\d+)\.(\d+)/;

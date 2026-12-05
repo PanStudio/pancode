@@ -27,6 +27,7 @@ import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
 import { COORDINATOR_DISPATCH_ARGUMENTS, coordinatorDispatchParameters } from "./dispatch-schema.js";
 import { finishTool } from "./finish.js";
+import { createFleetTransferTool } from "./fleet-transfer.js";
 import type { McpCapabilitySource } from "./gateway/index.js";
 import { createMcpCapabilitySource } from "./gateway/mcp-capabilities.js";
 import { askUserElicitationHost } from "./gateway/mcp-elicitation-prompt.js";
@@ -297,6 +298,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			),
 		});
 	}
+	registry.register(builtin(createFleetTransferTool(), { path: "src/tools/fleet-transfer.ts", scope: "core" }));
 	// The browser is the main agent's alone; its session workers end with the session (below).
 	let browserTool: BrowserTool | undefined;
 	if (registration.includeNetworkTools) {

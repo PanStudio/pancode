@@ -66,6 +66,8 @@ export const TOOL_PLANES: Readonly<Record<BuiltinToolName, PlaneExpectation>> = 
 	// browser drives a persistent headless session; its safetyCall projects every op to the driver command, so
 	// admission contains it as bash and the session worker starts inside that sandbox.
 	[ToolNames.Browser]: { plane: "execute", actionClass: "execute", executionMode: "sequential" },
+	// fleet_transfer runs rsync over SSH between fleet hosts; safetyCall projects it to that command as bash.
+	[ToolNames.FleetTransfer]: { plane: "execute", actionClass: "execute", executionMode: "sequential" },
 	[ToolNames.Dispatch]: { plane: "orchestrate", actionClass: "dispatch", executionMode: "sequential" },
 	[ToolNames.Job]: { plane: "orchestrate", actionClass: "dispatch", executionMode: "sequential" },
 	// monitor never mutates a run, so it stays read class and parallel.
@@ -175,6 +177,8 @@ const REPORT_BOUND_TOOLS = new Set<ToolName>([ToolNames.Report]);
 const FINISH_BOUND_TOOLS = new Set<ToolName>([ToolNames.Finish]);
 /** Registered only on the orchestrator registry with the network plane: workers get the browser after the fleet partitions land. */
 const BROWSER_BOUND_TOOLS = new Set<ToolName>([ToolNames.Browser]);
+/** Registered only on the orchestrator registry: the main agent moves data between fleet hosts, a worker stays on its own. */
+const FLEET_TRANSFER_BOUND_TOOLS = new Set<ToolName>([ToolNames.FleetTransfer]);
 /** Registered only in PanCode's own checkout, so no host can require it; workers still exclude it as interactive. */
 const SELF_REPO_BOUND_TOOLS = new Set<ToolName>([ToolNames.RestartSession]);
 
@@ -201,6 +205,7 @@ export function isWorkerSurfaceExcludedTool(name: ToolName): boolean {
 		REPORT_BOUND_TOOLS.has(name) ||
 		FINISH_BOUND_TOOLS.has(name) ||
 		BROWSER_BOUND_TOOLS.has(name) ||
+		FLEET_TRANSFER_BOUND_TOOLS.has(name) ||
 		DETAIL_BOUND_TOOLS.has(name)
 	);
 }
@@ -301,6 +306,7 @@ export function validateBuiltinToolPolicy(
 		if (REPORT_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (FINISH_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (BROWSER_BOUND_TOOLS.has(tool)) required.delete(tool);
+		if (FLEET_TRANSFER_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (SELF_REPO_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (DETAIL_BOUND_TOOLS.has(tool)) required.delete(tool);
 	}

@@ -249,6 +249,8 @@ function baseClassify(tool: string): ActionClass | null {
 		case ToolNames.RunScript:
 		// browser drives a sandboxed session worker; safetyCall projects each op to the driver command as bash.
 		case ToolNames.Browser:
+		// fleet_transfer runs rsync over SSH; safetyCall projects the copy to that command as bash.
+		case ToolNames.FleetTransfer:
 			return "execute";
 		case ToolNames.Dispatch:
 		case ToolNames.Job:
