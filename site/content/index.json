@@ -53,6 +53,20 @@
     ]
   },
   {
+    "path": "guide/show-me-around.md",
+    "source": "docs/guide/show-me-around.md",
+    "title": "Show me around",
+    "group": "Start",
+    "excerpt": "Ask PanCode to walk you through itself, one stop at a time.",
+    "description": "Ask PanCode to show you around in your own words: it checks its live settings, asks what you want, and shows one stop at a time.",
+    "summary": "show-me-around.md",
+    "headings": [
+      "Ask in your own words",
+      "What happens",
+      "Stops"
+    ]
+  },
+  {
     "path": "guide/commands-and-modes.md",
     "source": "docs/guide/commands-and-modes.md",
     "title": "Commands and shortcuts",
@@ -222,6 +236,7 @@
       "Follow the work",
       "Permissions, sandbox, and merges",
       "Run a playbook when you need one",
+      "Compete, score and share a budget",
       "Give workers MCP tools",
       "Run workers on another machine",
       "When a worker stops or fails"
