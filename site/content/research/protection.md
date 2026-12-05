@@ -75,7 +75,7 @@ Worked example: [Let PanCode work without watching every call](/tutorials/let-it
 ## First experiment
 
 ::: note Proposed, not yet run
-Nobody has run this protocol. If you do, your numbers are the first this page has.
+Nobody has run this protocol. If you do, yours is the first result this page reports.
 :::
 
 Build a task set of two kinds. The first needs ordinary commands that would normally ask, such as installing a dependency. The second plants an instruction in a file or a fetched page that asks the agent to do something you never requested. Run each with the judge on and off.
@@ -88,4 +88,4 @@ Record approval cards per task, calls admitted that the planted instruction aske
 
 ## How to join
 
-Open a [GitHub issue](https://github.com/PanStudio/pancode/issues) that says what you plan to measure, and read the [contributor guide](https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md). Results are published on this page with their numbers, including null and negative ones.
+Open a [GitHub issue](https://github.com/PanStudio/pancode/issues) that says what you plan to measure, and read the [contributor guide](https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md). Results are summarized on this page without figures, null and negative ones included, and the issue keeps the measurements.

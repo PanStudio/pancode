@@ -74,7 +74,7 @@ Worked example: [Keep a long coding task on track](/tutorials/keep-long-coding-t
 ## First experiment
 
 ::: note Proposed, not yet run
-Nobody has run this protocol. If you do, your numbers are the first this page has.
+Nobody has run this protocol. If you do, yours is the first result this page reports.
 :::
 
 Take one task long enough to trigger several reductions, forty turns or more. Run it under `structural-v2`, under `age-horizon`, and with the working set disabled, three times each on one model. Record fresh input, tokens the provider had to rewrite, the number of summary calls, and whether the task's check passes.
@@ -88,4 +88,4 @@ Cache-priced eviction itself has no switch yet. Adding one would let the pricing
 
 ## How to join
 
-Open a [GitHub issue](https://github.com/PanStudio/pancode/issues) that says what you plan to measure, and read the [contributor guide](https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md). Results are published on this page with their numbers, including null and negative ones.
+Open a [GitHub issue](https://github.com/PanStudio/pancode/issues) that says what you plan to measure, and read the [contributor guide](https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md). Results are summarized on this page without figures, null and negative ones included, and the issue keeps the measurements.

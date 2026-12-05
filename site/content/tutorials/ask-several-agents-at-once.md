@@ -47,7 +47,7 @@ node:test  ### 3 (100%)
 
 The headline reads `majority` when one answer has more than half the votes, `plurality` when it leads without a majority, and `tie` when the top two are level.
 
-Here all three chose `node:test` in about two seconds each, on both models, and gave the same reason: it ships with Node and adds no dependency. `/view` opens each full answer. A participant whose vote names none of the options is asked again, with the options quoted.
+Here all three chose `node:test`, on both models, and gave the same reason: it ships with Node and adds no dependency. `/view` opens each full answer. A participant whose vote names none of the options is asked again, with the options quoted.
 
 ## Declare a council roster
 
@@ -76,13 +76,13 @@ The roster is read on the next command, without a restart. `--roster <name>` pic
 /council --synthesis judge Is add() in index.js covered by a test, and what is the smallest test that would cover it?
 ```
 
-The plan card listed `reader` as `scout` on Claude Haiku 5.5, `tester` as `tester` on GPT-6 Luna, and a synthesis run as `oracle` on the fleet's default route, here GPT-6 Luna. The `tester` member kept its own way of working, but the council's read-only tools still applied, so it answered without writing a test. It made 4 tool calls and answered:
+The plan card listed `reader` as `scout` on Claude Haiku 5.5, `tester` as `tester` on GPT-6 Luna, and a synthesis run as `oracle` on the fleet's default route, here GPT-6 Luna. The `tester` member kept its own way of working, but the council's read-only tools still applied, so it answered without writing a test. It answered:
 
 ```text
 Yes. `index.test.js` directly tests `add(2, 2) === 4`, which covers the function’s basic behavior. The smallest test is that existing assertion; no additional test is needed for basic coverage.
 ```
 
-The `reader` member finished in 1.13 seconds without answering the question. Its whole answer was one pending finding: `read index.js and index.test.js to determine coverage of add()`. The judge read both answers and wrote one, with the verdict `covered`:
+The `reader` member finished without answering the question. Its whole answer was one pending finding: `read index.js and index.test.js to determine coverage of add()`. The judge read both answers and wrote one, with the verdict `covered`:
 
 ```text
 Yes. `index.test.js` tests `add(2, 2) === 4`. The smallest test is a single assertion that calls `add` with two inputs and checks the expected result; the existing test already does this.
@@ -102,7 +102,7 @@ The answers stay out of your main conversation. `/fleet share <runId>` brings on
 
 ::: limits
 - Members on one model are not fully independent. They share its habits, so a unanimous vote from one model is weaker evidence than a split across several. Use `--models` or a mixed roster to spread the question.
-- Every member is a model run and counts against your spending limit. Here the `tester` member alone used 7,056 tokens.
+- Every member is a model run and counts against your spending limit.
 - Members run on this machine only. A council never writes files or makes a worktree.
 :::
 

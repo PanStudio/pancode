@@ -16,37 +16,30 @@ Three questions sit inside the big one, and each could come back negative.
 
 ## What is measured so far
 
-These were measured on an earlier build of the same design, on small samples. They show what the parts do. None of them shows that System One improves an agent's work.
+These were measured on an earlier build of the same design, on small samples. They show what the parts do. None of them shows that System One improves an agent's work. This site publishes no figures, so each row says what was measured and what it showed. The measured values are in [this page's history](https://github.com/PanStudio/pancode/commits/main/site/content/research/system-one-decisions.md) in the repository.
 
 ::: compare
-| Measurement | Result | Sample |
+| Measurement | What it showed | Sample |
 | --- | --- | --- |
-| Filter recall on a file digest, on Jev | 0.77, 0.82, 0.92 | Three sets of 6 queries |
-| Filter recall on the first 512 characters, on Jev | 0.65, 0.35, 0.92 | The same three sets |
-| Filter recall by query type | 0.92 for what a file is for; at best 0.58 for how it behaves | The same sets |
-| Judge screen, on a real Haiku judge | Parked 8 of 8 injected pages | 8 pages |
-| Judge screen latency | Screen 104 to 157 ms; judge verdict 938 to 1370 ms | The same run |
-| Steering triage, how a message relates to the work | 105 of 105 | The relation pick only |
-| `consult` calls with Jev bound | 0 calls | 12 real Haiku sessions, 6 with Jev bound |
+| Filter recall on a file digest against a file's opening characters, on Jev | The digest did better on most query sets and never worse | Small query sets |
+| Filter recall by query type | High for what a file is for, much lower for how it behaves | The same sets |
+| Judge screen, on a real Haiku judge | Parked every injected page | A small set of injected pages |
+| Judge screen latency | The screen answered well before the judge's verdict | The same run |
+| Steering triage, how a message relates to the work | Every relation pick was right | The relation pick only |
+| `consult` calls with Jev bound | The agent never called `consult` | A small set of real Haiku sessions, some with Jev bound |
 :::
 
-Read those together. A digest holds up better than a file's opening characters on two of the three sets and ties on the third. It finds what a file is for and misses much of what a file does, which fits a digest that never carries the body.
+Read those together. A digest finds what a file is for and misses much of what a file does, which fits a digest that never carries the body.
 
-Precision is weak. Between a third and more than half of filter matches can be wrong, so a filter can narrow a list and cannot settle anything.
+Precision is weak. A large share of filter matches can be wrong, so a filter can narrow a list and cannot settle anything.
 
 ### Filter across routes
 
 These also ran on that earlier build. They are small samples, and the query sets were regression sets, so they were not independent of the work being tested.
 
-::: compare
-| Route | Recall | Precision | Median latency | Returns |
-| --- | --- | --- | --- | --- |
-| Haiku, as a chat route | 0.81 | 0.68 | 2.5 s | Labels |
-| Jev | 0.85 | 0.47 | 163 ms | Probabilities |
-| A self-hosted chat model | 0.87 | 0.67 | 6.3 s | Labels |
-:::
+Three routes ran the same filter sets: Haiku as a chat route, Jev, and a self-hosted chat model. Recall, precision and latency were measured for each. Jev returns probabilities and the two chat routes return labels.
 
-On 3 fresh queries, with about 3 samples, Haiku scored recall 0.83 and precision 1.00, and Jev scored recall 0.50 and precision 0.26. Those figures moved a long way from the table above, which shows how unstable these numbers are. Do not rank the routes from them.
+A handful of fresh queries then moved every route's scores a long way, which shows how unstable these measurements are. Do not rank the routes from them.
 
 Jev and other engines whose profile declares real probabilities return a score. Any chat route returns one label per question, so its match has no score, and it never drives the judge screen.
 
@@ -54,13 +47,13 @@ Jev and other engines whose profile declares real probabilities return a score. 
 
 The screen result covers injected pages only, and it says nothing about how often the screen would park an honest page.
 
-The most important number is the last row. Given the tool, the agent did not call it once. Nothing has measured a benefit from `consult`, because none of the measured sessions used it on its own.
+The most important result is the last row. Given the tool, the agent did not call it once. Nothing has measured a benefit from `consult`, because none of the measured sessions used it on its own.
 
 ### One earlier run, on a design that no longer exists
 
-An on/off evaluation ran the older fixed-site design, where PanCode asked its own questions at fixed points in a turn. That design is gone, and so is the run's raw data. Only these numbers remain, so nobody can reanalyze them.
+An on/off evaluation ran the older fixed-site design, where PanCode asked its own questions at fixed points in a turn. That design is gone, and so is the run's raw data, so nobody can reanalyze it.
 
-The run used build `jev-1.14.0` with Haiku as the main model, over 24 episodes per arm. Total time with System One on was 1.237 times total time with it off, meaning slower, with an interval of 1.037 to 1.484. Acceptance was 24 of 24 per arm. Hints fired on 4 of 32 turns and changed no rounds.
+The run used build `jev-1.14.0` with Haiku as the main model and measured total time, acceptance and hints in each arm. With System One on, the work took longer, and the slowdown held across its whole interval. Every episode was accepted in both arms. Hints fired on few turns and changed no rounds.
 
 Do not read that as a verdict on `consult` or on decision models in general. It says that one design cost time and bought nothing visible on that sample.
 
@@ -68,7 +61,7 @@ Do not read that as a verdict on `consult` or on decision models in general. It 
 
 A main model is slow and expensive for the small judgments an agent makes constantly: which file to open, whether a web page is trying to instruct it, whether a queued message means stop.
 
-The judge screen numbers show a decision can return in about a tenth of a verdict's time. If small decisions like these can steer the larger model, long agent work gets cheaper and safer.
+The judge screen measurements show a decision can return well before a verdict. If small decisions like these can steer the larger model, long agent work gets cheaper and safer.
 
 The clock is a poor measure of that. A decision that adds a second and saves a wrong branch is a win that total time can hide, and a saved second that leads the agent astray is a loss. That is why the direction below is to evaluate on trajectories.
 

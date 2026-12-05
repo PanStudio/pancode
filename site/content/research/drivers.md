@@ -79,7 +79,7 @@ Worked example: [Choose a model for your project](/tutorials/choose-model-for-yo
 ## First experiment
 
 ::: note Proposed, not yet run
-Nobody has run this protocol. If you do, your numbers are the first this page has.
+Nobody has run this protocol. If you do, yours is the first result this page reports.
 :::
 
 Pick one long task and one model from each lineage your subscription offers. Run it three times with keepalive on and three times with it off, holding the repository and thinking level fixed. Record cached and fresh input per turn, and the recorded cause of every cache break.
@@ -92,4 +92,4 @@ The main mechanism needs a switch first. Until the pinned prefix can be turned o
 
 ## How to join
 
-Open a [GitHub issue](https://github.com/PanStudio/pancode/issues) that says what you plan to measure, and read the [contributor guide](https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md). Results are published on this page with their numbers, including null and negative ones.
+Open a [GitHub issue](https://github.com/PanStudio/pancode/issues) that says what you plan to measure, and read the [contributor guide](https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md). Results are summarized on this page without figures, null and negative ones included, and the issue keeps the measurements.

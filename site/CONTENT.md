@@ -23,6 +23,22 @@ Use existing Overview, Docs, Tutorials, and Research navigation. The install
 section and first-session tutorial are useful next actions. More articles are
 justified by more answered user questions, not keyword permutations.
 
+## No figures on the site
+
+The owner's rule is "No numbers anywhere on the site". No page, summary,
+card, caption, alt text or social image text states a measured figure:
+performance, speed, latency, tokens, cost, savings, accuracy, pass rate,
+benchmark or sample results, or a percentage or multiplier that reports a
+measurement. Version numbers, platform counts, command arguments, settings
+values and defaults in examples, license terms, and dates stay.
+
+When a claim only stands with its number, say what was measured and point to
+the repository instead. A quoted output that shows a measured value replaces
+the value with a placeholder such as `<amount>`, and the line before it says
+so; a fence that a page attributes to a recording is quoted whole lines only,
+so drop the line instead. Alt text and captions name what a screen measures
+without the value.
+
 ## Shipped work and research
 
 Docs and Tutorials hold what shipped, opt-in and beta features included. If a
@@ -52,9 +68,11 @@ shape as `content/tutorials.json`. Every research page is an invitation to
 contributors and outside researchers, and has these parts:
 
 - The question, stated so that an answer could be wrong.
-- What is known and measured so far, with sample sizes and the build measured.
-  Say when a sample is small, when a result came from a design that no longer
-  exists, and when nothing has been measured.
+- What is known so far, stated without figures. Say what was measured, on
+  which build, and what it showed in words, and point to the GitHub issue or
+  repository record that holds the measurements. Say when a sample is small,
+  when a result came from a design that no longer exists, and when nothing
+  has been measured.
 - Why the answer matters.
 - How to use PanCode on it today, with commands that exist at the stated
   version.
@@ -62,7 +80,7 @@ contributors and outside researchers, and has these parts:
   and recorded the result.
 - How to join: GitHub issues and `CONTRIBUTING.md`.
 
-Name no academic lab, advisor, or funding. Publish numbers on the page and no data files.
+Name no academic lab, advisor, or funding. Publish no figures and no data files.
 No private paths, hostnames, or agent logs. A research page may run longer than a
 tutorial. When a question is settled and the result ships, the how-to moves to
 Docs or Tutorials and the Research page says what was found. Personal essays stay

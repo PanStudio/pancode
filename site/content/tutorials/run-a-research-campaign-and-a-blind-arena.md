@@ -51,7 +51,7 @@ pancode research start --check bench --metric wall_ms --direction min \
 
 `--scope` limits which files the agent may change, and an iteration that changes anything outside it is archived without being measured. The checks and every file they name are protected the same way, so the agent cannot speed up the benchmark by editing it.
 
-::: result What the session printed
+::: result What the session printed, with measured values replaced by placeholders
 ```text
 campaign r20261114-233756-1d28 (stopped: max-iterations)
 objective: min wall_ms from check bench; min improvement +5.00%, 5 pairs
@@ -59,21 +59,21 @@ gates: correct; scope: stats.py
 protected: .pancode/verifiers.yaml, bench.py, check.py, tests/reference/stats.json
 agent: autonomy default
 branch: pancode/research/r20261114-233756-1d28 at f94cd0f0c1dc (base f68a37ce7951, 2 ratchets)
-budget: 2/2 iterations, 25 min wall; spend ~$0.0032 est
-A/A: quiet; unchanged, median delta +0.55%, 95% CI [-8.30%, +4.42%]
-  it-0001  ratcheted; improved, median delta -57.05%, 95% CI [-57.83%, -55.97%]; gates correct pass; cost ~$0.0018 est
-  it-0002  ratcheted; improved, median delta -99.44%, 95% CI [-99.45%, -99.38%]; gates correct pass; cost ~$0.0014 est
+budget: 2/2 iterations, 25 min wall; spend ~$<amount> est
+A/A: quiet; unchanged, median delta <delta>, 95% CI [<low>, <high>]
+  it-0001  ratcheted; improved, median delta <delta>, 95% CI [<low>, <high>]; gates correct pass; cost ~$<amount> est
+  it-0002  ratcheted; improved, median delta <delta>, 95% CI [<low>, <high>]; gates correct pass; cost ~$<amount> est
 stopped: max-iterations: ran 2 of 2 iterations
 ```
 :::
 
 ## Read the result line by line
 
-Start with the A/A line. Before any change, PanCode timed the unchanged code against itself in five interleaved pairs. The medians moved 0.55%, and the 95% interval spans zero, so the noise stayed under the 5% threshold. If the base against itself already looked like a change, the campaign would have stopped there unless you passed `--allow-noisy`.
+Start with the A/A line. Before any change, PanCode timed the unchanged code against itself in five interleaved pairs. The median moved less than the 5% threshold, and the 95% interval spanned zero, so the noise stayed under it. If the base against itself already looked like a change, the campaign would have stopped there unless you passed `--allow-noisy`.
 
-Each iteration counts as improved only when the median moves at least 5% the right way and the bootstrap interval excludes zero. The first iteration cut the time by 57.05%. The second, measured against the first iteration's commit, removed almost all of what was left. Both passed the `correct` gate.
+Each iteration counts as improved only when the median moves at least 5% the right way and the bootstrap interval excludes zero. Both iterations cleared that bar, the second measured against the first iteration's commit, and both passed the `correct` gate.
 
-`~$0.0032 est` is an estimate, marked as one. The `anthropic-max` route is a subscription, so PanCode priced its tokens from its catalog instead of a bill.
+The spend on the budget line ends in `est` because it is an estimate, marked as one. The `anthropic-max` route is a subscription, so PanCode priced its tokens from its catalog instead of a bill.
 
 On a route with no price at all, such as a gateway connection without `connections[].pricing`, the line reads `spend not measured`, because PanCode does not count unknown spend as zero. With `--max-cost-usd` on such a route, the campaign stops as `budget-unenforceable` unless you also pass `--allow-unpriced`.
 
@@ -106,7 +106,6 @@ To name your own contenders, `pancode connections` lists each connection id with
 | Change | `variance` reuses the mean it already computed | The same edit, line for line |
 | Diff | `+1 -5` | `+1 -5` |
 | `correct` check | Pass, every answer bit-identical | Pass, every answer bit-identical |
-| Work shown | 10 turns, 13 tool calls | 4 turns, 5 tool calls |
 | Its own timing claim | `correct` and `bench` checks passed | Speed not measured, said so |
 :::
 
@@ -128,11 +127,11 @@ Before a vote, `show` lists A and B in a seeded random order and hides the conne
 recorded tie for match 20261114-233756-7102; arena show 20261114-233756-7102 reveals who is who
 ```
 
-The reveal named the contenders:
+The reveal named the contenders, here with the duration, token count and cost replaced by placeholders:
 
 ```text
-   A = openai-codex/gpt-6-luna  22.5s  tokens 77.4k  cost ~$0.0020 est  session 31viz4dfrb0k
-   B = anthropic-max/claude-haiku-5-5  10.3s  tokens 51.7k  cost ~$0.0019 est  session 36ja80a9wg03
+   A = openai-codex/gpt-6-luna  <duration>  tokens <count>  cost ~$<amount> est  session 31viz4dfrb0k
+   B = anthropic-max/claude-haiku-5-5  <duration>  tokens <count>  cost ~$<amount> est  session 36ja80a9wg03
 ```
 
 `standings` then printed:
