@@ -19,7 +19,7 @@ Source of truth:
 
 ## 1. Anatomy of a Runtime Descriptor
 
-Every model runtime (e.g., Local Native, Cloud HTTP, Subprocess) implements the `RuntimeDescriptor` interface defined in [runtime-descriptor.ts](../../src/domains/providers/types/runtime-descriptor.ts). The registry rejects a descriptor that lacks a non-empty `id` and `displayName`, a `kind` of `http`, `sdk` or `subprocess`, an `apiFamily`, an `auth` from the list below, a `defaultCapabilities` object or a `synthesizeModel` function, and rejects a `probe`, `probeModels`, `complete`, `infill`, `embed` or `rerank` that is present but not a function. An `id` or alias that is already registered is a conflict.
+Every model runtime (e.g., Local Native, Cloud HTTP, Subprocess) implements the `RuntimeDescriptor` interface defined in [runtime-descriptor.ts](../../src/domains/providers/types/runtime-descriptor.ts). The registry rejects a descriptor that lacks a non-empty `id` and `displayName`, a `kind` of `http`, `sdk`, `subprocess` or `acp`, an `apiFamily`, an `auth` from the list below, a `defaultCapabilities` object or a `synthesizeModel` function, and rejects a `probe`, `probeModels`, `complete`, `infill`, `embed` or `rerank` that is present but not a function. An `id` or alias that is already registered is a conflict.
 
 Three descriptor fields carry behavior beyond the template. `tier` contributes a pricing fallback: after explicit connection pricing, a `local-native` runtime is priced `free` (`pricedBy: free` with `freeRule: local-native`, shown as `$0.00 local`); a `protocol` runtime does not receive that fallback, as [pricing and cost provenance](../guide/configuration-and-connections.md#pricing-and-cost-provenance) describes. `enforcement` declares what PanCode can guarantee for a worker on a runtime that is not `http`; a non-HTTP runtime that declares nothing is treated as unmediated and refused write-capable work unless the operator sets `trustedUnmediated`. `requiredUrl` (a `label`, an `example` and an optional `detail`) marks a remote service whose URL the operator must supply, so configure offers no localhost default and asks for that URL by name.
 
@@ -36,7 +36,7 @@ import type { ConnectionDescriptor } from "../../types/connection-descriptor.js"
 export const myCustomRuntime: RuntimeDescriptor = {
 	id: "my-custom-service",
 	displayName: "My Custom Service Native Client",
-	kind: "http", // "http" | "sdk" | "subprocess"
+	kind: "http", // "http" | "sdk" | "subprocess" | "acp"
 	tier: "local-native", // optional: "protocol" | "cloud" | "local-native" | "subscription"
 	apiFamily: "openai-responses", // api model mapping class
 	auth: "api-key", // "api-key" | "oauth" | "vertex-adc" | "claude-cli" | "none"
