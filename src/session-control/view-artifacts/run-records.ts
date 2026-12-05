@@ -395,11 +395,13 @@ function runTitle(env: RunEnvelope): string {
 	return safeTitle(`${plainOutcomeLabel(env.outcome ?? env.status)} · ${env.agentId} · ${env.task}`, env.id);
 }
 
-export function runArtifactBase(
+export function runArtifact(
 	env: RunEnvelope,
 	provider: Pick<ArtifactProvider, "category">,
 	path: string,
-): Omit<ViewArtifact, "load" | "verify"> {
+	load: ViewArtifact["load"],
+	verify?: ViewArtifact["verify"],
+): ViewArtifact {
 	return {
 		id: env.id,
 		category: provider.category,
@@ -411,6 +413,8 @@ export function runArtifactBase(
 		runId: env.id,
 		...(env.sessionId ? { sessionId: env.sessionId } : {}),
 		searchText: [env.id, env.agentId, env.task, env.connectionId, env.runtimeId, env.runtimeKind, env.cwd],
+		load,
+		...(verify !== undefined ? { verify } : {}),
 	};
 }
 
@@ -430,10 +434,12 @@ export class RunRecordArtifactProvider implements ArtifactProvider {
 			)
 			.map((env) => {
 				const path = telemetryJournalPath(telemetryRunDirectory(this.deps.stateDir, env.id));
-				return {
-					...runArtifactBase(env, this, path),
-					load: () => loadRunRecordSummary(this.deps.stateDir, env.id),
-					verify: async () => {
+				return runArtifact(
+					env,
+					this,
+					path,
+					() => loadRunRecordSummary(this.deps.stateDir, env.id),
+					async () => {
 						const result = verifyRunRecordReport(this.deps.stateDir, env.id);
 						if (!result.ok) return { ok: false, detail: result.reason };
 						// A valid seal and a checked result are separate facts.
@@ -443,7 +449,7 @@ export class RunRecordArtifactProvider implements ArtifactProvider {
 							compromised: result.compromised,
 						};
 					},
-				};
+				);
 			});
 	}
 }

@@ -119,20 +119,17 @@ export function emitStreamCatchError(
 	project?: (message: AssistantMessage) => AssistantMessage,
 ): void {
 	const reason = cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error";
+	const base = project ? (lastPartial ? project(lastPartial) : undefined) : lastPartial;
 	const message: AssistantMessage = {
-		...(lastPartial
-			? project
-				? project(lastPartial)
-				: lastPartial
-			: {
-					role: "assistant" as const,
-					content: [],
-					api: model.api,
-					provider: model.provider,
-					model: model.id,
-					usage: zeroUsage(),
-					timestamp: Date.now(),
-				}),
+		...(base ?? {
+			role: "assistant" as const,
+			content: [],
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			usage: zeroUsage(),
+			timestamp: Date.now(),
+		}),
 		stopReason: reason,
 		errorMessage: cause instanceof Error ? cause.message : String(cause),
 	};
