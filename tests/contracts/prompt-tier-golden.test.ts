@@ -364,7 +364,7 @@ describe("full-window runtime notes of the v1 profile on the pinned model", () =
 		for (const name of sessions) {
 			const pinned = block(session(name, { contextWindow: 200_000 }));
 			ok(pinned.includes(orient) && pinned.includes(split), name);
-			for (const model of ["Claude-Opus-5.5"]) {
+			for (const model of ["Claude-Opus-5.5", "claude-opus-5-5"]) {
 				strictEqual(block(session(name, { contextWindow: 200_000, model })), pinned, `${name} ${model}`);
 			}
 			for (const model of [
@@ -378,7 +378,6 @@ describe("full-window runtime notes of the v1 profile on the pinned model", () =
 				"gemini-4-neon-preview",
 				"gemini-4-hydrogen",
 				"anthropic/claude-opus-5.5",
-				"claude-opus-5-5",
 				"claude-opus-5.5-20261101",
 				"google/gemini-4-neon",
 				"gemini-4-neon",
