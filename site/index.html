@@ -84,7 +84,7 @@
       </section>
 
       <section class="section split" id="delegate" data-pillar="delegate" aria-labelledby="delegate-title">
-        <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">04 /</span> Delegate</p><h2 id="delegate-title">Assign work.<br><em>Grade results.</em></h2><p>Give local or SSH workers roles and limits. Check candidates or teams on a shared budget. Apply kept branches with <code>pancode fleet land</code>.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/coordinate-your-coding-agents.html">Coordinate agents</a></p></div>
+        <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">04 /</span> Delegate</p><h2 id="delegate-title">Assign work.<br><em>Grade results.</em></h2><p>Give local or SSH workers roles and limits. Check candidates or teams on a shared budget. Preview a kept branch with <code>pancode fleet land &lt;run&gt;</code>.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/coordinate-your-coding-agents.html">Coordinate agents</a></p></div>
         <!-- proof:delegate -->
         <figure class="pillar-shot"><a href="/assets/guides/tui-worker-list.png" aria-label="Open the full-size screenshot"><img src="/assets/guides/tui-worker-list.webp" sizes="(max-width: 1023px) calc(100vw - 4rem), (max-width: 1344px) calc(58vw - 4rem), 720px" width="2268" height="1064" loading="lazy" decoding="async" alt="Terminal Fleet Runs list with the completed council, its participants and vote synthesis."></a><figcaption>Alt+W opens the Fleet Runs list inside tmux.</figcaption></figure>
         <!-- /proof:delegate -->
@@ -119,7 +119,7 @@
   <section class="section page faq" id="questions" aria-labelledby="faq-title">
     <div class="section-heading"><p class="eyebrow">Questions</p><h2 id="faq-title">Know the limits.</h2></div>
     <div class="faq-items">
-      <details><summary>Can I keep my agent?</summary><p>Yes: Claude Code, Codex, OpenCode, Pi and Antigravity CLI. Import reviewed prompts and skills with <code>pancode interop adopt</code>.</p></details>
+      <details><summary>Can I keep my agent?</summary><p>Yes: Claude Code, Codex, OpenCode, Pi and Antigravity CLI. For example, preview a Claude Code import with <code>pancode interop adopt claude-code --dry-run</code>.</p></details>
       <details><summary>Does PanCode send anything home?</summary><p>No. Use a local model with tools or your provider's credentials and billing.</p></details>
       <details><summary>What runs outside the sandbox?</summary><p>External agents and remote workers. Native Windows lacks a sandbox; macOS is unverified. Default and <code>yolo</code> contain eligible shell calls and native workers when available. Unconfined commands use your permissions.</p></details>
       <details><summary>How does PanCode update?</summary><p>Installer: at most daily. Owned npm, pnpm, bun and volta installs: after interactive sessions on Linux and macOS. <code>interface.autoUpdate: false</code> leaves manual <code>pancode upgrade</code>.</p></details>
