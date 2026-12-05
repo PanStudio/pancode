@@ -57,7 +57,7 @@ const SLOW_FIRST = [
 	"tests/extended/dogfood-doctor-readonly.test.ts",
 	"tests/contracts/copilot-sdk-route.test.ts",
 	"tests/contracts/mux-private-host.test.ts",
-	"tests/contracts/bash-exec-settlement.test.ts",
+	"tests/contracts/bash-and-tools.test.ts",
 	"tests/traces-pagination.test.ts",
 	"tests/review-http.test.ts",
 	"tests/smoke/native-call-timing.test.ts",
