@@ -210,7 +210,7 @@ export type CommandPathEvent =
  * root is judged like `rm -rf` of it, while every other view keeps judging
  * the root's children.
  */
-export type FindRootFilter = "filtered" | "unfiltered";
+type FindRootFilter = "filtered" | "unfiltered";
 
 /**
  * What a delete event names. `path` is the operand itself. `children` is a
@@ -218,7 +218,7 @@ export type FindRootFilter = "filtered" | "unfiltered";
  * directory may be the workspace root. `input` is `xargs rm`, whose operands
  * the scanner never sees.
  */
-export type DeleteScope = "path" | "children" | "input" | "remote";
+type DeleteScope = "path" | "children" | "input" | "remote";
 
 /**
  * How a link event knows its sources. `text` is a link made from the words
@@ -227,9 +227,9 @@ export type DeleteScope = "path" | "children" | "input" | "remote";
  * the same text. `input` is `xargs` or `find -exec`, whose real operands come
  * from input the scanner never sees.
  */
-export type LinkOrigin = "text" | "copied" | "input";
+type LinkOrigin = "text" | "copied" | "input";
 
-export type ScopedReadEvent =
+type ScopedReadEvent =
 	| { kind: "subshell"; open: boolean; paren?: true; substitution?: true }
 	| { kind: "pipe-break" }
 	| {

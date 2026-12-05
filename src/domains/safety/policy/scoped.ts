@@ -28,7 +28,7 @@ import { baseDecision, gateDecision, resolveVerifyJudgment } from "./decisions.j
 import type { createEngineFloor } from "./floor.js";
 import type { createEngineNet } from "./net.js";
 
-export interface EngineScopedDeps {
+interface EngineScopedDeps {
 	cwd: string;
 	startupPathHit: ReturnType<typeof createStartupPathChecker>;
 	settingsHomes: (scratchRoots: ReadonlyArray<string>) => SettingsHomeScope;

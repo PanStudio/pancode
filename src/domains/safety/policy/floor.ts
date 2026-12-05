@@ -29,7 +29,7 @@ import {
 } from "../pancode-tree-floor.js";
 import { bashPathTokenCandidates, pathPolicyTargets } from "../policy-bash-paths.js";
 import { matchSourcedRule, NAME_LISTERS, PANCODE_CONFIG_VARIABLE } from "../policy-damage-resort.js";
-import { decodedAnsiCCommand, invokesTrustMutation, shellCommandSegments } from "../policy-damage-scans.js";
+import { decodedAnsiCCommand, shellCommandSegments } from "../policy-damage-scans.js";
 import type { DeferredAsk, SafetyPolicySource, SourcedRule } from "../policy-engine.js";
 import type { ScriptBudget, ScriptHit } from "../policy-floor-scripts.js";
 import {
@@ -77,6 +77,7 @@ import {
 	yoloFloorExecutableHit,
 	yoloFloorRawCandidates,
 	yoloFloorScriptRuns,
+	yoloFloorTrustGrant,
 } from "../yolo-floor.js";
 import { yoloFloorDeleteHit, yoloFloorWorkspaceGitHit } from "../yolo-floor-delete.js";
 
@@ -938,7 +939,7 @@ export function createEngineFloor(
 				workspaceGitHit(candidate, callCwd, memo);
 			if (hit !== null) return floorMatch(hit);
 		}
-		if (invokesTrustMutation(command, rawText)) {
+		if (yoloFloorTrustGrant(command, rawText)) {
 			return floorMatch(TRUST_AUTHORITY_FLOOR_HIT);
 		}
 		const settingsHit = settingsMutationMatch(command, homes);
@@ -1020,7 +1021,7 @@ export function createEngineFloor(
 			);
 			if (hit !== null) return held(hit);
 			// Trust-authority scans executable heredocs, so recheck originalCommand when yoloFloorCommandText stripped one (item 223).
-			if (!gitOnly && originalCommand !== null && originalCommand !== command && invokesTrustMutation(originalCommand)) {
+			if (!gitOnly && originalCommand !== null && originalCommand !== command && yoloFloorTrustGrant(originalCommand)) {
 				return held(floorMatch(TRUST_AUTHORITY_FLOOR_HIT));
 			}
 		} else if (!gitOnly) {

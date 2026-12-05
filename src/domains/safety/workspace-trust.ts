@@ -3,13 +3,8 @@
 /** Shared trust API for safety callers; core owns persistence so settings can gate before domain startup. */
 export {
 	captureProjectSurface,
-	type ProjectSurfaceSnapshot,
-	type ProjectTrustSurface,
 	projectSurfaceTrust,
-	projectSurfaceTrustNotice,
 	recordProjectSurfaceTrust,
-	revokeProjectSurfaceTrust,
-	type WorkspaceTrustVerdict,
 	workspaceTrustDirectory,
 } from "../../core/workspace-trust.js";
 

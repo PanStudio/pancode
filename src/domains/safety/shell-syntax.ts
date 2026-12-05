@@ -26,7 +26,7 @@ export interface ShellWord {
 	end: number;
 }
 
-export interface ShellHeredoc {
+interface ShellHeredoc {
 	delimiter: string;
 	/** Any quote or backslash in the delimiter word: the body is read as written, with no expansion. */
 	quoted: boolean;
@@ -48,7 +48,7 @@ export interface ShellRedirect {
 	end: number;
 }
 
-export interface ShellAssignment {
+interface ShellAssignment {
 	name: string;
 	append: boolean;
 	value: ShellWord;
@@ -70,12 +70,12 @@ export interface ShellPipeline {
 }
 
 /** `pipelines[i]` runs after `ops[i - 1]` (`&&` or `||`) joins it to the one before. */
-export interface ShellAndOr {
+interface ShellAndOr {
 	pipelines: ShellPipeline[];
 	ops: Array<"&&" | "||">;
 }
 
-export interface ShellListItem {
+interface ShellListItem {
 	andOr: ShellAndOr;
 	background: boolean;
 }
@@ -568,7 +568,7 @@ export function parseShellScript(source: string, depth = 0): ShellScript | null 
 }
 
 /** A value for a parameter the caller vouches for, or undefined when its value is not known from the text. */
-export type ShellParamLookup = (name: string) => string | undefined;
+type ShellParamLookup = (name: string) => string | undefined;
 
 const NO_PARAMS: ShellParamLookup = () => undefined;
 
@@ -674,3 +674,25 @@ export const BASH_BUILTINS: ReadonlySet<string> = new Set([
 	"unset",
 	"wait",
 ]);
+
+/** Returns `command` with every parsed heredoc redirect blanked and its body and delimiter line dropped. */
+export function stripShellHeredocs(command: string, script: ShellScript): string {
+	const spans: Array<{ start: number; end: number; text: string }> = [];
+	for (const item of script.items) {
+		for (const pipeline of item.andOr.pipelines) {
+			for (const step of pipeline.commands) {
+				for (const redirect of step.redirects) {
+					const doc = redirect.heredoc;
+					if (doc === undefined) continue;
+					spans.push({ start: redirect.start, end: redirect.end, text: " ".repeat(redirect.end - redirect.start) });
+					spans.push({ start: doc.bodyStart, end: doc.bodyEnd, text: "" });
+				}
+			}
+		}
+	}
+	let text = command;
+	for (const span of spans.sort((left, right) => right.start - left.start)) {
+		text = `${text.slice(0, span.start)}${span.text}${text.slice(span.end)}`;
+	}
+	return text;
+}

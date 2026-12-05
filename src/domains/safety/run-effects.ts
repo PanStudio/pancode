@@ -158,7 +158,7 @@ export interface RunEffects {
 	unclassifiedFailed?: ReadonlyArray<string>;
 }
 
-export interface WriteRecordDowngrade {
+interface WriteRecordDowngrade {
 	reason: "opaque_tool_ran";
 	tool: string;
 	toolCallId: string;
@@ -187,7 +187,7 @@ export interface CheckFreshness {
 	passRetired?: boolean;
 }
 
-export interface RunEffectsRecorderOptions {
+interface RunEffectsRecorderOptions {
 	/** Fires once, when the first allowed opaque call (even one that failed) opens the record. */
 	onWriteRecordDowngraded?(downgrade: WriteRecordDowngrade): void;
 	/** The environment the run's commands inherit, whose `GIT_CONFIG_*` entries join the git config read. */
@@ -1031,7 +1031,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 }
 
 /** The engine tool events a run's effects are folded from, as either process sees them. */
-export interface ToolExecutionEffectEvent {
+interface ToolExecutionEffectEvent {
 	type: string;
 	toolCallId?: unknown;
 	toolName?: unknown;

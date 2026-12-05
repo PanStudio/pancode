@@ -9,7 +9,7 @@ import { runScriptCommand } from "./run-script-command.js";
 import { scanShellLike, shellCommandWords, splitSegments } from "./shell-scan.js";
 
 /** A changed file a command ran after its last edit, and the command that ran it. */
-export interface ChangedFileRun {
+interface ChangedFileRun {
 	path: string;
 	command: string;
 }

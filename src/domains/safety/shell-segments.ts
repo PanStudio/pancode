@@ -107,7 +107,7 @@ function segmentShellInvocation(segment: ReadonlyArray<string>): ShellInvocation
 }
 
 /** The script files a command or line runs, and whether it also runs a script it does not name. */
-export interface ShellScriptRuns {
+interface ShellScriptRuns {
 	sources: ScriptSource[];
 	/** A script fed through a pipe, a here-document or here-string, `-s` or a startup option, or nested past the parse. */
 	unnamed: boolean;

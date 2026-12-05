@@ -10,7 +10,7 @@ export const SHELL_REDIRECTIONS = new Set([">", ">>", "<", "<<", "<<<", "<&", ">
 export const SHELL_WRITE_REDIRECTIONS = new Set([">", ">>", ">&", "<>", ">|", "&>", "&>>"]);
 
 /** Quote context of one decoded run inside a {@link ShellToken}, recorded by the lexer. */
-export type ShellWordSpanKind = "plain" | "double" | "literal";
+type ShellWordSpanKind = "plain" | "double" | "literal";
 
 export interface ShellWordSpan {
 	text: string;

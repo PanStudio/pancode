@@ -9,7 +9,6 @@ import { extractCommandCdScopedTargets } from "../command-path-walks.js";
 import type { CompiledPathPolicy } from "../path-policy.js";
 import { evaluatePathPolicy } from "../path-policy.js";
 import { bashZeroAccessReason, evaluateBashZeroAccessRead, evaluateProjectPathPolicy } from "../policy-bash-paths.js";
-import { invokesTrustMutation } from "../policy-damage-scans.js";
 import type { DeferredAsk, SafetyPolicySource } from "../policy-engine.js";
 import type { LoadedProjectSafetyPolicy } from "../project-policy.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
@@ -22,11 +21,11 @@ import type { activePancodeSkillRoots, mutationCandidates } from "../skill-autho
 import { candidatesReachAny, foreignDevRootReason, skillMutationReason } from "../skill-authority.js";
 import { invokesPancodeSkillMutation } from "../skill-mutation-commands.js";
 import { workspaceTrustDirectory } from "../workspace-trust.js";
-import { writeEditTrustGrant } from "../yolo-floor.js";
+import { writeEditTrustGrant, yoloFloorTrustGrant } from "../yolo-floor.js";
 import type { EnginePathPolicies } from "./paths.js";
 
 /** A hard block from the authority and protected-path rails. */
-export interface AuthorityBlock {
+interface AuthorityBlock {
 	reasonCode: string;
 	reasons: string[];
 	policySource: SafetyPolicySource;
@@ -78,7 +77,7 @@ export function createEngineAuthority(
 		skipWriteEditTrust = false,
 	): AuthorityBlock | null => {
 		if (
-			(command !== null && invokesTrustMutation(command)) ||
+			(command !== null && yoloFloorTrustGrant(command)) ||
 			(!skipWriteEditTrust && writeEditTrustGrant(call, callCwd))
 		) {
 			return {

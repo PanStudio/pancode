@@ -9,7 +9,6 @@ import type { DamageControlRule } from "./damage-control.js";
 import { normalizedGitCommands } from "./git-command-normalization.js";
 import { scanShellLike } from "./shell-scan.js";
 import { inlineShellScript } from "./shell-segments.js";
-import { yoloFloorTrustGrant } from "./yolo-floor.js";
 
 /**
  * Tools whose arguments carry file contents or task prose, not command lines.
@@ -183,13 +182,6 @@ export function rulePackHash(rules: ReadonlyArray<DamageControlRule>): string {
 		...(rule.ask !== undefined ? { ask: rule.ask } : {}),
 	}));
 	return sha256Hex(JSON.stringify({ base }));
-}
-
-export function invokesTrustMutation(command: string, rawText = false): boolean {
-	// Wrappers, package launchers, quoted argv and source-tree CLI invocations
-	// must not turn an operator-only grant into model authority; a loop list,
-	// a help request or quoted data is not a grant (CLI-P31).
-	return yoloFloorTrustGrant(command, rawText);
 }
 
 export function projectScriptPreview(command: string, cwd: string): string {

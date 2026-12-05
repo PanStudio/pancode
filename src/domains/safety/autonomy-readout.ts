@@ -9,12 +9,12 @@ import { formatCount } from "../../core/format-time.js";
 import type { YoloConfinement } from "../../lib/autonomy/autonomy.js";
 import type { AutonomyStatus } from "./autonomy-window.js";
 
-export interface AutonomyModeReadout {
+interface AutonomyModeReadout {
 	text: string;
 	tone: "warning" | "error";
 }
 
-export interface AutonomyWindowReadout {
+interface AutonomyWindowReadout {
 	text: string;
 	tone: "neutral" | "warning";
 	halted: boolean;

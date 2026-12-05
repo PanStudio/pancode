@@ -11,7 +11,7 @@ export interface ReadWord {
 	spans: ReadonlyArray<ShellWordSpan>;
 }
 
-export interface RecursiveReadTarget {
+interface RecursiveReadTarget {
 	word: ReadWord;
 	base: string;
 	followsRootLink: boolean;

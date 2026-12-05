@@ -71,7 +71,7 @@ function echoLabelReference(source: string, name: string): string | null {
 	return matched > 0 ? `"${out}"` : null;
 }
 
-export interface ReadOnlyLoop {
+interface ReadOnlyLoop {
 	/** Segments the loop spans, from its `for` through its `done`. */
 	segments: number;
 	/** Source spans of the proven words: the value list's substitution and each loop variable reference. */
