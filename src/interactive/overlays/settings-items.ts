@@ -14,6 +14,7 @@ import {
 	settingControl,
 	settingInactiveNote,
 } from "../../core/settings-controls.js";
+import { WORKER_HOST_PREFERENCE } from "../../core/settings-copy.js";
 import { isFleetDefaultEligibleRuntime, isOrchestratorEligibleRuntime } from "../../domains/providers/index.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";
@@ -403,11 +404,9 @@ function fleetHostActionRows(
 				]
 			: []),
 		settingItem("setting.fleet.defaultHost", settings.fleet.defaultHost ?? "(unset)", {
-			label: "Standing worker host preference",
-			description:
-				"Unpinned work stays local. Leave unset to allow PanCode's once-per-session placement question; explicit and profile pins take priority.",
+			...WORKER_HOST_PREFERENCE,
 			editValue: settings.fleet.defaultHost ?? "",
-			submenu: selectListSubmenu("Standing worker host preference", [
+			submenu: selectListSubmenu(WORKER_HOST_PREFERENCE.label, [
 				{ value: "", label: "No standing preference (local until chosen)" },
 				{ value: "local", label: "Always prefer local" },
 				...settings.fleet.hosts.map((host) => ({ value: host.id, label: `${host.id} (${host.host})` })),
