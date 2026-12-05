@@ -358,13 +358,14 @@ describe("dispatch schema composition", () => {
 			[
 				operatorNamedChecks("| check | npm test |", new Set(["test"])),
 				operatorNamedChecks("step | cmd | note\n--- | --- | ---\nunit | npm test | runs units", new Set(["test"])),
+				operatorNamedChecks("step | npm test | note\n--- | --- | ---", new Set(["test"])),
 				operatorNamedChecks("| check | `npm test | head -5` |", new Set(["test"])),
 				operatorNamedChecks("npm test unit | head -5", new Set(["test"])),
 				operatorNamedChecks("npm test ./unit | head -5", new Set(["test"])),
 				operatorNamedChecks("echo x | npm test | head -5", new Set(["test"])),
 				operatorNamedChecks("`npm test` > out.txt", new Set(["test"])),
 			],
-			[["test"], ["test"], [], [], [], [], []],
+			[["test"], ["test"], ["test"], [], [], [], [], []],
 		);
 		const seen: Array<{ agent: string; rawIntent: unknown }> = [];
 		const baseOptions = {

@@ -7,10 +7,14 @@ const SHELL_ARGS =
 const SHELL_DOUBLE_DASH = /^[ \t]+--(?:\s|$)/u;
 const SHELL_PIPE = /\|(?!\|)[ \t]*&?[ \t]*[^\s|]/u;
 const SHELL_REDIRECT = /(?:\d+|&)?>>?[ \t]*(?:&\d+|[^\s<>\n])|<(?!\w+>)[ \t]*[^\s<\n]/u;
-const TABLE_SEP = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/u;
+const TABLE_SEP = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*\r?$/u;
 
-function inMarkdownTable(text: string, lineStart: number, linePrefix: string): boolean {
+function inMarkdownTable(text: string, lineStart: number, lineEnd: number, linePrefix: string): boolean {
 	if (/^[ \t]*\|/u.test(linePrefix)) return true;
+	if (lineEnd !== -1) {
+		const nextEnd = text.indexOf("\n", lineEnd + 1);
+		if (TABLE_SEP.test(nextEnd === -1 ? text.slice(lineEnd + 1) : text.slice(lineEnd + 1, nextEnd))) return true;
+	}
 	for (let pos = lineStart; pos > 0; ) {
 		const prevStart = pos === 1 ? 0 : text.lastIndexOf("\n", pos - 2) + 1;
 		const prev = text.slice(prevStart, pos - 1);
@@ -35,7 +39,7 @@ function scriptHasShellModifier(text: string, matchStart: number, matchEnd: numb
 	const lineEnd = text.indexOf("\n", matchEnd);
 	const linePrefix = text.slice(lineStart, matchStart);
 	const rest = lineEnd === -1 ? text.slice(matchEnd) : text.slice(matchEnd, lineEnd);
-	const inTable = inMarkdownTable(text, lineStart, linePrefix);
+	const inTable = inMarkdownTable(text, lineStart, lineEnd, linePrefix);
 	if ((linePrefix.match(/`/gu)?.length ?? 0) % 2 === 1) {
 		const tickEnd = rest.indexOf("`");
 		if (tickEnd !== -1) {
