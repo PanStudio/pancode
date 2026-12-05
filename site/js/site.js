@@ -386,9 +386,16 @@
 			}
 			if (next === active) return;
 			active = next;
+			const list = pillarIndex.querySelector("ol");
 			for (const { link, section } of pillarSections) {
-				if (section.id === active) link.setAttribute("aria-current", "true");
-				else link.removeAttribute("aria-current");
+				if (section.id === active) {
+					link.setAttribute("aria-current", "true");
+					const item = link.closest("li");
+					if (list && item && list.scrollWidth > list.clientWidth) {
+						const left = item.offsetLeft - (list.clientWidth - item.offsetWidth) / 2;
+						list.scrollTo({ left: Math.max(0, left), behavior: reduced.matches ? "auto" : "smooth" });
+					}
+				} else link.removeAttribute("aria-current");
 			}
 		};
 		const schedulePillars = () => {
