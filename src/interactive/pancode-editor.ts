@@ -6,6 +6,7 @@ import {
 	getKeybindings,
 	stripTerminalSequences,
 	type TUI,
+	TuiMainScreen,
 	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
@@ -1039,6 +1040,16 @@ export class PancodeEditor extends Editor {
 	/** A docked menu or card holds the composer's rows. */
 	isDocked(): boolean {
 		return dockTop(this.dockHost) !== null;
+	}
+
+	/** A page borrows the viewport; an ordinary dock stays in flow. */
+	isCanvasPage(): boolean {
+		return dockTop(this.dockHost)?.canvas === true;
+	}
+
+	/** Read the physical scrollback boundary once on canvas entry, never on a composer keystroke. */
+	canvasViewportTop(): number | undefined {
+		return this.dockHost instanceof TuiMainScreen ? this.dockHost.captureRenderState().previousViewportTop : undefined;
 	}
 
 	private renderSurface(width: number): string[] {

@@ -46,9 +46,11 @@ export interface LayoutOptions {
 	requestFullRedraw?: () => void;
 }
 
-/** An editor that says whether a docked menu or card holds its rows, for the regular root's shrink check. */
+/** An ordinary dock expands in flow; a page takes over the regular screen's existing viewport. */
 interface DockAwareEditor extends Component {
 	isDocked?(): boolean;
+	isCanvasPage?(): boolean;
+	canvasViewportTop?(): number | undefined;
 }
 
 /**
@@ -376,10 +378,12 @@ class RegularRoot implements Component {
 	keptRowCount = 0;
 	/** Set for the exit frame: the composer, rails and footer go so the exit summary follows the transcript. */
 	private dockReleased = false;
-	/** The last frame's rows below the transcript, its total rows, and whether a docked surface held the editor. */
+	/** The painted frame's height minus the full transcript height (may be negative under a canvas). */
 	private bottomRows = 0;
 	private totalRows = 0;
 	private docked = false;
+	/** A page may cover the viewport, never the transcript rows already in native scrollback. */
+	private canvas: { top: number; rows: string[] } | undefined;
 
 	private readonly bottomRegion: BottomRegionManager;
 
@@ -426,7 +430,7 @@ class RegularRoot implements Component {
 			for (let index = from; index < lines.length; index += 1) put(lines[index] as string);
 		};
 		write(this.parts.banner.render(width));
-		const regions = this.parts.chat.renderRegions?.(width, undefined, this.bottomRows > 0 ? this.bottomRows + 1 : 0);
+		const regions = this.parts.chat.renderRegions?.(width, undefined, this.totalRows > 0 ? this.bottomRows + 1 : 0);
 		let holds: Map<number, { rows: readonly string[]; fitsAt: number }> | undefined;
 		if (regions !== undefined) {
 			if (regions.rows > 0) {
@@ -458,22 +462,66 @@ class RegularRoot implements Component {
 			}
 		}
 		const bottomStart = row;
-		const docked = !this.dockReleased && (this.parts.editor as DockAwareEditor).isDocked?.() === true;
+		const editor = this.parts.editor as DockAwareEditor;
+		const docked = !this.dockReleased && editor.isDocked?.() === true;
+		const height = docked && editor.isCanvasPage?.() ? this.options.getTerminalRows?.() : undefined;
 		if (!this.dockReleased) {
 			const header = this.bottomRegion.renderHeader(width);
-			const editor = this.parts.editor.render(width);
-			const footer = this.bottomRegion.renderFooterStack(width);
+			// The footer publishes its height to the editor. A growing live band must not push a page into scrollback
+			// for one frame before its body learns the new budget.
+			const pageFooter = height === undefined ? undefined : this.bottomRegion.renderFooterStack(width);
+			const editorRows = editor.render(width);
+			const footer = pageFooter ?? this.bottomRegion.renderFooterStack(width);
 			write(header);
-			for (const lines of this.bottomRegion.budgetAboveEditor(width, editor.length, footer.length, header.length))
+			for (const lines of this.bottomRegion.budgetAboveEditor(width, editorRows.length, footer.length, header.length))
 				write(lines);
-			write(editor);
+			write(editorRows);
 			write(footer);
 		}
-		this.noteBottomShrink(sameWidth, docked, row - bottomStart, row);
 		this.heldPieces = holds;
 		out.length = row;
 		this.keptRowCount = Math.min(firstChanged < 0 ? row : firstChanged, previousLength);
+		if (height !== undefined) return this.renderCanvas(editor, bottomStart, height);
+		if (this.canvas !== undefined) {
+			// The covered rows still live in `out`, not in the frame Pi diffed. Reveal those rows on this frame.
+			this.keptRowCount = Math.min(this.keptRowCount, this.canvas.top);
+			this.canvas = undefined;
+			this.bottomRows = row - bottomStart;
+			this.totalRows = row;
+			this.docked = docked;
+		} else {
+			this.noteBottomShrink(sameWidth, docked, row - bottomStart, row);
+		}
 		return out;
+	}
+
+	/**
+	 * Keep native scrollback in place and show the real transcript tail that fits above the page. Appending the whole
+	 * page after the transcript would scroll nearly a screenful away. On close the main screen can neither bring it
+	 * back nor safely repaint above its previous viewport top: Pi would clear scrollback and replay the transcript.
+	 * A separate frame leaves the transcript pieces in `out` intact, even as new output arrives behind the page.
+	 */
+	private renderCanvas(editor: DockAwareEditor, bottomStart: number, height: number): string[] {
+		const out = this.out;
+		const previous = this.canvas;
+		this.canvas ??= {
+			top: editor.canvasViewportTop?.() ?? Math.max(0, this.totalRows - height),
+			rows: [],
+		};
+		const canvas = this.canvas;
+		const room = Math.max(0, height - (out.length - bottomStart));
+		const tail = Math.max(0, bottomStart - room);
+		const top = Math.min(canvas.top, tail);
+		// A resize can leave less transcript. Never let a later frame vouch for rows this page replaced.
+		this.keptRowCount = Math.min(this.keptRowCount, top);
+		for (let i = previous === undefined ? 0 : this.keptRowCount; i < top; i++) canvas.rows[i] = out[i] as string;
+		let row = top;
+		for (let i = tail; i < out.length; i++) canvas.rows[row++] = out[i] as string;
+		canvas.rows.length = row;
+		canvas.top = top;
+		this.bottomRows = row - bottomStart;
+		this.totalRows = row;
+		return canvas.rows;
 	}
 
 	/**
