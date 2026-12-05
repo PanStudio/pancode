@@ -11,7 +11,7 @@ Source of truth: `src/domains/evidence/`, `src/domains/memory/`, `src/cli/dev/ev
 ## Evidence CLI
 
 ```bash
-pancode evidence inspect <runId> [--json]
+pancode evidence inspect <runId> [--json] [--exit-code]
 pancode evidence list [--json]
 ```
 
@@ -19,8 +19,8 @@ pancode evidence list [--json]
 | --- | --- |
 | `inspect <runId>` | Prints the run id, the seal verdict, when the run was assessed, its outcome and exit code, a `step pipeline:` line for a run with a step template (`done`, or `incomplete` with what stopped it, and the step tool), tool-call and blocked-tool counts, token and cost totals, first-pass success, a `quality:` line with one `failed validation:` line per failed validation and one `baseline before the change (not judged):` line per baseline check, an `unclassified after last check:` count with the first few commands, tags, one `trust:` summary and its axis line, one `gate <decisionId>:` line per verdict, a `provenance:` block when the seal verifies, and a `findings:` count followed by every finding with its severity, tag and sentence. Exit 1 when the run has no settled record, or when its seal was checked and rejected (the record is still printed). |
 | `inspect <fleetRootId>` | A fleet root is a playbook run, not one run, and settles no record of its own. Prints the root, its seal (`verified`, `pending`, or `unsealed`/`failed` with the reason: a broken event journal chain, a root record that is not the one `fleet_sealed` names, or the root's telemetry seal), its sealed outcome, one line per settled step with its run id and failure reason, and where to look next. Exit 1 until the root has sealed and its seal verifies. Under `--json` the run document carries the same read as `fleetRoot`. |
-| `inspect <runId> --json` | Prints a fixed record and exits 0 whatever the seal verdict: `version`, `generatedAt`, `runId`, `assessed`, `integrity` (`verified`, `unsealed` or `failed`), the verdict tier, every axis by its canonical state and `quality` as `{verdict, failedValidationCount}`. It then adds what the text form prints, from the same read: `trustSummary` and `evidence`, the run's evidence record with the seal reason, outcome, totals, quality with failed validation names and baselines, tags, gate verdicts, provenance and findings with their prose. |
-| `list` | Prints `N runs`, then one row per run scope on this host, newest settlement first: run id, outcome (or `unsettled`), state (`assessed`, `unassessed`, `unsealed` or `failed`) and tags. Fleet roots follow apart under `N fleet roots (playbook runs)`: root id, sealed outcome, seal state and playbook. |
+| `inspect <runId> --json` | Prints a fixed record and exits 0 whatever the seal verdict (add `--exit-code` to exit 1 when the seal was checked and rejected or the run has not settled, or for a fleet root when it has not sealed or its seal does not verify): `version`, `generatedAt`, `runId`, `assessed`, `integrity` (`verified`, `unsealed` or `failed`), the verdict tier, every axis by its canonical state and `quality` as `{verdict, failedValidationCount}`. It then adds what the text form prints, from the same read: `trustSummary` and `evidence`, the run's evidence record with the seal reason, outcome, totals, quality with failed validation names and baselines, tags, gate verdicts, provenance and findings with their prose. |
+| `list` | Prints a table of every run scope on this host, newest settlement first (run id, start time, role, outcome or `unsettled`, state `assessed`, `unassessed`, `unsealed` or `failed`, task and tags), followed by `N run(s)`. Fleet roots follow apart under `N fleet roots (playbook runs)`: root id, sealed outcome, seal state and playbook. |
 | `list --json` | Prints `{version: 1, runs}` in the same order, one object per row: `runId`, `outcome` and `exitCode` (null when unsettled), `state`, `assessedAt` (null when unassessed) and `tags`, plus `fleetRoots`: `rootId`, `playbook`, `outcome`, `seal`, `sealReason` and `steps`. |
 
 Exit codes are 0 on success, 1 for a runtime failure, and 2 for a usage error or an invalid run id (usage text goes to stderr). A run with no settled record prints the reason and a remedy on separate lines:
@@ -57,7 +57,7 @@ Secret-shaped values are replaced with `[redacted:<kind>]` in a run's settled fa
 
 ### Secret-shaped value patterns
 
-[redact.ts](../../src/lib/secrets/redact.ts) holds the ordered pattern list for secret-shaped values matched on content. Run settlement, the telemetry journal writer and object store, memory promotion and handoff, tool-result summaries, the `consult` tool, the System One state scrubber, every request to a memory route and the prior-session line (`redactForMemoryRoute` in [secret-text.ts](../../src/lib/secrets/memory-route.ts)) all call it. A match becomes `[redacted:<kind>]` and is counted in the caller's tally. Display-time redaction of tool-call arguments, as the transcript renderer and the workers dashboard apply, is a separate rule set in [redaction.ts](../../src/lib/secrets/redaction.ts). Surfaces showing text still being written hold back the part of the last token that may still become a password (`holdUnresolvedUserinfo`). After an authority opener, which is `://` after any scheme, its JSON-escaped form `:\/\/`, or a `//` or `\/\/` that starts a word, everything after the authority's first colon waits until the token ends at whitespace or a closing quote, or the colon proves to start a numeric port followed by `/`. A name that starts with a git host token prefix waits whole. A percent-encoded URL waits from the `%3A` ahead of its password, or from its `%3A%2F%2F` opener when the name is a git host token, and an Oracle JDBC URL waits from the `/` after its user. Text that finishes on purpose goes through full redaction. A stream that was aborted, errored, hit its length limit or ended with a failed run keeps the hold and also hides a name of the username token's shape at its very end (`holdCutOffText`). Past 2048 code units a frame only gains a `[held]` marker.
+[redact.ts](../../src/lib/secrets/redact.ts) holds the ordered pattern list for secret-shaped values matched on content. Run settlement, the telemetry journal writer and object store, memory promotion and handoff, tool-result summaries, the `consult` tool, the System One state scrubber, every request to a memory route and the prior-session line (`redactForMemoryRoute` in [memory-route.ts](../../src/lib/secrets/memory-route.ts)) all call it. A match becomes `[redacted:<kind>]` and is counted in the caller's tally. Display-time redaction of tool-call arguments, as the transcript renderer and the workers dashboard apply, is a separate rule set in [redaction.ts](../../src/lib/secrets/redaction.ts). Surfaces showing text still being written hold back the part of the last token that may still become a password (`holdUnresolvedUserinfo`). After an authority opener, which is `://` after any scheme, its JSON-escaped form `:\/\/`, or a `//` or `\/\/` that starts a word, everything after the authority's first colon waits until the token ends at whitespace or a closing quote, or the colon proves to start a numeric port followed by `/`. A name that starts with a git host token prefix waits whole. A percent-encoded URL waits from the `%3A` ahead of its password, or from its `%3A%2F%2F` opener when the name is a git host token, and an Oracle JDBC URL waits from the `/` after its user. Text that finishes on purpose goes through full redaction. A stream that was aborted, errored, hit its length limit or ended with a failed run keeps the hold and also hides a name of the username token's shape at its very end (`holdCutOffText`). Past 2048 code units a frame only gains a `[held]` marker.
 
 | Kind | Matches |
 | --- | --- |
@@ -121,7 +121,7 @@ Decision refs a run cited are resolved once, at assessment, against the decision
 
 ## Evidence Tag Taxonomy and Failure Causes
 
-PanCode classifies every run using a closed set of 22 canonical tags (`EVIDENCE_TAGS`, exported from `src/domains/evidence/types.ts`). These tags distinguish general execution characteristics from actual failure causes.
+PanCode classifies every run using a closed set of 22 canonical tags (`EVIDENCE_TAGS`, exported from `src/core/telemetry/trust-vocabulary.ts`). These tags distinguish general execution characteristics from actual failure causes.
 
 ### Complete Taxonomy
 
@@ -154,9 +154,9 @@ PanCode classifies every run using a closed set of 22 canonical tags (`EVIDENCE_
 
 ### Failure-Cause Tag Subset
 
-A subset of the taxonomy represents actual failure causes (`FAILURE_CAUSE_TAG_ORDER`): `timeout`, `auth-failure`, `missing-dependency`, `build-failure`, `test-failure` and `blocked-tool`. The accountability summary counts only these tags in its failure-cause histogram ([accountability.ts](../../src/domains/telemetry/accountability.ts)).
+A subset of the taxonomy represents actual failure causes (`FAILURE_CAUSE_TAGS` in [trust-vocabulary.ts](../../src/core/telemetry/trust-vocabulary.ts)): `timeout`, `auth-failure`, `missing-dependency`, `build-failure`, `test-failure` and `blocked-tool`. The accountability summary counts only these tags in its failure-cause histogram ([accountability.ts](../../src/domains/telemetry/accountability.ts)).
 
-A run that exited non-zero gets one `warn` finding whose tag `attributeEvidenceFailure` ([failure-attribution.ts](../../src/domains/evidence/failure-attribution.ts)) picks from termination facts only, and the same tag is the assessment's `failureCause`. Typed outcome codes decide first: `worker_context_exhausted` is `context-overflow`, a tool-call cap or a loop guard that disabled tools is `tool-loop`, `worker_mutation_blocked` is `blocked-tool`, and a `timed_out` or `stalled` outcome is `timeout`. Otherwise the outcome detail and the recorded failure message are matched in order for `auth-failure` (401, 403, unauthorized, invalid API key), `provider-transient` (429, rate limits, 502 to 504), `context-overflow`, `missing-dependency`, `wrong-runtime`, `test-failure` and `build-failure`. A run with no diagnostic text, or text that matches none of them, is `unknown`. The task text is never causal evidence. Separately, any blocked tool call adds a `blocked-tool` warning.
+A run that exited non-zero gets one `warn` finding whose tag `attributeEvidenceFailure` ([failure-attribution.ts](../../src/domains/evidence/failure-attribution.ts)) picks from termination facts only, and the same tag is the assessment's `failureCause`. Typed outcome codes decide first: `worker_context_exhausted` is `context-overflow`, a tool-call cap, a loop guard that disabled tools, or `exploration_stalled` is `tool-loop`, `worker_mutation_blocked` is `blocked-tool`, and a `timed_out` or `stalled` outcome is `timeout`. Otherwise the outcome detail and the recorded failure message are matched in order for `auth-failure` (401, 403, unauthorized, invalid API key), `provider-transient` (429, rate limits, 502 to 504), `context-overflow`, `missing-dependency`, `wrong-runtime`, `test-failure` and `build-failure`. A run with no diagnostic text, or text that matches none of them, is `unknown`. The task text is never causal evidence. Separately, any blocked tool call adds a `blocked-tool` warning.
 
 ---
 
@@ -205,18 +205,22 @@ The composition rules prohibit cross-axis promotion:
 - Recorded context provenance never promotes validation or correctness.
 - A passing review never establishes authorship or context origin.
 - A completion self-report never promotes validation grounding. Only a
-  `finish_contract` source may speak for completion evidence, and a run
-  assessment records the axis as `absent` (`not_recorded`).
+  `finish_contract` source may speak for completion evidence; a run assessment
+  composes it from the run's latest `completion.evaluated` record (or the
+  session's completion record for a headless main run) and leaves it `absent`
+  (`not_recorded`) when none was recorded.
 
 The main agent's `finish` declaration is recorded the same way: as a claim
 beside the host's assessment, never in place of it. The declaration is the
 `finish` tool call and its result in the session ledger. At the end of the turn
 the host seals `claimed` (`done`, `partly_done` or `not_done`) with `assessed`,
 which lowers a claimed `done` to `partly_done` when any fact stands against it
-(`unvalidated_mutation`, `failed_check`, `uncollected_run`, `open_task` or
-`observation_budget`), and an undeclared turn is assessed `unknown`
-([finish.ts](../../src/tools/finish.ts)). A headless run's `run_end` envelope
-carries the sealed record as its `completion` block.
+(`unvalidated_mutation`, `failed_check`, `uncollected_run`, `open_task`,
+`observation_budget` or `missing_output`), and an undeclared turn is assessed
+`unknown` ([finish.ts](../../src/tools/finish.ts)). A headless run's `run_end`
+envelope carries the sealed record as its `completion` block, after reconciling
+`unvalidated_mutation` and `failed_check` against any settled `--verify`
+results ([headless-run-verdict.ts](../../src/cli/modes/headless-run-verdict.ts)).
 
 #### Validation grounding precedence
 
@@ -602,7 +606,7 @@ A later unjudged run does not demote `supported` or `refuted`. A `check-start` l
 
 ## Prompt injection rules
 
-Approved memory reaches the main system prompt as a `# Memory` section that sits after the project-context section and before the runtime block (`SESSION_PROMPT_SECTION_ORDER` in `src/domains/prompts/compiler.ts`). Main sessions build it through `createMemoryPromptReader` in `src/domains/memory/prompt-cache.ts`; `pancode run --agent` and dispatched workers build it once with `buildDispatchMemorySection()` in `src/domains/memory/dispatch-section.ts`, and the worker receives it as the `dispatch-memory` message.
+Approved memory reaches the main system prompt as a `# Memory` section that sits after the `project-context` and `runtime` sections (`SESSION_PROMPT_SECTION_ORDER` in `src/domains/prompts/compiler.ts`). Main sessions build it through `createMemoryPromptReader` in `src/domains/memory/prompt-cache.ts`; `pancode run --agent` and dispatched workers build it once with `buildDispatchMemorySection()` in `src/domains/memory/dispatch-section.ts`, and the worker receives it as the `dispatch-memory` message.
 
 Defaults:
 

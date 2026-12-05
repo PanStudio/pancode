@@ -11,7 +11,7 @@ src/
 ├── acp/             # ACP server, wire types, stdio transport, delegation client for ACP peers
 ├── cli/             # pancode subcommands, argument parsing, headless run modes, developer tools under cli/dev
 ├── core/            # config/state paths, event bus, defaults, domain loader, shared primitives
-├── domains/         # 31 feature-domain directories, loaded through manifests or imported as libraries
+├── domains/         # 32 feature-domain directories, loaded through manifests or imported as libraries
 ├── engine/          # agent loop, runtime adapters, worker runtime, pi-ai/pi-tui library boundary
 ├── entry/           # orchestrator bootstrap wiring (bootOrchestrator) and its boot stages under entry/boot
 ├── interactive/     # TUI panels, overlays, key routing, dashboard
@@ -35,17 +35,18 @@ tests/
 
 ## Domains
 
-`src/domains/` holds 31 directories. Not every one is a loaded `DomainModule`. `loadBootDomains` in [domains.ts](../../src/entry/boot/domains.ts) loads config, extensions, plugins, interop, hub, context, providers, safety, prompts, agents, middleware, memory, session, telemetry, scheduling, and dispatch, plus panes when the pane tier is active. Each of those has a `manifest.ts` naming its `dependsOn` list. Memory's module object is declared inline in `domains.ts` around its `MemoryManifest`: it wraps the composition root's `MemoryRuntime`, publishes that runtime's contract and disposes it on stop. The plugins domain publishes no contract; it stays loaded so teardown drops cached plugin snapshots.
+`src/domains/` holds 32 directories. Not every one is a loaded `DomainModule`. `loadBootDomains` in [domains.ts](../../src/entry/boot/domains.ts) loads config, extensions, plugins, interop, hub, context, providers, safety, prompts, agents, middleware, memory, session, telemetry, scheduling, and dispatch, plus panes when the pane tier is active. Each of those has a `manifest.ts` naming its `dependsOn` list. Memory's module object is declared inline in `domains.ts` around its `MemoryManifest`: it wraps the composition root's `MemoryRuntime`, publishes that runtime's contract and disposes it on stop. The plugins domain publishes no contract; it stays loaded so teardown drops cached plugin snapshots.
 
-System One is not a loaded domain. The boot pipeline builds it with `createSystemOne` in `buildBootSystemOne` ([system-one.ts](../../src/entry/boot/system-one.ts)) and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop's steering triage. The remaining directories, which are agentives, attach, claims, evidence, install, mcp, quota, report, semantic, share, store, system-one, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, attach and user-tasks have no domain-level `index.ts`, so callers import their files.
+System One is not a loaded domain. The boot pipeline builds it with `createSystemOne` in `buildBootSystemOne` ([system-one.ts](../../src/entry/boot/system-one.ts)) and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop's steering triage. The remaining directories, which are agentives, attach, board-facts, claims, evidence, install, mcp, quota, report, semantic, share, store, system-one, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, attach and user-tasks have no domain-level `index.ts`, so callers import their files.
 
-Some former domains now live elsewhere. The component snapshot and self-edit change-manifest tools are developer commands under `src/cli/dev/components/` and `src/cli/dev/evolution/`. The pinned external-program registry is [src/lib/programs](../../src/lib/programs/registry.ts), and the pure turn facts are [src/lib/turn-control](../../src/lib/turn-control/index.ts). Research campaigns are the hub pack `hub/packs/extensions/research`, which a PanCode install receives by default and which provides the `pancode research` verb.
+Developer and library surfaces outside `src/domains/`: the component snapshot and self-edit change-manifest commands live under `src/cli/dev/components/` and `src/cli/dev/evolution/`, the pinned external-program registry is [src/lib/programs](../../src/lib/programs/registry.ts), and pure turn facts live in [src/lib/turn-control](../../src/lib/turn-control/index.ts). Research campaigns are the bundled hub pack `hub/packs/extensions/research`, installable on request, which provides the `pancode research` verb.
 
 | Domain | Primary source | Public surface |
 | --- | --- | --- |
 | agentives | `src/domains/agentives/**` | The agent ledger: one per session or fleet root, framed canonical JSON segments chained by SHA-256 under `<state>/agentives/<ledgerId>/`, written by one owning process. It is the durable record of dispatch assignments, attempts and detached batches, and the coordination entries members exchange. See [Artifact placement](artifact-placement.md#state-root-machine-produced-state). |
 | agents | `src/domains/agents/**` | Built-in, plugin, user, and project agent recipes, playbooks, and result contracts. |
 | attach | `src/domains/attach/**` | The attach wire, host hub and Unix-socket transport that let a second terminal observe, approve in, or pair with a running session (`/attach`, `pancode session attach`). |
+| board-facts | `src/domains/board-facts/**` | Per-session board facts store (`board-facts.json`), collector middleware registration, fact-file reader, notebook output scan, and view projection for the board dock. |
 | claims | `src/domains/claims/**` | The project-scoped, append-only claims log: capture of judged `verify` verdicts and hypotheses, derived contradiction and supersede edges, memory regressions, and the claims reminders offered to the main agent. See [Artifact placement](artifact-placement.md#state-root-machine-produced-state). |
 | config | `src/domains/config/**`, [config.ts](../../src/core/config.ts), [settings-validate.ts](../../src/core/settings-validate.ts), [settings-validate-connection.ts](../../src/core/settings-validate-connection.ts), [settings-validate-sections.ts](../../src/core/settings-validate-sections.ts), [settings-issues.ts](../../src/core/settings-issues.ts) | `settings.yaml`, keybindings, effect-timing classification, hot reload. |
 | context | `src/domains/context/**` | Layered `PANCODE.md` and subtree `PANCODE.override.md` guidance, codemap indexer, working set, bootstrap, repository context. |
@@ -58,7 +59,7 @@ Some former domains now live elsewhere. The component snapshot and self-edit cha
 | mcp | `src/domains/mcp/**` | The MCP client: protocol framing, the stdio and Streamable HTTP transports, remote servers with OAuth, elicitation, strict configuration loading, and explicit trust. |
 | memory | `src/domains/memory/**` | Approved long-term memory, task bank, proactive task intervention, and the memory runtime contract the inline domain module publishes. |
 | middleware | `src/domains/middleware/**` | Declarative and programmatic lifecycle hooks and budgets. |
-| panes | `src/domains/panes/**` | PanCode's private terminal pane host, including the Yazi file pane and the `extension` dock slot. |
+| panes | `src/domains/panes/**` | PanCode's private terminal pane host, including the Yazi file pane and the `extension` dock slot, plus state and session self-reporting to an outer herdr pane. |
 | plugins | `src/domains/plugins/**` | Plugin packages, which are Agent Plugins carrying content: discovery, catalog, and lifecycle. Installing one never runs code; the MCP servers its `mcp.json` declares run only after the operator trusts them. |
 | prompts | `src/domains/prompts/**` | Prompt fragments, system prompt compiler, template hashing. |
 | providers | `src/domains/providers/**` | Connection-first runtime registry, model probing, credentials, pricing resolution. |
@@ -69,7 +70,7 @@ Some former domains now live elsewhere. The component snapshot and self-edit cha
 | semantic | `src/domains/semantic/**` | The optional semantic context index: source extraction, embedding records and their per-profile storage generations, and its application boundary in `app.ts`: the embedding service, search for the `context` tool and CLI, the extension embedding capability, and the session-scoped background refresh. No model is contacted at startup. |
 | session | `src/domains/session/**` | Append-only JSONL transcripts, tree navigation, compaction, handoff, `/view` artifact providers. |
 | share | `src/domains/share/**` | The library behind portable project and user archive export and import: context, prompts, skills, agents, playbooks, settings and extensions. |
-| store | `src/domains/store/**` | The project store behind the `store` tool and `pancode store`: tags and blobs outside the working tree, their records and provenance, cross-process locks, and the local backend. See [the store guide](../guide/panstore.md). |
+| store | `src/domains/store/**` | The project store behind the `store` tool and `pancode store`: tags and blobs outside the working tree, their records and provenance, cross-process locks, and the `local`, `shared`, and `s3` backends. See [the store guide](../guide/panstore.md). |
 | system-one | `src/domains/system-one/**` | The opt-in decision layer: typed questions about one object, pluggable engines and the runner. See [System One](system-one.md). |
 | telemetry | `src/domains/telemetry/**` | Per-scope journals, content-addressed objects, seals and bundles, the read model and its folds (route history included), share, import, verify and retention. See [Telemetry](telemetry.md). |
 | user-tasks | `src/domains/user-tasks/**` | Library and CLI-owned durable user task list plus board handoff state. |
@@ -125,7 +126,7 @@ decision.
 | 16 | memory, module declared inline | context, dispatch, prompts, providers, safety, scheduling, session, telemetry |
 | 17 | panes, only when the pane tier is active | providers |
 
-Telemetry deliberately omits dispatch from its `dependsOn`, even though it listens to the dispatch bus channels, so that scheduling can sit between telemetry and dispatch without a cycle. The panes module is imported dynamically through [with-panes.ts](../../src/entry/with-panes.ts), and only on an interactive boot where `isInsidePancodePaneHost` ([pane-host-socket.ts](../../src/core/pane-host-socket.ts)) returns `true` inside PanCode's own pane host. A headless or ACP boot, or one outside PanCode's pane host, loads no pane code.
+Telemetry deliberately omits dispatch from its `dependsOn`, even though it listens to the dispatch bus channels, so that scheduling can sit between telemetry and dispatch without a cycle. The panes module is imported dynamically through [with-panes.ts](../../src/entry/with-panes.ts), and only on an interactive boot where `isInsidePancodePaneHost` ([pane-host-socket.ts](../../src/core/pane-host-socket.ts)) returns `true` inside PanCode's own pane host. A headless or ACP boot, or one outside PanCode's pane host, loads no panes domain; an interactive boot inside an operator's outer herdr (`outerHerdrCoords`) lazily loads only [outer-herdr-reporter.ts](../../src/domains/panes/outer-herdr-reporter.ts) to report agent state and session resume metadata.
 
 Shutdown stops domains in reverse load order. Each `stop()` runs under a per-hook time budget, and a failure or timeout is logged with a `[pancode:domain-loader]` prefix and does not block the remaining domains.
 
@@ -233,12 +234,12 @@ must go through the coordinator.
 ## Lazy built-in tool boundary
 
 The registry always owns one complete, immutable `ToolSpec` surface before a
-model turn starts. Seventeen tools register through `lazyTool` and keep their
+model turn starts. Sixteen tools register through `lazyTool` and keep their
 name, description, TypeBox schema, action class, execution mode, synchronous
 argument hooks, source provenance, and policy metadata in lightweight surface
 modules. [core-bootstrap.ts](../../src/tools/core-bootstrap.ts) registers `context`, `code_nav`,
 `verify`, `data`, `store`, `web_fetch`, `web_read`, `run_script`, `pancode_docs`,
-`pancode_hub`, and `configure_pancode`, the last only beside `ask_user` in a session that can ask the operator, so a worker never registers it. [bootstrap.ts](../../src/tools/bootstrap.ts) registers `ledger`, `monitor`,
+and `pancode_hub`. [bootstrap.ts](../../src/tools/bootstrap.ts) registers `ledger`, `monitor`,
 `steer`, `panes`, `report`, and `browser`. `registerAllTools` registers those surfaces in
 the same order as every other built-in; capability discovery, worker
 attestation, provider schema serialization, safety classification, autonomy and
@@ -316,7 +317,7 @@ Files under `src/tools/**` may never import `src/interactive/**` (neither value 
 
 ### Rule 5: One-way entry point composition (`chat-loop*.ts` never imports `src/entry/**`)
 
-Turn modules and state machine files in the chat loop (`src/session-control/turn-*.ts`, `src/session-control/chat-loop*.ts`, and every file in a `src/session-control/` directory named with either prefix, such as `chat-loop/` and `turn-runtime/`) may never import `src/entry/**`. Composition flows in one direction only: the entry point composes the chat loop, never the reverse.
+Turn modules and state machine files in `src/session-control/` (`turn-*.ts`, `chat-loop*.ts`, and every file in a subdirectory named with either prefix, such as `chat-loop/` and `turn-runtime/`) may never import `src/entry/**`. Composition flows in one direction only: the entry point composes the chat loop, never the reverse.
 
 ### Rule 6: Stage 0 remains behind declared seams
 

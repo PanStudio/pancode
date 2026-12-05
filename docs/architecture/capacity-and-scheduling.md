@@ -64,7 +64,7 @@ Three things bound what a record may claim. A record older than the staleness bo
 All capacity state is stored in a single durable JSON file:
 
 - **Shared state directory**: when several hosts share one state directory, each lease records its host. The host `local` is a different machine on every host, so its slots count only on the host that took them, and so does a loopback endpoint used from `local`; a named fleet host, a loopback endpoint on a named host (the host's own server) and a non-loopback endpoint are the same machine from everywhere and count across hosts. Endpoint slots are keyed by the endpoint URL alone, so a named host's loopback lease also counts against `local`'s server at the same URL on every host, and against another named host's: such a server admits fewer workers than its limit allows while the other is busy, never more. Give each server its own port or URL to keep their limits apart. A lease from another host cannot be checked for a live owner, so it is kept until this host's clock is `LEASE_CLOCK_SKEW_MS` (60 seconds) past its expiry ([lease-clock.ts](../../src/domains/dispatch/lease-clock.ts)). A capacity denial that counts another host's leases or reservations names those hosts and the command that frees a dead one's, `pancode session terminate <id> --force` ([capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts) `countsOnThisHost`, `countsOnThisEndpoint`).
-- **Path**: `<stateDir>/dispatch-admission.json` (`src/domains/dispatch/capacity-lease.ts:capacityStatePath()`)
+- **Path**: `<stateDir>/dispatch-admission.json` (`src/domains/dispatch/admission-store-path.ts:capacityStatePath()`)
 - **Version**: `version: 2` (`CapacityStateFile`)
 - **Transaction Lock**: `<stateDir>/dispatch-admission.json.lock` (`withStateFileLockSync`). The lock records its owner's host, pid, process birth token, pid namespace and boot id. A waiter steals it only from an owner that is provably gone on this host: a record from an earlier boot, or a pid that is gone or reused. An owner in another pid namespace (an Apptainer `--pid` instance, or the host seen from inside one) is looked up by its namespace and innermost `NSpid` when that namespace is visible, and is never judged by a local pid; this needs both the holder and the waiter to write and read `pidNs`, so a record whose `pidNs` is null, written where `/proc` names no namespace, is judged by its pid. A namespace counts as visible only through a member whose `NSpid` line was read, so on a kernel without `NSpid` (before 4.1) it never is. A lock whose owner cannot be read (anything but a JSON record naming a host and a pid), or whose namespace is not visible here, is stolen after 30 seconds of file age (`STALE_LOCK_MS`). `ownerState` in `src/core/process-identity.ts` adjudicates; the other owner records in the tree still use the plain pid check. Acquisition fails after `FILE_LOCK_ACQUIRE_TIMEOUT_MS` (20 seconds), which is kept under the lease TTL so a process waiting on the lock cannot watch its own lease expire.
 
@@ -74,6 +74,7 @@ export interface CapacityStateFile {
   draining: CapacityDrain | null;
   leases: CapacityLease[];
   reservations: unknown[];  // interpreted only by reservation-store.ts
+  cacheLanes?: MainCacheLaneRecord[];
 }
 ```
 
@@ -91,7 +92,7 @@ export interface CapacityLease {
   assignmentId: string;         // Member holding the slot: a top-level run's root ID or a fleet member's control root (field name kept for cross-version reads)
   hostId: string;               // Execution host identifier ("local" or remote ID)
   endpointKey?: string;         // Canonical inference endpoint identifier
-  host?: string;                // Owner host
+  host: string;                 // Owner host
   ownerPid: number;             // Process ID of the orchestrator/worker owner
   processBirthToken: string;    // OS-level token preventing PID reuse collisions
   acquiredAt: string;           // ISO-8601 acquisition timestamp
@@ -99,6 +100,7 @@ export interface CapacityLease {
   heartbeatAt: string;          // ISO-8601 last heartbeat timestamp
   reservationOwnerId: string | null;
   reservationMemberId: string | null;
+  cacheLane?: CacheLane;
 }
 ```
 

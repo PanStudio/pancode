@@ -43,16 +43,16 @@ The interactive session, `pancode run` and `pancode acp` enable Node's module co
 
 | Mode | How it is selected | Behavior |
 | --- | --- | --- |
-| Compact | `interface.outputDetail: compact` | One identity header; no welcome-only reads or optional learning tips. |
-| Standard | `interface.outputDetail: standard` (default) | Seven-row launchpad with model, autonomy, awareness and the next action, plus an `Instructions` row when a project preload exists. Under 48 columns or 20 rows it keeps the route and the next action only. Workspace facts remain in the footer. |
-| Detailed | `interface.outputDetail: detailed` | Artwork, route and autonomy, project facts, two reserved account-usage rows, tagline and shortcut hints where space allows. The artwork needs at least 48 columns and 30 rows; a smaller terminal gets the Standard launchpad. |
+| Compact | `interface.outputDetail: compact` | Identity header, any blockers and a tagline (first boot in a project adds the wordmark when the terminal fits); no orientation reads or optional learning tips. |
+| Standard | `interface.outputDetail: standard` (default) | One-band wordmark from 57 columns and 30 rows (11-row stacked wordmark on first boot from 76 columns and 24 rows), identity row, blockers, `project` (when root differs from cwd), `awareness` (with preload files when up to date), `usage` when connected subscription quota is available, `last here` and a tagline. Under 44 columns fact labels stack above their values; under 20 rows it drops to the Compact form. Route, autonomy, workspace and context remain in the footer. |
+| Detailed | `interface.outputDetail: detailed` | Adds `health` (route health verdict) and `sandbox` (OS sandbox verdict) to the Standard launchpad facts, using the same wordmark thresholds and falling back to the Compact form under 20 rows. |
 | No color | `NO_COLOR=1` | Same labels and meters without color. |
 
 Output detail never overrides `interface.smoothStreaming` or terminal motion preferences.
 
 The ASCII glyph set (`PANCODE_ASCII=1`, `TERM=dumb` or `TERM=unknown`) and screen-reader mode (`PANCODE_SCREEN_READER=1`) always get the identity header. `TERM=dumb` and `TERM=unknown` also disable color. The thinking meter uses ordinary filled and hollow dots; the Nerd Font brain glyph is opt-in with `PANCODE_NERD_FONT=1` (ignored for screen readers and dumb terminals). Screen-reader mode replaces the meter with exact effort text.
 
-The Stage 0 welcome and the hydrated welcome share the tier policy. Detailed subscription rows are reserved from the first paint, so hydrating account data moves nothing. Idle footer tips stay off while a launchpad is visible. Layout details are in [Welcome launchpad and session header](tui-design.md#41-welcome-launchpad--session-header).
+The Stage 0 welcome and the hydrated welcome share the tier policy. The Detailed deck drawer stays folded while a launchpad is visible. Layout details are in [Welcome launchpad and session header](tui-design.md#41-welcome-launchpad--session-header).
 
 The identity header is a presentation mode. It removes artwork and welcome-only reads, which lowers the bytes written before hydration, but it runs the same hydration as the launchpad. Treat it as a rendering and transport saving, and measure before claiming a startup speedup.
 
