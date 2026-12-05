@@ -833,7 +833,7 @@ test("a session reset restores the launchpad and clears tool telemetry, includin
 			const rows = frame();
 			ok(!rows.some((row) => row.startsWith("━ Loop ")), "loop status no longer clutters the composer rail");
 			emit({ ...job, id: "other-watch" });
-			match(loopRow(), /\+1 loops/u);
+			match(loopRow(), /\+1 loop\b/u);
 			for (const width of [1, 8, 20, 40, 80, 120]) {
 				frame(width);
 				const row = stripAnsi(built.editor.render(width).at(-1) ?? "");
