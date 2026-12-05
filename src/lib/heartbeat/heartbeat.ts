@@ -7,7 +7,7 @@ import { readJsonFile } from "../../core/json-file.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { processAlive, processBirthToken } from "../../core/process-identity.js";
 import { assertSafeId } from "../../core/safe-id.js";
-import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
 import type { PancodeSessionMeta, PancodeSessionOwner, PancodeSessionWriter } from "../../engine/session.js";
 
@@ -387,42 +387,20 @@ export function startSessionHeartbeat(input: { meta: PancodeSessionMeta; writer:
 	};
 	let stopped = false;
 	let ending = false;
-	let publishingAsync = false;
 
-	const currentRecordPayload = (): string => {
+	const publish = (): void => {
+		if (stateRootRemoved()) return;
 		const record: LiveSessionRecord = {
 			...base,
 			at: new Date().toISOString(),
 			...(meta.model ? { model: meta.model } : {}),
 			...(meta.connection ? { connection: meta.connection } : {}),
 		};
-		return `${JSON.stringify(record)}\n`;
-	};
-
-	const publish = (): void => {
-		if (stateRootRemoved()) return;
 		try {
-			safeResourceWrite(liveRecordPath(meta.id), currentRecordPayload());
+			safeResourceWrite(liveRecordPath(meta.id), `${JSON.stringify(record)}\n`);
 		} catch {
 			// See the doc comment: a beat that cannot land is retried on the next one.
 		}
-	};
-
-	const publishAsync = (): void => {
-		if (publishingAsync || stopped || ending || stateRootRemoved()) return;
-		publishingAsync = true;
-		void safeResourceWriteAsync(liveRecordPath(meta.id), currentRecordPayload(), {
-			withRename: (commit) => {
-				if (stopped || ending || stateRootRemoved() || writer.fenced) return;
-				commit();
-			},
-		})
-			.catch(() => {
-				// See the doc comment: a beat that cannot land is retried on the next one.
-			})
-			.finally(() => {
-				publishingAsync = false;
-			});
 	};
 
 	const end = (notice: string): void => {
@@ -459,7 +437,7 @@ export function startSessionHeartbeat(input: { meta: PancodeSessionMeta; writer:
 			end(notice);
 			return;
 		}
-		publishAsync();
+		publish();
 	};
 
 	// A request or fence left by an earlier owner of this id does not apply to this open.

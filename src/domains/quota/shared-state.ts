@@ -12,10 +12,9 @@
  * the state file lock, and a write that finds the lock busy is skipped: losing one costs a poll, never a stale hold.
  */
 
-import { readFileSync, statSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { tryWithStateFileLockSync } from "../../core/state-file-lock.js";
 import { QUOTA_STATUSES } from "../../core/telemetry/session-vocabulary.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -61,8 +60,14 @@ export function quotaSharedStatePath(): string {
  * Read the shared state, keeping only well-formed items. A stamp ahead of `nowMs` reads as expired and is dropped,
  * and a hold is clamped to [0, QUOTA_HOLD_CAP_MS], so no stored item can hold a provider past the cap.
  */
-function parseSharedQuotaState(raw: unknown, nowMs: number): SharedQuotaState {
+export function readSharedQuotaState(path: string, nowMs: number): SharedQuotaState {
 	const state = emptySharedQuotaState();
+	let raw: unknown;
+	try {
+		raw = JSON.parse(readFileSync(path, "utf8"));
+	} catch {
+		return state;
+	}
 	if (!isRecord(raw) || raw.version !== VERSION) return state;
 	const stamp = (value: unknown): number | null => {
 		const at = finite(value);
@@ -100,26 +105,6 @@ function parseSharedQuotaState(raw: unknown, nowMs: number): SharedQuotaState {
 	return state;
 }
 
-export function readSharedQuotaState(path: string, nowMs: number): SharedQuotaState {
-	let raw: unknown;
-	try {
-		raw = JSON.parse(readFileSync(path, "utf8"));
-	} catch {
-		return emptySharedQuotaState();
-	}
-	return parseSharedQuotaState(raw, nowMs);
-}
-
-async function readSharedQuotaStateAsync(path: string, nowMs: number): Promise<SharedQuotaState> {
-	let raw: unknown;
-	try {
-		raw = JSON.parse(await readFile(path, "utf8"));
-	} catch {
-		return emptySharedQuotaState();
-	}
-	return parseSharedQuotaState(raw, nowMs);
-}
-
 /**
  * Merge two views by stamp: the newer reading and the newer hold of each provider win, a clear stamp kills anything
  * at or before it, and a hold older than the provider's newest reading is dropped, since that reading answered it.
@@ -143,15 +128,6 @@ export function mergeSharedQuotaState(left: SharedQuotaState, right: SharedQuota
 	return { entries, misses, cleared };
 }
 
-/** Per-path in-process write epoch so an async publish always detects a concurrent sync write even on coarse mtimes. */
-const quotaPathEpoch = new Map<string, number>();
-
-function bumpQuotaPathEpoch(path: string): number {
-	const next = (quotaPathEpoch.get(path) ?? 0) + 1;
-	quotaPathEpoch.set(path, next);
-	return next;
-}
-
 /**
  * Merge `local` into the shared file and write the result, under the state file lock. Returns the merged view, or null
  * when the lock was busy or the write failed; the caller then keeps its own view and the next process may poll.
@@ -160,7 +136,6 @@ export function updateSharedQuotaState(path: string, local: SharedQuotaState, no
 	if (stateRootRemoved()) return null;
 	try {
 		const result = tryWithStateFileLockSync(path, () => {
-			bumpQuotaPathEpoch(path);
 			const merged = mergeSharedQuotaState(local, readSharedQuotaState(path, nowMs));
 			writeShared(path, merged, nowMs);
 			return merged;
@@ -171,82 +146,12 @@ export function updateSharedQuotaState(path: string, local: SharedQuotaState, no
 	}
 }
 
-function fileStampSync(path: string): string | null {
-	try {
-		const s = statSync(path, { bigint: true });
-		return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
-	} catch {
-		return null;
-	}
-}
-
-async function fileStampAsync(path: string): Promise<string | null> {
-	try {
-		const s = await stat(path, { bigint: true });
-		return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
-	} catch {
-		return null;
-	}
-}
-
-/**
- * Asynchronous variant for live async polls: runs file reads and temp-file fsync in libuv so
- * quota updates mid-turn do not stall the TUI render loop, and holds the state file lock ONLY
- * around the final stamp/epoch check + rename (never across fsync). If a concurrent sync `clear()`
- * or sibling process modified the file while fsyncing, the stale temp is discarded and re-merged
- * so no clear tombstone is ever dropped or overwritten.
- */
-export async function updateSharedQuotaStateAsync(
-	path: string,
-	localOrGetter: SharedQuotaState | (() => SharedQuotaState),
-	nowMsOrGetter: number | (() => number),
-): Promise<SharedQuotaState | null> {
-	if (stateRootRemoved()) return null;
-	const getLocal = typeof localOrGetter === "function" ? localOrGetter : () => localOrGetter;
-	const getNow = typeof nowMsOrGetter === "function" ? nowMsOrGetter : () => nowMsOrGetter;
-	for (let attempt = 0; attempt < 4; attempt += 1) {
-		try {
-			const beforeEpoch = quotaPathEpoch.get(path) ?? 0;
-			const beforeStamp = await fileStampAsync(path);
-			const nowMs = getNow();
-			const disk = await readSharedQuotaStateAsync(path, nowMs);
-			const merged = mergeSharedQuotaState(getLocal(), disk);
-			let committed = false;
-			let changedUnderneath = false;
-			try {
-				await safeResourceWriteAsync(path, serializeShared(merged, nowMs), {
-					mode: 0o600,
-					withRename: (commit) => {
-						const locked = tryWithStateFileLockSync(path, () => {
-							if ((quotaPathEpoch.get(path) ?? 0) !== beforeEpoch || fileStampSync(path) !== beforeStamp) {
-								changedUnderneath = true;
-								return false;
-							}
-							bumpQuotaPathEpoch(path);
-							commit();
-							return true;
-						});
-						if (locked.held && locked.value) committed = true;
-					},
-				});
-			} catch {
-				// `safeResourceWriteAsync` throws after cleaning up tempPath when `withRename` declines to commit.
-			}
-			if (committed) return merged;
-			if (!changedUnderneath) return null;
-		} catch {
-			return null;
-		}
-	}
-	return null;
-}
-
 export function emptySharedQuotaState(): SharedQuotaState {
 	return { entries: new Map(), misses: new Map(), cleared: new Map() };
 }
 
 /** Only credential-scoped items are written, holds still in force, clear stamps young enough to matter, redacted. */
-function serializeShared(state: SharedQuotaState, nowMs: number): string {
+function writeShared(path: string, state: SharedQuotaState, nowMs: number): void {
 	const entries: Record<string, CacheEntry> = {};
 	for (const [id, entry] of state.entries) {
 		if (entry.scope !== undefined) entries[id] = { ...entry, snapshot: redactSnapshot(entry.snapshot) };
@@ -258,11 +163,7 @@ function serializeShared(state: SharedQuotaState, nowMs: number): string {
 	}
 	const cleared: Record<string, number> = {};
 	for (const [id, at] of state.cleared) if (nowMs - at < QUOTA_HOLD_CAP_MS) cleared[id] = at;
-	return `${JSON.stringify({ version: VERSION, entries, misses, cleared })}\n`;
-}
-
-function writeShared(path: string, state: SharedQuotaState, nowMs: number): void {
-	safeResourceWrite(path, serializeShared(state, nowMs), { mode: 0o600 });
+	safeResourceWrite(path, `${JSON.stringify({ version: VERSION, entries, misses, cleared })}\n`, { mode: 0o600 });
 }
 
 /** The free-text fields of a snapshot pass through the same redaction the telemetry journal applies (reading.ts). */
