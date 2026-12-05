@@ -158,7 +158,7 @@ export const TERMINAL_PALETTE = {
 	surface: [
 		["#0b0b0a", 232],
 		["#0b0b0a", 232],
-		["#ffffff", 231],
+		["#f2efe9", 255],
 	],
 	selectionSurface: [
 		["#001a12", 232],

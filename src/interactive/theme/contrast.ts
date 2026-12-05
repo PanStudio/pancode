@@ -9,6 +9,7 @@ import {
 	type ThemeBackground,
 	xtermRgb,
 } from "../../core/theme-token-hex.js";
+import { oklchLightnessRamp } from "./oklch.js";
 
 /**
  * Contrast rules for the palette, solved against the background the terminal
@@ -19,10 +20,10 @@ import {
  * reserve segment is painted in the divider color. A word on a rule is painted
  * in a text role.
  *
- * A color that passes is left alone. One that fails is mixed toward white or
- * black, which keeps its hue and can only reduce its chroma, so nothing turns
- * vivid. Indexed colors stay in the 16-255 range: 0-15 belong to the terminal's
- * theme, and bright black often falls below 3:1 on a dark background.
+ * An ink that passes stays unchanged. One that fails moves in OKLCH lightness
+ * at its original hue, reducing chroma only where sRGB runs out. Indexed colors
+ * stay in the 16-255 range: 0-15 belong to the terminal's theme, and bright
+ * black often falls below 3:1 on a dark background.
  */
 const CONTRAST_TEXT = 4.5;
 const CONTRAST_UI = 3;
@@ -93,19 +94,25 @@ function worstContrast(color: Rgb, surfaces: readonly Rgb[]): number {
 	return Math.min(...surfaces.map((surface) => contrastRatio(color, surface)));
 }
 
-/** Mix only as far as needed. Tints retreat toward the background; foregrounds choose the stronger ink. */
-function mixForContrast(color: Rgb, surfaces: readonly Rgb[], level: number, toward?: Rgb): Rgb {
+/** Tints retreat along their RGB mix; foregrounds move in OKLCH toward the stronger endpoint. */
+function solveContrast(color: Rgb, surfaces: readonly Rgb[], level: number, tintGround?: Rgb): Rgb {
 	if (worstContrast(color, surfaces) >= level) return color;
-	const end = toward ?? (worstContrast(WHITE, surfaces) >= worstContrast(BLACK, surfaces) ? WHITE : BLACK);
+	const end = tintGround ?? (worstContrast(WHITE, surfaces) >= worstContrast(BLACK, surfaces) ? WHITE : BLACK);
 	if (worstContrast(end, surfaces) < level) return end;
+	const at = tintGround ? (t: number) => mix(color, end, t) : oklchLightnessRamp(color, end === WHITE ? 1 : 0);
+	const steps = tintGround ? 10 : 14;
 	let low = 0;
 	let high = 1;
-	for (let step = 0; step < 10; step += 1) {
+	let best = end;
+	for (let step = 0; step < steps; step += 1) {
 		const middle = (low + high) / 2;
-		if (worstContrast(mix(color, end, middle), surfaces) >= level) high = middle;
-		else low = middle;
+		const trial = at(middle);
+		if (worstContrast(trial, surfaces) >= level) {
+			high = middle;
+			best = trial;
+		} else low = middle;
 	}
-	return mix(color, end, high);
+	return best;
 }
 
 const XTERM = Array.from({ length: 240 }, (_, offset) => ({ index: offset + 16, rgb: xtermRgb(offset + 16) }));
@@ -159,7 +166,7 @@ export function adaptPalette<Color extends ProjectedColor>(
 		if (fixed.has(color)) continue;
 		const target = mix(background, base[tint.tint].rgb, tint[scheme]);
 		adapted[color] = {
-			rgb: mixForContrast(target, readingInk, CONTRAST_TEXT, background),
+			rgb: solveContrast(target, readingInk, CONTRAST_TEXT, background),
 			xterm: xtermForContrast(target, readingInk, CONTRAST_TEXT),
 		};
 	}
@@ -168,7 +175,7 @@ export function adaptPalette<Color extends ProjectedColor>(
 		if (rule === undefined || fixed.has(color)) continue;
 		const painted = (read: (surface: ProjectedColor) => Rgb): Rgb[] =>
 			rule.surfaces.map((surface) => (surface === "application" ? background : read(adapted[surface])));
-		const rgb = mixForContrast(
+		const rgb = solveContrast(
 			base[color].rgb,
 			painted((surface) => surface.rgb),
 			rule.level,
