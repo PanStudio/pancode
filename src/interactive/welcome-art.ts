@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GLYPH } from "./theme/glyphs.js";
+import { paintWelcomeSweep } from "./theme/motion.js";
 import type { PancodeTheme } from "./theme/tokens.js";
 import { paintHex, roleRgb } from "./theme/tokens.js";
 
@@ -70,8 +71,12 @@ function rampHex(start: Rgb, end: Rgb, t: number): string {
 }
 
 /** The one-band mark runs from green PAN at left to azure CODE at right; below truecolor the two words are two flat tones. */
-export function paintWelcomeRowWordmark(theme: PancodeTheme): string[] {
+export function paintWelcomeRowWordmark(theme: PancodeTheme, sweepProgress?: number): string[] {
 	if (theme.depth === "none") return [...WELCOME_WORDMARK_ROW];
+	if (sweepProgress !== undefined) {
+		const swept = paintWelcomeSweep(theme, WELCOME_WORDMARK_ROW, sweepProgress, true);
+		if (swept !== null) return swept;
+	}
 	const start = roleRgb(theme, "wordmark");
 	const end = roleRgb(theme, "wordmarkCode");
 	if (!theme.truecolor || start === null || end === null)
@@ -91,9 +96,13 @@ export function paintWelcomeRowWordmark(theme: PancodeTheme): string[] {
 }
 
 /** One vertical green-to-azure ramp: PAN above, CODE below. Below truecolor the two words are two flat tones. */
-export function paintWelcomeWordmark(lines: readonly string[], theme: PancodeTheme): string[] {
+export function paintWelcomeWordmark(lines: readonly string[], theme: PancodeTheme, sweepProgress?: number): string[] {
 	if (theme.depth === "none") return [...lines];
-	if (lines === WELCOME_WORDMARK_ROW) return paintWelcomeRowWordmark(theme);
+	if (lines === WELCOME_WORDMARK_ROW) return paintWelcomeRowWordmark(theme, sweepProgress);
+	if (sweepProgress !== undefined) {
+		const swept = paintWelcomeSweep(theme, lines, sweepProgress, false);
+		if (swept !== null) return swept;
+	}
 	const start = roleRgb(theme, "wordmark");
 	const end = roleRgb(theme, "wordmarkCode");
 	return lines.map((line, row) => {

@@ -8,7 +8,6 @@
  */
 
 import { formatWaitClock } from "../../core/format-time.js";
-import { motionEnabled } from "../../core/terminal-preferences.js";
 import { isKeyRelease, matchesKey, type OverlayHandle, type TUI, visibleWidth } from "../../engine/tui.js";
 import { Markdown } from "../../engine/tui-markdown.js";
 import type { IslandWindow } from "../decision-island.js";
@@ -21,8 +20,15 @@ import {
 	islandVerdict,
 	wordCut,
 } from "../decision-island.js";
+import {
+	continuousMotionAllowed,
+	continuousStepMs,
+	MOTION_FLOW_MS,
+	MOTION_SHIMMER_STEP_MS,
+	motionClockFor,
+} from "../motion.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
-import { ACTIVITY_STEP_MS, activityCue, GLYPH, markdownTheme, pancodeTheme } from "../theme/index.js";
+import { activityCue, GLYPH, markdownTheme, paintBrandShimmer, pancodeTheme } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { scrollJump } from "./confirm-once.js";
 
@@ -116,13 +122,14 @@ export function openHandoffReviewOverlay(
 		];
 		if (preparing) {
 			const stamp = now();
-			const status = theme.fg(
-				"activity",
-				wordCut(
-					`${activityCue(stamp)} ${formatWaitClock(stamp - openedAt)} ${GLYPH.sep} ${PREPARATION_WORDS[stage]}`,
-					inner,
-				),
-			);
+			const lead = `${activityCue(stamp)} ${formatWaitClock(stamp - openedAt)} ${GLYPH.sep} `;
+			const phase = ((stamp - openedAt) % MOTION_FLOW_MS) / MOTION_FLOW_MS;
+			const wordsRoom = Math.max(1, inner - visibleWidth(lead));
+			const words = wordCut(PREPARATION_WORDS[stage], wordsRoom);
+			const paintedWords = continuousMotionAllowed()
+				? paintBrandShimmer(theme, words, phase, "fieldValue")
+				: theme.fg("activity", words);
+			const status = `${theme.fg("activity", lead)}${paintedWords}`;
 			const facts = [goal, ...(route === null ? [] : [theme.fg("annotation", wordCut(`asking ${route}`, inner))])];
 			const room = budget - 1;
 			window.buttonsShown = room >= buttons.length;
@@ -163,20 +170,23 @@ export function openHandoffReviewOverlay(
 		return islandFrame(theme, face, island, null);
 	});
 
-	// Nothing else redraws an idle screen, so the wait's clock keeps its own time; without motion it ticks once a second.
-	let clock: ReturnType<typeof setInterval> | null = preparing
-		? setInterval(
-				() => {
+	// Shared lazy motion clock drives the wait; stops immediately on document arrival or close (0 fps at rest).
+	const clock = motionClockFor(tui);
+	const taskId = `handoff-prep:${openedAt}`;
+	let stopMotion: (() => void) | null = preparing
+		? clock.start(taskId, {
+				intervalMs: continuousMotionAllowed() ? continuousStepMs(MOTION_SHIMMER_STEP_MS) : 1_000,
+				kind: "continuous",
+				onTick: () => {
+					if (!preparing || settled) return false;
 					body.touch();
-					tui.requestRender();
+					return true;
 				},
-				motionEnabled() ? ACTIVITY_STEP_MS : 1000,
-			)
+			})
 		: null;
-	clock?.unref?.();
 	const stopClock = (): void => {
-		if (clock !== null) clearInterval(clock);
-		clock = null;
+		stopMotion?.();
+		stopMotion = null;
 	};
 
 	const accept = (): void => {

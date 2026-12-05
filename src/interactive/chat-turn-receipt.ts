@@ -4,6 +4,7 @@
 import { formatCount, formatElapsed } from "../core/format-time.js";
 /** The receipt row under a finished turn: outcome, duration, spend, cache and worker facts. */
 import { renderCalls } from "../core/telemetry/render.js";
+import { motionEnabled } from "../core/terminal-preferences.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { turnNoAnswerSentence, writtenCallsFact } from "../session-control/chat-loop/messages.js";
 import { coldReasonList } from "../session-control/cold-reasons.js";
@@ -19,10 +20,20 @@ import {
 } from "./chat-ink.js";
 import { type ChatPanelTurnUsage, reasoningFromTurnUsage } from "./chat-transcript-model.js";
 import { wallClockLocal } from "./format-time.js";
-import { GLYPH, joinFacts, releaseSpaces } from "./theme/index.js";
+import { MOTION_BASE_MS } from "./motion.js";
+import { GLYPH, joinFacts, paintRoleTransition, pancodeTheme, releaseSpaces } from "./theme/index.js";
 import { modelNickname } from "./theme/labels.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
 import { turnWorkersFact } from "./turn-spend.js";
+
+/** True while a live turn's receipt glyph is within its one-shot 220 ms OKLCH settle window. */
+export function isReceiptSettling(usage: ChatPanelTurnUsage | undefined, nowMs: number): boolean {
+	if (usage === undefined || usage.replayed === true || usage.endedAtMs === undefined || !motionEnabled()) return false;
+	const elapsed = nowMs - usage.endedAtMs;
+	if (elapsed < 0 || elapsed >= MOTION_BASE_MS) return false;
+	const outcome = usage.outcome ?? "Done";
+	return outcome !== "Cancelled" && !outcome.startsWith(TURN_ENDED);
+}
 
 /**
  * `in` is the sum of every model call the turn made, not the size of one
@@ -44,7 +55,9 @@ export function renderTurnUsageLine(
 	// When the turn ended closes every receipt, after the outcome and duration a reader scans for first.
 	const ended = usage.endedAtMs === undefined ? null : wallClockLocal(usage.endedAtMs, nowMs);
 	const endedFact = ended === null ? [] : [ended];
-	const glyph = receiptGlyph(outcome);
+	const settleProgress =
+		isReceiptSettling(usage, nowMs) && usage.endedAtMs !== undefined ? (nowMs - usage.endedAtMs) / MOTION_BASE_MS : null;
+	const glyph = receiptGlyph(outcome, settleProgress);
 	const room = Math.max(1, width - PROSE_GUTTER_WIDTH);
 	const callsNotRun = usage.ending?.kind === "call_not_run" ? writtenCallsFact(usage.ending.writtenTools) : null;
 	// A turn with no answer states why at every tier: compact drops the spend, not this.
@@ -228,11 +241,21 @@ export function turnEndedWithWorkers(count: number): string {
 	return `${TURN_ENDED}${RECEIPT_SEP}${count} worker${count === 1 ? "" : "s"} running`;
 }
 
-function receiptGlyph(outcome: string): string {
-	if (outcome === "Done") return `${GREEN_OK()}${GLYPH.ok}${RESET} `;
+function receiptGlyph(outcome: string, settleProgress: number | null): string {
+	if (outcome === "Done") {
+		if (settleProgress !== null)
+			return `${paintRoleTransition(pancodeTheme(), GLYPH.ok, "wordmark", "success", settleProgress)} `;
+		return `${GREEN_OK()}${GLYPH.ok}${RESET} `;
+	}
 	// Nothing went wrong, and the work is not done either: the dispatch mark says where it went.
 	if (outcome.startsWith(TURN_ENDED)) return `${SECONDARY()}${GLYPH.phaseDispatch}${RESET} `;
-	if (outcome === "Failed" || outcome === "No answer") return `${RED_CRIT()}${GLYPH.error}${RESET} `;
+	if (outcome === "Failed" || outcome === "No answer") {
+		if (settleProgress !== null)
+			return `${paintRoleTransition(pancodeTheme(), GLYPH.error, "wordmark", "error", settleProgress)} `;
+		return `${RED_CRIT()}${GLYPH.error}${RESET} `;
+	}
 	if (outcome === "Cancelled") return `${SECONDARY()}${GLYPH.cancelled}${RESET} `;
+	if (settleProgress !== null)
+		return `${paintRoleTransition(pancodeTheme(), GLYPH.warn, "wordmark", "warning", settleProgress)} `;
 	return `${AMBER_WARN()}${GLYPH.warn}${RESET} `;
 }

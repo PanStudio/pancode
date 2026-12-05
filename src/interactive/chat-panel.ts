@@ -199,6 +199,8 @@ export interface ChatPanelOptions {
 	deferRelayout?: boolean;
 	/** Ask for a frame when the panel changes outside an event, as when an edit's diff finishes computing. */
 	requestRender?: () => void;
+	/** Shared motion clock for the one-shot 220 ms live turn receipt settle. */
+	motionClock?: import("./motion.js").MotionClock;
 	/**
 	 * The live card this process still streams for a run a replay finds underway. A fork or resume taken while a worker
 	 * runs replays its card from the ledger, which knows only that it started; the live one keeps streaming and settles.

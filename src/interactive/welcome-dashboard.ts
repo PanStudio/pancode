@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { OutputStyle } from "../core/defaults.js";
@@ -8,7 +9,7 @@ import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import type { YoloShellState } from "../core/sandbox/main-session.js";
 import type { SandboxOutcome } from "../core/sandbox/status.js";
-import { asciiOnly } from "../core/terminal-preferences.js";
+import { asciiOnly, motionEnabled } from "../core/terminal-preferences.js";
 import { markProjectSeen, projectSeen } from "../core/welcome-seen.js";
 import type { ContextState } from "../domains/context/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/index.js";
@@ -17,6 +18,7 @@ import { type Component, type Keybinding, truncateToWidth, visibleWidth, wrapTex
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { relative } from "./format-time.js";
+import { createMotionClock, MOTION_ENTER_MS, MOTION_FRAME_MS, type MotionClock } from "./motion.js";
 import {
 	brandMark,
 	collapseHomePath,
@@ -121,6 +123,8 @@ export interface WelcomeDashboardDeps {
 	readLastSession?: (cwd: string, now: number) => Promise<WelcomeLastSession | null>;
 	/** Called when an off-render refresh lands, so the frame owner can ask for one. */
 	onFactsRefreshed?: () => void;
+	/** Shared motion clock bound to the TUI renderer, used for the one-shot 560 ms cold-boot sweep. */
+	motionClock?: MotionClock;
 	/**
 	 * How the off-render refresh is deferred. Production yields to the event loop
 	 * so no filesystem work ever runs on the render call stack; tests inject a
@@ -673,6 +677,7 @@ export function buildWelcomeDashboardLines(
 	_getKeyLabel?: WelcomeDashboardDeps["getKeyLabel"],
 	tagline?: string,
 	terminalRows?: number,
+	sweepProgress?: number,
 ): string[] {
 	const version = versionLabel.replace(/ \(unreleased(?: · ([^)]+))?\)$/u, (_match, commit: string | undefined) =>
 		commit ? ` ${GLYPH.sep} ${commit}` : "",
@@ -695,9 +700,13 @@ export function buildWelcomeDashboardLines(
 	const form = brandForm(firstBoot, safeWidth, rows, policy.evidence);
 	const art =
 		form === "stacked"
-			? paintWelcomeWordmark(safeWidth >= WIDE_ART_MIN_WIDTH ? WELCOME_WORDMARK_WIDE : WELCOME_WORDMARK, theme)
+			? paintWelcomeWordmark(
+					safeWidth >= WIDE_ART_MIN_WIDTH ? WELCOME_WORDMARK_WIDE : WELCOME_WORDMARK,
+					theme,
+					sweepProgress,
+				)
 			: form === "band-above"
-				? paintWelcomeRowWordmark(theme)
+				? paintWelcomeRowWordmark(theme, sweepProgress)
 				: [];
 	const artWidth = form === "stacked" ? visibleWidth(art[0] ?? "") : 0;
 	const factStart = artWidth > 0 ? artWidth + COLUMN_GAP : 0;
@@ -830,6 +839,10 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 	/** Single-flight latch: a read slower than the TTL must not stack refreshes. */
 	private contextRefreshing = false;
 	private pendingTimer: ReturnType<typeof setTimeout> | null = null;
+	private sweepOwnedClock: MotionClock | null = null;
+	private sweepCancel: (() => void) | null = null;
+	private sweepStartedAt: number | null = null;
+	private sweepDone = false;
 	private disposed = false;
 	private last: { cwd: string; value: WelcomeLastSession | null } | null = null;
 	private lastReading = false;
@@ -863,7 +876,9 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		const mode = richWelcomeEnabled() ? this.mode : "session";
 		const terminalRows = this.deps.getTerminalRows?.();
 		const stats = this.stats(mode, terminalRows);
-		const signature = `${skinEpoch()}\0${tierRevision()}\0${mode}\0${statsSignature(stats)}\0${terminalRows}`;
+		const sweep = this.activeSweepProgress(mode);
+		const sweepBucket = sweep === undefined ? "" : `\0s:${Math.floor(sweep * 60)}`;
+		const signature = `${skinEpoch()}\0${tierRevision()}\0${mode}\0${statsSignature(stats)}\0${terminalRows}${sweepBucket}`;
 		const cached = this.cachedRender;
 		if (cached !== null && cached.width === width && cached.signature === signature) return cached.lines;
 		const lines = buildWelcomeDashboardLines(
@@ -874,10 +889,65 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 			this.deps.getKeyLabel,
 			undefined,
 			terminalRows,
+			sweep,
 		);
 		this.cachedRender = { width, signature, lines };
 		if (mode === "launchpad") noteLaunchpadPainted();
 		return lines;
+	}
+
+	/** One-shot 560 ms cold-boot wordmark sweep; skipped on resume (`collapseToSessionHeader`), non-TTY, or reduced motion. */
+	private activeSweepProgress(mode: WelcomeDashboardMode): number | undefined {
+		if (this.sweepDone || this.disposed || mode !== "launchpad") return undefined;
+		if (
+			process.stdout.isTTY !== true ||
+			this.deps.onFactsRefreshed === undefined ||
+			!motionEnabled() ||
+			!pancodeTheme().truecolor
+		) {
+			this.sweepDone = true;
+			return undefined;
+		}
+		const nowMs = performance.now();
+		if (this.sweepStartedAt === null) {
+			this.sweepStartedAt = nowMs;
+			const refresh = this.deps.onFactsRefreshed;
+			const clock =
+				this.deps.motionClock ??
+				createMotionClock({
+					requestRender: () => {
+						if (!this.disposed) refresh();
+					},
+				});
+			if (this.deps.motionClock === undefined) this.sweepOwnedClock = clock;
+			this.sweepCancel = clock.start("welcome-sweep", {
+				intervalMs: MOTION_FRAME_MS,
+				kind: "oneshot",
+				onTick: (tickAt) => {
+					if (this.disposed || this.sweepDone || this.sweepStartedAt === null) return false;
+					if (tickAt - this.sweepStartedAt >= MOTION_ENTER_MS) {
+						this.finishSweep();
+						return false;
+					}
+					return true;
+				},
+				onFinish: () => this.finishSweep(),
+			});
+		}
+		const progress = (nowMs - this.sweepStartedAt) / MOTION_ENTER_MS;
+		if (progress >= 1) {
+			this.finishSweep();
+			return undefined;
+		}
+		return Math.max(0.001, progress);
+	}
+
+	private finishSweep(): void {
+		this.sweepDone = true;
+		this.sweepCancel?.();
+		this.sweepCancel = null;
+		this.sweepOwnedClock?.dispose();
+		this.sweepOwnedClock = null;
 	}
 
 	isLaunchpadVisible(): boolean {
@@ -886,6 +956,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 
 	/** Collapse once, before first-submit dispatch can append transcript output. */
 	collapseToSessionHeader(): boolean {
+		this.finishSweep();
 		if (this.mode === "session") return false;
 		this.mode = "session";
 		this.cachedRender = null;
@@ -922,6 +993,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 	 */
 	dispose(): void {
 		this.disposed = true;
+		this.finishSweep();
 		if (this.pendingTimer !== null) {
 			clearTimeout(this.pendingTimer);
 			this.pendingTimer = null;

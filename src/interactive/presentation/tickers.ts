@@ -7,6 +7,7 @@ import { performance } from "node:perf_hooks";
 import { motionEnabled } from "../../core/terminal-preferences.js";
 import { dockTop } from "../dock.js";
 import type { PresentationTickerHandle } from "../interactive-presentation.js";
+import { motionClockFor } from "../motion.js";
 import { createSilenceTranscriptRow } from "../silence-row.js";
 import { ACTIVITY_STEP_MS } from "../theme/glyphs.js";
 import { modelNickname } from "../theme/labels.js";
@@ -114,6 +115,7 @@ export function createPresentationTickers(
 		beforeStatusDisposed = true;
 		// Before the subscriptions go: a project-context refresh already in flight
 		// must not land afterwards and ask a torn-down presentation for a frame.
+		motionClockFor(deps.tui).dispose();
 		quotaSummary.dispose();
 		banner.dispose();
 		scope.footer.dispose();

@@ -31,12 +31,13 @@ import { scrollTranscriptPage } from "./layout.js";
 import type { LeaderTarget } from "./leader-key.js";
 import { createLeaderKeyController } from "./leader-key.js";
 import { createLeaderMenu, leaderMenuRows } from "./leader-menu.js";
+import { motionClockFor } from "./motion.js";
 import type { OverlayState } from "./overlay-lifecycle.js";
 import { routeOverlayKey } from "./overlay-lifecycle.js";
 import { permissionEscapeLayers } from "./permission-hint.js";
 import { createQuickHelp } from "./quick-help.js";
 import type { RenderInputAction } from "./render-trace.js";
-import { terminalReportKind } from "./terminal-reports.js";
+import { terminalFocusState, terminalReportKind } from "./terminal-reports.js";
 
 type InteractiveInputKeyActionDeps = Omit<KeyBindingDeps, "canExit" | "toggleBoard"> & {
 	canExit: () => boolean;
@@ -791,6 +792,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			}),
 	});
 	deps.registerInputListener((data) => {
+		const focus = terminalFocusState(data);
+		if (focus !== undefined && deps.tui) motionClockFor(deps.tui).setFocused(focus);
 		deps.onInputIngress?.(classifyInputAction(data, deps), data);
 		if (data.length > 0 && !isKeyRelease(data)) deps.overlay.noteOperatorPresence?.();
 		// Enter arriving before the parked card mounts must neither submit a

@@ -98,6 +98,8 @@ const UNICODE_GLYPHS = {
 	contextReserve: "▒",
 	// One-row history, lowest to highest: one cell per level.
 	spark: "▁▂▃▄▅▆▇█",
+	// Horizontal 1/8th-block frontier ramp (left-filled, 1/8 to 8/8) for sub-cell context meters.
+	subBar: "▏▎▍▌▋▊▉█",
 	// One mark for an estimated quantity.
 	estimate: "≈",
 	// One mark for a lower bound.
@@ -142,6 +144,7 @@ const UNICODE_GLYPHS = {
 	// Quota and resource meters: consumed and remaining cells. Heavier than the
 	// frame's own line so a meter never reads as a border.
 	meterFull: "━",
+	meterHalf: "╸",
 	meterEmpty: "─",
 	// The rest of a code line that wrapped: the row above it continues here.
 	codeWrap: "↪",
@@ -218,6 +221,7 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	contextFree: ".",
 	contextReserve: ":",
 	spark: ".:-=+*#@",
+	subBar: "....####",
 	estimate: "~",
 	atLeast: ">=",
 	info: "i",
@@ -240,6 +244,7 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	ellipsis: "...",
 	recent: "r",
 	meterFull: "#",
+	meterHalf: "-",
 	meterEmpty: "-",
 	codeWrap: ">",
 	next: ">",

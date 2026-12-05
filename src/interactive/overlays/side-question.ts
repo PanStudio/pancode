@@ -16,8 +16,15 @@ import {
 	redactStreamingUrlCredentials,
 	redactUrlCredentials,
 } from "../../lib/secrets/redaction.js";
+import {
+	continuousMotionAllowed,
+	continuousStepMs,
+	MOTION_FLOW_MS,
+	MOTION_SHIMMER_STEP_MS,
+	motionClockFor,
+} from "../motion.js";
 import { buildResponsiveHint, showPancodeOverlayFrame } from "../overlay-frame.js";
-import { activityCue, GLYPH, pancodeTheme, rule } from "../theme/index.js";
+import { activityCue, GLYPH, paintBrandShimmer, pancodeTheme, rule } from "../theme/index.js";
 
 const SIDE_QUESTION_OVERLAY_TITLE = "Side question";
 
@@ -66,6 +73,7 @@ function formatSideQuestionBody(
 	spinner: string,
 	route: string | null = null,
 	elapsedMs = 0,
+	shimmerPhase?: number,
 ): string[] {
 	const theme = pancodeTheme();
 	const contentWidth = Math.max(1, Math.floor(width));
@@ -92,17 +100,13 @@ function formatSideQuestionBody(
 	if (phase.kind === "streaming") {
 		// The clock leads the route, so a narrow box cuts the route rather than the wait.
 		const clock = formatWaitClock(elapsedMs);
-		lines.push(
-			truncateToWidth(
-				theme.fg(
-					"activity",
-					`${spinner} ${body.length > 0 ? "answering" : "asking"} ${GLYPH.sep} ${clock}${route === null ? "" : ` ${GLYPH.sep} ${route}`}`,
-				),
-				contentWidth,
-				GLYPH.ellipsis,
-				false,
-			),
-		);
+		const verb = body.length > 0 ? "answering" : "asking";
+		const tail = ` ${GLYPH.sep} ${clock}${route === null ? "" : ` ${GLYPH.sep} ${route}`}`;
+		const rendered =
+			shimmerPhase !== undefined
+				? `${theme.fg("activity", `${spinner} `)}${paintBrandShimmer(theme, verb, shimmerPhase, "fieldValue")}${theme.fg("activity", tail)}`
+				: theme.fg("activity", `${spinner} ${verb}${tail}`);
+		lines.push(truncateToWidth(rendered, contentWidth, GLYPH.ellipsis, false));
 	} else if (phase.kind === "aborted") {
 		lines.push(theme.fg("menuDescription", "canceled"));
 		if (route !== null) lines.push(routeLine("asked", route, contentWidth));
@@ -156,13 +160,20 @@ export class SideQuestionOverlayBody implements Component {
 
 	render(width: number): string[] {
 		const now = this.now();
+		const runLive = this.runLive();
+		const elapsed = now - this.startedAt;
+		const shimmerPhase =
+			!runLive && this.phase.kind === "streaming" && continuousMotionAllowed()
+				? (((elapsed % MOTION_FLOW_MS) + MOTION_FLOW_MS) % MOTION_FLOW_MS) / MOTION_FLOW_MS
+				: undefined;
 		return formatSideQuestionBody(
 			this.question,
 			this.phase,
 			width,
-			this.runLive() ? GLYPH.running : activityCue(now),
+			runLive ? GLYPH.running : activityCue(now),
 			this.route,
-			now - this.startedAt,
+			elapsed,
+			shimmerPhase,
 		);
 	}
 
@@ -187,9 +198,12 @@ export function openSideQuestionOverlay(tui: TUI, options: OpenSideQuestionOverl
 		// round that is still streaming, and it closes one that has settled.
 		footerHint: (innerWidth) => buildResponsiveHint([], { key: "Esc", verb: settled ? "close" : "cancel" })(innerWidth),
 	});
-	// Nothing else redraws an idle screen, so the wait's clock keeps its own time.
-	const clock = setInterval(() => tui.requestRender(), 250);
-	clock.unref?.();
+	// Shared lazy motion clock drives the wait; stops immediately on settle or close (0 fps at rest).
+	const stopClock = motionClockFor(tui).start(`side-question:${Date.now()}`, {
+		intervalMs: continuousMotionAllowed() ? continuousStepMs(MOTION_SHIMMER_STEP_MS) : 250,
+		kind: "continuous",
+		onTick: () => !settled && !closed,
+	});
 	return {
 		...handle,
 		setAnswer(text: string): void {
@@ -207,7 +221,7 @@ export function openSideQuestionOverlay(tui: TUI, options: OpenSideQuestionOverl
 		settle(phase: SideQuestionOverlayPhase): void {
 			if (closed) return;
 			settled = true;
-			clearInterval(clock);
+			stopClock();
 			body.set(phase);
 			body.invalidate();
 			tui.requestRender();
@@ -215,7 +229,7 @@ export function openSideQuestionOverlay(tui: TUI, options: OpenSideQuestionOverl
 		hide(): void {
 			if (closed) return;
 			closed = true;
-			clearInterval(clock);
+			stopClock();
 			options.onClose();
 			handle.hide();
 		},

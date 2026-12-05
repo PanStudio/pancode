@@ -18,7 +18,9 @@ import {
 } from "../chat-entry-rows.js";
 import type { ChatPanelRegions } from "../chat-panel.js";
 import { entryHasRunningTool, entryIsStable, type TranscriptEntry } from "../chat-transcript-model.js";
+import { isReceiptSettling } from "../chat-turn-receipt.js";
 import { dateLocal } from "../format-time.js";
+import { MOTION_BASE_MS, MOTION_FRAME_MS } from "../motion.js";
 import { type TranscriptDetailPolicy, transcriptDetail } from "../transcript-detail.js";
 import {
 	type EntryRun,
@@ -47,6 +49,61 @@ function shouldResetColdRelayout(
 	return runList.some((run) => run.key === COLD_KEY && !scope.relayout?.replacements.has(run));
 }
 
+function prerenderEntryOtherStyles(
+	scope: ChatPanelScope,
+	entry: TranscriptEntry,
+	previous: TranscriptEntry | undefined,
+	width: number,
+	terminalRows: number,
+	activeStyle: OutputStyle,
+	aheadMs: number,
+	day: string,
+	unboundedToolBodies: boolean,
+	bareFences: boolean,
+	copyMarks: boolean,
+): void {
+	const { entryRenderCache } = scope;
+	const { workerRenderOptions, queuedRows } = scope.workers;
+	for (const style of OUTPUT_STYLE_CYCLE) {
+		if (style === activeStyle) continue;
+		const detail = transcriptDetail(style);
+		const key = `${width}|${rowsBudget(detail, terminalRows)}|${style}|${day}${entry.role === "replayBlock" ? `|${terminalRows}` : ""}`;
+		const renders = entryRenderCache.get(entry);
+		if (renders?.has(key)) continue;
+		const lines = renderEntryLines(
+			entry,
+			width,
+			aheadMs,
+			unboundedToolBodies,
+			bareFences,
+			copyMarks,
+			detail,
+			terminalRows,
+			previous,
+			workerRenderOptions(entry),
+			null,
+			undefined,
+			queuedRows,
+		);
+		const byKey = renders ?? new Map<string, string[]>();
+		byKey.set(key, lines);
+		if (byKey.size > RENDERS_PER_ENTRY) {
+			const oldestKey = byKey.keys().next().value;
+			if (oldestKey !== undefined) byKey.delete(oldestKey);
+		}
+		if (renders === undefined) entryRenderCache.set(entry, byKey);
+	}
+}
+
+function armReceiptSettle(clock: import("../motion.js").MotionClock | undefined, deadline: number): void {
+	if (clock === undefined) return;
+	clock.start("receipt-settle", {
+		intervalMs: MOTION_FRAME_MS,
+		kind: "oneshot",
+		onTick: () => Date.now() < deadline,
+	});
+}
+
 export function createChatFrame(scope: ChatPanelScope) {
 	const { options, transcript, entryRenderCache, runs, liveReplayBlocks, now, currentDetail } = scope;
 	const { entryCacheCapacity, syncSkin, rememberRender } = scope.cache;
@@ -66,6 +123,9 @@ export function createChatFrame(scope: ChatPanelScope) {
 	 * transcript with nothing running keeps the old mutation-only invalidation.
 	 */
 	let renderedRunningTool = false;
+	/** True while a newly settled live turn receipt is inside its one-shot 220 ms OKLCH settle window. */
+	let renderedSettlingReceipt = false;
+	let cachedReceiptTick = 0;
 	/** Where the last frame's pieces sit, so a re-layout can find the entries around the viewport. */
 	let frameLayout: readonly PlacedPiece[] = [];
 	const scrollback = createRegularScrollback(scope, () => frameLayout);
@@ -97,6 +157,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		// pinned to 0 whenever nothing is counting so a settled transcript
 		// re-renders no more often than it did before.
 		const tick = renderedRunningTool ? Math.floor(nowMs / 100) : 0;
+		const receiptTick = renderedSettlingReceipt ? Math.floor(nowMs / MOTION_FRAME_MS) : 0;
 		// A receipt reads its end time bare on the day it ended and dated after, so a settled transcript
 		// renders again once the local day turns; a receipt cached across midnight kept reading as today.
 		const day = dateLocal(nowMs);
@@ -122,7 +183,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 			scope.dirty = true;
 			holdViewport = !reenterCold;
 		}
-		if (!scope.dirty && !layoutChanged && cachedTick === tick) {
+		if (!scope.dirty && !layoutChanged && cachedTick === tick && cachedReceiptTick === receiptTick) {
 			scrollback.update(viewport, belowRows, cachedRegions.rows, terminalRows, cachedWidth, cachedDetail, day);
 			options.onRenderMetrics?.({
 				durationMs: performance.now() - startedAt,
@@ -247,6 +308,8 @@ export function createChatFrame(scope: ChatPanelScope) {
 		const walkedBefore = segmentsWalked;
 		// Entries inside a run are settled, so only the entries this frame walks can hold a running tool.
 		let sawRunningTool = false;
+		let sawSettlingReceipt = false;
+		let settlingDeadline = 0;
 		const held = runs.list;
 		let runAt = 0;
 		const reuse = (run: EntryRun): void => {
@@ -279,6 +342,15 @@ export function createChatFrame(scope: ChatPanelScope) {
 			}
 			const entry = transcript[i] as TranscriptEntry;
 			if (!sawRunningTool && entryHasRunningTool(entry)) sawRunningTool = true;
+			const settlingReceipt =
+				options.motionClock !== undefined &&
+				entry.role === "assistant" &&
+				!entry.pending &&
+				isReceiptSettling(entry.turnUsage, nowMs);
+			if (settlingReceipt) {
+				sawSettlingReceipt = true;
+				settlingDeadline = Math.max(settlingDeadline, (entry.turnUsage?.endedAtMs ?? nowMs) + MOTION_BASE_MS);
+			}
 			// Cards of one council round, of one fan-out, and helper rows are a
 			// list, not a series of blocks, and so is every run of cards in
 			// Compact. Anything else keeps the blank line between entries.
@@ -298,7 +370,9 @@ export function createChatFrame(scope: ChatPanelScope) {
 			// a long session's notices and `!` commands re-render on each rebuild:
 			// 1,400 of them turned a 0.7 ms warm Alt+O revisit into 45 ms.
 			// Worker mutations invalidate their own entry; only elapsed time needs a tick (#428).
-			const cacheable = i >= transcript.length - capacity && (entryIsStable(entry) || entry.role === "worker");
+			// A newly settled live receipt bypasses the cache for its 220 ms OKLCH settle, then caches permanently.
+			const cacheable =
+				!settlingReceipt && i >= transcript.length - capacity && (entryIsStable(entry) || entry.role === "worker");
 			let rows: string[];
 			if (cacheable && cached !== undefined) {
 				rows = cached;
@@ -326,7 +400,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 			if (heads !== undefined) for (const piece of heads) headRows += piece.length;
 			// An entry with nothing to show draws no gap either.
 			const gap = separated && (rows.length > 0 || headRows > 0);
-			if (heads === undefined && entryIsStable(entry)) {
+			if (heads === undefined && !settlingReceipt && entryIsStable(entry)) {
 				const into = openStretch(i);
 				into.members.push({ at: into.rows });
 				if (gap) into.parts.push(GAP_ROW);
@@ -366,8 +440,11 @@ export function createChatFrame(scope: ChatPanelScope) {
 		cachedDetail = detail;
 		cachedTerminalRows = terminalRows;
 		cachedTick = tick;
+		cachedReceiptTick = receiptTick;
 		cachedDay = day;
 		renderedRunningTool = sawRunningTool;
+		renderedSettlingReceipt = sawSettlingReceipt;
+		if (sawSettlingReceipt && options.now === undefined) armReceiptSettle(options.motionClock, settlingDeadline);
 		scope.dirty = false;
 		scrollback.update(viewport, belowRows, total, terminalRows, width, detail, day);
 		options.onRenderMetrics?.({
@@ -473,36 +550,19 @@ export function createChatFrame(scope: ChatPanelScope) {
 			}
 			const aheadMs = now();
 			const day = dateLocal(aheadMs);
-			for (const style of OUTPUT_STYLE_CYCLE) {
-				if (style === job.style) continue;
-				const detail = transcriptDetail(style);
-				// The same key the frame renders by, local day included.
-				const key = `${job.width}|${rowsBudget(detail, job.terminalRows)}|${style}|${day}${entry.role === "replayBlock" ? `|${job.terminalRows}` : ""}`;
-				const renders = entryRenderCache.get(entry);
-				if (renders?.has(key)) continue;
-				const lines = renderEntryLines(
-					entry,
-					job.width,
-					aheadMs,
-					unboundedToolBodies,
-					bareFences,
-					copyMarks,
-					detail,
-					job.terminalRows,
-					transcript[index - 1],
-					workerRenderOptions(entry),
-					null,
-					undefined,
-					queuedRows,
-				);
-				const byKey = renders ?? new Map<string, string[]>();
-				byKey.set(key, lines);
-				if (byKey.size > RENDERS_PER_ENTRY) {
-					const oldestKey = byKey.keys().next().value;
-					if (oldestKey !== undefined) byKey.delete(oldestKey);
-				}
-				if (renders === undefined) entryRenderCache.set(entry, byKey);
-			}
+			prerenderEntryOtherStyles(
+				scope,
+				entry,
+				transcript[index - 1],
+				job.width,
+				job.terminalRows,
+				job.style,
+				aheadMs,
+				day,
+				unboundedToolBodies,
+				bareFences,
+				copyMarks,
+			);
 		}
 		job.next = index;
 		const more = !blocked && index < transcript.length;

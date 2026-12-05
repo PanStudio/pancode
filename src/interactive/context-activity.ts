@@ -20,7 +20,8 @@ import {
 	showsContextResult,
 	unchangedTokenLead,
 } from "./context-operation-view.js";
-import { animationStep, GLYPH, padAnsi, pancodeTheme, spinnerFrame } from "./theme/index.js";
+import { continuousMotionAllowed, MOTION_FLOW_MS } from "./motion.js";
+import { animationStep, GLYPH, padAnsi, paintBrandShimmer, pancodeTheme, spinnerFrame } from "./theme/index.js";
 
 export interface ContextActivitySnapshot {
 	operation?: ContextActivityPayload["operation"];
@@ -74,6 +75,8 @@ export interface ContextRailOptions {
 	admission?: string | null;
 	/** Collapse to a single crisp progress row (compact tier or widths below 72 columns). */
 	compact?: boolean;
+	/** Optional 0..1 phase for live brand-spectrum shimmer on the active operation title. */
+	shimmerPhase?: number;
 }
 
 /** A full-width, three-row (or single-row compact) transient context-operation progress instrument. */
@@ -108,7 +111,11 @@ export function formatContextActivityRailLines(
 				: done
 					? GLYPH.ok
 					: spinnerFrame(tick, true);
-	const title = theme.fg(tone, `${glyph} ${CONTEXT_KIND_TITLES[activity.kind]}`);
+	const titleText = CONTEXT_KIND_TITLES[activity.kind];
+	const title =
+		!settled && !failed && !cancelled && options.shimmerPhase !== undefined
+			? `${theme.fg(tone, `${glyph} `)}${paintBrandShimmer(theme, titleText, options.shimmerPhase, tone)}`
+			: theme.fg(tone, `${glyph} ${titleText}`);
 	const step = settled
 		? outcome
 			? outcomeWord(outcome)
@@ -256,9 +263,11 @@ export function createContextProgressRail(
 			if (!activity || activity.completedAtMs !== null) return [];
 			const admission = getAdmission?.(activity) ?? null;
 			const compact = !tierPolicy().evidence || width < 72;
-			return formatContextActivityRailLines(activity, width, Date.now(), animationStep(Date.now()), {
+			const nowMs = Date.now();
+			return formatContextActivityRailLines(activity, width, nowMs, animationStep(nowMs), {
 				admission,
 				compact,
+				...(continuousMotionAllowed() ? { shimmerPhase: (nowMs % MOTION_FLOW_MS) / MOTION_FLOW_MS } : {}),
 			});
 		},
 		invalidate() {},

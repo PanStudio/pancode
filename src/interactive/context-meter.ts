@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { asciiOnly } from "../core/terminal-preferences.js";
 import type { ContextLedger, ContextLedgerCategory, ContextLedgerGroup } from "../domains/session/context-ledger.js";
 import { visibleWidth } from "../engine/tui.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
@@ -42,12 +43,19 @@ function contextCategoryGlyph(category: ContextLedgerCategory): string {
 	return category === "free" ? free : filled;
 }
 
-/** Both context meter renderers must choose the same one-cell fallback. */
+/** Both context meter renderers share the crisp full-block fill and quiet recessed track. */
 export function contextBarGlyphs(): { filled: string; free: string } {
 	return {
-		filled: visibleWidth(GLYPH.contextFull) === 1 ? GLYPH.contextFull : GLYPH.barFull,
-		free: visibleWidth(GLYPH.contextFree) === 1 ? GLYPH.contextFree : GLYPH.barEmpty,
+		filled: visibleWidth(GLYPH.barFull) === 1 ? GLYPH.barFull : "#",
+		free: visibleWidth(GLYPH.meterEmpty) === 1 ? GLYPH.meterEmpty : "-",
 	};
+}
+
+/** 1/8th-block glyph for a partial frontier cell (`1..7`), or full filled glyph in ASCII mode. */
+export function subCellFrontierGlyph(eighth: number): string {
+	const step = Math.max(1, Math.min(8, Math.floor(eighth)));
+	if (asciiOnly()) return contextBarGlyphs().filled;
+	return [...GLYPH.subBar][step - 1] ?? contextBarGlyphs().filled;
 }
 
 export interface AllocateMeterCellsOptions {
@@ -145,7 +153,7 @@ function flattenAllocation(
 	return flat.slice(0, totalCells);
 }
 
-/** A single-line proportional meter bar. Returns the empty-window placeholder when unknown. */
+/** A single-line proportional meter bar with 1/8th-block frontier precision on the rightmost filled category. */
 export function renderContextMeterBar(
 	ledger: ContextLedger,
 	cells: number,
@@ -153,11 +161,57 @@ export function renderContextMeterBar(
 ): string {
 	const width = Math.max(0, Math.floor(cells));
 	if (width === 0) return "";
+	const { free } = contextBarGlyphs();
 	if (ledger.contextWindow <= 0) {
-		return theme.fg("meterFree", contextCategoryGlyph("free").repeat(width));
+		return theme.fg("meterFree", free.repeat(width));
 	}
-	const allocation = allocateMeterCells(ledger.meter, ledger.contextWindow, width);
-	return paintCells(theme, flattenAllocation(allocation, width));
+	const contentGroups = ledger.meter.filter((group) => group.category !== "free" && group.category !== "reserve");
+	const reservePct = Math.max(0, ledger.meter.find((group) => group.category === "reserve")?.percent ?? 0);
+	const reserveCells = reservePct > 0 ? Math.min(width, Math.max(0, Math.round((reservePct / 100) * width))) : 0;
+	const contentRoom = Math.max(0, width - reserveCells);
+	const weights = contentGroups.map((group) => Math.max(0, group.percent ?? 0));
+	const contentPct = Math.min(
+		100,
+		weights.reduce((sum, value) => sum + value, 0),
+	);
+	const totalEighths =
+		contentPct > 0 && contentRoom > 0
+			? Math.min(contentRoom * 8, Math.max(1, Math.round((contentPct / 100) * width * 8)))
+			: 0;
+	const fullCells = Math.floor(totalEighths / 8);
+	const frontierEighth = totalEighths % 8;
+	const allocation = fullCells > 0 && contentPct > 0 ? largestRemainderCells(weights, contentPct, fullCells) : [];
+	const painted: ContextLedgerCategory[] = [];
+	for (let index = 0; index < contentGroups.length; index += 1) {
+		const group = contentGroups[index];
+		const count = allocation[index] ?? 0;
+		if (!group || count <= 0) continue;
+		for (let step = 0; step < count; step += 1) painted.push(group.category);
+	}
+	let frontierPart = "";
+	if (frontierEighth > 0 && painted.length < contentRoom) {
+		// Attribute the partial frontier to the rightmost non-empty category (or the largest if under 1 full cell).
+		let frontierCategory: ContextLedgerCategory | null = painted.at(-1) ?? null;
+		if (frontierCategory === null) {
+			let best = -1;
+			for (const group of contentGroups) {
+				const pct = group.percent ?? 0;
+				if (pct > best) {
+					best = pct;
+					frontierCategory = group.category;
+				}
+			}
+		}
+		if (frontierCategory !== null) {
+			frontierPart = theme.fg(CONTEXT_CATEGORY_TOKEN[frontierCategory], subCellFrontierGlyph(frontierEighth));
+		}
+	}
+	const usedCells = painted.length + (frontierPart.length > 0 ? 1 : 0);
+	const freeCells = Math.max(0, width - usedCells - reserveCells);
+	const reservePart =
+		reserveCells > 0 ? theme.fg(CONTEXT_CATEGORY_TOKEN.reserve, GLYPH.contextReserve.repeat(reserveCells)) : "";
+	const freePart = freeCells > 0 ? theme.fg("meterFree", free.repeat(freeCells)) : "";
+	return `${paintCells(theme, painted)}${frontierPart}${reservePart}${freePart}`;
 }
 
 /** A multi-row meter grid for the overlay. Returns `rows` colored lines. */
