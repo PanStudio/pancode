@@ -39,10 +39,7 @@ export function createChatWorkers(scope: ChatPanelScope) {
 	};
 	const workerRenderOptions = (
 		entry: TranscriptEntry,
-	): Pick<
-		WorkerEntryRenderOptions,
-		"siblings" | "showGroupHeader" | "telemetry" | "routeFirstOutput" | "fleetOwnsLiveProgress"
-	> => {
+	): Pick<WorkerEntryRenderOptions, "siblings" | "telemetry" | "routeFirstOutput" | "fleetOwnsLiveProgress"> => {
 		if (entry.role !== "worker") return {};
 		const view = options.getTelemetry?.() ?? null;
 		const telemetry = view?.run(entry.state.runId) ?? null;
@@ -56,7 +53,7 @@ export function createChatWorkers(scope: ChatPanelScope) {
 			...(entry.state.pending
 				? { routeFirstOutput: routeFirstOutput(view, route.connectionId, route.wireModelId, "worker") }
 				: {}),
-			...(siblings ? { siblings: siblings.map((sibling) => sibling.state), showGroupHeader: siblings[0] === entry } : {}),
+			...(siblings ? { siblings: siblings.map((sibling) => sibling.state) } : {}),
 		};
 	};
 	/**

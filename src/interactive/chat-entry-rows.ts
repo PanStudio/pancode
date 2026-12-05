@@ -579,7 +579,7 @@ export function renderEntryLines(
 	previous?: TranscriptEntry,
 	workerOptions?: Pick<
 		WorkerEntryRenderOptions,
-		"siblings" | "showGroupHeader" | "telemetry" | "routeFirstOutput" | "fleetOwnsLiveProgress"
+		"siblings" | "telemetry" | "routeFirstOutput" | "fleetOwnsLiveProgress"
 	>,
 	stopRequestedAt: number | null = null,
 	split?: LiveSplit,

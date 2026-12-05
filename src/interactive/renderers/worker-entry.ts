@@ -170,8 +170,6 @@ export interface WorkerEntryRenderOptions {
 	 * under the dispatch header, its identity column as wide as the widest sibling's.
 	 */
 	siblings?: ReadonlyArray<WorkerEntryState>;
-	/** The first card of its group. The dispatch tool row is the group's header, so no worker card draws one. */
-	showGroupHeader?: boolean;
 	/**
 	 * True while the transient Fleet band or visible Watch pane owns live per-worker progress, so live
 	 * transcript entries collapse to a single calm launch anchor until settlement.
@@ -1054,15 +1052,19 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 function calmLiveAnchor(
 	entry: WorkerEntryState,
 	width: number,
-	options: { siblings?: ReadonlyArray<WorkerEntryState>; showGroupHeader?: boolean },
+	options: { siblings?: ReadonlyArray<WorkerEntryState>; nowMs: number },
 ): string[] {
 	const siblings = options.siblings;
-	if (siblings !== undefined && siblings.length > 1 && siblings.every(isPending)) {
-		if (options.showGroupHeader !== true) return [];
-		const summary = siblings.map(taskText).find((task): task is string => task !== undefined && task.length > 0);
-		const head = `${originGlyph(entry)} ${theme.fg("dispatchAction", `dispatched ${siblings.length} workers`)}`;
-		const line = summary === undefined ? head : `${head}${theme.fg("separator", SEPARATOR)}${theme.fg("body", summary)}`;
-		return [redactedRow(truncateToWidth(line, width, GLYPH.ellipsis, false), width)];
+	if (siblings !== undefined) {
+		// A dispatch's live run keeps the nested row its queued and settled siblings use, so the card holds one layout
+		// while its runs settle one by one; the clock and phase stay with the Fleet band.
+		const { elapsed: _elapsed, phase: _phase, ...calm } = runFactsOf(entry, options.nowMs, taskText(entry));
+		const layout = runRow(calm, {
+			width: Math.max(1, width - NEST.length),
+			identityWidth: identityWidthOf(siblings.length > 0 ? siblings : [entry]),
+			measure: visibleWidth,
+		});
+		return [redactedRow(`${NEST}${paintRunCells(layout.cells)}`, width)];
 	}
 	const task = taskText(entry);
 	const head = `${originGlyph(entry)} ${theme.fg("workerIdentity", identityName(entry))}`;
@@ -1097,7 +1099,7 @@ export function renderWorkerEntryLines(
 	) {
 		return calmLiveAnchor(entry, safeWidth, {
 			...(options.siblings !== undefined ? { siblings: options.siblings } : {}),
-			...(options.showGroupHeader !== undefined ? { showGroupHeader: options.showGroupHeader } : {}),
+			nowMs,
 		});
 	}
 	// The first card of a council round carries the round's header row.
