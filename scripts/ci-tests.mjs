@@ -290,14 +290,14 @@ export async function runCoverage(tier = "core") {
 		"--test-coverage-exclude=scripts/**",
 		"--test-coverage-exclude=apps/**",
 		`--test-concurrency=${rootConcurrency}`,
-		"--test-reporter=dot",
+		"--test-reporter=spec",
 		...files,
 	];
 	const code = await new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, args, {
 			cwd: root,
 			stdio: "inherit",
-			env: pinGateEnv({ ...process.env, NODE_DISABLE_COMPILE_CACHE: "1" }),
+			env: pinGateEnv({ ...process.env }),
 		});
 		child.once("error", reject);
 		child.once("close", (status) => resolve(status ?? 1));
