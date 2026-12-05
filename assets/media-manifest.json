@@ -537,7 +537,7 @@
 			"id": "social-link-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-card.png",
-			"sourceSha256": "b33488094d9c798ff6048f269078f57b2d4d71a17591a42c2b3934e6f759dfd6",
+			"sourceSha256": "d6f74da5427f3e61a621dd2a4024af9658fa56f7c73a782b77b744e49b1fad3e",
 			"sha256": "43ca64afbb9031ab0fc0211dcd6e2e4ca10e713c4465533e195b79baf09d439c",
 			"sources": [
 				"site/cards/link.html",
@@ -568,7 +568,7 @@
 			"id": "social-link-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-card-light.png",
-			"sourceSha256": "565512433fe4bfda3ea32dd57964945e0c879f92c20e9ef0d093678171876519",
+			"sourceSha256": "e08d1fc00358edd8cf574db8cccda056d9c436a2b7f1e8b48ac2207a4ed88716",
 			"sha256": "3d86b671090f6dbaf43e1f328c31b93322238f5e797de3edf157e569c8f75b6b",
 			"sources": [
 				"site/cards/link-light.html",
@@ -599,7 +599,7 @@
 			"id": "social-square-dark",
 			"template": "site/cards/square.html",
 			"output": "site/assets/social-square.png",
-			"sourceSha256": "ac6400230c052bb32027248086779372b437aec6ae715086e942593b8414beec",
+			"sourceSha256": "fab6fbdba755e0200906f9ae369b6e0cfa7f37eb16ac8c7bb8b8cd03dbb66c2a",
 			"sha256": "89ff83475263ede933b8a08b4a3dc9a943c680e7d0bc33a7cbff7eb539ec730e",
 			"sources": [
 				"site/cards/square.html",
@@ -630,7 +630,7 @@
 			"id": "social-square-light",
 			"template": "site/cards/square-light.html",
 			"output": "site/assets/social-square-light.png",
-			"sourceSha256": "1f2a0aed3bc3000e80e8f6af2ca6410ed08a341dd44a39a0041bac7c66762cd7",
+			"sourceSha256": "f742d10c85bfcb95b62600ea204fe759734de90308a8b30b36fd33aaa4a5838b",
 			"sha256": "6b7b4b05fff4c4c97ee39d44986a1f22ca85c25986fd775ec8aba556001a2ada",
 			"sources": [
 				"site/cards/square-light.html",
