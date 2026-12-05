@@ -105,25 +105,32 @@ export function filterAssistantProseStream(
 			}
 			output.end(final(await source.result()));
 		} catch (cause) {
-			const reason = cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error";
-			const message: AssistantMessage = {
-				...(lastPartial
-					? final(lastPartial)
-					: {
-							role: "assistant" as const,
-							content: [],
-							api: model.api,
-							provider: model.provider,
-							model: model.id,
-							usage: zeroUsage(),
-							timestamp: Date.now(),
-						}),
-				stopReason: reason,
-				errorMessage: cause instanceof Error ? cause.message : String(cause),
-			};
-			output.push({ type: "error", reason, error: message });
-			output.end(message);
+			emitStreamCatchError(output, model, cause, lastPartial ? final(lastPartial) : undefined);
 		}
 	})();
 	return output;
+}
+
+export function emitStreamCatchError(
+	output: AssistantMessageEventStream,
+	model: Model<Api>,
+	cause: unknown,
+	lastPartial?: AssistantMessage,
+): void {
+	const reason = cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error";
+	const message: AssistantMessage = {
+		...(lastPartial ?? {
+			role: "assistant" as const,
+			content: [],
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			usage: zeroUsage(),
+			timestamp: Date.now(),
+		}),
+		stopReason: reason,
+		errorMessage: cause instanceof Error ? cause.message : String(cause),
+	};
+	output.push({ type: "error", reason, error: message });
+	output.end(message);
 }

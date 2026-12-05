@@ -187,10 +187,13 @@ function dispatchEngineStreamSimple(
 	return resolved(model.api).streamSimple(model, normalizeContext(context), withEnvApiKey(model, options));
 }
 
-export function engineStream(
+function wrapEngineStream<TOptions extends StreamOptions & StreamIdleOption>(
 	model: Model<Api>,
 	context: Context,
-	options?: StreamOptions & StreamIdleOption,
+	options: TOptions | undefined,
+	dispatch: (sized: TOptions | undefined) => AssistantMessageEventStream,
+	scope?: ProviderCallScope,
+	onPayloadSettled?: (serialized: string | undefined) => void,
 ): AssistantMessageEventStream {
 	return filterAssistantProseStream(
 		boundStreamIdle(model, options, (idleBounded) =>
@@ -211,16 +214,25 @@ export function engineStream(
 							observeAnthropicResponse(model, effective, (anthropic) =>
 								observeResponsesTransport(model, anthropic, (transport) =>
 									observeResponsesModelId(model, transport, (observed) =>
-										observePayloadBytes(model, observed, (sized) => dispatchEngineStream(model, context, sized)),
+										observePayloadBytes(model, observed, dispatch, onPayloadSettled),
 									),
 								),
 							),
+						scope,
 					),
 				),
 			),
 		),
 		model,
 	);
+}
+
+export function engineStream(
+	model: Model<Api>,
+	context: Context,
+	options?: StreamOptions & StreamIdleOption,
+): AssistantMessageEventStream {
+	return wrapEngineStream(model, context, options, (sized) => dispatchEngineStream(model, context, sized));
 }
 
 export function engineStreamSimple(
@@ -267,40 +279,13 @@ function scopedEngineStreamSimple(
 				},
 			}
 		: options;
-	const stream = filterAssistantProseStream(
-		boundStreamIdle(model, withResponse, (idleBounded) =>
-			guardToolArgumentStream(model, context, idleBounded, (guarded) =>
-				observeResponsesCacheDiagnostics(model, context, guarded, (diagnosed) =>
-					instrumentProviderCall(
-						model,
-						withProviderCheckpoint(
-							model,
-							withAnthropicDiagnostics(
-								model,
-								context,
-								withCodexTurnState(model, context, withCodexPromptItems(model, diagnosed)),
-							),
-							context,
-						),
-						(effective) =>
-							observeAnthropicResponse(model, effective, (anthropic) =>
-								observeResponsesTransport(model, anthropic, (transport) =>
-									observeResponsesModelId(model, transport, (observed) =>
-										observePayloadBytes(
-											model,
-											observed,
-											(sized) => dispatchEngineStreamSimple(model, context, sized),
-											research?.settle,
-										),
-									),
-								),
-							),
-						scope,
-					),
-				),
-			),
-		),
+	const stream = wrapEngineStream(
 		model,
+		context,
+		withResponse,
+		(sized) => dispatchEngineStreamSimple(model, context, sized),
+		scope,
+		research?.settle,
 	);
 	if (!call) return stream;
 	// Pi's provider owns the request from here under transport option B; TTFT is firstToken minus send.end.

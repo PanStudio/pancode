@@ -296,11 +296,13 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	}
 
 	protected override compositeOverlays(lines: string[], termWidth: number, termHeight: number): string[] {
-		return this.measure("overlay", () => super.compositeOverlays(lines, termWidth, termHeight));
+		return measureRenderPhase(this.renderObserver, this.currentFrame, "overlay", () =>
+			super.compositeOverlays(lines, termWidth, termHeight),
+		);
 	}
 
 	protected override applyLineResets(lines: string[]): string[] {
-		return this.measure("normalization", () => {
+		return measureRenderPhase(this.renderObserver, this.currentFrame, "normalization", () => {
 			const output = super.applyLineResets(lines);
 			this.frameRows.memoOutput = output;
 			return output;
@@ -308,19 +310,9 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	}
 
 	protected override extractCursorPosition(lines: string[], height: number): { row: number; col: number } | null {
-		return this.measure("cursor", () => super.extractCursorPosition(lines, height));
-	}
-
-	private measure<T>(phase: TuiRenderPhase, operation: () => T): T {
-		if (this.renderObserver.isEnabled?.() === false) return operation();
-		const frame = this.currentFrame;
-		if (frame === undefined) return operation();
-		const phaseToken = this.renderObserver.beginPhase(frame, phase);
-		try {
-			return operation();
-		} finally {
-			this.renderObserver.endPhase(frame, phase, phaseToken);
-		}
+		return measureRenderPhase(this.renderObserver, this.currentFrame, "cursor", () =>
+			super.extractCursorPosition(lines, height),
+		);
 	}
 
 	private currentFrame: unknown | undefined;
@@ -331,6 +323,22 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	private paintedHardwareCursor: boolean | undefined;
 	private keptRoot: unknown;
 	private keptRootRenders = -1;
+}
+
+function measureRenderPhase<T>(
+	observer: TuiRenderObserver,
+	frame: unknown,
+	phase: TuiRenderPhase,
+	operation: () => T,
+): T {
+	if (observer.isEnabled?.() === false) return operation();
+	if (frame === undefined) return operation();
+	const phaseToken = observer.beginPhase(frame, phase);
+	try {
+		return operation();
+	} finally {
+		observer.endPhase(frame, phase, phaseToken);
+	}
 }
 
 /**
@@ -448,12 +456,14 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	}
 
 	protected override compositeOverlays(lines: string[], termWidth: number, termHeight: number): string[] {
-		return this.measure("overlay", () => super.compositeOverlays(lines, termWidth, termHeight));
+		return measureRenderPhase(this.renderObserver, this.currentFrame, "overlay", () =>
+			super.compositeOverlays(lines, termWidth, termHeight),
+		);
 	}
 
 	/** Copy marks (#453) are for selection only; the painted rows and the screen pi diffs against never hold them. */
 	protected override applyLineResets(lines: string[]): string[] {
-		return this.measure("normalization", () => {
+		return measureRenderPhase(this.renderObserver, this.currentFrame, "normalization", () => {
 			for (let row = 0; row < lines.length; row++) {
 				const line = lines[row];
 				if (line !== undefined && hasCopyMark(line)) lines[row] = stripCopyMarks(line);
@@ -468,19 +478,9 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	}
 
 	protected override extractCursorPosition(lines: string[], height: number): { row: number; col: number } | null {
-		return this.measure("cursor", () => super.extractCursorPosition(lines, height));
-	}
-
-	private measure<T>(phase: TuiRenderPhase, operation: () => T): T {
-		if (this.renderObserver.isEnabled?.() === false) return operation();
-		const frame = this.currentFrame;
-		if (frame === undefined) return operation();
-		const phaseToken = this.renderObserver.beginPhase(frame, phase);
-		try {
-			return operation();
-		} finally {
-			this.renderObserver.endPhase(frame, phase, phaseToken);
-		}
+		return measureRenderPhase(this.renderObserver, this.currentFrame, "cursor", () =>
+			super.extractCursorPosition(lines, height),
+		);
 	}
 
 	private readonly deferredAdmission: DeferredRenderAdmission;
