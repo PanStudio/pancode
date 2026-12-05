@@ -41,14 +41,14 @@ function evidence(item: FleetHostInspection): string {
 	].join("\n");
 }
 
+const SET_UP_LABEL = "Set up this host: install, create or update the checkout, record";
+
 interface Step {
 	show: () => void;
-	/** Runs when Esc or Cancel backs out of this step, so a prepared install never outlives its card. */
-	leave?: () => void;
 }
 
 /**
- * Operator actions use the CLI's shared service; only installation starts with a remote write preview.
+ * Operator actions use the CLI's shared service; only setup writes on the host, and only after its preview.
  *
  * The flow is a stack of pages under the shared Esc rule: Esc backs out one
  * page and commits nothing, and only the page the flow opened on hands Esc to
@@ -73,7 +73,7 @@ export function fleetHostSettingsSubmenu(
 			ui.refresh();
 		};
 		const back = (): void => {
-			stack.pop()?.leave?.();
+			stack.pop();
 			const previous = stack.at(-1);
 			if (previous) previous.show();
 			else done();
@@ -92,14 +92,12 @@ export function fleetHostSettingsSubmenu(
 			choices: ReadonlyArray<Choice>,
 			note: string,
 			selected: (value: string) => void,
-			leave?: () => void,
 		): Step => ({
 			show: () =>
 				display(
 					ui.pick(title, choices, note)("", (value) => (value === undefined ? back() : selected(value))),
 					"pick",
 				),
-			...(leave ? { leave } : {}),
 		});
 		const textStep = (title: string, note: string, value: () => string, submit: (text: string) => void): Step => {
 			const step: Step = {
@@ -148,58 +146,59 @@ export function fleetHostSettingsSubmenu(
 			pickStep(
 				`Host ${hostId}`,
 				[
+					{ value: "setup", label: SET_UP_LABEL },
 					{ value: "test", label: "Test and record readiness for this project" },
-					{ value: "install", label: "Preview exact client installation" },
 					{ value: "done", label: "Back to Fleet settings" },
 				],
 				note,
 				(value) => {
-					if (value === "test") test(hostId);
-					else if (value === "install") install(hostId);
+					if (value === "setup") setUp(hostId);
+					else if (value === "test") test(hostId);
 					else done();
 				},
 			);
-		const install = (hostId: string): void =>
-			run(`Preparing installation for ${hostId}`, async () => {
-				const service = await import("../../domains/dispatch/fleet-host-install.js");
-				const plan = await service.prepareFleetHostInstall(hostId);
-				let cleaned = false;
-				const cleanup = (): void => {
-					if (cleaned) return;
-					cleaned = true;
-					plan.cleanup();
-				};
+		/** What setup did and the host's recorded evidence after it. */
+		const setupNote = async (lines: ReadonlyArray<string>, hostId: string): Promise<string> => {
+			const service = await import("../../domains/dispatch/fleet-hosts.js");
+			const item = service.inspectFleetHosts().find((entry) => entry.host.id === hostId);
+			return [...lines.map((line) => line.trim()), "", item ? evidence(item) : "Host was removed during setup."].join(
+				"\n",
+			);
+		};
+		// The CLI's setup, so a host added here reaches ready the same way: preview what would change on the host, confirm,
+		// then install, create or fast-forward the checkout, and record.
+		const setUp = (hostId: string): void =>
+			run(`Checking ${hostId}`, async () => {
+				const { setupFleetHost } = await import("../../domains/dispatch/fleet-host-setup.js");
+				const preview: string[] = [];
+				const checked = await setupFleetHost(hostId, { yes: false, write: (line) => preview.push(line) });
+				if (checked.outcome !== "previewed") {
+					await changed();
+					root(hostStep(hostId, await setupNote(preview, hostId)));
+					return;
+				}
 				enter(
 					pickStep(
-						`Install on ${hostId}?`,
+						`Set up ${hostId}?`,
 						[
 							{ value: "cancel", label: "Cancel" },
-							{ value: "install", label: "Install this exact client build at user level" },
+							{ value: "setup", label: "Make these changes on the host and record readiness" },
 						],
-						service.describeFleetHostInstall(plan),
+						preview.map((line) => line.trim()).join("\n"),
 						(value) => {
-							if (value !== "install") {
+							if (value !== "setup") {
 								back();
 								return;
 							}
-							// The confirm is spent; the install run owns the cleanup from here.
+							// The confirm is spent; the setup run reports from here.
 							stack.pop();
-							run(`Installing on ${hostId}`, async () => {
-								try {
-									await service.executeFleetHostInstall(plan);
-									await changed();
-									root(
-										hostStep(
-											hostId,
-											"Installed and version verified. Test again to record eligibility; installation changes the worker entry.",
-										),
-									);
-								} finally {
-									cleanup();
-								}
+							run(`Setting up ${hostId}`, async () => {
+								const lines: string[] = [];
+								await setupFleetHost(hostId, { yes: true, write: (line) => lines.push(line) });
+								await changed();
+								root(hostStep(hostId, await setupNote(lines, hostId)));
 							});
 						},
-						cleanup,
 					),
 				);
 			});
@@ -214,7 +213,7 @@ export function fleetHostSettingsSubmenu(
 					root(
 						hostStep(
 							name,
-							"Saved globally with one worker slot. SSH uses your existing config for user, port and identity. Registration does not change placement or prove readiness.",
+							"Saved globally with one worker slot. SSH uses your existing config for user, port and identity. Registration does not change placement or prove readiness; set up the host next.",
 						),
 					);
 				});
@@ -278,14 +277,14 @@ export function fleetHostSettingsSubmenu(
 					pickStep(
 						`Host ${id}`,
 						[
+							{ value: "setup", label: SET_UP_LABEL },
 							{ value: "test", label: "Test and record readiness for this project" },
-							{ value: "install", label: "Preview exact client installation" },
 							{ value: "remove", label: "Remove this host" },
 						],
 						evidence(item),
 						(value) => {
-							if (value === "test") test(item.host.id);
-							else if (value === "install") install(item.host.id);
+							if (value === "setup") setUp(item.host.id);
+							else if (value === "test") test(item.host.id);
 							else if (value === "remove")
 								enter(
 									pickStep(

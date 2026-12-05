@@ -351,11 +351,13 @@ fleet:
 ```
 
 `/settings workers` opens **Settings → Workers**; the slash command `/fleet` opens the
-Fleet Runs board instead. **Add SSH host** asks for a name and SSH address, then offers a
-test or installation preview. **Discover with Tailscale** offers peer endpoints.
-Each SSH row opens check evidence and timestamps plus **Test**, **Preview exact
-client installation** and **Remove this host**. Tests record project readiness;
-installs show the remote changes before confirmation. The screen manages hosts
+Fleet Runs board instead. **Add SSH host** asks for a name and SSH address, then offers
+**Set up this host** or a test. **Discover with Tailscale** offers peer endpoints.
+Each SSH row opens check evidence and timestamps plus **Set up this host**, **Test**
+and **Remove this host**. Set up runs the steps of `pancode fleet hosts setup`: it
+shows what it would change on the host (an install, a new or fast-forwarded
+checkout) before confirmation, then records readiness. Tests record project
+readiness. The screen manages hosts
 saved in the global settings only. Removal affects saved configuration and leaves
 remote files in place. `pancode fleet hosts remove host-a` does the same;
 a standing `fleet.defaultHost` preference that names the host must be cleared first.
