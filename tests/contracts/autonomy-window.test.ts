@@ -593,7 +593,11 @@ test("the deck names YOLO confinement; the footer only escalates ending and paus
 	strictEqual(ending.length, 2);
 	match(ending[0] ?? "", /^\s*! 412\/600 calls · 116\/120 min/u);
 
-	match(footerAt({ ...status, osSandbox: false }, 160, "deck"), /YOLO · no sandbox/u);
+	for (const width of [60, 74, 80, 86, 96, 104, 160]) {
+		const deck = footerAt({ ...status, osSandbox: false }, width, "deck").split("\n");
+		match(deck.join("\n"), /YOLO · no sandbox/u, `${width} columns`);
+		ok(deck.every((row) => visibleWidth(row) <= width));
+	}
 	const paused = footerAt(
 		{ ...status, halted: { kind: "calls", limit: 600, detail: "600-call cap", usage: status.usage } },
 		160,

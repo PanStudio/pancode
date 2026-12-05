@@ -168,6 +168,31 @@ function routeMeta(theme: PancodeTheme, state: FooterDashboardRenderState, narro
 	return theme.fg("annotation", narrow ? clean(autonomy) : `autonomy ${clean(autonomy)}`);
 }
 
+function boxRouteIsland(
+	baseTheme: PancodeTheme,
+	state: FooterDashboardRenderState,
+	width: number,
+	title: string,
+	lines: string[],
+	contextMeta?: string,
+): string[] {
+	const theme = onRaisedTheme(baseTheme);
+	const yolo = state.session.autonomy === "yolo";
+	const mode = contextMeta === undefined || yolo ? routeMeta(theme, state, width < 30 || contextMeta !== undefined) : "";
+	const room = width - visibleWidth(title) - 8;
+	let rightMeta = [mode, contextMeta].filter(Boolean).join(theme.fg("separator", ` ${GLYPH.sep} `));
+	if (mode && visibleWidth(rightMeta) > room) {
+		rightMeta = routeMeta(theme, state, true);
+		if (yolo && visibleWidth(rightMeta) > room) {
+			// Swap with the model row: a model can be elided in the header, a safety disclosure cannot.
+			const model = lines[0] ?? "";
+			lines[0] = joinParts(theme, [rightMeta, contextMeta ?? ""], width - 4);
+			rightMeta = truncateToWidth(model, room, GLYPH.ellipsis, false);
+		}
+	}
+	return boxIsland(baseTheme, { title, width, lines, rightMeta, rightMetaRaw: true });
+}
+
 function routeThinkingLine(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
@@ -288,17 +313,7 @@ function renderRouteIsland(
 		lines.push(row3);
 	}
 
-	const title = "Route";
-	const meta = routeMeta(theme, state, islandWidth < 30);
-	// The box drops metadata that cannot fit whole; try the short safety disclosure before losing it.
-	const metaRoom = islandWidth - title.length - 8;
-	return boxIsland(baseTheme, {
-		title,
-		rightMeta: visibleWidth(meta) <= metaRoom ? meta : routeMeta(theme, state, true),
-		rightMetaRaw: true,
-		lines,
-		width: islandWidth,
-	});
+	return boxRouteIsland(baseTheme, state, islandWidth, "Route", lines);
 }
 
 function renderDetailedTaskRow(theme: PancodeTheme, state: FooterDashboardRenderState, room: number): string | null {
@@ -589,16 +604,8 @@ function renderMergedRouteContextIsland(
 	}
 	const nonDefaultAutonomy = (state.session.autonomy ?? "default") !== "default";
 	const ctxMeta = contextHeaderMeta(theme, facts);
-	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
-	const rightMeta = nonDefaultAutonomy ? [routeMeta(theme, state, true), ctxMeta].filter(Boolean).join(sep) : ctxMeta;
 	const title = nonDefaultAutonomy && islandWidth < 36 ? "Route" : "Route & Context";
-	return boxIsland(baseTheme, {
-		title,
-		rightMeta,
-		rightMetaRaw: true,
-		lines,
-		width: islandWidth,
-	});
+	return boxRouteIsland(baseTheme, state, islandWidth, title, lines, ctxMeta);
 }
 
 function renderStackedCompactDeck(baseTheme: PancodeTheme, state: FooterDashboardRenderState, width: number): string[] {
