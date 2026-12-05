@@ -1,4 +1,4 @@
-Your conversation with Panos stays on the machine in front of you while a worker runs its tools on another one. Register that machine as a host, let PanCode check it for this project, then name it for one task or make it the default for unpinned work.
+Keep the conversation on your laptop and send a worker's tools to another machine. Register that machine as a host and check it for this project before assigning a task.
 
 ::: note Version scope
 Written for PanCode 0.9.8. Hosts use the SSH access you already have. They do not grant access to shared systems or replace a cluster's scheduler and data rules.

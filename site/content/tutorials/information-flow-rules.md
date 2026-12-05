@@ -1,4 +1,4 @@
-Some files should reach only a model you chose. An information-flow rule names a source, such as everything under `secrets/`, and the destinations its content may go to. Once a session has read that source, PanCode refuses to send the conversation to any other model, in every permission mode.
+Name a source path and the models allowed to receive its content. When PanCode observes a matching read, later model requests in that session must respect those destinations.
 
 ::: note Advanced, described for 0.9.0
 Information flow does nothing until a project declares source rules and you approve them. The policy format is new and may change. It tracks what a session has read; it is not an operating-system sandbox.

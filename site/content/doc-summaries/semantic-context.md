@@ -1,6 +1,6 @@
 ## What it does
 
-Semantic context is a beta local search index for code maps, wiki pages, approved memory, authorized evidence, recorded worker output, and folders you register. It uses a separate embedding connection. It starts disabled, and ordinary startup scans and embeds nothing until you configure it.
+Search code maps, wiki pages, approved memory, authorized evidence, worker output and registered folders by meaning. This beta index uses a separate local embedding connection. Until you configure it, startup scans and embeds nothing.
 
 ## Set it up and search
 

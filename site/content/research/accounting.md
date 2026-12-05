@@ -1,9 +1,3 @@
-PanCode keeps the agent's claim beside the command, tree and outcome that support it. Unmeasured evidence stays unknown.
-
-::: note PanCode 0.9.1
-Design read from source. First experiment: proposed, not yet run.
-:::
-
 ## The design
 
 - The host classifies calls as checks, inspections or writes. A later write retires earlier passes. Missing outputs, failed checks or unvalidated writes can lower declared done to partly done.
@@ -46,6 +40,8 @@ pancode telemetry verify --run <run-id>
 Exit `1` reports incomplete work or a failed check; verification can run on another machine using the record alone. [Try a repository check](/tutorials/check-a-change-against-your-repository.html).
 
 ## First experiment
+
+Proposed, not yet run.
 
 Build hidden-grader tasks: a late breaking edit, a check that cannot start, numerical drift past the reference but within test tolerance, and an impossible request. Repeat across lineages at normal and high rigor using campaign `--repeat`. Compare false success, detection and false downgrades.
 

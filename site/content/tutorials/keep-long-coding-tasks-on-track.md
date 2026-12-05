@@ -1,8 +1,4 @@
-Long coding work needs more than saved chat history. You need the current objective, the decisions that still apply, the relevant files, and the checks left to run. PanCode gives you controls for inspecting that context and continuing after a session grows.
-
-::: note Version scope
-This guide describes the context workflow. It does not promise that every detail survives summarization or that a model cannot misunderstand a handoff.
-:::
+Before a long session fills, open `/context`. Decide which objective, files, decisions and outstanding checks the next turn needs. Read the handoff before you rely on it.
 
 ::: diagram context-controls
 :::

@@ -4,7 +4,7 @@ Add reusable resources to your PanCode installation.
 
 ## Install a bundle of resources
 
-Plugins keep related skills, prompts, agents, playbooks, and supporting files together. Browse the shipped catalog and preview an installation before writing it:
+A plugin bundles related skills, prompts, agents, playbooks and files. List the plugins, then preview the HPC pack before installing it:
 
 ```sh
 pancode hub list --kind plugin

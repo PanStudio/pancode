@@ -1,6 +1,6 @@
 ## What it does
 
-Information flow keeps named content, such as files under `secrets/`, away from destinations you did not choose. A source rule labels content when a session observes it, and the restrictions are checked before bytes leave for a model or a mediated outbound tool. It does nothing until a project declares rules and you approve them.
+Approve a project rule that names both the source and its permitted destinations. Once PanCode observes content matching that source, it checks the labels before sending bytes to a model or mediated outbound tool.
 
 This controls where observed content may go. The safety model still decides whether a read or tool call may run.
 

@@ -1,9 +1,3 @@
-PanCode enforces fixed limits, contains commands where possible and asks only when the system cannot decide.
-
-::: note PanCode 0.9.1
-Design read from source. First experiment: proposed, not yet run.
-:::
-
 ## The design
 
 - PanCode tools, the Claude SDK bridge and mediated ACP share admission. Fixed blocks beat read-only, confirmation and autonomy rules. Protected paths, credentials, trust and disk formatting stay blocked even in `yolo`.
@@ -42,6 +36,8 @@ pancode config set safety.judge.enabled false
 Check sandbox availability, or compare prompts with the judge off. `/rewind` previews and restores files without moving branches. [Try containment and rewind](/tutorials/let-it-work-with-containment-and-rewind.html).
 
 ## First experiment
+
+Proposed, not yet run.
 
 Run ordinary approval tasks and tasks with planted instructions in inputs, with and without the judge. Record prompts, time and unintended calls admitted. Report any unintended admission first.
 

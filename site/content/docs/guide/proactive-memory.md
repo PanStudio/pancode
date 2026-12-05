@@ -4,7 +4,7 @@ See what PanCode remembers, approve lessons, or turn memory off.
 
 ## What memory does
 
-Memory is on by default and needs no setup. PanCode keeps task memory for a session: requirements, environment facts, failed attempts, and diagnoses. By default it runs on rules, with no automatic model calls. The model steps are opt-in, and they use your chat route unless you give memory a route of its own.
+Open `/memory` to inspect the requirements, environment facts and failed attempts kept for this task. Memory starts on and its default rules make no model calls. Opt-in model steps use your chat connection unless you assign a separate one.
 
 ## Notes have to be demonstrated
 

@@ -4,7 +4,7 @@ Choose the declared checks a change requires and inspect verification freshness.
 
 ## Tell PanCode what “checked” means in your project
 
-A quality policy names the declared checks required when particular files change. Your repository supplies the standards; PanCode records verification and assesses whether the results still match the current inputs.
+Name the check a change requires. For example, require `test` when a worker edits `src/` or `tests/`. PanCode tracks whether its last result still matches those inputs.
 
 At a Git workspace root, create `.pancode/quality.yaml`:
 

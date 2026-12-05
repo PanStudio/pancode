@@ -1,6 +1,6 @@
 ## Words you meet first
 
-Each term below in a sentence or two, with the guide that explains it. The full guide then gives the precise definitions, mapped to the source types that own them.
+Look up a word from the terminal, then follow its guide to use it. The full reference links each definition to its source type.
 
 ## Sessions and models
 

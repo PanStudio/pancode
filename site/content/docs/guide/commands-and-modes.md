@@ -7,7 +7,6 @@ Navigate the terminal, choose models, and control a session.
 | Command | Use it to |
 | --- | --- |
 | `pancode` | Open the terminal in your project |
-| `pancode gui --open` | Open the local desktop alpha |
 | `pancode configure` | Connect a model with Guided setup |
 | `pancode doctor` | Check installation and connections |
 | `pancode upgrade` | Update PanCode |
@@ -15,14 +14,15 @@ Navigate the terminal, choose models, and control a session.
 | `pancode --resume` | Pick an earlier session to reopen; `--continue` opens the latest |
 | `pancode session history` | List saved sessions from the shell |
 | `pancode config get <path>` | Read one setting; `config set` and `config unset` change it |
+| `pancode gui --open` | Open the local desktop alpha |
 
 For a single task without the interactive interface:
 
 ```sh
-pancode run "Explain this project's test setup. Do not change files." --cwd /path/to/project
+pancode run --read-only --cwd /path/to/project "Explain this project's test setup."
 ```
 
-Add `--output-format json` for one machine-readable result, or `--output-format stream-json` for events as they happen. A request to avoid edits is task guidance. When execution must be constrained, add `--read-only` or limit tools with `--allow-tools <names>`.
+`--read-only` enforces the no-edit rule; a prompt alone does not. Add `--output-format json` for one result, `--output-format stream-json` for events, or `--allow-tools <names>` to limit the available tools.
 
 ## Everyday terminal commands
 

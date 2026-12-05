@@ -4,7 +4,7 @@ Install PanCode on a login node with an old glibc, a proxy, or no internet.
 
 ## Install without root
 
-The installer downloads one bundle that holds PanCode, the Node.js it runs on and every dependency, so you do not need `module load nodejs`, a system Node or a package registry. It never uses `sudo` and refuses to run under it.
+Run the installer as your login user, not with `sudo`. The bundle includes Node.js and its dependencies; there is no module to load or package registry to reach.
 
 ```sh
 curl -fsSL https://pancode.dev/install.sh | sh

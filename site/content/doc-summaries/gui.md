@@ -1,6 +1,6 @@
 ## Open the desktop app
 
-The desktop app is in alpha. It is a local web application: PanCode serves it from your own machine on `127.0.0.1`, and it opens in your browser. It shares the terminal's saved connections and settings and covers a subset of terminal workflows.
+Open the desktop alpha in your browser. PanCode serves it from `127.0.0.1` on your machine; it shares the terminal's saved connections and settings, but not every terminal workflow.
 
 ```sh
 pancode gui --open

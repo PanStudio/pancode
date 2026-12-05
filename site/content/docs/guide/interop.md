@@ -4,7 +4,7 @@ Use supported agent connections and editor integrations.
 
 ## Bring an installed coding agent
 
-PanCode can dispatch a focused task to a configured coding peer or open an interactive handoff pane. Install and authenticate that peer's own CLI first, then inspect what is available:
+Install and sign in to the coding agent's own CLI first. Then check whether PanCode can dispatch work to it or open its interactive interface:
 
 ```sh
 pancode interop inspect --json

@@ -1,9 +1,3 @@
-A finished PanCode run seals its settlement, result and assessment. Can someone else use that record to check a claim?
-
-::: note PanCode 0.9.0
-Run records have shipped. No reproducibility study yet. First experiment: proposed, not yet run.
-:::
-
 ## The question
 
 How far apart are repeated runs? Which facts explain the difference, which claims can a reader verify without rerunning, and can sealed records support a controlled study?
@@ -50,6 +44,8 @@ pancode telemetry verify run.tar.gz
 Nothing uploads. Read the dry run; `pancode telemetry import run.tar.gz` verifies and places the archive. For more content, enable `telemetry.mode: research`, choose `telemetry.research` flags and run `pancode telemetry consent --project <dir>`. The 256 MiB session cap leaves a gap on refusal.
 
 ## First experiment
+
+Proposed, not yet run.
 
 Fix a testable task, baseline commit, model, route and PanCode version. Run ten clean checkouts; set `--temperature 0` where supported and optionally repeat without it. Report median and range for calls, tokens, cost, duration and test results, with stop reasons.
 

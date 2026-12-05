@@ -1,9 +1,3 @@
-PanCode gives each worker a route, bounds and a testable obligation. The host grades the return, not just its summary.
-
-::: note PanCode 0.9.1
-Design read from source. First experiment: proposed, not yet run.
-:::
-
 ## The design
 
 - Dispatch names read and write roots, outputs and checks, not shell commands. Role, request, runtime and host narrow permissions in order and seal what was withheld.
@@ -47,6 +41,8 @@ pancode config set fleet.retry.maxRetries 0
 [Run a playbook](/tutorials/run-a-playbook-and-land-it.html) or [connect existing agents](/tutorials/coordinate-your-coding-agents.html).
 
 ## First experiment
+
+Proposed, not yet run.
 
 Run ten hidden-check tasks with one builder, one reviewed builder and judged competition. Include difficult tasks. Track passes, false success and tokens per pass. Vary reviewer lineage next.
 

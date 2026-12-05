@@ -2,15 +2,25 @@
 <html lang="en"><head><!-- site-head --></head><body>
 <a class="skip" href="#content">Skip to content</a><!-- site-header -->
 <main id="content" class="page research">
-  <div class="page-intro"><p class="eyebrow"><span class="chapter">PanCode /</span> Research</p><h1>The harness is<br><em>a systems problem.</em></h1><p class="lede">A model proposes. PanCode chooses the route, limits what can run, keeps context, schedules workers and checks what changed.</p></div>
-  <p class="caption research-status">Five subsystems ship in PanCode <!-- version -->. First experiments: proposed, not yet run.</p>
-  <!-- research-subsystems --><!-- research-questions -->
-  <blockquote class="research-note"><p>I build the system around the model because that is where trust is decided. I will publish what the experiments find, including null results.</p><footer>Anthony Kougkas, founder, PanStudio</footer></blockquote>
-  <section class="research-invite" aria-labelledby="research-invite-title"><div class="index-group"><h2 id="research-invite-title">Work with PanCode</h2><ul class="index-rows">
-    <li><a href="https://github.com/PanStudio/pancode/issues">Run an experiment</a><span class="index-desc">Post your method and results in GitHub Issues. These pages summarize findings without figures.</span></li>
-    <li><a href="https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md">Read or change the system</a><span class="index-desc">Subsystem pages link to mechanisms, defaults and settings.</span></li>
-    <li><a href="/tutorials/script-pancode-in-ci.html">Evaluate for a team</a><span class="index-desc">Get JSON, typed exit codes and run limits. <a href="/#cost">Read license and evaluation terms</a>.</span></li>
-    <li><a href="mailto:partners@pancode.dev">Work with PanStudio</a><span class="index-desc">Research collaboration, partnerships or sponsorship. For <a href="mailto:contact@pancode.dev">general contact</a> or <a href="mailto:license@pancode.dev">commercial licensing</a>, use the separate addresses. Ask product questions in <a href="https://github.com/PanStudio/pancode/issues">GitHub Issues</a>.</span></li>
+  <header class="page-intro">
+    <p class="eyebrow">Research / Design notes</p>
+    <h1>What happens<br><em>between model calls?</em></h1>
+    <p class="lede">A test passes. A worker edits the file again. Does that pass still count? Follow decisions like this through the harness, from the rule PanCode applies to the code that applies it.</p>
+    <div class="actions"><a class="btn" href="/research/accounting.html">Follow a check</a><a class="text-link" href="#questions">Explore open questions <span aria-hidden="true">↓</span></a></div>
+  </header>
+  <section aria-labelledby="systems-title">
+    <div class="section-heading"><p class="eyebrow">System design</p><h2 id="systems-title">Trace a decision.</h2></div>
+    <!-- research-subsystems -->
+  </section>
+  <section class="section compact" id="questions" aria-labelledby="questions-title">
+    <div class="section-heading"><p class="eyebrow">Open questions</p><h2 id="questions-title">Try the experiment.</h2><p>Each note separates what has been observed from the first experiment it proposes. Those proposals have not yet run.</p></div>
+    <!-- research-questions -->
+  </section>
+  <section class="research-invite" aria-labelledby="research-invite-title"><div class="index-group"><h2 id="research-invite-title">Contribute</h2><ul class="index-rows">
+    <li><a href="https://github.com/PanStudio/pancode/issues">Share a result</a><span class="index-desc">Post the method and outcome, including a result that showed no difference. Product questions also belong in Issues.</span></li>
+    <li><a href="https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md">Change the harness</a><span class="index-desc">Start with a design note's source map and the contributor guide.</span></li>
+    <li><a href="/tutorials/script-pancode-in-ci.html">Evaluate it for your team</a><span class="index-desc">Run a bounded job in CI. <a href="/#cost">See license and evaluation terms</a>.</span></li>
+    <li><a href="mailto:partners@pancode.dev">Work with PanStudio</a><span class="index-desc">Research collaboration, partnerships and sponsorship. For other matters, use <a href="mailto:contact@pancode.dev">general contact</a> or <a href="mailto:license@pancode.dev">commercial licensing</a>.</span></li>
   </ul></div></section>
   <p class="caption"><a href="https://akougkas.io/work/pancode/">More from the founder</a>.</p>
 </main>

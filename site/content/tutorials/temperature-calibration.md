@@ -1,4 +1,4 @@
-A small numerical task makes it easy to follow a change from code to a recorded check. This example converts temperatures between Celsius, Kelvin, and Fahrenheit, validates inputs, and tests physical boundaries without adding dependencies.
+Exactly zero kelvin is valid; negative kelvin is not. Use that boundary to find a bug in a temperature converter, fix the comparison and rerun its test without adding a dependency.
 
 ::: needs
 - PanCode installed, with a connected model that supports tool calling.

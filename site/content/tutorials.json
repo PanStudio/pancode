@@ -2,7 +2,7 @@
   {
     "slug": "first-session",
     "title": "Your first session with PanCode",
-    "description": "Connect a model, open a repository, and ask PanCode to explain how it builds and runs its tests.",
+    "description": "Open a repository in your terminal. Ask PanCode how its tests run, then follow one failing test from a first prompt to a checked fix.",
     "category": "Getting started",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -19,7 +19,7 @@
   {
     "slug": "desktop-and-terminal",
     "title": "Desktop or terminal: find your workspace",
-    "description": "See both interfaces, learn how to launch them, and choose where to start your next coding session.",
+    "description": "Open a project in the terminal or the local browser app. Find the shared model settings and the controls that belong to each interface.",
     "category": "Getting started",
     "time": "4 min",
     "author": "Anthony Kougkas",
@@ -35,7 +35,7 @@
   {
     "slug": "let-it-work-with-containment-and-rewind",
     "title": "Let PanCode work without watching every call",
-    "description": "Check the sandbox, undo a change with /rewind, tell the safety judge about your machine, and know when yolo is the right call.",
+    "description": "Check your machine's sandbox, give PanCode a bounded change and use /rewind to restore a file when you want the original back.",
     "category": "Safety and autonomy",
     "time": "7 min",
     "author": "Anthony Kougkas",
@@ -51,7 +51,7 @@
   {
     "slug": "run-a-playbook-and-land-it",
     "title": "Run a playbook from plan to commit",
-    "description": "Run the built-in sdlc playbook on one task, watch it work, and read the three commits it makes on your branch.",
+    "description": "Hand one task to the sdlc playbook. Follow it from planning through tests and review, then inspect the commits it leaves on your branch.",
     "category": "Workers and fleets",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -67,7 +67,7 @@
   {
     "slug": "run-it-unattended-within-limits",
     "title": "Run it unattended within limits",
-    "description": "Start a headless run with a cost ceiling and a timeout, ask read-only questions, schedule turns, and know what stops each one.",
+    "description": "Give a headless task a timeout and a spending ceiling. Read its stop reason when you return, or schedule another turn.",
     "category": "Safety and autonomy",
     "time": "6 min",
     "author": "Anthony Kougkas",
@@ -83,7 +83,7 @@
   {
     "slug": "script-pancode-in-ci",
     "title": "Script PanCode in CI",
-    "description": "Build a CI job on one JSON result, typed exit codes, run limits, a dry run, and an answer validated against your schema.",
+    "description": "Write a CI step that reads a JSON answer and fails when the project check fails. Preview the job before allowing it to call a model.",
     "category": "Checks and records",
     "time": "8 min",
     "author": "Anthony Kougkas",
@@ -100,7 +100,7 @@
   {
     "slug": "see-what-a-session-cost-and-what-a-run-did",
     "title": "See what a session cost and what a run did",
-    "description": "Read session cost and stop reasons from local journals, verify a sealed record, and prepare an archive that uploads nothing.",
+    "description": "Find the cost and stop reason for one run, verify its local record and preview an archive before you decide what to share.",
     "category": "Checks and records",
     "time": "4 min",
     "author": "Anthony Kougkas",
@@ -115,7 +115,7 @@
   {
     "slug": "temperature-calibration",
     "title": "A numerical change, checked with PanCode",
-    "description": "Follow a temperature-conversion example through a floating-point test failure, a correction, and recorded verification.",
+    "description": "Run a small temperature converter and check its behavior at absolute zero. Inspect the boundary fix and the repository test that covers it.",
     "category": "Scientific software",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -130,7 +130,7 @@
   {
     "slug": "choose-model-for-your-project",
     "title": "Choose a model for your project",
-    "description": "Connect a local server, a cloud API, or a supported subscription route, then choose models separately for conversation and delegated work.",
+    "description": "Bring a subscription, cloud API or local model server. Choose where the conversation goes and where a worker sends its own requests.",
     "category": "Models and agents",
     "time": "6 min",
     "author": "Anthony Kougkas",
@@ -146,7 +146,7 @@
   {
     "slug": "switch-models-with-presets",
     "title": "Switch models with presets",
-    "description": "Name a template that maps each role to a model, keep one for a subscription, your own servers or a mix, and switch between them with one command.",
+    "description": "Save model assignments under a name in settings.yaml. Switch chat and workers between a subscription, local servers or a mix.",
     "category": "Models and agents",
     "time": "6 min",
     "author": "Anthony Kougkas",
@@ -165,7 +165,7 @@
   {
     "slug": "coordinate-your-coding-agents",
     "title": "Coordinate the coding agents you already use",
-    "description": "Hand a bounded task to a coding agent you have installed, tell a managed run from an interactive handoff, and review what comes back before you combine it.",
+    "description": "Give an installed coding agent a piece of the task. Choose a managed run or an interactive handoff, then inspect the returned change.",
     "category": "Models and agents",
     "time": "6 min",
     "author": "Anthony Kougkas",
@@ -182,7 +182,7 @@
   {
     "slug": "keep-long-coding-tasks-on-track",
     "title": "Keep a long coding task on track",
-    "description": "See what fills the context, carry your decisions through a handoff, and resume the right branch of a long task.",
+    "description": "See what fills the model's context. Keep the decisions and checks the next session needs, then pick up the right branch of the task.",
     "category": "Context and memory",
     "time": "4 min",
     "author": "Anthony Kougkas",
@@ -197,7 +197,7 @@
   {
     "slug": "check-a-change-against-your-repository",
     "title": "Check a change against your repository",
-    "description": "Name the checks that matter, run them through verify, and see whether a passing result still matches the files you are reviewing.",
+    "description": "Tie a change to your repository's own checks. Run them and find out whether a passing result still applies to the patch in front of you.",
     "category": "Checks and records",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -214,7 +214,7 @@
   {
     "slug": "add-skills-and-plugins-deliberately",
     "title": "Add skills and plugins deliberately",
-    "description": "Preview a project skill or plugin, inspect its package pin, and load only what your task needs; installing is not a permission grant.",
+    "description": "Try a PanHub skill in one repository. Preview the install, inspect the pinned files and approve the resources you want to load.",
     "category": "Extend and share",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -230,7 +230,7 @@
   {
     "slug": "run-workers-on-another-machine",
     "title": "Run workers on another machine with hosts",
-    "description": "Register a laptop, desktop, cluster node or cloud machine as a host, check it for your project, then send one task there or make it the default.",
+    "description": "Keep the conversation on your laptop while a worker runs elsewhere. Register a host, check its project setup and send it one task.",
     "category": "Workers and fleets",
     "time": "8 min",
     "author": "Anthony Kougkas",
@@ -246,7 +246,7 @@
   {
     "slug": "write-an-extension-with-declared-capabilities",
     "title": "Write an extension with declared capabilities",
-    "description": "Scaffold, test, and install a small extension, and see exactly what approving its capabilities covers.",
+    "description": "Build a small extension in its own process. Test its declared capabilities before approving and installing it in PanCode.",
     "category": "Extend and share",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -262,7 +262,7 @@
   {
     "slug": "diffusion-models",
     "title": "Diffusion models in the terminal",
-    "description": "Connect Inception's Mercury models for chat and workers, and watch an answer refine as a whole instead of arriving token by token.",
+    "description": "Connect a Mercury diffusion model for chat or workers. See how PanCode displays revisions to the whole answer in the terminal.",
     "category": "Models and agents",
     "time": "3 min",
     "author": "Anthony Kougkas",
@@ -281,7 +281,7 @@
   {
     "slug": "panes-and-docks",
     "title": "Panes and docks: files and workers",
-    "description": "Show and hide a file browser and a live worker dashboard beside the terminal conversation with one key each.",
+    "description": "Open files and watch active workers without leaving the conversation. Show or hide each terminal dock while its process keeps running.",
     "category": "Extend and share",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -300,7 +300,7 @@
   {
     "slug": "information-flow-rules",
     "title": "Keep named files with the models you chose",
-    "description": "Declare which paths and tool results may reach which model targets, approve the policy, and see a request to any other destination refused.",
+    "description": "Decide which models may receive a source file or tool result. Review the project policy and see what happens to a request outside it.",
     "category": "Safety and autonomy",
     "time": "3 min",
     "author": "Anthony Kougkas",
@@ -319,7 +319,7 @@
   {
     "slug": "semantic-context-and-recordings",
     "title": "Search by meaning and record worker runs",
-    "description": "Index code, memory, and experiment folders with a local embedding model, and attach a redacted terminal recording to a worker's evidence.",
+    "description": "Find code and past runs with a local embedding model. Save a redacted terminal recording when you need to revisit a worker's session.",
     "category": "Context and memory",
     "time": "6 min",
     "author": "Anthony Kougkas",
@@ -338,7 +338,7 @@
   {
     "slug": "run-on-a-local-model",
     "title": "Run PanCode on a local model",
-    "description": "Connect a local server with no account or key, check what PanCode learned about it, and see what else to check if code must stay on your machine.",
+    "description": "Connect a tool-calling model on your own machine without an API key. Check its reported capabilities and the routes that handle your code.",
     "category": "Models and agents",
     "time": "4 min",
     "source": "run-on-a-local-model.md",
@@ -357,7 +357,7 @@
   {
     "slug": "pre-register-a-benchmark",
     "title": "Pre-register a benchmark before you measure",
-    "description": "Use the experiment-protocol skill to lock thresholds, tolerances, and verdict conditions into a contract you commit before any result exists.",
+    "description": "Set the tolerances and verdict rules before you run a benchmark. Use the experiment-protocol skill to turn them into a versioned contract.",
     "category": "Scientific software",
     "time": "5 min",
     "source": "pre-register-a-benchmark.md",
@@ -377,7 +377,7 @@
   {
     "slug": "keep-results-in-the-project-store",
     "title": "Keep results outside the tree with the project store",
-    "description": "Store a result with a note, check it for drift, read it from a script, and let a worker write into one granted tag.",
+    "description": "Save a result outside Git with a name your scripts and workers can use. Check whether the file has changed and grant a worker one output tag.",
     "category": "Scientific software",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -397,7 +397,7 @@
   {
     "slug": "set-up-a-lab-from-one-setup-file",
     "title": "Set up a lab from one setup file",
-    "description": "Write one YAML file that connects every lab member to your model gateway, check what it may carry, and test the route.",
+    "description": "Share the model and gateway settings your team needs in one YAML file. Each person reviews the destination and supplies their own credentials.",
     "category": "Models and agents",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -416,7 +416,7 @@
   {
     "slug": "share-a-folder-with-a-teammate-or-a-second-terminal",
     "title": "Share a folder with a teammate or a second terminal",
-    "description": "Run two sessions in one project, keep each person's state private, and commit project settings that can only make PanCode stricter.",
+    "description": "Use the same working directory from two sessions. See which files and settings are shared, and which credentials and approvals stay with the user.",
     "category": "Extend and share",
     "time": "4 min",
     "author": "Anthony Kougkas",
@@ -435,7 +435,7 @@
   {
     "slug": "run-a-research-campaign-and-a-blind-arena",
     "title": "Run a research campaign and a blind arena",
-    "description": "Keep a speed-up only when a measurement proves it and the answers still match, then compare model answers without knowing which model wrote them.",
+    "description": "Keep a measured improvement only when the correctness checks pass. Compare model answers in a separate blind vote before you reveal their names.",
     "category": "Scientific software",
     "time": "7 min",
     "author": "Anthony Kougkas",
@@ -454,7 +454,7 @@
   {
     "slug": "report-a-problem-without-leaking-your-machine",
     "title": "Report a problem without leaking your machine",
-    "description": "Draft a bug report, read the exact text with your paths, names and keys masked, choose how it leaves, and share a diagnostic bundle only if you want to.",
+    "description": "Draft a bug report on your machine. Inspect the redacted text and any diagnostic bundle before choosing how to share them.",
     "category": "Checks and records",
     "time": "5 min",
     "author": "Anthony Kougkas",
@@ -473,7 +473,7 @@
   {
     "slug": "ask-several-agents-at-once",
     "title": "Ask several agents at once",
-    "description": "Poll two to five agents on one question and read the vote, or give a council roster one task and let a judge write a single answer.",
+    "description": "Poll several agents for independent votes, or let a council discuss one question and ask a judge to combine the answers.",
     "category": "Workers and fleets",
     "time": "5 min",
     "author": "Anthony Kougkas",

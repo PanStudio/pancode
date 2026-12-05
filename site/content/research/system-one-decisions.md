@@ -1,9 +1,3 @@
-System One gives PanCode's agent `consult` for typed decisions, adds a screen beside the safety judge and can triage queued messages. The main model still does the work.
-
-::: note PanCode 0.9.0
-Opt-in; keys and tools may change. First experiment: proposed, not yet run.
-:::
-
 ## The question
 
 Does a decision model improve the route through a task? Which questions fit, and could a model trained on agent decisions answer them better?
@@ -54,6 +48,8 @@ Hosted engines receive file digests and heads, snippets of results, web and MCP 
 :::
 
 ## First experiment
+
+Proposed, not yet run.
 
 Label twelve queries on a known repository, half about purpose and half about behavior. Keep the candidate set within 256 and each match list within 32. Prompt `consult` directly so adoption does not confound the filter:
 

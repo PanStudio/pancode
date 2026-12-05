@@ -1,9 +1,3 @@
-PanCode keeps a working set, recalls removed tool output exactly and summarizes only if needed. The provider may charge more to rewrite a prefix than to keep it cached.
-
-::: note PanCode 0.9.1
-Design read from source. First experiment: proposed, not yet run.
-:::
-
 ## The design
 
 - Evict stale output, superseded reads, resolved failures and used listings first. Age is last; recent turns, unresolved failures and refusals stay.
@@ -46,6 +40,8 @@ pancode telemetry tokens --session <id> --by-source --json
 [Keep a long task on track](/tutorials/keep-long-coding-tasks-on-track.html).
 
 ## First experiment
+
+Proposed, not yet run.
 
 Repeat one task long enough to trigger several reductions (at least forty turns), three times per arm on one model: structural, age-only and no working set. Record fresh input, cache rewrites, summaries and check results. Pricing itself still needs an on/off switch.
 

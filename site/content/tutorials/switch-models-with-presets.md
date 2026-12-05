@@ -1,8 +1,4 @@
-A preset is a named template that says which model each part of PanCode uses: the conversation, the workers, memory, compaction, the safety judge and the rest. Keep one preset for each way you work, such as a subscription, your own servers, or a mix of both, and switch between them with one command.
-
-::: note Version scope
-Written for PanCode 0.9.8. A preset chooses models; it does not test them. Whether a model handles a role well is yours to check on your own work.
-:::
+Name a set of model assignments in `settings.yaml`. You can keep one preset for a subscription and another for your own servers, then select the set instead of changing each role separately.
 
 ::: needs
 - PanCode installed, with the connections you want to use already set up. `pancode connections` lists their ids.

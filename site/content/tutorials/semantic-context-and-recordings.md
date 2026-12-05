@@ -1,4 +1,4 @@
-PanCode can keep a local index of your project that you search by meaning instead of exact words. It covers code maps, wiki pages, approved memory, evidence bundles, recorded worker output, and folders of experiment data you register. PanCode can also record what a dispatched worker displayed, as a redacted terminal cast in that run's evidence. Both start off.
+Use local embeddings to find a run by what it did, even when you do not know its exact words. Worker recordings are a separate option: they save a redacted terminal cast alongside the run. Both features start off.
 
 ::: note Beta, described for 0.9.0
 Semantic context and worker recording are off by default. Commands, supported formats, and the index layout may change between releases. Ordinary startup scans and embeds nothing until you configure the feature.

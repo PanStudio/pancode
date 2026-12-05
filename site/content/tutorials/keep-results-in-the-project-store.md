@@ -1,8 +1,4 @@
-Results, datasets and checkpoints do not belong in Git, but scattering them across scratch folders loses track of where each came from. The project store keeps them outside the working tree, in named tags, with a record of what produced each file and whether it has changed since. You, the agent and its workers all see the same store.
-
-::: note Version scope
-This tutorial describes the store's local backend. The output below is from the `pancode store` command run on Linux, where the store has been exercised.
-:::
+Give a result a name such as `results:summary.parquet`. You and your workers can use that reference across linked worktrees without committing the data. The store also records where the file came from.
 
 ::: needs
 - PanCode installed, and a project in a Git repository.
@@ -10,6 +6,8 @@ This tutorial describes the store's local backend. The output below is from the 
 :::
 
 ## Put a result in the store
+
+The commands here use the local store on Linux.
 
 From the project folder:
 

@@ -1,8 +1,4 @@
-You changed some code and it feels faster, or one model's answer looks better than another's. PanCode has two commands that replace that impression with a record. `pancode research` keeps a change only when a measurement shows a real gain and every correctness check still passes. `pancode arena` shows you answers from several models without their names, and records your vote.
-
-::: note Version scope
-The output below comes from one recorded session on a small Python project. The campaign's agent ran on Claude Haiku 5.5 through the `anthropic-max` route, and the arena put Claude Haiku 5.5 against GPT-6 Luna on the `openai-codex` route. One match is enough to learn both commands. It is not enough to rank models, and the arena section shows why. The cover image comes from a later match on PanCode 0.9.0-dev: an A/A match with both contenders on GPT-6 Luna through GitHub Copilot, each asked to make the Kelvin conversion in a small JavaScript project clearer.
-:::
+For a speed-up, choose a metric and the correctness checks that must still pass. Use `pancode research` to test candidates. To compare model answers instead, use `pancode arena` and vote before revealing the authors.
 
 ::: needs
 - PanCode installed, with a connected model.
@@ -96,7 +92,7 @@ pancode arena run --suite speed --check correct \
   -- "Make summary() in stats.py faster without changing any answer. Keep the change minimal."
 ```
 
-A contender is `<connection>/<model>`. Each one runs as a normal `pancode run` in its own worktree from `HEAD`, and `--check` runs the named check on each result. Naming the same model twice instead makes an A/A match, which shows how much two runs of one model differ before you read anything into a difference between two models.
+Each `<connection>/<model>` gets its own worktree from `HEAD`. PanCode runs the named check on each return. Name the same model twice for an A/A match: that shows how two runs of one model can differ. The terminal image in Guide details shows such a match, not this Python comparison.
 
 To name your own contenders, `pancode connections` lists each connection id with its model, a local server's connection included.
 

@@ -1,8 +1,4 @@
-A playbook is a sequence of workers and code steps that the fleet runs for you. The built-in `sdlc` playbook plans, builds, tests with a bounded fix loop, reviews with a bounded revise loop, and documents, with three commits along the way. This guide runs it on one task and reads what it committed on your branch.
-
-::: note Version scope
-Run time and cost depend on your repository and the model you connect, so start with a small task.
-:::
+Give the built-in `sdlc` playbook one task. Workers plan, build, test, review and document the change. Testing and review can send it back for a bounded revision; you read the three commits on your branch.
 
 ::: needs
 - PanCode installed, with a connected model that supports tool calling.

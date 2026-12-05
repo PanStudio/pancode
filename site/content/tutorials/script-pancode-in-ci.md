@@ -1,4 +1,4 @@
-A CI job needs three things from a coding agent: a result it can parse, an exit code it can branch on, and limits it can rely on. `pancode run` gives a script all three. This guide builds one job step by step, then puts it in a GitHub Actions workflow.
+Have `pancode run` write JSON to stdout, then let CI branch on its exit code. Give the job a timeout and a check to run after the edit.
 
 ::: note Version scope
 The output contract is schema version 2, and `pancode schema run-result` prints its JSON Schema for the version you have installed.

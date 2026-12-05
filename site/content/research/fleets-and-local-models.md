@@ -1,9 +1,3 @@
-Use one agent, compete with isolated candidates, or ask a council. Which arrangement earns its cost?
-
-::: note PanCode 0.9.0
-Fleet controls have shipped; no comparison yet. First experiment: proposed, not yet run.
-:::
-
 ## The question
 
 When do compete and council beat one agent on acceptance, time and cost? Which tasks can a workstation model finish? Does mixing strong planners and small workers help, and do diffusion models hold up on long work?
@@ -30,6 +24,8 @@ pancode doctor
 `--connection` and `--model` override one run. Name rosters in settings, then try `/council --synthesis judge <task>` or `/poll --models workstation,lab --options yes|no --rationale 4 Is this patch safe to merge?`.
 
 ## First experiment
+
+Proposed, not yet run.
 
 Commit one seeded bug in a repository with tests. On one local model and version, run five clean trials each for a single agent and two competing candidates. Grade unchanged tests; report tokens, elapsed time, hardware and small sample. No GPU, keys or extra host are required if your local model supports tools.
 

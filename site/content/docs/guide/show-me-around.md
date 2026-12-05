@@ -4,7 +4,7 @@ Ask PanCode to walk you through itself, one stop at a time.
 
 ## Ask in your own words
 
-Type this in any session, in the terminal or the desktop app:
+For a tour of the installation in front of you, ask PanCode in a terminal or desktop session:
 
 ```text
 Show me around PanCode

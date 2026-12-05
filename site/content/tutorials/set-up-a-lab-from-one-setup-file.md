@@ -1,8 +1,4 @@
-A lab or site that runs its own model gateway can connect every member's PanCode with one small YAML file. You publish it once; each member imports it, sees where their prompts will go, and confirms. The file can name models and where to find a key, but it can never carry a key or change what PanCode is allowed to do.
-
-::: note Version scope
-The output below is from `pancode configure --import` run against a fresh PanCode home.
-:::
+Share one YAML file with the gateway address and model names. Each person reviews where their prompts will go before importing it. The file can name a credential source; it cannot contain a key or grant permissions.
 
 ::: needs
 - An OpenAI-compatible model gateway your members can reach, here `https://llm.lab.example.org/v1`.

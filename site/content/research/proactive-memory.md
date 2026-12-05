@@ -1,16 +1,10 @@
-PanCode keeps bounded knowledge, attempts and diagnoses for a task, separate from approved lessons that survive sessions. Do those lessons stop repeated mistakes?
-
-::: note PanCode 0.9.0
-Memory ships on by default. Effects unmeasured. First experiment: proposed, not yet run.
-:::
-
 ## The question
 
 Does a relevant lesson prevent a failure, at what cost, and when should it arrive? How often does the automatic approval gate accept a bad lesson?
 
 ## What is known so far
 
-The [memory guide](/docs/guide/proactive-memory.html) maps PanCode's adaptation of Wu et al. (2026). The rules tier makes no model calls. In 0.9.0 the default model tier used the memory route or chat. Eligible approved records can reach a prompt; a person can approve any record. A background model never writes into the system prompt. Memory does not train the model.
+Memory defaults on. Task notes stay with the session; approved lessons can reach future prompts. The rules tier makes no model calls. In 0.9.0 the model tier used the memory route or chat. A person can approve any record; a background model never writes into the system prompt. This is [memory](/docs/guide/proactive-memory.html), not model training.
 
 A repository lesson can auto-approve after two distinct non-author sessions demonstrate it, without contradiction or regression. It needs a command that could fail. A file quote, a trivial command or evidence shared with an approved or rejected lesson requires manual review.
 
@@ -33,6 +27,8 @@ pancode telemetry consent --project <dir>
 ```
 
 ## First experiment
+
+Proposed, not yet run.
 
 Seed a repository where the obvious test fails and a documented command works. Commit the baseline. Teach it once, approve the proposed lesson if any, and report if none appears.
 

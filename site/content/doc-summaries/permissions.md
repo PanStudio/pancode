@@ -1,6 +1,6 @@
 ## Ask for a bounded change
 
-PanCode can read and search files, make edits, run shell commands, and execute declared project checks. Give it a concrete scope and an outcome you can review:
+Name the files or behavior to change, what must stay the same and the project check that should pass:
 
 > Fix the parser's handling of empty input. Keep the public API unchanged, add the relevant regression test, and run the project's test check. Show the diff and result.
 

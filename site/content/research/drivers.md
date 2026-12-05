@@ -1,9 +1,3 @@
-PanCode's drivers keep stable instructions and tool schemas reusable across requests. They express that cache boundary in each provider's request format.
-
-::: note PanCode 0.9.1
-Design read from source. First experiment: proposed, not yet run.
-:::
-
 ## The design
 
 - The compiler orders sections by stability and hashes the installation-wide prefix. Anthropic uses a cache breakpoint, Codex an input item, and Responses a breakpoint part.
@@ -45,6 +39,8 @@ pancode connections --probe
 Inspect cached, fresh and output tokens by source. Repeat with keepalive off. The probe lists reported capabilities. [Choose a model](/tutorials/choose-model-for-your-project.html).
 
 ## First experiment
+
+Proposed, not yet run.
 
 Run the same long task with keepalive on and off, three times per model lineage. Fix the repository and thinking level. Compare fresh and cached input after slow tools and record cache-break causes. Only prewarm and keepalive have controls for a baseline today.
 

@@ -1,6 +1,6 @@
 ## Find a useful skill
 
-PanHub holds installable packs, each of one kind: **skill, plugin, or extension**. Open `/hub` or press **Alt+L**. Switch categories with left/right, search with `/`, and open a pack with Enter.
+Open `/hub` or press **Alt+L**. Choose a category with the arrow keys, search with `/` and inspect a pack with Enter. Packs come as skills, plugins or extensions.
 
 `pancode hub update --all` updates eligible copies, `pancode hub package <directory>` turns a skill directory into a pack, and `pancode hub validate` checks what you author.
 

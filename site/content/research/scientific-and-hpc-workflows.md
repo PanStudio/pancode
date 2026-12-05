@@ -1,9 +1,3 @@
-PanCode can fix numerical checks before an edit. Can those checks catch plausible but wrong results?
-
-::: note PanCode 0.9.0
-Skills and integrations have shipped. No study yet. First experiment: proposed, not yet run.
-:::
-
 ## The question
 
 When would a scientist accept a change? Can staged modernization pass independent checks at acceptable cost, and can an agent use a shared scheduler without wasting allocations?
@@ -32,6 +26,8 @@ pancode store verify results
 Run `/skill experiment-protocol` to pin tolerances before comparing against reference output. Store verification exits `1` for changed or missing files.
 
 ## First experiment
+
+Proposed, not yet run.
 
 Take a kernel with trusted published output. Pre-register tolerances and commit them. Ask for a port or refactor; record the verdict, cost and test edits. Separately inject a subtle numerical error and record what catches it. The comparison needs no cluster; choose checks with a domain expert.
 
