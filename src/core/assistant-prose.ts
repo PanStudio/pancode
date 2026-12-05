@@ -12,6 +12,70 @@ const EMOJI = /\p{Emoji_Presentation}|\p{Extended_Pictographic}|[0-9#*]\uFE0F?\u
 // test runner prints also belong to the Unicode emoji inventory. Preserve their
 // ordinary text presentation: dropping one left `all ✔)` reading `all )`.
 const TEXT_SYMBOL = /^[©®™\u2190-\u21FF\u2714\u2716]\uFE0E?$/u;
+const UNICODE_WHITESPACE = /^\s+$/u;
+
+function isAsciiText(value: string): boolean {
+	for (let index = 0; index < value.length; index += 1) {
+		if (value.charCodeAt(index) >= 0x80) return false;
+	}
+	return true;
+}
+
+function isAsciiWhitespaceCode(code: number): boolean {
+	return code === 32 || (code >= 9 && code <= 13);
+}
+
+function isWhitespaceGrapheme(grapheme: string): boolean {
+	if (grapheme.length === 1) {
+		const code = grapheme.charCodeAt(0);
+		return code < 0x80 ? isAsciiWhitespaceCode(code) : UNICODE_WHITESPACE.test(grapheme);
+	}
+	if (grapheme === "\r\n") return true;
+	return UNICODE_WHITESPACE.test(grapheme);
+}
+
+function isJsonArrayStartCode(code: number): boolean {
+	return (
+		code === 34 || // "
+		code === 123 || // {
+		code === 91 || // [
+		code === 93 || // ]
+		code === 45 || // -
+		code === 116 || // t
+		code === 102 || // f
+		code === 110 || // n
+		(code >= 48 && code <= 57) // 0-9
+	);
+}
+
+/** Suffix state machine for `http://` and `https://` without per-character string allocation. */
+function advanceUrlState(state: number, code: number): number {
+	switch (state) {
+		case 1:
+			if (code === 116) return 2; // ht
+			break;
+		case 2:
+			if (code === 116) return 3; // htt
+			break;
+		case 3:
+			if (code === 112) return 4; // http
+			break;
+		case 4:
+			if (code === 115) return 5; // https
+			if (code === 58) return 6; // http:
+			break;
+		case 5:
+			if (code === 58) return 6; // https:
+			break;
+		case 6:
+			if (code === 47) return 7; // http:/ or https:/
+			break;
+		case 7:
+			if (code === 47) return 8; // matched http:// or https://
+			break;
+	}
+	return code === 104 ? 1 : 0; // 'h'
+}
 
 interface AssistantProseFilter {
 	push(chunk: string): string;
@@ -38,7 +102,7 @@ export function createAssistantProseFilter(): AssistantProseFilter {
 	let previous = "";
 	let previousOutput = "";
 	let omitSpace = false;
-	let word = "";
+	let urlState = 0;
 	let url = false;
 
 	const finishRun = () => {
@@ -55,49 +119,56 @@ export function createAssistantProseFilter(): AssistantProseFilter {
 		run = undefined;
 	};
 	const project = (grapheme: string): string => {
+		const singleAscii = grapheme.length === 1 && grapheme.charCodeAt(0) < 0x80;
+		const code = singleAscii ? grapheme.charCodeAt(0) : -1;
+		const whitespace = singleAscii ? isAsciiWhitespaceCode(code) : isWhitespaceGrapheme(grapheme);
 		if (run?.mark !== grapheme) finishRun();
-		if (firstContent && !/^\s+$/u.test(grapheme)) {
+		if (firstContent && !whitespace) {
 			// JSON contracts are data. Their prose fields can be projected by a
 			// presentation consumer without modifying the sealed payload.
-			structured = grapheme === "{";
-			arrayCandidate = grapheme === "[";
+			structured = code === 123; // {
+			arrayCandidate = code === 91; // [
 			firstContent = false;
-		} else if (arrayCandidate && !/^\s+$/u.test(grapheme)) {
-			structured = /^(?:["{[\]\d-]|[tfn])$/u.test(grapheme);
+		} else if (arrayCandidate && !whitespace) {
+			structured = singleAscii && isJsonArrayStartCode(code);
 			arrayCandidate = false;
 		}
 		const atStart = leading && indent <= 3;
-		if (grapheme === "\n" || grapheme === "\r\n") {
+		if (code === 10 || grapheme === "\r\n") {
 			leading = true;
 			indent = 0;
 			quoted = false;
 			indentedCode = false;
 			omitSpace = false;
-		} else if (leading && (grapheme === " " || grapheme === "\t")) {
-			indent += grapheme === "\t" ? 4 : 1;
+		} else if (leading && (code === 32 || code === 9)) {
+			indent += code === 9 ? 4 : 1;
 			indentedCode = indent >= 4;
 		} else {
-			if (atStart && grapheme === ">") quoted = true;
+			if (atStart && code === 62) quoted = true; // >
 			leading = false;
 		}
-		if (!escaped && (grapheme === "`" || grapheme === "~")) {
+		if (!escaped && (code === 96 || code === 126)) {
+			// ` or ~
 			if (run) run.count += 1;
 			else run = { mark: grapheme, count: 1, atStart };
 		}
-		if (!escaped && previous === "]" && grapheme === "(") linkDepth = 1;
+		if (!escaped && previous === "]" && code === 40) linkDepth = 1;
 		else if (linkDepth > 0 && !escaped) {
-			if (grapheme === "(") linkDepth += 1;
-			if (grapheme === ")") linkDepth -= 1;
+			if (code === 40) linkDepth += 1;
+			else if (code === 41) linkDepth -= 1;
 		}
-		if (/^\s+$/u.test(grapheme)) {
-			word = "";
+		if (whitespace) {
+			urlState = 0;
 			url = false;
 			angleLiteral = false;
-		} else {
-			word = (word + grapheme).slice(-8);
-			if (word.endsWith("https://") || word.endsWith("http://")) url = true;
+		} else if (!url) {
+			urlState = singleAscii ? advanceUrlState(urlState, code) : 0;
+			if (urlState === 8) {
+				url = true;
+				urlState = 0;
+			}
 		}
-		if (!escaped && grapheme === "<") angleLiteral = true;
+		if (!escaped && code === 60) angleLiteral = true; // <
 		const literal =
 			structured ||
 			fence !== undefined ||
@@ -107,17 +178,19 @@ export function createAssistantProseFilter(): AssistantProseFilter {
 			linkDepth > 0 ||
 			angleLiteral ||
 			url;
-		const isEmoji = !literal && EMOJI.test(grapheme) && !TEXT_SYMBOL.test(grapheme);
+		// A lone ASCII code unit or CRLF cannot match EMOJI (keycaps require combining U+20E3).
+		const isEmoji =
+			!literal && !singleAscii && grapheme !== "\r\n" && EMOJI.test(grapheme) && !TEXT_SYMBOL.test(grapheme);
 		let output = grapheme;
 		if (isEmoji) {
 			output = "";
-			omitSpace = previousOutput === "" || /^[ \t]$/u.test(previousOutput);
-		} else if (omitSpace && grapheme === " ") {
+			omitSpace = previousOutput === "" || previousOutput === " " || previousOutput === "\t";
+		} else if (omitSpace && code === 32) {
 			output = "";
 			omitSpace = false;
-		} else if (!/^\s+$/u.test(grapheme)) omitSpace = false;
-		if (grapheme === ">") angleLiteral = false;
-		escaped = grapheme === "\\" && !escaped;
+		} else if (!whitespace) omitSpace = false;
+		if (code === 62) angleLiteral = false; // >
+		escaped = code === 92 && !escaped; // \
 		previous = grapheme;
 		if (output) previousOutput = output;
 		return output;
@@ -126,22 +199,43 @@ export function createAssistantProseFilter(): AssistantProseFilter {
 		push(chunk) {
 			if (!chunk) return "";
 			const source = pending + chunk;
-			let output = "";
 			pending = "";
 			// ASCII has only the CRLF grapheme pair; avoid ICU and its per-character objects (#428).
-			if (!/\P{ASCII}/u.test(source)) {
+			if (isAsciiText(source)) {
+				let output = "";
+				let runStart = 0;
+				let dropped = false;
 				for (let index = 0; index < source.length; index += 1) {
-					const end = source[index] === "\r" && source[index + 1] === "\n" ? index + 2 : index + 1;
+					const end = source.charCodeAt(index) === 13 && source.charCodeAt(index + 1) === 10 ? index + 2 : index + 1;
 					const segment = source.slice(index, end);
-					if (end === source.length) pending = segment;
-					else output += project(segment);
+					if (end === source.length) {
+						if (dropped) {
+							if (index > runStart) output += source.slice(runStart, index);
+						} else {
+							output = source.slice(0, index);
+						}
+						pending = segment;
+						break;
+					}
+					const projected = project(segment);
+					if (projected !== segment) {
+						if (!dropped) {
+							output = source.slice(0, index);
+							dropped = true;
+						} else if (index > runStart) {
+							output += source.slice(runStart, index);
+						}
+						output += projected;
+						runStart = end;
+					}
 					index = end - 1;
 				}
-			} else {
-				for (const { segment } of GRAPHEMES.segment(source)) {
-					if (pending) output += project(pending);
-					pending = segment;
-				}
+				return output;
+			}
+			let output = "";
+			for (const { segment } of GRAPHEMES.segment(source)) {
+				if (pending) output += project(pending);
+				pending = segment;
 			}
 			return output;
 		},
@@ -171,7 +265,7 @@ export function createAssistantProseFilter(): AssistantProseFilter {
 				previous,
 				previousOutput,
 				omitSpace,
-				word,
+				urlState,
 				url,
 			};
 			const result = project(pending);
@@ -192,7 +286,7 @@ export function createAssistantProseFilter(): AssistantProseFilter {
 				previous,
 				previousOutput,
 				omitSpace,
-				word,
+				urlState,
 				url,
 			} = saved);
 			return result;
