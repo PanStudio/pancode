@@ -18,8 +18,9 @@ A host is a machine PanCode can run workers on.
 
   setup <id> [--host <SSH alias or address> and add flags] [--yes]
   setup --all [--yes]                   add the host when --host is given, install this exact build
-                                        when the host lacks it (preview without --yes), and record
-                                        the check; rerun after every rebuild
+                                        when the host lacks it, create the project checkout or
+                                        fast-forward it when it is behind (preview without --yes),
+                                        and record the check; rerun after every rebuild or land
   add <id> --host <SSH alias or address> [--user <name>] [--port <number>]
       [--identity-file <path>] [--entry <worker command>] [--version-command <command>]
       [--labels <comma-separated labels>] [--max-workers <number>] [--test] [--record]

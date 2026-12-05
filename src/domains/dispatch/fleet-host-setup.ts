@@ -4,8 +4,11 @@ import { resolve } from "node:path";
 import type { FleetHostSettings } from "../../core/defaults.js";
 import {
 	describeFleetHostCheckout,
+	describeFleetHostSync,
 	executeFleetHostCheckout,
+	executeFleetHostSync,
 	prepareFleetHostCheckout,
+	prepareFleetHostSync,
 } from "./fleet-host-checkout.js";
 import { describeFleetHostInstall, executeFleetHostInstall, prepareFleetHostInstall } from "./fleet-host-install.js";
 import { fleetHost, removeFleetHost, sameMachineConflict, sameMachineHolder, testFleetHost } from "./fleet-hosts.js";
@@ -45,7 +48,7 @@ function destination(host: FleetHostSettings): string {
 
 /**
  * Probe, install when the host lacks this exact build, create the project's checkout when the host has none at this
- * path, then record the preflight that admits it. Rerunning after every rebuild is the intended use, so a host that
+ * path or fast-forward it when it is behind, then record the preflight that admits it. Rerunning after every rebuild is the intended use, so a host that
  * already runs this build is only re-recorded.
  */
 export async function setupFleetHost(id: string, options: FleetHostSetupOptions): Promise<FleetHostSetupResult> {
@@ -97,20 +100,27 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 	if (needsInstall || !probe.checks.pathParity) write(`  ${probe.detail ?? "the host does not run this build"}`);
 	const install = needsInstall ? await prepareFleetHostInstall(id) : null;
 	let checkout: Awaited<ReturnType<typeof prepareFleetHostCheckout>> | null = null;
+	let sync: Awaited<ReturnType<typeof prepareFleetHostSync>> = null;
 	try {
 		if (install !== null) write(indent(describeFleetHostInstall(install)));
 		// The probe found no project at this path, so the first add can bring it instead of a hand clone on every host.
 		if (!probe.checks.pathParity) {
 			checkout = await prepareFleetHostCheckout(host, projectRoot);
 			write(indent("refusal" in checkout ? checkout.refusal : describeFleetHostCheckout(checkout)));
+		} else {
+			// A change that landed here leaves every host behind, and only this checkout can bring it the new commits.
+			sync = await prepareFleetHostSync(host, projectRoot);
+			if (sync !== null) write(indent("refusal" in sync ? sync.refusal : describeFleetHostSync(sync)));
 		}
 		const plannedCheckout = checkout !== null && !("refusal" in checkout) ? checkout : null;
-		if (install === null && plannedCheckout === null) {
+		const plannedSync = sync !== null && !("refusal" in sync) ? sync : null;
+		if (install === null && plannedCheckout === null && plannedSync === null) {
 			// Nothing to change on the host; the recorded check below says what still stands in the way.
 		} else if (!options.yes) {
 			const steps = [
 				...(install !== null ? ["install"] : []),
 				...(plannedCheckout !== null ? ["create the checkout"] : []),
+				...(plannedSync !== null ? ["fast-forward the checkout"] : []),
 			];
 			write(`  Run 'pancode fleet hosts setup ${id} --yes' to ${steps.join(" and ")}, then record.`);
 			return { outcome: "previewed", record: probe, recorded: false };
@@ -129,9 +139,20 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 				write(`  ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
+		if (plannedSync !== null) {
+			try {
+				await executeFleetHostSync(plannedSync);
+				write(
+					`  Fast-forwarded ${plannedSync.root} from ${plannedSync.from.slice(0, 8)} to ${plannedSync.to.slice(0, 8)}.`,
+				);
+			} catch (error) {
+				write(`  ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
 	} finally {
 		install?.cleanup();
 		if (checkout !== null && !("refusal" in checkout)) checkout.cleanup();
+		if (sync !== null && !("refusal" in sync)) sync.cleanup();
 	}
 	const record = await testFleetHost(id, projectRoot, { record: true, ...ssh });
 	return { outcome: record.ok ? "ready" : "needs-attention", record, recorded: true };

@@ -287,7 +287,7 @@ preflight that admits it:
 ```sh
 pancode fleet hosts setup host-a --host host-a      # add, probe, preview any install or checkout
 pancode fleet hosts setup host-a --yes              # install and create the checkout if needed, then record
-pancode fleet hosts setup --all --yes               # every registered host, after a rebuild
+pancode fleet hosts setup --all --yes               # every registered host, after a rebuild or a land
 ```
 
 Setup accepts the `add` flags below when it adds a host. Without `--yes` it
@@ -305,6 +305,14 @@ host needs no access to the project's remote, clones it at the same path and
 sets the clone's `origin` to the local `origin` URL. Uncommitted local changes
 are not sent. Setup never overwrites or deletes: a path that already exists on
 the host is left untouched, and the recorded check says what it holds.
+
+A change that lands here leaves every host's checkout behind, and its new
+commits exist only on this machine and the host that made them. When a host
+checkout is clean, on the same branch and at a commit this HEAD contains,
+setup previews a fast-forward from its commit to this one, and with `--yes`
+streams the missing commits as a Git bundle over SSH and runs
+`git merge --ff-only` there. A dirty, diverged or other-branch checkout is
+refused with the reason; setup never merges, rebases or discards on a host.
 
 To register a host without probing it:
 
@@ -455,8 +463,8 @@ verification distinguishes:
 `fleet hosts setup` creates a missing checkout ([Host setup](#host-setup)).
 There is no path mapping or dataset staging. A shared
 mount with different paths is unsupported. After applying a returned change
-locally, deliberately update the host's original checkout to the next clean
-baseline before dispatching against it again.
+locally, run `pancode fleet hosts setup --all --yes` to fast-forward each
+clean host checkout before dispatching against it again.
 
 Read-only dispatch does not write a fresh shared-storage challenge. If matching
 clean Git trees cannot be verified without one, launch is refused. Remote Git
@@ -1319,8 +1327,9 @@ There is no automatic remote branch recovery or deletion after a crash.
 
 The initial source checkouts must match at a clean baseline. This return path
 transfers commits from an admitted task; it does not synchronize arbitrary
-repositories. After a successful local merge, update the host's original
-checkout deliberately before the next dispatch that needs the new baseline.
+repositories. After a successful local merge, `pancode fleet hosts setup --all
+--yes` fast-forwards each clean host checkout to the new baseline before the
+next dispatch.
 
 ### Typed intent and host-run verification
 

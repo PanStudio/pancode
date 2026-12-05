@@ -102,10 +102,15 @@ export async function verifyFleetProject(
 					const localShort = head.slice(0, 8);
 					const localNote =
 						status?.exitCode === 0 && status.stdout.trim() !== "" ? "; local tree also has uncommitted changes" : "";
+					// Only a host behind this checkout can be fast-forwarded; one with commits of its own is the operator's to reconcile.
+					const behind = (await localGit(["merge-base", "--is-ancestor", remoteHead, head])).exitCode === 0;
+					const fix = behind
+						? "; 'pancode fleet hosts setup --all --yes' fast-forwards it"
+						: "; it has commits this checkout lacks, so reconcile it on the host";
 					return {
 						kind: "unverified",
 						head,
-						reason: `project files are not verified: the checkout on host '${host.id}' is clean at ${remoteHead.slice(0, 8)}, local is at ${localShort}; the host checkout must be at ${localShort} with a clean tree${localNote}`,
+						reason: `project files are not verified: the checkout on host '${host.id}' is clean at ${remoteHead.slice(0, 8)}, local is at ${localShort}; the host checkout must be at ${localShort} with a clean tree${localNote}${fix}`,
 					};
 				}
 			}
