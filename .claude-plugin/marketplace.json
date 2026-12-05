@@ -2,7 +2,7 @@
 	"name": "pancode",
 	"owner": {
 		"name": "PanCode",
-		"url": "https://pancode.dev"
+		"url": "https://pancode.dev/"
 	},
 	"description": "The PanCode hub: curated skills for planning, research, git and scientific software work, plus domain plugins.",
 	"plugins": [
