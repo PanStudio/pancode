@@ -23,7 +23,9 @@ decision actually used for the attempt.
 ## Imports and dependency direction
 
 PanCode's public cross-domain surface goes through the owning domain's `index.ts` barrel. The [boundary checker](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/check-boundaries.ts), run by
-`pnpm run lint`, forbids cross-domain `extension.ts` imports, including types.
-It permits other subpath imports in most domains; the pure `turn-control` domain
-may reach another domain only through its `index.ts`. The checker's permission
-for a subpath does not make another domain's lifecycle extension a public API.
+`pnpm run lint`, forbids cross-domain `extension.ts` imports, including types,
+requires `src/lib/turn-control/**` to reach other domains only through
+`index.ts`, and forbids cross-domain value imports of subpaths other than
+`index.ts` (and lifecycle-domain value imports outside manifest `dependsOn`),
+with preexisting edges held to shrink-only counts in `LAYER_EXEMPTIONS`
+(`tests/boundaries/layer-exemptions.ts`).
