@@ -21,16 +21,16 @@ A version with no suffix (`0.9.0`) is stable: npm `latest` and `beta`, a GitHub 
 
 ## The pipeline
 
-`.github/workflows/ci.yml` is the only pipeline. It runs on every push to a version branch, on every pull request, and when dispatched. A push, a pull request or a dispatch without `release` runs the build and test jobs:
+`.github/workflows/ci.yml` is the only pipeline. It runs on every push to a version branch, on every pull request, and when dispatched. A pull request runs `check`, `build-npm`, `ci (22)` and `ci (24)`. A version-branch push, or a dispatch without `release`, also runs `test`, `build` and the `install` jobs:
 
 | Job | What it proves |
 | --- | --- |
 | `check` | Typecheck, lint, GUI check and hub check |
-| `build-npm` | `scripts/release/build.mjs --npm-only` builds `dist/`, packs and audits the npm tarball once, and uploads it as `npm-tarball` so the test shards start without waiting for platform bundles or the website |
+| `build-npm` | `scripts/release/build.mjs --npm-only` builds `dist/`, packs and audits the npm tarball once, and uploads it as `npm-tarball` so the test jobs start without waiting for platform bundles or the website |
+| `test` | The core and GUI test tiers on Node 24 against the `dist/` inside `npm-tarball`. Version-branch pushes only; the release requires it |
 | `build` | `scripts/release/build.mjs --from-npm` builds every bundle, the installers and the website from `npm-tarball`, and uploads them as the `release` artifact, kept for 14 days |
-| `ci (22)`, `ci (24)` | Aggregator jobs over the sharded `test-22` and `test-24` matrix jobs, which run the test tiers and the npm install check against the `dist/` inside `npm-tarball`. Node 24 runs the core, GUI, package and packed-install tiers; Node 22 runs core, package and packed-install (no GUI unit tier). These are the branch-protection check names |
+| `ci (22)`, `ci (24)` | The package tier and the packed npm install of `npm-tarball` on Node 22 and Node 24. They run even when `build-npm` fails and fail first in that case, because GitHub counts a skipped required check as passed. These are the branch-protection check names |
 | `install (<target>)` | `scripts/release/smoke.mjs` installs that target's bundle with the release's own installer in a throwaway home, runs the three commands, upgrades to a next version through `pancode upgrade`, rolls back and uninstalls. It runs on Linux x64 and arm64, Alpine (musl) x64 and arm64, CentOS 7 (glibc 2.17), macOS arm64 and x64, and Windows x64 and arm64 |
-| `browser smoke`, `gui api smoke` | The desktop app in the runner's Chrome (aggregated from `browser-smoke-shard` across width and zoom slices) and through its HTTP API |
 
 A dispatch with `release` checked builds and tests nothing. It runs two jobs, and publishes the files the push run of the same commit built and tested:
 
@@ -41,14 +41,14 @@ A dispatch with `release` checked builds and tests nothing. It runs two jobs, an
 
 Provenance for every release asset, including `SHA256SUMS`, names the approved release run that publishes the push run's tested files.
 
-`pnpm run ci` runs the same gate on one machine: the checks beside the build, the tests against the built tarball, then the install smoke of this machine's bundle. `pnpm run release:build -- --out <dir>` and `pnpm run release:smoke -- <dir>/assets` run the two halves alone.
+Node 22 runs only the package tier in CI; the core and GUI tiers run on Node 24. Coverage and the browser suites are not CI gates. `pnpm run ci` runs the checks beside the build, every test tier against the built tarball, then the install smoke of this machine's bundle; `pnpm run test:local` runs the core, GUI and package tiers from the checkout. `pnpm run release:build -- --out <dir>` and `pnpm run release:smoke -- <dir>/assets` run the two halves alone.
 
 ## Cutting a release
 
 1. Set the version in `package.json`, `apps/pancode-gui/package.json`, `assets/acp-registry/agent.json` (both `version` and `distribution.npx.package`) and every `packages/*/package.json`; the build refuses manifests that disagree. For a stable release also set `version` and `publishedVersion` in `site/product.json` and the `--branch v<version>` pin in `README.md`.
 2. Retitle the first `CHANGELOG.md` section `## <version> - YYYY-MM-DD`. Its body becomes the GitHub release notes. To credit issue reporters, run `node scripts/report-credits.mjs --since v<previous> --until v<version> --until-rev HEAD --champions`: it rewrites `CHAMPIONS.md` and prints the `### Thanks` section to paste into the changelog section.
 3. Commit on the version branch, then commit the docs snapshot of that commit: `python3 site/sync-docs.py --snapshot-ref <release commit>`.
-4. Push the version branch and let the push run of `ci.yml` pass. That run is the release's build and test; the release publishes its `release` artifact, which it keeps for 14 days.
+4. Push the version branch and let the push run of `ci.yml` pass. That run is the release's build, its core and GUI tests and its install smokes; the release publishes its `release` artifact, which it keeps for 14 days.
 5. Dispatch the release from the version branch, at the commit that run built:
 
    ```bash

@@ -247,7 +247,7 @@ function checkBoundaries(): Promise<void> {
 // must do. Was tests/contracts/ci-scripts.test.ts.
 // ---------------------------------------------------------------------------
 function checkCiScripts(): void {
-	type Step = { "continue-on-error"?: boolean; run?: string; uses?: string };
+	type Step = { "continue-on-error"?: boolean; env?: Record<string, string>; run?: string; uses?: string };
 	type Job = {
 		name?: string;
 		if?: string;
@@ -273,13 +273,16 @@ function checkCiScripts(): void {
 	// A release dispatch runs only these two: it publishes what the push run of its commit built and tested.
 	const releaseJobs = ["tested-run", "publish"];
 	const releaseOnly = `\${{ github.event_name == 'workflow_dispatch' && inputs.release }}`;
-	const pushOnlyJobs = new Set(["build", "install"]);
+	const pushOnlyJobs = new Set(["test", "build", "install"]);
+	// A skipped required check counts as passed, so the branch-protection checks run even when build-npm fails.
+	const requiredChecks = new Set(["ci-22", "ci-24"]);
 	const nonReleaseIf = `\${{ !inputs.release }}`;
 	const pushOnlyIf = `\${{ !inputs.release && github.event_name != 'pull_request' }}`;
+	const requiredCheckIf = `\${{ always() && !inputs.release }}`;
 	for (const [name, job] of Object.entries(jobs)) {
 		if (!releaseJobs.includes(name) && job.permissions !== undefined)
 			fail("ci-scripts", `only the release jobs declare permissions; ${name} inherits read-only contents`);
-		const expectedIf = pushOnlyJobs.has(name) ? pushOnlyIf : nonReleaseIf;
+		const expectedIf = requiredChecks.has(name) ? requiredCheckIf : pushOnlyJobs.has(name) ? pushOnlyIf : nonReleaseIf;
 		if (!releaseJobs.includes(name) && (job.if ?? "") !== expectedIf)
 			fail("ci-scripts", `a release dispatch builds and tests nothing; ${name} must use ${expectedIf}`);
 		if (name !== "publish" && job.environment !== undefined)
@@ -297,9 +300,17 @@ function checkCiScripts(): void {
 		const job = jobs[`ci-${major}`];
 		const needed = Array.isArray(job?.needs) ? job.needs : job?.needs ? [job.needs] : [];
 		if (!needed.includes("build-npm")) fail("ci-scripts", `ci (${major}) must consume build-npm`);
+		const first = job?.steps?.[0];
+		if (first?.env?.BUILD_RESULT !== `\${{ needs.build-npm.result }}` || !first.run?.includes("exit 1"))
+			fail("ci-scripts", `ci (${major}) must fail first when build-npm did not succeed`);
 		if (!job?.steps?.some((step) => step.run?.includes("scripts/ci.mjs test") && step.run.includes("--packed-install")))
 			fail("ci-scripts", `ci (${major}) must verify the built npm tarball with --packed-install`);
 	}
+	for (const tier of ["core", "gui"])
+		if (
+			!jobs.test?.steps?.some((step) => step.run?.includes("scripts/ci.mjs test") && step.run.includes(`--tier ${tier}`))
+		)
+			fail("ci-scripts", `the push-run test job must run the ${tier} tier against the built tarball`);
 	const tested = jobs["tested-run"];
 	const publish = jobs.publish;
 	if (tested?.name !== "tested run" || publish?.name !== "publish")

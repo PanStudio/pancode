@@ -29,7 +29,14 @@ const ARTIFACT = "release";
 /** The jobs only a release dispatch runs; a push run skips them. */
 const RELEASE_JOBS = new Set(["tested run", "publish"]);
 /** Gate jobs that every release-branch push run of ci.yml must run and pass. */
-const REQUIRED_JOBS = ["check", "build", "ci (22)", "ci (24)", ...TARGETS.map((target) => `install (${target})`)];
+const REQUIRED_JOBS = [
+	"check",
+	"test",
+	"build",
+	"ci (22)",
+	"ci (24)",
+	...TARGETS.map((target) => `install (${target})`),
+];
 
 const ghApi = (path, ...options) =>
 	JSON.parse(

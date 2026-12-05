@@ -121,8 +121,8 @@ Release (see [release/README.md](release/README.md)):
 - `report-dataset.ts`: turns consented report bundles into a dataset release.
 
 CI builds the npm tarball once in `build-npm` and assembles the platform bundles
-and website from it in `build`. Sharded `test-22` and `test-24` jobs test that
-tarball (Node 24 runs core, GUI, package and packed-install; Node 22 skips the
-GUI unit tier), `ci (22)` and `ci (24)` aggregate them as required checks, the
-`install` jobs test the bundles on each platform, and a release publishes the
-same files from the `publish` job.
+and website from it in `build`. The required checks `ci (22)` and `ci (24)` run
+the package tier and the packed npm install of that tarball on every pull request
+and push. Version-branch pushes add `test` (the core and GUI tiers on Node 24
+against the tarball), `build` and the `install` jobs, which test the bundles on
+each platform; a release publishes the same files from the `publish` job.
