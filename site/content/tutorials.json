@@ -210,16 +210,16 @@
     ]
   },
   {
-    "slug": "work-from-a-laptop-with-remote-workers",
-    "title": "Work from a laptop with remote workers",
-    "description": "Coordinate workers on other machines over SSH from your laptop, once each host has the same PanCode version and the project at the same path.",
+    "slug": "run-workers-on-another-machine",
+    "title": "Run workers on another machine with hosts",
+    "description": "Register a laptop, desktop, cluster node or cloud machine as a host, check it for your project, then send one task there or make it the default.",
     "category": "Workers and fleets",
-    "time": "11 min",
+    "time": "8 min",
     "author": "Anthony Kougkas",
-    "source": "work-from-a-laptop-with-remote-workers.md",
+    "source": "run-workers-on-another-machine.md",
     "cover": "tui-settings-fleet",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.8",
     "guides": [
       "guide/fleet-dispatch.md",
       "guide/hpc-clusters.md"

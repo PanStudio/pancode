@@ -1,0 +1,136 @@
+Your conversation with Panos stays on the machine in front of you while a worker runs its tools on another one. Register that machine as a host, let PanCode check it for this project, then name it for one task or make it the default for unpinned work.
+
+::: note Version scope
+Written for PanCode 0.9.8. Hosts use the SSH access you already have. They do not grant access to shared systems or replace a cluster's scheduler and data rules.
+:::
+
+::: needs
+- Key-based, noninteractive SSH from this machine to the host, with the host key already in `known_hosts`.
+- Node.js 22.19 or newer and npm on the host's noninteractive SSH `PATH`, or PanCode already installed there at your exact version.
+- The project at the same absolute path on both machines, on shared storage or as matching clean Git checkouts.
+- A model route the worker can reach from the host.
+:::
+
+## What a host is
+
+A host is a machine that can run PanCode workers: a laptop, a desktop, a cluster node, an allocation on a cloud VPS, or anything else that can run them. Your own machine is the implicit host `local`, which always exists. Every other host is an SSH entry in `fleet.hosts` that you add.
+
+::: diagram remote-placement
+:::
+
+Where a worker runs and where its model runs are separate choices. A local worker calling a remote model endpoint runs its tools here. A worker placed on `build-box` runs its tools on `build-box`, and a connection URL containing `localhost` then means `build-box` itself. A worker there that uses a cloud model sends its input to that provider from the host.
+
+## Add and check a host
+
+::: steps
+### Preview the setup
+
+From the project root:
+
+```sh
+pancode fleet hosts setup build-box --host build-box
+```
+
+`--host` takes an SSH alias, hostname or address; an alias brings its user, port and key from your SSH configuration. This command saves the host, probes it, and stops at a preview of any install, so nothing is written on the host. Setup also accepts the flags of `fleet hosts add`, such as `--labels` and `--max-workers`.
+
+### Install the exact build and record the check
+
+```sh
+pancode fleet hosts setup build-box --yes
+```
+
+When the host lacks your exact PanCode build, setup packs the build you are running, copies it over SSH, checks its digest and installs it under the host's `~/.local/share/pancode/workers/`. It needs no sudo and edits no shell profile. Then it records the check that admits the host for this project.
+
+### Confirm readiness
+
+```sh
+pancode fleet hosts list
+pancode doctor
+```
+
+The list shows each host's readiness for this project and the age of its check. `doctor` adds a `fleet host build-box` row with the SSH address, the remote version and the project check. Rerun `pancode fleet hosts setup --all --yes` after you upgrade or rebuild PanCode.
+:::
+
+To work step by step instead, `pancode fleet hosts add gpu-node --host gpu-node` registers a host without probing it. `pancode fleet hosts install gpu-node` previews the install and `--yes` runs it. `pancode fleet hosts test gpu-node --record` records the check; a plain `test` only observes. `--max-workers` sets how many workers the host takes at once and starts at one slot.
+
+In the terminal, `/settings workers` opens the Workers area. **Add SSH host** asks for a name and an SSH address, then offers a test or an install preview. Each host row shows its check evidence and has **Test**, **Preview exact client installation** and **Remove this host**.
+
+Labels such as `--labels gpu,build` are your declarations. They do not prove the hardware or memory a host has. Removing a host with `pancode fleet hosts remove gpu-node` leaves its remote files in place.
+
+### Find a host with Tailscale
+
+```sh
+pancode fleet hosts discover
+pancode fleet hosts setup gpu-node --host gpu-node.example-tailnet.ts.net
+```
+
+Discovery reads `tailscale status --json` when Tailscale is installed and running, lists peers, and marks the ones already registered. It grants no SSH access. Prefer a LAN endpoint you have checked when both machines share a network; PanCode uses the address you configure and never switches on its own.
+
+## Prepare the project
+
+| Arrangement | What PanCode verifies | Work it admits |
+| --- | --- | --- |
+| Shared storage at the same absolute path | A file written here is readable on the host. | Read-only and editing workers on that storage. |
+| Independent checkout at the same absolute path | Both trees are clean, with the same HEAD and root history. | Read-only work, and edits through an isolated task worktree. |
+
+PanCode does not clone a repository, map one path to another, install project dependencies or stage datasets. Prepare those yourself. A recorded check binds the host's connection details, this project and your PanCode build, so changing any of them needs a new recorded check.
+
+## Run a worker on the host
+
+Name the host in the request. Keep the first task read-only:
+
+::: prompt Pin one task to a host
+Use a read-only scout on build-box to read the README and explain this project's test command.
+:::
+
+Panos sets `host` on that dispatch, and the dispatch plan approval still applies. A pinned host that is offline, unchecked or out of date fails the dispatch with a reason instead of running elsewhere. A run that loses its SSH channel partway can retry on another eligible host, and the run record names each move.
+
+When no host is named and no default is set, an attended session at the `default` autonomy level may ask once which host to use for substantial work, offering `local` and suitable checked hosts. PanCode remembers the answer for the rest of the session. Headless runs and `yolo` sessions never ask.
+
+## Set a default host
+
+A default host takes unpinned work in every session. Choose **Standing worker host preference** under Hosts in `/settings workers`, or set it in your user settings:
+
+```yaml title=~/.config/pancode/settings.yaml
+fleet:
+  defaultHost: build-box
+```
+
+`local` keeps unpinned work here without asking, and `null` restores the once-per-session question. Placement takes the host named on the dispatch first, then the session's answer, then `fleet.defaultHost`, then `local`. Adding a host never moves work on its own.
+
+## Return edits from an independent checkout
+
+An editing dispatch to a host with an independent checkout needs `worktree: true`. Ask Panos for an isolated task worktree and name the files the worker may change. PanCode creates a branch on the host at the approved baseline, commits the worker's edits there, and fetches the commit over SSH. It checks the baseline and the permitted paths before the usual verification and guarded apply.
+
+A failed transfer or check keeps the host branch for recovery. `pancode fleet land` lists and lands task branches kept for later. The host's original checkout stays at its old commit, so update it before the next dispatch that needs the change.
+
+## Follow the result
+
+Alt+W opens Workers, which shows queued, running and finished work with the host each run used. From another terminal, `pancode fleet status` and `pancode fleet view <runId>` read the same durable records.
+
+## On a cluster
+
+A cluster node can be a host when your site allows it. Install PanCode there without root:
+
+```sh
+curl -fsSL https://pancode.dev/install.sh | sh
+```
+
+The installer refuses to run under sudo and carries its own Node.js. Keep the node's version equal to yours. If `pancode` is not on the node's noninteractive SSH `PATH`, pass the launcher's full path to `fleet hosts add` with `--entry '<path> worker'`. PanCode does not submit scheduler jobs for its workers; the [cluster guide](/docs/guide/hpc-clusters.html) covers scheduler work.
+
+::: limits
+- SSH access, the exact PanCode build and the same absolute project path are prerequisites.
+- Dependencies and datasets need your own staging; there is no repository sync or path mapping.
+- Edits from an independent checkout need an isolated task worktree and pass the usual verification and apply gates.
+- A host's worker slots limit concurrency. They are not a scheduler allocation, and a login node is not a compute node.
+- A host with no OS sandbox refuses native workers unless its `fleet.hosts` entry sets `allowUnsandboxed: true`.
+- A worker on a host opens that host's store, so store grants to a remote worker need `store.projectId` in the project's tracked `.pancode/settings.yaml`.
+- Site rules and schedulers still govern where work may run.
+:::
+
+::: next
+- [Fleet guide](/docs/guide/fleet-dispatch.html)
+- [Install on a cluster](/docs/guide/hpc-clusters.html)
+- [Your first session with PanCode](/tutorials/first-session.html)
+- [How scheduling works](/research/scheduling.html)
+:::

@@ -53,5 +53,5 @@ Move with the arrow keys and press Enter to fill the dock with one worker's live
 ::: next
 - [Files and terminal panes guide](/docs/guide/panes-and-files.html)
 - [Coordinate the coding agents you already use](/tutorials/coordinate-your-coding-agents.html)
-- [Work from a laptop with remote workers](/tutorials/work-from-a-laptop-with-remote-workers.html)
+- [Run workers on another machine with hosts](/tutorials/run-workers-on-another-machine.html)
 :::
