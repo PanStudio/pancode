@@ -74,6 +74,25 @@ html[data-theme="light"] .mark-stop-point-b {
 	block-size: auto;
 	overflow: visible;
 }
+/* pan-hero.svg carries two cuts of one drawing: the wide fan and, for phones, a narrow one with fewer
+   nodes whose labels stay at least 12 px on a 320 px screen. */
+.pan-narrow {
+	display: none;
+}
+.pan-narrow .pan-label {
+	font-size: 16px;
+}
+.pan-narrow .pan-cap {
+	font-size: 15.5px;
+}
+@media (max-width: 600px) {
+	.pan-hero.pan-wide {
+		display: none;
+	}
+	.pan-hero.pan-narrow {
+		display: block;
+	}
+}
 .pan-route,
 .pan-signal {
 	fill: none;
