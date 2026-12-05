@@ -105,7 +105,7 @@ export async function verifyFleetProject(
 					return {
 						kind: "unverified",
 						head,
-						reason: `project files are not verified: remote checkout is clean at ${remoteHead.slice(0, 8)}, local is at ${localShort}; the host checkout must be at ${localShort} with a clean tree${localNote}`,
+						reason: `project files are not verified: the checkout on host '${host.id}' is clean at ${remoteHead.slice(0, 8)}, local is at ${localShort}; the host checkout must be at ${localShort} with a clean tree${localNote}`,
 					};
 				}
 			}
