@@ -191,6 +191,7 @@ This inventory lists compiled defaults and selected optional settings in the ver
 
 | Key | Default | When it applies |
 | --- | --- | --- |
+| `presets.use` | `null` | next session; `/preset <name>` switches the running session only, `--preset <name>` picks one for a launch |
 | `chat.connection` | `null` | next session |
 | `chat.model` | `null` | next session |
 | `chat.thinkingLevel` | `low` | next session |
