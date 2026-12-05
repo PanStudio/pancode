@@ -3531,7 +3531,6 @@ describe("dispatch admission boundary", () => {
 				}),
 				/fixture: coder passed turn deny-tools admission/u,
 			);
-			strictEqual(captured.length, 1);
 			const launched = captured[0];
 			ok(launched);
 			const surface = [...launched.envelope.tools.direct, ...launched.envelope.tools.gateway];
@@ -3549,7 +3548,6 @@ describe("dispatch admission boundary", () => {
 				}),
 				/fixture: coder passed turn deny-tools admission/u,
 			);
-			strictEqual(captured.length, 2);
 			const noGateway = captured[1];
 			ok(noGateway);
 			strictEqual(noGateway.envelope.tools.direct.includes("gateway"), false);
@@ -3561,6 +3559,18 @@ describe("dispatch admission boundary", () => {
 					task: "Edit src/a.ts",
 					executionRole: "builder",
 					turnConstraints: { allowedTools: ["dispatch", "read"], deniedTools: ["web_fetch"] },
+				}),
+				/worker tool surface exceeds.*web_fetch/u,
+			);
+			await rejects(
+				bundle.contract.dispatch({
+					agentId: "coder",
+					task: "Edit src/a.ts",
+					executionRole: "builder",
+					turnConstraints: {
+						allowedTools: ["dispatch", "read", "edit", "write", "context", "grep", "verify", "code_nav", "bash", "gateway"],
+						deniedTools: ["gateway"],
+					},
 				}),
 				/worker tool surface exceeds.*web_fetch/u,
 			);

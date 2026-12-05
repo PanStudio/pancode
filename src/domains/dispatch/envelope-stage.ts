@@ -422,11 +422,8 @@ function deniedToolNames(req: DispatchRequest, candidates: ReadonlyArray<string>
 			return isMcpToolName(name) ? name : name.toLowerCase();
 		}),
 	);
-	// A turn-level --deny-tools without --delegate-tools withholds matching tools from the worker surface,
-	// matching dispatch-level denyTools instead of refusing recipes that list them as optional.
-	for (const tool of candidates) {
-		if (turnDeniesTool(req.turnConstraints, tool)) denied.add(tool);
-	}
+	// Turn-level --deny-tools without --delegate-tools withholds tools from the worker surface like dispatch denyTools.
+	for (const tool of candidates) if (turnDeniesTool(req.turnConstraints, tool)) denied.add(tool);
 	return denied;
 }
 
