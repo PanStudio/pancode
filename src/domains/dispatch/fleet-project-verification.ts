@@ -17,6 +17,9 @@ export interface FleetProjectVerification {
 	reason: string | null;
 }
 
+/** The transient file that proves shared storage; one per verification, removed when it ends. */
+const PROBE_MARKER_PREFIX = ".pancode-fleet-probe-";
+
 function remoteGit(args: ReadonlyArray<string>): string {
 	return ["git", ...INTERNAL_GIT_BASE_OPTIONS, "-c", "status.submoduleSummary=false", ...args].map(shellQuote).join(" ");
 }
@@ -42,13 +45,23 @@ export async function verifyFleetProject(
 	const roots = head ? await localGit(["rev-list", "--max-parents=0", "HEAD"]) : null;
 	let status: Awaited<ReturnType<typeof runCommandVector>> | null = null;
 	try {
-		if (head) status = await localGit(["status", "--porcelain", "--untracked-files=all"]);
+		// A parallel batch verifies its hosts at once, and each writer's shared-storage marker, and the temporary file its
+		// atomic write goes through, is briefly untracked here; a sibling's must not read as the operator's change.
+		if (head)
+			status = await localGit([
+				"status",
+				"--porcelain",
+				"--untracked-files=all",
+				"--",
+				":/",
+				`:(top,exclude,glob)**/*${PROBE_MARKER_PREFIX}*`,
+			]);
 	} catch {
 		// PanCode refused its own status after config drift (InternalGitRefusedError): the tree counts as unverified.
 		status = null;
 	}
 	const token = randomUUID();
-	const marker = join(root, `.pancode-fleet-probe-${token}`);
+	const marker = join(root, `${PROBE_MARKER_PREFIX}${token}`);
 	let markerWritten = false;
 	try {
 		if (sharedProbe && !readOnly) {
