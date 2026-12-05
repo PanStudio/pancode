@@ -14,9 +14,9 @@ import {
 	setBoundedLruEntry,
 } from "./shared.js";
 
-export type LoopGuardReadCoverageOptions = Pick<CreateLoopGuardRegistrationOptions, "readResultMaxBytes" | "now">;
+type LoopGuardReadCoverageOptions = Pick<CreateLoopGuardRegistrationOptions, "readResultMaxBytes" | "now">;
 
-export interface LoopGuardReadCoverageDeps {
+interface LoopGuardReadCoverageDeps {
 	isTurnLockedOut: (turnKey: string) => boolean;
 	blockAsLoop: (
 		input: MiddlewareHookInput,

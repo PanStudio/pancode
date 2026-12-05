@@ -24,7 +24,7 @@ import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-code
 import { alcfOAuthProvider } from "./alcf-oauth.js";
 import { withCodexCallbackHandoff, withPancodeAnthropicBrowserLogin } from "./oauth-browser.js";
 
-export type { OAuthCredentials, OAuthLoginCallbacks, OAuthSelectPrompt };
+export type { OAuthLoginCallbacks, OAuthSelectPrompt };
 
 /**
  * PanCode's engine-level OAuth provider surface. Login keeps the callback

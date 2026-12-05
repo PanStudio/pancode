@@ -61,7 +61,7 @@ export type ClaudeToolPermissionDecision =
 			refusalLimitReached?: boolean;
 	  };
 
-export interface EvaluateClaudeToolPermissionInput {
+interface EvaluateClaudeToolPermissionInput {
 	toolName: string;
 	input: Record<string, unknown>;
 	safety: SafetyContract;
@@ -85,7 +85,7 @@ export interface EvaluateClaudeToolPermissionInput {
 	};
 }
 
-export interface EmitClaudeToolPermissionInput extends EvaluateClaudeToolPermissionInput {
+interface EmitClaudeToolPermissionInput extends EvaluateClaudeToolPermissionInput {
 	emit(event: PancodeWorkerEvent): void;
 	onPermission?: "deny" | "fail";
 	/** The permit routes asks to a main agent that cannot grant yet. */
