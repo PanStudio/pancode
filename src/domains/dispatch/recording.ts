@@ -11,6 +11,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { resolvePancodeDirs, stateRootRemoved } from "../../core/xdg.js";
 import { createRedactionTally, redactSecretSegments } from "../../lib/secrets/redact.js";
 import type { RunEventJournalSink } from "./run-event-journal.js";
+import { isSafeRunId } from "./run-id.js";
 import type { RunHostIdentity } from "./types.js";
 
 const RECORDING_MAX_BYTES = 2 * 1024 * 1024;
@@ -38,7 +39,7 @@ interface RecordingManifest {
 type CastOutputEvent = [number, "o", string];
 
 function recordingReference(runId: string): RecordingReference {
-	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId)) throw new Error("invalid recording run id");
+	if (!isSafeRunId(runId)) throw new Error("invalid recording run id");
 	return { manifestPath: `runs/${runId}/recording.json` };
 }
 function displayText(text: string): string {

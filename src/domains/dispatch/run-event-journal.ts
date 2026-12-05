@@ -25,7 +25,8 @@ import type { ToolRoundRecord } from "../../engine/types.js";
 import type { CallUsage } from "../../core/token-split.js";
 import { stateRootRemoved } from "../../core/xdg.js";
 import type { ToolCallFacts } from "../../tools/agent-tools.js";
-import { appendRunFeed, isSafeRunId } from "./run-feed.js";
+import { appendRunFeed } from "./run-feed.js";
+import { isSafeRunId } from "./run-id.js";
 import { runTelemetryJournal } from "./run-telemetry.js";
 
 /** Per-run size cap; crossing it drops display-only lines behind one marker. */

@@ -14,6 +14,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import { isSafeRunId } from "./run-id.js";
 
 interface RunCancelRequest {
 	version: 1;
@@ -26,13 +27,10 @@ interface RunCancelRequest {
 /** Abort detail the owner seals into the receipt, so the receipt names who canceled. */
 export const FLEET_CANCEL_DETAIL = "operator cancel via fleet cancel";
 
-const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MAX_REASON_CHARS = 500;
 
 /** Run ids become file names here, so anything outside the id alphabet is refused. */
-export function isCancelableRunId(runId: string): boolean {
-	return RUN_ID_PATTERN.test(runId);
-}
+export const isCancelableRunId = isSafeRunId;
 
 function requestPath(runId: string): string {
 	if (!isCancelableRunId(runId)) throw new Error(`invalid run id '${runId}'`);

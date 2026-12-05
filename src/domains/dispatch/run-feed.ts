@@ -48,6 +48,7 @@ import {
 import type { ToolCallFacts } from "../../tools/agent-tools.js";
 import { deferAppend, deferredWritePending, dropDeferredWrite, flushDeferredWrite } from "./deferred-writes.js";
 import type { RunEventJournalBody } from "./run-event-journal.js";
+import { isSafeRunId } from "./run-id.js";
 
 const RUN_FEED_VERSION = 1;
 const RUN_FEED_FILE = "feed.jsonl";
@@ -70,14 +71,6 @@ const TEXT_BLOCK_END_EVENTS: ReadonlySet<string> = new Set([
 const WRITER_LIMIT = 256;
 
 export type RunFeedLine = { v: typeof RUN_FEED_VERSION; seq: number; at: string } & RunEventJournalBody;
-
-/**
- * Run ids are generated base36, and fleet and gate ids add a prefix and hex. Nothing legitimate contains a path
- * separator, so anything that does is refused before a path is built from it.
- */
-export function isSafeRunId(runId: string): boolean {
-	return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId) && runId !== "." && runId !== "..";
-}
 
 function runStateDirectory(stateDir: string, runId: string): string {
 	return join(stateDir, "runs", runId);
