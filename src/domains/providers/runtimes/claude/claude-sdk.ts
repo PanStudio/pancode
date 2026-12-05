@@ -4,7 +4,7 @@ import { listClaudeSdkModels } from "../../../../engine/ai.js";
 import type { Api, Model } from "../../../../engine/types.js";
 
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "../../catalog.js";
-import { readConnectionModelSnapshot, recordConnectionModelSnapshotAsync } from "../../connection-model-cache.js";
+import { readConnectionModelSnapshot, recordConnectionModelSnapshot } from "../../connection-model-cache.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
@@ -57,7 +57,7 @@ async function probeClaudeSdkModels(
 		}
 		ctx.signal?.throwIfAborted();
 		// #416: doctor and direct listing callers also need to seed the shared TTL cache.
-		await recordConnectionModelSnapshotAsync(connection, models, { modelLabels });
+		recordConnectionModelSnapshot(connection, models, { modelLabels });
 		return { ok: true, models, modelLabels, modelCapabilities };
 	} catch (err) {
 		return {

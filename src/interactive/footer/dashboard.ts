@@ -3,7 +3,7 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { OutputStyle } from "../../core/defaults.js";
-import { peekHarnessProfile, scheduleLessonShown } from "../../core/harness-profile.js";
+import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profile.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
@@ -439,7 +439,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			(compactDoorCounted || (profile.lessons["compact:keys"]?.shown ?? 0) < COMPACT_KEYS_DOOR_LIFETIME);
 		if (compactKeysDoor && !compactDoorCounted && !tierPolicy(snapshot.tier).hintRow) {
 			compactDoorCounted = true;
-			setImmediate(() => scheduleLessonShown("compact:keys"));
+			setImmediate(() => recordLessonShown("compact:keys"));
 		}
 		const fleetBandVisible = deps.fleetBand?.isVisible() === true;
 		const workspace = deps.getWorkspaceLine?.(width) ?? null;
@@ -464,7 +464,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		if (moment !== null && !recordedMoments.has(moment.id)) {
 			recordedMoments.add(moment.id);
 			activeMoment = { id: moment.id, turn: snapshot.activity.lastTurn, busy: mainBusy };
-			setImmediate(() => scheduleLessonShown(moment.id));
+			setImmediate(() => recordLessonShown(moment.id));
 		}
 		const whisper =
 			moment === null && !deckOpen && keyContext !== "surface" ? selectWhisperCue(baseState, width, whisperSeed) : null;
