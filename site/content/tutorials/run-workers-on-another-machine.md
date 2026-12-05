@@ -31,7 +31,7 @@ From the project root:
 pancode fleet hosts setup build-box --host build-box
 ```
 
-`--host` takes an SSH alias, hostname or address; an alias brings its user, port and key from your SSH configuration. This command saves the host, probes it, and stops at a preview of any install, so nothing is written on the host. Setup also accepts the flags of `fleet hosts add`, such as `--labels` and `--max-workers`.
+`--host` takes an SSH alias, hostname or address; an alias brings its user, port and key from your SSH configuration. This command saves the host, probes it, and stops at a preview of any install or checkout, so nothing is written on the host. Setup also accepts the flags of `fleet hosts add`, such as `--labels` and `--max-workers`.
 
 ### Install the exact build and record the check
 
@@ -39,7 +39,9 @@ pancode fleet hosts setup build-box --host build-box
 pancode fleet hosts setup build-box --yes
 ```
 
-When the host lacks your exact PanCode build, setup packs the build you are running, copies it over SSH, checks its digest and installs it under the host's `~/.local/share/pancode/workers/`. It needs no sudo and edits no shell profile. Then it records the check that admits the host for this project.
+When the host lacks your exact PanCode build, setup packs the build you are running, copies it over SSH, checks its digest and installs it under the host's `~/.local/share/pancode/workers/`. It needs no sudo and edits no shell profile.
+
+When the host has nothing at the project's path, setup clones your current branch there from a Git bundle it sends over SSH. Then it records the check that admits the host for this project.
 
 ### Confirm readiness
 
@@ -48,12 +50,12 @@ pancode fleet hosts list
 pancode doctor
 ```
 
-The list shows each host's readiness for this project and the age of its check. `doctor` adds a `fleet host build-box` row with the SSH address, the remote version and the project check. Rerun `pancode fleet hosts setup --all --yes` after you upgrade or rebuild PanCode.
+The list shows each host's readiness for this project and the age of its check. `doctor` adds a `fleet host build-box` row with the SSH address, the remote version and the project check. Rerun `pancode fleet hosts setup --all --yes` after you upgrade or rebuild PanCode, and after you land a change.
 :::
 
 To work step by step instead, `pancode fleet hosts add gpu-node --host gpu-node` registers a host without probing it. `pancode fleet hosts install gpu-node` previews the install and `--yes` runs it. `pancode fleet hosts test gpu-node --record` records the check; a plain `test` only observes. `--max-workers` sets how many workers the host takes at once and starts at one slot.
 
-In the terminal, `/settings workers` opens the Workers area. **Add SSH host** asks for a name and an SSH address, then offers a test or an install preview. Each host row shows its check evidence and has **Test**, **Preview exact client installation** and **Remove this host**.
+In the terminal, `/settings workers` opens the Workers area. **Add SSH host** asks for a name and an SSH address, then offers **Set up this host** or a test. Each host row shows its check evidence and has **Set up this host**, **Test** and **Remove this host**. Set up lists the changes it would make on the host before you confirm them.
 
 Labels such as `--labels gpu,build` are your declarations. They do not prove the hardware or memory a host has. Removing a host with `pancode fleet hosts remove gpu-node` leaves its remote files in place.
 
@@ -73,7 +75,7 @@ Discovery reads `tailscale status --json` when Tailscale is installed and runnin
 | Shared storage at the same absolute path | A file written here is readable on the host. | Read-only and editing workers on that storage. |
 | Independent checkout at the same absolute path | Both trees are clean, with the same HEAD and root history. | Read-only work, and edits through an isolated task worktree. |
 
-PanCode does not clone a repository, map one path to another, install project dependencies or stage datasets. Prepare those yourself. A recorded check binds the host's connection details, this project and your PanCode build, so changing any of them needs a new recorded check.
+Setup clones a Git project onto a host that has nothing at its path and fast-forwards a clean host checkout that is behind. PanCode does not map one path to another, install project dependencies or stage datasets. Prepare those yourself. A recorded check binds the host's connection details, this project and your PanCode build, so changing any of them needs a new recorded check.
 
 ## Run a worker on the host
 
@@ -102,7 +104,7 @@ fleet:
 
 An editing dispatch to a host with an independent checkout needs `worktree: true`. Ask Panos for an isolated task worktree and name the files the worker may change. PanCode creates a branch on the host at the approved baseline, commits the worker's edits there, and fetches the commit over SSH. It checks the baseline and the permitted paths before the usual verification and guarded apply.
 
-A failed transfer or check keeps the host branch for recovery. `pancode fleet land` lists and lands task branches kept for later. The host's original checkout stays at its old commit, so update it before the next dispatch that needs the change.
+A failed transfer or check keeps the host branch for recovery. `pancode fleet land` lists and lands task branches kept for later. The host's original checkout stays at its old commit until `pancode fleet hosts setup --all --yes` fast-forwards it, which the next dispatch there needs.
 
 ## Follow the result
 
@@ -120,7 +122,7 @@ The installer refuses to run under sudo and carries its own Node.js. Keep the no
 
 ::: limits
 - SSH access, the exact PanCode build and the same absolute project path are prerequisites.
-- Dependencies and datasets need your own staging; there is no repository sync or path mapping.
+- Dependencies and datasets need your own staging; there is no path mapping, and setup only clones or fast-forwards a Git checkout.
 - Edits from an independent checkout need an isolated task worktree and pass the usual verification and apply gates.
 - A host's worker slots limit concurrency. They are not a scheduler allocation, and a login node is not a compute node.
 - A host with no OS sandbox refuses native workers unless its `fleet.hosts` entry sets `allowUnsandboxed: true`.
@@ -131,6 +133,7 @@ The installer refuses to run under sudo and carries its own Node.js. Keep the no
 ::: next
 - [Fleet guide](/docs/guide/fleet-dispatch.html)
 - [Install on a cluster](/docs/guide/hpc-clusters.html)
+- [Run work overnight on a remote host](/tutorials/run-work-overnight-on-a-remote-host.html)
 - [Your first session with PanCode](/tutorials/first-session.html)
 - [How scheduling works](/research/scheduling.html)
 :::
