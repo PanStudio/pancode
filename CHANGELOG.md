@@ -4,17 +4,33 @@
 
 ### Presets
 
-- (presets: lead fills after land)
+- A preset maps role slots to routes. Each named preset under `presets` sets any of the slots `chat`, `architect`, `critical`, `workers`, `harness`, `memory`, `compaction`, `judge`, `triage` and `vision` to a `connection/model[:thinking]` route, and `presets.use` names the active preset.
+- A slot the active preset leaves unset uses its own setting: `chat.*` for chat, `context.memory` for memory, `context.compaction.model`, `safety.judge` and `chat.steering.triage` for their slots, and `fleet.default` for the worker slots.
+- Each built-in agent dispatches on a slot: `oracle` and `debugger` on `critical`, `architect` on `architect`, `scout`, `provenance`, `researcher` and `world-knowledge` on `harness`, and every other agent on `workers`. A preset's `agents` map pins an agent to another slot.
+- `/preset` lists the presets and marks the active one, and `/preset <name>` switches the running session to it. The `presets.use` row in Settings saves the choice.
+- `/preset` works over ACP, where it switches the client's session and leaves `settings.yaml` as saved.
+- `pancode --preset <name>` and `pancode run --preset <name>` route one launch by that preset without saving it. An unknown name is refused with the defined names.
+- With a preset active, a chat, memory or worker route you save is written to that preset's slot.
+- `configure_pancode` edits one preset slot at a time, as `presets.<name>.<slot>`.
+- Onboarding writes one preset named for the primary connection and makes it active.
+- Removing a connection also clears every preset slot that names it.
+- A `dispatch` that names a `slot` the active preset leaves unset is refused instead of falling back to another route.
 
 ### Removed and renamed
 
 - Remote fleet nodes are called hosts everywhere: in settings, the CLI, tools, the terminal, the desktop app and ACP.
-- `fleet.nodes` is now `fleet.hosts`, `fleet.defaultNode` is now `fleet.defaultHost`, and `fleet.profiles.<name>.node` is now `fleet.profiles.<name>.host`. The fields of each host entry are unchanged.
+- `fleet.nodes` is now `fleet.hosts`, and `fleet.defaultNode` is now `fleet.defaultHost`. The fields of each host entry are unchanged.
 - `pancode fleet nodes` is now `pancode fleet hosts`, with the same verbs: `setup`, `add`, `discover`, `install`, `programs install`, `list`, `remove` and `test`. `pancode fleet hosts list --json` prints `hosts`, and `pancode fleet status` names each run's host.
 - `dispatch` takes `host` instead of `node` on the call, on each task, and in `review` and `judge`. Dispatch and `monitor` results report `host=`.
 - The desktop app's Nodes page is Hosts, and ACP dispatch plans, fleet steps, ledger authors and agent attribution carry `host` and `hostKind`.
-- `pancode doctor --fix` renames `fleet.nodes`, `fleet.defaultNode` and `fleet.profiles.<name>.node` in place, profile names with dots included. When the new key already exists, it leaves both values alone and says to edit the file. Until then the old keys are reported as unknown.
+- `pancode doctor --fix` renames `fleet.nodes` and `fleet.defaultNode` in place. When the new key already exists, it leaves both values alone and says to edit the file. Until then the old keys are reported as unknown.
 - A project settings file that `pancode doctor --fix` changed must be trusted again with `/trust`.
+- `fleet.profiles` and `fleet.agentProfiles` are removed. Put routes in a preset's slots and pin agents with its `agents` map.
+- Per-profile host pins are removed. `fleet.defaultHost` still picks the default host.
+- The `pancode connections profile` verbs are removed: `profile`, `profile bind`, `profile bindings`, `profile list` and `profile remove`.
+- `pancode configure` no longer takes `--agent-profile`, `--agent-profile-model` or `--bind-agent`.
+- `pancode run --agent`, `/run` and `/work` take `--slot <slot>` instead of `--agent-profile`.
+- A dispatch task takes `slot` instead of `workerProfile`, and a playbook step takes `slot` instead of `profile`.
 - The `interface.demo` setting and the `--demo` and `--no-demo` flags are removed. Ask `Show me around PanCode` for a guided look, and use `interface.outputDetail: compact` to quiet tips and footer hints.
 - The `pancode-tour` hub skill is removed. PanCode follows the shipped `docs/guide/show-me-around.md` guide instead.
 - Inside a pane of your own herdr, bare `pancode` no longer opens a nested pane host. It stays in that pane, as it does under tmux, zellij or screen.
@@ -86,6 +102,7 @@
 
 - Inside a herdr pane, PanCode reports its state (working, blocked or idle) and its session to that herdr with the command that resumes it, and releases the pane on a clean quit.
 - The ACP registry `agent.json` pins the npm package to the released version, and the release build refuses a mismatch.
+- An install with `--bundle` (`-Bundle` on Windows) makes no network call. It keeps a pane host already installed, and otherwise says panes were not set up and to run `pancode panes install` when online.
 - Release archives carry a `pancode` launcher at their root (`pancode.cmd` on Windows), so an unpacked archive runs without the installer.
 
 ### Terminal and desktop app
