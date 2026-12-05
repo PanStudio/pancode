@@ -26,7 +26,7 @@ import { panesFindings, panesModeFinding } from "../../src/cli/doctor-panes.js";
 import { workspaceEligibility, workspaceExitNotice } from "../../src/cli/workspace-launch.js";
 import { detectEditorTerminal, EDITOR_TERMINAL_PANES_SETTING } from "../../src/core/editor-terminal.js";
 import { sha256Hex } from "../../src/core/hash.js";
-import { isInsidePancodePaneHost, outerHerdrCoords } from "../../src/core/pane-host-socket.js";
+import { isInsidePancodePaneHost } from "../../src/core/pane-host-socket.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
@@ -1126,7 +1126,7 @@ describe("launcher eligibility", () => {
 		insidePancodeHost: false,
 	};
 	it("opens by default, stays plain inside the operator's herdr, and never nests inside its own host", () => {
-		deepStrictEqual(workspaceEligibility(base), { kind: "open", nested: false });
+		deepStrictEqual(workspaceEligibility(base), { kind: "open" });
 		deepStrictEqual(workspaceEligibility({ ...base, env: { HERDR_ENV: "1" } }), {
 			kind: "plain",
 			reason: "already inside a terminal multiplexer (herdr)",
@@ -1160,42 +1160,38 @@ describe("launcher eligibility", () => {
 			/^plain; bare `pancode` stays in this terminal \(already inside a terminal multiplexer \(TMUX\)\)/,
 		);
 	});
-	it("reports outer herdr state, in-flight reversals, backoff recovery, and clean release", async () => {
-		for (const [env, want] of [
-			[
-				{ HERDR_ENV: "1", HERDR_SOCKET_PATH: "/x/h.sock", HERDR_PANE_ID: "p1" },
-				{ socketPath: "/x/h.sock", paneId: "p1" },
-			],
-			[{ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/x/${SESSION}.sock`, HERDR_PANE_ID: "p1" }, null],
-			[{ HERDR_ENV: "1", HERDR_SOCKET_PATH: "/x/h.sock" }, null],
-		] as const)
-			deepStrictEqual(outerHerdrCoords(env), want);
+	it("resends a full report on retry after an ambiguous send error even when the turn settles back to idle", async (t) => {
 		const createOuterHerdrReporter = await loadOuterHerdrReporter();
-		const log: Array<[string, number, ReadonlyArray<string> | undefined]> = [];
-		let hold: (() => void) | undefined;
-		let failSession = true;
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const calls: Array<{ kind: string; state?: string; seq: number; resumeArgv?: ReadonlyArray<string> }> = [];
+		let herdrState: string | null = null;
+		let dropWorkingReply = true;
 		const client: NonNullable<OuterHerdrReporterDeps["client"]> = {
 			paneReportAgent: async (r) => {
-				log.push([`r:${r.state}`, r.seq ?? 0, r.resumeArgv]);
-				if (r.state === "blocked")
-					await new Promise<void>((res) => {
-						hold = res;
-					});
-			},
-			paneReportAgentSession: async (r) => {
-				log.push([`s:${r.agentSessionId}`, r.seq ?? 0, r.resumeArgv]);
-				if (failSession) {
-					failSession = false;
-					throw new Error("lost");
+				calls.push({
+					kind: "report",
+					state: r.state,
+					seq: r.seq ?? 0,
+					...(r.resumeArgv ? { resumeArgv: r.resumeArgv } : {}),
+				});
+				herdrState = r.state;
+				if (r.state === "working" && dropWorkingReply) {
+					dropWorkingReply = false;
+					throw new Error("reply lost");
 				}
 			},
+			paneReportAgentSession: async () => {},
 			paneReleaseAgent: async (r) => {
-				log.push(["rel", r.seq ?? 0, undefined]);
+				calls.push({ kind: "release", seq: r.seq ?? 0 });
+				herdrState = null;
 			},
 			close: async () => {},
 		};
+		const settle = async () => {
+			for (let i = 0; i < 6; i += 1) await Promise.resolve();
+		};
 		const bus = createTelemetryHub();
-		const emit = (phase: "thinking" | "tool_running" | "idle", toolName?: string) =>
+		const emit = (phase: "thinking" | "idle") =>
 			bus.emit("agent.status_changed", {
 				runId: "s1",
 				phase,
@@ -1203,56 +1199,42 @@ describe("launcher eligibility", () => {
 				at: 0,
 				elapsedFromStart: 0,
 				watchdogTier: 0,
-				...(toolName ? { metadata: { toolName } } : {}),
 			});
 		const rep = createOuterHerdrReporter({
 			bus,
 			coords: { socketPath: "/x/h.sock", paneId: "p1" },
 			getSessionId: () => "s1",
-			idleSettleMs: 1,
-			retryBaseMs: 10,
-			now: () => 1000,
 			client,
 		});
-		await rep.flush();
+		t.after(() => rep.dispose());
+		await settle();
+		equal(herdrState, "idle");
+
 		emit("thinking");
-		await rep.flush();
-		emit("tool_running", "ask_user");
-		emit("thinking");
-		hold?.();
-		await rep.flush();
+		await settle();
+		equal(herdrState, "working");
+
 		emit("idle");
-		await rep.flush();
-		bus.emit("session.created", { sessionId: "s2", cwdHash: "h", at: 0 });
-		bus.emit("session.reattached", { sessionId: "s3", via: "resume", at: 0 });
-		await sleep(30);
-		await rep.flush();
-		await rep.release();
+		t.mock.timers.tick(250);
+		await settle();
+		equal(calls.length, 2);
+
+		t.mock.timers.tick(749);
+		await settle();
+		equal(calls.length, 2);
+
+		t.mock.timers.tick(1);
+		await settle();
+		equal(herdrState, "idle");
 		deepStrictEqual(
-			log.map(([k]) => k),
-			["r:idle", "r:working", "r:blocked", "r:working", "r:idle", "s:s2", "r:idle", "rel"],
+			calls.map((c) => `${c.kind}:${c.state ?? ""}`),
+			["report:idle", "report:working", "report:idle"],
 		);
-		deepStrictEqual(log[0]?.[2], ["pancode", "--resume", "s1"]);
-		deepStrictEqual(log[6]?.[2], ["pancode", "--resume", "s3"]);
-		ok(log.every(([, seq], i) => i === 0 || seq > (log[i - 1]?.[1] ?? 0)));
-		const kept: string[] = [];
-		const rep2 = createOuterHerdrReporter({
-			bus,
-			coords: { socketPath: "/x/h.sock", paneId: "p2" },
-			getSessionId: () => "s1",
-			client: {
-				...client,
-				paneReportAgent: async () => {
-					throw new Error("down");
-				},
-				paneReleaseAgent: async () => {
-					kept.push("rel");
-				},
-			},
-		});
-		await rep2.flush();
-		await rep2.release();
-		deepStrictEqual(kept, []);
+		deepStrictEqual(calls[2]?.resumeArgv, ["pancode", "--resume", "s1"]);
+
+		await rep.release();
+		equal(calls[3]?.kind, "release");
+		ok(calls.every((c, i) => i === 0 || c.seq > (calls[i - 1]?.seq ?? 0)));
 	});
 	it("detects editor terminals, stays plain by default, honors the setting override, and explains /view", () => {
 		deepStrictEqual(detectEditorTerminal({ TERM_PROGRAM: "vscode" }), {
@@ -1282,10 +1264,7 @@ describe("launcher eligibility", () => {
 			const plain = workspaceEligibility({ ...base, env });
 			equal(plain.kind, "plain");
 			match(plain.reason, new RegExp(name));
-			deepStrictEqual(workspaceEligibility({ ...base, env, allowEditorTerminal: true }), {
-				kind: "open",
-				nested: false,
-			});
+			deepStrictEqual(workspaceEligibility({ ...base, env, allowEditorTerminal: true }), { kind: "open" });
 
 			const doctor = panesModeFinding(env, null);
 			match(doctor.detail, new RegExp(`plain; bare \`pancode\` stays in this terminal \\(${name}`));

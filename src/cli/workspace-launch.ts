@@ -47,11 +47,9 @@ export interface WorkspaceEligibilityInput {
 	allowEditorTerminal?: boolean;
 }
 
-export type WorkspaceEligibility =
-	| { kind: "plain"; reason: string; editor?: EditorTerminal }
-	| { kind: "open"; nested: boolean };
+export type WorkspaceEligibility = { kind: "plain"; reason: string; editor?: EditorTerminal } | { kind: "open" };
 
-/** Whether this boot opens the private host, and nested in another herdr or not. */
+/** Whether this boot opens the private host. */
 export function workspaceEligibility(input: WorkspaceEligibilityInput): WorkspaceEligibility {
 	const plain = (reason: string, editor?: EditorTerminal): WorkspaceEligibility => ({
 		kind: "plain",
@@ -73,7 +71,7 @@ export function workspaceEligibility(input: WorkspaceEligibilityInput): Workspac
 		const editor = detectEditorTerminal(input.env);
 		if (editor !== null) return plain(`${editor.name} integrated terminal`, editor);
 	}
-	return { kind: "open", nested: false };
+	return { kind: "open" };
 }
 
 /** The command line that starts this same PanCode inside the pane. */
@@ -204,7 +202,6 @@ export async function maybeLaunchWorkspace(
 	const result = await launchWorkspace({
 		herdrPath: herdr.binaryPath,
 		herdrVersion: herdr.version,
-		nested: eligibility.nested,
 		// OpenSSH exports these; note SSH_CONNECTION can linger inside tmux started over SSH.
 		ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY),
 		outputStyle: settings.interface.outputDetail,

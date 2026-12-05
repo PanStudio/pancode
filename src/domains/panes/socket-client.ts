@@ -115,34 +115,22 @@ interface MuxTabCreateRequest {
 	focus?: boolean;
 }
 
-interface MuxReportAgentRequest {
-	paneId: string;
-	source: string;
-	agent: string;
-	state: MuxReportableAgentState;
-	message?: string;
-	seq?: number;
-	agentSessionId?: string;
-	resumeArgv?: ReadonlyArray<string>;
-	signal?: AbortSignal;
-}
-
-interface MuxReportAgentSessionRequest {
-	paneId: string;
-	source: string;
-	agent: string;
-	seq?: number;
-	agentSessionId?: string;
-	resumeArgv?: ReadonlyArray<string>;
-	signal?: AbortSignal;
-}
-
 interface MuxReleaseAgentRequest {
 	paneId: string;
 	source: string;
 	agent: string;
 	seq?: number;
 	signal?: AbortSignal;
+}
+
+interface MuxReportAgentSessionRequest extends MuxReleaseAgentRequest {
+	agentSessionId?: string;
+	resumeArgv?: ReadonlyArray<string>;
+}
+
+interface MuxReportAgentRequest extends MuxReportAgentSessionRequest {
+	state: MuxReportableAgentState;
+	message?: string;
 }
 
 interface MuxWorkspaceCreateRequest {

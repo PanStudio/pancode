@@ -49,16 +49,11 @@ export interface OuterHerdrReporterDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
 	coords: OuterHerdrCoords;
 	getSessionId: () => string | null;
-	idleSettleMs?: number;
-	retryBaseMs?: number;
-	now?: () => number;
 	/** Injection seam for tests; production opens a short-timeout client on `coords.socketPath`. */
 	client?: OuterHerdrSocket;
 }
 
 export interface OuterHerdrReporter {
-	/** Settle queued state and session reports. */
-	flush(): Promise<void>;
 	/** Send `pane.release_agent` on clean operator quit and close the socket. Idempotent. */
 	release(signal?: AbortSignal): Promise<void>;
 	/** Stop reporting and close the socket without releasing, so restarts and server stops keep `resume_argv`. Idempotent. */
@@ -66,9 +61,6 @@ export interface OuterHerdrReporter {
 }
 
 export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHerdrReporter {
-	const now = deps.now ?? Date.now;
-	const idleSettleMs = deps.idleSettleMs ?? IDLE_SETTLE_MS;
-	const retryBaseMs = deps.retryBaseMs ?? RETRY_BASE_MS;
 	const client: OuterHerdrSocket =
 		deps.client ??
 		createMuxClient({
@@ -78,7 +70,7 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 		});
 
 	let stopped = false;
-	let seq = now() * 1000;
+	let seq = Date.now() * 1000;
 	let idleTimer: ReturnType<typeof setTimeout> | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let retryAttempt = 0;
@@ -88,7 +80,7 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 
 	/** True once any `pane.report_agent` succeeded or was aborted in flight (server may have applied it). */
 	let mayHoldPane = false;
-	/** True initially and after a failed `pane.report_agent_session` so recovery reclaims with a full report. */
+	/** True initially and after any failed or ambiguous send so recovery reclaims with a full report. */
 	let needsFullReport = true;
 	let desiredState: MuxReportableAgentState = "idle";
 	let ackedState: MuxReportableAgentState | null = null;
@@ -96,28 +88,17 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 	let ackedSessionId: string | null = null;
 
 	const nextSeq = (): number => {
-		const floor = now() * 1000;
+		const floor = Date.now() * 1000;
 		seq = floor > seq ? floor : seq + 1;
 		return seq;
 	};
 
-	const hasDirtyWork = (): boolean =>
-		needsFullReport || desiredState !== ackedState || (desiredSessionId !== null && desiredSessionId !== ackedSessionId);
-
-	const clearTimers = (): void => {
-		if (idleTimer !== null) {
-			clearTimeout(idleTimer);
-			idleTimer = null;
-		}
-		if (retryTimer !== null) {
-			clearTimeout(retryTimer);
-			retryTimer = null;
-		}
-	};
+	const needStateReport = (): boolean => needsFullReport || desiredState !== ackedState;
+	const needSessionReport = (): boolean => desiredSessionId !== null && desiredSessionId !== ackedSessionId;
 
 	const scheduleRetry = (): void => {
 		if (stopped || retryTimer !== null) return;
-		const delay = Math.min(retryBaseMs * 2 ** retryAttempt, RETRY_MAX_MS);
+		const delay = Math.min(RETRY_BASE_MS * 2 ** retryAttempt, RETRY_MAX_MS);
 		retryAttempt += 1;
 		retryTimer = setTimeout(() => {
 			retryTimer = null;
@@ -130,8 +111,8 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 		if (inFlight !== null) return inFlight;
 		const run = (async () => {
 			while (!stopped) {
-				const needState = needsFullReport || desiredState !== ackedState;
-				const needSession = desiredSessionId !== null && desiredSessionId !== ackedSessionId;
+				const needState = needStateReport();
+				const needSession = needSessionReport();
 				if (!needState && !needSession) break;
 
 				const controller = new AbortController();
@@ -157,25 +138,20 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 						if (attachSession) ackedSessionId = sessionId;
 					} else if (desiredSessionId !== null) {
 						const sessionId = desiredSessionId;
-						try {
-							await client.paneReportAgentSession({
-								paneId: deps.coords.paneId,
-								source: OUTER_HERDR_SOURCE,
-								agent: OUTER_HERDR_AGENT,
-								seq: nextSeq(),
-								...sessionFields(sessionId),
-								signal: controller.signal,
-							});
-							ackedSessionId = sessionId;
-						} catch (error) {
-							// Reclaim authority with a full report on the next send without forgetting prior ownership.
-							needsFullReport = true;
-							throw error;
-						}
+						await client.paneReportAgentSession({
+							paneId: deps.coords.paneId,
+							source: OUTER_HERDR_SOURCE,
+							agent: OUTER_HERDR_AGENT,
+							seq: nextSeq(),
+							...sessionFields(sessionId),
+							signal: controller.signal,
+						});
+						ackedSessionId = sessionId;
 					}
 					retryAttempt = 0;
 				} catch {
-					// Outer herdr reporting is best-effort; keep desired values dirty and retry with backoff.
+					// Outer herdr may have applied a send whose reply was lost, or restarted; force a full report on retry.
+					needsFullReport = true;
 					scheduleRetry();
 					break;
 				} finally {
@@ -188,15 +164,21 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 		})().finally(() => {
 			if (inFlight === run) inFlight = null;
 			// Catch events that arrived between the loop exit and this finalizer.
-			if (!stopped && retryTimer === null && hasDirtyWork()) void pump();
+			if (!stopped && retryTimer === null && (needStateReport() || needSessionReport())) void pump();
 		});
 		inFlight = run;
 		return run;
 	};
 
 	const nudge = (): void => {
-		if (stopped || retryTimer !== null || !hasDirtyWork()) return;
+		if (stopped || retryTimer !== null || (!needStateReport() && !needSessionReport())) return;
 		void pump();
+	};
+
+	const onSession = (payload: { sessionId?: string }): void => {
+		if (stopped || !payload.sessionId) return;
+		desiredSessionId = payload.sessionId;
+		nudge();
 	};
 
 	const unsubscribers = [
@@ -216,19 +198,11 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 				idleTimer = null;
 				desiredState = "idle";
 				nudge();
-			}, idleSettleMs);
+			}, IDLE_SETTLE_MS);
 			idleTimer.unref?.();
 		}),
-		deps.bus.subscribe("session.created", (payload) => {
-			if (stopped || !payload.sessionId) return;
-			desiredSessionId = payload.sessionId;
-			nudge();
-		}),
-		deps.bus.subscribe("session.reattached", (payload) => {
-			if (stopped || !payload.sessionId) return;
-			desiredSessionId = payload.sessionId;
-			nudge();
-		}),
+		deps.bus.subscribe("session.created", onSession),
+		deps.bus.subscribe("session.reattached", onSession),
 	];
 
 	// Claim the pane immediately so sidebar state, agent list and session resume are active before the first turn.
@@ -236,7 +210,14 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 
 	const stop = (): void => {
 		stopped = true;
-		clearTimers();
+		if (idleTimer !== null) {
+			clearTimeout(idleTimer);
+			idleTimer = null;
+		}
+		if (retryTimer !== null) {
+			clearTimeout(retryTimer);
+			retryTimer = null;
+		}
 		if (inFlightKind === "report") mayHoldPane = true;
 		inFlightAbort?.abort();
 		inFlightAbort = null;
@@ -248,18 +229,6 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 	let releasePromise: Promise<void> | null = null;
 
 	return {
-		flush(): Promise<void> {
-			if (idleTimer !== null) {
-				clearTimeout(idleTimer);
-				idleTimer = null;
-				desiredState = "idle";
-			}
-			if (retryTimer !== null) {
-				clearTimeout(retryTimer);
-				retryTimer = null;
-			}
-			return pump();
-		},
 		release(signal?: AbortSignal): Promise<void> {
 			if (releasePromise !== null) return releasePromise;
 			if (closed) return Promise.resolve();
