@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/defaults.js";
 import { parseDuration } from "../core/duration.js";
+import { isPresetSlot, PRESET_SLOTS, type PresetSlot } from "../core/presets.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../core/tool-limit-flags.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -60,7 +61,7 @@ export interface RunCliArgs {
 	sampling?: RunSamplingArgs;
 	agentId?: string;
 	/** `--slot`: the preset slot whose route the `--agent` worker takes. */
-	slot?: string;
+	slot?: PresetSlot;
 	/** `--preset`: the preset this run routes by. */
 	preset?: string;
 	agentRuntime?: string;
@@ -470,7 +471,9 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 		}
 		if (arg === "--slot") {
 			const value = need(arg);
-			if (value !== null) parsed.slot = value;
+			if (value !== null && isPresetSlot(value)) parsed.slot = value;
+			else if (value !== null)
+				parsed.diagnostics.push({ type: "error", message: `--slot must be one of: ${PRESET_SLOTS.join("|")}` });
 			continue;
 		}
 		if (arg === "--preset") {

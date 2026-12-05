@@ -8,9 +8,9 @@
  */
 
 import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../core/antigravity-profile.js";
-import { agentRoute, isPresetSlot, presetAgentPin } from "../../core/presets.js";
 import { delegationAgentFor, isAntigravityConnection } from "../../core/delegation-agents.js";
 import { sha256Hex } from "../../core/hash.js";
+import { agentRoute, isPresetSlot, presetAgentPin } from "../../core/presets.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { WorkerPromptMessage } from "../../lib/worker-wire/spec-contract.js";
 import type { AgentsContract } from "../agents/contract.js";
@@ -94,8 +94,11 @@ type DelegationRoute = Pick<DispatchRequest, "delegationAgentId" | "model" | "th
  */
 function antigravityConnectionRoute(req: DispatchRequest, settings: EffectiveSettings): DelegationRoute | null {
 	if (!settings || req.workerRuntime !== undefined) return null;
-	const named = agentRoute(settings, req.agentId, req.slot !== undefined && isPresetSlot(req.slot) ? req.slot : undefined)
-		.route;
+	const named = agentRoute(
+		settings,
+		req.agentId,
+		req.slot !== undefined && isPresetSlot(req.slot) ? req.slot : undefined,
+	).route;
 	let connection: string | null | undefined;
 	let route: { model?: string | null; thinkingLevel?: string | null } | undefined;
 	if (req.connection !== undefined) {

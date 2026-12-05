@@ -21,7 +21,7 @@ export function isConnectionEligibleRuntime(runtime: RuntimeDescriptor): boolean
 }
 
 /**
- * A runtime the fleet default may name. An ACP agent connection serves only the roles a fleet profile binds to it,
+ * A runtime the fleet default may name. An ACP agent connection serves only the agents a preset slot routes to it,
  * so as the default it would take every unbound agent, shadow and verification recipes included.
  */
 export function isFleetDefaultEligibleRuntime(runtime: RuntimeDescriptor): boolean {

@@ -215,7 +215,7 @@ async function runAttributed(
 /**
  * Dispatches /run through the dispatch contract and streams events to stdout.
  * Connection + model are resolved by the dispatch domain from request overrides,
- * worker profiles, recipe hints, and `settings.fleet.default`.
+ * preset slots, recipe hints, and `settings.fleet.default`.
  */
 export async function handleRun(
 	agentId: string,
@@ -234,10 +234,7 @@ export async function handleRun(
 		);
 	}
 	if (options.connection && options.slot) {
-		deps.notice(
-			"warn",
-			`--connection ${options.connection} takes precedence; --slot ${options.slot} will be ignored`,
-		);
+		deps.notice("warn", `--connection ${options.connection} takes precedence; --slot ${options.slot} will be ignored`);
 	}
 	if (options.connection && options.workerRuntime) {
 		deps.notice(

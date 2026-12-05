@@ -21,7 +21,7 @@ import {
 	THINKING_LEVELS,
 } from "./defaults.js";
 import { MODEL_TIERS } from "./model-tier.js";
-import { type PresetBody, type PresetSettings, type PresetSlot, PRESET_SLOTS, parseSlotRoute } from "./presets.js";
+import { PRESET_SLOTS, type PresetBody, type PresetSettings, type PresetSlot, parseSlotRoute } from "./presets.js";
 import { parseEgressAllowEntry, upstreamProxyProblem } from "./sandbox/egress/policy.js";
 import { homeReadRootProblem } from "./sandbox/home-read-roots.js";
 import { EGRESS_MODES, EGRESS_PRESET_NAMES, HOME_READ_MODES, HOME_READ_TOOLCHAINS } from "./sandbox/types.js";
@@ -504,7 +504,8 @@ export function validatePresets(issues: Issues, rawValue: unknown, settings: Pan
 		}
 		out[name] = preset;
 	}
-	const use = rawValue.use === undefined || rawValue.use === null ? null : expectString(issues, "presets.use", rawValue.use);
+	const use =
+		rawValue.use === undefined || rawValue.use === null ? null : expectString(issues, "presets.use", rawValue.use);
 	if (use && isRecord(out[use])) out.use = use;
 	else if (use) issues.add("presets.use", `no preset named '${use}'`);
 	settings.presets = out;

@@ -715,7 +715,7 @@ export interface CreateChatLoopDeps {
 	 */
 	autonomy?: ChatAutonomyWindow;
 	providers: ProvidersContract;
-	/** Optional independent image model, bound to fleet.profiles.vision. */
+	/** Optional independent image model, the active preset's vision slot. */
 	visionSidecar?: VisionSidecar;
 	/**
 	 * Whitelist of connection ids that the chat-loop is allowed to drive. The

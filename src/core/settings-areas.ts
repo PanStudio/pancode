@@ -64,7 +64,16 @@ export function resolveSettingsArea(name: string): SettingsAreaId | undefined {
 /** Group labels in display order, per area. A row's group is the one its placement names. */
 export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly string[]>> = {
 	recent: ["Pinned", "Recent", "Suggested"],
-	models: ["Connections", "Presets", "Chat model", "Reasoning & length", "Speed", "Quick switch", "Model tiers", "Funding"],
+	models: [
+		"Connections",
+		"Presets",
+		"Chat model",
+		"Reasoning & length",
+		"Speed",
+		"Quick switch",
+		"Model tiers",
+		"Funding",
+	],
 	chat: ["Replies", "Alerts", "Recovery", "Transcript", "Keyboard", "Guidance", "Updates", "Graphical app"],
 	workers: [
 		"Default worker",

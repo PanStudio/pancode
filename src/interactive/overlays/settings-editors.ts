@@ -2,13 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /** The editors a setting row opens: text, connection, model, enum-list and scoped-model submenus, draft keeping, and connection actions. */
-import type { PancodeSettings } from "../../core/config.js";
 import type { InteropProposal } from "../../domains/interop/index.js";
 import {
 	type CapabilityFlags,
 	type ConnectionStatus,
 	connectionRequiresAuth,
-	isConnectionEligibleRuntime,
 	isOrchestratorEligibleRuntime,
 	type ProvidersContract,
 	type RuntimeDescriptor,
@@ -511,50 +509,6 @@ export function scopedModelsSubmenu(
 
 /** One printable character with no modifier: what a person typing a word sends, and no key encoding is. */
 export const TYPED_CHARACTER = /^[^\p{Cc}\s]$/u;
-
-/** Two pickers in sequence joined into one committed value; Esc at either step cancels. */
-export function chainSubmenus(
-	first: SettingSubmenuBuilder,
-	second: (firstValue: string) => SettingSubmenuBuilder,
-	join: (first: string, second: string) => string,
-): SettingSubmenuBuilder {
-	return (_currentValue: string, done: (val?: string) => void) => {
-		let active: Component = first("", (head) => {
-			const trimmed = head?.trim() ?? "";
-			if (!trimmed) return done();
-			active = second(trimmed)("", (tail) => done(tail?.trim() ? join(trimmed, tail.trim()) : undefined));
-		});
-		return {
-			render: (width: number) => active.render(width),
-			handleInput: (data: string) => active.handleInput?.(data),
-			invalidate: () => active.invalidate?.(),
-		};
-	};
-}
-
-/** Dispatch-eligible connections for a fleet profile; every configured connection when no provider domain is wired. */
-export function profileConnectionChoices(
-	live: () => Readonly<PancodeSettings>,
-	providers: ProvidersContract | undefined,
-): Array<{ value: string; label: string }> {
-	if (!providers)
-		return live().connections.map((connection) => ({
-			value: connection.id,
-			label: connection.id,
-		}));
-	return providers
-		.list()
-		.filter((status) => status.runtime !== null && isConnectionEligibleRuntime(status.runtime))
-		.map((status) => ({
-			value: status.connection.id,
-			label: `${status.connection.id} (${status.connection.url ?? "no url"})`,
-		}));
-}
-
-export function profileNameChoices(live: () => Readonly<PancodeSettings>): Array<{ value: string; label: string }> {
-	const names = Object.keys(live().fleet.profiles).sort();
-	return names.map((name) => ({ value: name, label: name }));
-}
 
 /**
  * Per-connection actions. Probe and connect are not settings changes: they run,

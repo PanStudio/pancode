@@ -371,7 +371,7 @@ export interface DispatchPlanTaskResolution {
 	 * workspace.
 	 */
 	writes?: string;
-	/** Which setting chose this route (`fleet default`, a fleet profile, a connection named in the call). */
+	/** Which setting chose this route (`fleet default`, a preset slot, a connection named in the call). */
 	route?: string;
 	/** One line per capability the run's envelope withheld, with why and what would keep it (M7). */
 	withheld?: ReadonlyArray<string>;

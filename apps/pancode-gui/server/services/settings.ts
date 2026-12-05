@@ -74,6 +74,10 @@ export class SettingsService {
 			throw new AppProblem("unavailable", "Settings returned an invalid projection.");
 		return report;
 	}
+	/** The preset routing view; no workspace reads the user layer alone. */
+	async routing(workspaceId: string | null) {
+		return this.reads.call("routing.read", workspaceId === null ? {} : await this.scope(workspaceId));
+	}
 	/** `null` reads the graph where no project layer applies. */
 	async graph(workspaceId: string | null) {
 		const cwd = await this.workspaces.cwd(workspaceId);

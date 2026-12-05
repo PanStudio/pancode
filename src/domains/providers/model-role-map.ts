@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import { type PancodeSettings, settingsValuesEqual } from "../../core/config.js";
 import type { PresetBody, PresetSettings, PresetSlot } from "../../core/presets.js";
+import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import { formatControlValue } from "../../core/settings-controls.js";
 import { isRecord } from "../../core/type-guards.js";
 
@@ -242,7 +242,7 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 		defaultFamily: "anthropic",
 		multiFamily: false,
 		eligibility: "panos-and-fleet",
-		eligibilityNote: "Eligible for Panos chat (on HTTP runtimes) and fleet worker profiles.",
+		eligibilityNote: "Eligible for Panos chat (on HTTP runtimes) and preset worker slots.",
 		cliModelDiscovery: {
 			binary: "claude",
 			nonInteractiveCommand: null,
@@ -302,7 +302,7 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 		defaultFamily: "openai",
 		multiFamily: false,
 		eligibility: "panos-and-fleet",
-		eligibilityNote: "Eligible for Panos chat (on HTTP runtimes) and fleet worker profiles.",
+		eligibilityNote: "Eligible for Panos chat (on HTTP runtimes) and preset worker slots.",
 		cliModelDiscovery: {
 			binary: "codex",
 			nonInteractiveCommand: null,
@@ -352,7 +352,7 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 		defaultFamily: "anthropic",
 		multiFamily: true,
 		eligibility: "panos-and-fleet",
-		eligibilityNote: "Eligible for Panos chat and fleet worker profiles through the official Copilot SDK.",
+		eligibilityNote: "Eligible for Panos chat and preset worker slots through the official Copilot SDK.",
 		cliModelDiscovery: {
 			binary: "copilot",
 			nonInteractiveCommand: null,
@@ -525,7 +525,13 @@ function roleDef(
 export const PANCODE_ROLE_DEFINITIONS: ReadonlyArray<PanCodeRoleDefinition> = [
 	roleDef("panos-chat", "Panos main chat", "opus-class", true, "chat"),
 	roleDef("critical-verdicts", "Critical safety and release verdicts", "opus-class", false, "critical"),
-	roleDef("harness-mechanics", "Shadow agents, context bootstrap, and harness mechanics", "haiku-class", false, "harness"),
+	roleDef(
+		"harness-mechanics",
+		"Shadow agents, context bootstrap, and harness mechanics",
+		"haiku-class",
+		false,
+		"harness",
+	),
 	roleDef("memory", "Proactive memory", "haiku-class", true, "memory"),
 	roleDef("portable-compaction", "Portable compaction", "haiku-class", true, "compaction"),
 	roleDef("workers", "Verifiers, testers, reviewers, and token-heavy workers", "sonnet-class", false, "workers"),
@@ -906,7 +912,8 @@ export function buildRoleMapSettingsDiff(
 
 	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
 		const assignment = plan.roles[roleDef.id];
-		const route = assignment.assigned ?? (assignment.resolution === "cross-subscription-proposal" ? assignment.proposal : null);
+		const route =
+			assignment.assigned ?? (assignment.resolution === "cross-subscription-proposal" ? assignment.proposal : null);
 		if (route !== null && servesFleetWorkersOnly(route.vendor)) {
 			unassigned.push({
 				role: roleDef.id,

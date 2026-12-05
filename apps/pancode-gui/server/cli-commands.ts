@@ -23,8 +23,6 @@ export const CliCommand = Type.Union([
 	Type.Object({ kind: Type.Literal("connections.remove"), id: Id }, closed),
 	Type.Object({ kind: Type.Literal("connections.signout"), id: Id }, closed),
 	Type.Object({ kind: Type.Literal("routing.models") }, closed),
-	Type.Object({ kind: Type.Literal("routing.profiles") }, closed),
-	Type.Object({ kind: Type.Literal("routing.bindings") }, closed),
 	Type.Object({ kind: Type.Literal("arena.list") }, closed),
 	Type.Object({ kind: Type.Literal("arena.standings"), suite: Type.Optional(Id) }, closed),
 	Type.Object({ kind: Type.Literal("arena.show"), matchId: ArenaMatchId }, closed),
@@ -98,10 +96,6 @@ export function commandPlan(input: unknown, cwd?: string): { argv: string[]; out
 			return { argv: ["auth", "logout", input.id], output: "exit" };
 		case "routing.models":
 			return { argv: ["models", "--json", "--offline"], output: "json" };
-		case "routing.profiles":
-			return { argv: ["connections", "profile", "list", "--json"], output: "json" };
-		case "routing.bindings":
-			return { argv: ["connections", "profile", "bindings", "--json"], output: "json" };
 		case "arena.list":
 			return { argv: ["arena", "list", "--json"], output: "json" };
 		case "arena.standings":

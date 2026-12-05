@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../core/config.js";
-import { presetRoutingPatch } from "../core/session-routing.js";
+import { applyPresetSideRoutes, presetRoutingPatch } from "../core/session-routing.js";
 import type { BootOptions } from "./boot-options.js";
 
 /**
@@ -22,6 +22,7 @@ export function applyRouteOverlay(
 	Object.assign(next.chat, routed.orchestrator);
 	Object.assign(next.context.memory, routed.background);
 	Object.assign(next.fleet.default, routed.workersDefault);
+	applyPresetSideRoutes(next);
 	if (!overrides) return next;
 	const previousConnection = next.chat.connection;
 	if (overrides.connection !== undefined) {

@@ -29,7 +29,7 @@ const CONNECTION_ACTION_ROUTES = {
 
 export function ConnectionsPage({ client, view }: { client: Client; view: "connections" | "routing" }) {
 	const queries = useQueryClient();
-	const [routingView, setRoutingView] = useState("profiles");
+	const [routingView, setRoutingView] = useState("slots");
 	const routingBar = useRevealCurrent<HTMLElement>(routingView);
 	const selection = useWorkspaceSelection(client),
 		{ id } = selection;
@@ -230,18 +230,19 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 					{routing.data && (
 						<>
 							<div className="routing-guide">
-								<strong>Agent → profile → connection & model</strong>
+								<strong>Agent → slot → connection & model</strong>
 								<p>
-									Profiles select a model. Agent routes choose a profile. Inspect each step below or{" "}
-									<Link to={`/settings/advanced?${new URLSearchParams({ ...(id ? { workspace: id } : {}), q: "fleet" })}`}>
-										edit fleet settings
+									The active preset ({routing.data.preset ?? "none"}) routes each slot. Agents take their slot; an unset slot uses
+									the fleet default. Inspect each step below or{" "}
+									<Link to={`/settings/advanced?${new URLSearchParams({ ...(id ? { workspace: id } : {}), q: "presets" })}`}>
+										edit presets
 									</Link>
 									.
 								</p>
 							</div>
 							<nav ref={routingBar} className="settings-tabs" aria-label="Routing inventory">
 								{[
-									{ id: "profiles", label: "Profiles", count: routing.data.profiles.length },
+									{ id: "slots", label: "Slots", count: routing.data.slots.length },
 									{ id: "bindings", label: "Agent routes", count: routing.data.bindings.length },
 									{ id: "models", label: "Cached models", count: routing.data.models.length },
 								].map((tab) => (
@@ -288,8 +289,8 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 									))}
 								</dl>
 							</section>
-							<section hidden={routingView !== "profiles"}>
-								<h2>Profiles · {routing.data.profiles.length}</h2>
+							<section hidden={routingView !== "slots"}>
+								<h2>Slots · {routing.data.slots.length}</h2>
 								{routing.data.default ? (
 									<dl className="settings-list" aria-label="Fleet default">
 										<div>
@@ -304,20 +305,17 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 										</div>
 									</dl>
 								) : (
-									<p>No fleet default is set; a run without a profile has no connection.</p>
+									<p>No fleet default is set; an agent whose slot is unset has no connection.</p>
 								)}
-								{!routing.data.profiles.length && <PanelEmpty>{emptyState.emptyStore("fleet profile")}</PanelEmpty>}
+								{!routing.data.slots.length && <PanelEmpty>{emptyState.emptyStore("preset slot")}</PanelEmpty>}
 								<dl className="settings-list">
-									{routing.data.profiles.map((row) => (
-										<div key={row.name}>
-											<dt>{row.name}</dt>
+									{routing.data.slots.map((row) => (
+										<div key={row.slot}>
+											<dt>{row.slot}</dt>
 											<dd>
-												{row.connection ?? "No connection"} · {row.model ?? "No model"}
+												{row.connection} · {row.model ?? "Connection default"}
 											</dd>
-											<dd>
-												{row.thinkingLevel}
-												{row.source ? <small> · {row.source} settings</small> : null}
-											</dd>
+											<dd>{row.thinkingLevel}</dd>
 										</div>
 									))}
 								</dl>
@@ -330,10 +328,10 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 										<div key={row.agentId}>
 											<dt>{row.agentId}</dt>
 											<dd>
-												{row.profile} → {row.connection ?? "Connection not reported"}
+												{row.slot} → {row.connection ?? "fleet default"}
 												<small>{row.model ?? "Model not reported"}</small>
 											</dd>
-											<dd>{row.resolved ? "Resolved" : "Missing profile"}</dd>
+											<dd>{row.resolved ? "Slot set" : "Slot unset"}</dd>
 										</div>
 									))}
 								</dl>

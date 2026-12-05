@@ -13,8 +13,8 @@ import { validateStoreProjectId } from "@pancode/store/paths";
 import { parse as parseYaml } from "yaml";
 import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
+import { PRESET_SLOTS, type PresetBody, parseSlotRoute, presetNames } from "./presets.js";
 import { markUserConnections } from "./project-connection-urls.js";
-import { type PresetBody, PRESET_SLOTS, parseSlotRoute, presetNames } from "./presets.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, readSettingsDocument } from "./settings-document.js";
 import {
@@ -239,7 +239,7 @@ export function applySettingsDelta(saved: unknown, before: unknown, after: unkno
 		if (settingsValuesEqual(before[key], next)) continue;
 		out[key] = applySettingsDelta(out[key], before[key], next);
 	}
-	// A key the mutation removed from a map (a deleted worker profile) goes too.
+	// A key the mutation removed from a map (a deleted preset) goes too.
 	for (const key of Object.keys(out)) {
 		if (!(key in after)) delete out[key];
 	}

@@ -89,7 +89,10 @@ export function presetRoute(settings: Readonly<Pick<PancodeSettings, "presets">>
 }
 
 /** The slot the active preset pins an agent to, when it pins one. */
-export function presetAgentPin(settings: Readonly<Pick<PancodeSettings, "presets">>, agentId: string): PresetSlot | undefined {
+export function presetAgentPin(
+	settings: Readonly<Pick<PancodeSettings, "presets">>,
+	agentId: string,
+): PresetSlot | undefined {
 	return activePreset(settings)?.agents?.[agentId];
 }
 

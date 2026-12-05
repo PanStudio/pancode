@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
-import { presetNames } from "../core/presets.js";
 import {
 	type OutputStyle,
 	type PanesSettings,
@@ -16,6 +15,7 @@ import {
 import type { FundingBinding, FundingPool } from "../core/funding-config.js";
 import { FUNDING_ID_PATTERN, FUNDING_PAYERS, FUNDING_PERIODS, isInstitutionalPool } from "../core/funding-config.js";
 import { resolvePackageRoot } from "../core/package-root.js";
+import { presetNames } from "../core/presets.js";
 import { getAtPath, resolveMemoryRoute } from "../core/session-routing.js";
 import { SHARED_SETTINGS_AREAS, type SharedSettingsAreaId, settingsPlacementForPath } from "../core/settings-areas.js";
 import { formatControlValue, orderSettingsEntries, type SettingControl } from "../core/settings-controls.js";
@@ -417,7 +417,10 @@ const CONTENT_PARTS = {
 				["Max retries", String(settings.fleet.retry.maxRetries)],
 				["Tool calls per run", String(settings.fleet.limits.toolCallsPerRun)],
 				["Run timeout", `${settings.fleet.limits.internalRunTimeoutMs / 1000}s`],
-				["Presets", listOr(presetNames(settings).map((name) => (name === settings.presets.use ? `${name} (active)` : name)))],
+				[
+					"Presets",
+					listOr(presetNames(settings).map((name) => (name === settings.presets.use ? `${name} (active)` : name))),
+				],
 				["Remote hosts", listOr(settings.fleet.hosts.map((host) => host.id))],
 			];
 		},

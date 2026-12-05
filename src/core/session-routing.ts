@@ -19,8 +19,8 @@
  */
 
 import type { PancodeSettings } from "./config.js";
+import { type PresetBody, type PresetSlot, parseSlotRoute, presetModelRef, presetRoute } from "./presets.js";
 import { keepConnectionOrigins } from "./project-connection-urls.js";
-import { type PresetBody, type PresetSlot, parseSlotRoute, presetRoute } from "./presets.js";
 import { isRecord } from "./type-guards.js";
 
 type SessionThinkingLevel = PancodeSettings["chat"]["thinkingLevel"];
@@ -136,7 +136,24 @@ export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: S
 	view.fleet.default.thinkingLevel = routing.workersDefault.thinkingLevel;
 	view.chat.modelPicker.cycleSet = [...routing.scope];
 	view.presets.use = routing.preset;
+	applyPresetSideRoutes(view);
 	return view;
+}
+
+/**
+ * The active preset's judge, triage and compaction slots onto the leaves their features read, in place. These have no
+ * session state of their own: the preset is their only source when it sets them, the saved leaf otherwise.
+ */
+export function applyPresetSideRoutes(view: PancodeSettings): void {
+	const judge = presetRoute(view, "judge");
+	if (judge) Object.assign(view.safety.judge, { connection: judge.connection, model: judge.model });
+	const triage = presetRoute(view, "triage");
+	if (triage) {
+		Object.assign(view.chat.steering.triage, { connection: triage.connection, model: triage.model });
+		if (triage.thinkingLevel) view.chat.steering.triage.thinkingLevel = triage.thinkingLevel;
+	}
+	const compaction = presetModelRef(view, "compaction");
+	if (compaction) view.context.compaction.model = compaction;
 }
 
 export function applyRoutingPatch(routing: SessionRoutingState, patch: RoutingPatch): void {
@@ -465,6 +482,11 @@ export function diffRouting(prev: Readonly<PancodeSettings>, next: Readonly<Panc
  */
 export function restoreRoutingFields(target: PancodeSettings, source: Readonly<PancodeSettings>): void {
 	target.presets.use = source.presets.use;
+	target.safety.judge.connection = source.safety.judge.connection;
+	target.safety.judge.model = source.safety.judge.model;
+	target.chat.steering.triage = structuredClone(source.chat.steering.triage);
+	if (source.context.compaction.model === undefined) delete target.context.compaction.model;
+	else target.context.compaction.model = source.context.compaction.model;
 	target.chat.connection = source.chat.connection;
 	target.chat.model = source.chat.model;
 	target.chat.thinkingLevel = source.chat.thinkingLevel;

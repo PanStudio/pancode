@@ -25,7 +25,7 @@ export async function harnessRecipeWriteNote(filePath: string, workspaceRoot = p
 		const id = path.basename(filePath, ".md");
 		const file = relative.split(path.sep).join("/");
 		const issues = validateHarnessAt(workspaceRoot, { loadSkills, recipeFile: filePath }).filter(
-			(issue) => issue.file === relative || issue.file === file || issue.field === `fleet.agentProfiles.${id}`,
+			(issue) => issue.file === relative || issue.file === file || issue.field.endsWith(`.agents.${id}`),
 		);
 		if (issues.length === 0) return null;
 		return `harness: ${issues.length} problem${issues.length === 1 ? "" : "s"} in ${file}, listed in full so they can be fixed in one edit:\n${formatHarnessIssues(issues)}`;

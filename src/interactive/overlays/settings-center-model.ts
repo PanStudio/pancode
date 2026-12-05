@@ -88,13 +88,11 @@ export const SETTINGS_SECTION_DESCRIPTIONS = Object.fromEntries(
 ) as Record<SettingsSectionId, string>;
 
 /**
- * Entry rows (one per fleet profile field, agent binding, connection, fleet host)
+ * Entry rows (one per connection, fleet host)
  * are keyed by the config path they edit; SSH host rows also open management actions.
  */
 export type EntrySettingId =
 	| `setting.${string}`
-	| `fleet.profiles.${string}`
-	| `fleet.agentProfiles.${string}`
 	| "systemOne.use"
 	| `connections.${string}`
 	| `fleet.hosts.${string}`
@@ -108,11 +106,6 @@ export type SettingsCenterRowId =
 	| ConnectionsCtaId
 	| "maintenance.diagnostics"
 	| "maintenance.editor";
-export const REMOVE_PROFILE_CHOICE = "(remove profile)";
-export const UNBIND_CHOICE = "(unbind)";
-export const AUTO_PLACEMENT_CHOICE = "(auto placement)";
-export const PROFILE_FIELD_SEPARATOR = " -> ";
-export const PROFILE_SUMMARY_VALUE_BUDGET = 26;
 
 export type SettingSubmenuBuilder = NonNullable<SettingItem["submenu"]>;
 export type SettingsCenterLane = "sections" | "rows";

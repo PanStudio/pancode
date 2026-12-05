@@ -9,7 +9,7 @@ import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { agentRoute, isPresetSlot, PRESET_SLOTS, presetNames, presetRoute, WORKER_SLOTS } from "../core/presets.js";
+import { agentRoute, presetNames, presetRoute, WORKER_SLOTS } from "../core/presets.js";
 import { keepConnectionOrigins } from "../core/project-connection-urls.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
@@ -880,19 +880,14 @@ async function runDispatch(
 		process.stderr.write(USAGE);
 		return 2;
 	}
-	if (parsed.slot !== undefined && !isPresetSlot(parsed.slot)) {
-		writeRunDiagnostic(`pancode run: --slot must be one of: ${PRESET_SLOTS.join("|")}\n`);
-		return 2;
-	}
-	if (parsed.connection && parsed.slot) {
-		process.stderr.write(
-			`pancode run: --connection ${parsed.connection} takes precedence; --slot ${parsed.slot} will be ignored\n`,
-		);
-	}
-	if (parsed.connection && parsed.agentRuntime) {
-		process.stderr.write(
-			`pancode run: --connection ${parsed.connection} takes precedence; --agent-runtime ${parsed.agentRuntime} will be ignored\n`,
-		);
+	for (const [flag, value] of [
+		["--slot", parsed.slot],
+		["--agent-runtime", parsed.agentRuntime],
+	] as const) {
+		if (parsed.connection && value)
+			process.stderr.write(
+				`pancode run: --connection ${parsed.connection} takes precedence; ${flag} ${value} will be ignored\n`,
+			);
 	}
 
 	// The dispatch graph loads after the usage checks above, in the order these were once static imports.
@@ -986,7 +981,10 @@ async function runDispatch(
 	// dispatch event path, where a settings read would be both a cost and a
 	// throw site.
 	configureRunEventJournal(baseSettings.fleet.history.journal);
-	effectiveSettings = applyRouteOverlay(baseSettings, parsed.preset !== undefined ? { preset: parsed.preset } : undefined);
+	effectiveSettings = applyRouteOverlay(
+		baseSettings,
+		parsed.preset !== undefined ? { preset: parsed.preset } : undefined,
+	);
 	keepConnectionOrigins(baseSettings.connections, effectiveSettings.connections);
 	// D1: headless takes yolo only from --autonomy on the command line, and the
 	// parser rejects --autonomy with --agent, so this path never takes it. Pin
@@ -1005,11 +1003,7 @@ async function runDispatch(
 			return await stopDomains(1);
 		}
 		const settings = effectiveSettings;
-		const slotConnectionId = agentRoute(
-			settings,
-			parsed.agentId,
-			parsed.slot !== undefined && isPresetSlot(parsed.slot) ? parsed.slot : undefined,
-		).route?.connection;
+		const slotConnectionId = agentRoute(settings, parsed.agentId, parsed.slot).route?.connection;
 		const runtimeByConnection = new Map(settings.connections.map(({ id, runtime }) => [id, runtime] as const));
 		const runtimeConnectionId = parsed.agentRuntime
 			? [settings.fleet?.default, ...WORKER_SLOTS.map((slot) => presetRoute(settings, slot))].find(

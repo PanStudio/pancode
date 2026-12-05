@@ -38,7 +38,6 @@ import { barSep, collapseHomePath, emptyState, GLYPH, padAnsi, pancodeTheme, tit
 import { skinEpoch } from "../theme/tokens.js";
 import {
 	type BuildSettingItemsOptions,
-	REMOVE_PROFILE_CHOICE,
 	SECTION_LANE_WIDTH,
 	SETTINGS_OVERLAY_MARGIN,
 	SETTINGS_OVERLAY_MAX_HEIGHT,
@@ -887,26 +886,19 @@ export class SettingsCenter implements Component {
 		list.onSelect = (opt) => finish(opt.value as "session" | "project" | "global" | "cancel");
 		list.onCancel = () => finish("cancel");
 		const title = (width: number): string => formatScopeConfirmTitle(plan, width);
-		const affectedBindings = plan.leaves
-			.filter((leaf) => leaf.path.startsWith("fleet.agentProfiles."))
-			.map((leaf) => leaf.path.slice("fleet.agentProfiles.".length));
-		const bindingPreflight =
-			plan.selectedValue === REMOVE_PROFILE_CHOICE
-				? `Affected agent routes: ${affectedBindings.length > 0 ? affectedBindings.join(", ") : "none"} ${GLYPH.sep} `
-				: "";
 		const connectionRemovalPreflight = (() => {
 			if (!plan.rowId.startsWith("connections.") || plan.selectedValue !== "remove") return "";
 			const paths = (prefix: string): string[] =>
 				plan.leaves.filter((leaf) => leaf.path.startsWith(prefix)).map((leaf) => settingsPathLabel(leaf.path));
-			const profiles = plan.leaves
-				.filter((leaf) => leaf.path.startsWith("fleet.profiles."))
-				.map((leaf) => leaf.path.slice("fleet.profiles.".length).split(".")[0] ?? "profile");
+			const presets = plan.leaves
+				.filter((leaf) => leaf.path.startsWith("presets."))
+				.map((leaf) => leaf.path.slice("presets.".length).split(".")[0] ?? "preset");
 			const describe = (label: string, affected: readonly string[]): string =>
 				`Affected ${label}: ${affected.length > 0 ? affected.join(", ") : "none"}`;
-			return `${describe("chat route", paths("chat."))} ${GLYPH.sep} ${describe("fleet route", paths("fleet.default."))} ${GLYPH.sep} ${describe("memory route", paths("context.memory."))} ${GLYPH.sep} ${describe("profiles", profiles)} ${GLYPH.sep} `;
+			return `${describe("chat route", paths("chat."))} ${GLYPH.sep} ${describe("fleet route", paths("fleet.default."))} ${GLYPH.sep} ${describe("memory route", paths("context.memory."))} ${GLYPH.sep} ${describe("presets", presets)} ${GLYPH.sep} `;
 		})();
 		const affected = [...new Set(plan.leaves.map((leaf) => settingsPathLabel(leaf.path)))];
-		const note = `${bindingPreflight}${connectionRemovalPreflight}Affects ${affected.join(", ")} ${GLYPH.sep} ${plan.impact}`;
+		const note = `${connectionRemovalPreflight}Affects ${affected.join(", ")} ${GLYPH.sep} ${plan.impact}`;
 		const card = new SubmenuWrapper(title, list, [{ key: "Enter", verb: "choose" }], note);
 		// Esc backs out one layer, to the value being reviewed; only the Cancel row ends the change.
 		if (back !== undefined) card.escape = back;

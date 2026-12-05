@@ -5,6 +5,7 @@ import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
 import { delegationAgentFor } from "../../../core/delegation-agents.js";
 import { formatCount } from "../../../core/format-time.js";
+import { PRESET_SLOTS, presetRoute } from "../../../core/presets.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import { acpFleetDefaultRefusal } from "../../../core/runtime-vocabulary.js";
 import type { SettingsScalarRepair } from "../../../core/settings-issues.js";
@@ -87,9 +88,10 @@ function configuredModelRoles(settings: PancodeSettings, connection: ConnectionD
 	if (settings.fleet.default.connection === connection.id && settings.fleet.default.model) {
 		roles.push({ role: "fleet.default.model", model: settings.fleet.default.model });
 	}
-	for (const [name, profile] of Object.entries(settings.fleet.profiles)) {
-		if (profile.connection === connection.id && profile.model)
-			roles.push({ role: `fleet.profiles.${name}.model`, model: profile.model });
+	for (const slot of PRESET_SLOTS) {
+		const route = presetRoute(settings, slot);
+		if (route?.connection === connection.id && route.model)
+			roles.push({ role: `presets.${settings.presets.use}.${slot}`, model: route.model });
 	}
 	for (const [name, roster] of Object.entries(settings.fleet.rosters)) {
 		for (const [index, member] of roster.members.entries()) {
@@ -196,7 +198,7 @@ async function acpAgentConnectionFinding(
 		ok: true,
 		level: "info",
 		name,
-		detail: `agy at ${binary}, profile owned by this user; ${models}; serves workspace-edit workers through fleet profiles, while Panos chat, memory, compaction, shadow, read-only, verification and architect roles stay native. Passive check: agy was not launched.`,
+		detail: `agy at ${binary}, profile owned by this user; ${models}; serves workspace-edit workers through preset slots, while Panos chat, memory, compaction, shadow, read-only, verification and architect roles stay native. Passive check: agy was not launched.`,
 	};
 }
 
@@ -274,7 +276,7 @@ export function connectionIsActive(settings: PancodeSettings, id: string): boole
 		settings.chat.connection === id ||
 		settings.context.memory.connection === id ||
 		settings.fleet.default.connection === id ||
-		Object.values(settings.fleet.profiles).some((profile) => profile.connection === id) ||
+		PRESET_SLOTS.some((slot) => presetRoute(settings, slot)?.connection === id) ||
 		Object.values(settings.fleet.rosters).some((roster) => roster.members.some((member) => member.connection === id))
 	);
 }

@@ -46,6 +46,10 @@ serveWorker(async (call) => {
 		const { readCollectives } = await import("../pancode/adapters/collectives.js");
 		return readCollectives(call.params);
 	}
+	if (call.method === "routing.read") {
+		const { readRouting } = await import("../pancode/adapters/routing.js");
+		return readRouting(call.params.cwd ?? null);
+	}
 	if (call.method === "settings.read") {
 		const { inspectSettings } = await import("../pancode/adapters/settings.js");
 		return inspectSettings(call.params.cwd ?? null);

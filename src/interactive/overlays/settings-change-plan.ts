@@ -2,13 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
-import {
-	bindAgentProfileInSettings,
-	removeConnectionFromSettings,
-	removeFleetProfileFromSettings,
-	setFleetProfileInSettings,
-	useConnectionInSettings,
-} from "../../core/config.js";
+import { removeConnectionFromSettings, useConnectionInSettings } from "../../core/config.js";
 import type { ActiveRoutingPosture, ActiveRoutingRole } from "../../core/defaults.js";
 import { ACTIVE_ROUTING_POSTURES, ACTIVE_ROUTING_ROLES } from "../../core/defaults.js";
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
@@ -25,14 +19,10 @@ import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js"
 import { visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "../theme/index.js";
 import {
-	AUTO_PLACEMENT_CHOICE,
 	type EditableSettingId,
-	PROFILE_FIELD_SEPARATOR,
-	REMOVE_PROFILE_CHOICE,
 	type SettingsCenterItem,
 	SHIPPED_ESCALATION,
 	SITE_OFF_CHOICE,
-	UNBIND_CHOICE,
 } from "./settings-center-model.js";
 import {
 	DELEGATION_ADD_PREFIX,
@@ -287,43 +277,8 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 
 /** Per-entry rows route to the same mutations the `pancode connections` CLI applies. */
 function applyEntrySettingChange(settings: PancodeSettings, id: string, value: string): boolean {
-	if (id === "fleet.profiles" || id === "fleet.agentProfiles") {
-		// `name -> connection` / `agent -> profile`: the encoding the chained add pickers produce.
-		const [head = "", tail = ""] = value.split(" -> ").map((part) => part.trim());
-		if (!head || !tail) return true;
-		if (id === "fleet.profiles") setFleetProfileInSettings(settings, head, tail);
-		else bindAgentProfileInSettings(settings, head, tail);
-		return true;
-	}
-	if (id.startsWith("fleet.profiles.")) {
-		const encoded = value.split(PROFILE_FIELD_SEPARATOR);
-		const name = id.slice("fleet.profiles.".length);
-		const field = encoded.shift();
-		const fieldValue = encoded.join(PROFILE_FIELD_SEPARATOR);
-		const profile = settings.fleet.profiles[name];
-		if (!profile) return true;
-		if (value === REMOVE_PROFILE_CHOICE) {
-			removeFleetProfileFromSettings(settings, name);
-		} else if (field === "connection") {
-			if (fieldValue !== profile.connection) setFleetProfileInSettings(settings, name, fieldValue);
-		} else if (field === "model") {
-			profile.model = fieldValue === "(unset)" || fieldValue === "" ? null : fieldValue;
-		} else if (field === "thinkingLevel") {
-			profile.thinkingLevel = thinkingLevelFromChoiceLabel(fieldValue) ?? profile.thinkingLevel;
-		} else if (field === "host") {
-			if (fieldValue === AUTO_PLACEMENT_CHOICE || fieldValue === "") delete profile.host;
-			else profile.host = fieldValue;
-		}
-		return true;
-	}
 	if (id === "systemOne.use") {
 		settings.systemOne.use = value === SITE_OFF_CHOICE || value === "" ? null : value;
-		return true;
-	}
-	if (id.startsWith("fleet.agentProfiles.")) {
-		const agentId = id.slice("fleet.agentProfiles.".length);
-		if (value === UNBIND_CHOICE) delete settings.fleet.agentProfiles[agentId];
-		else bindAgentProfileInSettings(settings, agentId, value);
 		return true;
 	}
 	if (id.startsWith("connections.")) {
@@ -337,17 +292,15 @@ function applyEntrySettingChange(settings: PancodeSettings, id: string, value: s
 
 /**
  * The scoped commit persists one dotted leaf per call and an entry action can
- * touch several (`use` moves chat and fleet routing; removing a profile drops
- * its bindings), so diff the blobs. Profile objects and arrays are leaves.
+ * touch several (`use` moves chat and fleet routing), so diff the blobs. Arrays are leaves.
  */
 function changedLeafPaths(before: Readonly<PancodeSettings>, after: Readonly<PancodeSettings>): string[] {
 	const out: string[] = [];
 	const visit = (a: unknown, b: unknown, path: string): void => {
 		if (a === b) return;
-		const profileLeaf = path.startsWith("fleet.profiles.") && path.split(".").length === 3;
 		// These editable JSON maps contain user keys, including dots; commit the collection atomically.
 		const collectionLeaf = path === "interface.keybindings" || path === "fleet.rosters";
-		if (!isRecord(a) || !isRecord(b) || profileLeaf || collectionLeaf) {
+		if (!isRecord(a) || !isRecord(b) || collectionLeaf) {
 			if (JSON.stringify(a) !== JSON.stringify(b)) out.push(path);
 			return;
 		}
@@ -501,37 +454,7 @@ function humanizeChangePlanValue(plan: SettingsChangePlan): string {
 		const refs = parseScopedModelSelection(plan.selectedValue);
 		if (refs) return refs.length > 0 ? refs.join(", ") : "(empty)";
 	}
-	const separatorIndex = plan.selectedValue.indexOf(PROFILE_FIELD_SEPARATOR);
-	if (separatorIndex < 0) return formatSettingsValue(settingsPathForRow(plan.rowId), plan.selectedValue);
-	const head = plan.selectedValue.slice(0, separatorIndex).trim();
-	const tail = plan.selectedValue.slice(separatorIndex + PROFILE_FIELD_SEPARATOR.length).trim();
-	if (plan.rowId === "fleet.profiles" || plan.rowId === "fleet.agentProfiles") return `${head} ${GLYPH.next} ${tail}`;
-	if (!plan.rowId.startsWith("fleet.profiles.")) return plan.selectedValue;
-	const label =
-		head === "thinkingLevel"
-			? "thinking"
-			: head === "host"
-				? "placement"
-				: head === "connection"
-					? "connection"
-					: "model";
-	return `${label} ${GLYPH.next} ${tail}`;
-}
-
-export function truncateProfileFact(text: string, width: number): string {
-	const safeWidth = Math.max(1, width);
-	if (visibleWidth(text) <= safeWidth) return text;
-	if (safeWidth <= visibleWidth(GLYPH.ellipsis)) return GLYPH.ellipsis.slice(0, safeWidth);
-	const characters: string[] = [];
-	let used = 0;
-	const contentWidth = safeWidth - visibleWidth(GLYPH.ellipsis);
-	for (const character of Array.from(text)) {
-		const characterWidth = visibleWidth(character);
-		if (used + characterWidth > contentWidth) break;
-		characters.push(character);
-		used += characterWidth;
-	}
-	return `${characters.join("")}${GLYPH.ellipsis}`;
+	return formatSettingsValue(settingsPathForRow(plan.rowId), plan.selectedValue);
 }
 
 function ellipsizeFromLeft(text: string, width: number): string {

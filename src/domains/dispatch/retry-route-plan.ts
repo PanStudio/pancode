@@ -157,9 +157,7 @@ export function eligibleAlternateRoute(
 	const workerConnections = readWorkerConnections(settings);
 	const slotBinding = resolveSlotBinding(req, settings, workerConnections);
 	const inApprovedEnvelope = allowed !== undefined && recovery.effectiveFailoverMode(req) === "approved";
-	const excludedSideRoles = inApprovedEnvelope
-		? null
-		: sideRoleConnectionIds(settings, slotBinding, workerConnections);
+	const excludedSideRoles = inApprovedEnvelope ? null : sideRoleConnectionIds(settings, slotBinding, workerConnections);
 	const pinnedSlotModel =
 		!inApprovedEnvelope && slotBinding !== null && slotBinding.model !== null ? slotBinding.model : null;
 	const failed = {
