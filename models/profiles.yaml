@@ -166,6 +166,63 @@ models:
       runtimeSources:
         - https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
         - https://docs.litellm.ai/docs/providers/openai_compatible
+  - id: qwen4-35b-a3b
+    match:
+      familyPrefixes:
+        - qwen4-35b-a3b
+    claims:
+      capabilities:
+        chat: true
+        tools: true
+        toolCallFormat: qwen
+        reasoning: true
+        thinkingFormat: qwen-chat-template
+    behavior:
+      thinking:
+        mechanism: effort-levels
+        effortByLevel:
+          "off": "off"
+          low: low
+          medium: high
+          high: high
+          xhigh: xhigh
+        chatTemplateKwargs:
+          byLevel:
+            key: reasoning_effort
+            values:
+              "off": "off"
+              low: low
+              medium: high
+              high: high
+              xhigh: xhigh
+            lmstudio: unsupported
+        guidance: The served template accepts reasoning_effort off, low, high and xhigh, top level or in
+          chat_template_kwargs, and rejects medium and max, so medium runs as high and max as xhigh; with no effort it
+          defaults to high. Off sends enable_thinking:false with effort off; enable_thinking:true with off, or false
+          with any other effort, is refused. preserve_thinking defaults to true. Tools use
+          <tool_call><function=...><parameter=...> XML and <tool_response> replies.
+    recommendations:
+      sampling:
+        thinking:
+          temperature: 1
+          topP: 0.95
+          topK: 20
+          minP: 0
+          presencePenalty: 0
+          repeatPenalty: 1
+        instruct:
+          temperature: 0.7
+          topP: 0.8
+          topK: 20
+          minP: 0
+          presencePenalty: 1.5
+          repeatPenalty: 1
+    provenance:
+      source: served-chat-template
+      retrieved: 2026-12-05
+      notes: Levels, conflicts and defaults come from the chat template of the served checkpoint and its serving
+        runtime's help; sampling follows the model card thinking and non-thinking profiles. Neither published a
+        context maximum or output allowance this entry could cite, so both are left to the runtime.
   - id: gemma4-26b-a4b
     match:
       exactIds:
