@@ -714,7 +714,8 @@ state root's `home.json`, or `<version>` when none is recorded. An installer ins
 `No previous version is installed, so there is nothing to roll back to` and exits 1,
 with or without `--dry-run`. Otherwise `--dry-run` prints
 `Would switch the launcher from <current> to <previous>; background updates would then skip <current>.`
-and exits 0. A real run relays the installer's lines,
+(`the pin would move to <previous>, so background updates stay off.` for a pinned install,
+`background updates stay off.` when they are off) and exits 0. A real run relays the installer's lines,
 `Rolled back to <previous>; <replaced> stays installed and another rollback returns to it`
 and `Background updates skip <replaced>` (`Background updates disabled; pinned <version>` for a pinned install, `Background updates disabled` when they were off), then notes that sessions
 already running keep the old version and that `pancode --resume` in the project
@@ -915,9 +916,10 @@ terms as a terminal session; the same variables turn it off.
 
 The first interactive launch after the version changes repairs what the new
 version needs before it reads settings. Keys in the user `settings.yaml` that the
-new version no longer reads are removed, and the renames `pancode doctor --fix`
-knows are applied; the file as it was is kept as `settings.yaml.bak`, and the
-upgrade banner adds a line naming each change and the backup. On any other launch
+new version no longer reads are removed; the exact file as it was is kept as
+`settings.yaml.<version>.bak`, named for the version upgraded from (`.1`, `.2` are
+added when an earlier upgrade left a different file under that name), and the
+upgrade banner adds a line naming each removed key and the backup. On any other launch
 an unknown key stops startup as usual, because there it is more likely a typo. When
 the chat route needs an SDK component the new version installs separately, that
 launch installs it instead of stopping.
