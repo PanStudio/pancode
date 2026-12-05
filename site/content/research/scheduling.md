@@ -76,7 +76,7 @@ Worked examples: [Run a playbook from plan to commit](/tutorials/run-a-playbook-
 ## First experiment
 
 ::: note Proposed, not yet run
-Nobody has run this protocol. If you do, your numbers are the first this page has.
+Nobody has run this protocol. If you do, yours is the first result this page reports.
 :::
 
 Choose ten tasks with a hidden check each, half of them hard enough that a single agent often fails. Run each task three ways: one builder, one builder behind a review gate, and compete mode with a judge. Record the pass rate on the hidden check, the runs that reported success and failed it, and tokens per passed task.
@@ -89,4 +89,4 @@ Vary the reviewer's model lineage in a second round. That measures whether indep
 
 ## How to join
 
-Open a [GitHub issue](https://github.com/PanStudio/pancode/issues) that says what you plan to measure, and read the [contributor guide](https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md). Results are published on this page with their numbers, including null and negative ones.
+Open a [GitHub issue](https://github.com/PanStudio/pancode/issues) that says what you plan to measure, and read the [contributor guide](https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md). Results are summarized on this page without figures, null and negative ones included, and the issue keeps the measurements.

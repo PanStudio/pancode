@@ -966,7 +966,7 @@ for (const item of index) {
 				: "From the project documentation",
 	};
 	let html = template;
-	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, value);
+	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, () => value);
 	await writePage(docUrl(item.path), html, pageTitle(item.title), docDescription(item, markdown), "TechArticle", {
 		sources: [`content/docs/${item.path}`, item.summary ? `content/doc-summaries/${item.summary}` : `../${item.source}`],
 	});
@@ -1071,7 +1071,7 @@ for (const item of articles) {
 			? `<iframe class="video" loading="lazy" src="https://www.youtube-nocookie.com/embed/${item.video}" title="${escapeHtml(item.title)} recording" allowfullscreen></iframe>`
 			: "",
 	};
-	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, value);
+	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, () => value);
 	await writePage(item.url, html, pageTitle(item.title), item.description, "Article", {
 		sources: articleSources(item, markdown),
 		...(item.cover ? { preview: item.cover } : {}),

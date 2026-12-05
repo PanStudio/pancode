@@ -29,7 +29,7 @@ What is missing is any measurement across these options. A sealed record shows w
 
 ## Why it matters
 
-Running four agents costs roughly four times as much, and it is not obvious what that buys. Local models matter for a different reason: some groups cannot send their code or data to a cloud provider, and they need to know what a workstation can really do before they build on it.
+Running several agents multiplies the bill, and it is not obvious what that buys. Local models matter for a different reason: some groups cannot send their code or data to a cloud provider, and they need to know what a workstation can really do before they build on it.
 
 ## Directions to work on
 
