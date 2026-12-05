@@ -83,7 +83,9 @@ Read the tool activity and compare the answer with the project. If it fails, che
 
 The model answering you need not handle every delegated task. The terminal `/settings` groups its rows into seven areas below **Recent & Pinned**, with the conversation model under **Models** and worker defaults under **Workers**.
 
-`pancode configure --settings` opens the shell menu, which uses eight sections instead: the conversation model is under **Chat** and worker defaults under **Fleet**. On the desktop, Settings has a **Models** page and a **Fleet routes** tab. Select a connection and model for conversation, then use worker defaults or profiles for delegated work.
+`pancode configure --settings` opens the shell menu, which uses eight sections instead: the conversation model is under **Chat** and worker defaults under **Fleet**. On the desktop, Settings has a **Models** page and a **Fleet routes** tab. Select a connection and model for conversation, then set worker defaults for delegated work.
+
+A [preset](/tutorials/switch-models-with-presets.html) names both, and the models for each agent role, in one template you can switch.
 
 ::: capture tui-settings-models tui-settings-workers
 Terminal settings keep the conversation model and the worker defaults apart.
