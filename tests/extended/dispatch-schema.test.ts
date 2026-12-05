@@ -349,6 +349,35 @@ describe("dispatch schema composition", () => {
 		});
 	});
 
+	it("skips piped or redirected script examples in operatorNamedChecks while keeping table cells and omits inherited checks for read-only shadow agents", () => {
+		const turn =
+			"Do not run `npm test | head -5`, npm test --watch | head -5, `pnpm run check > out.log`, or `npm test 2>&1`; finish with `pnpm run lint`.";
+		const named = operatorNamedChecks(turn, new Set(["test", "check", "lint"]));
+		assert.deepEqual(named, ["lint"]);
+		assert.deepEqual(operatorNamedChecks("| check | npm test |", new Set(["test"])), ["test"]);
+		assert.deepEqual(operatorNamedChecks("| check | `npm test | head -5` |", new Set(["test"])), []);
+		const seen: Array<{ agent: string; rawIntent: unknown }> = [];
+		const baseOptions = {
+			auto: { approvedAuthorities: ["read-only", "workspace-edit"] as const, authorityBasis: "yolo-policy" as const },
+			operatorNamedChecks: () => named,
+			isReadOnlyShadow: (id: string) => id === "oracle",
+		};
+		for (const agent of ["coder", "oracle"] as const) {
+			const parsed = dispatchRequestsFromArgs(
+				{ tasks: [{ agent, task: "Inspect the design." }] },
+				{
+					...baseOptions,
+					resolveIntent(rawIntent) {
+						seen.push({ agent, rawIntent });
+						return { ok: false, message: "stop" };
+					},
+				},
+			);
+			assert.equal(parsed.ok, agent === "oracle");
+		}
+		assert.deepEqual(seen, [{ agent: "coder", rawIntent: { verification: [{ check: "lint" }] } }]);
+	});
+
 	it("advertises compete for a one-route fleet without a roster or adaptive routing", () => {
 		const composition = dispatchSchemaCompositionFor(
 			fleetWith({ default: { connection: "mini", model: "ornith", thinkingLevel: "off" } }),

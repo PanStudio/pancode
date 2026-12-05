@@ -128,6 +128,7 @@ interface DispatchArgumentParserOptions {
 	/** Host workspace used for repository-relative intent and Scout admission (#433). */
 	workspaceRoot?: string;
 	isReadOnlyScout?: (id: string) => boolean;
+	isReadOnlyShadow?: (id: string) => boolean;
 	resolveFacts?: AgentRoleFactsResolver;
 	/** Installed recipe ids, so an `auto` baseline never names an agent this install lacks. */
 	hasAgent?: (id: string) => boolean;
@@ -376,11 +377,12 @@ function dispatchRequestFromArgs(
 		!(Array.isArray(args.writeRoots) && args.writeRoots.length > 0) &&
 		!declaresExplicitVerification(args) &&
 		(declaresNoWrites(args) || forbidsFileWrites(task) || EXPLICIT_READ_ONLY_DIAGNOSIS.test(task));
-	// External Scouts, read-only Scouts, and explicitly read-only verification runs carry no operator-named checks;
-	// every other task from this turn carries the checks the operator named (deduplicated).
+	// External Scouts, read-only Scouts, read-only shadow agents, and explicitly read-only verification runs carry no
+	// operator-named checks; every other task from this turn carries the checks the operator named (deduplicated).
 	if (
 		workspace.externalReadRoot === undefined &&
 		options.isReadOnlyScout?.(agentId) !== true &&
+		options.isReadOnlyShadow?.(agentId) !== true &&
 		!explicitReadOnlyVerification
 	) {
 		const named = options.operatorNamedChecks?.(cwd) ?? [];
