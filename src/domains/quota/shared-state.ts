@@ -12,11 +12,11 @@
  * the state file lock, and a write that finds the lock busy is skipped: losing one costs a poll, never a stale hold.
  */
 
-import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFileSync, statSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
-import { tryWithStateFileLockSync, withStateFileLock } from "../../core/state-file-lock.js";
+import { tryWithStateFileLockSync } from "../../core/state-file-lock.js";
 import { QUOTA_STATUSES } from "../../core/telemetry/session-vocabulary.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStatePath, stateRootRemoved } from "../../core/xdg.js";
@@ -143,6 +143,15 @@ export function mergeSharedQuotaState(left: SharedQuotaState, right: SharedQuota
 	return { entries, misses, cleared };
 }
 
+/** Per-path in-process write epoch so an async publish always detects a concurrent sync write even on coarse mtimes. */
+const quotaPathEpoch = new Map<string, number>();
+
+function bumpQuotaPathEpoch(path: string): number {
+	const next = (quotaPathEpoch.get(path) ?? 0) + 1;
+	quotaPathEpoch.set(path, next);
+	return next;
+}
+
 /**
  * Merge `local` into the shared file and write the result, under the state file lock. Returns the merged view, or null
  * when the lock was busy or the write failed; the caller then keeps its own view and the next process may poll.
@@ -151,6 +160,7 @@ export function updateSharedQuotaState(path: string, local: SharedQuotaState, no
 	if (stateRootRemoved()) return null;
 	try {
 		const result = tryWithStateFileLockSync(path, () => {
+			bumpQuotaPathEpoch(path);
 			const merged = mergeSharedQuotaState(local, readSharedQuotaState(path, nowMs));
 			writeShared(path, merged, nowMs);
 			return merged;
@@ -161,29 +171,74 @@ export function updateSharedQuotaState(path: string, local: SharedQuotaState, no
 	}
 }
 
-/**
- * Asynchronous variant for live async polls: runs file reads and fsync in libuv so quota updates
- * mid-turn do not stall the TUI render loop. Uses `timeoutMs: 0` so a busy lock is skipped immediately.
- */
-export async function updateSharedQuotaStateAsync(
-	path: string,
-	local: SharedQuotaState,
-	nowMs: number,
-): Promise<SharedQuotaState | null> {
-	if (stateRootRemoved()) return null;
+function fileStampSync(path: string): string | null {
 	try {
-		return await withStateFileLock(
-			path,
-			async () => {
-				const merged = mergeSharedQuotaState(local, await readSharedQuotaStateAsync(path, nowMs));
-				await safeResourceWriteAsync(path, serializeShared(merged, nowMs), { mode: 0o600 });
-				return merged;
-			},
-			{ timeoutMs: 0 },
-		);
+		const s = statSync(path, { bigint: true });
+		return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
 	} catch {
 		return null;
 	}
+}
+
+async function fileStampAsync(path: string): Promise<string | null> {
+	try {
+		const s = await stat(path, { bigint: true });
+		return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Asynchronous variant for live async polls: runs file reads and temp-file fsync in libuv so
+ * quota updates mid-turn do not stall the TUI render loop, and holds the state file lock ONLY
+ * around the final stamp/epoch check + rename (never across fsync). If a concurrent sync `clear()`
+ * or sibling process modified the file while fsyncing, the stale temp is discarded and re-merged
+ * so no clear tombstone is ever dropped or overwritten.
+ */
+export async function updateSharedQuotaStateAsync(
+	path: string,
+	localOrGetter: SharedQuotaState | (() => SharedQuotaState),
+	nowMsOrGetter: number | (() => number),
+): Promise<SharedQuotaState | null> {
+	if (stateRootRemoved()) return null;
+	const getLocal = typeof localOrGetter === "function" ? localOrGetter : () => localOrGetter;
+	const getNow = typeof nowMsOrGetter === "function" ? nowMsOrGetter : () => nowMsOrGetter;
+	for (let attempt = 0; attempt < 4; attempt += 1) {
+		try {
+			const beforeEpoch = quotaPathEpoch.get(path) ?? 0;
+			const beforeStamp = await fileStampAsync(path);
+			const nowMs = getNow();
+			const disk = await readSharedQuotaStateAsync(path, nowMs);
+			const merged = mergeSharedQuotaState(getLocal(), disk);
+			let committed = false;
+			let changedUnderneath = false;
+			try {
+				await safeResourceWriteAsync(path, serializeShared(merged, nowMs), {
+					mode: 0o600,
+					withRename: (commit) => {
+						const locked = tryWithStateFileLockSync(path, () => {
+							if ((quotaPathEpoch.get(path) ?? 0) !== beforeEpoch || fileStampSync(path) !== beforeStamp) {
+								changedUnderneath = true;
+								return false;
+							}
+							bumpQuotaPathEpoch(path);
+							commit();
+							return true;
+						});
+						if (locked.held && locked.value) committed = true;
+					},
+				});
+			} catch {
+				// `safeResourceWriteAsync` throws after cleaning up tempPath when `withRename` declines to commit.
+			}
+			if (committed) return merged;
+			if (!changedUnderneath) return null;
+		} catch {
+			return null;
+		}
+	}
+	return null;
 }
 
 export function emptySharedQuotaState(): SharedQuotaState {

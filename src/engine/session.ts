@@ -1113,6 +1113,9 @@ function createWriter(
 	}
 
 	let asyncFsyncInFlight = false;
+	let asyncFsyncReschedule = false;
+	let asyncFsyncRetries = 0;
+	const MAX_ASYNC_FSYNC_RETRIES = 3;
 
 	function scheduleFsync(): void {
 		if (fsyncTimer !== null) return;
@@ -1129,7 +1132,12 @@ function createWriter(
 	 * flush, checkpoint, and close still call synchronous `flushPendingAppends()`.
 	 */
 	async function flushPendingAppendsAsync(): Promise<void> {
-		if (asyncFsyncInFlight || stateRootRemoved()) return;
+		if (stateRootRemoved()) return;
+		if (asyncFsyncInFlight) {
+			// A debounce tick fired while a previous fsync was still in libuv; rearm once it settles.
+			asyncFsyncReschedule = true;
+			return;
+		}
 		let observed: BigIntStats | null = null;
 		try {
 			if (appendFd !== null) {
@@ -1143,9 +1151,11 @@ function createWriter(
 		}
 		asyncFsyncInFlight = true;
 		let handle: Awaited<ReturnType<typeof fsOpen>> | undefined;
+		let failed = false;
 		try {
 			handle = await fsOpen(paths.current, process.platform === "win32" ? "r+" : "r");
 			await handle.sync();
+			asyncFsyncRetries = 0;
 			if (appendFd !== null && observed !== null) {
 				try {
 					const after = fstatSync(appendFd, { bigint: true });
@@ -1153,7 +1163,7 @@ function createWriter(
 						lastFsyncStat = observed;
 						pendingFsync = false;
 					} else if (pendingFsync) {
-						scheduleFsync();
+						asyncFsyncReschedule = true;
 					}
 				} catch {
 					// Descriptor closed or rotated while syncing; explicit close flushed it.
@@ -1162,19 +1172,28 @@ function createWriter(
 				pendingFsync = false;
 			}
 		} catch {
-			// Keep the obligation pending. Explicit flush/checkpoint/close
-			// retries and reports an error if storage is still unavailable.
+			failed = true;
+			asyncFsyncRetries += 1;
+			// Keep the obligation pending. Retry transient errors up to the bound; explicit
+			// flush/checkpoint/close always retries synchronously and reports any error.
+			if (asyncFsyncRetries <= MAX_ASYNC_FSYNC_RETRIES) asyncFsyncReschedule = true;
 		} finally {
-			asyncFsyncInFlight = false;
 			try {
 				await handle?.close();
 			} catch {
 				// Best-effort close of the background sync handle.
 			}
+			asyncFsyncInFlight = false;
+			const shouldRearm =
+				asyncFsyncReschedule && !stateRootRemoved() && (pendingFsync || appendFd !== null) && (!failed || pendingFsync);
+			asyncFsyncReschedule = false;
+			if (shouldRearm) scheduleFsync();
 		}
 	}
 
 	function flushPendingAppends(): void {
+		asyncFsyncRetries = 0;
+		asyncFsyncReschedule = false;
 		if (appendFd !== null) {
 			const observed = fstatSync(appendFd, { bigint: true });
 			// The descriptor may also have received a peer's append. Metadata
@@ -1227,6 +1246,7 @@ function createWriter(
 			const fd = openAppendFd();
 			const before = fstatSync(fd, { bigint: true });
 			pendingFsync = true;
+			asyncFsyncRetries = 0;
 			appendAll(fd, Buffer.from(`${serialized}\n`, "utf8"));
 			observation = { before, after: fstatSync(fd, { bigint: true }) };
 		} catch (error) {

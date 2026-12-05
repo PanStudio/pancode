@@ -116,15 +116,33 @@ export function createQuotaCache(options: QuotaCacheOptions = {}): QuotaCache {
 			if (before.get(id) !== entry) noteQuotaRead(entry.snapshot, ttlMs, entry.storedAtMs);
 		}
 	};
+	let publishChain: Promise<void> = Promise.resolve();
+	let publishDirty = false;
+	let publishRunning = false;
 	const publish = (): void => {
 		if (sharedStatePath === undefined) return;
 		const merged = updateSharedQuotaState(sharedStatePath, state, now());
 		if (merged !== null) adopt(merged);
+		else if (publishRunning) publishDirty = true;
+		else void publishAsync();
 	};
-	const publishAsync = async (): Promise<void> => {
-		if (sharedStatePath === undefined) return;
-		const merged = await updateSharedQuotaStateAsync(sharedStatePath, state, now());
-		if (merged !== null) adopt(merged);
+	const publishAsync = (): Promise<void> => {
+		if (sharedStatePath === undefined) return Promise.resolve();
+		publishDirty = true;
+		if (publishRunning) return publishChain;
+		publishRunning = true;
+		publishChain = publishChain
+			.then(async () => {
+				while (publishDirty && sharedStatePath !== undefined) {
+					publishDirty = false;
+					const merged = await updateSharedQuotaStateAsync(sharedStatePath, () => state, now);
+					if (merged !== null) adopt(merged);
+				}
+			})
+			.finally(() => {
+				publishRunning = false;
+			});
+		return publishChain;
 	};
 
 	/** What resolve answers without spending a read, or null when the provider is due. */

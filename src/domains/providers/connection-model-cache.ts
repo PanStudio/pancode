@@ -301,6 +301,15 @@ function buildConnectionModelSnapshot(
 	return snapshot;
 }
 
+/** Per-target monotonic generation so an older in-flight async snapshot never overwrites a newer sync or async write. */
+const snapshotWriteGeneration = new Map<string, number>();
+
+function nextSnapshotGeneration(targetPath: string): number {
+	const next = (snapshotWriteGeneration.get(targetPath) ?? 0) + 1;
+	snapshotWriteGeneration.set(targetPath, next);
+	return next;
+}
+
 /** Best-effort atomic replacement of one connection's disposable probe snapshot. */
 export function recordConnectionModelSnapshot(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
@@ -320,6 +329,8 @@ export function recordConnectionModelSnapshot(
 			...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
 			ttlMs: CONNECTION_MODEL_CACHE_TTL_MS / 2,
 		});
+		const targetPath = connectionModelSnapshotPath(connection.id, options.cacheDir);
+		nextSnapshotGeneration(targetPath);
 		if (existing !== null && sameSnapshotContent(existing, snapshot)) return true;
 		// The writer's root check; reads resolve the root without creating it.
 		const cacheDir = options.cacheDir ?? pancodeCacheDir();
@@ -343,6 +354,9 @@ export async function recordConnectionModelSnapshotAsync(
 ): Promise<boolean> {
 	const snapshot = buildConnectionModelSnapshot(connection, models, options);
 	if (snapshot === null) return false;
+	const targetPath = connectionModelSnapshotPath(connection.id, options.cacheDir);
+	const gen = nextSnapshotGeneration(targetPath);
+	let superseded = false;
 	try {
 		const existing = readSnapshotFile(connection, {
 			...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
@@ -354,11 +368,20 @@ export async function recordConnectionModelSnapshotAsync(
 		await safeResourceWriteAsync(
 			connectionModelSnapshotPath(connection.id, cacheDir),
 			`${JSON.stringify(snapshot, null, 2)}\n`,
-			{ encoding: "utf8" },
+			{
+				encoding: "utf8",
+				withRename: (commit) => {
+					if (snapshotWriteGeneration.get(targetPath) !== gen) {
+						superseded = true;
+						return;
+					}
+					commit();
+				},
+			},
 		);
 		return true;
 	} catch {
-		return false;
+		return superseded;
 	}
 }
 
