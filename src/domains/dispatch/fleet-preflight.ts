@@ -223,7 +223,9 @@ export function fleetPreflightVerdict(
 	const deny = (reason: string): FleetPreflightVerdict => ({ ok: false, reason });
 	const record = records.find((entry) => entry.hostId === host.id && entry.projectRoot === projectRoot);
 	if (!record)
-		return deny(`host '${host.id}' has not passed the fleet preflight for ${projectRoot}; run 'pancode doctor --fix'`);
+		return deny(
+			`host '${host.id}' has not passed the fleet preflight for ${projectRoot}; run 'pancode fleet hosts setup ${host.id} --yes'`,
+		);
 	if (record.host !== host.host)
 		return deny(
 			`host '${host.id}' preflight was recorded for host '${record.host}' but the host now points at '${host.host}'; run 'pancode doctor --fix'`,

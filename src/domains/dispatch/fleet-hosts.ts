@@ -134,6 +134,10 @@ export function addFleetHost(host: FleetHostSettings): void {
 	});
 }
 
+/** What removing a host leaves on it, said wherever a host is removed. */
+export const FILES_LEFT_ON_HOST =
+	"Files on the host stay: PanCode installs under ~/.local/share/pancode/workers/, PanCode state under ~/.local/state/pancode/, and project checkouts with their task worktrees.";
+
 export function removeFleetHost(id: string): void {
 	updateSettings((settings) => {
 		if (!settings.fleet.hosts.some((host) => host.id === id)) throw new Error(`unknown fleet host '${id}'`);

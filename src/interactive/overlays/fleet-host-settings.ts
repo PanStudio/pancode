@@ -298,13 +298,13 @@ export function fleetHostSettingsSubmenu(
 											{ value: "cancel", label: "Cancel" },
 											{ value: "remove", label: "Remove the saved host" },
 										],
-										"Remote files remain in place. If this host is your standing preference, clear that preference first.",
+										`${service.FILES_LEFT_ON_HOST} If this host is your standing preference, clear that preference first.`,
 										(choice) => {
 											if (choice !== "remove") return back();
 											run(`Removing ${id}`, async () => {
 												service.removeFleetHost(item.host.id);
 												await changed();
-												message("Host removed", `${id} was removed from global settings. Remote files remain in place.`);
+												message("Host removed", `${id} was removed from global settings. ${service.FILES_LEFT_ON_HOST}`);
 											});
 										},
 									),

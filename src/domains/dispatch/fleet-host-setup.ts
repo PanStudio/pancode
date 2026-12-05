@@ -62,8 +62,13 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 	const probe = await testFleetHost(id, projectRoot, { record: false, verifyProject: false, ...ssh });
 	if (!probe.checks.reachable) {
 		write(`  ${probe.detail ?? "unreachable"}`);
+		// A name or network failure is not a key problem; sending the operator to accept a host key would not fix it.
 		write(
-			`  Setup needs key-based SSH and a known host key. Run 'ssh ${destination(host)} true' once to accept the host key, then rerun setup.`,
+			/could not resolve|name or service not known|nodename nor servname|no route to host|network is unreachable|connection refused|timed out/iu.test(
+				probe.detail ?? "",
+			)
+				? `  Check the address and that ${host.host} is on and reachable from this machine, then rerun setup.`
+				: `  Setup needs key-based SSH and a known host key. Run 'ssh ${destination(host)} true' once to accept the host key, then rerun setup.`,
 		);
 		return { outcome: "unreachable", record: probe, recorded: false };
 	}
