@@ -537,8 +537,8 @@
 			"id": "social-link-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-card.png",
-			"sourceSha256": "20c09ea613b90f36534564b168ed854fcb402b3229ae59d2d1787878f8470e62",
-			"sha256": "bfbe8c24556d10eaeef37a9ebc3655b36a21820b1025d581481ed646aec92b18",
+			"sourceSha256": "b33488094d9c798ff6048f269078f57b2d4d71a17591a42c2b3934e6f759dfd6",
+			"sha256": "43ca64afbb9031ab0fc0211dcd6e2e4ca10e713c4465533e195b79baf09d439c",
 			"sources": [
 				"site/cards/link.html",
 				"site/css/cards.css",
@@ -568,8 +568,8 @@
 			"id": "social-link-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-card-light.png",
-			"sourceSha256": "8fe36eef1b8bc28302389d99e06ff1807b4189036f196b6e620f2982c1c2db84",
-			"sha256": "7c0f75b38e0074f0ec5d4e931c8e3d4afbe8982b118a5d64cb92ca4e84243b0b",
+			"sourceSha256": "565512433fe4bfda3ea32dd57964945e0c879f92c20e9ef0d093678171876519",
+			"sha256": "3d86b671090f6dbaf43e1f328c31b93322238f5e797de3edf157e569c8f75b6b",
 			"sources": [
 				"site/cards/link-light.html",
 				"site/css/cards.css",
@@ -599,8 +599,8 @@
 			"id": "social-square-dark",
 			"template": "site/cards/square.html",
 			"output": "site/assets/social-square.png",
-			"sourceSha256": "9e6d072e3cd0005602accb8807a550bd0a0a9190111a7475178d1a5546d810f1",
-			"sha256": "629eb6a7a989ecd01664f0a01fabd510b227d433023dc00bef6cb53d097a4c26",
+			"sourceSha256": "ac6400230c052bb32027248086779372b437aec6ae715086e942593b8414beec",
+			"sha256": "89ff83475263ede933b8a08b4a3dc9a943c680e7d0bc33a7cbff7eb539ec730e",
 			"sources": [
 				"site/cards/square.html",
 				"site/css/cards.css",
@@ -630,8 +630,8 @@
 			"id": "social-square-light",
 			"template": "site/cards/square-light.html",
 			"output": "site/assets/social-square-light.png",
-			"sourceSha256": "c2a99612fb0746f56c5ee1d8e19fe226a682d21d30b3d870b8dd152e25dbbd1f",
-			"sha256": "ff6b290de49ec7aa64cdd7ce8f9890692e398b6dbb22393fc761b5cfd22c3477",
+			"sourceSha256": "1f2a0aed3bc3000e80e8f6af2ca6410ed08a341dd44a39a0041bac7c66762cd7",
+			"sha256": "6b7b4b05fff4c4c97ee39d44986a1f22ca85c25986fd775ec8aba556001a2ada",
 			"sources": [
 				"site/cards/square-light.html",
 				"site/css/cards.css",
