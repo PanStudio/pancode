@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { GLYPH } from "../../src/core/glyphs.js";
 import type { CallEconomics } from "../../src/core/telemetry/economy.js";
 import { callEconomicsOf } from "../../src/core/telemetry/economy.js";
 import { foldDuplicateAccounts, footerQuotaSegment, primaryWindow } from "../../src/domains/quota/presentation.js";
@@ -308,7 +309,7 @@ test("the receipt leads with the binding window, keeps sub-cent digits and leave
 	const binding = bindingQuotaWindow(linkedQuotaAccounts(quotaRows([account]), { runtimeIds: ["anthropic-max"] }));
 	ok(binding);
 	const receipt = economyReceipt(economy.total, bindingWindowPart(binding, now));
-	const line = receipt.map((part) => part.text).join(" · ");
+	const line = receipt.map((part) => part.text).join(` ${GLYPH.sep} `);
 	match(
 		line,
 		/^Anthropic Max Opus models Weekly 96% used · resets in 1h 0m · included \(estimate\) for \d+ of \d+ calls · API equiv /,

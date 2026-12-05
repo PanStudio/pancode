@@ -83,7 +83,9 @@ test("rail content: context and thinking units format occupancy bars, fill bands
 	strictEqual(unit(fresh, { bar: 6, pair: false }), "ctx 272k window");
 	strictEqual(unit(live(16_800, "anchored-plus-estimated-tail"), { bar: 0, pair: true }), "ctx 16.8k/272k 6%");
 	strictEqual(stripTerminalSequences(thinkingRailUnit(theme, thinking, "marks") ?? ""), "low ● ○ ○ ○");
+	strictEqual(unit(live(16_800, "anchored-plus-estimated-tail"), { bar: 0, pair: false }), "ctx 6%");
 	strictEqual(stripTerminalSequences(thinkingRailUnit(theme, thinking, "labelled") ?? ""), "think low");
+	strictEqual(stripTerminalSequences(thinkingRailUnit(theme, thinking, "word") ?? ""), "low");
 });
 test("overlay rule: a docked overlay carries only its own title and pending state, never beside-card phase or model (FW f2)", () => {
 	for (const width of [80, 60, 48, 33]) {
