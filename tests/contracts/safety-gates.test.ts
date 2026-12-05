@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, before, beforeEach, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it, test } from "node:test";
 import { AcpToolMediator } from "../../src/acp/tool-mediator.js";
 import { runBashCommand } from "../../src/core/bash-exec.js";
 import { sha256Hex } from "../../src/core/hash.js";
@@ -27,7 +27,7 @@ import {
 	workspaceTrustDirectory,
 } from "../../src/core/workspace-trust.js";
 import { pancodeConfigDir } from "../../src/core/xdg.js";
-import { classify } from "../../src/domains/safety/action-classifier.js";
+import { type ClassifierCall, classify } from "../../src/domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
 import {
 	extractCommandDeleteTargets,
@@ -52,13 +52,19 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
 import { describeCallTarget } from "../../src/lib/call-target/call-target.js";
 import { redactSecretString } from "../../src/lib/secrets/redaction.js";
+import { buildToolSecretPaths, workerSecretPaths } from "../../src/lib/secrets/secret-paths.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { readTool } from "../../src/tools/read.js";
 import type { PermissionRequiredMeta, ToolRegistry } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { writeTool } from "../../src/tools/write.js";
-import { isolatePancodeEnv, isolatePancodeEnvForTest, scratchPancodeEnvVars } from "../harness/scratch-env.js";
+import {
+	type IsolatedPancodeEnv,
+	isolatePancodeEnv,
+	isolatePancodeEnvForTest,
+	scratchPancodeEnvVars,
+} from "../harness/scratch-env.js";
 
 // The login capture runs once per process, so each case judges its first rg in a fresh process whose login profile
 // exports the ripgrep config variable or leaves it unset.
@@ -2183,4 +2189,460 @@ describe("safety gate boundary", () => {
 			rmSync(scratch, { recursive: true, force: true });
 		}
 	});
+});
+
+describe("safety gate findings", () => {
+	let isolated: IsolatedPancodeEnv;
+	let scratch: string;
+	let workspace: string;
+	let home: string;
+	let savedHome: string | undefined;
+	let policy: SafetyPolicyEngine;
+
+	before(async () => {
+		isolated = await isolatePancodeEnv("pancode-gate-findings-");
+		await runBashCommand("true");
+		scratch = mkdtempSync(join(tmpdir(), "pancode-gate-findings-ws-"));
+		workspace = join(scratch, "ws");
+		home = join(scratch, "home");
+		mkdirSync(join(workspace, ".pancode"), { recursive: true });
+		mkdirSync(join(workspace, ".git", "hooks"), { recursive: true });
+		mkdirSync(home, { recursive: true });
+		savedHome = process.env.HOME;
+		process.env.HOME = home;
+		policy = createSafetyPolicyEngine({ cwd: workspace, projectPolicy: loadProjectSafetyPolicy(workspace) });
+	});
+
+	after(() => {
+		if (savedHome === undefined) delete process.env.HOME;
+		else process.env.HOME = savedHome;
+		rmSync(scratch, { recursive: true, force: true });
+		isolated.restore();
+	});
+
+	const kind = (call: ClassifierCall, posture?: "yolo") => policy.evaluate(call, posture).kind;
+
+	it("typed reads refuse every path the shell sandbox masks, and the process environment", () => {
+		for (const secret of [
+			...workerSecretPaths(home),
+			join(home, ".config", "gh", "hosts.yml"),
+			// Local services' tokens and keys, which reach a process running as the operator over loopback.
+			join(home, ".local", "share", "jupyter", "runtime", "kernel-1.json"),
+			join(home, ".jupyter", "jupyter_server_config.json"),
+			join(home, ".ipython", "profile_default", "security", "ipcontroller-client.json"),
+			join(home, ".config", "code-server", "config.yaml"),
+			// Browser profiles, editor secret stores and other tools' and agents' token files.
+			join(home, ".mozilla", "firefox", "abcd.default-release", "cookies.sqlite"),
+			join(home, "snap", "firefox", "common", ".mozilla", "firefox", "abcd.default", "logins.json"),
+			join(home, ".config", "google-chrome", "Default", "Cookies"),
+			join(home, ".config", "chromium", "Default", "Login Data"),
+			join(home, ".config", "BraveSoftware", "Brave-Browser", "Default", "Cookies"),
+			join(home, ".config", "microsoft-edge", "Default", "Cookies"),
+			join(home, ".config", "Code", "User", "globalStorage", "state.vscdb"),
+			join(home, ".vscode-server", "data", "User", "globalStorage", "state.vscdb"),
+			join(home, ".gem", "credentials"),
+			join(home, ".config", "glab-cli", "config.yml"),
+			join(home, ".oci", "config"),
+			join(home, ".config", "doctl", "config.yaml"),
+			join(home, ".s3cfg"),
+			join(home, ".boto"),
+			join(home, ".config", "containers", "auth.json"),
+			join(home, ".config", "litellm", "config.yaml"),
+			join(home, ".wakatime.cfg"),
+			join(home, ".copilot", "config.json"),
+			join(home, ".local", "share", "opencode", "auth.json"),
+			join(home, ".aider.conf.yml"),
+			join(home, ".continue", "config.yaml"),
+			join(home, ".qwen", "oauth_creds.json"),
+			join(home, ".factory", "auth.json"),
+			join(home, ".local", "share", "amp", "secrets.json"),
+			join(home, ".grok", "user-settings.json"),
+			join(home, ".mcp-auth", "tokens.json"),
+			join(home, ".config", "syncthing", "config.xml"),
+			join(home, ".ollama", "id_ed25519"),
+			"/proc/self/environ",
+			`/proc/self/task/${process.pid}/environ`,
+		]) {
+			strictEqual(kind({ tool: ToolNames.Read, args: { path: secret } }), "block", secret);
+		}
+	});
+
+	it("build-tool settings are refused and masked only while they hold a credential", () => {
+		const read = (file: string) => kind({ tool: ToolNames.Read, args: { path: file } });
+		const files = [
+			{
+				file: join(home, ".m2", "settings.xml"),
+				plain: "<settings><mirrors><mirror><url>https://mirror.example</url></mirror></mirrors></settings>",
+				secret: "<settings><servers><server><id>r</id><password>hunter2</password></server></servers></settings>",
+			},
+			{
+				file: join(home, ".gradle", "gradle.properties"),
+				plain: "org.gradle.jvmargs=-Xmx2g\nsystemProp.http.proxyHost=proxy\n",
+				secret: "org.gradle.jvmargs=-Xmx2g\nmavenCentralPassword = hunter2\n",
+			},
+			{
+				file: join(home, ".config", "pip", "pip.conf"),
+				plain: "[global]\nindex-url = https://mirror.example/simple\n",
+				secret: "[global]\nindex-url = https://user:hunter2@mirror.example/simple\n",
+			},
+		];
+		for (const { file, plain } of files) {
+			mkdirSync(join(file, ".."), { recursive: true });
+			writeFileSync(file, plain);
+			strictEqual(read(file), "allow", file);
+		}
+		strictEqual(buildToolSecretPaths(home).length, 0);
+		for (const { file, secret } of files) {
+			writeFileSync(file, secret);
+			strictEqual(read(file), "block", file);
+			strictEqual(workerSecretPaths(home).includes(file), true, file);
+		}
+		for (const { file } of files) rmSync(file);
+	});
+
+	it("a shell read of a thread's environ is refused", () => {
+		strictEqual(kind({ tool: ToolNames.Bash, args: { command: `cat /proc/self/task/${process.pid}/environ` } }), "block");
+	});
+
+	it("the exit-code presence exemption covers only the bare ^NAME= pattern", () => {
+		const bash = (command: string) => kind({ tool: ToolNames.Bash, args: { command } });
+		strictEqual(bash("grep -sq '^API_KEY=' .env"), "allow");
+		for (const oracle of [
+			"grep -q '^API_KEY=sk-a' .env",
+			"grep -q '^API_KEY=s[a-k]' .env",
+			'grep -sq "^API_KEY=.*x" .env',
+		]) {
+			strictEqual(bash(oracle), "block", oracle);
+		}
+	});
+
+	it("the safety.yaml rail follows a literal cd and every common writer", () => {
+		const bash = (command: string) => kind({ tool: ToolNames.Bash, args: { command } });
+		for (const command of [
+			"cd .pancode && echo x > safety.yaml",
+			"cd .pancode && rm safety.yaml",
+			"dd if=/dev/null of=.pancode/safety.yaml",
+			"install /dev/null .pancode/safety.yaml",
+			"cp -t .pancode x/safety.yaml",
+			"cd .pancode && cp -t . x/safety.yaml",
+			"cd .git && rm hooks/pre-commit",
+		]) {
+			strictEqual(bash(command), "block", command);
+		}
+	});
+
+	it("judges a shell target from a cd only when the target follows it", () => {
+		for (const command of [
+			"npm run build > build.log 2>&1; cd dist && ls",
+			"echo x > out.txt && cd dist && ls",
+			"cd build && make && cd .. && ./run.sh > out.log",
+		]) {
+			strictEqual(kind({ tool: ToolNames.Bash, args: { command } }, "yolo"), "allow", command);
+		}
+		strictEqual(
+			kind({ tool: ToolNames.Bash, args: { command: "cd src && cd .. && cd dist && echo x > a.js" } }),
+			"block",
+		);
+	});
+
+	it("refuses a path argument longer than any real path without walking it", () => {
+		const long = Array.from({ length: 50_000 }, () => "a").join("/");
+		strictEqual(kind({ tool: ToolNames.Read, args: { path: long } }), "block");
+		strictEqual(kind({ tool: ToolNames.Bash, args: { command: `cat ${long}` } }, "yolo"), "block");
+		const content = JSON.stringify(Array.from({ length: 900 }, (_, i) => `https://example.test/a/b/c/d/${i}`));
+		strictEqual(kind({ tool: ToolNames.Write, args: { path: "out.json", content } }, "yolo"), "allow");
+	});
+});
+
+it("review round 2 G: git word quoting, global options and continuations retain destructive rails", () => {
+	const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+	for (const [command, expected] of [
+		["git -C . clean -fd", "block"],
+		["git --git-dir=.git --work-tree=. clean -fd", "block"],
+		["git -c k=v reset --hard", "block"],
+		['"git" clean -fd', "block"],
+		['g"i"t clean -fd', "block"],
+		['git c"lean" -fd', "block"],
+		['git clean "-fd"', "block"],
+		['echo "git stash clear"; git s"tash" clear', "block"],
+		['git restore "."', "ask"],
+		["git restore './'", "ask"],
+		['git checkout -- "."', "ask"],
+		["git \\\nclean -fd", "block"],
+	] as const)
+		for (const level of ["default", "yolo"] as const)
+			strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, expected, command);
+});
+
+it("review round 2 G: combined and abbreviated destructive git flags cannot bypass rules", () => {
+	const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+	for (const command of ["git clean -xfd", "git reset --har", "git push --forc"])
+		for (const level of ["default", "yolo"] as const)
+			strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, "block", command);
+});
+
+it("review round 2 G: checkout discard forms and force push refspecs are gated", () => {
+	const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+	for (const [command, expected] of [
+		["git checkout .", "ask"],
+		["git checkout -f", "ask"],
+		["git push origin +main", "block"],
+	] as const)
+		for (const level of ["default", "yolo"] as const)
+			strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, expected, command);
+});
+
+it("F2: a path-spelled or wrapped git with global options still meets the hard git rails", () => {
+	const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+	for (const command of ["/usr/bin/git -C . push --force", "env git -C . reset --hard"])
+		for (const level of ["default", "yolo"] as const)
+			strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, "block", `${level}: ${command}`);
+});
+
+it("a separate-word --attr-source value does not hide the git subcommand from the hard rails", () => {
+	const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+	for (const command of [
+		"git --attr-source HEAD reset --hard",
+		"git --attr-source HEAD clean -fdx",
+		"git --attr-source HEAD push --force origin main",
+	])
+		for (const level of ["default", "yolo"] as const)
+			strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, "block", `${level}: ${command}`);
+});
+
+it("accepted clean and checkout force prefixes retain destructive rails", () => {
+	const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+	for (const flag of ["--f", "--fo", "--for", "--forc"]) {
+		for (const level of ["default", "yolo"] as const) {
+			for (const command of [`git clean ${flag}`, `git -C . clean ${flag} -d`])
+				strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, "block", command);
+			for (const command of [`git checkout ${flag} main`, `git -c k=v checkout ${flag} main`])
+				strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, "ask", command);
+			for (const command of [`git clean ${flag} --dry-run`, `git clean ${flag} -nd`])
+				strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, "allow", command);
+			strictEqual(
+				engine.evaluate({ tool: "bash", args: { command: `git clean ${flag} -- --dry-run` } }, level).kind,
+				"block",
+			);
+		}
+	}
+});
+
+it("force-with-lease uses ordinary command rails while unconditional force stays blocked", () => {
+	const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+	for (const level of ["default", "yolo"] as const) {
+		for (const command of [
+			"git push --force-with-lease",
+			"git push origin main --force-with-lease",
+			"git push --force-with-lease=refs/heads/main:abc",
+		]) {
+			strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, "allow", `${level}: ${command}`);
+		}
+		for (const command of [
+			"git push --force",
+			"git push origin main --force",
+			"git push -f",
+			"git push --forc",
+			"git push origin +main",
+		]) {
+			strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, "block", `${level}: ${command}`);
+		}
+	}
+});
+
+it("single-path source restores follow normal git rails and whole-tree restores still ask", () => {
+	const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+	for (const level of ["default", "yolo"] as const) {
+		for (const command of [
+			"git restore --source=HEAD~1 f",
+			"git restore --source HEAD~1 -- f",
+			"git restore -s HEAD~1 f",
+			"git restore f",
+		]) {
+			strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, "allow", `${level}: ${command}`);
+		}
+		for (const command of [
+			"git branch -d x",
+			"git restore --staged .",
+			"git restore --source=HEAD~1 .",
+			"git restore --source HEAD~1 -- ./",
+		]) {
+			strictEqual(engine.evaluate({ tool: "bash", args: { command } }, level).kind, "ask", `${level}: ${command}`);
+		}
+	}
+});
+
+it("git clean previews run while forced deletion remains blocked", () => {
+	const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+	for (const level of ["default", "yolo"] as const) {
+		for (const flags of [
+			"-nd",
+			"-ndx",
+			"-ndf",
+			"-dn",
+			"-d -n",
+			"--dry-run",
+			"-fdn",
+			"-f -d -n",
+			"-n -f -d",
+			"-fd --dry-run",
+			"--dry-run --force -d",
+			"-d --dry-run",
+		]) {
+			strictEqual(
+				engine.evaluate({ tool: "bash", args: { command: `git clean ${flags}` } }, level).kind,
+				"allow",
+				`${level} ${flags}`,
+			);
+		}
+		for (const flags of ["-fd", "-df", "-xfd", "-f -d", "--force -d", "-f", "-ffdx"]) {
+			strictEqual(
+				engine.evaluate({ tool: "bash", args: { command: `git clean ${flags}` } }, level).kind,
+				"block",
+				`${level} ${flags}`,
+			);
+		}
+		strictEqual(
+			engine.evaluate({ tool: "bash", args: { command: "git clean -nd && git clean -fd" } }, level).kind,
+			"block",
+		);
+	}
+});
+
+it("git clean path operands cannot masquerade as a dry-run flag", () => {
+	const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+	for (const level of ["default", "yolo"] as const) {
+		strictEqual(engine.evaluate({ tool: "bash", args: { command: "git clean -fd -- -n" } }, level).kind, "block");
+		strictEqual(engine.evaluate({ tool: "bash", args: { command: "git clean -fd -- --dry-run" } }, level).kind, "block");
+	}
+});
+
+// BT-002, with ORCH-003 as supporting evidence. A damage-control rule anchored
+// with `$` only sees the end of the whole command string, so a chained
+// `git restore . && echo RESTORED` hid its destructive segment: at yolo it ran
+// with no card and discarded a dirty tracked edit, and the audit recorded
+// `bash-shell-operators` rather than the damage-control rail. The same hole is
+// open behind `;`, `|`, a redirection, a newline, a `$(...)` substitution and
+// `sh -c`. Rules are checked against each executable segment now.
+const engine = createSafetyPolicyEngine({ cwd: process.cwd() });
+
+type Posture = "default" | "yolo" | "confirmed";
+
+interface Row {
+	/** The old per-case test title, so a failure reads as it did. */
+	name: string;
+	commands: string[];
+	postures: Posture[];
+	/** `ask` must come from the damage-control rail; `ruleId` pins which rule decided. */
+	kind: "ask" | "block" | "allow";
+	ruleId?: string;
+}
+
+const BOTH: Posture[] = ["default", "yolo"];
+
+const rows: Row[] = [
+	// The verbatim command from the BT-002 repro, which discarded `lib/math.js`.
+	{
+		name: "BT-002: the chained restore asks at both levels through the damage-control rail",
+		commands: ["git restore . && echo RESTORED", 'git restore . && echo "EXIT:$?"'],
+		postures: BOTH,
+		kind: "ask",
+	},
+	{
+		name: "every shell operator that can follow a damage-control command still asks",
+		commands: [
+			"git restore .; echo done",
+			"git restore . || true",
+			"git restore . > /dev/null",
+			"git restore .|cat",
+			"git restore .\necho ok",
+			"git restore . # keep going",
+			"echo ready && git restore . && echo done",
+			"git checkout -- . && echo ok",
+		],
+		postures: BOTH,
+		kind: "ask",
+	},
+	// ORCH-005 covers the double-quoted form in damage-control-scan-args.test.ts.
+	{
+		name: "a damage-control command hidden in a substitution or an inner shell still asks",
+		commands: ["$(git restore .)", "echo $(git restore .)", 'sh -c "git restore ."', "bash -c 'git restore .'"],
+		postures: BOTH,
+		kind: "ask",
+	},
+	// BT-002 `suspect`: spellings of "restore everything" that the anchored
+	// pattern never covered, chained and bare.
+	{
+		name: "the pathspec spellings of a whole-worktree restore ask too",
+		commands: [
+			"git restore ./",
+			"git restore -- .",
+			"git restore --worktree .",
+			"git restore :/",
+			"git restore ./ && echo ok",
+			"git restore -- . ; echo ok",
+		],
+		postures: BOTH,
+		kind: "ask",
+	},
+	{
+		name: "a one-shot confirmation admits the chained command",
+		commands: ["git restore . && echo RESTORED"],
+		postures: ["confirmed"],
+		kind: "allow",
+	},
+	// Hard blocks are not part of the ask rail. Chaining must not soften one, and
+	// the segment scan must not turn one into a mere confirmation.
+	{
+		name: "hard blocks stay blocks behind every operator",
+		commands: [
+			"rm -rf build && echo ok",
+			"echo ready && git reset --hard HEAD~1",
+			"git clean -fd; echo ok",
+			'sh -c "rm -rf build"',
+			"git push --force origin main | cat",
+		],
+		postures: ["yolo"],
+		kind: "block",
+	},
+	// F1: an earlier confirmation rule matched the first segment and hid the hard
+	// block on the second, so a confirmed posture admitted the project deletion.
+	{
+		name: "F1: a hard block in a later segment outranks an earlier confirmation rule",
+		commands: [
+			"gcloud iam policies list; firebase projects:delete example",
+			"gcloud iam policies list && firebase projects:delete example",
+		],
+		postures: ["default", "yolo", "confirmed"],
+		kind: "block",
+		ruleId: "firebase-projects-delete",
+	},
+	// Segments come from the original text, so a rule cannot fire on a word that
+	// only looks like a command inside a quoted argument.
+	{
+		name: "quoted text that merely spells a damage-control command does not ask",
+		commands: ['echo "git restore ."', "echo 'git restore . && x'", "git commit -m 'git restore .'"],
+		postures: ["yolo"],
+		kind: "allow",
+	},
+	{
+		name: "ordinary chained work still runs without a confirmation",
+		commands: ["git status --short && echo ok", "cd pkg && ls -la", "echo one; echo two"],
+		postures: ["yolo"],
+		kind: "allow",
+	},
+];
+
+test("damage-control rules judge every executable segment of a shell command", () => {
+	for (const row of rows) {
+		for (const command of row.commands) {
+			for (const posture of row.postures) {
+				const decision = engine.evaluate({ tool: ToolNames.Bash, args: { command, cwd: "." } }, posture);
+				const label = `${row.name}: ${posture} ${JSON.stringify(command)}: ${decision.reasonCode}`;
+				strictEqual(decision.kind, row.kind, label);
+				if (row.kind === "ask") strictEqual(decision.reasonCode.startsWith("damage-control:"), true, label);
+				if (row.ruleId !== undefined) strictEqual(decision.ruleId, row.ruleId, label);
+			}
+		}
+	}
 });

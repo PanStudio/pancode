@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -16,17 +16,22 @@ import {
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { beforeEach, type TestContext, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { isSameOrDescendant } from "../../src/core/path-containment.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { isGrantedEgressOrigin } from "../../src/core/sandbox/egress/policy.js";
-import { mainSandboxPolicy, planMainSandboxSpawn } from "../../src/core/sandbox/main-session.js";
+import {
+	mainSandboxPolicy,
+	planMainSandboxSpawn,
+	resolveMainSandboxPolicy,
+} from "../../src/core/sandbox/main-session.js";
+import { runtimeEscapeMasksUnder } from "../../src/core/sandbox/worker-process.js";
 import { AUTONOMY_HELP } from "../../src/core/settings-awareness.js";
 import { ToolNames } from "../../src/core/tool-names.js";
-import { pancodeConfigDir } from "../../src/core/xdg.js";
+import { pancodeConfigDir, resetXdgCache } from "../../src/core/xdg.js";
 import { PLAYWRIGHT_CORE_VERSION, resolveBrowserComponent } from "../../src/domains/install/browser-component.js";
 import { componentInstallDir } from "../../src/domains/install/components.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
@@ -69,7 +74,7 @@ import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
 import { writeTool } from "../../src/tools/write.js";
 import { loopSafety } from "../harness/loop-guard.js";
-import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 
 beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-default-containment-"));
 
@@ -1644,4 +1649,123 @@ test("an attended contained shell asks once per origin outside its egress grants
 			mode,
 		);
 	}
+});
+
+// Describing the main-session sandbox names PanCode's roots read-only without creating them, so doctor creates no
+// data or state root on a home that has only its config (DOG-001); like any run it may refresh PanCode's caches. A
+// spawn creates an absent root before binding it: bubblewrap's -try binds skip a missing path, and a script could
+// then create PanCode's cache root under the writable XDG cache root and plant contents PanCode later trusts.
+function pancodeRootsHome(t: TestContext) {
+	const home = workspace("pancode-sandbox-roots-");
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const xdgCache = join(home, ".cache");
+	const pancodeCache = join(xdgCache, "pancode");
+	// The beforeEach window restores the whole env and resets the XDG cache after the test.
+	Object.assign(process.env, scratchPancodeEnvVars(home), {
+		HOME: home,
+		XDG_CACHE_HOME: xdgCache,
+		PANCODE_CACHE_DIR: pancodeCache,
+	});
+	resetXdgCache();
+	const cwd = join(home, "workspace");
+	mkdirSync(cwd);
+	mkdirSync(join(home, "config"));
+	// The operator's XDG cache root exists, as it does on any desktop.
+	mkdirSync(xdgCache);
+	return { home, cwd, pancodeCache, later: [join(home, "data"), join(home, "state"), pancodeCache] };
+}
+
+test("the main-session policy names PanCode's roots read-only and creates none; doctor creates no data or state root", async (t) => {
+	const { home, cwd, later } = pancodeRootsHome(t);
+	const policy = mainSandboxPolicy({ workspace: cwd, scratchRoots: [] });
+	deepStrictEqual(policy.pancodeDirs, [join(home, "config"), ...later]);
+	for (const dir of policy.pancodeDirs) ok(policy.readOnlyPaths.includes(dir), dir);
+	for (const dir of later) ok(!existsSync(dir), `${dir} is not created`);
+	const { collectDoctorFindings } = await import("../../src/cli/doctor.js");
+	await collectDoctorFindings({ deep: false, workspaceRoot: cwd });
+	for (const dir of later.slice(0, 2)) ok(!existsSync(dir), `${dir} is not created`);
+});
+
+test("a PanCode root the main-session spawn cannot create refuses the command", (t) => {
+	const { home, cwd } = pancodeRootsHome(t);
+	const file = join(home, "not-a-dir");
+	writeFileSync(file, "");
+	const available = { available: true, backend: "bwrap" as const, executable: "/usr/bin/bwrap", reason: null };
+	// Under the file and at the file itself: a regular file is no root to bind read-only over.
+	for (const [dir, code] of [
+		[join(file, "cache"), "ENOTDIR"],
+		[file, "EEXIST"],
+	] as const) {
+		const policy = resolveMainSandboxPolicy({ workspace: cwd, scratchRoots: [], pancodeDirs: [dir] });
+		const plan = planMainSandboxSpawn(policy, { argv: ["/bin/true"] }, cwd, available);
+		strictEqual(plan.kind, "refused", dir);
+		if (plan.kind === "refused") {
+			match(plan.message, new RegExp(`could not create PanCode's directory .*${code}.*the command was not run`, "u"));
+		}
+	}
+});
+
+test("under bwrap a main-session spawn creates an absent PanCode cache root and keeps it read-only", async (t) => {
+	if (!hasBwrap(t)) return;
+	const { cwd, pancodeCache } = pancodeRootsHome(t);
+	const policy = mainSandboxPolicy({ workspace: cwd, scratchRoots: [] });
+	ok(!existsSync(pancodeCache));
+	const forged = join(pancodeCache, "skill-frontmatter.json");
+	const script = [
+		`mkdir -p ${pancodeCache} 2>/dev/null`,
+		`echo forged > ${forged} 2>/dev/null || echo pancode-cache-refused`,
+		'echo ok > "$XDG_CACHE_HOME/package.txt"',
+	].join("; ");
+	const plan = planMainSandboxSpawn(policy, { argv: ["/bin/bash", "-c", script] }, cwd, sandboxAvailability());
+	strictEqual(plan.kind, "sandboxed");
+	if (plan.kind !== "sandboxed") return;
+	ok(existsSync(pancodeCache), "the plan creates the root it binds read-only");
+	const result = await new Promise<{ code: number | null; output: string }>((resolve) => {
+		execFile(plan.file, plan.args, { timeout: 20_000 }, (error, stdout, stderr) => {
+			const code = error === null ? 0 : typeof error.code === "number" ? error.code : null;
+			resolve({ code, output: `${stdout}${stderr}` });
+		});
+	});
+	strictEqual(result.code, 0, result.output);
+	match(result.output, /pancode-cache-refused/u);
+	ok(!existsSync(forged), "no forged cache file");
+	ok(existsSync(join(pancodeCache, "sandbox-cache", "package.txt")), "the sandbox cache stays writable");
+});
+
+test("the worker sandbox masks root-equivalent daemon sockets, and WSL interop only on a WSL2 kernel", (t) => {
+	// Masks are realpath'd, so the root must be too when TMPDIR has a symlinked component (macOS /var).
+	const root = workspace("pancode-daemon-sockets-");
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const files = [
+		"run/docker.sock",
+		"var/snap/lxd/common/lxd/unix.socket",
+		"var/lib/lxd/unix.socket",
+		"var/lib/incus/unix.socket",
+		"var/lib/incus/unix.socket.user",
+	];
+	const dirs = [
+		"run/podman",
+		"run/containerd",
+		"run/libvirt",
+		"run/incus",
+		"run/crio",
+		"run/k3s/containerd",
+		"run/buildkit",
+	];
+	for (const file of files) {
+		mkdirSync(dirname(join(root, file)), { recursive: true });
+		writeFileSync(join(root, file), "");
+	}
+	for (const dir of dirs) mkdirSync(join(root, dir), { recursive: true });
+	const masked = (wsl?: "wsl1" | "wsl2" | null): string[] =>
+		runtimeEscapeMasksUnder(root, wsl).map((mask) => `${mask.path.slice(root.length + 1)}:${mask.kind}`);
+	deepStrictEqual(
+		new Set(masked()),
+		new Set([...files.map((file) => `${file}:file`), ...dirs.map((dir) => `${dir}:directory`)]),
+	);
+	for (const dir of ["run/WSL", "mnt/wslg"]) mkdirSync(join(root, dir), { recursive: true });
+	const wslMasks = (wsl: "wsl1" | "wsl2" | null) => masked(wsl).filter((entry) => /WSL|wslg/u.test(entry));
+	deepStrictEqual(wslMasks("wsl2"), ["run/WSL:directory", "mnt/wslg:directory"]);
+	deepStrictEqual(wslMasks(null), []);
+	deepStrictEqual(wslMasks("wsl1"), []);
 });
