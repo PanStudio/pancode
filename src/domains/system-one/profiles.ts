@@ -22,7 +22,7 @@
 import { existsSync } from "node:fs";
 import type { PROFILE_IDS } from "../../core/defaults.js";
 import type { ReadoutKind, SemanticKind } from "./contract.js";
-import { MAX_CHOICE_OPTIONS, mapQuestionText } from "./questions.js";
+import { MAX_CHOICE_OPTIONS } from "./questions.js";
 import type { EngineCapabilities, Question } from "./types.js";
 
 /** Selectable on a typed-wire engine. `llm-structured` is what any chat connection declares and is not chosen by hand. */
@@ -297,7 +297,22 @@ function bounded(
 }
 
 function compacted(question: Question): Question {
-	return mapQuestionText(question, compactText);
+	const instructions = compactText(question.instructions);
+	if (question.type === "noul") {
+		return {
+			type: "noul",
+			instructions,
+			criteria: { true: compactText(question.criteria.true), false: compactText(question.criteria.false) },
+		};
+	}
+	if (question.type === "choice") {
+		return {
+			type: "choice",
+			instructions,
+			criteria: Object.fromEntries(Object.entries(question.criteria).map(([key, text]) => [key, compactText(text)])),
+		};
+	}
+	return { type: "score", instructions, criteria: question.criteria.map(compactText) };
 }
 
 /**

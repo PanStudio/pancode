@@ -12,7 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { projectDispatchJsonEvent } from "../../src/cli/modes/json-stream.js";
 import { createCliWorkerHooks, workerHookStartupFailure } from "../../src/cli/worker-extension-hooks.js";
-import { canonicalJson } from "../../src/core/canonical-json.js";
+import { canonicalJson, canonicalJsonStrict } from "../../src/core/canonical-json.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { processAlive } from "../../src/core/process-identity.js";
@@ -180,14 +180,11 @@ describe("worker boundary", () => {
 			artifactPaths: ["src/index.ts"],
 			outputExcerpt: "ok",
 		};
-		strictEqual(
-			validateCodeReport({ kind: "code-report" }, `\`\`\`json\n${JSON.stringify(report)}\n\`\`\``).conformance,
-			"pass",
-		);
-		strictEqual(
-			validateCodeReport({ kind: "code-report" }, JSON.stringify({ ...report, exitCode: 1 })).conformance,
-			"fail",
-		);
+		const contract = { kind: "code-report" } as const;
+		const fenced = validateCodeReport(contract, `\`\`\`json\n${JSON.stringify(report)}\n\`\`\``);
+		strictEqual(fenced.conformance, "pass");
+		strictEqual(fenced.validatorDigest, sha256Hex(canonicalJsonStrict({ contract, value: report })));
+		strictEqual(validateCodeReport(contract, JSON.stringify({ ...report, exitCode: 1 })).conformance, "fail");
 	});
 
 	it("binds transport admission to the entire approved worker identity", () => {

@@ -24,26 +24,6 @@ export function rate(instructions: string, levels: ReadonlyArray<string>): Quest
 	return { type: "score", instructions, criteria: levels };
 }
 
-/** Map every text field of a question while keeping its shape, option keys and order. */
-export function mapQuestionText(question: Question, map: (text: string) => string): Question {
-	const instructions = map(question.instructions);
-	if (question.type === "noul") {
-		return {
-			type: "noul",
-			instructions,
-			criteria: { true: map(question.criteria.true), false: map(question.criteria.false) },
-		};
-	}
-	if (question.type === "choice") {
-		return {
-			type: "choice",
-			instructions,
-			criteria: Object.fromEntries(Object.entries(question.criteria).map(([key, text]) => [key, map(text)])),
-		};
-	}
-	return { type: "score", instructions, criteria: question.criteria.map(map) };
-}
-
 /** What a question means by its shape alone: one claim, an exclusive choice, or an ordered level. */
 export function pointQuestion(question: Question): PointQuestion {
 	const semantic: SemanticKind =

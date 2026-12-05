@@ -16,7 +16,6 @@ import { createRedactionTally } from "../../lib/secrets/redact.js";
 import type { Formation, FormedRequest } from "./formation.js";
 import { formRequest } from "./formation.js";
 import { exactBoundFor } from "./profiles.js";
-import { mapQuestionText } from "./questions.js";
 import { clearedObject, scrub } from "./scrub.js";
 import type {
 	Abstention,
@@ -112,7 +111,20 @@ function errorText(err: unknown): string {
 
 /** Question values redacted with the state's filters; ids and option keys stay exact, because answers come back under them. */
 function redactQuestion(question: Question): Question {
-	return mapQuestionText(question, (value) => scrub(value, createRedactionTally(), false));
+	const text = (value: string): string => scrub(value, createRedactionTally(), false);
+	if (question.type === "noul") {
+		return {
+			type: "noul",
+			instructions: text(question.instructions),
+			criteria: { true: text(question.criteria.true), false: text(question.criteria.false) },
+		};
+	}
+	if (question.type === "choice") {
+		const criteria: Record<string, string> = {};
+		for (const [key, value] of Object.entries(question.criteria)) criteria[key] = text(value);
+		return { type: "choice", instructions: text(question.instructions), criteria };
+	}
+	return { type: "score", instructions: text(question.instructions), criteria: question.criteria.map(text) };
 }
 
 function redactItem(item: PointQuestion): PointQuestion {
