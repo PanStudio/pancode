@@ -835,21 +835,24 @@ interface ReviewOverlaySpec {
 	columns: number;
 	applicable: boolean;
 	review: (width: number, detail: boolean) => string[];
-	/** Apply, and return the body the outcome half renders. Called only after Enter. */
-	commit: () => (width: number) => string[];
+	/** Apply, and return the applied result for the outcome half. Called only after Enter. */
+	commit: () => HubApplyResult;
 	/** Optional secondary apply choice (for example keeping or skipping egress presets). */
-	secondary?: { key: KeyId; verb: string; commit: () => (width: number) => string[] };
-	/** Refresh only; returns the replacement outcome body. Never repeats a write. */
-	retryRefresh: () => (width: number) => string[];
-	/** Whether the outcome's refresh failed, which is when the footer offers R. */
-	refreshFailed: () => boolean;
+	secondary?: { key: KeyId; verb: string; commit: () => HubApplyResult };
+	/** Refresh only; never repeats a write. */
+	retryRefresh: () => HubRefreshResult;
 	onCancel: () => void;
-	onDone: () => void;
+	onDone: (result: HubApplyResult) => void;
 }
 
 function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 	let settled = false;
+	let applied: HubApplyResult | null = null;
 	const body = new HubReviewBody(spec.review);
+	const showOutcome = (result: HubApplyResult): ((width: number) => string[]) => {
+		applied = result;
+		return (width) => formatHubOutcome(result, width);
+	};
 
 	const cancel = (): void => {
 		if (settled) return;
@@ -879,20 +882,23 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 			if (body.outcome) {
 				if (data === "R") {
 					// Refresh only. The writes already committed and are never repeated.
-					body.outcome = spec.retryRefresh();
+					const refresh = spec.retryRefresh();
+					applied = applied ? { ...applied, refresh } : applied;
+					const current = applied;
+					body.outcome = (width) => formatHubOutcome(current as HubApplyResult, width);
 					tui.requestRender();
 					return;
 				}
 				if (matchesKey(data, "escape") || matchesKey(data, "enter")) {
 					settled = true;
-					spec.onDone();
+					if (applied) spec.onDone(applied);
 					return;
 				}
 			} else {
 				if (matchesKey(data, "enter")) {
 					if (!spec.applicable) return;
 					settled = true;
-					body.outcome = spec.commit();
+					body.outcome = showOutcome(spec.commit());
 					body.reset();
 					tui.requestRender();
 					return;
@@ -900,7 +906,7 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 				if (spec.secondary && matchesKey(data, spec.secondary.key)) {
 					if (!spec.applicable) return;
 					settled = true;
-					body.outcome = spec.secondary.commit();
+					body.outcome = showOutcome(spec.secondary.commit());
 					body.reset();
 					tui.requestRender();
 					return;
@@ -932,7 +938,7 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 		title: () => (body.outcome ? "Hub outcome" : spec.title),
 		footerHint: (innerWidth: number) =>
 			body.outcome
-				? buildResponsiveHint(spec.refreshFailed() ? [{ key: "R", verb: "retry refresh" }] : [], {
+				? buildResponsiveHint(applied?.refresh.status === "failed" ? [{ key: "R", verb: "retry refresh" }] : [], {
 						key: "Esc",
 						verb: "close",
 					})(innerWidth)
@@ -955,7 +961,7 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 	};
 }
 
-export interface OpenHubReviewOptions {
+interface OpenHubReviewOptions {
 	plan: HubActionPlan;
 	columns: number;
 	/** Apply the reviewed plan. Called only after the operator accepts. */
@@ -969,7 +975,6 @@ export interface OpenHubReviewOptions {
 }
 
 export function openHubReviewOverlay(tui: TUI, options: OpenHubReviewOptions): OverlayHandle {
-	let applied: HubApplyResult | null = null;
 	const egressAction = options.plan.egress?.action;
 	const hasEgressChoice = egressAction === "add" || egressAction === "remove";
 	return openReviewOverlay(tui, {
@@ -978,36 +983,23 @@ export function openHubReviewOverlay(tui: TUI, options: OpenHubReviewOptions): O
 		columns: options.columns,
 		applicable: options.plan.applicable,
 		review: (width, detail) => formatHubPlanReview(options.plan, width, { detail }),
-		commit: () => {
-			applied = options.commit(options.plan, hasEgressChoice ? "approve" : undefined);
-			return (width) => formatHubOutcome(applied as HubApplyResult, width);
-		},
+		commit: () => options.commit(options.plan, hasEgressChoice ? "approve" : undefined),
 		...(hasEgressChoice
 			? {
 					secondary: {
 						key: "k",
 						verb: egressAction === "add" ? "skip egress" : "keep presets",
-						commit: () => {
-							applied = options.commit(options.plan, "decline");
-							return (width) => formatHubOutcome(applied as HubApplyResult, width);
-						},
+						commit: () => options.commit(options.plan, "decline"),
 					},
 				}
 			: {}),
-		retryRefresh: () => {
-			const refresh = options.retryRefresh();
-			applied = applied ? { ...applied, refresh } : applied;
-			return (width) => formatHubOutcome(applied as HubApplyResult, width);
-		},
-		refreshFailed: () => applied?.refresh.status === "failed",
+		retryRefresh: options.retryRefresh,
 		onCancel: options.onCancel,
-		onDone: () => {
-			if (applied) options.onDone(applied);
-		},
+		onDone: options.onDone,
 	});
 }
 
-export interface OpenHubImportOptions {
+interface OpenHubImportOptions {
 	plan: HubImportPlan;
 	columns: number;
 	/** Apply the reviewed import. Called only after the operator accepts. */
@@ -1027,26 +1019,15 @@ export interface OpenHubImportOptions {
  * way in, not a substitute for the one the operator typed.
  */
 export function openHubImportOverlay(tui: TUI, options: OpenHubImportOptions): OverlayHandle {
-	let applied: HubApplyResult | null = null;
 	return openReviewOverlay(tui, {
 		title: "Hub import",
 		verb: "import",
 		columns: options.columns,
 		applicable: options.plan.action === "install",
 		review: (width, detail) => formatHubImportReview(options.plan, width, { detail }),
-		commit: () => {
-			applied = options.outcome(options.plan, options.commit(options.plan));
-			return (width) => formatHubOutcome(applied as HubApplyResult, width);
-		},
-		retryRefresh: () => {
-			const refresh = options.retryRefresh();
-			applied = applied ? { ...applied, refresh } : applied;
-			return (width) => formatHubOutcome(applied as HubApplyResult, width);
-		},
-		refreshFailed: () => applied?.refresh.status === "failed",
+		commit: () => options.outcome(options.plan, options.commit(options.plan)),
+		retryRefresh: options.retryRefresh,
 		onCancel: options.onCancel,
-		onDone: () => {
-			if (applied) options.onDone(applied);
-		},
+		onDone: options.onDone,
 	});
 }

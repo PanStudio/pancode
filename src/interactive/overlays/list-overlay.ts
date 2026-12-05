@@ -614,24 +614,8 @@ export class ListOverlayView implements Component {
 					this.onChange();
 					return;
 				}
-				if (this.options.onSelect) {
-					const selectedItem = filtered[this.selectedIndex];
-					if (selectedItem) {
-						this.options.onSelect(selectedItem);
-					}
-				} else {
-					this.toggleDetailByKey();
-				}
-				return;
 			}
-			if (matchesKey(data, "tab")) {
-				this.toggleDetailByKey();
-				return;
-			}
-			if (matchesKey(data, "esc")) {
-				this.clearFilterOrClose();
-				return;
-			}
+			if (this.handleCommonSelectionKey(data, filtered)) return;
 
 			this.inputEpoch += 1;
 			this.input.handleInput(data);
@@ -643,12 +627,7 @@ export class ListOverlayView implements Component {
 			this.onChange();
 		} else {
 			if (this.options.typingRefocusesFilter && this.options.filterable && /^[\p{L}\p{N}\p{P}\p{S} ]$/u.test(data)) {
-				this.isFilterFocused = true;
-				this.inputEpoch += 1;
-				this.input.handleInput(data);
-				this.filterText = this.input.getValue();
-				this.selectIndex(0);
-				this.onChange();
+				this.focusFilterAndInput(data);
 				return;
 			}
 			if (matchesKey(data, "up") || data === "k") {
@@ -665,48 +644,51 @@ export class ListOverlayView implements Component {
 				this.onChange();
 				return;
 			}
-			if (matchesKey(data, "enter") || data === "\n") {
-				if (this.options.onSelect) {
-					const selectedItem = filtered[this.selectedIndex];
-					if (selectedItem) {
-						this.options.onSelect(selectedItem);
-					}
-				} else {
-					this.toggleDetailByKey();
-				}
-				return;
-			}
-			if (matchesKey(data, "tab")) {
-				this.toggleDetailByKey();
-				return;
-			}
-			if (matchesKey(data, "esc")) {
-				this.clearFilterOrClose();
-				return;
-			}
+			if (this.handleCommonSelectionKey(data, filtered)) return;
 
 			if (this.runAction(data, filtered)) return;
 
-			if (this.options.filterable && !this.options.explicitSearch && matchesKey(data, "backspace")) {
-				this.isFilterFocused = true;
-				this.inputEpoch += 1;
-				this.input.handleInput(data);
-				this.filterText = this.input.getValue();
-				this.selectIndex(0);
-				this.onChange();
-				return;
-			}
-
-			if (this.options.filterable && !this.options.explicitSearch && data.length === 1 && !matchesKey(data, "space")) {
-				this.isFilterFocused = true;
-				this.inputEpoch += 1;
-				this.input.handleInput(data);
-				this.filterText = this.input.getValue();
-				this.selectIndex(0);
-				this.onChange();
+			if (
+				this.options.filterable &&
+				!this.options.explicitSearch &&
+				(matchesKey(data, "backspace") || (data.length === 1 && !matchesKey(data, "space")))
+			) {
+				this.focusFilterAndInput(data);
 				return;
 			}
 		}
+	}
+
+	private handleCommonSelectionKey(data: string, filtered: ReadonlyArray<ListOverlayItem>): boolean {
+		if (matchesKey(data, "enter") || data === "\n") {
+			if (this.options.onSelect) {
+				const selectedItem = filtered[this.selectedIndex];
+				if (selectedItem) {
+					this.options.onSelect(selectedItem);
+				}
+			} else {
+				this.toggleDetailByKey();
+			}
+			return true;
+		}
+		if (matchesKey(data, "tab")) {
+			this.toggleDetailByKey();
+			return true;
+		}
+		if (matchesKey(data, "esc")) {
+			this.clearFilterOrClose();
+			return true;
+		}
+		return false;
+	}
+
+	private focusFilterAndInput(data: string): void {
+		this.isFilterFocused = true;
+		this.inputEpoch += 1;
+		this.input.handleInput(data);
+		this.filterText = this.input.getValue();
+		this.selectIndex(0);
+		this.onChange();
 	}
 
 	invalidate(): void {
