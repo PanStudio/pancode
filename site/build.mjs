@@ -1039,14 +1039,12 @@ for (const item of index) {
 	const tocMobile = toc ? `<details class="doc-toc-mobile"><summary>On this page</summary>${toc}</details>` : "";
 	const slots = {
 		"doc-nav": nav,
-		"doc-title": escapeHtml(item.title),
 		"doc-group": escapeHtml(item.group),
 		"doc-intro": intro,
 		"doc-toc-mobile": tocMobile,
 		"doc-body": rendered.slice(intro.length),
 		"doc-source": `${repository}/blob/${ref}/${item.source}`,
 		"doc-path": escapeHtml(item.path),
-		"doc-content": `${tocMobile}${rendered}`,
 		"doc-toc": toc ? `<h2>On this page</h2>${toc}` : "",
 		"source-tree": `${repository}/tree/${ref}`,
 		"source-version": escapeHtml(source.version),
