@@ -1034,12 +1034,19 @@ for (const item of index) {
 					.join("\n")}</details>`,
 		)
 		.join("\n");
+	// The guide's own h1 and its first paragraph open the article; the mobile contents follow them.
+	const intro = rendered.match(/^\s*<h1\b[\s\S]*?<\/h1>\s*(?:<p>[\s\S]*?<\/p>)?/)?.[0] ?? "";
+	const tocMobile = toc ? `<details class="doc-toc-mobile"><summary>On this page</summary>${toc}</details>` : "";
 	const slots = {
 		"doc-nav": nav,
 		"doc-title": escapeHtml(item.title),
+		"doc-group": escapeHtml(item.group),
+		"doc-intro": intro,
+		"doc-toc-mobile": tocMobile,
+		"doc-body": rendered.slice(intro.length),
 		"doc-source": `${repository}/blob/${ref}/${item.source}`,
 		"doc-path": escapeHtml(item.path),
-		"doc-content": `${toc ? `<details class="doc-toc-mobile"><summary>On this page</summary>${toc}</details>` : ""}${rendered}`,
+		"doc-content": `${tocMobile}${rendered}`,
 		"doc-toc": toc ? `<h2>On this page</h2>${toc}` : "",
 		"source-tree": `${repository}/tree/${ref}`,
 		"source-version": escapeHtml(source.version),

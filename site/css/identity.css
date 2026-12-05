@@ -22,7 +22,7 @@
 
 	/* The sign. The for-all sign is PanCode's mark in one cell of a terminal; in the brand green it opens
 	   every page and section label, labelled code and the items of a sign list. */
-	:is(.page-intro, .section-heading, .finale, .spec-head) > .eyebrow::before,
+	:is(.page-intro, .section-heading, .finale, .spec-head, .doc-head) > .eyebrow::before,
 	.code-block .code-label::before,
 	.sign-list > li::before {
 		content: "∀" / "";
@@ -139,6 +139,26 @@
 	.page-intro.compact h1 {
 		font: var(--type-headline);
 		letter-spacing: var(--tracking-headline);
+	}
+
+	/* A guide's masthead in the documentation reading column: its group after the sign, the title at
+	   headline size, the lede, then the contents, closed by a channel. No stone: the column is for reading. */
+	.doc-head {
+		padding-block: var(--space-5) var(--space-5);
+		margin-block-end: var(--space-5);
+		border-block-end: 1px solid transparent;
+		border-image: linear-gradient(90deg, var(--line-strong) 60%, transparent) 1;
+	}
+	.doc .doc-head h1 {
+		margin: var(--space-3) 0 var(--space-4);
+		font: var(--type-headline);
+		letter-spacing: var(--tracking-headline);
+	}
+	.doc .doc-head h1 + p {
+		margin: 0;
+		max-inline-size: var(--measure);
+		font: var(--type-lede);
+		color: var(--ink-soft);
 	}
 
 	/* The channel. Sections part on a hairline that fades at both ends, like the cut through the stone;

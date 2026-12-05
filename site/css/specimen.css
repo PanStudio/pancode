@@ -184,6 +184,9 @@
 	.spec-space [data-space="9"] span {
 		inline-size: var(--space-9);
 	}
+	.spec-reading {
+		max-inline-size: 760px;
+	}
 	.spec-row {
 		display: flex;
 		flex-wrap: wrap;
