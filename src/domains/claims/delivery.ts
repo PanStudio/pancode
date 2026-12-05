@@ -299,7 +299,7 @@ const CLAIMS_OFFERS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
  * offer to a session resumed after the window. The rewrite is atomic; an offer appended by another process while it
  * runs can be lost, with the same cost. Returns whether the file was rewritten.
  */
-export function trimClaimsOffers(project: string, now: Date = new Date()): boolean {
+function trimClaimsOffers(project: string, now: Date = new Date()): boolean {
 	const path = offersPath(project);
 	let text: string;
 	try {

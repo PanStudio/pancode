@@ -61,7 +61,7 @@ export const BLOCKED_ATTEMPTS_LIMIT = 50;
 export const BLOCKED_ATTEMPT_REASON_MAX_CHARS = 500;
 
 /** Append one blocked attempt within the bounds above. */
-export function recordBlockedAttempt(
+function recordBlockedAttempt(
 	stats: { blockedAttempts: SafetyBlockedAttempt[]; blockedAttemptsTruncated: number },
 	attempt: SafetyBlockedAttempt,
 ): void {

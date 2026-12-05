@@ -28,11 +28,7 @@ export interface InteractiveRestartDeps {
  * broken or half-written build is refused while this process still runs.
  * A source run (no build id) has no build to check.
  */
-export function restartPreflight(
-	root?: string,
-	launcher = process.argv[1],
-	built = runningBuildId !== null,
-): string | null {
+function restartPreflight(root?: string, launcher = process.argv[1], built = runningBuildId !== null): string | null {
 	if (!built) return null;
 	const missing = root === undefined ? missingBuildFiles() : missingBuildFiles(root);
 	if (missing.length > 0) return `the build on disk is incomplete (${missing.slice(0, 3).join(", ")})`;

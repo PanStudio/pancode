@@ -471,7 +471,7 @@ function explicitWikiDeadline(options: ModelWikiGenerateOptions): WikiDeadline |
  * A broad page can cite more files than a dispatch intent may name. Widen the deepest
  * files to their directories until the list fits, so the repair keeps a narrow read scope.
  */
-export function repairReadRoots(artifactPath: string, sources: readonly string[]): string[] {
+function repairReadRoots(artifactPath: string, sources: readonly string[]): string[] {
 	const depth = (path: string): number => path.replace(/\/$/, "").split("/").length;
 	let roots = [...new Set(sources)];
 	while (roots.length >= DISPATCH_INTENT_PATH_LIST_CAP) {

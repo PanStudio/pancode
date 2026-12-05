@@ -365,7 +365,7 @@ function wholeWordRow(facts: RunFacts, options: RunRowOptions, word: string | nu
  * One card: exactly the tier's `paneCardRows` rows. A one-row card is the whole run row, so a failure's reason starts
  * on it; a taller card puts the state word on row one, the reason, phase or task on row two, telemetry on row three.
  */
-export function renderCard(
+function renderCard(
 	paint: RolePaint,
 	card: WorkerCard,
 	width: number,
@@ -659,7 +659,7 @@ function contractWords(contract: string): string {
  * its tail to `seal unche…` and had no room for a refused call at all (bt-11); the least important fact now leaves
  * first, and the outcome is the only one ever cut.
  */
-export function verdictText(paint: RolePaint, card: WorkerCard, width: number): string {
+function verdictText(paint: RolePaint, card: WorkerCard, width: number): string {
 	const record = card.record;
 	if (record === null) {
 		const detail = card.ledgerDetail === undefined ? "run record unavailable" : clean(card.ledgerDetail);
@@ -928,7 +928,7 @@ function detailBody(
 }
 
 /** Run detail: the pinned identity row, the one scroll region, the key row. */
-export function renderTakeover(
+function renderTakeover(
 	paint: RolePaint,
 	model: TakeoverModel | null,
 	view: TakeoverView,

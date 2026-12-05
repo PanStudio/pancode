@@ -308,7 +308,7 @@ function isWithin(child: string, parent: string): boolean {
  * Validate one raw hook declaration into a normalized hook, or return the
  * reasons it was rejected. Never throws.
  */
-export function normalizeUserHook(
+function normalizeUserHook(
 	raw: unknown,
 	source: UserHookSource,
 	options: NormalizeUserHookOptions,

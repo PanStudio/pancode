@@ -565,13 +565,6 @@ export function listRunTelemetrySources(
 	return runSync(stateDir, listRuns(stateDir, page));
 }
 
-export function listRunTelemetrySourcesAsync(
-	stateDir: string,
-	page: { limit: number; before?: RunListCursor | null },
-): Promise<RunTelemetryListing> {
-	return runAsync(stateDir, listRuns(stateDir, page));
-}
-
 /** A report window: one workspace bucket's sessions, or every bucket's, between two epoch-ms bounds (#434 §11.1). */
 export interface RepoTelemetryWindow {
 	/** Null reads every bucket. */

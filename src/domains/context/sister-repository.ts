@@ -378,14 +378,6 @@ export function sisterRepositoryRules(cwd: string): SisterRepositoryRead | null 
 	return { root, name: inputs.name, rules: cached?.rules ?? null };
 }
 
-/** The compile of the repository owning `cwd`, waiting for a refresh to land; for a caller off the prompt path. */
-export async function refreshSisterRepositoryRules(cwd: string): Promise<SisterRepositoryRules | null> {
-	const root = repositoryRoot(cwd);
-	if (root === null) return null;
-	const inputs = compileInputs(cwd, root);
-	return inputs.trusted ? trustedRules(inputs) : refresh(inputs);
-}
-
 /** The operator-facing notice for a sister repository whose rules are not complete this time, or null. */
 export function sisterRepositoryPendingNotice(read: SisterRepositoryRead): string | null {
 	if (read.rules !== null) return null;

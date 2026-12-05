@@ -293,7 +293,7 @@ function booleanField(frontmatter: Record<string, unknown>, key: string): boolea
  * block" with the block fenced, so the fence is the reference and the prose
  * around it was instructions for a model that is no longer in the loop.
  */
-export function promptTemplateDisplayText(template: Pick<PromptTemplate, "content">): string {
+function promptTemplateDisplayText(template: Pick<PromptTemplate, "content">): string {
 	const content = template.content.replace(/\r\n?/g, "\n");
 	const lines = content.split("\n");
 	for (let start = 0; start < lines.length; start++) {

@@ -101,7 +101,7 @@ function unavailableCapability(reason: string, busEnv: Record<string, string> = 
 }
 
 /** Pure: each limit's state from the probe scope's own cgroup files, read inside it. */
-export function capabilityFromProbe(
+function capabilityFromProbe(
 	probe: { status: number | null; stdout: string; stderr: string; timedOut: boolean },
 	swapActive: boolean,
 ): Pick<ResourceCapability, ResourceLimitKey> {
@@ -188,7 +188,7 @@ const PROBE_SCRIPT = [
 ].join("\n");
 
 /** Pure: filesystem socket paths referenced by `busEnv`, and whether the bus transport can be stat-observed. */
-export function busSocketPaths(busEnv: Record<string, string>): { paths: string[]; observable: boolean } {
+function busSocketPaths(busEnv: Record<string, string>): { paths: string[]; observable: boolean } {
 	const dbusPaths: string[] = [];
 	const address = busEnv.DBUS_SESSION_BUS_ADDRESS;
 	if (address !== undefined) {
@@ -401,7 +401,7 @@ function nextUnitName(kind: "cmd" | "probe"): string {
  * as a failed unit with `Result=oom-kill` until PanCode reads and resets it; OOMPolicy=stop ends the whole command
  * there, not one process of it. Swap is held at zero so the memory ceiling holds.
  */
-export function scopeArgs(limits: ResourceLimits, unit: string): string[] {
+function scopeArgs(limits: ResourceLimits, unit: string): string[] {
 	const args = ["--user", "--scope", "--quiet", `--unit=${unit}`, "-p", "OOMPolicy=stop"];
 	if (limits.memoryMiB !== undefined) args.push("-p", `MemoryMax=${limits.memoryMiB}M`, "-p", "MemorySwapMax=0");
 	if (limits.tasks !== undefined) args.push("-p", `TasksMax=${limits.tasks}`);
@@ -414,7 +414,7 @@ export function scopeArgs(limits: ResourceLimits, unit: string): string[] {
  * Pure: why a launch with these ceilings may not start here, else null (D13: a set limit the host cannot enforce
  * refuses before launch). Names the first set limit that is not enforced.
  */
-export function resourceLimitRefusal(
+function resourceLimitRefusal(
 	limits: ResourceLimits,
 	scope: ResourceLimitScope,
 	capability: Pick<ResourceCapability, ResourceLimitKey>,
@@ -675,7 +675,7 @@ export interface ResourceStatus {
 }
 
 /** Pure: the status for a capability and the configured ceilings. */
-export function resourceStatus(
+function resourceStatus(
 	capability: Pick<ResourceCapability, ResourceLimitKey>,
 	configured: { main: ResourceLimits | undefined; workers: ResourceLimits | undefined },
 ): ResourceStatus {

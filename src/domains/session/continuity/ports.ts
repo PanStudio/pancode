@@ -80,10 +80,7 @@ function pinnedLedgerPath(origin: ContinuityPortOrigin): string {
  * and promoting it would be a write during an inspection. It answers
  * `unresolved` and leaves the files alone.
  */
-export function readContinuityRecordExact(
-	origin: ContinuityPortOrigin,
-	expected: ContinuityAppendable,
-): ContinuityReadback {
+function readContinuityRecordExact(origin: ContinuityPortOrigin, expected: ContinuityAppendable): ContinuityReadback {
 	const path = pinnedLedgerPath(origin);
 	if (!existsSync(path)) {
 		const temp = `${path}.tmp`;

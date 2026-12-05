@@ -52,7 +52,7 @@ const SIGNAL_EXIT_CODES: Partial<Record<NodeJS.Signals, number>> = {
 };
 
 /** Non-interrupt signals that trigger graceful shutdown on `platform` (including Ctrl+Break on Windows). */
-export function terminationSignals(platform: NodeJS.Platform = process.platform): readonly NodeJS.Signals[] {
+function terminationSignals(platform: NodeJS.Platform = process.platform): readonly NodeJS.Signals[] {
 	return platform === "win32" ? ["SIGTERM", "SIGHUP", "SIGBREAK"] : ["SIGTERM", "SIGHUP"];
 }
 

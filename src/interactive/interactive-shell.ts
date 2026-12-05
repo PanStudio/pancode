@@ -233,7 +233,7 @@ export function applyEscapeTimeoutDefault(env: NodeJS.ProcessEnv = process.env):
  * meaning `terminal.integrated.enableImages` and WebGL are both on). Must run before
  * `TUI.start()` so pi-tui queries cell pixel dimensions with `CSI 16 t`.
  */
-export function applyTerminalImagePolicy(
+function applyTerminalImagePolicy(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 	sixelSupported: boolean | null = terminalSupportsSixel(),
 ): void {

@@ -41,7 +41,7 @@ function namedTasksNote(state: string, tasks: ReadonlyArray<TaskBoardTask>): str
 	return `${tasks.length === 1 ? "task" : "tasks"} still ${state}: ${named.join(", ")}${more}`;
 }
 
-export function buildOpenTasksMessage(board: TaskBoardSnapshot): string {
+function buildOpenTasksMessage(board: TaskBoardSnapshot): string {
 	const open = openTasks(board);
 	const counts = taskBoardCounts(board);
 	const rows = open.map((task) => `  ${task.status === "active" ? "[>]" : "[ ]"} ${task.id} ${task.title}`);
@@ -63,7 +63,7 @@ export function buildOpenTasksMessage(board: TaskBoardSnapshot): string {
 const STALE_BOARD_CALLS = 20;
 
 /** One line of board state: the count, the focus and what waits. */
-export function taskBoardDigest(board: TaskBoardSnapshot): string {
+function taskBoardDigest(board: TaskBoardSnapshot): string {
 	const counts = taskBoardCounts(board);
 	const active = board.tasks
 		.filter((task) => task.status === "active")

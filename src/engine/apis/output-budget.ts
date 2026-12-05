@@ -199,7 +199,7 @@ export function setGlobalDefaultMaxOutputTokens(value: number): void {
  * attaches. It ranks below every value the operator or the request set and above the model's
  * own cap, and the callers still clamp it to that cap and the remaining window.
  */
-export function recommendedOutputTokens(model: unknown, servingWindow?: number): number | undefined {
+function recommendedOutputTokens(model: unknown, servingWindow?: number): number | undefined {
 	const value = (model as { pancode?: { quirks?: { outputTokens?: unknown } } } | null | undefined)?.pancode?.quirks
 		?.outputTokens;
 	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;

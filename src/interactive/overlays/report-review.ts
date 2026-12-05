@@ -192,7 +192,7 @@ function maskDelta(before: ReadonlyArray<ReportMask>, after: ReadonlyArray<Repor
 	return `New since your edit: ${[...totals.entries()].map(([kind, count]) => maskNoun(kind, count)).join(", ")}.`;
 }
 
-export function createReportReview(options: ReportReviewOptions): ReportReview {
+function createReportReview(options: ReportReviewOptions): ReportReview {
 	let draft = options.draft;
 	let plan = options.plan(draft);
 	let step: ReportReviewStep = "review";

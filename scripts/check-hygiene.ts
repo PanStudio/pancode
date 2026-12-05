@@ -191,7 +191,10 @@ const IDENTIFIER = /[A-Za-z0-9_]+/g;
 const EXPORTED_FUNCTION = /^export (?:async )?function ([A-Za-z0-9_]+)/gm;
 
 function checkExportHygiene(): void {
-	const usageFiles = collectFiles([join(root, "src"), join(root, "tests"), join(root, "apps")], [".ts", ".mjs"]);
+	const usageFiles = collectFiles(
+		[join(root, "src"), join(root, "tests"), join(root, "apps"), join(root, "scripts")],
+		[".ts", ".mjs"],
+	);
 	const tokensByFile = usageFiles.map((file) => new Set(readFileSync(file, "utf8").match(IDENTIFIER) ?? []));
 
 	const sweptAreas = ["src/entry", "src/cli", "src/core", "src/engine", "src/tools", "src/interactive", "src/domains"];

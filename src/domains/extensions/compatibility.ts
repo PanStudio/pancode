@@ -262,7 +262,7 @@ function parseRange(
 	return parsed.every((set) => set !== null) ? (parsed as Array<NonNullable<(typeof parsed)[number]>>) : null;
 }
 
-export function isValidSemVerRange(range: string): boolean {
+function isValidSemVerRange(range: string): boolean {
 	return parseRange(range) !== null;
 }
 

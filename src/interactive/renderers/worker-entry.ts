@@ -307,7 +307,7 @@ const CHECKPOINT_PREFIX = /^\s*(?:needs_input\b|task_blocked\b|##\s*CHECKPOINT R
 /** Rows a checkpoint's body keeps at every tier: the questions are the point of the entry. */
 const CHECKPOINT_PREVIEW_ROWS = 16;
 
-export function workerNeedsInput(entry: Pick<WorkerEntryState, "text" | "result">): boolean {
+function workerNeedsInput(entry: Pick<WorkerEntryState, "text" | "result">): boolean {
 	return (
 		entry.result !== undefined &&
 		entry.result.stillRunning !== true &&

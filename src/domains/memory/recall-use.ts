@@ -79,7 +79,7 @@ function recallUseLedgerPath(stateDir: string): string {
  * checkout has a different identity or none. Reading or changing a file the lesson names is `exposed`. Null means
  * recalled and unused.
  */
-export function detectMemoryUse(
+function detectMemoryUse(
 	record: Pick<MemoryRecord, "id" | "lesson" | "evidenceRefs">,
 	evidence: TurnUseEvidence,
 	root?: string,

@@ -173,7 +173,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 	}
 }
 
-export function runPlaybookGraph(args: ReadonlyArray<string>, resolveRoute?: PlaybookGraphRouteResolver): number {
+function runPlaybookGraph(args: ReadonlyArray<string>, resolveRoute?: PlaybookGraphRouteResolver): number {
 	const { vars, rest, error } = parsePlaybookVars(args);
 	const json = rest.includes("--json");
 	const name = rest.find((arg) => !arg.startsWith("-"));

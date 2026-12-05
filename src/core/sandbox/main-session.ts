@@ -1170,7 +1170,7 @@ export function mainShellSandboxSettings(
  * that cannot gets no network, and seatbelt stays open, unmonitored, until the
  * macOS proxy. Nothing here turns proxied into open on Linux.
  */
-export function mainLaunchEgress(
+function mainLaunchEgress(
 	policy: Pick<MainSandboxPolicy, "network" | "egress">,
 	backend: SandboxAvailability["backend"],
 	bridge: boolean,

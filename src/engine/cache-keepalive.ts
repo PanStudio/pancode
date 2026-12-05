@@ -304,7 +304,7 @@ export function cacheKeepalivePromptTokens(message: CacheKeepaliveReply): number
  * repeats the turn's last request, so it must not use or replace the conversation's server-side continuation state
  * (Anthropic message threads since Pi 1.5.1), or the next real request could not continue from the real reply.
  */
-export function cacheKeepaliveOptions(
+function cacheKeepaliveOptions(
 	request: CacheKeepaliveRequest,
 	outputTokens: number,
 	signal: AbortSignal,

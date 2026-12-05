@@ -467,12 +467,6 @@ interface AppendContext {
 	full: () => ClaimsLogRead;
 }
 
-/** Bytes appended through `appendLines` that read the whole log, counted for the index contract (#406). */
-let fullReadsForTest = 0;
-export function claimsFullReadCount(): number {
-	return fullReadsForTest;
-}
-
 /**
  * Write lines to the end of a project's log under its lock. `lines` sees the index, and the whole log on request, as
  * they stand once the lock is held. A line over the bound is dropped. Returns the index after the append.
@@ -490,7 +484,6 @@ async function appendLines(project: string, lines: (context: AppendContext) => s
 			let full: ClaimsLogRead | undefined;
 			const readFull = (): ClaimsLogRead => {
 				if (full === undefined) {
-					fullReadsForTest += 1;
 					full = parseClaimsLog(readRange(fd, 0, size).toString("utf8"), project);
 				}
 				return full;

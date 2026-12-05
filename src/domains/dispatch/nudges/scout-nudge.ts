@@ -102,7 +102,7 @@ function turnReportsDispatch(input: MiddlewareHookInput): boolean {
 	return names?.split(",").some((name) => name.trim() === ToolNames.Dispatch) === true;
 }
 
-export function createScoutNudgeRegistration(deps: { workspaceRoot?: () => string } = {}): MiddlewareHookRegistration {
+function createScoutNudgeRegistration(deps: { workspaceRoot?: () => string } = {}): MiddlewareHookRegistration {
 	const byTurn = new Map<string, ScoutSurveyTurn>();
 	// Workspace-relative roots of skills loaded this session: reading a skill's own files is not surveying hub/.
 	const skillRoots = new Set<string>();

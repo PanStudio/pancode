@@ -59,7 +59,7 @@ type DispatchTerminalLike = {
 };
 
 /** Pre-admission failures have an announced run id but never create a run ledger. */
-export function dispatchHasRunLedger(payload: DispatchTerminalLike): boolean {
+function dispatchHasRunLedger(payload: DispatchTerminalLike): boolean {
 	return payload.lineage !== undefined;
 }
 

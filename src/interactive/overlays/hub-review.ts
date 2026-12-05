@@ -317,11 +317,7 @@ function egressOutcomeChip(egress: HubEgressOutcome): string {
  * the two longest lines on the screen, so they expand rather than crowd out the
  * dependency story.
  */
-export function formatHubPlanReview(
-	rawPlan: HubActionPlan,
-	width: number,
-	options: { detail?: boolean } = {},
-): string[] {
+function formatHubPlanReview(rawPlan: HubActionPlan, width: number, options: { detail?: boolean } = {}): string[] {
 	const theme = pancodeTheme();
 	// Refs, notes, diagnostics and recovery text come from manifests and the
 	// tree; one pass here neutralizes every string a row below prints.
@@ -574,7 +570,7 @@ function outcomeFacts(outcome: HubStepOutcome, refresh: HubRefreshResult): Fact[
  * session refresh are then separate facts: a package can be on disk with one
  * resource still unavailable, and that is not a failed write.
  */
-export function formatHubOutcome(rawResult: HubApplyResult, width: number): string[] {
+function formatHubOutcome(rawResult: HubApplyResult, width: number): string[] {
 	const theme = pancodeTheme();
 	const result = displaySafe(rawResult);
 	const rows: string[] = [

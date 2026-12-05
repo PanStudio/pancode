@@ -220,7 +220,7 @@ export function connectionToolCapability(
  * and the knowledge-base entry. Null means nothing named it, which is the common
  * case for a local model id the catalog has never seen.
  */
-export function explicitToolCapability(
+function explicitToolCapability(
 	providers: Pick<ProvidersContract, "knowledgeBase">,
 	connection: ConnectionDescriptor,
 	wireModelId: string,

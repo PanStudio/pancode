@@ -33,7 +33,7 @@ const CONNECTORS: ReadonlyArray<ExternalCliConnector> = [
 
 const BY_RUNTIME = new Map(CONNECTORS.map((connector) => [connector.runtimeId, connector]));
 
-export function externalCliConnector(runtimeId: string): ExternalCliConnector | null {
+function externalCliConnector(runtimeId: string): ExternalCliConnector | null {
 	return BY_RUNTIME.get(runtimeId) ?? null;
 }
 
@@ -49,7 +49,7 @@ export function startExternalCliWorkerRun(input: WorkerRunInput, emit: WorkerEve
 }
 
 /** #296: the final-only repair as fresh runs on the prior output, read-only where the CLI enforces it (not opencode). */
-export function withResultContractRepair(
+function withResultContractRepair(
 	input: WorkerRunInput,
 	emit: WorkerEventEmit,
 	start: ExternalCliConnector["start"],

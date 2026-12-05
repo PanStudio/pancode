@@ -134,7 +134,7 @@ function readOptional(path: string): string {
  * before the TUI lease is released. A missing or below-floor binary therefore
  * leaves the screen intact and returns the shared doctor sentence verbatim.
  */
-export async function runYaziTerminalChooser(options: YaziTerminalChooserOptions): Promise<YaziTerminalChooserResult> {
+async function runYaziTerminalChooser(options: YaziTerminalChooserOptions): Promise<YaziTerminalChooserResult> {
 	const binaries = (options.resolveBinaries ?? resolveYaziBinaries)();
 	if (!binaries.yaziPath) {
 		return { status: "missing-binary", binary: "yazi", detail: binaries.missingYaziDetail };

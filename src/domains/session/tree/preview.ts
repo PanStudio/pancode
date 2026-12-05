@@ -211,7 +211,7 @@ function assistantStopMarker(payload: unknown): "(aborted)" | "(error)" | null {
  * Empty / aborted / streaming-style states get a parenthesised marker so
  * the row never reads as a duplicate of its neighbours.
  */
-export function buildTurnPreview(turn: TurnPreviewInput, max: number = TURN_PREVIEW_MAX_CHARS): string {
+function buildTurnPreview(turn: TurnPreviewInput, max: number = TURN_PREVIEW_MAX_CHARS): string {
 	const budget = Math.max(1, max);
 	switch (turn.kind) {
 		case "user": {

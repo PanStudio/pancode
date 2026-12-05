@@ -87,7 +87,7 @@ const LOAD_WIRE_KEYS = [
 ] as const satisfies ReadonlyArray<readonly [keyof LmStudioLoad, string]>;
 
 /** The connection's load profile with the selected model's override on top. */
-export function effectiveLmStudioLoad(
+function effectiveLmStudioLoad(
 	settings: ConnectionDescriptor["lmstudio"] | undefined,
 	modelId: string,
 ): LmStudioLoad | undefined {
@@ -113,7 +113,7 @@ function lmStudioLoadBody(modelKey: string, settings: LmStudioLoad): Record<stri
  * `key loaded to wanted` lines. A key the instance config does not report cannot be
  * verified and counts as matching, so an unreported field never forces a reload loop.
  */
-export function lmStudioLoadDrift(body: Record<string, unknown>, config: Readonly<Record<string, unknown>>): string[] {
+function lmStudioLoadDrift(body: Record<string, unknown>, config: Readonly<Record<string, unknown>>): string[] {
 	const drift: string[] = [];
 	for (const [, wire] of LOAD_WIRE_KEYS) {
 		const wanted = body[wire];
@@ -720,7 +720,7 @@ interface RoutedLmStudioDeployment {
  * `model_info.runtime: lm-studio` qualifies, the same deployment declaration the
  * thinking controls rely on; a host name, port or alias is never taken as evidence.
  */
-export function lmStudioDeploymentFromModelInfo(body: unknown, alias: string): RoutedLmStudioDeployment | null {
+function lmStudioDeploymentFromModelInfo(body: unknown, alias: string): RoutedLmStudioDeployment | null {
 	const data = (body as { data?: unknown } | null)?.data;
 	if (!Array.isArray(data)) return null;
 	const rows = data.filter(

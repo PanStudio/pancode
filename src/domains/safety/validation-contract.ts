@@ -267,7 +267,7 @@ function validateArtifact(value: unknown, location: string): ValidationContractA
 }
 
 /** Parse contract text under the version-1 schema; `contractPath` only labels the result. */
-export function parseValidationContractText(text: string, contractPath: string): ValidationContractLoadResult {
+function parseValidationContractText(text: string, contractPath: string): ValidationContractLoadResult {
 	const invalid = (reason: string): ValidationContractLoadResult => ({ ok: false, path: contractPath, reason });
 	const document = parseDocument(text, { prettyErrors: false, strict: true, uniqueKeys: true });
 	if (document.errors.length > 0) {

@@ -13,7 +13,7 @@ import { type MiddlewareEffect, metadataNumber } from "./types.js";
 
 const SKILLS_REMINDER_REGISTRATION_ID = "observer.skills-reminder";
 
-export function skillsReminderMessage(installed: number, installable = 0, modelActivation = false): string {
+function skillsReminderMessage(installed: number, installable = 0, modelActivation = false): string {
 	if (installed <= 0) return "";
 	const counts = `${installed} ready PanCode skill${installed === 1 ? "" : "s"}`;
 	const discovery =

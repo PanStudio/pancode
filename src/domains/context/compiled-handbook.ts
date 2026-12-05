@@ -68,7 +68,7 @@ export type HandbookCompileWorkerMessage =
 	| { ok: false; error: string };
 
 const DEFAULT_COMPILE_TIMEOUT_MS = 120_000;
-let compileTimeoutMs = DEFAULT_COMPILE_TIMEOUT_MS;
+const compileTimeoutMs = DEFAULT_COMPILE_TIMEOUT_MS;
 
 export function compiledHandbookPath(root: string): string {
 	return join(root, ".pancode", "state", "compiled-handbook.md");
@@ -79,12 +79,8 @@ export function compiledHandbookSidecarPath(root: string): string {
 }
 
 /** The input set whose compile last ran out of time; the same set timing out again is not reported again. */
-export function compileTimeoutMarkerPath(root: string): string {
+function compileTimeoutMarkerPath(root: string): string {
 	return join(root, ".pancode", "state", "compiled-handbook-timeout.json");
-}
-
-export function setCompileTimeoutForTesting(ms: number | null): void {
-	compileTimeoutMs = ms ?? DEFAULT_COMPILE_TIMEOUT_MS;
 }
 
 class CompileTimeout extends Error {

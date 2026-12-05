@@ -25,7 +25,7 @@ export function writeRestartIntent(stateDir: string, sessionId: string): void {
 export const RESTART_EXEC_ENV = "PANCODE_RESTART_EXEC_PID";
 
 /** The pid that wrote this boot's restart intent: this pid after an exec handoff, else the parent. */
-export function restartWriterPid(env: NodeJS.ProcessEnv = process.env, pid = process.pid, ppid = process.ppid): number {
+function restartWriterPid(env: NodeJS.ProcessEnv = process.env, pid = process.pid, ppid = process.ppid): number {
 	return env[RESTART_EXEC_ENV] === String(pid) ? pid : ppid;
 }
 

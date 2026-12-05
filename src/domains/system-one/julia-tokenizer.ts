@@ -81,7 +81,7 @@ type TokenCount = (text: string) => number;
  * word merged by rank with byte fallback. Only single-character vocabulary and
  * merge ranks are kept, so the parsed file can be collected.
  */
-export function createBpeCounter(file: TokenizerFile): TokenCount {
+function createBpeCounter(file: TokenizerFile): TokenCount {
 	if (file.model.type !== "BPE") throw new Error(`unsupported tokenizer model ${file.model.type}`);
 	const chars = new Set(Object.keys(file.model.vocab).filter((piece) => [...piece].length === 1));
 	const ranks = new Map<string, number>();

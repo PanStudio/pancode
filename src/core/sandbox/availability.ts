@@ -161,12 +161,7 @@ type ProbeSpawn = (
 	options: SpawnSyncOptionsWithStringEncoding,
 ) => SpawnSyncReturns<string>;
 
-let probeSpawn: ProbeSpawn = spawnSync;
-
-/** Tests script the synchronous probe launches; null restores the real `spawnSync`. */
-export function setProbeSpawnForTesting(spawn: ProbeSpawn | null): void {
-	probeSpawn = spawn ?? spawnSync;
-}
+const probeSpawn: ProbeSpawn = spawnSync;
 
 function probeOnce(invocation: SandboxInvocation, input?: Buffer): { failure: string | null; timedOut: boolean } {
 	const result = probeSpawn(invocation.file, invocation.args, {

@@ -1279,7 +1279,7 @@ export function codewikiPathsNeedUpdate(
  * imports across the merged file set. Unchanged content retains its records;
  * a batch with no index changes returns the original artifact without parsing.
  */
-export async function updateCodewikiPaths(
+async function updateCodewikiPaths(
 	cwd: string,
 	codewiki: Codewiki,
 	paths: ReadonlyArray<string>,

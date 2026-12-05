@@ -10,7 +10,7 @@ import { cliWorkOrderPrompt, finiteUsage, type JsonlCliConnector } from "./jsonl
 
 const OPENCODE_CLI_DEFAULT_MODEL = "opencode-cli-default";
 
-export function buildOpenCodeCliArgs(input: WorkerRunInput): string[] {
+function buildOpenCodeCliArgs(input: WorkerRunInput): string[] {
 	assertToolProfileEnforceable(input.toolProfile, "opencode-cli");
 	opencodeCliMode(input.readOnly === true);
 	const args = ["run", "--format", "json"];

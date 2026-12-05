@@ -221,7 +221,7 @@ class DraftOverlayBody implements Component {
  * The selected draft when it has settled with text. A streaming or failed
  * candidate is not one the operator can take, and an empty draft is a gap.
  */
-export function takenDraft(state: DraftOverlayState): TakenDraft | null {
+function takenDraft(state: DraftOverlayState): TakenDraft | null {
 	const phase = state.candidates[state.selected];
 	if (phase?.kind !== "drafted") return null;
 	const text = phase.text.trim();

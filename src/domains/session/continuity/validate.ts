@@ -164,7 +164,7 @@ function isResumeAuthority(value: unknown): value is HandoffResumeAuthority {
 }
 
 /** Validate one event, discriminating on `phase` and requiring that phase's fields. */
-export function isHandoffEvent(value: unknown): value is HandoffEvent {
+function isHandoffEvent(value: unknown): value is HandoffEvent {
 	if (!isRecord(value)) return false;
 	switch (value.phase) {
 		case "prepared":

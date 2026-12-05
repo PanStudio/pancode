@@ -103,12 +103,7 @@ function computeRegionBudget(input: RegionRowBudgetInput): RegionRowBudget {
  * the first one that fits whole. A region of plain lines that does not fit whole keeps its head and ends on a row
  * saying how many it holds back, so a cut never reads as the whole list.
  */
-export function fitRegionRows(
-	regions: ReadonlyArray<RegionRows>,
-	room: number,
-	folded: boolean,
-	width: number,
-): string[][] {
+function fitRegionRows(regions: ReadonlyArray<RegionRows>, room: number, folded: boolean, width: number): string[][] {
 	const granted: string[][] = regions.map(() => []);
 	let left = Math.max(0, Math.floor(room));
 	const order = regions

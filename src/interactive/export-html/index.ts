@@ -7,7 +7,7 @@ import { renderTranscriptHtml, transcriptHtmlBlocks } from "./tool-renderer.js";
 
 const MAX_HTML_EXPORT_BYTES = 2 * 1024 * 1024;
 const TEMPLATE_RESERVE_BYTES = 8 * 1024;
-/** Lines or blocks converted between two hand-backs of the event loop in {@link renderSessionHtmlAsync}. */
+/** Lines or blocks converted between two hand-backs of the event loop. */
 const EXPORT_CHUNK = 256;
 
 export interface HtmlSessionExportTurn {
@@ -33,27 +33,9 @@ export interface HtmlSessionExportResult {
 }
 
 /**
- * Build the bounded, self-contained HTML document used by `/export`.
- * Whole rendered rows are admitted until the byte budget is full, so the
- * result never cuts an ANSI sequence, Unicode scalar, span, or tool section.
+ * Build the bounded, self-contained HTML document used by `/export`, handing the event loop back every
+ * {@link EXPORT_CHUNK} lines or blocks and reporting truncation and turn counts for the `/export` confirmation.
  */
-export function renderSessionHtml(input: HtmlSessionExportInput): string {
-	const steps = sessionHtmlSteps(input);
-	for (;;) {
-		const step = steps.next();
-		if (step.done) return step.value.html;
-	}
-}
-
-/**
- * {@link renderSessionHtml}, handing the event loop back every {@link EXPORT_CHUNK} lines or blocks, so `/export` of a
- * long session does not hold the prompt for the whole conversion (TUI-10). The document is byte-for-byte the same.
- */
-export async function renderSessionHtmlAsync(input: HtmlSessionExportInput): Promise<string> {
-	return (await renderSessionHtmlWithStatsAsync(input)).html;
-}
-
-/** Like {@link renderSessionHtmlAsync}, also reporting truncation and turn counts for the `/export` confirmation. */
 export async function renderSessionHtmlWithStatsAsync(input: HtmlSessionExportInput): Promise<HtmlSessionExportResult> {
 	const steps = sessionHtmlSteps(input);
 	for (;;) {

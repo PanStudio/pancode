@@ -62,7 +62,7 @@ function serviceOwnerLive(file: string, pattern: RegExp, decode?: (value: string
  * verified background directory, checked across Linux, macOS and Windows without invoking
  * any host service manager.
  */
-export function guiOrphanFindings(
+function guiOrphanFindings(
 	stateDir: string,
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,

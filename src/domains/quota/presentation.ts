@@ -23,12 +23,12 @@ export type { QuotaSeverity } from "./severity.js";
 export { primaryWindow, severityForPct, windowSeverity } from "./severity.js";
 
 /** Whole percent, so a footer never jitters on a fractional change. */
-export function formatPct(usedPct: number): string {
+function formatPct(usedPct: number): string {
 	return `${Math.round(usedPct)}%`;
 }
 
 /** The named window when the provider reports one, for surfaces that want a fixed column. */
-export function windowByKey(snapshot: UsageSnapshot, key: string): UsageWindow | null {
+function windowByKey(snapshot: UsageSnapshot, key: string): UsageWindow | null {
 	return snapshot.windows.find((window) => window.key === key) ?? null;
 }
 
@@ -40,7 +40,7 @@ export function windowByKey(snapshot: UsageSnapshot, key: string): UsageWindow |
  * windows agree, inference headers win to retain their quota claim (#423),
  * otherwise the one carrying a plan label survives.
  */
-export function foldDuplicateAccounts(snapshots: ReadonlyArray<UsageSnapshot>): UsageSnapshot[] {
+function foldDuplicateAccounts(snapshots: ReadonlyArray<UsageSnapshot>): UsageSnapshot[] {
 	const kept: UsageSnapshot[] = [];
 	for (const snapshot of snapshots) {
 		const twin = kept.findIndex((existing) => sameAccount(existing, snapshot));
@@ -87,7 +87,7 @@ function sameAccount(left: UsageSnapshot, right: UsageSnapshot): boolean {
  * reports one. A session window is appended only where it exists, which
  * is what the decision log meant by 5h for Claude models.
  */
-export function footerQuotaSegment(snapshots: ReadonlyArray<UsageSnapshot>): string | null {
+function footerQuotaSegment(snapshots: ReadonlyArray<UsageSnapshot>): string | null {
 	const parts: string[] = [];
 	for (const snapshot of foldDuplicateAccounts(snapshots)) {
 		if (snapshot.rateLimit?.status === "rejected") {

@@ -14,12 +14,7 @@ import type { getTerminationCoordinator } from "./termination.js";
  * without consuming the restart intent: the command that resumes the
  * session by hand. Null when the child started properly or exited cleanly.
  */
-export function restartFallbackAdvice(
-	stateDir: string,
-	code: number,
-	elapsedMs: number,
-	windowMs = 15_000,
-): string | null {
+function restartFallbackAdvice(stateDir: string, code: number, elapsedMs: number, windowMs = 15_000): string | null {
 	if (code === 0 || elapsedMs >= windowMs) return null;
 	let sessionId: unknown;
 	try {

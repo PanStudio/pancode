@@ -69,7 +69,7 @@ function playbookIntent(raw: unknown): { ok: true; intent?: DispatchIntent } | {
 }
 
 /** The `playbook` argument, decoded strictly: only `intent` rides beside it, and every key it carries is one dispatch reads. */
-export function playbookRefFromArgs(
+function playbookRefFromArgs(
 	args: Readonly<Record<string, unknown>>,
 ): { ok: true; ref: PlaybookRef | null } | { ok: false; message: string } {
 	if (!Object.hasOwn(args, "playbook")) return { ok: true, ref: null };

@@ -345,7 +345,7 @@ function noTerminalHint(output: string): string | null {
  * operator's credential is theirs; the result gains one note naming the route that dedups, shows the text and adds
  * versions.
  */
-export function pancodeIssueNudge(command: string): string {
+function pancodeIssueNudge(command: string): string {
 	if (!PANCODE_ISSUE_COMMAND.test(command) || !/PanStudio\/pancode/iu.test(command)) return "";
 	return `${TOOL_RESULT_NOTES_SEPARATOR}${toolResultNote("info", PANCODE_REPORT_NUDGE)}`;
 }

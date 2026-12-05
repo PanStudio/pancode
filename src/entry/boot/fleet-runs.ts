@@ -41,7 +41,7 @@ interface SessionFleetRuns {
  * The session a launch binds. A terminal session opens on its first entry, so a `/fleet run` typed before any turn
  * opens it here, as that entry would, instead of running unbound.
  */
-export function launchSessionId(session: SessionContract | undefined, settings: PancodeSettings): string | null {
+function launchSessionId(session: SessionContract | undefined, settings: PancodeSettings): string | null {
 	if (!session) return null;
 	const current = session.current();
 	if (current) return current.id;

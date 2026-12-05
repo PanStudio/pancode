@@ -376,7 +376,7 @@ function networkLabel(grant: ReturnType<typeof networkGrant>): string {
 		: "network=false";
 }
 
-export function mcpTestHeadline(
+function mcpTestHeadline(
 	id: string,
 	info: McpServerInfo,
 	toolCount: number,

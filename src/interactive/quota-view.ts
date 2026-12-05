@@ -63,7 +63,7 @@ function quotaResetDuration(reset: string | null, now = Date.now()): string | nu
 			: `${minutes}m`;
 }
 
-export function quotaResetLabel(
+function quotaResetLabel(
 	reset: string | null,
 	now = Date.now(),
 	timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -359,7 +359,7 @@ export function bindingWindowPart(binding: BindingQuotaWindow, now = Date.now())
 	return { text: bindingWindowWords(binding, now), unknown: binding.pct === null || binding.resetsAt === null };
 }
 
-export function workerQuotaLabel(row: Pick<DispatchBoardRow, "runtimeId" | "host">, providers: QuotaProviders): string {
+function workerQuotaLabel(row: Pick<DispatchBoardRow, "runtimeId" | "host">, providers: QuotaProviders): string {
 	if (row.host && row.host !== "local") return "Account quota unavailable for remote credentials";
 	const account = routeAccount(row, providers);
 	if (!account) return "Account quota not linked to this runtime";

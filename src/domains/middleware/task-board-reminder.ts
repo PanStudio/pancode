@@ -20,7 +20,7 @@ import { type MiddlewareEffect, metadataNumber } from "./types.js";
 
 const TASK_BOARD_REMINDER_REGISTRATION_ID = "observer.task-board-reminder";
 
-export function taskBoardReminderMessage(steps: number, placement: "direct" | "gateway" = "direct"): string {
+function taskBoardReminderMessage(steps: number, placement: "direct" | "gateway" = "direct"): string {
 	return (
 		`[Tasks] This request enumerates ${steps} steps. ${taskBoardSteps(placement)} ` +
 		"Reconcile partial updates before claiming completion. A plan is not approval: block proposed work with a note naming the pending operator decision, or drop it."

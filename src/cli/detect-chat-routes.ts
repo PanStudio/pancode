@@ -71,7 +71,7 @@ const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
  * closed loopback port never answers (WSL2) a cancelled configure sat for
  * 10 s after its last line before the process could exit.
  */
-export function readLoopbackJson(url: string, signal: AbortSignal): Promise<unknown> {
+function readLoopbackJson(url: string, signal: AbortSignal): Promise<unknown> {
 	return new Promise((resolve, reject) => {
 		get(url, { signal }, (response) => {
 			const status = response.statusCode ?? 0;
@@ -150,7 +150,7 @@ async function localModels(readJson: typeof readLoopbackJson): Promise<Map<strin
 	return models;
 }
 
-export async function detectChatRoutes(
+async function detectChatRoutes(
 	settings: Readonly<PancodeSettings>,
 	readJson: typeof readLoopbackJson = readLoopbackJson,
 	{
@@ -449,7 +449,7 @@ export async function collectOnboardingRoutes(
 	return [...chatRoutes, ...cliRoutes];
 }
 
-export function useDetectedChatRoute(
+function useDetectedChatRoute(
 	settings: Readonly<PancodeSettings>,
 	route: DetectedChatRoute & { model: string },
 ): { settings: PancodeSettings; persisted: boolean } {

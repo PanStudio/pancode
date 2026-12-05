@@ -58,7 +58,7 @@ export interface MessagePickerRow {
  * ledger whose parent links have gaps falls back to the prompt before the
  * reply in the file.
  */
-export function buildMessagePickerRows(
+function buildMessagePickerRows(
 	entries: ReadonlyArray<SessionEntry>,
 	activeTurnIds: ReadonlySet<string> = new Set(),
 ): MessagePickerRow[] {

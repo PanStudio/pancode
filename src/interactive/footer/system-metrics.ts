@@ -16,12 +16,12 @@ export interface LocalMachineMetrics {
 	gpu: { name: string; busyPercent: number | null; usedBytes: number | null; totalBytes: number | null } | null;
 }
 type Pair = { first: number; second: number };
-export function counterRate(current: number, previous: number, elapsedMs: number): number | null {
+function counterRate(current: number, previous: number, elapsedMs: number): number | null {
 	return elapsedMs > 0 && current >= previous && Number.isFinite(current) && Number.isFinite(previous)
 		? ((current - previous) * 1000) / elapsedMs
 		: null;
 }
-export function networkCounters(text: string): Map<string, Pair> {
+function networkCounters(text: string): Map<string, Pair> {
 	const result = new Map<string, Pair>();
 	for (const line of text.split("\n")) {
 		const [raw, values] = line.split(":");
@@ -33,7 +33,7 @@ export function networkCounters(text: string): Map<string, Pair> {
 	}
 	return result;
 }
-export function diskCounters(text: string, devices: ReadonlySet<string>): Map<string, Pair> {
+function diskCounters(text: string, devices: ReadonlySet<string>): Map<string, Pair> {
 	const result = new Map<string, Pair>();
 	for (const line of text.trim().split("\n")) {
 		const fields = line.trim().split(/\s+/);

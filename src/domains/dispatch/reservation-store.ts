@@ -692,12 +692,6 @@ export function expireDispatchReservationsOwnedBy(owner: { host: string; pid: nu
 	});
 }
 
-export function cleanupDispatchReservations(options?: { startup?: boolean; nowMs?: number }): number {
-	return withStateFileLockSync(capacityStateLockPath(), () =>
-		sweepReservationsUnsafe(options?.startup === true, options?.nowMs ?? Date.now()),
-	);
-}
-
 function sweepReservationsUnsafe(startup: boolean, nowMs: number): number {
 	// The startup sweep runs under the lock, so it is where invalid settled records leave the file.
 	const { state, dropped } = readCapacityStateRepairUnsafe();

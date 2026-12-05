@@ -398,19 +398,6 @@ export async function storeTelemetryObject(
 
 type TelemetryObjectRead = { kind: "resolved"; value: unknown } | { kind: "commitment" } | { kind: "missing" };
 
-/** Verification never repairs, rewrites, or retires an object another install may own (#434). */
-export async function readTelemetryObject(scopeDirectory: string, ref: ObjectRef): Promise<TelemetryObjectRead> {
-	if (!Value.Check(ObjectRefSchema, ref)) throw new Error("invalid telemetry object reference");
-	if (ref.label === "commitment") return { kind: "commitment" };
-	const directory = await objectDirectory(scopeDirectory, false);
-	const bytes = directory ? await readObjectBytes(join(directory, `${ref.id}.json`)) : null;
-	if (bytes === null) return { kind: "missing" };
-	if (reference(ref.subject, bytes, "resolvable").id !== ref.id) throw new Error("telemetry object digest mismatch");
-	const value: unknown = JSON.parse(bytes);
-	if (canonicalJsonStrict(value) !== bytes) throw new Error("telemetry object is not canonical JSON");
-	return { kind: "resolved", value: ref.subject === "run-result" ? readStoredRunResult(value) : value };
-}
-
 /** Synchronous cold resume uses the same verified preimages as asynchronous surfaces (#434). */
 export function readTelemetryObjectSync(scopeDirectory: string, ref: ObjectRef): TelemetryObjectRead {
 	if (!Value.Check(ObjectRefSchema, ref)) throw new Error("invalid telemetry object reference");

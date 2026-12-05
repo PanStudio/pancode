@@ -84,7 +84,7 @@ function offerLedgerPath(stateDir: string): string {
 	return join(reportsDirectory(stateDir), "offers.json");
 }
 
-export function emptyOfferLedger(): OfferLedger {
+function emptyOfferLedger(): OfferLedger {
 	return { version: 1, lastOfferAt: null, lastOfferSession: null, declined: {}, lastStartAt: null };
 }
 

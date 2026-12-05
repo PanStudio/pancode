@@ -45,11 +45,11 @@ const MAX_KEY_LENGTH = 64;
 /** Coalesce bursty feature writes off the keystroke and token-delta paths. */
 const WRITE_DEBOUNCE_MS = 500;
 
-export function emptyHarnessProfile(): HarnessProfile {
+function emptyHarnessProfile(): HarnessProfile {
 	return { version: 1, lessons: {}, features: {}, topics: {} };
 }
 
-export function harnessProfilePath(): string {
+function harnessProfilePath(): string {
 	return join(pancodeStateDir(), "harness-profile.json");
 }
 

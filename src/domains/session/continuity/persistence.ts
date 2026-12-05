@@ -73,7 +73,7 @@ function readback(entry: ContinuityAppendable, ports: ContinuityPersistencePorts
  * deadline before it re-appends; a reconciler that wrote on its own would
  * bypass exactly the guards a readback can invalidate.
  */
-export function reconcileContinuityEntry(
+function reconcileContinuityEntry(
 	entry: ContinuityAppendable,
 	ports: ContinuityPersistencePorts,
 ): ContinuityReconcileResult {

@@ -152,7 +152,7 @@ export function gitCommitAttributionEnabled(source: NodeJS.ProcessEnv = process.
 	return source[PANCODE_GIT_COMMITS_ENABLED_ENV] !== "0";
 }
 
-export function setGitCommitAuthorSetting(setting: GitCommitAuthorSetting): void {
+function setGitCommitAuthorSetting(setting: GitCommitAuthorSetting): void {
 	process.env[PANCODE_GIT_COMMIT_AUTHOR_ENV] = setting;
 }
 

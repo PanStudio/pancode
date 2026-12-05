@@ -161,7 +161,7 @@ function colorFgBgHint(value: string | undefined): { scheme: ThemeBackground; co
 	return { scheme: schemeOf(color), color };
 }
 
-export function backgroundFromColorFgBg(value: string | undefined): ThemeBackground | null {
+function backgroundFromColorFgBg(value: string | undefined): ThemeBackground | null {
 	return colorFgBgHint(value)?.scheme ?? null;
 }
 
@@ -190,11 +190,6 @@ function colorFromOsc11(reply: string): Rgb | null {
 	return null;
 }
 
-export function backgroundFromOsc11(reply: string): ThemeBackground | null {
-	const color = colorFromOsc11(reply);
-	return color === null ? null : schemeOf(color);
-}
-
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
 const DA1_REPLY = /\u001b\[\?([\d;]*)c/gu;
 
@@ -203,7 +198,7 @@ const DA1_REPLY = /\u001b\[\?([\d;]*)c/gu;
  * which VS Code's `@xterm/addon-image` reports only when `terminal.integrated.enableImages`
  * and the WebGL renderer are both active. Null when no DA1 reply was present.
  */
-export function da1SupportsSixel(reply: string): boolean | null {
+function da1SupportsSixel(reply: string): boolean | null {
 	DA1_REPLY.lastIndex = 0;
 	let sawDa1 = false;
 	for (const match of reply.matchAll(DA1_REPLY)) {
@@ -217,11 +212,6 @@ export function da1SupportsSixel(reply: string): boolean | null {
 /** Whether the startup DA1 probe observed parameter `4`, or null if no DA1 reply was read. */
 export function terminalSupportsSixel(): boolean | null {
 	return reportedSixel;
-}
-
-/** Record a DA1 sixel capability reading; used by the startup probe and deterministic tests. */
-export function reportTerminalSixel(supported: boolean | null): void {
-	reportedSixel = supported;
 }
 
 /**

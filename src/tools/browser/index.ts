@@ -216,7 +216,7 @@ async function displayCopies(paths: ReadonlyArray<string>): Promise<ToolResultIm
 	return copies;
 }
 
-export async function browserResultWithShots(
+async function browserResultWithShots(
 	output: string,
 	paths: ReadonlyArray<string>,
 	details: Record<string, unknown>,

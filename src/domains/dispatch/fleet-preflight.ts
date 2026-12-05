@@ -323,7 +323,7 @@ function localFleetBuild(): FleetBuildIdentity {
  * do not, null when the evidence cannot decide. One clean commit is the same
  * code however often it was rebuilt; a dirty tree is only identified by its id.
  */
-export function sameFleetBuild(a: FleetBuildIdentity, b: FleetBuildIdentity): boolean | null {
+function sameFleetBuild(a: FleetBuildIdentity, b: FleetBuildIdentity): boolean | null {
 	if (a.id !== null && a.id === b.id) return true;
 	if (a.commit !== null && a.commit === b.commit && !a.dirty && !b.dirty) return true;
 	if (a.commit !== null && b.commit !== null && a.commit !== b.commit) return false;

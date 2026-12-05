@@ -90,7 +90,7 @@ function notThisTurn(wait: RouteMoveWait, fit?: RouteMoveFit): string {
 }
 
 /** The line above the model list, before any route is chosen. */
-export function modelListTurnEffect(wait: RouteMoveWait): string | null {
+function modelListTurnEffect(wait: RouteMoveWait): string | null {
 	if (wait === "idle") return null;
 	if (wait === "first-output") return "No output yet, so a pick moves the waiting request.";
 	if (wait === "retry-wait") return "Waiting to retry, so a pick sends the request now.";
@@ -104,7 +104,7 @@ function routeSwitchCost(historyTokens: number | null | undefined, leavesCache: 
 }
 
 /** The line in the scope dialog, once the route is known. */
-export function routeTurnEffect(wait: RouteMoveWait, fit: RouteMoveFit | undefined, model: string): string | null {
+function routeTurnEffect(wait: RouteMoveWait, fit: RouteMoveFit | undefined, model: string): string | null {
 	if (wait === "idle" || fit?.kind === "same") return null;
 	const movable = wait === "first-output" || wait === "retry-wait";
 	if (movable && (fit === undefined || fit.kind === "fits")) {

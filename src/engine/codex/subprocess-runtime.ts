@@ -35,7 +35,7 @@ interface CodexRuntimeDependencies {
 }
 
 /** `codex exec -` reads the work order from stdin; prompt text never enters argv. */
-export function buildCodexExecArgs(input: WorkerRunInput): string[] {
+function buildCodexExecArgs(input: WorkerRunInput): string[] {
 	assertToolProfileEnforceable(input.toolProfile, "codex-cli");
 	const permission = codexSubprocessPermissionConfig(input.readOnly === true);
 	const args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check"];

@@ -287,7 +287,7 @@ export function connectionIsActive(settings: PancodeSettings, id: string): boole
 }
 
 /** Warn when `context.compaction.model` has a window below the configured compaction threshold of the chat model. */
-export function compactionWindowFinding(
+function compactionWindowFinding(
 	settings: Readonly<PancodeSettings>,
 	snapshots: ReadonlyMap<string, ConnectionModelSnapshot | null>,
 	observations: ReadonlyMap<string, DoctorProbeObservation | null>,

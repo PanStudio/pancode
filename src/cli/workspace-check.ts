@@ -49,7 +49,7 @@ const MAX_SCAN_ENTRIES = 200;
 const MAX_SUGGESTED_PROJECTS = 8;
 
 /** Inputs are canonical paths so a symlink cannot hide a broad workspace. */
-export function workspaceConcern(cwd: string, home: string): WorkspaceConcern {
+function workspaceConcern(cwd: string, home: string): WorkspaceConcern {
 	if (cwd === home || ["/home", "/Users"].includes(path.dirname(cwd)) || cwd === "/root") return "home";
 	// macOS keeps /etc, /tmp and /var in /private behind links from the root, so
 	// their canonical paths start there. Judge them by the names the lists use.

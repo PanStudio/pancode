@@ -106,7 +106,7 @@ const SNAPSHOT_REASON_WORDS: Readonly<Record<string, string>> = {
 /** PanCode's own bookkeeping tools: naming one would not tell the operator what the turn changed. */
 const INTERNAL_SNAPSHOT_TOOLS: ReadonlySet<string> = new Set(["store"]);
 
-export function snapshotWhat(record: Pick<WorkspaceSnapshotRecord, "reason" | "tool">): string {
+function snapshotWhat(record: Pick<WorkspaceSnapshotRecord, "reason" | "tool">): string {
 	const reason = Object.hasOwn(SNAPSHOT_REASON_WORDS, record.reason)
 		? (SNAPSHOT_REASON_WORDS[record.reason] ?? record.reason)
 		: record.reason;

@@ -165,11 +165,6 @@ function generatedChars(event: AssistantMessageEvent): number {
 
 const runningWatchdogs = new Set<DegradedInferenceWatchdog>();
 
-/** How many watchdogs currently hold a poll timer. Every finished turn returns this to zero. */
-export function runningDegradedInferenceWatchdogs(): number {
-	return runningWatchdogs.size;
-}
-
 /**
  * The event stream a local runtime pushes into, watched for its token rate as
  * events go through. The producer keeps its own loop and its own `try/catch`,

@@ -60,7 +60,7 @@ function assertRecordingDirectory(root: string, runId: string): void {
 }
 
 /** Strict output-only v2 reader for evidence and time-attributed semantic extraction. */
-export function parseRecordingCast(raw: string): CastOutputEvent[] {
+function parseRecordingCast(raw: string): CastOutputEvent[] {
 	if (Buffer.byteLength(raw) > RECORDING_MAX_BYTES) throw new Error("recording exceeds byte cap");
 	const lines = raw.trimEnd().split("\n");
 	const header = JSON.parse(lines.shift() ?? "null") as Record<string, unknown> | null;

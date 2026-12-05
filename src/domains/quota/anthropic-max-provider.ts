@@ -44,7 +44,7 @@ interface AnthropicMaxQuotaOptions {
 }
 
 /** Shape a stored auth credential into the fields a usage read needs. */
-export function parseStoredAnthropicCredential(raw: unknown): AnthropicMaxCredentials | null {
+function parseStoredAnthropicCredential(raw: unknown): AnthropicMaxCredentials | null {
 	if (!isRecord(raw) || raw.type !== "oauth") return null;
 	const access = raw.access;
 	if (typeof access !== "string" || access.length === 0) return null;

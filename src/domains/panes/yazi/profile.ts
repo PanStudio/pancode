@@ -238,7 +238,7 @@ function profileFilesExist(dir: string): boolean {
 }
 
 /** Read whether the cached profile matches current inputs without creating or rewriting it. */
-export function inspectYaziProfile(options: YaziProfileOptions): YaziProfileInspection {
+function inspectYaziProfile(options: YaziProfileOptions): YaziProfileInspection {
 	const inputs = expected(options);
 	const present = statSync(inputs.dir, { throwIfNoEntry: false })?.isDirectory() === true;
 	const current = present && profileFilesExist(inputs.dir) && sameStamp(readStamp(inputs.dir), inputs.stamp);

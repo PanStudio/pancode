@@ -272,7 +272,7 @@ function claimsHostRerunnableChecks(receipt: RunResult, readOnly: boolean): bool
 }
 
 /** Name the next host step from sealed facts when a worker claimed checks it never ran. */
-export function nextHostValidationAction(receipt: RunResult, readOnly = false): string | null {
+function nextHostValidationAction(receipt: RunResult, readOnly = false): string | null {
 	// A host check that collected no test judged nothing, and an ad-hoc refused package check does not stand in for
 	// declared host validation when the worker claimed checks it never ran (CLI-P51, 79).
 	if (
@@ -333,7 +333,7 @@ function missingRequestedMcpToolsNotice(receipt: RunResult): string | null {
 }
 
 /** Totals from the batch's run results, with opaque external tool use kept separate. */
-export function dispatchBatchSummary(runs: ReadonlyArray<CompletedRun>): {
+function dispatchBatchSummary(runs: ReadonlyArray<CompletedRun>): {
 	observedToolCalls: number;
 	unobservableToolRuns: number;
 	cost: string;

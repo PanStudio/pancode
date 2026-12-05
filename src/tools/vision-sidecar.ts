@@ -176,7 +176,7 @@ function settlementMessage(payload: unknown): Record<string, unknown> {
 	};
 }
 
-export async function analyzeVision(
+async function analyzeVision(
 	binding: VisionBinding,
 	images: ReadonlyArray<ImageContent>,
 	question: string,

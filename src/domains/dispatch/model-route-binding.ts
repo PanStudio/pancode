@@ -54,7 +54,7 @@ function workerModelOrigin(connection: IsolationFacts["connection"]): { api: str
 }
 
 /** Why this launch cannot run with process isolation, or null when it can. The check is static; credentials come later. */
-export function workerIsolationRefusal(facts: IsolationFacts): string | null {
+function workerIsolationRefusal(facts: IsolationFacts): string | null {
 	const { runtime, connection } = facts.connection;
 	const platform = facts.platform ?? process.platform;
 	if (platform !== "linux") return unsupported(`${SETTING} requires Linux bwrap; this host is ${platform}`);

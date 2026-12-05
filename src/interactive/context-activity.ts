@@ -80,7 +80,7 @@ export interface ContextRailOptions {
 }
 
 /** A full-width, three-row (or single-row compact) transient context-operation progress instrument. */
-export function formatContextActivityRailLines(
+function formatContextActivityRailLines(
 	activity: ContextActivitySnapshot,
 	width: number,
 	now = Date.now(),

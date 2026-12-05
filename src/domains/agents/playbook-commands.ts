@@ -213,7 +213,7 @@ function checkCwd(id: string, value: string, sourcePath: string): string {
 	return normalized === "." ? "" : normalized;
 }
 
-export function parsePlaybookCommands(raw: string, sourcePath: string): PlaybookCommandRegistry {
+function parsePlaybookCommands(raw: string, sourcePath: string): PlaybookCommandRegistry {
 	let parsed: unknown;
 	try {
 		parsed = yaml.parse(raw);

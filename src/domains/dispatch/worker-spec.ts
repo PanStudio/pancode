@@ -144,7 +144,7 @@ export function workerToolCallHardCap(settings: EffectiveSettings): number {
 }
 
 /** Per-tool budget enforcement is real only where PanCode observes each tool call. */
-export function budgetEnforcementForRuntime(
+function budgetEnforcementForRuntime(
 	runtime: Pick<RuntimeDescriptor, "kind">,
 ): "native-per-tool" | "external-one-shot" {
 	return runtime.kind === "subprocess" ? "external-one-shot" : "native-per-tool";

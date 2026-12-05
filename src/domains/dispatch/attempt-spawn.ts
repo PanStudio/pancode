@@ -52,7 +52,7 @@ interface CapturedRefusedPackageCheck {
 }
 
 /** Merge the worker's attested host (display only) and machine-id mismatch against preflight onto `host`. */
-export function resolveAttestedHost(
+function resolveAttestedHost(
 	host: RunHostIdentity,
 	attestation: { host: string; machine?: string },
 	recordedMachine: (hostId: string) => string | null,

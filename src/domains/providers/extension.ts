@@ -195,7 +195,7 @@ interface ProbeMerge {
  * `cache`, while health and availability (decided by the caller from `probe`)
  * reflect the failure. Only a successful nonempty catalog replaces the cached candidates.
  */
-export function mergeProbeResult(
+function mergeProbeResult(
 	desc: RuntimeDescriptor,
 	connection: ConnectionDescriptor,
 	probe: ProbeResult | null,
@@ -432,7 +432,7 @@ async function buildProbeContextForConnection(
  * probes never join and are never joined (`null`). Hashing the full tuple keeps `auth.headers`, tokens and env values
  * out of `probesInFlight` keys.
  */
-export function probeJoinKey(
+function probeJoinKey(
 	connection: ConnectionDescriptor,
 	selectedModelId: string | null,
 	options: LiveProbeOptions | undefined,

@@ -118,11 +118,6 @@ export function declareRuntimeNoticeProducer<const K extends RuntimeNoticeKind>(
 	return deliverNotice;
 }
 
-/** Every declared producer with the kinds it emits. */
-export function runtimeNoticeProducers(): ReadonlyMap<string, ReadonlySet<RuntimeNoticeKind>> {
-	return noticeProducers;
-}
-
 type ReconcilerNoticeKind = "will-not-fit" | "about-to-evict" | "swap" | "co-resident" | "stress";
 type ReconcilerNotice = ResidencyNotice & { kind: ReconcilerNoticeKind };
 

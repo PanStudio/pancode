@@ -44,7 +44,7 @@ export function installedBuildId(root = resolvePackageRoot()): string | null {
 }
 
 /** The currently activated package for a managed version, or the same checkout/package. */
-export function activatedPackageRoot(root: string): string {
+function activatedPackageRoot(root: string): string {
 	const suffix = join("lib", "node_modules", "pancode");
 	if (!root.endsWith(`${sep}${suffix}`)) return root;
 	const prefix = root.slice(0, -(suffix.length + 1));
@@ -155,7 +155,7 @@ export function registerRunningBuild(surface: "gui" | "tui" | "acp" | "run"): vo
  * by the same precedence as resolvePancodeDirs, so the /proc scan reports only
  * processes of the home being diagnosed and not another home's GUI server.
  */
-export function stateDirOfEnviron(environ: string): string {
+function stateDirOfEnviron(environ: string): string {
 	const env = new Map<string, string>();
 	for (const pair of environ.split("\0")) {
 		const at = pair.indexOf("=");

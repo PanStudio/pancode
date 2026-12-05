@@ -349,25 +349,6 @@ function layoutFleetRunApproval(
 	return { lines, cramped: true };
 }
 
-/**
- * Render the body at the current tier: the verdict, isolation, budget and
- * choices pinned, the steps windowed between them. Zero rows means the frame
- * has not said how many it has.
- */
-export function formatFleetRunApprovalBody(
-	subject: FleetRunApprovalSubject,
-	width: number,
-	scroll: number,
-	rows = 0,
-): string[] {
-	return layoutFleetRunApproval(subject, Math.max(1, Math.floor(width)), rows || FLEET_RUN_APPROVAL_VISIBLE_ROWS, {
-		scroll,
-		maxScroll: 0,
-		pageRows: 1,
-		buttonsShown: false,
-	}).lines;
-}
-
 export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunApprovalOverlayOptions): OverlayHandle {
 	const acceptable = options.subject.ok;
 	const window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: false };

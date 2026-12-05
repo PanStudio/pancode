@@ -244,7 +244,7 @@ export interface CanvasSpringOptions {
  * keeping `RegularRoot.noteBottomShrink` to zero extra scrollback wipes. Keyboard input is never blocked:
  * closing uses a visual tail after focus returns to the composer, and any keypress cancels it immediately.
  */
-export function createCanvasSpring(options: CanvasSpringOptions): CanvasSpringController {
+function createCanvasSpring(options: CanvasSpringOptions): CanvasSpringController {
 	const enabled = options.enabled ?? (() => tuiMotionAllowed() && process.stdout.isTTY === true);
 	const spring: SpringState = { value: 1, velocity: 0 };
 	let activeEntry: DockEntry | null = null;

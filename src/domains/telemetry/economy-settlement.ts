@@ -342,7 +342,7 @@ function spendOfCall(settled: CallSettled, runtimeId: string): Spend {
  * One sent attempt's economics from its settlement and what the host knew when it settled. A provider charge the
  * settlement already carries is kept; every other quantity is settled beside it.
  */
-export function settleCallEconomics(settled: CallSettled, at: Date, inputs: CallEconomyInputs): CallEconomics {
+function settleCallEconomics(settled: CallSettled, at: Date, inputs: CallEconomyInputs): CallEconomics {
 	if (settled.disposition === "never_sent") return missingEconomics(notApplicable);
 	return settleSpend(spendOfCall(settled, inputs.runtime.id), at, inputs);
 }
@@ -485,7 +485,7 @@ function foldFunding(funding: readonly CallEconomics["funding"][]): RunEconomics
  * A run's economics folded over its sent attempts, one fact per quantity as its route price is. Without attempts the
  * run's economics are `none`: not applicable when it sent nothing, unknown when its calls were not seen.
  */
-export function runEconomicsFromCalls(calls: readonly CallEconomics[], none: Missing): RunEconomics {
+function runEconomicsFromCalls(calls: readonly CallEconomics[], none: Missing): RunEconomics {
 	if (calls.length === 0) return missingEconomics(none);
 	return {
 		additive: {

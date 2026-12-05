@@ -270,7 +270,7 @@ const WORKER_CLAIM_PATTERNS: ReadonlyArray<RegExp> = [
 	/^[ \t]*(?:#{1,6}[ \t]+|\*\*|__)(?:the\s+)?(?:scout|shadow|worker)\b[^\n]{0,20}\b(?:report|findings|summary)\b/im,
 ];
 
-export function claimsWorkerResults(text: string | undefined): boolean {
+function claimsWorkerResults(text: string | undefined): boolean {
 	if (typeof text !== "string" || text.trim().length === 0) return false;
 	return WORKER_CLAIM_PATTERNS.some((pattern) => pattern.test(text));
 }

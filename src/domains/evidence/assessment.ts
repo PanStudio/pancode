@@ -68,7 +68,7 @@ interface Finding {
 }
 
 /** The run's assessment from its journal records; null when the journal holds no run.settled to assess. */
-export function assessRun(runId: string, input: AssessRunInput): RunAssessment | null {
+function assessRun(runId: string, input: AssessRunInput): RunAssessment | null {
 	let settled: RunSettled | null = null;
 	let settledAt = "";
 	for (const record of input.records) {

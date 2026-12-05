@@ -29,7 +29,7 @@ function preparedPrefix(): string | undefined {
 
 const COMPONENT_ID = "claude-agent-sdk";
 
-export function claudeSdkComponentDir(): string {
+function claudeSdkComponentDir(): string {
 	return componentInstallDir(COMPONENT_ID, CLAUDE_AGENT_SDK_VERSION);
 }
 

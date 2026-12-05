@@ -187,7 +187,7 @@ export function discoverHub(options: { catalog?: string; cwd?: string } = {}): H
 
 const REQUIREMENT_PATTERN = /^(skill|plugin|extension):([A-Za-z0-9][A-Za-z0-9._-]*)$/;
 
-export function resolveHubRequirements(entry: HubEntry, catalog: ReadonlyArray<HubEntry>): HubEntry[] {
+function resolveHubRequirements(entry: HubEntry, catalog: ReadonlyArray<HubEntry>): HubEntry[] {
 	const byRef = new Map(catalog.map((item) => [hubEntryRef(item), item]));
 	const ordered: HubEntry[] = [];
 	const visiting: string[] = [];
@@ -366,19 +366,11 @@ interface HubRequirementStatus {
 }
 
 /**
- * Whether this entry has an installed copy, including disabled or damaged copies.
- * Requirement checks separately require a verified, loadable copy.
- */
-export function hubEntryInstalled(entry: Pick<HubEntry, "kind" | "name">, options: HubScopeOptions = {}): boolean {
-	return installedPlugin(entry, options) !== undefined;
-}
-
-/**
  * The pin recorded for this entry, or undefined when nothing pinned it. A
  * destination can exist without a pin, which is why this is a separate question
  * from `hubEntryInstalled`.
  */
-export function hubEntryPin(
+function hubEntryPin(
 	entry: Pick<HubEntry, "kind" | "name">,
 	options: HubScopeOptions = {},
 ): { sha256: string; sourceUrl: string } | undefined {

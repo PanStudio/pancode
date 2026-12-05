@@ -53,7 +53,7 @@ interface ClaudeCodeQuotaOptions {
 }
 
 /** Extract the OAuth access token from a parsed credential document. */
-export function parseClaudeCredentials(raw: unknown): ClaudeCodeCredentials | null {
+function parseClaudeCredentials(raw: unknown): ClaudeCodeCredentials | null {
 	if (!isRecord(raw)) return null;
 	const oauth = raw.claudeAiOauth;
 	if (!isRecord(oauth)) return null;

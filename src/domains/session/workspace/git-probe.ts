@@ -19,7 +19,7 @@ const STATUS_MAX_TIMEOUT_MS = 8000;
 const statusTimeouts = new Map<string, number>();
 
 /** The status budget after one probe: doubled, up to the cap, when it ran out of time; unchanged otherwise. */
-export function nextStatusTimeout(current: number, ranOut: boolean): number {
+function nextStatusTimeout(current: number, ranOut: boolean): number {
 	return ranOut ? Math.min(current * 2, STATUS_MAX_TIMEOUT_MS) : current;
 }
 

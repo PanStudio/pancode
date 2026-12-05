@@ -222,7 +222,7 @@ interface HubComponentKeyParts {
 	relativePath?: string;
 }
 
-export function parseHubResourceKey(key: string): HubComponentKeyParts | undefined {
+function parseHubResourceKey(key: string): HubComponentKeyParts | undefined {
 	const hash = key.indexOf("#");
 	const head = hash >= 0 ? key.slice(0, hash) : key;
 	const at = head.lastIndexOf("@");
@@ -324,7 +324,7 @@ type HubOriginEvidence =
 	| { kind: "resource-root"; sourceId: string; path: string };
 
 /** One rule shared by CLI, context and UI. Author metadata never reaches it. */
-export function classifyHubOrigin(evidence: HubOriginEvidence): {
+function classifyHubOrigin(evidence: HubOriginEvidence): {
 	origin: HubOrigin;
 	format?: ForeignPackFormat;
 } {

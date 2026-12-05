@@ -55,7 +55,7 @@ function describedCapability(description: string): string {
  * phrase is a whole-phrase substring match on normalized text; token overlap
  * is a fallback for skills whose triggers have not been authored yet.
  */
-export function scorePromotionEntry<T extends PromotionSubject>(userText: string, entry: T): PromotionMatch<T> | null {
+function scorePromotionEntry<T extends PromotionSubject>(userText: string, entry: T): PromotionMatch<T> | null {
 	const haystack = ` ${normalize(userText)} `;
 	if (haystack.trim().length === 0) return null;
 	for (const trigger of entry.triggers ?? []) {
@@ -141,7 +141,7 @@ export function matchMarketplaceSkills(
  */
 const OWN_MARKETPLACE_URL_PREFIX = "https://github.com/PanStudio/pancode/";
 
-export function isOwnMarketplaceSource(entry: Pick<MarketplaceSkill, "origin" | "sourceUrl">): boolean {
+function isOwnMarketplaceSource(entry: Pick<MarketplaceSkill, "origin" | "sourceUrl">): boolean {
 	const source = entry.sourceUrl.trim();
 	if (/^(?:https?:\/\/|git@)/.test(source)) return source.startsWith(OWN_MARKETPLACE_URL_PREFIX);
 	// A non-URL source is a local filesystem path; only catalog discovery

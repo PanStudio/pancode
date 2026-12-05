@@ -1220,7 +1220,7 @@ function degradedWatchOptions(
 // streams reaching them run under the degraded-inference watchdog. The source
 // is iterated here, inside this catch, so a throw mid-stream still ends the
 // turn with an error event. Exported for the error-propagation contract.
-export function withLocalResidency(
+function withLocalResidency(
 	model: Model<"openai-completions">,
 	options: LocalRequestOptions,
 	sourceFactory: (requestModel: Model<"openai-completions">) => AssistantMessageEventStream,

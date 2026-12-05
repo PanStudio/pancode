@@ -530,7 +530,7 @@ function admits(profile: ShareProfileDefinition, record: { tier: Tier; cc: Conte
  * Close a shared scope's filtered lines and seal them as a bundle (#434): a closing header naming the install id, a
  * `share.sealed` record whose chain covers exactly those lines and objects, and the bundle.json that names it.
  */
-export function sealSharedScope(input: {
+function sealSharedScope(input: {
 	scope: { kind: ShareScopeKind; id: string };
 	lines: ReadonlyArray<SegmentHeader | TelemetryRecord>;
 	objects: ReadonlyArray<{ id: string; bytes: Buffer }>;

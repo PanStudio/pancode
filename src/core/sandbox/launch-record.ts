@@ -165,7 +165,7 @@ export interface SandboxLaunchSettlement {
 }
 
 /** The record of one settled launch. A proxied launch that ran lists its origins; any other network was not observed. */
-export function sandboxLaunchRecord(facts: SandboxLaunchFacts, settled: SandboxLaunchSettlement): SandboxLaunchRecord {
+function sandboxLaunchRecord(facts: SandboxLaunchFacts, settled: SandboxLaunchSettlement): SandboxLaunchRecord {
 	const egress = settled.egress;
 	const outcome: SandboxLaunchOutcome = egress?.setupFailed === true ? "launch-failed" : settled.outcome;
 	const observed =

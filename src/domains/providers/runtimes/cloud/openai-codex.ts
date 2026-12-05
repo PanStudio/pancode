@@ -152,7 +152,7 @@ interface CodexWindowReaderOptions {
  * A reader keeps its own reuse and in-flight state, so the runtime descriptor
  * owns one and a test owns another with a controlled clock.
  */
-export function createCodexServingWindowReader(
+function createCodexServingWindowReader(
 	options: CodexWindowReaderOptions = {},
 ): (connection: ConnectionDescriptor, ctx: ProbeContext) => Promise<ProbeResult> {
 	const now = options.now ?? (() => performance.now());

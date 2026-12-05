@@ -1073,7 +1073,7 @@ function safeInventory(inventory: HubInventory): HubInventory {
  * results are incomplete and names the narrower reads that can answer, rather
  * than drawing an "available" row that means "we stopped looking".
  */
-export function hubTruncationNotice(inventory: HubInventory): string | undefined {
+function hubTruncationNotice(inventory: HubInventory): string | undefined {
 	const capped = [
 		inventory.truncated.packages ? "catalog packs" : undefined,
 		inventory.truncated.copies ? "installed copies" : undefined,

@@ -291,7 +291,7 @@ function isAbortError(error: unknown): boolean {
  * chunk lives in memory, the event loop turns between chunks, and the abort
  * signal is honored between them.
  */
-export async function hashFile(filePath: string, options: HashFileOptions = {}): Promise<string> {
+async function hashFile(filePath: string, options: HashFileOptions = {}): Promise<string> {
 	const signal = options.signal;
 	if (signal?.aborted) throw abortError(signal);
 	const chunkBytes = Math.max(4096, Math.floor(options.chunkBytes ?? RUN_FILE_HASH_CHUNK_BYTES));

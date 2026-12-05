@@ -122,7 +122,7 @@ export function writeRunRefusal(text: string, slug: RunRefusalSlug): void {
  * The cause of an exit-2 refusal before any work: the slug its producer gave it, or `not_started` for a refusal
  * with none narrower (`usage`, or no slug at all).
  */
-export function startRefusalCause(refusal: { readonly slug?: ErrorSlug; readonly message: string } | undefined): {
+function startRefusalCause(refusal: { readonly slug?: ErrorSlug; readonly message: string } | undefined): {
 	code: RunCauseCode;
 	message?: string;
 } {

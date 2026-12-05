@@ -165,11 +165,6 @@ export function mcpCatalogFilePath(identity: McpCatalogIdentity, subdirectory: s
 	return path.join(cacheDir ?? pancodeCacheDir(), subdirectory, `${catalogKey(identity)}.json`);
 }
 
-/** One file per declared server, so two sessions refreshing different servers never overwrite each other. */
-export function mcpCatalogPath(identity: McpCatalogIdentity, cacheDir?: string): string {
-	return mcpCatalogFilePath(identity, CACHE_SUBDIRECTORY, cacheDir);
-}
-
 /** Build the identity, version, truncation, and timestamp envelope shared by MCP server and skill catalogs. */
 export function mcpCatalogEnvelope<V extends number>(
 	identity: McpCatalogIdentity,

@@ -124,7 +124,7 @@ function readOptional(path: string): string {
 export const YAZI_STALE_TRANSPORT_MS = 24 * 60 * 60 * 1000;
 
 /** Drop only transport sets whose recorded local owner is demonstrably dead. */
-export function sweepStaleTransportFiles(sessionsDir: string, now: number = Date.now()): number {
+function sweepStaleTransportFiles(sessionsDir: string, now: number = Date.now()): number {
 	let removed = 0;
 	let entries: string[];
 	try {

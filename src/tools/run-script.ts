@@ -238,7 +238,7 @@ function validateEnv(value: unknown): Record<string, string> | string {
  * runs against a uv/venv project's dependencies instead of a bare system interpreter.
  * Keeps the `.venv` path unresolved so Python finds `pyvenv.cfg` beside `argv[0]`.
  */
-export async function resolveWorkspaceVenvPython(
+async function resolveWorkspaceVenvPython(
 	workspaceRoot: string,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
@@ -437,7 +437,7 @@ interface RunScriptProgressInput {
  * and throttled; the terminal result never depends on them. The scheduler is
  * injectable so the throttle can be tested without wall-clock timing.
  */
-export function createRunScriptProgressController(input: RunScriptProgressInput): RunScriptProgressController {
+function createRunScriptProgressController(input: RunScriptProgressInput): RunScriptProgressController {
 	const scheduler = input.scheduler ?? SYSTEM_SCHEDULER;
 	const throttleMs = input.throttleMs ?? RUN_SCRIPT_CAPS.progressThrottleMs;
 	const tailBytes = input.tailBytes ?? RUN_SCRIPT_CAPS.progressTailBytes;

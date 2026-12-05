@@ -80,7 +80,7 @@ function chainStepHeader(row: Pick<ChainStepRow, "id" | "capability" | "kind" | 
  * then every settled step in plan order. File contents and command output
  * stay byte-exact so the model can read them and quote them into an edit.
  */
-export function renderChainOutput(input: {
+function renderChainOutput(input: {
 	status: ChainStatus;
 	total: number;
 	rows: ReadonlyArray<ChainStepRow>;

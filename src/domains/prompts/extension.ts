@@ -757,7 +757,7 @@ function agentCatalogMarkers(spec: Pick<AgentSpec, "audience" | "capabilityClass
 	return markers.length > 0 ? `(${markers.join(", ")})` : "";
 }
 
-export function agentCatalogPurpose(spec: Pick<AgentSpec, "audience" | "capabilityClass" | "description">): string {
+function agentCatalogPurpose(spec: Pick<AgentSpec, "audience" | "capabilityClass" | "description">): string {
 	const markers = agentCatalogMarkers(spec);
 	return markers ? `${markers} ${spec.description}` : spec.description;
 }
@@ -768,7 +768,7 @@ const PRIOR_TOPIC_MAX_CHARS = 4_096;
 const CATALOG_MAX_ENTRIES = 60;
 
 /** The description's first sentence, trimmed at a word boundary; enough to route, not to use. */
-export function catalogPurpose(description: string): string {
+function catalogPurpose(description: string): string {
 	const collapsed = description
 		.replace(/\s+/g, " ")
 		.replace(/^(?:this skill|this agent|use this skill to|use when)\s+/i, "")

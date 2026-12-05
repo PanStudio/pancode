@@ -23,7 +23,7 @@ import {
 import { onRaisedTheme, paintRaisedSurfaceSpan } from "./theme/yolo-surface.js";
 
 /** Compact key label for decision answer bars (`↵`, `Esc`, `Alt+X` or `⌥X` on macOS); honors ASCII mode and rebinding. */
-export function compactKeyLabel(rawKey: string, platform: NodeJS.Platform = process.platform): string {
+function compactKeyLabel(rawKey: string, platform: NodeJS.Platform = process.platform): string {
 	const canonical = keyName(rawKey);
 	if (asciiOnly()) return canonical;
 	if (canonical === "Enter") return "↵";

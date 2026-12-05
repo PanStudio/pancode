@@ -156,7 +156,7 @@ function unrefTurn(): Promise<void> {
  * call with a loop turn after it, so a state directory of 10,000 spills never holds input for the scan. A stop
  * request ends the sweep at the next file; an unfinished sweep runs again on the next launch.
  */
-export async function sweepExpiredToolOffloads(
+async function sweepExpiredToolOffloads(
 	now = Date.now(),
 	stopped: () => boolean = () => false,
 ): Promise<ToolOffloadSweepResult> {

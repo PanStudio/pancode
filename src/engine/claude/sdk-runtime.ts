@@ -170,7 +170,7 @@ function thinkingResolutionForInput(input: WorkerRunInput): ClaudeThinkingResolu
  * to `off` sends `disabled`. A model the catalog does not know keeps the
  * adaptive default the SDK applies to current models.
  */
-export function thinkingOptionsForInput(input: WorkerRunInput): { thinking: ThinkingConfig; effort?: EffortLevel } {
+function thinkingOptionsForInput(input: WorkerRunInput): { thinking: ThinkingConfig; effort?: EffortLevel } {
 	const resolved = thinkingResolutionForInput(input);
 	if (resolved.level === "off") return { thinking: { type: "disabled" } };
 	const budgetTokens = resolved.request?.budgetTokens;
@@ -401,7 +401,7 @@ interface ClaudeWorkerBudgetGate {
  * Canonical call counter shared by the SDK's PreToolUse/canUseTool mediation seam. Estimates never stop a call; the
  * budget's ceiling, when present, ends all admitted work, delivery included.
  */
-export function createClaudeWorkerBudgetGate(budget: WorkerBudget, onBoundary: () => void): ClaudeWorkerBudgetGate {
+function createClaudeWorkerBudgetGate(budget: WorkerBudget, onBoundary: () => void): ClaudeWorkerBudgetGate {
 	let admitted = 0;
 	let locked = false;
 	const ceilingDecision = (): { kind: "allow" } | { kind: "deny"; reason: string } =>

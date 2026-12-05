@@ -62,7 +62,7 @@ export function buildClaudeCodePrompt(input: WorkerRunInput): string {
  * given, so the prompt never appears in argv. The system prompt stays on
  * `--append-system-prompt`: stdin carries only the user turn.
  */
-export function buildClaudeCodeArgs(input: WorkerRunInput): string[] {
+function buildClaudeCodeArgs(input: WorkerRunInput): string[] {
 	assertToolProfileEnforceable(input.toolProfile, "claude-code");
 	const permission = claudeSubprocessPermissionConfig(input.readOnly === true);
 	const args = [

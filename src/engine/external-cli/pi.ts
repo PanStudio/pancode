@@ -14,7 +14,7 @@ import { cliWorkOrderPrompt, finiteUsage, startJsonlCliRun } from "./jsonl-runne
 const PI_CLI_DEFAULT_MODEL = "pi-cli-default";
 
 /** `noContextFiles` is false only for a Pi known to predate `--no-context-files` (0.67.4), which rejects it. */
-export function buildPiCliArgs(input: WorkerRunInput, builtinLlamaCpp = false, noContextFiles = true): string[] {
+function buildPiCliArgs(input: WorkerRunInput, builtinLlamaCpp = false, noContextFiles = true): string[] {
 	assertToolProfileEnforceable(input.toolProfile, "pi-cli");
 	const mode = piCliMode(input.readOnly === true);
 	const args = ["--print", "--mode", "json", "--no-session", "--no-extensions", "--no-approve"];

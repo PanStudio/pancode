@@ -73,7 +73,7 @@ export function sandboxOutcome(setting: SandboxMode, availability: SandboxAvaila
 }
 
 /** Pure: the status the inputs describe. */
-export function sandboxStatus(input: SandboxStatusInput): SandboxStatus {
+function sandboxStatus(input: SandboxStatusInput): SandboxStatus {
 	const { availability, setting } = input;
 	const outcome = sandboxOutcome(setting, availability);
 	const usable = sandboxUsable(setting, availability);

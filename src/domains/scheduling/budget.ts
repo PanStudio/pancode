@@ -128,7 +128,7 @@ export function readBudgetBlock(value: unknown): BudgetBlockView | null {
  * `$5.00 of $5.00 ceiling`, `~$5.00 est of …` or `$5.00 +? of …`, with more digits for a sub-cent ceiling. Projected
  * cost counts toward the amount compared and is named after the ceiling, since it has not settled yet (#434).
  */
-export function budgetBlockSpendText(
+function budgetBlockSpendText(
 	block: Pick<BudgetBlockView, "currentUsd" | "projectedUsd" | "ceilingUsd" | "pricing">,
 ): string {
 	const projected = block.projectedUsd ?? 0;

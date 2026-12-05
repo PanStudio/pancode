@@ -65,7 +65,7 @@ export async function ensureNpmComponent(input: EnsureNpmComponentInput): Promis
 }
 
 /** Managed installations must use their paired npm; unmanaged Linux may supply npm elsewhere. */
-export function resolveComponentNpmCommand(
+function resolveComponentNpmCommand(
 	node: string,
 	managed: boolean,
 	preparedPrefixHint = "",

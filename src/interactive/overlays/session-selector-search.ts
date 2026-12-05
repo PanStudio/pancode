@@ -79,18 +79,6 @@ function matchUnreadableToken(session: UnreadableSession, token: string): number
 	return best === undefined ? undefined : tierScore(TIER_FUZZY, best);
 }
 
-/**
- * Filter sessions by a tokenized query, preserving the input order when the
- * query is empty. Every whitespace-separated token must match at least one
- * field; results are ranked by best tier then fuzzy score.
- */
-export function filterSessions(sessions: ReadonlyArray<SessionMeta>, query: string): SessionMeta[] {
-	return filterPickerEntries(
-		sessions.map((meta) => ({ kind: "session" as const, meta })),
-		query,
-	).flatMap((entry) => (entry.kind === "session" ? [entry.meta] : []));
-}
-
 /** Filter both readable and unreadable picker entries with the same tokenized ranking. */
 export function filterPickerEntries(entries: ReadonlyArray<PickerSessionEntry>, query: string): PickerSessionEntry[] {
 	const tokens = query.trim().split(/\s+/u).filter(Boolean);

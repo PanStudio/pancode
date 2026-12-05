@@ -107,10 +107,7 @@ const FLAGS: Readonly<Record<SemanticCliRequest["command"], readonly string[]>> 
 	qualify: [],
 };
 
-export function parseSemanticArgs(
-	argv: readonly string[],
-	cwd: string,
-): { request: SemanticCliRequest; json: boolean } {
+function parseSemanticArgs(argv: readonly string[], cwd: string): { request: SemanticCliRequest; json: boolean } {
 	const args = [...argv];
 	let command = args.shift() ?? "status";
 	// `inbox-<verb>` is the internal request name; the command line spells it `inbox <verb>`.
@@ -293,7 +290,7 @@ export interface SemanticCliBridge {
 	qualifySemantic(options: AppOptions): Promise<{ canaryFingerprint: string | null }>;
 }
 
-export async function executeSemanticRequest(
+async function executeSemanticRequest(
 	request: SemanticCliRequest,
 	context: SemanticCliContext,
 	bridge: SemanticCliBridge,

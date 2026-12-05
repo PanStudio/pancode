@@ -81,7 +81,7 @@ function exportEntry(entry: TaskMemoryEntry): TaskMemoryHandoffEntry {
 }
 
 /** Export only cross-session-safe classes. Private status never leaves the active bank. */
-export function taskMemoryHandoffSnapshot(
+function taskMemoryHandoffSnapshot(
 	snapshot: TaskMemorySnapshot,
 	source: TaskMemoryHandoffSourceProvenance,
 ): ReviewedTaskMemoryHandoffSnapshot {
@@ -95,7 +95,7 @@ export function taskMemoryHandoffSnapshot(
 }
 
 /** Render a redacted, compact fenced payload that the handoff skill can copy verbatim. */
-export function renderTaskMemoryHandoffSnapshot(snapshot: TaskMemoryHandoffSnapshot): string {
+function renderTaskMemoryHandoffSnapshot(snapshot: TaskMemoryHandoffSnapshot): string {
 	const tally = createRedactionTally();
 	const sourceFields = new Set(snapshot.redaction.sourceFields);
 	const knowledge = snapshot.knowledge.map((entry, index) =>
@@ -152,10 +152,7 @@ export function parseTaskMemoryHandoffSnapshot(text: string): TaskMemoryHandoffS
 }
 
 /** Merge handoff entries into a fresh or active bank, deduplicating by class and normalized content. */
-export function seedTaskMemoryBank(
-	bank: TaskMemoryBank,
-	snapshot: TaskMemoryHandoffSnapshot,
-): TaskMemoryHandoffSeedResult {
+function seedTaskMemoryBank(bank: TaskMemoryBank, snapshot: TaskMemoryHandoffSnapshot): TaskMemoryHandoffSeedResult {
 	const current = bank.snapshot();
 	const knowledge = new Set(current.knowledge.map((entry) => entry.content));
 	const procedural = new Set(current.procedural.map((entry) => entry.content));

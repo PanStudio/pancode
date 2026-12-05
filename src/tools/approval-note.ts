@@ -91,7 +91,7 @@ function railClause(input: ApprovalNoteInput): string {
 	return parts.length === 0 ? "" : ` (${parts.join(", ")})`;
 }
 
-export function approvalNote(input: ApprovalNoteInput): string {
+function approvalNote(input: ApprovalNoteInput): string {
 	const rail = railClause(input);
 	const call = `this ${input.actionClass} call`;
 	const scope = input.ruleId?.trim() === SESSION_CODE_CONSENT_RULE_ID ? SESSION_CONSENT_SCOPE : SCOPE;

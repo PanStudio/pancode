@@ -76,14 +76,6 @@ function palette(background: ThemeBackground | null): Record<PaletteColor, Proje
 	return colors;
 }
 
-/** Inspect a palette swatch, including the operator's skin. Use roleRgb for the foreground actually painted. */
-export function paletteRgb(
-	color: PaletteColor,
-	background: ThemeBackground | null = terminalBackground(),
-): readonly [number, number, number] {
-	return palette(background)[color].rgb;
-}
-
 // A synchronous render scope also reaches theme callbacks made when a selector
 // was constructed. It never persists autonomy in the application-wide theme.
 let renderContext: ThemeContext = DEFAULT_THEME_CONTEXT;

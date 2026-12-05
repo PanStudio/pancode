@@ -118,7 +118,7 @@ const TOPICS: ReadonlyArray<[string, RegExp]> = [
 ];
 
 /** Topics of a prompt that asks about the harness itself; empty for ordinary work. */
-export function harnessQuestionTopics(prompt: string): string[] {
+function harnessQuestionTopics(prompt: string): string[] {
 	if (!QUESTION.test(prompt)) return [];
 	const topics = TOPICS.filter(([, pattern]) => pattern.test(prompt)).map(([topic]) => topic);
 	if (ABOUT_PANCODE.test(prompt)) return topics.length > 0 ? topics : ["pancode"];

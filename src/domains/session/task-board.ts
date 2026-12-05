@@ -260,7 +260,7 @@ function boardStatus(tasks: ReadonlyArray<TaskBoardTask>): TaskLedgerStatus {
 	return "pending";
 }
 
-export function toTaskLedgerEntryFields(board: TaskBoardSnapshot, _now: Date): TaskLedgerEntryFields {
+function toTaskLedgerEntryFields(board: TaskBoardSnapshot, _now: Date): TaskLedgerEntryFields {
 	const evidence: TaskLedgerValidationEvidence[] = [];
 	const subgoals: TaskLedgerGoal[] = board.tasks.map((task) => {
 		evidence.push(...(task.requiredValidationEvidence ?? []).map((item) => ({ ...item })));

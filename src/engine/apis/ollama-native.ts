@@ -355,7 +355,7 @@ async function unloadOllamaModel(
  * or timeout leaves the model pinned and never throws. A crashed process
  * releases nothing.
  */
-export async function releasePancodeLoadedOllamaModels(
+async function releasePancodeLoadedOllamaModels(
 	options: { timeoutMs?: number; scope?: ReleaseScope } = {},
 ): Promise<void> {
 	const controller = new AbortController();

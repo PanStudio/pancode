@@ -436,14 +436,6 @@ const USER_TASK_PRESENTATION: Record<UserTask["status"], { glyph: string; token:
 	dropped: { glyph: GLYPH.cancelled, token: "annotation" },
 };
 
-/** Pure composite renderer; callers provide already-captured history/artifact/user snapshots. */
-export function formatCompositeTasksOverlayBodyLines(
-	state: CompositeTasksOverlayState,
-	contentWidth = DEFAULT_CONTENT_WIDTH,
-): string[] {
-	return layoutCompositeTasksOverlay(state, contentWidth).lines;
-}
-
 interface TaskSectionInfo {
 	label: string;
 	missing: string;
