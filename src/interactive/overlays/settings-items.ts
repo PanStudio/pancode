@@ -406,8 +406,9 @@ function fleetHostActionRows(
 			label: "Standing worker host preference",
 			description:
 				"Unpinned work stays local. Leave unset to allow PanCode's once-per-session placement question; explicit and profile pins take priority.",
+			editValue: settings.fleet.defaultHost ?? "",
 			submenu: selectListSubmenu("Standing worker host preference", [
-				{ value: "(unset)", label: "No standing preference (local until chosen)" },
+				{ value: "", label: "No standing preference (local until chosen)" },
 				{ value: "local", label: "Always prefer local" },
 				...settings.fleet.hosts.map((host) => ({ value: host.id, label: `${host.id} (${host.host})` })),
 			]),
