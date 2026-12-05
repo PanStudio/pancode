@@ -602,7 +602,10 @@ export function renderToolPreview(
 		let text = refusal && tailStatesRefusal ? withoutLeadingLine(told, refusal) : told;
 		if (finished?.outcome !== undefined) {
 			// A person's own denial needs no account back; the tail says it, and /view keeps what the model read.
-			text = refusal !== undefined && DENIED_AT_PROMPT.test(refusal) ? "" : withoutModelRejectionAdvice(text);
+			text =
+				refusal !== undefined && DENIED_AT_PROMPT.test(refusal)
+					? ""
+					: judgeRefusalForOperator(withoutModelRejectionAdvice(text), refusal);
 		}
 		// The action row already names this run. A short monitor summary can
 		// start with the same id; keep the remainder here and the raw result in
@@ -662,6 +665,31 @@ export function renderToolPreview(
  * from the first diagnostic marker on, so a truncated digest never reaches the
  * transcript (flywheel F-Q3). /view keeps the note as the model read it.
  */
+/** The head of the judge's refusal (`safety-judge.ts` `safetyJudgeRefusal`); the row's tail already names the rule. */
+const JUDGE_REFUSAL_HEAD = /^PanCode's safety judge blocked this \S+ call \(rule [^)]{1,40}\): /u;
+/** Lines of a judge refusal written to steer the model, which the operator reading the row cannot act on. */
+const JUDGE_MODEL_LINES: ReadonlyArray<string> = [
+	"The judge reviewed this call against the operator's own messages",
+	"Do not retry this call or a reworded form of it.",
+	"Do not retry the compound command or a reworded form of it.",
+	"A sub-command the judge refuses again is not run either:",
+	"Refused by PanCode policy (safety-judge:",
+	"To allow it: an operator message must name this action",
+];
+
+/**
+ * A judge refusal as the operator reads it: the judge's reason, first, without the instructions to the model that
+ * pushed it behind `… earlier lines`. /view keeps what the model read.
+ */
+function judgeRefusalForOperator(text: string, refusal: string | undefined): string {
+	if (refusal === undefined || !JUDGE_REFUSAL_HEAD.test(refusal)) return text;
+	return text
+		.replace(JUDGE_REFUSAL_HEAD, "")
+		.split("\n")
+		.filter((line) => !JUDGE_MODEL_LINES.some((lead) => line.trim().startsWith(lead)))
+		.join("\n");
+}
+
 function operatorNoteText(note: string): string {
 	const bare = note.replace(/\[[a-z]{1,4}-[\w-]+\]\s*/gu, "");
 	const cut = bare.search(/\s*(?:with\s+)?\[(?:diagnostic\b|…|\.\.\.)/u);
