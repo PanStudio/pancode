@@ -61,7 +61,7 @@ pancode run --output-format json \
   "Fix the failing parser test." > result.json
 ```
 
-`--verify` declares an acceptance check that PanCode runs itself after the turn, and `--fail-on-verify` exits 1 when it fails. `--exit-code` exits 1 when the run was assessed as partly done or not done.
+`--verify` declares an acceptance check that PanCode runs itself after the turn, and `--fail-on-verify` exits 1 when it fails. `--exit-code` exits 1 with cause `incomplete` when the run was assessed as partly done or not done.
 
 The agent declares how the turn ended, and PanCode records that claim beside its own assessment. A claim of done that left unvalidated changes or a failing check is assessed as partly done, so `--exit-code` fails it.
 
@@ -114,7 +114,7 @@ One JSON document on stdout, an exit code that matches its `exitCode` field, and
 | Exit | Meaning | Typical cause codes |
 | --- | --- | --- |
 | `0` | The run settled and succeeded | none |
-| `1` | The run failed, or a flag you set turned an unfinished result into a failure | `verify_failed`, `schema_mismatch`, `context_overflow` |
+| `1` | The run failed, or a flag you set turned an unfinished result into a failure | `verify_failed`, `schema_mismatch`, `incomplete`, `context_overflow` |
 | `2` | A usage or setup error, before any model request | `empty_task`, `schema_unsupported`, `session_live` |
 | `3` | A request nobody could approve, with `--on-permission fail` | `permission_required` |
 | `4` | A limit stopped the run | `max_requests`, `max_tool_calls`, `max_cost_usd` |

@@ -71,6 +71,18 @@ For supported headless dispatch, `--worktree` keeps a Git task branch for review
 
 A worktree is an organizational boundary. It does not confine a peer's filesystem or network access. Keep assignments narrow, inspect the branch and diff, and run the repository's checks before merging a result.
 
+## Let candidates compete
+
+To compare proposed changes without running each attempt yourself, ask Panos for a competition. Two to four candidates take the same task, each in its own scratch worktree and each on a connection and model you can name. A read-only judge ranks the verified results.
+
+::: prompt Compete with a score
+Have two candidates compete on speeding up the parser. Score them with the bench check, metric median_ms, lower is better. Keep the winner's branch for my review.
+:::
+
+The check must be declared in the project and print JSON that holds the metric. PanCode runs it on every verified candidate in a clean sandboxed checkout that keeps your check files, so no candidate can change its own scorer. The best score wins, and an exact tie goes to the judge.
+
+A candidate can also be a team of up to four members, each in its own worktree, when a score decides. A kept winner stays on a `pancode/compete/<group>/<n>` branch until you ask Panos to apply it or discard the group. An envelope gives the whole competition one deadline, token allowance and run count. The [workers guide](/docs/guide/fleet-dispatch.html) lists the limits.
+
 ## Review before combining
 
 ::: result What to look for

@@ -11,7 +11,7 @@ pancode
 
 ![PanCode terminal at start: the PanCode wordmark beside the version, health ready with the copilot connection healthy, sandbox auto edits, the Ask Panos composer, and a status bar with the calibration-lab workspace on main and copilot · gpt-6-luna.](/assets/tui-boot.webp)
 
-The terminal combines the conversation, tool calls, permissions, and worker activity. Type `/help` to see available commands, or `/model` to choose a model.
+The terminal combines the conversation, tool calls, permissions, and worker activity. Type `/help` to see available commands, or `/model` to choose a model. To be walked through the screen one stop at a time, type `Show me around PanCode`.
 
 ![PanCode in the terminal changing one line of temperature.mjs to fix a failing test, then running the declared test check through verify with exit 0](/assets/tui-verify.webp)
 

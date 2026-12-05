@@ -65,6 +65,12 @@ These are two different recoveries, not two commands to run in turn. Choose **re
 
 A restarted process records an interrupted handoff as paused and waits for your command. Do not create a new handoff just because a pending one looks unfamiliar.
 
+## Steer the task board
+
+When Panos tracks a multi-step task, `/tasks` shows its board, and the open board is restated to Panos at the start of every turn.
+
+On one of Panos's rows, `i` inserts a step after it, `J` and `K` move a pending row past its neighbour, and `x` drops a live one. Panos hears of each edit on its next turn or tool result, and a step you added survives its next plan.
+
 ## Keep memory reviewable
 
 Proactive memory is separate from the working context. Open `/memory` and use its **Review** tab to approve a proposed lesson with `a`, or press `x` twice to reject it; an observation about one repository should not quietly become a rule for every project.

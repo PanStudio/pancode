@@ -89,6 +89,8 @@ Use your project's real test name. Read the diff and the check output yourself b
 
 In the terminal, `/help` lists commands, `/model` selects a model, `/settings` opens the settings center, and `/config` opens your connections, where **Add a connection** runs setup again without leaving the session.
 
+To be shown around in your own words, type `Show me around PanCode`: PanCode asks what you want to see and shows one stop at a time. The [Show me around guide](/docs/guide/show-me-around.html) lists the stops.
+
 When you quit, PanCode prints a summary of the session and a `pancode --resume <id>` line. Run that line to return to the conversation, `pancode --continue` to reopen the most recent one, or `pancode --resume` alone to pick from a list.
 
 The [commands guide](/docs/guide/commands-and-modes.html) covers shortcuts and session controls. The [tools guide](/docs/guide/tool-usage.html) explains the repository tools and their permissions.
