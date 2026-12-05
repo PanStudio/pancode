@@ -81,9 +81,6 @@
 	[data-swatch="ramp"] > span {
 		background: var(--ramp);
 	}
-	[data-swatch="facet"] > span {
-		background: var(--facet);
-	}
 	[data-swatch="spectrum"] > span {
 		background: linear-gradient(
 			90deg,
@@ -141,10 +138,6 @@
 	}
 	.spec-type-term {
 		font: var(--type-term);
-	}
-	.spec-type-stat {
-		font: var(--type-stat);
-		letter-spacing: var(--tracking-stat);
 	}
 	.spec-space {
 		display: grid;

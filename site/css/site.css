@@ -1823,7 +1823,7 @@
 		inset-inline: 0;
 		inset-block-end: -0.45rem;
 		block-size: 2px;
-		background: var(--ramp);
+		background: var(--accent);
 		transform: scaleX(0);
 		transform-origin: left;
 		transition: transform var(--motion-base) var(--motion-ease);

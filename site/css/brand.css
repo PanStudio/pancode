@@ -110,10 +110,6 @@
 	--viz-6: var(--pancode-leaf300);
 	--viz-7: var(--pancode-ink1);
 	--viz-8: var(--pancode-ink3);
-	--mark-top: var(--pancode-green400);
-	--mark-right: var(--pancode-teal400);
-	--mark-point: var(--pancode-orange400);
-	--mark-left: var(--pancode-green500);
 	--code: var(--pancode-graphite2);
 	--code-sunk: var(--pancode-graphite3);
 	--code-border: var(--pancode-graphite5);
@@ -165,8 +161,6 @@
 	--tracking-code: 0;
 	--type-term: 400 clamp(0.8125rem, 0.75rem + 0.25vw, 0.875rem) / 1.6 var(--font-mono);
 	--tracking-term: 0;
-	--type-stat: 700 clamp(1.75rem, 1.25rem + 1.5vw, 2.5rem) / 1 var(--font-display);
-	--tracking-stat: -0.035em;
 	--page: 1248px;
 	--measure: 65ch;
 	--header: 4.5rem;
@@ -208,7 +202,6 @@
 	--ramp: linear-gradient(90deg, var(--accent), var(--secondary));
 	--ramp-down: linear-gradient(180deg, var(--accent), var(--secondary));
 	--ramp-diagonal: linear-gradient(135deg, var(--accent), var(--secondary));
-	--facet: conic-gradient(from -45deg, var(--mark-top) 0 25%, var(--mark-right) 0 50%, var(--mark-point) 0 75%, var(--mark-left) 0);
 	--selection-bg: var(--selection);
 	--selection-ink: var(--on-selection);
 	--menu-shadow: var(--elevation-2);
@@ -255,10 +248,6 @@ html[data-theme="dark"] {
 	--viz-6: var(--pancode-leaf300);
 	--viz-7: var(--pancode-ink1);
 	--viz-8: var(--pancode-ink3);
-	--mark-top: var(--pancode-green400);
-	--mark-right: var(--pancode-teal400);
-	--mark-point: var(--pancode-orange400);
-	--mark-left: var(--pancode-green500);
 	--code: var(--pancode-graphite2);
 	--code-sunk: var(--pancode-graphite3);
 	--code-border: var(--pancode-graphite5);
@@ -330,10 +319,6 @@ html[data-theme="light"] {
 	--viz-6: var(--pancode-leaf700);
 	--viz-7: var(--pancode-slate1);
 	--viz-8: var(--pancode-slate3);
-	--mark-top: var(--pancode-green700);
-	--mark-right: var(--pancode-teal700);
-	--mark-point: var(--pancode-orange700);
-	--mark-left: var(--pancode-green800);
 	--code: var(--pancode-cream1);
 	--code-sunk: var(--pancode-cream3);
 	--code-border: var(--pancode-cream4);

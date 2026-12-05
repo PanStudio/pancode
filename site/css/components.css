@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
-/* Page blocks every page may use: section layouts, the artifact frame, three-up points, the pillar
-   index, the comparison table, the work in numbers, the thanks list, the command line and the
-   closing section. DESIGN.md "Page blocks" is the markup contract. The build appends this file to
+/* Page blocks every page may use: section layouts, the artifact frame, the PanCode terminal frame, the
+   config tree, three-up points, the pillar index, the comparison table, the thanks list, the command line
+   and the closing section. DESIGN.md "Page blocks" is the markup contract. The build appends this file to
    site.css, so every page has it without another request. */
 @layer blocks {
 	/* The thread: each pillar takes one stop of the green-to-azure spectrum. */
@@ -67,7 +67,7 @@
 	.center .section-heading h2 {
 		margin-inline: auto;
 	}
-	.section-heading + :is(.artifact, .points, .stat-strip, .compare-table, .thanks-list) {
+	.section-heading + :is(.artifact, .tui, .points, .cards, .compare-table, .thanks-list) {
 		margin-block-start: var(--space-7);
 	}
 
@@ -194,6 +194,134 @@
 	}
 	.t-model {
 		color: var(--syntax-keyword);
+	}
+
+	/* The PanCode terminal, set as text the way it draws itself: the transcript, the ready line, the
+	   composer between two heavy rules in the brand green, and the status line opened by the ▐∀▌ tile with
+	   the model on the right. It takes the code surface, so it follows the theme as a light terminal does. */
+	.tui {
+		margin: 0;
+		min-inline-size: 0;
+		background: var(--code);
+		color: var(--code-ink);
+		border: 1px solid var(--code-border);
+		border-radius: var(--radius-lg);
+		font: var(--type-term);
+		overflow: hidden;
+	}
+	.tui-screen {
+		padding: var(--space-5) var(--space-5) var(--space-3);
+	}
+	.tui-screen > * + * {
+		margin-block-start: var(--space-3);
+	}
+	/* A wrapped row hangs under its text, past its glyph, as the terminal wraps it. */
+	.tui .t-row {
+		margin: 0;
+		padding-inline-start: 2ch;
+		text-indent: -2ch;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.tui .t-user {
+		color: var(--code-ink);
+		font-weight: 500;
+	}
+	.tui :is(.t-bar, .t-mark) {
+		color: var(--accent);
+	}
+	.tui .t-verb {
+		color: var(--syntax-function);
+		font-weight: 500;
+	}
+	.tui .t-path {
+		color: var(--syntax-function);
+	}
+	/* The welcome lettering, PAN over CODE, runs the ramp from top to bottom as the terminal draws it. */
+	.tui-wordmark {
+		margin: 0;
+		line-height: 1.05;
+		white-space: pre;
+		overflow-x: auto;
+		color: var(--accent);
+	}
+	@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+		.tui-wordmark {
+			background: var(--ramp-down);
+			-webkit-background-clip: text;
+			background-clip: text;
+			color: transparent;
+		}
+	}
+	.tui-ready {
+		padding: 0 var(--space-5) var(--space-2);
+		color: var(--syntax-added);
+	}
+	.tui-composer {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 2ch;
+		padding: var(--space-2) var(--space-5);
+		border-block: 2px solid var(--accent);
+		color: var(--code-ink);
+	}
+	.tui-composer > span {
+		color: var(--accent);
+	}
+	.tui-status {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0 2ch;
+		padding: var(--space-2) var(--space-5) var(--space-3);
+		color: var(--code-muted);
+	}
+	.tui-status > :last-child {
+		margin-inline-start: auto;
+	}
+	.tui-tile {
+		margin-inline-end: 1ch;
+		padding-inline: 0.25ch;
+		background: var(--accent);
+		color: var(--on-accent);
+		font-weight: 500;
+	}
+	.tui > figcaption {
+		padding: var(--space-3) var(--space-5);
+		border-block-start: 1px solid var(--code-border);
+		font: var(--type-caption);
+		color: var(--code-muted);
+	}
+	@media (max-width: 599px) {
+		:is(.tui-screen, .tui-ready, .tui-composer, .tui-status, .tui > figcaption) {
+			padding-inline: var(--space-4);
+		}
+	}
+
+	/* A config tree or a settings file, as text. Directories in azure, comments quiet, YAML keys, strings
+	   and values in the code syntax roles. */
+	.tree {
+		margin: 0;
+		padding: var(--space-4) var(--space-5);
+		background: none;
+		border: 0;
+		border-radius: 0;
+		color: var(--code-ink);
+		font: var(--type-term);
+		white-space: pre;
+		overflow-x: auto;
+	}
+	.tree :is(.dir, .k) {
+		color: var(--syntax-keyword);
+	}
+	.tree .s {
+		color: var(--syntax-string);
+	}
+	.tree .v {
+		color: var(--syntax-number);
+	}
+	.tree .c {
+		color: var(--syntax-comment);
 	}
 
 	/* Three captioned points, one command each. */
@@ -356,45 +484,6 @@
 	.compare-table td .text-link {
 		display: flex;
 		margin-block-start: var(--space-2);
-	}
-
-	/* The work in numbers: each figure says what it counts and links to where it can be checked. */
-	.stat-strip {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-		gap: var(--space-6) var(--space-5);
-	}
-	.stat-strip > li > :is(a, div) {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		block-size: 100%;
-		padding-block-start: var(--space-4);
-		border-block-start: 1px solid var(--line-strong);
-		text-decoration: none;
-	}
-	.stat-value {
-		font: var(--type-stat);
-		letter-spacing: var(--tracking-stat);
-		font-variant-numeric: tabular-nums;
-		color: var(--ink);
-		overflow-wrap: anywhere;
-	}
-	.stat-label {
-		color: var(--ink-soft);
-		font: var(--type-small);
-	}
-	.stat-source {
-		margin-block-start: auto;
-		font: var(--type-label);
-		letter-spacing: var(--tracking-label);
-		color: var(--secondary);
-	}
-	.stat-strip a:is(:hover, :focus-visible) .stat-value {
-		color: var(--accent);
 	}
 
 	/* Thanks: the papers PanCode learned from, listed plainly. */

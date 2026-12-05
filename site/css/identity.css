@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
 /* The PanCode design language, drawn from the mark: one stone of four facets, the for-all channel cut
-   through it, and the ramp from Pan green to Code azure. This layer dresses the shared chrome every page
-   uses, so a visitor meets one designed product on every page. It sits after the component layers and
+   through it, and the ramp from Pan green to Code azure, spent on few things so it stays the signature.
+   This layer dresses the shared chrome every page uses, so a visitor meets one designed product on every page. It sits after the component layers and
    before motion and responsive, which still tune it. DESIGN.md "Design language" is the reference;
    specimen.html shows every piece in this CSS. */
 @layer identity {
-	/* Ramp payoff. The second line of a headline is lit by the ramp, as Pan runs into Code. Where text
-	   cannot be clipped to a background, or in forced colours, the payoff keeps its solid role colour. */
+	/* Ramp payoff. The payoff of a page's h1 and of the closing headline is lit by the ramp, as Pan runs
+	   into Code. Both ends hold 5:1 or better on their paper in both themes. Where text cannot be clipped
+	   to a background, or in forced colours, the payoff keeps its solid role colour. */
 	@supports ((background-clip: text) or (-webkit-background-clip: text)) {
 		:is(h1, .finale h2, .display) em {
 			background: var(--ramp);
@@ -19,29 +20,26 @@
 		}
 	}
 
-	/* Facet chip. The four facets in their own colours, a stone in miniature, mark every page and section
-	   label, labelled code and facet lists. */
+	/* The sign. The for-all sign is PanCode's mark in one cell of a terminal; in the brand green it opens
+	   every page and section label, labelled code and the items of a sign list. */
 	:is(.page-intro, .section-heading, .finale, .spec-head) > .eyebrow::before,
 	.code-block .code-label::before,
-	.facet-list > li::before {
-		content: "";
-		display: inline-block;
+	.sign-list > li::before {
+		content: "∀" / "";
 		flex: none;
-		inline-size: 0.62em;
-		block-size: 0.62em;
-		margin-inline-end: 0.75em;
-		border-radius: 2px;
-		background: var(--facet);
-		vertical-align: 0.02em;
+		margin-inline-end: 0.6em;
+		color: var(--accent);
+		font-family: var(--font-mono);
+		font-weight: 500;
 	}
-	.facet-list {
+	.sign-list {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: grid;
 		gap: var(--space-3);
 	}
-	.facet-list > li {
+	.sign-list > li {
 		display: flex;
 		align-items: baseline;
 		color: var(--ink-soft);
@@ -55,17 +53,8 @@
 		border-radius: var(--radius-sm);
 	}
 
-	/* The primary action is lit by the ramp; a second action is a quiet outline. */
-	.btn {
-		background: var(--ramp);
-		border: 0;
-		color: var(--on-fill);
-	}
-	.btn:is(:hover, :focus-visible) {
-		background: var(--ramp);
-		color: var(--on-fill);
-		filter: brightness(1.08) saturate(1.1);
-	}
+	/* The primary action is the solid brand fill that glows under the pointer; a second action is a quiet
+	   outline. */
 	.btn-ghost {
 		display: inline-flex;
 		align-items: center;
@@ -85,27 +74,22 @@
 		color: var(--ink);
 	}
 
-	/* The stone. The mark's silhouette, its channel cut out, lit by the ramp at a whisper behind every
-	   page header, the closing section and the footer, with the teal halo under it on dark. */
-	.page-intro,
-	.finale,
-	.colophon {
+	/* The stone. The mark's silhouette, its channel cut out, lit by the ramp at a whisper behind the header
+	   of every page but the overview, whose hero is the terminal, with the teal halo under it on dark. */
+	.page-intro {
 		position: relative;
 		isolation: isolate;
-	}
-	.page-intro,
-	.colophon {
 		overflow: clip;
 		overflow-clip-margin: var(--space-2);
 	}
-	:is(.page-intro, .finale, .colophon)::before,
-	:is(.page-intro, .finale)::after {
+	.page-intro::before,
+	.page-intro::after {
 		content: "";
 		position: absolute;
 		z-index: -1;
 		pointer-events: none;
 	}
-	:is(.page-intro, .finale, .colophon)::before {
+	.page-intro::before {
 		aspect-ratio: 1;
 		background: var(--ramp-diagonal);
 		-webkit-mask:
@@ -118,7 +102,7 @@
 		mask-composite: intersect;
 		opacity: 0.11;
 	}
-	:is(.page-intro, .finale)::after {
+	.page-intro::after {
 		aspect-ratio: 1;
 		background: var(--glow-halo);
 	}
@@ -143,28 +127,22 @@
 	.not-found::after {
 		content: none;
 	}
-	.finale::before {
-		inset-block-start: 50%;
-		inset-inline-start: 50%;
-		inline-size: clamp(16rem, 40vw, 30rem);
-		translate: -50% -50%;
-		opacity: 0.08;
+	/* A compact header for an article, a legal page or a guide: one-line title at headline size, a smaller
+	   stone, no promotional payoff required. */
+	:is(.page-intro.compact, .guide-head) {
+		padding-block: clamp(2.5rem, 5vw, 4rem) clamp(2rem, 4vw, 3rem);
 	}
-	.finale::after {
-		inset-block-start: 50%;
-		inset-inline-start: 50%;
-		inline-size: clamp(22rem, 60vw, 46rem);
-		translate: -50% -50%;
+	:is(.page-intro.compact, .guide-head)::before {
+		inline-size: clamp(10rem, 26vw, 20rem);
+		inset-block-start: -10%;
 	}
-	.colophon::before {
-		inset-block-end: calc(var(--space-9) * -1);
-		inset-inline-end: calc(var(--space-6) * -1);
-		inline-size: clamp(14rem, 32vw, 26rem);
-		opacity: 0.06;
+	.page-intro.compact h1 {
+		font: var(--type-headline);
+		letter-spacing: var(--tracking-headline);
 	}
 
 	/* The channel. Sections part on a hairline that fades at both ends, like the cut through the stone;
-	   the footer opens on the full ramp. */
+	   the footer opens on the full ramp, the page's last light. */
 	.section {
 		border-block-start: 1px solid transparent;
 		border-image: linear-gradient(90deg, transparent, var(--line-strong) 18% 82%, transparent) 1;
@@ -177,8 +155,8 @@
 		border-image: var(--ramp) 1;
 	}
 
-	/* Cards are facets. At rest a raised stone with a hairline; under the pointer or focus its edge is lit
-	   by the ramp and it rises a step. */
+	/* Cards are facets. At rest a raised stone with a hairline; under the pointer or focus its edge lights
+	   in the brand green and it rises a step. */
 	:is(.card, .tutorial-card, .learning-path, .hub-featured-row) {
 		padding: var(--space-5);
 		background: var(--paper-raised);
@@ -194,10 +172,7 @@
 			border-color var(--motion-fast) var(--motion-ease);
 	}
 	:is(a.card, .tutorial-card):is(:hover, :focus-visible) {
-		border-color: transparent;
-		background:
-			linear-gradient(var(--paper-raised), var(--paper-raised)) padding-box,
-			var(--ramp-diagonal) border-box;
+		border-color: var(--accent);
 		translate: 0 -2px;
 	}
 	.card h3 {
@@ -228,27 +203,6 @@
 		margin-block: var(--space-5) var(--space-3);
 	}
 
-	/* Code surfaces carry a rail of the ramp down their left edge, the channel's light in a code well. */
-	:is(.code-block > pre, .installer-command) {
-		background:
-			var(--ramp-down) left top / 2px 100% no-repeat,
-			var(--code);
-	}
-	.code-block .code-label {
-		background:
-			var(--ramp-down) left top / 2px 100% no-repeat,
-			var(--code-sunk);
-	}
-
-	/* Navigation: the current page, guide and section are marked by the ramp. */
-	.doc-nav-group a[aria-current] {
-		border-inline-start: 2px solid transparent;
-		border-image: var(--ramp-down) 1;
-	}
-	.docs-toc a[aria-current="location"] {
-		border-image: var(--ramp-down) 1;
-	}
-
 	/* Arrival. Above the fold, a page header settles once as it loads; nothing is hidden while it does. */
 	@media (prefers-reduced-motion: no-preference) {
 		.page-intro > * {
@@ -263,7 +217,7 @@
 		.page-intro > :nth-child(n + 4) {
 			animation-delay: calc(var(--motion-stagger) * 3);
 		}
-		:is(.page-intro, .finale)::before {
+		.page-intro::before {
 			animation: pancode-stone var(--motion-draw) var(--motion-ease) both;
 		}
 	}

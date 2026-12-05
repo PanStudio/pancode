@@ -247,46 +247,6 @@ const releaseNotes =
 		.toLowerCase()
 		.replace(/[^\w\- ]/g, "")
 		.replaceAll(" ", "-")}`;
-// Figures a page shows as <!-- count:NAME -->, each read at build time from the source a reader can check:
-// the public Git history, CHANGELOG.md, the guide and tutorial registries, the PanHub index and the capture
-// registry. Dates come from commits and the changelog, never the build clock. The Git counts need a checkout
-// with history, as every release and Pages build has; a page that shows one fails to build without it.
-const releases = [...changelog.matchAll(/^## (\d+\.\d+\.\d+) - (\d{4}-\d{2}-\d{2})$/gm)].map(([, version, date]) => ({
-	version,
-	date,
-}));
-const figure = (n) => n.toLocaleString("en-US");
-const gitCount = (args, pattern, what) => {
-	let value = "";
-	try {
-		value = execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-	} catch {
-		/* Reported below with what the slot needed. */
-	}
-	if (!pattern.test(value)) throw new Error(`<!-- count:${what} --> needs a Git checkout with history.`);
-	return value;
-};
-const counts = {
-	commits: () => figure(Number(gitCount(["rev-list", "--count", "HEAD"], /^\d+$/, "commits"))),
-	"commits-date": () =>
-		updatedOn(gitCount(["log", "-1", "--format=%cs", "HEAD"], /^\d{4}-\d{2}-\d{2}$/, "commits-date")),
-	releases: () => figure(releases.length),
-	"first-release": () => updatedOn(releases.at(-1).date),
-	"latest-release": () => `v${escapeHtml(releases[0].version)}`,
-	"latest-release-date": () => updatedOn(releases[0].date),
-	tutorials: () => figure(tutorials.filter((item) => !item.draft).length),
-	guides: () => figure(index.length),
-	packs: () => figure(hubCatalog.rows.length),
-	recordings: () => figure(Object.values(captures).filter((item) => item.cast).length),
-	captures: () => figure(Object.keys(captures).length),
-};
-if (!releases.length) throw new Error("CHANGELOG.md has no release headings of the form ## X.Y.Z - YYYY-MM-DD.");
-const countCache = new Map();
-const count = (name, path) => {
-	if (!counts[name]) throw new Error(`${path} names an unknown count:${name}.`);
-	if (!countCache.has(name)) countCache.set(name, counts[name]());
-	return countCache.get(name);
-};
 // content/thanks.json: the papers PanCode thanks, listed plainly as <!-- thanks-list -->. Each entry is an
 // arXiv paper with its own title, authors and year, checked against its abstract page before it is added.
 const thanks = await read("content/thanks.json").then(JSON.parse, (error) => {
@@ -329,7 +289,6 @@ const copyIcons =
 const expandSlots = (html, path) =>
 	html
 		.replace(/<!--\s*command:\s*([\s\S]*?)\s*-->/g, (_, text) => commandLine(text))
-		.replace(/<!--\s*count:([a-z-]+)\s*-->/g, (_, name) => count(name, path))
 		.replace(/<!--\s*thanks-list\s*-->/g, () => thanksList(path));
 const commandLine = (text) => {
 	const command = text.trim();
@@ -929,7 +888,7 @@ async function writePage(path, html, title, description, type, { sources = [], p
 		cast,
 		...(preview ? { preview } : {}),
 	});
-	if (/<!--\s*(?:site-|doc-|tutorial-|source-|hub-|footer-|version|art:|count:|thanks-|command:)/.test(result))
+	if (/<!--\s*(?:site-|doc-|tutorial-|source-|hub-|footer-|version|art:|thanks-|command:)/.test(result))
 		throw new Error(`Unresolved template slot in ${path}`);
 	await writeFile(file, result);
 	if (path !== "/404.html" && path !== "/specimen.html") urls.push({ path, lastmod });

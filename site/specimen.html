@@ -8,12 +8,12 @@
   <div class="page page-intro">
     <p class="eyebrow"><span class="chapter">PanCode /</span> Design language</p>
     <h1>One stone.<br /><em>Every page.</em></h1>
-    <p class="lede">Every piece of the site comes from the mark: four facets, the channel cut through them, and the light that runs from Pan green to Code azure.</p>
+    <p class="lede">Every piece of the site comes from the mark: the stone, the for-all sign cut through it, and the light that runs from Pan green to Code azure.</p>
     <p class="actions"><a class="btn" href="#foundations">See the foundations <span aria-hidden="true">↓</span></a><a class="btn-ghost" href="#components">Jump to components</a></p>
   </div>
 
   <section class="page" id="foundations" aria-labelledby="colour-title">
-    <div class="spec-head"><p class="eyebrow">Foundations / colour</p><h2 id="colour-title">The palette stays.<br /><em>The teal sets the mood.</em></h2><p>Graphite ground, teal-green light, azure for the second voice. The ramp, the facets and the stone are drawn from these roles and follow the theme.</p></div>
+    <div class="spec-head"><p class="eyebrow">Foundations / colour</p><h2 id="colour-title">The palette stays.<br /><em>The teal sets the mood.</em></h2><p>Graphite ground, teal-green light, azure for the second voice. The ramp and the stone are drawn from these roles and follow the theme.</p></div>
     <div class="spec-grid">
       <figure class="spec-swatch" data-swatch="paper"><span></span><figcaption>Paper<code>--paper</code></figcaption></figure>
       <figure class="spec-swatch" data-swatch="paper-raised"><span></span><figcaption>Raised<code>--paper-raised</code></figcaption></figure>
@@ -26,7 +26,6 @@
       <figure class="spec-swatch" data-swatch="secondary"><span></span><figcaption>Code azure<code>--secondary</code></figcaption></figure>
       <figure class="spec-swatch" data-swatch="ramp"><span></span><figcaption>Ramp<code>--ramp</code></figcaption></figure>
       <figure class="spec-swatch" data-swatch="spectrum"><span></span><figcaption>Spectrum<code>--spectrum-1…5</code></figcaption></figure>
-      <figure class="spec-swatch" data-swatch="facet"><span></span><figcaption>Facets<code>--facet</code></figcaption></figure>
       <figure class="spec-swatch" data-swatch="stone"><span></span><figcaption>Stone<code>pancode-mark.svg</code></figcaption></figure>
       <figure class="spec-swatch" data-swatch="success"><span></span><figcaption>Passed<code>--success</code></figcaption></figure>
       <figure class="spec-swatch" data-swatch="warning"><span></span><figcaption>Warning<code>--warning</code></figcaption></figure>
@@ -43,8 +42,7 @@
       <div><p class="eyebrow">Lede</p><p class="spec-type-lede">PanCode runs your coding tasks on the models and agents you already pay for.</p></div>
       <div><p class="eyebrow">Body</p><p>A worker takes a bounded task, works in its own branch, and hands back what it changed. PanCode grades the return before you see it.</p></div>
       <div><p class="eyebrow">Small</p><p class="spec-type-small">Labels, captions and the quiet lines under a figure.</p></div>
-      <div><p class="eyebrow">Term</p><p class="spec-type-term">$ pancode run --verify "npm test" --fail-on-verify</p></div>
-      <div><p class="eyebrow">Stat</p><p class="spec-type-stat"><!-- count:releases --> releases</p></div>
+      <div><p class="eyebrow">Term</p><p class="spec-type-term">$ pancode run --verify "npm test" --fail-on-verify "Fix the last-page test"</p></div>
     </div>
   </section>
 
@@ -67,7 +65,7 @@
   </section>
 
   <section class="section page" id="components" aria-labelledby="actions-title">
-    <div class="section-heading"><p class="eyebrow">Components / actions</p><h2 id="actions-title">One lit action.<br /><em>Everything else is quiet.</em></h2><p>The ramp fills the one primary action in view. A second action is an outline; a third is a text link.</p></div>
+    <div class="section-heading"><p class="eyebrow">Components / actions</p><h2 id="actions-title">One lit action.<br /><em>Everything else is quiet.</em></h2><p>The brand green fills the one primary action in view and glows under the pointer. A second action is an outline; a third is a text link.</p></div>
     <div class="spec-stack">
       <p class="spec-row"><a class="btn" href="#install">Install PanCode</a><a class="btn-ghost" href="/docs.html">Read the docs</a><a class="text-link" href="/learn.html">Your first session <span aria-hidden="true">→</span></a><a class="btn btn-small" href="#install">Install</a></p>
       <!-- command: curl -fsSL https://pancode.dev/install.sh | sh -->
@@ -76,7 +74,7 @@
   </section>
 
   <section class="section page" aria-labelledby="cards-title">
-    <div class="section-heading"><p class="eyebrow">Components / cards</p><h2 id="cards-title">Every model, every agent.<br /><em>One place.</em></h2><p>A card is a facet: a raised stone with a hairline. Under the pointer its edge lights with the ramp.</p></div>
+    <div class="section-heading"><p class="eyebrow">Components / cards</p><h2 id="cards-title">Every model, every agent.<br /><em>One place.</em></h2><p>A card is a facet: a raised stone with a hairline. Under the pointer its edge lights in the brand green.</p></div>
     <ul class="cards">
       <li><a class="card" href="/docs/guide/configuration-and-connections.html"><h3>Bring any model</h3><p>Copilot, Claude, OpenAI, Gemini or a model on your own GPU. One configure step.</p><code class="cmd">pancode configure</code></a></li>
       <li><a class="card" href="/tutorials/coordinate-your-coding-agents.html"><h3>Drive your agents</h3><p>Claude Code, Codex and others take bounded tasks as workers. PanCode grades what comes back.</p><code class="cmd">pancode fleet land</code></a></li>
@@ -85,19 +83,34 @@
   </section>
 
   <section class="section page split" aria-labelledby="artifact-title">
-    <div class="section-heading"><p class="eyebrow">Components / artifact</p><h2 id="artifact-title">The terminal<br /><em>is the product.</em></h2><p>A real render, set as text at 13 to 14 px, with colour only where state changes.</p></div>
-    <figure class="artifact">
-      <div class="artifact-bar"><span class="artifact-title">pancode · bookshelf-api</span><span>terminal</span></div>
-      <div class="artifact-body term-body">
-        <p class="t-row t-ask">The last-page test fails. Find the cause, fix it, and run the test check.</p>
-        <p class="t-row"><span class="t-glyph">▸</span> explored 1 search <span class="t-ok">✓</span></p>
-        <p class="t-row"><span class="t-glyph">$</span> checked test<span class="t-dim"> · 1.5KB</span> <span class="t-bad">✗ failed</span></p>
-        <p class="t-row"><span class="t-glyph">▸</span> explored 2 files, 1 search <span class="t-ok">✓</span></p>
-        <p class="t-row t-answer">Fixed the last-page bug. src/paginate.ts:10 rounded 25 books at 10 per page down to 2 pages. Using Math.ceil counts the partial page. The test check passed: all 7 tests.</p>
-        <p class="t-row"><span class="t-ok">✓</span> Done</p>
-        <p class="t-row t-status"><span>default · bookshelf-api · main*</span><span><span class="t-model">gpt-6.2-sol</span></span></p>
+    <div class="section-heading"><p class="eyebrow">Components / the terminal</p><h2 id="artifact-title">The terminal<br /><em>is the product.</em></h2><p>PanCode set as text the way it draws itself: the transcript, the composer between two green rules, and the status line with the model on the right. Real rows from a recorded 0.9.8 session.</p></div>
+    <figure class="tui" aria-label="PanCode in a terminal, after switching models mid-task">
+      <div class="tui-screen">
+        <p class="t-row t-user"><span class="t-bar">▌</span> Using that finding, fix src/paginate.ts and run the test check.</p>
+        <p class="t-row"><span class="t-dim">i Reply from copilot · gpt-6-luna</span></p>
+        <p class="t-row"><span class="t-glyph">±</span> <span class="t-verb">edited</span> src/paginate.ts <span class="t-dim">·</span> <span class="t-ok">+1</span> <span class="t-bad">-1</span> <span class="t-ok">✓</span></p>
+        <p class="t-row"><span class="t-glyph">$</span> <span class="t-verb">checked</span> test <span class="t-dim">· exit 0 · 20 lines</span> <span class="t-ok">✓</span></p>
+        <p class="t-row"><span class="t-mark">■</span> Fixed <span class="t-path">src/paginate.ts</span> to use <span class="t-path">Math.ceil</span> when calculating pages. The test check passed: 7 tests, 0 failures.</p>
+        <p class="t-row"><span class="t-ok">✓</span> <span class="t-dim">Done · 5.7s work</span></p>
       </div>
+      <div class="tui-ready">✓ ready</div>
+      <div class="tui-composer">Ask Panos… <span>? keys · / commands</span></div>
+      <div class="tui-status"><span><span class="tui-tile">∀</span>autonomy default · bookshelf-api · main*</span><span>low · <span class="t-model">gpt-6-luna</span></span></div>
       <figcaption>PanCode in your terminal.</figcaption>
+    </figure>
+  </section>
+
+  <section class="section page split flip" aria-labelledby="tree-title">
+    <div class="section-heading"><p class="eyebrow">Components / config</p><h2 id="tree-title">One file<br /><em>routes every model.</em></h2><p>A config tree or a settings file, set as text with the code syntax roles.</p></div>
+    <figure class="artifact">
+      <div class="artifact-bar"><span class="artifact-title">~/.config/pancode/settings.yaml</span></div>
+<pre class="tree" tabindex="0"><span class="k">presets</span>:
+  <span class="k">use</span>: <span class="s">copilot</span>
+  <span class="k">copilot</span>:
+    <span class="k">chat</span>: <span class="s">copilot/claude-opus-5.5:medium</span>
+    <span class="k">workers</span>: <span class="s">copilot/claude-sonnet-5.5</span>
+    <span class="k">memory</span>: <span class="s">local-qwen/qwen3-4b</span></pre>
+      <figcaption>A preset maps every role to a model in one place.</figcaption>
     </figure>
   </section>
 
@@ -105,7 +118,7 @@
     <div class="section-heading"><p class="eyebrow">Components / points</p><h2 id="points-title">Three points.<br /><em>One command each.</em></h2><p>A tint band breaks the rhythm. Flip sets the proof first.</p></div>
     <ol class="points">
       <li><h3>Switch mid-task</h3><p>The session keeps its rules and tools.</p><code class="cmd">/model</code></li>
-      <li><h3>Check what ran</h3><p>A failed check exits 1 in CI.</p><code class="cmd">pancode run --verify "npm test"</code></li>
+      <li><h3>Check what ran</h3><p>A failed check exits 1 in CI.</p><code class="cmd">pancode run --verify "npm test" --fail-on-verify "Fix the last-page test"</code></li>
       <li><h3>Rewind a change</h3><p>Snapshots come back in one step.</p><code class="cmd">/rewind</code></li>
     </ol>
   </section>
@@ -130,23 +143,13 @@
   <section class="section page" aria-labelledby="compare-title">
     <div class="section-heading"><p class="eyebrow">Components / comparison</p><h2 id="compare-title">One agent,<br /><em>or every agent.</em></h2></div>
     <table class="compare-table">
-      <caption>Rows name the need; the PanCode column carries the lit rule.</caption>
+      <caption>Rows name the need; the PanCode column carries the green rule.</caption>
       <thead><tr><th scope="col">What you need</th><th scope="col">One agent</th><th scope="col">PanCode</th></tr></thead>
       <tbody>
         <tr><th scope="row">A different model mid-task</th><td data-label="One agent">Start a new session in another tool.</td><td data-label="PanCode"><code>/model</code> switches in the same session. <a class="text-link" href="/docs/guide/configuration-and-connections.html">Connect a model <span aria-hidden="true">→</span></a></td></tr>
         <tr><th scope="row">Proof the change works</th><td data-label="One agent">The agent says the tests pass.</td><td data-label="PanCode">The check runs and its exit status is recorded.</td></tr>
       </tbody>
     </table>
-  </section>
-
-  <section class="section page" aria-labelledby="work-title">
-    <div class="section-heading"><p class="eyebrow">Components / the work in numbers</p><h2 id="work-title">Shipped<br /><em>every few days.</em></h2></div>
-    <ul class="stat-strip">
-      <li><a href="https://github.com/PanStudio/pancode/commits/main"><span class="stat-value"><!-- count:commits --></span><span class="stat-label">public commits</span><span class="stat-source">GitHub ↗</span></a></li>
-      <li><a href="https://github.com/PanStudio/pancode/blob/main/CHANGELOG.md"><span class="stat-value"><!-- count:releases --></span><span class="stat-label">releases since <!-- count:first-release --></span><span class="stat-source">Changelog ↗</span></a></li>
-      <li><a href="/learn.html"><span class="stat-value"><!-- count:tutorials --></span><span class="stat-label">tutorials</span><span class="stat-source">Tutorials</span></a></li>
-      <li><a href="/hub.html"><span class="stat-value"><!-- count:packs --></span><span class="stat-label">PanHub packs</span><span class="stat-source">PanHub</span></a></li>
-    </ul>
   </section>
 
   <section class="section page" aria-labelledby="learn-title">
@@ -156,17 +159,19 @@
         <a class="tutorial-card" href="/tutorials/first-session.html"><img src="/assets/guides/cast-first-launch.webp" width="2268" height="1548" alt="The PanCode terminal on its first launch in a repository." loading="lazy"><p class="eyebrow">Getting started / 5 min</p><h2>Your first session with PanCode</h2><p>Connect a model, open a repository, and ask PanCode to explain how it builds and runs its tests.</p><span class="text-link">Read the tutorial <span aria-hidden="true">→</span></span></a>
         <section class="learning-path" aria-labelledby="spec-path-title"><p class="eyebrow"><span class="chapter">Path 1 /</span> New to PanCode</p><h2 id="spec-path-title">From install to a checked change</h2><p>Three guides, one evening.</p><ol><li><span class="step-number">01</span><a href="/tutorials/first-session.html">Your first session with PanCode</a><span class="caption">5 min</span></li><li><span class="step-number">02</span><a href="/tutorials/check-a-change-against-your-repository.html">Check a change against your repository</a><span class="caption">8 min</span></li></ol></section>
       </div>
-      <ul class="hub-featured-rows"><li class="hub-featured-row"><div class="hub-row-head"><h3>arena</h3><span class="tag">v0.1.2</span><span class="tag hub-tier" data-tier="core">core</span></div><p>Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings.</p><div class="command-line"><code>pancode hub install extension:arena</code><button type="button" class="copy" hidden data-copy="pancode hub install extension:arena" aria-label="Copy the install command for extension:arena">Copy</button></div></li></ul>
+      <ul class="hub-featured-rows"><li class="hub-featured-row"><div class="hub-row-head"><h3>scientific-modernization</h3><span class="tag">v0.4.6</span><span class="tag hub-tier" data-tier="core">core</span></div><p>Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle.</p><div class="command-line"><code>pancode hub install skill:scientific-modernization</code><button type="button" class="copy" hidden data-copy="pancode hub install skill:scientific-modernization" aria-label="Copy the install command for skill:scientific-modernization">Copy</button></div></li></ul>
       <div class="index-group"><h2>Getting started</h2><ul class="index-rows"><li><a href="/tutorials/first-session.html">Your first session with PanCode</a><span class="index-desc">Connect a model and ask about your repository.</span><span class="caption">5 min</span></li><li><a href="/tutorials/desktop-and-terminal.html">The terminal and the desktop</a><span class="index-desc">One session, two windows.</span><span class="caption">6 min</span></li></ul></div>
     </div>
   </section>
 
   <section class="section page split" aria-labelledby="code-title">
-    <div class="section-heading"><p class="eyebrow">Components / code and docs</p><h2 id="code-title">Code wells<br /><em>carry the channel.</em></h2><p>A rail of the ramp runs down every code surface. Labels take the facet chip.</p></div>
+    <div class="section-heading"><p class="eyebrow">Components / code and docs</p><h2 id="code-title">Code wells<br /><em>stay quiet.</em></h2><p>Code sits on its own well with stone corners. A label band opens with the sign.</p></div>
     <div class="doc spec-stack">
-<pre data-label="settings.local.yaml"><code>routing:
-  chat: copilot/claude-sonnet-5.5
-  workers: ollama/qwen3-coder</code></pre>
+<pre data-label="settings.yaml"><code>presets:
+  use: copilot
+  copilot:
+    chat: copilot/claude-opus-5.5:medium
+    workers: copilot/claude-sonnet-5.5</code></pre>
 <pre><code>pancode configure
 pancode</code></pre>
       <details class="doc-nav-group" open><summary>Start</summary><a href="/docs.html" aria-current="page">Install PanCode</a><a href="/tutorials/first-session.html">Your first session</a></details>

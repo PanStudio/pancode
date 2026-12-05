@@ -335,13 +335,6 @@
 				"weight": 400,
 				"tracking": "0",
 				"face": "mono"
-			},
-			"stat": {
-				"size": "clamp(1.75rem, 1.25rem + 1.5vw, 2.5rem)",
-				"line": 1,
-				"weight": 700,
-				"tracking": "-0.035em",
-				"face": "display"
 			}
 		},
 		"twoTone": {
@@ -369,15 +362,10 @@
 		"section": "clamp(4rem, 7vw, 7rem)",
 		"index": "3rem"
 	},
-	"mark": {
-		"dark": { "top": "green400", "right": "teal400", "point": "orange400", "left": "green500" },
-		"light": { "top": "green700", "right": "teal700", "point": "orange700", "left": "green800" },
-		"use": "The four facets of the stone as theme roles, for art built from the mark: the facet chip that marks a page or section label, and drawings. Never an interface role or a text colour."
-	},
 	"ramp": {
 		"from": "accent",
 		"to": "secondary",
-		"use": "The wordmark's own gradient, Pan green to Code azure, and the signature of the site. --ramp runs left to right, --ramp-down top to bottom, --ramp-diagonal corner to corner. It fills the primary action, the payoff of every h1, the current-page rule, the rail of a code surface and the footer's top rule, and it colours the stone behind page headers. It is never a fill behind running text."
+		"use": "The wordmark's own gradient, Pan green to Code azure, and the signature of the site, so it is spent on few things: the payoff of a page's h1 and of the closing headline, the footer's top rule, the stone behind a page header and the terminal's welcome lettering. --ramp runs left to right, --ramp-down top to bottom, --ramp-diagonal corner to corner. It is never a fill behind running text and never a control."
 	},
 	"spectrum": {
 		"from": "accent",

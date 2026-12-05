@@ -12,7 +12,7 @@
 	],
 	"projection": {
 		"source": "site/export-brand.mjs",
-		"designSha256": "a37cc662179d9baf8da17d8685046e31dd1af0ea00859d4bb4e97e46516039b1",
+		"designSha256": "6eae48c6f6b8fc1a3bec469c1d94335ba5dcbace784f469c1f0e709577da1bed",
 		"encoders": {
 			"pngquant": "2.18.0",
 			"Pillow": "12.1.0",
