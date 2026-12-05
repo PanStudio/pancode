@@ -735,9 +735,10 @@ async function browse(session, scenario, outDir, timing) {
 	const { chromium } = createRequire(join(repo, "apps/pancode-gui/package.json"))("playwright-core");
 	const browser = await chromium.launch({ executablePath: values.chrome, headless: true });
 	const shots = [];
+	let viewport = scenario.viewport ?? { width: 1440, height: 960 };
 	try {
 		const context = await browser.newContext({
-			viewport: { width: 1440, height: 960 },
+			viewport,
 			deviceScaleFactor: 2,
 			colorScheme: "dark",
 			reducedMotion: "reduce",
@@ -760,14 +761,19 @@ async function browse(session, scenario, outDir, timing) {
 					await sleep(250);
 				}
 			}
+			if (step.resize !== undefined) {
+				viewport = step.resize;
+				await page.setViewportSize(viewport);
+			}
 			if (step.pause) await sleep(step.pause * 1000);
 			if (step.click !== undefined) await page.locator(step.click).first().click({ timeout });
 			if (step.fill !== undefined) await page.locator(step.fill).first().fill(step.text, { timeout });
 			if (step.press !== undefined) await page.keyboard.press(step.press);
 			if (step.shot !== undefined) {
 				const path = join(outDir, `${step.shot}.png`);
-				await page.screenshot({ path });
-				shots.push({ id: step.shot, path });
+				if (step.selector) await page.locator(step.selector).first().screenshot({ path });
+				else await page.screenshot({ path, ...(step.clip ? { clip: step.clip } : {}) });
+				shots.push({ id: step.shot, path, viewport: { ...viewport }, ...(step.clip ? { clip: step.clip } : {}) });
 				session.chapters.push({ label: step.shot, text: await text() });
 			}
 		}
@@ -857,15 +863,16 @@ async function render(take) {
 }
 
 function renderGui({ scenario, outDir, shots }) {
-	const source = `PanCode ${pancodeVersion}${values["build-note"] ? ` (${values["build-note"]})` : ""} ${installed} recorded by site/capture/run.mjs (scenario ${scenario.id}): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion.${
-		scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""
-	}${scenario.live ? ` Chat: ${copilotOf(scenario).source}${scenario.login ? `, ${scenario.loginSource}` : ""}.` : " No model."}${
-		scenario.sourceNote ? ` ${scenario.sourceNote}` : ""
-	}`;
 	const entries = {};
 	for (const shot of shots) {
 		const meta = scenario.shots?.[shot.id];
 		if (!meta) throw new Error(`${scenario.id}: shot ${shot.id} has no caption in scenarios.json`);
+		const vp = shot.viewport ?? scenario.viewport ?? { width: 1440, height: 960 };
+		const source = `PanCode ${pancodeVersion}${values["build-note"] ? ` (${values["build-note"]})` : ""} ${installed} recorded by site/capture/run.mjs (scenario ${scenario.id}): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at ${vp.width}x${vp.height}, device scale 2, dark theme and reduced motion.${
+			scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""
+		}${scenario.live ? ` Chat: ${copilotOf(scenario).source}${scenario.login ? `, ${scenario.loginSource}` : ""}.` : " No model."}${
+			scenario.sourceNote ? ` ${scenario.sourceNote}` : ""
+		}`;
 		run("python3", [
 			"-c",
 			"import sys;from PIL import Image;Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2],'WEBP',quality=90,method=6)",
@@ -883,7 +890,7 @@ function renderGui({ scenario, outDir, shots }) {
 			interface: "Desktop (alpha)",
 			version: pancodeVersion,
 			capturedAt: today,
-			source: `${source} Screen at the "${shot.id}" step.`,
+			source: `${source} Screen at the "${shot.id}" step${shot.clip ? `, cropped to ${shot.clip.width}x${shot.clip.height} CSS px` : ""}.`,
 		};
 	}
 	const registryHits = privacyHits(JSON.stringify(entries), secrets);

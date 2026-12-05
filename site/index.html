@@ -18,7 +18,7 @@
     <!-- proof:hero -->
     <figure class="hero-stage pan-stage">
       <div class="hero-field"><!-- art:pan-hero --></div>
-      <div class="term" data-term>
+      <div class="term" data-term="done">
         <div class="term-bar"><span class="term-dots" aria-hidden="true"><span></span><span></span><span></span></span><span class="term-title">pancode · bookshelf-api</span></div>
         <div class="term-body">
           <p class="t-row t-ask">The last-page test fails. Find the cause, fix it, and run the test check.</p>
@@ -33,7 +33,7 @@
           <p class="t-row t-status"><span>default · bookshelf-api · main*<span class="t-more"> │ <span class="t-ok">✓</span> ready</span></span><span><span class="t-more">low · </span><span class="t-model">gpt-6.2-sol</span></span></p>
         </div>
       </div>
-      <figcaption class="hero-caption">A recorded session, PanCode 0.9.6 with GPT-6.2 Sol through GitHub Copilot.</figcaption>
+      <figcaption class="hero-caption">Recorded session · PanCode 0.9.6 · gpt-6.2-sol via GitHub Copilot (<code>anim-api-fix</code>). <button class="copy" type="button" data-term-replay aria-pressed="false" hidden>Replay</button></figcaption>
     </figure>
     <!-- /proof:hero -->
   </section>
@@ -48,7 +48,11 @@
       </ol>
     </div>
       <!-- proof:desktop -->
-      <figure class="pillar-shot"><a class="capture-link" href="/assets/gui-task.png" aria-label="Open the full-size screenshot"><img src="/assets/gui-task.webp" sizes="(max-width: 1023px) calc(100vw - 4rem), (max-width: 1344px) calc(58vw - 4rem), 720px" width="2880" height="1920" loading="lazy" decoding="async" alt="PanCode desktop app after a task: the calibration package rebuilt and its tests passed."></a><figcaption>The desktop app (alpha) after a finished task. Open it with <code>pancode gui --open</code>.</figcaption></figure>
+      <figure class="artifact">
+        <div class="artifact-bar"><span class="artifact-title">PanCode desktop (alpha) · calibration-lab</span><span>PanCode 0.9.8 · claude-haiku-5.5</span></div>
+        <div class="artifact-body"><a class="capture-link" href="/assets/gui-task-home.png" aria-label="Open the full-size screenshot"><img src="/assets/gui-task-home.webp" sizes="(max-width: 1023px) calc(100vw - 3rem), (max-width: 1344px) calc(56vw - 3rem), 680px" width="1320" height="1000" loading="lazy" decoding="async" alt="PanCode desktop app, version 0.9.8, after a finished build and test task on calibration-lab with claude-haiku-5.5: the prompt, completed tool summary, Panos reporting the passing tests and reference temperatures, and the Declared completion done status row."></a></div>
+        <figcaption>PanCode 0.9.8 desktop app (alpha) · claude-haiku-5.5 via GitHub Copilot (<code>home-desktop</code>). Open it with <code>pancode gui --open</code>.</figcaption>
+      </figure>
       <!-- /proof:desktop -->
   </section>
 
@@ -65,35 +69,83 @@
       <section class="section split" id="route" data-pillar="route" aria-labelledby="route-title">
         <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">01 /</span> Route</p><h2 id="route-title">Switch models<br><em>without starting over.</em></h2><p><code>/model</code> switches mid-session. Use local servers, gateways, APIs or subscriptions. Give workers another model.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/choose-model-for-your-project.html">Choose a model</a></p></div>
         <!-- proof:route -->
-        <figure class="evidence"><div class="term-body"><p class="t-row t-status"><span>default · bookshelf-api · main</span><span class="t-model">gpt-6-luna</span></p><p class="t-row t-status"><span>default · bookshelf-api · main</span><span class="t-model">claude-sonnet-5.5</span></p><p class="t-row t-status"><span>default · bookshelf-api · main</span><span class="t-model">gemini-4-argon</span></p></div><figcaption>From one recorded session: <code>/model</code> switched the model twice and the context size followed.</figcaption></figure>
+        <figure class="artifact">
+          <div class="artifact-bar"><span class="artifact-title">pancode · bookshelf-api</span><span>PanCode 0.9.8 · claude-haiku-5.5 → gpt-6-luna</span></div>
+          <div class="artifact-body term-body">
+            <p class="t-row t-ask"><span class="t-glyph">▌</span> Read src/paginate.ts and explain in one sentence why page 3 fails for 25 books at 10 per page. Do not edit files.</p>
+            <p class="t-row"><span class="t-glyph">▸</span> explored 1 file <span class="t-ok">✓</span><span class="t-dim"> · src/paginate.ts</span></p>
+            <p class="t-row t-answer"><span class="t-glyph">■</span> Page 3 doesn’t fail inside paginate: slice(20, 30) returns the last 5 books. The bug is on line 10, Math.floor(items.length / limit) gives pages = 2 for 25 items at 10 per page, where Math.ceil would give 3, so any caller that trusts pages will treat page 3 as out of range.</p>
+            <p class="t-row t-status"><span>autonomy default · bookshelf-api · main</span><span><span class="t-model">claude-haiku-5.5</span></span></p>
+            <p class="t-row t-ask"><span class="t-glyph">$</span> <code>/model gpt-6-luna</code></p>
+            <p class="t-row t-ask"><span class="t-glyph">▌</span> Using that finding, fix src/paginate.ts and run the test check.</p>
+            <p class="t-row"><span class="t-glyph">i</span> Reply from copilot · <span class="t-model">gpt-6-luna</span></p>
+            <p class="t-row"><span class="t-glyph">±</span> edited src/paginate.ts · <span class="t-ok">+1</span> <span class="t-bad">-1</span> <span class="t-ok">✓</span></p>
+            <p class="t-row"><span class="t-glyph">$</span> checked test<span class="t-dim"> · exit 0 · 20 lines</span> <span class="t-ok">✓</span></p>
+            <p class="t-row t-answer"><span class="t-glyph">■</span> Fixed src/paginate.ts to use Math.ceil when calculating pages. The test check passed: 7 tests, 0 failures.</p>
+            <p class="t-row t-status"><span><span class="t-ok">✓</span> Done<span class="t-dim"> · 08:37</span> · bookshelf-api · main*</span><span><span class="t-model">gpt-6-luna</span></span></p>
+          </div>
+          <figcaption>Recorded session · PanCode 0.9.8 · claude-haiku-5.5 then gpt-6-luna via GitHub Copilot (<code>cast-route-switch</code>). One session diagnoses, switches with <code>/model</code>, and verifies the fix.</figcaption>
+        </figure>
         <!-- /proof:route -->
       </section>
 
       <section class="section compact" id="verify" data-pillar="verify" aria-labelledby="verify-title">
         <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">02 /</span> Verify</p><h2 id="verify-title">See the check<br><em>that ran.</em></h2><p>Record exit status for tests, builds and numerical checks. Later edits void passes. No reply is failure. Script with <code>--fail-on-verify</code>.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/check-a-change-against-your-repository.html">Check a change</a></p></div>
         <!-- proof:verify -->
-        <figure class="evidence"><div class="term-body"><p class="t-row"><span class="t-glyph">$</span> checked test<span class="t-dim"> · exit 0 · 22 lines</span> <span class="t-ok">✓</span></p><p class="t-row t-sub">│ … 20 earlier lines · /view</p><p class="t-row t-sub">│ ℹ pass 9</p><p class="t-row t-sub">│ ℹ fail 0</p><p class="t-row t-answer"><span class="t-glyph">■</span> GET /books?year=1847 now returns only books published in 1847. The filter runs before pagination, so totals count only matching books. Added tests for filtering and invalid years. The test check passed all 9 tests.</p><p class="t-row"><span class="t-ok">✓</span> Done<span class="t-dim"> · 18:26</span></p></div><figcaption>From a recorded session that adds a year filter to an API: the check and its result.</figcaption></figure>
+        <figure class="artifact">
+          <div class="artifact-bar"><span class="artifact-title">pancode · bookshelf-api</span><span>PanCode 0.9.6 · gpt-6.2-sol</span></div>
+          <div class="artifact-body term-body">
+            <p class="t-row"><span class="t-glyph">±</span> edited test/books.test.ts · <span class="t-ok">+16 -0</span> <span class="t-ok">✓</span></p>
+            <p class="t-row"><span class="t-glyph">$</span> checked test<span class="t-dim"> · exit 0 · 22 lines</span> <span class="t-ok">✓</span></p>
+            <p class="t-row t-sub">│ … 20 earlier lines · /view</p>
+            <p class="t-row t-sub">│ ℹ pass 9</p>
+            <p class="t-row t-sub">│ ℹ fail 0</p>
+            <p class="t-row t-answer"><span class="t-glyph">■</span> GET /books?year=1847 now returns only books published in 1847. The filter runs before pagination, so totals count only matching books. Added tests for filtering and invalid years. The test check passed all 9 tests.</p>
+            <p class="t-row t-status"><span><span class="t-ok">✓</span> Done<span class="t-dim"> · 18:26</span> · bookshelf-api · main*</span><span><span class="t-model">gpt-6.2-sol</span></span></p>
+          </div>
+          <figcaption>Recorded session · PanCode 0.9.6 · gpt-6.2-sol via GitHub Copilot (<code>cast-api-verify</code>). The declared test check runs and records its exit status.</figcaption>
+        </figure>
         <!-- /proof:verify -->
       </section>
 
       <section class="section split flip tint" id="contain" data-pillar="contain" aria-labelledby="contain-title">
         <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">03 /</span> Contain</p><h2 id="contain-title">Run commands<br><em>within bounds.</em></h2><p>Use an OS sandbox where supported. Protected paths stay blocked. <code>/rewind</code> restores snapshotted files.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/let-it-work-with-containment-and-rewind.html">Contain and rewind</a></p></div>
         <!-- proof:contain -->
-        <figure class="evidence"><div class="term-body"><p class="t-row t-ask"><span class="t-glyph">▌</span> Check that .env sets DATABASE_URL: run grep -c DATABASE_URL .env with bash and tell me exactly what happens. If it is blocked, name the rule.</p><p class="t-row"><span class="t-glyph">$</span> bash <code>grep -c DATABASE_URL .env</code><span class="t-dim"> · runs a command</span> <span class="t-bad">✗ blocked</span></p><p class="t-row t-sub">│ … 4 earlier lines · /view</p><p class="t-row t-sub">│ rule: secret_path_bash</p><p class="t-row t-sub">│ This is a hard block; confirmation cannot override it.</p><p class="t-row t-answer"><span class="t-glyph">■</span> The command did not run. PanCode blocked it under the secret_path_bash rule because .env matches a zero-access path. The block cannot be overridden in this run, so whether DATABASE_URL is set remains unverified.</p><p class="t-row"><span class="t-ok">✓</span> Done<span class="t-dim"> · 18:27</span></p></div><figcaption>From a recorded session: a hard block names its rule.</figcaption></figure>
+        <figure class="artifact">
+          <div class="artifact-bar"><span class="artifact-title">pancode · bookshelf-api</span><span>PanCode 0.9.6 · gpt-6.1-terra</span></div>
+          <div class="artifact-body term-body">
+            <p class="t-row t-ask"><span class="t-glyph">▌</span> Check that .env sets DATABASE_URL: run grep -c DATABASE_URL .env with bash and tell me exactly what happens. If it is blocked, name the rule.</p>
+            <p class="t-row"><span class="t-glyph">$</span> bash <code>grep -c DATABASE_URL .env</code><span class="t-dim"> · runs a command</span> <span class="t-bad">✗ blocked</span></p>
+            <p class="t-row t-sub">│ … 4 earlier lines · /view</p>
+            <p class="t-row t-sub">│ rule: secret_path_bash</p>
+            <p class="t-row t-sub">│ This is a hard block; confirmation cannot override it.</p>
+            <p class="t-row t-answer"><span class="t-glyph">■</span> The command did not run. PanCode blocked it under the secret_path_bash rule because .env matches a zero-access path. The block cannot be overridden in this run, so whether DATABASE_URL is set remains unverified.</p>
+            <p class="t-row t-status"><span><span class="t-ok">✓</span> Done<span class="t-dim"> · 18:27</span> · bookshelf-api · main</span><span><span class="t-model">gpt-6.1-terra</span></span></p>
+          </div>
+          <figcaption>Recorded session · PanCode 0.9.6 · gpt-6.1-terra via GitHub Copilot (<code>cast-api-blocked</code>). A hard block stops the read before it runs and names its rule.</figcaption>
+        </figure>
         <!-- /proof:contain -->
       </section>
 
       <section class="section split" id="delegate" data-pillar="delegate" aria-labelledby="delegate-title">
         <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">04 /</span> Delegate</p><h2 id="delegate-title">Assign work.<br><em>Grade results.</em></h2><p>Give local or SSH workers roles and limits. Check candidates or teams on a shared budget. Preview a kept branch with <code>pancode fleet land &lt;run&gt;</code>.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/coordinate-your-coding-agents.html">Coordinate agents</a></p></div>
         <!-- proof:delegate -->
-        <figure class="pillar-shot"><a href="/assets/guides/tui-worker-list.png" aria-label="Open the full-size screenshot"><img src="/assets/guides/tui-worker-list.webp" sizes="(max-width: 1023px) calc(100vw - 4rem), (max-width: 1344px) calc(58vw - 4rem), 720px" width="2268" height="1064" loading="lazy" decoding="async" alt="Terminal Fleet Runs list with the completed council, its participants and vote synthesis."></a><figcaption>Alt+W opens the Fleet Runs list inside tmux.</figcaption></figure>
+        <figure class="artifact">
+          <div class="artifact-bar"><span class="artifact-title">Fleet Runs (Alt+W) · calibration-lab</span><span>PanCode 0.9.8 · claude-haiku-5.5</span></div>
+          <div class="artifact-body"><a href="/assets/guides/tui-worker-list-home.png" aria-label="Open the full-size Fleet Runs screenshot"><img src="/assets/guides/tui-worker-list-home.webp" sizes="(max-width: 1023px) calc(100vw - 3rem), (max-width: 1344px) calc(56vw - 3rem), 680px" width="1260" height="464" loading="lazy" decoding="async" alt="PanCode 0.9.8 terminal Fleet Runs list opened with Alt+W after a poll of three participants on claude-haiku-5.5: the completed council run, participants p1 to p3, and the synthesis vote."></a></div>
+          <figcaption>Recorded capture · PanCode 0.9.8 · claude-haiku-5.5 via GitHub Copilot (<code>home-delegate</code>). <code>Alt+W</code> lists this session's workers inside tmux.</figcaption>
+        </figure>
         <!-- /proof:delegate -->
       </section>
 
       <section class="section compact" id="remember" data-pillar="remember" aria-labelledby="remember-title">
         <div class="section-heading pillar-text"><p class="eyebrow"><span class="chapter">05 /</span> Remember</p><h2 id="remember-title">Keep the facts<br><em>when context fills.</em></h2><p>Recall exact tool output. Summaries keep file hashes, recent numerical results and your verbatim request. Approved lessons survive sessions.</p><p class="actions pillar-links"><a class="text-link" href="/tutorials/keep-long-coding-tasks-on-track.html">Keep context</a></p></div>
         <!-- proof:remember -->
-        <figure class="pillar-shot"><a href="/assets/guides/tui-context.png" aria-label="Open the full-size screenshot"><img src="/assets/guides/tui-context.webp" sizes="(max-width: 1023px) calc(100vw - 4rem), (max-width: 1344px) calc(58vw - 4rem), 720px" width="2268" height="784" loading="lazy" decoding="async" alt="The /context panel shows the window and what fills it."></a><figcaption><code>/context</code> shows the window and what fills it.</figcaption></figure>
+        <figure class="artifact">
+          <div class="artifact-bar"><span class="artifact-title">/context · calibration-lab</span><span>PanCode 0.9.8 · claude-haiku-5.5</span></div>
+          <div class="artifact-body"><a href="/assets/guides/tui-context-home.png" aria-label="Open the full-size /context screenshot"><img src="/assets/guides/tui-context-home.webp" sizes="(max-width: 1023px) calc(100vw - 3rem), (max-width: 1344px) calc(56vw - 3rem), 680px" width="1152" height="824" loading="lazy" decoding="async" alt="PanCode 0.9.8 terminal /context panel after one turn on claude-haiku-5.5: the context meter and single-column breakdown of system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, autocompact reserve and next-request headroom."></a></div>
+          <figcaption>Recorded capture · PanCode 0.9.8 · claude-haiku-5.5 via GitHub Copilot (<code>home-remember</code>). <code>/context</code> shows the window breakdown, autocompact reserve and headroom.</figcaption>
+        </figure>
         <!-- /proof:remember -->
       </section>
   </div>

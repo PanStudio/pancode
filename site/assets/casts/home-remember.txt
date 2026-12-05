@@ -1,0 +1,35 @@
+Compact /context panel in PanCode
+Recorded with PanCode 0.9.8. Each section is the terminal screen at that moment.
+
+== tui-context-home
+
+    freezing and boiling points, absolute zero, round
+    trips, and invalid inputs.
+
+  I listed tracked files with git ls-files and read the
+  four files, so the descriptions come from their
+  contents. I did not run the tests, and I changed
+  nothing.
+
+✓ Done · 7.1s · 3 calls · new in 8 · out 719 · … · 08:38
+
+ ✓ ready
+━ Context window ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▒▒▒▒▒▒▒▒
+  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
+  27.6k / 936k tokens · 2.9%
+  ▰ System prompt                           8.3k    0.9%
+  ▰ Tool definitions                        6.5k    0.7%
+  ▰ Agent fleet                             1.0k    0.1%
+  ▰ Project context                          238    0.0%
+  ▰ Messages                                9.5k    1.0%
+  ▰ Tool results                            1.8k    0.2%
+  ▰ Assistant output                         324    0.0%
+  ▱ Free space                              372k   39.8%
+  ▒ Autocompact reserve                     536k   57.3%
+  autocompact at 43% (auto)
+  cleanup ceiling 400k tokens · 16 active tools
+  Next request ───────────────────────────────── normal
+  input 27.6k · output reserve 32.8k · window left 876k
+━━━━━━━━━━━━━━ [/context refresh] re-index · [Esc] close ━
+ ▐∀▌ calibration-lab · main     ctx 3% │ claude-haiku-5.5
