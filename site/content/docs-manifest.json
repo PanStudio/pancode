@@ -36,7 +36,7 @@
     {
       "path": "guide/commands-and-modes.md",
       "source": "docs/guide/commands-and-modes.md",
-      "sha256": "9614214b4207eab9d6fe31f56a4a2aa0338370ffc1649a959d384f4f7832b1f9",
+      "sha256": "04ac6ec0bba055f9a3ff71c4732386ceb698f029d27ed9688b286855d6d45c65",
       "sourceSha256": "c97b44989902d25f16cf841121f1314a1711349372fecf9ac8bfc9f8f83a9d0e"
     },
     {
@@ -48,7 +48,7 @@
     {
       "path": "guide/sandbox-and-safety.md",
       "source": "docs/guide/sandbox-and-safety.md",
-      "sha256": "e488927ef2f8b035cdf9e050ac36e258f0bdf5afb1c4f03cd0845a817473e540",
+      "sha256": "bfc6b8152f4ef5590e1aaba69e0df2b7c0c472d59abbb56b66197c0f3328bb1b",
       "sourceSha256": "44a45a91abc555e8d02aeb3ee202bff3d0f6db1d29b1af14ae7d15550510d84d"
     },
     {
@@ -66,7 +66,7 @@
     {
       "path": "guide/panes-and-files.md",
       "source": "docs/guide/panes-and-files.md",
-      "sha256": "b7544c4195ff2c88cc91f24b64bb66e5b936479c5b7217688508160ab767429a",
+      "sha256": "ac70321b18e51a208e345356182ff438c07163b5b513cc030f395e865c95d08c",
       "sourceSha256": "059a297b2ab7b7f16276869606bb1a6df60c0887cfa0dd2bb347113843886ca7"
     },
     {
@@ -150,7 +150,7 @@
     {
       "path": "guide/exit-codes-and-output.md",
       "source": "docs/guide/exit-codes-and-output.md",
-      "sha256": "58cf89f5fb1c7deec52bab75824d036f1806a8475f1b45529e5c30f09a56a3e0",
+      "sha256": "dccd8678ebd5debbdfb13b79d0a22f76c049ae205f8a7ad70938c53247e39be2",
       "sourceSha256": "7d17e74465b00370db663124659fcac0f5538606f43d587de6278c95decbfc9a"
     },
     {

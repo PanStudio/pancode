@@ -38,7 +38,7 @@ Add `--output-format json` for one machine-readable result, or `--output-format 
 | `/rewind` | Preview and restore this session's file snapshots |
 | `/rename [name]` | Name the session so `/resume` can find it |
 | `/fork [name]` | Fork from an assistant turn into a new session, optionally named |
-| `/loop <interval> <task>` | Repeat a task on an interval as a bounded job; bare `/loop` lists jobs and `/loop stop` ends one |
+| `/loop <interval> <task>` | Repeat a task on an interval as a bounded job; bare `/loop` lists jobs and `/loop cancel` ends one, or the only one running |
 | `/reload` | Reload settings, PanHub packs, and extension runtimes |
 | `/restart` | Save the session and restart into it |
 | `/resume` | Previous conversations; `/resume <id>` reopens one directly |
