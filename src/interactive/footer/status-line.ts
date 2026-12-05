@@ -33,7 +33,6 @@ import type { HarnessLearnedFacts, HarnessRouteReadinessData } from "../harness-
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
 import { routeWeeklyQuota } from "../quota-view.js";
 import type { AgentStatus } from "../status/index.js";
-import { spinnerFrame } from "../status/index.js";
 import {
 	brandMark,
 	GLYPH,
@@ -44,6 +43,7 @@ import {
 	pancodeTheme,
 } from "../theme/index.js";
 import { fitPathLabel } from "../theme/labels.js";
+import { activityMark } from "../theme/segments.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { type ContextOccupancyFacts, contextRailUnit, thinkingRailUnit } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
@@ -243,7 +243,7 @@ export function renderPhaseSegment(
 		return `${theme.fg("success", GLYPH.ok)} ${theme.fg("success", "ready")}`;
 	}
 
-	const spin = theme.fg("harnessAction", spinnerFrame(state.tick, true));
+	const spin = activityMark(theme, state.tick);
 	const start =
 		(status.phase === "tool_running" ? status.toolStartedAt : undefined) ?? status.phaseSince ?? status.since;
 	const clock = formatWaitClock(start > 0 ? Math.max(0, now - start) : 0);
@@ -403,7 +403,7 @@ function renderStatusBar(
 	state: FooterDashboardRenderState,
 	width: number,
 	policy: TierPolicy,
-	options: { includePhase: boolean; compactKeysDoor: boolean; inlineFeedback?: Notification | undefined },
+	options: { compactKeysDoor: boolean; inlineFeedback?: Notification | undefined },
 ): string {
 	const theme = onRaisedTheme(baseTheme);
 	const innerWidth = width >= 4 ? width - 2 : width;
@@ -516,17 +516,13 @@ function renderStatusBar(
 		autonomy: "full" | "short" | "none";
 		cwdIndex: number; // -1 = omitted
 		branch: boolean;
-		phaseRoom: number;
 	}): string => {
 		const auto = renderAutonomySegment(theme, state, width, cfg.autonomy !== "full");
 		const autoText = auto.text && (cfg.autonomy !== "none" || auto.required) ? auto.text : "";
 		const chosenCwd = cfg.cwdIndex >= 0 ? cwdList[Math.min(cfg.cwdIndex, cwdList.length - 1)] : undefined;
 		const cwdText = chosenCwd ? theme.fg("workspacePath", chosenCwd) : "";
 		const branchText = cfg.branch ? branch : "";
-		const identity = formatIdentity(mark, autoText, cwdText, branchText, sep);
-		if (!options.includePhase || cfg.phaseRoom <= 0) return identity;
-		const phase = renderPhaseSegment(theme, state, width, cfg.phaseRoom);
-		return phase.length > 0 ? `${identity}${railSep}${phase}` : identity;
+		return formatIdentity(mark, autoText, cwdText, branchText, sep);
 	};
 
 	const includeConnection = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;
@@ -539,15 +535,11 @@ function renderStatusBar(
 		think: "marks" | "word" | "none";
 		ctx: "bar" | "bare" | "percent" | "none";
 		modelMax: number;
-		phaseMin: number;
 		feedbackMax?: number;
 	};
 	const firstCwd = dropCwdFirst ? -1 : 0;
 	const elidedCwd = dropCwdFirst ? -1 : Math.min(1, Math.max(0, cwdList.length - 1));
 	const lastCwd = dropCwdFirst ? -1 : Math.max(0, cwdList.length - 1);
-	const idlePhaseNatural =
-		options.includePhase && !busy ? visibleWidth(renderPhaseSegment(theme, state, width, innerWidth)) : 0;
-	const minPhase = options.includePhase ? (busy ? 18 : Math.max(6, Math.min(20, idlePhaseNatural))) : 0;
 	const markOnlyModelMax = Math.max(MODEL_ID_MIN_CELLS, innerWidth - visibleWidth(mark) - 2 - visibleWidth(doorSuffix));
 	const inlineText = feedbackText ?? compactWorkspace;
 	const fbFull = inlineText ? Math.min(40, visibleWidth(inlineText)) : 0;
@@ -571,7 +563,6 @@ function renderStatusBar(
 			think: stepThink("marks"),
 			ctx: stepCtx("bar"),
 			modelMax: 60,
-			phaseMin: minPhase,
 			feedbackMax: fbFull,
 		},
 		{
@@ -582,7 +573,6 @@ function renderStatusBar(
 			think: stepThink("marks"),
 			ctx: stepCtx("bar"),
 			modelMax: 50,
-			phaseMin: minPhase,
 			feedbackMax: fbFull,
 		},
 		{
@@ -593,7 +583,6 @@ function renderStatusBar(
 			think: stepThink("marks"),
 			ctx: stepCtx("bar"),
 			modelMax: 40,
-			phaseMin: minPhase,
 			feedbackMax: fbFull,
 		},
 		{
@@ -604,7 +593,6 @@ function renderStatusBar(
 			think: stepThink("marks"),
 			ctx: stepCtx("bar"),
 			modelMax: 40,
-			phaseMin: minPhase,
 			feedbackMax: fbFull,
 		},
 		{
@@ -615,7 +603,6 @@ function renderStatusBar(
 			think: stepThink("marks"),
 			ctx: stepCtx("bar"),
 			modelMax: 32,
-			phaseMin: minPhase,
 			feedbackMax: fbFull,
 		},
 		{
@@ -626,7 +613,6 @@ function renderStatusBar(
 			think: stepThink("marks"),
 			ctx: stepCtx("bar"),
 			modelMax: 28,
-			phaseMin: minPhase,
 			feedbackMax: fbShort,
 		},
 		{
@@ -637,7 +623,6 @@ function renderStatusBar(
 			think: stepThink("word"),
 			ctx: stepCtx("bar"),
 			modelMax: 24,
-			phaseMin: minPhase,
 			feedbackMax: fbShort,
 		},
 		{
@@ -648,7 +633,6 @@ function renderStatusBar(
 			think: "none",
 			ctx: stepCtx("bar"),
 			modelMax: 24,
-			phaseMin: minPhase,
 			feedbackMax: fbShort,
 		},
 		{
@@ -659,7 +643,6 @@ function renderStatusBar(
 			think: "none",
 			ctx: stepCtx("bare"),
 			modelMax: 20,
-			phaseMin: minPhase,
 			feedbackMax: fbShort,
 		},
 		{
@@ -670,7 +653,6 @@ function renderStatusBar(
 			think: "none",
 			ctx: stepCtx("bare"),
 			modelMax: 18,
-			phaseMin: minPhase,
 			feedbackMax: 0,
 		},
 		{
@@ -681,7 +663,6 @@ function renderStatusBar(
 			think: "none",
 			ctx: stepCtx("bare"),
 			modelMax: 16,
-			phaseMin: options.includePhase ? 10 : 0,
 			feedbackMax: 0,
 		},
 		{
@@ -692,7 +673,6 @@ function renderStatusBar(
 			think: "none",
 			ctx: stepCtx("percent"),
 			modelMax: 16,
-			phaseMin: options.includePhase ? 10 : 0,
 			feedbackMax: 0,
 		},
 		{
@@ -703,7 +683,6 @@ function renderStatusBar(
 			think: "none",
 			ctx: "none",
 			modelMax: markOnlyModelMax,
-			phaseMin: 0,
 			feedbackMax: 0,
 		},
 	];
@@ -713,29 +692,9 @@ function renderStatusBar(
 	for (const plan of plans) {
 		const right = buildRight(plan);
 		const rightWidth = visibleWidth(right);
-		const leftWithoutPhase = buildLeft({
-			autonomy: plan.autonomy,
-			cwdIndex: plan.cwdIndex,
-			branch: plan.branch,
-			phaseRoom: 0,
-		});
-		const remaining = innerWidth - rightWidth - 2 - visibleWidth(leftWithoutPhase);
-		if (options.includePhase && plan.phaseMin > 0) {
-			const phaseAvail = remaining - 3; // ` │ `
-			if (phaseAvail < plan.phaseMin) continue;
-			const left = buildLeft({
-				autonomy: plan.autonomy,
-				cwdIndex: plan.cwdIndex,
-				branch: plan.branch,
-				phaseRoom: phaseAvail,
-			});
-			if (visibleWidth(left) + 2 + rightWidth <= innerWidth) {
-				chosenLeft = left;
-				chosenRight = right;
-				break;
-			}
-		} else if (visibleWidth(leftWithoutPhase) + 2 + rightWidth <= innerWidth) {
-			chosenLeft = leftWithoutPhase;
+		const left = buildLeft(plan);
+		if (visibleWidth(left) + 2 + rightWidth <= innerWidth) {
+			chosenLeft = left;
 			chosenRight = right;
 			break;
 		}
@@ -1222,6 +1181,7 @@ interface StatusLineMemo {
 }
 
 export interface StatusLineParts {
+	readonly activityRows: string[];
 	readonly alertRows: string[];
 	readonly bodyRows: string[];
 }
@@ -1316,20 +1276,17 @@ export function renderStatusLineParts(
 	const bodyRows: string[] = [];
 	const innerWidth = w >= 4 ? w - 2 : w;
 	const pad = w >= 4 ? " " : "";
+	const compactBusy = !policy.hintRow && busy && !reduced && !deckOpen && alertRows.length === 0;
+	const phase =
+		state.approvalDocked && state.status.phase === "tool_blocked"
+			? ""
+			: compactBusy
+				? renderCompactBusyRow(theme, state, w)
+				: renderPhaseSegment(theme, state, w, innerWidth);
+	const activityRow = compactBusy ? phase : phase ? `${pad}${fitRoom(phase, innerWidth)}` : "";
 	let cachedRow2: string | null = null;
 	if (deckOpen) {
 		bodyRows.push(renderSlimAnchorBar(theme, state, w, policy, feedback));
-	} else if (!policy.hintRow && busy && !reduced && alertRows.length === 0) {
-		// Compact busy cap: Row 1 carries live phase/Esc/workers/loop, Row 2 carries identity/context/level/model (<= 2 rows).
-		// Setting-change feedback renders inline in Row 2 so compact never exceeds 2 rows.
-		bodyRows.push(renderCompactBusyRow(theme, state, w));
-		bodyRows.push(
-			renderStatusBar(theme, state, w, policy, {
-				includePhase: false,
-				compactKeysDoor: false,
-				inlineFeedback: feedback,
-			}),
-		);
 	} else {
 		const compactDoor =
 			!policy.hintRow && !busy && !reduced && state.compactKeysDoor === true && state.learned?.hydrated === true;
@@ -1337,7 +1294,6 @@ export function renderStatusLineParts(
 			!showRow2 && !(!policy.hintRow && !busy && !reduced && alertRows.length === 0) ? feedback : undefined;
 		bodyRows.push(
 			renderStatusBar(theme, state, w, policy, {
-				includePhase: state.status.phase !== "tool_blocked" || state.approvalDocked !== true,
 				compactKeysDoor: compactDoor,
 				inlineFeedback,
 			}),
@@ -1354,7 +1310,8 @@ export function renderStatusLineParts(
 		}
 	}
 
-	const parts: StatusLineParts = { alertRows, bodyRows };
+	const activityRows = activityRow ? [activityRow] : [];
+	const parts: StatusLineParts = { activityRows, alertRows, bodyRows };
 	if (memoKey !== null && baseKey !== null) {
 		lastMemo = { key: memoKey, baseKey, alertRows, feedback, row2: cachedRow2, parts };
 	}

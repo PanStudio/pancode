@@ -80,6 +80,7 @@ export function createPresentationLayout(
 			chat: chatPanel,
 			...(deps.workspaceSurfaces ? { workspace: deps.workspaceSurfaces.board } : {}),
 			pending,
+			activity: scope.footer.activity,
 			editor,
 			footer: scope.footer.view,
 		},
