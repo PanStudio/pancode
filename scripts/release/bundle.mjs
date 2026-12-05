@@ -192,13 +192,13 @@ while [ -L "$self" ]; do
 done
 parent="\${self%/*}"
 dir="$(CDPATH= cd -P -- "\${parent:-/}" && pwd -P)"
-exec "$dir/bin/node" "$dir/lib/node_modules/pancode/dist/cli/index.js" "$@"
+exec "$dir/bin/node" "$dir/lib/node_modules/pancode/bin/pancode.cjs" "$@"
 `;
 
 const WINDOWS_LAUNCHER =
 	"@echo off\r\n" +
 	"setlocal DisableDelayedExpansion\r\n" +
-	'"%~dp0node.exe" "%~dp0lib\\node_modules\\pancode\\dist\\cli\\index.js" %*\r\n' +
+	'"%~dp0node.exe" "%~dp0lib\\node_modules\\pancode\\bin\\pancode.cjs" %*\r\n' +
 	"exit /b\r\n";
 
 /** Writes the self-locating bundle-root launcher so the unpacked archive is runnable directly. */
