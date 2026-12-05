@@ -373,7 +373,7 @@ edits. Build a source checkout before packing it. Installation changes the
 connection identity, so record preflight again afterwards; `fleet hosts setup`
 does both. After saving the new entry, installation removes earlier install
 directories that are a week old and not among the newest three, because every
-rebuild of a `-dev` client installs a new one.
+rebuild of a source checkout installs a new one.
 
 The optional SDK components are installed separately. A run placed on a host
 that lacks the SDK its runtime needs fails once, without a retry, and names the
@@ -398,9 +398,9 @@ pancode fleet hosts add custom --host custom-host \
   --version-command '/home/me/.local/bin/pancode --version'
 ```
 
-The probe must report exactly the client's PanCode version. A `-dev` version
-names a moving tree, so the host must also run the same build: the same clean
-commit, or the same `dist/build.json` id for a build from a dirty tree. The
+The probe must report exactly the client's PanCode version and run the same
+build, because a checkout builds new code under an existing version: the same
+`dist/build.json` id, or the same clean commit when both sides report one. The
 host reports its id through `pancode version --build`. A host too old to
 report one is compared by the commit in its version label. Project compilers,
 dependencies and datasets remain the operator's responsibility.
@@ -562,7 +562,7 @@ A failed recorded test revokes prior eligibility.
 `FLEET_PREFLIGHT_MAX_AGE_MS` is one day: connection and resource observations
 need periodic rechecking. Records bind the complete connection configuration
 (host, user, port, identity file, worker entry and version probe), the project
-root and client version, and for a `-dev` client the client build. Any
+root, the client version and the client build. Any
 connection change, different project, upgrade, rebuild or expired record
 requires a new passing recorded check.
 

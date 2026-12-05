@@ -15,7 +15,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isDevVersion, readBuildProvenance } from "../../core/build-info.js";
+import { readBuildProvenance } from "../../core/build-info.js";
 import { sha256Hex } from "../../core/hash.js";
 import { machineFingerprintFromRaw, observeMachineFingerprintSync } from "../../core/machine-id.js";
 import { readPancodeVersion } from "../../core/package-root.js";
@@ -65,7 +65,7 @@ export interface FleetPreflightConnection {
 }
 
 /**
- * Which build of PanCode a machine runs. Two builds of one `-dev` version share a
+ * Which build of PanCode a machine runs. Two builds of one version share a
  * version string, so the package version alone cannot prove a host runs the
  * code this client would send it.
  */
@@ -103,7 +103,7 @@ export interface FleetPreflightRecord {
 	/** Local pancode version at check time; a different local version invalidates the record. */
 	localVersion: string;
 	remoteVersion: string | null;
-	/** Local build at check time; a rebuild of a `-dev` version invalidates the record. */
+	/** Local build at check time; a rebuild invalidates the record. */
 	localBuild?: FleetBuildIdentity;
 	remoteBuild?: FleetBuildIdentity | null;
 	/**
@@ -237,7 +237,6 @@ export function fleetPreflightVerdict(
 			`host '${host.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${readPancodeVersion()}); run 'pancode fleet hosts setup ${host.id} --yes'`,
 		);
 	if (
-		isDevVersion(record.localVersion) &&
 		record.localBuild !== undefined &&
 		sameFleetBuild(record.localBuild, localFleetBuild()) === false
 	)
@@ -628,9 +627,10 @@ export async function runFleetHostPreflight(
 	if (notes.length > 0) record.note = notes.join("; ");
 	const packageMatch = checks.versionMatch;
 	if (specMismatch !== null) checks.versionMatch = false;
-	// A `-dev` version names a moving tree, so the host must run this exact build.
+	// A checkout builds its next release under the last release's version, so the version alone cannot tell two
+	// builds apart; the host must run this exact build. A release's npm package and bundles share one build id.
 	let buildMismatch: string | null = null;
-	if (packageMatch && isDevVersion(localVersion) && record.remoteBuild && record.localBuild) {
+	if (packageMatch && record.remoteBuild && record.localBuild) {
 		if (sameFleetBuild(record.localBuild, record.remoteBuild) === false) {
 			// One commit built twice from a dirty tree differs only by build id.
 			const sameCommit = record.localBuild.commit !== null && record.localBuild.commit === record.remoteBuild.commit;
