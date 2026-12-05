@@ -199,7 +199,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			...current,
 			status,
 			updatedAt: now(),
-			...(patch?.handedSessionId ? { handedSessionId: patch.handedSessionId } : {}),
+			...(patch?.handedSessionId !== undefined ? { handedSessionId: patch.handedSessionId } : {}),
 			...(patch?.boardTaskId !== undefined ? { boardTaskId: patch.boardTaskId } : {}),
 		};
 		file.tasks[index] = updated;

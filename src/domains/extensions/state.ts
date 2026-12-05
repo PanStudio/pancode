@@ -413,7 +413,7 @@ function mutateInstalledState(
 	apply: (
 		target: InstalledExtension,
 		state: ExtensionState,
-		filePath: string,
+		diagnosticPath: () => string,
 	) => { ok: false; error: ExtensionDiagnostic } | { ok: true; afterWrite?: () => void },
 ): ExtensionMutationResult {
 	const cwd = options.cwd ?? process.cwd();
@@ -421,7 +421,7 @@ function mutateInstalledState(
 	if (!target) return notInstalled(id, options, cwd);
 	const redirected = managedBaseError(target.scope, cwd);
 	if (redirected) return { diagnostics: [{ type: "error", message: redirected }] };
-	const filePath = statePath(target.scope, cwd);
+	const diagnosticPath = (): string => statePath(target.scope, cwd);
 	const stateResult = readState(target.scope, cwd);
 	if (stateResult.status !== "valid") {
 		return {
@@ -430,18 +430,20 @@ function mutateInstalledState(
 					type: "error",
 					message:
 						stateResult.status === "corrupt" ? `extension install state is corrupt: ${stateResult.message}` : absentMessage,
-					path: filePath,
+					path: diagnosticPath(),
 				},
 			],
 		};
 	}
-	const step = apply(target, stateResult.state, filePath);
+	const step = apply(target, stateResult.state, diagnosticPath);
 	if (!step.ok) return { diagnostics: [step.error] };
 	try {
 		writeState(target.scope, cwd, stateResult.state, stateResult.bytes, stateResult.invalid);
 	} catch (error) {
 		return {
-			diagnostics: [{ type: "error", message: error instanceof Error ? error.message : String(error), path: filePath }],
+			diagnostics: [
+				{ type: "error", message: error instanceof Error ? error.message : String(error), path: diagnosticPath() },
+			],
 		};
 	}
 	const extension = findInstalled(id, cwd, target.scope) ?? undefined;
@@ -484,9 +486,9 @@ export function assignExtensionModel(
 	options: ExtensionListOptions = {},
 ): ExtensionMutationResult {
 	const missingRecord = `extension ${id} has no install record`;
-	return mutateInstalledState(id, options, missingRecord, (target, state, filePath) => {
+	return mutateInstalledState(id, options, missingRecord, (target, state, diagnosticPath) => {
 		const record = state.installed[id];
-		if (!record) return { ok: false, error: { type: "error", message: missingRecord, path: filePath } };
+		if (!record) return { ok: false, error: { type: "error", message: missingRecord, path: diagnosticPath() } };
 		if (assignment !== null && !target.runtimeV2?.services?.model) {
 			return { ok: false, error: { type: "error", message: `extension ${id} declares no runtime.services.model` } };
 		}

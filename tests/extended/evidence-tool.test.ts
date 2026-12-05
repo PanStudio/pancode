@@ -140,9 +140,16 @@ describe("evidence tool", () => {
 		ok(inspected.assessedAt !== null);
 		deepStrictEqual(inspected.verdicts, []);
 		const { trustSummary, evidence: record, ...detail } = await evidenceInspectRecord("fixture", () => 0);
-		strictEqual(detail.assessed, true);
-		strictEqual(detail.integrity, "verified");
-		deepStrictEqual(Object.keys(detail.axes), [...TRUST_STATUS_AXES]);
+		deepStrictEqual(detail, {
+			version: 1,
+			generatedAt: "1970-01-01T00:00:00.000Z",
+			runId: "fixture",
+			assessed: true,
+			integrity: "verified",
+			verdict: "compromised",
+			axes: Object.fromEntries(TRUST_STATUS_AXES.map((axis) => [axis, run.trust[axis].state])),
+			quality: { verdict: "unmeasured", failedValidationCount: 0 },
+		});
 		ok(inspected.findings.some((finding) => finding.tag === "proxy-validation"));
 		// bt-20 P-A: `evidence inspect --json` keeps the snapshot fields and adds the record the text form prints.
 		deepStrictEqual(JSON.parse(JSON.stringify(record)), inspected);

@@ -152,7 +152,8 @@ export function createAgentsBundle(
 		listSpecs() {
 			const config = _context.getContract("config");
 			const delegationAgents = config?.get()?.integrations.externalAgents?.entries ?? [];
-			return [...specs, ...delegationAgents.map(externalDelegationSpec)];
+			const delegationSpecs = delegationAgents.map(externalDelegationSpec);
+			return [...specs, ...delegationSpecs];
 		},
 		getSpec(id: string): AgentSpec | null {
 			const found = specs.find((r) => r.id === id);

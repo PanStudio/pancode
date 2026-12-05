@@ -344,6 +344,14 @@ describe("ledger tool", () => {
 
 		for (const cli of ["codex-cli", "claude-code", "opencode-cli", "pi-cli"]) {
 			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), SUBPROCESS_WORKER_CAPABILITIES);
+			deepStrictEqual(workerRuntimeCapabilities({ id: cli, kind: "subprocess" }), {
+				hostFacts: true,
+				readBoard: false,
+				propose: false,
+				peerData: false,
+				directive: false,
+				abort: true,
+			});
 		}
 
 		deepStrictEqual(acpDelegationCapabilities({ id: "antigravity", command: "agy", args: ["acp"] }), {

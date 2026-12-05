@@ -93,9 +93,9 @@ export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOption
 // Parallel dispatches share one decision, including a declined or failed attempt.
 const attempts = new Map<string, Promise<void>>();
 
-export async function ensureClaudeAgentSdk(options: ClaudeSdkInstallOptions = {}): Promise<void> {
+export function ensureClaudeAgentSdk(options: ClaudeSdkInstallOptions = {}): Promise<void> {
 	return ensureNpmComponent({
-		target: claudeSdkComponentDir(),
+		target: claudeSdkComponentDir,
 		resolveEntry: resolveClaudeAgentSdkEntry,
 		// Neither a prepared prefix nor the operator's components are this process's to install into.
 		blocked: () => Boolean(preparedPrefix()),

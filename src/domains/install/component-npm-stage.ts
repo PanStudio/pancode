@@ -35,7 +35,7 @@ export function resolveNpmComponentEntry(componentId: string, version: string, p
 }
 
 interface EnsureNpmComponentInput {
-	target: string;
+	target: () => string;
 	resolveEntry: () => string | null;
 	blocked?: () => boolean;
 	confirmPrompt: string;
@@ -51,13 +51,14 @@ export async function ensureNpmComponent(input: EnsureNpmComponentInput): Promis
 	if (input.resolveEntry()) return;
 	const confirm = input.options.confirm;
 	if (!confirm || input.blocked?.() || usesOperatorComponents()) throw input.unavailableError();
-	let attempt = input.attempts.get(input.target);
+	const target = input.target();
+	let attempt = input.attempts.get(target);
 	if (!attempt) {
 		attempt = (async () => {
 			if (!(await confirm(input.confirmPrompt))) throw input.unavailableError();
 			await input.install(input.options);
 		})();
-		input.attempts.set(input.target, attempt);
+		input.attempts.set(target, attempt);
 	}
 	await attempt;
 	input.options.signal?.throwIfAborted();

@@ -74,9 +74,9 @@ export async function installCopilotSdk(options: Pick<CopilotSdkInstallOptions, 
 // Parallel callers share one decision, a declined or failed attempt included, so the offer is asked once.
 const attempts = new Map<string, Promise<void>>();
 
-export async function ensureCopilotSdk(options: CopilotSdkInstallOptions = {}): Promise<void> {
+export function ensureCopilotSdk(options: CopilotSdkInstallOptions = {}): Promise<void> {
 	return ensureNpmComponent({
-		target: copilotSdkComponentDir(),
+		target: copilotSdkComponentDir,
 		resolveEntry: resolveCopilotSdkEntry,
 		confirmPrompt: `The copilot-sdk runtime needs the official GitHub Copilot SDK (${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION}, about 180 MB with its runtime) as a separate component. Install it now?`,
 		unavailableError: () => new CopilotSdkUnavailableError(),

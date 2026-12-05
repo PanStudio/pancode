@@ -35,9 +35,11 @@ export function mapQuestionText(question: Question, map: (text: string) => strin
 		};
 	}
 	if (question.type === "choice") {
-		const criteria: Record<string, string> = {};
-		for (const [key, text] of Object.entries(question.criteria)) criteria[key] = map(text);
-		return { type: "choice", instructions, criteria };
+		return {
+			type: "choice",
+			instructions,
+			criteria: Object.fromEntries(Object.entries(question.criteria).map(([key, text]) => [key, map(text)])),
+		};
 	}
 	return { type: "score", instructions, criteria: question.criteria.map(map) };
 }

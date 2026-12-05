@@ -296,9 +296,9 @@ it("fails the check without a repair when a changed test's known runner needs pr
 	strictEqual(outcome.unrepairable, true);
 	// The sealed report validates with the check's execution state.
 	strictEqual(validateCodeReport({ kind: "code-report" }, outcome.output).conformance, "pass");
-	const sealedChecks = (JSON.parse(outcome.output) as { checks: Array<{ ran?: boolean }> }).checks;
-	strictEqual(sealedChecks[1]?.ran, false);
-	strictEqual(sealedChecks[0]?.ran, true);
+	const sealed = JSON.parse(outcome.output);
+	strictEqual(sealed.checks[1]?.ran, false);
+	strictEqual(sealed.checks[0]?.ran, true);
 });
 
 it("commits neither a file that only stopped being ignored nor a rewrite behind a staged deletion", async () => {
