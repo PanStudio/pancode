@@ -64,6 +64,7 @@ and the source disagree, the source in `src/` is authoritative.
 6. **Use a second model.** Add another connection with `/config` → **Add a connection**, switch chat with
    `/model`, or send workers elsewhere: see
    [Configure a different model for workers](guide/configuration-and-connections.md#configure-a-different-model-for-workers).
+   A [preset](guide/configuration-and-connections.md#presets) switches every route at once with `/preset <name>`.
 7. **Add your field's tools.** `pancode hub search <topic>` finds packs
    such as `plugin:hpc`. See [Science packs](guide/panhub.md#science-packs).
 
@@ -77,7 +78,7 @@ in your browser.
 
 | Topic | Guide |
 | --- | --- |
-| Connecting a model: connections, providers, auth, the settings center and inventory, live routing versus saved defaults, model profiles, and local runtime settings | [Configuration and Connections](guide/configuration-and-connections.md) |
+| Connecting a model: connections, providers, auth, the settings center and inventory, live routing versus saved defaults, presets, model profiles, and local runtime settings | [Configuration and Connections](guide/configuration-and-connections.md) |
 | Settings keys with defaults, project files, local stdio MCP trust, and CLI flag and tool argument contracts | [Configuration Reference](guide/configuration-reference.md) |
 | Runtime discovery, model capabilities, local overlays, and field notes | [Model Catalog](architecture/model-catalog.md) |
 | Argonne ALCF Sophia and Metis connections over Globus OAuth | [ALCF Provider](architecture/alcf-provider.md) |

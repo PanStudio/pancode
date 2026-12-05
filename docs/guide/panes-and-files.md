@@ -47,7 +47,7 @@ Inside its pane host, PanCode can open panes beside the session pane. On
 
 PanCode acts only on panes it created, which carry a `pancode_owner` metadata token. A pane you opened yourself in herdr is never closed, zoomed, or retargeted. The hosting pane is the one exception: PanCode reports status on it, returns keyboard focus to it, and leaves zoom on its tab.
 
-When an `@file` mention expands to an image and the routed model cannot accept images, PanCode refuses to submit the turn and prints `IMAGE_INPUT_UNSUPPORTED` with the route and up to five known vision-capable `connection/model` choices to pick in `/model`. When the fleet profile named `vision` (`fleet.profiles.vision`) is configured, that sidecar describes the image instead and the turn proceeds.
+When an `@file` mention expands to an image and the routed model cannot accept images, PanCode refuses to submit the turn and prints `IMAGE_INPUT_UNSUPPORTED` with the route and up to five known vision-capable `connection/model` choices to pick in `/model`. When the active preset sets its `vision` slot, that sidecar describes the image instead and the turn proceeds.
 
 In a session where no pane host answered, `/files` still works: the file view takes over the terminal
 for one pick and returns to the session with the selection in the composer.
