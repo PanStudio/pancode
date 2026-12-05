@@ -83,7 +83,10 @@ const SERVER_START_POLL_MS = 15;
 /** The agent name PanCode reports for its own pane (src/domains/panes/contract.ts). */
 const PANCODE_AGENT = "pancode";
 const WORKSPACE_TOKEN = "pancode_workspace";
-/** `<pid>:<birth token>` of the launcher whose terminal shows this PanCode. */
+/**
+ * `<pid>:<birth token>[:ssh|:local]` of the launcher whose terminal shows this PanCode. The suffix names the signal
+ * that detaches it: SIGHUP for `ssh`, SIGUSR2 for `local`. No suffix is a launcher no signal detaches.
+ */
 const LAUNCHER_TOKEN = "pancode_launcher";
 const WORKSPACE_METADATA_SOURCE = "pancode:workspace";
 const WORKSPACE_NONCE = /^[0-9a-f-]{36}$/u;
@@ -92,7 +95,7 @@ const EXIT_POLL_MS = 200;
 const WORKSPACE_CHECK_EVERY = 5;
 /** Grace for a hosted PanCode to stop its running command and exit before the host tears down its pane. */
 const HOSTED_PANCODE_STOP_TIMEOUT_MS = 6_000;
-/** How long a relaunch waits for a previous SSH launcher to detach after SIGHUP before refusing. */
+/** How long an SSH relaunch waits for the launcher holding the session to detach after its signal before refusing. */
 const LAUNCHER_DETACH_TIMEOUT_MS = 2_000;
 const PROCESS_POLL_MS = 50;
 
@@ -101,7 +104,7 @@ export interface WorkspaceLaunchOptions {
 	herdrPath: string;
 	/** That binary's version when it could be read; a running server must match it to be reused. */
 	herdrVersion: string | null;
-	/** True when this launcher is attached over SSH, so a frozen SSH holder is detached for rejoin instead of spawning a second host. */
+	/** True when this launcher is attached over SSH, so the terminal holding the session is detached for rejoin instead of spawning a second host. */
 	ssh?: boolean;
 	/** PanCode's output style, which decides the host's pane chrome. */
 	outputStyle: OutputStyle;
@@ -127,7 +130,15 @@ type WorkspaceLaunchResult =
 	 * is the summary the PanCode in the pane printed on a clean quit, for the
 	 * caller to print in the operator's terminal now that the pane is gone.
 	 */
-	| { status: "closed"; exitCode: number; workspaceLeftRunning: boolean; exitSummary: string | null; failure?: string }
+	| {
+			status: "closed";
+			exitCode: number;
+			workspaceLeftRunning: boolean;
+			exitSummary: string | null;
+			failure?: string;
+			/** An SSH launch took the session over and detached this local terminal; the session keeps running. */
+			takenOver?: true;
+	  }
 	/** Nothing was handed over; boot PanCode in this terminal instead. */
 	| { status: "fallback"; reason: string }
 	/** Another live launcher still holds this folder's session and could not be detached; do not start a second host. */
@@ -468,7 +479,8 @@ function cleanupHostFiles(host: Host): void {
 interface LauncherHolder {
 	pid: number;
 	birthToken: string | null;
-	ssh: boolean;
+	/** What detaches this launcher's client and leaves the session running, or null when nothing does. */
+	detachSignal: "SIGHUP" | "SIGUSR2" | null;
 }
 
 type Opened =
@@ -482,7 +494,7 @@ type Opened =
 	  }
 	/** `heldBy` is set only when another live terminal shows this host's PanCode, so the next slot may be tried. */
 	| { refused: string; heldBy?: number }
-	/** A previous SSH launcher holds this pane; caller detaches it outside the lock and retries once. */
+	/** A detachable launcher holds this pane and this launch is over SSH; caller detaches it outside the lock and retries once. */
 	| { detachHolder: LauncherHolder };
 
 /** Pane ids restart with the server; the nonce identifies the workspace this launcher actually opened. */
@@ -502,19 +514,27 @@ async function stillOwnsWorkspace(
  * or the pane never recorded one.
  */
 function heldByLauncher(pane: MuxPane): LauncherHolder | null {
-	const match = /^(\d+):([^:]*)(?::(ssh))?$/u.exec(pane.tokens[LAUNCHER_TOKEN] ?? "");
+	const match = /^(\d+):([^:]*)(?::(ssh|local))?$/u.exec(pane.tokens[LAUNCHER_TOKEN] ?? "");
 	if (match === null) return null;
 	const pid = Number(match[1]);
 	const birthToken = match[2] || null;
 	const alive = processIdentityAlive({ host: hostname(), pid, birthToken });
-	return alive === true ? { pid, birthToken, ssh: match[3] === "ssh" } : null;
+	if (alive !== true) return null;
+	const detachSignal = match[3] === "ssh" ? "SIGHUP" : match[3] === "local" ? "SIGUSR2" : null;
+	return { pid, birthToken, detachSignal };
+}
+
+/** Whether a local launcher listens for SIGUSR2 to hand its session to an SSH launch. Windows has no such signal. */
+function localTakeoverSupported(ssh: boolean): boolean {
+	return !ssh && process.platform !== "win32";
 }
 
 /** Tag the workspace once and record this launcher as the terminal that shows it. */
 async function tagWorkspace(client: MuxClient, pane: MuxPane, ssh = false): Promise<string> {
 	const existing = pane.tokens[WORKSPACE_TOKEN];
 	const nonce = existing !== undefined && WORKSPACE_NONCE.test(existing) ? existing : randomUUID();
-	const launcher = `${process.pid}:${processBirthToken() ?? ""}${ssh ? ":ssh" : ""}`;
+	const mode = ssh ? ":ssh" : localTakeoverSupported(ssh) ? ":local" : "";
+	const launcher = `${process.pid}:${processBirthToken() ?? ""}${mode}`;
 	await client.paneReportMetadata({
 		paneId: pane.paneId,
 		source: WORKSPACE_METADATA_SOURCE,
@@ -550,9 +570,12 @@ async function openWorkspace(host: Host): Promise<Opened> {
 			const holder = heldByLauncher(running);
 			if (holder !== null) {
 				await client.close();
-				// Only an SSH relaunch detaches a prior SSH holder (and only on POSIX, where SIGHUP exists).
-				// A local terminal keeps multi-slot separation so it never hijacks a live SSH session (#420).
-				if (holder.ssh && host.options.ssh && process.platform !== "win32") return { detachHolder: holder };
+				// Only an SSH launch takes a session over, from an SSH holder (SIGHUP) or a local terminal (SIGUSR2), so a
+				// session started at the machine can continue from another one. A local launch never takes a session and
+				// keeps multi-slot separation (#420). Windows has neither signal, so there a held session is never taken.
+				if (holder.detachSignal !== null && host.options.ssh && process.platform !== "win32") {
+					return { detachHolder: holder };
+				}
 				return {
 					refused: `this folder's pane host is in use by another terminal, pid ${holder.pid}, so this terminal starts its own session`,
 					heldBy: holder.pid,
@@ -650,13 +673,14 @@ function launchFailureReason(error: unknown, fallback: string): string {
 	return fallback;
 }
 
-/** Signal a stale SSH launcher with SIGHUP (detach) outside the session lock and wait for it to exit. */
-async function detachSshHolder(holder: LauncherHolder): Promise<boolean> {
+/** Signal the launcher holding the session to detach, outside the session lock, and wait for it to exit. */
+async function detachHolder(holder: LauncherHolder): Promise<boolean> {
 	const identity = { host: hostname(), pid: holder.pid, birthToken: holder.birthToken };
 	// Re-verify identity after releasing the lock so a recycled PID is never signalled.
 	if (processIdentityAlive(identity) !== true) return true;
+	if (holder.detachSignal === null) return false;
 	try {
-		process.kill(holder.pid, "SIGHUP");
+		process.kill(holder.pid, holder.detachSignal);
 	} catch {
 		return processIdentityAlive(identity) !== true;
 	}
@@ -668,7 +692,47 @@ async function detachSshHolder(holder: LauncherHolder): Promise<boolean> {
 	return processIdentityAlive(identity) !== true;
 }
 
+/**
+ * A local launcher's SIGUSR2 listener. It is set up before any pane records this launcher as `:local`, so a takeover
+ * that arrives before herdr's client starts is kept for it rather than ending the process by default.
+ */
+interface TakeoverListener {
+	onRequest(handler: () => void): void;
+	dispose(): void;
+}
+
+function listenForTakeover(): TakeoverListener {
+	let requested = false;
+	let handler: (() => void) | null = null;
+	const listener = (): void => {
+		requested = true;
+		handler?.();
+	};
+	process.on("SIGUSR2", listener);
+	return {
+		onRequest(next) {
+			handler = next;
+			if (requested) next();
+		},
+		dispose() {
+			process.off("SIGUSR2", listener);
+		},
+	};
+}
+
 export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<WorkspaceLaunchResult> {
+	const takeover = localTakeoverSupported(options.ssh === true) ? listenForTakeover() : null;
+	try {
+		return await launchWorkspaceSlots(options, takeover);
+	} finally {
+		takeover?.dispose();
+	}
+}
+
+async function launchWorkspaceSlots(
+	options: WorkspaceLaunchOptions,
+	takeover: TakeoverListener | null,
+): Promise<WorkspaceLaunchResult> {
 	const platform = options.platform ?? muxHostPlatform();
 	let refusal = "could not prepare the workspace; run `pancode doctor` to diagnose";
 	// Take the first slot no live terminal shows; each slot's lock is taken alone, never nested.
@@ -711,13 +775,16 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 		if ("status" in attempt) return attempt;
 		if ("detachHolder" in attempt.opened) {
 			const holder = attempt.opened.detachHolder;
-			if (await detachSshHolder(holder)) attempt = await tryOpen();
+			if (await detachHolder(holder)) attempt = await tryOpen();
 			if ("status" in attempt) return attempt;
 			if ("detachHolder" in attempt.opened) {
-				const pid = attempt.opened.detachHolder.pid;
+				const { pid, detachSignal } = attempt.opened.detachHolder;
 				return {
 					status: "refused",
-					reason: `this folder's PanCode session is still held by SSH client pid ${pid} and did not detach; run \`kill -HUP ${pid}\` to detach it before rejoining`,
+					reason:
+						detachSignal === "SIGUSR2"
+							? `this folder's PanCode session is still shown in a local terminal, pid ${pid}, which did not detach; run \`kill -USR2 ${pid}\` to detach it before rejoining`
+							: `this folder's PanCode session is still held by SSH client pid ${pid} and did not detach; run \`kill -HUP ${pid}\` to detach it before rejoining`,
 				};
 			}
 		}
@@ -729,7 +796,7 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 		}
 		if (host === null) return { status: "fallback", reason: refusal };
 		if (slot > 0) options.notice?.("this folder already has a PanCode in another terminal; this one has its own panes");
-		return attachWorkspace(host, opened, lockTarget);
+		return attachWorkspace(host, opened, lockTarget, takeover);
 	}
 	return { status: "fallback", reason: refusal };
 }
@@ -739,6 +806,7 @@ async function attachWorkspace(
 	host: Host,
 	opened: Exclude<Opened, { refused: string } | { detachHolder: LauncherHolder }>,
 	lockTarget: string,
+	takeover: TakeoverListener | null,
 ): Promise<WorkspaceLaunchResult> {
 	const options = host.options;
 	const { client, pancodePane, workspaceId } = opened;
@@ -824,9 +892,17 @@ async function attachWorkspace(
 		})();
 	};
 	const hangupHandler = host.options.ssh ? detachOnHangup : terminate;
+	// An SSH launch took this local terminal's session over: detach the client as a dropped link does, and keep the session.
+	let takenOver = false;
 	process.on("SIGINT", ignore);
 	process.on("SIGTERM", terminate);
 	process.on("SIGHUP", hangupHandler);
+	takeover?.onRequest(() => {
+		if (termination !== null || pancodeQuit || workspaceGone) return;
+		takenOver = true;
+		clearInterval(poll);
+		host.platform.detach(attach);
+	});
 	const exit = await new Promise<{ code: number } | { spawnError: Error }>((resolve) => {
 		attach.once("error", (error) => resolve({ spawnError: error }));
 		attach.once("exit", (code) => resolve({ code: code ?? 0 }));
@@ -910,9 +986,10 @@ async function attachWorkspace(
 	// A hangup the launcher sent is the clean way out, not a failure to report.
 	return {
 		status: "closed",
-		exitCode: signalExitCode ?? markedExit?.exitCode ?? (pancodeQuit || workspaceGone ? 0 : exitCode),
+		exitCode: takenOver ? 0 : (signalExitCode ?? markedExit?.exitCode ?? (pancodeQuit || workspaceGone ? 0 : exitCode)),
 		workspaceLeftRunning,
 		exitSummary,
 		...(markedExit?.failure !== undefined ? { failure: markedExit.failure } : {}),
+		...(takenOver ? { takenOver: true as const } : {}),
 	};
 }

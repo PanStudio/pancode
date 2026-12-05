@@ -523,12 +523,13 @@ workstation ([Panes and the Files Pane](panes-and-files.md)):
   the hosted session and its panes running on the workstation. Closing a local
   (non-SSH) terminal window still ends the workspace as before.
 - On POSIX hosts, running `pancode` again over SSH in the same project directory
-  sends `SIGHUP` to a previous live SSH launcher for that folder and rejoins the
-  running session instead of opening a second host. This applies only to a
-  previous SSH launcher; a local terminal starts its own session in the next
-  slot instead of taking over an SSH session. If a frozen SSH launcher ignores
-  `SIGHUP`, PanCode refuses rather than starting a duplicate and prints the
-  `kill -HUP <pid>` command to detach it.
+  detaches the launcher that still shows that folder's session and rejoins the
+  running session instead of opening a second host: `SIGHUP` for a previous SSH
+  launcher, `SIGUSR2` for a local terminal, which prints that an SSH terminal took
+  the session over. A local terminal never takes a session over; it starts its own
+  session in the next slot. If a frozen launcher does not detach, PanCode refuses
+  rather than starting a duplicate and prints the `kill -HUP <pid>` or
+  `kill -USR2 <pid>` command to detach it.
 - Ending a hosted session intentionally (`/quit` or `SIGTERM`) stops PanCode and
   its running command, then tears down the host.
 

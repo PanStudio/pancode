@@ -218,6 +218,12 @@ export async function maybeLaunchWorkspace(
 		process.stderr.write(`PanCode: terminal panes unavailable (${result.reason}). Continuing in this terminal.\n`);
 		return null;
 	}
+	if (result.takenOver === true) {
+		process.stdout.write(
+			"PanCode: an SSH terminal took over this session, which keeps running there. This terminal is detached.\n",
+		);
+		return 0;
+	}
 	// The pane that printed the exit summary is gone; this is the terminal the operator reads.
 	if (result.exitSummary !== null) process.stdout.write(result.exitSummary);
 	if (result.exitCode !== 0) process.stderr.write(workspaceExitNotice(result.exitCode, result.failure));
