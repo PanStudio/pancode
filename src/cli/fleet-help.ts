@@ -75,6 +75,8 @@ Notes:
   stop asks a fleet root's owning process to stop admitting new steps and cancel
   its running steps so the root seals stopped and stays resumable with
   fleet run --resume; it exits 75 while the request is still pending.
+  transfer <from> <to> [--json] copy a file or directory between this machine and a host, or host to
+  host directly with rsync over SSH (<host>:<path>; a bare path is local)
   fleet run exits 0 when every required step succeeded and every loop converged,
   1 otherwise, and the signal's code when interrupted. With --output-format it
   exits 141 once the fleet has sealed if stdout's reader went away; the fleet is
@@ -83,7 +85,7 @@ Notes:
 
 /**
  * Leaves whose `--help` answers with their own usage instead of the group help. The other leaves either own their help
- * in their module (view, events, hosts, land) or still answer with the group help.
+ * in their module (view, events, hosts, land, transfer) or still answer with the group help.
  */
 const FLEET_LEAF_HELP: Readonly<Record<string, string>> = {
 	admission: `pancode fleet admission [status|drain|open] [--json]
