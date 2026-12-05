@@ -12,9 +12,11 @@ import {
 	resultContractRepairMessages,
 } from "../../src/domains/agents/result-contract-repair.js";
 import type { AgentMessage } from "../../src/engine/types.js";
+import { readCitationRequest, recordObservedRead } from "../../src/engine/worker-grounding.js";
 import { terminalContractViolation } from "../../src/engine/worker-result-contract.js";
 import type { Observation } from "../../src/tools/observation.js";
 import { readTool } from "../../src/tools/read.js";
+import { joinReadFanOut } from "../../src/tools/read-fan-out.js";
 import { makeScratchHome } from "../harness/scratch-env.js";
 
 const fixture = JSON.parse(
@@ -189,6 +191,88 @@ test("Scout refusal names every ungrounded citation in one message", () => {
 		const many = validate(["a.ts", ...Array.from({ length: 10 }, (_, i) => `missing-${i}.ts`)]);
 		match(many.reason ?? "", /; and 2 more citations were refused$/u);
 		strictEqual(validate(["a.ts"]).conformance, "pass");
+	} finally {
+		scratch.cleanup();
+	}
+});
+
+test("multi-file read({ paths }) records a citation span per delivered text file and leaves unread lines, images, and refused paths ungrounded", async () => {
+	const scratch = makeScratchHome("pancode-scout-multifile-grounding-");
+	try {
+		mkdirSync(join(scratch.dir, "findiff"));
+		for (const [rel, content] of Object.entries(fixture.files)) writeFileSync(join(scratch.dir, rel), content);
+		writeFileSync(join(scratch.dir, "secret.py"), "TOKEN = 'x'\n");
+		writeFileSync(join(scratch.dir, "shot.png"), "png\n");
+		const grids = await readTool.run({ path: join(scratch.dir, "findiff/grids.py"), limit: 10 });
+		const iface = await readTool.run({ path: join(scratch.dir, "findiff/interface.py"), limit: 10 });
+		ok(grids.kind === "ok" && iface.kind === "ok");
+		const allow = { kind: "allow" as const, classification: { actionClass: "read" as const, reasons: [] } };
+		const block = {
+			kind: "block" as const,
+			classification: { actionClass: "read" as const, reasons: ["denied"] },
+			rejection: { short: "denied", detail: "denied", hints: [] },
+		};
+		const joined = joinReadFanOut(
+			[
+				{
+					path: "findiff/grids.py",
+					verdict: { kind: "ok", result: grids, decision: allow },
+					text: grids.output,
+				},
+				{
+					path: "findiff/interface.py",
+					verdict: { kind: "ok", result: iface, decision: allow },
+					text: iface.output,
+				},
+				{
+					path: "shot.png",
+					verdict: {
+						kind: "ok",
+						result: {
+							kind: "ok",
+							output: "Image: shot.png",
+							images: [{ type: "image", data: "AA==", mimeType: "image/png" }],
+							details: { observation: { unit: "results", shownCount: 1, totalCount: 1 } },
+						},
+						decision: allow,
+					},
+					text: "not shown: an image is read alone, with path",
+				},
+				{
+					path: "secret.py",
+					verdict: { kind: "blocked", reason: "denied", decision: block },
+					text: "not read: denied",
+				},
+			],
+			64 * 1024,
+		);
+		ok(joined.kind === "ok" && joined.result.kind === "ok");
+		const request = readCitationRequest({
+			paths: ["findiff/grids.py", "findiff/interface.py", "shot.png", "secret.py"],
+			limit: 10,
+		});
+		ok(request !== null);
+		const observed = new Map<string, Array<readonly [number, number]>>();
+		recordObservedRead(scratch.dir, observed, request, joined.result);
+		const validate = (findings: Array<{ claim: string; path: string; line: number }>) =>
+			validateResultContract({
+				contract: { kind: "scout-report" },
+				cwd: scratch.dir,
+				networkAllowed: false,
+				filesystem: nodeResultContractFilesystem(),
+				observedReadRanges: observed,
+				output: JSON.stringify({ findings, needsSplit: false, proposedSubtasks: [] }),
+			});
+		strictEqual(
+			validate([
+				{ claim: "Reads grids", path: "findiff/grids.py", line: 5 },
+				{ claim: "Reads interface", path: "findiff/interface.py", line: 10 },
+			]).conformance,
+			"pass",
+		);
+		strictEqual(validate([{ claim: "Unread line", path: "findiff/interface.py", line: 11 }]).conformance, "fail");
+		strictEqual(validate([{ claim: "Unshown image", path: "shot.png", line: 1 }]).conformance, "fail");
+		strictEqual(validate([{ claim: "Refused file", path: "secret.py", line: 1 }]).conformance, "fail");
 	} finally {
 		scratch.cleanup();
 	}
