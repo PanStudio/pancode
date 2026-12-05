@@ -12,9 +12,11 @@ import {
 	resultContractRepairMessages,
 } from "../../src/domains/agents/result-contract-repair.js";
 import type { AgentMessage } from "../../src/engine/types.js";
+import { readCitationRequest, recordObservedRead } from "../../src/engine/worker-grounding.js";
 import { terminalContractViolation } from "../../src/engine/worker-result-contract.js";
 import type { Observation } from "../../src/tools/observation.js";
 import { readTool } from "../../src/tools/read.js";
+import { joinReadFanOut } from "../../src/tools/read-fan-out.js";
 import { makeScratchHome } from "../harness/scratch-env.js";
 
 const fixture = JSON.parse(
@@ -189,6 +191,109 @@ test("Scout refusal names every ungrounded citation in one message", () => {
 		const many = validate(["a.ts", ...Array.from({ length: 10 }, (_, i) => `missing-${i}.ts`)]);
 		match(many.reason ?? "", /; and 2 more citations were refused$/u);
 		strictEqual(validate(["a.ts"]).conformance, "pass");
+	} finally {
+		scratch.cleanup();
+	}
+});
+
+test("multi-file read({ paths }) records a citation span per delivered text file and leaves unread lines, images, and refused paths ungrounded", async () => {
+	const scratch = makeScratchHome("pancode-scout-multifile-grounding-");
+	try {
+		mkdirSync(join(scratch.dir, "findiff"));
+		for (const [rel, content] of Object.entries(fixture.files)) writeFileSync(join(scratch.dir, rel), content);
+		writeFileSync(join(scratch.dir, "secret.py"), "TOKEN = 'x'\n");
+		writeFileSync(join(scratch.dir, "shot.png"), "png\n");
+		writeFileSync(
+			join(scratch.dir, "tail.py"),
+			Array.from({ length: 20 }, (_, i) => `line_${String(i + 1).padStart(2, "0")} = ${i + 1}\n`).join(""),
+		);
+		const grids = await readTool.run({ path: join(scratch.dir, "findiff/grids.py"), limit: 10 });
+		const iface = await readTool.run({ path: join(scratch.dir, "findiff/interface.py"), limit: 10 });
+		const tailRead = await readTool.run({ path: join(scratch.dir, "tail.py"), tail: 10 });
+		ok(grids.kind === "ok" && iface.kind === "ok" && tailRead.kind === "ok");
+		const allow = { kind: "allow" as const, classification: { actionClass: "read" as const, reasons: [] } };
+		const block = {
+			kind: "block" as const,
+			classification: { actionClass: "read" as const, reasons: ["denied"] },
+			rejection: { short: "denied", detail: "denied", hints: [] },
+		};
+		const joined = joinReadFanOut(
+			[
+				{
+					path: "findiff/grids.py",
+					verdict: { kind: "ok", result: grids, decision: allow },
+					text: grids.output,
+				},
+				{
+					path: "findiff/interface.py",
+					verdict: { kind: "ok", result: iface, decision: allow },
+					text: iface.output,
+				},
+				{
+					path: "shot.png",
+					verdict: {
+						kind: "ok",
+						result: {
+							kind: "ok",
+							output: "Image: shot.png",
+							images: [{ type: "image", data: "AA==", mimeType: "image/png" }],
+							details: { observation: { unit: "results", shownCount: 1, totalCount: 1 } },
+						},
+						decision: allow,
+					},
+					text: "not shown: an image is read alone, with path",
+				},
+				{
+					path: "secret.py",
+					verdict: { kind: "blocked", reason: "denied", decision: block },
+					text: "not read: denied",
+				},
+			],
+			64 * 1024,
+		);
+		ok(joined.kind === "ok" && joined.result.kind === "ok");
+		const request = readCitationRequest({
+			paths: ["findiff/grids.py", "findiff/interface.py", "shot.png", "secret.py"],
+			limit: 10,
+		});
+		ok(request !== null);
+		const observed = new Map<string, Array<readonly [number, number]>>();
+		recordObservedRead(scratch.dir, observed, request, joined.result);
+		const tailCap = "== tail.py ==\n".length + tailRead.output.split("\n").slice(0, 3).join("\n").length + 4;
+		const clippedTail = joinReadFanOut(
+			[{ path: "tail.py", verdict: { kind: "ok", result: tailRead, decision: allow }, text: tailRead.output }],
+			tailCap,
+		);
+		const tailRequest = readCitationRequest({ paths: ["tail.py"], tail: 10 });
+		ok(clippedTail.kind === "ok" && clippedTail.result.kind === "ok" && tailRequest !== null);
+		recordObservedRead(scratch.dir, observed, tailRequest, clippedTail.result);
+		const validate = (findings: Array<{ claim: string; path: string; line: number }>) =>
+			validateResultContract({
+				contract: { kind: "scout-report" },
+				cwd: scratch.dir,
+				networkAllowed: false,
+				filesystem: nodeResultContractFilesystem(),
+				observedReadRanges: observed,
+				output: JSON.stringify({ findings, needsSplit: false, proposedSubtasks: [] }),
+			});
+		deepStrictEqual(
+			[
+				validate([
+					{ claim: "Reads grids", path: "findiff/grids.py", line: 5 },
+					{ claim: "Reads interface", path: "findiff/interface.py", line: 10 },
+				]).conformance,
+				validate([{ claim: "Unread line", path: "findiff/interface.py", line: 11 }]).conformance,
+				validate([{ claim: "Unshown image", path: "shot.png", line: 1 }]).conformance,
+				validate([{ claim: "Refused file", path: "secret.py", line: 1 }]).conformance,
+				validate([
+					{ claim: "Clipped tail start", path: "tail.py", line: 11 },
+					{ claim: "Clipped tail last visible", path: "tail.py", line: 13 },
+				]).conformance,
+				validate([{ claim: "Clipped tail first unseen", path: "tail.py", line: 14 }]).conformance,
+				validate([{ claim: "Clipped tail EOF unseen", path: "tail.py", line: 20 }]).conformance,
+			],
+			["pass", "fail", "fail", "fail", "pass", "fail", "fail"],
+		);
 	} finally {
 		scratch.cleanup();
 	}

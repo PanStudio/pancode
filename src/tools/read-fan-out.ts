@@ -102,6 +102,8 @@ function readFanOutHeader(path: string): string {
 	return `== ${path} ==\n`;
 }
 
+const FAN_OUT_CUT_MARKER = "\n[cut: this call's byte cap]";
+
 /**
  * The shared cap as a running balance. Every path is charged its header, the separator and its text, whatever the
  * text is (file content, a tool error, a refusal with its hints), and each path keeps `ENTRY_OVERHEAD_BYTES` in
@@ -121,11 +123,15 @@ export function createReadFanOutBudget(paths: ReadonlyArray<string>, capBytes: n
 		/** Cut one path's text to what is left and charge it. */
 		settle(text: string): string {
 			const room = Math.max(ENTRY_OVERHEAD_BYTES, left - reserve());
-			const cut = truncateUtf8(text, room, "\n[cut: this call's byte cap]");
+			const cut = truncateUtf8(text, room, FAN_OUT_CUT_MARKER);
 			left -= Buffer.byteLength(cut);
 			return cut;
 		},
 	};
+}
+
+function isImageRead(verdict: RegistryVerdict | null): boolean {
+	return verdict?.kind === "ok" && verdict.result.kind === "ok" && (verdict.result.images?.length ?? 0) > 0;
 }
 
 /** The text the model reads for one settled path: the result as the single call would show it. */
@@ -141,16 +147,16 @@ export function readFanOutText(verdict: RegistryVerdict | null): string {
 	const { result } = verdict;
 	if (result.kind === "error") return result.message;
 	// An image rides outside the text cap, so a multi-path call does not carry one.
-	if (result.images !== undefined && result.images.length > 0) return "not shown: an image is read alone, with path";
+	if (isImageRead(verdict)) return "not shown: an image is read alone, with path";
 	return result.modelContext ?? result.output;
 }
 
-type ReadStatus = "ok" | "error" | "refused" | "not_started";
+type ReadStatus = "ok" | "error" | "refused" | "not_started" | "not_shown";
 
 function statusOf(verdict: RegistryVerdict | null): ReadStatus {
 	if (verdict === null) return "not_started";
 	if (verdict.kind !== "ok") return "refused";
-	return verdict.result.kind === "ok" ? "ok" : "error";
+	return isImageRead(verdict) ? "not_shown" : verdict.result.kind === "ok" ? "ok" : "error";
 }
 
 /**
@@ -164,9 +170,19 @@ function statusOf(verdict: RegistryVerdict | null): ReadStatus {
  * `observation` of a single such read are kept.
  */
 export function joinReadFanOut(reads: ReadonlyArray<ReadFanOutEntry>, capBytes: number): RegistryVerdict {
-	const joined = reads.map((entry) => `${readFanOutHeader(entry.path)}${entry.text}`).join("\n\n");
+	let cursor = 0;
+	const spans = reads.map((entry, index) => {
+		const header = readFanOutHeader(entry.path);
+		const bodyStart = cursor + (index > 0 ? 2 : 0) + header.length;
+		const bodyEnd = bodyStart + entry.text.length;
+		cursor = bodyEnd;
+		return { entry, chunk: `${header}${entry.text}`, bodyStart, bodyEnd };
+	});
+	const joined = spans.map((span) => span.chunk).join("\n\n");
 	// The balance already holds the sum under the cap; this is the backstop if a caller skipped it.
-	const output = truncateUtf8(joined, capBytes, "\n[cut: this call's byte cap]");
+	const output = truncateUtf8(joined, capBytes, FAN_OUT_CUT_MARKER);
+	const visible =
+		output !== joined && output.endsWith(FAN_OUT_CUT_MARKER) ? output.slice(0, -FAN_OUT_CUT_MARKER.length) : output;
 	const settled = reads.flatMap((entry) => (entry.verdict === null ? [] : [entry.verdict]));
 	const ran = settled.find((verdict) => verdict.kind === "ok");
 	if (ran === undefined || ran.kind !== "ok") {
@@ -188,13 +204,22 @@ export function joinReadFanOut(reads: ReadonlyArray<ReadFanOutEntry>, capBytes: 
 		...(first !== undefined && stopped.length === shown.length
 			? { observation: first.details?.observation, notExecuted: first.details?.notExecuted }
 			: {}),
-		reads: reads.map((entry) => ({
-			path: entry.path,
-			status: statusOf(entry.verdict),
-			...(entry.verdict?.kind === "ok" && entry.verdict.result.details !== undefined
-				? { details: entry.verdict.result.details }
-				: {}),
-		})),
+		reads: spans.map(({ entry, bodyStart, bodyEnd }) => {
+			const status = statusOf(entry.verdict);
+			if (status !== "ok" || entry.verdict?.kind !== "ok") return { path: entry.path, status };
+			if (visible.length <= bodyStart) return { path: entry.path, status: "not_started" as const };
+			const settledCut = entry.text.endsWith(FAN_OUT_CUT_MARKER);
+			const survivedEnd = Math.min(settledCut ? bodyEnd - FAN_OUT_CUT_MARKER.length : bodyEnd, visible.length);
+			const visibleLines =
+				settledCut || survivedEnd < bodyEnd ? visible.slice(bodyStart, survivedEnd).split("\n").length - 1 : undefined;
+			return {
+				path: entry.path,
+				status,
+				textRange: [bodyStart, survivedEnd] as const,
+				...(visibleLines !== undefined ? { visibleLines } : {}),
+				...(entry.verdict.result.details !== undefined ? { details: entry.verdict.result.details } : {}),
+			};
+		}),
 	};
 	return {
 		...ran,

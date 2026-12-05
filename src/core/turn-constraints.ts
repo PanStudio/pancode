@@ -619,11 +619,19 @@ export function turnAllowsTool(constraints: TurnConstraints | undefined, capabil
 	return listAllowsTool(constraints?.allowedTools, capability);
 }
 
+/** Whether the turn's denial strips a capability admitted by `allowedTools` (only without `delegatedTools`). */
+export function turnDeniesTool(constraints: TurnConstraints | undefined, capability: string): boolean {
+	return (
+		constraints?.delegatedTools === undefined &&
+		listAllowsTool(constraints?.allowedTools, capability) &&
+		toolLimitListMatches(constraints?.deniedTools ?? [], capability)
+	);
+}
+
 /** Whether a dispatched worker may hold a tool under the parent's delegation ceiling. */
 export function turnDelegatesTool(constraints: TurnConstraints | undefined, capability: string): boolean {
 	// Without its own ceiling a worker's falls back to the parent's set, which the denial already narrowed.
-	if (constraints?.delegatedTools === undefined && toolLimitListMatches(constraints?.deniedTools ?? [], capability))
-		return false;
+	if (turnDeniesTool(constraints, capability)) return false;
 	return listAllowsTool(constraints?.delegatedTools ?? constraints?.allowedTools, capability);
 }
 

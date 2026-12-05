@@ -6,7 +6,7 @@ import { CHAIN_OUTPUT_TRUNCATED_MARKER, type GatewayChainReceipt } from "../core
 import type { ObservedReadRanges } from "../domains/agents/result-contract-types.js";
 
 export interface ReadCitationRequest {
-	path: string;
+	path: string | null;
 	offset: number | null;
 	tail: boolean;
 }
@@ -14,10 +14,12 @@ export interface ReadCitationRequest {
 /** What a read call asked for, as a citation span is later built from it. */
 export function readCitationRequest(args: Record<string, unknown> | undefined): ReadCitationRequest | null {
 	const readPath = typeof args?.path === "string" ? args.path.trim() : "";
-	if (readPath.length === 0) return null;
+	const hasPaths =
+		Array.isArray(args?.paths) && args.paths.some((entry) => typeof entry === "string" && entry.trim().length > 0);
+	if (readPath.length === 0 && !hasPaths) return null;
 	const offset =
 		typeof args?.offset === "number" && Number.isFinite(args.offset) && args.offset > 0 ? Math.floor(args.offset) : null;
-	return { path: readPath, offset, tail: args?.tail !== undefined };
+	return { path: readPath.length > 0 ? readPath : null, offset, tail: args?.tail !== undefined };
 }
 
 /**
@@ -71,12 +73,38 @@ export const groundingRanges = (
 	return merged;
 };
 
-/**
- * Fold one successful read into the observed spans. The request says where
- * the model aimed; the result says how many lines it actually received.
- * Only their combination is an honest span, because a byte-capped or
- * end-of-file read returns less than the window that was asked for.
- */
+interface FanOutReadDetail {
+	path?: unknown;
+	status?: unknown;
+	textRange?: unknown;
+	visibleLines?: unknown;
+	details?: { observation?: Record<string, unknown> };
+}
+
+function recordSpan(
+	cwd: string,
+	ranges: Map<string, Array<readonly [number, number]>>,
+	readPath: string,
+	request: Pick<ReadCitationRequest, "offset" | "tail">,
+	observation: Record<string, unknown> | undefined,
+	visibleLines: number | null,
+): void {
+	if (!observation || (observation.unit !== undefined && observation.unit !== "lines")) return;
+	const returned = observation.shownCount;
+	const total = observation.totalCount;
+	if (typeof returned !== "number" || !Number.isFinite(returned) || returned <= 0) return;
+	const shown = visibleLines === null ? returned : Math.min(returned, visibleLines);
+	if (shown <= 0) return;
+	// A tail read lands at the end of the file, so it can only be placed once the total line count is known.
+	if (request.tail && (typeof total !== "number" || !Number.isFinite(total))) return;
+	const start = request.tail ? Math.max(1, Math.floor(total as number) - returned + 1) : (request.offset ?? 1);
+	const key = path.resolve(cwd, readPath);
+	const spans = ranges.get(key) ?? [];
+	spans.push([start, start + shown - 1] as const);
+	ranges.set(key, spans);
+}
+
+/** Fold one successful read (single or fan-out) into the observed line spans. */
 export const recordObservedRead = (
 	contractCwd: string,
 	observedReadRanges: Map<string, Array<readonly [number, number]>>,
@@ -84,30 +112,30 @@ export const recordObservedRead = (
 	result: unknown,
 	visibleText: string | null = null,
 ): void => {
-	const observation = (result as { details?: { observation?: Record<string, unknown> } } | null)?.details?.observation;
-	if (!observation) return;
-	const returned = observation.shownCount;
-	const total = observation.totalCount;
-	if (typeof returned !== "number" || !Number.isFinite(returned) || returned <= 0) return;
-	// A chain that cut the step showed the model its first complete lines
-	// only: one output line per file line, so the newlines before the cut
-	// count them, and a partial last line is not seen.
-	const shown = visibleText === null ? returned : Math.min(returned, visibleText.split("\n").length - 1);
-	if (shown <= 0) return;
-	// A tail read lands at the end of the file, so it can only be placed once
-	// the total line count is known; without it the span is dropped rather
-	// than guessed, which costs a citation but never invents grounding.
-	let start: number;
-	if (request.tail) {
-		if (typeof total !== "number" || !Number.isFinite(total)) return;
-		start = Math.max(1, Math.floor(total) - returned + 1);
-	} else {
-		start = request.offset ?? 1;
+	const details = (result as { details?: { observation?: Record<string, unknown>; reads?: unknown } } | null)?.details;
+	if (Array.isArray(details?.reads)) {
+		for (const entry of details.reads as ReadonlyArray<FanOutReadDetail>) {
+			const entryPath = entry?.status === "ok" && typeof entry.path === "string" ? entry.path.trim() : "";
+			if (entryPath.length === 0) continue;
+			let visibleLines =
+				typeof entry.visibleLines === "number" && Number.isFinite(entry.visibleLines) ? entry.visibleLines : null;
+			if (visibleText !== null) {
+				const range = Array.isArray(entry.textRange) ? entry.textRange : null;
+				const [start, end] = [Number(range?.[0] ?? -1), Number(range?.[1] ?? -1)];
+				if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || visibleText.length <= start)
+					continue;
+				if (visibleText.length < end) {
+					const chainLines = visibleText.slice(start).split("\n").length - 1;
+					visibleLines = visibleLines === null ? chainLines : Math.min(visibleLines, chainLines);
+				}
+			}
+			recordSpan(contractCwd, observedReadRanges, entryPath, request, entry.details?.observation, visibleLines);
+		}
+		return;
 	}
-	const key = path.resolve(contractCwd, request.path);
-	const spans = observedReadRanges.get(key) ?? [];
-	spans.push([start, start + shown - 1] as const);
-	observedReadRanges.set(key, spans);
+	if (request.path === null) return;
+	const visibleLines = visibleText === null ? null : visibleText.split("\n").length - 1;
+	recordSpan(contractCwd, observedReadRanges, request.path, request, details?.observation, visibleLines);
 };
 
 /**

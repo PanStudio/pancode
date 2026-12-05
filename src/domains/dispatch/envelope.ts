@@ -304,10 +304,18 @@ export function resolveWorkerEnvelope(input: EnvelopeInput): WorkerEnvelope {
 		}
 		names.push(tool);
 	}
+	let surface = (input.runtime.ownLoop ? withGatewayForCapabilities(names) : [...new Set(names)]).sort();
+	// A denied gateway cannot return through late synthesis; withhold it and only ceiling-admitted gateway tools.
+	if (input.runtime.ownLoop && input.denied.has(ToolNames.Gateway) && surface.includes(ToolNames.Gateway)) {
+		const directSet = new Set(directSurfaceNames(surface));
+		take(ToolNames.Gateway, "denied");
+		const dropGateway = (tool: ToolName): boolean => !directSet.has(tool) && input.delegates(tool);
+		for (const tool of surface) if (dropGateway(tool)) take(tool, "denied");
+		surface = surface.filter((tool) => tool !== ToolNames.Gateway && !dropGateway(tool));
+	}
 	// Tool entries in name order, so every surface lists them the same way; approval entries follow.
 	withheld.sort((left, right) => left.capability.localeCompare(right.capability));
 	for (const entry of input.approvalWithheld ?? []) take(entry.capability, entry.reason, entry.remedy);
-	const surface = (input.runtime.ownLoop ? withGatewayForCapabilities(names) : [...new Set(names)]).sort();
 	const direct = directSurfaceNames(surface).filter((name) => surface.includes(name as ToolName));
 	const gateway = surface.filter((name) => !direct.includes(name));
 	const body = {

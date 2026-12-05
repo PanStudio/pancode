@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
+import { isReadOnlyShadow } from "../domains/agents/index.js";
 import { isReadOnlyExplorer } from "../domains/agents/spec.js";
 import type {
 	DispatchDerivedGrants,
@@ -166,6 +167,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 				return operatorNamedChecks(turnText, ids);
 			},
 			isReadOnlyScout: (id) => isReadOnlyExplorer(deps.getAgentSpecs().find((spec) => spec.id === id)),
+			isReadOnlyShadow: (id) => isReadOnlyShadow(deps.getAgentSpecs().find((spec) => spec.id === id)),
 			resolveFacts: roleFacts,
 			hasAgent: (id) => deps.getAgentSpecs().some((spec) => spec.id === id),
 			auto: {

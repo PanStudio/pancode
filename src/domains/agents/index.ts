@@ -43,4 +43,4 @@ export {
 } from "./result-contract-council.js";
 export { parseVerifierResult } from "./result-contract-gate.js";
 export type { AgentSpec } from "./spec.js";
-export { assertAgentSpecPolicy, normalizeAgentSpec } from "./spec.js";
+export { assertAgentSpecPolicy, isReadOnlyShadow, normalizeAgentSpec } from "./spec.js";
