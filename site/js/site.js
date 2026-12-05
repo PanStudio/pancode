@@ -144,10 +144,14 @@
 			zoom.textContent = "Actual size";
 			viewport.scrollTo(0, 0);
 		};
+		const title = viewer.querySelector("#media-title");
 		const show = (position) => {
 			current = (position + captures.length) % captures.length;
 			const link = captures[current];
 			const source = link.querySelector("img");
+			// The dialog is named for what it shows: the figure's own short caption, then its place in the set.
+			const label = link.closest("figure")?.querySelector("figcaption")?.textContent.trim().replace(/\s+/g, " ");
+			title.textContent = `${label || "Screenshot"}${captures.length > 1 ? ` · ${current + 1} of ${captures.length}` : ""}`;
 			// Load the full WebP only when a reader opens the viewer; keep the original PNG available.
 			image.src = source.getAttribute("src");
 			image.alt = source.alt;

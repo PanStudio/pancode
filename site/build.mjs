@@ -1112,10 +1112,9 @@ for (const item of articles) {
 		.map(([label, value]) => `<div><dt class="eyebrow">${label}</dt><dd>${escapeHtml(value)}</dd></div>`)
 		.join("")
 		.concat("<!-- updated-fact -->");
+	// The cover sits in the guide's end matter, so it loads lazily like any capture below the fold.
 	const cover = item.cover
-		? captureFigure(item.cover)
-				.replace('class="guide-capture"', 'class="guide-capture guide-cover"')
-				.replace(' loading="lazy"', ' fetchpriority="high"')
+		? captureFigure(item.cover).replace('class="guide-capture"', 'class="guide-capture guide-cover"')
 		: item.image
 			? `<img class="cover" src="${escapeHtml(item.image)}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" />`
 			: "";

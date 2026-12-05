@@ -1244,12 +1244,18 @@
 	.search-hits:empty {
 		display: none;
 	}
+	/* Hits are quiet rows on one rule; the one under the pointer or keyboard lights. */
 	.search-hits a {
 		display: block;
-		padding: 0.5rem;
-		background: var(--accent-soft);
-		margin-block-end: 0.5rem;
+		padding: 0.55rem 0.6rem;
+		border-block-end: 1px solid var(--line);
+		border-radius: var(--radius-sm);
 		text-decoration: none;
+	}
+	.search-hits a:is(:hover, :focus-visible) {
+		background: var(--accent-soft);
+		border-block-end-color: transparent;
+		color: var(--ink);
 	}
 	.search-hits small {
 		display: block;

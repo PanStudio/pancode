@@ -223,6 +223,28 @@
 		margin-block: var(--space-5) var(--space-3);
 	}
 
+	/* Targets. Every control reaches 24 px; where fingers tap, 44 px. Inline links inside a sentence are
+	   exempt, as WCAG 2.5.8 allows. */
+	.text-link {
+		min-block-size: 1.5rem;
+	}
+	:is(.release, .doc-toolbar a, .doc-end a, .cast-download) {
+		display: inline-flex;
+		align-items: center;
+		min-block-size: 1.5rem;
+	}
+	.cast-transcript summary {
+		padding-block: var(--space-1);
+	}
+	@media (pointer: coarse) {
+		:is(main .text-link, .release, .doc-toolbar a, .doc-end a, .cast-download) {
+			min-block-size: 2.75rem;
+		}
+		:is(.hub-row-more, .cast-transcript) summary {
+			padding-block: 0.7rem;
+		}
+	}
+
 	/* Arrival. Above the fold, a page header settles once as it loads; nothing is hidden while it does. */
 	@media (prefers-reduced-motion: no-preference) {
 		.page-intro > * {
