@@ -55,10 +55,10 @@ With Node.js 22.19 or newer already installed:
 npm install -g @panstudio/pancode
 ```
 
-From source, build the v0.9.7 release:
+From source, build the v0.9.8 release:
 
 ```bash
-git clone --branch v0.9.7 https://github.com/PanStudio/pancode.git
+git clone --branch v0.9.8 https://github.com/PanStudio/pancode.git
 cd pancode
 corepack enable pnpm
 pnpm run install:local
@@ -120,7 +120,7 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 - **Routing across any provider.** `pancode configure` connects local servers,
   lab model routers, cloud API keys and subscriptions such as ChatGPT, Claude and
   GitHub Copilot, and a small local model gets the same tools and checks as a
-  frontier API. Named presets switch every model route at once, in a session with
+  frontier API. A named preset switches every route it sets at once, in a session with
   `/preset <name>` or for one launch with `pancode --preset <name>` or
   `pancode run --preset <name>`. [Connect a model](docs/guide/configuration-and-connections.md) · [Presets](docs/guide/configuration-and-connections.md#presets)
 - **Safety.** Commands run in an OS sandbox (bubblewrap on Linux,
