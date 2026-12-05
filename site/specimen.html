@@ -86,7 +86,7 @@
     <ul class="cards">
       <li><a class="card" href="/docs/guide/configuration-and-connections.html"><h3>Bring any model</h3><p>Copilot, Claude, OpenAI, Gemini or a model on your own GPU. One configure step.</p><code class="cmd">pancode configure</code></a></li>
       <li><a class="card" href="/tutorials/coordinate-your-coding-agents.html"><h3>Drive your agents</h3><p>Claude Code, Codex and others take bounded tasks as workers. PanCode grades what comes back.</p><code class="cmd">pancode fleet land</code></a></li>
-      <li><a class="card" href="/tutorials/let-it-work-with-containment-and-rewind.html"><h3>Let it work, safely</h3><p>Commands run in an OS sandbox. Files are snapshotted before they change.</p><code class="cmd">/rewind</code></a></li>
+      <li><a class="card" href="/tutorials/let-it-work-with-containment-and-rewind.html"><h3>Let it work on its own</h3><p>On Linux and WSL2, shell commands run in an OS sandbox. Files are snapshotted before they change, so one command takes a change back.</p><code class="cmd">/rewind</code></a></li>
     </ul>
   </section>
 
@@ -154,8 +154,8 @@
       <caption>Rows name the need; the PanCode column carries the green rule.</caption>
       <thead><tr><th scope="col">What you need</th><th scope="col">One agent</th><th scope="col">PanCode</th></tr></thead>
       <tbody>
-        <tr><th scope="row">A different model mid-task</th><td data-label="One agent">Start a new session in another tool.</td><td data-label="PanCode"><code>/model</code> switches in the same session. <a class="text-link" href="/docs/guide/configuration-and-connections.html">Connect a model <span aria-hidden="true">→</span></a></td></tr>
-        <tr><th scope="row">Proof the change works</th><td data-label="One agent">The agent says the tests pass.</td><td data-label="PanCode">The check runs and its exit status is recorded.</td></tr>
+        <tr><th scope="row">A different model mid-task</th><td data-label="One agent">Check whether your tool changes models inside one session and keeps its rules and tools.</td><td data-label="PanCode"><code>/model</code> switches the route in the same session; the conversation, rules and tools stay. <a class="text-link" href="/docs/guide/configuration-and-connections.html">Connect a model <span aria-hidden="true">→</span></a></td></tr>
+        <tr><th scope="row">Proof the change works</th><td data-label="One agent">Look for the command it ran, its output and its exit status.</td><td data-label="PanCode">Your declared check runs after the turn and its exit status is recorded.</td></tr>
       </tbody>
     </table>
   </section>

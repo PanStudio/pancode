@@ -452,7 +452,7 @@
 			"Say what the reader can do, with the command that does it.",
 			"Short declarative sentences, present tense, second person. No exclamation marks.",
 			"Name real things: the file, the flag, the model, the limit.",
-			"Limits live where the reader decides: in the section that offers the feature, or in the FAQ. A heading or the hero never carries a limit or a caveat.",
+			"Limits in the pitch (the overview and Compare) are stated once, plainly, in the FAQ answers, and nowhere else on those pages. A guide or a doc states a limit where the reader uses the feature.",
 			"Interface labels are verbs or nouns in sentence case; errors say what happened and what to do next.",
 			"Never use a dash to interrupt a sentence with a clause; write a second sentence."
 		]
