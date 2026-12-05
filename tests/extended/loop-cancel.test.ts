@@ -44,7 +44,11 @@ for (const count of [0, 1, 2]) {
 }
 
 test("loop control verbs require an id, cancel drains by default, cancel --now aborts, and stop is rejected", () => {
-	for (const verb of ["pause", "resume", "cancel"]) strictEqual(parseLoopLine(verb).ok, false);
+	for (const verb of ["pause", "resume"]) strictEqual(parseLoopLine(verb).ok, false);
+	deepStrictEqual(parseLoopLine("cancel"), {
+		ok: true,
+		command: { kind: "control", action: "cancel", id: undefined },
+	});
 	deepStrictEqual(parseLoopLine("cancel chosen"), {
 		ok: true,
 		command: { kind: "control", action: "cancel", id: "chosen" },
