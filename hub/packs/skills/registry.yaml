@@ -77,12 +77,12 @@ skills:
     sha256: 63ccbd912d652bdf9a787d1b3911abf1d3d2233f8e8f3db835c615b3a0906faa
   - name: pancode-dev
     path: meta/pancode-dev
-    version: 0.7.9
-    sha256: c9e4231b6283598c5cb056349ee929bd6e83bd6613b40006522756bdafa8a591
+    version: 0.8.0
+    sha256: 6f1031ab4d582d5094574a001901a1f93cbcf2cd1d876e620a283b05942367bc
   - name: pancode-test
     path: meta/pancode-test
-    version: 0.5.5
-    sha256: fe01a2e73a239f55e0cfb9fe45e1d6999d26c38f87f55bf31177bae89c31294a
+    version: 0.6.0
+    sha256: 66734aac1aa7db084940fb138cd89e9e5ee2b3d9f2c138aace0f01a0d9fac2ef
   - name: skill-authoring
     path: meta/skill-authoring
     version: 0.4.4

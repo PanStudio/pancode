@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "445e20eccfc740b1c18af2788091bc8c3506bfbe0d6926703c78e616544ad011",
+		"sha256": "eed9dbb3fdcf0abfe6317dc975b9d42c6247bd79cc31db626507a4918e8670a6",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -520,30 +520,30 @@
 			"kind": "skill",
 			"name": "pancode-dev",
 			"publisher": "pancode",
-			"version": "0.7.9",
-			"description": "Develop PanCode inside its own repository: orient on the running build versus the workspace, trace owners, avoid the checks that fail landings, apply each edit the right way and hand the work back. Use before changing PanCode source, prompts, tools or the hub; pair with pancode-test for validation.",
+			"version": "0.8.0",
+			"description": "Change PanCode in its own checkout, from finding the owning seam to handing a reviewable commit back to the lead. For proving the change, use pancode-test.",
 			"category": "meta",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-dev"
 			},
-			"sha256": "b460bc28e7f5bb7dddf60f349b836e3e7cf414f0c56e5e5c857352f26ba81158",
+			"sha256": "cedb422f49414a42f1669d3bcd323882242d587f6077c3f3c725882cf59a435b",
 			"install": "pancode hub install skill:pancode-dev"
 		},
 		{
 			"kind": "skill",
 			"name": "pancode-test",
 			"publisher": "pancode",
-			"version": "0.5.5",
-			"description": "Validate PanCode changes: pick checks from the diff, know what each test tier proves, keep runs isolated, verify behaviour live in a candidate build and report evidence without claiming unrun coverage. Use when developing or diagnosing PanCode itself.",
+			"version": "0.6.0",
+			"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
 			"category": "meta",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-test"
 			},
-			"sha256": "b4bc80302ab19cbbd602e7f769a898f9e73ccfd4784efa5cca82e340b880925c",
+			"sha256": "1bdae8835c3a346d55cad396ad02edf9323cb1618f43a1fd7450e5b1064fa9bc",
 			"install": "pancode hub install skill:pancode-test"
 		},
 		{

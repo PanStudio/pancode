@@ -37,14 +37,14 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 
 ## Tests
 - The directory is the tier: `pnpm run test` runs every file in `tests/contracts/`, `pnpm run test:full` adds `tests/extended/` and `tests/smoke/`, and `pnpm run test:gui` runs every top-level file in `apps/pancode-gui/tests/`. Put a new root test in `tests/contracts/` only when it belongs in the default gate.
-- Most regressions are caught by the extended tests, which only `pnpm run test:file -- <files>` and `pnpm run test:full` run. Find the tests that import what you changed, in every test directory, and run them with `test:file` from the repository root.
+- Choose the smallest existing check that reaches the changed behavior. Search for the caller or observation, not just the module name; run selected files from the repository root with `pnpm run test:file <files>`.
 - A test that spawns the built CLI or starts a dispatched worker runs `dist/`, so it sees the last build, not your edit; run `pnpm run build` first. `pnpm run test` refuses to start while `dist/cli/index.js` or `dist/worker/entry.js` is missing. Only `test:full` checks that `dist/` was built from `HEAD` (`scripts/check-dist.mjs` builds a missing one), and it cannot see uncommitted edits.
-- While iterating, `pnpm run check` runs `typecheck` (tsrs) and Biome together. Before reporting, run `pnpm run typecheck`, `pnpm run lint` and the affected files with `test:file`. If `typecheck` surprises you, `pnpm run typecheck:compare` holds it against `tsc`, which is authoritative. The suites (`pnpm run test`, `test:gui`, `test:package`, `test:full`) are heavy and `pnpm run ci` is the whole gate, which replaces `dist/` with its release build's: run one only when the brief asks.
-- A change to a user-visible name, string or default also updates the tests that pin the old one: grep the test directories for it.
+- While iterating, `pnpm run check` runs `typecheck` (tsrs) and Biome together. Use typecheck for type contracts and lint for static boundaries; neither substitutes for exercising a changed runtime. If `typecheck` surprises you, `pnpm run typecheck:compare` holds it against `tsc`, which is authoritative. The suites (`pnpm run test`, `test:gui`, `test:package`, `test:full`) are heavy and `pnpm run ci` is the whole gate, which replaces `dist/` with its release build's: run one only when the brief asks.
+- When changing a user-visible name or default, check whether an existing test asserts the old behavior and flag any needed update.
 - A run with skipped tests is missing evidence, and a red test is yours until the same file fails on your base commit.
 - No wall-clock thresholds, and never swap `process.stdout.write` across an `await`.
 - Fixtures isolate PanCode state with `scratchPancodeEnvVars` from `tests/harness/scratch-env.ts` and never create `.git` at the temp root. A headless subprocess uses `runCli` from `tests/harness/headless-run.ts`.
-- When the brief is silent: at most one focused regression test per defect, in the nearest existing test file.
+- Ask before creating or modifying tests (including GUI tests), fixtures, snapshots or harnesses. Name the behavior and the smallest change, then wait; a fix request alone is not permission.
 
 ## Gotchas
 - Export hygiene: an `export function` in product source whose name occurs in only one `.ts` or `.mjs` file across `src/`, `tests/` and `apps/` fails lint; a `.tsx` use does not count. Remove the keyword, then run `pnpm exec biome check --write <file>`.
@@ -88,8 +88,8 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 
 ## Operating PanCode on this repository
 
-- The running PanCode and the workspace are usually different trees: prompt fragments, built-in recipes and tool code come from the build that started the session (`pancode --version` shows its commit), while this handbook, `.pancode/rules/` and the two self-development skills come from the workspace. Test a workspace edit in a candidate built from the workspace (`pnpm run build`, then `node dist/cli/index.js` with an isolated home), never by rebuilding or relinking the running install.
+- The running PanCode and the workspace are usually different trees: prompt fragments, built-in recipes and tool code come from the build that started the session, while this handbook and `.pancode/rules/` come from the workspace. The checkout supplies the two self-development skills as a fallback; an installed owner suppresses it and a native skill override takes precedence. Test a workspace edit in a candidate built from the workspace (`pnpm run build`, then `node dist/cli/index.js` with an isolated home), never by rebuilding or relinking the running install.
 - Load `pancode-dev` before the first edit to this repository and `pancode-test` when choosing checks.
-- Choose, scope and triage PanCode work from the open issues, as the Flywheel section of `pancode-dev` says; report sharing is off in this build, so `pancode dev flywheel` ranks no backlog.
+- Choose, scope and triage unassigned PanCode work from the open issues; report sharing is off in this build, so `pancode dev flywheel` ranks no backlog.
 - A dispatched worker receives this handbook's invariants and the sections for its role, cut to 6000 characters and filtered by the paths its task declares; it does not receive your loaded skills. Declare the paths, put any other rule it needs in the task, and write gate commands for a verifier in backticks.
 - Headless `pancode run` denies every permission ask and has no `ask_user`; put decisions in the task text.

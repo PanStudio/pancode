@@ -730,57 +730,51 @@ entries:
   - kind: skill
     publisher: pancode
     name: pancode-dev
-    description: "Develop PanCode inside its own repository: orient on the running
-      build versus the workspace, trace owners, avoid the checks that fail
-      landings, apply each edit the right way and hand the work back. Use before
-      changing PanCode source, prompts, tools or the hub; pair with pancode-test
-      for validation."
+    description: Change PanCode in its own checkout, from finding the owning seam to
+      handing a reviewable commit back to the lead. For proving the change, use
+      pancode-test.
     category: meta
     audit: pass
     triggers:
-      - develop PanCode in its own repository
-      - implement a PanCode sprint packet
-      - change PanCode context or session lifecycle
-      - edit PanCode skills tools or prompts
-      - work a PanCode lane brief or spec
-    version: 0.7.9
+      - fix a bug in PanCode itself
+      - change the PanCode turn loop
+      - update a PanHub pack
+      - work a PanCode lane brief
+    version: 0.8.0
     sourceUrl: packs/skills/meta/pancode-dev
-    sha256: b460bc28e7f5bb7dddf60f349b836e3e7cf414f0c56e5e5c857352f26ba81158
+    sha256: cedb422f49414a42f1669d3bcd323882242d587f6077c3f3c725882cf59a435b
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
       - kind: skill
         name: pancode-dev
-        description: "Develop PanCode inside its own repository: orient on the running
-          build versus the workspace, trace owners, avoid the checks that fail
-          landings, apply each edit the right way and hand the work back. Use
-          before changing PanCode source, prompts, tools or the…"
+        description: Change PanCode in its own checkout, from finding the owning seam to
+          handing a reviewable commit back to the lead. For proving the change,
+          use pancode-test.
   - kind: skill
     publisher: pancode
     name: pancode-test
-    description: "Validate PanCode changes: pick checks from the diff, know what
-      each test tier proves, keep runs isolated, verify behaviour live in a
-      candidate build and report evidence without claiming unrun coverage. Use
-      when developing or diagnosing PanCode itself."
+    description: Prove a change to PanCode itself at the boundary a user or caller
+      observes, using an isolated candidate or the smallest existing check. For
+      implementing the change, use pancode-dev.
     category: meta
     audit: pass
     triggers:
-      - validate a PanCode change
-      - test PanCode context compaction or memory
-      - verify PanCode skill activation
-      - choose PanCode test gates
-    version: 0.5.5
+      - verify my PanCode fix
+      - smoke the candidate build
+      - check the live Copilot route
+      - choose a focused PanCode test
+    version: 0.6.0
     sourceUrl: packs/skills/meta/pancode-test
-    sha256: b4bc80302ab19cbbd602e7f769a898f9e73ccfd4784efa5cca82e340b880925c
+    sha256: 1bdae8835c3a346d55cad396ad02edf9323cb1618f43a1fd7450e5b1064fa9bc
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
       - kind: skill
         name: pancode-test
-        description: "Validate PanCode changes: pick checks from the diff, know what
-          each test tier proves, keep runs isolated, verify behaviour live in a
-          candidate build and report evidence without claiming unrun coverage.
-          Use when developing or diagnosing PanCode itself."
+        description: Prove a change to PanCode itself at the boundary a user or caller
+          observes, using an isolated candidate or the smallest existing check.
+          For implementing the change, use pancode-dev.
   - kind: plugin
     publisher: panstudio
     name: panwrite
