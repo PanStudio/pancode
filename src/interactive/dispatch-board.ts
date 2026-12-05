@@ -220,6 +220,7 @@ interface BoardDetail {
 function detailSection(
 	theme: PancodeTheme,
 	detail: BoardDetail,
+	rule: string | null,
 	width: number,
 	room: number,
 	expanded: boolean,
@@ -227,8 +228,8 @@ function detailSection(
 	detailWindow: { offset: number; pageRows: number },
 	marker: boolean,
 ): string[] {
-	const lines = [sectionRule(theme, width, detail.title, { meta: detail.meta })];
-	const rest = room - 1;
+	const lines = rule === null ? [] : [rule];
+	const rest = room - lines.length;
 	const sep = ` ${GLYPH.sep} `;
 	const fold =
 		marker && !expanded && detail.hidden > 0
@@ -323,16 +324,14 @@ function emptyFleetPage(theme: PancodeTheme, width: number, rows: number): strin
 	const heading = workPageDeck(theme, [
 		{
 			title: "Workers",
-			titleToken: "workerIdentity",
 			rightMeta: "this session",
 			width,
-			lines: [ink.style("heading", NO_FLEET_RUNS, { bold: true }), ink.fg("body", WORKER_LIST_NOTE)],
+			lines: [ink.style("sectionHeading", NO_FLEET_RUNS, { bold: true }), ink.fg("body", WORKER_LIST_NOTE)],
 		},
 	]);
 	const actions = workPageDeck(theme, [
 		{
 			title: "Start a run",
-			titleToken: "dispatchAction",
 			width: left,
 			lines: [
 				`${ink.fg("inlineCode", START_RUN_COMMAND)} ${ink.fg("body", "starts one")}`,
@@ -341,7 +340,6 @@ function emptyFleetPage(theme: PancodeTheme, width: number, rows: number): strin
 		},
 		{
 			title: "Read a run",
-			titleToken: "guidance",
 			width: width - left - WORK_CARD_GAP,
 			lines: [
 				ink.fg("body", "When a run appears, its row shows its state."),
@@ -448,14 +446,29 @@ function formatDispatchBoardBody(
 	})();
 	const listCard = (lines: string[]) => ({
 		title: "Run list",
-		titleToken: "dispatchAction" as const,
 		width: listOuter,
 		lines,
 		rightMeta: `${items.length} ${items.length === 1 ? "entry" : "entries"}`,
 	});
+	const detailLabel = detailExpanded ? "Run detail" : "Selected run";
+	const title = detail === null ? detailLabel : `${detailLabel}${SEP}${detail.title}`;
+	// The island's titled top border spends eight cells around a title and right meta. Merge
+	// the inner rule only when the whole identity and status fit, without cutting either.
+	const borderHeading =
+		page && detail !== null && visibleWidth(title) + visibleWidth(detail.meta) + 8 <= factsOuter
+			? { title, rightMeta: detail.meta }
+			: null;
+	const rule =
+		detail !== null && borderHeading === null
+			? sectionRule(theme, factsWidth, detail.title, { meta: detail.meta })
+			: null;
+	const factsAt = (rows: number, marker: boolean): string[] =>
+		detail === null
+			? []
+			: detailSection(theme, detail, rule, factsWidth, rows, detailExpanded, budgetKnown, detailWindow, marker);
 	const detailCard = (lines: string[]) => ({
-		title: detailExpanded ? "Run detail" : "Selected run",
-		titleToken: "workerIdentity" as const,
+		...(borderHeading ?? { title: detailLabel }),
+		...(detailExpanded ? { titleToken: "workerIdentity" as const } : {}),
 		width: factsOuter,
 		lines,
 	});
@@ -467,10 +480,7 @@ function formatDispatchBoardBody(
 			...tableWindowLines(theme, table, items, selectedIndex, tableBudget, listWidth, detailExpanded),
 			...notes,
 		];
-		const facts =
-			detail === null
-				? []
-				: detailSection(theme, detail, factsWidth, room, detailExpanded, budgetKnown, detailWindow, false);
+		const facts = factsAt(room, false);
 		if (page) return balanceWorkPage(workPageDeck(theme, [listCard(list), detailCard(facts)]), budget);
 		const height = Math.max(list.length, facts.length);
 		return Array.from(
@@ -480,38 +490,23 @@ function formatDispatchBoardBody(
 	}
 	// An open detail leaves the table what its body and rule do not need, and never less than the selected row. A
 	// table that cannot show every run spends one more row on the position row that counts the rest.
-	const detailRows =
-		(detail === null ? 0 : detail.body.length + 1 + (detail.hidden > 0 ? 1 : 0)) + notes.length + dividerRows + head;
+	const tableRoom = room - head - dividerRows - notes.length;
+	const ruleRows = rule === null ? 0 : 1;
+	const detailRows = detail === null ? 0 : detail.body.length + ruleRows + (detail.hidden > 0 ? 1 : 0);
+	// A folded detail keeps its rule, its first facts and the pointer to the rest.
+	const previewRows = detail === null ? 0 : Math.min(2, detail.body.length) + ruleRows + 1;
+	const halfTable = Math.max(3, Math.floor(room / 2) - dividerRows - head);
 	const tableBudget = detailExpanded
-		? table.rows.length + detailRows <= room
+		? table.rows.length + detailRows <= tableRoom
 			? table.rows.length
-			: Math.max(1, Math.min(table.rows.length - 1, room - detailRows - 1))
-		: Math.min(
-				table.rows.length,
-				Math.max(
-					1,
-					Math.min(
-						Math.max(3, Math.floor(room / 2) - dividerRows - head),
-						// The selected run keeps its rule, its first rows and the pointer to the rest, however short the board.
-						room - head - dividerRows - notes.length - 1 - (detail === null ? 0 : Math.min(2, detail.body.length) + 2),
-					),
-				),
-			);
+			: Math.max(1, Math.min(table.rows.length - 1, tableRoom - detailRows - 1))
+		: Math.min(table.rows.length, Math.max(1, Math.min(halfTable, tableRoom - 1 - previewRows)));
 	const list = [
 		...tableWindowLines(theme, table, items, selectedIndex, tableBudget, listWidth, detailExpanded),
 		...notes,
 	];
 	if (detail === null) return list;
-	const facts = detailSection(
-		theme,
-		detail,
-		factsWidth,
-		room - list.length,
-		detailExpanded,
-		budgetKnown,
-		detailWindow,
-		true,
-	);
+	const facts = factsAt(room - list.length, true);
 	return page
 		? balanceWorkPage([...workPageDeck(theme, [listCard(list)]), "", ...workPageDeck(theme, [detailCard(facts)])], budget)
 		: [...list, ...facts];
