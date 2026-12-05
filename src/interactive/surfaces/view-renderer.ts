@@ -9,13 +9,13 @@ import { GLYPH } from "../theme/glyphs.js";
 import { pancodeTheme } from "../theme/index.js";
 import { frame, innerDivider, padAnsi, rule } from "../theme/rules.js";
 import { dotSep } from "../theme/segments.js";
-import type { PancodeTheme, SemanticRole } from "../theme/tokens.js";
+import type { PaintMods, PancodeTheme, SemanticRole } from "../theme/tokens.js";
 
 const TONE_ROLES = {
 	neutral: "body",
 	muted: "annotation",
 	accent: "harnessAction",
-	brand: "wordmark",
+	brand: "guidance",
 	positive: "success",
 	warning: "warning",
 	error: "error",
@@ -222,17 +222,27 @@ function cellText(cell: ViewTableCell): string {
 	return typeof cell === "string" ? cell : "text" in cell ? cell.text : `${cell.value} / ${cell.max}`;
 }
 
+function paintTone(
+	theme: PancodeTheme,
+	text: string,
+	tone: ViewTone = "neutral",
+	mods?: Pick<PaintMods, "bold" | "dim">,
+): string {
+	// Brand text shares guidance's cyan, but is bold unless the view opts out.
+	return theme.style(TONE_ROLES[tone], text, tone === "brand" ? { bold: true, ...mods } : mods);
+}
+
 function meterText(cell: { value: number; max: number; tone?: ViewTone }, width: number, theme: PancodeTheme): string {
 	const amount = `${cell.value} / ${cell.max}`;
 	const showAmount = visibleWidth(amount) + 2 <= width;
 	const barWidth = Math.max(0, width - (showAmount ? visibleWidth(amount) + 1 : 0));
 	const filled = Math.min(barWidth, Math.max(0, Math.round((cell.value / cell.max) * barWidth)));
-	return `${theme.fg(TONE_ROLES[cell.tone ?? "accent"], GLYPH.meterFull.repeat(filled))}${theme.fg("divider", GLYPH.meterEmpty.repeat(barWidth - filled))}${showAmount ? ` ${theme.fg("body", amount)}` : ""}`;
+	return `${paintTone(theme, GLYPH.meterFull.repeat(filled), cell.tone ?? "accent")}${theme.fg("divider", GLYPH.meterEmpty.repeat(barWidth - filled))}${showAmount ? ` ${theme.fg("body", amount)}` : ""}`;
 }
 
 function draw(view: View, width: number, theme: PancodeTheme): RenderedView {
 	const output = empty();
-	const paint = (text: string, tone: ViewTone = "neutral"): string => theme.fg(TONE_ROLES[tone], text);
+	const paint = (text: string, tone?: ViewTone): string => paintTone(theme, text, tone);
 	const wrapped = (text: string, tone: ViewTone = "neutral", columns = width): string[] =>
 		text
 			.replaceAll("\t", "   ")
@@ -249,7 +259,7 @@ function draw(view: View, width: number, theme: PancodeTheme): RenderedView {
 				.replaceAll("\t", "   ")
 				.split("\n")
 				.flatMap((line) => {
-					const styled = theme.style(TONE_ROLES[view.tone ?? "neutral"], line, {
+					const styled = paintTone(theme, line, view.tone, {
 						...(view.bold === undefined ? {} : { bold: view.bold }),
 						...(view.dim === undefined ? {} : { dim: view.dim }),
 					});

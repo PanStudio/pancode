@@ -1480,10 +1480,7 @@ describe("Pi TUI compatibility", () => {
 			ok(!stripTerminalSequences(frame()).includes(label), "no marker while the view follows the end");
 			terminal.input("\x1b[<64;2;2M");
 			const painted = frame();
-			ok(
-				painted.includes(pancodeTheme().paint(` ${label} `, { fg: "scrollMarker", bg: "raisedSurface" })),
-				"themed marker",
-			);
+			ok(painted.includes(pancodeTheme().paint(` ${label} `, { fg: "guidance", bg: "raisedSurface" })), "themed marker");
 			// A full frame paints every row after a cursor move to its first column.
 			const rows = painted
 				// biome-ignore lint/suspicious/noControlCharactersInRegex: the cursor move is the row separator

@@ -475,17 +475,12 @@ export function createChoiceList(options: ChoiceListOptions): ChoiceList {
 function brandedTopBorder(label: string, innerWidth: number, tone?: PancodeToken): string {
 	const frame = (text: string): string => pancodeFrame(text, tone ?? "border");
 	const clean = label.replace(/^[┌┐└┘├┤─│\s]+/, "").replace(/[┌┐└┘├┤─│\s]+$/, "");
-	const formatted = clean.length > 0 ? `${GLYPH.rule} ${clean} ` : GLYPH.rule;
+	const formatted =
+		clean.length > 0 ? `${frame(`${GLYPH.rule} `)}${pancodeTitle(clean, tone)}${frame(" ")}` : frame(GLYPH.rule);
 	const clipped =
 		visibleWidth(formatted) > innerWidth ? truncateToWidth(formatted, innerWidth, GLYPH.ellipsis, true) : formatted;
 	const fill = GLYPH.rule.repeat(Math.max(0, innerWidth - visibleWidth(clipped)));
-	const cleanIndex = clipped.indexOf(clean);
-	if (cleanIndex !== -1) {
-		const prefix = clipped.slice(0, cleanIndex);
-		const suffix = clipped.slice(cleanIndex + clean.length);
-		return `${frame(GLYPH.topLeft)}${frame(prefix)}${pancodeTitle(clean, tone)}${frame(suffix)}${frame(fill)}${frame(GLYPH.topRight)}`;
-	}
-	return `${frame(GLYPH.topLeft)}${frame(clipped)}${frame(fill)}${frame(GLYPH.topRight)}`;
+	return `${frame(GLYPH.topLeft)}${clipped}${frame(fill)}${frame(GLYPH.topRight)}`;
 }
 
 /**
@@ -712,17 +707,11 @@ function brandedBottomBorder(innerWidth: number, hint?: string, tone?: PancodeTo
 	if (clean.includes(HINT_SEP) && visibleWidth(`${GLYPH.rule} ${clean} `) > innerWidth) {
 		clean = fitHint(clean, maxCleanWidth);
 	}
-	const formatted = `${GLYPH.rule} ${clean} `;
+	const formatted = `${frame(`${GLYPH.rule} `)}${pancodeTheme().fg("keyboardHint", clean)}${frame(" ")}`;
 	const clipped =
 		visibleWidth(formatted) > innerWidth ? truncateToWidth(formatted, innerWidth, GLYPH.ellipsis, true) : formatted;
 	const fill = GLYPH.rule.repeat(Math.max(0, innerWidth - visibleWidth(clipped)));
-	const cleanIndex = clipped.indexOf(clean);
-	if (cleanIndex !== -1) {
-		const prefix = clipped.slice(0, cleanIndex);
-		const suffix = clipped.slice(cleanIndex + clean.length);
-		return `${frame(GLYPH.bottomLeft)}${frame(prefix)}${pancodeTheme().fg("keyboardHint", clean)}${frame(suffix)}${frame(fill)}${frame(GLYPH.bottomRight)}`;
-	}
-	return `${frame(GLYPH.bottomLeft)}${frame(clipped)}${frame(fill)}${frame(GLYPH.bottomRight)}`;
+	return `${frame(GLYPH.bottomLeft)}${clipped}${frame(fill)}${frame(GLYPH.bottomRight)}`;
 }
 
 export function formatRuntimeResolutionDiagnostic(diagnostic: RuntimeResolutionDiagnostic): string {

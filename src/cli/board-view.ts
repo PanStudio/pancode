@@ -261,7 +261,7 @@ export async function runBoardView(argv: ReadonlyArray<string>): Promise<number>
 		}
 		if (span.length === 0) return truncateToWidth(keys, width, "");
 		const gap = width - visibleWidth(keys) - visibleWidth(span) - 1;
-		return truncateToWidth(gap > 0 ? `${keys}${" ".repeat(gap)}${paint.fg("scrollMarker", span)}` : keys, width, "");
+		return truncateToWidth(gap > 0 ? `${keys}${" ".repeat(gap)}${paint.fg("positionCount", span)}` : keys, width, "");
 	};
 
 	const emptyBody = (): string[] => {
