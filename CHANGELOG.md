@@ -51,6 +51,7 @@
 
 - Ask `Show me around PanCode` and Panos follows the shipped show-me-around guide. The first-boot welcome suggests it, and the desktop app's starter prompt and Home card offer it.
 - The first post-turn tip says tips retire as you learn, and no longer points at Compact.
+- In `pancode configure`, a provider's sign-in notice and the Claude SDK and Copilot setup messages print as notes on the setup rail instead of as bare lines.
 
 ### Providers, prompt cache and compaction
 
@@ -132,6 +133,7 @@
 - An empty Chart or Data view on the board no longer says recording waits for the board to open.
 - The details deck names the autonomy level, says new in as the turn receipt does, shows YOLO meters whole or not at all, and shows the cached share at both tiers.
 - The turn receipt says new in for the uncached input of a cached turn, and follows the seal when the seal lowers a declared done.
+- A resumed or forked session's receipt still says partly done or not done where the seal lowered a declared done, as the live receipt did.
 - The completion row reads declared done.
 - `/context` says no estimate yet before the first request and names the room left in the window.
 - `/view` opens on the newest tool call, marks a failed call in its list, previews a running call as running, and drops the requesting model from list titles.
@@ -154,13 +156,49 @@
 - Settings sections put common choices first. More options opens the rest, and search still finds settings that have a row.
 - Settings offers recommended values where available and still lets you type a custom value or model ID.
 - The Settings review card distinguishes trying a change for this session, saving it for this project and saving it as your default.
-- Activity moves out of the footer to a row above the composer, with a pulsing PanCode mark while work is running.
-- YOLO appears on the upper rail instead of tinting the composer, and stays visible on the question card's key rail.
+- While you filter Settings, the matching row stays marked, also when you start typing from the section list. A Space preview stays hidden until the filter closes.
+- Activity moves out of the footer to a row above the composer, led by the PanCode mark while work is running.
+- YOLO appears on the upper rail instead of tinting the composer, also while an interview is open.
 - A narrow approval dock shortens its title before dropping the waiting cue.
 - The details deck keeps the YOLO sandbox disclosure visible on narrow terminals.
 - Long streamed replies and tool calls render more smoothly.
 - Scrolling and resizing redraw less of the transcript, including when a panel is open.
 - Background session journal flushes no longer block terminal drawing.
+
+### Terminal pages and cards
+
+- An interview, `/tasks` and `/fleet` open as full-height pages between the composer's rails. The last lines of the conversation stay in view above the page.
+- Closing a page leaves the terminal's scrollback where it was, and a Kitty image just above a page stays whole.
+- An interview's countdown sits just above its key rail and holds its place as you move between questions.
+- On a wide terminal with room for them, Tasks shows the agent board, your tasks, task history and artifacts as cards, and wraps long titles instead of cutting them. Empty sections show as cards that say what fills them.
+- On the same terminals, Fleet Runs shows the run list and the selected run as cards, side by side when the terminal is wide enough. An empty Fleet Runs page says how to start a run and how to read one.
+- `←` on an empty composer opens Fleet Runs in every session. `Alt+W` still opens the workers dock when panes are active.
+- The details deck's Route, Work and Context cards grow with the terminal. The Context card keeps room for its fill word, so the columns hold still when it appears.
+- The Context card's meter takes the room its reading leaves, so the window size is no longer cut short at 80 columns.
+- When a long model name fills the Route card's first row, the connection moves to the second.
+- YOLO without an OS sandbox reads no sandbox on the Route card at every width.
+- Card titles stay neutral while PanCode is idle and take each card's color during a turn.
+
+### Terminal color
+
+- PanCode reads a terminal background reported as `#rrggbb`, and a `COLORFGBG` background from 16 to 255. An incomplete or malformed background reply is ignored.
+- On a background PanCode cannot detect, text takes the terminal's own foreground, bright or dim, and borders, rails and meters take the terminal's own colors. Panels paint no background there, and the selected row is underlined.
+- A color lightened or darkened for contrast keeps its hue and more of its color.
+- Panel and selection backgrounds stay light or dark enough for text to read on them.
+- A panel title or key hint cut to fit keeps its text colors, and position counts and the `↓ latest` marker are painted as text.
+- In 16 colors or on an unknown background, the PanCode mark keeps its tile, drawn in inverse.
+
+### Terminal motion
+
+- While work runs, the phrase that names its state shimmers from green to azure at a steady weight. The clock and the cancel hint stay still. A preparing handoff, a side question and a context operation's title shimmer the same way.
+- In truecolor the PanCode mark holds still beside the shimmer. Below truecolor it pulses as before.
+- Context meters fill in eighths of a cell, and their free part is a thin line.
+- The countdown on approval cards and interviews drains in half cells, five times a second, and turns red in its last 10 seconds.
+- A newly settled turn receipt's mark eases from PanCode green into its outcome color.
+- The composer's rails cross-fade when they change color, and one light pass runs along them when an approval or question arrives.
+- When PanCode starts on its launchpad, one light sweep crosses the wordmark, once per launch.
+- In fullscreen, interview, Tasks and Fleet Runs pages spring open and closed. A key typed while a page closes ends the motion at once.
+- Motion turns off under `PANCODE_REDUCE_MOTION=1`, `NO_COLOR`, screen-reader mode, ASCII mode and over SSH. Color motion also needs truecolor and a known background, and the shimmer stays off in CI.
 
 ## 0.9.7 - 2026-12-03
 
