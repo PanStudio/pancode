@@ -538,8 +538,9 @@ function inheritedUserFleetHosts(): PancodeSettings["fleet"]["hosts"] {
 /**
  * Publishes the preimage `bytes` whole and durably at `base`, or at `base.1`, `base.2`, ... when an earlier
  * transition left a different file there; never replaces a file. A hard link of a fully written, fsynced
- * temporary fails with EEXIST instead of replacing. An existing name counts only when it holds exactly
- * `bytes`. Returns the backup's path, or null when the repair must not proceed without its preimage.
+ * temporary fails with EEXIST instead of replacing. An existing name counts only when it is a regular file
+ * holding exactly `bytes`. Returns the backup's path, or null when the repair must not proceed without its
+ * preimage.
  */
 function publishExactBackup(base: string, bytes: Buffer, mode: number): string | null {
 	const temporary = `${base}.${randomUUID()}.tmp`;
@@ -559,7 +560,8 @@ function publishExactBackup(base: string, bytes: Buffer, mode: number): string |
 				return candidate;
 			} catch (error) {
 				if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
-				if (readFileSync(candidate).equals(bytes)) return candidate;
+				// Only a regular file holds the preimage: a symlink (to settings.yaml itself, say) would not survive the replace.
+				if (lstatSync(candidate).isFile() && readFileSync(candidate).equals(bytes)) return candidate;
 			}
 		}
 		return null;
