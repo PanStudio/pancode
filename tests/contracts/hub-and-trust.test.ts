@@ -95,7 +95,7 @@ import {
 	remoteIndexRows,
 } from "../../src/domains/hub/hub-trust.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
-import { installSkill } from "../../src/domains/hub/skills/marketplace.js";
+import { discoverMarketplaceSkills, installSkill } from "../../src/domains/hub/skills/marketplace.js";
 import { applyHubImport, planHubImport } from "../../src/domains/interop/import.js";
 import { loadMcpServerConfig } from "../../src/domains/mcp/index.js";
 import type { CapabilityCandidate } from "../../src/domains/middleware/capability-gate.js";
@@ -2546,5 +2546,39 @@ describe("hub lifecycle", () => {
 			applyHubAction(removeAfterKeep, { egress: "approve" });
 			deepStrictEqual(readSettings().safety.egress.main.presets, ["github", "pypi"]);
 		});
+	});
+});
+
+describe("marketplace index", () => {
+	it("reads only hub/index.yaml entries of kind skill without legacy JSON fallbacks", () => {
+		const bundled = discoverMarketplaceSkills({ catalogDir: null });
+		equal(bundled.status, "installable");
+		ok(bundled.skills.length >= 30);
+		ok(bundled.skills.every((skill) => skill.kind === "skill" && skill.origin === "index"));
+		ok(bundled.skills.some((skill) => skill.name === "architecture" && path.isAbsolute(skill.sourceUrl)));
+
+		const dir = mkdtempSync(path.join(tmpdir(), "pancode-marketplace-index-"));
+		try {
+			const yamlIndex = path.join(dir, "index.yaml");
+			writeFileSync(
+				yamlIndex,
+				"entries:\n  - kind: skill\n    name: alpha\n    description: alpha desc\n    sourceUrl: packs/skills/alpha\n  - kind: plugin\n    name: beta\n    description: beta desc\n    sourceUrl: packs/plugins/beta\n",
+			);
+			const parsed = discoverMarketplaceSkills({ indexPath: yamlIndex, catalogDir: null });
+			deepStrictEqual(
+				parsed.skills.map((skill) => [skill.name, skill.sourceUrl]),
+				[["alpha", path.join(dir, "packs/skills/alpha")]],
+			);
+
+			const legacySkills = path.join(dir, "legacy-skills.json");
+			writeFileSync(legacySkills, JSON.stringify({ skills: [{ name: "old", description: "d", sourceUrl: "/x" }] }));
+			equal(discoverMarketplaceSkills({ indexPath: legacySkills, catalogDir: null }).skills.length, 0);
+
+			const legacyArray = path.join(dir, "legacy-array.json");
+			writeFileSync(legacyArray, JSON.stringify([{ name: "old", description: "d", sourceUrl: "/x" }]));
+			equal(discoverMarketplaceSkills({ indexPath: legacyArray, catalogDir: null }).skills.length, 0);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

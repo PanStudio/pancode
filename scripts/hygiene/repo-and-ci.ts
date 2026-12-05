@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import ts from "typescript";
 import { parse as parseYaml } from "yaml";
-import { fail, gitIgnored, readRoot, root, runProcess } from "./context.js";
+import { collectFiles, fail, gitIgnored, readRoot, root, runProcess } from "./context.js";
 
 export function checkCiScripts(): void {
 	type Step = { "continue-on-error"?: boolean; env?: Record<string, string>; run?: string; uses?: string };
@@ -158,28 +158,6 @@ export async function checkSiteDocsSnapshot(): Promise<void> {
 const GITIGNORED_REFERENCE_ROOTS = ["scripts", "src"];
 const GITIGNORED_REFERENCE_EXEMPT = (path: string): boolean => path === "dist" || path.startsWith("dist/");
 
-function filesWithExtensions(dir: string, extensions: string[]): string[] {
-	const found: string[] = [];
-	const walk = (current: string): void => {
-		let entries: import("node:fs").Dirent[];
-		try {
-			entries = readdirSync(current, { withFileTypes: true });
-		} catch {
-			return;
-		}
-		for (const entry of entries) {
-			const full = join(current, entry.name);
-			if (entry.isDirectory()) {
-				walk(full);
-				continue;
-			}
-			if (entry.isFile() && extensions.some((ext) => entry.name.endsWith(ext))) found.push(full);
-		}
-	};
-	walk(dir);
-	return found;
-}
-
 interface GitignoredReferenceHit {
 	file: string;
 	line: number;
@@ -239,7 +217,7 @@ export function checkGitignoredReference(): void {
 	const candidates: GitignoredReferenceHit[] = [];
 	for (const area of GITIGNORED_REFERENCE_ROOTS) {
 		const extensions = area === "scripts" ? [".ts", ".mjs", ".js"] : [".ts"];
-		for (const absolute of filesWithExtensions(join(root, area), extensions)) {
+		for (const absolute of collectFiles([join(root, area)], extensions)) {
 			const text = readFileSync(absolute, "utf8");
 			if (!text.includes("import.meta.url")) continue;
 			const source = ts.createSourceFile(absolute, text, ts.ScriptTarget.ESNext, true);

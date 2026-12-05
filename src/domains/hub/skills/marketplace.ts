@@ -4,12 +4,13 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { resolvePackageRoot } from "../../../core/package-root.js";
+import { relativePathEscapes } from "../../../core/path-containment.js";
 import {
 	approveOperatorProjectInstall,
 	captureProjectInstallBaseline,
 	projectPackagesTrusted,
 } from "../../../core/workspace-trust.js";
-import { pancodeConfigDir } from "../../../core/xdg.js";
+import type { HubAuditState, HubRequirementRef } from "../../plugins/hub-types.js";
 import { pluginResourcePath, readPluginManifest } from "../../plugins/index.js";
 import { discoverHub, installHubPlan, planHubInstall, resolveHubPack } from "../hub.js";
 import { PROJECT_SKILL_TRUST_REMEDY } from "./availability.js";
@@ -22,9 +23,6 @@ import { loadSkills, type Skill } from "./loader.js";
  */
 
 export type MarketplaceSkillOrigin = "catalog" | "index";
-
-import { relativePathEscapes } from "../../../core/path-containment.js";
-import type { HubAuditState, HubRequirementRef } from "../../plugins/hub-types.js";
 
 export type { HubEntryKind, HubRequirementRef } from "../../plugins/hub-types.js";
 
@@ -62,7 +60,7 @@ interface MarketplaceDiscoveryResult {
 interface DiscoverMarketplaceOptions {
 	/** Working directory used to find a repo-level skills/ catalog. */
 	cwd?: string;
-	/** Override the JSON index path; null disables the JSON index source. */
+	/** Override the hub index.yaml path; null disables the index source. */
 	indexPath?: string | null;
 	/** Override the catalog directory; null disables catalog discovery. */
 	catalogDir?: string | null;
@@ -82,29 +80,13 @@ function packageCatalogDir(): string | null {
 	}
 }
 
-function packageIndexPath(): string | null {
+function defaultIndexPath(): string | null {
 	try {
-		return path.join(resolvePackageRoot(), "hub", "index.yaml");
+		const bundled = path.join(resolvePackageRoot(), "hub", "index.yaml");
+		return existsSync(bundled) ? bundled : null;
 	} catch {
 		return null;
 	}
-}
-
-/**
- * Index precedence when no explicit path is given: the operator's config-dir
- * copy beats the package's, so a hand-curated index still wins, and the
- * package's own index is what a fresh install falls back to.
- */
-function defaultIndexPath(): string | null {
-	try {
-		const configured = path.join(pancodeConfigDir(), "skill-marketplace.json");
-		if (existsSync(configured)) return configured;
-	} catch {
-		// Fall through: no config dir is not "no marketplace" once the package
-		// carries an index of its own.
-	}
-	const bundled = packageIndexPath();
-	return bundled && existsSync(bundled) ? bundled : null;
 }
 
 function isIndexSkill(value: unknown): value is { name: string; description: string; sourceUrl: string } {
@@ -139,70 +121,50 @@ function indexAudit(value: unknown): MarketplaceSkill["audit"] {
 
 function parseMarketplaceIndex(indexPath: string, diagnostics: string[] = []): MarketplaceSkill[] {
 	try {
-		const rawText = readFileSync(indexPath, "utf8");
-		const parsed = (
-			indexPath.endsWith(".yaml") || indexPath.endsWith(".yml") ? parseYaml(rawText) : JSON.parse(rawText)
-		) as unknown;
-		const isHubIndex =
+		const parsed = parseYaml(readFileSync(indexPath, "utf8")) as unknown;
+		const entries =
 			parsed !== null &&
 			typeof parsed === "object" &&
 			!Array.isArray(parsed) &&
-			Array.isArray((parsed as { entries?: unknown }).entries);
-		const rawSkills = Array.isArray(parsed)
-			? parsed
-			: isHubIndex
-				? (parsed as { entries: unknown[] }).entries.filter(
-						(entry) =>
-							entry !== null &&
-							typeof entry === "object" &&
-							!Array.isArray(entry) &&
-							(entry as { kind?: unknown }).kind === "skill",
-					)
-				: parsed && typeof parsed === "object" && Array.isArray((parsed as { skills?: unknown }).skills)
-					? (parsed as { skills: unknown[] }).skills
-					: [];
-		const indexBaseDir = path.dirname(indexPath);
-		return rawSkills.filter(isIndexSkill).flatMap((skill): MarketplaceSkill[] => {
-			const record = skill as unknown as Record<string, unknown>;
-			// Version, audit and category are published by `pnpm run hub:pin`.
-			// They are advisory display metadata; an index entry stays installable
-			// without them, which is why only name/description/sourceUrl gate.
+			Array.isArray((parsed as { entries?: unknown }).entries)
+				? (parsed as { entries: unknown[] }).entries
+				: [];
+		const baseDir = path.dirname(indexPath);
+		return entries.flatMap((entry): MarketplaceSkill[] => {
+			if (!isIndexSkill(entry)) return [];
+			const record = entry as Record<string, unknown>;
+			if (record.kind !== "skill") return [];
 			const version = optionalString(record.version);
 			const audit = indexAudit(record.audit);
 			const category = optionalString(record.category);
 			const triggers = optionalTriggerList(record.triggers);
-			const indexKind = record.kind;
-			if (indexKind !== undefined && indexKind !== "skill") {
-				diagnostics.push(`skill marketplace index entry has unsupported kind: ${skill.name}`);
-				return [];
-			}
 			if (
 				record.requires !== undefined &&
-				(!Array.isArray(record.requires) || record.requires.some((entry) => typeof entry !== "string"))
+				(!Array.isArray(record.requires) || record.requires.some((item) => typeof item !== "string"))
 			) {
-				diagnostics.push(`hub_requirement_malformed: ${skill.name}`);
+				diagnostics.push(`hub_requirement_malformed: ${entry.name}`);
 				return [];
 			}
 			const requires = Array.isArray(record.requires)
-				? record.requires.filter((entry): entry is HubRequirementRef => typeof entry === "string")
+				? record.requires.filter((item): item is HubRequirementRef => typeof item === "string")
 				: undefined;
-			const rawSourceUrl = skill.sourceUrl.trim();
-			const resolvedSourceUrl =
-				isHubIndex && !/^(?:[a-z][a-z0-9+.-]*:\/\/|git@)/i.test(rawSourceUrl) && !path.isAbsolute(rawSourceUrl)
-					? path.resolve(indexBaseDir, rawSourceUrl)
-					: rawSourceUrl;
+			const rawSource = entry.sourceUrl.trim();
+			const sourceUrl =
+				!/^(?:[a-z][a-z0-9+.-]*:\/\/|git@)/i.test(rawSource) && !path.isAbsolute(rawSource)
+					? path.resolve(baseDir, rawSource)
+					: rawSource;
 			return [
 				{
-					kind: "skill" as const,
-					name: skill.name.trim(),
-					description: skill.description.trim(),
-					sourceUrl: resolvedSourceUrl,
+					kind: "skill",
+					name: entry.name.trim(),
+					description: entry.description.trim(),
+					sourceUrl,
 					...(version ? { version } : {}),
 					...(audit ? { audit } : {}),
 					...(category ? { category } : {}),
 					...(triggers ? { triggers } : {}),
 					...(requires ? { requires } : {}),
-					origin: "index" as const,
+					origin: "index",
 				},
 			];
 		});

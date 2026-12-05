@@ -76,8 +76,8 @@ Example. Given a turn where "npm test" failed with a missing module, "node scrip
 <operations>[{"op":"save_lesson","content":"Before running npm test in a clean checkout, generate the schema with \`node scripts/gen-schema.mjs --out build/schema\` (build/ is not committed).","command":"node scripts/gen-schema.mjs --out build/schema"}]</operations>
 <no_intervention/>
 
-Example. Given a turn where the agent read scripts/ci/check.mjs and package.json, then "node scripts/ci/check.mjs --boundaries" passed first time, a correct response is:
-<operations>[{"op":"save_lesson","content":"Import-boundary rules are checked with \`node scripts/ci/check.mjs --boundaries\`, not by the test runner.","command":"node scripts/ci/check.mjs --boundaries"}]</operations>
+Example. Given a turn where the agent read scripts/check.mjs and package.json, then "node scripts/check.mjs --boundaries" passed first time, a correct response is:
+<operations>[{"op":"save_lesson","content":"Import-boundary rules are checked with \`node scripts/check.mjs --boundaries\`, not by the test runner.","command":"node scripts/check.mjs --boundaries"}]</operations>
 <no_intervention/>
 
 Example. Given a turn where the agent edited one function and "npm test" passed first time, a correct response is:
@@ -123,7 +123,7 @@ Rules:
 - At most two lessons. Most excerpts teach nothing new: answer <operations>[]</operations> then.
 
 Example. A source read establishes that a repository's verification script requires APP_TEST_RUNTIME=local, then the excerpt shows ok: APP_TEST_RUNTIME=local node scripts/check.mjs. Keep the discovered setup recipe even when verification succeeded on the first attempt:
-<operations>[{"op":"save_lesson","content":"Repository verification requires \`APP_TEST_RUNTIME=local node scripts/ci/check.mjs\`.","command":"APP_TEST_RUNTIME=local node scripts/ci/check.mjs"}]</operations>
+<operations>[{"op":"save_lesson","content":"Repository verification requires \`APP_TEST_RUNTIME=local node scripts/check.mjs\`.","command":"APP_TEST_RUNTIME=local node scripts/check.mjs"}]</operations>
 <no_intervention/>
 
 Temporary task tags and progress in that same excerpt are separate facts and do not invalidate a reusable setup recipe.`;

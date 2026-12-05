@@ -99,20 +99,6 @@ export function checkBoundaries(): Promise<void> {
 	});
 }
 
-function collectInteractiveSources(dir: string): string[] {
-	const files: string[] = [];
-	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (entry.name === "theme") continue;
-		const full = join(dir, entry.name);
-		if (entry.isDirectory()) {
-			files.push(...collectInteractiveSources(full));
-			continue;
-		}
-		if (entry.isFile() && entry.name.endsWith(".ts")) files.push(full);
-	}
-	return files;
-}
-
 const ESC = String.fromCharCode(27);
 const SGR_ESCAPE = new RegExp(`(?:${ESC}|\\\\x1b|\\\\u001b)\\[[0-9;]*m`);
 const SGR_COLOR_FRAGMENT = /38;2;|48;2;|38;5;|48;5;/;
@@ -120,7 +106,7 @@ const HEX_COLOR = /#[0-9a-fA-F]{6}\b/;
 
 export function checkThemeDiscipline(): void {
 	const interactiveRoot = join(root, "src/interactive");
-	const sources = collectInteractiveSources(interactiveRoot)
+	const sources = collectFiles([interactiveRoot], [".ts"], new Set(["theme"]))
 		.sort()
 		.map((path) => ({
 			path: relative(interactiveRoot, path),

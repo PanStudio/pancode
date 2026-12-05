@@ -18,7 +18,7 @@ UV_FIX = (
     "macOS/Linux: curl -LsSf https://astral.sh/uv/install.sh | sh (or brew install uv); "
     'Windows: powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"'
 )
-SYNC_FIX = "any OS: uv sync in this folder (generates uv.lock and downloads from pypi.org once)"
+SYNC_FIX = "any OS: uv sync --frozen in this folder (downloads from pypi.org once)"
 
 
 def run(*cmd, cwd=None):
@@ -39,8 +39,8 @@ def checks(root):
     pin_file = root / ".python-version"
     pin = pin_file.read_text(encoding="utf-8").strip() if pin_file.is_file() else ""
     yield line(uv, "uv", f"{run(uv, '--version')[1]} at {uv}" if uv else "", "uv is not on PATH", UV_FIX)
-    if not pin or not (root / "pyproject.toml").is_file():
-        yield line(False, "project", "", f"no .python-version or pyproject.toml in {root}", "copy the analysis-project assets here first")
+    if not pin or not (root / "uv.lock").is_file():
+        yield line(False, "project", "", f"no .python-version or uv.lock in {root}", "copy the analysis-project assets here first")
     elif uv:
         code, out = run(uv, "python", "find", pin, "--no-python-downloads", cwd=root)
         yield line(code == 0, "python", f"pinned {pin} at {out.splitlines()[-1] if out else ''}",
@@ -48,11 +48,8 @@ def checks(root):
     if not venv_python.is_file():
         yield line(False, ".venv", "", "no .venv yet, so no Jupyter kernel either", SYNC_FIX)
     elif uv:
-        if (root / "uv.lock").is_file():
-            code = run(uv, "sync", "--check", "--frozen", "--inexact", "--offline", cwd=root)[0]
-            yield line(code == 0, ".venv", ".venv matches uv.lock", ".venv differs from uv.lock", SYNC_FIX)
-        else:
-            yield line(False, "uv.lock", "", "no uv.lock yet", SYNC_FIX)
+        code = run(uv, "sync", "--check", "--frozen", "--inexact", "--offline", cwd=root)[0]
+        yield line(code == 0, ".venv", ".venv matches uv.lock", ".venv differs from uv.lock", SYNC_FIX)
         code = run(venv_python, "-c", "import ipykernel, jupyter_core")[0]
         yield line(code == 0, "jupyter", "ipykernel and jupyter in .venv", "ipykernel or jupyter missing from .venv", SYNC_FIX)
     yield line(uvx, "uvx", f"uvx at {uvx}", "uvx is not on PATH, so the duckdb and excel MCP servers cannot start",

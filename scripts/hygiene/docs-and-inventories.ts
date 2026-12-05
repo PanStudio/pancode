@@ -20,7 +20,7 @@ import { renderRowConditions, type SessionFacts } from "../../src/lib/fragments/
 import { listDocsCorpus, slugify } from "../../src/tools/context/docs-engine.js";
 import { isPackagedPath } from "../build/package-files.js";
 import { readmeInstallVersion } from "../release/release-version-policy.mjs";
-import { collectFiles, fail, readRoot, root, runProcess, sourceFiles } from "./context.js";
+import { collectFiles, fail, readRoot, root, runProcess } from "./context.js";
 
 export function checkDocumentationLinks(): void {
 	const files = [...collectFiles([join(root, "docs")], [".md"]), join(root, "README.md"), join(root, "CONTRIBUTING.md")];
@@ -185,7 +185,10 @@ function scanEnvSources(): EnvSourceScan {
 		const line = source.slice(source.lastIndexOf("\n", index) + 1, index).trimStart();
 		return line.startsWith("//") || line.startsWith("*") || line.startsWith("/*");
 	};
-	for (const file of [...sourceFiles(join(root, "src")), join(root, "scripts/build/build-output.ts")]) {
+	for (const file of [
+		...collectFiles([join(root, "src")], [".ts", ".mts"]),
+		join(root, "scripts/build/build-output.ts"),
+	]) {
 		const source = readFileSync(file, "utf8");
 		const relPath = file.slice(root.length);
 		for (const match of source.matchAll(forward)) {
@@ -249,7 +252,7 @@ export function checkStateRootInventory(): void {
 	const entry =
 		/join\((?:pancodeStateDir\(\)|pancodeStatePath\(\)|stateDir|stateRoot|dirs\.state|resolvePancodeDirs\(\)\.state), *"([\w.-]+)"/g;
 	const missing = new Map<string, string>();
-	for (const file of sourceFiles(join(root, "src"))) {
+	for (const file of collectFiles([join(root, "src")], [".ts", ".mts"])) {
 		for (const match of readFileSync(file, "utf8").matchAll(entry)) {
 			const name = match[1] ?? "";
 			if (!doc.includes(name)) missing.set(name, relative(root, file));

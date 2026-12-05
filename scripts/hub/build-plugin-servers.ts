@@ -54,45 +54,30 @@ function pluginDirectories(root: string): string[] {
 		.sort();
 }
 
-const BIOME_FORMAT_CACHE = new Map<string, { lineWidth: number; indentWidth: number }>();
-
-function biomeFormatSettings(root: string): { lineWidth: number; indentWidth: number } {
-	const cached = BIOME_FORMAT_CACHE.get(root);
-	if (cached) return cached;
-	let settings = { lineWidth: 120, indentWidth: 1 };
-	try {
-		const config = JSON.parse(readFileSync(path.join(root, "biome.json"), "utf8")) as {
-			formatter?: { lineWidth?: number; indentWidth?: number };
-		};
-		settings = {
-			lineWidth: config.formatter?.lineWidth ?? 120,
-			indentWidth: config.formatter?.indentWidth ?? 1,
-		};
-	} catch {
-		// Fall back to repository defaults when invoked outside a checkout.
-	}
-	BIOME_FORMAT_CACHE.set(root, settings);
-	return settings;
-}
-
-/**
- * Formats generated JSON in-process the way `biome check` wants it (tab-indented,
- * collapsing short string arrays onto one line within `lineWidth`), avoiding
- * per-file Biome subprocess spawns during `hub:pin` and `hub:check`.
- */
+/** Formats generated JSON in-process to match `biome.json` (tab-indented, short string arrays inline). */
 export function biomeJson(root: string, _file: string, value: unknown): string {
-	const { lineWidth, indentWidth } = biomeFormatSettings(root);
-	const raw = JSON.stringify(value, null, "\t");
-	const formatted = raw.replace(
+	let lineWidth = 120;
+	let indentWidth = 1;
+	try {
+		const fmt = (
+			JSON.parse(readFileSync(path.join(root, "biome.json"), "utf8")) as {
+				formatter?: { lineWidth?: number; indentWidth?: number };
+			}
+		).formatter;
+		if (fmt?.lineWidth) lineWidth = fmt.lineWidth;
+		if (fmt?.indentWidth) indentWidth = fmt.indentWidth;
+	} catch {
+		// Use repository defaults outside a checkout.
+	}
+	const formatted = JSON.stringify(value, null, "\t").replace(
 		/^(\t*)("[^"\n]*": )\[\n((?:\t+"(?:\\.|[^"\\\n])*",?\n)+)\1\]/gm,
 		(whole, indent: string, key: string, body: string) => {
 			const items = body
+				.trim()
 				.split("\n")
-				.map((line) => line.trim().replace(/,$/, ""))
-				.filter((line) => line.length > 0);
+				.map((line) => line.trim().replace(/,$/, ""));
 			const inline = `${indent}${key}[${items.join(", ")}]`;
-			const width = inline.length - indent.length + indent.length * indentWidth;
-			return width + 1 <= lineWidth ? inline : whole;
+			return inline.length + indent.length * (indentWidth - 1) + 1 <= lineWidth ? inline : whole;
 		},
 	);
 	return `${formatted}\n`;

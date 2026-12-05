@@ -88,11 +88,9 @@ export function buildRegistryRow(
 	const triggers = Array.isArray(metadata.triggers)
 		? metadata.triggers.filter((item): item is string => typeof item === "string")
 		: [];
-	const rowDescription = manifest.description ?? "";
-	const clippedRowDescription = rowDescription ? clipAtWord(rowDescription, HUB_PROVIDES_LIMITS.description) : "";
 	// Hints are the validator's actual parsed runtime names, never component
 	// ids or display titles. Ancillary scripts/resources stay manifest metadata.
-	const rawProvides: HubProvidedResource[] = result.validation.resources
+	const provides: HubProvidedResource[] = result.validation.resources
 		.flatMap((resource): HubProvidedResource[] => {
 			// A local binding carries the narrowing into the object literal.
 			const kind = resource.kind;
@@ -109,16 +107,15 @@ export function buildRegistryRow(
 		})
 		.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))
 		.slice(0, HUB_PROVIDES_LIMITS.entries);
-	// When a pack exposes a single resource whose description duplicates the
-	// row's own description, omit the redundant nested description to keep
-	// hub/index.yaml concise.
-	const provides: HubProvidedResource[] =
-		rawProvides.length === 1 &&
-		rawProvides[0] !== undefined &&
-		rawProvides[0].description !== undefined &&
-		(rawProvides[0].description === rowDescription || rawProvides[0].description === clippedRowDescription)
-			? [{ kind: rawProvides[0].kind, name: rawProvides[0].name }]
-			: rawProvides;
+	if (provides.length === 1 && provides[0]?.description) {
+		const rowDescription = manifest.description ?? "";
+		if (
+			provides[0].description === rowDescription ||
+			provides[0].description === clipAtWord(rowDescription, HUB_PROVIDES_LIMITS.description)
+		) {
+			provides[0] = { kind: provides[0].kind, name: provides[0].name };
+		}
+	}
 	const kind = manifest.pancode.kind ?? "plugin";
 	// An extension row names the plugin it serves, so a plugin and its extension pair without reading package trees.
 	const extension = kind === "extension" ? loadManifestFromRoot(root).manifest : undefined;

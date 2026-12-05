@@ -143,47 +143,26 @@ for (const target of packages) {
 		);
 }
 
-// Collect every skill name the catalog ships in a lightweight scan so the
-// single validateHubPack pass below can hold routing clauses to real skill
-// names without validating every pack twice.
-function collectKnownSkills(targets: ReadonlyArray<PackageTarget>): Set<string> {
-	const names = new Set<string>();
-	const scanDir = (dir: string): void => {
-		const skillFile = path.join(dir, "SKILL.md");
-		if (existsSync(skillFile)) {
-			const raw = readFileSync(skillFile, "utf8");
-			const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
-			let name = path.basename(dir);
-			if (fmMatch?.[1]) {
-				try {
-					const parsed = parse(fmMatch[1]) as { name?: unknown } | null;
-					if (parsed && typeof parsed.name === "string" && parsed.name.trim().length > 0) {
-						name = parsed.name.trim();
-					}
-				} catch {
-					// Full validation reports malformed frontmatter in the main pass.
-				}
+// Collect skill names in a lightweight pass so validateHubPack runs once per pack.
+const knownSkills = new Set<string>();
+for (const { directory } of packages) {
+	for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+		if (!entry.isFile() || entry.name !== "SKILL.md") continue;
+		const fm = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(
+			readFileSync(path.join(entry.parentPath, entry.name), "utf8"),
+		)?.[1];
+		let name = path.basename(entry.parentPath);
+		if (fm) {
+			try {
+				const parsed = (parse(fm) as { name?: unknown } | null)?.name;
+				if (typeof parsed === "string" && parsed.trim()) name = parsed.trim();
+			} catch {
+				// Full validation reports malformed frontmatter below.
 			}
-			names.add(name);
-			return;
 		}
-		for (const item of readdirSync(dir, { withFileTypes: true })) {
-			if (!item.isDirectory() || item.name.startsWith(".") || item.name === "node_modules") continue;
-			scanDir(path.join(dir, item.name));
-		}
-	};
-	for (const target of targets) {
-		if (existsSync(path.join(target.directory, "SKILL.md"))) {
-			scanDir(target.directory);
-			continue;
-		}
-		const skillsDir = path.join(target.directory, "skills");
-		if (existsSync(skillsDir)) scanDir(skillsDir);
+		knownSkills.add(name);
 	}
-	return names;
 }
-
-const knownSkills = collectKnownSkills(packages);
 const validatedPackages: {
 	directory: string;
 	expectedKind: string;

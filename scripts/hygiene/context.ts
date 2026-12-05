@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { execFileSync, spawn } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
 
@@ -33,7 +33,7 @@ export function runProcess(
 	});
 }
 
-export function collectFiles(dirs: string[], extensions: string[]): string[] {
+export function collectFiles(dirs: string[], extensions: string[], skipDirs?: ReadonlySet<string>): string[] {
 	const found: string[] = [];
 	const walk = (dir: string): void => {
 		let entries: import("node:fs").Dirent[];
@@ -45,7 +45,7 @@ export function collectFiles(dirs: string[], extensions: string[]): string[] {
 		for (const entry of entries) {
 			const full = join(dir, entry.name);
 			if (entry.isDirectory()) {
-				walk(full);
+				if (!skipDirs?.has(entry.name)) walk(full);
 				continue;
 			}
 			if (entry.isFile() && extensions.some((ext) => entry.name.endsWith(ext))) found.push(full);
@@ -55,29 +55,8 @@ export function collectFiles(dirs: string[], extensions: string[]): string[] {
 	return found;
 }
 
-export function sourceFiles(dir: string): string[] {
-	const found: string[] = [];
-	for (const entry of readdirSync(dir)) {
-		const full = join(dir, entry);
-		if (statSync(full).isDirectory()) {
-			found.push(...sourceFiles(full));
-			continue;
-		}
-		if (full.endsWith(".ts") || full.endsWith(".mts")) found.push(full);
-	}
-	return found;
-}
-
 export function typescriptSources(dir: string): string[] {
-	const out: string[] = [];
-	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		const abs = join(dir, entry.name);
-		if (entry.isDirectory()) out.push(...typescriptSources(abs));
-		else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".d.ts")) {
-			out.push(abs);
-		}
-	}
-	return out;
+	return collectFiles([dir], [".ts"]).filter((file) => !file.endsWith(".d.ts"));
 }
 
 export function gitIgnored(paths: ReadonlyArray<string>): Set<string> {
