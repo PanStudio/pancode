@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import assert, { deepStrictEqual, doesNotThrow, match, ok, strictEqual, throws } from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, posix } from "node:path";
+import { afterEach, describe, it } from "node:test";
+import { isPackagedPath } from "../../scripts/package-files.js";
+import { shippedAdvisoryFindings } from "../../scripts/release-audit.mjs";
+import { readmeInstallVersion, releaseVersionErrors } from "../../scripts/release-version-policy.mjs";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { incompleteInstallationAcpAdvice } from "../../src/core/incomplete-installation.js";
+import { resolvePackageRoot } from "../../src/core/package-root.js";
+import { packageManagerLaunch } from "../../src/core/self-update.js";
+import { fleetPackLaunch } from "../../src/domains/dispatch/fleet-host-install.js";
+import { missingChunkNotice } from "../../src/domains/dispatch/worker-spawn.js";
+import { pnpmAddLaunch } from "../../src/domains/install/deferred-update.js";
+import { ApplicationInputTuiMainScreen, type ProcessTerminal, type Terminal, VStack } from "../../src/engine/tui.js";
+import { createProcessTerminalLease } from "../../src/interactive/terminal-lease.js";
+import { buildIdPlugin, currentBuildId, filesToPrune } from "../../tsup.config.js";
+
+describe("release-boundary", () => {
+	describe("published dependency advisory boundary", () => {
+		const clean = () => ({
+			advisories: {},
+			metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0 } },
+		});
+		it("accepts a complete clean pnpm report and refuses an unknown advisory state", () => {
+			assert.deepEqual(shippedAdvisoryFindings(clean()), { notes: [], errors: [] });
+			for (const report of [null, {}, { error: { code: "ERR_PNPM_AUDIT_BAD_RESPONSE" } }, { advisories: {} }]) {
+				assert.throws(() => shippedAdvisoryFindings(report), /unknown/);
+			}
+			const missing = clean();
+			missing.metadata.vulnerabilities.high = 1;
+			assert.throws(() => shippedAdvisoryFindings(missing), /without advisory details/);
+		});
+		it("blocks high and critical advisories while keeping lesser findings visible", () => {
+			const report = clean();
+			report.advisories = Object.fromEntries(
+				["moderate", "high", "critical"].map((severity) => [
+					severity,
+					{
+						module_name: `dependency-${severity}`,
+						severity,
+						vulnerable_versions: "<2.0.0",
+						recommendation: "Upgrade to 2.0.0",
+					},
+				]),
+			);
+			const result = shippedAdvisoryFindings(report);
+			assert.equal(result.notes.length, 1);
+			assert.match(result.notes[0] ?? "", /moderate.*dependency-moderate/);
+			assert.equal(result.errors.length, 2);
+			assert.match(result.errors.join("\n"), /Upgrade to 2.0.0/);
+		});
+	});
+
+	describe("release version boundary", () => {
+		it("keeps local development installs pinned to the latest dated stable release", () => {
+			const changelog =
+				"# Changelog\n\n## Unreleased\n\n## 0.4.5-beta.1 - 2026-09-07\n\n## 0.4.4 - 2026-09-05\n\n## 0.4.3 - 2026-09-01\n";
+			assert.equal(readmeInstallVersion({ version: "0.4.5-dev.0", changelog }), "0.4.4");
+			assert.equal(readmeInstallVersion({ version: "0.4.5", changelog }), "0.4.4");
+			assert.equal(readmeInstallVersion({ version: "0.4.5-beta.1", changelog }), "0.4.4");
+			assert.equal(readmeInstallVersion({ version: "0.4.5", changelog: "## 0.4.5 - 2026-09-07\n" }), "0.4.5");
+		});
+
+		it("has no install version before the first release and does not excuse named notes on a development version", () => {
+			assert.equal(readmeInstallVersion({ version: "0.4.5-dev.0", changelog: "## Unreleased\n" }), null);
+			assert.equal(readmeInstallVersion({ version: "0.4.5-dev.0", changelog: "## 0.4.4 - 2026-09-05\n" }), "0.4.5-dev.0");
+			assert.notDeepEqual(
+				releaseVersionErrors({ version: "0.4.5-dev.0", changelog: "## Unreleased\n", releaseContext: true }),
+				[],
+			);
+		});
+
+		it("allows an Unreleased section during development", () => {
+			assert.deepEqual(
+				releaseVersionErrors({
+					version: "0.4.2",
+					changelog: "# Changelog\n\n## Unreleased\n\n- Work in progress.\n",
+					releaseContext: false,
+				}),
+				[],
+			);
+		});
+
+		it("refuses Unreleased notes for a tag or publish", () => {
+			const errors = releaseVersionErrors({
+				version: "0.4.2",
+				changelog: "# Changelog\n\n## Unreleased\n",
+				releaseContext: true,
+			});
+			assert.equal(errors.length, 1);
+			assert.match(errors[0] ?? "", /before publishing/);
+		});
+
+		it("requires the exact package version and a release date when immutable", () => {
+			assert.match(
+				releaseVersionErrors({
+					version: "0.4.2",
+					changelog: "# Changelog\n\n## 0.4.1 - 2026-09-01\n",
+					releaseContext: true,
+				})[0] ?? "",
+				/must name the same release/,
+			);
+			assert.match(
+				releaseVersionErrors({
+					version: "0.4.2",
+					changelog: "# Changelog\n\n## 0.4.2 - Unreleased\n",
+					releaseContext: true,
+				})[0] ?? "",
+				/YYYY-MM-DD/,
+			);
+			assert.deepEqual(
+				releaseVersionErrors({
+					version: "0.4.2",
+					changelog: "# Changelog\n\n## 0.4.2 - 2026-09-01\n",
+					releaseContext: true,
+				}),
+				[],
+			);
+		});
+	});
+
+	describe("packaged docs link boundary", () => {
+		const files = (
+			JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { files: string[] }
+		).files;
+		it("ships docs Markdown but not the repo-only files packaged docs used to link", () => {
+			for (const shipped of [
+				"docs/guide/gui.md",
+				"docs/architecture/pi-boundary.md",
+				"src/core/config.ts",
+				"dist/cli/index.js",
+			]) {
+				assert.equal(isPackagedPath(shipped, files), true, shipped);
+			}
+			for (const repoOnly of [
+				"tests/boundaries/check-boundaries.ts",
+				"scripts/check-hygiene.ts",
+				"scripts/install-local.sh",
+				"patches/README.md",
+				"apps/pancode-gui/server/ssh-model.ts",
+				"docs/pi-surface.json",
+				"dist/cli/index.js.map",
+			]) {
+				assert.equal(isPackagedPath(repoOnly, files), false, repoOnly);
+			}
+		});
+	});
+});
+
+describe("release builds and pruned chunks", () => {
+	const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+
+	it("qualifies a release from a clean build while pnpm run build stays incremental", () => {
+		const pkg = JSON.parse(read("package.json"));
+		ok(!pkg.scripts.build.includes("--clean"));
+		match(pkg.scripts["build:release"], /scripts\/build\.ts --clean/u);
+		match(read("scripts/release/build.mjs"), /pnpmArgv\(\["run", "build:release"\]\)/u);
+	});
+
+	it("keeps per-build records out of the package and checks dist against build.json", () => {
+		ok(JSON.parse(read("package.json")).files.includes("!dist/builds"));
+		match(read("scripts/check-release.mjs"), /checkBuildInventory\(\);/u);
+	});
+
+	it("names the parent's build when a worker cannot load a chunk", () => {
+		const notice = missingChunkNotice("Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/x/dist/chunk-a.js'", "b-1");
+		match(notice ?? "", /parent's build b-1/u);
+		strictEqual(missingChunkNotice("TypeError: boom", "b-1"), null);
+	});
+});
+
+describe("release-plan", () => {
+	const buildModule = "../../scripts/release/build.mjs";
+	const bundleModule = "../../scripts/release/bundle.mjs";
+	const publishModule = "../../scripts/release/publish.mjs";
+	const gateEnvModule = "../../scripts/gate-env.mjs";
+
+	describe("release decisions", () => {
+		it("publishes a stable version to latest, an rc to beta, and a development version nowhere", async () => {
+			const { releaseChannel } = await import(buildModule);
+			strictEqual(releaseChannel("0.9.0"), "latest");
+			strictEqual(releaseChannel("0.9.1-rc.2"), "beta");
+			for (const version of ["0.9.1-dev", "0.9.1-dev.3", "0.9.1-beta.1", "0.9", "v0.9.0"])
+				strictEqual(releaseChannel(version), null, version);
+		});
+
+		it("pins one Node archive by SHA-256 for every bundle target", async () => {
+			const { runtime, TARGETS, bundleName } = await import(bundleModule);
+			deepStrictEqual(TARGETS, [
+				"linux-x64",
+				"linux-arm64",
+				"linux-x64-glibc-217",
+				"linux-x64-musl",
+				"linux-arm64-musl",
+				"darwin-x64",
+				"darwin-arm64",
+				"win-x64",
+				"win-arm64",
+			]);
+			for (const target of TARGETS) {
+				const pin = runtime.targets[target];
+				strictEqual(pin.url.includes(`/v${runtime.version}/node-v${runtime.version}-`), true, target);
+				strictEqual(/^[a-f0-9]{64}$/u.test(pin.sha256), true, target);
+			}
+			strictEqual(bundleName("0.9.0", "linux-x64"), "pancode-0.9.0-linux-x64.tar.gz");
+		});
+
+		it("refuses to publish a development version, a dirty build or an asset that differs from SHA256SUMS", async () => {
+			const { readRelease } = await import(publishModule);
+			// The checkout may be a development tree, so the release names its own version and changelog.
+			const version = "1.2.3";
+			const changelog = `# Changelog\n\n## ${version} - 2026-01-01\n`;
+			const scratch = mkdtempSync(join(tmpdir(), "pancode-release-"));
+			try {
+				mkdirSync(join(scratch, "assets"));
+				const tarball = Buffer.from("tarball bytes");
+				const write = (release: Record<string, unknown>, served = tarball) => {
+					writeFileSync(join(scratch, "assets", "package.tgz"), served);
+					writeFileSync(
+						join(scratch, "assets", "SHA256SUMS"),
+						`${createHash("sha256").update(tarball).digest("hex")}  package.tgz\n`,
+					);
+					writeFileSync(
+						join(scratch, "release.json"),
+						JSON.stringify({
+							name: "@panstudio/pancode",
+							version,
+							commit: "0".repeat(40),
+							dirty: false,
+							channel: "latest",
+							tarball: "package.tgz",
+							integrity: `sha512-${createHash("sha512").update(tarball).digest("base64")}`,
+							assets: ["package.tgz", "SHA256SUMS"],
+							...release,
+						}),
+					);
+				};
+				write({});
+				doesNotThrow(() => readRelease(scratch, undefined, changelog));
+				doesNotThrow(() => readRelease(scratch, "0".repeat(40), changelog));
+				throws(() => readRelease(scratch, "1".repeat(40), changelog), /not this run's commit 1{40}/u);
+				write({ channel: null });
+				throws(() => readRelease(scratch, undefined, changelog), /development version/u);
+				write({ dirty: true });
+				throws(() => readRelease(scratch, undefined, changelog), /uncommitted changes/u);
+				write({}, Buffer.from("other bytes"));
+				throws(() => readRelease(scratch, undefined, changelog), /does not match SHA256SUMS/u);
+			} finally {
+				rmSync(scratch, { recursive: true, force: true });
+			}
+		});
+	});
+
+	describe("gate environment", () => {
+		it("gives every gate process one zone and locale, with a named override for sweeps", async () => {
+			const { pinGateEnv } = await import(gateEnvModule);
+			deepStrictEqual(
+				pinGateEnv({ TZ: "America/Chicago", LANG: "de_DE.UTF-8", LANGUAGE: "de", LC_TIME: "de_DE" }, "linux"),
+				{
+					TZ: "UTC",
+					LANG: "C.UTF-8",
+					LC_ALL: "C.UTF-8",
+				},
+			);
+			strictEqual(pinGateEnv({ PANCODE_TEST_TZ: "Pacific/Kiritimati" }, "linux").TZ, "Pacific/Kiritimati");
+			deepStrictEqual(pinGateEnv({ LANG: "de_DE.UTF-8" }, "win32"), { TZ: "UTC", LANG: "de_DE.UTF-8" });
+		});
+	});
+});
+
+describe("contracts/launcher-guard", () => {
+	/**
+	 * bin/pancode.cjs decides, before dist/ is loaded, whether this Node can run
+	 * PanCode (#408). Its floor must match package.json engines.node.
+	 */
+	const require = createRequire(import.meta.url);
+	const guard = require("../../bin/pancode.cjs") as {
+		isSupportedNode: (version: string, min?: number[]) => boolean;
+		MIN_NODE: number[];
+		updatableRoot: (path: typeof posix, root: string) => boolean;
+	};
+
+	it("compares major, minor and patch against the engines floor", () => {
+		const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
+			engines: { node: string };
+		};
+		deepStrictEqual(`>=${guard.MIN_NODE.join(".")}`, pkg.engines.node);
+		for (const [version, supported] of [
+			["18.20.8", false],
+			["20.19.5", false],
+			["22.18.9", false],
+			["22.19.0", true],
+			["v22.19.1", true],
+			["24.0.0", true],
+			["garbage", false],
+		] as const) {
+			strictEqual(guard.isSupportedNode(version), supported, version);
+		}
+	});
+
+	it("registers sessions for a global install of the scoped package and for nothing else", () => {
+		for (const [root, updatable] of [
+			["/home/u/.nvm/versions/node/v24.1.0/lib/node_modules/@panstudio/pancode", true],
+			["/home/u/.volta/tools/image/packages/pancode/lib/node_modules/@panstudio/pancode", true],
+			["/home/u/.bun/install/global/node_modules/@panstudio/pancode", true],
+			["/home/u/.local/share/pnpm/global/5/.pnpm/@panstudio+pancode@0.9.0/node_modules/@panstudio/pancode", true],
+			["/home/u/.npm/_npx/1a2b3c/node_modules/@panstudio/pancode", false],
+			["/home/u/project/node_modules/@panstudio/pancode", false],
+			["/home/u/.local/share/pancode-install/versions/0.9.0/lib/node_modules/pancode", false],
+			["/home/u/src/pancode", false],
+		] as const) {
+			strictEqual(guard.updatableRoot(posix, root), updatable, root);
+		}
+	});
+});
+
+describe("packageManagerLaunch", () => {
+	it("runs pnpm directly off Windows", () => {
+		deepStrictEqual(packageManagerLaunch("pnpm", ["run", "build"], "linux"), { file: "pnpm", args: ["run", "build"] });
+	});
+
+	it("runs the cmd shim through cmd.exe on Windows", () => {
+		deepStrictEqual(packageManagerLaunch("pnpm", ["run", "build"], "win32", "C:\\Windows\\system32\\cmd.exe"), {
+			file: "C:\\Windows\\system32\\cmd.exe",
+			args: ["/d", "/s", "/c", "pnpm.cmd", "run", "build"],
+		});
+		deepStrictEqual(packageManagerLaunch("npm", ["pack", "--json"], "win32", undefined).file, "cmd.exe");
+	});
+
+	it("packs fleet installs through the npm shim without passing the destination path", () => {
+		deepStrictEqual(fleetPackLaunch("C:\\src\\pancode", "C:\\Users\\A B\\cache\\fleet-install-x", "win32"), {
+			file: process.env.ComSpec || "cmd.exe",
+			args: ["/d", "/s", "/c", "npm.cmd", "pack", "..\\..\\..\\..\\src\\pancode", "--ignore-scripts", "--json"],
+			cwd: "C:\\Users\\A B\\cache\\fleet-install-x",
+		});
+		deepStrictEqual(fleetPackLaunch("/r", "/d", "linux"), {
+			file: "npm",
+			args: ["pack", "--ignore-scripts", "--json", "--pack-destination", "/d"],
+			cwd: "/r",
+		});
+	});
+
+	it("runs a bare pnpm through the cmd shim in deferred updates", () => {
+		deepStrictEqual(pnpmAddLaunch("C:\\pnpm\\pnpm", "pancode@1.2.3", "win32").args, [
+			"/d",
+			"/s",
+			"/c",
+			"pnpm.cmd",
+			"add",
+			"-g",
+			"pancode@1.2.3",
+		]);
+		deepStrictEqual(pnpmAddLaunch("/bin/pnpm", "x@1", "linux"), { file: "/bin/pnpm", args: ["add", "-g", "x@1"] });
+	});
+
+	it("refuses arguments cmd.exe would reinterpret", () => {
+		for (const arg of ["a&calc", "x|y", "%PATH%", 'q"', "has space", "a^b"])
+			throws(() => packageManagerLaunch("npm", ["install", arg], "win32"), /Refusing/);
+	});
+});
+
+describe("stale-build-replaced", () => {
+	const cleanups: (() => void | Promise<void>)[] = [];
+	afterEach(async () => {
+		for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+	});
+
+	function missingChunk(path: string): NodeJS.ErrnoException {
+		const error: NodeJS.ErrnoException = new Error(`Cannot find module '${path}' imported from somewhere`);
+		error.code = "ERR_MODULE_NOT_FOUND";
+		return error;
+	}
+
+	it("mints a fresh build id for every build the bundler starts, watch rebuilds included", () => {
+		const starts: (() => void)[] = [];
+		const loads: (() => { contents: string })[] = [];
+		buildIdPlugin.setup({
+			onStart: (callback) => starts.push(callback),
+			onLoad: (_options, callback) => loads.push(callback),
+		});
+		const ids: string[] = [];
+		for (let build = 0; build < 2; build++) {
+			for (const start of starts) start();
+			const contents = loads[0]?.().contents ?? "";
+			assert.ok(contents.includes(JSON.stringify(currentBuildId())), "the build id module carries this build's id");
+			ids.push(currentBuildId());
+		}
+		assert.notEqual(ids[0], ids[1]);
+	});
+
+	it("prunes only chunks that neither the new build nor a build a live process runs still lists", () => {
+		const present = ["cli/index.js", "chunk-NEW.js", "chunk-HELD.js", "chunk-GONE.js", "chunk-SHARED.js"];
+		const current = ["cli/index.js", "chunk-NEW.js", "chunk-SHARED.js", "gui/client/index.html"];
+		const lists = new Map([
+			["held", ["cli/index.js", "chunk-HELD.js", "chunk-SHARED.js"]],
+			["dead", ["cli/index.js", "chunk-GONE.js"]],
+		]);
+		assert.deepEqual(filesToPrune(present, current, lists, new Set(["held", "unknown"])), ["chunk-GONE.js"]);
+		assert.deepEqual(
+			filesToPrune(present, current, lists, new Set()),
+			["chunk-HELD.js", "chunk-GONE.js"],
+			"with no live holder the result equals a clean build",
+		);
+	});
+
+	it("tells an ACP client to restart the agent when its build was replaced", () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-acp-replaced-"));
+		cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+		const outputDir = join(root, "dist");
+		mkdirSync(outputDir);
+		writeFileSync(join(outputDir, "build.json"), JSON.stringify({ id: "new-build", files: [] }));
+		const advice = incompleteInstallationAcpAdvice(missingChunk(join(outputDir, "chunk-gone.js")), {
+			outputDir,
+			runningId: "old-build",
+		});
+		assert.equal(advice?.reason, "build_replaced");
+		assert.match(advice?.message ?? "", /replaced; restart the agent from your editor/u);
+		assert.doesNotMatch(advice?.message ?? "", /gui|chunk-gone|\n/iu, "host text only, no GUI advice and no path");
+		assert.equal(incompleteInstallationAcpAdvice(new Error("unrelated")), null);
+	});
+
+	class QuietTerminal implements Terminal {
+		columns = 80;
+		rows = 24;
+		kittyProtocolActive = false;
+		start(): void {}
+		stop(): void {}
+		async drainInput(): Promise<void> {}
+		write(): void {}
+		moveBy(): void {}
+		hideCursor(): void {}
+		showCursor(): void {}
+		clearLine(): void {}
+		clearFromCursor(): void {}
+		clearScreen(): void {}
+		setTitle(): void {}
+		setProgress(): void {}
+		setProgramStatus(): void {}
+	}
+
+	it("shows a notice and keeps the TUI running when a lazy chunk a rebuild deleted fails to load", () => {
+		const noop = (): void => {};
+		const terminal = new QuietTerminal();
+		const tui = new ApplicationInputTuiMainScreen(terminal);
+		const handlers = new Map<string, (...args: unknown[]) => void>();
+		const shutdowns: number[] = [];
+		const lease = createProcessTerminalLease({
+			settings: structuredClone(DEFAULT_SETTINGS),
+			testing: {
+				shell: {
+					terminal: terminal as unknown as ProcessTerminal,
+					tui,
+					mount(root, focus) {
+						tui.addChild(root);
+						tui.setFocus(focus);
+					},
+					anchor: async () => 0,
+					releaseAnchor: noop,
+					stop: noop,
+					settle: async () => {},
+					complete: noop,
+					commitCurrentFrame: async () => null,
+					hasObservedBackpressure: () => false,
+					setStreamPacingActive: noop,
+					nextCommittedFrame: async () => null,
+				},
+				termination: {
+					installSignalHandlers: noop,
+					releaseInterruptOwnership: () => noop,
+					onDrain: noop,
+					shutdown: async (code) => {
+						shutdowns.push(code);
+					},
+				},
+				signals: {
+					on: (event: string, handler: (...args: unknown[]) => void) => {
+						handlers.set(event, handler);
+						return process;
+					},
+					off: () => process,
+				} as unknown as Pick<NodeJS.Process, "on" | "off">,
+				write: noop,
+			},
+		});
+		cleanups.push(() => lease.close());
+		lease.registerApplicationInput(() => undefined);
+		const root = new VStack();
+		root.addChild(lease.editor);
+		const notices: string[] = [];
+		assert.equal(
+			lease.adopt({
+				root,
+				editorChrome: {},
+				admitSubmission: async () => {},
+				notice: (text) => notices.push(text),
+			}),
+			true,
+		);
+		const gone = missingChunk(join(resolvePackageRoot(), "dist", "chunk-replaced-by-rebuild.js"));
+		handlers.get("unhandledRejection")?.(gone, Promise.resolve());
+		assert.equal(notices.length, 1, "the advice reaches the operator as a notice");
+		assert.deepEqual(shutdowns, [], "the session keeps running");
+	});
+});
