@@ -8,15 +8,8 @@ import { readRunRecordAsync, telemetryJournalPath, telemetryRunDirectory } from 
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import type { ArtifactProvider, ArtifactProviderDeps, ViewArtifact } from "../view-artifacts.js";
 import { listRunEnvelopes, runLedgerPath } from "./run-ledger.js";
-import { formatLocalTime, renderRunChanges, runTitle, settledRunView } from "./run-records.js";
-import {
-	maybeSizeBytes,
-	messagePayload,
-	parseTime,
-	resultDetails,
-	sessionEntries,
-	splitLinesCapped,
-} from "./shared.js";
+import { formatLocalTime, renderRunChanges, runArtifactBase, settledRunView } from "./run-records.js";
+import { maybeSizeBytes, messagePayload, resultDetails, sessionEntries, splitLinesCapped } from "./shared.js";
 
 function resultText(result: unknown): string {
 	if (!isRecord(result)) return "";
@@ -58,16 +51,7 @@ export class DispatchArtifactProvider implements ArtifactProvider {
 			const journalPath = telemetryJournalPath(telemetryRunDirectory(this.deps.stateDir, env.id));
 			const path = maybeSizeBytes(journalPath) !== undefined ? journalPath : ledgerPath;
 			return {
-				id: env.id,
-				category: this.category,
-				title: runTitle(env),
-				timestamp: parseTime(env.endedAt ?? env.startedAt),
-				sizeBytes: maybeSizeBytes(path),
-				path,
-				description: env.task,
-				runId: env.id,
-				...(env.sessionId ? { sessionId: env.sessionId } : {}),
-				searchText: [env.id, env.agentId, env.task, env.connectionId, env.runtimeId, env.runtimeKind, env.cwd],
+				...runArtifactBase(env, this.category, path),
 				load: async () => {
 					let record: RunTelemetryV1 | null = null;
 					try {

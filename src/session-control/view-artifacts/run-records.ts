@@ -390,9 +390,28 @@ export class EvidenceArtifactProvider implements ArtifactProvider {
 	}
 }
 
-export function runTitle(env: RunEnvelope): string {
+function runTitle(env: RunEnvelope): string {
 	// The list leads with the outcome in the words the board and card use: `cancelled`, not the ledger's `canceled`.
 	return safeTitle(`${plainOutcomeLabel(env.outcome ?? env.status)} · ${env.agentId} · ${env.task}`, env.id);
+}
+
+export function runArtifactBase(
+	env: RunEnvelope,
+	category: ViewArtifact["category"],
+	path: string,
+): Omit<ViewArtifact, "load" | "verify"> {
+	return {
+		id: env.id,
+		category,
+		title: runTitle(env),
+		timestamp: parseTime(env.endedAt ?? env.startedAt),
+		sizeBytes: maybeSizeBytes(path),
+		path,
+		description: env.task,
+		runId: env.id,
+		...(env.sessionId ? { sessionId: env.sessionId } : {}),
+		searchText: [env.id, env.agentId, env.task, env.connectionId, env.runtimeId, env.runtimeKind, env.cwd],
+	};
 }
 
 /** Finished runs by their sealed run record: the `run` category, whose id `/view verify` names (#434). */
@@ -412,16 +431,7 @@ export class RunRecordArtifactProvider implements ArtifactProvider {
 			.map((env) => {
 				const path = telemetryJournalPath(telemetryRunDirectory(this.deps.stateDir, env.id));
 				return {
-					id: env.id,
-					category: this.category,
-					title: runTitle(env),
-					timestamp: parseTime(env.endedAt ?? env.startedAt),
-					sizeBytes: maybeSizeBytes(path),
-					path,
-					description: env.task,
-					runId: env.id,
-					...(env.sessionId ? { sessionId: env.sessionId } : {}),
-					searchText: [env.id, env.agentId, env.task, env.connectionId, env.runtimeId, env.runtimeKind, env.cwd],
+					...runArtifactBase(env, this.category, path),
 					load: () => loadRunRecordSummary(this.deps.stateDir, env.id),
 					verify: async () => {
 						const result = verifyRunRecordReport(this.deps.stateDir, env.id);

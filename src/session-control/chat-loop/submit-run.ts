@@ -107,6 +107,24 @@ export async function runSubmittedTurn(
 				),
 			);
 		}
+		const runRecoveryWithThinking = async (
+			kind: Parameters<typeof recordRecovery>[0],
+			priorLevel: typeof agentRuntime.agent.state.thinkingLevel,
+			recoveryLevel: typeof agentRuntime.agent.state.thinkingLevel,
+			buildMessages: (modelRef: { provider: string; api: string; model: string }) => Parameters<typeof recordRecovery>[1],
+			stopped: Parameters<typeof recordRecovery>[2],
+		): Promise<void> => {
+			const model = agentRuntime.agent.state.model;
+			if (recoveryLevel !== priorLevel && !effortChangeKeepsCache(model)) context.noteColdReason("thinking_change");
+			agentRuntime.agent.state.thinkingLevel = recoveryLevel;
+			try {
+				await agentRuntime.agent.prompt(
+					recordRecovery(kind, buildMessages({ provider: model.provider, api: model.api, model: model.id }), stopped),
+				);
+			} finally {
+				agentRuntime.agent.state.thinkingLevel = priorLevel;
+			}
+		};
 		// The repetition check stopped a looping stream. The stopped reply is replaced by a nudge and the model
 		// runs again, at most twice per operator turn (`repetitionRecoveryStage`): a plain nudge that keeps the
 		// request, then, when that run is stopped too, a changed request with a firmer instruction and thinking one
@@ -141,20 +159,13 @@ export async function runSubmittedTurn(
 				"warning",
 				REPETITION_REPROMPT_NOTICE_KEY,
 			);
-			const model = agentRuntime.agent.state.model;
-			if (recoveryLevel !== priorLevel && !effortChangeKeepsCache(model)) context.noteColdReason("thinking_change");
-			agentRuntime.agent.state.thinkingLevel = recoveryLevel;
-			try {
-				await agentRuntime.agent.prompt(
-					recordRecovery(
-						"repetition-recovery",
-						repetitionRepromptMessages({ provider: model.provider, api: model.api, model: model.id }, stoppedFor, stage),
-						stopped,
-					),
-				);
-			} finally {
-				agentRuntime.agent.state.thinkingLevel = priorLevel;
-			}
+			await runRecoveryWithThinking(
+				"repetition-recovery",
+				priorLevel,
+				recoveryLevel,
+				(modelRef) => repetitionRepromptMessages(modelRef, stoppedFor, stage),
+				stopped,
+			);
 		}
 		// The output cap ran out while the model was still thinking. Once per
 		// operator turn the cut-off reply is replaced by a reminder and the
@@ -181,20 +192,13 @@ export async function runSubmittedTurn(
 					"warning",
 					THINKING_LENGTH_RECOVERY_NOTICE_KEY,
 				);
-				const model = agentRuntime.agent.state.model;
-				if (recoveryLevel !== priorLevel && !effortChangeKeepsCache(model)) context.noteColdReason("thinking_change");
-				agentRuntime.agent.state.thinkingLevel = recoveryLevel;
-				try {
-					await agentRuntime.agent.prompt(
-						recordRecovery(
-							"thinking-length-recovery",
-							thinkingLengthRecoveryMessages({ provider: model.provider, api: model.api, model: model.id }),
-							stopped,
-						),
-					);
-				} finally {
-					agentRuntime.agent.state.thinkingLevel = priorLevel;
-				}
+				await runRecoveryWithThinking(
+					"thinking-length-recovery",
+					priorLevel,
+					recoveryLevel,
+					(modelRef) => thinkingLengthRecoveryMessages(modelRef),
+					stopped,
+				);
 			}
 			if (
 				admissionCurrent() &&

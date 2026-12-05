@@ -479,38 +479,7 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "runEvidence"
 	| "streaming"
 	| "thinkingLengthRecoveryTurnId"
-	| "turnSharedWorkerNote"
-	| "activeUserTurnId"
-	| "continuityAtMs"
-	| "currentTurnOrigin"
-	| "finishOutputRefused"
-	| "finishRoundSpent"
-	| "interruptedAssistantMessage"
-	| "interruptedCall"
-	| "lastMainRequest"
-	| "lastTurnId"
-	| "modelRequest"
-	| "refreshModelRequest"
-	| "repetitionAbortReason"
-	| "replayedContextMessages"
-	| "routeMove"
-	| "routeMoveSeat"
-	| "runtime"
-	| "streamStallReason"
-	| "streamStallStage"
-	| "synthesisToolLock"
-	| "toolBudgetLock"
-	| "toolMarkupReprompt"
-	| "toolProseAbortReason"
-	| "toolProseAssessedChars"
-	| "turnCalledWork"
-	| "turnCallsDone"
-	| "turnCollectedDetachedBatch"
-	| "turnCompletion"
-	| "turnReplied"
-	| "turnSealedCompletion"
-	| "turnToolCalls"
-	| "turnToolNames",
+	| "turnSharedWorkerNote",
 	| "activeUserTurnId"
 	| "continuityAtMs"
 	| "currentTurnOrigin"
@@ -545,10 +514,7 @@ export type ChatLoopCompositionState = TurnStateView<
 >;
 
 /** chat-loop/bus: the safety bus locks the synthesis and tool budget turns. */
-export type ChatLoopBusState = TurnStateView<
-	"synthesisToolLock" | "toolBudgetLock",
-	"synthesisToolLock" | "toolBudgetLock"
->;
+export type ChatLoopBusState = TurnStateView<never, "synthesisToolLock" | "toolBudgetLock">;
 
 /** chat-loop/state-machine: reads the turn to admit, settle and record it. */
 export type ChatLoopStateMachineState = TurnStateView<
@@ -576,42 +542,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "runEvidence"
 	| "runtime"
 	| "synthesisToolLock"
-	| "toolBudgetLock"
-	| "activeInterruptSource"
-	| "activeInterruptAbortReason"
-	| "activeInterruptReason"
-	| "activeUserTurnId"
-	| "currentAskUserPolicy"
-	| "currentPendingSkillPolicy"
-	| "currentTurnConstraints"
-	| "currentTurnOrigin"
-	| "finishOutputRefused"
-	| "finishRoundSpent"
-	| "interruptedAssistantMessage"
-	| "interruptedCall"
-	| "lastRunSnapshot"
-	| "promptOrigin"
-	| "repetitionAbortReason"
-	| "repetitionRepromptStages"
-	| "repetitionRepromptTurnId"
-	| "routeMove"
-	| "routeMoveSeat"
-	| "streamStallReason"
-	| "streamStallStage"
-	| "streaming"
-	| "thinkingLengthRecoveryTurnId"
-	| "toolMarkupReprompt"
-	| "toolProseAbortReason"
-	| "toolProseAssessedChars"
-	| "turnCalledWork"
-	| "turnCallsDone"
-	| "turnCollectedDetachedBatch"
-	| "turnCompletion"
-	| "turnReplied"
-	| "turnSealedCompletion"
-	| "turnSharedWorkerNote"
-	| "turnToolCalls"
-	| "turnToolNames",
+	| "toolBudgetLock",
 	| "activeInterruptSource"
 	| "activeInterruptAbortReason"
 	| "activeInterruptReason"
@@ -651,12 +582,12 @@ export type ChatLoopSubmitState = TurnStateView<
 
 /** chat-loop/preparation: owns the preparation phase the composer renders. */
 export type ChatLoopPreparationState = TurnStateView<
-	"turnPreparation" | "turnPreparationSince" | "turnPreparationStage",
+	never,
 	"turnPreparation" | "turnPreparationSince" | "turnPreparationStage"
 >;
 
 /** chat-loop/notices: reads the turn a notice belongs to and arms the skill surface. */
-export type ChatLoopNoticesState = TurnStateView<"activeSkillSurface" | "lastTurnId", "activeSkillSurface">;
+export type ChatLoopNoticesState = TurnStateView<"lastTurnId", "activeSkillSurface">;
 
 /** chat-loop/tool-options: reads the running turn a tool call is invoked in. */
 export type ChatLoopToolOptionsState = TurnStateView<
@@ -676,38 +607,22 @@ export type ChatLoopToolOptionsState = TurnStateView<
 
 /** chat-loop/cancel: stops the running turn and records which cause asked. */
 export type ChatLoopCancelState = TurnStateView<
-	| "activeInterruptSource"
-	| "activeInterruptAbortReason"
-	| "activeInterruptReason"
-	| "activeUserTurnId"
-	| "runtime"
-	| "streaming",
+	"activeUserTurnId" | "runtime" | "streaming",
 	"activeInterruptSource" | "activeInterruptAbortReason" | "activeInterruptReason"
 >;
 
 /** chat-loop/route-move: reads the running request a route move would carry. */
-export type ChatLoopRouteMoveState = TurnStateView<
-	"routeMove" | "runtime" | "streamStallReason" | "streamStallStage",
-	"routeMove" | "streamStallReason" | "streamStallStage"
->;
+export type ChatLoopRouteMoveState = TurnStateView<"runtime", "routeMove" | "streamStallReason" | "streamStallStage">;
 
 /** chat-loop/context-commands: reads the idle turn an operator context command runs between. */
 export type ChatLoopContextCommandsState = TurnStateView<
-	"activeUserTurnId" | "lastTurnId" | "streaming" | "turnPreparation",
+	"lastTurnId" | "turnPreparation",
 	"activeInterruptSource" | "activeInterruptAbortReason" | "activeInterruptReason" | "activeUserTurnId" | "streaming"
 >;
 
 /** chat-loop/session-reset: clears the turn when the session under the loop changes. */
 export type ChatLoopSessionResetState = TurnStateView<
-	| "activeSkillSurface"
-	| "continuityAtMs"
-	| "currentPendingSkillPolicy"
-	| "currentTurnConstraints"
-	| "lastRunSnapshot"
-	| "lastTurnId"
-	| "replayedContextMessages"
-	| "runtime"
-	| "streaming",
+	"runtime",
 	| "activeSkillSurface"
 	| "continuityAtMs"
 	| "currentPendingSkillPolicy"
@@ -723,7 +638,6 @@ export type ChatLoopSessionCommandsState = TurnStateView<
 	| "activeSkillSurface"
 	| "activeUserTurnId"
 	| "currentPendingSkillPolicy"
-	| "currentTurnConstraints"
 	| "lastTurnId"
 	| "replayedContextMessages"
 	| "runtime"
