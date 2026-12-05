@@ -86,12 +86,13 @@ export function paintRoleTransition(
 ): string {
 	if (text.length === 0) return "";
 	const clamped = Math.max(0, Math.min(1, progress));
-	if (!motionEnabled() || !theme.truecolor || clamped <= 0 || clamped >= 1 || fromRole === toRole) {
-		return theme.style(clamped >= 0.5 ? toRole : fromRole, text, mods);
+	if (!motionEnabled() || !theme.truecolor || clamped >= 1 || fromRole === toRole) {
+		return theme.style(toRole, text, mods);
 	}
 	const from = roleColor(theme, fromRole);
 	const to = roleColor(theme, toRole);
-	if (from === null || to === null) return theme.style(clamped >= 0.5 ? toRole : fromRole, text, mods);
+	if (from === null || to === null) return theme.style(toRole, text, mods);
+	if (clamped <= 0) return theme.style(fromRole, text, mods);
 	const mixed = mixColors(from, to, easePancode(clamped), "oklch");
 	return styleText(
 		text,
@@ -136,19 +137,17 @@ export function paintRailSweep(
 	const bold = options.bold ?? true;
 	const toneT = Math.max(0, Math.min(1, options.toneProgress));
 	const sweep = options.sweepPhase;
-	const fallbackRole = toneT >= 0.5 ? options.toRole : options.fromRole;
-	if (
-		!motionEnabled() ||
-		!theme.truecolor ||
-		(sweep === null && (toneT <= 0 || toneT >= 1 || options.fromRole === options.toRole))
-	) {
-		return theme.style(fallbackRole, glyph.repeat(count), { bold });
+	if (!motionEnabled() || !theme.truecolor) {
+		return theme.style(options.toRole, glyph.repeat(count), { bold });
 	}
 	const from = roleColor(theme, options.fromRole);
 	const to = roleColor(theme, options.toRole);
+	if (from === null || to === null) return theme.style(options.toRole, glyph.repeat(count), { bold });
+	if (sweep === null && (toneT <= 0 || toneT >= 1 || options.fromRole === options.toRole)) {
+		return theme.style(toneT <= 0 ? options.fromRole : options.toRole, glyph.repeat(count), { bold });
+	}
 	const pan = roleColor(theme, "wordmark");
 	const code = roleColor(theme, "wordmarkCode");
-	if (from === null || to === null) return theme.style(fallbackRole, glyph.repeat(count), { bold });
 	const base = toneT <= 0 ? from : toneT >= 1 ? to : mixColors(from, to, easePancode(toneT), "oklch");
 	if (sweep === null || pan === null || code === null) {
 		return styleText(glyph.repeat(count), { fg: base, ...(bold ? { bold: true } : {}) }, "truecolor");

@@ -32,6 +32,7 @@ import type {
 	HarnessRouteReadinessData,
 } from "../harness-facts.js";
 import { createHarnessFactsSource } from "../harness-facts.js";
+import { continuousMotionAllowed, continuousStepMs, MOTION_SHIMMER_STEP_MS } from "../motion.js";
 import type { QuotaProviders } from "../quota-view.js";
 import type { AgentStatus, TurnSummary } from "../status/index.js";
 import { animationStep, pancodeTheme } from "../theme/index.js";
@@ -341,7 +342,14 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		if (lastTimeKind === "none") return "0";
 		const now = deps.now?.() ?? Date.now();
 		const sec = Math.floor(now / 1000);
-		return lastTimeKind === "animate" && motionEnabled() ? `${sec}:${animationStep(now)}` : `${sec}`;
+		if (lastTimeKind === "animate" && motionEnabled()) {
+			const step =
+				continuousMotionAllowed() && pancodeTheme().truecolor
+					? Math.floor(now / continuousStepMs(MOTION_SHIMMER_STEP_MS))
+					: animationStep(now);
+			return `${sec}:${step}`;
+		}
+		return `${sec}`;
 	};
 	const extKey = (width: number): string => {
 		const extFacts = deps.getExtensionFacts?.();

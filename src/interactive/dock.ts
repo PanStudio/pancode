@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { TUI } from "../engine/tui.js";
+import { motionEnabled } from "../core/terminal-preferences.js";
+import { type TUI, TuiAltScreen } from "../engine/tui.js";
+import {
+	MOTION_BASE_MS,
+	MOTION_FRAME_MS,
+	type MotionClock,
+	motionClockFor,
+	type SpringState,
+	stepSpring,
+} from "./motion.js";
 
 /**
  * The dock: the composer's own slot, where every modal surface now lives.
@@ -198,4 +207,173 @@ export function setDockFooterRows(tui: object, rows: number): boolean {
  */
 export function dockViewportRows(tui: object): number {
 	return dockBodyRows(tui) + 2;
+}
+
+export interface CanvasClosingSnapshot {
+	readonly topRail: string;
+	readonly body: readonly string[];
+	readonly bottomRail: string;
+	readonly width: number;
+}
+
+export interface CanvasSpringController {
+	/** Resolve the visible body rows for an open full-height canvas page (fullscreen spring; regular 1-frame snap). */
+	openRows(entry: DockEntry, targetBodyRows: number, closedBodyRows: number): number;
+	/** Record the latest rendered canvas frame so closing in fullscreen can spring smoothly back to composer height. */
+	captureFrame(entry: DockEntry, snapshot: CanvasClosingSnapshot): void;
+	/** Render the collapsing fullscreen canvas frame while shrinking back to composer height, or `null` when settled. */
+	closingLines(width: number, closedBodyRows: number): string[] | null;
+	/** True while a fullscreen expand or collapse spring is actively moving. */
+	isAnimating(): boolean;
+	/** Immediately settle any active collapse (for example on keypress in the composer). */
+	cancelCollapse(): void;
+}
+
+export interface CanvasSpringOptions {
+	readonly isFullscreen: boolean;
+	readonly clock: MotionClock;
+	readonly enabled?: () => boolean;
+}
+
+/**
+ * Fullscreen-only critically damped 220 ms height spring for full-canvas rail pages (`entry.canvas === true`).
+ *
+ * In regular (inline scrollback) mode, `isFullscreen` is false so both expand and collapse snap in one frame,
+ * keeping `RegularRoot.noteBottomShrink` to zero extra scrollback wipes. Keyboard input is never blocked:
+ * closing uses a visual tail after focus returns to the composer, and any keypress cancels it immediately.
+ */
+export function createCanvasSpring(options: CanvasSpringOptions): CanvasSpringController {
+	const enabled = options.enabled ?? (() => motionEnabled() && process.stdout.isTTY === true);
+	const spring: SpringState = { value: 1, velocity: 0 };
+	let activeEntry: DockEntry | null = null;
+	let targetRows = 1;
+	let phase: "idle" | "expanding" | "collapsing" = "idle";
+	let lastSnapshot: CanvasClosingSnapshot | null = null;
+	let stopTask: (() => void) | null = null;
+
+	const stopSpring = (): void => {
+		stopTask?.();
+		stopTask = null;
+	};
+
+	const driveTo = (nextTarget: number, nextPhase: "expanding" | "collapsing"): void => {
+		targetRows = Math.max(1, Math.floor(nextTarget));
+		phase = nextPhase;
+		stopSpring();
+		stopTask = options.clock.start("canvas-rail-spring", {
+			intervalMs: MOTION_FRAME_MS,
+			kind: "oneshot",
+			onTick: (_nowMs, dtSeconds) => {
+				const moving = stepSpring(spring, targetRows, dtSeconds, MOTION_BASE_MS / 1_000);
+				if (!moving) {
+					phase = "idle";
+					if (nextPhase === "collapsing") lastSnapshot = null;
+					stopTask = null;
+				}
+				return moving;
+			},
+			onFinish: () => {
+				spring.value = targetRows;
+				spring.velocity = 0;
+				phase = "idle";
+				if (nextPhase === "collapsing") lastSnapshot = null;
+				stopTask = null;
+			},
+		});
+	};
+
+	return {
+		openRows(entry, targetBodyRows, closedBodyRows) {
+			const target = Math.max(1, Math.floor(targetBodyRows));
+			const floor = Math.max(1, Math.floor(closedBodyRows));
+			if (!options.isFullscreen || !enabled()) {
+				stopSpring();
+				activeEntry = entry;
+				phase = "idle";
+				spring.value = target;
+				spring.velocity = 0;
+				return target;
+			}
+			if (activeEntry !== entry) {
+				// Opening a fresh canvas page starts from the composer's current height (or mid-collapse height/velocity!).
+				if (phase !== "collapsing") {
+					spring.value = floor;
+					spring.velocity = 0;
+				}
+				activeEntry = entry;
+				if (Math.round(spring.value) !== target) {
+					driveTo(target, "expanding");
+				} else {
+					phase = "idle";
+				}
+			} else if (target !== targetRows) {
+				targetRows = target;
+				if (phase === "expanding") {
+					driveTo(target, "expanding");
+				} else {
+					spring.value = target;
+					spring.velocity = 0;
+				}
+			}
+			return phase === "expanding" ? Math.max(1, Math.min(target, Math.round(spring.value))) : target;
+		},
+		captureFrame(entry, snapshot) {
+			if (!options.isFullscreen || activeEntry !== entry) return;
+			lastSnapshot = snapshot;
+		},
+		closingLines(width, closedBodyRows) {
+			const floor = Math.max(1, Math.floor(closedBodyRows));
+			if (!options.isFullscreen || !enabled()) {
+				if (activeEntry !== null || phase !== "idle") {
+					stopSpring();
+					activeEntry = null;
+					lastSnapshot = null;
+					phase = "idle";
+				}
+				return null;
+			}
+			if (activeEntry !== null) {
+				activeEntry = null;
+				if (lastSnapshot !== null && lastSnapshot.width === width && Math.round(spring.value) > floor) {
+					driveTo(floor, "collapsing");
+				} else {
+					stopSpring();
+					lastSnapshot = null;
+					phase = "idle";
+					return null;
+				}
+			}
+			if (phase !== "collapsing" || lastSnapshot === null || lastSnapshot.width !== width) {
+				if (phase === "collapsing") {
+					stopSpring();
+					lastSnapshot = null;
+					phase = "idle";
+				}
+				return null;
+			}
+			const visibleBody = Math.max(floor, Math.min(lastSnapshot.body.length, Math.round(spring.value)));
+			return [lastSnapshot.topRail, ...lastSnapshot.body.slice(0, visibleBody), lastSnapshot.bottomRail];
+		},
+		isAnimating: () => phase !== "idle",
+		cancelCollapse() {
+			if (phase !== "collapsing") return;
+			stopSpring();
+			lastSnapshot = null;
+			phase = "idle";
+			spring.velocity = 0;
+		},
+	};
+}
+
+/** True when `tui` owns the alternate screen, where canvas height springs run without touching scrollback. */
+function isFullscreenDockHost(tui: TUI): boolean {
+	return tui instanceof TuiAltScreen;
+}
+
+/** Shared canvas spring factory bound to a TUI host. */
+export function canvasSpringFor(tui: TUI): CanvasSpringController {
+	return createCanvasSpring({
+		isFullscreen: isFullscreenDockHost(tui),
+		clock: motionClockFor(tui),
+	});
 }

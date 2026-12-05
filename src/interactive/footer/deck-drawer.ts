@@ -25,6 +25,7 @@ import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { buildSegmentedContextBar } from "../context-bar.js";
 import { contextPercentRole, renderContextMeterBar } from "../context-meter.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
+import { continuousMotionAllowed, continuousStepMs, MOTION_SHIMMER_STEP_MS } from "../motion.js";
 import type { BoxIslandOptions } from "../theme/index.js";
 import { boxIsland, GLYPH, onRaisedTheme, type PancodeTheme, pancodeTheme } from "../theme/index.js";
 import { type PancodeToken, skinEpoch } from "../theme/tokens.js";
@@ -698,8 +699,13 @@ export function renderDeckDrawer(
 
 	const animating = busy && state.status.phase !== "tool_blocked" && motionEnabled();
 	const timed = busy || (state.loops?.length ?? 0) > 0 || (state.background?.length ?? 0) > 0;
+	const activeTheme = options.themeOverride ?? pancodeTheme();
+	const shimmerTick =
+		animating && continuousMotionAllowed() && activeTheme.truecolor
+			? Math.floor(state.now / continuousStepMs(MOTION_SHIMMER_STEP_MS))
+			: state.tick;
 	const timeKey = animating
-		? `${Math.floor(state.now / 1000)}:${state.tick}`
+		? `${Math.floor(state.now / 1000)}:${shimmerTick}`
 		: timed
 			? `${Math.floor(state.now / 1000)}`
 			: "0";

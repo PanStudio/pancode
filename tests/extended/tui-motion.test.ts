@@ -2,12 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { doesNotMatch, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { reportTerminalColors } from "../../src/core/terminal-background.js";
 import type { ContextLedger } from "../../src/domains/session/context-ledger.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { isReceiptSettling, renderTurnUsageLine } from "../../src/interactive/chat-turn-receipt.js";
 import { buildSegmentedContextBar } from "../../src/interactive/context-bar.js";
 import { renderContextMeterBar } from "../../src/interactive/context-meter.js";
 import { islandFrame } from "../../src/interactive/decision-island.js";
+import { createCanvasSpring, type DockEntry } from "../../src/interactive/dock.js";
 import {
 	continuousMotionAllowed,
 	createMotionClock,
@@ -172,6 +174,16 @@ test("OKLCH shimmer, role transitions, rail sweep and welcome sweep honor dark/l
 			]) {
 				const fallback = createPancodeTheme(opts);
 				strictEqual(paintBrandShimmer(fallback, "thinking", 0.5, "fieldValue"), fallback.fg("fieldValue", "thinking"));
+				strictEqual(paintRoleTransition(fallback, "✗", "wordmark", "error", 0.05), fallback.style("error", "✗", {}));
+				strictEqual(
+					paintRailSweep(fallback, 8, 0, 20, {
+						fromRole: "composerRail",
+						toRole: "attentionRail",
+						toneProgress: 0.05,
+						sweepPhase: 0.2,
+					}),
+					fallback.style("attentionRail", "━".repeat(8), { bold: true }),
+				);
 				strictEqual(paintRoleTransition(fallback, "✓", "wordmark", "success", 0.5), fallback.style("success", "✓"));
 				if (opts.depth !== undefined) strictEqual(paintWelcomeSweep(fallback, WELCOME_WORDMARK, 0.5, false), null);
 			}
@@ -237,6 +249,7 @@ test("1/8-block context meters preserve categorical segments and reserve, and Op
 
 test("live turn receipt settles over 220 ms on the glyph only using exact GLYPH vocabulary", () => {
 	withEnv({ PANCODE_REDUCE_MOTION: undefined, PANCODE_ASCII: undefined, NO_COLOR: undefined }, () => {
+		reportTerminalColors({ background: [14, 17, 19] });
 		const liveUsage = { outcome: "Partly done", endedAtMs: 10_000 };
 		strictEqual(isReceiptSettling(liveUsage, 10_050), true);
 		strictEqual(isReceiptSettling(liveUsage, 10_000 + MOTION_BASE_MS), false);
@@ -248,6 +261,71 @@ test("live turn receipt settles over 220 ms on the glyph only using exact GLYPH 
 		doesNotMatch(plain, /◐/u);
 		const settlingLine = renderTurnUsageLine(liveUsage, 80, "outcome", 10_080)[0] ?? "";
 		strictEqual(stripTerminalSequences(settlingLine), plain);
-		if (createPancodeTheme().truecolor) notStrictEqual(settlingLine, settledLine);
+		if (createPancodeTheme({ background: "dark" }).truecolor) notStrictEqual(settlingLine, settledLine);
 	});
+});
+
+test("CanvasSpringController springs full-canvas pages in fullscreen only and snaps in 1 frame in regular mode", () => {
+	let nowMs = 0;
+	const timers: Array<{ at: number; cb: () => void; cleared: boolean; unref(): void }> = [];
+	const makeClock = () =>
+		createMotionClock({
+			requestRender: () => {},
+			now: () => nowMs,
+			setTimeout: (cb, delayMs) => {
+				const handle = { at: nowMs + delayMs, cb, cleared: false, unref() {} };
+				timers.push(handle);
+				return handle;
+			},
+			clearTimeout: (handle) => {
+				(handle as { cleared: boolean }).cleared = true;
+			},
+		});
+	const entry = { canvas: true } as unknown as DockEntry;
+	const snapshot = {
+		topRail: "━ Interview ━",
+		body: Array.from({ length: 20 }, (_, i) => `row ${i + 1}`),
+		bottomRail: "━ Enter · Esc ━",
+		width: 80,
+	};
+
+	// Regular mode: 1-frame snap on both expand and collapse, zero timers armed.
+	const regClock = makeClock();
+	const regSpring = createCanvasSpring({ isFullscreen: false, clock: regClock, enabled: () => true });
+	strictEqual(regSpring.openRows(entry, 20, 1), 20);
+	regSpring.captureFrame(entry, snapshot);
+	strictEqual(regSpring.closingLines(80, 1), null);
+	strictEqual(regClock.activeCount(), 0);
+
+	// Fullscreen mode: springs smoothly open, springs smoothly closed, and cancels immediately on keypress.
+	const fsClock = makeClock();
+	const fsSpring = createCanvasSpring({ isFullscreen: true, clock: fsClock, enabled: () => true });
+	const firstOpen = fsSpring.openRows(entry, 20, 1);
+	strictEqual(firstOpen, 1);
+	strictEqual(fsSpring.isAnimating(), true);
+	fsSpring.captureFrame(entry, snapshot);
+	const seenHeights = [firstOpen];
+	for (let step = 0; step < 30 && fsSpring.isAnimating(); step += 1) {
+		const next = timers.filter((t) => !t.cleared).sort((a, b) => a.at - b.at)[0];
+		if (!next) break;
+		next.cleared = true;
+		nowMs = next.at;
+		next.cb();
+		seenHeights.push(fsSpring.openRows(entry, 20, 1));
+	}
+	strictEqual(seenHeights.at(-1), 20);
+	ok(
+		seenHeights.some((h) => h > 1 && h < 20),
+		`expanded progressively: ${seenHeights.join(",")}`,
+	);
+	strictEqual(fsClock.activeCount(), 0, "idle once settled");
+
+	// Closing springs down from 20 and cancels immediately on keypress.
+	const closing = fsSpring.closingLines(80, 1);
+	ok(closing !== null && closing.length > 3);
+	strictEqual(fsSpring.isAnimating(), true);
+	fsSpring.cancelCollapse();
+	strictEqual(fsSpring.isAnimating(), false);
+	strictEqual(fsSpring.closingLines(80, 1), null);
+	strictEqual(fsClock.activeCount(), 0);
 });
