@@ -7,6 +7,7 @@ import type { Component } from "../engine/tui.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import type { ViewArtifact } from "../session-control/view-artifacts.js";
 import type { WorkerEntryState } from "../session-control/worker-stream.js";
+import type { SealedCompletion } from "../tools/finish.js";
 import { renderUserLines } from "./chat-entry-rows.js";
 import { PROSE_GUTTER_WIDTH } from "./chat-ink.js";
 import { renderTextSegmentLines } from "./chat-markdown.js";
@@ -141,6 +142,8 @@ export interface ChatPanelOptions {
 	recordTurnTiming?: (fields: { turnId: string; elapsedMs: number; humanWaitMs?: number }) => void;
 	/** True while the transient Fleet band or visible Watch pane owns live per-worker progress. */
 	fleetOwnsLiveProgress?: () => boolean;
+	/** The host's seal of the turn that just ended: what `finish` claimed beside what the turn's facts assessed. */
+	getTurnCompletion?: () => SealedCompletion | null;
 	/** The telemetry read model's live view, whose turn quantities each turn's receipt reads (#434 §11.3). */
 	getTelemetry?: () => TelemetryView | null;
 	/** Live transcript detail mode. Settings changes take effect on the next frame. */

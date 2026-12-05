@@ -138,6 +138,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 	const chatPanel = factories.createChatPanel({
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
+		getTurnCompletion: () => deps.chat.lastTurnCompletion?.() ?? null,
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
 		getOutputStyle: () => deps.getSettings?.().interface.outputDetail ?? "standard",
 		fleetOwnsLiveProgress,
