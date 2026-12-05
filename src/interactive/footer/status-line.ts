@@ -1199,7 +1199,9 @@ function renderAlertRow(
 			: "";
 	// Each key names what it does: a bare `Ctrl+G X` beside an alert read as part of its text (F21).
 	const more = others > 0 ? `${deckKey} +${others} more` : cut ? `${deckKey} more` : "";
-	const keys = [more, dismiss].filter(Boolean).join(` ${GLYPH.sep} `);
+	// Under 80 columns only the key to the rest stays: a cut alert with no way to read it on was a dead end at 60.
+	const narrow = width < 80;
+	const keys = (narrow ? [more] : [more, dismiss]).filter(Boolean).join(` ${GLYPH.sep} `);
 	const keyText = keys ? theme.fg("keyboardHint", keys) : "";
 	const minAlertCells = width >= 96 ? ALERT_MIN_CELLS_WIDE : ALERT_MIN_CELLS_MID;
 	// Only the severity lead carries the alert's hue; the message reads as a notice. A lead-less alert keeps its tone.
@@ -1209,7 +1211,7 @@ function renderAlertRow(
 		if (lead === "" || !fitted.startsWith(lead)) return theme.fg(alert.tone, fitted);
 		return `${theme.fg(alert.tone, alert.glyph ?? "")} ${theme.fg("notice", fitted.slice(lead.length))}`;
 	};
-	if (width < 80 || !keyText || innerWidth - visibleWidth(keyText) - 2 < minAlertCells) {
+	if (!keyText || innerWidth - visibleWidth(keyText) - 2 < minAlertCells) {
 		return `${pad}${painted(innerWidth)}`;
 	}
 	const room = innerWidth - visibleWidth(keyText) - 2;
