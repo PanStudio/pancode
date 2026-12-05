@@ -94,10 +94,10 @@ export function createPresentationTickers(
 	};
 	let footerTicker = scheduleInterval(tickPresentation, tickerInterval);
 	footerTicker.unref?.();
+	// `workspaceFacts.onRefreshed` refreshes the footer and requests a render only when Git facts actually change;
+	// unconditionally refreshing here caused idle redraws and terminal writes every 5 seconds with nothing changed.
 	const workspaceTicker = scheduleInterval(() => {
 		void refreshLiveWorkspaceGit(true);
-		scope.footer.refresh();
-		requestRender();
 	}, 5_000);
 	workspaceTicker.unref?.();
 

@@ -35,6 +35,18 @@ const OUTPUT_STYLE_CYCLE: readonly OutputStyle[] = ["compact", "standard", "deta
 /** The key of the run standing in for history a first layout has not laid out yet; it matches no layout. */
 const COLD_KEY = "cold";
 
+function shouldResetColdRelayout(
+	scope: ChatPanelScope,
+	runList: readonly EntryRun[],
+	layoutChanged: boolean,
+	viewport: TranscriptViewport | undefined,
+): boolean {
+	if (scope.relayout?.cold !== true) return false;
+	if (layoutChanged) return true;
+	if (!scope.relayout.ready) return scope.dirty || viewport === undefined || viewport.fromEnd > 0;
+	return runList.some((run) => run.key === COLD_KEY && !scope.relayout?.replacements.has(run));
+}
+
 export function createChatFrame(scope: ChatPanelScope) {
 	const { options, transcript, entryRenderCache, runs, liveReplayBlocks, now, currentDetail } = scope;
 	const { entryCacheCapacity, syncSkin, rememberRender } = scope.cache;
@@ -101,17 +113,14 @@ export function createChatFrame(scope: ChatPanelScope) {
 			cachedWidth !== width || cachedTerminalRows !== terminalRows || cachedDetail !== detail || cachedDay !== day;
 		if (layoutChanged || viewport !== undefined) scope.receipts.flushDeferred();
 		let holdViewport = false;
-		if (
-			scope.relayout?.cold === true &&
-			(layoutChanged ||
-				(!scope.relayout.ready
-					? scope.dirty || viewport === undefined || viewport.fromEnd > 0
-					: runs.list.some((run) => run.key === COLD_KEY && !scope.relayout?.replacements.has(run))))
-		) {
+		let reenterCold = false;
+		if (shouldResetColdRelayout(scope, runs.list, layoutChanged, viewport)) {
+			// A resize while the initial cold layout is still catching up re-seeds the cold tail at the new geometry.
+			reenterCold = layoutChanged && !scope.dirty && viewport !== undefined && deferRelayout && !unboundedToolBodies;
 			scope.relayout = null;
 			runs.replace(layoutChanged ? [] : runs.list.filter((run) => run.key !== COLD_KEY));
 			scope.dirty = true;
-			holdViewport = true;
+			holdViewport = !reenterCold;
 		}
 		if (!scope.dirty && !layoutChanged && cachedTick === tick) {
 			scrollback.update(viewport, belowRows, cachedRegions.rows, terminalRows, cachedWidth, cachedDetail, day);
@@ -175,9 +184,9 @@ export function createChatFrame(scope: ChatPanelScope) {
 			viewport !== undefined &&
 			scope.relayout === null &&
 			runs.list.length === 0 &&
-			cachedRegions.rows === 0
+			(cachedRegions.rows === 0 || reenterCold)
 		) {
-			// A first layout, as on a resume: the screens at the end now, the history above them in idle steps.
+			// A first layout (or resize before its idle steps finished): the screens at the end now, the history above them in idle steps.
 			const { tail, rendered } = coldTail(scope, width, nowMs, detail, terminalRows, baseKey, heightKey, viewport);
 			entriesRendered += rendered;
 			if (tail > 0) {
