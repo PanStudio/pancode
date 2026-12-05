@@ -17,7 +17,7 @@ export interface ProcessLease {
 	birthToken: string | null;
 }
 
-export interface ProcessSnapshot {
+interface ProcessSnapshot {
 	alive: boolean;
 	birthToken: string | null;
 }

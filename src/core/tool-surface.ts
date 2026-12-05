@@ -224,7 +224,7 @@ export function directSurfaceNames(names: ReadonlyArray<string>, promoted?: Read
 	return out;
 }
 
-export interface EffectiveToolCall {
+interface EffectiveToolCall {
 	/** The capability that actually ran: the inner tool for a gateway call, the tool itself otherwise. */
 	toolName: string;
 	/** That capability's own arguments, when the record carried any. */

@@ -25,12 +25,12 @@ import { readVerifiedRun } from "../domains/telemetry/index.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { FinishedRun } from "./worker-evidence.js";
 
-export interface ScoutContinuationRef {
+interface ScoutContinuationRef {
 	runId: string;
 	runDigest: string;
 }
 
-export interface VerifiedScoutSource {
+interface VerifiedScoutSource {
 	envelope: RunEnvelope;
 	/** The Scout run as it settled; its digest is the identity a continuation cites. */
 	run: FinishedRun & { digest: string };
@@ -38,7 +38,7 @@ export interface VerifiedScoutSource {
 	spec: AgentSpec;
 }
 
-export interface PreparedScoutContinuation {
+interface PreparedScoutContinuation {
 	artifact: ResolvedDispatchPlanArtifact;
 	requests: DispatchRequest[];
 	resolutions: DispatchPlanTaskResolution[];

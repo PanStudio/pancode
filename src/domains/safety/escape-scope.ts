@@ -47,18 +47,18 @@ export interface EscapeScope {
 }
 
 /** One script file a scope names. */
-export interface EscapeScopeScript {
+interface EscapeScopeScript {
 	readonly path: string;
 	readonly sha256: string;
 }
 
 /** Where the operator approved a scope. */
-export type EscapeScopeSource = "approval-card" | "acp-client" | "ask-user";
+type EscapeScopeSource = "approval-card" | "acp-client" | "ask-user";
 
 const SOURCES: ReadonlySet<string> = new Set<EscapeScopeSource>(["approval-card", "acp-client", "ask-user"]);
 
 /** One recorded grant, as the session ledger holds it. */
-export interface EscapeScopeGrant {
+interface EscapeScopeGrant {
 	readonly version: 1;
 	readonly scope: EscapeScope;
 	readonly source: EscapeScopeSource;
@@ -255,7 +255,7 @@ function escapeScopeGrantOf(entry: unknown): EscapeScopeGrant | null {
 }
 
 /** What the ledger needs from its host: the current session's entries, a way to record one, and the roots. */
-export interface EscapeScopeLedgerPort {
+interface EscapeScopeLedgerPort {
 	/** The current session id, or null with no session. */
 	session(): string | null;
 	/** Every entry of the current session's ledger, or an empty list. */

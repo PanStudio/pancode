@@ -224,7 +224,7 @@ test("transient Fleet band handles 4-worker overflow, watch-pane collapse, loops
 		setPresentationTier("standard");
 		const loopOnly = band.render(96).map(stripTerminalSequences);
 		strictEqual(loopOnly.length, 1);
-		match(loopOnly[0] ?? "", /^Loop waiting .* · 3\/10 · next in 22s$/u);
+		match(loopOnly[0] ?? "", /^ Loop waiting .* · 3\/10 · next in 22s$/u);
 
 		// Row 1 keeps the band's live count beside ready whether the band shows or not, and a plan with a step running is
 		// one run there, as the band counts it: `✓ ready` alone beside a band reading `● 1 running` hid the plan.

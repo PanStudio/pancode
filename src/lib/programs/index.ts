@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-export type { ProgramFetcher, ProgramInstallFailureKind, ProgramInstallResult } from "./install.js";
+export type { ProgramFetcher, ProgramInstallResult } from "./install.js";
 export { describePaneHostInstallFailure, installPinnedProgram, installProgram } from "./install.js";
 export { programsRoot, programVersionDir } from "./paths.js";
 export {

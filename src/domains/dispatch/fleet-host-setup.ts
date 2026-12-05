@@ -6,9 +6,9 @@ import { describeFleetHostInstall, executeFleetHostInstall, prepareFleetHostInst
 import { fleetHost, removeFleetHost, sameMachineConflict, sameMachineHolder, testFleetHost } from "./fleet-hosts.js";
 import type { FleetPreflightRecord } from "./fleet-preflight.js";
 
-export type FleetHostSetupOutcome = "ready" | "install-previewed" | "needs-attention" | "unreachable";
+type FleetHostSetupOutcome = "ready" | "install-previewed" | "needs-attention" | "unreachable";
 
-export interface FleetHostSetupOptions {
+interface FleetHostSetupOptions {
 	projectRoot?: string;
 	/** Execute an install the probe calls for; without it setup previews the install and stops. */
 	yes: boolean;
@@ -19,7 +19,7 @@ export interface FleetHostSetupOptions {
 	write: (line: string) => void;
 }
 
-export interface FleetHostSetupResult {
+interface FleetHostSetupResult {
 	outcome: FleetHostSetupOutcome;
 	/** The recorded check, or the observation that stopped setup before recording. */
 	record: FleetPreflightRecord;

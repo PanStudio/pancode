@@ -16,14 +16,14 @@ import type { WikiMarkdownEdit } from "./markdown.js";
 import { decodeWikiDestination, inspectWikiMarkdown, patchWikiMarkdown, repairWikiCitations } from "./markdown.js";
 import type { WikiPlan } from "./plan.js";
 
-export interface WikiPageEvidenceInput {
+interface WikiPageEvidenceInput {
 	pagePath: string;
 	content: string;
 	sourceRoot: string;
 	wikiLinks?: WikiLinkInventory;
 }
 
-export interface WikiPageEvidenceResult {
+interface WikiPageEvidenceResult {
 	ok: boolean;
 	/** At most eight actionable diagnostics, each bounded for the persisted retry reason. */
 	reasons: string[];
@@ -43,14 +43,14 @@ export interface WikiPageEvidenceResult {
 	relevance?: WikiRelevance;
 }
 
-export interface WikiRelevanceFlag {
+interface WikiRelevanceFlag {
 	citation: string;
 	identifier: string;
 	/** 1-based lines where the identifier occurs in the cited file, at most eight. */
 	lines: number[];
 }
 
-export interface WikiRelevance {
+interface WikiRelevance {
 	flags: WikiRelevanceFlag[];
 	summary: string;
 }

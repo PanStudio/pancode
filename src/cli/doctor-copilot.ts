@@ -42,7 +42,7 @@ export function copilotSignInFinding(check: CopilotSignInCheck, active = true): 
 	}
 }
 
-export interface CopilotSignInReport {
+interface CopilotSignInReport {
 	check: CopilotSignInCheck;
 	finding: DoctorFinding;
 }

@@ -75,8 +75,11 @@ function selectionStatusRows(row: ModelRow, width: number): string[] {
 	const status = healthStatus(row);
 	const glyph = statusGlyph(status);
 	const route = modelRefWords(row.connection, row.model);
-	const availability = row.available ? row.healthText : `${row.healthText}; ${row.reason || "unavailable"}`;
-	const healthWord = row.healthText.split(/[:\s]/u)[0] ?? row.healthText;
+	// An unprobed route's bare `unknown` named nothing between the route and its tags.
+	const unprobed = row.healthText === "unknown";
+	const health = unprobed ? "health unknown" : row.healthText;
+	const availability = row.available ? health : `${health}; ${row.reason || "unavailable"}`;
+	const healthWord = unprobed ? health : (row.healthText.split(/[:\s]/u)[0] ?? row.healthText);
 	const healthy = status === "ok" && row.available;
 	if (visibleWidth(`${glyph} ${route}`) > width) {
 		const lines = wrapTextWithAnsi(

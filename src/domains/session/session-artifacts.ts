@@ -19,7 +19,7 @@ export interface SessionArtifact {
 	overwrites: number;
 }
 
-export interface FoldSessionArtifactsOptions {
+interface FoldSessionArtifactsOptions {
 	/** Recorded session cwd. Paths outside this root are rejected. */
 	workspace?: string;
 }

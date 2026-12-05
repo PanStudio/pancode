@@ -68,7 +68,7 @@ export interface HandoffServiceDeps {
  * Why a handoff stopped. `code` lets a host keep its own wording for the few
  * refusals it has always surfaced differently; `reason` is the operator text.
  */
-export interface HandoffRefusal {
+interface HandoffRefusal {
 	ok: false;
 	level: "warn" | "error";
 	code:
@@ -93,7 +93,7 @@ export interface HandoffDraft {
 	document: string;
 }
 
-export interface HandoffCommitted {
+interface HandoffCommitted {
 	ok: true;
 	fromSessionId: string;
 	toSessionId: string;

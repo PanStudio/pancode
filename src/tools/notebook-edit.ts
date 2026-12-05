@@ -18,7 +18,7 @@ import { joinSource } from "./read-documents/notebook.js";
 
 export const CELL_OPERATIONS = ["replace", "insert", "delete"] as const;
 export const NOTEBOOK_CELL_TYPES = ["code", "markdown", "raw"] as const;
-export type NotebookCellType = (typeof NOTEBOOK_CELL_TYPES)[number];
+type NotebookCellType = (typeof NOTEBOOK_CELL_TYPES)[number];
 
 export interface CellOperation {
 	op: (typeof CELL_OPERATIONS)[number];
@@ -56,7 +56,7 @@ export function readCellOperations(value: unknown): CellOperation[] | null {
 	return operations.some((entry) => entry === null) ? null : (operations as CellOperation[]);
 }
 
-export interface NotebookEditResult {
+interface NotebookEditResult {
 	content: string;
 	summary: string;
 	diff?: ReturnType<typeof generateDiffString>;

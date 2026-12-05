@@ -11,14 +11,14 @@ import { CANARY_MIN_LENGTH, type IdentityKind, isReservedName, type LocalIdentit
  * and a hit names the member, the record's event and JSON path and the identifier's kind, never its value.
  */
 
-export type CanaryKind = IdentityKind | "path" | "install-id" | "anonymization-key";
+type CanaryKind = IdentityKind | "path" | "install-id" | "anonymization-key";
 
 interface Canary {
 	kind: CanaryKind;
 	value: string;
 }
 
-export interface CanaryMember {
+interface CanaryMember {
 	name: string;
 	bytes: Buffer;
 }
@@ -32,8 +32,6 @@ export interface CanaryHit {
 	/** The JSON path of the string or key that holds it, relative to the record or document; null for raw text. */
 	path: string | null;
 }
-
-export { CANARY_MIN_LENGTH };
 
 function escapeRegExp(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -253,7 +251,7 @@ export function issueCanaryHits(
 	);
 }
 
-export interface IssueCanaryFinding {
+interface IssueCanaryFinding {
 	where: "title" | "body";
 	kind: CanaryKind;
 	/** The identifier itself; shown only to the reporter, on their own screen. */

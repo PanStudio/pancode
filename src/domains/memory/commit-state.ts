@@ -29,7 +29,7 @@ export interface MemoryRestorationOffer extends MemoryRestorationRender {
 
 export type MemoryCommitVerdict = "accepted" | "duplicate" | "conflict" | "stale" | "disposed";
 
-export interface PrepareMemoryRestorationInput extends MemoryRestorationInput {
+interface PrepareMemoryRestorationInput extends MemoryRestorationInput {
 	readonly scope: MemoryCommitScope;
 	readonly generation: number;
 }

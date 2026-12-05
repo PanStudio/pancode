@@ -12,9 +12,9 @@ import { type TurnConstraints, turnAllowsTool, turnDelegatesTool } from "../core
 import { isHeadlessHostExcludedTool, isWorkerSurfaceExcludedTool } from "../tools/policy.js";
 import { type RunCliArgs, requestedRunLimits } from "./args.js";
 import type { RunLimitsV2 } from "./modes/run-json-schema-v2.js";
-import { noteRunPlan, type RunRefusal, runLimitsV2 } from "./run-failure.js";
+import { noteRunPlan, type RunRefusal, runLimitsV2, unpricedRoutesRefusalMessage } from "./run-failure.js";
 
-export interface RunPlan {
+interface RunPlan {
 	route: { connection: string | null; model: string | null; thinking: string };
 	autonomy: string;
 	readOnly: boolean;
@@ -111,7 +111,7 @@ export async function dryRunPricingRefusal(
 		if (unpriced.length === 0) return undefined;
 		return {
 			slug: "not_configured",
-			message: `pancode run: --require-priced: routes this run can reach have no known pricing: ${unpriced.join(", ")}; declare connections[].pricing for them${delegating ? " or add --no-delegate if only worker routes are listed" : ""}\n`,
+			message: unpricedRoutesRefusalMessage(unpriced, delegating),
 		};
 	} finally {
 		await loaded.stop();

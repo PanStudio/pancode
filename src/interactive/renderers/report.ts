@@ -44,7 +44,7 @@ export function transcriptReportFromText(text: string, title?: string, level?: N
 		.filter((row) => row.label.length > 0 && /^(?:[$]\s*)?\d/u.test(row.value))
 		.map((row) => `${row.label} ${row.value}`);
 	const summary = `${count} ${count === 1 ? "entry" : "entries"}`;
-	const compactSummary = counters.length > 0 ? counters.join(` ${GLYPH.dot} `) : summary;
+	const compactSummary = counters.length > 0 ? counters.join(` ${GLYPH.sep} `) : summary;
 	const body =
 		title === undefined && firstField.label.length === 0
 			? clean.slice(clean.indexOf(first) + first.length).replace(/^\n/u, "")
@@ -54,7 +54,7 @@ export function transcriptReportFromText(text: string, title?: string, level?: N
 		summary,
 		compactSummary:
 			title === undefined && firstField.label.length > 0 && !counters.includes(`${firstField.label} ${firstField.value}`)
-				? `${compactSummary} ${GLYPH.dot} ${firstField.value}`
+				? `${compactSummary} ${GLYPH.sep} ${firstField.value}`
 				: compactSummary,
 		rows,
 		text: body,
@@ -138,7 +138,7 @@ export function renderTranscriptReport(
 	if (remaining > 0 || clipped)
 		lines.push(
 			...cardRows(
-				`${GLYPH.ellipsis} ${remaining > 0 ? `${remaining} more ${GLYPH.dot} ` : ""}Detailed or /view for all`,
+				`${GLYPH.ellipsis} ${remaining > 0 ? `${remaining} more ${GLYPH.sep} ` : ""}Detailed or /view for all`,
 				safeWidth,
 				failure,
 				"commandHint",

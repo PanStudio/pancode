@@ -137,9 +137,12 @@ export function emitEvent(event: unknown): void {
  * on the reader's side. Only a timeout reads as an undrained pipe (#425); a
  * failed or closed stdout is a failed write.
  */
-async function drainStdout(timeoutMs = 2000): Promise<boolean> {
-	const flush = await flushStdout(process.stdout, timeoutMs);
-	if (flush.kind === "timed-out") failOutput(`${WORKER_STDOUT_UNDRAINED_REASON} ${timeoutMs} ms`, "undrained");
+const DRAIN_STDOUT_TIMEOUT_MS = 2000;
+
+async function drainStdout(): Promise<boolean> {
+	const flush = await flushStdout(process.stdout, DRAIN_STDOUT_TIMEOUT_MS);
+	if (flush.kind === "timed-out")
+		failOutput(`${WORKER_STDOUT_UNDRAINED_REASON} ${DRAIN_STDOUT_TIMEOUT_MS} ms`, "undrained");
 	else if (flush.kind === "failed")
 		failOutput(`stdout write failed: ${flush.error.message}`, "write-failed", flush.error);
 	return failure === null;

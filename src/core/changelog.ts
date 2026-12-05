@@ -11,7 +11,7 @@ export function compareTriples(a: Triple, b: Triple): number {
 	return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 }
 
-export interface ChangelogSection {
+interface ChangelogSection {
 	heading: string;
 	version: string;
 	triple: Triple;

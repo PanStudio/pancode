@@ -312,7 +312,7 @@ function transcriptLine(line: RunFeedLine): RunViewTranscriptLine | null {
 	}
 }
 
-export interface LoadRunViewOptions {
+interface LoadRunViewOptions {
 	now?: () => number;
 	scope?: ReturnType<typeof fleetInspectionScope>;
 	/** The ledger rows a poller keeps; absent, the run's row is read from runs.json. */

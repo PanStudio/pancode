@@ -133,7 +133,7 @@ export function attestJobCommand(runner: Extract<JobRunner, { kind: "command" }>
 }
 
 /** Where one job occurrence's commands run (P8): their label, and the policy that holds them when one does. */
-export interface JobLaunch {
+interface JobLaunch {
 	label: HostLaunchLabel;
 	policy?: MainSandboxPolicy;
 }

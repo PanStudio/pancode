@@ -12,10 +12,10 @@ export const SUBSCRIPTION_MODEL_INDEX_DATE = "2026-12-02";
 export const SUBSCRIPTION_VENDORS = ["claude", "codex", "copilot", "antigravity"] as const;
 export type SubscriptionVendor = (typeof SUBSCRIPTION_VENDORS)[number];
 
-export const MODEL_FAMILIES = ["anthropic", "openai", "google"] as const;
+const MODEL_FAMILIES = ["anthropic", "openai", "google"] as const;
 export type ModelFamily = (typeof MODEL_FAMILIES)[number];
 
-export const MODEL_CLASSES = ["haiku-class", "sonnet-class", "opus-class", "fable-class"] as const;
+const MODEL_CLASSES = ["haiku-class", "sonnet-class", "opus-class", "fable-class"] as const;
 export type ModelClass = (typeof MODEL_CLASSES)[number];
 
 /**
@@ -24,27 +24,27 @@ export type ModelClass = (typeof MODEL_CLASSES)[number];
  * - usage-credits: requires separate pay-as-you-go usage credits beyond the plan allowance.
  * - admin-opt-in: disabled by default until an organization or workspace administrator enables it.
  */
-export type ModelAccessKind = "included" | "usage-credits" | "admin-opt-in";
+type ModelAccessKind = "included" | "usage-credits" | "admin-opt-in";
 
-export interface ClassifiedModel {
+interface ClassifiedModel {
 	readonly id: string;
 	readonly family: ModelFamily;
 	readonly classes: readonly [ModelClass, ...ModelClass[]];
 	readonly rank: number;
 }
 
-export interface SubscriptionModelEntry extends ClassifiedModel {
+interface SubscriptionModelEntry extends ClassifiedModel {
 	readonly access: ModelAccessKind;
 }
 
-export interface SubscriptionTierSpec {
+interface SubscriptionTierSpec {
 	readonly tier: string;
 	readonly label: string;
 	readonly models: ReadonlyArray<SubscriptionModelEntry>;
 	readonly notes?: string;
 }
 
-export interface CliModelDiscoverySpec {
+interface CliModelDiscoverySpec {
 	readonly binary: string;
 	/** Documented non-interactive CLI subcommand, or null when only an SDK or protocol RPC lists models. */
 	readonly nonInteractiveCommand: string | null;
@@ -52,7 +52,7 @@ export interface CliModelDiscoverySpec {
 	readonly notes: string;
 }
 
-export interface VendorSubscriptionIndex {
+interface VendorSubscriptionIndex {
 	readonly vendor: SubscriptionVendor;
 	readonly displayName: string;
 	readonly defaultFamily: ModelFamily;
@@ -447,7 +447,7 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 	},
 };
 
-export interface TierModelQueryOptions {
+interface TierModelQueryOptions {
 	includeUsageCreditModels?: boolean;
 	includeAdminOptInModels?: boolean;
 }
@@ -574,13 +574,13 @@ export interface SubscriptionConnectionInput extends TierModelQueryOptions {
 	preferredFamily?: ModelFamily;
 }
 
-export interface ResolveRoleMapInput {
+interface ResolveRoleMapInput {
 	primary: SubscriptionConnectionInput;
 	/** Other connected subscriptions proposed (never silently routed) when the primary seat lacks the family. */
 	otherConnections?: ReadonlyArray<SubscriptionConnectionInput>;
 }
 
-export interface AssignedRoleRoute {
+interface AssignedRoleRoute {
 	readonly connectionId: string;
 	readonly vendor: SubscriptionVendor;
 	readonly modelId: string;
@@ -863,7 +863,7 @@ export type RoleMapSettingsLeafPath =
 	| "context.compaction.provider"
 	| "context.compaction.model";
 
-export type RoleMapSettingsSnapshot = Pick<PancodeSettings, "chat" | "fleet" | "context">;
+type RoleMapSettingsSnapshot = Pick<PancodeSettings, "chat" | "fleet" | "context">;
 
 export interface SettingsLeafChange {
 	readonly path: RoleMapSettingsLeafPath;
@@ -874,14 +874,14 @@ export interface SettingsLeafChange {
 	readonly preview: string;
 }
 
-export interface CrossSubscriptionDiffProposal {
+interface CrossSubscriptionDiffProposal {
 	readonly role: PanCodeRoleId;
 	readonly proposal: CrossSubscriptionProposal;
 	/** Exact leaf edits that would be added if the operator explicitly accepts this proposal. */
 	readonly changes: ReadonlyArray<SettingsLeafChange>;
 }
 
-export interface RoleMapSettingsDiff {
+interface RoleMapSettingsDiff {
 	/** Ordered leaf edits safe for step-by-step approval and apply (connections before models, profiles before agentProfiles). */
 	readonly changes: ReadonlyArray<SettingsLeafChange>;
 	/** Unapproved cross-subscription proposals kept out of `changes` so no cross-account route applies silently. */
@@ -903,7 +903,7 @@ export interface RoleMapSettingsDiff {
 	};
 }
 
-export interface BuildRoleMapDiffOptions {
+interface BuildRoleMapDiffOptions {
 	/** Cross-subscription role proposals the operator explicitly approved for inclusion in `changes`. */
 	acceptedProposals?: ReadonlyArray<PanCodeRoleId>;
 }

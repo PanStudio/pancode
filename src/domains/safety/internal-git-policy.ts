@@ -71,7 +71,7 @@ function repositoryFilter(entry: GitHookFile): boolean {
  * a read skipped because a changed key cannot be overridden, or a mutation
  * under yolo, as configured.
  */
-export type InternalGitOutcome = "hooks-off" | "overridden" | "skipped" | "yolo";
+type InternalGitOutcome = "hooks-off" | "overridden" | "skipped" | "yolo";
 
 /** The operation label of PanCode's read-only git (status, diff, ls-files, hash-object) after config drift. */
 const INTERNAL_GIT_READS = "read-only git";
@@ -94,7 +94,7 @@ export interface InternalGitDriftRecord {
 	message: string;
 }
 
-export interface InternalGitPolicyDeps {
+interface InternalGitPolicyDeps {
 	/** The workspace the session guard fingerprints. */
 	workspace: string;
 	guard: Pick<GitHookDriftGuard, "check" | "configDrift" | "executableConfig">;

@@ -84,7 +84,7 @@ export type DeclaredCheckReport = NumericCompareReport | PerfBudgetReport | Repr
  */
 export const JUDGED_CHECK_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
-export type CheckExecutionOutcome = "succeeded" | "failed" | "unavailable" | "timed-out" | "aborted" | "output-capped";
+type CheckExecutionOutcome = "succeeded" | "failed" | "unavailable" | "timed-out" | "aborted" | "output-capped";
 
 /**
  * A verifier result answers three separate questions, and a reader must not
@@ -95,7 +95,7 @@ export type CheckExecutionOutcome = "succeeded" | "failed" | "unavailable" | "ti
  * never established by a check: a payload within tolerance of its reference
  * says nothing about whether the reference is right.
  */
-export interface CheckJudgement {
+interface CheckJudgement {
 	execution: CheckExecutionOutcome;
 	validation: "passed" | "failed" | "exit-code" | "not-run";
 	scientificValidity: typeof SCIENTIFIC_VALIDITY_NOT_ESTABLISHED;
@@ -776,7 +776,7 @@ function judgeNumericCompare(
 	);
 }
 
-export interface JudgePerfOptions {
+interface JudgePerfOptions {
 	/** The judging host; captured from this process when omitted. Tests inject one for determinism. */
 	environment?: PerfEnvironment;
 }
@@ -1278,4 +1278,4 @@ export async function runScriptCheck(
 	);
 }
 
-export { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot, extractNumericPayloadText };
+export { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot };

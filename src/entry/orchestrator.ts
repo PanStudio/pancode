@@ -92,8 +92,6 @@ import type { BootSurfaceSeams } from "./boot/surface.js";
 import type { BootOptions } from "./boot-options.js";
 import { FLOW_RESTRICTION_ENTRY_TYPE } from "./flow-ledger.js";
 
-export type { BootOptions, HeadlessSamplingOverrides } from "./boot-options.js";
-
 export interface BootResult {
 	exitCode: number;
 	bootTimeMs: number;

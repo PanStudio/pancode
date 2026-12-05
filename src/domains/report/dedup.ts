@@ -31,7 +31,7 @@ export type RelatedVerdict =
 	| { kind: "create"; upgradeHint: string | null }
 	| { kind: "unknown"; reason: string; searchUrl: string };
 
-export interface RelatedResult {
+interface RelatedResult {
 	matches: RelatedIssue[];
 	latestVersion: string | null;
 	verdict: RelatedVerdict;

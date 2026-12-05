@@ -37,6 +37,7 @@ import { canonicalMemoryRepositoryIdentity, cloneMemoryRecord, eligibleMemoryRec
 import { memoryRevision, recordClaim } from "./promotion.js";
 import { memoryStorePath, mutateMemoryRecords, readMemoryStoreSnapshot } from "./store.js";
 import type { MemoryClaimCommand, MemoryRecord } from "./types.js";
+import { collapseWhitespace } from "./util.js";
 
 /** `note`: an unpromoted fix claim a failed call matched; it rides only `_variant`, labelled unverified (DESIGN 4.4). */
 export type KeptLessonApproval = "operator" | "automatic" | "note";
@@ -106,13 +107,13 @@ export function keptLessonLabel(lesson: KeptLesson): string {
 /** One reminder line: the claim with its provenance and the conditions stored beside it. */
 export function renderKeptLesson(lesson: KeptLesson): string {
 	const conditions = [
-		lesson.appliesWhen.length ? ` Applies when: ${lesson.appliesWhen.map(compact).join("; ")}.` : "",
-		lesson.avoidWhen.length ? ` Avoid when: ${lesson.avoidWhen.map(compact).join("; ")}.` : "",
+		lesson.appliesWhen.length ? ` Applies when: ${lesson.appliesWhen.map(collapseWhitespace).join("; ")}.` : "",
+		lesson.avoidWhen.length ? ` Avoid when: ${lesson.avoidWhen.map(collapseWhitespace).join("; ")}.` : "",
 	].join("");
-	return `Memory: [${lesson.id}] (${keptLessonLabel(lesson)}) ${compact(lesson.text)}${conditions}`;
+	return `Memory: [${lesson.id}] (${keptLessonLabel(lesson)}) ${collapseWhitespace(lesson.text)}${conditions}`;
 }
 
-export interface KeptLessonSource {
+interface KeptLessonSource {
 	/**
 	 * Approved lessons for the repository the workspace belongs to; empty outside a repository. With `admit`, only
 	 * the lessons whose records it admits, asked on every call: delivery decides per session, not per store revision.
@@ -173,10 +174,6 @@ export function createKeptLessonSource(dataDir: () => string): KeptLessonSource 
 			return projected.pairs.flatMap(([record, lesson]) => (admit === undefined || admit(record) ? [lesson] : []));
 		},
 	};
-}
-
-function compact(value: string): string {
-	return value.replace(/\s+/gu, " ").trim();
 }
 
 /** What the delivery check reads: a checkout file once per session, `null` when it is gone, `undefined` unread. */
@@ -254,7 +251,7 @@ const SPAN_WINDOW_LINES = 6;
 const SPAN_WINDOW_WORDS = 64;
 
 function spanDigest(text: string): string {
-	return sha256Hex(compact(text));
+	return sha256Hex(collapseWhitespace(text));
 }
 
 /** Outer delimiters a lesson's prose may wrap a quoted span in, each with its closer. */
@@ -299,12 +296,12 @@ function spanCandidates(raw: string): string[] {
  * or not. Otherwise it is looked for as whole lines of the file. Neither is `unknown`, which withholds nothing.
  */
 function spanState(record: MemoryRecord, source: SourceEvidence, file: SourceFile): "held" | "gone" | "unknown" {
-	const words = compact(record.lesson).split(" ");
+	const words = collapseWhitespace(record.lesson).split(" ");
 	for (let start = 0; start < words.length; start++)
 		for (let end = start; end < Math.min(words.length, start + SPAN_WINDOW_WORDS); end++) {
 			for (const candidate of spanCandidates(words.slice(start, end + 1).join(" ")))
 				if (spanDigest(candidate) === source.spanHash)
-					return holdsTokens(compact(file.content), compact(candidate)) ? "held" : "gone";
+					return holdsTokens(collapseWhitespace(file.content), collapseWhitespace(candidate)) ? "held" : "gone";
 		}
 	file.windows ??= lineWindowDigests(file.content);
 	return file.windows.has(source.spanHash) ? "held" : "unknown";
@@ -338,7 +335,7 @@ function holdsTokens(text: string, span: string): boolean {
 }
 
 /** What delivery does with a kept lesson it loaded. `note` returns it to the note layer; `demote` also records a regression. */
-export type MemoryDeliveryVerdict =
+type MemoryDeliveryVerdict =
 	| { readonly deliver: true }
 	| {
 			readonly deliver: false;
@@ -418,7 +415,7 @@ async function returnLessonsToNotes(
 	});
 }
 
-export interface MemoryDeliveryPorts {
+interface MemoryDeliveryPorts {
 	dataDir(): string;
 	/** The state root, where the unsettled-session ledger lives beside recall-use. */
 	stateDir(): string;

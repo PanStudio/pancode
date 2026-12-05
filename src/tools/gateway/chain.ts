@@ -26,12 +26,12 @@ interface Step {
 	after: string[];
 }
 
-export interface ChainDeps {
+interface ChainDeps {
 	getSpec(name: string): ToolSpec | undefined;
 	call(name: string, args: Record<string, unknown>, options?: ToolInvokeOptions): Promise<ToolResult>;
 }
 
-export type ChainStatus = "complete" | "paused" | "failed";
+type ChainStatus = "complete" | "paused" | "failed";
 
 /**
  * Each step's byte allowance from the aggregate budget, by max-min fairness:
@@ -53,7 +53,7 @@ function chainStepAllowances(sizes: ReadonlyArray<number>, budget: number): numb
 }
 
 /** One settled step as the model reads it: raw output under its header, never JSON-escaped. */
-export interface ChainStepRow {
+interface ChainStepRow {
 	id: string;
 	capability: string;
 	kind: ToolResult["kind"];

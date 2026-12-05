@@ -368,15 +368,11 @@ function statusTool(id: string | undefined, json: boolean): number {
 	return 0;
 }
 
-async function installOne(id: string | undefined, force: boolean, json: boolean): Promise<number> {
-	if (id === undefined) return usageFailure("install", "usage", "name a tool: programs install <id>", json);
-	if (findPinnedProgram(id) === null) {
-		return unknownTool("install", id, json);
-	}
-	const result = await installProgram(id, {
-		force,
-		...(json ? {} : { onProgress: (message: string) => process.stderr.write(`  ${message}\n`) }),
-	});
+function finishProgramMutation(
+	result: { ok: boolean; message: string },
+	json: boolean,
+	onSuccess?: () => void,
+): number {
 	if (json) {
 		process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 		return result.ok ? 0 : 1;
@@ -386,8 +382,22 @@ async function installOne(id: string | undefined, force: boolean, json: boolean)
 		return 1;
 	}
 	printOk(result.message);
-	for (const path of result.documents) process.stdout.write(`  license  ${path}\n`);
+	onSuccess?.();
 	return 0;
+}
+
+async function installOne(id: string | undefined, force: boolean, json: boolean): Promise<number> {
+	if (id === undefined) return usageFailure("install", "usage", "name a tool: programs install <id>", json);
+	if (findPinnedProgram(id) === null) {
+		return unknownTool("install", id, json);
+	}
+	const result = await installProgram(id, {
+		force,
+		...(json ? {} : { onProgress: (message: string) => process.stderr.write(`  ${message}\n`) }),
+	});
+	return finishProgramMutation(result, json, () => {
+		for (const path of result.documents) process.stdout.write(`  license  ${path}\n`);
+	});
 }
 
 /**
@@ -409,19 +419,11 @@ function removeOne(id: string | undefined, json: boolean): number {
 		);
 	if (findPinnedProgram(id) === null) return unknownTool("remove", id, json);
 	const result = removeProgram(id);
-	if (json) {
-		process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-		return result.ok ? 0 : 1;
-	}
-	if (!result.ok) {
-		printError(result.message);
-		return 1;
-	}
-	printOk(result.message);
-	if (result.removed.length > 0) {
-		process.stdout.write(`  reinstall with \`${installRemedy(id)}\`\n`);
-	}
-	return 0;
+	return finishProgramMutation(result, json, () => {
+		if (result.removed.length > 0) {
+			process.stdout.write(`  reinstall with \`${installRemedy(id)}\`\n`);
+		}
+	});
 }
 
 /**

@@ -61,12 +61,6 @@ import {
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 
-export type {
-	DispatchBackgroundControl,
-	DispatchBackgroundOutcome,
-	DispatchBackgroundRegistry,
-} from "./dispatch-background.js";
-
 /**
  * Prefix the tool name once. Errors raised inside the dispatch domain already
  * name themselves, and blind prefixing turned those into `dispatch: dispatch:

@@ -27,6 +27,7 @@ import type { ApprovalRequestView } from "../session-control/approval-request-vi
 import { COUNCIL_SYNTHESIS_LABEL } from "../session-control/council.js";
 import { islandButtons, islandVerdict, wordCut } from "./decision-island.js";
 import {
+	headlineNamesTask,
 	type PlanScope,
 	type PlanSummary,
 	planLimits,
@@ -134,7 +135,8 @@ function planTaskRows(theme: PancodeTheme, plan: PlanSummary, routesDiffer: bool
 	const nameWidth = names.reduce((max, name) => Math.max(max, visibleWidth(name)), 0);
 	const routeWidth = routesDiffer ? routes.reduce((max, route) => Math.max(max, visibleWidth(route)), 0) : 0;
 	return plan.members.map((member, index) => {
-		const task = (member.task ?? plan.sharedTask ?? "").replace(/\s+/gu, " ").trim();
+		// A task every seat shares is the card's headline; the seat rows would only say it again.
+		const task = headlineNamesTask(plan) ? "" : (member.task ?? plan.sharedTask ?? "").replace(/\s+/gu, " ").trim();
 		const lead = `${theme.fg("annotation", String(index + 1).padStart(indexWidth))} ${padAnsi(names[index] ?? "", nameWidth)}`;
 		const route = routesDiffer ? `  ${theme.fg("annotation", padAnsi(routes[index] ?? "", routeWidth))}` : "";
 		const row = `${lead}${route}${task.length > 0 ? `  ${task}` : ""}`;

@@ -338,7 +338,11 @@ export function councilAnswerGist(answer: string): string {
 		object !== null
 			? JSON.stringify(object)
 			: answer.split("\n").find((row) => row.trim().length > 0 && !isCodeFenceLine(row));
-	const line = (first ?? prose ?? "").replace(/^-\s*/u, "").trim();
+	// One row of plain text: a prose answer's heading and bold marks would show as raw `#` and `**`.
+	const line = (first ?? prose ?? "")
+		.replace(/^(?:-|#{1,6})\s*/u, "")
+		.replace(/\*\*([^*\n]+?)\*\*/gu, "$1")
+		.trim();
 	return safeWorkerAnswerText(line);
 }
 

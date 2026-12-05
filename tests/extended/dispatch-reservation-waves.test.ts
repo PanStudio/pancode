@@ -7,6 +7,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { afterEach, beforeEach, it } from "node:test";
 import { dispatchAdmissionFindings } from "../../src/cli/doctor-dispatch-admission.js";
+import { processBirthToken } from "../../src/core/process-identity.js";
 import { withStateFileLockSync } from "../../src/core/state-file-lock.js";
 import { createCapacityAdmissionController } from "../../src/domains/dispatch/admission.js";
 import { AdmissionLockBusyError } from "../../src/domains/dispatch/admission-error.js";
@@ -15,7 +16,6 @@ import {
 	type CapacityLimits,
 	capacityLeaseUsage,
 	capacityStateLockPath,
-	processBirthToken,
 	readCapacityStateUnsafe,
 	releaseCapacityLease,
 	writeCapacityStateUnsafe,

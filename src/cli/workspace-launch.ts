@@ -36,7 +36,7 @@ import type { BootOptions } from "../entry/boot-options.js";
 /** Multiplexers PanCode will not nest a pane host inside. */
 const HOST_MULTIPLEXER_ENV = ["TMUX", "ZELLIJ", "STY"] as const;
 
-export interface WorkspaceEligibilityInput {
+interface WorkspaceEligibilityInput {
 	options: Pick<BootOptions, "headless" | "acp">;
 	env: Readonly<Record<string, string | undefined>>;
 	stdinIsTTY: boolean;
@@ -47,7 +47,7 @@ export interface WorkspaceEligibilityInput {
 	allowEditorTerminal?: boolean;
 }
 
-export type WorkspaceEligibility = { kind: "plain"; reason: string; editor?: EditorTerminal } | { kind: "open" };
+type WorkspaceEligibility = { kind: "plain"; reason: string; editor?: EditorTerminal } | { kind: "open" };
 
 /** Whether this boot opens the private host. */
 export function workspaceEligibility(input: WorkspaceEligibilityInput): WorkspaceEligibility {

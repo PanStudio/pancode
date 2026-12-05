@@ -36,9 +36,9 @@ const HUB_ASSET_TIMEOUT_MS = 20_000;
 /** `hub install`, `update` and `list` refresh first when the kept index is older than this. */
 const HUB_INDEX_REFRESH_AGE_MS = 6 * 60 * 60 * 1000;
 
-export type HubTrustRefusalReason = HubRefusalReason | "sequence-reused" | "unreachable" | "bad-url" | "off";
+type HubTrustRefusalReason = HubRefusalReason | "sequence-reused" | "unreachable" | "bad-url" | "off";
 
-export interface HubTrustState {
+interface HubTrustState {
 	version: 1;
 	indexSequence: number;
 	certificateSequence: number;
@@ -51,7 +51,7 @@ export interface HubTrustState {
 	revoked: HubRevocation[];
 }
 
-export interface HubTrustRefusalRecord {
+interface HubTrustRefusalRecord {
 	at: string;
 	url: string;
 	reason: HubTrustRefusalReason;
@@ -60,7 +60,7 @@ export interface HubTrustRefusalRecord {
 
 export type HubAssetFetch = (url: URL, limits: { maxBytes: number; timeoutMs: number }) => Promise<Uint8Array>;
 
-export interface HubTrustOptions {
+interface HubTrustOptions {
 	/** Base URL of the three assets; defaults to `integrations.hub.index`. */
 	url?: string;
 	rootKeys?: ReadonlyArray<string>;
@@ -69,7 +69,7 @@ export interface HubTrustOptions {
 	stateDir?: string;
 }
 
-export type HubRefreshResult =
+type HubRefreshResult =
 	| { ok: true; changed: boolean; state: HubTrustState }
 	| {
 			ok: false;
@@ -384,7 +384,7 @@ export async function autoRefreshRemoteIndex(options: HubTrustOptions = {}): Pro
 	return result.ok ? undefined : describeRefusal(result);
 }
 
-export type RemoteIndexStatus = "off" | "none" | "expired" | "damaged" | "current";
+type RemoteIndexStatus = "off" | "none" | "expired" | "damaged" | "current";
 
 /**
  * The rows of the kept remote index, offered only while the index is on, verified, intact and unexpired.

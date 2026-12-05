@@ -281,7 +281,7 @@ export type MainGrantOutcome =
 	  }
 	| { ok: false; message: string; view?: WorkerGrantView };
 
-export interface MainGrantDecisionInput {
+interface MainGrantDecisionInput {
 	requestId: string;
 	/** Run or assignment id the model named; must match the record. */
 	runId: string;

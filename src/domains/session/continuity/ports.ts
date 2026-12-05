@@ -49,7 +49,7 @@ import type { ContinuityAppendable, ContinuityPersistencePorts, ContinuityReadba
  * `cwdHash` travels with the id because the ledger path needs both and reading
  * it back from the live meta would follow a navigation instead of pinning it.
  */
-export interface ContinuityPortOrigin {
+interface ContinuityPortOrigin {
 	sessionId: string;
 	cwdHash: string;
 	/**
@@ -61,7 +61,7 @@ export interface ContinuityPortOrigin {
 	stillCurrent?: () => boolean;
 }
 
-export interface ContinuityPortsInput {
+interface ContinuityPortsInput {
 	session: SessionContract;
 	origin: ContinuityPortOrigin;
 }

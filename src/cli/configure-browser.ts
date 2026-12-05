@@ -67,76 +67,71 @@ export async function runBrowserConfigure(
 			send({ kind: "message", text: value });
 		},
 		select: <T>(options: SelectOptions<T>) =>
-			new Promise<SelectResult<T>>((resolve) => {
-				if (abort.signal.aborted) return resolve({ kind: "quit" });
-				const id = ++revision;
-				pending = {
+			promptBrowser<SelectResult<T>>(
+				(id) => ({
 					id,
-					quit: () => resolve({ kind: "quit" }),
-					accept: (answer) => {
-						if (answer.action === "back") {
-							resolve({ kind: "back" });
-							return true;
-						}
-						if (answer.action !== "select" || !Number.isInteger(answer.choice)) return false;
-						const choice = options.choices[answer.choice as number];
-						if (!choice) return false;
-						resolve({ kind: "selected", value: choice.value });
-						return true;
-					},
-				};
-				send({
-					kind: "prompt",
-					prompt: {
-						id,
-						kind: "select",
-						heading: headings(options.heading),
-						choices: options.choices.map((choice, index) => ({
-							id: index,
-							label: clean(choice.label),
-							hint: clean(choice.hint ?? ""),
-						})),
-						initial: options.initialIndex ?? 0,
-						searchable: options.searchable ?? false,
-					},
-				});
-			}),
+					kind: "select",
+					heading: headings(options.heading),
+					choices: options.choices.map((choice, index) => ({
+						id: index,
+						label: clean(choice.label),
+						hint: clean(choice.hint ?? ""),
+					})),
+					initial: options.initialIndex ?? 0,
+					searchable: options.searchable ?? false,
+				}),
+				(answer, resolve) => {
+					if (answer.action !== "select" || !Number.isInteger(answer.choice)) return false;
+					const choice = options.choices[answer.choice as number];
+					if (!choice) return false;
+					resolve({ kind: "selected", value: choice.value });
+					return true;
+				},
+			),
 		text: (options: TextPromptOptions) =>
-			new Promise<TextResult>((resolve) => {
-				if (abort.signal.aborted) return resolve({ kind: "quit" });
-				const id = ++revision;
-				pending = {
+			promptBrowser<TextResult>(
+				(id) => ({
 					id,
-					quit: () => resolve({ kind: "quit" }),
-					accept: (answer) => {
-						if (answer.action === "back") {
-							resolve({ kind: "back" });
-							return true;
-						}
-						if (answer.action !== "text" || typeof answer.value !== "string" || answer.value.length > 4096) return false;
-						if (options.mask && answer.value) secrets.add(answer.value);
-						const problem = options.validate?.(answer.value);
-						if (problem) {
-							send({ kind: "problem", text: instructions(problem) });
-							return false;
-						}
-						resolve({ kind: "value", value: answer.value });
-						return true;
-					},
-				};
-				send({
-					kind: "prompt",
-					prompt: {
-						id,
-						kind: "text",
-						heading: headings(options.heading),
-						initial: options.mask ? "" : clean(options.initial ?? ""),
-						hint: clean(options.hint ?? ""),
-						mask: options.mask ?? false,
-					},
-				});
-			}),
+					kind: "text",
+					heading: headings(options.heading),
+					initial: options.mask ? "" : clean(options.initial ?? ""),
+					hint: clean(options.hint ?? ""),
+					mask: options.mask ?? false,
+				}),
+				(answer, resolve) => {
+					if (answer.action !== "text" || typeof answer.value !== "string" || answer.value.length > 4096) return false;
+					if (options.mask && answer.value) secrets.add(answer.value);
+					const problem = options.validate?.(answer.value);
+					if (problem) {
+						send({ kind: "problem", text: instructions(problem) });
+						return false;
+					}
+					resolve({ kind: "value", value: answer.value });
+					return true;
+				},
+			),
 	};
+	function promptBrowser<R>(
+		buildPrompt: (id: number) => Record<string, unknown>,
+		onAnswer: (answer: Record<string, unknown>, resolve: (result: R) => void) => boolean,
+	): Promise<R | { kind: "quit" } | { kind: "back" }> {
+		return new Promise((resolve) => {
+			if (abort.signal.aborted) return resolve({ kind: "quit" });
+			const id = ++revision;
+			pending = {
+				id,
+				quit: () => resolve({ kind: "quit" }),
+				accept: (answer) => {
+					if (answer.action === "back") {
+						resolve({ kind: "back" });
+						return true;
+					}
+					return onAnswer(answer, resolve);
+				},
+			};
+			send({ kind: "prompt", prompt: buildPrompt(id) });
+		});
+	}
 	const lines = createInterface({ input });
 	const finished = new Promise<void>((resolve) => {
 		lines.on("line", (line) => {

@@ -55,7 +55,7 @@ export interface DispatchAdmissionState {
 	readonly taskResolutions: WeakMap<object, DispatchPlanTaskResolution>;
 }
 
-export interface DispatchAdmissionController {
+interface DispatchAdmissionController {
 	readonly state: DispatchAdmissionState;
 	prepareAdmissionArguments(args: Record<string, unknown>): Record<string, unknown>;
 	disposeAdmissionArguments(args: Record<string, unknown>): void;

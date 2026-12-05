@@ -49,7 +49,7 @@ export interface WorkerApprovalWindowView {
 	fallback: "deny" | "fail";
 }
 
-export interface WorkerApprovalWindowInput {
+interface WorkerApprovalWindowInput {
 	runId: string | null;
 	agentId: string;
 	requestId: string;
@@ -67,7 +67,7 @@ export interface WorkerApprovalWindowInput {
 	extend?(holdMs: number): boolean;
 }
 
-export interface WorkerApprovalWindowsDeps {
+interface WorkerApprovalWindowsDeps {
 	/** Monotonic milliseconds, so a wall-clock jump cannot end a window. */
 	now(): number;
 	onChange?(ask: { runId: string; agentId: string; requestId: string }, view: WorkerApprovalWindowView): void;
@@ -75,7 +75,7 @@ export interface WorkerApprovalWindowsDeps {
 	clearTimer?(handle: unknown): void;
 }
 
-export interface WorkerApprovalWindows {
+interface WorkerApprovalWindows {
 	open(input: WorkerApprovalWindowInput): void;
 	read(requestId: string): WorkerApprovalWindowView | null;
 	/**

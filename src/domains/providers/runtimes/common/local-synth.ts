@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { PANCODE_MIN_CONTEXT_WINDOW, PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../../../core/context-floor.js";
 import type { AnthropicMessagesCompat, Api, Model, OpenAICompletionsCompat } from "../../../../engine/types.js";
 
 import { hintCapabilities, mergeCapabilities } from "../../capabilities.js";
@@ -9,9 +10,9 @@ import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import { extractLocalModelQuirks, type LocalModelQuirks } from "../../types/local-model-quirks.js";
 import type { RuntimeApiFamily } from "../../types/runtime-descriptor.js";
 
-export type LocalModelLifecycle = "user-managed" | "pancode-managed";
+type LocalModelLifecycle = "user-managed" | "pancode-managed";
 
-export interface PancodeLocalModelMetadata {
+interface PancodeLocalModelMetadata {
 	pancode?: {
 		connectionId: string;
 		runtimeId: string;
@@ -32,7 +33,7 @@ export interface PancodeLocalModelMetadata {
 	};
 }
 
-export interface LocalSynthesisInput {
+interface LocalSynthesisInput {
 	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
@@ -136,7 +137,7 @@ export function synthLocalModel(input: LocalSynthesisInput): Model<Api> {
 	return model;
 }
 
-export function stripTrailingSlash(url: string): string {
+function stripTrailingSlash(url: string): string {
 	return url.endsWith("/") ? url.slice(0, -1) : url;
 }
 
@@ -174,6 +175,22 @@ export function connectionBaseUrl(connection: ConnectionDescriptor): string | nu
  * and nothing else, which is why the health check passed and every other read
  * silently returned nothing.
  */
+export function localOpenAICapabilities(): CapabilityFlags {
+	return {
+		chat: true,
+		tools: true,
+		toolCallFormat: "openai",
+		reasoning: false,
+		vision: false,
+		audio: false,
+		embeddings: false,
+		rerank: false,
+		fim: false,
+		contextWindow: PANCODE_MIN_CONTEXT_WINDOW,
+		maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
+	};
+}
+
 export function connectionRootUrl(connection: ConnectionDescriptor): string | null {
 	return connection.url ? stripRedundantV1(stripTrailingSlash(connection.url)) : null;
 }

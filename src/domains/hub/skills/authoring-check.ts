@@ -65,7 +65,7 @@ function routedSkills(description: string): string[] {
 	return [...names];
 }
 
-export type SkillVerification =
+type SkillVerification =
 	| { status: "valid"; date: string; ageDays: number; stale: boolean }
 	| { status: "invalid"; value: string };
 
@@ -87,7 +87,7 @@ export function skillVerification(
 	return { status: "valid", date: value, ageDays, stale: ageDays > SKILL_VERIFICATION_MAX_AGE_DAYS };
 }
 
-export interface SkillAuthoringOptions {
+interface SkillAuthoringOptions {
 	/** Skills a routing clause may name: this package's, installed ones and the catalog's. */
 	knownSkills: ReadonlySet<string>;
 	now?: number;

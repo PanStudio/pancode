@@ -14,7 +14,7 @@ import type { ContextEvictionEntry, EvictionAnchor, SessionEntry } from "./entri
 const IMAGE_CHAR_ESTIMATE = 4800;
 const MESSAGE_OVERHEAD_TOKENS = 16;
 
-export interface AgentContextEstimateInput {
+interface AgentContextEstimateInput {
 	messages: ReadonlyArray<AgentMessage>;
 	systemPrompt?: string;
 	pendingUserText?: string;
@@ -242,7 +242,7 @@ export function extractReasoningTokens(usage: unknown): number | null {
  * `AgentMessage`s, session `MessageEntry`s, and pi-ai `Context` messages all
  * satisfy it without casting; `messageChars` duck-types every field anyway.
  */
-export interface MessageTokenEstimateInput {
+interface MessageTokenEstimateInput {
 	pancodeProviderCheckpoint?: { outputTokens: number; replayInputTokens?: number };
 	role?: unknown;
 	payload?: unknown;
@@ -525,13 +525,9 @@ export function reconcileSnapshot(snapshot: ContextSnapshot, usage: Usage): Cont
 	const exactInput = (usage.input || 0) + (usage.cacheRead || 0) + (usage.cacheWrite || 0);
 	const exactOutput = usage.output || 0;
 
-	if (exactInput <= 0) {
-		const updatedCategories = {
-			...snapshot.categories,
-			streaming: exactOutput,
-		};
+	const applyWindowSlack = (categories: ContextSnapshot["categories"], usedTokens: () => number): void => {
 		const window = snapshot.effectiveContextWindow;
-		const used = snapshotInputTokens(snapshot) + exactOutput;
+		const used = usedTokens();
 		let reserve = snapshot.categories.reserve;
 		let free = 0;
 		if (window > 0) {
@@ -539,8 +535,16 @@ export function reconcileSnapshot(snapshot: ContextSnapshot, usage: Usage): Cont
 			reserve = Math.min(reserve, remaining);
 			free = Math.max(0, window - used - reserve);
 		}
-		updatedCategories.reserve = reserve;
-		updatedCategories.free = free;
+		categories.reserve = reserve;
+		categories.free = free;
+	};
+
+	if (exactInput <= 0) {
+		const updatedCategories = {
+			...snapshot.categories,
+			streaming: exactOutput,
+		};
+		applyWindowSlack(updatedCategories, () => snapshotInputTokens(snapshot) + exactOutput);
 		return {
 			...snapshot,
 			categories: updatedCategories,
@@ -581,17 +585,7 @@ export function reconcileSnapshot(snapshot: ContextSnapshot, usage: Usage): Cont
 		streaming: exactOutput,
 	};
 
-	const window = snapshot.effectiveContextWindow;
-	const used = exactInput + exactOutput;
-	let reserve = snapshot.categories.reserve;
-	let free = 0;
-	if (window > 0) {
-		const remaining = Math.max(0, window - used);
-		reserve = Math.min(reserve, remaining);
-		free = Math.max(0, window - used - reserve);
-	}
-	updatedCategories.reserve = reserve;
-	updatedCategories.free = free;
+	applyWindowSlack(updatedCategories, () => exactInput + exactOutput);
 
 	const splitsSources = keys.reduce(
 		(acc, k) => {

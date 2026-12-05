@@ -467,7 +467,7 @@ export function readRunResultFactsForReplay(runId: string, stateDir = pancodeSta
  * word the TUI footer prints and `validation` its quality clause, so a client shows the same words without
  * re-implementing the trust projection.
  */
-export interface RunResultWireFacts {
+interface RunResultWireFacts {
 	runId: string;
 	outcome: string | null;
 	contract: RunResultContract | null;

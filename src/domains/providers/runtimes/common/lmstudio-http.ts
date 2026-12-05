@@ -36,7 +36,7 @@ export interface LmStudioCatalog {
 	authRequired?: boolean;
 }
 
-export interface LmStudioInstanceResolution {
+interface LmStudioInstanceResolution {
 	requestedId: string;
 	wireModelId: string;
 	model?: LmStudioModelInfo;
@@ -56,7 +56,7 @@ interface LmStudioHostCatalog {
 
 const catalogsByHost = new Map<string, LmStudioHostCatalog>();
 
-export interface LmStudioJsonResponse {
+interface LmStudioJsonResponse {
 	ok: boolean;
 	status: number;
 	data?: unknown;

@@ -70,7 +70,7 @@ import { runsCost, runsTotal } from "../domains/telemetry/read-model-cost.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import { retentionPruners } from "../entry/retention-pruners.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
-import { armInternalDispatchDeadline } from "./internal-dispatch.js";
+import { armInternalDispatchDeadline, eventPayloadString } from "./internal-dispatch.js";
 import { createCliWorkerHooks } from "./worker-extension-hooks.js";
 
 /**
@@ -96,7 +96,7 @@ export interface WikiModelRoute {
 	thinkingLevel?: ThinkingLevel;
 }
 
-export interface ModelWikiGenerateOptions {
+interface ModelWikiGenerateOptions {
 	dispatch?: DispatchContract;
 	route?: WikiModelRoute;
 	/** Explicit whole-run duration; omission leaves ordinary estimates advisory. */
@@ -117,12 +117,6 @@ function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model
 		...(route.model !== undefined ? { model: route.model } : {}),
 		...(route.thinkingLevel !== undefined ? { thinkingLevel: route.thinkingLevel } : {}),
 	};
-}
-
-function eventPayloadString(event: unknown, key: string): string | null {
-	if (!isRecord(event) || !isRecord(event.payload)) return null;
-	const value = event.payload[key];
-	return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 const BLOCK_REASON_MAX_CHARS = 80;

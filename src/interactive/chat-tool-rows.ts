@@ -267,7 +267,7 @@ export function queuedRunRows(tasks: ReadonlyArray<DispatchTask>, width: number)
 		agent: sanitizeCallTargetText(task.agent),
 		origin: "model",
 		outcome: "queued",
-		task: `queued ${GLYPH.dot} ${redactSecretString(sanitizeCallTargetText(task.task)).replace(/\s+/gu, " ").trim()}`,
+		task: `queued ${GLYPH.sep} ${redactSecretString(sanitizeCallTargetText(task.task)).replace(/\s+/gu, " ").trim()}`,
 	}));
 	const identityWidth = runIdentityWidth(facts, visibleWidth);
 	return facts.map(

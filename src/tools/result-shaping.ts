@@ -141,7 +141,7 @@ function offloadBody(text: string, bytes: number, maxBytes: number): string {
 	return `${truncateUtf8(text, Math.max(0, prefixBudget), "")}${notice}`;
 }
 
-export interface ToolOffloadSweepResult {
+interface ToolOffloadSweepResult {
 	removed: number;
 	skipped: number;
 }
@@ -239,7 +239,7 @@ export function toolOffloadDir(sessionId: string | undefined): string {
 /** Files an MCP tool result offered for download (experimental files extension), inside {@link toolOffloadDir}. */
 export const MCP_DOWNLOADS_DIR = "mcp-files";
 
-export type ToolOffloadOutcome = { ok: true; path: string } | { ok: false; error: string };
+type ToolOffloadOutcome = { ok: true; path: string } | { ok: false; error: string };
 
 export function writeToolOffloadWithError(
 	text: string,

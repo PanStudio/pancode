@@ -138,7 +138,7 @@ export function updateOutbox(
 	});
 }
 
-export interface RecentSends {
+interface RecentSends {
 	day: number;
 	month: number;
 	/** Set when the next send would pass a limit; the caller shows it and the reporter decides. */

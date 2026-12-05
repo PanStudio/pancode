@@ -38,6 +38,7 @@ import {
 	noteTextAnswer,
 	runResultV2Active,
 	runTextSummaryRequested,
+	unpricedRoutesRefusalMessage,
 	writeRunRefusal,
 } from "../run-failure.js";
 import { sealedFactsNotVerified } from "../run-output.js";
@@ -176,10 +177,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		const delegating = options.constraints?.delegation !== "forbidden";
 		const unpriced = options.unpricedRoutes?.(delegating ? "delegating" : "main") ?? [];
 		if (unpriced.length > 0) {
-			writeRunRefusal(
-				`pancode run: --require-priced: routes this run can reach have no known pricing: ${unpriced.join(", ")}; declare connections[].pricing for them${delegating ? " or add --no-delegate if only worker routes are listed" : ""}\n`,
-				"not_configured",
-			);
+			writeRunRefusal(unpricedRoutesRefusalMessage(unpriced, delegating), "not_configured");
 			return 2;
 		}
 	}

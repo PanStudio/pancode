@@ -107,7 +107,7 @@ export function downloadedFiles(command: string): string[] {
  * Where a step lays down files it does not name one by one: a directory tree,
  * or the git work tree that holds a directory.
  */
-export interface UnpackedTarget {
+interface UnpackedTarget {
 	path: string;
 	scope: "tree" | "repository";
 }

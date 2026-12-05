@@ -110,7 +110,7 @@ export interface McpSkillRefusal {
 	reason: string;
 }
 
-export type McpSkillEntryVerdict = { ok: true; entry: McpSkillEntry } | ({ ok: false } & McpSkillRefusal);
+type McpSkillEntryVerdict = { ok: true; entry: McpSkillEntry } | ({ ok: false } & McpSkillRefusal);
 
 function sha256Digest(input: string | Uint8Array): string {
 	return `sha256:${createHash("sha256").update(input).digest("hex")}`;
@@ -435,7 +435,7 @@ export async function readMcpSkillFile(
 	return mcpSkillFileMismatch(file, bytes) ?? bytes;
 }
 
-export interface McpSkillDirectoryEntry {
+interface McpSkillDirectoryEntry {
 	uri: string;
 	directory: boolean;
 	/** Whether the held manifest lists it; an unlisted file is never readable. */

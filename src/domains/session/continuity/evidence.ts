@@ -26,7 +26,7 @@ import type {
 } from "./contract.js";
 import { isHandoffRecoveryRequestEntry } from "./operator-request.js";
 
-export interface ContinuityEvidenceInput {
+interface ContinuityEvidenceInput {
 	/** The full applicable ledger before the replay cut, in ledger order. */
 	entries: ReadonlyArray<SessionEntry>;
 	/**

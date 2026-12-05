@@ -124,7 +124,7 @@ function jobBaselineAgentId(task: string, args: Record<string, unknown>, hasAgen
 const PERSONA_MAX_CHARS = 8_000;
 const VALID_THINKING = new Set<ThinkingLevel>(THINKING_LEVELS);
 
-export interface DispatchArgumentParserOptions {
+interface DispatchArgumentParserOptions {
 	/** Host workspace used for repository-relative intent and Scout admission (#433). */
 	workspaceRoot?: string;
 	isReadOnlyScout?: (id: string) => boolean;

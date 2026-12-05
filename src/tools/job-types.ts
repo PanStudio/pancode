@@ -3,7 +3,7 @@
 import type { JobRecord } from "../core/job-types.js";
 import type { ToolResult } from "./tool-spec.js";
 
-export type JobView = JobRecord;
+type JobView = JobRecord;
 
 /** Parent host port shared by slash commands, ACP and monitor (#411). */
 export interface JobOperations {

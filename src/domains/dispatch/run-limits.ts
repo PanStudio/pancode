@@ -90,7 +90,7 @@ export function wallClockMessage(wallMs: number): string {
 	return `Wall clock: this run has ${minutes(wallMs)} from dispatch, and the host keeps that time for you. Keep working on the task at your normal pace with your tools; do not stop early, skip steps or cut the work short because of the clock. When it is time to hand back, the host asks for your report in its own message; that is when you say what you finished and what is left.`;
 }
 
-export interface PlanCardLimitsInput {
+interface PlanCardLimitsInput {
 	/** False when the route has no rates and the estimate is only the unknown-pricing sentinel. */
 	priced: boolean;
 	costUpperBoundUsd: number;

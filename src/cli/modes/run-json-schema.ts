@@ -69,7 +69,7 @@ export interface RunJsonAgentSessionFrame {
 }
 
 /** Admission notices from a run that never created a durable session. */
-export interface RunJsonPendingMainSessionFrame {
+interface RunJsonPendingMainSessionFrame {
 	type: "session";
 	schemaVersion: typeof RUN_JSON_SCHEMA_VERSION;
 	mode: "main";
@@ -84,7 +84,7 @@ export interface RunJsonPendingMainSessionFrame {
 // ---------------------------------------------------------------------------
 
 /** An assistant `text` block the deltas already carried. `text` is present only on `turn_end`. */
-export interface RunJsonStreamedTextBlock {
+interface RunJsonStreamedTextBlock {
 	type: "text";
 	streamed: true;
 	textLength: number;
@@ -93,7 +93,7 @@ export interface RunJsonStreamedTextBlock {
 }
 
 /** An assistant `thinking` block the deltas already carried; its content never repeats. */
-export interface RunJsonStreamedThinkingBlock {
+interface RunJsonStreamedThinkingBlock {
 	type: "thinking";
 	streamed: true;
 	thinkingLength: number;
@@ -193,7 +193,7 @@ type ProjectedLoopEventType =
  * `message_start`, `text_frame`, `retry_status`, `queue_update`,
  * `queued_user_turn`, `notice`, `agent_status` and `tool_approval_state`.
  */
-export type RunJsonPassThroughFrame = Exclude<ChatLoopEvent, { type: ProjectedLoopEventType }>;
+type RunJsonPassThroughFrame = Exclude<ChatLoopEvent, { type: ProjectedLoopEventType }>;
 
 /** Everything `projectHeadlessJsonEvent` can return for one chat-loop event. */
 export type RunJsonChatLoopFrame =
@@ -267,11 +267,11 @@ export interface RunJsonVerifyFrame {
 }
 
 /** The yolo audit a JSON stream ends with: the window, its halt and the calls left for the operator. */
-export interface RunJsonAutonomyFrame extends AutonomyReport {
+interface RunJsonAutonomyFrame extends AutonomyReport {
 	type: "autonomy";
 }
 
-export interface RunJsonDispatchScopeNoticeFrame extends DispatchScopeNoticeView {
+interface RunJsonDispatchScopeNoticeFrame extends DispatchScopeNoticeView {
 	type: "dispatch_scope_notice";
 }
 

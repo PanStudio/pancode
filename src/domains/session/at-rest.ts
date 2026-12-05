@@ -73,7 +73,7 @@ export function renameSessionAtRest(sessionId: string, name: string): PancodeSes
 	});
 }
 
-export type SessionRemovalRefusal =
+type SessionRemovalRefusal =
 	| { readonly kind: "live"; readonly owner: PancodeSessionOwner }
 	| { readonly kind: "children"; readonly children: ReadonlyArray<string> }
 	| { readonly kind: "unended" };

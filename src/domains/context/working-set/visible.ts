@@ -19,7 +19,7 @@
 import type { SessionEntry } from "../../session/entries.js";
 import { filterEntriesToActivePath } from "../../session/tree/active-path.js";
 
-export interface CompactionCut {
+interface CompactionCut {
 	/** Index of the latest `compactionSummary` in the slice; -1 when there is none. */
 	compactionIndex: number;
 	/**

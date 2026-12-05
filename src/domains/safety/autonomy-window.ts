@@ -43,8 +43,8 @@ export const AUTONOMOUS_CAP_EXIT_CODE = 4;
 /** A headless run the judge's block streak ended exits as a permission refusal does. */
 export const AUTONOMY_JUDGE_STREAK_EXIT_CODE = 3;
 
-export type AutonomousCapKind = "calls" | "minutes" | "tokens";
-export type AutonomyHaltKind = AutonomousCapKind | "judge" | "exploration";
+type AutonomousCapKind = "calls" | "minutes" | "tokens";
+type AutonomyHaltKind = AutonomousCapKind | "judge" | "exploration";
 
 /** Each cap is a positive limit or 0 for off. */
 export interface AutonomousCaps {
@@ -53,7 +53,7 @@ export interface AutonomousCaps {
 	tokens: number;
 }
 
-export interface AutonomyUsage {
+interface AutonomyUsage {
 	toolCalls: number;
 	activeMs: number;
 	/** Cap tokens: prompt growth and output in full, carried prefix at one tenth (`callCapUsage`). */
@@ -101,11 +101,7 @@ type AutonomyEventName =
 	| "autonomy.cap_reached"
 	| "autonomy.resumed"
 	| "autonomy.ended";
-export type AutonomyEmit = <K extends AutonomyEventName>(
-	name: K,
-	payload: EventPayload<K>,
-	sessionId: string | null,
-) => void;
+type AutonomyEmit = <K extends AutonomyEventName>(name: K, payload: EventPayload<K>, sessionId: string | null) => void;
 
 /** What the footer shows of the window at yolo. */
 export interface AutonomyStatus {

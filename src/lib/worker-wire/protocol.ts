@@ -706,10 +706,10 @@ function parseJsonObject(line: string, maxBytes: number, lane: string): FramePar
 	} catch {
 		return { ok: false, reason: `${lane} frame is not JSON` };
 	}
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+	if (!isRecord(value)) {
 		return { ok: false, reason: `${lane} frame is not a JSON object` };
 	}
-	return { ok: true, value: value as Record<string, unknown> };
+	return { ok: true, value };
 }
 
 /** Parse one bulk stdout line under the bulk ceiling. */
@@ -733,11 +733,10 @@ function readFiniteNumber(record: Record<string, unknown>, key: string): number 
 }
 
 function readResourceValue(value: unknown, validate: (raw: unknown) => boolean): WorkerResourceValue<never> | null {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-	const record = value as Record<string, unknown>;
-	if (record.known === false) return { known: false };
-	if (record.known !== true || !validate(record.value)) return null;
-	return { known: true, value: record.value } as WorkerResourceValue<never>;
+	if (!isRecord(value)) return null;
+	if (value.known === false) return { known: false };
+	if (value.known !== true || !validate(value.value)) return null;
+	return { known: true, value: value.value } as WorkerResourceValue<never>;
 }
 
 function isFiniteNumber(value: unknown): boolean {
@@ -749,17 +748,16 @@ function isBoundedStringArray(value: unknown, max: number): boolean {
 }
 
 function parseResourceFacts(value: unknown): WorkerResourceFacts | null {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-	const record = value as Record<string, unknown>;
-	if (!isBoundedStringArray(record.labels, WORKER_RESOURCE_LABEL_MAX)) return null;
+	if (!isRecord(value)) return null;
+	if (!isBoundedStringArray(value.labels, WORKER_RESOURCE_LABEL_MAX)) return null;
 	const numeric = ["cpuCount", "totalMemoryBytes", "freeMemoryBytes", "gpuCount", "vramBytes"] as const;
-	const parsed: Record<string, unknown> = { labels: [...(record.labels as string[])] };
+	const parsed: Record<string, unknown> = { labels: [...(value.labels as string[])] };
 	for (const key of numeric) {
-		const fact = readResourceValue(record[key], isFiniteNumber);
+		const fact = readResourceValue(value[key], isFiniteNumber);
 		if (fact === null) return null;
 		parsed[key] = fact;
 	}
-	const residentModels = readResourceValue(record.residentModels, (raw) =>
+	const residentModels = readResourceValue(value.residentModels, (raw) =>
 		isBoundedStringArray(raw, WORKER_RESIDENT_MODEL_MAX),
 	);
 	if (residentModels === null) return null;
@@ -768,10 +766,10 @@ function parseResourceFacts(value: unknown): WorkerResourceFacts | null {
 }
 
 function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+	if (!isRecord(value)) {
 		return { ok: false, reason: "announce attestation is not an object" };
 	}
-	const record = value as Record<string, unknown>;
+	const record = value;
 	if (record.protocolVersion !== WORKER_PROTOCOL_VERSION) {
 		return { ok: false, reason: `announce protocol version ${String(record.protocolVersion)} is unsupported` };
 	}
@@ -834,18 +832,17 @@ function isModelLoadId(value: unknown): value is string {
 }
 
 function parseModelLoad(value: unknown): FrameParseResult<WorkerModelLoad> {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+	if (!isRecord(value)) {
 		return { ok: false, reason: "model_loaded load is not an object" };
 	}
-	const record = value as Record<string, unknown>;
-	if (!isModelLoadId(record.connectionId))
+	if (!isModelLoadId(value.connectionId))
 		return { ok: false, reason: "model_loaded connectionId is missing or too long" };
-	if (!isModelLoadId(record.modelId)) return { ok: false, reason: "model_loaded modelId is missing or too long" };
-	const aliases = record.aliasIds ?? [];
+	if (!isModelLoadId(value.modelId)) return { ok: false, reason: "model_loaded modelId is missing or too long" };
+	const aliases = value.aliasIds ?? [];
 	if (!Array.isArray(aliases) || aliases.length > WORKER_MODEL_LOAD_ALIAS_MAX || !aliases.every(isModelLoadId)) {
 		return { ok: false, reason: "model_loaded aliasIds must be a short list of model ids" };
 	}
-	return { ok: true, value: { connectionId: record.connectionId, modelId: record.modelId, aliasIds: [...aliases] } };
+	return { ok: true, value: { connectionId: value.connectionId, modelId: value.modelId, aliasIds: [...aliases] } };
 }
 
 const GRANT_TEXT_MAX_CHARS = 1024;
@@ -870,10 +867,10 @@ function parseGrantConsequence(value: unknown): string[] | null {
 }
 
 function parseGrantRequest(value: unknown): FrameParseResult<WorkerGrantRequestFrame> {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+	if (!isRecord(value)) {
 		return { ok: false, reason: "grant_request request is not an object" };
 	}
-	const record = value as Record<string, unknown>;
+	const record = value;
 	const requestId = boundedText(record.requestId, 128);
 	const attemptToken = boundedText(record.attemptToken, 128);
 	const tool = boundedText(record.tool, 128);
@@ -896,15 +893,15 @@ function parseGrantRequest(value: unknown): FrameParseResult<WorkerGrantRequestF
 	let effect: WorkerGrantRequestFrame["effect"] = null;
 	if (record.effect !== null) {
 		const raw = record.effect;
-		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		if (!isRecord(raw)) {
 			return { ok: false, reason: "grant_request effect must be an object or null" };
 		}
-		const effectTool = boundedText((raw as Record<string, unknown>).tool, 128);
-		const args = (raw as Record<string, unknown>).args;
-		if (effectTool === null || typeof args !== "object" || args === null || Array.isArray(args)) {
+		const effectTool = boundedText(raw.tool, 128);
+		const args = raw.args;
+		if (effectTool === null || !isRecord(args)) {
 			return { ok: false, reason: "grant_request effect needs a tool and an args object" };
 		}
-		effect = { tool: effectTool, args: args as Record<string, unknown> };
+		effect = { tool: effectTool, args };
 	}
 	const reasons = Array.isArray(record.reasons)
 		? record.reasons.filter((entry): entry is string => typeof entry === "string").slice(0, 8)
@@ -938,10 +935,9 @@ function parseGrantRequest(value: unknown): FrameParseResult<WorkerGrantRequestF
 }
 
 function parseGrantMcpTool(value: unknown): { actionClass: string; description: string } | null {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-	const record = value as Record<string, unknown>;
-	const actionClass = boundedText(record.actionClass, 64);
-	const description = boundedText(record.description);
+	if (!isRecord(value)) return null;
+	const actionClass = boundedText(value.actionClass, 64);
+	const description = boundedText(value.description);
 	return actionClass === null || description === null ? null : { actionClass, description };
 }
 
@@ -1037,8 +1033,8 @@ const RECEIPT_BEARING_BULK_TYPES = new Set([
 
 /** True when dropping this frame would lose evidence a receipt must seal. */
 export function isReceiptBearingFrame(value: unknown): boolean {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return true;
-	const type = (value as { type?: unknown }).type;
+	if (!isRecord(value)) return true;
+	const { type } = value;
 	if (typeof type !== "string") return true;
 	return RECEIPT_BEARING_BULK_TYPES.has(type);
 }

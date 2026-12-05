@@ -663,7 +663,7 @@ function redactedSettlement(settlement: RunSettlement): RunSettlement {
 }
 
 /** A finished run as dispatch hands it to its caller, and the settlement its journal records from the same facts. */
-export interface FinishedRunResult {
+interface FinishedRunResult {
 	result: RunResult;
 	settlement: RunSettlement;
 }

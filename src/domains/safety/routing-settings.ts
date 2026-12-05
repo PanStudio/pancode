@@ -7,7 +7,7 @@ import { MCP_SKILL_APPROVAL_RULE_ID } from "../../core/views/approval-words.js";
  * worker on a named model once rewrote fleet.profiles and fleet.agentProfiles
  * in yolo with nobody asked; a one-off belongs on the dispatch call instead.
  */
-export const FLEET_ROUTING_KEYS: ReadonlyArray<string> = [
+const FLEET_ROUTING_KEYS: ReadonlyArray<string> = [
 	"fleet.default",
 	"fleet.profiles",
 	"fleet.agentProfiles",

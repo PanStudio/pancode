@@ -33,11 +33,11 @@ import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { closestRuntimeId, getRuntimeRegistry } from "../domains/providers/registry.js";
 import { runtimeNotRegistered } from "../domains/providers/runtime-not-registered.js";
 import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.js";
-import type { CapabilityFlags } from "../domains/providers/types/capability-flags.js";
 import type { RuntimeTier } from "../domains/providers/types/runtime-descriptor.js";
 import { printError, printOk } from "./argv.js";
 import { inventoryNote, resolveSupportedWireModels } from "./configure-connection.js";
 import { runConnectionRemove, runConnectionRename } from "./configure-connection-setup.js";
+import { capabilityBadges } from "./models.js";
 import { column, terminalColumns, truncate, wrapPlain } from "./text-layout.js";
 
 type ProviderOutputTier = RuntimeTier | "unknown";
@@ -932,7 +932,7 @@ function runConvert(args: ReadonlyArray<string>): number {
 }
 
 /** One row's cells as plain text, before any width has been applied. */
-export interface ConnectionTableRow {
+interface ConnectionTableRow {
 	id: string;
 	runtime: string;
 	auth: string;
@@ -1122,19 +1122,6 @@ function formatAuth(providers: ProvidersContract, status: ConnectionStatus): str
 	if (!auth.available) return "disconnected";
 	if (auth.source === "environment") return auth.detail ? `env:${auth.detail}` : "environment";
 	return auth.source.replace("stored-", "");
-}
-
-function capabilityBadges(caps: CapabilityFlags): string {
-	const badge = (on: boolean, letter: string): string => (on ? letter : "-");
-	return [
-		badge(caps.chat, "C"),
-		badge(caps.tools, "T"),
-		badge(caps.reasoning, "R"),
-		badge(caps.vision, "V"),
-		badge(caps.embeddings, "E"),
-		badge(caps.rerank, "K"),
-		badge(caps.fim, "F"),
-	].join("");
 }
 
 /**

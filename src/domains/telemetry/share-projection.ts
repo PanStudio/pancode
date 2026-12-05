@@ -3,7 +3,6 @@
 
 import { BUILTIN_RUNTIME_BOOT_MANIFEST } from "../../core/runtimes/boot-manifest.js";
 import { SETTINGS_FIELD_NAMES } from "../../core/settings-fields.js";
-import type { EconomyGroup, EconomyProjection, EconomyQuantities } from "../../core/telemetry/economy.js";
 import type { EVENTS, JournalEventName, JournalPayload } from "../../core/telemetry/events.js";
 import { ToolNames } from "../../core/tool-names.js";
 
@@ -60,7 +59,7 @@ const ANONYMOUS_ID = /^anon_[0-9a-f]{16}$/u;
 type AllKeys<T> = T extends unknown ? keyof T : never;
 type PayloadProjection<T> = { readonly [K in AllKeys<T>]-?: FieldProjection };
 /** Research-tier events never leave below the research profile, which admits a record before it is projected. */
-export type ShareableEventName = {
+type ShareableEventName = {
 	[N in JournalEventName]: (typeof EVENTS)[N]["tier"] extends "research" ? never : N;
 }[JournalEventName];
 
@@ -1283,33 +1282,4 @@ export function projectSharedContext<C>(
 	const table =
 		agentKind === null ? projection.context : { ...projection.context, agent: { role: "keep", id: agentKind } as const };
 	return projectField(ctx, table, anonymize, tally) as C;
-}
-
-/**
- * The economics fold as a share carries it (token economy S10). Funding pools, payers, fees, period cash and every
- * charge are private funding metadata and stay out; what remains compares, never bills: seat credits, energy in kWh and
- * the API equivalent with the public rows it was priced from. A model or connection key is projected as a record's is.
- */
-export function shareEconomy(projection: EconomyProjection, anonymize: Anonymize) {
-	const quantities = (row: EconomyQuantities) => ({
-		contributions: row.contributions,
-		seatCredits: row.seatCredits,
-		energyKwh: row.energyKwh,
-		apiEquivalent: row.apiEquivalent,
-		display: { seatCredits: row.display.seatCredits, apiEquivalent: row.display.apiEquivalent },
-	});
-	const cut = (rows: readonly EconomyGroup[], key: (value: string) => string) =>
-		rows.map((row) => ({ key: key(row.key), ...quantities(row) }));
-	const model = (value: string) => projectField(value, "model-id", anonymize) as string;
-	return {
-		version: projection.version,
-		total: quantities(projection.total),
-		groups: {
-			role: cut(projection.groups.role, (value) => value),
-			model: cut(projection.groups.model, model),
-			connection: cut(projection.groups.connection, model),
-		},
-		references: projection.references,
-		sources: projection.sources,
-	};
 }

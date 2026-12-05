@@ -60,7 +60,7 @@ export interface McpStdioServerSpec {
 	ownNodeFirst?: true;
 }
 
-export interface McpStdioTransportOptions {
+interface McpStdioTransportOptions {
 	workspaceRoot: string;
 	stderrTailBytes: number;
 	maxLineBytes: number;

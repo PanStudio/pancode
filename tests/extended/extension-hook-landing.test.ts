@@ -13,7 +13,7 @@ import { installExtension, listInstalledExtensions } from "../../src/domains/ext
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
-import { buildExtensionRuntimeHookRegistrations } from "../../src/entry/extension-runtime-hooks.js";
+import { buildExtensionRuntimeHooks } from "../../src/entry/extension-runtime-hooks.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT } from "../../src/tools/dispatch-plan.js";
 import { createMcpCapabilitySource } from "../../src/tools/gateway/mcp-capabilities.js";
@@ -78,7 +78,7 @@ async function hookedRegistry(t: TestContext, tools: string[], onHook?: () => vo
 	});
 	// As in the orchestrator, hooks read MCP ownership from the session gateway registered after them.
 	let mcp: McpCapabilitySource | null = null;
-	const registrations = buildExtensionRuntimeHookRegistrations(
+	const { registrations } = buildExtensionRuntimeHooks(
 		listInstalledExtensions(readServedPlugins, workspace, { all: true }),
 		bridge,
 		{ generation: 1, recordReceipt: () => {}, mcpOwner: (tool) => mcp?.ownerIdOf(tool) ?? null },

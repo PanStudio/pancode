@@ -21,7 +21,7 @@ import type { PolicyInput } from "./contract.js";
 import type { ChainMember, PathIndex, PathObservation } from "./path-index.js";
 import { isRefusedVerdict, recalledRef, toolResultBodyTokens } from "./payload.js";
 
-export interface ProtectionContext {
+interface ProtectionContext {
 	entryIndex: number;
 	/** First entry of the protected recent window, from `protectionCutoffIndex`. */
 	cutoffIndex: number;

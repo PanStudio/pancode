@@ -77,7 +77,7 @@ import {
 } from "./task-memory-policy.js";
 import type { MemoryRecord, MemoryRepositoryIdentity } from "./types.js";
 
-export interface MemoryRuntimeInfrastructure {
+interface MemoryRuntimeInfrastructure {
 	stateDir(): string;
 	dataDir?(): string;
 	cwd?(): string;
@@ -132,14 +132,14 @@ export interface MemoryRuntimeInfrastructure {
 }
 
 /** Composition supplies scheduling infrastructure; memory supplies its own lesson queries and filing. */
-export type MemoryGuardianInfrastructure = Omit<
+type MemoryGuardianInfrastructure = Omit<
 	MemoryGuardianDeps,
 	"observations" | "getKeptLessons" | "onHistoryLessons" | "historyMining"
 > &
 	Partial<Pick<MemoryGuardianDeps, "getKeptLessons" | "onHistoryLessons">>;
 
 /** Composition supplies routing and delivery infrastructure; memory owns its lesson queries and outcome handlers. */
-export type MemoryInterventionInfrastructure = Omit<
+type MemoryInterventionInfrastructure = Omit<
 	MemoryInterventionDeps,
 	| "bank"
 	| "getKeptLessons"

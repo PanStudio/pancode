@@ -6,7 +6,7 @@ import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 
 /** One node_modules link in a base archive: `target` is linked at `relativePath` under the base root. */
-export interface BaseModulesLink {
+interface BaseModulesLink {
 	relativePath: string;
 	target: string;
 }

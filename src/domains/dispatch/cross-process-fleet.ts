@@ -62,7 +62,7 @@ const FEED_READ_MAX_BYTES = 256 * 1024;
 /** The process that answered an ask through its run's grant records. */
 export type ForeignAnswerOrigin = Pick<OwnerIdentity, "pid" | "host">;
 
-export interface CrossProcessFleetDeps {
+interface CrossProcessFleetDeps {
 	bus: Pick<TelemetryHub, "emit" | "subscribe">;
 	stateDir?: () => string;
 	cwd?: string;
@@ -88,7 +88,7 @@ export interface CrossProcessFleetDeps {
 	now?: () => number;
 }
 
-export interface CrossProcessFleet {
+interface CrossProcessFleet {
 	/** Answer an ask another process holds. False when no live foreign ask has that id. */
 	answerForeign(runId: string, requestId: string, decision: "approve" | "deny"): boolean;
 	/**

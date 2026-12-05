@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { resolvePackageRoot } from "../package-root.js";
+import { realpathOrNull } from "../path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
 import { selfPancodeBinDir } from "../tool-env-controls.js";
 import { wslKind } from "./availability.js";
@@ -16,14 +17,6 @@ import {
 import { windowsDriveMounts, withMountAliases } from "./mount-aliases.js";
 import type { HomeReadList, SandboxBackend, SandboxMaskedPath, SandboxReadRestriction } from "./types.js";
 
-function realOrNull(entry: string): string | null {
-	try {
-		return realpathSync(entry);
-	} catch {
-		return null;
-	}
-}
-
 /**
  * PanCode's own files a contained command runs: the Node binary running
  * PanCode and its package, which the browser driver and the egress setup load
@@ -32,7 +25,7 @@ function realOrNull(entry: string): string | null {
 export function pancodeOwnPaths(): string[] {
 	const own: string[] = [];
 	for (const entry of [process.execPath, safePackageRoot(), selfPancodeBinDir(false)]) {
-		const physical = entry === null ? null : realOrNull(entry);
+		const physical = entry === null ? null : realpathOrNull(entry);
 		if (physical !== null) own.push(physical);
 	}
 	return own;
@@ -46,7 +39,7 @@ function safePackageRoot(): string | null {
 	}
 }
 
-export interface HomeReadPlanInput {
+interface HomeReadPlanInput {
 	list: HomeReadList;
 	/** Only bubblewrap reads Linux's mount table, for WSL's drives and other mounts of the hidden trees. */
 	backend: SandboxBackend;
@@ -85,14 +78,14 @@ export interface HomeReadPlan {
  */
 export function planHomeReads(input: HomeReadPlanInput): HomeReadPlan | Error {
 	const home = input.home ?? homedir();
-	const realHome = realOrNull(home);
+	const realHome = realpathOrNull(home);
 	if (realHome === null || realHome === "/")
 		return new Error(`could not resolve the home directory ${home} to hide it; the command was not run`);
 	const linux = input.backend === "bwrap";
 	const wsl = linux && (input.wsl ?? wslKind() !== null);
 	const drives = wsl ? windowsDriveMounts(input.mountinfo) : [];
 	if (drives instanceof Error) return drives;
-	const candidates = [realHome, ...drives.map(realOrNull)].filter(
+	const candidates = [realHome, ...drives.map(realpathOrNull)].filter(
 		(entry): entry is string => entry !== null && entry !== "/",
 	);
 	const primary = [...new Set(candidates)].filter(
@@ -116,7 +109,7 @@ export function planHomeReads(input: HomeReadPlanInput): HomeReadPlan | Error {
 	for (const entry of listedHomePaths(input.list, home)) {
 		// An absent root shows nothing; a dangling link the same.
 		if (lstatSync(entry, { throwIfNoEntry: false }) === undefined) continue;
-		const physical = realOrNull(entry);
+		const physical = realpathOrNull(entry);
 		if (physical === null) continue;
 		const held = holdingHidden(physical);
 		if (held !== undefined)
@@ -124,7 +117,7 @@ export function planHomeReads(input: HomeReadPlanInput): HomeReadPlan | Error {
 				`safety.homeReads root ${entry} resolves to ${physical}, which holds ${held}; the command was not run`,
 			);
 		if (insideHidden(physical)) exposed.add(physical);
-		const parent = realOrNull(path.dirname(entry));
+		const parent = realpathOrNull(path.dirname(entry));
 		if (parent !== null) named.push({ spelled: path.join(parent, path.basename(entry)), physical });
 	}
 	const shown = [...exposed].filter((entry) => ![...exposed].some((other) => isStrictDescendant(entry, other)));

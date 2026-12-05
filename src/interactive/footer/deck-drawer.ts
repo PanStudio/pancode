@@ -165,7 +165,7 @@ function routeMeta(theme: PancodeTheme, state: FooterDashboardRenderState, narro
 		const label = narrow && confinement === "contained" && osSandbox ? "YOLO" : readout.text;
 		return theme.style(readout.tone === "warning" ? "warning" : "yoloLabel", label, { bold: true });
 	}
-	return theme.fg("annotation", clean(autonomy));
+	return theme.fg("annotation", narrow ? clean(autonomy) : `autonomy ${clean(autonomy)}`);
 }
 
 function routeThinkingLine(
@@ -259,17 +259,18 @@ function renderRouteIsland(
 		const window = autonomy === "yolo" ? (state.session.autonomyWindow ?? null) : null;
 		let row3 = "";
 		if (window !== null) {
-			const cap = autonomyWindowReadout(window, {
-				narrow: totalWidth < DECK_WIDE_MIN,
-				dot: GLYPH.sep,
-				resumeHint: "Enter continues",
-			});
+			const readout = (narrow: boolean) =>
+				autonomyWindowReadout(window, { narrow, dot: GLYPH.sep, resumeHint: "Enter continues" });
+			const all = readout(totalWidth < DECK_WIDE_MIN);
+			// Whole meters only: a clipped `0/12…` reads as a figure. A warning that cannot show every meter names the
+			// one that earned it instead of the first that fits.
+			const cap = all !== null && all.tone === "warning" && visibleWidth(all.text) > contentWidth ? readout(true) : all;
 			if (cap !== null) {
-				row3 = truncateToWidth(
-					theme.fg(cap.tone === "warning" ? "warning" : "annotation", cap.text),
+				const tone = cap.tone === "warning" ? "warning" : "annotation";
+				row3 = joinParts(
+					theme,
+					cap.text.split(` ${GLYPH.sep} `).map((meter) => theme.fg(tone, meter)),
 					contentWidth,
-					GLYPH.ellipsis,
-					false,
 				);
 			}
 		} else {
@@ -346,7 +347,8 @@ function renderWorkIsland(
 				const parts = [
 					`${theme.fg("success", GLYPH.ok)} ${theme.fg("fieldValue", `Last ${formatElapsed(workMs)}`)}`,
 					...(calls > 0 ? [theme.fg("annotation", `${calls} ${calls === 1 ? "call" : "calls"}`)] : []),
-					...(turn?.input ? [theme.fg("metadata", `in ${turn.input}`)] : []),
+					// `in` is the uncached part, so it reads `new in` beside a cache read, as the turn receipt does.
+					...(turn?.input ? [theme.fg("metadata", `${turn.cacheRead === null ? "in" : "new in"} ${turn.input}`)] : []),
 					...(turn?.output ? [theme.fg("metadata", `out ${turn.output}`)] : []),
 				];
 				row1 = joinParts(theme, parts, contentWidth);
@@ -518,14 +520,14 @@ function renderContextIsland(
 			...(!neverSentPlaced && neverSent ? [theme.fg("warning", neverSent)] : []),
 			...(speed ? [theme.fg("counter", speed)] : []),
 			...(ttft ? [`${theme.fg("fieldName", "ttft")} ${theme.fg("counter", ttft)}`] : []),
-			...(cachePct !== null ? [theme.fg("annotation", `${cachePct}% hit`)] : []),
+			...(cachePct !== null ? [theme.fg("annotation", `${cachePct}% cached`)] : []),
 		];
 		lines.push(joinParts(theme, row3Parts, contentWidth));
 	} else {
 		const row2Parts = [
 			...(speed ? [theme.fg("counter", speed)] : []),
 			...(hasMeasuredCost ? [theme.fg("counter", rawCost)] : []),
-			...(cachePct !== null ? [theme.fg("annotation", `${cachePct}% cache`)] : []),
+			...(cachePct !== null ? [theme.fg("annotation", `${cachePct}% cached`)] : []),
 		];
 		lines.push(joinParts(theme, row2Parts, contentWidth));
 	}

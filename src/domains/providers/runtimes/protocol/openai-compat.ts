@@ -18,7 +18,7 @@ import type {
 import { connectionBaseUrl, connectionRootUrl, synthLocalModel, withAsIs, withV1 } from "../common/local-synth.js";
 import { probeOpenAIModelCatalog, probeOpenAIModels, probeUrl, probeUrlWithListing } from "../common/probe-helpers.js";
 
-export interface OpenAICompatSpec {
+interface OpenAICompatSpec {
 	id: string;
 	displayName: string;
 	provider: string;
@@ -31,7 +31,7 @@ export interface OpenAICompatSpec {
 	baseUrlStyle?: "v1" | "asIs";
 }
 
-export interface OpenAICompatSynthesisInput {
+interface OpenAICompatSynthesisInput {
 	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;

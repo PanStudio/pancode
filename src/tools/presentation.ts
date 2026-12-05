@@ -31,7 +31,7 @@ import {
 	TOOL_SUBJECTS,
 } from "../core/views/tool-words.js";
 
-export type ToolFoldDefault = "expanded" | "folded";
+type ToolFoldDefault = "expanded" | "folded";
 
 export interface ToolPresentationPolicy {
 	/** How a fresh block for this call renders before the operator touches it. */
@@ -158,13 +158,13 @@ export type ToolClass =
 	| "external";
 
 /** A call's arguments as the row composer sees them: always an object. */
-export type ToolRowArgs = Readonly<Record<string, unknown>>;
+type ToolRowArgs = Readonly<Record<string, unknown>>;
 
 /**
  * How one tool's action row reads. The renderer composes every row from this
  * and from the call's structured result; it never branches on a tool name.
  */
-export interface ToolRowSpec {
+interface ToolRowSpec {
 	class: ToolClass;
 	/** Progressive and past tense of the action, for a running and a settled row. */
 	verbs: readonly [running: string, settled: string];
@@ -216,7 +216,7 @@ export interface ToolRowSpec {
 }
 
 /** What the transcript knows about a call beyond its arguments. */
-export interface ToolRowContext {
+interface ToolRowContext {
 	/** A worker card sits under this call and states the run's task and outcome. */
 	cardAttached?: boolean;
 	/**
@@ -355,7 +355,7 @@ export function workspaceRelative(dir: string, cwd: string | undefined): string 
  * subdirectory, or an explicit `cwd` argument, reads as ` in <dir>`. A `cd`
  * anywhere else stays in the command, where it is a fact worth seeing.
  */
-function commandPlacement(
+export function commandPlacement(
 	args: ToolRowArgs,
 	context: ToolRowContext,
 ): { command: string | null; scope: string | null } {
@@ -425,7 +425,12 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 	[ToolNames.Read]: {
 		class: "observe",
 		verbs: CLASS_VERBS.observe,
-		object: (args, context) => pathObject(pathArg(args, "path", context)),
+		// A batch read names its count; the `paths` row under it lists the files.
+		object: (args, context) =>
+			pathObject(pathArg(args, "path", context)) ??
+			(Array.isArray(args.paths) && args.paths.length > 0
+				? { text: `${args.paths.length} ${args.paths.length === 1 ? "file" : "files"}` }
+				: null),
 		consumes: ["path"],
 	},
 	[ToolNames.Ls]: {

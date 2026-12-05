@@ -24,7 +24,7 @@ export interface BulkLane {
 	overflowBulkLane(reason: string): void;
 }
 
-export type BulkLaneScope = Pick<
+type BulkLaneScope = Pick<
 	WorkerChannelScope,
 	| "child"
 	| "bulkHeld"

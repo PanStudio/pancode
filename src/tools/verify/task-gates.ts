@@ -30,14 +30,14 @@ export function contractDeclaresTaskGates(kind: string | undefined): boolean {
 	return kind !== undefined && CHECKER_CONTRACTS.has(kind);
 }
 
-export interface TaskGate {
+interface TaskGate {
 	id: string;
 	/** The span as the task wrote it, whitespace collapsed. */
 	text: string;
 	command: string[];
 }
 
-export interface RejectedTaskGate {
+interface RejectedTaskGate {
 	text: string;
 	reason: string;
 }

@@ -4,6 +4,7 @@
 import { UNICODE_GLYPH } from "../../core/glyphs.js";
 import type { TierPolicy } from "../../core/presentation-tier.js";
 import type { SkillLoadRefusal } from "../../core/skill-activation.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
 import { actionClassWords } from "../../core/views/approval-words.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
@@ -45,7 +46,7 @@ import {
 	truncate,
 	yellow,
 } from "./tool-call-model.js";
-import { ledgerTail, skillLoadFacts, skillRefusalOf } from "./tool-facts.js";
+import { ledgerTail, skillLoadFacts, skillRefusalOf, structuredExitCode } from "./tool-facts.js";
 
 /** Longest URL label a row states; a narrower row gets a shorter one. */
 const URL_LABEL_LIMIT = 48;
@@ -143,6 +144,8 @@ type HeaderStatus =
 
 /** Keeps a refusal reason to one scannable clause on the status tail. */
 const BLOCK_REASON_LIMIT = 72;
+/** What a refused call's object keeps on a narrow row before its reason gives way. */
+const REFUSED_OBJECT_FLOOR = 32;
 
 export interface StatusMeta {
 	durationMs?: number | undefined;
@@ -152,6 +155,8 @@ export interface StatusMeta {
 	blockReason?: string | undefined;
 	/** What an in-flight call has produced so far (`146 lines`, `3 edits`). */
 	live?: string | undefined;
+	/** The row already states a nonzero exit status, so its failed tail is the mark alone. */
+	exitStated?: boolean;
 	/**
 	 * The tier's budgets: which durations show and whether provenance (a batch id) does. Absent for inspection and
 	 * export, which state everything.
@@ -186,8 +191,14 @@ function refusalTail(reason: string): string {
 	// `The operator did not answer…, so PanCode…` lost its point to the cut; the operator is the reader here.
 	const unattended = UNATTENDED_REFUSAL.exec(reason);
 	if (unattended) return `no answer in ${unattended[1]} s, so PanCode denied it`;
+	// The judge's own sentence repeats the tool and `blocked` the row already states, and its verdict prose is for the
+	// model; the operator needs who refused and under which rule (`safety-judge.ts` `safetyJudgeRefusal`).
+	const judged = /^PanCode's safety judge blocked this \S+ call \(rule ([^)]{1,40})\)/u.exec(reason);
+	if (judged) return `safety judge: ${judged[1]}`;
 	const clause = blockReasonClause(reason);
-	if (/^User denied this call/u.test(clause)) return clause.replace(/^User denied/u, "you denied");
+	// The row already names the call and ends on `✗ blocked`; `this call at the permission prompt` only pushed the tail
+	// past an 82-column row.
+	if (/^User denied this call/u.test(clause)) return "you denied it";
 	// An attached approver's denial already names that client (`attach c2 (apr) denied this call…`).
 	// The row already leads with the tool and ends on `✗ blocked`, so the tail keeps only what was refused.
 	const blocked = /^\S+ blocked: ([a-z_]+)( in \S+)?$/u.exec(clause);
@@ -214,9 +225,10 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
 	if (status === "not_run") return ` ${yellow(GLYPH.warn)}${toolMeta(" output limit")}`;
 	if (status === "no_checks") return `${durationSuffix} ${toolMeta("no checks declared")}`;
 	// A failed row ends on its state, glyph and word, in the error role: `✗ failed`, or the outcome that stands for it
-	// (`✗ aborted`, `✗ blocked`). The exit status and a refusal's reason are facts on the row, never a suffix.
-	const word = meta.outcome ?? "failed";
-	return `${durationSuffix} ${red(`${STATUS_ERROR_GLYPH} ${word}`)}`;
+	// (`✗ aborted`, `✗ blocked`). The exit status and a refusal's reason are facts on the row, never a suffix, and a
+	// row that states a nonzero exit has said it failed, so it ends on the mark alone (`exit 1 ✗`).
+	const word = meta.outcome ?? (meta.exitStated === true ? null : "failed");
+	return `${durationSuffix} ${red(word === null ? STATUS_ERROR_GLYPH : `${STATUS_ERROR_GLYPH} ${word}`)}`;
 }
 
 /**
@@ -407,13 +419,16 @@ export function resolvedPairs(row: ResolvedToolRow, finished: ToolExecutionFinis
 
 /**
  * A single pair rides the row as `→ answer` when the row's object already
- * states its question; every other set nests, one `question → answer` row each.
+ * states its question, whole or by its header; every other set nests, one `question → answer` row each.
  */
 export function inlinePair(row: ResolvedToolRow, pairs: readonly ToolRowPair[]): ToolRowPair | null {
 	const only = pairs.length === 1 ? pairs[0] : undefined;
 	if (only === undefined) return null;
 	const display = objectDisplay(row);
-	return display !== null && display.full === displayText(only.question) ? only : null;
+	if (display === null) return null;
+	const first = Array.isArray(row.args.questions) && row.args.questions.length === 1 ? row.args.questions[0] : null;
+	const header = isRecord(first) && typeof first.header === "string" ? displayText(first.header.trim()) : null;
+	return display.full === displayText(only.question) || display.full === header ? only : null;
 }
 
 export function styledVerb(verb: string, row?: ResolvedToolRow): string {
@@ -506,8 +521,14 @@ export function sublineParts(
 							: row.spec.verbs[0];
 	const target = rowObject(row, finished, width, objectBudget);
 	// A call cut off before its arguments named a target still says which tool it was.
+	// Nothing twice: the docked card states a single waiting question whole, so its row keeps only its head.
+	const cardStatesQuestion =
+		status === "running" &&
+		row.toolName === ToolNames.AskUser &&
+		Array.isArray(row.args.questions) &&
+		row.args.questions.length === 1;
 	const object =
-		(status === "forming" || status === "ready") && stripTerminalSequences(target) === verb
+		cardStatesQuestion || ((status === "forming" || status === "ready") && stripTerminalSequences(target) === verb)
 			? ""
 			: target.length === 0 && finished?.notRun === true
 				? sanitizeCallTargetText(row.toolName)
@@ -540,6 +561,8 @@ export function sublineParts(
 	const provenance = meta.policy === undefined || meta.policy.runSubRows > 0;
 	const ledger = finished === null ? null : ledgerTail(finished, row, provenance);
 	const local = call.excludeFromContext === true ? toolMeta(`${SEP}not sent to model`) : "";
+	const exit = finished !== null && row.spec.class === "execute" ? structuredExitCode(finished) : null;
+	const failedExit = status === "error" && exit !== null && exit !== "0";
 	// A check here would state the call beside a card whose run may read `!` or `✗`, so the card alone states the outcome.
 	// The batch's elapsed time is the run's own fact, so it shows at every tier, a failed batch's included.
 	const cardDuration = optionalCompactMs(meta.durationMs);
@@ -554,7 +577,10 @@ export function sublineParts(
 					? // The person owns this wait: a ticking `● 5.7s` read as PanCode still working on it (HS11).
 						` ${theme.fg("attention", GLYPH.phaseBlocked)}${toolMeta(" waiting for you")}`
 					: // A failed batch keeps its elapsed at every tier too, then ends on its state.
-						statusGlyph(status, status === "error" && tallied ? { ...meta, policy: undefined } : meta);
+						statusGlyph(
+							status,
+							status === "error" && tallied ? { ...meta, policy: undefined } : { ...meta, exitStated: failedExit },
+						);
 	const reason = refusalReason(status, meta);
 	return ledger !== null
 		? { lead: `${head}${ledger.facts}${reason}`, tail: `${tail}${ledger.offload}` }
@@ -626,7 +652,9 @@ export function previewActionRows(
 		const row = resolveRow(call);
 		const finished = "result" in call ? call : null;
 		const targetWidth = visibleWidth(rowObject(row, finished, width));
-		parts = sublineParts(call, status, meta, width, Math.max(1, targetWidth - overflow - 2), true);
+		// A refusal's reason rides the lead's end, so the row cuts it before the command it refused falls to `…`.
+		const floor = refusalReason(status, meta) === "" ? 1 : Math.min(targetWidth, REFUSED_OBJECT_FLOOR);
+		parts = sublineParts(call, status, meta, width, Math.max(floor, targetWidth - overflow - 2), true);
 	}
 	return [singleActionLine(parts.lead, parts.tail, width)];
 }
@@ -652,13 +680,14 @@ export function renderToolSubline(
 /**
  * What a call's row states, as one line of plain text with its class mark and
  * without its outcome tail: `$ ran \`npm test\` · exit 1`. `/view` titles the
- * call with it, so the list reads like the transcript.
+ * call with it, so the list reads like the transcript. The requesting model is the same on nearly every row and cut
+ * the exit and size facts off the list, so only the preview names it.
  */
 export function toolRowTitle(wire: ToolExecutionStart | ToolExecutionFinished): string {
 	const call = presentedCall(wire);
 	const status = sublineStatus(call);
 	const meta: StatusMeta = "result" in call ? { outcome: call.outcome } : {};
-	return releaseSpaces(stripTerminalSequences(sublineParts(call, status, meta).lead));
+	return releaseSpaces(stripTerminalSequences(sublineParts(call, status, meta, undefined, undefined, true).lead));
 }
 
 /**

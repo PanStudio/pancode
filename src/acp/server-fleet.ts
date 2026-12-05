@@ -16,14 +16,16 @@ export const requireFleet = (options: PancodeAcpServerOptions): AcpFleetControl 
 	return options.fleet;
 };
 
-/** A playbook name is a file stem under the workspace's playbooks, never a path. */
-export const fleetName = (value: unknown): string => {
-	const name = requireBoundedClientString(value, "name", 128);
-	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name) || name.includes("..")) {
-		throw new AcpRequestError(-32602, "name is invalid", { code: "invalid_params" });
+const requireFleetIdentifier = (value: unknown, field: string): string => {
+	const id = requireBoundedClientString(value, field, 128);
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(id) || id.includes("..")) {
+		throw new AcpRequestError(-32602, `${field} is invalid`, { code: "invalid_params" });
 	}
-	return name;
+	return id;
 };
+
+/** A playbook name is a file stem under the workspace's playbooks, never a path. */
+export const fleetName = (value: unknown): string => requireFleetIdentifier(value, "name");
 
 export const fleetVars = (value: unknown): Record<string, string> => {
 	if (value === undefined) return {};
@@ -41,14 +43,8 @@ export const fleetVars = (value: unknown): Record<string, string> => {
 };
 
 /** A fleet root id, never a path: the durable ledger keys records by it. */
-export const fleetResume = (value: unknown): string | undefined => {
-	if (value === undefined) return undefined;
-	const id = requireBoundedClientString(value, "resume", 128);
-	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(id) || id.includes("..")) {
-		throw new AcpRequestError(-32602, "resume is invalid", { code: "invalid_params" });
-	}
-	return id;
-};
+export const fleetResume = (value: unknown): string | undefined =>
+	value === undefined ? undefined : requireFleetIdentifier(value, "resume");
 
 export const compileFleet = (
 	options: PancodeAcpServerOptions,

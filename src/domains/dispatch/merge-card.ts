@@ -281,7 +281,7 @@ export async function askMergeCard(deps: MergeCardDeps, input: MergeCardInput): 
 	}
 }
 
-export interface LandCardInput {
+interface LandCardInput {
 	branch: string;
 	/** The branch Land would land on, as the source checkout has it checked out now. */
 	destination?: string;
@@ -352,7 +352,7 @@ export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<
 	);
 }
 
-export type DiscardCardInput = { entries: ReadonlyArray<{ label: string; detail: string; ignored?: string }> };
+type DiscardCardInput = { entries: ReadonlyArray<{ label: string; detail: string; ignored?: string }> };
 
 /** Single Discard card for 1..N kept task branches or compete groups; defaults to Keep (#78). */
 export function askDiscardCard(deps: MergeCardDeps, input: DiscardCardInput): Promise<MergeCardOutcome> {

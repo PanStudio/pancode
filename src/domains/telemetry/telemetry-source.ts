@@ -457,7 +457,7 @@ export function loadSessionTelemetrySourceAsync(stateDir: string, sessionId: str
 }
 
 /** The keyset after a page of run journals: the last row's write time and id. */
-export interface RunListCursor {
+interface RunListCursor {
 	writtenMs: number | null;
 	runId: string;
 }

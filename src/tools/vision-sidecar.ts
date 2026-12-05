@@ -14,14 +14,14 @@ import { openCallScope } from "../domains/telemetry/call-scope.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
 import type { ImageContent } from "../engine/types.js";
 
-export interface VisionBinding {
+interface VisionBinding {
 	connectionId: string;
 	model: string;
 	url: string;
 	apiKey?: string;
 }
 
-export interface VisionAnalysis {
+interface VisionAnalysis {
 	connection: string;
 	model: string;
 	images: Array<{ index: number; description: string }>;

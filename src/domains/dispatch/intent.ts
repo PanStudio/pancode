@@ -32,7 +32,7 @@ export interface DispatchIntentCheckBound {
 	timeoutMs: number;
 }
 
-export type DispatchIntentNormalizationResult =
+type DispatchIntentNormalizationResult =
 	| { ok: true; intent: DispatchIntent }
 	| { ok: false; reason: string; message: string };
 

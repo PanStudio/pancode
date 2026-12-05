@@ -96,7 +96,7 @@ export function installRootFinding(installation = inspectInstallation()): Doctor
 	};
 }
 
-export interface SandboxCacheFindingOptions {
+interface SandboxCacheFindingOptions {
 	/** `doctor --fix`: prune to the cap now, whatever day it is. */
 	fix?: boolean;
 	/** `safety.sandboxCacheMaxGiB`; read from settings when absent. */

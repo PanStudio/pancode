@@ -89,7 +89,7 @@ function parsedFailure(value: unknown): WikiPageFailure | undefined {
 	return { phase, detail: detail.replace(/\s+/gu, " ").slice(0, 500), ...(runId ? { runId } : {}) };
 }
 
-export interface SanitizeWikiPlanOptions {
+interface SanitizeWikiPlanOptions {
 	/**
 	 * Whether the recorded progress in this document may be believed.
 	 *

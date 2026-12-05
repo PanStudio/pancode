@@ -166,7 +166,7 @@ export function writerSetConflict(
 // ---------------------------------------------------------------------------------------------------------------------
 // The checkout's writer set
 
-export interface WriterSetRecord {
+interface WriterSetRecord {
 	version: 2;
 	checkout: string;
 	host: string;
@@ -182,7 +182,7 @@ export interface WriterSetRecord {
 const WRITER_SET_POLL_MS = 1_000;
 
 /** One member of this process's writer set. */
-export interface WriterSetMember {
+interface WriterSetMember {
 	/** Requests of one dispatch call, and their retries, share a group and never wait on each other. */
 	group: string;
 	/** Canonical declared write roots; null when the request declared none. */
@@ -206,7 +206,7 @@ export interface WriterSetLease {
 	release(): void;
 }
 
-export interface WriterSetProbe {
+interface WriterSetProbe {
 	birthToken(pid: number): string | null;
 	tokenProvesDeath?: boolean;
 	alive?(pid: number): boolean;

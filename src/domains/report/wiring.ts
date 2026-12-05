@@ -4,7 +4,7 @@ import type { ReportSessionFacts } from "./environment.js";
 import type { IdentitySettings } from "./scrub.js";
 import type { ReportTextDeps, ReportTextHost } from "./text-flow.js";
 
-export interface ReportWiringSource {
+interface ReportWiringSource {
 	stateDir: string;
 	session: () => { id: string; cwd: string; model: string | null; connection: string | null } | null | undefined;
 	autonomy: () => string;

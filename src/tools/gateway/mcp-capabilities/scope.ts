@@ -37,7 +37,7 @@ import type { McpResourceHost } from "../mcp-resources.js";
 export const MCP_REMOTE_IDLE_MS = 5 * 60_000;
 export const MCP_REMOTE_IDLE_SWEEP_MS = 30_000;
 
-export interface NamedTool {
+interface NamedTool {
 	name: string;
 	description: string;
 	annotations?: Record<string, unknown> | null;
@@ -116,11 +116,7 @@ export function objectiveOf(tool: NamedTool): string {
  * discovery reads identically whether the metadata came off a live listing or
  * off disk and a caller can never tell the two apart by shape alone.
  */
-export function describeTool(
-	declaration: GatewayMcpServer,
-	tool: NamedTool,
-	decision: McpLaunchDecision | null,
-): string {
+function describeTool(declaration: GatewayMcpServer, tool: NamedTool, decision: McpLaunchDecision | null): string {
 	if (declaration.url !== undefined) {
 		const where =
 			declaration.scope === "client" ? "supplied by the ACP client for this session" : `${declaration.scope} scope`;

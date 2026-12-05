@@ -114,7 +114,7 @@ export function partialResultDetail(branch: string): string {
 
 const DECLARED_CHECK_DETAIL_MAX_CHARS = 120;
 
-export interface MergeGateInput {
+interface MergeGateInput {
 	/** The run's assurance (DESIGN 4.8): the one verdict value the gate reads. */
 	assurance: RunAssurance;
 	contract: ResultContract | null;
@@ -276,7 +276,7 @@ export function boundedCheck(check: string): string {
 }
 
 /** Why a merge is held and the condition under which the preserved branch is still safe to merge. */
-export interface MergeGateVerdict {
+interface MergeGateVerdict {
 	/** The failing or unrun check, as a clause: what the operator is being asked to overlook. */
 	reason: string;
 	/** Completes "`pancode fleet land <branch> --yes` lands it ...". */

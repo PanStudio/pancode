@@ -79,7 +79,7 @@ export type EnvelopeChecks = (typeof ENVELOPE_CHECKS)[number];
  * decided by a person, `judge` the main session's safety judge with main authority.
  */
 const ENVELOPE_ASKS = ["deny", "fail", "main", "operator", "judge"] as const;
-export type EnvelopeAsks = (typeof ENVELOPE_ASKS)[number];
+type EnvelopeAsks = (typeof ENVELOPE_ASKS)[number];
 
 const ENVELOPE_SANDBOX_BACKENDS = ["bwrap", "seatbelt", "none"] as const;
 export type EnvelopeSandboxBackend = (typeof ENVELOPE_SANDBOX_BACKENDS)[number];

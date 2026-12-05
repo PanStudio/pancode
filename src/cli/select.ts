@@ -71,7 +71,7 @@ export interface SelectOptions<T> {
 
 export type SelectResult<T> = { kind: "selected"; value: T } | { kind: "back" } | { kind: "quit" };
 
-export interface MultiSelectOptions<T> extends Omit<SelectOptions<T>, "initialIndex"> {
+interface MultiSelectOptions<T> extends Omit<SelectOptions<T>, "initialIndex"> {
 	/** Word for accepting the ticked set, shown in the key legend. */
 	confirmLabel?: string;
 }

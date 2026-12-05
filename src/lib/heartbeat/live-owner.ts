@@ -2,10 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { hostname } from "node:os";
 import { formatWaitClock } from "../../core/format-time.js";
-import { processAlive, processBirthToken } from "../../core/process-identity.js";
 import type { SessionMeta } from "../../domains/session/contract.js";
 import type { PancodeSessionOwner } from "../../engine/session.js";
-import { liveSessionView, ownerOnThisHost } from "./heartbeat.js";
+import { hostOwnerState, liveSessionView, ownerOnThisHost } from "./heartbeat.js";
 
 /**
  * The resume refusal while another process holds the session; its C17 slug rides with it to a run's exit-2 cause
@@ -24,11 +23,7 @@ export class SessionLiveError extends Error {
 export function liveSessionOwner(meta: Pick<SessionMeta, "endedAt" | "owner">): PancodeSessionOwner | null {
 	const owner = meta.owner;
 	if (meta.endedAt !== null || !owner || !Number.isSafeInteger(owner.pid)) return null;
-	if (owner.host !== hostname()) return owner;
-	if (!processAlive(owner.pid)) return null;
-	if (owner.birth === null) return owner;
-	const current = processBirthToken(owner.pid);
-	return current === null || current === owner.birth ? owner : null;
+	return hostOwnerState(owner) === "gone" ? null : owner;
 }
 
 /**

@@ -4,6 +4,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type net from "node:net";
 import type { Duplex } from "node:stream";
+import { codexAccountId } from "../../codex-account.js";
 import { MODEL_ROUTE_REFRESH_PATH, type ModelRouteRefreshOutcome } from "./model-route-client.js";
 
 /**
@@ -44,12 +45,12 @@ const DEFAULT_MAX_CONNECTIONS = 16;
 const ROUTE_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
 /** What the route injects on one request; `headers` are the connection's own `auth.headers`, set over the worker's. */
-export interface ModelRouteCredential {
+interface ModelRouteCredential {
 	apiKey: string;
 	headers?: Readonly<Record<string, string>>;
 }
 
-export interface ModelRouteOptions {
+interface ModelRouteOptions {
 	/** The admitted origin, `scheme://host[:port]`; every request goes there with its path unchanged. */
 	origin: string;
 	/** The launch's surrogate, as `modelRouteSurrogate` shaped it. */
@@ -62,7 +63,7 @@ export interface ModelRouteOptions {
 	resolve(rejectedApiKey?: string): Promise<ModelRouteCredential>;
 }
 
-export interface ModelRouteReceipt {
+interface ModelRouteReceipt {
 	at: string;
 	method: string;
 	/** Path without the query. */
@@ -413,26 +414,13 @@ export function createModelRoute(options: ModelRouteOptions): ModelRoute {
 }
 
 /** A random token, base64url. */
-function randomToken(bytes = 32): string {
-	return randomBytes(bytes).toString("base64url");
+function randomToken(): string {
+	return randomBytes(32).toString("base64url");
 }
 
 /** Standard base64 with no padding, which both pi-ai's `atob` and a base64url decoder read. */
 function jwtSegment(value: unknown): string {
 	return Buffer.from(JSON.stringify(value), "utf8").toString("base64").replace(/=+$/u, "");
-}
-
-/** The ChatGPT account claim of a Codex access token, which the provider client sends as a header. Not a secret. */
-function codexAccountId(token: string): string | null {
-	try {
-		const payload = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
-			"https://api.openai.com/auth"?: { chatgpt_account_id?: unknown };
-		} | null;
-		const id = payload?.["https://api.openai.com/auth"]?.chatgpt_account_id;
-		return typeof id === "string" && id.length > 0 ? id : null;
-	} catch {
-		return null;
-	}
 }
 
 /**

@@ -45,7 +45,7 @@ interface Pending {
 	reject: (error: Error) => void;
 }
 
-export interface BrowserCallOptions {
+interface BrowserCallOptions {
 	signal?: AbortSignal;
 	/** Host-side ceiling; a run past it is cancelled so the pages survive. */
 	timeoutMs: number;
@@ -280,7 +280,7 @@ function workerKey(sandbox: MainSandboxPolicy | undefined, workspace: string, he
 	});
 }
 
-export interface BrowserSessionCall {
+interface BrowserSessionCall {
 	sessionId: string;
 	component: BrowserComponent;
 	sandbox: MainSandboxPolicy | undefined;

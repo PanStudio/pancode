@@ -1099,7 +1099,7 @@ export class SettingsCenter implements Component {
 				`No settings match ${GLYPH.quoteOpen}${this.effectiveFilterQuery()}${GLYPH.quoteClose}`,
 				width,
 				{
-					remedy: `/ edits the filter ${GLYPH.sep} an empty Enter clears it. Not every setting has a row. Edit settings file lists them all.`,
+					remedy: `/ starts a new filter ${GLYPH.sep} an empty Enter clears it. Not every setting has a row. Edit settings file lists them all.`,
 				},
 			),
 			width,

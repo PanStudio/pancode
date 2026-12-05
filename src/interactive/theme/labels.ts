@@ -75,7 +75,7 @@ export function holdFact(fact: string): string {
  * short one. `style` paints the separator (a dim dot among colored facts).
  */
 export function joinFacts(facts: ReadonlyArray<string>, style: (separator: string) => string = (dot) => dot): string {
-	return facts.map(holdFact).join(` ${style(GLYPH.dot)} `);
+	return facts.map(holdFact).join(` ${style(GLYPH.sep)} `);
 }
 
 /**
@@ -124,7 +124,7 @@ export function exactRouteLabel(route: ConnectionIdentity | string): string | nu
 	if (typeof route === "string") return sanitizeCallTargetText(route) || null;
 	const connection = sanitizeCallTargetText(route.connectionId ?? "");
 	if (!connection || !route.modelId) return null;
-	return `${fitIdentityLabel(connection, MODEL_ID_LABEL_WIDTH)} ${GLYPH.dot} ${abbreviateModelId(route.modelId)}`;
+	return `${fitIdentityLabel(connection, MODEL_ID_LABEL_WIDTH)} ${GLYPH.sep} ${abbreviateModelId(route.modelId)}`;
 }
 
 /** The activity rail names the model family/version; inspection retains the wire id. */
@@ -200,7 +200,7 @@ export function formatConnectionLabel(
 	if (connection.length === 0 && model.length === 0) return fit("not configured");
 	if (options.width !== undefined && connection.length > 0 && model.length > 0) {
 		const width = Math.max(0, Math.floor(options.width));
-		const separator = options.separator ?? ` ${GLYPH.dot} `;
+		const separator = options.separator ?? ` ${GLYPH.sep} `;
 		const full = `${connection}${separator}${model}`;
 		if (visibleWidth(full) <= width) return full;
 		const leaf = model.slice(model.lastIndexOf("/") + 1);
@@ -211,9 +211,9 @@ export function formatConnectionLabel(
 		return fitModelTokenSuffix(leaf, width);
 	}
 	const shown = options.abbreviate === false ? model : abbreviateModelId(model);
-	if (connection.length === 0) return fit(`no connection ${GLYPH.dot} ${shown}`);
-	if (model.length === 0) return fit(`${connection} ${GLYPH.dot} no model`);
-	return `${connection}${options.separator ?? ` ${GLYPH.dot} `}${shown}`;
+	if (connection.length === 0) return fit(`no connection ${GLYPH.sep} ${shown}`);
+	if (model.length === 0) return fit(`${connection} ${GLYPH.sep} no model`);
+	return `${connection}${options.separator ?? ` ${GLYPH.sep} `}${shown}`;
 }
 
 /**

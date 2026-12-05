@@ -12,7 +12,7 @@ export interface LiveModelInventory {
 	resident: ReadonlyArray<string>;
 }
 
-export interface ValidateModelInput {
+interface ValidateModelInput {
 	runtimeId: string;
 	modelId: string;
 	knownModels: ReadonlyArray<string>;
@@ -24,7 +24,7 @@ export interface ValidateModelInput {
 	force: boolean;
 }
 
-export type ValidateModelResult =
+type ValidateModelResult =
 	| { ok: true; warning?: string }
 	| { ok: false; reason: string; knownModels: ReadonlyArray<string> };
 

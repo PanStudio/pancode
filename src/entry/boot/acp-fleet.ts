@@ -7,7 +7,7 @@ import { compileFleetRunPreview, fleetRouteResolver } from "../../domains/dispat
 import type { BootSurfaceInput } from "./surface.js";
 
 /** What acpFleetControl reads from runAcpSurface. */
-export type AcpFleetControlInput = Pick<BootSurfaceInput, "chat" | "dispatch" | "result"> & {
+type AcpFleetControlInput = Pick<BootSurfaceInput, "chat" | "dispatch" | "result"> & {
 	agents: NonNullable<BootSurfaceInput["agents"]>;
 	/** The session's fleet runs: its checkout guard, root record and sealed result. */
 	launcher: FleetRunLauncher;

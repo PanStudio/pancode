@@ -143,7 +143,7 @@ function measuredTokens(input: Quantity, output: Quantity, cacheRead: Quantity):
 	const inWord = measuredCached(cacheRead) === null ? "in" : "new in";
 	return [inMeasured === null ? null : `${inWord} ${inMeasured}`, outMeasured === null ? null : `out ${outMeasured}`]
 		.filter(Boolean)
-		.join(` ${GLYPH.dot} `);
+		.join(` ${GLYPH.sep} `);
 }
 
 function measuredCached(cacheRead: Quantity): string | null {

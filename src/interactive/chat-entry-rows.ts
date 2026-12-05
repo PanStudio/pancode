@@ -140,7 +140,7 @@ const USER_PREFIX_PENDING = () => `${SECONDARY()}${USER_BAR}${RESET} `;
  * against the row's budget before the dim codes go on. Both begin with the
  * separating space they carry when they ride on the end of a body line.
  */
-const USER_PENDING_TAIL = ` ${GLYPH.sep} preparing`;
+const USER_PENDING_TAIL = ` ${GLYPH.sep} sending`;
 const USER_REFUSED_TAIL = ` ${GLYPH.sep} not sent`;
 
 /**
@@ -579,7 +579,7 @@ export function renderEntryLines(
 	previous?: TranscriptEntry,
 	workerOptions?: Pick<
 		WorkerEntryRenderOptions,
-		"siblings" | "showGroupHeader" | "telemetry" | "routeFirstOutput" | "fleetOwnsLiveProgress"
+		"siblings" | "telemetry" | "routeFirstOutput" | "fleetOwnsLiveProgress"
 	>,
 	stopRequestedAt: number | null = null,
 	split?: LiveSplit,

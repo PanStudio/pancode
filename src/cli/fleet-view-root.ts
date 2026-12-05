@@ -47,7 +47,7 @@ export const FLEET_ROOT_PREFIX = "fleet-";
 /** Visible cap for one sanitized step name before the index elides it. */
 const STEP_ID_MAX_WIDTH = 32;
 
-export interface FleetRunStepRow {
+interface FleetRunStepRow {
 	stepId: string;
 	/** The run the step terminated on, or null when the step never ran. */
 	runId: string | null;
@@ -58,7 +58,7 @@ export interface FleetRunStepRow {
 	task?: string;
 }
 
-export interface FleetRunViewModel {
+interface FleetRunViewModel {
 	rootId: string;
 	fleet: string;
 	startedAt: string;

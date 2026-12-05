@@ -62,7 +62,7 @@ export interface AtomicPublishResult {
 	durabilityWarning?: string;
 }
 
-export interface AtomicPublishOptions {
+interface AtomicPublishOptions {
 	/** Test seam. Must either perform the rename or throw before publishing. */
 	rename?: (tempPath: string, targetPath: string) => Promise<void>;
 	/**

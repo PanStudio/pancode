@@ -17,7 +17,7 @@ import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { BrowserTool } from "./browser/index.js";
 import { browserToolSurface } from "./browser/surface.js";
-import { builtin, toolPromptHintsForNames } from "./builtin-tool-catalog.js";
+import { builtin } from "./builtin-tool-catalog.js";
 import { createConfigurePancodeTool } from "./configure-pancode.js";
 import { assertRegisteredBuiltinTools, type CoreToolBootstrapDeps, registerCoreTools } from "./core-bootstrap.js";
 import { createDispatchTool } from "./dispatch.js";
@@ -45,9 +45,7 @@ import { createSelfCompactTool, type RequestSelfCompact } from "./self-compact.j
 import { steerToolSurface } from "./steer-surface.js";
 import type { ToolSpec } from "./tool-spec.js";
 
-export { toolPromptHintsForNames };
-
-export interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities"> {
+interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities"> {
 	requestSelfCompact?: RequestSelfCompact;
 	/** The session's memory stores. Only the orchestrator owns a task bank, so workers never get the tool. */
 	memoryRecall?: MemoryRecallDeps;

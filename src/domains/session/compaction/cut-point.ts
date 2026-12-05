@@ -30,7 +30,7 @@ export interface CutPointResult {
 	isSplitTurn: boolean;
 }
 
-export interface FindCutPointOptions {
+interface FindCutPointOptions {
 	/** Inclusive lower bound on the search window. Defaults to 0. */
 	startIndex?: number;
 	/** Exclusive upper bound on the search window. Defaults to entries.length. */

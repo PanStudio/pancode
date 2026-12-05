@@ -14,7 +14,7 @@ import type { AgentCapabilityClass } from "../agents/spec.js";
 import type { RunRole } from "../dispatch/obligation.js";
 import { classify } from "./action-classifier.js";
 
-export type RoleClass = RunRole | "coordinator";
+type RoleClass = RunRole | "coordinator";
 
 /** A table row: the tools its role holds, whether it writes, and what to do about a tool it lacks. */
 interface RoleRow {

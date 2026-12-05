@@ -56,7 +56,7 @@ const TITLE_PREFIX: Readonly<Record<ReportDraft["kind"], string | null>> = {
 };
 
 /** The encrypted share a report points at: `gist:<gistId>#<shareId>` and the consent scopes, comma-joined. */
-export interface ReportSharePointer {
+interface ReportSharePointer {
 	bundle: string;
 	consent: "debug" | "debug,dataset";
 }

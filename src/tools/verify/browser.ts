@@ -20,14 +20,14 @@ import { BROWSER_CHECK_DEFAULT_ASSERTIONS, type BrowserCheckAssertion, type Decl
 
 const LIST_CAP = 12;
 
-export interface BrowserCheckAssertionResult {
+interface BrowserCheckAssertionResult {
 	name: BrowserCheckAssertion;
 	passed: boolean;
 	count: number;
 }
 
 /** What `details.browserReport` carries; closed words and counts beside the rendered summary. */
-export interface BrowserCheckReport {
+interface BrowserCheckReport {
 	kind: "browser";
 	passed: boolean;
 	url: string;
@@ -40,12 +40,12 @@ export interface BrowserCheckReport {
 	durationMs: number;
 }
 
-export type BrowserCheckOutcome =
+type BrowserCheckOutcome =
 	| { kind: "unavailable"; message: string }
 	| { kind: "not-started"; message: string; summary: string }
 	| { kind: "judged"; report: BrowserCheckReport; summary: string };
 
-export interface BrowserCheckOptions {
+interface BrowserCheckOptions {
 	signal?: AbortSignal;
 	shellSandbox?: MainSandboxPolicy;
 	workspaceRoot: string;

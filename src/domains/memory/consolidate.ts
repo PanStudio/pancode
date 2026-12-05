@@ -34,7 +34,7 @@ import { memoryClaimKey, memoryRevision, revisionAuthor } from "./promotion.js";
 import { mutateMemoryRecords } from "./store.js";
 import { MEMORY_REVISIONS_MAX, type MemoryObservation, type MemoryRecord, type MemoryRevision } from "./types.js";
 
-export type MemoryConsolidationAction = "merged" | "demoted" | "withheld" | "dropped";
+type MemoryConsolidationAction = "merged" | "demoted" | "withheld" | "dropped";
 
 export interface MemoryConsolidationItem {
 	id: string;
@@ -55,7 +55,7 @@ export interface MemoryConsolidation {
 	items: MemoryConsolidationItem[];
 }
 
-export interface MemoryConsolidationOptions {
+interface MemoryConsolidationOptions {
 	/** The working directory: its repository's lessons are re-checked against its checkout. */
 	cwd: string;
 	now?: Date;

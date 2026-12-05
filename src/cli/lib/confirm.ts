@@ -13,12 +13,12 @@
 import { createInterface } from "node:readline/promises";
 import { EXIT_CODES } from "../../core/exit-codes.js";
 
-export type ConfirmOutcome =
+type ConfirmOutcome =
 	| { readonly proceed: true }
 	| { readonly proceed: false; readonly slug: "confirmation_required"; readonly exitCode: typeof EXIT_CODES.notStarted }
 	| { readonly proceed: false; readonly slug: "declined"; readonly exitCode: typeof EXIT_CODES.failed };
 
-export interface ConfirmOptions {
+interface ConfirmOptions {
 	/** The question without its answer hint, such as `Remove session 1a2b?`. */
 	readonly question: string;
 	/** `--yes` or `-y` was given. */

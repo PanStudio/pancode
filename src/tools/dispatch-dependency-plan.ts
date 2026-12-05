@@ -26,13 +26,13 @@ const STEP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 /** Plan default when the dispatch domain does not report its worker limit; the Scout continuation uses the same. */
 const DEFAULT_MAX_WORKERS = 4;
 
-export interface DependencyTaskRef {
+interface DependencyTaskRef {
 	id: string;
 	dependsOn: ReadonlyArray<string>;
 }
 
 /** What a sealed dependency plan carries from admission to the runner. */
-export interface PreparedDependencyPlan {
+interface PreparedDependencyPlan {
 	artifact: ResolvedDispatchPlanArtifact;
 	requests: DispatchRequest[];
 	resolutions: DispatchPlanTaskResolution[];
@@ -190,6 +190,35 @@ function normalizeAndEnforceWriteRules(
 	return { ok: true, notices };
 }
 
+function resolvePlanTasks(
+	admission: DependencyPlanAdmission,
+	parsed: { requests: DispatchRequest[]; positions: number[] },
+	refs: ReadonlyArray<DependencyTaskRef>,
+	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>,
+	labels: { incompleteIds: string; stepNoun: string },
+) {
+	return parsed.requests.map((request, index) => {
+		const ref = refs[(parsed.positions[index] ?? index + 1) - 1];
+		if (ref === undefined) throw new Error(`dispatch: ${labels.incompleteIds} task ids are incomplete`);
+		const task = admission.resolveTask(request, "task", index + 1);
+		const resolution = admission.state.taskResolutions.get(task);
+		const spec = specs.find((candidate) => candidate.id === task.agent);
+		if (resolution === undefined) throw new Error(`dispatch: task '${ref.id}' has no resolved route`);
+		const authority =
+			spec === undefined
+				? null
+				: request.readOnly === true
+					? ("read-only" as const)
+					: automationAuthority(spec.capabilityClass);
+		if (spec === undefined || authority === null) {
+			throw new Error(
+				`dispatch: task '${ref.id}' runs '${task.agent}'; ${labels.stepNoun} runs a read-only, verification, artifact-write or workspace-edit recipe`,
+			);
+		}
+		return { ref, request, task, resolution, authority, contract: spec.resultContract.kind };
+	});
+}
+
 /**
  * Admit a dependency plan: resolve every task's route like any batch member, compile the graph into a fleet
  * execution plan whose steps hold an authority grant only under yolo, and seal both for the runner. The plan always
@@ -209,25 +238,9 @@ export function admitDependencyPlan(
 		if (!normalized.ok) return admission.fail(args, normalized.message);
 		const notices = normalized.notices;
 		const yolo = admission.deps.getAutonomy?.() === "yolo";
-		const resolved = parsed.requests.map((request, index) => {
-			const ref = refs[(parsed.positions[index] ?? index + 1) - 1];
-			if (ref === undefined) throw new Error("dispatch: dependency plan task ids are incomplete");
-			const task = admission.resolveTask(request, "task", index + 1);
-			const resolution = admission.state.taskResolutions.get(task);
-			const spec = specs.find((candidate) => candidate.id === task.agent);
-			if (resolution === undefined) throw new Error(`dispatch: task '${ref.id}' has no resolved route`);
-			const authority =
-				spec === undefined
-					? null
-					: request.readOnly === true
-						? ("read-only" as const)
-						: automationAuthority(spec.capabilityClass);
-			if (spec === undefined || authority === null) {
-				throw new Error(
-					`dispatch: task '${ref.id}' runs '${task.agent}'; a dependency plan step runs a read-only, verification, artifact-write or workspace-edit recipe`,
-				);
-			}
-			return { ref, request, task, resolution, authority, contract: spec.resultContract.kind };
+		const resolved = resolvePlanTasks(admission, parsed, refs, specs, {
+			incompleteIds: "dependency plan",
+			stepNoun: "a dependency plan step",
 		});
 		const executionPlan = compileExecutionPlan({
 			topology: "fleet",
@@ -323,38 +336,27 @@ function collectiveAdditionTaskRefs(
 	count: number,
 ): { ok: true; refs: DependencyTaskRef[] } | { ok: false; message: string } {
 	const tasks = args.tasks;
+	const isTaskList = Array.isArray(tasks);
+	const length = isTaskList ? tasks.length : count;
 	const refs: DependencyTaskRef[] = [];
-	if (Array.isArray(tasks)) {
-		for (const [index, item] of tasks.entries()) {
-			const rawId = isRecord(item) ? item.id : undefined;
-			const id = typeof rawId === "string" && rawId.trim().length > 0 ? rawId.trim() : `add-${index + 1}`;
-			if (!STEP_ID.test(id)) {
-				return {
-					ok: false,
-					message: `dispatch: added task ${index + 1} needs a valid id of letters, digits, '.', '_' or '-'`,
-				};
-			}
-			if (refs.some((ref) => ref.id === id)) {
-				return { ok: false, message: `dispatch: two added tasks share the id '${id}'` };
-			}
-			const rawDeps = isRecord(item) ? (item.depends_on ?? []) : [];
-			if (!Array.isArray(rawDeps) || rawDeps.some((dep) => typeof dep !== "string")) {
-				return { ok: false, message: `dispatch: task '${id}' depends_on must be an array of task or step ids` };
-			}
-			refs.push({ id, dependsOn: [...new Set(rawDeps as string[])] });
-		}
-		return { ok: true, refs };
-	}
-	for (let index = 0; index < count; index += 1) {
-		const rawId = index === 0 ? args.id : undefined;
+	for (let index = 0; index < length; index += 1) {
+		const item = isTaskList ? tasks[index] : undefined;
+		const rawId = isTaskList ? (isRecord(item) ? item.id : undefined) : index === 0 ? args.id : undefined;
 		const id = typeof rawId === "string" && rawId.trim().length > 0 ? rawId.trim() : `add-${index + 1}`;
 		if (!STEP_ID.test(id)) {
-			return {
-				ok: false,
-				message: "dispatch: added task needs a valid id of letters, digits, '.', '_' or '-'",
-			};
+			const label = isTaskList ? `added task ${index + 1}` : "added task";
+			return { ok: false, message: `dispatch: ${label} needs a valid id of letters, digits, '.', '_' or '-'` };
 		}
-		const rawDeps = index === 0 ? (args.depends_on ?? []) : [];
+		if (isTaskList && refs.some((ref) => ref.id === id)) {
+			return { ok: false, message: `dispatch: two added tasks share the id '${id}'` };
+		}
+		const rawDeps = isTaskList
+			? isRecord(item)
+				? (item.depends_on ?? [])
+				: []
+			: index === 0
+				? (args.depends_on ?? [])
+				: [];
 		if (!Array.isArray(rawDeps) || rawDeps.some((dep) => typeof dep !== "string")) {
 			return { ok: false, message: `dispatch: task '${id}' depends_on must be an array of task or step ids` };
 		}
@@ -385,25 +387,9 @@ export function admitCollectiveAddition(
 		if (!normalized.ok) return admission.fail(args, normalized.message);
 		const notices = normalized.notices;
 		const yolo = admission.deps.getAutonomy?.() === "yolo";
-		const resolved = parsed.requests.map((request, index) => {
-			const ref = refsResult.refs[(parsed.positions[index] ?? index + 1) - 1];
-			if (ref === undefined) throw new Error("dispatch: collective addition task ids are incomplete");
-			const task = admission.resolveTask(request, "task", index + 1);
-			const resolution = admission.state.taskResolutions.get(task);
-			const spec = specs.find((candidate) => candidate.id === task.agent);
-			if (resolution === undefined) throw new Error(`dispatch: task '${ref.id}' has no resolved route`);
-			const authority =
-				spec === undefined
-					? null
-					: request.readOnly === true
-						? ("read-only" as const)
-						: automationAuthority(spec.capabilityClass);
-			if (spec === undefined || authority === null) {
-				throw new Error(
-					`dispatch: task '${ref.id}' runs '${task.agent}'; a collective step runs a read-only, verification, artifact-write or workspace-edit recipe`,
-				);
-			}
-			return { ref, request, task, resolution, authority, contract: spec.resultContract.kind };
+		const resolved = resolvePlanTasks(admission, parsed, refsResult.refs, specs, {
+			incompleteIds: "collective addition",
+			stepNoun: "a collective step",
 		});
 		const readOnly = resolved.every(
 			({ authority, request, resolution }) =>

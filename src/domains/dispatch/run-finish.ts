@@ -22,7 +22,7 @@ import type { RunSettlement } from "./run-settlement.js";
 import type { DispatchRequestOrigin, RunKind, RunLineage, RunOutcome, RunResult, RunResultDraft } from "./types.js";
 import { workerMergedNotice } from "./workspace-mutation.js";
 
-export interface DispatchFinishContractSnapshot {
+interface DispatchFinishContractSnapshot {
 	assessment: FinishContractAssessment;
 	rigor: Rigor;
 }
@@ -41,7 +41,7 @@ export interface FinalizingRun {
 	hostRun: DispatchPreparationOptions["hostRun"] | undefined;
 }
 
-export interface RunFinishScope {
+interface RunFinishScope {
 	context: DomainContext;
 	safety: SafetyContract;
 }

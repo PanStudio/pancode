@@ -17,7 +17,7 @@ import type { Rigor } from "./rigor.js";
  * arguments, paths and prose never reach the journal.
  */
 
-export type ToolDecision = EventPayload<"tool.decided">["decision"];
+type ToolDecision = EventPayload<"tool.decided">["decision"];
 
 export interface ToolDecisionInput {
 	tool: string;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isRecord } from "./type-guards.js";
 
 /** Per-million rates, the shape of a catalog model's `cost` (Pi `ModelCost`). */
 export interface CatalogRowRates {
@@ -20,10 +21,6 @@ export interface CatalogRow {
 }
 
 const CATALOG_ROW_MAX_TIERS = 16;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function rate(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0;

@@ -19,9 +19,9 @@ import { normalizeHandbookRule } from "./handbook-budget.js";
 import { type CompiledHandbook, type HandbookAudience, selectWorkerHandbook } from "./handbook-units.js";
 import { contradictingFact, type TreeFact } from "./tree-facts.js";
 
-export type PeerRuleVerdict = Pick<HandbookLedgerEntry, "text" | "citations" | "verdict" | "source">;
+type PeerRuleVerdict = Pick<HandbookLedgerEntry, "text" | "citations" | "verdict" | "source">;
 
-export interface PeerHandbookOptions {
+interface PeerHandbookOptions {
 	audience: ReadonlyArray<HandbookAudience>;
 	cwd: string;
 	workingPaths: ReadonlyArray<string>;
@@ -33,7 +33,7 @@ export interface PeerHandbookOptions {
 	pancodeNames: ReadonlyArray<string>;
 }
 
-export interface PeerHandbook {
+interface PeerHandbook {
 	text: string;
 	/** Rules of the peer's files the compile carries, in its own block or as the handbook's identical rule. */
 	carried: number;

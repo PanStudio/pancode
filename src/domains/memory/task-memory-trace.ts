@@ -3,7 +3,7 @@
 import { recordResearchTrace, researchTraceAdmits } from "../../core/telemetry/research-trace.js";
 import type { TaskMemoryEnvelope } from "./task-memory-policy.js";
 
-export interface TaskMemoryTrace {
+interface TaskMemoryTrace {
 	active(): boolean;
 	record(envelope: TaskMemoryEnvelope): void;
 }

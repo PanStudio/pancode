@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { synthesizeGoogleModel } from "../protocol/google.js";
 
 const GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 /** One page holds every model the API serves today; the cap only bounds a runaway token chain. */
@@ -127,11 +127,14 @@ const googleRuntime: RuntimeDescriptor = {
 		return listGenerativeModels(connection, ctx);
 	},
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null) {
-		return synthesizeGoogleModel({
+		return synthesizeCatalogBackedModel({
 			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,
+			runtimeId: "google",
+			api: "google-generative-ai",
+			provider: "google",
 			defaultBaseUrl: GOOGLE_BASE_URL,
 		});
 	},

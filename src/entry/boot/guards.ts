@@ -40,13 +40,13 @@ import { createSkillActivationObserver } from "../../tools/observers.js";
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
  * the later writes, and a name built later is read only once it exists.
  */
-export interface BootGuardsCells {
+interface BootGuardsCells {
 	readonly effectiveSettingsForDispatch: (() => Readonly<PancodeSettings>) | null;
 	protectedArtifactStateForDispatch: (() => ProtectedArtifactState) | null;
 }
 
 /** What buildBootGuards reads from the names bootOrchestrator built before it. */
-export interface BootGuardsInput {
+interface BootGuardsInput {
 	acpMode: boolean;
 	bus: TelemetryHub;
 	config: ConfigContract | undefined;

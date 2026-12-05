@@ -36,10 +36,6 @@ export function abbreviateHandoffText(text: string, limit: number, runId: string
 	);
 }
 
-function abbreviate(handoff: ExecutionHandoff, limit: number): string {
-	return abbreviateHandoffText(handoff.output, limit, handoff.terminalRunId);
-}
-
 export function projectExecutionHandoffs(
 	dependencyIds: ReadonlyArray<string>,
 	outputs: ReadonlyMap<string, ExecutionHandoff>,
@@ -55,7 +51,10 @@ export function projectExecutionHandoffs(
 		sources.map((source) => Buffer.byteLength(source.output, "utf8")),
 		EXECUTION_HANDOFF_MAX_TEXT_BYTES,
 	);
-	return sources.map((source, index) => ({ ...source, output: abbreviate(source, allowance[index] ?? 0) }));
+	return sources.map((source, index) => ({
+		...source,
+		output: abbreviateHandoffText(source.output, allowance[index] ?? 0, source.terminalRunId),
+	}));
 }
 
 /** Total encoded output bytes of a handoff list, the quantity the budget caps. */

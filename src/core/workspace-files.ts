@@ -5,6 +5,7 @@ import { join, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import { withoutRepositoryEnv } from "./internal-git.js";
 import { gitExecFile, gitExecFileSync } from "./internal-git-run.js";
+import { yieldToEventLoop } from "./timers.js";
 
 /**
  * Cooperative-yield surface for the async enumeration forms. Structurally
@@ -18,14 +19,12 @@ interface WorkspaceEnumerationTick {
 
 const DEFAULT_YIELD_BUDGET_MS = 8;
 
-function createDefaultTick(budgetMs = DEFAULT_YIELD_BUDGET_MS): WorkspaceEnumerationTick {
+function createDefaultTick(): WorkspaceEnumerationTick {
 	let sliceStart = performance.now();
 	return {
 		async tick(): Promise<void> {
-			if (performance.now() - sliceStart < budgetMs) return;
-			await new Promise<void>((resolve) => {
-				setImmediate(resolve);
-			});
+			if (performance.now() - sliceStart < DEFAULT_YIELD_BUDGET_MS) return;
+			await yieldToEventLoop();
 			sliceStart = performance.now();
 		},
 	};

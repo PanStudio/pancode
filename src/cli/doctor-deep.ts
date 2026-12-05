@@ -11,7 +11,7 @@ import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import { loadValidationContract } from "../domains/safety/validation-contract.js";
 import { type AutonomyLevel, mapAutonomy } from "../lib/autonomy/autonomy.js";
 
-export interface DeepToolProbeOptions {
+interface DeepToolProbeOptions {
 	/** Tool-probe generation timeout in ms; the provider default applies when absent. */
 	toolsTimeoutMs?: number;
 }
@@ -83,7 +83,7 @@ function resolveProgram(program: string, workspaceRoot: string): string | null {
 	}
 }
 
-export interface ContractDryRunOptions {
+interface ContractDryRunOptions {
 	workspaceRoot?: string;
 	autonomy: AutonomyLevel;
 	/** The operator's `safety.scratchRoots`, for the yolo verdict of the operator's own session. */

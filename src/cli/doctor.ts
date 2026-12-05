@@ -132,7 +132,7 @@ it would run without an approval ask at the configured autonomy. The dry run
 executes nothing. --tools-timeout bounds each tool probe (default 120s; bare number: seconds).
 `;
 
-export interface DoctorDeepOptions {
+interface DoctorDeepOptions {
 	/** The providers contract to probe with; the CLI loads its own when absent. */
 	providers?: ProvidersContract;
 	/** Tool-probe generation timeout in ms. */
@@ -141,7 +141,7 @@ export interface DoctorDeepOptions {
 	autonomy?: AutonomyLevel;
 }
 
-export interface DoctorCollectOptions {
+interface DoctorCollectOptions {
 	fix?: boolean;
 	confirm?: (question: string) => Promise<boolean>;
 	/** Run the deep checks as well. */

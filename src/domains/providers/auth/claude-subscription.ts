@@ -7,7 +7,7 @@ import type { ConnectionAuth } from "../types/connection-descriptor.js";
 import { FileAuthStorageBackend } from "./backend-file.js";
 import { AuthStorage } from "./storage.js";
 
-export interface ClaudeLaunchCredential {
+interface ClaudeLaunchCredential {
 	apiKey: string;
 	/** Only access credentials cross the external process boundary, never refresh tokens. */
 	expiresAt?: number;

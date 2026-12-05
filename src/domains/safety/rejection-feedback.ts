@@ -7,7 +7,7 @@
  * without another round-trip.
  */
 
-export interface RejectionContext {
+interface RejectionContext {
 	tool: string;
 	actionClass: string;
 	posture?: string;

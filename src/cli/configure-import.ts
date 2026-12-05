@@ -32,14 +32,14 @@ interface RoleDefault {
 	model?: string;
 }
 
-export interface SetupFile {
+interface SetupFile {
 	connections: ConnectionDescriptor[];
 	chat?: RoleDefault;
 	fleet?: RoleDefault;
 	notes?: string;
 }
 
-export type SetupFileParse = { ok: true; file: SetupFile } | { ok: false; errors: string[] };
+type SetupFileParse = { ok: true; file: SetupFile } | { ok: false; errors: string[] };
 
 function refuseUnknown(errors: string[], path: string, value: Record<string, unknown>, allowed: string[]): void {
 	for (const key of Object.keys(value)) {
@@ -130,7 +130,7 @@ function plainHttpWarning(connection: ConnectionDescriptor): string | null {
 	return `warning: ${connection.id} uses plain http to a public address; prompts and keys cross the network unencrypted`;
 }
 
-export interface ImportPlan {
+interface ImportPlan {
 	added: ConnectionDescriptor[];
 	replaced: ConnectionDescriptor[];
 	/** Connections whose id is taken by a different saved connection, refused without `--replace`. */
@@ -246,9 +246,7 @@ function statusLines(settings: Readonly<PancodeSettings>, file: SetupFile): stri
 	});
 }
 
-export type PreparedImport =
-	| { ok: true; source: string; file: SetupFile; plan: ImportPlan }
-	| { ok: false; error: string };
+type PreparedImport = { ok: true; source: string; file: SetupFile; plan: ImportPlan } | { ok: false; error: string };
 
 /** Read and check a setup file against the saved settings; nothing is written. */
 export async function prepareImport(source: string, replace: boolean): Promise<PreparedImport> {
@@ -287,7 +285,7 @@ export function commitImport(file: SetupFile): string[] {
 	);
 }
 
-export interface ImportOptions {
+interface ImportOptions {
 	yes: boolean;
 	replace: boolean;
 	out: NodeJS.WritableStream;

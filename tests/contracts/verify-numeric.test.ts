@@ -14,6 +14,7 @@ import { loadProjectVerifierCatalog, parseProjectVerifierCatalogText } from "../
 import { verifyTool } from "../../src/tools/verify/index.js";
 import {
 	compareNumeric,
+	extractNumericPayloadText,
 	normalizeNumericTolerance,
 	parseNumericPayload,
 	renderNumericReport,
@@ -21,7 +22,6 @@ import {
 } from "../../src/tools/verify/numeric.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "../../src/tools/verify/resolve.js";
 import {
-	extractNumericPayloadText,
 	JUDGED_CHECK_MAX_OUTPUT_BYTES,
 	judgedFileSha256,
 	readJudgedFile,

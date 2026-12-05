@@ -29,7 +29,7 @@ import {
 } from "./events.js";
 import { MCP_EVENTS_EXTENSION, McpError } from "./protocol.js";
 
-export interface McpStreams {
+interface McpStreams {
 	subscribe(filter: McpSubscriptionFilter, handler: (method: string, params: unknown) => void): McpSubscription;
 	listEvents(signal?: AbortSignal): Promise<McpEventListing>;
 	pollEvents(req: McpEventRequest & { maxEvents?: number }, signal?: AbortSignal): Promise<McpEventPollResult>;

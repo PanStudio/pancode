@@ -4,7 +4,7 @@ import type { McpClient, McpToolListing } from "./client.js";
 import { McpError } from "./protocol.js";
 import type { McpTeardownOutcome } from "./transport.js";
 
-export interface McpConnection {
+interface McpConnection {
 	readonly ready: Promise<{ client: McpClient; listing: McpToolListing }>;
 	close(): Promise<McpTeardownOutcome>;
 }

@@ -81,7 +81,7 @@ function spendOfQuantity(quantity: Quantity | null | undefined): SessionSpend {
 }
 
 /** The published contract, plus the reader binding its owning composition keeps. */
-export type TelemetryBundle = DomainBundle<TelemetryContract> & { runReaders: TelemetryRunReaderBinder };
+type TelemetryBundle = DomainBundle<TelemetryContract> & { runReaders: TelemetryRunReaderBinder };
 
 export interface TelemetryBundleOptions {
 	/** Passes over other domains' state that the daily retention sweep runs after the journals; without them, no sweep. */

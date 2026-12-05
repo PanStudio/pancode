@@ -29,7 +29,7 @@
  */
 
 import { COMMAND_EVIDENCE_REF_PREFIX, commandSegments, receiptVouches } from "./command-evidence.js";
-import { commandRefKeys, commandSubject } from "./lesson-evidence.js";
+import { commandRefKeys } from "./lesson-evidence.js";
 import { canonicalMemoryRepositoryIdentity, checkoutPosition, cloneMemoryRecord } from "./operations.js";
 import {
 	claimNote,
@@ -51,20 +51,20 @@ import {
 	type MemoryRecord,
 } from "./types.js";
 
-export type MemoryGateVerdict = "approve" | "demote" | "hold";
+type MemoryGateVerdict = "approve" | "demote" | "hold";
 
 /** Complete demonstrations of one revision, from distinct non-author sessions, that promote a note. */
 const MEMORY_GATE_DEMONSTRATIONS = 2;
 
 /** Where a verdict was observed. Absent fields were not read. */
-export interface MemoryVerdictScope {
+interface MemoryVerdictScope {
 	branch?: string;
 	head?: string;
 	/** The session had been shown the note before the receipt. */
 	prompted?: boolean;
 }
 
-export interface MemoryObservationInput extends MemoryVerdictScope {
+interface MemoryObservationInput extends MemoryVerdictScope {
 	memoryId: string;
 	sessionId: string;
 	kind: MemoryObservationKind;
@@ -364,28 +364,7 @@ export function claimDemonstration(
 	return verdict;
 }
 
-/**
- * The subject index: the claims of a repository's records under the search
- * key of the command each one is about (a fix claim's failed pattern), so a
- * failed call finds its candidate claims. It finds; it never vouches, merges
- * or approves, since `node x.mjs --a` and `node x.mjs --b` share a subject.
- */
-export function memorySubjectIndex(records: ReadonlyArray<MemoryRecord>, root: string): Map<string, MemoryRecord[]> {
-	const index = new Map<string, MemoryRecord[]>();
-	const repository = canonicalMemoryRepositoryIdentity(root);
-	if (repository === null) return index;
-	for (const record of records) {
-		if (record.scope !== "repo" || record.repository?.key !== repository.key) continue;
-		const claim = recordClaim(record);
-		const pattern = claim?.kind === "command" ? claim.command : claim?.kind === "fix" ? claim.failed : null;
-		const subject = pattern === null ? null : commandSubject(pattern.argv, root);
-		if (subject === null) continue;
-		index.set(subject.key, [...(index.get(subject.key) ?? []), record]);
-	}
-	return index;
-}
-
-export interface ClaimSessionInput {
+interface ClaimSessionInput {
 	sessionId: string;
 	/** The session's workspace; its repository files the claim and roots its receipts. */
 	cwd: string;
@@ -402,7 +381,7 @@ export interface ClaimSessionInput {
 	writeOptions?: MemoryMutationOptions;
 }
 
-export interface ClaimSessionResult {
+interface ClaimSessionResult {
 	record: MemoryRecord | null;
 	created: boolean;
 	verdict: "held" | "contradicted" | null;

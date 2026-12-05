@@ -22,7 +22,7 @@ import {
 	protectedArtifactMutationBlockReason,
 } from "./protected-artifacts.js";
 
-export const PROTECTED_ARTIFACTS_REGISTRATION_ID = "guard.protected-artifacts";
+const PROTECTED_ARTIFACTS_REGISTRATION_ID = "guard.protected-artifacts";
 
 /** Persistence notification for one newly protected artifact. */
 export interface ProtectedArtifactProtectEvent {
@@ -53,9 +53,9 @@ export interface ProtectedArtifactsRegistration extends MiddlewareHookRegistrati
 	absorbAwaited(input: MiddlewareHookInput, effects: ReadonlyArray<MiddlewareEffect>): string | null;
 }
 
-export type ProtectedArtifactsHealth = { kind: "healthy" } | { kind: "degraded"; reason: string; since: string };
+type ProtectedArtifactsHealth = { kind: "healthy" } | { kind: "degraded"; reason: string; since: string };
 
-export interface CreateProtectedArtifactsRegistrationOptions {
+interface CreateProtectedArtifactsRegistrationOptions {
 	initialState?: ProtectedArtifactState;
 	/**
 	 * Persistence sink. A thrown error keeps protection live, marks durability

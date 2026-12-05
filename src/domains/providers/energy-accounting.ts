@@ -26,7 +26,7 @@ interface CallEnergyEstimate extends PowerTimeEstimate {
 	readonly cost: PowerTimeEstimate & { readonly currency: string | null };
 }
 
-export interface LocalEnergyEstimate extends CallEnergyEstimate {
+interface LocalEnergyEstimate extends CallEnergyEstimate {
 	/** One allocation per input interval, in input order. Null when the input cannot be allocated. */
 	readonly perCall: ReadonlyArray<CallEnergyEstimate> | null;
 }

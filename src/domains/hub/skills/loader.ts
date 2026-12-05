@@ -1366,7 +1366,7 @@ export function suggestableSkills(skills: ReadonlyArray<Skill>): Skill[] {
 /** Why a loaded skill catalog is not valid. Ordered by which failure to report first. */
 export type SkillCatalogInvalidReason = "load-error" | "collision" | "unloadable-file" | "no-skills";
 
-export interface SkillCatalogValidity {
+interface SkillCatalogValidity {
 	ok: boolean;
 	reason: SkillCatalogInvalidReason | null;
 }

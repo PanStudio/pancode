@@ -37,7 +37,7 @@ prints the confirmation to post. --forget needs no gh.
 
 const CODER_REPOSITORY = "PanStudio/pancode";
 
-export interface FlywheelDeps {
+interface FlywheelDeps {
 	run?: ReportCommandRunner;
 	findGh?: () => string | null;
 	env?: NodeJS.ProcessEnv;

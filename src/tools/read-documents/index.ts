@@ -8,8 +8,6 @@ import { renderNotebook } from "./notebook.js";
 import { renderPdf } from "./pdf.js";
 import type { DocumentRequest, Rendered } from "./shared.js";
 
-export type { DocumentRequest } from "./shared.js";
-
 /**
  * Document renderers for `read`: Jupyter notebooks, PDF text through poppler,
  * and zip or tar archives. Loaded on first use so the read chunk never carries
@@ -21,7 +19,7 @@ export type { DocumentRequest } from "./shared.js";
 
 export type DocumentKind = "notebook" | "pdf" | "zip" | "tar" | "gzip";
 
-export interface DocumentView {
+interface DocumentView {
 	output: string;
 	shownCount: number;
 	totalCount: number;

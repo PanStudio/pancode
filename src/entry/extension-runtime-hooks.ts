@@ -615,22 +615,6 @@ interface ExtensionRuntimeHooks {
 }
 
 /**
- * One owned middleware registration per declared api 2 tool or turn hook,
- * published with the extension generation through the reload coordinator.
- * Each runs only in the awaited phase: at tool points through the registry,
- * at turn points through the turn middleware. Prompt-submit hooks run through
- * `buildExtensionPromptGate` instead, because no middleware point carries the
- * prompt before a turn exists.
- */
-export function buildExtensionRuntimeHookRegistrations(
-	packages: ReadonlyArray<InstalledExtension>,
-	bridge: ExtensionRuntimeHookBridge,
-	options: ExtensionRuntimeHookOptions,
-): MiddlewareHookRegistration[] {
-	return buildExtensionRuntimeHooks(packages, bridge, options).registrations;
-}
-
-/**
  * The registrations, and for each tool hook the evaluator a dispatched
  * worker's call runs through. Both share one runner, so a worker call meets
  * the same deadline, failure policy and disabled state; worker calls queue

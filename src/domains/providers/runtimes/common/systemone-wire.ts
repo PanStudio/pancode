@@ -114,7 +114,7 @@ function parseAnswer(raw: unknown, question: DecisionQuestion): DecisionAnswer |
 	return answer;
 }
 
-export interface SystemOneRequest {
+interface SystemOneRequest {
 	readonly baseUrl: string;
 	readonly headers: Record<string, string>;
 	/** Sent only when set; servers that pick their own model take none. */

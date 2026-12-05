@@ -19,7 +19,7 @@ export const SANDBOX_ESCAPE_RULE_ID = "sandbox-escape";
 export const SANDBOX_ESCAPE_REASON =
 	"unsandboxed: true leaves the main-session sandbox, so the command runs as the operator with the operator's credentials and files; it runs only when the operator approves it on this card or chose a session option that covers it";
 
-export const SANDBOX_ESCAPE_LONG_RUNNING_WARNING =
+const SANDBOX_ESCAPE_LONG_RUNNING_WARNING =
 	"A process started outside the sandbox runs in the host network and PID namespace: later sandboxed commands cannot reach its loopback port or see or stop its PID (each probe or stop needs its own escape).";
 
 // Backgrounded shell operators (single `&` not part of `&&`, `>&`, `&>`, `|&`, or a URL query) or common long-running server/daemon invocations.

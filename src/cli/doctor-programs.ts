@@ -20,7 +20,7 @@ import {
 } from "../lib/programs/index.js";
 import { popplerInstallHint } from "../tools/read-documents/pdf.js";
 
-export interface ProgramFindingOptions {
+interface ProgramFindingOptions {
 	filesEnabled?: boolean;
 	fix?: boolean;
 }

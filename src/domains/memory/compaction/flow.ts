@@ -97,7 +97,7 @@ export type CompactionReplay = (
 	activeLeafTurnId: string | undefined,
 ) => AgentMessage[];
 
-export interface CompactionResolution extends SideCallAuth {
+interface CompactionResolution extends SideCallAuth {
 	model: EngineModel;
 	pricedBy: ResolvedRuntimeConnection["pricedBy"];
 	freeRule?: ResolvedRuntimeConnection["freeRule"];

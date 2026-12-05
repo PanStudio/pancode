@@ -60,8 +60,6 @@ export type BoardSection =
 	  }
 	| { kind: "text"; title?: string; text: string };
 
-export type BoardSectionKind = BoardSection["kind"];
-
 export interface BoardViewDocument {
 	schema: typeof BOARD_VIEW_SCHEMA;
 	title: string;
@@ -93,7 +91,7 @@ export const BOARD_VIEW_LIMITS = Object.freeze({
 	textChars: 16_000,
 });
 
-export type BoardViewValidation = { ok: true; document: BoardViewDocument } | { ok: false; reason: string };
+type BoardViewValidation = { ok: true; document: BoardViewDocument } | { ok: false; reason: string };
 
 // C0, DEL, C1 and Unicode line separators; a text section admits only the newline.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject terminal controls at the document boundary.

@@ -7,13 +7,9 @@ import type { AgentAutomationAuthority, AgentSpec } from "../agents/spec.js";
 import { compileExecutionPlan, type ExecutionPlan } from "./execution-plan.js";
 import { requestRunRole } from "./execution-role.js";
 
-export type TrustedTransitionAuthorityBasis =
-	| "existing-plan"
-	| "operator-plan-approval"
-	| "yolo-policy"
-	| "harness-read-only";
+type TrustedTransitionAuthorityBasis = "existing-plan" | "operator-plan-approval" | "yolo-policy" | "harness-read-only";
 
-export interface TrustedTransitionAuthority {
+interface TrustedTransitionAuthority {
 	basis: TrustedTransitionAuthorityBasis;
 	approvedAuthorities: ReadonlyArray<AgentAutomationAuthority>;
 }
@@ -23,7 +19,7 @@ export interface ScoutAgentBinding {
 	spec: AgentSpec;
 }
 
-export type ScoutTransition =
+type ScoutTransition =
 	| {
 			kind: "settled";
 			sourceRunDigest: string;

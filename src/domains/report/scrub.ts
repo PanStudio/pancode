@@ -53,7 +53,7 @@ export interface ReportMask {
 	count: number;
 }
 
-export interface ScrubResult {
+interface ScrubResult {
 	text: string;
 	masks: ReportMask[];
 }

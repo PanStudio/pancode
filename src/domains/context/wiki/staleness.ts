@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { gitExecFileSync } from "../../../core/internal-git-run.js";
-import { readWikiMeta, type WikiMeta } from "./meta.js";
+import { currentWikiGitHead, readWikiMeta, type WikiMeta } from "./meta.js";
 import { captureWikiSourceContent, wikiSourcesMatch } from "./source-content.js";
 
-export type WikiStaleness =
+type WikiStaleness =
 	| { state: "absent"; warning?: string }
 	| { state: "fresh"; warning?: string }
 	| { state: "stale"; changedFiles: number; warning?: string };
@@ -15,19 +15,6 @@ const GIT_PATH_LIST_MAX_BYTES = 128 * 1024 * 1024;
 
 function splitNullTerminatedPaths(output: string): string[] {
 	return output.split("\0").filter((path) => path.length > 0);
-}
-
-function currentGitHead(cwd: string): string | null {
-	try {
-		const out = gitExecFileSync(["rev-parse", "--verify", "HEAD"], {
-			cwd,
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
-		return out.length > 0 ? out : null;
-	} catch {
-		return null;
-	}
 }
 
 function collectChangedPaths(cwd: string, gitHead: string): Set<string> {
@@ -93,7 +80,7 @@ function changedFileCount(cwd: string, gitHead: string): ChangedFileCount {
 	}
 }
 
-export interface WikiCompleteness {
+interface WikiCompleteness {
 	pagesPlanned: number;
 	pagesWritten: number;
 	/** Planned pages the promoted wiki has not written yet. */
@@ -145,7 +132,7 @@ export function wikiStaleness(cwd: string): WikiStaleness {
 	const pending = pendingRefresh(meta);
 	if (pending) return pending;
 	if (!meta.gitHead) return unavailableStaleness(MISSING_RECORDED_HEAD);
-	const head = currentGitHead(cwd);
+	const head = currentWikiGitHead(cwd);
 	if (!head) return unavailableStaleness(MISSING_CURRENT_HEAD);
 	const diff = changedFileCount(cwd, meta.gitHead);
 	if (!("count" in diff)) return unavailableStaleness(diff.warning);

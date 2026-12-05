@@ -19,13 +19,13 @@ export interface RoutingIntent {
 	failover: RoutingFailover;
 }
 
-export interface RoutingPins {
+interface RoutingPins {
 	connection?: string;
 	model?: string;
 	host?: string;
 }
 
-export type RoutingIntentResult = { ok: true; intent: RoutingIntent } | { ok: false; errors: ReadonlyArray<string> };
+type RoutingIntentResult = { ok: true; intent: RoutingIntent } | { ok: false; errors: ReadonlyArray<string> };
 
 const KEYS = new Set([
 	"posture",
@@ -155,7 +155,7 @@ export function routingIntentRejection(input: {
 
 const ROUTE_EXPLANATION_MAX_BYTES = 4_096;
 
-export interface RouteExplanation {
+interface RouteExplanation {
 	mode: RouteDecisionV1["mode"];
 	executedRoute: RouteCandidate;
 	shadowRecommendation: RouteCandidate | null;

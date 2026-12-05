@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { synthesizeAnthropicMessagesModel } from "../protocol/anthropic-messages.js";
 
 const defaultCapabilities: CapabilityFlags = {
 	chat: true,
@@ -31,11 +31,13 @@ const anthropicRuntime: RuntimeDescriptor = {
 	credentialsEnvVar: "ANTHROPIC_API_KEY",
 	defaultCapabilities,
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null) {
-		return synthesizeAnthropicMessagesModel({
+		return synthesizeCatalogBackedModel({
 			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,
+			runtimeId: "anthropic",
+			api: "anthropic-messages",
 			provider: "anthropic",
 			defaultBaseUrl: "https://api.anthropic.com",
 			// A 5-minute entry expires across most pauses between turns, where the cache keepalive stands down, and

@@ -5,9 +5,9 @@
  * the line the keypress feedback renders, so a refusal names the topology that
  * refused rather than reading as a dropped key.
  */
-export type DispatchBackgroundOutcome = { ok: true; message: string } | { ok: false; message: string };
+type DispatchBackgroundOutcome = { ok: true; message: string } | { ok: false; message: string };
 
-export interface DispatchBackgroundControl {
+interface DispatchBackgroundControl {
 	/** Tool call the control belongs to; one attached dispatch owns one control. */
 	toolCallId: string;
 	/** Operator-facing name of the call, used in both outcome messages. */

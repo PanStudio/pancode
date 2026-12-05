@@ -26,7 +26,7 @@ export interface ScriptShell {
 }
 
 /** Where a line runs: at the top, in a branch, in a loop body, or in a function body that runs later. */
-export type ScriptContext = "plain" | "branch" | "loop" | "function";
+type ScriptContext = "plain" | "branch" | "loop" | "function";
 
 const CONTEXT_RANK: Record<ScriptContext, number> = { plain: 0, branch: 1, loop: 2, function: 3 };
 

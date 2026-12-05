@@ -12,7 +12,7 @@ import type { SafetyDecision } from "./contract.js";
  * registry admission, the Claude SDK bridge, and the ACP mediator all derive
  * them here so a recognized outward command asks on every runtime (F4).
  */
-export interface AutonomyCallInputs {
+interface AutonomyCallInputs {
 	exposure: AutonomyExposure;
 	readOutsideWorkspace: boolean;
 	options: AutonomyMappingOptions;

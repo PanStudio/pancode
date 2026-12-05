@@ -21,8 +21,6 @@ import { capacityStatePath } from "./admission-store-path.js";
 import { isLeaseInstant, LEASE_TTL_MS, leaseInstant, leaseLapsed, leaseRenewal } from "./lease-clock.js";
 import type { DispatchReservationRecord } from "./reservation-store.js";
 
-export { processBirthToken } from "../../core/process-identity.js";
-
 const MAX_CAPACITY_LEASES = 1_000;
 /** `LOCAL_HOST_ID` in transport.ts; imported by value it would pull worker spawning into every admission reader. */
 const LOCAL_HOST_ID = "local";
@@ -583,7 +581,7 @@ export function claimLeaseCacheLane(
 	});
 }
 
-export interface ClaimMainCacheLaneInput {
+interface ClaimMainCacheLaneInput {
 	key: string;
 	conversation: string;
 	nowMs?: number;

@@ -52,7 +52,7 @@ import {
 } from "./worker-evidence.js";
 
 /** Pending/completed rows, text and board remain in the monitor's existing result/details shape. */
-export type CollectOutcome = ToolResult;
+type CollectOutcome = ToolResult;
 
 export async function collectDetachedBatch(
 	deps: MonitorToolDeps,
@@ -62,7 +62,7 @@ export async function collectDetachedBatch(
 	return collectRuns(deps, batchId, [], ownership);
 }
 
-export interface DurableRunEvidence {
+interface DurableRunEvidence {
 	/** The run's settled facts and result object, present only when its seal verifies. */
 	run: FinishedRun | null;
 	integrity: RunIntegrity;

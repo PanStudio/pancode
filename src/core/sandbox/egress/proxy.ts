@@ -48,7 +48,7 @@ export type EgressAskDenial = "operator-denied" | "timed-out" | "policy";
  */
 export type EgressAsk = (origin: EgressOrigin) => Promise<true | "session" | "unasked" | EgressAskDenial>;
 
-export interface EgressProxyOptions {
+interface EgressProxyOptions {
 	grants: EgressGrants;
 	/** Attended main shell only. Absent denies every origin outside the grants without asking. */
 	ask?: EgressAsk;

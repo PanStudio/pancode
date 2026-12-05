@@ -26,9 +26,9 @@ import { scanShellLike } from "./shell-scan.js";
  * evaluator's business.
  */
 
-export type GitCommandClass = "inspect" | "task-mutation" | "other-local-mutation" | "outward" | "destructive";
+type GitCommandClass = "inspect" | "task-mutation" | "other-local-mutation" | "outward" | "destructive";
 
-export interface GitArgvVerdict {
+interface GitArgvVerdict {
 	class: GitCommandClass;
 	/** The Git subcommand, or null when the argv names none. */
 	subcommand: string | null;
@@ -397,7 +397,7 @@ export function classifyGitArgv(argv: ReadonlyArray<string>): GitArgvVerdict {
 	return verdict;
 }
 
-export interface BashGitInvocation {
+interface BashGitInvocation {
 	argv: string[];
 	/** Exactly `git ...` with no wrapper, assignment, or path-spelled executable. */
 	bare: boolean;

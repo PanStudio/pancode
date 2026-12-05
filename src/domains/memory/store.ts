@@ -41,7 +41,7 @@ export function takeMemoryStoreNotices(): string[] {
 	return pendingStoreNotices.splice(0);
 }
 
-export interface MemoryStoreSnapshot {
+interface MemoryStoreSnapshot {
 	revision: string;
 	records: MemoryRecord[];
 }

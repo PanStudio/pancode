@@ -21,7 +21,7 @@ import { createSystemOneControl } from "../system-one-control.js";
 type SessionSettingsView = ReturnType<typeof createSessionSettingsView>;
 
 /** What buildBootSystemOne reads from the names bootOrchestrator built before it. */
-export interface BootSystemOneInput {
+interface BootSystemOneInput {
 	createSystemOneOneShot: (providers: ProvidersContract, admitRequest: LlmRequestAdmission) => OneShotPort;
 	cwdHash: typeof cwdHash;
 	flowLedger: ReturnType<typeof createFlowLedger>;

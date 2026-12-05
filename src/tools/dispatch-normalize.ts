@@ -111,7 +111,7 @@ function mayRunReadOnly(
 	);
 }
 
-export interface DispatchNormalizeInput {
+interface DispatchNormalizeInput {
 	/** Prepared arguments, `tasks` already in array form. */
 	readonly args: Record<string, unknown>;
 	/** Parsed requests; rewritten in place. */

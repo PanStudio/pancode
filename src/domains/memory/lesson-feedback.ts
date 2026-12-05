@@ -31,7 +31,7 @@ import { TASK_MEMORY_CONTENT_MAX_CHARS } from "./task-bank.js";
 import { evidenceIdentity, proposeInjectedTaskMemory } from "./task-bank-promotion.js";
 import type { MemoryObservationKind, MemoryRecord } from "./types.js";
 
-export interface LessonFeedbackPorts {
+interface LessonFeedbackPorts {
 	dataDir(): string;
 	stateDir(): string;
 	/** The current session and its workspace; a read-only query. */

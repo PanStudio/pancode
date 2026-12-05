@@ -21,7 +21,7 @@ interface TariffRates {
 	cacheWrite: Readonly<Record<string, number>> | null;
 }
 
-export interface TariffRow {
+interface TariffRow {
 	id: string;
 	publisher: string;
 	model: string;
@@ -55,7 +55,7 @@ export interface TariffTokens {
 	output: number;
 }
 
-export type ReferenceQuote =
+type ReferenceQuote =
 	| {
 			kind: "quoted";
 			usd: number;

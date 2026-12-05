@@ -133,7 +133,7 @@ export const HOST_WORKTREE_ROOT_FACTS: WorktreeRootFacts = {
 	},
 };
 
-export interface ResolvedWorktreeRoot {
+interface ResolvedWorktreeRoot {
 	/** Directory a task worktree is created in, as `<parent>/<runId>`. */
 	parent: string;
 	kind: "disk" | "tmpfs" | "path";
@@ -192,7 +192,7 @@ function shortOfSpace(base: string, projectRoot: string, facts: WorktreeRootFact
 	return free >= needed ? null : `${base} has ${formatMiB(free)} free and a worktree needs ${formatMiB(needed)}`;
 }
 
-export interface ResolveWorktreeRootInput {
+interface ResolveWorktreeRootInput {
 	setting: WorktreeRootSetting;
 	/** Canonical checkout root. */
 	projectRoot: string;

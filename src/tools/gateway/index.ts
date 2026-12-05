@@ -23,7 +23,6 @@ import {
 } from "./tool/helpers.js";
 
 export type { McpCapabilitySource } from "./mcp-capability-types.js";
-export type { GatewayCapabilityEntry, GatewayToolDeps } from "./tool/helpers.js";
 
 /**
  * The gateway: one stable find/describe/call schema through which the model

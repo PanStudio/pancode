@@ -19,8 +19,10 @@
  * Pure: the result reader is a parameter, so nothing here touches disk.
  */
 
+import { parseCouncilReport } from "../domains/agents/index.js";
 import type { SessionEntryInput, WorkerRunEntry } from "../domains/session/index.js";
 import type { WorkerAction } from "../domains/telemetry/worker-progress.js";
+import { COUNCIL_SEALED_REPORT_AGENT_ID, COUNCIL_SYNTHESIS_LABEL } from "../session-control/council.js";
 import {
 	boundSettledText,
 	type WorkerAttempt,
@@ -192,6 +194,7 @@ export function workerEntriesFromRunEntries(
 	}
 
 	const states = new Map<string, WorkerEntryState>();
+	const sealedReports: Array<{ assignmentId: string; text: string }> = [];
 	for (const [assignmentId, attempts] of byAssignment) {
 		const last = attempts[attempts.length - 1];
 		if (last === undefined) continue;
@@ -222,6 +225,23 @@ export function workerEntriesFromRunEntries(
 			...(settled?.calls !== undefined ? { recentActions: settled.calls.map(settledCallAction) } : {}),
 			...(last.parentToolCallId !== undefined ? { parentToolCallId: last.parentToolCallId } : {}),
 		});
+		// The `workerRun` entry records no council facts; the sealed report names each seat's run, label and round.
+		// Without them a resumed council drew its members by task and its report as raw JSON.
+		if (last.agentId === COUNCIL_SEALED_REPORT_AGENT_ID) sealedReports.push({ assignmentId, text: facts?.text ?? "" });
+	}
+	for (const sealed of sealedReports) {
+		const report = parseCouncilReport(sealed.text);
+		const synthesis = states.get(sealed.assignmentId);
+		if (report === null || synthesis === undefined) continue;
+		const group = synthesis.runId;
+		let lastRound = 1;
+		for (const member of report.members) {
+			lastRound = Math.max(lastRound, member.round);
+			for (const state of states.values()) {
+				if (state.runId === member.runId) state.council = { group, label: member.label, round: member.round };
+			}
+		}
+		synthesis.council = { group, label: COUNCIL_SYNTHESIS_LABEL, round: lastRound };
 	}
 	return states;
 }

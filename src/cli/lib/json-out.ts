@@ -14,7 +14,7 @@ import { formatDiagnostic, formatUsageError, USAGE_SLUGS } from "./usage-error.j
 
 const JSON_DOCUMENT_VERSION = 1;
 
-export interface JsonFailureDocument {
+interface JsonFailureDocument {
 	readonly version: typeof JSON_DOCUMENT_VERSION;
 	readonly ok: false;
 	readonly error: { readonly code: ErrorSlug; readonly message: string };
@@ -40,7 +40,7 @@ export function writeJson(sink: TextSink, value: unknown): void {
 	sink.write(`${JSON.stringify(value)}\n`);
 }
 
-export interface CliFailure {
+interface CliFailure {
 	/** The command path after `pancode`, such as `["fleet", "verify"]`. */
 	readonly path: ReadonlyArray<string>;
 	readonly slug: ErrorSlug;

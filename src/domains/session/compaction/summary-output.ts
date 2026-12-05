@@ -5,7 +5,7 @@ import type { EngineModel } from "../../../engine/types.js";
 import { DEFAULT_RESERVE_TOKENS } from "./defaults.js";
 import { summaryReasoningShare } from "./reasoning-share.js";
 
-export interface SummaryOutputBudget {
+interface SummaryOutputBudget {
 	/** Explicit output cap for the summary request; undefined lets the server decide. */
 	maxTokens: number | undefined;
 	/** Room the summary text keeps in the next context. */

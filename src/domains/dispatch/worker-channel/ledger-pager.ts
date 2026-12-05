@@ -66,7 +66,7 @@ function lineBytes(value: unknown): number {
 	return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
-export type LedgerPagerScope = Pick<
+type LedgerPagerScope = Pick<
 	WorkerChannelScope,
 	"isAlive" | "settled" | "abortStarted" | "closed" | "announceAccepted"
 >;

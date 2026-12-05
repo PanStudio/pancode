@@ -26,6 +26,7 @@ import type { DecideOptions, DecideResult } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
 import { synthLocalModel, withAsIs } from "../common/local-synth.js";
+import { probeWithModelListing } from "../common/probe-helpers.js";
 import { postSystemOne, systemOneBaseUrl } from "../common/systemone-wire.js";
 
 const defaultCapabilities: CapabilityFlags = {
@@ -95,11 +96,7 @@ const systemOneRuntime: RuntimeDescriptor = {
 	defaultCapabilities,
 	// Not a conversational connection; the configure wizard must not offer it as one.
 	hidden: true,
-	probe,
-	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const result = await probe(connection, ctx);
-		return result.ok && result.models ? [...result.models] : [];
-	},
+	...probeWithModelListing(probe),
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
 			connection,

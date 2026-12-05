@@ -250,12 +250,12 @@ export function renderProjectTrustCard(model: ProjectTrustCardModel): string[] {
 	return lines;
 }
 
-export interface TrustProjectCardFailure {
+interface TrustProjectCardFailure {
 	surface: ProjectTrustSurface;
 	reason: string;
 }
 
-export interface TrustProjectCardResult {
+interface TrustProjectCardResult {
 	trusted: ProjectTrustSurface[];
 	failed: TrustProjectCardFailure[];
 }
@@ -398,7 +398,7 @@ export function projectTrustCardReviewLines(file: { path: string; text: string }
 	];
 }
 
-export type ProjectTrustCardOutcome =
+type ProjectTrustCardOutcome =
 	| "trusted"
 	| "skipped"
 	| "quit"

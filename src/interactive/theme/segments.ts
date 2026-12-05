@@ -32,7 +32,7 @@ export function wordmarkName(theme: PancodeTheme): string {
 
 /** Quiet structural middot used to separate chips inside a single section. */
 export function dotSep(theme: PancodeTheme): string {
-	return theme.fg("separator", ` ${GLYPH.dot} `);
+	return theme.fg("separator", ` ${GLYPH.sep} `);
 }
 
 /** Frame-colored vertical bar used to separate sections on one row. */

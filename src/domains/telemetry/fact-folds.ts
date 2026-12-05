@@ -31,7 +31,7 @@ export interface DecisionRow {
 	record: AccountabilityRecord;
 }
 
-export interface DecisionsFold {
+interface DecisionsFold {
 	approvals: {
 		/** Distinct asks: a forwarded ask republishes its request, and one request id is one ask. */
 		requested: number;

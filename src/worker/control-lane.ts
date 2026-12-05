@@ -33,7 +33,7 @@ export function neutralizeControlPrefix(text: string, atLineStart: boolean): str
 	return out;
 }
 
-let rawStderrWrite: ((chunk: string) => boolean) | null = null;
+let rawStderrWrite: ((chunk: string) => void) | null = null;
 let stderrAtLineStart = true;
 let detachedStderrSink: ((text: string) => void) | null = null;
 

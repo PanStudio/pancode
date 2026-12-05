@@ -514,7 +514,7 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 			// The overlay navigates the CURRENT session's turn tree; an empty
 			// tree means no turns yet, not a missing session list.
 			lines.push(
-				...(this.currentCwdOnly && this.snapshot && Object.keys(this.snapshot.nodesById).length > 0
+				...(this.folderFilterHidesAll()
 					? emptyState(theme, "no turns match the current cwd", contentWidth, { remedy: "p shows all" })
 					: emptyState(theme, "no turns in this session yet", contentWidth)),
 			);
@@ -580,6 +580,16 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 		return this.footerText(innerWidth);
 	}
 
+	/** No row shows, yet the session has turns: the folder filter is the one thing between the person and them. */
+	private folderFilterHidesAll(): boolean {
+		return (
+			this.rows.length === 0 &&
+			this.currentCwdOnly &&
+			this.snapshot !== null &&
+			Object.keys(this.snapshot.nodesById).length > 0
+		);
+	}
+
 	/** Fitted to the rail, with Enter and Esc kept: at 40 columns a cut rail kept a toggle and lost Enter. */
 	private footerText(innerWidth: number): string {
 		const room = Number.isFinite(innerWidth) ? innerWidth - 3 : Number.POSITIVE_INFINITY;
@@ -589,6 +599,13 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 					{ key: "Enter", verb: "commit label", short: "commit", critical: true },
 					{ key: "Esc", verb: "back, keeps draft", short: "back" },
 				],
+				room,
+			);
+		}
+		// With no turn to act on, the rail offers only the keys that still do something.
+		if (this.rows.length === 0) {
+			return fitHintEntries(
+				[...(this.folderFilterHidesAll() ? [{ key: "p", verb: "folder: this" }] : []), { key: "Esc", verb: "close" }],
 				room,
 			);
 		}

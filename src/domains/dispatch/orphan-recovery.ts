@@ -28,7 +28,7 @@ export interface RemoteOrphanTarget {
 	processGroupId: number | null;
 }
 
-export interface RunRecoverySummary {
+interface RunRecoverySummary {
 	/** Non-terminal rows whose worker process no longer exists and whose run never settled, closed as stalled. */
 	abandoned: number;
 	/** Non-terminal rows whose worker process is gone but whose run settled, closed from that record. */
@@ -46,7 +46,7 @@ export interface RunRecoverySummary {
 	remoteOrphans: RemoteOrphanTarget[];
 }
 
-export interface RunRecoveryOptions {
+interface RunRecoveryOptions {
 	stateDir?: string;
 	/** Whether a run's journal exists without its sealed bundle; without it no terminal row is offered. */
 	journalUnsealed?: (runId: string) => boolean;

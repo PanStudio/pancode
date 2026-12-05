@@ -66,14 +66,10 @@ export {
 export { renderPromptContext } from "./prompt-context.js";
 export { runContextRefresh } from "./refresh.js";
 export {
-	type BootstrapGenerationState,
 	type BootstrapParserOutcome,
 	readPancodeState,
 } from "./state.js";
-export {
-	type RunWikiGenerateResult,
-	runWikiGenerate,
-} from "./wiki/generate.js";
+export { runWikiGenerate } from "./wiki/generate.js";
 export {
 	listWikiPages,
 	wikiDir,
@@ -81,10 +77,7 @@ export {
 export {
 	currentWikiGitHead,
 	readWikiMeta,
-	type WikiMeta,
 } from "./wiki/meta.js";
-export type { WikiDepth } from "./wiki/plan.js";
-export { MAX_PAGE_ATTEMPTS } from "./wiki/plan-store.js";
 export { foldWorkingSet } from "./working-set/fold.js";
 export {
 	canonicalize,

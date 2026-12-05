@@ -9,7 +9,7 @@ import { performance } from "node:perf_hooks";
 
 const PROMPT = "What is 2+2? Think briefly, then answer.";
 
-export interface ProbeReasoningOptions {
+interface ProbeReasoningOptions {
 	baseUrl: string;
 	modelId: string;
 	timeoutMs: number;
@@ -18,7 +18,7 @@ export interface ProbeReasoningOptions {
 	signal?: AbortSignal;
 }
 
-export interface ProbeReasoningResult {
+interface ProbeReasoningResult {
 	reasoning: true | null;
 	field?: "reasoning_content" | "reasoning" | "reasoning_text";
 	latencyMs: number;

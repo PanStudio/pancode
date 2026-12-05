@@ -53,7 +53,7 @@ export function readSettingsDocument(path: string): SettingsDocumentRead {
 	return { kind: "parsed", document, text };
 }
 
-export interface YamlPathTarget {
+interface YamlPathTarget {
 	node: unknown;
 	pair?: { parent: YAMLMap<unknown, unknown>; index: number; pair: Pair<unknown, unknown> };
 }

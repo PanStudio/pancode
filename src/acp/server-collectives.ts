@@ -40,7 +40,7 @@ const ACP_COLLECTIVES_MIN_DELTA_BYTES = 1024;
 const ACP_COLLECTIVES_MAX_DELTA_BYTES = 256 * 1024;
 
 /** Structural match to `src/session-control/collectives-view.ts` so Stage 0 never imports the writer. */
-export interface AcpCollectivesInheritedSpec {
+interface AcpCollectivesInheritedSpec {
 	readonly ledger: string;
 	readonly cutoffAt?: string;
 	readonly cutoffSeq?: number;
@@ -53,7 +53,7 @@ export interface AcpCollectivesViewScope {
 	readonly inherited?: readonly AcpCollectivesInheritedSpec[];
 }
 
-export interface AcpCollectivesRunLifecycleSummary {
+interface AcpCollectivesRunLifecycleSummary {
 	readonly phase: string;
 	readonly terminal?: boolean;
 	readonly outcome?: string | null;
@@ -535,7 +535,7 @@ function projectDeltas(source: AcpCollectivesDeltasSource, audience: AcpCollecti
 	};
 }
 
-export interface AcpServerCollectives {
+interface AcpServerCollectives {
 	dispose(): void;
 }
 

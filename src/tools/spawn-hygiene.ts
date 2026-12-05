@@ -225,7 +225,7 @@ export function searchNotice(search: SearchCompleteness, shown: number, unit: st
 		: `\n[Search incomplete: ${search.reason}; ${shown} ${unit} shown; ${search.skipped.count}${search.skipped.unknown ? "+ (diagnostic coverage unknown)" : ""} paths skipped.]`;
 }
 
-export interface LineStreamOptions {
+interface LineStreamOptions {
 	/** Spawn cwd; defaults to the workspace root (process.cwd()). */
 	cwd?: string;
 	signal?: AbortSignal;
@@ -236,7 +236,7 @@ export interface LineStreamOptions {
 	onStderrLine?(line: string, truncated: boolean): void;
 }
 
-export interface LineStreamResult {
+interface LineStreamResult {
 	exitCode: number | null;
 	stderr: string;
 	oversizedDiagnostics: number;

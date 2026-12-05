@@ -88,7 +88,7 @@ const MCP_EVENT_ERRORS = {
 	CallbackEndpointError: -32027,
 } as const;
 
-export type McpEventErrorName = keyof typeof MCP_EVENT_ERRORS;
+type McpEventErrorName = keyof typeof MCP_EVENT_ERRORS;
 
 /** A JSON-RPC error object carried in an McpError's data, a terminated notification, or an error notification. */
 export interface McpEventErrorObject {

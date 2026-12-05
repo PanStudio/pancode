@@ -81,7 +81,7 @@ function canonical(path: string): string {
 	}
 }
 
-export interface GitHooksResolution {
+interface GitHooksResolution {
 	/** Absolute working tree top level of the cwd. */
 	top: string;
 	/** Absolute hooks directory Git would run for a command in the cwd, core.hooksPath honored. */
@@ -135,7 +135,7 @@ export function gitConfigValue(cwd: string, key: string): string | null {
 /** Longest commit message the typed commit accepts. */
 const TYPED_GIT_MESSAGE_MAX_CHARS = 16_384;
 
-export type TypedGitMutation = { ok: true; op: "add" | "commit"; argv: string[] } | { ok: false; error: string };
+type TypedGitMutation = { ok: true; op: "add" | "commit"; argv: string[] } | { ok: false; error: string };
 
 /**
  * The exact argv a typed `add` or `commit` runs. The same argv is what the

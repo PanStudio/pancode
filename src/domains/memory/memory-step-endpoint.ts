@@ -30,7 +30,7 @@ import { registerBackgroundStream } from "../providers/index.js";
 import { TaskMemoryEndpointBusyError, TaskMemoryEndpointPreemptedError } from "./task-memory-policy.js";
 
 /** What the announcer needs: somewhere to publish, and the route to name. */
-export interface MemoryStepEndpointAnnouncerDeps {
+interface MemoryStepEndpointAnnouncerDeps {
 	bus: Pick<TelemetryHub, "emit"> | null;
 	/** Canonical endpoint the step calls, or null when the route has none. */
 	endpointKey: string | null;

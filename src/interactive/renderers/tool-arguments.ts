@@ -64,6 +64,7 @@ function factConsumedFields(row: ResolvedToolRow, finished: ToolExecutionFinishe
  * because the text that did not match is the diagnosis.
  */
 const MUTATION_PAYLOAD_FIELDS = ["edits", "cells", "oldText", "newText", "content"] as const;
+const MUTATION_PAYLOAD_KEYS: ReadonlySet<string> = new Set(MUTATION_PAYLOAD_FIELDS);
 
 /** Scalar arguments the row states inline, as `key value`, in argument order. */
 function inlineArgs(row: ResolvedToolRow, finished: ToolExecutionFinished | null): string[] {
@@ -91,6 +92,18 @@ function isScalarList(value: unknown): value is Array<string | number | boolean>
 		value.every(
 			(item) =>
 				(typeof item === "string" && !/[\r\n]/u.test(item)) || typeof item === "number" || typeof item === "boolean",
+		)
+	);
+}
+
+/** A list of records whose every value is a one-line scalar, such as `finish`'s `[{ what, why }]` limitations. */
+function isFlatRecordList(value: unknown): value is Array<Record<string, string | number | boolean>> {
+	return (
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.every(
+			(item) =>
+				isRecord(item) && Object.keys(item).length > 0 && Object.values(item).every((field) => isScalarList([field])),
 		)
 	);
 }
@@ -137,14 +150,20 @@ export function renderToolArguments(
 		const value = joinScalarLists && key === "intent" && isRecord(rawValue) ? dispatchIntentSummary(rawValue) : rawValue;
 		if (value === null) continue;
 		// In the transcript a list of short scalars reads as one row (`paths ›
-		// a.ts · b.ts`), not as the multi-row JSON array it would pretty-print
-		// to. Inspection and approval keep the exact JSON.
+		// a.ts · b.ts`) and a list of flat records as one row per record
+		// (`limitations › what · why`), not as the multi-row JSON they would
+		// pretty-print to. Inspection and approval keep the exact JSON, and so does
+		// a failed edit's payload, whose field names say which text did not match.
+		const records = joinScalarLists && !MUTATION_PAYLOAD_KEYS.has(key) && isFlatRecordList(value);
+		const listed = (joinScalarLists && isScalarList(value)) || records;
 		const text =
 			typeof value === "string"
 				? value
 				: joinScalarLists && isScalarList(value)
 					? value.map((item) => String(item)).join(SEP)
-					: JSON.stringify(value, null, 2);
+					: records
+						? value.map((item) => Object.values(item).map(String).join(SEP)).join("\n")
+						: JSON.stringify(value, null, 2);
 		const full = String(text ?? value);
 		const chars = Number.isFinite(maxRows) ? Math.max(1, maxRows * Math.max(1, width) * 4) : full.length;
 		// Verbatim: an argument is what runs, so no byte of it may vanish from view.
@@ -154,11 +173,7 @@ export function renderToolArguments(
 		const argumentLine = (line: string): string => {
 			if (typeof value === "string" && key === "command" && syntax === "shell") return line;
 			const safe = sanitizeMultilineDisplayText(line).text;
-			return typeof value === "string"
-				? theme.fg("toolArgument", safe)
-				: joinScalarLists && isScalarList(value)
-					? theme.fg("toolArgument", safe)
-					: highlightJsonLine(safe);
+			return typeof value === "string" || listed ? theme.fg("toolArgument", safe) : highlightJsonLine(safe);
 		};
 		out.push(
 			...cardRows(
@@ -256,7 +271,7 @@ export function argumentFactRows(
 	const rail = failure ? RAIL_ERROR() : RAIL_NORMAL();
 	return factRows(
 		theme,
-		[{ label: "args", value: theme.fg("toolArgument", scalars.join(` ${GLYPH.dot} `)) }],
+		[{ label: "args", value: theme.fg("toolArgument", scalars.join(` ${GLYPH.sep} `)) }],
 		Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH),
 	).map((line) => `${rail}${line}`);
 }

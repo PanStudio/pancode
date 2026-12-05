@@ -10,7 +10,7 @@
  */
 
 export const GIT_OPS = ["status", "diff", "log", "show", "add", "commit"] as const;
-export type GitOp = (typeof GIT_OPS)[number];
+type GitOp = (typeof GIT_OPS)[number];
 type GitInspectOp = "status" | "diff" | "log" | "show";
 
 const OP_ALIASES = ["op", "mode", "action"] as const;
@@ -75,9 +75,7 @@ function gitRevError(rev: unknown, op: GitOp): string | null {
  * admission's safety projection and the loop guard's repeat key all take them
  * from here, so an alias folded in below is judged as the argv it runs.
  */
-export type GitFieldCheck =
-	| { ok: true; op: GitOp; args: Record<string, unknown> }
-	| { ok: false; op: string; error: string };
+type GitFieldCheck = { ok: true; op: GitOp; args: Record<string, unknown> } | { ok: false; op: string; error: string };
 
 /**
  * Models often send `file` where an op takes `path` (or `paths` for add)

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync, readdirSync, realpathSync, rmdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isDirectorySync } from "../make-directory.js";
 import { pancodeStatePath } from "../xdg.js";
 import { acquireOwnerHolds } from "./owner-holders.js";
 import type { SandboxBackend, SandboxMaskedPath } from "./types.js";
@@ -117,14 +118,6 @@ function startupMountsRecordPath(): string {
 	return path.join(pancodeStatePath(), "sandbox", "startup-mounts.json");
 }
 
-function isDirectory(entry: string): boolean {
-	try {
-		return statSync(entry, { throwIfNoEntry: false })?.isDirectory() === true;
-	} catch {
-		return false;
-	}
-}
-
 function present(entry: string): boolean {
 	try {
 		return lstatSync(entry, { throwIfNoEntry: false }) !== undefined;
@@ -161,7 +154,7 @@ export function startupPathProtection(
 	const masks: SandboxMaskedPath[] = [];
 	const mountPoints: string[] = [];
 	for (const root of new Set(roots)) {
-		if (!isDirectory(root)) continue;
+		if (!isDirectorySync(root)) continue;
 		const names =
 			root === home || root === realHome ? [...PROTECTED_STARTUP_NAMES, ...PROTECTED_HOME_NAMES] : PROTECTED_STARTUP_NAMES;
 		for (const name of names) {

@@ -7,7 +7,7 @@ import { loadRepoTelemetrySources } from "./telemetry-source.js";
 /** How far back `config inspect` reads a workspace's hook runs (#434). */
 export const HOOK_RUN_WINDOW_DAYS = 7;
 
-export interface HookRunSummary {
+interface HookRunSummary {
 	count: number;
 	outcomes: Record<string, number>;
 	mostRecent: { at: string; hookId: string; outcome: string } | null;

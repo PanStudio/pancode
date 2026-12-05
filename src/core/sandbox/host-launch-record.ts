@@ -17,18 +17,14 @@ import {
 	type SandboxPlanFacts,
 	sandboxLaunch,
 } from "./launch-record.js";
-import type { EgressMode, SandboxLaunchOutcome } from "./types.js";
+import type { SandboxLaunchOutcome } from "./types.js";
 import { workerSandboxConfigured } from "./worker-process.js";
 
 /**
  * The facts of a launch: the planner's under the label's launcher and integration, or the label's own. A sandboxed
  * label with no plan at hand (a pane the terminal starts) names the host's backend and its policy's network.
  */
-function hostLaunchFacts(
-	label: HostLaunchLabel,
-	plan?: SandboxPlanFacts,
-	sandboxedNetwork: EgressMode = "off",
-): SandboxLaunchFacts {
+function hostLaunchFacts(label: HostLaunchLabel, plan?: SandboxPlanFacts): SandboxLaunchFacts {
 	if (plan !== undefined) return launchFacts(plan, label.launcher, seamLaunchLabel(label));
 	const sandboxed = label.confinement === "sandboxed";
 	return {
@@ -38,7 +34,7 @@ function hostLaunchFacts(
 		confinement: label.confinement,
 		why: label.why,
 		backend: sandboxed ? sandboxAvailability().backend : null,
-		network: sandboxed ? sandboxedNetwork : "open",
+		network: sandboxed ? "off" : "open",
 	};
 }
 

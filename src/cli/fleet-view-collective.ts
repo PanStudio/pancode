@@ -41,7 +41,7 @@ const FOLLOW_POLL_MS = 250;
 const QUIT_CTRL_C = String.fromCharCode(3);
 const QUIT_ESCAPE = String.fromCharCode(27);
 
-export interface ParsedCollectiveTarget {
+interface ParsedCollectiveTarget {
 	readonly ledgerInput: string;
 	readonly collectiveId?: string;
 }
@@ -470,7 +470,7 @@ export function renderCollectivesView(
 	return lines;
 }
 
-export interface RunCollectiveViewOptions {
+interface RunCollectiveViewOptions {
 	readonly ledgerId: string;
 	readonly collectiveId?: string;
 	readonly follow: boolean;

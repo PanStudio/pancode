@@ -7,9 +7,9 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { canSelect, promptSelect, promptText } from "./select.js";
 
-export type WorkspaceConcern = "home" | "system" | null;
+type WorkspaceConcern = "home" | "system" | null;
 
-export interface ConfirmStartupWorkspaceOptions {
+interface ConfirmStartupWorkspaceOptions {
 	afterSetup?: boolean;
 	/** Injectable test seams; defaults read the real home, terminal and process cwd. */
 	home?: string;

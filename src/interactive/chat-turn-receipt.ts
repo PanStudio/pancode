@@ -218,7 +218,7 @@ function receiptDuration(usage: ChatPanelTurnUsage): string {
 }
 
 /** The separator {@link joinFacts} draws, for facts a receipt joins before the row does. */
-const RECEIPT_SEP = ` ${GLYPH.dot} `;
+const RECEIPT_SEP = ` ${GLYPH.sep} `;
 
 const PROMPT_RECALL_FACT = `${GLYPH.up} recalls your prompt`;
 

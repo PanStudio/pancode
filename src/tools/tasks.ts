@@ -40,7 +40,7 @@ const STATUS_MARK: Record<TaskBoardTask["status"], string> = {
 	cancelled: "[-]",
 };
 
-export interface TasksToolDeps {
+interface TasksToolDeps {
 	board: TaskBoardStore;
 	userTasks?: UserTasksStore;
 	getSessionId?: () => string | null;

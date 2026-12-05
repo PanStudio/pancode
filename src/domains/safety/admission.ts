@@ -64,7 +64,7 @@ import type { WorkerGitAllowance } from "./worker-permit.js";
 export type AdmissionPrincipal = "main" | "worker";
 
 /** Hard limits the run carries, independent of autonomy. */
-export interface AdmissionConstraints {
+interface AdmissionConstraints {
 	/** Dispatch-owned read-only restriction. */
 	readOnly?: boolean;
 	/** Host-owned task scope. */
@@ -95,7 +95,7 @@ export interface AdmissionAuthorization {
 	actionClass: ActionClass;
 }
 
-export interface AdmissionInput {
+interface AdmissionInput {
 	principal: AdmissionPrincipal;
 	/**
 	 * Executable effects of the call, each judged as the direct call it stands
@@ -188,7 +188,7 @@ export interface AdmissionInput {
 }
 
 /** Result of re-attesting a task worktree for one call. */
-export type TaskWorktreeAttestation = { ok: true } | { ok: false; detail: string };
+type TaskWorktreeAttestation = { ok: true } | { ok: false; detail: string };
 
 /**
  * What the worker's standing Git allowance needs to know at call time. The
@@ -226,7 +226,7 @@ export interface AdmissionGitContext {
 	};
 }
 
-export type AdmissionDenyCode =
+type AdmissionDenyCode =
 	| "safety_net"
 	| "context"
 	| "no_effects"

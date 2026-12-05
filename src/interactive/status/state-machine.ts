@@ -19,7 +19,7 @@ import {
 	type TurnStopReason,
 	type TurnSummary,
 } from "../../session-control/status-types.js";
-import { workspaceRelative } from "../../tools/presentation.js";
+import { commandPlacement, workspaceRelative } from "../../tools/presentation.js";
 import { buildSummary, emptyRunTally, foldMessageIntoRunTally, summaryFromRunTally } from "./summary.js";
 import { computeWatchdogTier } from "./watchdog.js";
 
@@ -157,7 +157,8 @@ const PATH_SUBJECT_KEYS = new Set(["path", "file_path"]);
 function toolSubject(args: unknown): string | undefined {
 	const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
 	for (const key of ["command", "path", "file_path", "pattern", "query", "url", "symbol", "name"]) {
-		const value = record[key];
+		// The row drops a `cd` into the workspace; the rail spent its room on `cd /home/…` and cut the command away.
+		const value = key === "command" ? commandPlacement(record, { cwd: process.cwd() }).command : record[key];
 		if (typeof value !== "string" || value.trim().length === 0) continue;
 		const text = value.replace(/\s+/gu, " ").trim();
 		if (!PATH_SUBJECT_KEYS.has(key)) return text;

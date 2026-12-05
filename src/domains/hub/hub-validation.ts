@@ -19,9 +19,9 @@ import { loadPromptTemplates, type PromptTemplateRoot } from "./prompts/loader.j
 import { skillAuthoringDiagnostics } from "./skills/authoring-check.js";
 import { loadSkills, type Skill, type SkillRoot, skillCatalogValidity } from "./skills/loader.js";
 
-export type HubValidationSeverity = "warning" | "error";
+type HubValidationSeverity = "warning" | "error";
 
-export interface HubValidationDiagnostic {
+interface HubValidationDiagnostic {
 	severity: HubValidationSeverity;
 	code: string;
 	message: string;
@@ -30,7 +30,7 @@ export interface HubValidationDiagnostic {
 	kind?: string | undefined;
 }
 
-export interface HubComponentValidationRecord {
+interface HubComponentValidationRecord {
 	kind: string;
 	name: string;
 	path: string;
@@ -70,7 +70,7 @@ function parseRefErrorCode(message: string, fallback: string): string {
 		: fallback;
 }
 
-export interface HubValidationOptions {
+interface HubValidationOptions {
 	cwd?: string;
 	/**
 	 * Also hold skills to the authoring checks: body references, routing names,

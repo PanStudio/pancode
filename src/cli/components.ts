@@ -5,7 +5,9 @@ import { dirname, resolve } from "node:path";
 import { makeDirectory } from "../core/make-directory.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { printError, printOk } from "./argv.js";
-import { createComponentSnapshot, diffComponentSnapshots, loadComponentSnapshot } from "./dev/components/index.js";
+import { diffComponentSnapshots } from "./dev/components/diff.js";
+import { createComponentSnapshot } from "./dev/components/scan.js";
+import { loadComponentSnapshot } from "./dev/components/snapshot.js";
 import type { ComponentDiff, ComponentSnapshot, HarnessComponent } from "./dev/components/types.js";
 
 const HELP = `pancode dev components [list] [--json]

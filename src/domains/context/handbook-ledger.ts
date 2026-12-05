@@ -18,7 +18,7 @@ interface LedgerFileShape {
 }
 
 /** What the ledger says about the effective handbook: the commit it was verified at and the rules needing attention. */
-export interface HandbookFreshness {
+interface HandbookFreshness {
 	verifiedCommit: string | null;
 	attention: number;
 }

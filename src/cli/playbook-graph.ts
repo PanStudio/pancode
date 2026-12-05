@@ -26,7 +26,7 @@ function playbookKind(step: ExecutionPlanStep): "agent" | "code" | "gate" | "pla
 }
 
 /** Where an agent step's model call goes, as `fleet run` resolves it now; an error says why it could not. */
-export type PlaybookGraphRouteResolver = (
+type PlaybookGraphRouteResolver = (
 	step: Parameters<NonNullable<FleetRunPreviewInput["resolveRoute"]>>[0],
 ) => FleetRunPreviewRoute | null;
 

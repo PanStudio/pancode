@@ -20,7 +20,7 @@ import { existsSync, statSync } from "node:fs";
  * Minimal filesystem surface `resolveSessionCwd` consults. Production
  * callers use `defaultFsProbe`; tests inject a deterministic stub.
  */
-export interface FsProbe {
+interface FsProbe {
 	exists(path: string): boolean;
 	isDirectory(path: string): boolean;
 }
@@ -45,7 +45,7 @@ const defaultFsProbe: FsProbe = {
  *   - `not-a-directory`: the path exists but resolves to a file or a
  *     symlink target that is not a directory.
  */
-export type ResolveSessionCwdResult =
+type ResolveSessionCwdResult =
 	| { ok: true; cwd: string }
 	| { ok: false; reason: "no-cwd" | "missing" | "not-a-directory" };
 
