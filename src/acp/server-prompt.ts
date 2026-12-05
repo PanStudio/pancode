@@ -31,7 +31,7 @@ import {
 	sendTextChunks,
 	settleOpenToolCalls,
 } from "./server-tool-updates.js";
-import type { AcpPromptResponse } from "./types.js";
+import type { AcpErrorDetail, AcpPromptResponse } from "./types.js";
 import { ACP_MAX_CHUNK_BYTES, ACP_NOTICE_META_KEY, ACP_TURN_META_KEY, ACP_USAGE_META_KEY } from "./types.js";
 
 /** PromptResponse is `{ stopReason, _meta? }`; usage is not an ACP v1 field. */
@@ -74,7 +74,7 @@ function promptResponse(
  * Structured pre-model failure fields for ACP `error.data`, derived solely from
  * typed host refusal/failure records (never from model-written or provider prose).
  */
-function preModelFailureData(active: ActivePrompt): Record<string, string> | null {
+function preModelFailureData(active: ActivePrompt): Pick<AcpErrorDetail, "reason" | "stage" | "errorClass"> | null {
 	if (active.modelRouteRefusal !== undefined) {
 		return { reason: active.modelRouteRefusal.code };
 	}

@@ -517,6 +517,10 @@ export type AcpEmptyResult = Static<typeof AcpEmptyResult>;
 export interface AcpErrorDetail {
 	code: string;
 	reason?: string;
+	/** A turn that failed before the model call: the failure's stage (`auth`, `admission`, `transport`, `provider`). */
+	stage?: string;
+	/** With `stage`: the failure's fixed error class word, never provider text. */
+	errorClass?: string;
 	/** With reason `component-missing`: the `pancode programs install` id the turn's runtime needs. */
 	component?: Static<typeof AcpRuntimeComponent>;
 	supported?: number[];
