@@ -5,6 +5,7 @@ import type { PancodeSettings } from "../core/config.js";
 import { readSettings } from "../core/config.js";
 import { projectChosenConnectionUrl, projectConnectionKeyVariable } from "../core/project-connection-urls.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
+import { presetLeaves } from "../core/session-routing.js";
 import { readSettingsDocument } from "../core/settings-document.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { type RuntimeComponentId, runtimeComponentForRuntime } from "../domains/install/components.js";
@@ -62,15 +63,21 @@ export function homeIsReturning(): boolean {
  * The facts `setupStatus` reads for the saved chat route, gathered cheaply: the runtime's metadata and
  * credential presence, never a probe. Only an unusable answer loads route discovery.
  */
+/** The chat route a session runs on: the active preset's chat slot, else the saved leaf. Every readiness check reads it. */
+function chatRouteOf(settings: Readonly<PancodeSettings>): PancodeSettings["chat"] {
+	return presetLeaves(settings).chat;
+}
+
 function setupFactsFor(
 	settings: Readonly<PancodeSettings>,
 	inspectComponent: RuntimeComponentInspector = inspectRuntimeComponent,
 ): SetupFacts {
-	const connectionId = settings.chat.connection;
+	const chat = chatRouteOf(settings);
+	const connectionId = chat.connection;
 	// A chat connection naming an id that is not in `connections` cannot arrive here: the schema normalizes dangling
 	// routing references to null, so deleting a connection reaches `setupStatus` as an unchosen route.
 	const connection = connectionId ? settings.connections.find((entry) => entry.id === connectionId) : undefined;
-	if (!connection) return { chat: settings.chat };
+	if (!connection) return { chat };
 	const runtime = findBuiltinRuntimeBootMetadata(connection.runtime);
 	const facts: SetupConnectionFacts = {
 		id: connection.id,
@@ -79,7 +86,7 @@ function setupFactsFor(
 		...(connection.defaultModel !== undefined ? { defaultModel: connection.defaultModel } : {}),
 		drivesChat: runtime?.kind === "http",
 	};
-	if (runtime?.kind !== "http") return { chat: settings.chat, connection: facts };
+	if (runtime?.kind !== "http") return { chat, connection: facts };
 	const componentId = runtimeComponentForRuntime(connection.runtime);
 	if (componentId !== null) {
 		const inspected = inspectComponent(componentId);
@@ -105,7 +112,7 @@ function setupFactsFor(
 			...(auth.redeclared !== undefined ? { redeclared: auth.redeclared } : {}),
 		};
 	}
-	return { chat: settings.chat, connection: facts };
+	return { chat, connection: facts };
 }
 
 export function classifyDefaultConnection(
@@ -150,7 +157,9 @@ export function firstMissing(
 
 /** The key or sign-in a saved connection still needs from this shell, or null when it has what it needs. */
 export function credentialMissing(settings: Readonly<PancodeSettings>, connectionId: string): Missing | null {
-	const status = setupStatus(setupFactsFor({ ...settings, chat: { ...settings.chat, connection: connectionId } }));
+	// This connection, not the route a preset would choose.
+	const named = { ...settings, presets: { use: null }, chat: { ...settings.chat, connection: connectionId } };
+	const status = setupStatus(setupFactsFor(named));
 	if (status.stage !== "needs") return null;
 	return status.missing.find((missing) => missing.kind === "credential" || missing.kind === "env") ?? null;
 }
@@ -190,7 +199,7 @@ export function describeKeptChatRoute(
 	verdict: Extract<DefaultConnectionVerdict, { kind: "missing-credential" }>,
 ): string {
 	const connection = settings.connections.find((entry) => entry.id === verdict.connectionId);
-	const model = settings.chat.model ?? connection?.defaultModel;
+	const model = chatRouteOf(settings).model ?? connection?.defaultModel;
 	const missing = firstMissing(settings) ?? {
 		kind: "credential",
 		connection: verdict.connectionId,

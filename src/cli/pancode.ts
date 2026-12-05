@@ -188,9 +188,8 @@ export async function runPancodeCommand(
 		// established best-effort diagnostics, but every subsequent boot phase
 		// consumes this same effective snapshot.
 		startupSettings = readStartupSettings();
-		// Readiness reads the routes this session will run on: the active preset, then the route flags.
 		const verdict = classifyDefaultConnection(
-			applyRouteOverlay(startupSettings, options.route),
+			options.route === undefined ? startupSettings : applyRouteOverlay(startupSettings, options.route),
 			deps.inspectRuntimeComponent,
 		);
 		let detected = false;
@@ -214,9 +213,7 @@ export async function runPancodeCommand(
 				);
 				return 2;
 			}
-			process.stdout.write(
-				wrapToTerminal(describeKeptChatRoute(applyRouteOverlay(startupSettings, options.route), verdict)),
-			);
+			process.stdout.write(wrapToTerminal(describeKeptChatRoute(startupSettings, verdict)));
 		} else if (existingHome && verdict.kind !== "usable") {
 			const { adoptDetectedChatRoute, describeAdoptedRoute } = await import("./detect-chat-routes.js");
 			const adopted = await adoptDetectedChatRoute(startupSettings, async (question, defaultYes) => {
@@ -256,7 +253,10 @@ export async function runPancodeCommand(
 	} else if (!options.headless && !options.acp) {
 		try {
 			const effective = readLayeredSettings(process.cwd()).settings;
-			const verdict = classifyDefaultConnection(applyRouteOverlay(effective, options.route), deps.inspectRuntimeComponent);
+			const verdict = classifyDefaultConnection(
+				options.route === undefined ? effective : applyRouteOverlay(effective, options.route),
+				deps.inspectRuntimeComponent,
+			);
 			if (verdict.kind === "missing-component") {
 				process.stderr.write(`${describeVerdict(verdict)}\n`);
 			}
@@ -299,7 +299,7 @@ export async function runPancodeCommand(
 			// The layers the card just trusted can replace the user's connections; that notice was not printed untrusted.
 			const trustedSettings = readStartupSettings();
 			const trustedVerdict = classifyDefaultConnection(
-				applyRouteOverlay(trustedSettings, options.route),
+				options.route === undefined ? trustedSettings : applyRouteOverlay(trustedSettings, options.route),
 				deps.inspectRuntimeComponent,
 			);
 			if (trustedVerdict.kind === "missing-component") {

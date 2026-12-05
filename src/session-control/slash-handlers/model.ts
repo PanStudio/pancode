@@ -114,7 +114,8 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "preset",
 		rank: 2,
-		acp: false,
+		// ACP clients switch their own session; the notice is the reply they show.
+		acp: {},
 		description: "Switch this session to a preset, or list them",
 		group: "Model and context",
 		kinds: ["preset"],

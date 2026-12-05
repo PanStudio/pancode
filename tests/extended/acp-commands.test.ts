@@ -54,12 +54,12 @@ function refusalReason(call: () => unknown): string {
 	throw new Error("expected a refusal");
 }
 
-test("the catalog projects all eighteen allowlisted commands", async () => {
+test("the catalog projects all nineteen allowlisted commands", async () => {
 	const catalog = acpCommandCatalog();
 	assert.equal(catalog.version, 1);
-	assert.equal(ACP_COMMAND_RULES.length, 18);
-	assert.equal(catalog.commands.length, 18);
-	assert.equal(ACP_COMMANDS_CAPABILITY.count, 18);
+	assert.equal(ACP_COMMAND_RULES.length, 19);
+	assert.equal(catalog.commands.length, 19);
+	assert.equal(ACP_COMMANDS_CAPABILITY.count, 19);
 	assert.deepEqual(
 		catalog.commands.map((command) => command.name),
 		[
@@ -79,6 +79,7 @@ test("the catalog projects all eighteen allowlisted commands", async () => {
 			"tasks",
 			"memory",
 			"remember",
+			"preset",
 			"report",
 			"export",
 		],
@@ -333,7 +334,7 @@ test("the announced capability names the two methods a client calls", async () =
 			version: 1,
 			list: "_pancode/commands/list",
 			invoke: "_pancode/commands/invoke",
-			count: 18,
+			count: 19,
 		},
 	);
 });

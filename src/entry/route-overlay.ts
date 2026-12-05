@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../core/config.js";
-import { applyPresetSideRoutes, presetRoutingPatch } from "../core/session-routing.js";
+import { presetLeaves } from "../core/session-routing.js";
 import type { BootOptions } from "./boot-options.js";
 
 /**
@@ -16,13 +16,9 @@ export function applyRouteOverlay(
 		| Pick<NonNullable<BootOptions["headless"]>, "connection" | "model" | "thinking" | "autonomy" | "preset">
 		| undefined,
 ): PancodeSettings {
-	const next = structuredClone(settings);
-	if (overrides?.preset !== undefined) next.presets.use = overrides.preset;
-	const routed = presetRoutingPatch(next, next.presets.use);
-	Object.assign(next.chat, routed.orchestrator);
-	Object.assign(next.context.memory, routed.background);
-	Object.assign(next.fleet.default, routed.workersDefault);
-	applyPresetSideRoutes(next);
+	const next = presetLeaves(
+		overrides?.preset !== undefined ? { ...settings, presets: { ...settings.presets, use: overrides.preset } } : settings,
+	);
 	if (!overrides) return next;
 	const previousConnection = next.chat.connection;
 	if (overrides.connection !== undefined) {

@@ -12,6 +12,7 @@ import {
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
 import { acpFleetDefaultRefusal } from "../core/runtime-vocabulary.js";
+import { presetLeaves } from "../core/session-routing.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
@@ -198,7 +199,7 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 	const filtered = parsed.connection ? entries.filter((e) => e.connection.id === parsed.connection) : entries;
 
 	if (parsed.json) {
-		const settings = readSettings();
+		const settings = presetLeaves(readSettings());
 		const candidateFor = (status: ConnectionStatus): string | null => {
 			const orchestratorModel = settings.chat?.connection === status.connection.id ? (settings.chat?.model ?? null) : null;
 			return orchestratorModel ?? status.connection.defaultModel ?? null;

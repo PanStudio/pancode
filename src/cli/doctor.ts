@@ -34,6 +34,7 @@ import { hostSandboxStatus, sandboxStatusLine } from "../core/sandbox/status.js"
 import type { SandboxMode } from "../core/sandbox/types.js";
 import { unixSocketHostState } from "../core/sandbox/unix-sockets.js";
 import { physicalSandboxPath } from "../core/sandbox/worker-process.js";
+import { presetLeaves } from "../core/session-routing.js";
 import {
 	type LayeredSettings,
 	layeredConfineList,
@@ -165,10 +166,10 @@ function readUserSettings(): PancodeSettings | null {
  */
 function copilotTierFindings(settings: PancodeSettings | null): DoctorFinding[] {
 	if (settings === null) return [];
+	const chat = presetLeaves(settings).chat;
 	return settings.connections.flatMap((connection) => {
 		if (copilotContextTierOf(connection) !== "long_context") return [];
-		const modelId =
-			settings.chat.connection === connection.id && settings.chat.model ? settings.chat.model : connection.defaultModel;
+		const modelId = chat.connection === connection.id && chat.model ? chat.model : connection.defaultModel;
 		const snapshot = readConnectionModelSnapshot(connection);
 		const label = copilotContextTierLabel(connection, {
 			modelId,
@@ -484,7 +485,8 @@ export function chatReadinessFinding(
 	} catch {
 		return warn("cannot run until settings.yaml loads; the settings.yaml row says why");
 	}
-	const settings = layered.settings;
+	// The route a session here runs on, the active preset's chat slot included.
+	const settings = presetLeaves(layered.settings);
 	const verdict = classifyDefaultConnection(settings, inspectComponent);
 	if (verdict.kind === "no-connection") return warn(UNCONFIGURED);
 	if (verdict.kind === "ineligible-runtime") {

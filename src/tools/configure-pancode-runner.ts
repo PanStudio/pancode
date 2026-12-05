@@ -9,7 +9,7 @@ import { readSettings, settingsValuesEqual, updateSettings } from "../core/confi
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { getAtPath, isRoutingPath, setAtPath } from "../core/session-routing.js";
 import { settingsChangeKind } from "../core/settings-change-kind.js";
-import { applyControlValue, formatControlValue, settingControl } from "../core/settings-controls.js";
+import { applyControlValue, formatControlValue, presetSlotOf, settingControl } from "../core/settings-controls.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { pancodeStateDir } from "../core/xdg.js";
@@ -326,8 +326,15 @@ function applyRollbackSnapshot(
 ): void {
 	// Restore controls before dropping connections so references to removed connections clear first.
 	for (const path of touchedControls) {
+		if (path.split(".").length === 2 && path.startsWith("presets.")) continue;
 		if (entry.absentBefore.includes(path)) setAtPath(current, path, undefined);
 		else if (Object.hasOwn(entry.before, path)) setAtPath(current, path, structuredClone(entry.before[path]));
+	}
+	// A preset the edit created goes once its slots are gone; one that gained other slots since stays.
+	for (const path of entry.absentBefore) {
+		const name = path.split(".").length === 2 && path.startsWith("presets.") ? path.slice("presets.".length) : null;
+		const body = name !== null && Object.hasOwn(current.presets, name) ? current.presets[name] : undefined;
+		if (name !== null && isRecord(body) && Object.keys(body).length === 0) delete current.presets[name];
 	}
 	for (const id of touchedConnectionIds) {
 		const key = `connections.${id}`;
@@ -559,6 +566,9 @@ function captureBeforeSnapshot(
 			if (!settingsValuesEqual(before, after)) {
 				if (before === undefined) absentBefore.push(change.path);
 				else beforeSnapshot[change.path] = structuredClone(before);
+				// A slot edit that created its preset records the preset too, so a rollback can remove it once empty.
+				const preset = presetSlotOf(change.path);
+				if (preset !== null && !Object.hasOwn(saved.presets, preset.name)) absentBefore.push(`presets.${preset.name}`);
 			}
 			continue;
 		}

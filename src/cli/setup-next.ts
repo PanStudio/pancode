@@ -7,6 +7,7 @@
  */
 import { readSettings } from "../core/config.js";
 import { readPancodeVersion } from "../core/package-root.js";
+import { presetLeaves } from "../core/session-routing.js";
 import {
 	formatComponentConnections,
 	missingRuntimeComponents,
@@ -63,7 +64,7 @@ export async function nextStepLines(
 	const lines = [`PanCode ${readPancodeVersion()} is installed.`, `Next:  ${nextCommand}`];
 	let settings: ReturnType<typeof readSettings>;
 	try {
-		settings = readSettings();
+		settings = presetLeaves(readSettings());
 	} catch {
 		lines.push(`${INDENT}Your settings need a repair first. Run: pancode doctor`);
 		return lines;

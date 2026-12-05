@@ -11,7 +11,7 @@ import {
 	WORKER_PERMISSION_MODES,
 } from "./defaults.js";
 import type { PresetBody, PresetSlot } from "./presets.js";
-import { isPresetSlot } from "./presets.js";
+import { isPresetSlot, isReservedPresetName } from "./presets.js";
 import { parseReplyLanguage } from "./reply-language.js";
 import { acpFleetDefaultRefusal } from "./runtime-vocabulary.js";
 import { findBuiltinRuntimeBootMetadata } from "./runtimes/boot-manifest.js";
@@ -353,9 +353,9 @@ function sortByRank<T>(entries: readonly T[], rank: (entry: T) => readonly [numb
 }
 
 /** `presets.<name>.<slot>`: one slot of one preset, the single-slot edit configure_pancode offers. */
-function presetSlotOf(path: string): { name: string; slot: PresetSlot } | null {
+export function presetSlotOf(path: string): { name: string; slot: PresetSlot } | null {
 	const [root, name, slot, ...rest] = path.split(".");
-	return root === "presets" && name && name !== "use" && slot && isPresetSlot(slot) && rest.length === 0
+	return root === "presets" && name && !isReservedPresetName(name) && slot && isPresetSlot(slot) && rest.length === 0
 		? { name, slot }
 		: null;
 }
@@ -446,7 +446,8 @@ export function applyControlValue(
 	const preset = presetSlotOf(path);
 	if (preset !== null) {
 		// The preset may not exist yet; a blank value removes the slot rather than saving null.
-		const body = isRecord(candidate.presets[preset.name]) ? (candidate.presets[preset.name] as PresetBody) : {};
+		const own = Object.hasOwn(candidate.presets, preset.name) ? candidate.presets[preset.name] : undefined;
+		const body = isRecord(own) ? (own as PresetBody) : {};
 		if (typeof value === "string" && value.trim()) body[preset.slot] = value.trim();
 		else delete body[preset.slot];
 		candidate.presets[preset.name] = body;

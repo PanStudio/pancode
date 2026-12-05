@@ -72,9 +72,14 @@ export function parseSlotRoute(text: string): SlotRoute | null {
 	return { connection, model: model || null, thinkingLevel: thinkingLevel ?? null };
 }
 
+/** `use` names the active preset; the rest would resolve through Object.prototype on a plain map. */
+export function isReservedPresetName(name: string): boolean {
+	return name === "use" || name === "__proto__" || name === "constructor" || name === "prototype";
+}
+
 /** Defined preset names, in file order. */
 export function presetNames(settings: Readonly<Pick<PancodeSettings, "presets">>): string[] {
-	return Object.keys(settings.presets).filter((name) => name !== "use" && isRecord(settings.presets[name]));
+	return Object.keys(settings.presets).filter((name) => !isReservedPresetName(name) && isRecord(settings.presets[name]));
 }
 
 function activePreset(settings: Readonly<Pick<PancodeSettings, "presets">>): PresetBody | null {

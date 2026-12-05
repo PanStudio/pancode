@@ -6,6 +6,7 @@ import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { runtimeModelInfo } from "../../core/model-tier.js";
 import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
+import { presetLeaves } from "../../core/session-routing.js";
 import { ensurePiAiRegistered } from "../../engine/ai.js";
 import { registerPancodeApiProviders, setGlobalDefaultMaxOutputTokens } from "../../engine/apis/index.js";
 import { releaseModelsLoadedDuring, releaseScopeFor } from "../../engine/apis/residency.js";
@@ -895,7 +896,7 @@ export function createProvidersBundle(
 
 	/** The only models an inference probe may touch: the chat model on this connection, else its default. */
 	function probeCandidateModelId(connection: ConnectionDescriptor): string | null {
-		const settings = options.getSettings?.() ?? readConfig();
+		const settings = options.getSettings?.() ?? presetLeaves(readConfig());
 		const orchestratorModel = settings.chat.connection === connection.id ? settings.chat.model : null;
 		return orchestratorModel ?? connection.defaultModel ?? null;
 	}

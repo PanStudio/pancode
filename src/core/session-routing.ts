@@ -95,7 +95,7 @@ function slotOrLeaf(
 }
 
 /** The routing a preset gives a session: its chat, memory and workers slots, the saved leaves for any it leaves unset. */
-export function presetRoutingPatch(
+function presetRoutingPatch(
 	saved: Readonly<PancodeSettings>,
 	preset: string | null,
 ): Omit<SessionRoutingState, "scope"> {
@@ -142,10 +142,24 @@ export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: S
 }
 
 /**
+ * Settings with the active preset's routes on the leaves their readers take. The one resolver every reader outside the
+ * session view uses (doctor, setup, auth, onboarding, the headless and boot route checks), so none reads a bare leaf.
+ */
+export function presetLeaves(settings: Readonly<PancodeSettings>): PancodeSettings {
+	const next = structuredClone(settings) as PancodeSettings;
+	const routed = presetRoutingPatch(next, next.presets.use);
+	Object.assign(next.chat, routed.orchestrator);
+	Object.assign(next.context.memory, routed.background);
+	Object.assign(next.fleet.default, routed.workersDefault);
+	applyPresetSideRoutes(next);
+	return next;
+}
+
+/**
  * The active preset's judge, triage and compaction slots onto the leaves their features read, in place. These have no
  * session state of their own: the preset is their only source when it sets them, the saved leaf otherwise.
  */
-export function applyPresetSideRoutes(view: PancodeSettings): void {
+function applyPresetSideRoutes(view: PancodeSettings): void {
 	const judge = presetRoute(view, "judge");
 	if (judge) Object.assign(view.safety.judge, { connection: judge.connection, model: judge.model });
 	const triage = presetRoute(view, "triage");

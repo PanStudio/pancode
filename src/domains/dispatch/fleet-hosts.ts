@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import { readSettings, updateSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
+import { presetLeaves } from "../../core/session-routing.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
@@ -152,7 +153,7 @@ async function fleetPreflightConnections(hostId: string): Promise<FleetPreflight
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
 	const auth = openAuthStorage();
-	const settings = readSettings();
+	const settings = presetLeaves(readSettings());
 	const pinned = new Set<string | null>();
 	if (settings.fleet.defaultHost === hostId) pinned.add(settings.fleet.default.connection);
 	const connections: FleetPreflightConnection[] = [];

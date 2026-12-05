@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import { readSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
+import { presetLeaves } from "../core/session-routing.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { type ConfigureWizardHost, runHostedConnectionWizard } from "./configure-host.js";
 import { classifyDefaultConnection, homeIsReturning } from "./default-connection.js";
@@ -171,7 +172,7 @@ export async function runBrowserConfigure(
 					resolve();
 					return;
 				}
-				const chat = settings.connections.find((entry) => entry.id === settings.chat.connection);
+				const chat = settings.connections.find((entry) => entry.id === presetLeaves(settings).chat.connection);
 				const hasChat = chat && getRuntimeRegistry().get(chat.runtime)?.kind === "http";
 				// The terminal start gives a returning user the route it finds and lands in chat; so does the app. Only
 				// a saved route counts, because a session-only fallback has nowhere to live in the app.

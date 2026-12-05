@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
+import { isReservedPresetName } from "../core/presets.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
@@ -165,6 +166,9 @@ export function validateConnectionPatchFields(
 function isAllowedRollbackKey(path: string, checkPath: (path: string) => boolean): boolean {
 	if (path === "safety.autonomy") return false;
 	if (checkPath(path)) return true;
+	// The marker a slot edit leaves when it created its preset; rollback removes the preset only once it is empty.
+	const [root, name, ...rest] = path.split(".");
+	if (root === "presets" && name !== undefined && !isReservedPresetName(name) && rest.length === 0) return true;
 	if (CONNECTION_PATH.test(path)) return true;
 	if (!path.startsWith("connections.")) return false;
 	const parts = path.split(".");

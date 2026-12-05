@@ -5,6 +5,7 @@ import type { PancodeSettings } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { agentRoute } from "../core/presets.js";
 import { isResponseSchemaRejection, UnsupportedResponseSchemaError } from "../core/response-schema.js";
+import { presetLeaves } from "../core/session-routing.js";
 import { isRecord } from "../core/type-guards.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import type { ConfigContract } from "../domains/config/contract.js";
@@ -88,9 +89,10 @@ interface BootstrapRoute {
  */
 export function resolveBootstrapRoute(settings: Readonly<PancodeSettings>): BootstrapRoute {
 	const slotted = agentRoute(settings, CONTEXT_BOOTSTRAP_AGENT_ID);
+	const routed = presetLeaves(settings);
 	const route = slotted.route
 		? { ...slotted.route, thinkingLevel: slotted.route.thinkingLevel ?? undefined }
-		: [settings.chat, settings.fleet.default].find((candidate) => Boolean(candidate?.connection));
+		: [routed.chat, routed.fleet.default].find((candidate) => Boolean(candidate?.connection));
 	if (!route?.connection) {
 		throw new Error(
 			`bootstrap has no route: the active preset leaves slot ${slotted.slot} unset, chat has no connection and ` +

@@ -22,7 +22,7 @@ import {
 } from "./defaults.js";
 import { MODEL_TIERS } from "./model-tier.js";
 import type { PresetBody, PresetSettings, PresetSlot } from "./presets.js";
-import { PRESET_SLOTS, parseSlotRoute } from "./presets.js";
+import { isReservedPresetName, PRESET_SLOTS, parseSlotRoute } from "./presets.js";
 import { parseEgressAllowEntry, upstreamProxyProblem } from "./sandbox/egress/policy.js";
 import { homeReadRootProblem } from "./sandbox/home-read-roots.js";
 import { EGRESS_MODES, EGRESS_PRESET_NAMES, HOME_READ_MODES, HOME_READ_TOOLCHAINS } from "./sandbox/types.js";
@@ -480,6 +480,10 @@ export function validatePresets(issues: Issues, rawValue: unknown, settings: Pan
 	for (const [rawName, rawBody] of Object.entries(rawValue)) {
 		const name = rawName.trim();
 		if (name === "use") continue;
+		if (isReservedPresetName(name)) {
+			issues.add("presets", `'${name}' is a reserved name and cannot name a preset`);
+			continue;
+		}
 		const path = `presets.${name}`;
 		const body = expectMap(issues, path, rawBody, [...PRESET_SLOTS, "agents"]);
 		if (!name || !body) {
@@ -508,7 +512,7 @@ export function validatePresets(issues: Issues, rawValue: unknown, settings: Pan
 	}
 	const use =
 		rawValue.use === undefined || rawValue.use === null ? null : expectString(issues, "presets.use", rawValue.use);
-	if (use && isRecord(out[use])) out.use = use;
+	if (use && Object.hasOwn(out, use) && isRecord(out[use])) out.use = use;
 	else if (use) issues.add("presets.use", `no preset named '${use}'`);
 	settings.presets = out;
 }

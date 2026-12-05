@@ -8,6 +8,7 @@ import { formatCount } from "../../../core/format-time.js";
 import { PRESET_SLOTS, presetRoute } from "../../../core/presets.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import { acpFleetDefaultRefusal } from "../../../core/runtime-vocabulary.js";
+import { getAtPath } from "../../../core/session-routing.js";
 import type { SettingsScalarRepair } from "../../../core/settings-issues.js";
 import { formatSettingsLayerIssue } from "../../../core/settings-layer-diagnostics.js";
 import {
@@ -69,6 +70,8 @@ interface ConfiguredModelRole {
 	role: string;
 	model: string;
 	path?: string;
+	/** A preset slot's whole route text, which a repair rewrites as a unit. */
+	route?: string;
 }
 
 function configuredModelRoles(settings: PancodeSettings, connection: ConnectionDescriptor): ConfiguredModelRole[] {
@@ -90,8 +93,10 @@ function configuredModelRoles(settings: PancodeSettings, connection: ConnectionD
 	}
 	for (const slot of PRESET_SLOTS) {
 		const route = presetRoute(settings, slot);
-		if (route?.connection === connection.id && route.model)
-			roles.push({ role: `presets.${settings.presets.use}.${slot}`, model: route.model });
+		const path = `presets.${settings.presets.use}.${slot}`;
+		const text = getAtPath(settings, path);
+		if (route?.connection === connection.id && route.model && typeof text === "string")
+			roles.push({ role: path, model: route.model, route: text });
 	}
 	for (const [name, roster] of Object.entries(settings.fleet.rosters)) {
 		for (const [index, member] of roster.members.entries()) {
@@ -587,7 +592,9 @@ export async function runDoctorModelChecks(
 				// A model a project layer chose is the project's to change; --fix writes only the user's settings.
 				if (to && !settingsSourceFor(sources, entry.path ?? entry.role).startsWith("project")) {
 					row.detail += ` Proposed ${entry.role}: '${entry.model}' -> '${to}'; confirmation required.`;
-					proposals.push({ row, repair: { path: entry.path ?? entry.role, from: entry.model, to } });
+					const from = entry.route ?? entry.model;
+					const repaired = entry.route?.replace(`/${entry.model}`, `/${to}`) ?? to;
+					proposals.push({ row, repair: { path: entry.path ?? entry.role, from, to: repaired } });
 				}
 			}
 			row.detail += " Run `pancode doctor --fix`.";
