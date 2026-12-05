@@ -309,7 +309,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		commitRoutingPatch(
 			sessionRouting,
 			patch,
-			() => persistSavedMutation((saved) => mergeRoutingPatchIntoSettings(saved, patch), source),
+			() => persistSavedMutation((saved) => mergeRoutingPatchIntoSettings(saved, patch, sessionRouting.preset), source),
 			bumpSessionState,
 		);
 		persistCurrentThinkingLevel();
@@ -338,7 +338,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			return;
 		}
 		if (scope === "project") {
-			persistProjectMutation((saved) => mergeRoutingPatchIntoSettings(saved, patch), source);
+			persistProjectMutation((saved) => mergeRoutingPatchIntoSettings(saved, patch, sessionRouting.preset), source);
 		}
 		const previous = getCurrentSettings();
 		applyRoutingPatch(sessionRouting, patch);
@@ -403,7 +403,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		}
 		const routingPatch: RoutingPatch | null = Object.keys(orchestrator).length > 0 ? { orchestrator } : null;
 		persistSavedMutation((saved) => {
-			if (routingPatch !== null) mergeRoutingPatchIntoSettings(saved, routingPatch);
+			if (routingPatch !== null) mergeRoutingPatchIntoSettings(saved, routingPatch, sessionRouting.preset);
 			if (patch["safety.autonomy"] !== undefined) saved.safety.autonomy = patch["safety.autonomy"];
 		}, source);
 		if (routingPatch !== null) {
@@ -434,7 +434,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 					for (const path of [...startupOverrides.keys(), ...sessionOverrides.keys()]) {
 						setAtPath(persisted, path, getAtPath(fresh, path));
 					}
-					if (patch) mergeRoutingPatchIntoSettings(persisted, patch);
+					if (patch) mergeRoutingPatchIntoSettings(persisted, patch, sessionRouting.preset);
 					return persisted;
 				}, source),
 			bumpSessionState,

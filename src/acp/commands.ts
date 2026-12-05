@@ -334,7 +334,7 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 			| "getChatModel"
 			| "getChatConnection"
 			| "getDecisionBoard"
-			| "getFleetAgentProfiles"
+			| "getPresets"
 			| "importShareArchive"
 			| "isTurnInFlight"
 			| "standingTurnConstraints"
@@ -745,7 +745,7 @@ function sessionCommandContext(
 		...(host.operatorMemory ? { operatorMemory: host.operatorMemory } : {}),
 		...(host.getChatConnection ? { getChatConnection: host.getChatConnection } : {}),
 		...(host.getChatModel ? { getChatModel: host.getChatModel } : {}),
-		...(host.getFleetAgentProfiles ? { getFleetAgentProfiles: host.getFleetAgentProfiles } : {}),
+		...(host.getPresets ? { getPresets: host.getPresets } : {}),
 		...(host.getAutonomy ? { getAutonomy: host.getAutonomy } : {}),
 		...(host.isTurnInFlight ? { isTurnInFlight: host.isTurnInFlight } : {}),
 		...(host.standingTurnConstraints ? { standingTurnConstraints: host.standingTurnConstraints } : {}),

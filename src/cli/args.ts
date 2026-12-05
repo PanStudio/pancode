@@ -59,7 +59,10 @@ export interface RunCliArgs {
 	readOnly: boolean;
 	sampling?: RunSamplingArgs;
 	agentId?: string;
-	agentProfile?: string;
+	/** `--slot`: the preset slot whose route the `--agent` worker takes. */
+	slot?: string;
+	/** `--preset`: the preset this run routes by. */
+	preset?: string;
 	agentRuntime?: string;
 	toolProfile?: string;
 	required: string[];
@@ -147,7 +150,7 @@ const IMAGE_ATTACHMENT = /\.(?:png|jpe?g|gif|webp)$/i;
 export function dispatchOnlyFlagConflict(parsed: RunCliArgs): string | null {
 	const flags = [
 		parsed.record === true ? "--record" : null,
-		parsed.agentProfile !== undefined ? "--agent-profile" : null,
+		parsed.slot !== undefined ? "--slot" : null,
 		parsed.agentRuntime !== undefined ? "--agent-runtime" : null,
 		parsed.toolProfile !== undefined ? "--tool-profile" : null,
 		parsed.worktree === true ? "--worktree" : null,
@@ -166,7 +169,7 @@ export function dispatchOnlyFlagConflict(parsed: RunCliArgs): string | null {
  *
  * | input                                                          | main  | agent |
  * | -------------------------------------------------------------- | ----- | ----- |
- * | --record, --agent-profile, --agent-runtime, --tool-profile, --require, --worktree, --review | usage | ok |
+ * | --record, --slot, --agent-runtime, --tool-profile, --require, --worktree, --review | usage | ok |
  * | --review with --worktree                                       | usage | usage |
  * | --turn-mode, --allow-tools, --deny-tools, --delegate-tools, --no-delegate | ok | usage |
  * | --resume, --continue, --fork, --name                           | ok    | usage |
@@ -465,9 +468,14 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 			if (value !== null) parsed.agentId = value;
 			continue;
 		}
-		if (arg === "--agent-profile") {
+		if (arg === "--slot") {
 			const value = need(arg);
-			if (value !== null) parsed.agentProfile = value;
+			if (value !== null) parsed.slot = value;
+			continue;
+		}
+		if (arg === "--preset") {
+			const value = need(arg);
+			if (value !== null) parsed.preset = value;
 			continue;
 		}
 		if (arg === "--agent-runtime") {

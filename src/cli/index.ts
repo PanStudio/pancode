@@ -115,7 +115,7 @@ Project and hub:
 Interactive options:
   --resume, -r [id]  --continue, -c  --fork  --session-file <path>
   --autonomy default|yolo  --allow-tools|--deny-tools|--delegate-tools <names>  --max-context-tokens <N>
-  --connection <id>  --model <ref>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
+  --connection <id>  --model <ref>  --preset <name>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
   --no-context-files, -nc
 
 Run 'pancode <command> --help' for one command, 'pancode --help --all' for every command path.
@@ -375,13 +375,22 @@ async function main(argv: string[]): Promise<number> {
 		const flags = [
 			...(route.connection === undefined ? [] : [`--connection ${route.connection}`]),
 			...(route.model === undefined ? [] : [`--model ${route.model}`]),
+			...(route.preset === undefined ? [] : [`--preset ${route.preset}`]),
 		].join(" ");
 		printError(
 			subcommand === "run"
 				? `${flags} before a subcommand applies to the interactive session only; pass it after it: pancode run ${flags} "<task>"`
-				: `--connection and --model before a subcommand apply to the interactive session only; pancode ${subcommand} does not honor them.`,
+				: `--connection, --model and --preset before a subcommand apply to the interactive session only; pancode ${subcommand} does not honor them.`,
 		);
 		return 2;
+	}
+	if (route?.preset !== undefined) {
+		const { unknownPresetError } = await import("./run.js");
+		const presetError = unknownPresetError(route.preset);
+		if (presetError !== null) {
+			printError(presetError);
+			return 2;
+		}
 	}
 	if (route?.connection !== undefined) {
 		const { explicitConnectionMissing } = await import("./run.js");

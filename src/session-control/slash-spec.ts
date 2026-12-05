@@ -12,7 +12,7 @@ export interface CommandFlagSpec {
 	repeatable?: boolean;
 	/** Closed set of legal values; parse failure produces the usage result. */
 	values?: ReadonlyArray<string>;
-	/** Usage placeholder, e.g. "profile" renders as `[--agent-profile <profile>]`. */
+	/** Usage placeholder, e.g. "slot" renders as `[--slot <slot>]`. */
 	valueName?: string;
 	/** Runtime completion source attached by name; providers are wired separately. */
 	completionSlot?: CompletionSlotName;
@@ -35,7 +35,7 @@ export interface CommandPositionalSpec {
  */
 export const COMPLETION_SLOT_NAMES = [
 	"agents",
-	"agent-profiles",
+	"presets",
 	"connections",
 	"models",
 	"external-agents",

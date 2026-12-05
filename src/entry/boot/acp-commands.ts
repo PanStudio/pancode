@@ -165,7 +165,7 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 		reportHost: lazyReportTextHost(reportSession),
 		getChatConnection: () => getCurrentSettings().chat.connection,
 		getChatModel: () => getCurrentSettings().chat.model,
-		getFleetAgentProfiles: () => getCurrentSettings().fleet.agentProfiles,
+		getPresets: () => getCurrentSettings().presets,
 		getAutonomy: resolveEffectiveAutonomy,
 		...(session
 			? {

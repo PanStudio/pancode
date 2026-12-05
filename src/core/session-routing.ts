@@ -20,6 +20,8 @@
 
 import type { PancodeSettings } from "./config.js";
 import { keepConnectionOrigins } from "./project-connection-urls.js";
+import { type PresetBody, type PresetSlot, parseSlotRoute, presetRoute } from "./presets.js";
+import { isRecord } from "./type-guards.js";
 
 type SessionThinkingLevel = PancodeSettings["chat"]["thinkingLevel"];
 
@@ -30,6 +32,8 @@ interface SessionRoutingConnection {
 }
 
 export interface SessionRoutingState {
+	/** The session's active preset: `--preset`, `/preset`, or the saved `presets.use`. */
+	preset: string | null;
 	orchestrator: SessionRoutingConnection;
 	background: Pick<SessionRoutingConnection, "connection" | "model">;
 	workersDefault: SessionRoutingConnection;
@@ -57,6 +61,7 @@ export function resolveMemoryRoute(settings: Readonly<PancodeSettings>): Effecti
  * never clobbers a default model another session saved a minute earlier.
  */
 export interface RoutingPatch {
+	preset?: string | null;
 	orchestrator?: Partial<SessionRoutingConnection>;
 	background?: Partial<Pick<SessionRoutingConnection, "connection" | "model">>;
 	workersDefault?: Partial<SessionRoutingConnection>;
@@ -75,8 +80,37 @@ function connectionFrom(source: {
 	};
 }
 
+/** A slot's route from the named preset, or the saved leaf when the preset leaves the slot unset. */
+function slotOrLeaf(
+	saved: Readonly<PancodeSettings>,
+	preset: string | null,
+	slot: PresetSlot,
+	leaf: { connection: string | null; model: string | null; thinkingLevel: SessionThinkingLevel },
+): SessionRoutingConnection {
+	const route = presetRoute({ presets: { ...saved.presets, use: preset } }, slot);
+	if (route === null) return connectionFrom(leaf);
+	const model = route.model ?? saved.connections.find((entry) => entry.id === route.connection)?.defaultModel ?? null;
+	return { connection: route.connection, model, thinkingLevel: route.thinkingLevel ?? leaf.thinkingLevel ?? "off" };
+}
+
+/** The routing a preset gives a session: its chat, memory and workers slots, the saved leaves for any it leaves unset. */
+export function presetRoutingPatch(
+	saved: Readonly<PancodeSettings>,
+	preset: string | null,
+): Omit<SessionRoutingState, "scope"> {
+	const memory = slotOrLeaf(saved, preset, "memory", { ...saved.context.memory, thinkingLevel: "off" });
+	return {
+		preset,
+		orchestrator: slotOrLeaf(saved, preset, "chat", saved.chat),
+		background: { connection: memory.connection, model: memory.model },
+		workersDefault: slotOrLeaf(saved, preset, "workers", saved.fleet.default),
+	};
+}
+
+/** Seed from settings whose leaves already carry the preset's routes (`applyRouteOverlay`). */
 export function seedSessionRouting(saved: Readonly<PancodeSettings>): SessionRoutingState {
 	return {
+		preset: saved.presets.use,
 		orchestrator: connectionFrom(saved.chat),
 		background: { connection: saved.context.memory.connection, model: saved.context.memory.model },
 		workersDefault: connectionFrom(saved.fleet.default),
@@ -101,10 +135,12 @@ export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: S
 	view.fleet.default.model = routing.workersDefault.model;
 	view.fleet.default.thinkingLevel = routing.workersDefault.thinkingLevel;
 	view.chat.modelPicker.cycleSet = [...routing.scope];
+	view.presets.use = routing.preset;
 	return view;
 }
 
 export function applyRoutingPatch(routing: SessionRoutingState, patch: RoutingPatch): void {
+	if (patch.preset !== undefined) routing.preset = patch.preset;
 	if (patch.orchestrator) Object.assign(routing.orchestrator, patch.orchestrator);
 	if (patch.background) Object.assign(routing.background, patch.background);
 	if (patch.workersDefault) Object.assign(routing.workersDefault, patch.workersDefault);
@@ -247,6 +283,7 @@ export function isRoutingPath(path: string): boolean {
 }
 
 const ROUTING_PATHS = new Set<string>([
+	"presets.use",
 	"chat.connection",
 	"chat.model",
 	"chat.thinkingLevel",
@@ -301,11 +338,45 @@ export function applyOverrides(base: Readonly<PancodeSettings>, overrides: Sessi
 	return view;
 }
 
-/** Write-through of a routing patch onto a (cloned) saved-settings blob. */
-export function mergeRoutingPatchIntoSettings(settings: PancodeSettings, patch: RoutingPatch): void {
-	if (patch.orchestrator) Object.assign(settings.chat, patch.orchestrator);
-	if (patch.background) Object.assign(settings.context.memory, patch.background);
-	if (patch.workersDefault) Object.assign(settings.fleet.default, patch.workersDefault);
+/**
+ * Write a route change onto the named preset's slot when the preset sets that slot, so the template stays the one
+ * place its routes live; onto the saved leaf otherwise.
+ */
+function writeRoute(
+	settings: PancodeSettings,
+	preset: string | null,
+	slot: PresetSlot,
+	patch: Partial<SessionRoutingConnection>,
+	leaf: object,
+): void {
+	const body = preset === null ? undefined : settings.presets[preset];
+	const text = isRecord(body) ? (body as PresetBody)[slot] : undefined;
+	const route = text === undefined ? null : parseSlotRoute(text);
+	if (route === null) {
+		Object.assign(leaf, patch);
+		return;
+	}
+	const connection = patch.connection === undefined ? route.connection : patch.connection;
+	const model = patch.model === undefined ? route.model : patch.model;
+	const thinking = patch.thinkingLevel ?? route.thinkingLevel;
+	if (connection === null) delete (body as PresetBody)[slot];
+	else (body as PresetBody)[slot] = `${connection}${model ? `/${model}` : ""}${thinking ? `:${thinking}` : ""}`;
+}
+
+/** Write-through of a routing patch onto a (cloned) saved-settings blob; `preset` is the session's active preset. */
+export function mergeRoutingPatchIntoSettings(
+	settings: PancodeSettings,
+	patch: RoutingPatch,
+	preset: string | null = settings.presets.use,
+): void {
+	// Choosing a preset saves the choice; its routes already live in the preset.
+	if (patch.preset !== undefined) {
+		settings.presets.use = patch.preset;
+		return;
+	}
+	if (patch.orchestrator) writeRoute(settings, preset, "chat", patch.orchestrator, settings.chat);
+	if (patch.background) writeRoute(settings, preset, "memory", patch.background, settings.context.memory);
+	if (patch.workersDefault) writeRoute(settings, preset, "workers", patch.workersDefault, settings.fleet.default);
 	if (patch.scope) settings.chat.modelPicker.cycleSet = [...patch.scope];
 }
 
@@ -323,6 +394,8 @@ export function mergeRoutingPatchIntoSettings(settings: PancodeSettings, patch: 
  */
 export function routingPatchForId(path: string, settings: Readonly<PancodeSettings>): RoutingPatch | null {
 	switch (path) {
+		case "presets.use":
+			return presetRoutingPatch(settings, settings.presets.use);
 		case "chat.connection":
 			return { orchestrator: { connection: settings.chat.connection, model: settings.chat.model } };
 		case "chat.model":
@@ -368,6 +441,7 @@ function scopeEquals(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolea
  * session's routing as new defaults.
  */
 export function diffRouting(prev: Readonly<PancodeSettings>, next: Readonly<PancodeSettings>): RoutingPatch | null {
+	if (prev.presets.use !== next.presets.use) return presetRoutingPatch(next, next.presets.use);
 	const patch: RoutingPatch = {};
 	const orchestrator = diffConnection(prev.chat, next.chat);
 	if (orchestrator) patch.orchestrator = orchestrator;
@@ -390,6 +464,7 @@ export function diffRouting(prev: Readonly<PancodeSettings>, next: Readonly<Panc
  * saved routing defaults with this session's live routing.
  */
 export function restoreRoutingFields(target: PancodeSettings, source: Readonly<PancodeSettings>): void {
+	target.presets.use = source.presets.use;
 	target.chat.connection = source.chat.connection;
 	target.chat.model = source.chat.model;
 	target.chat.thinkingLevel = source.chat.thinkingLevel;
@@ -406,6 +481,7 @@ const ROUTING_FIELD_LABELS: ReadonlyArray<{
 	label: string;
 	read: (settings: Readonly<PancodeSettings>) => unknown;
 }> = [
+	{ field: "presets.use", label: "preset", read: (s) => s.presets.use },
 	{ field: "chat.connection", label: "chat connection", read: (s) => s.chat.connection ?? null },
 	{ field: "chat.model", label: "chat model", read: (s) => s.chat.model ?? null },
 	{ field: "chat.thinkingLevel", label: "chat thinking", read: (s) => s.chat.thinkingLevel ?? "off" },

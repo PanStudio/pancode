@@ -5,6 +5,7 @@
 
 import { existsSync } from "node:fs";
 import { peekHarnessProfile } from "../../core/harness-profile.js";
+import { presetNames } from "../../core/presets.js";
 import { listPlaybooks } from "../../domains/agents/playbook.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
 import { PANES_PRESETS } from "../../domains/panes/operations.js";
@@ -205,7 +206,13 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				return items;
 			},
 			rosters: async () => settingKeys(deps.getSettings?.().fleet.rosters, "roster"),
-			"agent-profiles": async () => settingKeys(deps.getSettings?.().fleet.profiles, "worker profile"),
+			presets: async () =>
+				presetNames({ presets: deps.getSettings?.().presets ?? { use: null } }).map((name) => ({
+					id: name,
+					value: name,
+					label: name,
+					description: "preset",
+				})),
 			"external-agents": async () =>
 				(deps.getSettings?.().integrations.externalAgents.entries ?? []).map((entry) => ({
 					id: entry.id,

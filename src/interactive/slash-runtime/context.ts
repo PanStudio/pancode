@@ -238,7 +238,17 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		providers: deps.providers,
 		getChatConnection: () => deps.getSettings?.().chat.connection,
 		getChatModel: () => deps.getSettings?.().chat.model,
-		getFleetAgentProfiles: () => deps.getSettings?.().fleet.agentProfiles ?? {},
+		getPresets: () => deps.getSettings?.().presets ?? { use: null },
+		applyPreset: (name) => {
+			const settings = deps.getSettings?.();
+			if (!settings || !deps.commitSetting) return false;
+			const next = structuredClone(settings) as PancodeSettings;
+			next.presets.use = name;
+			// Session scope like /model: saving the choice stays the Settings overlay's act.
+			deps.commitSetting("presets.use", next, "session", "slash-command");
+			deps.requestRender();
+			return true;
+		},
 		getAutonomy: () => deps.getSettings?.().safety.autonomy ?? "default",
 		applyModelRef: (ref) => {
 			// Session scope only: a mid-conversation swap that rewrote settings.yaml

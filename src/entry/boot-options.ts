@@ -68,8 +68,8 @@ export interface BootOptions {
 	 * boot, so the orchestrator receives the full id; `latest` with nothing to continue starts a fresh session.
 	 */
 	resume?: StartupResume;
-	/** Global `--connection`/`--model`: the interactive session's chat route, resolved like `run`'s; settings.yaml is untouched. */
-	route?: { connection?: string; model?: string };
+	/** Global `--connection`/`--model`/`--preset`: the interactive session's routes, resolved like `run`'s; settings.yaml is untouched. */
+	route?: { connection?: string; model?: string; preset?: string };
 	headless?: {
 		/** `run --systemone`: the one setting for this run, an engine name or `off`. */
 		systemOne?: string;
@@ -82,6 +82,8 @@ export interface BootOptions {
 		routeNotice?: string;
 		connection?: string;
 		model?: string;
+		/** `run --preset`: the preset this run routes by. */
+		preset?: string;
 		thinking?: ThinkingLevel;
 		autonomy?: AutonomyLevel;
 		sampling?: HeadlessSamplingOverrides;

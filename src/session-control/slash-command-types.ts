@@ -3,6 +3,7 @@
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
 import type { ExtensionOutputV2 } from "@pancode/sdk/extension";
 import type { PanePeerId } from "../core/pane-peers.js";
+import type { PresetSettings } from "../core/presets.js";
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -197,6 +198,7 @@ type SlashCommandVariant =
 	| { kind: "thinking-picker" }
 	| { kind: "model" }
 	| { kind: "model-set"; pattern: string }
+	| { kind: "preset"; name?: string }
 	| { kind: "settings"; area?: SettingsAreaId }
 	/** `target` is an id, unique id prefix, or exact name; absent opens the picker. */
 	| { kind: "resume"; target?: string }
@@ -286,7 +288,7 @@ export interface ContextClearCommandOptions {
 
 export interface RunCommandOptions {
 	readOnly?: boolean;
-	workerProfile?: string;
+	slot?: string;
 	workerRuntime?: string;
 	connection?: string;
 	/** Place this run in a PanCode-created task worktree and retain it for review. */
@@ -628,8 +630,10 @@ interface SessionCommandContext {
 	getChatConnection?: () => string | null | undefined;
 	/** The live chat model, including a session-scoped `/model` switch. */
 	getChatModel?: () => string | null | undefined;
-	/** `fleet.agentProfiles`: recipes the operator bound to a worker profile. */
-	getFleetAgentProfiles?: () => Readonly<Record<string, string>>;
+	/** The effective presets, `use` naming the session's active one. */
+	getPresets?: () => Readonly<PresetSettings>;
+	/** Switch this session to a preset; false when the host cannot. */
+	applyPreset?: (name: string) => boolean;
 	/** The session's effective autonomy level. */
 	getAutonomy?: () => AutonomyLevel;
 	/**

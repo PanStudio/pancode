@@ -3,6 +3,7 @@
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
 import { existsSync } from "node:fs";
 import { THINKING_LEVELS, type ThinkingLevel } from "../../core/defaults.js";
+import { agentRoute } from "../../core/presets.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { parseCouncilReport, parseOracleResult } from "../../domains/agents/index.js";
 import { AdmissionCanceledError } from "../../domains/dispatch/admission-error.js";
@@ -232,10 +233,10 @@ export async function handleRun(
 				: `External CLI ${selectedRuntime} will run in the current checkout; edits may appear immediately. The peer's own tools may access paths outside this checkout.`,
 		);
 	}
-	if (options.connection && options.workerProfile) {
+	if (options.connection && options.slot) {
 		deps.notice(
 			"warn",
-			`--connection ${options.connection} takes precedence; --agent-profile ${options.workerProfile} will be ignored`,
+			`--connection ${options.connection} takes precedence; --slot ${options.slot} will be ignored`,
 		);
 	}
 	if (options.connection && options.workerRuntime) {
@@ -252,7 +253,7 @@ export async function handleRun(
 			executionRole: requestRunRole({ agentId, ...(options.readOnly ? { readOnly: true } : {}) }, deps.getAgentRoleFacts),
 			requestOrigin: "user",
 			...(decisionRefs.length > 0 ? { decisionRefs } : {}),
-			...(options.workerProfile ? { workerProfile: options.workerProfile } : {}),
+			...(options.slot ? { slot: options.slot } : {}),
 			...(options.workerRuntime ? { workerRuntime: options.workerRuntime } : {}),
 			...(options.connection ? { connection: options.connection } : {}),
 			...(options.worktree ? { worktree: true as const, apply: "preserve" as const } : {}),
@@ -283,7 +284,7 @@ export function externalRunAgent(agentId: string, ctx: SlashCommandContext): str
 /** `/run` flags an external agent cannot honour; refusing them beats dropping them silently. */
 export function externalIgnoredFlags(options: RunCommandOptions): string[] {
 	const used: Array<[boolean, string]> = [
-		[options.workerProfile !== undefined, "--agent-profile"],
+		[options.slot !== undefined, "--slot"],
 		[options.workerRuntime !== undefined, "--runtime"],
 		[options.connection !== undefined, "--connection"],
 		[options.model !== undefined, "--model"],
@@ -466,14 +467,15 @@ function oracleMainModel(ctx: SlashCommandContext): { connection: string | null;
 /**
  * A second opinion from the main model's own family mostly repeats it, so
  * `/oracle` pins a reachable model of another family when one is configured.
- * An operator who bound the oracle to a worker profile keeps that binding; the
+ * An operator whose active preset routes the oracle's slot keeps that route; the
  * answer then says whether it was independent.
  */
 function oracleCrossLineageRoute(
 	ctx: SlashCommandContext,
 	main: { connection: string | null; model: string | null },
 ): { connection: string; model: string } | null {
-	if (ctx.getFleetAgentProfiles?.()[ORACLE_AGENT_ID] !== undefined) return null;
+	const presets = ctx.getPresets?.();
+	if (presets && agentRoute({ presets }, ORACLE_AGENT_ID).route !== null) return null;
 	let statuses: ReturnType<ProvidersContract["list"]>;
 	try {
 		statuses = ctx.providers.list();
