@@ -974,11 +974,9 @@ describe("private host after the PanCode pane's shell exits", () => {
 });
 
 describe("managed herdr config", () => {
-	it("uses ctrl+b, or the nested prefix inside another herdr, and unbinds herdr's own screens", () => {
-		const plain = renderWorkspaceConfig({ shell, nested: false, outputStyle: "standard" });
+	it("uses ctrl+b and unbinds herdr's own screens", () => {
+		const plain = renderWorkspaceConfig({ shell, outputStyle: "standard" });
 		match(plain, /^prefix = "ctrl\+b"$/mu);
-		const nested = renderWorkspaceConfig({ shell, nested: true, outputStyle: "standard" });
-		match(nested, /^prefix = \["ctrl\+shift\+b", "ctrl\+\]"\]$/mu);
 		for (const key of ["help", "settings", "new_workspace", "workspace_picker", "goto", "reload_config"]) {
 			match(plain, new RegExp(`^${key} = ""$`, "mu"));
 		}
@@ -990,23 +988,23 @@ describe("managed herdr config", () => {
 	});
 
 	it("follows the output style with its pane chrome", () => {
-		const compact = renderWorkspaceConfig({ shell, nested: false, outputStyle: "compact" });
+		const compact = renderWorkspaceConfig({ shell, outputStyle: "compact" });
 		match(compact, /^pane_gaps = false$/mu);
 		match(compact, /^pane_scrollbars = false$/mu);
-		const detailed = renderWorkspaceConfig({ shell, nested: false, outputStyle: "detailed" });
+		const detailed = renderWorkspaceConfig({ shell, outputStyle: "detailed" });
 		match(detailed, /^pane_borders = "always"$/mu);
 		match(detailed, /^pane_outer_borders = true$/mu);
 	});
 
-	it("re-renders for a new style keeping the launch's nesting, and refuses to guess without it", (t) => {
+	it("re-renders for a new style when launch inputs exist, and refuses without them", (t) => {
 		const scratch = scratchDir(t, "pancode-host-config-");
 		const configPath = join(scratch, "herdr", "config.toml");
 		equal(rerenderWorkspaceConfig(configPath, shell, "detailed"), false);
-		writeWorkspaceConfig(configPath, { shell, nested: true, outputStyle: "compact" });
+		writeWorkspaceConfig(configPath, { shell, outputStyle: "compact" });
 		equal(rerenderWorkspaceConfig(configPath, shell, "detailed"), true);
 		const text = readFileSync(configPath, "utf8");
 		match(text, /^pane_borders = "always"$/mu);
-		match(text, /^prefix = \["ctrl\+shift\+b"/mu);
+		match(text, /^prefix = "ctrl\+b"$/mu);
 	});
 });
 

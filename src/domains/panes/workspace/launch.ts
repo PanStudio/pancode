@@ -194,7 +194,6 @@ function resolveHost(
 	const layout = platform.hostLayout({ session: identity.session, env });
 	writeWorkspaceConfig(layout.configPath, {
 		shell: layout.shell,
-		nested: false,
 		outputStyle: options.outputStyle,
 	});
 	return {
