@@ -4,8 +4,9 @@
 
 ### Presets
 
-- A preset maps role slots to routes. Each named preset under `presets` sets any of the slots `chat`, `architect`, `critical`, `workers`, `harness`, `memory`, `compaction`, `judge`, `triage` and `vision` to a `connection/model[:thinking]` route, and `presets.use` names the active preset.
+- A preset maps role slots to routes. Each named preset under `presets` sets any of the slots `chat`, `architect`, `critical`, `workers`, `harness`, `memory`, `compaction`, `judge`, `triage` and `vision` to a `connection[/model][:thinking]` route, and `presets.use` names the active preset.
 - A slot the active preset leaves unset uses its own setting: `chat.*` for chat and `fleet.default` for workers. Memory, compaction, judge and triage use `context.memory`, `context.compaction.model`, `safety.judge` and `chat.steering.triage`, and take the chat route when that setting is empty too. An unset `architect`, `critical` or `harness` slot takes the workers route.
+- The vision tool needs a route in the active preset's `vision` slot.
 - Each built-in agent dispatches on a slot: `oracle` and `debugger` on `critical`, `architect` on `architect`, `scout`, `provenance`, `researcher`, `world-knowledge`, `context-bootstrap` and `wiki-repair` on `harness`, and every other agent on `workers`. A preset's `agents` map pins an agent to another slot.
 - `/preset` lists the presets and marks the active one, and `/preset <name>` switches the running session to it. The `presets.use` row in Settings saves the choice.
 - `/preset` works over ACP, where it switches the client's session and leaves `settings.yaml` as saved.
@@ -15,6 +16,7 @@
 - Onboarding writes one preset named for the primary connection and makes it active.
 - Removing a connection also clears every preset slot that names it.
 - A `dispatch` that names a `slot` the active preset leaves unset is refused instead of falling back to another route.
+- The Switch models with presets tutorial shows how to set up API, subscription, local and hybrid presets.
 
 ### Removed and renamed
 
@@ -41,6 +43,9 @@
 - A failed host row in `pancode doctor` points at `pancode fleet hosts test <id> --record` or `pancode fleet hosts setup <id>`.
 - A host checkout at another commit names both commits and states that the host must be at the local commit with a clean tree, instead of suggesting `git pull`.
 - The `safety.scratchRoots` warning in `pancode doctor` tells a workspace that cannot be resolved apart from a root that contains the workspace, and names the fix for each.
+- Settings lets you clear the standing worker host preference, `fleet.defaultHost`.
+- The standing worker host setting says workers run here without a preference unless you choose another host when asked.
+- The host removal card says to clear the standing preference if it names that host.
 
 ### Onboarding
 
@@ -57,6 +62,7 @@
 - Idle Copilot conversations stay open across branch navigation in the same session instead of being reseeded.
 - A leaf fork of a settled parent clones the parent's Copilot session and resumes its cached history instead of reseeding.
 - A Copilot runtime that exits mid-answer is reported as a dropped stream with advice to resend, not as a provider error.
+- Copilot tool calls show their names when the name arrives after the call started.
 - Compaction summaries keep the facts a deliverable needs from tool results, recalled reads and earlier summaries, and a recalled code read survives a fold as its signatures.
 - Automatic compaction arms its next summary from the committed checkpoint, so a running session and a resumed one decide alike.
 - The local date reaches the model as a per-turn clock note instead of in the system prompt, so the prompt is not recompiled at midnight.
@@ -92,6 +98,7 @@
 - Single-quoted `$(...)`, `#` and `<<` no longer trip the raw-text floor rule, and a closed data heredoc read by an inert reader stays data.
 - The `bash` result states the confinement the command ran under: sandboxed with its backend, unconfined, or on the host.
 - Footer safety notices name the blocking rule.
+- Settings refuses a project edit that would widen a limit in your user settings before saving or trusting the file.
 - On key- and token-shaped assignments, an empty value or a whole-value sentinel such as `None`, `True`, `False` or `NULL` stays readable instead of masked.
 
 ### Security
@@ -107,6 +114,15 @@
 - After a bundle install, PanCode names each missing SDK component, the connections that need it, and the command to run when online. `--include-claude-sdk` (`-IncludeClaudeSdk`) is refused with a bundle before anything changes.
 - Release archives carry a `pancode` launcher at their root (`pancode.cmd` on Windows), so an unpacked archive runs without the installer.
 - An ACP `turn_failed` for a turn that failed before the model call carries the failure's `stage` and `errorClass` in its error data.
+- Eligible installer-managed copies install updates silently in the background from the terminal or desktop app without interrupting the current session. The next launch uses the new version.
+- A version pin stops automatic update checks.
+- An unpinned installer-managed copy with background updates off still points you to `/upgrade` to review and install an update.
+- `pancode upgrade --rollback` leaves background updates on if they were on and skips the replaced version.
+- A version pin follows the restored version on rollback.
+- `pancode upgrade --rollback --dry-run` says what will happen to the pin or to background updates without changing the install.
+- On the first interactive launch after an upgrade, PanCode removes unknown keys from your `settings.yaml` if that leaves it valid, and saves an exact copy as `settings.yaml.<previous-version>.bak` or a numbered variant.
+- The first interactive launch after an upgrade can restore an SDK component needed by the saved route, except for bundle installs or when `PANCODE_AUTO_UPDATE=0`.
+- The upgrade notice names both versions and points to the matching section of `CHANGELOG.md`. If PanCode repaired your settings, it names the removed keys and the backup file.
 
 ### Terminal and desktop app
 
@@ -134,6 +150,17 @@
 - The fleet approval card states a shared task once, and a council member's gist drops raw heading and bold marks.
 - The loop band says +1 loop for one more loop and starts on the footer's margin, and a scheduled loop row keeps `/loop status` whole.
 - In ASCII mode, facts join with the one separator glyph.
+- `/settings` opens on Everyday settings with your pins, recent changes and suggested settings.
+- Settings sections put common choices first. More options opens the rest, and search still finds settings that have a row.
+- Settings offers recommended values where available and still lets you type a custom value or model ID.
+- The Settings review card distinguishes trying a change for this session, saving it for this project and saving it as your default.
+- Activity moves out of the footer to a row above the composer, with a pulsing PanCode mark while work is running.
+- YOLO appears on the upper rail instead of tinting the composer, and stays visible on the question card's key rail.
+- A narrow approval dock shortens its title before dropping the waiting cue.
+- The details deck keeps the YOLO sandbox disclosure visible on narrow terminals.
+- Long streamed replies and tool calls render more smoothly.
+- Scrolling and resizing redraw less of the transcript, including when a panel is open.
+- Background session journal flushes no longer block terminal drawing.
 
 ## 0.9.7 - 2026-12-03
 
