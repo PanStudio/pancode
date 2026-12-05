@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -15,8 +16,10 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { after, before, mock, type TestContext, test } from "node:test";
+import type { TestContext } from "node:test";
+import { after, before, describe, it, mock, test } from "node:test";
 import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type { ModelInfo } from "@github/copilot-sdk";
 import { AcpRequestError } from "../../src/acp/errors.js";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
 import type { AcpJsonRpcPeerTransport } from "../../src/acp/transport.js";
@@ -25,12 +28,16 @@ import { resolveSupportedWireModels, validateResolvedModel } from "../../src/cli
 import { isCopilotRefusal } from "../../src/core/copilot-refusal.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { createHostPolicyMessage } from "../../src/core/host-policy-message.js";
-import { type MemorySurfaceId, SURFACE_IDS } from "../../src/core/side-surfaces.js";
+import { SETTINGS_FIELD_NAMES } from "../../src/core/settings-fields.js";
+import { validateSettings } from "../../src/core/settings-validate.js";
+import type { MemorySurfaceId } from "../../src/core/side-surfaces.js";
+import { SURFACE_IDS } from "../../src/core/side-surfaces.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import type { CallSettled, CallStarted } from "../../src/core/telemetry/schemas.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../../src/core/xdg.js";
 import { createCapacityAdmissionController } from "../../src/domains/dispatch/admission.js";
-import { classifyFailure } from "../../src/domains/dispatch/failure-classification.js";
+import { classifyFailure, decideRetry } from "../../src/domains/dispatch/failure-classification.js";
+import type { RunTerminationEvidence } from "../../src/domains/dispatch/outcome.js";
 import { prepareWorkerModelListing } from "../../src/domains/dispatch/worker-model-metadata.js";
 import type { WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { createBackgroundMemoryModelClient } from "../../src/domains/memory/background-route.js";
@@ -45,13 +52,17 @@ import { copilotAuthState, detectCopilotLogin, prepareCopilotSdk } from "../../s
 import { endpointCapacityFor, registerForegroundStream } from "../../src/domains/providers/endpoint-capacity.js";
 import { toContextOverflowError } from "../../src/domains/providers/errors.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
+import { copilotContextTierLabel, copilotContextTierOf } from "../../src/domains/providers/index.js";
 import { resolveModelRuntimeCapabilitiesForModel } from "../../src/domains/providers/model-runtime-capabilities.js";
 import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
-import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
+import copilotSdkRuntime, {
+	copilotTierCapabilities,
+} from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import type { ProbeContext } from "../../src/domains/providers/types/runtime-descriptor.js";
 import { quotaDenial } from "../../src/domains/quota/pool-reading.js";
-import { copilotStreamReading, type QuotaReading } from "../../src/domains/quota/reading.js";
+import type { QuotaReading } from "../../src/domains/quota/reading.js";
+import { copilotStreamReading } from "../../src/domains/quota/reading.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
@@ -72,6 +83,7 @@ import {
 import { engineMainStreamSimple, engineStreamSimple } from "../../src/engine/api-registry.js";
 import { registerPancodeApiProviders } from "../../src/engine/apis/index.js";
 import { normalizeContext } from "../../src/engine/context.js";
+import { copilotModelRow } from "../../src/engine/copilot/client.js";
 import {
 	cloneCopilotSessionEventsForKeepalive,
 	copilotSessionFsConfig,
@@ -85,14 +97,16 @@ import {
 import { sweepPersistedConversations } from "../../src/engine/copilot/stream/pool.js";
 import { disposeCopilotConversations, settleCopilotTerminalTurn } from "../../src/engine/copilot/stream.js";
 import { getEngineEnvApiKey } from "../../src/engine/env-api-keys.js";
-import { type MainRequestRecord, prepareInPrefixSummary } from "../../src/engine/in-prefix-summary.js";
+import type { MainRequestRecord } from "../../src/engine/in-prefix-summary.js";
+import { prepareInPrefixSummary } from "../../src/engine/in-prefix-summary.js";
 import { MUTATION_HOLD_MESSAGE } from "../../src/engine/mutation-hold.js";
 import { getEngineOAuthProvider } from "../../src/engine/oauth.js";
 import { createSession, sessionPaths } from "../../src/engine/session.js";
 import { startWorkerRun } from "../../src/engine/worker-runtime.js";
 import { createSideRequestAdmission } from "../../src/entry/side-request-admission.js";
 import type { MemoryRouteText } from "../../src/lib/secrets/memory-route.js";
-import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
+import type { CreateChatLoopDeps } from "../../src/session-control/chat-loop.js";
+import { createChatLoop } from "../../src/session-control/chat-loop.js";
 import { assessToolCallFlood } from "../../src/session-control/repetition-detector.js";
 import { runOutOfTurnRound } from "../../src/session-control/side-question.js";
 import { shapeToolResult } from "../../src/tools/result-shaping.js";
@@ -100,7 +114,8 @@ import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 /**
  * A stand-in for @github/copilot-sdk, installed where PanCode installs the real component. It records every
@@ -3761,4 +3776,141 @@ test("stream quota observations are journaled as they arrive, after idle too, ea
 		stop();
 		disposeCopilotConversations("quota-session");
 	}
+});
+
+describe("copilot context tier", () => {
+	// A listing row shaped like the runtime's: limits describe the long-context tier, the default tier's prompt
+	// budget sits in billing.tokenPrices and the long-context tier's in billing.tokenPrices.longContext.
+	const listingRow = {
+		id: "claude-opus-5.5",
+		name: "Claude Opus 5.5",
+		capabilities: {
+			supports: { vision: true, reasoningEffort: true },
+			limits: { max_context_window_tokens: 1_000_000, max_prompt_tokens: 1_000_000, max_output_tokens: 64_000 },
+		},
+		billing: {
+			multiplier: 1,
+			tokenPrices: {
+				inputPrice: 5,
+				outputPrice: 25,
+				cacheReadPrice: 0.5,
+				cacheWritePrice: 6.25,
+				batchSize: 1_000_000,
+				maxPromptTokens: 200_000,
+				longContext: {
+					inputPrice: 10,
+					outputPrice: 37.5,
+					cacheReadPrice: 1,
+					cacheWritePrice: 12.5,
+					maxPromptTokens: 1_000_000,
+				},
+			},
+		},
+	} as unknown as ModelInfo;
+
+	test("the default tier reads the default prompt budget and prices", () => {
+		const row = copilotModelRow(listingRow);
+		strictEqual(row.contextTier, "default");
+		strictEqual(row.contextWindow, 200_000);
+		deepStrictEqual(row.prices, { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, batchSize: 1_000_000 });
+	});
+
+	test("long_context reads longContext.maxPromptTokens and the longContext prices", () => {
+		const row = copilotModelRow(listingRow, "long_context");
+		strictEqual(row.contextTier, "long_context");
+		strictEqual(row.contextWindow, 1_000_000);
+		deepStrictEqual(row.prices, { input: 10, output: 37.5, cacheRead: 1, cacheWrite: 12.5, batchSize: 1_000_000 });
+	});
+
+	test("a listed row carries the long-context tier and a copilot-sdk target uses it unless it opts out", () => {
+		const row = copilotModelRow(listingRow);
+		strictEqual(row.longContext?.contextWindow, 1_000_000);
+		strictEqual(copilotTierCapabilities(row, { runtime: "copilot-sdk" }).contextWindow, 1_000_000);
+		strictEqual(copilotTierCapabilities(row, { runtime: "copilot-sdk", contextTier: "default" }).contextWindow, 200_000);
+		strictEqual(
+			copilotTierCapabilities(row, { runtime: "copilot-sdk", contextTier: "long_context" }).contextWindow,
+			1_000_000,
+		);
+	});
+
+	test("a model without a long-context tier keeps its default budget and prices under long_context", () => {
+		const plain = {
+			...listingRow,
+			billing: { multiplier: 1, tokenPrices: { inputPrice: 2, outputPrice: 8, maxPromptTokens: 128_000 } },
+		} as unknown as ModelInfo;
+		const row = copilotModelRow(plain, "long_context");
+		strictEqual(row.contextWindow, 128_000);
+		strictEqual(row.prices?.input, 2);
+		strictEqual(row.longContext, undefined);
+		strictEqual(
+			copilotTierCapabilities(copilotModelRow(plain), { runtime: "copilot-sdk", contextTier: "long_context" })
+				.contextWindow,
+			128_000,
+		);
+	});
+
+	function settingsWith(connection: Record<string, unknown>): unknown {
+		return { version: 2, connections: [connection] };
+	}
+
+	const listedLongContextModel = {
+		modelId: "claude-opus-5.5",
+		modelContextWindows: { "claude-opus-5.5": { default: 200_000, long_context: 1_000_000 } },
+	};
+
+	test("connections[].contextTier round-trips through validateSettings for a copilot-sdk target", () => {
+		ok((SETTINGS_FIELD_NAMES as readonly string[]).includes("contextTier"));
+		const first = validateSettings(settingsWith({ id: "gh", runtime: "copilot-sdk", contextTier: "long_context" }));
+		deepStrictEqual(first.issues, []);
+		strictEqual(first.settings.connections[0]?.contextTier, "long_context");
+		const second = validateSettings(JSON.parse(JSON.stringify(first.settings)));
+		deepStrictEqual(second.issues, []);
+		deepStrictEqual(second.settings.connections, first.settings.connections);
+		strictEqual(copilotContextTierOf(second.settings.connections[0]), "long_context");
+		strictEqual(copilotContextTierLabel(second.settings.connections[0], listedLongContextModel), "long context");
+	});
+
+	test("an absent contextTier stays absent and means long_context; explicit default opts out", () => {
+		const result = validateSettings(settingsWith({ id: "gh", runtime: "copilot-sdk" }));
+		deepStrictEqual(result.issues, []);
+		strictEqual("contextTier" in (result.settings.connections[0] ?? {}), false);
+		strictEqual(copilotContextTierOf(result.settings.connections[0]), "long_context");
+		strictEqual(copilotContextTierLabel(result.settings.connections[0], listedLongContextModel), "long context");
+
+		const optOut = validateSettings(settingsWith({ id: "gh", runtime: "copilot-sdk", contextTier: "default" }));
+		deepStrictEqual(optOut.issues, []);
+		strictEqual(optOut.settings.connections[0]?.contextTier, "default");
+		strictEqual(copilotContextTierOf(optOut.settings.connections[0]), "default");
+		strictEqual(copilotContextTierLabel(optOut.settings.connections[0], listedLongContextModel), null);
+	});
+
+	test("contextTier rejects unknown values and non-copilot targets", () => {
+		const bad = validateSettings(settingsWith({ id: "gh", runtime: "copilot-sdk", contextTier: "huge" }));
+		strictEqual(bad.issues.length, 1);
+		strictEqual(bad.issues[0]?.path, "connections[0].contextTier");
+		match(bad.issues[0]?.message ?? "", /default \| long_context/);
+		const other = validateSettings(settingsWith({ id: "oa", runtime: "openai", contextTier: "long_context" }));
+		strictEqual(other.issues.length, 1);
+		strictEqual(other.issues[0]?.path, "connections[0].contextTier");
+		strictEqual(other.settings.connections[0]?.contextTier, undefined);
+	});
+});
+
+describe("copilot worker failure", () => {
+	const evidence: RunTerminationEvidence = {
+		exitCode: 1,
+		abortedByOperator: false,
+		stallKilled: false,
+		timedOut: false,
+		permissionFailure: false,
+		policyDenied: null,
+		stopReason: null,
+	};
+
+	it("does not retry a Copilot worker that is not signed in", () => {
+		const stderrTail =
+			"[worker] agent ended with stopReason=error: GitHub Copilot is not signed in. Sign in with the official GitHub Copilot CLI (`copilot login`) or the GitHub CLI (`gh auth login`), then retry. PanCode never signs in to Copilot itself.";
+		const failureClass = classifyFailure(evidence, { exitCode: 1, signal: null, stderrTail }, "failed", null);
+		strictEqual(decideRetry(failureClass, 0, 2).retry, false);
+	});
 });
