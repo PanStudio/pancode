@@ -490,7 +490,13 @@ async function runRound(
 					],
 				};
 		// The turn's own key, pinned split and transport, under the round's own cap, auth and signal.
-		const sent = live ? { ...live.options, ...options } : options;
+		// On copilot-sdk, out-of-turn side questions must not borrow, unpersist, or fork-clone the main session key.
+		let liveOptions = live?.options;
+		if (liveOptions && input.model.api === "copilot-sdk" && "sessionId" in liveOptions) {
+			const { sessionId: _omit, ...rest } = liveOptions;
+			liveOptions = rest;
+		}
+		const sent = liveOptions ? { ...liveOptions, ...options } : options;
 
 		tracking.start(input.model.api);
 		const send = live ? mainStreamSimple : streamSimple;

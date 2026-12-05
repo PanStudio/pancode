@@ -44,6 +44,7 @@ import {
 	realpathSync,
 	renameSync,
 	rmSync,
+	type Stats,
 	unlinkSync,
 	writeSync,
 } from "node:fs";
@@ -52,7 +53,10 @@ import { join, relative, resolve as resolvePath, sep } from "node:path";
 import type { SessionFsConfig, SessionFsProvider } from "@github/copilot-sdk";
 import { sha256Hex } from "../../core/hash.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { isRecord } from "../../core/type-guards.js";
 import { pancodeCacheDir } from "../../core/xdg.js";
+import { narrationOf } from "./stream/reply-text.js";
+import { canonicalToolArgs, foldDigest, hash, leafDigest, nonEmpty, systemBlocksDigest } from "./stream/transcript.js";
 
 /** Directories below the trusted cache root that lead to every session directory. */
 const SESSIONS_PATH = ["copilot-sdk", "sessions"] as const;
@@ -237,30 +241,60 @@ export async function removeCopilotSessionRecords(sessionId: string): Promise<vo
 const keepaliveRecords = new Set<string>();
 let keepaliveExitInstalled = false;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+export interface LeafCloneExpectation {
+	readonly entries: ReadonlyArray<string>;
+	readonly sdkMetaDigest: string;
+	readonly systemHash: string;
+	readonly systemBlocksHash: string;
+	readonly model: string;
+	readonly reasoningEffort: string | undefined;
+	readonly contextTier: "default" | "long_context";
+	readonly stillImmutable?: () => boolean;
+}
+
+const LEAF_META = new Set(
+	"session.usage_checkpoint,session.usage_info,session.usage_record,session.quota_observation,session.title_changed,assistant.usage".split(
+		",",
+	),
+);
+
+export function sameFileStat(a: Stats, b: Stats | null): boolean {
+	return Boolean(
+		b &&
+			!b.isSymbolicLink() &&
+			b.isFile() &&
+			b.dev === a.dev &&
+			b.ino === a.ino &&
+			b.size === a.size &&
+			b.mtimeMs === a.mtimeMs,
+	);
 }
 
 /**
- * Clone a live session's persisted `events.jsonl` up to strictly before its last `assistant.turn_start` into a
- * throwaway session directory for prompt-cache keepalive replay. Fails closed with a reason on any missing file,
- * symlink escape, malformed JSON line, or unexpected event layout so keepalive never resumes a corrupt history.
+ * Clone a session's persisted `events.jsonl` into a new session directory with `session.start.data.sessionId`
+ * rewritten. Keepalive mode (`leaf === undefined`) cuts before the last `assistant.turn_start`; leaf-fork mode
+ * validates committed contents, canonical assistant `messageId`, and snapshot immutability before writing.
  */
 export async function cloneCopilotSessionEventsForKeepalive(
 	sourceSessionId: string,
 	targetSessionId: string,
+	leaf?: LeafCloneExpectation,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
 	let root: string;
 	let raw: string;
 	let sourceDir: string | null;
+	let eventsPath: string;
+	let statBefore: Stats;
 	try {
 		root = await trustedRoot();
 		sourceDir = await walkDirectories(root, sessionParts(sourceSessionId), false);
 		if (sourceDir === null) return { ok: false, reason: "source session directory is absent" };
+		if (leaf) await anchorSession(sourceDir);
 		await verifySession(root, sourceDir);
-		const eventsPath = join(sourceDir, "events.jsonl");
+		eventsPath = join(sourceDir, "events.jsonl");
 		const info = await lstat(eventsPath).catch(() => null);
 		if (!info || info.isSymbolicLink() || !info.isFile()) return { ok: false, reason: "events.jsonl is absent" };
+		statBefore = info;
 		const handle = await open(eventsPath, constants.O_RDONLY | NO_FOLLOW);
 		try {
 			raw = await handle.readFile("utf8");
@@ -292,18 +326,36 @@ export async function cloneCopilotSessionEventsForKeepalive(
 	if (first?.type !== "session.start" || !isRecord(first.data) || first.data.sessionId !== sourceSessionId) {
 		return { ok: false, reason: "events.jsonl does not start with a matching session.start record" };
 	}
-	if (cut <= 0) return { ok: false, reason: "events.jsonl has no assistant.turn_start boundary" };
-	const prefix = events.slice(0, cut);
-	if (!prefix.some((event) => event.type === "user.message" || event.type === "tool.execution_complete"))
-		return { ok: false, reason: "cloned prefix has no user.message or tool.execution_complete" };
-	prefix[0] = { ...first, data: { ...first.data, sessionId: targetSessionId } };
+	let prefix: Array<Record<string, unknown>>;
+	if (!leaf) {
+		if (cut <= 0) return { ok: false, reason: "events.jsonl has no assistant.turn_start boundary" };
+		prefix = events.slice(0, cut);
+		if (!prefix.some((e) => e.type === "user.message" || e.type === "tool.execution_complete"))
+			return { ok: false, reason: "cloned prefix has no user.message or tool.execution_complete" };
+	} else {
+		const selected = selectLeafPrefix(events, sourceSessionId, leaf);
+		if (!selected.ok) return selected;
+		prefix = selected.prefix;
+	}
+	prefix = prefix.map((ev, idx) =>
+		idx === 0 || (leaf && ev.type === "external_tool.requested")
+			? { ...ev, data: { ...(ev.data as Record<string, unknown>), sessionId: targetSessionId } }
+			: ev,
+	);
 	const payload = `${prefix.map((event) => JSON.stringify(event)).join("\n")}\n`;
+	const unchanged = async () =>
+		!leaf ||
+		((!leaf.stillImmutable || leaf.stillImmutable()) &&
+			sameFileStat(statBefore, await lstat(eventsPath).catch(() => null)));
+	let created = false;
 	try {
 		const targetDir = join(sourceDir, "..", validSessionId(targetSessionId));
 		await verifySession(root, sourceDir);
+		if (!(await unchanged())) return { ok: false, reason: "parent snapshot changed during clone read" };
 		mkdirSync(targetDir, { mode: 0o700 });
-		keepaliveRecords.add(targetSessionId);
-		if (!keepaliveExitInstalled) {
+		created = true;
+		if (!leaf) keepaliveRecords.add(targetSessionId);
+		if (!leaf && !keepaliveExitInstalled) {
 			keepaliveExitInstalled = true;
 			process.once("exit", () => {
 				for (const id of keepaliveRecords) {
@@ -323,11 +375,219 @@ export async function cloneCopilotSessionEventsForKeepalive(
 			constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
 			0o600,
 		);
+		if (!(await unchanged())) throw new Error("parent snapshot changed during clone write");
 	} catch (error) {
-		if (keepaliveRecords.has(targetSessionId)) await removeCopilotSessionRecords(targetSessionId).catch(() => {});
+		if (created) await removeCopilotSessionRecords(targetSessionId).catch(() => {});
 		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
 	}
 	return { ok: true };
+}
+
+const ISO_DT =
+	/^<current_datetime>\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)<\/current_datetime>\n\n/u;
+const BAD_ASST = ["chunkIndex", "chunkCount", "serverTools", "encryptedContent", "reasoningWireField"];
+const BAD_RES = ["binaryResultsForLlm", "contents", "citableSources"];
+const BAD_RES_KEYS = ["uiResource", "mcpMeta", "structuredContent"];
+const fail = (reason: string) => ({ ok: false as const, reason });
+const nonEmptyArr = (v: unknown): boolean => Array.isArray(v) && v.length > 0;
+function routeOk(d: Record<string, unknown>, e: LeafCloneExpectation): boolean {
+	if (d.selectedModel !== undefined && d.selectedModel !== e.model) return false;
+	if (d.reasoningEffort !== undefined && d.reasoningEffort !== e.reasoningEffort) return false;
+	if (d.contextTier !== undefined && (d.contextTier ?? "default") !== e.contextTier) return false;
+	return d.providerId === undefined || d.providerId === "copilot";
+}
+
+function validReasoningBlocks(rb: unknown, rText: string, opaque: unknown): boolean {
+	if (!isRecord(rb) || rb.provider !== "anthropic-messages" || !nonEmptyArr(rb.blocks)) return false;
+	if (!Object.keys(rb).every((k) => k === "provider" || k === "blocks") || narrationOf(rb).length > 0) return false;
+	const bs = rb.blocks as unknown[];
+	for (const b of bs) {
+		if (!isRecord(b) || b.type !== "thinking" || typeof b.thinking !== "string") return false;
+		if (b.signature !== undefined && typeof b.signature !== "string") return false;
+		if (!Object.keys(b).every((k) => k === "type" || k === "thinking" || k === "signature")) return false;
+	}
+	if (
+		bs
+			.map((b) => (b as { thinking: string }).thinking)
+			.join("\n")
+			.trim() !== rText.trim()
+	)
+		return false;
+	return opaque === undefined || (bs.length === 1 && (bs[0] as { signature?: unknown }).signature === opaque);
+}
+
+function isSubagentEvent(ev: Record<string, unknown>, d: Record<string, unknown> | null): boolean {
+	if (typeof ev.type === "string" && ev.type.startsWith("subagent.")) return true;
+	if ([ev.agentId, d?.agentId, d?.parentToolCallId].some((v) => v !== undefined && v !== null)) return true;
+	if (
+		d?.parentAgentTaskId !== undefined &&
+		d.parentAgentTaskId !== null &&
+		(ev.type !== "user.message" || typeof d.parentAgentTaskId !== "string")
+	)
+		return true;
+	const u = isRecord(d?.usage) ? d.usage : d;
+	const it = u?.interactionType;
+	if (it !== undefined && it !== null && it !== "conversation-agent" && it !== "conversation-user") return true;
+	const init = u?.initiator;
+	return init !== undefined && init !== null && init !== "user" && init !== "agent";
+}
+
+function selectLeafPrefix(
+	events: Array<Record<string, unknown>>,
+	sourceSessionId: string,
+	expected: LeafCloneExpectation,
+): { ok: true; prefix: Array<Record<string, unknown>> } | { ok: false; reason: string } {
+	if (!expected.entries.length || !expected.sdkMetaDigest) return fail("empty leaf expectation");
+	for (const ev of events) {
+		const d = isRecord(ev.data) ? ev.data : null;
+		if (isSubagentEvent(ev, d)) return fail("subagent");
+	}
+	let end = events.length;
+	while (end > 0 && events[end - 1]?.type === "session.shutdown") end -= 1;
+	const prefix = events.slice(0, end);
+	const startData = isRecord(prefix[0]?.data) ? prefix[0].data : null;
+	if (!startData || !routeOk(startData, expected)) return fail("session.start route mismatch");
+	let seenSystem = false;
+	let inTurn = false;
+	let activeTid: string | null = null;
+	let turnSettled = false;
+	let lastTurnSettled = false;
+	let lastEnd = -1;
+	let lastUser = -1;
+	let metaDigest = "";
+	const seenIds = new Set<string>();
+	const calls = new Map<string, { name: string; argsJson: string; started: boolean; extReqId?: string }>();
+	const actual: string[] = [];
+	for (let i = 1; i < prefix.length; i += 1) {
+		const ev = prefix[i] as Record<string, unknown>;
+		const d = isRecord(ev.data) ? ev.data : null;
+		const t = ev.type as string;
+		if (LEAF_META.has(t)) continue;
+		if (t === "session.resume") {
+			if (inTurn || calls.size || !d || !routeOk(d, expected)) return fail("bad session.resume");
+		} else if (t === "session.shutdown") {
+			if (inTurn || calls.size) return fail("shutdown in open turn");
+		} else if (t === "system.message") {
+			if (inTurn || calls.size || d?.role !== "system" || typeof d.content !== "string") return fail("bad system.message");
+			if (expected.systemBlocksHash) {
+				if (systemBlocksDigest(d.contentBlocks) !== expected.systemBlocksHash) return fail("system blocks mismatch");
+				const parts = (d.contentBlocks as Array<{ content: string }>).map((b) => b.content);
+				if (parts.join("\n\n") !== d.content || hash(parts.join("")) !== expected.systemHash)
+					return fail("system mismatch");
+			} else if (d.contentBlocks !== undefined || hash(d.content) !== expected.systemHash) return fail("system mismatch");
+			seenSystem = true;
+		} else if (t === "assistant.turn_start") {
+			if (inTurn || calls.size) return fail("nested turn_start");
+			inTurn = true;
+			activeTid = nonEmpty(d?.turnId);
+			turnSettled = false;
+		} else if (t === "assistant.turn_end") {
+			const endTid = nonEmpty(d?.turnId);
+			if (!inTurn || calls.size || (activeTid && endTid && endTid !== activeTid)) return fail("unsettled turn_end");
+			inTurn = false;
+			activeTid = null;
+			lastTurnSettled = turnSettled;
+			lastEnd = i;
+		} else if (t === "user.message") {
+			if (inTurn || calls.size || !d || typeof d.content !== "string" || !d.content.length) return fail("bad user");
+			const tc = d.transformedContent;
+			if (d.content.startsWith("<conversation-history>")) return fail("seed user");
+			if (tc !== undefined && (typeof tc !== "string" || tc.replace(ISO_DT, "") !== d.content))
+				return fail("bad transformedContent");
+			if (d.delivery !== undefined && d.delivery !== "idle") return fail("bad user delivery");
+			if (d.mode === "immediate" || d.isAutopilotContinuation === true || d.source !== undefined)
+				return fail("bad user meta");
+			if (nonEmptyArr(d.attachments) || nonEmptyArr(d.nativeDocumentPathFallbackPaths)) return fail("user attachments");
+			const next = foldDigest(metaDigest, ["u", d.content, tc ?? null, d.responsesReasoning ?? null]);
+			if (next === null) return fail("non-canonical user meta");
+			metaDigest = next;
+			lastUser = i;
+			lastTurnSettled = false;
+			actual.push(leafDigest(["u", d.content]));
+		} else if (t === "assistant.message") {
+			const msgId = nonEmpty(d?.messageId);
+			const msgTid = nonEmpty(d?.turnId);
+			const rText = d?.reasoningText === undefined ? "" : typeof d.reasoningText === "string" ? d.reasoningText : null;
+			if (!inTurn || !d || !msgId || rText === null || calls.size || typeof d.content !== "string")
+				return fail("bad assistant");
+			if ((activeTid && msgTid && msgTid !== activeTid) || (d.model !== undefined && d.model !== expected.model))
+				return fail("assistant route");
+			if (BAD_ASST.some((k) => d[k] !== undefined)) return fail("bad assistant fields");
+			if (d.providerId !== undefined && d.providerId !== "copilot") return fail("bad providerId");
+			if (d.reasoningOpaque !== undefined && d.reasoningBlocks === undefined) return fail("unproved reasoningOpaque");
+			if (
+				d.reasoningBlocks !== undefined &&
+				(d.providerId !== "copilot" || !validReasoningBlocks(d.reasoningBlocks, rText, d.reasoningOpaque))
+			)
+				return fail("bad reasoningBlocks");
+			const next = foldDigest(metaDigest, ["a", msgId, d.reasoningBlocks ?? null]);
+			if (next === null) return fail("non-canonical reasoningBlocks");
+			metaDigest = next;
+			const reqs = d.toolRequests === undefined ? [] : Array.isArray(d.toolRequests) ? d.toolRequests : null;
+			if (!reqs) return fail("bad toolRequests");
+			const msgCalls: Array<readonly [string, string, string]> = [];
+			for (const r of reqs) {
+				if (!isRecord(r) || r.caller !== undefined || (r.type !== undefined && r.type !== "function"))
+					return fail("bad tool req");
+				const id = nonEmpty(r.toolCallId);
+				const name = nonEmpty(r.name);
+				const args = canonicalToolArgs(r.arguments);
+				if (!id || !name || args === null || seenIds.has(id)) return fail("bad tool req");
+				seenIds.add(id);
+				calls.set(id, { name, argsJson: args, started: false });
+				msgCalls.push([id, name, args]);
+			}
+			actual.push(leafDigest(["a", d.content, rText.trim(), msgCalls]));
+			turnSettled = msgCalls.length === 0;
+		} else if (t === "tool.execution_start" || t === "external_tool.requested") {
+			const id = nonEmpty(d?.toolCallId);
+			const entry = id ? calls.get(id) : undefined;
+			if (!inTurn || !id || !entry || entry.name !== nonEmpty(d?.toolName)) return fail(`unmatched ${t}`);
+			if (entry.argsJson !== canonicalToolArgs(d?.arguments)) return fail(`args ${t}`);
+			if (t === "tool.execution_start") {
+				const startTid = nonEmpty(d?.turnId);
+				if (entry.started || (activeTid && startTid && startTid !== activeTid)) return fail("bad tool_start");
+				entry.started = true;
+			} else {
+				const reqId = nonEmpty(d?.requestId);
+				if (!reqId || !entry.started || entry.extReqId !== undefined || d?.sessionId !== sourceSessionId)
+					return fail("bad external_tool");
+				entry.extReqId = reqId;
+			}
+		} else if (t === "external_tool.completed") {
+			const reqId = nonEmpty(d?.requestId);
+			const match = reqId ? [...calls.values()].find((c) => c.extReqId === reqId) : undefined;
+			if (!inTurn || !match) return fail("bad external_tool.completed");
+			delete match.extReqId;
+		} else if (t === "tool.execution_complete") {
+			const id = nonEmpty(d?.toolCallId);
+			const compTid = nonEmpty(d?.turnId);
+			const entry = id ? calls.get(id) : undefined;
+			const res = isRecord(d?.result) ? d.result : null;
+			if (!inTurn || !d || !id || !entry?.started || typeof d.success !== "boolean") return fail("bad tool_complete");
+			if (d.isUserRequested === true || nonEmptyArr(d.fileEdits) || d.mcpMeta !== undefined)
+				return fail("unsupported tool_complete");
+			if (activeTid && compTid && compTid !== activeTid) return fail("tool_complete turn");
+			if (res && (BAD_RES.some((k) => nonEmptyArr(res[k])) || BAD_RES_KEYS.some((k) => res[k] !== undefined)))
+				return fail("structured tool result");
+			calls.delete(id);
+			if (!res || typeof res.content !== "string") return fail("missing tool content");
+			actual.push(leafDigest(["r", id, entry.name, d.success ? "o" : "e", res.content]));
+			turnSettled = calls.size === 0;
+		} else return fail(`unsupported event: ${t}`);
+	}
+	if (!seenSystem || inTurn || calls.size || !lastTurnSettled || lastEnd < 0 || lastUser < 0 || lastUser >= lastEnd)
+		return fail("no settled boundary");
+	if (
+		prefix
+			.slice(lastEnd + 1)
+			.some((e) => typeof e.type !== "string" || (!LEAF_META.has(e.type) && e.type !== "session.resume"))
+	)
+		return fail("bad tail");
+	if (metaDigest !== expected.sdkMetaDigest) return fail("leaf meta mismatch");
+	if (actual.length !== expected.entries.length || !actual.every((v, i) => v === expected.entries[i]))
+		return fail("content mismatch");
+	return { ok: true, prefix };
 }
 
 /** At process exit only synchronous work runs; the same rules as removeCopilotSessionRecords. */
@@ -362,6 +622,16 @@ export interface CopilotConversationRecord {
 	/** The Copilot SDK session id, whose records stay under `sessions/<id>/` while this record names them. */
 	sessionId: string;
 	systemHash: string;
+	systemBlocksHash?: string;
+	/** Tool-surface, route, effort, tier, account and canonical message identity; optional on older v1 records, required for leaf forks. */
+	toolsHash?: string;
+	model?: string;
+	provider?: string;
+	baseUrlHash?: string;
+	reasoningEffort?: string;
+	contextTier?: "default" | "long_context";
+	accountScope?: string;
+	sdkMetaDigest?: string;
 	/** Fingerprints of the PanCode messages the conversation already holds, in order. */
 	synced: string[];
 	/** Host policy updates (#423) the conversation was already sent, by id. */
@@ -413,6 +683,17 @@ function directoryChainSync(parts: readonly string[], create: boolean, root = tr
 	return current;
 }
 
+const RECORD_OPT_STRINGS = [
+	"systemBlocksHash",
+	"toolsHash",
+	"model",
+	"provider",
+	"baseUrlHash",
+	"reasoningEffort",
+	"accountScope",
+	"sdkMetaDigest",
+] as const;
+
 function parseRecord(text: string): CopilotConversationRecord | null {
 	const parsed = JSON.parse(text) as Partial<CopilotConversationRecord> | null;
 	if (
@@ -421,6 +702,8 @@ function parseRecord(text: string): CopilotConversationRecord | null {
 		typeof parsed.sessionId !== "string" ||
 		!SESSION_ID_RE.test(parsed.sessionId) ||
 		typeof parsed.systemHash !== "string" ||
+		!RECORD_OPT_STRINGS.every((k) => parsed[k] === undefined || typeof parsed[k] === "string") ||
+		(parsed.contextTier !== undefined && parsed.contextTier !== "default" && parsed.contextTier !== "long_context") ||
 		!Array.isArray(parsed.synced) ||
 		!parsed.synced.every((print) => typeof print === "string") ||
 		!Array.isArray(parsed.policies) ||
@@ -431,8 +714,8 @@ function parseRecord(text: string): CopilotConversationRecord | null {
 	return parsed as CopilotConversationRecord;
 }
 
-/** The record a PanCode session left; null when there is none or it cannot be trusted (a corrupt one is removed). */
-export function readCopilotConversationRecord(key: string): CopilotConversationRecord | null {
+/** The record a PanCode session left; null when absent or untrusted (removed unless `removeCorrupt` is false). */
+export function readCopilotConversationRecord(key: string, removeCorrupt = true): CopilotConversationRecord | null {
 	try {
 		const dir = directoryChainSync(CONVERSATIONS_PATH, false);
 		if (dir === null) return null;
@@ -440,17 +723,17 @@ export function readCopilotConversationRecord(key: string): CopilotConversationR
 		if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) return null;
 		const record = parseRecord(readFileSync(path, "utf8"));
 		if (record?.key === key) return record;
-		unlinkSync(path);
+		if (removeCorrupt) unlinkSync(path);
 		return null;
 	} catch {
 		return null;
 	}
 }
 
-/** Written whole and renamed into place, never through a link. */
-export function writeCopilotConversationRecord(record: CopilotConversationRecord): void {
+/** Written whole and renamed into place, never through a link. Returns true only when the rename succeeded. */
+export function writeCopilotConversationRecord(record: CopilotConversationRecord): boolean {
 	const dir = directoryChainSync(CONVERSATIONS_PATH, true);
-	if (dir === null) return;
+	if (dir === null) return false;
 	const path = join(dir, recordName(record.key));
 	const temp = `${path}.${process.pid}.tmp`;
 	const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | NO_FOLLOW, 0o600);
@@ -460,6 +743,7 @@ export function writeCopilotConversationRecord(record: CopilotConversationRecord
 		closeSync(fd);
 	}
 	renameSync(temp, path);
+	return true;
 }
 
 export function removeCopilotConversationRecord(key: string): void {

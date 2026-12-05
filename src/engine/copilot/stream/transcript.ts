@@ -16,11 +16,51 @@ import type {
 	ToolCall,
 } from "@earendil-works/pi-ai";
 import type { ToolResultObject } from "@github/copilot-sdk";
+import { canonicalJsonStrict } from "../../../core/canonical-json.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { isNarrationSummary } from "../../../core/narration-summary.js";
+import { isRecord } from "../../../core/type-guards.js";
 
 export function hash(text: string): string {
 	return sha256Hex(text).slice(0, 16);
+}
+
+export const nonEmpty = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+function isPlainJson(v: unknown): boolean {
+	if (v === null || typeof v === "boolean" || typeof v === "string") return true;
+	if (typeof v === "number") return Number.isFinite(v);
+	if (typeof v !== "object") return false;
+	if (Array.isArray(v)) return v.every((x) => x !== undefined && isPlainJson(x));
+	const p = Object.getPrototypeOf(v);
+	return (p === Object.prototype || p === null) && Object.values(v).every((x) => x === undefined || isPlainJson(x));
+}
+
+export const canonicalToolArgs = (v: unknown): string | null =>
+	v === undefined
+		? "{}"
+		: v !== null && typeof v === "object" && !Array.isArray(v) && isPlainJson(v)
+			? canonicalJsonStrict(v)
+			: null;
+
+export const leafDigest = (tuple: readonly unknown[]): string => sha256Hex(JSON.stringify(tuple));
+
+export const foldDigest = (prev: string, value: unknown): string | null =>
+	isPlainJson(value) ? sha256Hex(`${prev}\n${canonicalJsonStrict(value)}`) : null;
+
+export function systemBlocksDigest(blocks: unknown): string | null {
+	if (blocks === undefined) return "";
+	if (!Array.isArray(blocks) || blocks.length === 0) return null;
+	const rows = blocks.map((b) =>
+		isRecord(b) &&
+		typeof b.content === "string" &&
+		(b.isStatic === undefined || typeof b.isStatic === "boolean") &&
+		(b.cacheBreakpoint === undefined || typeof b.cacheBreakpoint === "boolean") &&
+		Object.keys(b).every((k) => k === "content" || k === "isStatic" || k === "cacheBreakpoint")
+			? ([b.content, b.isStatic ?? null, b.cacheBreakpoint ?? null] as const)
+			: null,
+	);
+	return rows.some((r) => r === null) ? null : leafDigest(rows);
 }
 
 const REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/gu;

@@ -19,6 +19,7 @@
  * the conversation is disposed (divergence, abort, PanCode session end) or when the process stops the runtime.
  */
 
+import { randomUUID } from "node:crypto";
 import type {
 	Api,
 	AssistantMessageEventStream,
@@ -38,6 +39,7 @@ import type { EngineRegisteredApiProvider } from "../api-registry.js";
 import type { PinnedPromptPrefix } from "../apis/anthropic-system-split.js";
 import type { AgentMessage } from "../types.js";
 import { holdCopilotClient } from "./client.js";
+import { cloneCopilotSessionEventsForKeepalive, removeCopilotSessionRecords } from "./session-fs.js";
 import { type Conversation, settleMetrics } from "./stream/conversation.js";
 import { bindCopilotKeepalive, clearDisabledCopilotKeepalive } from "./stream/keepalive.js";
 import {
@@ -56,6 +58,8 @@ import {
 	forgetStored,
 	installExitCleanup,
 	installRuntimeGoneHandler,
+	type LeafForkSource,
+	leafForkSource,
 	openSpare,
 	persist,
 	persistedByKey,
@@ -69,17 +73,97 @@ import {
 	blobAttachments,
 	type CoreMessage,
 	fingerprint,
+	foldDigest,
 	hash,
 	imagesOf,
 	operatorTextOf,
 	remindersOf,
 	seedPrompt,
+	systemBlocksDigest,
 	textOf,
 	toolResultObject,
 	toolsSignature,
 } from "./stream/transcript.js";
 
 const COPILOT_SDK_API = "copilot-sdk";
+
+function raceAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+	if (!signal) return work;
+	if (signal.aborted) {
+		void work.catch(() => {});
+		return Promise.reject(new CopilotOpenCanceled());
+	}
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () => reject(new CopilotOpenCanceled());
+		signal.addEventListener("abort", onAbort, { once: true });
+		work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+	});
+}
+
+async function openLeafForkClone(
+	{ record, expectation }: LeafForkSource,
+	transferPin: () => (() => void) | undefined,
+	base: Parameters<typeof openConversation>[0],
+	session: Record<string, unknown>,
+	signal: AbortSignal | undefined,
+	step: Step,
+	request: (payload: Record<string, unknown>) => Promise<boolean>,
+): Promise<Conversation | "aborted" | null> {
+	let cleanupId: string | null = null;
+	try {
+		if (step.isFinished || signal?.aborted) return "aborted";
+		if (expectation.stillImmutable && !expectation.stillImmutable()) return null;
+		const targetId = randomUUID();
+		cleanupId = targetId;
+		const cloneWork = cloneCopilotSessionEventsForKeepalive(record.sessionId, targetId, expectation);
+		const cloned = await raceAbort(cloneWork, signal).catch((error: unknown) => {
+			if (error instanceof CopilotOpenCanceled) {
+				// Keep the source pin live until the in-flight clone read/write and its late cleanup both finish.
+				const releasePin = transferPin();
+				cleanupId = null;
+				void cloneWork
+					.then((r) => (r.ok ? removeCopilotSessionRecords(targetId).catch(() => {}) : undefined))
+					.finally(() => releasePin?.());
+			}
+			throw error;
+		});
+		if (!cloned.ok) return null;
+		const admitted = await raceAbort(request({ request: "resumeSession", sessionId: targetId, ...session }), signal);
+		if (step.isFinished || !admitted) return "aborted";
+		const opened = await openConversation(
+			{
+				...base,
+				resume: { ...record, sessionId: targetId, synced: [...record.synced], policies: [] },
+				allowTranscriptRecovery: false,
+				expectedAccountScope: record.accountScope,
+			},
+			signal,
+		).catch((error: unknown) => {
+			if (error instanceof CopilotOpenCanceled) throw error;
+			return null;
+		});
+		if (!opened) return null;
+		opened.provisional = {};
+		opened.releaseSourcePin = transferPin();
+		cleanupId = null;
+		return opened;
+	} finally {
+		if (cleanupId !== null) await removeCopilotSessionRecords(cleanupId).catch(() => {});
+	}
+}
+
+/** Publish a provisional leaf-fork child record only on a real canonical writer `onAppend`; dispose on failure/fence. */
+export function commitCopilotLeafClone(sessionId: string, usage: object | undefined, committed: boolean): void {
+	if (!usage) return;
+	const active = conversations.find(
+		(o) => o.key === sessionId && !o.busy && !o.disposed && o.state === "idle" && o.provisional?.pendingUsage === usage,
+	);
+	if (!active?.provisional) return;
+	delete active.provisional.pendingUsage;
+	if (committed && persist(active)) {
+		active.provisional = undefined;
+	} else remove(active, "Provisional leaf-fork clone did not commit canonically; disposing so the next turn reseeds");
+}
 
 /** JSON-RPC 2.0 InvalidParams (-32602): the runtime rejected request params before admitting the send. */
 function isRpcInvalidParams(error: unknown): boolean {
@@ -153,6 +237,7 @@ export function disposeCopilotConversations(
 			preserveIdle &&
 			!conversation.busy &&
 			!conversation.disposed &&
+			conversation.provisional === undefined &&
 			conversation.state === "idle" &&
 			conversation.pendingToolCallIds.length === 0 &&
 			conversation.activeStep === null &&
@@ -191,6 +276,11 @@ export async function settleCopilotTerminalTurn(
 			open.pendingToolCallIds.every((id) => resultIds.has(id)),
 	);
 	if (!active) return;
+	if (active.provisional !== undefined) {
+		// A provisional leaf-fork child ending its first turn on a terminal tool never publishes; dispose so the next turn reseeds.
+		remove(active, "Provisional leaf-fork clone ended on a terminal tool; disposing so the next turn reseeds");
+		return;
+	}
 	const resultPrints: string[] = [];
 	for (const result of toolResults) {
 		const print = fingerprint(result);
@@ -252,6 +342,7 @@ async function runStep(
 	// A host policy update (#423) is a posture change, not system text: the SDK fixes a session's system
 	// message at creation, so folding the update into it would discard the session and re-send the whole
 	// transcript. It is delivered as one host turn instead and the session is kept.
+	const parsed = parseCopilotTranscript(context.messages);
 	const {
 		policies,
 		policyIds: allPolicyIds,
@@ -263,7 +354,7 @@ async function runStep(
 		kept,
 		prints,
 		lastPrint,
-	} = parseCopilotTranscript(context.messages);
+	} = parsed;
 	step.declaredTools = new Set(tools.map((tool) => tool.name));
 	const reasoningEffort = reasoningEffortFor(model, options as SimpleStreamOptions | undefined);
 	// This route states its effort at dispatch; the payload seam never infers one from a session request (FX-49).
@@ -271,11 +362,27 @@ async function runStep(
 	// An omitted effort on a reasoning model leaves the runtime's default, which may think: not off.
 	step.thinkingOff = !model.reasoning || reasoningEffort === "none";
 	const contextTier = copilotContextTierFor(model);
+	const systemBlocks = pinnedSystemBlocks(
+		systemPrompt,
+		(options as { pancodeCopilotPinnedPrefix?: PinnedPromptPrefix } | undefined)?.pancodeCopilotPinnedPrefix,
+		model.id,
+	);
+	const systemBlocksHash = systemBlocksDigest(systemBlocks);
+	const base = {
+		key,
+		model,
+		systemPrompt,
+		...(systemBlocks !== undefined ? { systemBlocks } : {}),
+		tools,
+		reasoningEffort,
+		contextTier,
+	};
 
 	const billableOption = (options as { pancodeCopilotBillable?: unknown } | undefined)?.pancodeCopilotBillable;
 	const hostSummary = billableOption === "host-summary";
 	let conversation: Conversation | null = null;
 	let stored: ReturnType<typeof storedConversation> = null;
+	let forkPlan: ReturnType<typeof leafForkSource> = null;
 	if (hostSummary) {
 		// Validate and reserve the exact idle host-summary delta before touching stale conversations, stored resume
 		// records (`storedConversation` deletes non-matching records), or opening any session.
@@ -321,33 +428,23 @@ async function runStep(
 			remove(stale, "PanCode's transcript moved past the calls this Copilot run waited on; its conversation was closed");
 		// No open conversation fits: one an earlier process left for this PanCode session may (bt-10).
 		stored = conversation ? null : storedConversation(key, systemHash, kept, prints);
+		if (!conversation && !stored && billableOption !== false) {
+			forkPlan = leafForkSource({
+				...base,
+				...parsed,
+				systemBlocksHash,
+				allowClone: allPolicyIds.length === 0 && systemBlocksHash !== null,
+			});
+		}
 	}
+	let releaseForkPin = forkPlan?.releasePin;
 	const reused = conversation !== null;
 	// Whether the session already holds the transcript up to `fresh`, so only what follows is sent. A pooled spare
 	// holds nothing: it is reused, but everything goes.
 	let continued = reused && (conversation?.synced.length ?? 0) > 0;
-	// Everything after what the session has seen, in order, host framing (reminder-only messages) included:
-	// framing carries no transcript identity, but each request's own framing still reaches the model.
-	const syncedCount = conversation?.synced.length ?? stored?.synced.length ?? 0;
-	const lastSeen = syncedCount > 0 ? kept[syncedCount - 1] : undefined;
-	const fresh = lastSeen ? core.slice(core.indexOf(lastSeen) + 1) : core;
 
 	let bound = false;
 	let origin: CopilotSessionOrigin = continued ? "continued" : reused ? "spare" : "new";
-	const systemBlocks = pinnedSystemBlocks(
-		systemPrompt,
-		(options as { pancodeCopilotPinnedPrefix?: PinnedPromptPrefix } | undefined)?.pancodeCopilotPinnedPrefix,
-		model.id,
-	);
-	const base = {
-		key,
-		model,
-		systemPrompt,
-		...(systemBlocks !== undefined ? { systemBlocks } : {}),
-		tools,
-		reasoningEffort,
-		contextTier,
-	};
 	// The dump names each block's size and marks (the static one by its hash), not its text twice.
 	const systemMessageBlocks = systemBlocks?.map(({ content, ...marks }) => ({
 		chars: content.length,
@@ -381,13 +478,30 @@ async function runStep(
 					opened.persisted = true;
 					persistedByKey.set(key, opened);
 				}
+			} else if (forkPlan?.source) {
+				const transferPin = () => {
+					const pin = releaseForkPin;
+					releaseForkPin = undefined;
+					return pin;
+				};
+				const cloned = await openLeafForkClone(forkPlan.source, transferPin, base, session, signal, step, request);
+				if (cloned === "aborted") return;
+				if (cloned) {
+					opened = cloned;
+					continued = true;
+					origin = "resumed";
+				}
 			}
-			if (!opened && !(await request({ request: "createSession", ...session }))) return;
+			if (!opened && !(await raceAbort(request({ request: "createSession", ...session }), signal))) return;
 			opened ??= await openConversation(base, signal);
 			if (step.isFinished) {
 				// Ended another way while the session was being created: it never carries a message.
 				void opened.dispose("The Copilot step was cancelled before its session was used.");
 				return;
+			}
+			if (releaseForkPin) {
+				opened.releaseSourcePin = releaseForkPin;
+				releaseForkPin = undefined;
 			}
 			installRuntimeGoneHandler();
 			installExitCleanup();
@@ -440,9 +554,16 @@ async function runStep(
 				active.synced = [...prints, `a:${toolCallIds.join(",")}`];
 				active.state = stop === "toolUse" ? "awaiting-tools" : "idle";
 				active.pendingToolCallIds = toolCallIds;
+				for (const entry of step.sdkMeta) {
+					if (active.sdkMetaDigest === undefined) break;
+					active.sdkMetaDigest = entry === null ? undefined : (foldDigest(active.sdkMetaDigest, entry) ?? undefined);
+				}
 				// Only an idle conversation can be continued elsewhere; one waiting on tool results ends with its process.
-				if (stop === "stop") persist(active);
-				else bindCopilotKeepalive(step.message.usage, active);
+				// A provisional leaf-fork child waits for the canonical ledger writer's `onAppend` before persisting.
+				if (stop === "stop") {
+					if (active.provisional !== undefined) active.provisional.pendingUsage = step.message.usage;
+					else persist(active);
+				} else bindCopilotKeepalive(step.message.usage, active);
 			} else {
 				// After an abort or error the Copilot run's state is not PanCode's; the next call seeds afresh.
 				remove(active, "The Copilot step ended without a result; its conversation was closed");
@@ -455,6 +576,7 @@ async function runStep(
 			if (hostSummary) active.rejectToolCalls = false;
 			return;
 		}
+		if (active.provisional) delete active.provisional.pendingUsage;
 		unpersist(active);
 		step.continuation = continued ? "delta" : "full";
 		step.session = origin;
@@ -489,6 +611,11 @@ async function runStep(
 			active.toolsHash = toolsHash;
 			active.tools = tools;
 		}
+
+		// Everything after what the session has seen, in order, host framing (reminder-only messages) included:
+		// framing carries no transcript identity, but each request's own framing still reaches the model.
+		const lastSeen = active.synced.length > 0 ? kept[active.synced.length - 1] : undefined;
+		const fresh = lastSeen ? core.slice(core.indexOf(lastSeen) + 1) : core;
 
 		if (reused && active.state === "awaiting-tools") {
 			const results = fresh.filter(
@@ -576,6 +703,8 @@ async function runStep(
 		const message = error instanceof Error ? error.message : String(error);
 		if (conversation && !bound) remove(conversation);
 		step.finish("error", [], message);
+	} finally {
+		releaseForkPin?.();
 	}
 }
 

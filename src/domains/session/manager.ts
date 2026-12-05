@@ -151,7 +151,7 @@ export function resumeSessionState(sessionId: string): {
 	});
 }
 
-export function appendTurn(state: SessionManagerState, input: TurnInput): PancodeTurnRecord {
+export function appendTurn(state: SessionManagerState, input: TurnInput, onAppend?: () => void): PancodeTurnRecord {
 	const record: PancodeTurnRecord = {
 		id: input.id ?? newTurnId(),
 		parentId: input.parentId,
@@ -169,7 +169,10 @@ export function appendTurn(state: SessionManagerState, input: TurnInput): Pancod
 	};
 	const index = currentEntriesIndex(state);
 	state.writer.appendEntry(entry, {
-		onAppend: (observation) => index.noteAppend(observation),
+		onAppend: (observation) => {
+			index.noteAppend(observation);
+			onAppend?.();
+		},
 		treeNode: {
 			id: record.id,
 			parentId: record.parentId,

@@ -386,7 +386,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			activeCreate = tracked;
 			return tracked;
 		},
-		append(turn: TurnInput) {
+		append(turn: TurnInput, opts?: { onAppend?: () => void }) {
 			if (!state) throw new Error("session.append: no current session");
 			// Invariant: a turn can only extend this session's own current leaf.
 			// The interactive layer tracks its own copy of "the last turn id"
@@ -400,7 +400,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 					`session.append: turn parentId ${turn.parentId ?? "null"} is not this session's current leaf (expected ${currentTurnId ?? "null"}); refusing to parent a turn onto another session's turn`,
 				);
 			}
-			const record = appendTurn(state, turn);
+			const record = appendTurn(state, turn, opts?.onAppend);
 			currentTurnId = record.id;
 			// A fresh append moves the leaf past whatever /tree pinned earlier
 			// (or this append could not have been made: see the invariant above),

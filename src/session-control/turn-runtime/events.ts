@@ -19,6 +19,7 @@ import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface
 import { isRecord } from "../../core/type-guards.js";
 import { canonicalEndpointKey, recordEndpointThroughput } from "../../domains/providers/index.js";
 import { callSettlementFromMessage } from "../../domains/telemetry/call-facts.js";
+import { commitEngineConversation } from "../../engine/ai.js";
 import { readDiffusionFrame } from "../../engine/apis/diffusion-frames.js";
 import { hasAssistantGenerationDelta } from "../../engine/generation-delta.js";
 import { sanitizeLockedSynthesisMessage } from "../../engine/loop-guard-synthesis.js";
@@ -131,7 +132,10 @@ export function createAgentEventHandler(
 		}
 		if (event.type === "agent_end") await abandonModelCall();
 		if (!scope.currentRun()) {
-			if (event.type === "message_end" && event.message.role === "assistant") await settleModelCall(event.message);
+			if (event.type === "message_end" && event.message.role === "assistant") {
+				commitEngineConversation(deps.sessionId?.(), (event.message as { usage?: object }).usage, false);
+				await settleModelCall(event.message);
+			}
 			clearStallTimer();
 			return;
 		}
@@ -500,7 +504,23 @@ export function createAgentEventHandler(
 						}
 					: null;
 			const correlationId = handle.requestCorrelationId(enrichedEvent.message);
-			const persistedId = persistence.appendAssistantTurn(enrichedEvent.message, timing, correlationId);
+			let committed = false;
+			let persistedId: string | undefined;
+			try {
+				persistedId = persistence.appendAssistantTurn(enrichedEvent.message, timing, correlationId, undefined, () => {
+					committed = true;
+				});
+			} finally {
+				if (isAssistant) {
+					const m = enrichedEvent.message as { stopReason?: unknown; usage?: object };
+					const ok =
+						committed &&
+						scope.currentRun() &&
+						m.stopReason === "stop" &&
+						!terminalFailureFromAssistantMessage(enrichedEvent.message);
+					commitEngineConversation(deps.sessionId?.(), m.usage, ok);
+				}
+			}
 			await deps.continuity?.response(persistedId, correlationId);
 			if (!scope.currentRun()) return;
 			if (isAssistant) {

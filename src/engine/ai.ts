@@ -401,6 +401,16 @@ export async function settleEngineTerminalTurn(
 	for (const hook of terminalTurnSettlers) await hook(sessionId, toolResults);
 }
 
+const conversationCommitters = new Set<(id: string | undefined, usage: object | undefined, ok: boolean) => void>();
+export function registerEngineConversationCommit(
+	hook: (id: string | undefined, usage: object | undefined, ok: boolean) => void,
+): void {
+	conversationCommitters.add(hook);
+}
+export function commitEngineConversation(id: string | undefined, usage: object | undefined, ok: boolean): void {
+	for (const hook of conversationCommitters) hook(id, usage, ok);
+}
+
 export function isEngineContextOverflow(errorMessage: string): boolean {
 	return piIsContextOverflow(errorOnlyMessage(errorMessage));
 }

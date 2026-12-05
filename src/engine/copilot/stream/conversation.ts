@@ -11,7 +11,6 @@ import { holdCopilotClient } from "../client.js";
 import { parseCopilotQuotaObservation } from "../quota.js";
 import { publishCopilotQuotaObservation } from "../quota-feed.js";
 import { removeCopilotSessionRecords } from "../session-fs.js";
-import type { SystemBlock } from "./open.js";
 import type { Step } from "./step.js";
 
 export type ContextTier = "default" | "long_context";
@@ -41,14 +40,23 @@ export class Conversation {
 	readonly client: CopilotClient;
 	readonly systemHash: string;
 	readonly systemPrompt: string;
-	readonly systemBlocks: ReadonlyArray<SystemBlock> | undefined;
+	/** Canonical digest of `systemBlocks` supplied at session open (`""` when absent, `undefined` if unknown). */
+	readonly systemBlocksHash: string | undefined;
 	toolsHash: string;
 	tools: ReadonlyArray<Tool>;
 	model: string;
+	readonly provider: string;
+	readonly baseUrlHash: string;
 	reasoningEffort: string | undefined;
 	contextTier: ContextTier;
 	/** `copilotAccountScope` of the account this session was opened under. */
 	readonly accountScope: string;
+	/** Ordered SHA-256 chain of root `user.message` and `assistant.message` SDK metadata (`undefined` if unprovable). */
+	sdkMetaDigest: string | undefined = "";
+	/** Provisional leaf-fork clone state held until first canonical ledger `onAppend` publishes or disposes it. */
+	provisional: { pendingUsage?: object } | undefined;
+	/** Source parent SDK pin held across clone or fallback reseed until the child persists or disposes. */
+	releaseSourcePin: (() => void) | undefined;
 	synced: string[] = [];
 	state: ConversationState = "idle";
 	pendingToolCallIds: string[] = [];
@@ -95,10 +103,12 @@ export class Conversation {
 		client: CopilotClient;
 		systemHash: string;
 		systemPrompt: string;
-		systemBlocks?: ReadonlyArray<SystemBlock>;
+		systemBlocksHash?: string;
 		toolsHash: string;
 		tools: ReadonlyArray<Tool>;
 		model: string;
+		provider: string;
+		baseUrlHash: string;
 		reasoningEffort: string | undefined;
 		contextTier: ContextTier;
 		accountScope: string;
@@ -108,10 +118,12 @@ export class Conversation {
 		this.client = input.client;
 		this.systemHash = input.systemHash;
 		this.systemPrompt = input.systemPrompt;
-		this.systemBlocks = input.systemBlocks;
+		this.systemBlocksHash = input.systemBlocksHash;
 		this.toolsHash = input.toolsHash;
 		this.tools = input.tools;
 		this.model = input.model;
+		this.provider = input.provider;
+		this.baseUrlHash = input.baseUrlHash;
 		this.reasoningEffort = input.reasoningEffort;
 		this.contextTier = input.contextTier;
 		this.accountScope = input.accountScope;
@@ -265,6 +277,9 @@ export class Conversation {
 	async dispose(reason: string): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.provisional = undefined;
+		this.releaseSourcePin?.();
+		this.releaseSourcePin = undefined;
 		this.keepalive?.abort();
 		const release = holdCopilotClient();
 		const step = this.activeStep;

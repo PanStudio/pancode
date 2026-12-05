@@ -99,6 +99,7 @@ export interface TurnPersistence {
 		timing?: AssistantCallTiming | null,
 		deliveryId?: string,
 		interruptClosure?: { operatorCancel: boolean },
+		onCommitted?: () => void,
 	): string | undefined;
 	appendQueuedUserTurn(message: AgentMessage): void;
 	appendToolCallTurn(event: Extract<AgentEvent, { type: "tool_execution_start" }>): void;
@@ -165,17 +166,22 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 	// passed a leaf captured before another turn landed. Whatever produced it,
 	// the right parent is the session's real leaf, so re-sync to it and append
 	// once more; a second refusal is a genuine session fault and propagates.
-	const appendTurn = (session: SessionContract, turn: Omit<TurnInput, "parentId">): PancodeTurnRecord => {
+	const appendTurn = (
+		session: SessionContract,
+		turn: Omit<TurnInput, "parentId">,
+		onAppend?: () => void,
+	): PancodeTurnRecord => {
 		deps.beforeTurnRecorded?.(session);
+		const opts = onAppend ? { onAppend } : undefined;
 		try {
-			return session.append({ ...turn, parentId: state.lastTurnId } as TurnInput);
+			return session.append({ ...turn, parentId: state.lastTurnId } as TurnInput, opts);
 		} catch (err) {
 			const current = session.current();
 			if (!current) throw err;
 			const leaf = session.leafId(current.id);
 			if (leaf === state.lastTurnId) throw err;
 			state.lastTurnId = leaf;
-			return session.append({ ...turn, parentId: leaf } as TurnInput);
+			return session.append({ ...turn, parentId: leaf } as TurnInput, opts);
 		}
 	};
 
@@ -226,6 +232,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 		timing?: AssistantCallTiming | null,
 		deliveryId?: string,
 		interruptClosure?: { operatorCancel: boolean },
+		onCommitted?: () => void,
 	): string | undefined => {
 		if (message?.role !== "assistant") return;
 		if (persistedAssistantMessages.has(message)) return;
@@ -312,11 +319,15 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 		if (message && typeof message === "object") persistedAssistantMessages.add(message as object);
 		// A recovery exchange's record already holds this message and names the row it reserved for it.
 		const reserved = deps.hostInserts?.reservedRowId(message);
-		const turn = appendTurn(deps.session, {
-			kind: "assistant",
-			payload,
-			...(reserved !== undefined ? { id: reserved } : {}),
-		});
+		const turn = appendTurn(
+			deps.session,
+			{
+				kind: "assistant",
+				payload,
+				...(reserved !== undefined ? { id: reserved } : {}),
+			},
+			onCommitted,
+		);
 		assistantRowIds.set(message as object, turn.id);
 		state.lastTurnId = turn.id;
 		return turn.id;
