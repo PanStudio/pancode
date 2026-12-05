@@ -287,10 +287,15 @@ export function renderUserLines(
 				? flat
 				: `${flat.slice(0, LOOP_LABEL_CHARS - visibleWidth(GLYPH.ellipsis)).trimEnd()}${GLYPH.ellipsis}`;
 		// Two loops can run at once, so the row says which one fired. A task the label holds whole needs no second row.
-		const header = `${GLYPH.scheduled} Scheduled loop "${label}" ${GLYPH.sep} /loop status`;
+		// A row too narrow for the hint gives `/loop status` a row of its own, so the command is never split.
+		const lead = `Scheduled loop "${label}"`;
+		const hint = "/loop status";
+		const oneRow = `${lead} ${GLYPH.sep} ${hint}`;
+		const header = visibleWidth(oneRow) <= contentWidth ? [oneRow] : [...wrapTextWithAnsi(lead, contentWidth), hint];
+		const ink = (line: string): string => pancodeTheme().fg("annotation", line);
 		return [
-			...wrapTextWithAnsi(pancodeTheme().fg("annotation", header), width),
-			...(label === flat ? [] : hangProseLines(wrapTextWithAnsi(pancodeTheme().fg("annotation", task), contentWidth))),
+			...hangProseLines(header.map(ink), ink(`${GLYPH.scheduled} `)),
+			...(label === flat ? [] : hangProseLines(wrapTextWithAnsi(ink(task), contentWidth))),
 		];
 	}
 	const committed = status === "committed";
