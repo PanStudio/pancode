@@ -24,7 +24,7 @@ import {
 	hostVerificationRejection,
 	runHostVerification,
 } from "../../src/domains/dispatch/host-verification.js";
-import { workspaceFingerprint } from "../../src/domains/dispatch/host-verification-memo.js";
+import { checkedTree } from "../../src/domains/dispatch/host-verification-memo.js";
 import { lintFormatScopeArgv, lintScriptFollowUpChecks } from "../../src/domains/dispatch/host-verification-scope.js";
 import { declaredScopeIntent } from "../../src/domains/dispatch/intent.js";
 import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
@@ -365,7 +365,7 @@ describe("host verification judgment identity", () => {
 			writeFileSync(path, kind === "numeric-compare" ? '{"value":2}' : perfBaseline(60000));
 			const base = measurement();
 			const resolved = kind === "numeric-compare" ? numeric(base, path, { absolute: 0 }) : perfCheck(base, path);
-			const fingerprint = workspaceFingerprint(scratch.project);
+			const fingerprint = checkedTree(scratch.project)?.fingerprint ?? null;
 			ok(fingerprint);
 			const first = await verify("original", resolved);
 			strictEqual(first?.status, "verified");
@@ -375,7 +375,7 @@ describe("host verification judgment identity", () => {
 			strictEqual(again?.checks[0]?.evidenceRunId, undefined);
 			writeFileSync(path, kind === "numeric-compare" ? '{"value":1}' : perfBaseline(0.001));
 			strictEqual(
-				workspaceFingerprint(scratch.project),
+				checkedTree(scratch.project)?.fingerprint ?? null,
 				fingerprint,
 				"ignored data does not change the workspace fingerprint",
 			);

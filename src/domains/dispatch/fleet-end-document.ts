@@ -45,7 +45,7 @@ export function fleetCostCapStopMessage(spent: FactSum, maxCostUsd: number | nul
 }
 
 /** What one fleet run learned on its way to its end. */
-export interface FleetEndFacts {
+interface FleetEndFacts {
 	rootId: string | null;
 	playbook: string;
 	planHash: string | null;

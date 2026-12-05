@@ -33,7 +33,7 @@ import type { RunResultOutput } from "./types.js";
 /** Bounded replay capacity for the external consumer tee. */
 export const EVENT_TEE_LIMIT = 1024;
 
-export interface DispatchEventPump {
+interface DispatchEventPump {
 	/** Single-consumer bounded replay of the source stream, oldest first. */
 	events: AsyncIterableIterator<unknown>;
 	/** Settles when every source event has been folded (source exhausted). */
@@ -42,7 +42,7 @@ export interface DispatchEventPump {
 	droppedEvents(): number;
 }
 
-export interface StartDispatchEventPumpOptions {
+interface StartDispatchEventPumpOptions {
 	/** Synthetic events delivered to the consumer before source events (e.g. route warnings). Not folded. */
 	prelude?: ReadonlyArray<unknown>;
 	limit?: number;
@@ -52,7 +52,7 @@ export interface StartDispatchEventPumpOptions {
 	onEvent?: (event: unknown) => void;
 }
 
-export interface BoundedTee {
+interface BoundedTee {
 	/** Single-consumer replay, oldest first. */
 	events: AsyncIterableIterator<unknown>;
 	/** Deliver to a waiting consumer or buffer, dropping the oldest past the limit. Ignored once ended or abandoned. */
@@ -190,12 +190,12 @@ export function workerOutputCaptureBytes(contract: ResultContract | null | undef
 	return Math.max(WORKER_OUTPUT_MAX_BYTES, resultContractOutputBytes(contract) ?? 0);
 }
 
-export interface WorkerOutputCapture {
+interface WorkerOutputCapture {
 	observe(event: unknown): void;
 	snapshot(): RunResultOutput | undefined;
 }
 
-export interface WorkerOutputCaptureOptions {
+interface WorkerOutputCaptureOptions {
 	/** Byte bound for the sealed text; defaults to WORKER_OUTPUT_MAX_BYTES. */
 	maxBytes?: number;
 	/** Only enabled for an admitted helper on a runtime with host-owned terminal events. */

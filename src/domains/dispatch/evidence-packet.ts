@@ -36,7 +36,7 @@ export interface MeasuredDiff {
 	scope: "branch" | "task-commit" | "task-worktree" | "observed-delta" | "attributed-paths";
 }
 
-export interface PacketSubjectInput {
+interface PacketSubjectInput {
 	/** The subject's number in the gate: a compete candidate's ordinal, 1 for the one run a reviewer judges. */
 	ordinal: number;
 	receipt: Pick<RunResult, "runId" | "output" | "exitCode" | "outcome"> &
@@ -47,7 +47,7 @@ export interface PacketSubjectInput {
 	diff: MeasuredDiff | null;
 }
 
-export type PacketHandback =
+type PacketHandback =
 	| { id: string; status: string }
 	| {
 			id: string;
@@ -59,7 +59,7 @@ export type PacketHandback =
 			captureTruncated: boolean;
 	  };
 
-export type PacketDiff =
+type PacketDiff =
 	| { id: string; status: "unavailable" }
 	| {
 			id: string;
@@ -70,11 +70,11 @@ export type PacketDiff =
 			truncated: boolean;
 	  };
 
-export type PacketHostCheck =
+type PacketHostCheck =
 	| { id: string; check: string; status: "verified" | "rejected" | "not_implicated" }
 	| { id: string; check: string; status: "not_run"; reason: string };
 
-export interface PacketUnrunCheck {
+interface PacketUnrunCheck {
 	tool: string;
 	ruleId?: string;
 	reasonCode?: string;

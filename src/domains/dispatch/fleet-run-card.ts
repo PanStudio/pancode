@@ -14,7 +14,7 @@ import type { FleetRunPreview, FleetRunPreviewStep } from "./fleet-run-preview.j
 /** A step's agent task on the card: one line, cut here so an artifact never carries a whole prompt body. */
 const CARD_TASK_CHARS = 240;
 
-export interface FleetRunCardRoute {
+interface FleetRunCardRoute {
 	connectionId: string;
 	model: string;
 	hostId: string;

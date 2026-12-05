@@ -30,7 +30,7 @@ import { firstAvailableRouteCandidate, type RouteAvailability } from "./route-ca
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "./validation.js";
 
 /** What retry and failover route planning reads from the dispatch bundle; createDispatchBundle passes its own. */
-export interface RetryRouteScope {
+interface RetryRouteScope {
 	agents: AgentsContract;
 	providers: ProvidersContract;
 	connectionBreaker: ConnectionBreaker;

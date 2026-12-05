@@ -108,7 +108,7 @@ export interface RunEventJournalBridge {
 	stop(): void;
 }
 
-export interface AttachRunEventJournalBridgeOptions {
+interface AttachRunEventJournalBridgeOptions {
 	/** Skip projection when neither history nor explicit recording needs this run. */
 	acceptRun?: (runId: string) => boolean;
 	/** Sink override; defaults to the process-wide journal. */

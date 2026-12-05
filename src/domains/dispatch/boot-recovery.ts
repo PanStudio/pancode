@@ -33,7 +33,7 @@ export interface WorktreeBootRecovery {
 	readonly started: boolean;
 }
 
-export interface WorktreeBootRecoveryOptions {
+interface WorktreeBootRecoveryOptions {
 	cwd: string;
 	/** fleet.worktrees.root from the boot settings; read when recovery runs if absent. */
 	worktreeRootSetting?: WorktreeRootSetting;

@@ -6,7 +6,7 @@ import type { CapacityLease } from "./capacity-lease.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { RunRegistry } from "./state.js";
 
-export interface LaunchAcquisitionInput {
+interface LaunchAcquisitionInput {
 	admit(): Promise<CapacityLease>;
 	controller: Pick<CapacityAdmissionController, "release" | "releaseAssignment">;
 	requireLedger(): RunRegistry;

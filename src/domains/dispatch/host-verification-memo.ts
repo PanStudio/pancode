@@ -70,10 +70,6 @@ export function checkedTree(
 	}
 }
 
-export function workspaceFingerprint(cwd: string): string | null {
-	return checkedTree(cwd)?.fingerprint ?? null;
-}
-
 function memoPath(stateDir: string): string {
 	return join(stateDir, "dispatch-verification-memo.json");
 }

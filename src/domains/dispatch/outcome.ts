@@ -47,7 +47,7 @@ export interface RunTerminationEvidence {
 	channelFailure?: string | null;
 }
 
-export interface ResolvedOutcome {
+interface ResolvedOutcome {
 	outcome: RunOutcome;
 	detail: string | null;
 }

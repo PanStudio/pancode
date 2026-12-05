@@ -11,7 +11,7 @@ import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/reso
 import { parsePackageJson, shellLikeArgv } from "../../tools/verify/toolchain.js";
 import { discoverToolchainChecks } from "../../tools/verify/toolchain-checks.js";
 
-export interface TestFileCheck {
+interface TestFileCheck {
 	check: DeclaredCheck;
 	argv: string[];
 	/** Context the operator needs to read the result, such as a run made outside npm. */
@@ -19,7 +19,7 @@ export interface TestFileCheck {
 }
 
 /** A changed test whose project runner discovery found but cannot start, such as a uv project without .venv. */
-export interface UnavailableTestFile {
+interface UnavailableTestFile {
 	/** The derived check id of the runner, such as `python-pytest`. */
 	runner: string;
 	/** Workspace-relative path of the changed test. */

@@ -175,7 +175,7 @@ export interface CodeStepRecord {
 	confinement?: "sandboxed" | "host";
 }
 
-export interface CodeStepOutcome {
+interface CodeStepOutcome {
 	report: CodeReportResult;
 	record: CodeStepRecord;
 	/** Stdout retained within the shared capture cap, for structured command judgments. */

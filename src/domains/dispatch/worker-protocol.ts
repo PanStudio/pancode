@@ -41,7 +41,7 @@ export interface ApprovedWorkerIdentity {
 	toolSchemaSignature?: string;
 }
 
-export type AttestationVerdict = { ok: true } | { ok: false; reason: string };
+type AttestationVerdict = { ok: true } | { ok: false; reason: string };
 
 /**
  * Admit an attested worker only when every identity field equals the approved
@@ -138,7 +138,7 @@ function workerSpecDigestOf(spec: unknown): string {
  * blaming the connection or the model.
  */
 /** The stdin write that failed. A lost `hook_result` is answered by the worker's own hook policy, not by the host. */
-export type WorkerChannelOperation =
+type WorkerChannelOperation =
 	| "steer"
 	| "permission_decision"
 	| "permission_hold"
@@ -182,7 +182,7 @@ export const WORKER_EVENT_QUEUE_HARD_BYTES = 4 * WORKER_BULK_FRAME_MAX_BYTES;
 export const WORKER_QUARANTINE_MAX_FRAMES = 256;
 export const WORKER_QUARANTINE_MAX_BYTES = WORKER_BULK_FRAME_MAX_BYTES + 1;
 
-export interface BoundedEventQueueLimits {
+interface BoundedEventQueueLimits {
 	/** Retained frames above which display frames drop and evidence applies pressure. */
 	softFrames: number;
 	/** Retained bytes above which display frames drop and evidence applies pressure. */

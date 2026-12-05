@@ -45,7 +45,7 @@ export interface ConnectionBreakerRouteSnapshot {
 	consecutiveFailures: number;
 }
 
-export interface ConnectionBreakerOptions {
+interface ConnectionBreakerOptions {
 	monotonicNow: () => number;
 	/** Base cooldown in ms; zero or less disables tripping. */
 	cooldownMs: () => number;

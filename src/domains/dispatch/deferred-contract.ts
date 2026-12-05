@@ -6,7 +6,7 @@ import type { DispatchContract } from "./contract.js";
 import { dispatchDrainAllowanceMs } from "./drain-allowance.js";
 
 /** The dispatch engine as the deferred contract sees it while module.ts loads it after boot. */
-export interface DeferredDispatchEngine {
+interface DeferredDispatchEngine {
 	/** The loaded engine's contract; undefined while it loads, and after its load failed. */
 	current(): Required<DispatchContract> | undefined;
 	/** Loads and starts the engine once; rejects with the load failure. */

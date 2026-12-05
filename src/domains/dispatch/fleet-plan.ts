@@ -36,7 +36,7 @@ import type { ExecutionRole } from "./execution-role.js";
 import { FLEET_EXPECT_RED_DIRECTIVE, renderFleetCheckTask, renderFleetNodeTask } from "./fleet-node-prompt.js";
 
 /** Where an agent node sits, so the caller can resolve its role and authority. */
-export interface FleetPlanAgentContext {
+interface FleetPlanAgentContext {
 	stepId: string;
 	agentId: string;
 	scope: "readonly" | "workspace";
@@ -50,7 +50,7 @@ export interface FleetPlanAgentContext {
 	gateAuthorRole?: true;
 }
 
-export interface FleetPlanAgentResolution {
+interface FleetPlanAgentResolution {
 	requestedAuthority: AgentAutomationAuthority;
 	/** Null makes the plan an approval request that cannot execute. */
 	approvedAuthority: AgentAutomationAuthority | null;
@@ -59,7 +59,7 @@ export interface FleetPlanAgentResolution {
 	executionRole: ExecutionRole;
 }
 
-export interface CompileFleetPlanInput {
+interface CompileFleetPlanInput {
 	commands?: PlaybookCommandRegistry | null;
 	vars?: Readonly<Record<string, string>>;
 	playbook: Playbook;

@@ -37,7 +37,7 @@ export interface RouteEstimate {
 	confidence: number;
 }
 
-export interface RoutePosturePolicy {
+interface RoutePosturePolicy {
 	floors: { qualityLowerBound: number; reliability: number };
 	weights: { quality: number; cost: number; latency: number };
 	deadlineFirst: boolean;
@@ -414,7 +414,7 @@ function normalize(value: number, min: number, max: number): number {
 	return (value - min) / (max - min);
 }
 
-export interface RouteScoreScale {
+interface RouteScoreScale {
 	minCostUsd: number;
 	maxCostUsd: number;
 	minLatencyMs: number;
@@ -485,7 +485,7 @@ export function dominatesRoute(left: RouteEstimate, right: RouteEstimate): boole
 	);
 }
 
-export interface RankedRoute {
+interface RankedRoute {
 	key: string;
 	order: number;
 	estimate: RouteEstimate;

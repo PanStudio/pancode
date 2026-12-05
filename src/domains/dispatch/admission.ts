@@ -46,14 +46,14 @@ import {
  *   3. otherwise admit.
  */
 
-export interface AdmissionRequest {
+interface AdmissionRequest {
 	requestedScope: ScopeSpec;
 	orchestratorScope: ScopeSpec;
 	requestedActions: ReadonlyArray<ActionClass>;
 	agentId: string;
 }
 
-export interface AdmissionVerdict {
+interface AdmissionVerdict {
 	admitted: boolean;
 	reason: string;
 }
@@ -109,7 +109,7 @@ export interface CapacityAdmissionController {
  * hand the slot back; once the assignment owns it, settlement releases it and an
  * early release would drop capacity the run still holds. Releasing is idempotent.
  */
-export interface LeaseSlotGuard {
+interface LeaseSlotGuard {
 	transferToAssignment(): void;
 	release(): void;
 }

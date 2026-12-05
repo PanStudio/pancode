@@ -93,7 +93,6 @@ import {
 } from "./worker-protocol.js";
 
 export type { WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
-export { WorkerChannelFailure } from "./worker-protocol.js";
 
 /**
  * A worker that cannot import a chunk usually started from a dist/ a later

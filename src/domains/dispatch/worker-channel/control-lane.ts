@@ -25,11 +25,11 @@ import type { LedgerPager } from "./ledger-pager.js";
 import type { WorkerChannelScope } from "./scope.js";
 import type { StdinLane } from "./stdin-lane.js";
 
-export interface ControlLane {
+interface ControlLane {
 	handleControlLine(line: string): void;
 }
 
-export type ControlLaneScope = Pick<
+type ControlLaneScope = Pick<
 	WorkerChannelScope,
 	| "opts"
 	| "approved"

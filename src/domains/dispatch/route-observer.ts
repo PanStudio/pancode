@@ -124,7 +124,7 @@ function attemptEconomics(entry: RouteHistoryEntry): Omit<RouteAttemptEvidence, 
  * Test-only estimator seam. Production always reads the route history fold
  * over run journals, so process restart cannot erase the policy's evidence window.
  */
-export interface RouteSampleStore {
+interface RouteSampleStore {
 	samplesFor(candidate: RouteCandidate): ReadonlyArray<RouteObservation>;
 	record(candidate: RouteCandidate, observation: RouteObservation): void;
 }
@@ -135,7 +135,7 @@ export interface RouteSampleStore {
 
 const LEARNER_CAPACITY = 256;
 
-export interface RouteEvaluationRecord {
+interface RouteEvaluationRecord {
 	observationId: string;
 	decision: RouteDecisionV1;
 	realized: RouteRealizedOutcome;
@@ -163,7 +163,7 @@ export interface RouteObserverSummary {
 	taskTypeDistribution: Record<string, number>;
 }
 
-export interface RouteLearner {
+interface RouteLearner {
 	record(record: RouteEvaluationRecord, taskType: AgentTaskType): void;
 	recent(limit?: number): RouteEvaluationRecord[];
 	summary(totalObservations: number): RouteObserverSummary;
@@ -280,7 +280,7 @@ export interface RouteReadinessEvidenceWindow {
 	): RouteReadinessEvidence;
 }
 
-export interface CreateRouteObserverOptions {
+interface CreateRouteObserverOptions {
 	/** The route history fold to read; one over the state directory when absent. */
 	history?: RouteHistoryFold;
 	/** Test-only estimator input seam. Production does not use this store. */

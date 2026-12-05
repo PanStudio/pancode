@@ -164,7 +164,7 @@ function runUsageFacts(
 	};
 }
 
-export type CallSpend = Pick<CallSettled, "disposition" | "usage" | "pricing">;
+type CallSpend = Pick<CallSettled, "disposition" | "usage" | "pricing">;
 
 /** A run's spend from settlements a host holds outside a run journal, such as a headless main agent's calls (#434). */
 export function runUsageFromCalls(calls: readonly CallSpend[]): {

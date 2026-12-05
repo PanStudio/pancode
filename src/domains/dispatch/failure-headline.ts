@@ -179,7 +179,7 @@ export function workerFailureHeadline(detail: string | null | undefined): string
 }
 
 /** What a settled run's own record says about how it finished, beside its outcome. */
-export interface CompletedRunFacts {
+interface CompletedRunFacts {
 	trust?: Pick<TrustSummaryProjection, "verdict" | "axes">;
 	/** The result contract's conformance: `fail` means the answer came back in a shape PanCode could not read. */
 	contract?: string;
@@ -260,9 +260,9 @@ export function isCheckerValidationExempt(
 
 /** A run's trust record less a succeeded checker's failed validationGrounding, which is a finding or caveat, never a failed run. */
 export function trustBesideReviewVerdict(
-	result: Pick<RunResultSummary, "trust" | "reviewFindings" | "checkerVerdict">,
+	result: Pick<RunResultSummary, "reviewFindings" | "checkerVerdict"> & { trust?: Partial<CanonicalTrustStatus> },
 ): Partial<CanonicalTrustStatus> | undefined {
-	if (result.trust === undefined || !isCheckerValidationExempt(result, result.trust.validationGrounding.state)) {
+	if (result.trust === undefined || !isCheckerValidationExempt(result, result.trust.validationGrounding?.state)) {
 		return result.trust;
 	}
 	const { validationGrounding: _verdict, ...rest } = result.trust;
@@ -274,13 +274,11 @@ export function trustSummaryBesideReviewVerdict<T extends Pick<TrustSummaryProje
 	trust: T,
 	result: Pick<RunResultSummary, "checkerVerdict" | "reviewFindings">,
 ): T {
-	const stripped = trustBesideReviewVerdict({
-		...result,
-		trust: Object.fromEntries(
-			Object.entries(trust.axes).map(([axis, state]) => [axis, { state }]),
-		) as unknown as CanonicalTrustStatus,
-	});
-	if (stripped === undefined || "validationGrounding" in stripped) return trust;
+	const partial = Object.fromEntries(
+		Object.entries(trust.axes).map(([axis, state]) => [axis, { state }]),
+	) as Partial<CanonicalTrustStatus>;
+	const stripped = trustBesideReviewVerdict({ ...result, trust: partial });
+	if (stripped === undefined || stripped === partial) return trust;
 	return { ...trust, axes: { ...trust.axes, validationGrounding: "absent" }, verdict: trustVerdictOf(stripped).verdict };
 }
 

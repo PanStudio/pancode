@@ -28,7 +28,7 @@ export function createBatch(assignmentIds: ReadonlyArray<string>): BatchState {
 	};
 }
 
-export interface BatchSnapshot {
+interface BatchSnapshot {
 	id: string;
 	assignmentIds: ReadonlyArray<string>;
 	completed: ReadonlyArray<string>;

@@ -14,7 +14,7 @@ import type { WorkerTransport } from "./transport.js";
 import { createSshWorkerTransport, LOCAL_HOST_ID, localHostIdentity } from "./transport.js";
 import type { RunHostIdentity, RunHostReroute } from "./types.js";
 
-export interface FleetPlacementDeps {
+interface FleetPlacementDeps {
 	getSettings: () => Readonly<PancodeSettings> | undefined;
 	/** Session identity is also available during plan preview, before requests are stamped. */
 	getSessionId?: (() => string | null) | undefined;

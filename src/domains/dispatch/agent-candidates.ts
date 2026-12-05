@@ -38,11 +38,11 @@ export type AgentTaskType =
 	| "world_knowledge"
 	| "run_records"
 	| "unknown";
-export type AgentTaskComplexity = "trivial" | "simple" | "moderate" | "complex";
-export type AgentTaskDomain = "frontend" | "backend" | "infra" | "data" | "security" | "general";
+type AgentTaskComplexity = "trivial" | "simple" | "moderate" | "complex";
+type AgentTaskDomain = "frontend" | "backend" | "infra" | "data" | "security" | "general";
 
 /** Bounded task features. Raw task text never enters a decision or route history. */
-export interface AgentTaskFeatures {
+interface AgentTaskFeatures {
 	taskType: AgentTaskType;
 	/** The job-table row this task resolves to (`dispatch-jobs.ts`). */
 	job: DispatchJob;
@@ -227,7 +227,7 @@ export function classifyAgentTask(task: string): AgentTaskFeatures {
 	};
 }
 
-export interface AgentTaskIntent {
+interface AgentTaskIntent {
 	selectionMode: "explicit" | "auto";
 	baselineAgentId: string;
 	approvedAudiences: ReadonlyArray<AgentAudience>;
@@ -251,12 +251,12 @@ export interface AgentCandidateEvaluation {
 	priorReasons: ReadonlyArray<string>;
 }
 
-export interface AgentCandidateSet {
+interface AgentCandidateSet {
 	evaluations: ReadonlyArray<AgentCandidateEvaluation>;
 	eligible: ReadonlyArray<AgentCandidateEvaluation>;
 }
 
-export interface AgentRouteDimension {
+interface AgentRouteDimension {
 	agentId: string;
 	specFingerprint: string;
 	executionRole: ExecutionRole;

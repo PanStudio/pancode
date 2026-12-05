@@ -297,18 +297,20 @@ function resolveDispatchPermit(
 	judgeSeated: boolean,
 	mcp?: WorkerMcpAttestation,
 ): { permit: WorkerPermit; narrowedToDeny: boolean } {
-	const permit = resolveDispatchPermitOnce(
-		req,
-		recipe,
-		spec,
-		tools,
-		readOnly,
-		writeRoots,
-		settings,
-		connection,
-		judgeSeated,
-		mcp,
-	);
+	const resolve = (effectiveReq: DispatchRequest) =>
+		resolveDispatchPermitOnce(
+			effectiveReq,
+			recipe,
+			spec,
+			tools,
+			readOnly,
+			writeRoots,
+			settings,
+			connection,
+			judgeSeated,
+			mcp,
+		);
+	const permit = resolve(req);
 	// A run started outside the dispatch tool (a slash command, a watchdog, a
 	// host helper) has no main agent waiting on it. Its main-routed asks narrow
 	// to deny, and the permit on the receipt says so. The safety judge needs no
@@ -319,18 +321,7 @@ function resolveDispatchPermit(
 		!judgeRoutedPermit(permit, settings)
 	) {
 		return {
-			permit: resolveDispatchPermitOnce(
-				{ ...req, permitNarrowing: { ...(req.permitNarrowing ?? {}), asks: "deny" } },
-				recipe,
-				spec,
-				tools,
-				readOnly,
-				writeRoots,
-				settings,
-				connection,
-				judgeSeated,
-				mcp,
-			),
+			permit: resolve({ ...req, permitNarrowing: { ...(req.permitNarrowing ?? {}), asks: "deny" } }),
 			narrowedToDeny: true,
 		};
 	}

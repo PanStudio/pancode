@@ -45,7 +45,7 @@ const DISPATCH_INTENT_SUPPORTED_VERSIONS: ReadonlyArray<number> = [DISPATCH_INTE
  * diagnostics, and contract tests, and callers may branch on them. Renaming one
  * is a breaking change to every surface that reports dispatch admission.
  */
-export type DispatchIntentCompatibilityCode =
+type DispatchIntentCompatibilityCode =
 	/** `intent.version` names a version this build does not speak. */
 	| "intent_version_unsupported"
 	/** Present but not a normalized intent for a reason other than its version. */
@@ -59,14 +59,14 @@ export type DispatchIntentCompatibilityCode =
 	/** A narrowed intent reaches outside the intent it is supposed to narrow. */
 	| "intent_scope_widening";
 
-export interface DispatchIntentCompatibilityFinding {
+interface DispatchIntentCompatibilityFinding {
 	code: DispatchIntentCompatibilityCode;
 	decision: "refuse";
 	/** Operator-facing text, prefixed with the code and naming the fix. */
 	message: string;
 }
 
-export interface DispatchIntentCompatibilityInput {
+interface DispatchIntentCompatibilityInput {
 	/** The request's `intent` field exactly as the producer set it. */
 	intent?: unknown;
 	/** The request's top-level `writeRoots` field exactly as the producer set it. */

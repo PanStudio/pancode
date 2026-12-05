@@ -41,7 +41,7 @@ export interface CommittedLiveSplice {
 	reservedStepIds: ReadonlyArray<string>;
 }
 
-export interface LiveCollectiveControllerContext {
+interface LiveCollectiveControllerContext {
 	readonly ledger: MutablePlanLedger;
 	readonly adapter: ExecutionSchedulerAdapter;
 	readonly initialPlan: ExecutionPlan;

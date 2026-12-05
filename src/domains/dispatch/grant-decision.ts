@@ -14,7 +14,7 @@ import type { GrantBroker, GrantRecord } from "./grant-broker.js";
 import { evaluateWriteRootGrant, WRITE_ROOTS_GRANT_TOOL, writeRootOutcomeMessage } from "./write-root-requests.js";
 
 /** The dispatch bundle's grant state a worker-ask decision reads; createDispatchBundle passes its own. */
-export interface GrantDecisionScope {
+interface GrantDecisionScope {
 	options: DispatchBundleOptions | undefined;
 	grantBroker: GrantBroker;
 	safety: SafetyContract;

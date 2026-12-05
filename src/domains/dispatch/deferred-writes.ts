@@ -25,13 +25,13 @@ const FILE_MODE = 0o600;
 /** Append handles held open at once (open, opening, or closing); past this, the least recently used idle one closes. */
 const MAX_OPEN_APPENDS = 64;
 
-export interface DeferredAppendOptions {
+interface DeferredAppendOptions {
 	onError?: (error: unknown) => void;
 	mkdirMode?: number;
 	plainDirectories?: readonly string[];
 }
 
-export interface DeferredRecordOptions {
+interface DeferredRecordOptions {
 	plainDirectories?: readonly string[];
 }
 

@@ -64,7 +64,7 @@ export function runModelRoutingLabel(result: Pick<RunResult, "upstreamResponses"
 
 const RESPONSE_MODEL_ID_PREFIX = "response_model_id_observation=";
 
-export interface ResponseModelIdWords {
+interface ResponseModelIdWords {
 	/** Every call that carried an observation was served by the requested model. */
 	servedAsRequested: boolean;
 	calls: number;

@@ -63,7 +63,7 @@ export interface FleetRunRecord {
 	steps: Array<{ stepId: string; result: ExecutionStepResult }>;
 }
 
-export interface LedgerOptions {
+interface LedgerOptions {
 	maxRuns?: number;
 	/**
 	 * The roles the role rule assigns an agent's ungated runs (`agentRunRoles` over its recipe facts), null for an
@@ -74,7 +74,7 @@ export interface LedgerOptions {
 }
 
 /** An agent's ungated role populations, or null when its recipe is unknown. */
-export type AgentRolesResolver = (agentId: string) => ReadonlyArray<ExecutionRole> | null;
+type AgentRolesResolver = (agentId: string) => ReadonlyArray<ExecutionRole> | null;
 
 const UNGATED_ROLES: ReadonlyArray<ExecutionRole> = ["builder", "explorer", "checker"];
 
