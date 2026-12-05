@@ -105,11 +105,14 @@
 - The ACP registry `agent.json` pins the npm package to the released version, and the release build refuses a mismatch.
 - An install with `--bundle` (`-Bundle` on Windows) makes no network call. It keeps a pane host already installed, and otherwise says panes were not set up and to run `pancode panes install` when online.
 - Release archives carry a `pancode` launcher at their root (`pancode.cmd` on Windows), so an unpacked archive runs without the installer.
+- An ACP `turn_failed` for a turn that failed before the model call carries the failure's `stage` and `errorClass` in its error data.
 
 ### Terminal and desktop app
 
 - The footer says window beside the pre-turn context figure, says compacts soon as the context nears its autocompact trigger, and names the default autonomy level.
 - A footer alert cut under 80 columns keeps its Alt+U more key.
+- The YOLO activation card, the help reference and the `safety.unattendedAfterMs` description say that an unanswered question closes with no answer and no option picked.
+- An empty Chart or Data view on the board no longer says recording waits for the board to open.
 - The details deck names the autonomy level, says new in as the turn receipt does, shows YOLO meters whole or not at all, and shows the cached share at both tiers.
 - The turn receipt says new in for the uncached input of a cached turn, and follows the seal when the seal lowers a declared done.
 - The completion row reads declared done.
