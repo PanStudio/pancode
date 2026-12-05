@@ -809,7 +809,7 @@ describe("private host attached-client shutdown", () => {
 		});
 	}
 
-	it("SSH relaunch detaches a live SSH holder to rejoin, local launch does not hijack it, stuck SSH refuses with kill -HUP, and SIGTERM stops hosted PanCode", {
+	it("SSH relaunch detaches a live SSH or local holder to rejoin, local launch does not hijack it, stuck SSH refuses with kill -HUP, and SIGTERM stops hosted PanCode", {
 		timeout: 15_000,
 		skip: process.platform === "win32",
 	}, async (t) => {
@@ -870,7 +870,7 @@ describe("private host attached-client shutdown", () => {
 		const opts = (ssh = false) =>
 			hostOptions(scratch, socketPath, binary, { ssh, detach: (child) => child.kill("SIGHUP") });
 
-		const signalChild = async (signal: "SIGHUP" | "SIGTERM", exitCode: number | null) => {
+		const signalChild = async (signal: "SIGHUP" | "SIGTERM" | "SIGUSR2", exitCode: number | null) => {
 			const handler = exitCode === null ? "() => {}" : `() => process.exit(${exitCode})`;
 			const child = spawn(process.execPath, ["-e", `process.on("${signal}", ${handler}); setInterval(() => {}, 1000);`], {
 				stdio: "ignore",
@@ -902,7 +902,20 @@ describe("private host attached-client shutdown", () => {
 		equal(refused.status, "refused");
 		if (refused.status === "refused") match(refused.reason, new RegExp(`kill -HUP ${stuck.pid}`));
 
-		// 4. Ending a created session (SIGTERM) stops the hosted PanCode PID before server.stop.
+		// 4. An SSH relaunch detaches a local terminal's launcher via SIGUSR2 and rejoins; a local launch never signals it.
+		const local = await signalChild("SIGUSR2", 0);
+		tokens.pancode_launcher = `${local.pid}:${processBirthToken(local.pid) ?? ""}:local`;
+		equal((await launchWorkspace(opts(false))).status, "fallback");
+		equal(local.exitCode, null, "local launch must not signal a local holder");
+		const takeoverHup = addedSignalHandler("SIGHUP");
+		const takeover = launchWorkspace(opts(true));
+		equal(await new Promise((resolve) => local.once("exit", resolve)), 0);
+		while (!takeoverHup()) await sleep(20);
+		takeoverHup()?.("SIGHUP");
+		equal((await takeover).status, "closed");
+		equal(stopped, false);
+
+		// 5. Ending a created session (SIGTERM) stops the hosted PanCode PID before server.stop.
 		workspace = false;
 		tokens = {};
 		hostedRef = await signalChild("SIGTERM", 143);
