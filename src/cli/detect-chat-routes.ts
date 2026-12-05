@@ -549,15 +549,18 @@ type ConfirmRoute = (question: string, defaultYes: boolean) => Promise<boolean>;
 /**
  * A returning user's first detected route with a model, taken as their chat route. Null when nothing is found
  * or the operator declines a probed loopback listener. Without `confirm`, a loopback listener is never taken.
+ * `preset` is the session's `--preset` choice, which overrides the saved `presets.use` for the memory exclusion only.
  */
 export async function adoptDetectedChatRoute(
 	settings: Readonly<PancodeSettings>,
 	confirm?: ConfirmRoute,
+	preset?: string,
 ): Promise<AdoptedChatRoute | null> {
 	// The connection dedicated to background memory is not a chat choice anyone made;
 	// taking it without asking would put the visible turn on the memory endpoint. The active preset's memory slot counts,
 	// read from the projected view only for this exclusion; what gets saved stays the saved settings.
-	const memoryId = presetLeaves(settings).context.memory.connection;
+	const projected = preset === undefined ? settings : { ...settings, presets: { ...settings.presets, use: preset } };
+	const memoryId = presetLeaves(projected).context.memory.connection;
 	const memoryConnection = settings.connections.find((entry) => entry.id === memoryId);
 	const candidates = (await detectChatRoutes(settings)).filter(
 		(candidate) =>
