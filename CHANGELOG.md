@@ -5,8 +5,8 @@
 ### Presets
 
 - A preset maps role slots to routes. Each named preset under `presets` sets any of the slots `chat`, `architect`, `critical`, `workers`, `harness`, `memory`, `compaction`, `judge`, `triage` and `vision` to a `connection/model[:thinking]` route, and `presets.use` names the active preset.
-- A slot the active preset leaves unset uses its own setting: `chat.*` for chat, `context.memory` for memory, `context.compaction.model`, `safety.judge` and `chat.steering.triage` for their slots, and `fleet.default` for the worker slots.
-- Each built-in agent dispatches on a slot: `oracle` and `debugger` on `critical`, `architect` on `architect`, `scout`, `provenance`, `researcher` and `world-knowledge` on `harness`, and every other agent on `workers`. A preset's `agents` map pins an agent to another slot.
+- A slot the active preset leaves unset uses its own setting: `chat.*` for chat and `fleet.default` for workers. Memory, compaction, judge and triage use `context.memory`, `context.compaction.model`, `safety.judge` and `chat.steering.triage`, and take the chat route when that setting is empty too. An unset `architect`, `critical` or `harness` slot takes the workers route.
+- Each built-in agent dispatches on a slot: `oracle` and `debugger` on `critical`, `architect` on `architect`, `scout`, `provenance`, `researcher`, `world-knowledge`, `context-bootstrap` and `wiki-repair` on `harness`, and every other agent on `workers`. A preset's `agents` map pins an agent to another slot.
 - `/preset` lists the presets and marks the active one, and `/preset <name>` switches the running session to it. The `presets.use` row in Settings saves the choice.
 - `/preset` works over ACP, where it switches the client's session and leaves `settings.yaml` as saved.
 - `pancode --preset <name>` and `pancode run --preset <name>` route one launch by that preset without saving it. An unknown name is refused with the defined names.
