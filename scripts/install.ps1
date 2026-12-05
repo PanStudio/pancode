@@ -6,8 +6,9 @@
 #   & ([scriptblock]::Create((irm https://pancode.dev/install.ps1))) -Version 0.9.0
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle .\pancode-0.9.0-win-x64.tar.gz
 #
-# -Bundle (or PANCODE_BUNDLE) installs that archive and makes no network call
-# (-IncludeClaudeSdk still installs from npm): terminal panes are set up only
+# -Bundle (or PANCODE_BUNDLE) installs that archive and makes no network call:
+# SDK components configured connections need are not restored (-IncludeClaudeSdk
+# is refused), and terminal panes are set up only
 # from a pane host already installed or a local PANCODE_PROGRAMS_MIRROR directory.
 #
 # The Windows counterpart of scripts/install.sh, with the same layout so
@@ -121,6 +122,7 @@ function Install-Pancode {
 
 	if ($spec -in @("latest", "beta")) { $Options.Channel = $spec }
 	if ($Options.LeavePrerelease -and $spec -ne "latest") { Fail "-LeavePrerelease only moves to the latest channel, not $spec" }
+	if ($Options.Bundle -and $Options.IncludeClaudeSdk) { Fail "-IncludeClaudeSdk installs the Claude Agent SDK from npm, and a -Bundle install makes no network call; install without it, then run 'pancode programs install claude-sdk' when online" }
 
 	$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 	$build = switch ($arch) {
@@ -397,11 +399,15 @@ function Install-Pancode {
 		}
 		if (-not $Options.NoPostInstall) {
 			$savedInstallGui = $env:PANCODE_INSTALL_GUI
+			$savedBundle = $env:PANCODE_BUNDLE
 			$env:PANCODE_INSTALL_GUI = $installGui
+			# A bundle install makes no network call, so the post-install restores no SDK component from npm.
+			if ($Options.Bundle) { $env:PANCODE_BUNDLE = $bundleSource } else { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue }
 			try {
 				& $node $entry upgrade --post-install
 			} finally {
 				if ($null -eq $savedInstallGui) { Remove-Item Env:PANCODE_INSTALL_GUI -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_GUI = $savedInstallGui }
+				if ($null -eq $savedBundle) { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue } else { $env:PANCODE_BUNDLE = $savedBundle }
 			}
 			if ($LASTEXITCODE -ne 0) { Fail "PanCode is installed, but local initialization needs attention. Run pancode upgrade --post-install; the previous version remains available with: pancode upgrade --rollback" }
 		}

@@ -63,8 +63,9 @@ Options:
                         channel older than the active version is refused.
   --bundle <file>       Install a downloaded bundle (pancode-<version>-<target>.tar.gz)
                         instead of fetching one; for hosts without network
-                        access. Pins the install and makes no network call
-                        (--include-claude-sdk still installs from npm):
+                        access. Pins the install and makes no network call:
+                        SDK components configured connections need are not
+                        restored (--include-claude-sdk is refused), and
                         terminal panes are set up only from a pane host
                         already installed or a local PANCODE_PROGRAMS_MIRROR
                         directory. Env: PANCODE_BUNDLE
@@ -884,6 +885,9 @@ main() {
 	if [ "$leave_prerelease" = 1 ] && [ "$version" != latest ]; then
 		fail "--leave-prerelease only moves to the latest channel, not $version"
 	fi
+	if [ -n "$bundle_arg" ] && [ "$include_claude_sdk" = 1 ]; then
+		fail "--include-claude-sdk installs the Claude Agent SDK from npm, and a --bundle install makes no network call; install without it, then run 'pancode programs install claude-sdk' when online"
+	fi
 	mirror="${PANCODE_RELEASE_MIRROR:-}"
 	mirror="${mirror%/}"
 	release_base="${mirror:-$RELEASE_BASE}"
@@ -1062,7 +1066,8 @@ main() {
 	}
 	if [ "$post_install" = 1 ]; then
 		# --no-gui reaches the post-install too, so it leaves an existing desktop setup and its shortcut alone (F-C17).
-		PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
+		# A bundle install makes no network call, so the post-install restores no SDK component from npm (PANCODE_BUNDLE).
+		PANCODE_BUNDLE="$bundle_file" PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
 	fi
 	provision_workspace
 	offer_gui
