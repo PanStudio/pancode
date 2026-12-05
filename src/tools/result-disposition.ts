@@ -219,6 +219,17 @@ function essentialFacts(details: ToolResultDetails | undefined): Record<string, 
 	}
 	const observation = isRecord(details.observation) ? details.observation : null;
 	if (observation !== null && observation.next !== undefined) facts.next = observation.next;
+	const sandbox = isRecord(details.sandbox) ? details.sandbox : null;
+	if (
+		sandbox !== null &&
+		sandbox.outcome === "ran" &&
+		(sandbox.confinement === "sandboxed" || sandbox.confinement === "unconfined" || sandbox.confinement === "host")
+	) {
+		facts.confinement =
+			sandbox.confinement === "sandboxed" && typeof sandbox.backend === "string" && sandbox.backend.length > 0
+				? `${sandbox.confinement}: ${sandbox.backend}`
+				: sandbox.confinement;
+	}
 	return Object.keys(facts).length > 0 ? facts : null;
 }
 

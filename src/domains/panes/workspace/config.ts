@@ -11,9 +11,8 @@
  *
  * The file is PanCode's output, not a place to keep edits. It is rewritten on
  * every launch, and again by the PanCode in the pane when the operator changes
- * the output style, which is why the launch inputs the pane cannot see for
- * itself (whether this host is nested in another herdr) are kept beside it in
- * `pancode-workspace.json`.
+ * the output style; `pancode-workspace.json` beside it records that a PanCode
+ * launch wrote this config.
  */
 
 import { readFileSync } from "node:fs";
@@ -26,20 +25,11 @@ import { type MuxHostPlatform, muxHostPlatform, type PaneShellSettings } from ".
 
 interface WorkspaceConfigInput {
 	shell: PaneShellSettings;
-	/** True when the host runs inside another herdr, whose prefix keeps `ctrl+b`. */
-	nested: boolean;
 	outputStyle: OutputStyle;
 }
 
-/** The prefix outside any other herdr: tmux's and herdr's own default. */
+/** The prefix for PanCode's private pane host: tmux's and herdr's own default. */
 const PREFIX = "ctrl+b";
-/**
- * The prefix when nested in the operator's own herdr, which keeps `ctrl+b`.
- * `ctrl+shift+b` is distinct only under the kitty keyboard protocol, so
- * `ctrl+]` (0x1d, unused by PanCode, which takes `ctrl+_`) is the fallback every
- * terminal can send.
- */
-const NESTED_PREFIX = ["ctrl+shift+b", "ctrl+]"] as const;
 
 /**
  * herdr's own screens, which belong to herdr's UX rather than to PanCode's panes:
@@ -87,7 +77,6 @@ const toml = (value: string): string => JSON.stringify(value);
  */
 export function renderWorkspaceConfig(input: WorkspaceConfigInput): string {
 	const chrome = CHROME[input.outputStyle];
-	const prefix = input.nested ? `[${NESTED_PREFIX.map(toml).join(", ")}]` : toml(PREFIX);
 	const terminal = [
 		"[terminal]",
 		...(input.shell.defaultShell === null ? [] : [`default_shell = ${toml(input.shell.defaultShell)}`]),
@@ -107,7 +96,7 @@ resume_agents_on_restore = false
 ${terminal.join("\n")}
 
 [keys]
-prefix = ${prefix}
+prefix = ${toml(PREFIX)}
 ${UNBOUND_KEYS.map((key) => `${key} = ""`).join("\n")}
 
 [ui]
@@ -144,30 +133,28 @@ export function writeWorkspaceConfig(configPath: string, input: WorkspaceConfigI
 	safeResourceWrite(configPath, renderWorkspaceConfig(input), { mode: 0o644 });
 	safeResourceWrite(
 		launchInputsPath(configPath),
-		`${JSON.stringify({ version: 1, nested: input.nested, outputStyle: input.outputStyle }, null, 2)}\n`,
+		`${JSON.stringify({ version: 1, outputStyle: input.outputStyle }, null, 2)}\n`,
 		{ mode: 0o600 },
 	);
 }
 
 /**
- * Re-render the managed config for a new output style, keeping what the launch
- * decided. False when the launch inputs are missing, in which case the file is
- * left as it is rather than guessed at.
+ * Re-render the managed config for a new output style. False when the launch
+ * inputs file is missing or unreadable, in which case the config is left as it
+ * is rather than overwritten.
  */
 export function rerenderWorkspaceConfig(
 	configPath: string,
 	shell: PaneShellSettings,
 	outputStyle: OutputStyle,
 ): boolean {
-	let nested: boolean;
 	try {
-		const parsed = JSON.parse(readFileSync(launchInputsPath(configPath), "utf8")) as { nested?: unknown };
-		if (typeof parsed.nested !== "boolean") return false;
-		nested = parsed.nested;
+		const parsed = JSON.parse(readFileSync(launchInputsPath(configPath), "utf8")) as { version?: unknown } | null;
+		if (parsed === null || typeof parsed !== "object" || parsed.version !== 1) return false;
 	} catch {
 		return false;
 	}
-	writeWorkspaceConfig(configPath, { shell, nested, outputStyle });
+	writeWorkspaceConfig(configPath, { shell, outputStyle });
 	return true;
 }
 
