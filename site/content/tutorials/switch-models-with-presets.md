@@ -45,7 +45,9 @@ The verifier, tester, reviewer, coder, documenter, wiki-writer and git-master ag
 
 ## Four presets to start from
 
-The examples below use generic connection ids. Replace them with the ids `pancode connections` lists, and with models your connection offers. A preset can only name connections defined in the same settings: a slot on an unknown connection is reported and dropped when the file is read. `use` cannot name a preset, since it names the active one.
+The examples below use generic connection ids. Replace them with the ids `pancode connections` lists, and with models your connection offers.
+
+A preset can only name connections defined in the same settings. A slot on an unknown connection is a settings error: PanCode names the file and line and does not start until you fix it. `use` cannot name a preset, since it names the active one.
 
 ::: steps
 ### An Anthropic subscription
@@ -170,7 +172,7 @@ Pins belong to the preset, so switching presets can move an agent too. For one r
 
 ::: limits Know what a preset does not do
 - A preset chooses models, not machines. Where a worker runs is set by your fleet hosts.
-- PanCode validates presets when it reads settings. An unknown slot or a pin to something that is not a slot is reported, and removing a connection removes the slots that name it.
+- PanCode checks presets whenever it reads settings. An unknown slot, a slot on an unknown connection, or a pin to something that is not a slot stops startup with the line to fix; `pancode doctor` lists them all. Removing a connection removes the slots that name it.
 - A subscription route keeps its provider's authentication and usage terms, and some bridges are text-only, so check a route before you put it in the `vision` slot.
 - Nothing here measures quality or cost. Compare models on your own tasks before you settle on a preset.
 :::
