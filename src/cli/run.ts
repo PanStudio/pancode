@@ -156,12 +156,14 @@ export function unknownPresetError(name: string): string | null {
 export async function borrowHeadlessRoute(
 	connectionId: string | undefined,
 	model: string | undefined,
+	preset?: string,
 ): Promise<{ settings: PancodeSettings; notice: string } | number | null> {
 	let settings: PancodeSettings;
 	let projectConnections: boolean;
 	try {
 		const layered = readStrictLayeredSettings(process.cwd());
-		settings = layered.settings;
+		// The routes the run will take: the active preset (`--preset`, else `presets.use`) over the saved leaves.
+		settings = applyRouteOverlay(layered.settings, preset !== undefined ? { preset } : undefined);
 		// `connections` replaces wholesale across layers, so a project origin means every saved connection is the project's.
 		projectConnections = settingsSourceFor(layered.sources, "connections").startsWith("project");
 	} catch {
@@ -655,14 +657,16 @@ async function executeRunCommand(
 					// operator config error, not an assistant response. Reject it before the
 					// headless turn so the resolver diagnostic never streams to stdout as a
 					// message_end/agent_end assistant turn.
-					const borrowed = await borrowHeadlessRoute(parsed.connection, parsed.model);
+					const borrowed = await borrowHeadlessRoute(parsed.connection, parsed.model, parsed.preset);
+					const presetRouted = (settings: PancodeSettings): PancodeSettings =>
+						applyRouteOverlay(settings, parsed.preset !== undefined ? { preset: parsed.preset } : undefined);
 					if (typeof borrowed === "number") return borrowed;
 					if (borrowed !== null) process.stderr.write(`pancode run: ${borrowed.notice}\n`);
 					// --dry-run (CLI-L4): resolve and print, before any session, model call or --verify command.
 					if (parsed.dryRun === true) {
 						const { buildRunPlan, dryRunPricingRefusal, writeRunPlan } = await import("./run-plan.js");
 						// The same layered stack the real run boots from, so a trusted project's chat route is the one previewed.
-						const settings = borrowed?.settings ?? readStrictLayeredSettings(process.cwd()).settings;
+						const settings = borrowed?.settings ?? presetRouted(readStrictLayeredSettings(process.cwd()).settings);
 						// CLI-P16: a run the require-priced preflight would refuse is refused here too, not previewed.
 						const pricing = await dryRunPricingRefusal(parsed, settings);
 						if (pricing !== undefined) {
@@ -680,7 +684,8 @@ async function executeRunCommand(
 						let unconfigured = false;
 						try {
 							unconfigured =
-								classifyDefaultConnection(readStrictLayeredSettings(process.cwd()).settings).kind === "no-connection";
+								classifyDefaultConnection(presetRouted(readStrictLayeredSettings(process.cwd()).settings)).kind ===
+								"no-connection";
 						} catch {
 							// Unreadable settings keep the boot path's own diagnostic.
 						}

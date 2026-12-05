@@ -73,6 +73,8 @@ const ELIGIBLE_PREFIXES = [
 	"fleet.limits.",
 	"fleet.retry.",
 	"context.compaction.",
+	// One preset slot at a time; settingControl admits only `presets.<name>.<slot>` below this prefix.
+	"presets.",
 ] as const;
 
 export const CONNECTION_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;

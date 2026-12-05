@@ -7,6 +7,7 @@ import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { initializePancodeHome } from "../core/init.js";
 import { isInsidePancodePaneHost } from "../core/pane-host-socket.js";
+import { presetRoute } from "../core/presets.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { withRunOverrides } from "../core/run-overrides.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
@@ -36,10 +37,11 @@ function terminalLeaseEligible(
 	return !options.headless && !options.acp && env.PANCODE_INTERACTIVE === "1";
 }
 
-/** Whether the user settings name a chat connection, read without creating or migrating the home. */
-function chatRouteChosen(): boolean {
+/** Whether the user settings name a chat connection or a preset chat slot, read without creating or migrating the home. */
+function chatRouteChosen(preset: string | undefined): boolean {
 	const { settings, issues } = validateSettingsFile();
-	return issues.length > 0 || Boolean(settings.chat.connection);
+	const presets = { ...settings.presets, use: preset ?? settings.presets.use };
+	return issues.length > 0 || Boolean(settings.chat.connection) || presetRoute({ presets }, "chat") !== null;
 }
 
 /**
@@ -162,7 +164,7 @@ export async function runPancodeCommand(
 	// A home with no chat route chosen sets up a model first: a new user's first `pancode` is usually typed in
 	// their home folder, and the folder question would otherwise end the launch before setup.
 	const deferWorkspaceCheck =
-		terminalLeaseEligible(options) && options.route?.connection === undefined && !chatRouteChosen();
+		terminalLeaseEligible(options) && options.route?.connection === undefined && !chatRouteChosen(options.route?.preset);
 	if (!options.headless && !options.acp && !deferWorkspaceCheck) {
 		const { confirmStartupWorkspace } = await import("./workspace-check.js");
 		if (!(await confirmStartupWorkspace())) return 1;
@@ -186,8 +188,9 @@ export async function runPancodeCommand(
 		// established best-effort diagnostics, but every subsequent boot phase
 		// consumes this same effective snapshot.
 		startupSettings = readStartupSettings();
+		// Readiness reads the routes this session will run on: the active preset, then the route flags.
 		const verdict = classifyDefaultConnection(
-			options.route === undefined ? startupSettings : applyRouteOverlay(startupSettings, options.route),
+			applyRouteOverlay(startupSettings, options.route),
 			deps.inspectRuntimeComponent,
 		);
 		let detected = false;
@@ -211,7 +214,9 @@ export async function runPancodeCommand(
 				);
 				return 2;
 			}
-			process.stdout.write(wrapToTerminal(describeKeptChatRoute(startupSettings, verdict)));
+			process.stdout.write(
+				wrapToTerminal(describeKeptChatRoute(applyRouteOverlay(startupSettings, options.route), verdict)),
+			);
 		} else if (existingHome && verdict.kind !== "usable") {
 			const { adoptDetectedChatRoute, describeAdoptedRoute } = await import("./detect-chat-routes.js");
 			const adopted = await adoptDetectedChatRoute(startupSettings, async (question, defaultYes) => {
@@ -251,10 +256,7 @@ export async function runPancodeCommand(
 	} else if (!options.headless && !options.acp) {
 		try {
 			const effective = readLayeredSettings(process.cwd()).settings;
-			const verdict = classifyDefaultConnection(
-				options.route === undefined ? effective : applyRouteOverlay(effective, options.route),
-				deps.inspectRuntimeComponent,
-			);
+			const verdict = classifyDefaultConnection(applyRouteOverlay(effective, options.route), deps.inspectRuntimeComponent);
 			if (verdict.kind === "missing-component") {
 				process.stderr.write(`${describeVerdict(verdict)}\n`);
 			}
@@ -297,7 +299,7 @@ export async function runPancodeCommand(
 			// The layers the card just trusted can replace the user's connections; that notice was not printed untrusted.
 			const trustedSettings = readStartupSettings();
 			const trustedVerdict = classifyDefaultConnection(
-				options.route === undefined ? trustedSettings : applyRouteOverlay(trustedSettings, options.route),
+				applyRouteOverlay(trustedSettings, options.route),
 				deps.inspectRuntimeComponent,
 			);
 			if (trustedVerdict.kind === "missing-component") {

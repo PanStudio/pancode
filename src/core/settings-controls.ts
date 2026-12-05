@@ -10,6 +10,8 @@ import {
 	THINKING_LEVELS,
 	WORKER_PERMISSION_MODES,
 } from "./defaults.js";
+import type { PresetBody, PresetSlot } from "./presets.js";
+import { isPresetSlot } from "./presets.js";
 import { parseReplyLanguage } from "./reply-language.js";
 import { acpFleetDefaultRefusal } from "./runtime-vocabulary.js";
 import { findBuiltinRuntimeBootMetadata } from "./runtimes/boot-manifest.js";
@@ -32,6 +34,7 @@ import {
 } from "./settings-copy.js";
 import { SettingsValidationError } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
+import { isRecord } from "./type-guards.js";
 
 /**
  * The runtime facts a settings edit is checked against. Providers owns the runtime registry, so each editor passes
@@ -349,7 +352,27 @@ function sortByRank<T>(entries: readonly T[], rank: (entry: T) => readonly [numb
 		.map(({ entry }) => entry);
 }
 
+/** `presets.<name>.<slot>`: one slot of one preset, the single-slot edit configure_pancode offers. */
+function presetSlotOf(path: string): { name: string; slot: PresetSlot } | null {
+	const [root, name, slot, ...rest] = path.split(".");
+	return root === "presets" && name && name !== "use" && slot && isPresetSlot(slot) && rest.length === 0
+		? { name, slot }
+		: null;
+}
+
 export function settingControl(path: string): SettingControl | undefined {
+	const preset = presetSlotOf(path);
+	if (preset !== null) {
+		const description = `Preset ${preset.name}'s ${preset.slot} route as connection/model[:thinking]; blank removes the slot.`;
+		return {
+			path,
+			label: `Preset ${preset.name} ${preset.slot}`,
+			description,
+			kind: "string",
+			optional: true,
+			readOnly: false,
+		};
+	}
 	return SETTING_CONTROLS.find((control) => control.path === path);
 }
 
@@ -420,7 +443,14 @@ export function applyControlValue(
 	if (!control) throw new Error(`Unknown settings control: ${path}`);
 	const candidate = structuredClone(settings);
 	const value = parseControlValue(control, text);
-	setAtPath(candidate, path, value);
+	const preset = presetSlotOf(path);
+	if (preset !== null) {
+		// The preset may not exist yet; a blank value removes the slot rather than saving null.
+		const body = isRecord(candidate.presets[preset.name]) ? (candidate.presets[preset.name] as PresetBody) : {};
+		if (typeof value === "string" && value.trim()) body[preset.slot] = value.trim();
+		else delete body[preset.slot];
+		candidate.presets[preset.name] = body;
+	} else setAtPath(candidate, path, value);
 	// Startup tolerates stale references. An editor must reject a typo rather than silently discard it.
 	const routeRoots = ["chat", "fleet.default", "context.memory"];
 	const routeRoot = routeRoots.find((root) => path === `${root}.connection`);
@@ -445,7 +475,8 @@ export function applyControlValue(
 		JSON.stringify(value) !== JSON.stringify(result.settings.chat.modelPicker.favorites)
 	)
 		throw new Error("Use connection-id/model-id favorites from an existing connection.");
-	setAtPath(settings, path, getAtPath(candidate, path));
+	if (preset !== null) settings.presets = candidate.presets;
+	else setAtPath(settings, path, getAtPath(candidate, path));
 	if (routeRoot) setAtPath(settings, `${routeRoot}.model`, getAtPath(candidate, `${routeRoot}.model`));
 }
 

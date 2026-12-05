@@ -357,28 +357,31 @@ export function applyOverrides(base: Readonly<PancodeSettings>, overrides: Sessi
 }
 
 /**
- * Write a route change onto the named preset's slot when the preset sets that slot, so the template stays the one
- * place its routes live; onto the saved leaf otherwise.
+ * Write a route change onto the active preset's slot, so the template stays the one place its routes live; onto the
+ * saved leaf only when no preset is active.
  */
 function writeRoute(
 	settings: PancodeSettings,
 	preset: string | null,
 	slot: PresetSlot,
 	patch: Partial<SessionRoutingConnection>,
-	leaf: object,
+	leaf: { connection: string | null; model: string | null },
 ): void {
-	const body = preset === null ? undefined : settings.presets[preset];
-	const text = isRecord(body) ? (body as PresetBody)[slot] : undefined;
-	const route = text === undefined ? null : parseSlotRoute(text);
-	if (route === null) {
+	if (preset === null) {
 		Object.assign(leaf, patch);
 		return;
 	}
+	// With a preset active, a save lands in its slot, created from the saved leaf when the slot was unset.
+	const existing = settings.presets[preset];
+	const body = (isRecord(existing) ? existing : {}) as PresetBody;
+	settings.presets[preset] = body;
+	const text = body[slot];
+	const route = (text === undefined ? null : parseSlotRoute(text)) ?? { ...leaf, thinkingLevel: null };
 	const connection = patch.connection === undefined ? route.connection : patch.connection;
 	const model = patch.model === undefined ? route.model : patch.model;
 	const thinking = patch.thinkingLevel ?? route.thinkingLevel;
-	if (connection === null) delete (body as PresetBody)[slot];
-	else (body as PresetBody)[slot] = `${connection}${model ? `/${model}` : ""}${thinking ? `:${thinking}` : ""}`;
+	if (connection === null) delete body[slot];
+	else body[slot] = `${connection}${model ? `/${model}` : ""}${thinking ? `:${thinking}` : ""}`;
 }
 
 /** Write-through of a routing patch onto a (cloned) saved-settings blob; `preset` is the session's active preset. */
