@@ -177,17 +177,33 @@ export function selectModelSubmenu(
 		const connectionId = getActiveConnection();
 		const status = providers.list().find((s) => s.connection.id === connectionId);
 		const models = status ? modelsForConnection(status) : [];
+		const current = currentValue || "(unset)";
 		const items = [
 			{ value: "(unset)", label: "Use connection default" },
 			...models.map((model) => ({ value: model, label: model })),
 		];
 		if (currentValue && currentValue !== "(unset)" && !models.includes(currentValue))
 			items.push({ value: currentValue, label: `${currentValue} (current)` });
-		return selectListSubmenu(
+		return chooseOrCustomize(
 			connectionId ? `Select model for ${connectionId}` : "Choose a model",
-			items,
-			models.length ? undefined : "No models are listed yet. In Models, add or check your connection to see its models.",
-		)(currentValue || "(unset)", done);
+			models.length
+				? "Choose a listed model or enter an exact model id."
+				: "No models are listed. Use the connection default or enter a model id you know.",
+			items.map((item) =>
+				item.value === current ? { ...item, mark: pancodeTheme().fg("selectedOption", GLYPH.ok) } : item,
+			),
+			current,
+			done,
+			(finish, replace) =>
+				textEditor(
+					connectionId ? `Model id for ${connectionId}` : "Model id",
+					current === "(unset)" ? "" : current,
+					finish,
+					"A typed model id is unverified. Leave blank to use the connection default.",
+					replace,
+				),
+			"Type a model id",
+		);
 	};
 }
 

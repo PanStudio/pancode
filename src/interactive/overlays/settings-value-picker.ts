@@ -3,7 +3,8 @@
 import type { Component } from "../../engine/tui.js";
 import { getKeybindings, matchesKey } from "../../engine/tui.js";
 import type { RowBudgetedBody } from "../overlay-frame.js";
-import { type ChoiceItem, ChoiceList, type SubmenuSurface, SubmenuWrapper } from "./settings-submenus.js";
+import type { ChoiceItem, SubmenuSurface } from "./settings-submenus.js";
+import { ChoiceList, SubmenuWrapper } from "./settings-submenus.js";
 
 /** Suggestions are UI shortcuts, not schema constraints. A custom value still goes through the original editor. */
 export function chooseOrCustomize(
@@ -13,8 +14,9 @@ export function chooseOrCustomize(
 	current: string,
 	done: (value?: string) => void,
 	edit: (finish: (value?: string) => void, replace: boolean) => SubmenuWrapper,
+	customLabel = "Enter a custom value...",
 ): Component & RowBudgetedBody & SubmenuSurface {
-	const custom = { value: "", label: "Enter a custom value..." };
+	const custom = { value: "", label: customLabel };
 	const list = new ChoiceList([...choices, custom]);
 	list.setSelectedIndex(
 		Math.max(
