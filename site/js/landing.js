@@ -35,7 +35,7 @@
 	// changes, then the second turn. Every row is in the page already; the replay only reveals it in order.
 	const term = document.querySelector("[data-term]");
 	const replay = term?.querySelector("[data-term-replay]");
-	const rows = term ? [...term.querySelectorAll(".tui-screen .t-row")] : [];
+	const rows = term ? [...term.querySelectorAll(".tui-screen > .t-row")] : [];
 	const input = term?.querySelector("[data-term-input]");
 	const model = term?.querySelector("[data-model-from]");
 	const prompt = input?.textContent ?? "";

@@ -122,13 +122,13 @@
 	.tui-intro {
 		display: none;
 	}
-	[data-term="replay"] .tui-screen .t-row:not(.is-in) {
+	[data-term="replay"] .tui-screen > .t-row:not(.is-in) {
 		visibility: hidden;
 	}
-	[data-term="replay"] .tui-screen .t-row {
+	[data-term="replay"] .tui-screen > .t-row {
 		animation: pancode-print var(--motion-base) var(--motion-ease) both;
 	}
-	[data-term="replay"] .tui-screen .t-row:not(.is-in) {
+	[data-term="replay"] .tui-screen > .t-row:not(.is-in) {
 		animation: none;
 	}
 	[data-scene="welcome"] .tui-intro {
@@ -140,6 +140,10 @@
 		gap: var(--space-4);
 		padding: var(--space-5);
 		animation: pancode-print var(--motion-entry) var(--motion-ease) both;
+	}
+	/* The branch turns dirty only once the recorded edit has printed. */
+	[data-term="replay"]:not(:has(.t-edit.is-in)) .tui-dirty {
+		visibility: hidden;
 	}
 	.tui-intro .t-row {
 		text-indent: 0;
@@ -191,6 +195,24 @@
 		overflow-wrap: anywhere;
 	}
 
+	/* Commands take the code keyword colour and need no selection marker. */
+	.t-commands {
+		margin: 0;
+	}
+	.t-commands dt {
+		padding-inline-start: 0;
+		color: var(--syntax-keyword);
+		white-space: nowrap;
+	}
+	.t-commands dd {
+		padding-inline-start: 0;
+	}
+
+	/* A flag or a short command never breaks at its own hyphens. */
+	.nobr {
+		white-space: nowrap;
+	}
+
 	/* A short command under a section's words. */
 	.cmd-line {
 		margin: var(--space-5) 0 0;
@@ -220,6 +242,9 @@
 		margin: 0;
 		min-inline-size: 0;
 	}
+	.screens figure {
+		margin: 0;
+	}
 	.screens a {
 		display: block;
 		aspect-ratio: 16 / 10;
@@ -247,12 +272,6 @@
 		margin-block-start: var(--space-3);
 		font: var(--type-label);
 		letter-spacing: var(--tracking-label);
-		color: var(--muted);
-	}
-
-	/* Every door: the three ways in sit in one row on wide screens. */
-	.anywhere-note {
-		margin: var(--space-6) 0 0;
 		color: var(--muted);
 	}
 
@@ -319,9 +338,36 @@
 			columns: 1;
 		}
 	}
+	/* A narrow phone keeps the tree's names, which explain themselves, and drops the notes that would scroll. */
+	@media (max-width: 479px) {
+		.landing .tree .c {
+			display: none;
+		}
+	}
+	/* On a phone the session itself follows the install line on the first screen, so the fan, which only
+	   names what the sentence above already names, steps aside and the hero sits closer to the header. */
 	@media (max-width: 599px) {
+		.landing-hero {
+			padding-block-start: var(--space-6);
+			gap: var(--space-5);
+		}
+		.hero-topline {
+			margin-block-end: var(--space-4);
+		}
+		.hero-lede {
+			margin-block: var(--space-4) var(--space-5);
+		}
+		.hero-try-links {
+			margin-block-start: var(--space-2);
+		}
 		.hero-field {
-			margin-inline: 0;
+			display: none;
+		}
+		.hero-stage > .tui {
+			margin-block-start: 0;
+		}
+		.hero-stage .tui-screen {
+			padding-block-start: var(--space-4);
 		}
 		.screens {
 			grid-template-columns: none;
@@ -342,6 +388,9 @@
 		}
 		.t-pairs dd {
 			padding-inline-start: 2ch;
+		}
+		.t-commands dd {
+			padding-inline-start: 0;
 		}
 	}
 	@container hero-stage (max-width: 37.5rem) {
