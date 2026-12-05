@@ -189,7 +189,12 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				if (replayed === undefined && elapsedMs !== undefined && turnId !== undefined) {
 					options.recordTurnTiming?.({ turnId, elapsedMs, ...(humanWaitMs > 0 ? { humanWaitMs } : {}) });
 				}
-				const declared = closingCompletion(messages.at(-1), messages.at(-2))?.state;
+				const closing = closingCompletion(messages.at(-1), messages.at(-2))?.state;
+				// A done the host's seal lowered reads as what it assessed, as the footer says it (FX-38). The seal is live
+				// only, so a replayed receipt keeps the claim.
+				const sealed = replayed === undefined ? options.getTurnCompletion?.() : null;
+				const lowered = sealed?.declared === true && sealed.claimed === "done" ? sealed.assessed : null;
+				const declared = lowered === "partly_done" || lowered === "not_done" ? lowered : closing;
 				target.turnUsage = {
 					...(turnId === undefined ? {} : { turnId }),
 					...(callIds.length > 0 ? { callIds } : {}),
