@@ -911,26 +911,23 @@ function selfDevelopmentSkillFragments(
 	autonomy: string,
 ): RenderedPromptFragment[] {
 	if (!selfRepo || !sessionCanUseSkills(inputs) || inputs.turnConstraints?.mode === "proposal") return [];
-	const listCall = 'context(scope="skills")';
 	const loadCall = (name: string) => `context(scope="skills", name="${name}")`;
 	// A CONTRIBUTING.md pointer would resend about 25 KB per request (T3); without
 	// it a headless edit loads the skills.
-	if (inputs.headless === true) {
-		const body = [
-			"# Self-development skills",
-			`For a task that changes this repository, load pancode-dev before the first edit and pancode-test before choosing checks: ${loadCall("pancode-dev")}, ${loadCall("pancode-test")}. Skip both for a question or a read-only task, and skip one already loaded this session: its instructions stay in context.`,
-		].join("\n");
-		return [inlineFragment("context.self-development-skills", "inline/self-development-skills", body)];
-	}
-	const activation = isAutonomyLevel(autonomy);
 	const body = [
 		"# Self-development skills",
-		"For a task that changes PanCode's source, harness, prompts, or hub packs, pancode-dev guides the editing step and pancode-test the validation step. Skip both for unrelated or self-contained questions.",
-		`These two skills are discoverable from this checkout's hub/packs/skills/meta when no installed package owns their names. Check ${listCall} for current readiness; disabled, damaged, or hidden skills stay unavailable.`,
-		activation
-			? `Load each one when its step arrives, without waiting for a separate skill request, unless it is already loaded this session (by you, by the operator's /skill, or by the host): ${loadCall("pancode-dev")} once you have read the code and are about to make the first edit, ${loadCall("pancode-test")} once the change is made and you are choosing how to validate it. A loaded skill stays in context and is never loaded again. Never load both up front or for a step the task does not reach; a loaded skill is resent on every later request. Do not load every reference or the whole catalog.`
-			: "Only the operator activates skills at this autonomy level. Suggest /skill pancode-dev or /skill pancode-test when relevant, then continue permitted work without waiting or bypassing the activation gate.",
-		"The brief or spec is the assignment; a plan or skill does not authorize publication.",
+		...(inputs.headless === true
+			? [
+					`For a task that changes this repository, load pancode-dev before the first edit and pancode-test before choosing checks: ${loadCall("pancode-dev")}, ${loadCall("pancode-test")}. Skip both for a question or a read-only task, and skip one already loaded this session: its instructions stay in context.`,
+				]
+			: [
+					"For a task that changes PanCode's source, harness, prompts, or hub packs, pancode-dev guides the editing step and pancode-test the validation step. Skip both for unrelated or self-contained questions.",
+					'These two skills are discoverable from this checkout\'s hub/packs/skills/meta when no installed package owns their names. Check context(scope="skills") for current readiness; disabled, damaged, or hidden skills stay unavailable.',
+					isAutonomyLevel(autonomy)
+						? `Load each one when its step arrives, without waiting for a separate skill request, unless it is already loaded this session (by you, by the operator's /skill, or by the host): ${loadCall("pancode-dev")} once you have read the code and are about to make the first edit, ${loadCall("pancode-test")} once the change is made and you are choosing how to validate it. A loaded skill stays in context and is never loaded again. Never load both up front or for a step the task does not reach; a loaded skill is resent on every later request. Do not load every reference or the whole catalog.`
+						: "Only the operator activates skills at this autonomy level. Suggest /skill pancode-dev or /skill pancode-test when relevant, then continue permitted work without waiting or bypassing the activation gate.",
+					"The brief or spec is the assignment; a plan or skill does not authorize publication.",
+				]),
 	].join("\n");
 	return [inlineFragment("context.self-development-skills", "inline/self-development-skills", body)];
 }
