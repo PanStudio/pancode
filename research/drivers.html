@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Yamn0WSUYzztBuAOSzl4ivQWP1am0zz+IWyfxpfTGs4=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Drivers: the model you have, on its own wire · PanCode</title><meta name="description" content="How PanCode shapes each request for its provider wire, names the cause of a cache break, and an experiment to measure the saving."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#0e1113"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
+<title>Drivers: model routes and the prompt cache · PanCode</title><meta name="description" content="Follow a model request from its stable prompt prefix to the provider&#39;s cache. Find which changes explain a missed cache read."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#0e1113"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/research/drivers.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/instrument-sans.woff2?v=2ee17598a9" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/schibsted-grotesk.woff2?v=4c8b93f431" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=0198e33640"><link rel="stylesheet" href="/css/art.css?v=e571ac33f3"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=b2450fb5fe"><link rel="stylesheet" href="/css/art.css?v=2e23f65d7f"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -30,12 +30,12 @@
 	document.documentElement.dataset.theme = theme;
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=729082091e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/research/drivers.html"><meta property="og:title" content="Drivers: the model you have, on its own wire · PanCode"><meta property="og:description" content="How PanCode shapes each request for its provider wire, names the cause of a cache break, and an experiment to measure the saving."><meta property="og:image" content="https://pancode.dev/assets/social/gui-task.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode"><meta property="article:published_time" content="2026-12-03T13:47:53-06:00"><meta property="article:modified_time" content="2026-12-03T13:47:53-06:00">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Drivers: the model you have, on its own wire · PanCode"><meta name="twitter:description" content="How PanCode shapes each request for its provider wire, names the cause of a cache break, and an experiment to measure the saving."><meta name="twitter:image" content="https://pancode.dev/assets/social/gui-task.png"><meta name="twitter:image:alt" content="PanCode">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode is one harness for the models and coding agents you already use. Panos, its orchestrator agent, routes work across providers, sandboxes commands, checks finished work against what ran, keeps memory and runs fleets of workers, in the terminal, in scripts and CI, in ACP editors and on the desktop (alpha). It installs on HPC login nodes without root and ships checks for numerical work.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"Article","@id":"https://pancode.dev/research/drivers.html#page","name":"Drivers: the model you have, on its own wire · PanCode","description":"How PanCode shapes each request for its provider wire, names the cause of a cache break, and an experiment to measure the saving.","url":"https://pancode.dev/research/drivers.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social/gui-task.png","width":1200,"height":630},"datePublished":"2026-12-03T13:47:53-06:00","dateModified":"2026-12-03T13:47:53-06:00","headline":"Drivers: the model you have, on its own wire","mainEntityOfPage":"https://pancode.dev/research/drivers.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social/gui-task.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/research/drivers.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"PanStudio","url":"https://pancode.dev/","founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, PanStudio"},{"@type":"BreadcrumbList","@id":"https://pancode.dev/research/drivers.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Research","item":"https://pancode.dev/research.html"},{"@type":"ListItem","position":3,"name":"Drivers: the model you have, on its own wire","item":"https://pancode.dev/research/drivers.html"}]}]}</script></head><body>
+})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/research/drivers.html"><meta property="og:title" content="Drivers: model routes and the prompt cache · PanCode"><meta property="og:description" content="Follow a model request from its stable prompt prefix to the provider&#39;s cache. Find which changes explain a missed cache read."><meta property="og:image" content="https://pancode.dev/assets/social/tui-configure-source.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Guided setup asks what you have: an API key, a subscription, a model server or gateway, or a setup file."><meta property="article:published_time" content="2026-12-05T12:35:34-06:00"><meta property="article:modified_time" content="2026-12-05T12:35:34-06:00">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Drivers: model routes and the prompt cache · PanCode"><meta name="twitter:description" content="Follow a model request from its stable prompt prefix to the provider&#39;s cache. Find which changes explain a missed cache read."><meta name="twitter:image" content="https://pancode.dev/assets/social/tui-configure-source.png"><meta name="twitter:image:alt" content="Guided setup asks what you have: an API key, a subscription, a model server or gateway, or a setup file.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode is a coding agent for your terminal, scripts and CI, and ACP editors. Connect a GitHub Copilot, ChatGPT or Claude plan, an API key or a local model server, and switch models mid-task. Hand work to Claude Code, Codex, OpenCode or Copilot CLI as workers, grade their results, see which declared checks ran and how they ended, run eligible shell commands in an OS sandbox and resume sessions. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"Article","@id":"https://pancode.dev/research/drivers.html#page","name":"Drivers: model routes and the prompt cache · PanCode","description":"Follow a model request from its stable prompt prefix to the provider's cache. Find which changes explain a missed cache read.","url":"https://pancode.dev/research/drivers.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social/tui-configure-source.png","width":1200,"height":630},"datePublished":"2026-12-05T12:35:34-06:00","dateModified":"2026-12-05T12:35:34-06:00","headline":"Drivers: model routes and the prompt cache","mainEntityOfPage":"https://pancode.dev/research/drivers.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social/tui-configure-source.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/research/drivers.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"PanStudio","url":"https://pancode.dev/","founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, PanStudio"},{"@type":"BreadcrumbList","@id":"https://pancode.dev/research/drivers.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Research","item":"https://pancode.dev/research.html"},{"@type":"ListItem","position":3,"name":"Drivers: model routes and the prompt cache","item":"https://pancode.dev/research/drivers.html"}]}]}</script></head><body>
 <a class="skip" href="#content">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
-  <p>pancode.dev uses Google Analytics. Accept lets it set cookies to tell return visits apart; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
+  <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn btn-small" type="button" data-consent-choice="granted">Accept</button><button class="btn-small consent-decline" type="button" data-consent-choice="denied">Decline</button></div>
 </section><header class="mast">
   <div class="mast-row page">
@@ -44,116 +44,107 @@
     <div class="mast-actions"><a class="source-link" href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme"><span class="theme-icon" aria-hidden="true"><svg class="theme-sun" viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="4.25" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M12 2.5v2.25M12 19.25v2.25M2.5 12h2.25M19.25 12h2.25M5.28 5.28l1.6 1.6M17.12 17.12l1.6 1.6M5.28 18.72l1.6-1.6M17.12 6.88l1.6-1.6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg><svg class="theme-moon" viewBox="0 0 24 24" focusable="false"><path d="M20 14.6A8.25 8.25 0 0 1 9.4 4a8.25 8.25 0 1 0 10.6 10.6Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg></span></button><a class="btn btn-small" href="/#start">Install</a><details class="nav-more"><summary>Menu</summary><nav aria-label="Mobile"><a href="/">Overview</a><a href="/docs.html">Docs</a><a href="/learn.html">Tutorials</a><a href="/research.html" aria-current="page">Research</a><a href="/hub.html">PanHub</a><a href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a><a href="/#start">Install</a></nav></details></div>
   </div>
 </header>
-<main id="content" class="page guide"><header class="page-intro guide-head"><a class="text-link" href="/research.html"><span class="arrow arrow-back" aria-hidden="true">←</span> All research</a><p class="guide-review">In the release. Not yet measured.</p><p class="eyebrow"><span class="chapter">Subsystem</span>6 min read</p><h1>Drivers: the model you have, on its own wire</h1><p class="lede">How PanCode shapes each request for its provider wire, names the cause of a cache break, and an experiment to measure the saving.</p><dl class="guide-facts"><div><dt class="eyebrow">Written for</dt><dd>v0.9.1</dd></div><div><dt class="eyebrow">Works in</dt><dd>Terminal</dd></div><div><dt class="eyebrow">Basis</dt><dd>Read from source; first experiment not yet run</dd></div><div><dt class="eyebrow">Updated</dt><dd><time datetime="2026-12-03T13:47:53-06:00">December 3, 2026</time></dd></div></dl></header><div class="guide-layout"><article class="doc guide-body" id="doc"><details class="doc-toc-mobile"><summary>On this page</summary><a href="#the-design">The design</a>
+<main id="content" class="page guide">
+  <header class="page-intro compact guide-head">
+    <p class="eyebrow"><a href="/research.html">research</a> / Subsystem</p>
+    <h1>Drivers: model routes and the prompt cache</h1>
+    <p class="lede">Follow a model request from its stable prompt prefix to the provider&#39;s cache. Find which changes explain a missed cache read.</p>
+    <p class="guide-review">Shipped; not yet measured.</p>
+  </header>
+  <div class="guide-layout">
+    <article class="doc guide-body" id="doc">
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#the-design">The design</a>
 <a href="#source-map">Source map</a>
 <a href="#the-question">The question</a>
 <a href="#what-is-known-so-far">What is known so far</a>
-<a href="#why-it-matters">Why it matters</a>
 <a href="#use-pancode-on-it-today">Use PanCode on it today</a>
 <a href="#first-experiment">First experiment</a>
 <a href="#open-questions">Open questions</a>
-<a href="#how-to-join">How to join</a></details><p>A model reaches PanCode through a wire format, and each wire caches, prices, and constrains a request in its own way. The driver layer shapes every request for its wire and records what the provider&#39;s cache did with it. This page describes that design, where it lives in the source, and how to measure it.</p>
-<aside class="guide-note"><p class="eyebrow">Design described for PanCode 0.9.1</p><p>The mechanisms here are read from source. Nothing on this page is measured yet. The experiment is proposed and not yet run.</p>
-</aside><h2 id="the-design">The design</h2>
+<a href="#how-to-join">How to join</a></details><h2 id="the-design">The design</h2>
 <ul>
-<li><strong>A pinned prefix, split per wire.</strong> The prompt compiler orders sections by how long their bytes stay fixed and hashes the part that is the same across an installation. Each wire marks that boundary its own way: a cache breakpoint on Anthropic, a separate input item on Codex, and a breakpoint part on Responses.</li>
-<li><strong>Cache-break attribution.</strong> Every request is digested field by field. When the provider reads far less from cache than the previous request wrote, PanCode names a cause. It first compares request fingerprints (model, system prompt, thinking, tool choice), then consults reasons the host stamped, such as a compaction or an idle period past the cache lifetime.</li>
-<li><strong>Tool rounds that keep the prefix.</strong> When a turn must call one named tool, wires that allow it keep the full tool list and name the tool, so the cached tool block survives. A provider&#39;s rejection is remembered for that connection and model.</li>
-<li><strong>Keepalive that has to pay for itself.</strong> While a turn waits on a long tool, a small request can keep the cache warm. It is sent only when the expected saving exceeds its own cost by at least five cents.</li>
-<li><strong>Capabilities from the live server.</strong> A probe of the inference server decides tools, vision, and reasoning before a packaged profile does, and an operator setting can only lower what was found. A context window that nobody reported stays unknown.</li>
-<li><strong>Per-model repairs.</strong> Parsers recover tool calls from models that emit them in a nonstandard channel, and a response that stops with thinking and no answer is retried once at a lower thinking level.</li>
+<li>The compiler orders sections by stability and hashes the installation-wide prefix. Anthropic uses a cache breakpoint, Codex an input item, and Responses a breakpoint part.</li>
+<li>When cache reads drop, request fingerprints identify changes to model, system prompt, thinking or tool choice. Host records can explain compaction or expiry; some breaks stay unknown.</li>
+<li>Where supported, forced tool rounds name one tool but keep the cached schema. Rejections are remembered per connection and model.</li>
+<li>Keepalive sends a small request during a long tool call only if expected savings exceed its own cost by five cents.</li>
+<li>Live probes outrank profiles for tools, vision and reasoning. Settings only lower reported capabilities; an unreported window stays unknown.</li>
+<li>Model-specific parsers repair misplaced tool calls. Thinking without an answer gets one lower-thinking retry. Diffusion renders refinement frames in the same agent loop; typed decisions use a separate opt-in model.</li>
 </ul>
-<p>Reasoning, vision, and diffusion models run through this layer. For a diffusion model, PanCode renders refinement frames in the terminal, and the agent loop is the same one other models use. A decision model is a separate, opt-in engine for typed questions.</p>
 <h2 id="source-map">Source map</h2>
 <div class="guide-compare"><div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
 <thead>
 <tr>
 <th>Mechanism</th>
 <th>Source</th>
-<th>Default</th>
-<th>Switch</th>
+<th>Default / control</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>Pinned prefix</td>
-<td><code>src/domains/prompts/compiler.ts</code>, <code>src/engine/provider-diagnostics.ts</code></td>
-<td>On</td>
-<td>None yet</td>
+<td>Prefix</td>
+<td><a href="https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/prompts/compiler.ts">Compiler</a>, <a href="https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/provider-diagnostics.ts">diagnostics</a></td>
+<td>On; no switch</td>
 </tr>
 <tr>
-<td>Cache-break attribution</td>
-<td><code>src/engine/request-structure.ts</code>, <code>src/core/cache-telemetry.ts</code></td>
-<td>On</td>
-<td>Instrumentation</td>
+<td>Attribution</td>
+<td><a href="https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/request-structure.ts">Fingerprint</a>, <a href="https://github.com/PanStudio/pancode/blob/v0.9.1/src/core/cache-telemetry.ts">telemetry</a></td>
+<td>On; instrumentation</td>
 </tr>
 <tr>
-<td>Tool-round control</td>
-<td><code>src/engine/provider-payload.ts</code></td>
-<td>On</td>
-<td>None yet</td>
+<td>Tool rounds</td>
+<td><a href="https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/provider-payload.ts">Payload</a></td>
+<td>On; no switch</td>
 </tr>
 <tr>
 <td>Keepalive</td>
-<td><code>src/engine/cache-keepalive.ts</code></td>
-<td>On</td>
-<td><code>chat.cacheKeepalive</code></td>
+<td><a href="https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/cache-keepalive.ts">Driver</a></td>
+<td>On; <code>chat.cacheKeepalive</code></td>
 </tr>
 <tr>
 <td>Prewarm</td>
-<td><code>src/session-control/turn-prewarm.ts</code></td>
-<td>Off</td>
-<td><code>chat.prewarm</code></td>
+<td><a href="https://github.com/PanStudio/pancode/blob/v0.9.1/src/session-control/turn-prewarm.ts">Prewarm</a></td>
+<td>Off; <code>chat.prewarm</code></td>
 </tr>
 <tr>
-<td>Live capabilities</td>
-<td><code>src/domains/providers/capabilities.ts</code></td>
-<td>On</td>
-<td>Connection <code>capabilities</code></td>
+<td>Capabilities</td>
+<td><a href="https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/providers/capabilities.ts">Probe</a></td>
+<td>On; connection <code>capabilities</code></td>
 </tr>
 </tbody></table></div>
 </div><h2 id="the-question">The question</h2>
-<p>Does shaping each request for its wire reduce the fresh input a session pays for, and by how much on each model lineage? The answer could be no. A provider may cache well enough without help that the split adds nothing.</p>
+<p>Does request shaping reduce paid fresh input across model lineages, or does the provider cache well enough without it?</p>
 <h2 id="what-is-known-so-far">What is known so far</h2>
-<p>These are facts about the design, read from source. They are not study results.</p>
-<ul>
-<li>Behavior on the Codex wire rests on measurements of one model on one date.</li>
-<li>The thresholds that declare a cache break are empirical, and some breaks still record an unknown cause.</li>
-<li>The pinned prefix and tool-round control have no off switch, so they cannot be compared with a baseline yet.</li>
-<li>Prompt wording changes very little between model lineages.</li>
-<li>Nothing in the loop, the budgets, or tool handling is specific to diffusion models.</li>
-</ul>
-<h2 id="why-it-matters">Why it matters</h2>
-<p>Input tokens dominate the cost of an agent session, and providers bill cached input at a fraction of fresh input. A harness that breaks the cache without noticing pays full price for the same bytes on every turn. Attribution turns that from a suspicion into a recorded cause someone can fix.</p>
+<p>Codex behavior comes from one model on one date. Break thresholds are empirical. Prompt wording varies little by lineage; diffusion shares the same budgets and tools. These are not comparative results. Cache attribution helps distinguish a known input rewrite from one still unexplained.</p>
 <h2 id="use-pancode-on-it-today">Use PanCode on it today</h2>
-<ol class="guide-steps"><li class="guide-step"><span class="step-number" aria-hidden="true">01</span><div><h3 id="read-what-a-sessions-cache-did">Read what a session&#39;s cache did</h3>
-<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 1"><code class="language-sh">pancode telemetry tokens --session &lt;id&gt; --by-source --json</code></pre></div>
-<p>Each turn reports its cached input, fresh input, and output tokens. <code>--by-source</code> splits the prompt by where its bytes came from.</p>
-</div></li><li class="guide-step"><span class="step-number" aria-hidden="true">02</span><div><h3 id="compare-with-keepalive-off">Compare with keepalive off</h3>
-<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 2"><code class="language-sh">pancode config set chat.cacheKeepalive false</code></pre></div>
-<p>Run the same long task again and compare cached input on the turns that follow a slow tool call.</p>
-</div></li><li class="guide-step"><span class="step-number" aria-hidden="true">03</span><div><h3 id="check-what-a-connection-reports">Check what a connection reports</h3>
-<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 3"><code class="language-sh">pancode connections --probe</code></pre></div>
-<p>The probe shows the capabilities each connection answered with.</p>
-</div></li></ol><p>Worked example: <a href="/tutorials/choose-model-for-your-project.html">Choose a model for your project</a>.</p>
+<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 1"><code class="language-sh">pancode telemetry tokens --session &lt;id&gt; --by-source --json
+pancode config set chat.cacheKeepalive false
+pancode connections --probe</code></pre></div>
+<p>Inspect cached, fresh and output tokens by source. Repeat with keepalive off. The probe lists reported capabilities. <a href="/tutorials/choose-model-for-your-project.html">Choose a model</a>.</p>
 <h2 id="first-experiment">First experiment</h2>
-<aside class="guide-note"><p class="eyebrow">Proposed, not yet run</p><p>Nobody has run this protocol. If you do, your numbers are the first this page has.</p>
-</aside><p>Pick one long task and one model from each lineage your subscription offers. Run it three times with keepalive on and three times with it off, holding the repository and thinking level fixed. Record cached and fresh input per turn, and the recorded cause of every cache break.</p>
-<p>The main mechanism needs a switch first. Until the pinned prefix can be turned off, only keepalive and prewarm can be compared with a baseline.</p>
+<p>Proposed, not yet run.</p>
+<p>Run the same long task with keepalive on and off, three times per model lineage. Fix the repository and thinking level. Compare fresh and cached input after slow tools and record cache-break causes. Only prewarm and keepalive have controls for a baseline today.</p>
 <h2 id="open-questions">Open questions</h2>
-<ul>
-<li><a href="/research/system-one-decisions.html">Can a small decision model improve an agent&#39;s work?</a></li>
-</ul>
+<p><a href="/research/system-one-decisions.html">Can a decision model improve an agent&#39;s work?</a></p>
 <h2 id="how-to-join">How to join</h2>
-<p>Open a <a href="https://github.com/PanStudio/pancode/issues">GitHub issue</a> that says what you plan to measure, and read the <a href="https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md">contributor guide</a>. Results are published on this page with their numbers, including null and negative ones.</p>
-</article><aside class="docs-toc guide-toc" aria-label="On this page"><h2>On this page</h2><a href="#the-design">The design</a>
+<p>Share methods and any outcome in a <a href="https://github.com/PanStudio/pancode/issues">GitHub issue</a>. See <a href="https://github.com/PanStudio/pancode/blob/d83fc71328f74f4a9b64d2106d4a8af927f8c88e/CONTRIBUTING.md">Contributing</a>.</p>
+
+    </article>
+    <aside class="docs-toc guide-toc" aria-label="On this page"><h2>On this page</h2><a href="#the-design">The design</a>
 <a href="#source-map">Source map</a>
 <a href="#the-question">The question</a>
 <a href="#what-is-known-so-far">What is known so far</a>
-<a href="#why-it-matters">Why it matters</a>
 <a href="#use-pancode-on-it-today">Use PanCode on it today</a>
 <a href="#first-experiment">First experiment</a>
 <a href="#open-questions">Open questions</a>
-<a href="#how-to-join">How to join</a></aside></div><div class="tutorial-end"><p class="caption">By Anthony Kougkas · PanCode</p><a class="text-link" href="/docs.html">Continue with the documentation <span class="arrow arrow-forward" aria-hidden="true">→</span></a></div></main>
+<a href="#how-to-join">How to join</a></aside>
+  </div>
+  
+  <footer class="section compact" aria-labelledby="guide-details">
+    <p class="eyebrow" id="guide-details">Guide details</p>
+    <p>By Anthony Kougkas · 3 min read</p>
+    <dl class="guide-facts"><div><dt class="eyebrow">Written for</dt><dd>v0.9.1</dd></div><div><dt class="eyebrow">Works in</dt><dd>Terminal</dd></div><div><dt class="eyebrow">Basis</dt><dd>Read from source</dd></div><div><dt class="eyebrow">Updated</dt><dd><time datetime="2026-12-05T12:35:34-06:00">December 5, 2026</time></dd></div></dl>
+    
+  </footer>
+  <div class="tutorial-end"><a class="text-link" href="/docs.html">Find a command or setting <span class="arrow arrow-forward" aria-hidden="true">→</span></a></div>
+</main>
 <footer class="colophon page">
   <div class="footer-top"><a class="brand" href="/" aria-label="PanCode home"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path class="mark-left" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path class="mark-top" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="mark-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path class="mark-point" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg><span class="brand-name"><span class="brand-pan">Pan</span><span class="brand-code">Code</span></span></a><p>One harness for your models and agents.</p></div>
   <nav class="footer-links" aria-label="Footer">
@@ -163,5 +154,5 @@
     <div><p class="eyebrow">Project</p><ul><li><a href="https://github.com/PanStudio/pancode/blob/main/LICENSE">PanCode License 1.0 <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/blob/main/NOTICE">Notices <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/issues">Feedback <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="/privacy.html">Privacy</a></li></ul></div>
   </nav>
   <div class="footer-bottom"><p>PanCode by PanStudio</p><p>Copyright 2026 Anthony Kougkas</p></div>
-</footer><script src="/js/site.js?v=5062607fac" defer></script><script src="/js/docs.js?v=322a6ce8d1" defer></script>
+</footer><script src="/js/site.js?v=38907f1c0f" defer></script><script src="/js/docs.js?v=322a6ce8d1" defer></script>
 </body></html>

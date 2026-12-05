@@ -49,6 +49,18 @@
     "url": "/docs/guide/configuration-and-connections.html"
   },
   {
+    "path": "guide/show-me-around.md",
+    "title": "Show me around",
+    "group": "Start",
+    "excerpt": "Ask PanCode to walk you through itself, one stop at a time.",
+    "headings": [
+      "Ask in your own words",
+      "What happens",
+      "Stops"
+    ],
+    "url": "/docs/guide/show-me-around.html"
+  },
+  {
     "path": "guide/commands-and-modes.md",
     "title": "Commands and shortcuts",
     "group": "Everyday use",
@@ -197,6 +209,7 @@
       "Follow the work",
       "Permissions, sandbox, and merges",
       "Run a playbook when you need one",
+      "Compete, score and share a budget",
       "Give workers MCP tools",
       "Run workers on another machine",
       "When a worker stops or fails"

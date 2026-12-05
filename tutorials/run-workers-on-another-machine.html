@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Yamn0WSUYzztBuAOSzl4ivQWP1am0zz+IWyfxpfTGs4=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Run workers on another machine with hosts · PanCode</title><meta name="description" content="Keep the conversation on your laptop while a worker runs elsewhere. Register a host, check its project setup and send it one task."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#0e1113"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
+<link rel="canonical" href="https://pancode.dev/tutorials/run-workers-on-another-machine.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
+<link rel="preload" href="/assets/fonts/instrument-sans.woff2?v=2ee17598a9" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/schibsted-grotesk.woff2?v=4c8b93f431" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/site.css?v=b2450fb5fe"><link rel="stylesheet" href="/css/art.css?v=2e23f65d7f"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// Runs before first paint; explicit choices take priority over the sanctioned default.
+(() => {
+	const defaultTheme = document.querySelector('meta[name="pancode-default-theme"]')?.content ?? "dark";
+	const requested = new URLSearchParams(location.search).get("theme");
+	let saved;
+	try {
+		saved = localStorage.getItem("pancode-theme");
+	} catch {
+		/* Storage is optional. */
+	}
+	const theme = ["light", "dark"].includes(requested)
+		? requested
+		: ["light", "dark"].includes(saved)
+			? saved
+			: defaultTheme === "system"
+				? matchMedia("(prefers-color-scheme: light)").matches
+					? "light"
+					: "dark"
+				: defaultTheme === "light"
+					? "light"
+					: "dark";
+	document.documentElement.dataset.theme = theme;
+	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
+})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/tutorials/run-workers-on-another-machine.html"><meta property="og:title" content="Run workers on another machine with hosts · PanCode"><meta property="og:description" content="Keep the conversation on your laptop while a worker runs elsewhere. Register a host, check its project setup and send it one task."><meta property="og:image" content="https://pancode.dev/assets/social/tui-settings-fleet.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Settings: worker routing, nodes, and limits under Workers."><meta property="article:published_time" content="2026-12-05T12:35:34-06:00"><meta property="article:modified_time" content="2026-12-05T12:35:34-06:00">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Run workers on another machine with hosts · PanCode"><meta name="twitter:description" content="Keep the conversation on your laptop while a worker runs elsewhere. Register a host, check its project setup and send it one task."><meta name="twitter:image" content="https://pancode.dev/assets/social/tui-settings-fleet.png"><meta name="twitter:image:alt" content="Settings: worker routing, nodes, and limits under Workers.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode is a coding agent for your terminal, scripts and CI, and ACP editors. Connect a GitHub Copilot, ChatGPT or Claude plan, an API key or a local model server, and switch models mid-task. Hand work to Claude Code, Codex, OpenCode or Copilot CLI as workers, grade their results, see which declared checks ran and how they ended, run eligible shell commands in an OS sandbox and resume sessions. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"Article","@id":"https://pancode.dev/tutorials/run-workers-on-another-machine.html#page","name":"Run workers on another machine with hosts · PanCode","description":"Keep the conversation on your laptop while a worker runs elsewhere. Register a host, check its project setup and send it one task.","url":"https://pancode.dev/tutorials/run-workers-on-another-machine.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social/tui-settings-fleet.png","width":1200,"height":630},"datePublished":"2026-12-05T12:35:34-06:00","dateModified":"2026-12-05T12:35:34-06:00","headline":"Run workers on another machine with hosts","mainEntityOfPage":"https://pancode.dev/tutorials/run-workers-on-another-machine.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social/tui-settings-fleet.png","https://pancode.dev/assets/guides/tui-settings-fleet.webp"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/tutorials/run-workers-on-another-machine.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"PanStudio","url":"https://pancode.dev/","founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, PanStudio"},{"@type":"BreadcrumbList","@id":"https://pancode.dev/tutorials/run-workers-on-another-machine.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Tutorials","item":"https://pancode.dev/learn.html"},{"@type":"ListItem","position":3,"name":"Run workers on another machine with hosts","item":"https://pancode.dev/tutorials/run-workers-on-another-machine.html"}]}]}</script></head><body>
+<a class="skip" href="#content">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
+  <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
+  <div class="consent-actions"><button class="btn btn-small" type="button" data-consent-choice="granted">Accept</button><button class="btn-small consent-decline" type="button" data-consent-choice="denied">Decline</button></div>
+</section><header class="mast">
+  <div class="mast-row page">
+    <a class="brand" href="/" aria-label="PanCode home"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path class="mark-left" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path class="mark-top" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="mark-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path class="mark-point" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg><span class="brand-name"><span class="brand-pan">Pan</span><span class="brand-code">Code</span></span></a>
+    <nav class="nav" aria-label="Primary"><a href="/">Overview</a><a href="/docs.html">Docs</a><a href="/learn.html" aria-current="page">Tutorials</a><a href="/research.html">Research</a><a href="/hub.html">PanHub</a></nav>
+    <div class="mast-actions"><a class="source-link" href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme"><span class="theme-icon" aria-hidden="true"><svg class="theme-sun" viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="4.25" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M12 2.5v2.25M12 19.25v2.25M2.5 12h2.25M19.25 12h2.25M5.28 5.28l1.6 1.6M17.12 17.12l1.6 1.6M5.28 18.72l1.6-1.6M17.12 6.88l1.6-1.6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg><svg class="theme-moon" viewBox="0 0 24 24" focusable="false"><path d="M20 14.6A8.25 8.25 0 0 1 9.4 4a8.25 8.25 0 1 0 10.6 10.6Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg></span></button><a class="btn btn-small" href="/#start">Install</a><details class="nav-more"><summary>Menu</summary><nav aria-label="Mobile"><a href="/">Overview</a><a href="/docs.html">Docs</a><a href="/learn.html" aria-current="page">Tutorials</a><a href="/research.html">Research</a><a href="/hub.html">PanHub</a><a href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a><a href="/#start">Install</a></nav></details></div>
+  </div>
+</header>
+<main id="content" class="page guide">
+  <header class="page-intro compact guide-head">
+    <p class="eyebrow"><a href="/learn.html">tutorials</a> / Workers and fleets</p>
+    <h1>Run workers on another machine with hosts</h1>
+    <p class="lede">Keep the conversation on your laptop while a worker runs elsewhere. Register a host, check its project setup and send it one task.</p>
+    
+  </header>
+  <div class="guide-layout">
+    <article class="doc guide-body" id="doc">
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#before-you-start">Before you start</a>
+<a href="#what-a-host-is">What a host is</a>
+<a href="#add-and-check-a-host">Add and check a host</a>
+<a href="#prepare-the-project">Prepare the project</a>
+<a href="#run-a-worker-on-the-host">Run a worker on the host</a>
+<a href="#set-a-default-host">Set a default host</a>
+<a href="#return-edits-from-an-independent-checkout">Return edits from an independent checkout</a>
+<a href="#follow-the-result">Follow the result</a>
+<a href="#on-a-cluster">On a cluster</a></details><p>Keep the conversation on your laptop and send a worker&#39;s tools to another machine. Register that machine as a host and check it for this project before assigning a task.</p>
+<aside class="guide-note"><p class="eyebrow">Version scope</p><p>Written for PanCode 0.9.8. Hosts use the SSH access you already have. They do not grant access to shared systems or replace a cluster&#39;s scheduler and data rules.</p>
+</aside><section class="guide-needs"><h2 id="before-you-start">Before you start</h2>
+<ul>
+<li>Key-based, noninteractive SSH from this machine to the host, with the host key already in <code>known_hosts</code>.</li>
+<li>Node.js 22.19 or newer and npm on the host&#39;s noninteractive SSH <code>PATH</code>, or PanCode already installed there at your exact version.</li>
+<li>The project at the same absolute path on both machines, on shared storage or as matching clean Git checkouts.</li>
+<li>A model route the worker can reach from the host.</li>
+</ul>
+</section><h2 id="what-a-host-is">What a host is</h2>
+<p>A host is a machine that can run PanCode workers: a laptop, a desktop, a cluster node, an allocation on a cloud VPS, or anything else that can run them. Your own machine is the implicit host <code>local</code>, which always exists. Every other host is an SSH entry in <code>fleet.hosts</code> that you add.</p>
+<figure class="guide-diagram guide-diagram-flow"><p class="eyebrow"><span class="chapter">One remote task</span></p><ol class="guide-flow"><li class="guide-node"><p class="eyebrow">Your laptop</p><h3 class="guide-node-label">Session</h3><p>The conversation, your approvals, and the dispatch.</p></li><li class="guide-node"><p class="guide-via">SSH dispatch</p><p class="eyebrow">Fleet host</p><h3 class="guide-node-label">Worker</h3><p>Runs at default authority in the same absolute project path.</p></li><li class="guide-node"><p class="guide-via">model requests</p><p class="eyebrow">The worker&#39;s route</p><h3 class="guide-node-label">Inference</h3><p>A localhost address resolves on the host, not on your laptop.</p></li></ol><figcaption class="caption">The conversation stays on your laptop, the worker runs its tools on the host, and the worker&#39;s model route resolves from the host.</figcaption></figure><p>Where a worker runs and where its model runs are separate choices. A local worker calling a remote model endpoint runs its tools here. A worker placed on <code>build-box</code> runs its tools on <code>build-box</code>, and a connection URL containing <code>localhost</code> then means <code>build-box</code> itself. A worker there that uses a cloud model sends its input to that provider from the host.</p>
+<h2 id="add-and-check-a-host">Add and check a host</h2>
+<ol class="guide-steps"><li class="guide-step"><span class="step-number" aria-hidden="true">01</span><div><h3 id="preview-the-setup">Preview the setup</h3>
+<p>From the project root:</p>
+<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 1"><code class="language-sh">pancode fleet hosts setup build-box --host build-box</code></pre></div>
+<p><code>--host</code> takes an SSH alias, hostname or address; an alias brings its user, port and key from your SSH configuration. This command saves the host, probes it, and stops at a preview of any install or checkout, so nothing is written on the host. Setup also accepts the flags of <code>fleet hosts add</code>, such as <code>--labels</code> and <code>--max-workers</code>.</p>
+</div></li><li class="guide-step"><span class="step-number" aria-hidden="true">02</span><div><h3 id="install-the-exact-build-and-record-the-check">Install the exact build and record the check</h3>
+<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 2"><code class="language-sh">pancode fleet hosts setup build-box --yes</code></pre></div>
+<p>When the host lacks your exact PanCode build, setup packs the build you are running, copies it over SSH, checks its digest and installs it under the host&#39;s <code>~/.local/share/pancode/workers/</code>. It needs no sudo and edits no shell profile.</p>
+<p>When the host has nothing at the project&#39;s path, setup clones your current branch there from a Git bundle it sends over SSH. Then it records the check that admits the host for this project.</p>
+</div></li><li class="guide-step"><span class="step-number" aria-hidden="true">03</span><div><h3 id="confirm-readiness">Confirm readiness</h3>
+<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 3"><code class="language-sh">pancode fleet hosts list
+pancode doctor</code></pre></div>
+<p>The list shows each host&#39;s readiness for this project and the age of its check. <code>doctor</code> adds a <code>fleet host build-box</code> row with the SSH address, the remote version and the project check. Rerun <code>pancode fleet hosts setup --all --yes</code> after you upgrade or rebuild PanCode, and after you land a change.</p>
+</div></li></ol><p>To work step by step instead, <code>pancode fleet hosts add gpu-node --host gpu-node</code> registers a host without probing it. <code>pancode fleet hosts install gpu-node</code> previews the install and <code>--yes</code> runs it. <code>pancode fleet hosts test gpu-node --record</code> records the check; a plain <code>test</code> only observes. <code>--max-workers</code> sets how many workers the host takes at once and starts at one slot.</p>
+<p>In the terminal, <code>/settings workers</code> opens the Workers area. <strong>Add SSH host</strong> asks for a name and an SSH address, then offers <strong>Set up this host</strong> or a test. Each host row shows its check evidence and has <strong>Set up this host</strong>, <strong>Test</strong> and <strong>Remove this host</strong>. Set up lists the changes it would make on the host before you confirm them.</p>
+<p>Labels such as <code>--labels gpu,build</code> are your declarations. They do not prove the hardware or memory a host has. Removing a host with <code>pancode fleet hosts remove gpu-node</code> leaves its remote files in place.</p>
+<h3 id="find-a-host-with-tailscale">Find a host with Tailscale</h3>
+<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 4"><code class="language-sh">pancode fleet hosts discover
+pancode fleet hosts setup gpu-node --host gpu-node.example-tailnet.ts.net</code></pre></div>
+<p>Discovery reads <code>tailscale status --json</code> when Tailscale is installed and running, lists peers, and marks the ones already registered. It grants no SSH access. Prefer a LAN endpoint you have checked when both machines share a network; PanCode uses the address you configure and never switches on its own.</p>
+<h2 id="prepare-the-project">Prepare the project</h2>
+<div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
+<thead>
+<tr>
+<th>Arrangement</th>
+<th>What PanCode verifies</th>
+<th>Work it admits</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Shared storage at the same absolute path</td>
+<td>A file written here is readable on the host.</td>
+<td>Read-only and editing workers on that storage.</td>
+</tr>
+<tr>
+<td>Independent checkout at the same absolute path</td>
+<td>Both trees are clean, with the same HEAD and root history.</td>
+<td>Read-only work, and edits through an isolated task worktree.</td>
+</tr>
+</tbody></table></div>
+<p>Setup clones a Git project onto a host that has nothing at its path and fast-forwards a clean host checkout that is behind. PanCode does not map one path to another, install project dependencies or stage datasets. Prepare those yourself. A recorded check binds the host&#39;s connection details, this project and your PanCode build, so changing any of them needs a new recorded check.</p>
+<h2 id="run-a-worker-on-the-host">Run a worker on the host</h2>
+<p>Name the host in the request. Keep the first task read-only:</p>
+<figure class="guide-prompt"><figcaption class="eyebrow"><span class="chapter">Pin one task to a host</span></figcaption><blockquote><p>Use a read-only scout on build-box to read the README and explain this project&#39;s test command.</p>
+</blockquote><button type="button" class="copy" data-copy="Use a read-only scout on build-box to read the README and explain this project&#39;s test command." aria-label="Copy the request">Copy</button></figure><p>Panos sets <code>host</code> on that dispatch, and the dispatch plan approval still applies. A pinned host that is offline, unchecked or out of date fails the dispatch with a reason instead of running elsewhere. A run that loses its SSH channel partway can retry on another eligible host, and the run record names each move.</p>
+<p>When no host is named and no default is set, an attended session at the <code>default</code> autonomy level may ask once which host to use for substantial work, offering <code>local</code> and suitable checked hosts. PanCode remembers the answer for the rest of the session. Headless runs and <code>yolo</code> sessions never ask.</p>
+<h2 id="set-a-default-host">Set a default host</h2>
+<p>A default host takes unpinned work in every session. Choose <strong>Standing worker host preference</strong> under Hosts in <code>/settings workers</code>, or set it in your user settings:</p>
+<div class="code-block"><p class="code-label eyebrow">~/.config/pancode/settings.yaml</p><pre tabindex="0" aria-label="Code example 5"><code class="language-yaml">fleet:
+  defaultHost: build-box</code></pre></div>
+<p><code>local</code> keeps unpinned work here without asking, and <code>null</code> restores the once-per-session question. Placement takes the host named on the dispatch first, then the session&#39;s answer, then <code>fleet.defaultHost</code>, then <code>local</code>. Adding a host never moves work on its own.</p>
+<h2 id="return-edits-from-an-independent-checkout">Return edits from an independent checkout</h2>
+<p>An editing dispatch to a host with an independent checkout needs <code>worktree: true</code>. Ask Panos for an isolated task worktree and name the files the worker may change. PanCode creates a branch on the host at the approved baseline, commits the worker&#39;s edits there, and fetches the commit over SSH. It checks the baseline and the permitted paths before the usual verification and guarded apply.</p>
+<p>A failed transfer or check keeps the host branch for recovery. <code>pancode fleet land</code> lists and lands task branches kept for later. The host&#39;s original checkout stays at its old commit until <code>pancode fleet hosts setup --all --yes</code> fast-forwards it, which the next dispatch there needs.</p>
+<h2 id="follow-the-result">Follow the result</h2>
+<p>Alt+W opens Workers, which shows queued, running and finished work with the host each run used. From another terminal, <code>pancode fleet status</code> and <code>pancode fleet view &lt;runId&gt;</code> read the same durable records.</p>
+<h2 id="on-a-cluster">On a cluster</h2>
+<p>A cluster node can be a host when your site allows it. Install PanCode there without root:</p>
+<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 6"><code class="language-sh">curl -fsSL https://pancode.dev/install.sh | sh</code></pre></div>
+<p>The installer refuses to run under sudo and carries its own Node.js. Keep the node&#39;s version equal to yours. If <code>pancode</code> is not on the node&#39;s noninteractive SSH <code>PATH</code>, pass the launcher&#39;s full path to <code>fleet hosts add</code> with <code>--entry &#39;&lt;path&gt; worker&#39;</code>. PanCode does not submit scheduler jobs for its workers; the <a href="/docs/guide/hpc-clusters.html">cluster guide</a> covers scheduler work.</p>
+<section class="guide-limits"><p class="eyebrow"><span class="chapter">Boundaries</span></p><ul>
+<li>SSH access, the exact PanCode build and the same absolute project path are prerequisites.</li>
+<li>Dependencies and datasets need your own staging; there is no path mapping, and setup only clones or fast-forwards a Git checkout.</li>
+<li>Edits from an independent checkout need an isolated task worktree and pass the usual verification and apply gates.</li>
+<li>A host&#39;s worker slots limit concurrency. They are not a scheduler allocation, and a login node is not a compute node.</li>
+<li>A host with no OS sandbox refuses native workers unless its <code>fleet.hosts</code> entry sets <code>allowUnsandboxed: true</code>.</li>
+<li>A worker on a host opens that host&#39;s store, so store grants to a remote worker need <code>store.projectId</code> in the project&#39;s tracked <code>.pancode/settings.yaml</code>.</li>
+<li>Site rules and schedulers still govern where work may run.</li>
+</ul>
+</section><nav class="guide-next" aria-label="Next steps"><ul>
+<li><a href="/docs/guide/fleet-dispatch.html">Fleet guide <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
+<li><a href="/docs/guide/hpc-clusters.html">Install on a cluster <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
+<li><a href="/tutorials/run-work-overnight-on-a-remote-host.html">Run work overnight on a remote host <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
+<li><a href="/tutorials/first-session.html">Your first session with PanCode <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
+<li><a href="/research/scheduling.html">How scheduling works <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
+</ul>
+</nav>
+    </article>
+    <aside class="docs-toc guide-toc" aria-label="On this page"><h2>On this page</h2><a href="#before-you-start">Before you start</a>
+<a href="#what-a-host-is">What a host is</a>
+<a href="#add-and-check-a-host">Add and check a host</a>
+<a href="#prepare-the-project">Prepare the project</a>
+<a href="#run-a-worker-on-the-host">Run a worker on the host</a>
+<a href="#set-a-default-host">Set a default host</a>
+<a href="#return-edits-from-an-independent-checkout">Return edits from an independent checkout</a>
+<a href="#follow-the-result">Follow the result</a>
+<a href="#on-a-cluster">On a cluster</a></aside>
+  </div>
+  <nav class="path-strip" aria-label="Learning path"><ul><li><a class="path-strip-path" href="/learn.html#path-hpc">Science and HPC · step 4 of 4</a><span>Previous: <a href="/tutorials/run-a-research-campaign-and-a-blind-arena.html">Run a research campaign and a blind arena</a></span><span>Last step, <a href="/learn.html#learning-paths">back to the paths</a></span></li></ul></nav>
+  <footer class="section compact" aria-labelledby="guide-details">
+    <p class="eyebrow" id="guide-details">Guide details</p>
+    <p>By Anthony Kougkas · 8 min read</p>
+    <dl class="guide-facts"><div><dt class="eyebrow">Written for</dt><dd>v0.9.8</dd></div><div><dt class="eyebrow">Works in</dt><dd>Terminal · Desktop alpha</dd></div><div><dt class="eyebrow">Basis</dt><dd>Documented workflow</dd></div><div><dt class="eyebrow">Updated</dt><dd><time datetime="2026-12-05T12:35:34-06:00">December 5, 2026</time></dd></div></dl>
+    <figure class="guide-capture guide-cover"><a class="capture-frame" href="/assets/guides/tui-settings-fleet.png?v=52a9052317"><img src="/assets/guides/tui-settings-fleet.webp?v=dd43cfcbef" width="2268" height="784" alt="Terminal Settings scrolled down Workers: under Nodes, node local is ready with 0/8 busy, Add SSH node is selected above Discover with Tailscale, workers at once is Automatic and endpoint copilot has slots 0/4, then fleet retries 2; the side panel says Add SSH node adds a remote worker node with guided SSH setup and project verification." sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), min(1248px, calc(100vw - 96px))" loading="lazy" srcset="/assets/responsive/tui-settings-fleet-640.webp?v=52664950e5 640w, /assets/responsive/tui-settings-fleet-1024.webp?v=da284f2239 1024w, /assets/responsive/tui-settings-fleet-1600.webp?v=363420f4b2 1600w, /assets/guides/tui-settings-fleet.webp?v=dd43cfcbef 2268w" decoding="async"></a><figcaption class="caption">Settings: worker routing, nodes, and limits under Workers. <span class="tag">Terminal · v0.9.6</span></figcaption></figure>
+  </footer>
+  <div class="tutorial-end"><a class="text-link" href="/docs.html">Find a command or setting <span class="arrow arrow-forward" aria-hidden="true">→</span></a></div>
+</main>
+<footer class="colophon page">
+  <div class="footer-top"><a class="brand" href="/" aria-label="PanCode home"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path class="mark-left" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path class="mark-top" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="mark-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path class="mark-point" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg><span class="brand-name"><span class="brand-pan">Pan</span><span class="brand-code">Code</span></span></a><p>One harness for your models and agents.</p></div>
+  <nav class="footer-links" aria-label="Footer">
+    <div><p class="eyebrow">Start</p><ul><li><a href="/#start">Install</a></li><li><a href="/tutorials/first-session.html">Your first session</a></li><li><a href="/docs.html">Docs</a></li></ul></div>
+    <div><p class="eyebrow">Learn</p><ul><li><a href="/learn.html">Tutorials</a></li><li><a href="/learn.html#path-agents">Coding agents</a></li><li><a href="/learn.html#path-hpc">Science and HPC</a></li><li><a href="/learn.html#path-local">Local models</a></li></ul></div>
+    <div><p class="eyebrow">Build</p><ul><li><a href="/hub.html">PanHub</a></li><li><a href="/research.html">Research</a></li><li><a href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li></ul></div>
+    <div><p class="eyebrow">Project</p><ul><li><a href="https://github.com/PanStudio/pancode/blob/main/LICENSE">PanCode License 1.0 <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/blob/main/NOTICE">Notices <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/issues">Feedback <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="/privacy.html">Privacy</a></li></ul></div>
+  </nav>
+  <div class="footer-bottom"><p>PanCode by PanStudio</p><p>Copyright 2026 Anthony Kougkas</p></div>
+</footer><script src="/js/site.js?v=38907f1c0f" defer></script><script src="/js/docs.js?v=322a6ce8d1" defer></script>
+</body></html>

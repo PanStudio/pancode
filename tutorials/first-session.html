@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Yamn0WSUYzztBuAOSzl4ivQWP1am0zz+IWyfxpfTGs4=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Your first session with PanCode</title><meta name="description" content="Connect a model, open a repository, and ask PanCode to explain how it builds and runs its tests."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#0e1113"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
+<title>Your first session with PanCode</title><meta name="description" content="Open a repository in your terminal. Ask PanCode how its tests run, then follow one failing test from a first prompt to a checked fix."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#0e1113"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/tutorials/first-session.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/instrument-sans.woff2?v=2ee17598a9" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/schibsted-grotesk.woff2?v=4c8b93f431" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=0198e33640"><link rel="stylesheet" href="/css/art.css?v=e571ac33f3"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=b2450fb5fe"><link rel="stylesheet" href="/css/art.css?v=2e23f65d7f"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -30,12 +30,12 @@
 	document.documentElement.dataset.theme = theme;
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=729082091e" data-ga4="G-65SSCG9E0G" defer></script><script src="/js/cast.js?v=5cec636500" data-player-src="/assets/player/asciinema-player.min.js?v=752c9b528b" data-player-css="/assets/player/asciinema-player.css?v=981fe7bc60" data-cast-css="/css/cast.css?v=ad7414d08f" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/tutorials/first-session.html"><meta property="og:title" content="Your first session with PanCode"><meta property="og:description" content="Connect a model, open a repository, and ask PanCode to explain how it builds and runs its tests."><meta property="og:image" content="https://pancode.dev/assets/social/cast-first-launch.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Terminal recording of the first pancode launch in ~/projects/calibration-lab: with no model connection configured, setup starts, says it sends one short test message before saving, and offers GitHub Copilot SDK, signed in, with model gpt-6-luna recommended, or Set up something else. The test answers, the connection is saved, and an Apply model role assignments screen is skipped with Esc. Chat then opens on copilot-sdk · gpt-6-luna; asked how the repository builds and runs its tests, Panos reads package.json, README.md, temperature.mjs and calibration.test.mjs, says there is no build script and Node.js runs the .mjs files directly and that npm test runs node --test calibration.test.mjs, and suggests running npm test to confirm that exactly 0 K is accepted while negative Kelvin values are rejected, noting that it has not run the tests."><meta property="article:published_time" content="2026-12-03T13:47:53-06:00"><meta property="article:modified_time" content="2026-12-03T13:47:53-06:00">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Your first session with PanCode"><meta name="twitter:description" content="Connect a model, open a repository, and ask PanCode to explain how it builds and runs its tests."><meta name="twitter:image" content="https://pancode.dev/assets/social/cast-first-launch.png"><meta name="twitter:image:alt" content="Terminal recording of the first pancode launch in ~/projects/calibration-lab: with no model connection configured, setup starts, says it sends one short test message before saving, and offers GitHub Copilot SDK, signed in, with model gpt-6-luna recommended, or Set up something else. The test answers, the connection is saved, and an Apply model role assignments screen is skipped with Esc. Chat then opens on copilot-sdk · gpt-6-luna; asked how the repository builds and runs its tests, Panos reads package.json, README.md, temperature.mjs and calibration.test.mjs, says there is no build script and Node.js runs the .mjs files directly and that npm test runs node --test calibration.test.mjs, and suggests running npm test to confirm that exactly 0 K is accepted while negative Kelvin values are rejected, noting that it has not run the tests.">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode is one harness for the models and coding agents you already use. Panos, its orchestrator agent, routes work across providers, sandboxes commands, checks finished work against what ran, keeps memory and runs fleets of workers, in the terminal, in scripts and CI, in ACP editors and on the desktop (alpha). It installs on HPC login nodes without root and ships checks for numerical work.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"Article","@id":"https://pancode.dev/tutorials/first-session.html#page","name":"Your first session with PanCode","description":"Connect a model, open a repository, and ask PanCode to explain how it builds and runs its tests.","url":"https://pancode.dev/tutorials/first-session.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social/cast-first-launch.png","width":1200,"height":630},"datePublished":"2026-12-03T13:47:53-06:00","dateModified":"2026-12-03T13:47:53-06:00","headline":"Your first session with PanCode","mainEntityOfPage":"https://pancode.dev/tutorials/first-session.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social/cast-first-launch.png","https://pancode.dev/assets/guides/cast-first-launch.webp"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/tutorials/first-session.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"PanStudio","url":"https://pancode.dev/","founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, PanStudio"},{"@type":"BreadcrumbList","@id":"https://pancode.dev/tutorials/first-session.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Tutorials","item":"https://pancode.dev/learn.html"},{"@type":"ListItem","position":3,"name":"Your first session with PanCode","item":"https://pancode.dev/tutorials/first-session.html"}]}]}</script></head><body>
+})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script><script src="/js/cast.js?v=5cec636500" data-player-src="/assets/player/asciinema-player.min.js?v=752c9b528b" data-player-css="/assets/player/asciinema-player.css?v=981fe7bc60" data-cast-css="/css/cast.css?v=ad7414d08f" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/tutorials/first-session.html"><meta property="og:title" content="Your first session with PanCode"><meta property="og:description" content="Open a repository in your terminal. Ask PanCode how its tests run, then follow one failing test from a first prompt to a checked fix."><meta property="og:image" content="https://pancode.dev/assets/social/cast-first-launch.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="First launch: setup finds the stored GitHub Copilot sign-in, chat opens, and the first question is answered from the files it read."><meta property="article:published_time" content="2026-12-05T12:35:34-06:00"><meta property="article:modified_time" content="2026-12-05T12:35:34-06:00">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Your first session with PanCode"><meta name="twitter:description" content="Open a repository in your terminal. Ask PanCode how its tests run, then follow one failing test from a first prompt to a checked fix."><meta name="twitter:image" content="https://pancode.dev/assets/social/cast-first-launch.png"><meta name="twitter:image:alt" content="First launch: setup finds the stored GitHub Copilot sign-in, chat opens, and the first question is answered from the files it read.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode is a coding agent for your terminal, scripts and CI, and ACP editors. Connect a GitHub Copilot, ChatGPT or Claude plan, an API key or a local model server, and switch models mid-task. Hand work to Claude Code, Codex, OpenCode or Copilot CLI as workers, grade their results, see which declared checks ran and how they ended, run eligible shell commands in an OS sandbox and resume sessions. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"Article","@id":"https://pancode.dev/tutorials/first-session.html#page","name":"Your first session with PanCode","description":"Open a repository in your terminal. Ask PanCode how its tests run, then follow one failing test from a first prompt to a checked fix.","url":"https://pancode.dev/tutorials/first-session.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social/cast-first-launch.png","width":1200,"height":630},"datePublished":"2026-12-05T12:35:34-06:00","dateModified":"2026-12-05T12:35:34-06:00","headline":"Your first session with PanCode","mainEntityOfPage":"https://pancode.dev/tutorials/first-session.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social/cast-first-launch.png","https://pancode.dev/assets/guides/cast-first-launch.webp"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/tutorials/first-session.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"PanStudio","url":"https://pancode.dev/","founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, PanStudio"},{"@type":"BreadcrumbList","@id":"https://pancode.dev/tutorials/first-session.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Tutorials","item":"https://pancode.dev/learn.html"},{"@type":"ListItem","position":3,"name":"Your first session with PanCode","item":"https://pancode.dev/tutorials/first-session.html"}]}]}</script></head><body>
 <a class="skip" href="#content">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
-  <p>pancode.dev uses Google Analytics. Accept lets it set cookies to tell return visits apart; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
+  <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn btn-small" type="button" data-consent-choice="granted">Accept</button><button class="btn-small consent-decline" type="button" data-consent-choice="denied">Decline</button></div>
 </section><header class="mast">
   <div class="mast-row page">
@@ -44,148 +44,45 @@
     <div class="mast-actions"><a class="source-link" href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme"><span class="theme-icon" aria-hidden="true"><svg class="theme-sun" viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="4.25" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M12 2.5v2.25M12 19.25v2.25M2.5 12h2.25M19.25 12h2.25M5.28 5.28l1.6 1.6M17.12 17.12l1.6 1.6M5.28 18.72l1.6-1.6M17.12 6.88l1.6-1.6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg><svg class="theme-moon" viewBox="0 0 24 24" focusable="false"><path d="M20 14.6A8.25 8.25 0 0 1 9.4 4a8.25 8.25 0 1 0 10.6 10.6Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg></span></button><a class="btn btn-small" href="/#start">Install</a><details class="nav-more"><summary>Menu</summary><nav aria-label="Mobile"><a href="/">Overview</a><a href="/docs.html">Docs</a><a href="/learn.html" aria-current="page">Tutorials</a><a href="/research.html">Research</a><a href="/hub.html">PanHub</a><a href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a><a href="/#start">Install</a></nav></details></div>
   </div>
 </header>
-<main id="content" class="page guide"><header class="page-intro guide-head"><a class="text-link" href="/learn.html"><span class="arrow arrow-back" aria-hidden="true">←</span> All tutorials</a><p class="eyebrow"><span class="chapter">Getting started</span>5 min read</p><h1>Your first session with PanCode</h1><p class="lede">Connect a model, open a repository, and ask PanCode to explain how it builds and runs its tests.</p><dl class="guide-facts"><div><dt class="eyebrow">Written for</dt><dd>v0.9.0</dd></div><div><dt class="eyebrow">Works in</dt><dd>Terminal · Desktop alpha</dd></div><div><dt class="eyebrow">Basis</dt><dd>Recorded session</dd></div><div><dt class="eyebrow">Updated</dt><dd><time datetime="2026-12-03T13:47:53-06:00">December 3, 2026</time></dd></div></dl></header><nav class="path-strip" aria-label="Learning path"><ul><li><a class="path-strip-path" href="/learn.html#path-agents">Coding agents · step 1 of 5</a><span>Next: <a href="/tutorials/let-it-work-with-containment-and-rewind.html">Let PanCode work without watching every call</a></span></li><li><a class="path-strip-path" href="/learn.html#path-hpc">Science and HPC · step 1 of 4</a><span>Next: <a href="/tutorials/temperature-calibration.html">A numerical change, checked with PanCode</a></span></li></ul></nav><div class="guide-layout"><article class="doc guide-body" id="doc"><figure class="guide-capture guide-cover" data-cast="/assets/casts/cast-first-launch.cast?v=020f04933a" data-cast-cols="120" data-cast-rows="36" data-cast-poster="3.092" data-cast-length="0:24"><a class="capture-frame" href="/assets/guides/cast-first-launch.png?v=0b4f2f28d0"><img src="/assets/guides/cast-first-launch.webp?v=9904221f1e" width="2268" height="1548" alt="Terminal recording of the first pancode launch in ~/projects/calibration-lab: with no model connection configured, setup starts, says it sends one short test message before saving, and offers GitHub Copilot SDK, signed in, with model gpt-6-luna recommended, or Set up something else. The test answers, the connection is saved, and an Apply model role assignments screen is skipped with Esc. Chat then opens on copilot-sdk · gpt-6-luna; asked how the repository builds and runs its tests, Panos reads package.json, README.md, temperature.mjs and calibration.test.mjs, says there is no build script and Node.js runs the .mjs files directly and that npm test runs node --test calibration.test.mjs, and suggests running npm test to confirm that exactly 0 K is accepted while negative Kelvin values are rejected, noting that it has not run the tests." fetchpriority="high" srcset="/assets/responsive/cast-first-launch-640.webp?v=f97c23b69a 640w, /assets/responsive/cast-first-launch-1024.webp?v=4609723834 1024w, /assets/responsive/cast-first-launch-1600.webp?v=d65df08b9e 1600w, /assets/guides/cast-first-launch.webp?v=9904221f1e 2268w" sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1000px" decoding="async"></a><figcaption class="caption">First launch: setup finds the stored GitHub Copilot sign-in, chat opens, and the first question is answered from the files it read. <span class="tag">Terminal · v0.9.6</span> <a class="cast-download" href="/assets/casts/cast-first-launch.cast?v=020f04933a" download>Recording · 0:24</a></figcaption><details class="cast-transcript"><summary>Transcript</summary><pre class="cast-transcript-text" tabindex="0" aria-label="Transcript of the recording">First launch of PanCode: setup finds a stored login and chat opens
-Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
-
-== setup
-
-~/projects/calibration-lab $ pancode
-No model connection is configured. PanCode needs a model before it can do anything else, so setup starts now.
-
-┌  Welcome to PanCode
-│
-│  Choose what you already use. PanCode checks the endpoint and model list when the provider allows it.
-│  Before saving, PanCode sends the model one short test message (a few tokens; paid providers bill it).
-│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode
-│  settings only after the test message, except a browser sign-in you complete.
-│
-│  PanCode found a way to reach a model:
-│
-│  ❯ GitHub Copilot SDK, signed in  model gpt-6-luna (recommended)
-│    Set up something else          an API key, a subscription, or a server
-│
-│  ↑↓ move · Enter select · Esc cancel · q quit
-
-== chat
-
-
-
-
-
-
-
-
-
-
-   ██████  ██    ██ ███   ██
-   ██   ██ ████████ ████  ██
-   ██████  ██    ██ ██ ██ ██
-   ██      ██    ██ ██  ████       ▐∀▌ PanCode 0.9.6 · Systems software for coding agents
-   ██       ██████  ██   ███         awareness  not indexed yet · /context init
-                                     last here  no earlier session here
- ██████  ██████  ██████  ███████
-██      ██    ██ ██   ██ ██          Try: &quot;Take a 2-minute tour with Panos&quot;
-██      ██    ██ ██   ██ █████
-██      ██    ██ ██   ██ ██
- ██████  ██████  ██████  ███████
-
-
-
-
-
-
-
-
-
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.                Ctrl+G X dismiss
- ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready                   ctx 272k │ low ● ○ ○ ○ │ copilot-sdk · gpt-6-luna
- ? keys · / commands                                              Try /run to dispatch parallel workers │ Alt+U details
-
-== sent
-
-▸ navigated entries · 0 results ✓
-
-▸ read · 402B ✓
-  │ paths › package.json · tsconfig.json
-
-▸ read README.md · lines 1-24 of 24 · 827B ✓
-▸ navigated outline `.` ✗ failed
-  │ code_nav: ambiguous path &#39;.&#39; matched 3 files; use an exact indexed path
-▸ listed workspace · 5 entries ✓
-▸ read temperature.mjs · lines 1-41 of 41 · 1.5KB ✓
-▸ read calibration.test.mjs · lines 1-67 of 67 · 3.3KB ✓
-▸ read package.json · lines 1-9 of 9 · 196B ✓
-
-│ Thinking · The user is asking how the repository builds and runs tests, and it seems there&#39;s a focus on a verificati…
-
-? declared completion done ✗ failed
-  │ Nothing was recorded: finish did not run because this response carried no reply text. Write your reply to the user
-  │ as text first; then, in that same response, call finish as the only tool call.
-
-■ This is a small JavaScript ES module project, not a TypeScript build. There’s no build script or TypeScript config;
-  Node.js runs the .mjs files directly.
-
-  - Conversion entry point: temperature.mjs exports the four Celsius/Kelvin/Fahrenheit conversion functions.
-  - Test entry point: calibration.test.mjs uses Node’s built-in node:test and node:assert/strict.
-  - Run tests: npm test (equivalent to node --test calibration.test.mjs). No extra dependencies are required.
-
-  A useful verification task is to run npm test and confirm the boundary behavior at absolute zero, especially that
-  exactly 0 K is accepted while negative Kelvin values are rejected. I haven’t run the tests.
-
-✓ Done · 9.7s · 5 calls · in 15 · out 483 · cached 63.3k · cache write 3.2k · 18:25
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready              ctx ▰▱▱▱▱▱ 5% │ low ● ○ ○ ○ │ copilot-sdk · gpt-6-luna
- /view inspects recorded tool calls and full outputs                                                      Alt+U details</pre></details></figure><details class="doc-toc-mobile"><summary>On this page</summary><a href="#1-install-pancode">1. Install PanCode</a>
+<main id="content" class="page guide">
+  <header class="page-intro compact guide-head">
+    <p class="eyebrow"><a href="/learn.html">tutorials</a> / Getting started</p>
+    <h1>Your first session with PanCode</h1>
+    <p class="lede">Open a repository in your terminal. Ask PanCode how its tests run, then follow one failing test from a first prompt to a checked fix.</p>
+    
+  </header>
+  <div class="guide-layout">
+    <article class="doc guide-body" id="doc">
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#1-install-pancode">1. Install PanCode</a>
 <a href="#2-connect-a-model">2. Connect a model</a>
 <a href="#3-open-a-workspace">3. Open a workspace</a>
 <a href="#4-ask-a-focused-question">4. Ask a focused question</a>
 <a href="#5-make-the-next-task-specific">5. Make the next task specific</a>
-<a href="#keep-going">Keep going</a></details><p>PanCode works in the repository you open. For your first session, give it a small, concrete task: explain how the project builds and runs its tests. That lets you see how it reads code and uses tools before asking it to make a change.</p>
-<aside class="guide-note"><p class="eyebrow">Version scope</p><p>The recordings on this page come from a small JavaScript project with one failing test and GPT-6 Luna through a GitHub Copilot subscription. The first starts with no model configured and one stored sign-in. The install step was not recorded.</p>
-</aside><h2 id="1-install-pancode" class="numbered-section"><span class="step-number">1.</span> <span>Install PanCode</span></h2>
-<p>The installer brings its own Node.js and needs no root. Linux, macOS, and WSL are the primary platforms. Native Windows is best effort, so use the current stable release. On Linux, the installer offers to add the desktop app when it finishes.</p>
+<a href="#keep-going">Keep going</a></details><h2 id="1-install-pancode" class="numbered-section"><span class="step-number">1.</span> <span>Install PanCode</span></h2>
+<p>Run this in a Linux, macOS or WSL terminal. The installer includes Node.js and needs no root. For other install methods, see <a href="/docs.html">Install PanCode</a>.</p>
 <div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 1"><code class="language-sh">curl -fsSL https://pancode.dev/install.sh | sh</code></pre></div>
 <h2 id="2-connect-a-model" class="numbered-section"><span class="step-number">2.</span> <span>Connect a model</span></h2>
 <p>Open a terminal in a repository you know and start PanCode:</p>
 <div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 2"><code class="language-sh">cd /path/to/your/project
 pancode</code></pre></div>
-<p>With no model configured, setup starts on its own:</p>
-<div class="code-block"><pre tabindex="0" aria-label="Code example 3"><code class="language-text">No model connection is configured. PanCode needs a model before it can do anything else, so setup starts now.</code></pre></div>
-<p>Setup looks for a provider key in your environment, a stored sign-in and a local model server, and lists what it found. Pick one, or choose <strong>Set up something else</strong> and answer what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team. Use a model that supports tool calling.</p>
-<p>PanCode sends the model one short test request and saves only when it answers; a browser sign-in you complete is the exception. In the recording of <code>pancode configure</code> on a fresh profile, setup found the stored GitHub Copilot sign-in and recommended gpt-6-luna. Choosing it sent the test request, and once the model answered, setup printed these lines:</p>
-<div class="code-block"><pre tabindex="0" aria-label="Code example 4"><code class="language-text">◇  connection copilot-sdk saved, runtime copilot-sdk
-◇  chat runs on copilot-sdk, model gpt-6-luna
-◇  fleet default is copilot-sdk
-◇  settings written to ~/.config/pancode/settings.yaml
-◇  Saved. Chat and workers use this model. Change it any time with /model or /config.</code></pre></div>
-<figure class="guide-capture"><a class="capture-frame" href="/assets/guides/tui-configure-saved.png?v=018b2cf07a"><img src="/assets/guides/tui-configure-saved.webp?v=cf01588d3c" width="2268" height="1304" alt="Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that the GitHub Copilot subscription on github.com is used under the organization&#39;s Copilot policies, tests copilot-sdk / gpt-6-luna, saves connection copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and, with the model role assignments step skipped, ends with how to start pancode and change the setup later with pancode configure." loading="lazy" srcset="/assets/responsive/tui-configure-saved-640.webp?v=d9b1645403 640w, /assets/responsive/tui-configure-saved-1024.webp?v=2875549523 1024w, /assets/responsive/tui-configure-saved-1600.webp?v=4fbca3019c 1600w, /assets/guides/tui-configure-saved.webp?v=cf01588d3c 2268w" sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1000px" decoding="async"></a><figcaption class="caption">Accepting the offer tests the recommended model and saves it as the default for chat and workers. <span class="tag">Terminal · v0.9.6</span></figcaption></figure><p><code>pancode configure</code> runs setup again at any time. Its <strong>Connect by endpoint</strong> is the shortcut when you already know the URL. LM Studio commonly serves at <code>http://localhost:1234</code>; Ollama commonly serves at <code>http://localhost:11434</code>. The <a href="/docs/guide/configuration-and-connections.html">connection guide</a> covers setup and credentials.</p>
-<p>If you have used PanCode before, you can skip this step. A chat route you already chose stays in use, and PanCode will not swap it for another when it stops working.</p>
-<p>If a connection fails, run:</p>
-<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 5"><code class="language-sh">pancode doctor</code></pre></div>
+<p>On first launch, choose a detected sign-in, API key or model server, or pick <strong>Set up something else</strong>. For an ordinary chat connection, setup sends a short test request. Choose a model that supports tool calling. Importing a <a href="/tutorials/set-up-a-lab-from-one-setup-file.html">team setup file</a> saves the settings you confirm without that chat test.</p>
+<p>After an import, check reachability with <code>pancode connections --probe --connection &lt;id&gt;</code>, using the connection ID from your file.</p>
+<figure class="guide-capture"><a class="capture-frame" href="/assets/guides/tui-configure-saved.png?v=018b2cf07a"><img src="/assets/guides/tui-configure-saved.webp?v=cf01588d3c" width="2268" height="1304" alt="Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that the GitHub Copilot subscription on github.com is used under the organization&#39;s Copilot policies, tests copilot-sdk / gpt-6-luna, saves connection copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and, with the model role assignments step skipped, ends with how to start pancode and change the setup later with pancode configure." loading="lazy" srcset="/assets/responsive/tui-configure-saved-640.webp?v=d9b1645403 640w, /assets/responsive/tui-configure-saved-1024.webp?v=2875549523 1024w, /assets/responsive/tui-configure-saved-1600.webp?v=4fbca3019c 1600w, /assets/guides/tui-configure-saved.webp?v=cf01588d3c 2268w" sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1000px" decoding="async"></a><figcaption class="caption">Accepting the offer tests the recommended model and saves it as the default for chat and workers. <span class="tag">Terminal · v0.9.6</span></figcaption></figure><p>Already connected? Skip setup. To add a server by URL, use <strong>Connect by endpoint</strong> in <code>pancode configure</code>. The <a href="/docs/guide/configuration-and-connections.html">connection guide</a> lists the options. For a connection that stops answering, run:</p>
+<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 3"><code class="language-sh">pancode doctor</code></pre></div>
 <h2 id="3-open-a-workspace" class="numbered-section"><span class="step-number">3.</span> <span>Open a workspace</span></h2>
-<p>When setup saves, the terminal workspace opens in the same folder. In the recording, its status line read <code>✓ ready</code> and ended with <code>copilot-sdk · gpt-6-luna</code>. Later, <code>pancode</code> opens the workspace directly.</p>
-<p>Or open the desktop alpha in your browser:</p>
-<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 6"><code class="language-sh">pancode gui --open</code></pre></div>
-<p>In the desktop, open a workspace folder and start a task. If you have not configured a model, <strong>Guided setup</strong> is also available in the browser; terminal configuration is optional. For this tutorial, either interface gives you a place to enter the first request.</p>
+<p>Setup opens the conversation in the directory where you started. Next time, run <code>pancode</code> there to open it directly. Prefer a browser? The <a href="/tutorials/desktop-and-terminal.html">desktop walkthrough</a> covers the local desktop alpha.</p>
 <h2 id="4-ask-a-focused-question" class="numbered-section"><span class="step-number">4.</span> <span>Ask a focused question</span></h2>
 <p>Try this request:</p>
 <blockquote>
 <p>Explain how this repository builds and runs its tests. Identify the main entry points and suggest one verification task. Do not change files yet.</p>
 </blockquote>
-<p>Follow the tool activity as PanCode reads the repository. In the recording, the agent read <code>package.json</code>, <code>README.md</code>, <code>temperature.mjs</code> and <code>calibration.test.mjs</code>, then named <code>npm test</code> as the test command and the two files as the main entry points. If an approval card appears, read the call before allowing it. If the answer misses an important directory or build system, name it in a follow-up.</p>
+<p>In the calibration project, PanCode read <code>package.json</code>, <code>README.md</code> and the two JavaScript files to identify <code>npm test</code>. Look for the test command in your own repo. Naming a command is different from running it.</p>
 <h2 id="5-make-the-next-task-specific" class="numbered-section"><span class="step-number">5.</span> <span>Make the next task specific</span></h2>
-<p>Once you understand the project, ask for one change you can check. Name the problem, what to do and how to verify it. The recording below gave this request for the project&#39;s one failing test:</p>
+<p>Now name one failure and the check that should pass:</p>
 <blockquote>
 <p>The absolute-zero test fails. Find the cause, fix it, and run the test check.</p>
 </blockquote>
-<figure class="guide-capture" data-cast="/assets/casts/cast-first-task.cast?v=3780e3b06c" data-cast-cols="120" data-cast-rows="36" data-cast-poster="15.371" data-cast-length="0:17"><a class="capture-frame" href="/assets/guides/cast-first-task.png?v=b493c11bde"><img src="/assets/guides/cast-first-task.webp?v=6098f13a8b" width="2268" height="1548" alt="Terminal recording of a first task on copilot · claude-sonnet-5.5: asked to fix the failing absolute-zero test, an approval card asks once to allow test runners for the session; Panos runs the test check, which fails with pass 6 and fail 1, reads temperature.mjs, changes if (kelvin &lt;= 0) to if (kelvin &lt; 0) on line 21, and runs the test check again, which exits 0 with pass 7 and fail 0. It reports that the check passes 7 of 7 tests (Done · 4 calls), and a notice says checks passed but coverage of the change was not measured." loading="lazy" srcset="/assets/responsive/cast-first-task-640.webp?v=5e69ff01f3 640w, /assets/responsive/cast-first-task-1024.webp?v=d7b2b9652c 1024w, /assets/responsive/cast-first-task-1600.webp?v=040f65f3e8 1600w, /assets/guides/cast-first-task.webp?v=6098f13a8b 2268w" sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1000px" decoding="async"></a><figcaption class="caption">A first task at default autonomy: the agent finds the guard that rejects 0 K, edits one line, and runs the project&#39;s declared test check after one approval for test runners. <span class="tag">Terminal · v0.9.6</span> <a class="cast-download" href="/assets/casts/cast-first-task.cast?v=3780e3b06c" download>Recording · 0:17</a></figcaption><details class="cast-transcript"><summary>Transcript</summary><pre class="cast-transcript-text" tabindex="0" aria-label="Transcript of the recording">A first task in PanCode: fix a failing test and verify
+<figure class="guide-capture" data-cast="/assets/casts/cast-first-task.cast?v=3780e3b06c" data-cast-cols="120" data-cast-rows="36" data-cast-poster="15.371" data-cast-length="0:17"><a class="capture-frame" href="/assets/guides/cast-first-task.png?v=b493c11bde"><img src="/assets/guides/cast-first-task.webp?v=6098f13a8b" width="2268" height="1548" alt="Terminal recording of a first task on copilot · claude-sonnet-5.5: asked to fix the failing absolute-zero test, an approval card asks once to allow test runners for the session; Panos runs the test check, which fails with pass 6 and fail 1, reads temperature.mjs, changes if (kelvin &lt;= 0) to if (kelvin &lt; 0) on line 21, and runs the test check again, which exits 0 with pass 7 and fail 0. It reports that the check passes 7 of 7 tests and the turn ends Done, and a notice says checks passed but coverage of the change was not measured." loading="lazy" srcset="/assets/responsive/cast-first-task-640.webp?v=5e69ff01f3 640w, /assets/responsive/cast-first-task-1024.webp?v=d7b2b9652c 1024w, /assets/responsive/cast-first-task-1600.webp?v=040f65f3e8 1600w, /assets/guides/cast-first-task.webp?v=6098f13a8b 2268w" sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1000px" decoding="async"></a><figcaption class="caption">A first task at default autonomy: the agent finds the guard that rejects 0 K, edits one line, and runs the project&#39;s declared test check after one approval for test runners. <span class="tag">Terminal · v0.9.6</span> <a class="cast-download" href="/assets/casts/cast-first-task.cast?v=3780e3b06c" download>Recording · 0:17</a></figcaption><details class="cast-transcript"><summary>Transcript</summary><pre class="cast-transcript-text" tabindex="0" aria-label="Transcript of the recording">A first task in PanCode: fix a failing test and verify
 Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == ready
@@ -303,23 +200,131 @@ $ checked test · exit 0 · 19 lines ✓
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  i checks passed; coverage of the change not measured                                                  Ctrl+G X dismiss
  ▐∀▌ default · ~/…/calibration-lab · main* │ ✓ ready         ctx ▰▱▱▱▱▱ 11% │ low ● ○ ○ ○ │ copilot · claude-sonnet-5.5
- /view inspects recorded tool calls and full outputs                                                      Alt+U details</pre></details></figure><p>The agent changed <code>kelvin &lt;= 0</code> to <code>kelvin &lt; 0</code> in <code>temperature.mjs</code>, ran the declared test check (<code>checked test · exit 0</code>), and ended its report with <code>The test check passes: all 7 tests passed.</code></p>
+ /view inspects recorded tool calls and full outputs                                                      Alt+U details</pre></details></figure><p>The fix in <code>temperature.mjs</code> changed <code>kelvin &lt;= 0</code> to <code>kelvin &lt; 0</code>. Exactly zero kelvin is valid. The test check then exited with status <code>0</code>.</p>
 <p>Use your project&#39;s real test name. Read the diff and the check output yourself before you commit the change.</p>
 <h2 id="keep-going">Keep going</h2>
-<p>In the terminal, <code>/help</code> lists commands, <code>/model</code> selects a model, <code>/settings</code> opens the settings center, and <code>/config</code> opens your connections, where <strong>Add a connection</strong> runs setup again without leaving the session.</p>
-<p>When you quit, PanCode prints a summary of the session and a <code>pancode --resume &lt;id&gt;</code> line. Run that line to return to the conversation, <code>pancode --continue</code> to reopen the most recent one, or <code>pancode --resume</code> alone to pick from a list.</p>
-<p>The <a href="/docs/guide/commands-and-modes.html">commands guide</a> covers shortcuts and session controls. The <a href="/docs/guide/tool-usage.html">tools guide</a> explains the repository tools and their permissions.</p>
+<p>Quit and run <code>pancode --continue</code> to return to this conversation. Use <code>pancode --resume</code> to pick another. Inside a session, <code>/model</code> changes models, <code>/config</code> manages connections and <code>/help</code> lists commands. For a guided tour, ask <a href="/docs/guide/show-me-around.html">“Show me around PanCode”</a>.</p>
 <nav class="guide-next" aria-label="Next steps"><ul>
 <li><a href="/tutorials/let-it-work-with-containment-and-rewind.html">Let PanCode work without watching every call <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
 <li><a href="/tutorials/temperature-calibration.html">A numerical change, checked with PanCode <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
 <li><a href="/docs/guide/commands-and-modes.html">Commands and modes <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
 </ul>
-</nav></article><aside class="docs-toc guide-toc" aria-label="On this page"><h2>On this page</h2><a href="#1-install-pancode">1. Install PanCode</a>
+</nav>
+    </article>
+    <aside class="docs-toc guide-toc" aria-label="On this page"><h2>On this page</h2><a href="#1-install-pancode">1. Install PanCode</a>
 <a href="#2-connect-a-model">2. Connect a model</a>
 <a href="#3-open-a-workspace">3. Open a workspace</a>
 <a href="#4-ask-a-focused-question">4. Ask a focused question</a>
 <a href="#5-make-the-next-task-specific">5. Make the next task specific</a>
-<a href="#keep-going">Keep going</a></aside></div><div class="tutorial-end"><p class="caption">By Anthony Kougkas · PanCode</p><a class="text-link" href="/docs.html">Continue with the documentation <span class="arrow arrow-forward" aria-hidden="true">→</span></a></div></main>
+<a href="#keep-going">Keep going</a></aside>
+  </div>
+  <nav class="path-strip" aria-label="Learning path"><ul><li><a class="path-strip-path" href="/learn.html#path-agents">Coding agents · step 1 of 5</a><span>Next: <a href="/tutorials/let-it-work-with-containment-and-rewind.html">Let PanCode work without watching every call</a></span></li><li><a class="path-strip-path" href="/learn.html#path-hpc">Science and HPC · step 1 of 4</a><span>Next: <a href="/tutorials/temperature-calibration.html">A numerical change, checked with PanCode</a></span></li></ul></nav>
+  <footer class="section compact" aria-labelledby="guide-details">
+    <p class="eyebrow" id="guide-details">Guide details</p>
+    <p>By Anthony Kougkas · 5 min read</p>
+    <dl class="guide-facts"><div><dt class="eyebrow">Written for</dt><dd>v0.9.0</dd></div><div><dt class="eyebrow">Works in</dt><dd>Terminal · Desktop alpha</dd></div><div><dt class="eyebrow">Basis</dt><dd>Recorded session</dd></div><div><dt class="eyebrow">Updated</dt><dd><time datetime="2026-12-05T12:35:34-06:00">December 5, 2026</time></dd></div></dl>
+    <figure class="guide-capture guide-cover" data-cast="/assets/casts/cast-first-launch.cast?v=020f04933a" data-cast-cols="120" data-cast-rows="36" data-cast-poster="3.092" data-cast-length="0:24"><a class="capture-frame" href="/assets/guides/cast-first-launch.png?v=0b4f2f28d0"><img src="/assets/guides/cast-first-launch.webp?v=9904221f1e" width="2268" height="1548" alt="Terminal recording of the first pancode launch in ~/projects/calibration-lab: with no model connection configured, setup starts, says it sends one short test message before saving, and offers GitHub Copilot SDK, signed in, with model gpt-6-luna recommended, or Set up something else. The test answers, the connection is saved, and an Apply model role assignments screen is skipped with Esc. Chat then opens on copilot-sdk · gpt-6-luna; asked how the repository builds and runs its tests, Panos reads package.json, README.md, temperature.mjs and calibration.test.mjs, says there is no build script and Node.js runs the .mjs files directly and that npm test runs node --test calibration.test.mjs, and suggests running npm test to confirm that exactly 0 K is accepted while negative Kelvin values are rejected, noting that it has not run the tests." sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), min(1248px, calc(100vw - 96px))" loading="lazy" srcset="/assets/responsive/cast-first-launch-640.webp?v=f97c23b69a 640w, /assets/responsive/cast-first-launch-1024.webp?v=4609723834 1024w, /assets/responsive/cast-first-launch-1600.webp?v=d65df08b9e 1600w, /assets/guides/cast-first-launch.webp?v=9904221f1e 2268w" decoding="async"></a><figcaption class="caption">First launch: setup finds the stored GitHub Copilot sign-in, chat opens, and the first question is answered from the files it read. <span class="tag">Terminal · v0.9.6</span> <a class="cast-download" href="/assets/casts/cast-first-launch.cast?v=020f04933a" download>Recording · 0:24</a></figcaption><details class="cast-transcript"><summary>Transcript</summary><pre class="cast-transcript-text" tabindex="0" aria-label="Transcript of the recording">First launch of PanCode: setup finds a stored login and chat opens
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
+
+== setup
+
+~/projects/calibration-lab $ pancode
+No model connection is configured. PanCode needs a model before it can do anything else, so setup starts now.
+
+┌  Welcome to PanCode
+│
+│  Choose what you already use. PanCode checks the endpoint and model list when the provider allows it.
+│  Before saving, PanCode sends the model one short test message (a few tokens; paid providers bill it).
+│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode
+│  settings only after the test message, except a browser sign-in you complete.
+│
+│  PanCode found a way to reach a model:
+│
+│  ❯ GitHub Copilot SDK, signed in  model gpt-6-luna (recommended)
+│    Set up something else          an API key, a subscription, or a server
+│
+│  ↑↓ move · Enter select · Esc cancel · q quit
+
+== chat
+
+
+
+
+
+
+
+
+
+
+   ██████  ██    ██ ███   ██
+   ██   ██ ████████ ████  ██
+   ██████  ██    ██ ██ ██ ██
+   ██      ██    ██ ██  ████       ▐∀▌ PanCode 0.9.6 · Systems software for coding agents
+   ██       ██████  ██   ███         awareness  not indexed yet · /context init
+                                     last here  no earlier session here
+ ██████  ██████  ██████  ███████
+██      ██    ██ ██   ██ ██          Try: &quot;Take a 2-minute tour with Panos&quot;
+██      ██    ██ ██   ██ █████
+██      ██    ██ ██   ██ ██
+ ██████  ██████  ██████  ███████
+
+
+
+
+
+
+
+
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ Ask Panos…
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.                Ctrl+G X dismiss
+ ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready                   ctx 272k │ low ● ○ ○ ○ │ copilot-sdk · gpt-6-luna
+ ? keys · / commands                                              Try /run to dispatch parallel workers │ Alt+U details
+
+== sent
+
+▸ navigated entries · 0 results ✓
+
+▸ read · 402B ✓
+  │ paths › package.json · tsconfig.json
+
+▸ read README.md · lines 1-24 of 24 · 827B ✓
+▸ navigated outline `.` ✗ failed
+  │ code_nav: ambiguous path &#39;.&#39; matched 3 files; use an exact indexed path
+▸ listed workspace · 5 entries ✓
+▸ read temperature.mjs · lines 1-41 of 41 · 1.5KB ✓
+▸ read calibration.test.mjs · lines 1-67 of 67 · 3.3KB ✓
+▸ read package.json · lines 1-9 of 9 · 196B ✓
+
+│ Thinking · The user is asking how the repository builds and runs tests, and it seems there&#39;s a focus on a verificati…
+
+? declared completion done ✗ failed
+  │ Nothing was recorded: finish did not run because this response carried no reply text. Write your reply to the user
+  │ as text first; then, in that same response, call finish as the only tool call.
+
+■ This is a small JavaScript ES module project, not a TypeScript build. There’s no build script or TypeScript config;
+  Node.js runs the .mjs files directly.
+
+  - Conversion entry point: temperature.mjs exports the four Celsius/Kelvin/Fahrenheit conversion functions.
+  - Test entry point: calibration.test.mjs uses Node’s built-in node:test and node:assert/strict.
+  - Run tests: npm test (equivalent to node --test calibration.test.mjs). No extra dependencies are required.
+
+  A useful verification task is to run npm test and confirm the boundary behavior at absolute zero, especially that
+  exactly 0 K is accepted while negative Kelvin values are rejected. I haven’t run the tests.
+
+✓ Done · 9.7s · 5 calls · in 15 · out 483 · cached 63.3k · cache write 3.2k · 18:25
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ Ask Panos…
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready              ctx ▰▱▱▱▱▱ 5% │ low ● ○ ○ ○ │ copilot-sdk · gpt-6-luna
+ /view inspects recorded tool calls and full outputs                                                      Alt+U details</pre></details></figure>
+  </footer>
+  <div class="tutorial-end"><a class="text-link" href="/docs.html">Find a command or setting <span class="arrow arrow-forward" aria-hidden="true">→</span></a></div>
+</main>
 <footer class="colophon page">
   <div class="footer-top"><a class="brand" href="/" aria-label="PanCode home"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path class="mark-left" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path class="mark-top" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="mark-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path class="mark-point" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg><span class="brand-name"><span class="brand-pan">Pan</span><span class="brand-code">Code</span></span></a><p>One harness for your models and agents.</p></div>
   <nav class="footer-links" aria-label="Footer">
@@ -329,5 +334,5 @@ $ checked test · exit 0 · 19 lines ✓
     <div><p class="eyebrow">Project</p><ul><li><a href="https://github.com/PanStudio/pancode/blob/main/LICENSE">PanCode License 1.0 <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/blob/main/NOTICE">Notices <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/issues">Feedback <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="/privacy.html">Privacy</a></li></ul></div>
   </nav>
   <div class="footer-bottom"><p>PanCode by PanStudio</p><p>Copyright 2026 Anthony Kougkas</p></div>
-</footer><script src="/js/site.js?v=5062607fac" defer></script><script src="/js/docs.js?v=322a6ce8d1" defer></script>
+</footer><script src="/js/site.js?v=38907f1c0f" defer></script><script src="/js/docs.js?v=322a6ce8d1" defer></script>
 </body></html>

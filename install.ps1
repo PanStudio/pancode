@@ -6,6 +6,11 @@
 #   & ([scriptblock]::Create((irm https://pancode.dev/install.ps1))) -Version 0.9.0
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle .\pancode-0.9.0-win-x64.tar.gz
 #
+# -Bundle (or PANCODE_BUNDLE) installs that archive and makes no network call:
+# SDK components configured connections need are not restored (-IncludeClaudeSdk
+# is refused), and terminal panes are set up only
+# from a pane host already installed or a local PANCODE_PROGRAMS_MIRROR directory.
+#
 # The Windows counterpart of scripts/install.sh, with the same layout so
 # `pancode doctor`, `upgrade` and `uninstall` read both the same way:
 #   <InstallDir>\versions\<version>\node.exe
@@ -117,6 +122,7 @@ function Install-Pancode {
 
 	if ($spec -in @("latest", "beta")) { $Options.Channel = $spec }
 	if ($Options.LeavePrerelease -and $spec -ne "latest") { Fail "-LeavePrerelease only moves to the latest channel, not $spec" }
+	if ($Options.Bundle -and $Options.IncludeClaudeSdk) { Fail "-IncludeClaudeSdk installs the Claude Agent SDK from npm, and a -Bundle install makes no network call; install without it, then run 'pancode programs install claude-sdk' when online" }
 
 	$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 	$build = switch ($arch) {
@@ -163,7 +169,11 @@ function Install-Pancode {
 		}
 		Say "would unpack the bundle into $installRoot\versions\<version>"
 		Say "would run pancode upgrade --post-install (which restores any SDK components configured connections need)"
-		Say "would then install PanCode's terminal pane host: pancode panes install"
+		if ($Options.Bundle) {
+			Say "would then set up PanCode's terminal pane host without a download: pancode panes install"
+		} else {
+			Say "would then install PanCode's terminal pane host: pancode panes install"
+		}
 		if ($modifyPath) {
 			Say "would add $binDir to your user PATH if not already present (use -NoModifyPath or PANCODE_MODIFY_PATH=0 to skip)"
 		}
@@ -389,11 +399,15 @@ function Install-Pancode {
 		}
 		if (-not $Options.NoPostInstall) {
 			$savedInstallGui = $env:PANCODE_INSTALL_GUI
+			$savedBundle = $env:PANCODE_BUNDLE
 			$env:PANCODE_INSTALL_GUI = $installGui
+			# A bundle install makes no network call, so the post-install restores no SDK component from npm.
+			if ($Options.Bundle) { $env:PANCODE_BUNDLE = $bundleSource } else { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue }
 			try {
 				& $node $entry upgrade --post-install
 			} finally {
 				if ($null -eq $savedInstallGui) { Remove-Item Env:PANCODE_INSTALL_GUI -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_GUI = $savedInstallGui }
+				if ($null -eq $savedBundle) { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue } else { $env:PANCODE_BUNDLE = $savedBundle }
 			}
 			if ($LASTEXITCODE -ne 0) { Fail "PanCode is installed, but local initialization needs attention. Run pancode upgrade --post-install; the previous version remains available with: pancode upgrade --rollback" }
 		}
@@ -413,9 +427,27 @@ function Install-Pancode {
 		# PanCode hosts its terminal panes in a private copy of herdr, pinned by sha256 and fetched from
 		# herdr's releases or PANCODE_PROGRAMS_MIRROR. It is part of the install, but never fails it:
 		# PanCode runs in the plain terminal, says so once, and never downloads on first launch.
-		$panes = Invoke-Soft { try { (& $node $entry panes install --json 2>$null | Out-String) | ConvertFrom-Json } catch { $null } }
+		# A bundle install makes no network call, as in install.sh: `panes install` keeps a pinned pane
+		# host already in the data directory and reads a local mirror directory from disk, so upstream
+		# and a URL mirror are swapped for an empty local directory and a missing pin fails at once.
+		$savedPaneMirror = $env:PANCODE_PROGRAMS_MIRROR
+		$paneOffline = $false
+		if ($Options.Bundle) {
+			$paneMirror = ([string]$savedPaneMirror).Trim()
+			if (-not $paneMirror -or ($paneMirror -match "^[a-z][a-z0-9+.-]*://" -and $paneMirror -notmatch "^file:")) {
+				$env:PANCODE_PROGRAMS_MIRROR = Join-Path $work "no-network"
+				$paneOffline = $true
+			}
+		}
+		try {
+			$panes = Invoke-Soft { try { (& $node $entry panes install --json 2>$null | Out-String) | ConvertFrom-Json } catch { $null } }
+		} finally {
+			if ($null -eq $savedPaneMirror) { Remove-Item Env:PANCODE_PROGRAMS_MIRROR -ErrorAction SilentlyContinue } else { $env:PANCODE_PROGRAMS_MIRROR = $savedPaneMirror }
+		}
 		if ($panes -and $panes.ok) {
 			if ($panes.message) { Ok $panes.message } else { Ok "terminal panes ready" }
+		} elseif ($paneOffline) {
+			Warn "terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online. PanCode runs in the plain terminal until then"
 		} elseif ($panes -and $panes.message) {
 			Warn "$($panes.message). PanCode runs in the plain terminal until it is installed"
 		} else {
