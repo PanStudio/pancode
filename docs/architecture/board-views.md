@@ -83,7 +83,7 @@ The `observer.board-facts` middleware (registered in `src/entry/boot/turn-hooks.
 
 ### The core views
 
-Each core view reads the store and the fact files when it loads, turns tab, carriage return and newline in any string it shows into a space and every other control character into U+FFFD, so a multi-line query or a file name holding an escape shows on one row instead of refusing the whole view, refreshes after turns, and reads `Nothing recorded yet.` when there is nothing to show; Data and Chart add the sentence `A session records the figures and datasets its turns produce from the turn after its board first opened.` ([views.ts](../../src/domains/board-facts/views.ts)). Data and Experiment end with a note counting the fact files that did not validate.
+Each core view reads the store and the fact files when it loads, turns tab, carriage return and newline in any string it shows into a space and every other control character into U+FFFD, so a multi-line query or a file name holding an escape shows on one row instead of refusing the whole view, refreshes after turns, and reads `Nothing recorded yet.` when there is nothing to show; Data and Chart instead read `Nothing recorded yet. The figures and datasets this session's turns produce appear here.` ([views.ts](../../src/domains/board-facts/views.ts)). Data and Experiment end with a note counting the fact files that did not validate.
 
 | View | Shows | Opens |
 | --- | --- | --- |
