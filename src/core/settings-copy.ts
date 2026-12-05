@@ -415,6 +415,12 @@ export const SETTINGS_VALUE_HELP_BY_ID: Partial<Record<string, Record<string, st
 	},
 };
 
+export const WORKER_HOST_PREFERENCE = {
+	label: "Standing worker host preference",
+	description:
+		"Choose the computer workers use when no host is set for the run or session. With no preference, they run on this computer.",
+};
+
 /** A setting path's label and description; where a guided row names the path too, this pair wins. */
 export const EXTRA_HELP: Record<string, [string, string]> = {
 	"safety.resources.main.memoryMiB": [
@@ -753,10 +759,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Fleet rosters",
 		"Named teams of worker routes used by council and fleet runs. Edit the JSON object; each roster names its members.",
 	],
-	"fleet.defaultHost": [
-		"Standing worker host preference",
-		"Unpinned work stays local until chosen. Explicit and profile pins take priority; leave blank to allow a session placement question.",
-	],
+	"fleet.defaultHost": [WORKER_HOST_PREFERENCE.label, WORKER_HOST_PREFERENCE.description],
 	"fleet.hosts": [
 		"Remote worker hosts",
 		"A host is a machine PanCode can run workers on. Edit the JSON list of host details; adding one does not change the default model.",
