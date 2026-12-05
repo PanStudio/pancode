@@ -2,15 +2,20 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
 import type { FleetHostSettings } from "../../core/defaults.js";
+import {
+	describeFleetHostCheckout,
+	executeFleetHostCheckout,
+	prepareFleetHostCheckout,
+} from "./fleet-host-checkout.js";
 import { describeFleetHostInstall, executeFleetHostInstall, prepareFleetHostInstall } from "./fleet-host-install.js";
 import { fleetHost, removeFleetHost, sameMachineConflict, sameMachineHolder, testFleetHost } from "./fleet-hosts.js";
 import type { FleetPreflightRecord } from "./fleet-preflight.js";
 
-type FleetHostSetupOutcome = "ready" | "install-previewed" | "needs-attention" | "unreachable";
+type FleetHostSetupOutcome = "ready" | "previewed" | "needs-attention" | "unreachable";
 
 interface FleetHostSetupOptions {
 	projectRoot?: string;
-	/** Execute an install the probe calls for; without it setup previews the install and stops. */
+	/** Execute the install and checkout the probe calls for; without it setup previews them and stops. */
 	yes: boolean;
 	/** This setup run registered the host, so a refusal that the entry itself causes removes it again. */
 	added?: boolean;
@@ -39,9 +44,9 @@ function destination(host: FleetHostSettings): string {
 }
 
 /**
- * Probe, install when the host lacks this exact build, then record the
- * preflight that admits it. Rerunning after every rebuild is the intended use,
- * so a host that already runs this build is only re-recorded.
+ * Probe, install when the host lacks this exact build, create the project's checkout when the host has none at this
+ * path, then record the preflight that admits it. Rerunning after every rebuild is the intended use, so a host that
+ * already runs this build is only re-recorded.
  */
 export async function setupFleetHost(id: string, options: FleetHostSetupOptions): Promise<FleetHostSetupResult> {
 	const projectRoot = resolve(options.projectRoot ?? process.cwd());
@@ -76,32 +81,57 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		}
 		return { outcome: "needs-attention", record: probe, recorded: false };
 	}
-	if (!probe.checks.pancodePresent || !probe.checks.versionMatch) {
-		if (!setupManagesEntry(fleetHost(id))) {
-			write(`  ${probe.detail ?? "the worker entry does not run this build"}`);
-			write(
-				"  This host uses a custom fleet.hosts[].pancodeEntry, which setup does not replace. Point it at this build, or remove the entry so setup can manage the install.",
-			);
-			return { outcome: "needs-attention", record: probe, recorded: false };
+	const needsInstall = !probe.checks.pancodePresent || !probe.checks.versionMatch;
+	if (needsInstall && !setupManagesEntry(fleetHost(id))) {
+		write(`  ${probe.detail ?? "the worker entry does not run this build"}`);
+		write(
+			"  This host uses a custom fleet.hosts[].pancodeEntry, which setup does not replace. Point it at this build, or remove the entry so setup can manage the install.",
+		);
+		return { outcome: "needs-attention", record: probe, recorded: false };
+	}
+	const indent = (text: string) =>
+		text
+			.split("\n")
+			.map((line) => `  ${line}`)
+			.join("\n");
+	if (needsInstall || !probe.checks.pathParity) write(`  ${probe.detail ?? "the host does not run this build"}`);
+	const install = needsInstall ? await prepareFleetHostInstall(id) : null;
+	let checkout: Awaited<ReturnType<typeof prepareFleetHostCheckout>> | null = null;
+	try {
+		if (install !== null) write(indent(describeFleetHostInstall(install)));
+		// The probe found no project at this path, so the first add can bring it instead of a hand clone on every host.
+		if (!probe.checks.pathParity) {
+			checkout = await prepareFleetHostCheckout(host, projectRoot);
+			write(indent("refusal" in checkout ? checkout.refusal : describeFleetHostCheckout(checkout)));
 		}
-		write(`  ${probe.detail ?? "the host does not run this build"}`);
-		const plan = await prepareFleetHostInstall(id);
-		try {
-			write(
-				describeFleetHostInstall(plan)
-					.split("\n")
-					.map((line) => `  ${line}`)
-					.join("\n"),
-			);
-			if (!options.yes) {
-				write(`  Run 'pancode fleet hosts setup ${id} --yes' to install and record.`);
-				return { outcome: "install-previewed", record: probe, recorded: false };
-			}
-			await executeFleetHostInstall(plan);
+		const plannedCheckout = checkout !== null && !("refusal" in checkout) ? checkout : null;
+		if (install === null && plannedCheckout === null) {
+			// Nothing to change on the host; the recorded check below says what still stands in the way.
+		} else if (!options.yes) {
+			const steps = [
+				...(install !== null ? ["install"] : []),
+				...(plannedCheckout !== null ? ["create the checkout"] : []),
+			];
+			write(`  Run 'pancode fleet hosts setup ${id} --yes' to ${steps.join(" and ")}, then record.`);
+			return { outcome: "previewed", record: probe, recorded: false };
+		}
+		if (install !== null) {
+			await executeFleetHostInstall(install);
 			write("  Installed and version-verified.");
-		} finally {
-			plan.cleanup();
 		}
+		if (plannedCheckout !== null) {
+			// A refused or failed clone is this host's finding; the recorded check below still runs, and setup --all
+			// goes on to the next host.
+			try {
+				await executeFleetHostCheckout(plannedCheckout);
+				write(`  Created ${plannedCheckout.root} at commit ${plannedCheckout.head.slice(0, 8)}.`);
+			} catch (error) {
+				write(`  ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+	} finally {
+		install?.cleanup();
+		if (checkout !== null && !("refusal" in checkout)) checkout.cleanup();
 	}
 	const record = await testFleetHost(id, projectRoot, { record: true, ...ssh });
 	return { outcome: record.ok ? "ready" : "needs-attention", record, recorded: true };

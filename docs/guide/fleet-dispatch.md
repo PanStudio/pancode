@@ -280,22 +280,33 @@ inference connection: a local worker using a remote model still records `host: l
 The implicit `local` host always exists and is never declared in `fleet.hosts`.
 
 Start from the project root with noninteractive SSH access. One command adds
-the host, installs this exact client build when the host lacks it, and records
-the preflight that admits it:
+the host, installs this exact client build when the host lacks it, creates the
+project's checkout when the host has none at this path, and records the
+preflight that admits it:
 
 ```sh
-pancode fleet hosts setup host-a --host host-a      # add, probe, preview any install
-pancode fleet hosts setup host-a --yes              # install if needed, then record
+pancode fleet hosts setup host-a --host host-a      # add, probe, preview any install or checkout
+pancode fleet hosts setup host-a --yes              # install and create the checkout if needed, then record
 pancode fleet hosts setup --all --yes               # every registered host, after a rebuild
 ```
 
 Setup accepts the `add` flags below when it adds a host. Without `--yes` it
-stops at the installation preview, so it writes nothing on the host. A host
+stops at the preview, so it writes nothing on the host. A host
 that already runs this build is only probed and re-recorded. An unreachable host
 gets guidance: setup needs key-based SSH and a host key already in
 `known_hosts`. Setup installs only when the worker entry is the default
 `pancode worker` or an install setup made; a custom entry is reported and
-left alone. To register a host without probing it:
+left alone.
+
+When the host has nothing at the project's absolute path and the project is a
+Git checkout on a branch, setup previews a clone of that branch at the local
+HEAD. With `--yes` it streams a Git bundle over the same SSH channel, so the
+host needs no access to the project's remote, clones it at the same path and
+sets the clone's `origin` to the local `origin` URL. Uncommitted local changes
+are not sent. Setup never overwrites or deletes: a path that already exists on
+the host is left untouched, and the recorded check says what it holds.
+
+To register a host without probing it:
 
 ```sh
 pancode fleet hosts add host-a --host host-a --max-workers 1
@@ -441,7 +452,8 @@ verification distinguishes:
 - **Unverified:** admission refuses the project with a reason. Matching directory
   names alone establish no shared data or repository identity.
 
-There is no automatic initial clone, path mapping or dataset staging. A shared
+`fleet hosts setup` creates a missing checkout ([Host setup](#host-setup)).
+There is no path mapping or dataset staging. A shared
 mount with different paths is unsupported. After applying a returned change
 locally, deliberately update the host's original checkout to the next clean
 baseline before dispatching against it again.

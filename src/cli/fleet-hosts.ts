@@ -218,7 +218,7 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 					write: (line) => process.stdout.write(`${line}\n`),
 				});
 				if (result.recorded) writeRecord(result.record, true);
-				if (result.outcome !== "ready" && result.outcome !== "install-previewed") exit = 1;
+				if (result.outcome !== "ready" && result.outcome !== "previewed") exit = 1;
 			}
 			return exit;
 		}
