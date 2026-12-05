@@ -24,6 +24,7 @@ import type { ChatPanel } from "./chat-panel.js";
 import { createChatPanel } from "./chat-panel.js";
 import type { CoalescingChatRenderer } from "./chat-renderer.js";
 import { createCoalescingChatRenderer } from "./chat-renderer.js";
+import type { TurnTimingRecord } from "./command-output.js";
 import { createCommandOutputRunIo } from "./command-output.js";
 import { createContextActivityStore } from "./context-activity.js";
 import type { DispatchBoardView } from "./dispatch-board.js";
@@ -130,7 +131,7 @@ export interface InteractivePresentationDeps {
 	mcpSubmit?: McpSubmitReader;
 	agents?: Pick<AgentsContract, "listSpecs">;
 	session?: Pick<SessionContract, "current">;
-	recordTurnTiming?: (fields: { turnId: string; elapsedMs: number; humanWaitMs?: number }) => void;
+	recordTurnTiming?: (fields: TurnTimingRecord) => void;
 	jobs?: Pick<JobOperations, "list" | "subscribe">;
 	getSessionId?: () => string | null;
 	getTaskBoard?: () => TaskBoardSnapshot | null;

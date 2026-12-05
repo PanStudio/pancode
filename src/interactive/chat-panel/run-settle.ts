@@ -20,6 +20,7 @@ import {
 	endedWithFailedChange,
 } from "../../session-control/chat-loop/messages.js";
 import type { RetryStatusPayload } from "../../session-control/chat-loop.js";
+import type { SealedCompletion } from "../../tools/finish.js";
 import { closingCompletion } from "../../tools/finish.js";
 import type { ReplayedRunFacts } from "../chat-panel.js";
 import {
@@ -30,6 +31,7 @@ import {
 	turnRetryRow,
 } from "../chat-transcript-model.js";
 import { turnEndedWithWorkers } from "../chat-turn-receipt.js";
+import type { LoweredCompletion } from "../command-output.js";
 import { isGenerationGuardAbort } from "../status/index.js";
 import type { ChatPanelScope } from "./scope.js";
 
@@ -43,6 +45,15 @@ function abortOutcome(reason: string | undefined): string | undefined {
 	return reason !== undefined && Object.hasOwn(ABORT_OUTCOME, reason)
 		? ABORT_OUTCOME[reason as AutonomyBoundaryAbortReason]
 		: undefined;
+}
+
+/**
+ * The state the host's seal lowered a declared `done` to, or null when the seal kept the claim. Only a `done` claim is
+ * lowered, so a seal over any other claim lowers nothing.
+ */
+function loweredCompletion(sealed: SealedCompletion | null | undefined): LoweredCompletion | null {
+	if (sealed?.declared !== true || sealed.claimed !== "done") return null;
+	return sealed.assessed === "partly_done" || sealed.assessed === "not_done" ? sealed.assessed : null;
 }
 
 export function createChatRunSettle(scope: ChatPanelScope) {
@@ -186,15 +197,22 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 						? [...workerEntries.values()].flatMap((entry) => (entry.state.pending ? [entry.state.runId] : []))
 						: (replayed.workerRunIdsRunning ?? []);
 				const humanWaitMs = replayed === undefined ? (options.getHumanWaitMs?.() ?? 0) : (replayed.humanWaitMs ?? 0);
+				// A done the host's seal lowered reads as what it assessed, as the footer says it (FX-38). The seal is live only:
+				// a live settle takes it and journals what it lowered beside the timing, and a replay reads that journal, never
+				// the seal, so a resumed receipt states the end state the live one did.
+				const lowered =
+					replayed === undefined ? loweredCompletion(options.getTurnCompletion?.()) : (replayed.assessed ?? null);
 				if (replayed === undefined && elapsedMs !== undefined && turnId !== undefined) {
-					options.recordTurnTiming?.({ turnId, elapsedMs, ...(humanWaitMs > 0 ? { humanWaitMs } : {}) });
+					options.recordTurnTiming?.({
+						turnId,
+						elapsedMs,
+						...(humanWaitMs > 0 ? { humanWaitMs } : {}),
+						...(lowered === null ? {} : { assessed: lowered }),
+					});
 				}
 				const closing = closingCompletion(messages.at(-1), messages.at(-2))?.state;
-				// A done the host's seal lowered reads as what it assessed, as the footer says it (FX-38). The seal is live
-				// only, so a replayed receipt keeps the claim.
-				const sealed = replayed === undefined ? options.getTurnCompletion?.() : null;
-				const lowered = sealed?.declared === true && sealed.claimed === "done" ? sealed.assessed : null;
-				const declared = lowered === "partly_done" || lowered === "not_done" ? lowered : closing;
+				// What the host lowered stands over the claim, live and on replay.
+				const declared = lowered ?? closing;
 				target.turnUsage = {
 					...(turnId === undefined ? {} : { turnId }),
 					...(callIds.length > 0 ? { callIds } : {}),

@@ -887,6 +887,7 @@ function replayEntries(
 			replayed.workerRunIdsRunning = workerRunIdsRunningAt(endedAt);
 		}
 		if (timing?.humanWaitMs !== undefined) replayed.humanWaitMs = timing.humanWaitMs;
+		if (timing?.assessed !== undefined) replayed.assessed = timing.assessed;
 		const messages = runAssistantMessages;
 		const turnId = runTurnId;
 		pendingSettle = () => {
