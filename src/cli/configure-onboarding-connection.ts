@@ -506,11 +506,10 @@ export async function runClaudeSdkStep(
 		options.inspectComponent ?? inspectRuntimeComponent,
 	);
 	if (installState === "quit" || installState === "back") return installState;
-	const print = (text: string) => wizard.output.write(`${text}\n`);
 	const ready = await prepare({
 		...(installState === "confirmed" ? { confirm: async () => true } : {}),
 		ensureSdk: options.ensureSdk ?? ensureClaudeAgentSdk,
-		print,
+		print: (text) => wizard.presenter.note(text),
 	});
 	if (ready.ok) return "next";
 	wizard.presenter.fail(ready.message);
@@ -572,7 +571,7 @@ export async function runCopilotStep(
 			],
 			yes ? 0 : 1,
 		)) === true;
-	const print = (text: string) => wizard.output.write(`${text}\n`);
+	const print = (text: string) => wizard.presenter.note(text);
 	let retryMessage: string | null = null;
 	const hostedSignIn = async (): Promise<boolean> => {
 		const command = findExecutableOnPath("copilot")
