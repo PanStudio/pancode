@@ -158,7 +158,7 @@ export async function executeFleetHostInstall(plan: FleetHostInstallPlan): Promi
 }
 
 /**
- * Each rebuild of a `-dev` client installs a new directory, so setup after
+ * Each rebuild of a source checkout installs a new directory, so setup after
  * every rebuild would grow the host's disk without bound. Another client or a
  * still-running worker may use a recent install, so the newest three and
  * anything changed within a week stay.

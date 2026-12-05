@@ -34,7 +34,7 @@ A host is a machine PanCode can run workers on.
   test <id> [--record] [--json]         probe without remote writes; --record updates local eligibility
 
 A registered host needs a passing recorded check before dispatch.
-Exact PanCode builds and project paths must match; a -dev version must match its build too. Independent checkouts must share clean Git history and commit; independent-checkout mutations require worktree: true and return commits through SSH into guarded application. Labels are operator declarations.
+Exact PanCode builds and project paths must match: the same version and the same build. Independent checkouts must share clean Git history and commit; independent-checkout mutations require worktree: true and return commits through SSH into guarded application. Labels are operator declarations.
 `;
 
 function parse(
