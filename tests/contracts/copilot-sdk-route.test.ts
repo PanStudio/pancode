@@ -2610,15 +2610,47 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 	sweepPersistedConversations();
 	deepStrictEqual(readCopilotConversationRecord(parentKey, false), aged);
 	ok(existsSync(parentEventsPath));
-	const fallbackDone = await leafStep(
+	const failTempPath = join(
+		resolvePancodeDirs().cache,
+		"copilot-sdk",
+		"conversations",
+		`${createHash("sha256").update(failKey).digest("hex").slice(0, 32)}.json.${process.pid}.tmp`,
+	);
+	let fallbackDone: AssistantMessage;
+	mkdirSync(failTempPath, { recursive: true });
+	try {
+		fallbackDone = await leafStep(
+			{
+				systemPrompt: sys,
+				tools: [readTool],
+				messages: [...prefix, user("fallback next"), fallbackReply, toolResult("call_1", "fallback ok")],
+			},
+			failKey,
+		);
+		strictEqual(fallbackDone.stopReason, "stop");
+		strictEqual(readCopilotConversationRecord(failKey, false), null);
+		sweepPersistedConversations();
+		deepStrictEqual(readCopilotConversationRecord(parentKey, false), aged);
+		ok(existsSync(parentEventsPath));
+	} finally {
+		rmSync(failTempPath, { recursive: true, force: true });
+	}
+	const fallbackPersisted = await leafStep(
 		{
 			systemPrompt: sys,
 			tools: [readTool],
-			messages: [...prefix, user("fallback next"), fallbackReply, toolResult("call_1", "fallback ok")],
+			messages: [
+				...prefix,
+				user("fallback next"),
+				fallbackReply,
+				toolResult("call_1", "fallback ok"),
+				fallbackDone,
+				user("persist now"),
+			],
 		},
 		failKey,
 	);
-	strictEqual(fallbackDone.stopReason, "stop");
+	strictEqual(fallbackPersisted.stopReason, "stop");
 	ok(readCopilotConversationRecord(failKey, false) !== null);
 	sweepPersistedConversations();
 	strictEqual(readCopilotConversationRecord(parentKey, false), null);

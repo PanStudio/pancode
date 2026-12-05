@@ -161,51 +161,51 @@ export function sweepPersistedConversations(now?: number): void {
  * be written leaves the next process to seed afresh, as before.
  */
 export function persist(conversation: Conversation): boolean {
+	const key = conversation.key;
+	if (!copilotConversationResumeAllowed() || key === "default" || conversation.disposed) return false;
+	const holder = persistedByKey.get(key);
+	if (holder && holder !== conversation && !holder.disposed && holder.synced.length > conversation.synced.length)
+		return false;
 	try {
-		const key = conversation.key;
-		if (!copilotConversationResumeAllowed() || key === "default" || conversation.disposed) return false;
-		const holder = persistedByKey.get(key);
-		if (holder && holder !== conversation && !holder.disposed && holder.synced.length > conversation.synced.length)
-			return false;
-		try {
-			const wrote = writeCopilotConversationRecord({
-				version: 1,
-				key,
-				sessionId: conversation.session.sessionId,
-				systemHash: conversation.systemHash,
-				toolsHash: conversation.toolsHash,
-				model: conversation.model,
-				provider: conversation.provider,
-				baseUrlHash: conversation.baseUrlHash,
-				...(conversation.reasoningEffort !== undefined ? { reasoningEffort: conversation.reasoningEffort } : {}),
-				contextTier: conversation.contextTier,
-				accountScope: conversation.accountScope,
-				...(conversation.systemBlocksHash !== undefined ? { systemBlocksHash: conversation.systemBlocksHash } : {}),
-				...(conversation.sdkMetaDigest !== undefined ? { sdkMetaDigest: conversation.sdkMetaDigest } : {}),
-				synced: conversation.synced,
-				policies: [...conversation.policiesSent],
-				updatedAt: Date.now(),
-			});
-			if (!wrote) return false;
-		} catch {
-			return false;
-		}
-		if (holder && holder !== conversation) {
-			holder.persisted = false;
-			// A closed holder kept its records only for the record that no longer names it.
-			if (holder.disposed) removeCopilotSessionRecordsSafely(holder.session.sessionId);
-		}
-		persistedByKey.set(key, conversation);
-		conversation.persisted = true;
+		const wrote = writeCopilotConversationRecord({
+			version: 1,
+			key,
+			sessionId: conversation.session.sessionId,
+			systemHash: conversation.systemHash,
+			toolsHash: conversation.toolsHash,
+			model: conversation.model,
+			provider: conversation.provider,
+			baseUrlHash: conversation.baseUrlHash,
+			...(conversation.reasoningEffort !== undefined ? { reasoningEffort: conversation.reasoningEffort } : {}),
+			contextTier: conversation.contextTier,
+			accountScope: conversation.accountScope,
+			...(conversation.systemBlocksHash !== undefined ? { systemBlocksHash: conversation.systemBlocksHash } : {}),
+			...(conversation.sdkMetaDigest !== undefined ? { sdkMetaDigest: conversation.sdkMetaDigest } : {}),
+			synced: conversation.synced,
+			policies: [...conversation.policiesSent],
+			updatedAt: Date.now(),
+		});
+		if (!wrote) return false;
+	} catch {
+		return false;
+	}
+	if (holder && holder !== conversation) {
+		holder.persisted = false;
+		// A closed holder kept its records only for the record that no longer names it.
+		if (holder.disposed) removeCopilotSessionRecordsSafely(holder.session.sessionId);
+	}
+	persistedByKey.set(key, conversation);
+	conversation.persisted = true;
+	try {
 		if (!sweptRecords) {
 			sweptRecords = true;
 			sweepPersistedConversations();
 		}
-		return true;
 	} finally {
 		conversation.releaseSourcePin?.();
 		conversation.releaseSourcePin = undefined;
 	}
+	return true;
 }
 
 /** Before anything is sent the record goes: a process that dies mid-turn leaves no record of a stale transcript. */
