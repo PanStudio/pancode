@@ -872,6 +872,7 @@ function buildChangesForRoutes(
 	routes: Readonly<Partial<Record<PanCodeRoleId, RoleRoute>>>,
 	current: RoleMapSettingsSnapshot,
 ): { changes: SettingsLeafChange[]; patch: RoleMapSettingsDiff["patch"] } {
+	if (Object.keys(routes).length === 0) return { changes: [], patch: {} };
 	const existing = current.presets[presetName];
 	const preset: PresetBody = isRecord(existing) ? structuredClone(existing as PresetBody) : {};
 	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {

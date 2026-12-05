@@ -235,7 +235,7 @@ async function assertInstalledReasoningReplay(bin: string, cwd: string, home: st
 		settings.chat.connection = "replay";
 		settings.chat.model = modelId;
 		settings.chat.maxOutputTokens = 16384;
-		settings.fleet.profiles = { replay: { connection: "replay", model: modelId, thinkingLevel: "xhigh" } };
+		settings.presets = { use: "replay", replay: { workers: `replay/${modelId}:xhigh` } };
 		settings.context.memory.enabled = false;
 		mkdirSync(join(home, "config/agents"), { recursive: true });
 		writeFileSync(join(home, "config/settings.yaml"), JSON.stringify(settings));
@@ -265,8 +265,8 @@ Compute the requested coefficient and report the value in one line.
 				"run",
 				"--agent",
 				"replay-fixture",
-				"--agent-profile",
-				"replay",
+				"--slot",
+				"workers",
 				"--output-format",
 				"stream-json",
 				"Compute the coefficient.",

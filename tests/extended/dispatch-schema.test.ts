@@ -410,16 +410,8 @@ describe("dispatch schema composition", () => {
 			},
 		};
 		assert.equal(dispatchSchemaCompositionFor(fleetWith(roster)).council, true);
-		const twoRoutes = fleetWith({
-			default: { connection: "mini", model: "ornith", thinkingLevel: "off" },
-			profiles: { code: { connection: "mini", model: "qwen", thinkingLevel: "off" } },
-		});
+		const twoRoutes = fleetWith({ default: { connection: "mini", model: "ornith", thinkingLevel: "off" } });
 		assert.equal(dispatchSchemaCompositionFor(twoRoutes).compete, true);
-		const sameRouteTwice = fleetWith({
-			default: { connection: "mini", model: "ornith", thinkingLevel: "off" },
-			profiles: { code: { connection: "mini", model: "ornith", thinkingLevel: "off" } },
-		});
-		assert.equal(dispatchSchemaCompositionFor(sameRouteTwice).compete, true);
 		const adaptive = fleetWith({ adaptiveRouting: { roles: ["checker"], postures: ["balanced"], agentRoles: [] } });
 		assert.equal(dispatchSchemaCompositionFor(adaptive).adaptiveRouting, true);
 	});

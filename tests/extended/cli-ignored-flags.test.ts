@@ -288,16 +288,8 @@ describe("run task bounds", () => {
 		equal(parseRunCliArgs(["--turn-mode", "guess"]).diagnostics[0]?.type, "error");
 	});
 
-	it("accepts the agent, agent profile and agent runtime flags", () => {
-		const parsed = parseRunCliArgs([
-			"--agent",
-			"scout",
-			"--agent-profile",
-			"code",
-			"--agent-runtime",
-			"llamacpp",
-			"task",
-		]);
+	it("accepts the agent, slot and agent runtime flags", () => {
+		const parsed = parseRunCliArgs(["--agent", "scout", "--slot", "critical", "--agent-runtime", "llamacpp", "task"]);
 		deepStrictEqual(parsed.diagnostics, []);
 	});
 });

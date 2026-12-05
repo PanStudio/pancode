@@ -60,7 +60,7 @@ it("does not confuse a sidecar failure with permission to send images to the mai
 	await rejects(analyzeVision(binding, [image], "Describe", { fetchImpl }), /HTTP 503/u);
 });
 
-it("binds fleet.profiles.vision to a separate llama.cpp target and fails closed when its vision flag is absent", async () => {
+it("binds the preset vision slot to a separate llama.cpp target and fails closed when its vision flag is absent", async () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	const connection = {
 		id: "mini-vision",
@@ -70,7 +70,7 @@ it("binds fleet.profiles.vision to a separate llama.cpp target and fails closed 
 		capabilities: { chat: true, vision: true, contextWindow: 8192, maxTokens: 1024 },
 	};
 	settings.connections.push(connection);
-	settings.fleet.profiles.vision = { connection: connection.id, model: connection.defaultModel, thinkingLevel: "off" };
+	settings.presets = { use: "p", p: { vision: `${connection.id}/${connection.defaultModel}` } };
 	const providers = {
 		getConnection: (id: string) => (id === connection.id ? connection : null),
 		getRuntime: (id: string) => (id === "llamacpp" ? llamacpp : null),
@@ -112,7 +112,7 @@ it("probes an unprobed vision target once before resolving it, so a fresh headle
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	const connection = { id: "mini-vision", runtime: "llamacpp", url: "http://127.0.0.1:8081", defaultModel: "minicpm" };
 	settings.connections.push(connection);
-	settings.fleet.profiles.vision = { connection: connection.id, model: connection.defaultModel, thinkingLevel: "off" };
+	settings.presets = { use: "p", p: { vision: `${connection.id}/${connection.defaultModel}` } };
 	const status = {
 		connection,
 		runtime: llamacpp,

@@ -71,7 +71,6 @@ function oneRouteSettings() {
 	settings.fleet.retry.maxRetries = 0;
 	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
 	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
-	settings.fleet.profiles = {};
 	return settings;
 }
 function inSession<T>(sessionId: string, run: () => T) {

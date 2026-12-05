@@ -1129,40 +1129,6 @@ const modelRoute = (url: string, id: string, ...args: string[]) => [
 ];
 
 describe("contracts/configure-sections", () => {
-	it("creates and binds an agent profile in the same noninteractive write", async () => {
-		const testEnv = isolatedEnv();
-		const server = await modelServer();
-		try {
-			const res = await captureConfigure(
-				modelRoute(
-					server.url,
-					"external-research",
-					"--agent-profile",
-					"world-knowledge-external",
-					"--bind-agent",
-					"world-knowledge",
-				),
-				testEnv.env,
-			);
-			strictEqual(res.code, 0, res.stderr);
-			const settings = readFileSync(testEnv.settingsFile, "utf8");
-			match(settings, /world-knowledge-external:/u);
-			match(settings, /world-knowledge: world-knowledge-external/u);
-			match(settings, /connection: external-research/u);
-			match(settings, /model: alpha-1/u);
-
-			const refused = await captureConfigure(
-				modelRoute(server.url, "unbound", "--bind-agent", "world-knowledge"),
-				testEnv.env,
-			);
-			strictEqual(refused.code, 2);
-			match(refused.stderr, /--bind-agent requires --agent-profile/u);
-		} finally {
-			await server.close();
-			testEnv.cleanup();
-		}
-	});
-
 	it("replacing a connection's stored key overwrites the entry it owns and never a runtime-wide one", async () => {
 		const testEnv = isolatedEnv();
 		const server = await modelServer();

@@ -366,7 +366,6 @@ exit 1
 		settings.fleet.retry.maxRetries = 0;
 		settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
 		settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
-		settings.fleet.profiles = {};
 		const askedQuestions: AskUserQuestion[] = [];
 		const context = dispatchStubContext({ settings });
 		const bundle = makeDispatchBundle(context, {

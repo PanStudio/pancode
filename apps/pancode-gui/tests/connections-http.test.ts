@@ -31,10 +31,7 @@ test("connections HTTP: real CLI use/remove, typed follow-up reads, redaction an
 		const configFile = join(h.home.path, "config/settings.yaml");
 		const config = JSON.parse(await readFile(configFile, "utf8"));
 		config.chat = { connection: null, model: null };
-		config.fleet = {
-			profiles: { local: { connection: "fixture-target", model: null, thinkingLevel: "high" } },
-			agentProfiles: { coder: "local" },
-		};
+		config.presets = { use: "local", local: { workers: "fixture-target:high" } };
 		await writeFile(configFile, JSON.stringify(config));
 		const cwd = join(h.home.path, "isolated-workspace");
 		await mkdir(cwd);
@@ -55,12 +52,15 @@ test("connections HTTP: real CLI use/remove, typed follow-up reads, redaction an
 		assert.equal(listed.connections[0]?.contextWindow, null);
 		assert.doesNotMatch(JSON.stringify(listed), /fixture-header-secret|must-be-stripped|apiKey/);
 		const routing = await json(await h.request(`${path}/routing`), Routing);
-		const cliProfiles = await h.cli.run({ kind: "routing.profiles" }, cwd);
-		assert.deepEqual(routing.profiles, (cliProfiles as { profiles: unknown }).profiles);
-		assert.equal(routing.default, null);
-		assert.deepEqual(routing.bindings, [
-			{ agentId: "coder", profile: "local", connection: "fixture-target", model: null, resolved: true },
+		assert.equal(routing.preset, "local");
+		assert.deepEqual(routing.slots, [
+			{ slot: "workers", connection: "fixture-target", runtime: "openai-compat", model: null, thinkingLevel: "high" },
 		]);
+		assert.equal(routing.default, null);
+		assert.deepEqual(
+			routing.bindings.find((row) => row.agentId === "coder"),
+			{ agentId: "coder", slot: "workers", connection: "fixture-target", model: null, resolved: true },
+		);
 		const cliModels = await h.cli.run({ kind: "routing.models" }, cwd);
 		assert.ok(Array.isArray(cliModels));
 		assert.equal(routing.models.length, cliModels.length);

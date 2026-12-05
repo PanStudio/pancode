@@ -421,7 +421,7 @@ describe("retry target selection", () => {
 		}
 	});
 
-	it("preserves agent-bound profile connection, model, and thinkingLevel on obligation retry instead of downgrading (item 345)", async () => {
+	it("preserves the agent's preset slot connection, model, and thinkingLevel on obligation retry instead of downgrading (item 345)", async () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.safety.sandbox = "off";
 		settings.connections = [
@@ -438,11 +438,10 @@ describe("retry target selection", () => {
 			},
 		];
 		settings.fleet.default = { connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "low" };
-		settings.fleet.profiles = {
-			opus: { connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "xhigh" },
-			haiku: { connection: "copilot-haiku", model: "claude-haiku-5.5", thinkingLevel: "low" },
+		settings.presets = {
+			use: "p",
+			p: { workers: "copilot-std/claude-opus-5.5:xhigh", critical: "copilot-haiku/claude-haiku-5.5:low" },
 		};
-		settings.fleet.agentProfiles = { reviewer: "opus" };
 		settings.fleet.retry.maxRetries = 1;
 
 		const context = dispatchStubContext({ settings });
@@ -512,7 +511,7 @@ describe("retry target selection", () => {
 		}
 	});
 
-	it("preserves explicit req.workerProfile binding on obligation retry without switching to another connection (item 345)", async () => {
+	it("preserves an explicit req.slot binding on obligation retry without switching to another connection (item 345)", async () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.safety.sandbox = "off";
 		settings.connections = [
@@ -529,11 +528,10 @@ describe("retry target selection", () => {
 			},
 		];
 		settings.fleet.default = { connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "low" };
-		settings.fleet.profiles = {
-			opus: { connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "xhigh" },
-			haiku: { connection: "copilot-haiku", model: "claude-haiku-5.5", thinkingLevel: "low" },
+		settings.presets = {
+			use: "p",
+			p: { critical: "copilot-std/claude-opus-5.5:xhigh", architect: "copilot-haiku/claude-haiku-5.5:low" },
 		};
-		settings.fleet.agentProfiles = {};
 		settings.fleet.retry.maxRetries = 1;
 
 		const context = dispatchStubContext({ settings });
@@ -581,7 +579,7 @@ describe("retry target selection", () => {
 			ok(scope.ok);
 			const first = await bundle.contract.dispatch({
 				...REQUEST,
-				workerProfile: "opus",
+				slot: "critical",
 				failover: "none",
 				routeFree: true,
 				cwd: scratch.dir,
@@ -611,9 +609,7 @@ describe("retry target selection", () => {
 				...(includeBackup ? [{ id: "backup", runtime: "openai", defaultModel: "gpt-4o" }] : []),
 			];
 			settings.fleet.default = { connection: "default", model: "gpt-4o", thinkingLevel: "off" };
-			settings.fleet.profiles = {
-				haiku: { connection: "profile-haiku", model: "claude-haiku-5.5", thinkingLevel: "low" },
-			};
+			settings.presets = { use: "p", p: { critical: "profile-haiku/claude-haiku-5.5:low" } };
 			settings.context.memory.connection = "mem-haiku";
 			settings.safety.judge.connection = "judge-haiku";
 			settings.fleet.retry.maxRetries = 1;
@@ -709,11 +705,10 @@ describe("retry target selection", () => {
 			{ id: "mem-haiku", runtime: "openai", defaultModel: "claude-haiku-5.5" },
 			{ id: "profile-haiku", runtime: "openai", defaultModel: "claude-haiku-5.5" },
 		];
-		downSettings.fleet.profiles = {
-			opus: { connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "xhigh" },
-			haiku: { connection: "profile-haiku", model: "claude-haiku-5.5", thinkingLevel: "low" },
+		downSettings.presets = {
+			use: "p",
+			p: { workers: "copilot-std/claude-opus-5.5:xhigh", critical: "profile-haiku/claude-haiku-5.5:low" },
 		};
-		downSettings.fleet.agentProfiles = { reviewer: "opus" };
 		downSettings.context.memory.connection = "mem-haiku";
 		const downContext = dispatchStubContext({ settings: downSettings });
 		const providers = downContext.getContract("providers");

@@ -129,16 +129,6 @@ describe("fleet host management", () => {
 		}
 	});
 
-	it("refuses removing hosts referenced by profile pins", () => {
-		addFleetHost({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
-		updateSettings((settings) => {
-			settings.connections.push({ id: "test-target", runtime: "openai-compat", url: "http://localhost:8080" });
-			settings.fleet.profiles.pinned = { host: "builder", connection: "test-target", model: null, thinkingLevel: "off" };
-		});
-		throws(() => removeFleetHost("builder"), /pinned by profiles/);
-		strictEqual(readSettings().fleet.hosts.length, 1);
-	});
-
 	it("observes without admitting and records failures that revoke eligibility", async () => {
 		addFleetHost({ id: "builder", host: "builder.invalid", maxWorkers: 1 });
 		const ssh = join(scratch, "ssh");
@@ -233,7 +223,8 @@ describe("fleet host management", () => {
 				url: "http://127.0.0.1:9/v1",
 				auth: { apiKeyEnvVar: "PANCODE_FLEET_NAMED_TEST_KEY" },
 			});
-			settings.fleet.profiles.pinned = { host: "builder", connection: "named", model: null, thinkingLevel: "off" };
+			settings.fleet.default = { connection: "named", model: null, thinkingLevel: "off" };
+			settings.fleet.defaultHost = "builder";
 		});
 		openAuthStorage().setApiKey("openai", "stored-runtime-key");
 		const observed = join(scratch, "connections.json");

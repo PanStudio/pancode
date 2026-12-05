@@ -92,7 +92,7 @@ test("the catalog projects all eighteen allowlisted commands", async () => {
 test("the projection carries the real flag and positional grammar", async () => {
 	const run = descriptor("run");
 	const flags = new Map((run.args.flags ?? []).map((flag) => [flag.name, flag]));
-	assert.deepEqual(flags.get("--agent-profile"), { name: "--agent-profile", takesValue: true, valueName: "profile" });
+	assert.deepEqual(flags.get("--slot")?.valueName, "slot");
 	assert.equal(flags.get("--require")?.repeatable, true);
 	assert.equal(flags.get("--share")?.takesValue, undefined);
 	assert.ok((flags.get("--thinking")?.values ?? []).includes("high"), "--thinking must carry its closed value set");

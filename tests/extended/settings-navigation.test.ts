@@ -17,8 +17,7 @@ import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 function fixture() {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.connections = [{ id: "local", runtime: "openai-compat", defaultModel: "coder" }];
-	settings.fleet.profiles.reviewer = { connection: "local", model: "coder", thinkingLevel: "low" };
-	settings.fleet.agentProfiles.reviewer = "reviewer";
+	settings.presets = { use: "p", p: { workers: "local/coder:low" } };
 	return buildSettingItems(settings);
 }
 

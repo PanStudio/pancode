@@ -75,7 +75,7 @@ test("configure_pancode previews an exact change, applies it once and logs the s
 	match(preview.kind === "ok" ? preview.output : "", /chat\.thinkingLevel: low → high/);
 	match(
 		preview.kind === "ok" ? preview.output : "",
-		/\n\nGuidance:\n[\s\S]*profile map first, then the binding map[\s\S]*effect\ntiming/,
+		/\n\nGuidance:\n[\s\S]*its path is the whole `presets` map[\s\S]*effect\ntiming/,
 	);
 	strictEqual(readSettings().chat.thinkingLevel, "low");
 	const proposalId = proposalOf(preview);
@@ -158,30 +158,31 @@ test("configure_pancode Apply cards show sanitized changed leaves without unchan
 	await isolatePancodeEnvForTest(t, "pancode-configure-card-");
 	updateSettings((settings) => {
 		settings.connections = [{ id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-sol" }];
-		settings.fleet.profiles = Object.fromEntries(
-			["old", "keep", "fast-sol"].map((name) => [
-				name,
-				{ connection: settings.connections[0]?.id ?? "openai-codex", model: "gpt-6-sol", thinkingLevel: "low" },
-			]),
-		);
-		settings.fleet.agentProfiles = { coder: "old", verifier: "keep" };
+		settings.presets = {
+			use: "p",
+			p: { workers: "openai-codex/gpt-6-sol:low", agents: { coder: "critical", verifier: "workers" } },
+		};
 		return settings;
 	});
 	const tool = createConfigurePancodeTool(attended);
-	const previewBindings = (bindings: Record<string, string>) =>
-		tool.run({ action: "preview", path: "fleet.agentProfiles", value: JSON.stringify(bindings) });
-	const proposalId = proposalOf(await previewBindings({ coder: "fast-sol", verifier: "keep" }));
+	const previewBindings = (agents: Record<string, string>) =>
+		tool.run({
+			action: "preview",
+			path: "presets",
+			value: JSON.stringify({ use: "p", p: { workers: "openai-codex/gpt-6-sol:low", agents } }),
+		});
+	const proposalId = proposalOf(await previewBindings({ coder: "harness", verifier: "workers" }));
 	// Fleet routing is approved on the registry's confirmation rail, so the card is its detail.
 	const card = tool.confirmationFor?.({ action: "apply", proposalId })?.detail ?? "";
 	strictEqual((await tool.run({ action: "apply", proposalId })).kind, "ok");
-	match(card, /fleet.agentProfiles.coder: old → fast-sol/);
+	match(card, /presets.p.agents.coder: critical → harness/);
 	ok(!card.includes("verifier"));
 	ok(!card.includes("{"));
-	const escaped = await previewBindings({ "coder\u001b[31m\nspoof": "fast-sol" });
+	const escaped = await previewBindings({ "coder\u001b[31m\nspoof": "harness" });
 	ok(escaped.kind === "ok", JSON.stringify(escaped));
 	ok(!escaped.output.includes("\u001b"));
 	ok(!escaped.output.includes("\nspoof"));
-	const large = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`agent${i}${"x".repeat(160)}`, "fast-sol"]));
+	const large = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`agent${i}${"x".repeat(160)}`, "harness"]));
 	const bounded = await previewBindings(large);
 	ok(bounded.kind === "ok", JSON.stringify(bounded));
 	match(bounded.output, /more changed values/);
@@ -192,14 +193,14 @@ test("configure_pancode fleet routing apply parks for the operator while its pre
 	const env = await isolatePancodeEnvForTest(t, "pancode-configure-routing-yolo-");
 	updateSettings((settings) => {
 		settings.connections = [{ id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-sol" }];
-		settings.fleet.profiles = { fast: { connection: "openai-codex", model: "gpt-6-sol", thinkingLevel: "low" } };
+		settings.presets = { use: "p", p: { workers: "openai-codex/gpt-6-sol:low" } };
 		return settings;
 	});
 	const h = createApprovalHarness(env.dir);
 	const preview = await h.invoke({
 		action: "preview",
-		path: "fleet.agentProfiles",
-		value: JSON.stringify({ coder: "fast" }),
+		path: "presets",
+		value: JSON.stringify({ use: "p", p: { workers: "openai-codex/gpt-6-sol:low", agents: { coder: "critical" } } }),
 	});
 	strictEqual(h.asks(), 0, "previews stay free");
 	const proposalId = proposalOf(preview);
@@ -207,14 +208,14 @@ test("configure_pancode fleet routing apply parks for the operator while its pre
 	const { verdict: settled } = await h.approve(h.invoke({ action: "apply", proposalId }), ({ detail, card, terms }) => {
 		strictEqual(h.asks(), 1);
 		match(detail, /settings\.yaml/);
-		match(detail, /fleet\.agentProfiles\.coder: fast/);
+		match(detail, /presets\.p\.agents\.coder: critical/);
 		match(card, /Settings change/);
-		match(card, /fleet\.agentProfiles\.coder: fast/);
+		match(card, /presets\.p\.agents\.coder: critical/);
 		match(terms(), /saves this change to your settings/);
-		strictEqual(readSettings().fleet.agentProfiles?.coder, undefined);
+		strictEqual((readSettings().presets.p as { agents?: unknown }).agents, undefined);
 	});
 	strictEqual(settled.kind, "ok", JSON.stringify(settled));
-	strictEqual(readSettings().fleet.agentProfiles?.coder, "fast");
+	strictEqual((readSettings().presets.p as { agents?: Record<string, string> }).agents?.coder, "critical");
 });
 
 test("a headless edit of project routing settings is refused with the dispatch pin hint", async (t) => {
@@ -226,7 +227,7 @@ test("a headless edit of project routing settings is refused with the dispatch p
 	writeFileSync(local, "fleet: {}\n");
 	const verdict = await registry.invoke({
 		tool: ToolNames.Write,
-		args: { path: ".pancode/settings.local.yaml", content: "fleet:\n  agentProfiles:\n    coder: fast\n" },
+		args: { path: ".pancode/settings.local.yaml", content: "presets:\n  p:\n    agents:\n      coder: critical\n" },
 	});
 	strictEqual(verdict.kind, "blocked");
 	const text = verdict.kind === "blocked" && verdict.decision.kind !== "allow" ? verdict.decision.rejection.detail : "";

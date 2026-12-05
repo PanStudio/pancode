@@ -288,7 +288,7 @@ describe("wiki generation outcomes", () => {
 				generator(
 					(spec, path) => {
 						requests.push(spec);
-						assert.equal(spec.workerProfile, "writer-profile");
+						assert.equal(spec.slot, "workers");
 						assert.equal(spec.connection, "explicit-target");
 						if (!path) {
 							writeWikiPlanFile(spec.writeRoots?.[0] as string, plan);
@@ -313,7 +313,7 @@ describe("wiki generation outcomes", () => {
 						writeFileSync(path, spec.agentId === "wiki-repair" && resultKind !== "invalid" ? content("a", 2) : invalid);
 						if (spec.agentId === "wiki-repair" && resultKind === "failed receipt") return 1;
 					},
-					{ workerProfile: "writer-profile", connection: "explicit-target" },
+					{ slot: "workers", connection: "explicit-target" },
 				),
 			);
 			assert.deepEqual(

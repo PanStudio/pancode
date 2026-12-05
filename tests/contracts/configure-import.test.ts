@@ -15,6 +15,7 @@ import type { Answers, Wizard } from "../../src/cli/configure-onboarding-state.j
 import { createInstallPresenter } from "../../src/cli/install-presenter.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { initializePancodeHome } from "../../src/core/init.js";
+import type { PresetBody } from "../../src/core/presets.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
 import { clearPluginSnapshots, listInstalledPlugins } from "../../src/domains/plugins/index.js";
 import { openAuthStorage } from "../../src/domains/providers/auth/index.js";
@@ -460,7 +461,7 @@ test("role map onboarding applies same-family fallback in one batch via configur
 		},
 	};
 	await offerRoleMapAssignment(fakeWizard([1]).wizard, copilotAnswers, copilotConn, copilot);
-	assert.equal(readSettings().chat.model, "gpt-6-luna", "skipping role map must not write settings");
+	assert.equal(readSettings().presets.use, null, "skipping role map must not write settings");
 
 	const sameFamilyWizard = fakeWizard([0]);
 	await offerRoleMapAssignment(sameFamilyWizard.wizard, copilotAnswers, copilotConn, copilot);
@@ -469,37 +470,31 @@ test("role map onboarding applies same-family fallback in one batch via configur
 	assert.match(headingText, /Apply model role assignments/u);
 	assert.match(headingText, /same-family fallback/u);
 	const afterCopilot = readSettings();
-	assert.equal(afterCopilot.chat.model, "claude-sonnet-5.5");
-	assert.equal(afterCopilot.fleet.default.model, "claude-sonnet-5.5");
-	assert.equal(afterCopilot.fleet.profiles.architect?.model, "claude-sonnet-5.5");
-	assert.equal(afterCopilot.fleet.profiles.critical?.model, "claude-sonnet-5.5");
-	assert.equal(afterCopilot.fleet.profiles.harness?.model, "claude-haiku-5.5");
-	assert.equal(afterCopilot.fleet.profiles.worker?.model, "claude-sonnet-5.5");
-	assert.equal(afterCopilot.fleet.agentProfiles.architect, "architect");
-	assert.equal(afterCopilot.fleet.agentProfiles.verifier, "worker");
-	assert.equal(afterCopilot.fleet.agentProfiles.scout, "harness");
-	assert.equal(afterCopilot.fleet.agentProfiles.oracle, "critical");
-	assert.equal(afterCopilot.context.memory.model, "claude-haiku-5.5");
-	assert.equal(afterCopilot.context.compaction.model, "copilot-pro/claude-haiku-5.5");
+	assert.equal(afterCopilot.presets.use, "copilot-pro");
+	assert.deepEqual(afterCopilot.presets["copilot-pro"], {
+		chat: "copilot-pro/claude-sonnet-5.5",
+		architect: "copilot-pro/claude-sonnet-5.5",
+		critical: "copilot-pro/claude-sonnet-5.5",
+		workers: "copilot-pro/claude-sonnet-5.5",
+		harness: "copilot-pro/claude-haiku-5.5",
+		memory: "copilot-pro/claude-haiku-5.5",
+		compaction: "copilot-pro/claude-haiku-5.5",
+	});
+	assert.equal(afterCopilot.chat.model, "gpt-6-luna", "the preset carries the routes; the leaves stay as saved");
 	const logLines = readFileSync(join(resolvePancodeDirs().state, "settings-changes.jsonl"), "utf8")
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line) as { source?: string; paths?: string[] });
 	assert.equal(logLines.length, 1);
 	assert.equal(logLines[0]?.source, "configure_pancode");
-	assert.ok((logLines[0]?.paths?.length ?? 0) >= 6);
+	assert.ok((logLines[0]?.paths?.length ?? 0) >= 1);
 
 	const rollback = await createConfigurePancodeTool({ interactive: true, getAutonomy: () => "default" }).run({
 		action: "rollback",
 	});
 	assert.equal(rollback.kind, "ok");
 	const rolledBack = readSettings();
-	assert.equal(rolledBack.chat.model, "gpt-6-luna");
-	assert.equal(rolledBack.fleet.default.model, "gpt-6-luna");
-	assert.deepEqual(rolledBack.fleet.profiles, {});
-	assert.deepEqual(rolledBack.fleet.agentProfiles, {});
-	assert.equal(rolledBack.context.memory.model, null);
-	assert.equal(rolledBack.context.compaction.model, undefined);
+	assert.deepEqual(rolledBack.presets, { use: null });
 
 	// 2. Worker-only claude-sdk with connected openai-codex: primary worker roles apply without silently adopting chat proposals.
 	openAuthStorage().set("openai-codex", {
@@ -517,8 +512,7 @@ test("role map onboarding applies same-family fallback in one batch via configur
 		draft.chat.model = null;
 		draft.fleet.default.connection = null;
 		draft.fleet.default.model = null;
-		draft.fleet.profiles = {};
-		draft.fleet.agentProfiles = {};
+		draft.presets = { use: null };
 		draft.context.memory.connection = null;
 		draft.context.memory.model = null;
 		delete draft.context.compaction.model;
@@ -543,10 +537,10 @@ test("role map onboarding applies same-family fallback in one batch via configur
 		true,
 	);
 	const afterWorkerOnly = readSettings();
-	assert.equal(afterWorkerOnly.chat.connection, null, "cross-subscription chat proposal must not apply silently");
-	assert.equal(afterWorkerOnly.fleet.profiles.architect?.connection, "claude-sdk");
-	assert.equal(afterWorkerOnly.fleet.profiles.architect?.model, "claude-fable-5-2");
-	assert.equal(afterWorkerOnly.fleet.profiles.worker?.model, "claude-sonnet-5-5");
+	const workerPreset = afterWorkerOnly.presets["claude-sdk"] as PresetBody;
+	assert.equal(workerPreset.chat, undefined, "cross-subscription chat proposal must not apply silently");
+	assert.equal(workerPreset.architect, "claude-sdk/claude-fable-5-2");
+	assert.equal(workerPreset.workers, "claude-sdk/claude-sonnet-5-5");
 
 	// 3. Explicitly selecting cross-subscription suggestions previews their settings diff and applies them in one batch.
 	const acceptProposalsWizard = fakeWizard([0]);
@@ -559,10 +553,8 @@ test("role map onboarding applies same-family fallback in one batch via configur
 	);
 	const proposalHeading = acceptProposalsWizard.prompts[0]?.heading.join("\n") ?? "";
 	assert.match(proposalHeading, /Settings diff:/u);
-	assert.match(proposalHeading, /\[proposed\] chat\.connection:/u);
-	const afterProposals = readSettings();
-	assert.equal(afterProposals.chat.connection, "openai-codex");
-	assert.equal(afterProposals.chat.model, "gpt-6.2-sol");
-	assert.equal(afterProposals.context.memory.connection, "openai-codex");
-	assert.equal(afterProposals.context.memory.model, "gpt-6-luna");
+	assert.match(proposalHeading, /\[proposed\] preset claude-sdk \(active\): chat openai-codex\//u);
+	const proposalPreset = readSettings().presets["claude-sdk"] as PresetBody;
+	assert.equal(proposalPreset.chat, "openai-codex/gpt-6.2-sol");
+	assert.equal(proposalPreset.memory, "openai-codex/gpt-6-luna");
 });

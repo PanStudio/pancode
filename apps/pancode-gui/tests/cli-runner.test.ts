@@ -75,8 +75,6 @@ test("CLI runner: closed command table, exact argv, canonical cwd and prose outc
 			{ command: { kind: "connections.use", id: "local-1" }, argv: ["connections", "use", "local-1"] },
 			{ command: { kind: "connections.remove", id: "local-1" }, argv: ["connections", "remove", "local-1"] },
 			{ command: { kind: "routing.models" }, argv: ["models", "--json", "--offline"] },
-			{ command: { kind: "routing.profiles" }, argv: ["connections", "profile", "list", "--json"] },
-			{ command: { kind: "routing.bindings" }, argv: ["connections", "profile", "bindings", "--json"] },
 			{ command: { kind: "memory.list" }, argv: ["memory", "list", "--json"] },
 			{
 				command: { kind: "memory.decide", id: "mem-0123456789abcdef", decision: "reject" },

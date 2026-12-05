@@ -11,7 +11,6 @@ function fixture(startup = false) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.connection = "main";
 	settings.fleet.default = { connection: "worker", model: "model", thinkingLevel: "off" };
-	settings.fleet.profiles = {};
 	settings.fleet.rosters = {};
 	const connection = {
 		id: "worker",
@@ -69,7 +68,7 @@ function fixture(startup = false) {
 
 test("local worker connections warm silently without inference by default, once per endpoint", async () => {
 	const f = fixture();
-	f.input.settings.fleet.profiles.duplicate = { ...f.input.settings.fleet.default };
+	Object.assign(f.input.settings.presets, { use: "p", p: { workers: "worker/model" } });
 	await prepareWorkerConnections(f.input);
 	deepStrictEqual(f.probes, ["worker"]);
 	strictEqual(f.counts(), 0);
@@ -81,19 +80,10 @@ test("opted-in resident local worker target gets one bounded round and records i
 	strictEqual(f.counts(), 1);
 });
 
-test("cloud, remote-host, cancelled, and foreground work do not start background requests", async () => {
-	for (const kind of ["cloud", "host", "cancel", "busy"]) {
+test("cloud, cancelled, and foreground work do not start background requests", async () => {
+	for (const kind of ["cloud", "cancel", "busy"]) {
 		const f = fixture(true);
 		if (kind === "cloud" && f.status.runtime) Object.assign(f.status.runtime, { tier: "cloud" });
-		if (kind === "host") {
-			f.input.settings.fleet.default.connection = null;
-			f.input.settings.fleet.profiles.remote = {
-				connection: "worker",
-				model: "model",
-				thinkingLevel: "off",
-				host: "remote",
-			};
-		}
 		if (kind === "cancel") f.controller.abort();
 		if (kind === "busy") f.busy();
 		await prepareWorkerConnections(f.input);
