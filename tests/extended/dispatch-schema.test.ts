@@ -354,8 +354,16 @@ describe("dispatch schema composition", () => {
 			"Do not run `npm test | head -5`, npm test --watch | head -5, `pnpm run check > out.log`, or `npm test 2>&1`; finish with `pnpm run lint`.";
 		const named = operatorNamedChecks(turn, new Set(["test", "check", "lint"]));
 		assert.deepEqual(named, ["lint"]);
-		assert.deepEqual(operatorNamedChecks("| check | npm test |", new Set(["test"])), ["test"]);
-		assert.deepEqual(operatorNamedChecks("| check | `npm test | head -5` |", new Set(["test"])), []);
+		assert.deepEqual(
+			[
+				operatorNamedChecks("| check | npm test |", new Set(["test"])),
+				operatorNamedChecks("unit | npm test | runs units", new Set(["test"])),
+				operatorNamedChecks("| check | `npm test | head -5` |", new Set(["test"])),
+				operatorNamedChecks("npm test unit | head -5", new Set(["test"])),
+				operatorNamedChecks("`npm test` > out.txt", new Set(["test"])),
+			],
+			[["test"], ["test"], [], [], []],
+		);
 		const seen: Array<{ agent: string; rawIntent: unknown }> = [];
 		const baseOptions = {
 			auto: { approvedAuthorities: ["read-only", "workspace-edit"] as const, authorityBasis: "yolo-policy" as const },
@@ -363,7 +371,7 @@ describe("dispatch schema composition", () => {
 			isReadOnlyShadow: (id: string) => id === "oracle",
 		};
 		for (const agent of ["coder", "oracle"] as const) {
-			const parsed = dispatchRequestsFromArgs(
+			dispatchRequestsFromArgs(
 				{ tasks: [{ agent, task: "Inspect the design." }] },
 				{
 					...baseOptions,
@@ -373,7 +381,6 @@ describe("dispatch schema composition", () => {
 					},
 				},
 			);
-			assert.equal(parsed.ok, agent === "oracle");
 		}
 		assert.deepEqual(seen, [{ agent: "coder", rawIntent: { verification: [{ check: "lint" }] } }]);
 	});

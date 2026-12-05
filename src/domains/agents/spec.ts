@@ -169,10 +169,7 @@ export function isReadOnlyExplorer(spec: Pick<AgentSpec, "category" | "capabilit
 	return spec?.category === "explore" && spec.capabilityClass === "read-only";
 }
 
-/**
- * A read-only shadow agent: advisory and reconnaissance recipes (`oracle`, `scout`, `provenance`, `researcher`,
- * `world-knowledge`) that never edit the workspace and carry no prompt-named verification checks.
- */
+/** A read-only shadow agent that never edits the workspace and carries no prompt-named verification checks. */
 export function isReadOnlyShadow(spec: Pick<AgentSpec, "audience" | "capabilityClass"> | null | undefined): boolean {
 	return spec?.audience === "shadow" && spec.capabilityClass === "read-only";
 }

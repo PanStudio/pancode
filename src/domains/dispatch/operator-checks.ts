@@ -3,30 +3,51 @@
 import { DISPATCH_INTENT_VERIFICATION_CAP } from "./intent.js";
 
 const SHELL_ARGS =
-	/^(?:[ \t]+(?:--?[A-Za-z0-9][\w:./=-]*|"[^"\n]*"|'[^'\n]*'|[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]*|[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+))*/u;
+	/^(?:[ \t]+(?:--?[A-Za-z0-9][\w:./=-]*|"[^"\n]*"|'[^'\n]*'|(?!(?:and|or|then|but|not|if|when|while|before|after|until|pnpm|npm|yarn|bun)(?:[ \t]|$))[A-Za-z0-9_][\w:./@=-]*))*/u;
 const SHELL_DOUBLE_DASH = /^[ \t]+--(?:\s|$)/u;
 const SHELL_PIPE = /\|(?!\|)[ \t]*&?[ \t]*[^\s|]/u;
 const SHELL_REDIRECT = /(?:\d+|&)?>>?[ \t]*(?:&\d+|[^\s<>\n])|<(?!\w+>)[ \t]*[^\s<\n]/u;
+const TABLE_SEP = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/u;
+
+function inMarkdownTable(text: string, lineStart: number, linePrefix: string): boolean {
+	const pre = linePrefix.replace(/`[^`]*`/gu, "");
+	if (/^[ \t]*\|/u.test(pre) || /(?:^|[^|])\|[ \t]*`?$/u.test(pre)) return true;
+	for (let pos = lineStart; pos > 0; ) {
+		const prevStart = pos === 1 ? 0 : text.lastIndexOf("\n", pos - 2) + 1;
+		const prev = text.slice(prevStart, pos - 1);
+		if (!prev.includes("|")) return false;
+		if (TABLE_SEP.test(prev)) return true;
+		pos = prevStart;
+	}
+	return false;
+}
+
+function hasTrailingModifier(after: string, inTable: boolean): boolean {
+	const head = after.trimStart();
+	return (
+		SHELL_DOUBLE_DASH.test(after) ||
+		(!inTable && SHELL_PIPE.exec(head)?.index === 0) ||
+		SHELL_REDIRECT.exec(head)?.index === 0
+	);
+}
 
 function scriptHasShellModifier(text: string, matchStart: number, matchEnd: number): boolean {
 	const lineStart = text.lastIndexOf("\n", matchStart) + 1;
 	const lineEnd = text.indexOf("\n", matchEnd);
 	const linePrefix = text.slice(lineStart, matchStart);
 	const rest = lineEnd === -1 ? text.slice(matchEnd) : text.slice(matchEnd, lineEnd);
+	const inTable = inMarkdownTable(text, lineStart, linePrefix);
 	if ((linePrefix.match(/`/gu)?.length ?? 0) % 2 === 1) {
 		const tickEnd = rest.indexOf("`");
 		if (tickEnd !== -1) {
-			const tail = rest.slice(0, tickEnd).split(/(?:;|&&|\|\|)/u, 1)[0] ?? "";
-			return SHELL_DOUBLE_DASH.test(tail) || SHELL_PIPE.test(tail) || SHELL_REDIRECT.test(tail);
+			const inside = rest.slice(0, tickEnd);
+			const [tail] = inside.split(/(?:;|&&|\|\|)/u, 1);
+			if (SHELL_DOUBLE_DASH.test(tail ?? "") || SHELL_PIPE.test(tail ?? "") || SHELL_REDIRECT.test(tail ?? ""))
+				return true;
+			return tail === inside && hasTrailingModifier(rest.slice(tickEnd + 1), inTable);
 		}
 	}
-	const after = rest.slice(SHELL_ARGS.exec(rest)?.[0].length ?? 0);
-	const head = after.trimStart();
-	return (
-		SHELL_DOUBLE_DASH.test(after) ||
-		(!/^[ \t]*\|/u.test(linePrefix) && head.startsWith("|") && SHELL_PIPE.test(head)) ||
-		(/^(?:(?:\d+|&)?[<>])/u.test(head) && SHELL_REDIRECT.test(head))
-	);
+	return hasTrailingModifier(rest.slice(SHELL_ARGS.exec(rest)?.[0].length ?? 0), inTable);
 }
 
 /**
@@ -37,21 +58,16 @@ function scriptHasShellModifier(text: string, matchStart: number, matchEnd: numb
  *
  * A name counts in three spellings: a package-manager script run
  * (`pnpm run lint`, `npm test`), a backticked id (`` `check` ``), or a
- * verify call (`verify(check="lint")`). A script run followed by `--`
- * arguments, a pipe (`|`, `|&`), or a redirect (`<`, `>`, `2>`, `&>`) on the
- * same command is skipped: a verification entry seals the declared argv and
- * cannot carry arguments or shell pipelines, so attaching it would run a
- * different command.
+ * verify call (`verify(check="lint")`). A script run followed by `--`,
+ * a pipe, or a redirect is skipped: verification seals the declared argv.
  */
 export function operatorNamedChecks(text: string, declared: ReadonlySet<string>): string[] {
 	if (text.length === 0 || declared.size === 0) return [];
 	const found: Array<{ index: number; id: string }> = [];
 	const script = /\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?([A-Za-z0-9][\w:.-]*)(?![\w:.-])/gu;
 	for (const match of text.matchAll(script)) {
-		const id = match[1] as string;
-		if (!scriptHasShellModifier(text, match.index, match.index + match[0].length)) {
-			found.push({ index: match.index, id });
-		}
+		if (!scriptHasShellModifier(text, match.index, match.index + match[0].length))
+			found.push({ index: match.index, id: match[1] as string });
 	}
 	for (const match of text.matchAll(/`([A-Za-z0-9][\w:./-]*)`/gu))
 		found.push({ index: match.index, id: match[1] as string });
