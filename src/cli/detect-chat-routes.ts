@@ -8,6 +8,7 @@ import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
 import { runCommandVector } from "../core/safe-exec.js";
+import { presetLeaves } from "../core/session-routing.js";
 import { isRecord } from "../core/type-guards.js";
 import { explicitAgentHome, interopDisabled } from "../core/xdg.js";
 import type { RuntimeComponentId } from "../domains/install/components.js";
@@ -554,8 +555,10 @@ export async function adoptDetectedChatRoute(
 	confirm?: ConfirmRoute,
 ): Promise<AdoptedChatRoute | null> {
 	// The connection dedicated to background memory is not a chat choice anyone made;
-	// taking it without asking would put the visible turn on the memory endpoint.
-	const memoryConnection = settings.connections.find((entry) => entry.id === settings.context.memory.connection);
+	// taking it without asking would put the visible turn on the memory endpoint. The active preset's memory slot counts,
+	// read from the projected view only for this exclusion; what gets saved stays the saved settings.
+	const memoryId = presetLeaves(settings).context.memory.connection;
+	const memoryConnection = settings.connections.find((entry) => entry.id === memoryId);
 	const candidates = (await detectChatRoutes(settings)).filter(
 		(candidate) =>
 			candidate.model &&
@@ -607,7 +610,7 @@ export async function headlessChatRoute(
 	connectionId?: string,
 	{ model, projectConnections = false }: { model?: string; projectConnections?: boolean } = {},
 ): Promise<HeadlessChatRoute> {
-	const memoryConnection = settings.context.memory.connection;
+	const memoryConnection = presetLeaves(settings).context.memory.connection;
 	const routes: DetectedChatRoute[] = [];
 	let reservedForMemory: string | undefined;
 	for (const candidate of await detectChatRoutes(settings, readLoopbackJson, { headless: true })) {
