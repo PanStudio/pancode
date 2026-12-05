@@ -520,15 +520,6 @@ export function recommendedOptionEscapes(question: Pick<AskUserQuestion, "option
 }
 
 /**
- * Answer, for an absent operator, every question the round left open (#421).
- * The prompt contract lists the recommended option first, so a question with
- * options takes that one; a free-text question proceeds on the model's
- * judgment; an outward question is answered no, because a timeout never
- * approves anything that leaves the workspace, and neither does a recommended
- * option that steps outside the workspace or sandbox. Answers the operator committed
- * before the window closed are kept as theirs.
- */
-/**
  * Notice shown to the operator when an unattended `ask_user` round times out,
  * derived from `resolveUnattendedAnswers` so the notice never contradicts what was recorded.
  */
@@ -556,6 +547,13 @@ export function unattendedTimeoutNotice(
 	return `No answer within ${seconds}s; PanCode recorded: ${picks}. Tell Panos if this is wrong.`;
 }
 
+/**
+ * Answer, for an absent operator, every question the round left open (#421).
+ * A timeout never picks an option: an ordinary question closes with no answer,
+ * an outward question is answered no, and a question whose recommended option
+ * steps outside the workspace or sandbox says that step is not approved.
+ * Answers the operator committed before the window closed are kept as theirs.
+ */
 function resolveUnattendedAnswers(
 	questions: ReadonlyArray<AskUserQuestion>,
 	answered: ReadonlyArray<AskUserAnswer>,

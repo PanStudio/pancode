@@ -126,6 +126,8 @@ export function acpErrorData(detail: AcpErrorDetail): { _meta: Record<string, un
 				version: ACP_ERROR_META_VERSION,
 				code: detail.code,
 				...(detail.reason !== undefined ? { reason: detail.reason } : {}),
+				...(detail.stage !== undefined ? { stage: detail.stage } : {}),
+				...(detail.errorClass !== undefined ? { errorClass: detail.errorClass } : {}),
 				...(detail.component !== undefined ? { component: detail.component } : {}),
 				...(detail.supported !== undefined ? { supported: [...detail.supported] } : {}),
 				...(detail.modelSelection !== undefined

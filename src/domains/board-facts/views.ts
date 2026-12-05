@@ -57,9 +57,8 @@ function plainStrings<T>(value: T): T {
 	return value;
 }
 
-/** What an empty Chart or Data view says: what a turn produced before the board first opened was not recorded. */
-const SESSION_EMPTY =
-	"Nothing recorded yet. A session records the figures and datasets its turns produce from the turn after its board first opened.";
+/** What an empty Chart or Data view says: the collector records every saved session, whether or not its board is open. */
+const SESSION_EMPTY = "Nothing recorded yet. The figures and datasets this session's turns produce appear here.";
 
 function document(
 	title: string,

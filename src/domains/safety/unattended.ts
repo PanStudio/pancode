@@ -5,8 +5,8 @@
  * starts a long job and walks away used to come back to a session parked on an
  * approval card or an ask_user question. After `safety.unattendedAfterMs`
  * with no keystroke, at any autonomy level, PanCode answers the wait itself and the turn continues: a
- * parked call is denied, never approved, and an unanswered question takes its
- * recommended option unless that option leaves the workspace. Every such answer is recorded so the operator can see
+ * parked call is denied, never approved, and an unanswered question closes
+ * with no answer and no option picked. Every such answer is recorded so the operator can see
  * what PanCode decided while they were away.
  */
 

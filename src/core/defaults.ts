@@ -916,8 +916,8 @@ export interface SafetySettings {
 	/**
 	 * Milliseconds an attended permission card or ask_user round waits for the
 	 * operator before PanCode resolves it and the turn continues: a parked call is
-	 * denied, an unanswered question takes its recommended option unless that
-	 * option leaves the workspace. 0 waits forever. Read only from the
+	 * denied, an unanswered question closes with no answer and no option
+	 * picked. 0 waits forever. Read only from the
 	 * operator's own settings file.
 	 */
 	unattendedAfterMs: number;

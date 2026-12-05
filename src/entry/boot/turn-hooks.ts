@@ -362,8 +362,8 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	if (!options.headless && !options.acp) {
 		middlewareRegistrar.registerHook(
 			createPlanCloseRegistration({
-				// Yolo asks too; an unanswered card takes its recommended option
-				// once the unattended window passes, so it never parks a run (#421).
+				// Yolo asks too; an unanswered card closes with no answer once the
+				// unattended window passes, so it never parks a run (#421).
 				canAsk: () => cells.askUserHandler !== null,
 			}),
 		);

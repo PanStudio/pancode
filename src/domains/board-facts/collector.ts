@@ -146,8 +146,8 @@ function mcpDatasetFiles(input: MiddlewareHookInput, root: string): Array<{ path
  * The collector behind the board's Chart and Data views. It watches a main session's tool calls (files read and
  * written, commands and the scripts or notebooks they run, DuckDB queries) and, when a turn ends, starts one pass
  * the turn never waits for: a bounded walk for the images, notebooks and datasets written since the turn started,
- * the profile of each dataset it touched, and a merge into the session's store. It records only a session whose
- * board has opened, which creates the store; any other session pays for nothing but its turn count.
+ * the profile of each dataset it touched, and a merge into the session's store. It records every session that has a
+ * session directory, whether or not its board has opened; the store file is created on the first fact.
  */
 export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRegistration {
 	const now = deps.now ?? Date.now;

@@ -36,7 +36,7 @@ function yoloAcceptanceQuestion(settings: PancodeSettings | undefined): AskUserQ
 		header: "YOLO",
 		question: [
 			"Turn on YOLO? It runs long jobs without approval stops:",
-			"- No approval cards: a call that would need your approval is refused back to PanCode instead. PanCode still asks you questions (interviews, plan closes, choices only you can make); one nobody answers in time takes its recommended option unless that option leaves the workspace.",
+			"- No approval cards: a call that would need your approval is refused back to PanCode instead. PanCode still asks you questions (interviews, plan closes, choices only you can make); one nobody answers in time closes with no answer and no option picked.",
 			`- ${notes.backend !== null ? `Commands stay in the ${notes.backend} OS sandbox: the workspace and scratch roots are writable, credentials and secret files are hidden.` : `Commands run without an OS sandbox (${notes.why}), as default runs them; credentials and secret files are not hidden from them.`} ${judgeOn ? `The safety judge reviews ${risky} and allows only what your request asked for.` : `The safety judge is off (safety.judge.enabled), so ${risky} are refused.`}`,
 			"- The floor still blocks deleting /, your home directory or a system tree, mkfs, writes to a block device, fork bombs, and writes into PanCode's own state. Rules in an approved .pancode/safety.yaml hold.",
 			"- Workspace snapshots and the telemetry journals stay on, so /rewind can restore files. YOLO is refused as root outside a container.",
