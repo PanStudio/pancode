@@ -63,7 +63,11 @@ Options:
                         channel older than the active version is refused.
   --bundle <file>       Install a downloaded bundle (pancode-<version>-<target>.tar.gz)
                         instead of fetching one; for hosts without network
-                        access. Pins the install. Env: PANCODE_BUNDLE
+                        access. Pins the install and makes no network call
+                        (--include-claude-sdk still installs from npm):
+                        terminal panes are set up only from a pane host
+                        already installed or a local PANCODE_PROGRAMS_MIRROR
+                        directory. Env: PANCODE_BUNDLE
   --install-dir <dir>   Install root. Env: PANCODE_INSTALL_DIR
                         Default: $XDG_DATA_HOME/pancode-install on Linux
                         (~/.local/share/pancode-install), ~/Library/Application
@@ -601,13 +605,31 @@ finish_install() {
 # PanCode's own pinned herdr in its data directory. A herdr of the operator's own on PATH is
 # never used for that and never touched. A failure here never fails the install: PanCode runs in the
 # plain terminal, says so once, and never downloads on first launch; `pancode panes install` retries.
+# A bundle install makes no network call. `panes install` keeps a pinned pane host already in the
+# data directory without fetching and reads a local PANCODE_PROGRAMS_MIRROR directory from disk, so
+# upstream and a URL mirror are swapped for an empty local directory and a missing pin fails at once.
 provision_workspace() {
 	# Same command as install.ps1, so both installers provision the pane host identically.
 	pane_rc=0
-	"$node_bin" "$entry" panes install --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err" || pane_rc=$?
+	pane_mirror="${PANCODE_PROGRAMS_MIRROR:-}"
+	pane_offline=0
+	if [ -n "$bundle_arg" ]; then
+		# Trimmed the way `panes install` trims it, so a blank value counts as upstream here too.
+		pane_mirror="$(printf '%s' "$pane_mirror" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+		case "$pane_mirror" in
+			file:*) ;;
+			'' | [A-Za-z]*://*)
+				pane_mirror="$work/no-network"
+				pane_offline=1
+				;;
+		esac
+	fi
+	PANCODE_PROGRAMS_MIRROR="$pane_mirror" "$node_bin" "$entry" panes install --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err" || pane_rc=$?
 	pane_message="$("$node_bin" -e 'try { const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).message; if (typeof m === "string") process.stdout.write(m); } catch {}' "$work/workspace.out")" || pane_message=""
 	if [ "$pane_rc" -eq 0 ]; then
 		ok "${pane_message:-terminal panes ready}"
+	elif [ "$pane_offline" = 1 ]; then
+		warn "terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online. PanCode runs in the plain terminal until then"
 	else
 		warn "${pane_message:-terminal panes were not set up; retry with: pancode panes install}. PanCode runs in the plain terminal until the pane host is installed"
 	fi
