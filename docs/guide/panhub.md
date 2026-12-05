@@ -64,7 +64,7 @@ pancode hub install plugin:hpc --project --dry-run
 pancode hub install plugin:hpc --project
 ```
 
-`list` and `search` answer with the `kind:name` references that `install` takes. `--kind` and a query also match the components a plugin provides and return the owning pack. Plain output is a table that fits the terminal: one row per pack with `kind:name`, version, the state of each installed copy (`scope:state`) or `available`, origin, then publisher, tier and licence, and the description on the line below. Outside PanCode's own checkout, the plain listing leaves out PanCode's authoring skills (`pancode-dev`, `pancode-test`) unless they are installed; `--all` lists them, and `--json` always carries the whole catalog.
+`list` and `search` answer with the `kind:name` references that `install` takes. `--kind` and a query also match the components a plugin provides and return the owning pack. Plain output is a table that fits the terminal: one row per pack with `kind:name`, version, the state of each installed copy (`scope:state`) or `available`, origin, then publisher, tier and licence, and the description on the line below. PanCode's authoring skills (`pancode-dev`, `pancode-test`) ship with the package and are listed like any other skill.
 
 ```text
 pack                            version  state      origin   publisher

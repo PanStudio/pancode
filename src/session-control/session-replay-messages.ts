@@ -863,7 +863,12 @@ const UNVERIFIED_SKILL_CHECKPOINT_TEXT =
 /** Selected but unverifiable: name the skill and the exact ledger ref instead of dropping it. */
 function unverifiedSkillContextText(skill: PreservedSkillContext): string {
 	const activation = skill.activation;
-	return `Preserved skill instructions for ${activation.name} (source=${activation.source} hash=${activation.hash} path=${activation.filePath}) could not be re-verified against this session's ledger and were not replayed. If the skill still applies, recall the original load with context(scope="recall", ref="${skill.hostReceiptRef ?? skill.resultRef}") or ask the operator to run /skill ${activation.name} again.`;
+	// A host load has no tool result for recall to resolve, so only /skill brings it back.
+	const recall =
+		skill.hostReceiptRef === undefined
+			? `recall the original load with context(scope="recall", ref="${skill.resultRef}") or `
+			: "";
+	return `Preserved skill instructions for ${activation.name} (source=${activation.source} hash=${activation.hash} path=${activation.filePath}) could not be re-verified against this session's ledger and were not replayed. If the skill still applies, ${recall}ask the operator to run /skill ${activation.name} again.`;
 }
 
 function skillActivationContextText(entry: Extract<SessionEntry, { kind: "skillActivation" }>): string {

@@ -136,8 +136,11 @@ export interface SessionContract {
 	replaceEntries(entries: ReadonlyArray<SessionEntry>): void;
 	/** Append a skill activation ledger entry and mirror it into meta.json. */
 	recordSkillActivation(activation: SkillActivation): SkillActivation;
-	/** File the admitted host response under the user entry whose reminder carries these exact bytes. */
-	recordHostSkillActivation(activation: SkillActivation, turnId: string, body: string): SkillActivation;
+	/**
+	 * File the admitted host response under the user entry whose reminder carries these exact bytes. Null when the
+	 * committed request does not carry them, so no receipt is filed.
+	 */
+	recordHostSkillActivation(activation: SkillActivation, turnId: string, body: string): SkillActivation | null;
 	/** Write atomic checkpoint (current.jsonl flush, tree.json persist, meta update). */
 	checkpoint(reason?: string): Promise<void>;
 	/** Synchronously make current.jsonl appends durable; used by write-ahead safety journals. */

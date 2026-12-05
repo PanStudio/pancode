@@ -133,7 +133,7 @@ Other differences from the attended tier:
 - The `ask_user` turn-ending contract never renders, because no operator can answer an interview.
 - No `Routes:` line appears in the runtime block, because the orchestrator passes route sources to attended sessions only.
 - The orchestrator registers task-ranked skills and capability advice for headless main turns as well as attended turns. The advice rides model-only reminder text in the message tail, alongside the system prompt's conditional skills guidance; it does not alter tool schemas ([skills-reminder.ts](../../src/domains/middleware/skills-reminder.ts)).
-- On PanCode's own repository the self-development note tells the run to load `pancode-dev` before the first edit and `pancode-test` before choosing checks. See [Self-development skills](#self-development-skills).
+- On PanCode's own repository the run starts with both self-development skills loaded. See [Self-development skills](#self-development-skills).
 
 ## Worker prompt
 
@@ -180,10 +180,10 @@ A worker never receives `operating.coordinator`, `operating.fleet`, `operating.d
 
 ## Self-development skills
 
-When the session's working directory is inside PanCode's own source tree, the prompts extension adds the dynamic fragment `context.pancode-repo-awareness` and, when skills are usable and the turn mode is not `proposal`, `context.self-development-skills`.
+When the session's working directory is inside PanCode's own source tree, the prompts extension adds the dynamic fragment `context.pancode-repo-awareness`. The system prompt carries no skill-loading note.
 
-- Attended sessions are told to load `pancode-dev` once they have read the code and are about to make the first edit, and `pancode-test` once the change exists and they are choosing validation. Each loads at its step, never both up front, because a loaded skill is resent on every later request.
-- Headless runs are told to load `pancode-dev` before the first edit and `pancode-test` before choosing checks for a task that changes the repository, and to skip both for a question or a read-only task.
+- On the session's first turn, attended or headless, the chat loop loads `pancode-dev` and `pancode-test` through the same `context(scope="skills")` path as an explicit load, before the first request ([submit-prepare.ts](../../src/session-control/chat-loop/submit-prepare.ts)). Their bodies ride the first request's message tail, and the session records a `skillActivation` with trigger `host`, so resume, fork and compaction keep them without loading again.
+- The load is skipped when skills are disabled, the turn is in answer or proposal mode, a `/skill` request is pending, the turn is a continuation, or the model cannot activate skills. A load that is refused, truncated or whose digest disagrees is skipped, not delivered.
 
 ## Substitutions
 
@@ -221,7 +221,6 @@ The compiled prompt has fixed sections in this order (`SESSION_PROMPT_SECTION_OR
 | `context.workspace-root` | Absolute workspace root, local OS account and hostname. | session | Snapshot. The workspace facts stay pinned for the session while the process lives, even when another source is recaptured. Per-session facts are not in this fragment; see [Session context](#session-context). |
 | `context.fleet` | Observed SSH host readiness and capacity. | turn | Rendered per compile when `fleet.hosts` is non-empty and `dispatch` is attached; its hash is part of `inputEpoch()`. |
 | `context.pancode-repo-awareness` | The note that the workspace is PanCode's own source tree, and whether the running build came from that tree or from another one. | session | Snapshot. |
-| `context.self-development-skills` | The skill-loading note above. | session | Built per compile from session inputs. |
 | `context.catalogs` | Installed ambient skills, agents and playbooks by name and a short purpose, plus user-scope MCP server ids. Each list is capped at 60 entries. A Peers group lists each installed coding agent whose pane handoff is ready (its CLI is on the recorded interop report and the session carries `panes`), with any configured headless connection for `dispatch`; it also turns on the harness's peers row. Skills supplied via explicit CLI `--skill` paths stay out of `context.catalogs` and `readySkillCount` and ride in the turn reminder as `[Explicit skills]` (cleared once when a resumed invocation omits `--skill`), so resuming with or without `--skill` keeps the compiled prompt byte-identical. | session | Snapshot. Grants nothing. |
 | `context.project-rules` | Unconditional `.pancode/rules`. | session | Rules load into the snapshot. A path-scoped rule a working-context file activates is not compiled: it rides that turn's reminder under `# Project rules for files in working context`, again only when no message in context carries it. |
 | `context.operator-profile` | The capped operator profile. | session | Snapshot. |

@@ -462,8 +462,8 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// The registry's model/operator policy attribution describes an ordinary tool call, not this host load.
 			delete host.requestSource;
 			const digest = hostSkillReceiptDigest(request, host, body);
-			if (host.runId !== undefined || digest === null)
-				throw new Error("session.recordHostSkillActivation: no matching response in the committed request");
+			// The user turn is already committed; a receipt that cannot be matched is not filed rather than failing the turn.
+			if (host.runId !== undefined || digest === null) return null;
 			return recordSkillActivation(host, { body, digest });
 		},
 		async checkpoint(reason) {

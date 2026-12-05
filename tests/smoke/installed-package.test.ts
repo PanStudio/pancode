@@ -1236,7 +1236,9 @@ describe("smoke/installed package", { concurrency: false }, () => {
 			withIsolatedState(hubHome, () => {
 				const loadedSkills = loadSkills({ cwd: hubProject, home: hubHome, configDir: join(hubHome, "config") });
 				deepStrictEqual(loadedSkills.diagnostics, []);
-				strictEqual(loadedSkills.items.length, 2, "one standalone skill and one bundle skill load");
+				// The package's own authoring skills, pancode-dev and pancode-test, are listed in every project.
+				const hubSkills = loadedSkills.items.filter((skill) => !skill.name.startsWith("pancode-"));
+				strictEqual(hubSkills.length, 2, "one standalone skill and one bundle skill load");
 
 				const availableSkills = new Set(loadedSkills.items.map((skill) => skill.name));
 				for (const agent of allAgents.filter((agent) => !builtinSourceIds.includes(agent.id))) {

@@ -41,7 +41,7 @@ The skill precedence, lowest to highest, is:
 
 | Precedence | Scope | Source | Root |
 | --- | --- | --- | --- |
-| 9 | project | pancode (self-development) | `hub/packs/skills/meta/pancode-dev` and `pancode-test`, only inside PanCode's own repository and only when no installed package owns the name |
+| 9 | project or package | pancode (self-development or bundled) | `hub/packs/skills/meta/pancode-dev` and `pancode-test`, from PanCode's own checkout when the session is inside one and from the running package otherwise, only when no installed package owns the name |
 | 10 | package | plugin | enabled plugin resource roots |
 | 20 | user | agents / claude / codex / copilot / opencode | `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.copilot/skills`, `~/.config/opencode/skills` |
 | 30 | user | pancode | `<configDir>/skills` |
@@ -49,7 +49,7 @@ The skill precedence, lowest to highest, is:
 | 50 | project | pancode | `.pancode/skills` |
 | 60 | cli | path | `--skill <path>` explicit paths |
 
-Inside PanCode's own repository, attended sessions are told to load `pancode-dev` before the first edit and `pancode-test` when choosing validation ([extension.ts](../../src/domains/prompts/extension.ts)). Headless runs are told to load `pancode-dev` before the first edit and `pancode-test` before choosing checks, and the built-in `coder` recipe gets both skills there.
+Both skills can be loaded with `/skill pancode-dev` or `/skill pancode-test` from any project. Inside PanCode's own repository, the first turn of a main session, attended or headless, loads both before its first request ([submit-prepare.ts](../../src/session-control/chat-loop/submit-prepare.ts)) unless skills are disabled, the turn is in answer or proposal mode, or a `/skill` request is pending; `--no-skills` turns this off. The built-in `coder` recipe gets both skills there.
 
 PanCode-native roots intentionally outrank shared compatibility roots at the same scope, so `.pancode/skills` overrides a project `.codex/skills` skill of the same name, and `<configDir>/skills` overrides `~/.agents/skills`. Project roots may not leave the workspace and user roots may not leave the home directory through a symlink; an escaping skill is skipped with the warning `skill path resolves to <path>, outside <anchor>; a skill root may not leave its scope through a symlink`. A project root is contained strictly: a project skill root that is itself a symlink does not move the boundary to its target, because a repository can offer only what it contains. A user or XDG root the operator placed outside its scope, such as a config directory on another volume, anchors to its own real path instead.
 

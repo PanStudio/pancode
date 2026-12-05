@@ -264,7 +264,7 @@ function relativeTo(anchor: string | undefined, filePath: string): string | unde
 function keyPath(anchors: KeyAnchors, sourceId: string, filePath: string, owner: HubCopy | undefined): string {
 	const candidate =
 		(owner ? relativeTo(owner.root, filePath) : undefined) ??
-		(sourceId === "core" ? relativeTo(anchors.packageRoot, filePath) : undefined) ??
+		(sourceId === "core" || sourceId === "bundled" ? relativeTo(anchors.packageRoot, filePath) : undefined) ??
 		(sourceId === "config" ? relativeTo(anchors.configDir, filePath) : undefined) ??
 		(sourceId === "project" || sourceId.endsWith("-project") ? relativeTo(anchors.cwd, filePath) : undefined) ??
 		relativeTo(anchors.home, filePath);

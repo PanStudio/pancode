@@ -14,13 +14,13 @@ export const leaves = [
 		path: ["hub", "list"],
 		summary: "",
 		hidden: false,
-		usage: "hub list [--kind <kind>] [--user|--project] [--from <index.yaml>] [--all] [--json]",
+		usage: "hub list [--kind <kind>] [--user|--project] [--from <index.yaml>] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "search"],
 		summary: "",
 		hidden: false,
-		usage: "hub search [query] [--kind <kind>] [--user|--project] [--from <index.yaml>] [--all] [--json]",
+		usage: "hub search [query] [--kind <kind>] [--user|--project] [--from <index.yaml>] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "components"],

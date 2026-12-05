@@ -671,7 +671,7 @@ describe("skill frontmatter cache", () => {
 			rmSync(skillFile);
 			equal(description(), undefined);
 			const persisted = JSON.parse(readFileSync(cacheFile(), "utf8")) as { entries: Record<string, unknown> };
-			deepEqual(Object.keys(persisted.entries), [], "a deleted skill's entry is dropped");
+			ok(!(skillFile in persisted.entries), "a deleted skill's entry is dropped");
 		});
 
 		it("reads a damaged cache file or entry as a miss and parses the source", () => {
