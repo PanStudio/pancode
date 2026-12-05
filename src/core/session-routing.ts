@@ -19,7 +19,8 @@
  */
 
 import type { PancodeSettings } from "./config.js";
-import { type PresetBody, type PresetSlot, parseSlotRoute, presetModelRef, presetRoute } from "./presets.js";
+import type { PresetBody, PresetSlot } from "./presets.js";
+import { parseSlotRoute, presetModelRef, presetRoute } from "./presets.js";
 import { keepConnectionOrigins } from "./project-connection-urls.js";
 import { isRecord } from "./type-guards.js";
 
@@ -409,10 +410,14 @@ export function mergeRoutingPatchIntoSettings(
  * merged alone into settings.yaml lands beside whatever connection the file holds
  * and names a route that was never chosen. Returns null for non-routing ids.
  */
-export function routingPatchForId(path: string, settings: Readonly<PancodeSettings>): RoutingPatch | null {
+export function routingPatchForId(
+	path: string,
+	settings: Readonly<PancodeSettings>,
+	saved: Readonly<PancodeSettings> = settings,
+): RoutingPatch | null {
 	switch (path) {
 		case "presets.use":
-			return presetRoutingPatch(settings, settings.presets.use);
+			return presetRoutingPatch(saved, settings.presets.use);
 		case "chat.connection":
 			return { orchestrator: { connection: settings.chat.connection, model: settings.chat.model } };
 		case "chat.model":
@@ -457,8 +462,13 @@ function scopeEquals(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolea
  * overlay) into the session state without letting unrelated edits persist the
  * session's routing as new defaults.
  */
-export function diffRouting(prev: Readonly<PancodeSettings>, next: Readonly<PancodeSettings>): RoutingPatch | null {
-	if (prev.presets.use !== next.presets.use) return presetRoutingPatch(next, next.presets.use);
+export function diffRouting(
+	prev: Readonly<PancodeSettings>,
+	next: Readonly<PancodeSettings>,
+	// A preset switch reads the saved leaves: the effective view already carries the previous preset's routes.
+	saved: Readonly<PancodeSettings> = next,
+): RoutingPatch | null {
+	if (prev.presets.use !== next.presets.use) return presetRoutingPatch(saved, next.presets.use);
 	const patch: RoutingPatch = {};
 	const orchestrator = diffConnection(prev.chat, next.chat);
 	if (orchestrator) patch.orchestrator = orchestrator;

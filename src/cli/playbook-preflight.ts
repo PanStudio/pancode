@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
-import { isPresetSlot, PRESET_SLOTS, type PresetSlot, presetRoute } from "../core/presets.js";
+import type { PresetSlot } from "../core/presets.js";
+import { isPresetSlot, PRESET_SLOTS, presetRoute } from "../core/presets.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import {
 	loadPlaybook,

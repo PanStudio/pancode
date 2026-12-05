@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { type PancodeSettings, settingsValuesEqual } from "../../core/config.js";
+import type { PancodeSettings } from "../../core/config.js";
+import { settingsValuesEqual } from "../../core/config.js";
 import type { PresetBody, PresetSettings, PresetSlot } from "../../core/presets.js";
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import { formatControlValue } from "../../core/settings-controls.js";
@@ -930,7 +931,8 @@ export function buildRoleMapSettingsDiff(
 		}
 	}
 
-	const presetName = plan.primaryConnectionId;
+	// `use` names the active preset, so a connection with that id gets a preset name of its own.
+	const presetName = plan.primaryConnectionId === "use" ? "use-preset" : plan.primaryConnectionId;
 	const { changes, patch } = buildChangesForRoutes(presetName, activeRoutes, currentSettings);
 	const afterActive = patch.presets ? { presets: patch.presets } : currentSettings;
 	const proposals: CrossSubscriptionDiffProposal[] = pendingProposals.map(({ role, proposal }) => ({

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/defaults.js";
 import { parseDuration } from "../core/duration.js";
-import { isPresetSlot, PRESET_SLOTS, type PresetSlot } from "../core/presets.js";
+import type { PresetSlot } from "../core/presets.js";
+import { isPresetSlot, PRESET_SLOTS } from "../core/presets.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../core/tool-limit-flags.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";

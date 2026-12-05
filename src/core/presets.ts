@@ -7,7 +7,8 @@
 
 import type { PancodeSettings } from "./config.js";
 import { isRecord } from "./type-guards.js";
-import { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
+import type { ThinkingLevel } from "./views/thinking-levels.js";
+import { THINKING_LEVELS } from "./views/thinking-levels.js";
 
 export const PRESET_SLOTS = [
 	"chat",

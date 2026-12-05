@@ -5,15 +5,8 @@
  * capability gates, tool-call capability, best-available and capability-matched picks, and the resolved connection.
  */
 
-import {
-	agentSlot,
-	isPresetSlot,
-	PRESET_SLOTS,
-	type PresetSettings,
-	type PresetSlot,
-	presetRoute,
-	WORKER_SLOTS,
-} from "../../core/presets.js";
+import type { PresetSettings, PresetSlot } from "../../core/presets.js";
+import { agentSlot, isPresetSlot, PRESET_SLOTS, presetRoute, WORKER_SLOTS } from "../../core/presets.js";
 import { acpFleetDefaultRefusal } from "../../core/runtime-vocabulary.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { ConfigContract } from "../config/contract.js";

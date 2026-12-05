@@ -2,23 +2,26 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import { readSettings } from "../core/config.js";
-import { PRESET_SLOTS, type PresetSettings } from "../core/presets.js";
+import type { PresetSettings } from "../core/presets.js";
+import { PRESET_SLOTS } from "../core/presets.js";
 import { isRecord } from "../core/type-guards.js";
 import { runtimeComponentForRuntime } from "../domains/install/components.js";
 import { inspectRuntimeComponent } from "../domains/install/index.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { isOrchestratorEligibleRuntime, readConnectionModelSnapshot } from "../domains/providers/index.js";
+import type {
+	PanCodeRoleDefinition,
+	PanCodeRoleId,
+	SettingsLeafChange,
+	SubscriptionConnectionInput,
+	SubscriptionRoleMap,
+	SubscriptionVendor,
+} from "../domains/providers/model-role-map.js";
 import {
 	buildRoleMapSettingsDiff,
 	classifyModelId,
 	PANCODE_ROLE_DEFINITIONS,
-	type PanCodeRoleDefinition,
-	type PanCodeRoleId,
 	resolveSubscriptionRoleMap,
-	type SettingsLeafChange,
-	type SubscriptionConnectionInput,
-	type SubscriptionRoleMap,
-	type SubscriptionVendor,
 	servesFleetWorkersOnly,
 	subscriptionVendorForRuntime,
 } from "../domains/providers/model-role-map.js";

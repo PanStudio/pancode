@@ -8,7 +8,8 @@ import {
 	updateSettings,
 } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
-import { PRESET_SLOTS, type PresetBody, parseSlotRoute, presetNames } from "../core/presets.js";
+import type { PresetBody } from "../core/presets.js";
+import { PRESET_SLOTS, parseSlotRoute, presetNames } from "../core/presets.js";
 import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";
 import {
 	applyConnectionCredentialPlan,

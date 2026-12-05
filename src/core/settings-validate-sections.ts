@@ -21,7 +21,8 @@ import {
 	THINKING_LEVELS,
 } from "./defaults.js";
 import { MODEL_TIERS } from "./model-tier.js";
-import { PRESET_SLOTS, type PresetBody, type PresetSettings, type PresetSlot, parseSlotRoute } from "./presets.js";
+import type { PresetBody, PresetSettings, PresetSlot } from "./presets.js";
+import { PRESET_SLOTS, parseSlotRoute } from "./presets.js";
 import { parseEgressAllowEntry, upstreamProxyProblem } from "./sandbox/egress/policy.js";
 import { homeReadRootProblem } from "./sandbox/home-read-roots.js";
 import { EGRESS_MODES, EGRESS_PRESET_NAMES, HOME_READ_MODES, HOME_READ_TOOLCHAINS } from "./sandbox/types.js";
@@ -468,7 +469,7 @@ export function validateTelemetry(issues: Issues, rawValue: unknown, settings: P
 
 /**
  * `presets`: each named preset maps slots to `connection[/model][:thinking]` routes and may pin agents to slots. A route
- * on a connection this file does not define is dropped like a dangling `validateRoute` connection.
+ * on a connection this file does not define is dropped with an issue, as `safety.review.connection` reports one.
  */
 export function validatePresets(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
 	if (!isRecord(rawValue)) {
@@ -492,6 +493,7 @@ export function validatePresets(issues: Issues, rawValue: unknown, settings: Pan
 			const route = parseSlotRoute(text);
 			if (route === null) issues.add(`${path}.${slot}`, "expected connection/model[:thinking]");
 			else if (settings.connections.some((entry) => entry.id === route.connection)) preset[slot] = text.trim();
+			else issues.add(`${path}.${slot}`, `unknown connection '${route.connection}'; the slot is dropped`);
 		}
 		if ("agents" in body) {
 			const agents = expectMap(issues, `${path}.agents`, body.agents);
