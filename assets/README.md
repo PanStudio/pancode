@@ -41,8 +41,7 @@ copies.
 The PNG files in `screenshots/` include the current terminal boot and actual
 desktop overview, conversation, and Artifacts captures in dark and light themes.
 The v0.5.7 desktop examples use a real model-created temperature-calibration
-session with seven passing tests recorded by `verify`. Its runnable source is in
-[`examples/temperature-calibration`](../examples/temperature-calibration/README.md).
+session with seven passing tests recorded by `verify`.
 The overview captures redact the recent project's absolute path for publication;
 the terminal uses an isolated model profile and crops only blank bottom margin.
 The manifest records this provenance. WebP companions are optimized for inline
