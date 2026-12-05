@@ -265,13 +265,15 @@ export class Step {
 			this.message.content.push(placeholder);
 			this.stream.push({ type: "toolcall_start", contentIndex: index, partial: this.message });
 		}
-		if (delta.length === 0) return;
+		const block = this.message.content[index] as StreamingToolCall;
+		const named = !block.name && Boolean(name);
+		if (named) block.name = name as string;
+		if (delta.length === 0 && !named) return;
 		// The call's arguments become its parsed input once that input is whole JSON; until then they are the partial
 		// arguments and the block carries the text so far as `partialJson`, the mark of a call whose arguments are not
 		// yet final.
-		const block = this.message.content[index] as StreamingToolCall;
 		const input = this.streamedInputs.get(block);
-		if (block.partialJson !== undefined && input !== undefined) {
+		if (delta.length > 0 && block.partialJson !== undefined && input !== undefined) {
 			const closed = input.append(delta);
 			block.arguments = input.arguments.append(delta);
 			block.partialJson = input.arguments.text;
@@ -444,6 +446,9 @@ export class Step {
 				);
 				return;
 			}
+			case "assistant.message_start":
+				this.start();
+				return;
 			case "assistant.message_delta":
 				if (!event.data.parentToolCallId) {
 					this.answered = true;

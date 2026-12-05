@@ -594,6 +594,10 @@ describe("session integrity", () => {
 			);
 			syncedPaths.length = 0;
 			context.mock.timers.tick(500);
+			const deadline = Date.now() + 2000;
+			while (syncedPaths.length === 0 && Date.now() < deadline) {
+				await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+			}
 			deepStrictEqual(syncedPaths, [paths.current]);
 			deepStrictEqual(fs.readFileSync(paths.current), before);
 		} finally {
