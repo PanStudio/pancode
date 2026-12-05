@@ -3,6 +3,7 @@
 import type { Component, ScrollViewScrollbar, TUI, TuiMode } from "../engine/tui.js";
 import { ScrollView, TuiAltScreen, truncateToWidth, VStack, visibleWidth } from "../engine/tui.js";
 import { type BottomRegionManager, type BottomRegionSlot, createBottomRegionManager } from "./bottom-region.js";
+import { afterCanvasImage, isGraphicsRow } from "./canvas-image-boundary.js";
 import type { ChatPanelRegions } from "./chat-panel.js";
 import { keptRows } from "./kept-rows.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
@@ -50,7 +51,8 @@ export interface LayoutOptions {
 interface DockAwareEditor extends Component {
 	isDocked?(): boolean;
 	isCanvasPage?(): boolean;
-	canvasViewportTop?(): number | undefined;
+	canvasViewport?(): { previousViewportTop: number; previousLines: readonly string[] } | undefined;
+	render(width: number, imageRows?: number): string[];
 }
 
 /**
@@ -383,7 +385,7 @@ class RegularRoot implements Component {
 	private totalRows = 0;
 	private docked = false;
 	/** A page may cover the viewport, never the transcript rows already in native scrollback. */
-	private canvas: { top: number; rows: string[] } | undefined;
+	private canvas: { anchor: number; imageRows: number; top: number; rows: string[] } | undefined;
 
 	private readonly bottomRegion: BottomRegionManager;
 
@@ -465,12 +467,19 @@ class RegularRoot implements Component {
 		const editor = this.parts.editor as DockAwareEditor;
 		const docked = !this.dockReleased && editor.isDocked?.() === true;
 		const height = docked && editor.isCanvasPage?.() ? this.options.getTerminalRows?.() : undefined;
+		if (height !== undefined && this.canvas === undefined) {
+			// Use the last *painted* image. Pi considers its old reservation as well as the next frame's.
+			const painted = editor.canvasViewport?.();
+			const origin = painted?.previousViewportTop ?? Math.max(0, this.totalRows - height);
+			const anchor = afterCanvasImage(painted?.previousLines ?? out, origin);
+			this.canvas = { anchor, imageRows: anchor - origin, top: anchor, rows: [] };
+		}
 		if (!this.dockReleased) {
 			const header = this.bottomRegion.renderHeader(width);
 			// The footer publishes its height to the editor. A growing live band must not push a page into scrollback
 			// for one frame before its body learns the new budget.
 			const pageFooter = height === undefined ? undefined : this.bottomRegion.renderFooterStack(width);
-			const editorRows = editor.render(width);
+			const editorRows = editor.render(width, height === undefined ? 0 : this.canvas?.imageRows);
 			const footer = pageFooter ?? this.bottomRegion.renderFooterStack(width);
 			write(header);
 			for (const lines of this.bottomRegion.budgetAboveEditor(width, editorRows.length, footer.length, header.length))
@@ -481,7 +490,7 @@ class RegularRoot implements Component {
 		this.heldPieces = holds;
 		out.length = row;
 		this.keptRowCount = Math.min(firstChanged < 0 ? row : firstChanged, previousLength);
-		if (height !== undefined) return this.renderCanvas(editor, bottomStart, height);
+		if (height !== undefined && this.canvas) return this.renderCanvas(this.canvas, bottomStart, height);
 		if (this.canvas !== undefined) {
 			// The covered rows still live in `out`, not in the frame Pi diffed. Reveal those rows on this frame.
 			this.keptRowCount = Math.min(this.keptRowCount, this.canvas.top);
@@ -501,26 +510,23 @@ class RegularRoot implements Component {
 	 * back nor safely repaint above its previous viewport top: Pi would clear scrollback and replay the transcript.
 	 * A separate frame leaves the transcript pieces in `out` intact, even as new output arrives behind the page.
 	 */
-	private renderCanvas(editor: DockAwareEditor, bottomStart: number, height: number): string[] {
+	private renderCanvas(canvas: NonNullable<RegularRoot["canvas"]>, bottomStart: number, height: number): string[] {
 		const out = this.out;
-		const previous = this.canvas;
-		this.canvas ??= {
-			top: editor.canvasViewportTop?.() ?? Math.max(0, this.totalRows - height),
-			rows: [],
-		};
-		const canvas = this.canvas;
-		const room = Math.max(0, height - (out.length - bottomStart));
+		const room = Math.max(0, height - canvas.imageRows - (out.length - bottomStart));
 		const tail = Math.max(0, bottomStart - room);
-		const top = Math.min(canvas.top, tail);
+		const top = Math.min(canvas.anchor, tail);
 		// A resize can leave less transcript. Never let a later frame vouch for rows this page replaced.
-		this.keptRowCount = Math.min(this.keptRowCount, top);
-		for (let i = previous === undefined ? 0 : this.keptRowCount; i < top; i++) canvas.rows[i] = out[i] as string;
+		this.keptRowCount = Math.min(this.keptRowCount, top, canvas.top);
+		for (let i = canvas.rows.length === 0 ? 0 : this.keptRowCount; i < top; i++) canvas.rows[i] = out[i] as string;
 		let row = top;
 		// A tool row often has blank separators on both sides. Keep its preceding conversation line rather
 		// than spending the first row of the transcript sliver on the gap between them.
-		const leadingGap = room > 1 && tail > top && out[tail] === "";
+		const suffix = tail > top ? Math.min(bottomStart, afterCanvasImage(out, tail)) : tail;
+		for (let i = tail; i < suffix; i++) canvas.rows[row++] = "";
+		const leadingGap =
+			room > 1 && tail > top && suffix === tail && out[tail] === "" && !isGraphicsRow(out[tail - 1] ?? "");
 		if (leadingGap) canvas.rows[row++] = out[tail - 1] as string;
-		for (let i = tail + (leadingGap ? 1 : 0); i < out.length; i++) canvas.rows[row++] = out[i] as string;
+		for (let i = suffix + (leadingGap ? 1 : 0); i < out.length; i++) canvas.rows[row++] = out[i] as string;
 		canvas.rows.length = row;
 		canvas.top = top;
 		this.bottomRows = row - bottomStart;

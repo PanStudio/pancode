@@ -651,6 +651,7 @@ export class PancodeEditor extends Editor {
 		width: number,
 		theme: PancodeTheme,
 		rail: EditorRailState,
+		imageRows: number,
 	): { lines: string[]; bodyEnd: number } {
 		const gutter = PancodeEditor.DOCK_GUTTER;
 		const contentWidth = Math.max(1, width - gutter * 2);
@@ -659,7 +660,7 @@ export class PancodeEditor extends Editor {
 		// An adaptive surface waiting on the operator's answer (the interview) may fill the screen, so its question reads whole.
 		const fill = adaptive && entry.frame.dockAwaitingInput?.() === true;
 		const bodyRows = entry.canvas
-			? dockCanvasRows(this.dockHost)
+			? Math.max(1, dockCanvasRows(this.dockHost) - imageRows)
 			: grows
 				? dockGrowthRows(this.dockHost, fill)
 				: dockBodyRows(this.dockHost);
@@ -1026,7 +1027,7 @@ export class PancodeEditor extends Editor {
 		super.invalidate();
 	}
 
-	override render(width: number): string[] {
+	override render(width: number, imageRows = 0): string[] {
 		if (this.renderedSkinEpoch !== skinEpoch()) {
 			this.renderedSkinEpoch = skinEpoch();
 			this.surfacePainters.clear();
@@ -1034,7 +1035,7 @@ export class PancodeEditor extends Editor {
 		}
 		// The border and wrap need a few columns; narrower would overflow the stack.
 		if (width < 3) return [" ".repeat(Math.max(0, width))];
-		return this.renderSurface(width);
+		return this.renderSurface(width, imageRows);
 	}
 
 	/** A docked menu or card holds the composer's rows. */
@@ -1048,11 +1049,11 @@ export class PancodeEditor extends Editor {
 	}
 
 	/** Read the physical scrollback boundary once on canvas entry, never on a composer keystroke. */
-	canvasViewportTop(): number | undefined {
-		return this.dockHost instanceof TuiMainScreen ? this.dockHost.captureRenderState().previousViewportTop : undefined;
+	canvasViewport(): ReturnType<TuiMainScreen["captureRenderState"]> | undefined {
+		return this.dockHost instanceof TuiMainScreen ? this.dockHost.captureRenderState() : undefined;
 	}
 
-	private renderSurface(width: number): string[] {
+	private renderSurface(width: number, imageRows: number): string[] {
 		this.autocompleteRowMap = null;
 		this.autocompleteSourceStart = Number.POSITIVE_INFINITY;
 		const safeWidth = Math.max(0, width);
@@ -1099,7 +1100,7 @@ export class PancodeEditor extends Editor {
 				yolo: this.chrome.getAutonomy?.() === "yolo",
 				...(docked.approval && docked.island !== true ? { tone: "attentionRail" as const } : {}),
 			};
-			const { lines, bodyEnd } = this.renderDock(docked, safeWidth, theme, rail);
+			const { lines, bodyEnd } = this.renderDock(docked, safeWidth, theme, rail, imageRows);
 			this.autocompleteRowMap = lines.map(() => -1);
 			return this.paintComposerBody(lines, safeWidth, bodyEnd, "menuOption");
 		}
