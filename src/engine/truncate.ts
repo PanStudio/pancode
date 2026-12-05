@@ -59,32 +59,26 @@ export function splitLinesForCounting(content: string): string[] {
 /** Size words live with the views both surfaces render from. */
 export { formatSize } from "../core/views/tool-words.js";
 
-function prepareTruncation(content: string, options: TruncationOptions) {
-	const maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
-	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-
-	const totalBytes = Buffer.byteLength(content, "utf-8");
-	const lines = splitLinesForCounting(content);
-	const totalLines = lines.length;
-
-	// Check if no truncation needed
-	const untruncated: TruncationResult | null =
-		totalLines <= maxLines && totalBytes <= maxBytes
-			? {
-					content,
-					truncated: false,
-					truncatedBy: null,
-					totalLines,
-					totalBytes,
-					outputLines: totalLines,
-					outputBytes: totalBytes,
-					lastLinePartial: false,
-					firstLineExceedsLimit: false,
-					maxLines,
-					maxBytes,
-				}
-			: null;
-	return { maxLines, maxBytes, totalBytes, lines, totalLines, untruncated };
+function untruncatedResult(
+	content: string,
+	totalLines: number,
+	totalBytes: number,
+	maxLines: number,
+	maxBytes: number,
+): TruncationResult {
+	return {
+		content,
+		truncated: false,
+		truncatedBy: null,
+		totalLines,
+		totalBytes,
+		outputLines: totalLines,
+		outputBytes: totalBytes,
+		lastLinePartial: false,
+		firstLineExceedsLimit: false,
+		maxLines,
+		maxBytes,
+	};
 }
 
 /**
@@ -95,8 +89,17 @@ function prepareTruncation(content: string, options: TruncationOptions) {
  * returns empty content with firstLineExceedsLimit=true.
  */
 export function truncateHead(content: string, options: TruncationOptions = {}): TruncationResult {
-	const { maxLines, maxBytes, totalBytes, lines, totalLines, untruncated } = prepareTruncation(content, options);
-	if (untruncated) return untruncated;
+	const maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
+	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+
+	const totalBytes = Buffer.byteLength(content, "utf-8");
+	const lines = splitLinesForCounting(content);
+	const totalLines = lines.length;
+
+	// Check if no truncation needed
+	if (totalLines <= maxLines && totalBytes <= maxBytes) {
+		return untruncatedResult(content, totalLines, totalBytes, maxLines, maxBytes);
+	}
 
 	// Check if first line alone exceeds byte limit
 	const firstLineBytes = Buffer.byteLength(lines[0]!, "utf-8");
@@ -180,8 +183,17 @@ function sliceHead(text: string, maxUnits: number): string {
  * May return partial first line if the last line of original content exceeds byte limit.
  */
 export function truncateTail(content: string, options: TruncationOptions = {}): TruncationResult {
-	const { maxLines, maxBytes, totalBytes, lines, totalLines, untruncated } = prepareTruncation(content, options);
-	if (untruncated) return untruncated;
+	const maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
+	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+
+	const totalBytes = Buffer.byteLength(content, "utf-8");
+	const lines = splitLinesForCounting(content);
+	const totalLines = lines.length;
+
+	// Check if no truncation needed
+	if (totalLines <= maxLines && totalBytes <= maxBytes) {
+		return untruncatedResult(content, totalLines, totalBytes, maxLines, maxBytes);
+	}
 
 	// Work backwards from the end
 	const outputLinesArr: string[] = [];

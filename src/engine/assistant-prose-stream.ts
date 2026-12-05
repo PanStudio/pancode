@@ -105,7 +105,7 @@ export function filterAssistantProseStream(
 			}
 			output.end(final(await source.result()));
 		} catch (cause) {
-			emitStreamCatchError(output, model, cause, lastPartial ? final(lastPartial) : undefined);
+			emitStreamCatchError(output, model, cause, lastPartial, final);
 		}
 	})();
 	return output;
@@ -116,18 +116,23 @@ export function emitStreamCatchError(
 	model: Model<Api>,
 	cause: unknown,
 	lastPartial?: AssistantMessage,
+	project?: (message: AssistantMessage) => AssistantMessage,
 ): void {
 	const reason = cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error";
 	const message: AssistantMessage = {
-		...(lastPartial ?? {
-			role: "assistant" as const,
-			content: [],
-			api: model.api,
-			provider: model.provider,
-			model: model.id,
-			usage: zeroUsage(),
-			timestamp: Date.now(),
-		}),
+		...(lastPartial
+			? project
+				? project(lastPartial)
+				: lastPartial
+			: {
+					role: "assistant" as const,
+					content: [],
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					usage: zeroUsage(),
+					timestamp: Date.now(),
+				}),
 		stopReason: reason,
 		errorMessage: cause instanceof Error ? cause.message : String(cause),
 	};

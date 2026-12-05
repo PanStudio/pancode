@@ -397,12 +397,12 @@ function runTitle(env: RunEnvelope): string {
 
 export function runArtifactBase(
 	env: RunEnvelope,
-	category: ViewArtifact["category"],
+	provider: Pick<ArtifactProvider, "category">,
 	path: string,
 ): Omit<ViewArtifact, "load" | "verify"> {
 	return {
 		id: env.id,
-		category,
+		category: provider.category,
 		title: runTitle(env),
 		timestamp: parseTime(env.endedAt ?? env.startedAt),
 		sizeBytes: maybeSizeBytes(path),
@@ -431,7 +431,7 @@ export class RunRecordArtifactProvider implements ArtifactProvider {
 			.map((env) => {
 				const path = telemetryJournalPath(telemetryRunDirectory(this.deps.stateDir, env.id));
 				return {
-					...runArtifactBase(env, this.category, path),
+					...runArtifactBase(env, this, path),
 					load: () => loadRunRecordSummary(this.deps.stateDir, env.id),
 					verify: async () => {
 						const result = verifyRunRecordReport(this.deps.stateDir, env.id);

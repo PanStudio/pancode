@@ -51,7 +51,7 @@ export class DispatchArtifactProvider implements ArtifactProvider {
 			const journalPath = telemetryJournalPath(telemetryRunDirectory(this.deps.stateDir, env.id));
 			const path = maybeSizeBytes(journalPath) !== undefined ? journalPath : ledgerPath;
 			return {
-				...runArtifactBase(env, this.category, path),
+				...runArtifactBase(env, this, path),
 				load: async () => {
 					let record: RunTelemetryV1 | null = null;
 					try {

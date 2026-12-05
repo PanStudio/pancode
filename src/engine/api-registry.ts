@@ -193,7 +193,7 @@ function wrapEngineStream<TOptions extends StreamOptions & StreamIdleOption>(
 	options: TOptions | undefined,
 	dispatch: (sized: TOptions | undefined) => AssistantMessageEventStream,
 	scope?: ProviderCallScope,
-	onPayloadSettled?: (serialized: string | undefined) => void,
+	research?: { readonly settle: (serialized: string | undefined) => void },
 ): AssistantMessageEventStream {
 	return filterAssistantProseStream(
 		boundStreamIdle(model, options, (idleBounded) =>
@@ -214,7 +214,7 @@ function wrapEngineStream<TOptions extends StreamOptions & StreamIdleOption>(
 							observeAnthropicResponse(model, effective, (anthropic) =>
 								observeResponsesTransport(model, anthropic, (transport) =>
 									observeResponsesModelId(model, transport, (observed) =>
-										observePayloadBytes(model, observed, dispatch, onPayloadSettled),
+										observePayloadBytes(model, observed, dispatch, research?.settle),
 									),
 								),
 							),
@@ -285,7 +285,7 @@ function scopedEngineStreamSimple(
 		withResponse,
 		(sized) => dispatchEngineStreamSimple(model, context, sized),
 		scope,
-		research?.settle,
+		research,
 	);
 	if (!call) return stream;
 	// Pi's provider owns the request from here under transport option B; TTFT is firstToken minus send.end.
