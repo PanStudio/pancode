@@ -191,7 +191,7 @@ function wrapEngineStream<TOptions extends StreamOptions & StreamIdleOption>(
 	model: Model<Api>,
 	context: Context,
 	options: TOptions | undefined,
-	dispatch: (sized: TOptions | undefined) => AssistantMessageEventStream,
+	dispatch: (model: Model<Api>, context: Context, sized: TOptions | undefined) => AssistantMessageEventStream,
 	scope?: ProviderCallScope,
 	research?: { readonly settle: (serialized: string | undefined) => void },
 ): AssistantMessageEventStream {
@@ -214,7 +214,7 @@ function wrapEngineStream<TOptions extends StreamOptions & StreamIdleOption>(
 							observeAnthropicResponse(model, effective, (anthropic) =>
 								observeResponsesTransport(model, anthropic, (transport) =>
 									observeResponsesModelId(model, transport, (observed) =>
-										observePayloadBytes(model, observed, dispatch, research?.settle),
+										observePayloadBytes(model, observed, (sized) => dispatch(model, context, sized), research?.settle),
 									),
 								),
 							),
@@ -232,7 +232,7 @@ export function engineStream(
 	context: Context,
 	options?: StreamOptions & StreamIdleOption,
 ): AssistantMessageEventStream {
-	return wrapEngineStream(model, context, options, (sized) => dispatchEngineStream(model, context, sized));
+	return wrapEngineStream(model, context, options, dispatchEngineStream);
 }
 
 export function engineStreamSimple(
@@ -279,14 +279,7 @@ function scopedEngineStreamSimple(
 				},
 			}
 		: options;
-	const stream = wrapEngineStream(
-		model,
-		context,
-		withResponse,
-		(sized) => dispatchEngineStreamSimple(model, context, sized),
-		scope,
-		research,
-	);
+	const stream = wrapEngineStream(model, context, withResponse, dispatchEngineStreamSimple, scope, research);
 	if (!call) return stream;
 	// Pi's provider owns the request from here under transport option B; TTFT is firstToken minus send.end.
 	call.stage("send", "end");

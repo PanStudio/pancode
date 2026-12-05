@@ -390,32 +390,9 @@ export class EvidenceArtifactProvider implements ArtifactProvider {
 	}
 }
 
-function runTitle(env: RunEnvelope): string {
+export function runTitle(env: RunEnvelope): string {
 	// The list leads with the outcome in the words the board and card use: `cancelled`, not the ledger's `canceled`.
 	return safeTitle(`${plainOutcomeLabel(env.outcome ?? env.status)} · ${env.agentId} · ${env.task}`, env.id);
-}
-
-export function runArtifact(
-	env: RunEnvelope,
-	provider: Pick<ArtifactProvider, "category">,
-	path: string,
-	load: ViewArtifact["load"],
-	verify?: ViewArtifact["verify"],
-): ViewArtifact {
-	return {
-		id: env.id,
-		category: provider.category,
-		title: runTitle(env),
-		timestamp: parseTime(env.endedAt ?? env.startedAt),
-		sizeBytes: maybeSizeBytes(path),
-		path,
-		description: env.task,
-		runId: env.id,
-		...(env.sessionId ? { sessionId: env.sessionId } : {}),
-		searchText: [env.id, env.agentId, env.task, env.connectionId, env.runtimeId, env.runtimeKind, env.cwd],
-		load,
-		...(verify !== undefined ? { verify } : {}),
-	};
 }
 
 /** Finished runs by their sealed run record: the `run` category, whose id `/view verify` names (#434). */
@@ -434,12 +411,19 @@ export class RunRecordArtifactProvider implements ArtifactProvider {
 			)
 			.map((env) => {
 				const path = telemetryJournalPath(telemetryRunDirectory(this.deps.stateDir, env.id));
-				return runArtifact(
-					env,
-					this,
+				return {
+					id: env.id,
+					category: this.category,
+					title: runTitle(env),
+					timestamp: parseTime(env.endedAt ?? env.startedAt),
+					sizeBytes: maybeSizeBytes(path),
 					path,
-					() => loadRunRecordSummary(this.deps.stateDir, env.id),
-					async () => {
+					description: env.task,
+					runId: env.id,
+					...(env.sessionId ? { sessionId: env.sessionId } : {}),
+					searchText: [env.id, env.agentId, env.task, env.connectionId, env.runtimeId, env.runtimeKind, env.cwd],
+					load: () => loadRunRecordSummary(this.deps.stateDir, env.id),
+					verify: async () => {
 						const result = verifyRunRecordReport(this.deps.stateDir, env.id);
 						if (!result.ok) return { ok: false, detail: result.reason };
 						// A valid seal and a checked result are separate facts.
@@ -449,7 +433,7 @@ export class RunRecordArtifactProvider implements ArtifactProvider {
 							compromised: result.compromised,
 						};
 					},
-				);
+				};
 			});
 	}
 }
