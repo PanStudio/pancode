@@ -45,7 +45,7 @@ The verifier, tester, reviewer, coder, documenter, wiki-writer and git-master ag
 
 ## Four presets to start from
 
-The examples below use generic connection ids. Replace them with the ids `pancode connections` lists, and with models your connection offers. A preset can only name connections defined in the same settings: a slot whose connection is missing is dropped when the file is read.
+The examples below use generic connection ids. Replace them with the ids `pancode connections` lists, and with models your connection offers. A preset can only name connections defined in the same settings: a slot on an unknown connection is reported and dropped when the file is read. `use` cannot name a preset, since it names the active one.
 
 ::: steps
 ### An Anthropic subscription
@@ -127,7 +127,7 @@ presets:
 
 ### Switch during a session
 
-`/preset` lists the presets in your settings and marks the active one. `/preset local` moves this session to `local`: chat, memory and the worker default change at once, and every agent dispatched afterwards takes its slot from the new preset. The switch lasts for this session only.
+`/preset` lists the presets in your settings and marks the active one. `/preset local` moves this session to `local`: chat, memory and the worker default change at once, and every agent dispatched afterwards takes its slot from the new preset. The switch lasts for this session only, and works the same in an editor connected over ACP.
 
 ```text
 /preset
@@ -148,10 +148,18 @@ pancode run --preset anthropic "Explain how this project runs its tests. Do not 
 A name your settings do not define stops before the session starts, and the error lists the names that are defined.
 :::
 
-`/model` still works while a preset is active. It changes the conversation for this session. If you save that change while the active preset sets a `chat` slot, PanCode writes it into that slot instead of `chat.model`. The `--connection` and `--model` flags apply on top of the preset's chat route.
+`/model` still works while a preset is active. It changes the conversation for this session. If you save that change, PanCode writes it into the active preset's `chat` slot, adding the slot when the preset had none, instead of `chat.model`. The `--connection` and `--model` flags apply on top of the preset's chat route.
 
 ::: result What you should see
 `/preset` answers with the defined names and `(active)` beside the current one, and a switch answers `active this session: preset local`. `pancode doctor` lists, for each connection, the active preset's slots routed to it. This shows where each role is routed; it does not show that the model does the role well.
+:::
+
+## Change one slot
+
+Edit `settings.yaml` directly, or ask Panos. Panos changes one slot at a time through `presets.<name>.<slot>` and shows you the change before it applies; an empty value removes the slot.
+
+::: prompt Change one slot
+Set the compaction slot of my local preset to local-small/qwen3-4b.
 :::
 
 ## Pin one agent to another slot
@@ -162,7 +170,6 @@ Pins belong to the preset, so switching presets can move an agent too. For one r
 
 ::: limits Know what a preset does not do
 - A preset chooses models, not machines. Where a worker runs is set by your fleet hosts.
-- `/preset` is a terminal command. An editor connected over ACP does not offer it; set `presets.use` instead.
 - PanCode validates presets when it reads settings. An unknown slot or a pin to something that is not a slot is reported, and removing a connection removes the slots that name it.
 - A subscription route keeps its provider's authentication and usage terms, and some bridges are text-only, so check a route before you put it in the `vision` slot.
 - Nothing here measures quality or cost. Compare models on your own tasks before you settle on a preset.
