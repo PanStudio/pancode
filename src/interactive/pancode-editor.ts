@@ -40,7 +40,7 @@ import {
 } from "./pancode-editor-model.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
 import type { PancodeTheme } from "./theme/index.js";
-import { editorTheme, GLYPH, padAnsi, pancodeTheme, projectsYolo, rule, withThemeContext } from "./theme/index.js";
+import { editorTheme, GLYPH, padAnsi, pancodeTheme, rule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import { createComposerSurfacePainter } from "./theme/yolo-surface.js";
 
@@ -395,11 +395,13 @@ export class PancodeEditor extends Editor {
 			left = [draftLabel, note ? theme.style("draftState", note, { bold: true }) : ""].filter(Boolean).join(separator);
 		}
 		let queued = this.queuedSummary(width, theme, false);
-		let right = [position, queued].filter(Boolean).join(separator);
+		const modeLabel = yolo ? theme.fg("yoloLabel", "YOLO") : "";
+		let right = [position, queued, modeLabel].filter(Boolean).join(separator);
 		const bothChrome = left && right ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE;
-		if (left && right && visibleWidth(left) + visibleWidth(right) + bothChrome > width) {
+		if (right && visibleWidth(left) + visibleWidth(right) + bothChrome > width) {
 			queued = this.queuedSummary(width, theme, true);
-			right = [position, queued].filter(Boolean).join(separator);
+			right = [position, queued, modeLabel].filter(Boolean).join(separator);
+			if (modeLabel && visibleWidth(right) + bothChrome > width) right = modeLabel;
 		}
 		if (left) {
 			const room = Math.max(1, width - (right ? visibleWidth(right) + OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE));
@@ -604,36 +606,32 @@ export class PancodeEditor extends Editor {
 		pending: RuleUnit | null,
 	): string {
 		const separator = theme.fg("separator", ` ${GLYPH.sep} `);
-		const head = pending === null ? [] : [pending];
+		const yolo = rail.yolo ? { text: "YOLO", paint: (text: string) => theme.fg("yoloLabel", text) } : null;
+		const required = yolo ? [yolo] : [];
+		const choices = pending ? [[pending, ...required], required] : [required];
 		const cells = (units: readonly RuleUnit[]): number =>
 			units.reduce((sum, unit, index) => sum + visibleWidth(unit.text) + (index === 0 ? 0 : 3), 0);
 		const chrome = (units: readonly RuleUnit[]): number => (units.length > 0 ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE);
-		const whole = title.plain(Math.max(1, width - OVERLAY_RULE_BARE));
 		let fitted: { title: string; units: readonly RuleUnit[] } | null = null;
-		for (const units of [head, []]) {
-			if (visibleWidth(whole) + cells(units) + chrome(units) <= width) {
-				fitted = { title: whole, units };
+		for (const units of choices) {
+			const room = width - cells(units) - chrome(units);
+			if (room <= 0) continue;
+			const label = title.plain(room);
+			if (visibleWidth(label) <= room) {
+				fitted = { title: label, units };
 				break;
 			}
 		}
-		// Past that the title shortens to keep the pending state, and is cut only when nothing else is left on the rule.
-		if (fitted === null) {
-			for (const units of [head, []]) {
-				const room = width - cells(units) - chrome(units);
-				const shorter = room > 0 ? title.plain(room) : "";
-				if (room > 0 && visibleWidth(shorter) <= room) {
-					fitted = { title: shorter, units };
-					break;
-				}
-			}
-		}
-		const room = Math.max(1, width - OVERLAY_RULE_BARE);
-		const shown = fitted ?? { title: truncateToWidth(title.plain(room), room, GLYPH.ellipsis, false), units: [] };
+		const room = width - cells(required) - chrome(required);
+		const shown = fitted ?? {
+			title: room > 0 ? truncateToWidth(title.plain(room), room, GLYPH.ellipsis, false) : "",
+			units: required,
+		};
 		const right = shown.units.map((unit) => unit.paint(unit.text)).join(separator);
 		return renderEditorRail(
 			theme,
 			width,
-			{ left: title.paint(shown.title), leftRaw: true, leftLead: 1, right, rightRaw: true },
+			{ left: shown.title ? title.paint(shown.title) : "", leftRaw: true, leftLead: 1, right, rightRaw: true },
 			rail,
 		);
 	}
@@ -652,11 +650,11 @@ export class PancodeEditor extends Editor {
 		// An adaptive surface waiting on the operator's answer (the interview) may fill the screen, so its question reads whole.
 		const fill = adaptive && entry.frame.dockAwaitingInput?.() === true;
 		const bodyRows = grows ? dockGrowthRows(this.dockHost, fill) : dockBodyRows(this.dockHost);
-		// The body learns the rail's room first, so a list can draw in its own
-		// rows every key the rail below will have to drop. The rail is the keys'
-		// alone: thinking and context describe the composer, which is not open (F07).
-		const room = this.approvalLabelRoom(width);
-		entry.frame.setRailRoom?.(room);
+		// Islands have no top rail. Reserve the mode on their key rail before the body lays out any overflow hints.
+		const mode = entry.island && rail.yolo ? theme.fg("yoloLabel", "YOLO") : "";
+		const room = mode ? Math.max(visibleWidth(mode), width - OVERLAY_RULE_BARE) : this.approvalLabelRoom(width);
+		const keyRoom = mode ? Math.max(0, room - visibleWidth(mode) - 3) : room;
+		entry.frame.setRailRoom?.(keyRoom);
 		let body = entry.frame.renderDockBody(contentWidth, Math.max(1, bodyRows));
 		// The frame pads to its budget, and blank rows above the keys say nothing. A short surface keeps the rows its content
 		// has used so far, so a filter that narrows a list or a tab with less to show does not make the rails jump. That
@@ -685,7 +683,9 @@ export class PancodeEditor extends Editor {
 						`${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.style("decisionCue", "waiting for you", { bold: true })}`,
 				}
 			: null;
-		const hint = entry.frame.dockHint(room + 4);
+		const hint = keyRoom > 0 ? entry.frame.dockHint(keyRoom + 4) : "";
+		const keys = hint?.trim() ? theme.base("keyboardHint", truncateToWidth(hint, keyRoom, GLYPH.ellipsis, false)) : "";
+		const right = [keys, mode].filter(Boolean).join(theme.fg("separator", ` ${GLYPH.sep} `));
 		const lines = [
 			this.overlayRule(
 				width,
@@ -700,7 +700,7 @@ export class PancodeEditor extends Editor {
 			...body.map((row) => padAnsi(`${pad}${row}${pad}`, width)),
 			// The dock's keys get the hint role like every other rail; unpainted, they took the terminal's own
 			// foreground, which a light scheme such as Solarized sets below 4.5:1.
-			this.bottomRail(width, theme, rail, hint?.trim().length ? theme.base("keyboardHint", hint) : "", room),
+			this.bottomRail(width, theme, rail, right, room),
 		];
 		// The run's state rides on the top rule, so nothing joins the dock under its key rail. An island is its own frame
 		// and says its own wait, so it has no rule.
@@ -986,7 +986,6 @@ export class PancodeEditor extends Editor {
 		return this.autocompleteDockOpen || super.isShowingAutocomplete();
 	}
 
-	/** The composer surface includes its rails in yolo, including docked menus and blank padding. */
 	private paintComposerBody(
 		lines: string[],
 		width: number,
@@ -995,15 +994,14 @@ export class PancodeEditor extends Editor {
 		bodyStart = 1,
 	): string[] {
 		const theme = pancodeTheme();
-		const key = `${theme.context.mode}:${baseRole}:${width}`;
+		const key = `${baseRole}:${width}`;
 		let paint = this.surfacePainters.get(key);
 		if (paint === undefined) {
 			if (this.surfacePainters.size >= 4) this.surfacePainters.clear();
 			paint = createComposerSurfacePainter(theme, width, baseRole);
 			this.surfacePainters.set(key, paint);
 		}
-		const paintRails = projectsYolo(theme.context);
-		return lines.map((line, index) => (paintRails || (index >= bodyStart && index < bodyEnd) ? paint(line) : line));
+		return lines.map((line, index) => (index >= bodyStart && index < bodyEnd ? paint(line) : line));
 	}
 
 	override invalidate(): void {
@@ -1021,10 +1019,7 @@ export class PancodeEditor extends Editor {
 		}
 		// The border and wrap need a few columns; narrower would overflow the stack.
 		if (width < 3) return [" ".repeat(Math.max(0, width))];
-		return withThemeContext(
-			{ surface: "composer", mode: this.chrome.getAutonomy?.() === "yolo" ? "yolo" : "normal" },
-			() => this.renderSurface(width),
-		);
+		return this.renderSurface(width);
 	}
 
 	/** A docked menu or card holds the composer's rows. */

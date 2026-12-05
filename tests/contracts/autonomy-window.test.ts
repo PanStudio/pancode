@@ -34,6 +34,7 @@ import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createSafetyJudgeHost } from "../../src/entry/safety-judge-host.js";
 import { renderExitSummary } from "../../src/interactive/exit-summary.js";
 import { createExitSummaryCollector } from "../../src/interactive/exit-summary-collector.js";
+import { renderDeckDrawer } from "../../src/interactive/footer/deck-drawer.js";
 import { renderCompactDashboard } from "../../src/interactive/footer/pages.js";
 import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -557,18 +558,19 @@ test("a project may tighten any safety or fleet limit and switch review on, neve
 	strictEqual(tightened.review.enabled, true);
 });
 
-function footerAt(status: AutonomyStatus, width: number, tier: "compact" | "standard" = "standard"): string {
+function footerAt(status: AutonomyStatus, width: number, tier: "compact" | "standard" | "deck" = "standard"): string {
 	const state = footerState();
-	state.outputStyle = tier;
+	state.outputStyle = tier === "deck" ? "standard" : tier;
 	state.session.connectionId = "copilot";
-	state.session.modelId = "gpt-6-luna";
+	state.session.modelId = "claude-sonnet-4.6";
 	state.session.autonomy = "yolo";
 	state.session.yoloConfinement = "contained";
 	state.session.autonomyWindow = status;
-	return renderCompactDashboard(state, width).map(stripTerminalSequences).join("\n");
+	const rows = tier === "deck" ? renderDeckDrawer(state, width, 40) : renderCompactDashboard(state, width);
+	return rows.map(stripTerminalSequences).join("\n");
 }
 
-test("the footer shows YOLO mode, escalates ending/paused windows to the alert row, and stays bounded", () => {
+test("the deck names YOLO confinement; the footer only escalates ending and paused windows", () => {
 	const status: AutonomyStatus = {
 		usage: { toolCalls: 412, activeMs: 38 * 60_000, tokens: 1_900_000 },
 		caps: { toolCalls: 600, minutes: 120, tokens: 5_000_000 },
@@ -576,21 +578,29 @@ test("the footer shows YOLO mode, escalates ending/paused windows to the alert r
 		osSandbox: true,
 	};
 	const text = footerAt(status, 160);
-	match(text, /YOLO · contained/u);
+	doesNotMatch(text, /YOLO|contained/u);
+	match(footerAt(status, 200, "deck"), /YOLO · contained/u);
 	for (const line of text.split("\n")) ok(visibleWidth(line) <= 160);
 	const narrow = footerAt(status, 100);
-	match(narrow, /YOLO/u);
+	doesNotMatch(narrow, /YOLO/u);
 	for (const line of narrow.split("\n")) ok(visibleWidth(line) <= 100);
 	const narrowest = footerAt(status, 50);
 	doesNotMatch(narrowest, /412\/600/u);
-	match(narrowest, /^\s*▐∀▌ YOLO/u);
+	doesNotMatch(narrowest, /YOLO/u);
 	for (const line of narrowest.split("\n")) ok(visibleWidth(line) <= 50);
 	// A window about to end is an alert: the dedicated alert row carries it above Row 1 at compact.
 	const ending = footerAt({ ...status, usage: { ...status.usage, activeMs: 116 * 60_000 } }, 80, "compact").split("\n");
 	strictEqual(ending.length, 2);
 	match(ending[0] ?? "", /^\s*! 412\/600 calls · 116\/120 min/u);
 
-	match(footerAt({ ...status, osSandbox: false }, 160), /YOLO · contained \(no OS sandbox\)/u);
+	for (const width of [60, 74, 80, 86, 96, 104, 160]) {
+		const deck = footerAt({ ...status, osSandbox: false }, width, "deck").split("\n");
+		match(deck.join("\n"), /YOLO · no sandbox/u, `${width} columns`);
+		strictEqual(deck[1], footerAt(status, width, "deck").split("\n")[1], "disclosure never competes with the model row");
+		if (width === 74 || width === 80) match(deck[1] ?? "", /claude-sonnet-4\.6/u);
+		if (width === 96) match(deck[1] ?? "", /4\.6 · copilot/u);
+		ok(deck.every((row) => visibleWidth(row) === width));
+	}
 	const paused = footerAt(
 		{ ...status, halted: { kind: "calls", limit: 600, detail: "600-call cap", usage: status.usage } },
 		160,

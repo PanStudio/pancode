@@ -32,14 +32,16 @@ test("composer rails stay clean of harness facts and carry only input-owned fact
 	const bottom = () => stripTerminalSequences(editor.render(80).at(-1) ?? "");
 	strictEqual(top(), "━".repeat(80));
 	strictEqual(bottom(), "━".repeat(80));
+	const draftAndBottom = editor.render(80).slice(1);
 	autonomy = "yolo";
-	doesNotMatch(top(), /YOLO/u);
+	match(top(), / YOLO ━$/u);
+	strictEqual(editor.render(80).slice(1).join("\n"), draftAndBottom.join("\n"), "only the upper rail changes");
 	doesNotMatch(bottom(), /think|ctx|▰/u);
 	queued = 2;
 	match(top(), /2 queued · Alt\+Q review/u);
 	streaming = true;
 	editor.setText("Steer this run");
-	match(top(), /^━ STEER ━+ › 2 queued · Alt\+Q review ━$/u);
+	match(top(), /^━ STEER ━+ › 2 queued · Alt\+Q review · YOLO ━$/u);
 });
 test("composer holds input-owned rails steady around an existing draft while streaming", () => {
 	const editor = new PancodeEditor(new TuiMainScreen({ columns: 80, rows: 24, write() {} } as unknown as Terminal), {
@@ -112,14 +114,16 @@ test("overlay rule: a docked overlay carries only its own title and pending stat
 	}
 	// A docked surface waiting on the operator keeps its own pending state on the right end.
 	const tui = new TuiMainScreen({ columns: 80, rows: 24, write() {} } as unknown as Terminal);
+	let autonomy = "default";
 	const editor = new PancodeEditor(tui, {
 		isStreaming: () => true,
+		getAutonomy: () => autonomy,
 	});
 	const waiting = dockMount(
 		tui,
 		{
 			renderDockBody: (cells: number, rows: number) => Array.from({ length: Math.min(rows, 3) }, () => " ".repeat(cells)),
-			dockTitle: () => "Question",
+			dockTitle: (context) => ((context?.room ?? 80) >= "Session questions".length ? "Session questions" : "Questions"),
 			dockHint: () => "Enter answer · Esc cancel",
 			dockTone: () => undefined,
 			dockAwaitingInput: () => true,
@@ -128,9 +132,16 @@ test("overlay rule: a docked overlay carries only its own title and pending stat
 		false,
 	);
 	const waitingTop = stripTerminalSequences(editor.render(80)[0] ?? "");
-	match(waitingTop, /^━ Question ━+ ‖ waiting for you ━$/u);
+	match(waitingTop, /^━ Session questions ━+ ‖ waiting for you ━$/u);
 	doesNotMatch(waitingTop, /stopping|GPT-6-luna/u);
 	strictEqual(visibleWidth(waitingTop), 80);
+	autonomy = "yolo";
+	for (const width of [16, 33, 40, 44, 80]) {
+		const top = stripTerminalSequences(editor.render(width)[0] ?? "");
+		match(top, / YOLO ━$/u);
+		if (width === 44) match(top, /^━ Questions ━+ ‖ waiting for you · YOLO ━$/u);
+		strictEqual(visibleWidth(top), width);
+	}
 	dockUnmount(tui, waiting);
 });
 test("rail content: a multi-line `!` draft is a prompt, so its bottom rail has no shell unit (W1-10, FX-11)", () => {

@@ -22,6 +22,7 @@ export interface LayoutParts {
 	/** An extension workspace's board band; empty unless a workspace places one there. */
 	workspace?: Component;
 	pending?: Component;
+	activity?: Component;
 	editor: Component;
 	/** Ordered footer stack (one component or an array of stacked regions). */
 	footer: Component | ReadonlyArray<Component>;
@@ -51,7 +52,7 @@ interface DockAwareEditor extends Component {
 }
 
 /**
- * The ordered above-editor regions, in screen order; only input-owned and explicit workspace bands sit above the editor.
+ * The activity line stays next to the upper input rail, below any workspace and pending bands.
  */
 function aboveEditorSlots(parts: LayoutParts): BottomRegionSlot[] {
 	return [
@@ -60,6 +61,9 @@ function aboveEditorSlots(parts: LayoutParts): BottomRegionSlot[] {
 			: []),
 		...(parts.pending
 			? [{ id: "pending", component: parts.pending, priority: 0, foldable: false, selfMemoized: true }]
+			: []),
+		...(parts.activity
+			? [{ id: "activity", component: parts.activity, priority: 0, foldable: false, selfMemoized: true }]
 			: []),
 	];
 }

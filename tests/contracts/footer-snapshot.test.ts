@@ -13,6 +13,7 @@ import { footerKeyHint } from "../../src/interactive/footer/key-hints.js";
 import type { Notification } from "../../src/interactive/footer/notifications.js";
 import { formatNotificationPanel } from "../../src/interactive/footer/notifications.js";
 import { dashboardPageViewport, renderCompactDashboard } from "../../src/interactive/footer/pages.js";
+import { renderStatusLineParts } from "../../src/interactive/footer/status-line.js";
 import { dispatchSegment } from "../../src/interactive/footer-panel.js";
 import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
 import { GLYPH } from "../../src/interactive/theme/index.js";
@@ -42,11 +43,13 @@ test("unchanged footer refresh preserves rendered rows while changed state and w
 	});
 	try {
 		const first = panel.view.render(120);
+		const activity = panel.activity.render(120);
 		panel.refresh();
 		strictEqual(panel.view.render(120), first);
 		now += 1000;
 		panel.refresh();
-		notStrictEqual(panel.view.render(120), first, "status line updates elapsed phase");
+		notStrictEqual(panel.activity.render(120), activity, "activity line updates elapsed phase");
+		strictEqual(panel.view.render(120), first, "the footer stays still during activity ticks");
 		const withElapsed = panel.view.render(120);
 		used = 200;
 		panel.refresh();
@@ -108,8 +111,8 @@ test("compact and standard footers keep immediate controls and safety mode at th
 			for (const width of [40, 80, 120, 200]) {
 				const lines = renderCompactDashboard(state, width);
 				const text = lines.map(stripTerminalSequences).join("\n");
-				// Yolo never drops; the word `default` is implied by its absence once the row runs short.
-				if (autonomy === "yolo" || width >= 120) match(text, autonomy === "yolo" ? /YOLO/u : /default/u);
+				doesNotMatch(text, /YOLO/u);
+				if (autonomy === "default" && width >= 120) match(text, /default/u);
 				ok(!/learn a shortcut|Dashboard/u.test(text));
 				// Compact is the status line alone; standard keeps its hint row of keys, a W1 width does not.
 				const hintRow = style === "standard" && width >= 44;
@@ -214,9 +217,10 @@ test("retrying and cancelling workers count as active on every footer surface", 
 	for (const width of [80, 120, 200]) {
 		const compact = renderCompactDashboard(state, width);
 		const bandRows = band.render(width);
-		match(compact.map(stripTerminalSequences).join("\n"), /● 2 running/u);
+		const { activityRows } = renderStatusLineParts(state, width);
+		match(activityRows.map(stripTerminalSequences).join("\n"), /● 2 running/u);
 		match(bandRows.map(stripTerminalSequences).join("\n"), /● 2 running/u);
-		for (const line of [...compact, ...bandRows]) {
+		for (const line of [...activityRows, ...compact, ...bandRows]) {
 			ok(visibleWidth(line) <= width);
 			for (const tail of line.split(String.fromCharCode(27)).slice(1)) ok(/^\[[0-9;]*m/u.test(tail));
 		}
@@ -354,10 +358,10 @@ it("repeated idle renders and busy clock ticks reuse cached footer facts without
 
 		statusPhase = "writing";
 		panel.refresh();
-		const busyFirst = panel.view.render(96);
+		const busyFirst = panel.activity.render(96);
 		const callsWhenBusy = usageCalls;
 		now += 1000;
-		const busySecond = panel.view.render(96);
+		const busySecond = panel.activity.render(96);
 		notStrictEqual(busySecond, busyFirst, "busy elapsed clock still advances on tick");
 		strictEqual(usageCalls, callsWhenBusy, "busy clock tick must reuse cached facts snapshot");
 	} finally {
