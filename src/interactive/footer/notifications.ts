@@ -154,7 +154,7 @@ const DESKTOP_NOTIFY_BODY_MAX_BYTES = 128;
  * id because an operator running several fan-outs needs to know which one came
  * back; the id is a generated identifier, never operator or model text.
  */
-export type DesktopNotifyEvent =
+type DesktopNotifyEvent =
 	| { kind: "turn-finished" }
 	| { kind: "batch-settled"; shortId: string }
 	| { kind: "approval-needed" };
@@ -237,7 +237,7 @@ function buildDesktopNotifySequence(
 	return `\u001b]777;notify;${DESKTOP_NOTIFY_TITLE};${body}${BEL}`;
 }
 
-export interface DesktopNotifierDeps {
+interface DesktopNotifierDeps {
 	/**
 	 * Protocol write on the terminal owner. It happens outside a render
 	 * transaction, so the trace records it with `frameId: null` and it never
@@ -254,7 +254,7 @@ export interface DesktopNotifierDeps {
 	env?: Readonly<Record<string, string | undefined>>;
 }
 
-export interface DesktopNotifier {
+interface DesktopNotifier {
 	notify(event: DesktopNotifyEvent): void;
 }
 
@@ -282,7 +282,7 @@ function createDesktopNotifier(deps: DesktopNotifierDeps): DesktopNotifier {
 }
 
 /** Minimal projection of a detached batch, matching `DetachedBatchNudgeView`. */
-export interface DesktopNotifyBatchView {
+interface DesktopNotifyBatchView {
 	id: string;
 	total: number;
 	terminal: number;

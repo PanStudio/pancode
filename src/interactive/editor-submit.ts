@@ -68,7 +68,7 @@ export interface EditorSubmitExpansion {
 	promptRefusal?: string;
 }
 
-export interface EditorSubmitEditor {
+interface EditorSubmitEditor {
 	getText(): string;
 	/** Draft spelling for an immediate send, including any editor provenance envelope. */
 	getTextForSubmit(): string;
@@ -85,7 +85,7 @@ export interface EditorSubmitEditor {
 	addToHistory(text: string): void;
 }
 
-export interface EditorSubmitUi {
+interface EditorSubmitUi {
 	start(): void;
 	stop(): void;
 	requestRender(force?: boolean): void;
@@ -106,11 +106,11 @@ type EditorSubmitChat = Pick<
 	Partial<Pick<ChatLoop, "resumeAutonomy">>;
 
 /** What the operator chose when a send-now found a tool still running. */
-export type SendNowChoice = "stop" | "wait" | "cancelled";
+type SendNowChoice = "stop" | "wait" | "cancelled";
 type EditorSubmitDispatch = Pick<DispatchContract, "snapshot" | "steer">;
 type EditorSubmitSession = Pick<SessionContract, "appendEntry" | "current" | "leafId">;
 
-export interface EditorSubmitSessionTranscript {
+interface EditorSubmitSessionTranscript {
 	ensureSessionForLocalEntry(): void;
 	refreshChatContextFromSession(leafTurnId: string | null): void;
 	/** Count a prompt the operator submitted; the idle path does this through the slash runtime. */

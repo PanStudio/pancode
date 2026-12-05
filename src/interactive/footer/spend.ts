@@ -16,7 +16,7 @@ import { contributed, measuredCount, turnQuantityReader, turnSpend } from "../tu
  * whole session's tokens and cost across every branch, the newest turn's tokens, and the newest main call's prompt
  * cache. Every string is the canonical renderer's, so an unknown cache read reads `?`, never `0`.
  */
-export interface FooterSpend {
+interface FooterSpend {
 	/** Whole-session tokens, compact; null before the session made any call. */
 	tokens: string | null;
 	/**
@@ -61,7 +61,7 @@ export interface FooterSpend {
  * Output over the call's generation time (first token to settle) and its TTFT (send to first token), both journaled
  * facts of one call (#434). The rate is null unless both facts are known and the generation lasted RATE_MIN_WINDOW_MS.
  */
-export interface FooterSpeed {
+interface FooterSpeed {
 	tokensPerSecond: number | null;
 	estimated: boolean;
 	/** The read model's TTFT display; null when the call has none to show. */

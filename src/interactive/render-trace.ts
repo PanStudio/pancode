@@ -10,7 +10,7 @@ import type { TuiRenderObserver, TuiRenderPhase } from "../engine/tui.js";
 const RENDER_TRACE_VERSION = 2;
 
 export type RenderInputAction = "editor" | "overlay" | "scroll" | "submit" | "no-visual-change";
-export type VisibleEventKind = "text" | "thinking";
+type VisibleEventKind = "text" | "thinking";
 /** One chat submit between Enter and admission; request dispatch and first token sit outside this process's view of it. */
 export type SubmitPhase =
 	| "enter"
@@ -21,7 +21,7 @@ export type SubmitPhase =
 	| "preparation-commit"
 	| "admission";
 
-export interface RenderTraceCommit {
+interface RenderTraceCommit {
 	writeId: number;
 	at: number;
 	bytes: number;
@@ -30,7 +30,7 @@ export interface RenderTraceCommit {
 	backpressured: boolean;
 }
 
-export interface RenderTraceFrameRecord {
+interface RenderTraceFrameRecord {
 	type: "frame";
 	version: typeof RENDER_TRACE_VERSION;
 	frameId: number;
@@ -58,7 +58,7 @@ export interface RenderTraceFrameRecord {
 	commits: RenderTraceCommit[];
 }
 
-export type RenderTraceRecord =
+type RenderTraceRecord =
 	| {
 			type: "trace_start";
 			version: typeof RENDER_TRACE_VERSION;
@@ -134,7 +134,7 @@ export type RenderTraceRecord =
 	| { type: "trace_drop"; version: typeof RENDER_TRACE_VERSION; at: number; records: number };
 
 /** One byte-level delivery from the stdin reader to the application listener. */
-export type RenderTraceInputIngressRecord = Extract<RenderTraceRecord, { type: "input_ingress" }>;
+type RenderTraceInputIngressRecord = Extract<RenderTraceRecord, { type: "input_ingress" }>;
 
 /**
  * How many `input_ingress` records and how many committed frame records the
@@ -160,7 +160,7 @@ const INPUT_WEDGE_DUMP_RETAINED = 5;
  * operator who was typing was typing into a reader that had stopped.
  * `input-committed` says neither half of this pipeline was stuck.
  */
-export type InputWedgeClassification = "no-input-recorded" | "input-not-committed" | "input-committed";
+type InputWedgeClassification = "no-input-recorded" | "input-not-committed" | "input-committed";
 
 export interface InputWedgeSnapshot {
 	version: typeof RENDER_TRACE_VERSION;

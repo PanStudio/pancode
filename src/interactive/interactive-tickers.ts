@@ -7,18 +7,18 @@ import { isHelperRun } from "../session-control/worker-stream.js";
 import type { ContextActivitySnapshot } from "./context-activity.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 
-export interface InteractiveTickerHandle {
+interface InteractiveTickerHandle {
 	unref?(): void;
 }
 
-export interface InteractiveDispatchStore {
+interface InteractiveDispatchStore {
 	activeRows(): ReadonlyArray<DispatchBoardRow>;
 	/** Active workers and running plans, when the store tracks plans. */
 	liveRows?(): ReadonlyArray<DispatchBoardRow>;
 	reconcile(): void;
 }
 
-export interface InteractiveContextActivityStore {
+interface InteractiveContextActivityStore {
 	active(): boolean;
 	current(): ContextActivitySnapshot | null;
 }

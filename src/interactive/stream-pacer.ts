@@ -49,11 +49,11 @@ export function classifyStreamEvent(event: StreamSemanticEvent): StreamEventClas
 	return "ordered-content-boundary";
 }
 
-export type StreamContentKind = "text" | "thinking";
-export type StreamPacerGeneration = string | number;
-export type StreamPacerSliceReason = "first" | "tick" | "deadline" | "capacity" | "flush" | "off" | "folded";
+type StreamContentKind = "text" | "thinking";
+type StreamPacerGeneration = string | number;
+type StreamPacerSliceReason = "first" | "tick" | "deadline" | "capacity" | "flush" | "off" | "folded";
 
-export interface StreamPacerAdmission {
+interface StreamPacerAdmission {
 	/** Canonical ingress sequence. Values must increase for accepted items. */
 	sequence: number;
 	generation: StreamPacerGeneration;
@@ -86,7 +86,7 @@ export interface StreamPacerSlice {
 	finalForItem: boolean;
 }
 
-export interface StreamPacerSnapshot {
+interface StreamPacerSnapshot {
 	mode: SmoothStreamingMode;
 	epoch: number;
 	queuedItems: number;
@@ -97,7 +97,7 @@ export interface StreamPacerSnapshot {
 	disposed: boolean;
 }
 
-export interface StreamPacerFlushResult {
+interface StreamPacerFlushResult {
 	reason: string;
 	fromEpoch: number;
 	toEpoch: number;
