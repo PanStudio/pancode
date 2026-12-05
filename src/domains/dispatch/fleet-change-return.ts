@@ -2,13 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { relative, resolve, sep } from "node:path";
 import { PANCODE_COMMIT_EMAIL, PANCODE_COMMIT_NAME } from "../../core/commit-attribution.js";
+import { readSettings } from "../../core/config.js";
 import { landCommitAttribution } from "../../core/git-commit-attribution.js";
+import { sha256Hex } from "../../core/hash.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { writeRootsCover } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
-import type { TaskWorktree } from "../../tools/task-worktree.js";
+import type { TaskWorktree, TaskWorktreeRemote } from "../../tools/task-worktree.js";
 import {
 	COMMIT_IDENTITY,
 	type GitIdent,
@@ -240,4 +242,43 @@ export async function importFleetChanges(
 /** Call only after the existing verification and guarded application succeeded. */
 export async function cleanupFleetChangeReturn(input: FleetChangeReturn, imported: FleetChangeImport): Promise<void> {
 	await remote(input, { op: "cleanup", commit: imported.commit, untracked: imported.untracked });
+}
+
+/**
+ * The host side of a run that ended without importing anything: its worktree still at the baseline, with no untracked
+ * file. Cleanup removes it only while that holds, so a worktree where the worker left work stays for recovery.
+ */
+export function pristineTaskWorktreeRemote(hostId: string, base: string): TaskWorktreeRemote {
+	return { hostId, commit: base, untracked: sha256Hex("") };
+}
+
+/**
+ * Release a run's task worktree and branch on its host once nothing there is needed: its kept branch landed or was
+ * discarded here, or the run ended without work. Best effort and never in the way of a land: the host keeps anything
+ * that changed since the stamp, and an unreachable or no longer registered host keeps it all. Returns why it stayed.
+ */
+export async function releaseRemoteTaskWorktree(
+	worktree: TaskWorktree,
+	record: TaskWorktreeRemote,
+	hosts: ReadonlyArray<SshHostEndpoint>,
+): Promise<string | null> {
+	const host = hosts.find((item) => item.id === record.hostId);
+	if (host === undefined)
+		return `host '${record.hostId}' is no longer registered, so its task worktree ${worktree.path} and branch ${worktree.branch} stay there`;
+	try {
+		await cleanupFleetChangeReturn({ host, worktree }, { commit: record.commit, untracked: record.untracked });
+		return null;
+	} catch (error) {
+		const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0] ?? "";
+		return `the task worktree on host '${host.id}' stays: ${reason}`;
+	}
+}
+
+/** After a kept branch landed or was discarded here, release the host side its claim recorded; why it stayed, or null. */
+export async function releaseKeptRemoteTaskWorktree(
+	worktree: TaskWorktree | null,
+	record: TaskWorktreeRemote | null,
+): Promise<string | null> {
+	if (worktree === null || record === null) return null;
+	return releaseRemoteTaskWorktree(worktree, record, readSettings().fleet.hosts);
 }

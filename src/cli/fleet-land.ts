@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
+import { releaseKeptRemoteTaskWorktree } from "../domains/dispatch/fleet-change-return.js";
 import { cleanupCompeteGroup } from "../tools/compete-worktrees.js";
 import {
 	discardTaskLandResult,
@@ -11,6 +12,7 @@ import {
 	planTaskLand,
 	type TaskLandMode,
 } from "../tools/task-land.js";
+import { taskWorktreeRemote } from "../tools/task-worktree.js";
 import { allowedWorktreeParents } from "../tools/worktree-root.js";
 
 const HELP = `pancode fleet land [<run id or pancode/task/<run id> branch>] [options]
@@ -131,6 +133,7 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		const message = values.get("--message");
 		// No session installed `integrations.git` in this process, and the landing commit's author follows it.
 		configureGitCommitAttribution(readSettings().integrations.git);
+		const remote = taskWorktreeRemote(plan.root, plan.runId);
 		const result = executeTaskLand(plan, {
 			...(message !== undefined ? { message } : {}),
 			keep: flags.has("--keep"),
@@ -138,6 +141,9 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		notes.write(
 			`${result.landed !== null ? `Landed ${result.landed.slice(0, 9)} on ${plan.destination}` : `Nothing new to land on ${plan.destination}`}; ${result.detail}.\n`,
 		);
+		// --keep keeps the task's worktrees for more work, the one on its host included.
+		const stayed = flags.has("--keep") ? null : await releaseKeptRemoteTaskWorktree(plan.worktree, remote);
+		if (stayed !== null) notes.write(`Note: ${stayed}.\n`);
 		return 0;
 	} catch (error) {
 		process.stderr.write(`pancode fleet land: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -185,9 +191,12 @@ async function discard(ref: string, confirmed: boolean, expected: string | undef
 			);
 			return 1;
 		}
+		const remote = taskWorktreeRemote(plan.root, plan.runId);
 		const discarded = discardTaskLandResult(plan);
 		if (!discarded.ok) throw new Error(discarded.reason);
 		process.stdout.write(`Discarded ${plan.runId}: ${discarded.summary}.\n`);
+		const stayed = await releaseKeptRemoteTaskWorktree(plan.worktree, remote);
+		if (stayed !== null) process.stdout.write(`Note: ${stayed}.\n`);
 		return 0;
 	} catch (error) {
 		process.stderr.write(`pancode fleet land: ${error instanceof Error ? error.message : String(error)}\n`);

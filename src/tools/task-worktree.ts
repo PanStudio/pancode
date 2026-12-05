@@ -760,6 +760,42 @@ export function settleTaskWorktree(worktree: TaskWorktree, accounted?: TaskWorkt
 }
 
 /**
+ * The host side of a run that worked in a task worktree on a remote host: the host, and the commit and untracked stamp
+ * its change return took. A later land or discard here hands it to that host's cleanup, which removes nothing that
+ * changed since.
+ */
+export interface TaskWorktreeRemote {
+	hostId: string;
+	commit: string;
+	untracked: string;
+}
+
+/** Record a kept run's host side on its claim, so the branch's later land or discard can release it. */
+export function recordTaskWorktreeRemote(worktree: TaskWorktree, remote: TaskWorktreeRemote): void {
+	assertOwnership(worktree);
+	const ownerPath = claimPathFor(worktree.root, worktree.runId);
+	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
+	replaceMarker(ownerPath, { ...marker, remote });
+}
+
+/** The host side a kept run recorded, or null for a local run or a claim that is gone. */
+export function taskWorktreeRemote(root: string, runId: string): TaskWorktreeRemote | null {
+	let marker: unknown;
+	try {
+		marker = JSON.parse(readFileSync(claimPathFor(root, runId), "utf8"));
+	} catch {
+		// No readable claim: nothing was recorded for this run.
+		return null;
+	}
+	const remote = (marker as { remote?: unknown } | null)?.remote;
+	if (typeof remote !== "object" || remote === null) return null;
+	const { hostId, commit, untracked } = remote as Record<string, unknown>;
+	return typeof hostId === "string" && typeof commit === "string" && typeof untracked === "string"
+		? { hostId, commit, untracked }
+		: null;
+}
+
+/**
  * Take a kept worktree back for a run that continues in it (a resumed isolated fleet): the claim is active again and
  * names this process, so `fleet land` reports it running and restart recovery reads a crash honestly.
  */

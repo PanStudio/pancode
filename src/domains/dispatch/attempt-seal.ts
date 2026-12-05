@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { relative, resolve as resolvePath } from "node:path";
-import { discardIdleTaskWorktree, settleTaskWorktree } from "../../tools/task-worktree.js";
+import { discardIdleTaskWorktree, recordTaskWorktreeRemote, settleTaskWorktree } from "../../tools/task-worktree.js";
 import { LEFT_UNCOMMITTED_LIST_LIMIT } from "../../tools/worktree-commit.js";
 import {
 	type AcceptedWorkerSlates,
@@ -23,7 +23,11 @@ import {
 	hostComponentRemedy,
 	isContextOverflowFailure,
 } from "./failure-classification.js";
-import { cleanupFleetChangeReturn } from "./fleet-change-return.js";
+import {
+	cleanupFleetChangeReturn,
+	pristineTaskWorktreeRemote,
+	releaseRemoteTaskWorktree,
+} from "./fleet-change-return.js";
 import type { RunVerdict } from "./grading.js";
 import { resolveRunTerminalReason, runStatusForOutcome } from "./outcome.js";
 import { flushRunFeed } from "./run-feed.js";
@@ -359,6 +363,29 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 			}
 		} catch (settleError) {
 			reportDispatchDiagnostic(`settle task worktree ${req.taskWorktree.runId}`, settleError);
+		}
+	}
+	if (remoteReturn && req.taskWorktree !== undefined && worktreeReceipt?.applied !== true) {
+		// The host side of a run that did not land here: a kept branch records it for its later land or discard, and
+		// anything else is released now. The host keeps whatever the worker left that the stamp does not cover.
+		const imported = attempt.remoteImport;
+		const hostId = remoteReturn.host.id;
+		const stamp =
+			imported !== undefined
+				? { hostId, commit: imported.commit, untracked: imported.untracked }
+				: pristineTaskWorktreeRemote(hostId, req.taskWorktree.base);
+		let recorded = false;
+		if (imported !== undefined) {
+			try {
+				recordTaskWorktreeRemote(req.taskWorktree, stamp);
+				recorded = true;
+			} catch {
+				// The local claim is gone (discarded here), so nothing waits on the host side.
+			}
+		}
+		if (!recorded) {
+			const note = await releaseRemoteTaskWorktree(req.taskWorktree, stamp, [remoteReturn.host]);
+			if (note !== null) reportDispatchDiagnostic(`release task worktree ${req.taskWorktree.runId}`, new Error(note));
 		}
 	}
 	rt.runs.active.delete(envelope.id);
