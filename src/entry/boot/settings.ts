@@ -14,7 +14,7 @@ import type { BootOptions } from "../boot-options.js";
 import { createSessionSettingsView } from "../session-settings-view.js";
 
 /** What buildBootSettings reads from the names bootOrchestrator built before it. */
-export interface BootSettingsInput {
+interface BootSettingsInput {
 	bus: TelemetryHub;
 	clampThinkingLevel: typeof clampThinkingLevel;
 	config: ConfigContract | undefined;
@@ -151,10 +151,6 @@ export function buildBootSettings(input: BootSettingsInput) {
 		settingOrigin,
 		startSessionSettings,
 		startupOverrides,
-		settingsState: {
-			get yoloHeldAtBoot() {
-				return yoloHeldAtBoot;
-			},
-		},
+		settingsState: { yoloHeldAtBoot } as const,
 	};
 }

@@ -124,13 +124,13 @@ function resolveHeadContent(gitDir: string, head: string): string | null {
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
  * the later writes, and a name built later is read only once it exists.
  */
-export interface BootRegistryCells {
+interface BootRegistryCells {
 	readonly getCurrentSettings: () => PancodeSettings;
 	readonly toolBootstrap: ToolBootstrapHandle;
 }
 
 /** What buildBootRegistry reads from the names bootOrchestrator built before it. */
-export interface BootRegistryInput {
+interface BootRegistryInput {
 	acpInterviewChannel: AcpInterviewChannel | undefined;
 	acpMode: boolean;
 	activePathEntries: () => readonly SessionEntry[];

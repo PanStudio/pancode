@@ -15,7 +15,7 @@ import type { createSessionExtensionHosting } from "../session-extension-hosting
 import type { BootSurfaceInput, BootSurfaceSeams } from "./surface.js";
 
 /** What acpCommandHost reads from runAcpSurface. */
-export type AcpCommandHostInput = Pick<
+type AcpCommandHostInput = Pick<
 	BootSurfaceInput,
 	| "agents"
 	| "bus"
