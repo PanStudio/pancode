@@ -86,7 +86,7 @@ export function islandFrame(
 	return [
 		edge(GLYPH.roundTopLeft, GLYPH.roundTopRight, raised.fg("border", GLYPH.rule.repeat(Math.max(0, width - 2)))),
 		...rows.map((row) => paintRaisedSurfaceSpan(theme, `${rail} ${padAnsi(row, inner)} ${rail}`, width)),
-		edge(GLYPH.roundBottomLeft, GLYPH.roundBottomRight, timerFill(theme, clock, explain, Math.max(0, width - 2))),
+		edge(GLYPH.roundBottomLeft, GLYPH.roundBottomRight, timerFill(raised, clock, explain, Math.max(0, width - 2))),
 	];
 }
 
@@ -94,7 +94,7 @@ export function islandFrame(
  * The bottom edge as the timer: a heavy bar that drains from the right against the whole window, chrome until the
  * last 30 seconds, when it takes the attention tone and the time shows in digits. A hold with no limit says `held`; a
  * hold that still ends at a ceiling keeps draining and shows that clock. Without a known window the bar reads full: it
- * never claims a share of a wait it cannot measure.
+ * never claims a share of a wait it cannot measure. The caller supplies the theme for the ground under the timer.
  */
 export function timerFill(
 	theme: PancodeTheme,
@@ -102,18 +102,17 @@ export function timerFill(
 	explain: { key: string; verb: string } | null,
 	cells: number,
 ): string {
-	const raised = onRaisedTheme(theme);
 	const remaining = clock?.remainingMs ?? null;
 	const urgent = clock !== null && !clock.held && remaining !== null && remaining <= TIMER_DIGITS_MS;
 	const time = remaining === null ? "" : formatCountdown(remaining);
 	const held = time ? `held ${GLYPH.sep} ${time}` : "held";
 	const tone = urgent ? "attention" : "annotation";
-	const sep = raised.fg("separator", ` ${GLYPH.sep} `);
-	const keyCap = explain === null ? "" : raised.fg("decisionKey", compactKeyLabel(explain.key));
+	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
+	const keyCap = explain === null ? "" : theme.fg("decisionKey", compactKeyLabel(explain.key));
 	const forms = (label: string): string[] => {
-		const painted = label ? raised.fg(tone, label) : "";
+		const painted = label ? theme.fg(tone, label) : "";
 		const join = (key: string): string => [painted, key].filter(Boolean).join(sep);
-		return explain === null ? [painted] : [join(`${keyCap} ${raised.fg("keyboardHint", explain.verb)}`), join(keyCap)];
+		return explain === null ? [painted] : [join(`${keyCap} ${theme.fg("keyboardHint", explain.verb)}`), join(keyCap)];
 	};
 	// A narrow edge gives up the key's verb, then the outcome word, then the key, so the time is the last to go.
 	const candidates =
@@ -122,7 +121,7 @@ export function timerFill(
 			: clock.held
 				? forms(held)
 				: urgent
-					? [...forms(`${time} ${GLYPH.sep} ${clock.outcome}`), ...forms(time), raised.fg(tone, time)]
+					? [...forms(`${time} ${GLYPH.sep} ${clock.outcome}`), ...forms(time), theme.fg(tone, time)]
 					: forms("");
 	const tail = candidates.find((form) => visibleWidth(form) + 4 <= cells) ?? "";
 	const track = Math.max(0, cells - (tail ? visibleWidth(tail) + 3 : 0));
@@ -131,8 +130,8 @@ export function timerFill(
 		clock === null || remaining === null || remaining <= 0
 			? 0
 			: Math.min(track, Math.max(1, Math.round((track * remaining) / whole)));
-	const bar = `${raised.fg(tone, GLYPH.meterFull.repeat(lit))}${raised.fg("border", (clock === null ? GLYPH.rule : GLYPH.meterEmpty).repeat(track - lit))}`;
-	return tail ? `${bar} ${tail} ${raised.fg("border", GLYPH.rule)}` : bar;
+	const bar = `${theme.fg(tone, GLYPH.meterFull.repeat(lit))}${theme.fg("border", (clock === null ? GLYPH.rule : GLYPH.meterEmpty).repeat(track - lit))}`;
+	return tail ? `${bar} ${tail} ${theme.fg("border", GLYPH.rule)}` : bar;
 }
 
 /** The verdict: who wants what, painted by the caller, with the risk tag at the right, or ahead of it when it wraps. */
