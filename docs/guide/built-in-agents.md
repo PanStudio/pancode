@@ -131,8 +131,8 @@ through gateway prefixes such as `openrouter/` or a LiteLLM alias group
 ([model-lineage.ts](../../src/domains/providers/model-lineage.ts)). It then pins
 a healthy model of another family, preferring another connection over another
 model on the chat connection. A model id that names no known family (a gateway
-alias such as `smart`) is never treated as independent. Binding `oracle` in
-`fleet.agentProfiles` keeps that route instead, and a pinned route that
+alias such as `smart`) is never treated as independent. An active preset that routes
+the oracle's slot (`critical`, or the slot its `agents` map pins `oracle` to) keeps that route instead, and a pinned route that
 admission refuses falls back to the default route with a warning. The note
 closes with the advisor's `connection/model` and whether it shares the main
 model's family, so the main agent can tell independent agreement from an echo.
@@ -249,7 +249,7 @@ Only the dispatch's `cwd` moves a worker out of the workspace, and only a read-o
 ACP delegation agents (registered under `integrations.externalAgents.entries` in `settings.yaml`) are integrated as first-class workers:
 - **Automatic Routing:** When a task is dispatched to an agent ID matching a configured ACP delegation agent, the dispatch engine automatically routes the execution to that delegation agent.
 - **Dynamic Spec Discovery:** The agent registry synthesizes an AgentSpec for each configured ACP delegation agent. The spec has audience `custom`, capability class `orchestration`, category `explore`, latency class `deep`, no declared tools, project context tier `none`, result contract `external-delegation`, and a 1/0 budget without synthesis. Specs are visible via `pancode agents`. A delegation agent receives project context only when its entry sets `projectContext: "bounded"`.
-- **Antigravity CLI:** The built-in `antigravity` delegation agent runs `agy acp` under the operator's own `agy` login, with model and thinking selection, operator-answered questions and live steering ([Antigravity CLI over ACP](interop.md#antigravity-cli-over-acp)). As a connection on runtime `antigravity` it serves `coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair` and `git-master` through a fleet profile; shadow, read-only, verification and architect recipes stay native ([Antigravity as a connection](interop.md#antigravity-as-a-connection)).
+- **Antigravity CLI:** The built-in `antigravity` delegation agent runs `agy acp` under the operator's own `agy` login, with model and thinking selection, operator-answered questions and live steering ([Antigravity CLI over ACP](interop.md#antigravity-cli-over-acp)). As a connection on runtime `antigravity` it serves `coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair` and `git-master` through a preset slot those agents are pinned to; shadow, read-only, verification and architect recipes stay native ([Antigravity as a connection](interop.md#antigravity-as-a-connection)).
 
 ### Restricted Shadow Agent Delegation
 
@@ -269,7 +269,7 @@ Interactive TUI:
 ```text
 /run coder implement the new command
 /run --connection local-lmstudio --model your-model-id coder fix the failing unit test
-/run --agent-profile cheap --tool-profile minimal-local verifier run the regression tests
+/run --slot harness --tool-profile minimal-local verifier run the regression tests
 ```
 
 Headless CLI:

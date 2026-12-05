@@ -271,8 +271,8 @@ integrations:
 
 A dispatch of `reviewer` then runs on `opencode`, taking the role's model and
 thinking level where the request names none. The operator's native choice wins:
-a request that names a connection, fleet profile or agent runtime, or a fleet
-profile bound to that agent, keeps the native route. A role belongs to one peer,
+a request that names a connection, slot or agent runtime, or an active preset
+that pins that agent to a slot, keeps the native route. A role belongs to one peer,
 so a later entry that claims the same role, or a role named like a peer id, is
 dropped with a settings warning; `auto` is not an agent id. A shadow or internal
 agent is refused on an external peer with
@@ -354,19 +354,17 @@ list and the profile check without starting `agy`.
 
 The connection serves fleet workers whose recipes edit the workspace: `coder`,
 `tester`, `documenter`, `wiki-writer`, `wiki-repair`, `git-master` and authored
-recipes of class `workspace-edit`. Bind them with a fleet profile; the role map
-in `pancode configure` writes `fleet.profiles.<connection id>` and binds the
-workers among them (`tester`, `coder`, `documenter`, `wiki-writer`,
-`git-master`), leaving `verifier` and `reviewer` where they were; bind
-`wiki-repair` or an authored recipe yourself in `fleet.agentProfiles`. Panos chat,
+recipes of class `workspace-edit`. Route them through a preset: set a worker slot
+of the active preset to the Antigravity connection and pin those agents to that
+slot in the preset's `agents` map. The role map in `pancode configure` leaves
+this connection's role unassigned and says so, rather than move agents onto it. Panos chat,
 memory and compaction need PanCode's own loop, and shadow, read-only,
 verification and artifact-write recipes need guarantees or tools that never
 reach `agy`'s loop, so each is refused before `agy` starts with a message naming
 a native route. The connection cannot be the fleet default, which would take
-every unbound agent, and a profile pinning a fleet host is refused, because
-`agy` runs on this machine under its owner's sign-in. An agent that the
-`antigravity` entry's `roles` lists while `fleet.agentProfiles` binds it
-elsewhere is refused naming both bindings. `/run antigravity <task>` needs the
+every unrouted agent, because `agy` runs on this machine under its owner's
+sign-in. An agent that the `antigravity` entry's `roles` lists while the active
+preset pins it to a slot is refused naming both bindings. `/run antigravity <task>` needs the
 `integrations.externalAgents` entry.
 
 | Topic | Behavior |

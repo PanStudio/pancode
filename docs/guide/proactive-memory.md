@@ -18,7 +18,8 @@ alone: the main agent writes notes through the `memory_note` tool, a failed
 command followed by its fix is filed by rule, and the only memory model call is
 the classifier that reads a statement you asked PanCode to remember. The
 model steps (`correct: model`, `bank: model`, `lessons: side`, `history: on`,
-`observe: on`) are opt-in. A model step runs on the independent
+`observe: on`) are opt-in. A model step runs on the active preset's `memory` slot
+when it sets one ([Presets](configuration-and-connections.md#presets)), else on the independent
 `context.memory.connection` and `context.memory.model` route when both are set, and
 on the active chat route (`chat.connection` and `chat.model`) when neither is. With
 no route, memory stays in the rules tier. Disabling

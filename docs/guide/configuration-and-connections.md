@@ -58,7 +58,7 @@ The first question is **What do you have?**: **An API key**, **A subscription** 
 2. For a model server or gateway, PanCode performs a passive reachability and model-list probe; this sends no generation request. A key or subscription provider gets no passive check.
 3. PanCode picks the model: the provider's recommended model when its catalog lists one, otherwise the only model a server lists; when a server lists several and none is recommended, you pick from the list. If a discoverable endpoint returns no models, start the server or load a model and choose **Check again**. Typing an unverified wire id is an explicitly advanced fallback.
 4. Test. For chat-eligible runtimes, PanCode sends the model one short test request and saves when it answers: `Testing <connection> / <model> ... answered in <t> s.`, then `Saved. Chat and workers use this model. Change it any time with /model or /config.` A failure shows the provider's message and one fix, with **Try again**, **Change the key or address**, **Save anyway** (saved as not checked) and **Connection and machine details**. That last row opens the review: reachable, live model discovery, catalog/cache fallback and facts not checked, **Choose a different model**, and usable CPUs, available memory and automatic local-worker sizing; its **Save connection** sends the test again. With `--no-verify`, or for a worker-only runtime such as `codex-cli` or `claude-code`, setup ends on that review instead.
-5. The first chat-eligible connection becomes the chat and fleet model; shipped defaults handle the remaining settings. For a Claude, Codex or Copilot subscription connection, setup then offers [subscription model role assignments](#subscription-model-role-map) to populate chat, memory, compaction and fleet profiles in one reviewed batch.
+5. The first chat-eligible connection becomes the chat and fleet model; shipped defaults handle the remaining settings. For a Claude, Codex or Copilot subscription connection, setup then offers [subscription model role assignments](#subscription-model-role-map) to fill the slots of one [preset](#presets) in one reviewed batch.
 6. On a first run, if adoptable user-scope resources (skills, agents, prompts, instructions, MCP servers, hooks or plugins) exist in other coding agents' folders on disk, setup shows an interactive checklist to import selected items into PanCode user scope (adopted skills and agents stay text-only and source folders are never modified) or **Skip for now**.
 
 When PanCode finds routes before asking (a provider key in the environment, a sign-in or key it stored, a saved connection, a model server on a default loopback port, or an installed vendor CLI with an existing login), the first screen is **PanCode found a way to reach a model:** with one row per route and **Set up something else**. Screen one passively detects installed `copilot`, `claude`, `codex` and Antigravity (`agy`) CLIs with existing logins (honoring `PANCODE_INTEROP_HOME`, never starting a login or OAuth flow, and never launching `agy`). `copilot` and `claude` are offered even before their SDK components are installed and install their component on one confirmation; `codex` configures a `codex-cli` worker connection; and `agy` offers only to register `antigravity` as an ACP delegation peer (`integrations.externalAgents.entries`), never Panos chat or fleet. Choosing a chat route skips the provider, address and credential steps and goes to the component check (if needed) and test request, or to the model step when the detection carried no model. The detection rules are in [Chat route detection](#chat-route-detection).
@@ -123,13 +123,13 @@ The curated model of a route found through steps 1 to 3 is the runtime's `defaul
 
 ## Advanced settings
 
-Configure, desktop app Settings and TUI `/settings` share one set of areas; the TUI adds **Recent & Pinned** in front. The desktop app hides or identifies controls specific to terminal presentation. The areas are:
+Configure, desktop app Settings and TUI `/settings` share one set of areas; the TUI adds **Everyday settings** in front. The desktop app hides or identifies controls specific to terminal presentation. The areas are:
 
 | Area | Owns |
 | --- | --- |
-| Models | Connections, the chat model, reasoning and length, speed, quick switching, model tiers |
+| Models | Connections, the chat model, the active preset, reasoning and length, speed, quick switching, model tiers |
 | Chat and display | Output detail, streaming, alerts, retries, transcript, guidance, updates |
-| Workers | Worker defaults, profiles, agent routes, routing, machines, limits, run history, loops |
+| Workers | The default worker, automatic routing, hosts, limits and retries, run history, loops |
 | Context and memory | Compaction, working-set eviction, memory, semantic search |
 | Safety and limits | Autonomy, safety judge, approvals, sandbox, review, spending and tool limits |
 | Workspace | Panes, files, Git, task copies, the store, the hub, external agents, plugins |
@@ -141,19 +141,52 @@ Settings YAML paths shown in the inventory below are canonical. Use [Configurati
 
 Settings use one strict version-2 schema. Unknown keys and invalid values stop startup with a path-specific diagnostic. Objects merge by key; arrays and scalars replace the lower layer. Project layers are read only after the workspace's project settings are trusted; until then PanCode ignores them and prints a notice, and `pancode config trust settings` shows the captured files and how to approve exactly those bytes. Workspace trust gates five more parts of a project the same way (`safety`, `hooks`, `extensions`, `plugins` and `handbook`); project extensions and hub packs load only after `pancode config trust extensions` or `plugins` approves their install state, as described in [Commands and modes](commands-and-modes.md). Credential-bearing keys (`auth`, `apiKey`, `token`, `secret`, `password`) in project layers are dropped with a diagnostic, except a connection's `auth.apiKeyEnvVar`, which names a variable rather than holding a key: the trust card says the connection sends `$NAME` to its URL, and after trust that variable is the only credential sent there. A project `safety.autonomy` is kept only when it is no looser than the user's level, so it can tighten `yolo` to `default` and never the reverse; a looser value is dropped with a diagnostic. `safety.sandbox`, each mode under `safety.egress`, `safety.snapshots`, `fleet.permissions.mode` and every limit under `safety.limits` and `fleet.limits` follow the same rule, and `integrations.providerPackages` and `integrations.hub.trustProjectImports` are read from user settings only.
 
-A version-1 `settings.yaml` is not read or converted; move it aside and the next run writes a short version-2 file that sets no keys, so every key keeps its built-in default. `pancode doctor --fix` repairs selected installation state. It also rewrites YAML 1.1 `on`/`off` booleans, preserving comments and formatting; plain `doctor` lists that repair without writing it. A key outside the current schema is reported as unknown. `doctor --fix` shows unknown keys and, after confirmation, removes them or renames a suggested typo; it renames `fleet.nodes`, `fleet.defaultNode` and `fleet.profiles.<name>.node` to `fleet.hosts`, `fleet.defaultHost` and `fleet.profiles.<name>.host` in place, keeping values, and leaves both alone when the new key already exists. See [settings validation](../../src/core/config.ts).
+A version-1 `settings.yaml` is not read or converted; move it aside and the next run writes a short version-2 file that sets no keys, so every key keeps its built-in default. `pancode doctor --fix` repairs selected installation state. It also rewrites YAML 1.1 `on`/`off` booleans, preserving comments and formatting; plain `doctor` lists that repair without writing it. A key outside the current schema is reported as unknown. `doctor --fix` shows unknown keys and, after confirmation, removes them or renames a suggested typo; it renames `fleet.nodes` and `fleet.defaultNode` to `fleet.hosts` and `fleet.defaultHost` in place, keeping values, and leaves both alone when the new key already exists. See [settings validation](../../src/core/config.ts).
 
 ## Live routing vs saved defaults
 
-Saved `chat.connection`, `chat.model`, `chat.thinkingLevel`, `chat.modelPicker.cycleSet`, `fleet.default.connection`, `.model` and `.thinkingLevel`, and `context.memory.connection` and `.model` seed routing at session start. The active interactive session owns its current route. `/model`, `/thinking`, and `/settings` can change that route; choose apply-this-session, save for this project, or save globally where offered. Project saves write `.pancode/settings.local.yaml` and require existing project settings to be trusted; PanCode approves the exact bytes it writes. A write from another process updates saved defaults but does not redirect a running session. PanCode saves a setting by editing the YAML document in place, so a save changes only the keys that changed. Comments, blank lines, quoting (a quoted `'on'` stays quoted), flow style and list indentation elsewhere in the file are kept.
+Saved `chat.connection`, `chat.model`, `chat.thinkingLevel`, `chat.modelPicker.cycleSet`, `fleet.default.connection`, `.model` and `.thinkingLevel`, and `context.memory.connection` and `.model` seed routing at session start, overlaid by the `chat`, `workers` and `memory` slots of the active [preset](#presets) (`presets.use`, or `--preset` for one launch). The active interactive session owns its current route. `/model`, `/thinking`, and `/settings` can change that route; choose apply-this-session, save for this project, or save globally where offered. Project saves write `.pancode/settings.local.yaml` and require existing project settings to be trusted; PanCode approves the exact bytes it writes. A write from another process updates saved defaults but does not redirect a running session. PanCode saves a setting by editing the YAML document in place, so a save changes only the keys that changed. Comments, blank lines, quoting (a quoted `'on'` stays quoted), flow style and list indentation elsewhere in the file are kept.
 
 Other settings apply at the boundary shown in the inventory. The routing classifier is in [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts) and [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts).
 
+## Presets
+
+A preset is a named template that maps role slots to routes, so one choice switches every model PanCode uses ([presets.ts](../../src/core/presets.ts)). `presets.use` names the active preset; every other key under `presets` is a preset. Each slot holds a route written `connection/model[:thinking]`, the form `/model` reads, and a preset may also carry an `agents` map that moves an agent to another slot.
+
+```yaml
+presets:
+  use: copilot
+  copilot:
+    chat: copilot/claude-opus-5.5:medium
+    workers: copilot/claude-sonnet-5.5
+    harness: copilot/claude-haiku-5.5
+    memory: local-qwen/qwen3-4b
+    agents:
+      reviewer: critical
+```
+
+| Slot | Routes | When the active preset leaves it unset |
+| --- | --- | --- |
+| `chat` | Panos, the main session | `chat.connection`, `chat.model`, `chat.thinkingLevel` |
+| `memory` | Background memory calls | `context.memory`, then the chat route |
+| `compaction` | Compaction summaries | `context.compaction.model`, then the chat route |
+| `judge` | The safety judge | `safety.judge`, then the chat route |
+| `triage` | Steering triage | `chat.steering.triage`, then the chat route |
+| `workers` | Every agent not listed below, authored recipes included | `fleet.default` |
+| `critical` | `oracle`, `debugger` | `fleet.default` |
+| `harness` | `scout`, `provenance`, `researcher`, `world-knowledge`, `context-bootstrap`, `wiki-repair` | `fleet.default` |
+| `architect` | `architect` | `fleet.default` |
+| `vision` | The vision sidecar for a text-only chat route | none: the `vision` tool reports that the active preset sets no vision slot |
+
+PanCode ships no named preset. Setting up a subscription connection in first-run setup or `pancode configure` proposes one named for that connection, with its role map in the slots, and makes it active once you accept. With `presets.use: null`, routing reads the settings in the last column. `pancode --preset <name>` and `pancode run --preset <name>` use another preset for one launch, and `/preset <name>` switches the running session; neither changes `settings.yaml`, and a name the settings do not define is refused with the defined names. Settings → Models → Presets saves `presets.use`. While a preset is active, saving a route from `/model` or `/settings` writes the preset's `chat`, `memory` or `workers` slot instead of the leaf setting. A preset's slots and agent pins are edited in `settings.yaml`, or one `presets.<name>.<slot>` at a time through `configure_pancode` after the operator approves the diff.
+
+A slot that names a connection that is not configured, an unknown slot, or an `agents` pin to something that is not a slot is a settings error: startup stops with the file, line and key until you fix it, as for any invalid value, and `pancode agents validate` reports it too; `pancode connections remove <id>` drops every slot that names the connection. `use` and the names `__proto__`, `constructor` and `prototype` cannot name a preset, and a `presets.use` that names no preset is a settings issue. A dispatch that names a slot the active preset leaves unset is refused; see [Worker routing](fleet-dispatch.md#worker-routing-presets-slots-and-per-call-pins).
+
 ## Settings Center
 
-Open `/settings` in the TUI, `pancode configure --settings`, or Settings in the desktop app. The TUI command `/config` opens `/settings models` (see [commands and modes](commands-and-modes.md)). The TUI starts with **Recent & Pinned**, then seven areas: **Models**, **Chat and display**, **Workers**, **Context and memory**, **Safety and limits**, **Workspace**, and **Advanced**. Configure and the desktop app list the same seven areas. A connection is the provider, app or server entry stored under `connections`; the CLI's `pancode connections` commands and the YAML keys use the same name.
+Open `/settings` in the TUI, `pancode configure --settings`, or Settings in the desktop app. The TUI command `/config` opens `/settings models` (see [commands and modes](commands-and-modes.md)). The TUI starts with **Everyday settings** (common settings, your pins and recent changes), then seven areas: **Models**, **Chat and display**, **Workers**, **Context and memory**, **Safety and limits**, **Workspace**, and **Advanced**. Configure and the desktop app list the same seven areas. A connection is the provider, app or server entry stored under `connections`; the CLI's `pancode connections` commands and the YAML keys use the same name.
 
-Use **Models → Connections → Add a connection** to reopen Guided setup inside the TUI. It runs the same setup flow as configure, including model inventories, passive checks, and review before Save. **Models → Chat model** selects the connection and model that answer you. **Workers → Default worker** selects the connection, model, and thinking level for delegated work; profiles and agent routes stay in Workers. **Safety and limits** opens with **Autonomy**, then **Safety judge**, worker approvals, **Sandbox**, review and spending/tool limits.
+Use **Models → Connections → Add a connection** to reopen Guided setup inside the TUI. It runs the same setup flow as configure, including model inventories, passive checks, and review before Save. **Models → Chat model** selects the connection and model that answer you. **Workers → Default worker** selects the connection, model, and thinking level for delegated work; the active preset is under **Models → Presets**. **Safety and limits** opens with **Autonomy**, then **Safety judge**, worker approvals, **Sandbox**, review and spending/tool limits.
 
 Each section keeps related controls together. Configure combines a route's connection and model into one guided action; the TUI offers separate connection and model pickers in the same group. Select **Use connection default** in a TUI or desktop app model picker to clear that route's model override. A blank override in the text fallback has the same meaning; a typed model id is unverified. **Context and memory → Proactive memory → Memory connection → Chat route (no memory model set)** clears the dedicated memory route, so the memory tier follows the active chat route. Turn proactive memory off to disable it.
 
@@ -223,24 +256,21 @@ This inventory lists compiled defaults and selected optional settings in the ver
 
 To configure a different model for workers, open `/settings` and choose
 **Workers**, then **Default worker**, which sets `fleet.default.connection` and
-`fleet.default.model`. For a
-saved route, use `pancode connections profile` to bind a worker or agent to a
-profile. These values affect dispatch as shown in the table below; they do not
+`fleet.default.model`. To give each kind of agent its own model, set the slots of a
+[preset](#presets); a preset's `workers` slot takes the place of the default worker. These values affect dispatch as shown in the table below; they do not
 change the current chat model. The [fleet dispatch guide](fleet-dispatch.md)
 explains worker route selection.
 
 ### Fleet
 
-`fleet.rosters.<name>.members` contains two to five members. Each member has a unique `label`, a `connection`, and optional `model`, `thinkingLevel`, `color`, and `agent` (the agent recipe the member runs as in a council; a council run refuses an id no installed agent has). `fleet.agentProfiles` is the persisted agent-id-to-profile map.
+`fleet.rosters.<name>.members` contains two to five members. Each member has a unique `label`, a `connection`, and optional `model`, `thinkingLevel`, `color`, and `agent` (the agent recipe the member runs as in a council; a council run refuses an id no installed agent has). Agent routes live in [presets](#presets).
 
 | Key | Default | When it applies |
 | --- | --- | --- |
 | `fleet.default.connection` | `null` | next dispatch |
 | `fleet.default.model` | `null` | next dispatch |
 | `fleet.default.thinkingLevel` | `off` | next dispatch |
-| `fleet.profiles` | `{}` | next dispatch |
 | `fleet.rosters` | `{}` | next dispatch |
-| `fleet.agentProfiles` | `{}` | next dispatch |
 | `fleet.defaultHost` | `null` | next dispatch |
 | `fleet.hosts` | `[]` | next dispatch |
 | `fleet.hosts[].allowUnsandboxed` | absent (`false`) | next dispatch; user settings only (ignored from project layers); admits native workers on a host whose recorded check found no OS sandbox, with their commands unsandboxed; ignored under `safety.sandbox: required` |
@@ -418,7 +448,7 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | --- | --- | --- |
 | `integrations.hub.trustProjectImports` | `false` | next turn; user layer only; admits explicitly imported foreign skills and prompts at either scope, while loose compatibility roots stay inactive |
 | `integrations.externalAgents.entries` | `[]` | next dispatch |
-| `integrations.externalAgents.entries[].roles` | unset | next dispatch; agent ids this ACP peer runs, each mapped to an optional `model` and `thinkingLevel` the request may still override; a dispatch of a listed role that names no connection, fleet profile or runtime, and whose role has no bound fleet profile, runs on this peer; a role belongs to one peer, a role named after a peer id is dropped with an issue, and a shadow or internal agent is refused at dispatch |
+| `integrations.externalAgents.entries[].roles` | unset | next dispatch; agent ids this ACP peer runs, each mapped to an optional `model` and `thinkingLevel` the request may still override; a dispatch of a listed role that names no connection, slot or runtime, and that the active preset does not pin to a slot, runs on this peer; a role belongs to one peer, a role named after a peer id is dropped with an issue, and a shadow or internal agent is refused at dispatch |
 | `integrations.externalAgents.defaults.connectTimeoutMs` | `30000` | next dispatch |
 | `integrations.externalAgents.defaults.turnTimeoutMs` | `0` | next dispatch |
 | `integrations.externalAgents.defaults.permissionTimeoutMs` | `120000` | next dispatch |
@@ -538,7 +568,6 @@ for the Sophia and Metis URLs and model IDs.
 | `pancode connections [--json] [--connection <id>]` | List configured connections and status, or only one connection. |
 | `pancode connections --probe` | Probe configured endpoints and refresh discovery. With `--connection <id>` it probes only that connection. |
 | `pancode connections use <id>` | Without role flags, set chat and fleet to the connection default or shared `--model`; preserve memory. With `--orchestrator-model`, `--background-model`, `--fleet-connection` or `--fleet-model`, change only the named roles. `--model` supplies a fallback only for a selected role that needs one. See [command contracts](commands-and-modes.md#cli-commands). |
-| `pancode connections profile <subcommand>` | Use `list`, `set <name> <id> [--model] [--thinking]`, `remove <name> [--force]`, `rename`, `bind <agentId> <profileName>`, `unbind <agentId>`, or `bindings` for worker routes and agent bindings. |
 | `pancode connections remove <id>`, `rename <old> <new>`, `convert <id> --runtime <runtimeId>` | Maintain connection entries. `remove` also drops the key stored under the connection's own key reference (`connection:<id>`), because nothing can name that key once the connection is gone, and the desktop app's stored copy of the key variable it names (`env:<VAR>`) once no remaining connection names that variable. It keeps a runtime's own key and a key another connection still reads, and its output line says which key it removed or kept. The desktop app's Connections remove runs this command. Settings → Connections → Remove connection in the terminal app does the same when the removal is saved globally; a removal for this session or this project leaves the key. |
 
 `connections --probe --reasoning` and `connections --probe --tools` (with optional `--tools-timeout <duration>`) opt into generating qualification probes; they may load a local model. Use them only when that qualification is intended. Exact accepted flags and restrictions are printed by `pancode connections --help`.
@@ -833,19 +862,21 @@ OAuth providers, supported worker runtimes, and external-agent delegation have d
 
 ### Subscription model role map
 
-When onboarding or adding a subscription connection (`anthropic-max`, `claude-sdk`, `claude-code`, `openai-codex`, `codex-cli`, `copilot-sdk`), PanCode resolves models across seven roles ([`model-role-map.ts`](../../src/domains/providers/model-role-map.ts), [`configure-onboarding-roles.ts`](../../src/cli/configure-onboarding-roles.ts)):
+When onboarding or adding a subscription connection (`anthropic-max`, `claude-sdk`, `claude-code`, `openai-codex`, `codex-cli`, `copilot-sdk`), PanCode resolves models across seven roles, one per preset slot ([`model-role-map.ts`](../../src/domains/providers/model-role-map.ts), [`configure-onboarding-roles.ts`](../../src/cli/configure-onboarding-roles.ts)):
 
-| Role | Desired class | Settings written |
+| Role | Desired class | Preset slot |
 | --- | --- | --- |
-| Panos main chat (`panos-chat`) | `opus-class` | `chat.connection`, `chat.model` (chat-eligible HTTP runtimes only) |
-| Critical verdicts (`critical-verdicts`) | `opus-class` | `fleet.profiles.critical`, `fleet.agentProfiles` (`oracle`, `debugger`) |
-| Shadow, bootstrap and harness (`harness-mechanics`) | `haiku-class` | `fleet.profiles.harness`, `fleet.agentProfiles` (`scout`, `provenance`, `researcher`, `world-knowledge`, `context-bootstrap`, `wiki-repair`) |
-| Proactive memory (`memory`) | `haiku-class` | `context.memory.connection`, `context.memory.model` (chat-eligible HTTP runtimes only) |
-| Portable compaction (`portable-compaction`) | `haiku-class` | `context.compaction.model` as `<connection>/<model>`, and `context.compaction.provider: off` when it was `native` (chat-eligible HTTP runtimes only) |
-| Verifiers, testers and workers (`workers`) | `sonnet-class` | `fleet.default.connection`, `fleet.default.model`, `fleet.profiles.worker`, `fleet.agentProfiles` (`verifier`, `tester`, `reviewer`, `coder`, `documenter`, `wiki-writer`, `git-master`) |
-| Architect (`architect`) | `fable-class` | `fleet.profiles.architect`, `fleet.agentProfiles` (`architect`) |
+| Panos main chat (`panos-chat`) | `opus-class` | `chat` (chat-eligible HTTP runtimes only) |
+| Critical verdicts (`critical-verdicts`) | `opus-class` | `critical` (`oracle`, `debugger`) |
+| Shadow, bootstrap and harness (`harness-mechanics`) | `haiku-class` | `harness` (`scout`, `provenance`, `researcher`, `world-knowledge`, `context-bootstrap`, `wiki-repair`) |
+| Proactive memory (`memory`) | `haiku-class` | `memory` (chat-eligible HTTP runtimes only) |
+| Portable compaction (`portable-compaction`) | `haiku-class` | `compaction` (chat-eligible HTTP runtimes only) |
+| Verifiers, testers and workers (`workers`) | `sonnet-class` | `workers` (`verifier`, `tester`, `reviewer`, `coder`, `documenter`, `wiki-writer`, `git-master`, and every other agent) |
+| Architect (`architect`) | `fable-class` | `architect` (`architect`) |
 
-Models reported live by the vendor CLI or SDK take precedence over the shipped per-tier subscription table. Within the primary seat's preferred family, missing classes fall back inside the same family first (`fable-class` steps down through `opus-class`, `sonnet-class`, `haiku-class`; `opus-class` tries `sonnet-class`, `fable-class`, `haiku-class`; `sonnet-class` tries `opus-class`, `haiku-class`, `fable-class`; `haiku-class` tries `sonnet-class`, `opus-class`, `fable-class`). If another connected subscription can fill an unassigned role, PanCode surfaces it as an optional proposal and never routes across accounts silently. An Antigravity connection runs `agy`'s own loop over ACP, so it fills only the workers role, under `fleet.profiles.<connection id>` bound to `tester`, `coder`, `documenter`, `wiki-writer` and `git-master`; it never writes `fleet.default`, chat, memory or compaction, and every other role is proposed from another subscription or left unassigned ([Antigravity as a connection](interop.md#antigravity-as-a-connection)).
+The routes go into one [preset](#presets) named for the primary connection, which becomes `presets.use`; slots the role map leaves unassigned, and any `agents` pins, of an existing preset with that name are kept.
+
+Models reported live by the vendor CLI or SDK take precedence over the shipped per-tier subscription table. Within the primary seat's preferred family, missing classes fall back inside the same family first (`fable-class` steps down through `opus-class`, `sonnet-class`, `haiku-class`; `opus-class` tries `sonnet-class`, `fable-class`, `haiku-class`; `sonnet-class` tries `opus-class`, `haiku-class`, `fable-class`; `haiku-class` tries `sonnet-class`, `opus-class`, `fable-class`). If another connected subscription can fill an unassigned role, PanCode surfaces it as an optional proposal and never routes across accounts silently. An Antigravity connection runs `agy`'s own loop over ACP, so the role map leaves its role unassigned and says so: set a slot to it by hand and pin the workspace-edit agents (`tester`, `coder`, `documenter`, `wiki-writer`, `git-master`) to that slot with the preset's `agents` map; every other role is proposed from another subscription or left unassigned ([Antigravity as a connection](interop.md#antigravity-as-a-connection)).
 
 The wizard previews the resulting settings diff through `configure_pancode` (in both the terminal and desktop app) and offers **Apply role assignments**, **Apply with cross-subscription suggestions** (when proposals exist), or **Skip for now**. Accepting applies all changes in one atomic batch with rollback logging in `<state>/settings-changes.jsonl`.
 
