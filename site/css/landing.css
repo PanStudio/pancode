@@ -25,7 +25,6 @@
 	}
 	.hero-copy h1 em {
 		font-style: normal;
-		color: var(--accent);
 	}
 	.hero-lede {
 		font: var(--type-lede);
@@ -59,11 +58,14 @@
 		margin-inline: var(--space-4);
 		pointer-events: none;
 	}
+	/* The hero window is the page's one lit frame: its edge carries the ramp. */
 	.term {
 		position: relative;
 		margin-block-start: calc(var(--space-6) * -1);
-		background: var(--code);
-		border: 1px solid var(--line-control);
+		background:
+			linear-gradient(var(--code), var(--code)) padding-box,
+			var(--ramp-diagonal) border-box;
+		border: 1px solid transparent;
 		border-radius: var(--radius-lg);
 		box-shadow: var(--glow-brand-soft);
 		color: var(--code-ink);

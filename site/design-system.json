@@ -369,6 +369,16 @@
 		"section": "clamp(4rem, 7vw, 7rem)",
 		"index": "3rem"
 	},
+	"mark": {
+		"dark": { "top": "green400", "right": "teal400", "point": "orange400", "left": "green500" },
+		"light": { "top": "green700", "right": "teal700", "point": "orange700", "left": "green800" },
+		"use": "The four facets of the stone as theme roles, for art built from the mark: the facet chip that marks a page or section label, and drawings. Never an interface role or a text colour."
+	},
+	"ramp": {
+		"from": "accent",
+		"to": "secondary",
+		"use": "The wordmark's own gradient, Pan green to Code azure, and the signature of the site. --ramp runs left to right, --ramp-down top to bottom, --ramp-diagonal corner to corner. It fills the primary action, the payoff of every h1, the current-page rule, the rail of a code surface and the footer's top rule, and it colours the stone behind page headers. It is never a fill behind running text."
+	},
 	"spectrum": {
 		"from": "accent",
 		"to": "secondary",
@@ -383,7 +393,7 @@
 		"md": "10px",
 		"lg": "16px",
 		"pill": "999px",
-		"use": "xs inline code and tags, sm buttons and inputs, md panels, code blocks, cards and menus, lg hero media and dialogs, pill status chips and switches only. A nested element takes the outer radius minus the gap."
+		"use": "Every container is a stone: its corners follow the mark's, a quarter of its shorter side, capped at lg. xs inline code, sm tags and small chips, md buttons, inputs, code blocks and menus, lg cards, panels, hero media and dialogs, pill status chips and switches only. A nested element takes the outer radius minus the gap."
 	},
 	"border": {
 		"hairline": "1px solid var(--line)",
@@ -420,7 +430,7 @@
 			"brand-soft": "0 0 64px color-mix(in srgb, var(--accent) 16%, transparent)",
 			"accent": "0 0 0 1px color-mix(in srgb, var(--secondary) 60%, transparent), 0 0 28px color-mix(in srgb, var(--secondary) 30%, transparent)",
 			"text": "0 0 28px color-mix(in srgb, var(--accent) 45%, transparent)",
-			"halo": "radial-gradient(closest-side, color-mix(in srgb, var(--accent) 22%, transparent), transparent)"
+			"halo": "radial-gradient(closest-side, color-mix(in srgb, var(--spectrum-3) 20%, transparent), transparent)"
 		},
 		"light": {
 			"brand": "none",

@@ -14,11 +14,20 @@ import * as markedModule from "./vendor/marked.min.js";
 const marked = markedModule.default ?? globalThis.marked;
 const root = dirname(fileURLToPath(import.meta.url));
 const { values } = parseArgs({
-	options: { out: { type: "string" }, revision: { type: "string" }, review: { type: "boolean", default: false } },
+	options: {
+		out: { type: "string" },
+		revision: { type: "string" },
+		review: { type: "boolean", default: false },
+		specimen: { type: "boolean", default: false },
+	},
 });
 // A review build adds the unregistered manuscripts in content/drafts. It must
 // name its own output so drafts can never enter the public directory.
 if (values.review && !values.out) throw new Error("A review build needs --out; drafts never enter site/public.");
+// The design specimen shows every component in the real CSS. It is built only on request, into its own
+// output, unlisted and unindexed, so it never reaches the published site.
+if (values.specimen && !values.out)
+	throw new Error("A specimen build needs --out; the specimen never enters site/public.");
 if (values.revision && !/^[a-f0-9]{40}$/.test(values.revision))
 	throw new Error("Site revision must be a full Git commit.");
 const out = resolve(values.out ?? join(root, "public"));
@@ -637,7 +646,7 @@ ${path === "/404.html" ? "" : brand.type.preload.map((name) => `<link rel="prelo
 <link rel="stylesheet" href="/css/site.css"><link rel="stylesheet" href="/css/art.css"><script>${themeScript}</script>${analyticsId ? `<script src="/js/analytics.js" data-ga4="${analyticsId}" defer></script>` : ""}${cast ? `<script src="/js/cast.js" data-player-src="/assets/player/asciinema-player.min.js" data-player-css="/assets/player/asciinema-player.css" data-cast-css="/css/cast.css" defer></script>` : ""}
 <meta property="og:locale" content="en_US"><meta property="og:site_name" content="${escapeHtml(product.name)}"><meta property="og:type" content="${type === "Article" || type === "TechArticle" ? "article" : "website"}"><meta property="og:url" content="${url}"><meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(description)}"><meta property="og:image" content="${imageUrl}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="${image.width}"><meta property="og:image:height" content="${image.height}"><meta property="og:image:alt" content="${escapeHtml(imageAlt)}">${published && type !== "WebPage" ? `<meta property="article:published_time" content="${published}">` : ""}${lastmod && type !== "WebPage" ? `<meta property="article:modified_time" content="${lastmod}">` : ""}
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${escapeHtml(title)}"><meta name="twitter:description" content="${escapeHtml(description)}"><meta name="twitter:image" content="${imageUrl}"><meta name="twitter:image:alt" content="${escapeHtml(imageAlt)}">
-<meta name="robots" content="${path === "/404.html" ? "noindex" : "index,follow,max-image-preview:large,max-snippet:-1"}"><script type="application/ld+json">${JSON.stringify(graph).replace(/</g, "\\u003c")}</script>`;
+<meta name="robots" content="${["/404.html", "/specimen.html"].includes(path) ? "noindex" : "index,follow,max-image-preview:large,max-snippet:-1"}"><script type="application/ld+json">${JSON.stringify(graph).replace(/</g, "\\u003c")}</script>`;
 }
 function shell(html, path, title, description, type, options) {
 	const active = path.startsWith("/docs/")
@@ -923,7 +932,7 @@ async function writePage(path, html, title, description, type, { sources = [], p
 	if (/<!--\s*(?:site-|doc-|tutorial-|source-|hub-|footer-|version|art:|count:|thanks-|command:)/.test(result))
 		throw new Error(`Unresolved template slot in ${path}`);
 	await writeFile(file, result);
-	if (path !== "/404.html") urls.push({ path, lastmod });
+	if (path !== "/404.html" && path !== "/specimen.html") urls.push({ path, lastmod });
 }
 
 const marker = ".pancode-site-build";
@@ -988,11 +997,14 @@ for (const asset of JSON.parse(await read("animation-assets.json"))) {
 	}
 }
 await mkdir(join(out, "css"));
-// One render-blocking stylesheet: the generated tokens, the site styles, then the shared page blocks. The
+// One render-blocking stylesheet: the generated tokens, the site styles, the shared page blocks, then the
+// design language that dresses them. The
 // layer order declared at the top of site.css decides precedence, not this file order.
 await writeFile(
 	join(out, "css/site.css"),
-	minifyCss(`${await read("css/brand.css")}\n${await read("css/site.css")}\n${await read("css/components.css")}`),
+	minifyCss(
+		`${await read("css/brand.css")}\n${await read("css/site.css")}\n${await read("css/components.css")}\n${await read("css/identity.css")}`,
+	),
 );
 await writeFile(join(out, "css/landing.css"), minifyCss(await read("css/landing.css")));
 await writeFile(join(out, "css/art.css"), minifyCss(await read("css/art.css")));
@@ -1404,10 +1416,21 @@ for (const [path, meta] of Object.entries(pageMeta)) {
 	});
 	listedPages.push({ path, ...meta });
 }
-// A top-level template that is neither a page nor one of the build's own templates was forgotten.
+if (values.specimen) {
+	await writePage(
+		"/specimen.html",
+		await read("specimen.html"),
+		"Design language · PanCode",
+		"Every PanCode site component in the real CSS: colour, type, space, the stone, the channel and the ramp.",
+		"WebPage",
+	);
+	await writeFile(join(out, "css/specimen.css"), minifyCss(await read("css/specimen.css")));
+}
+// A top-level template that is neither a page nor one of the build's own templates was forgotten. The
+// specimen is built only with --specimen.
 for (const name of (await readdir(root)).filter((file) => file.endsWith(".html")))
 	if (
-		!["docs.html", "tutorial.html", "partials.html", "404.html", "index.html"].includes(name) &&
+		!["docs.html", "tutorial.html", "partials.html", "404.html", "index.html", "specimen.html"].includes(name) &&
 		!urls.some((url) => url.path === `/${name}`)
 	)
 		throw new Error(`site/${name} is not built; list /${name} in product.json pages.`);

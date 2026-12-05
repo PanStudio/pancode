@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
-@layer reset, base, shell, components, blocks, docs, motion, responsive, landing;
+@layer reset, base, shell, components, blocks, docs, identity, motion, responsive, landing;
 
 /* A registered length resolves ch once where it is set, so larger headings share the body column. */
 @property --measure-body {
@@ -1822,8 +1822,8 @@
 		position: absolute;
 		inset-inline: 0;
 		inset-block-end: -0.45rem;
-		block-size: 1px;
-		background: var(--accent);
+		block-size: 2px;
+		background: var(--ramp);
 		transform: scaleX(0);
 		transform-origin: left;
 		transition: transform var(--motion-base) var(--motion-ease);

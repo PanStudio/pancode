@@ -1,0 +1,210 @@
+/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* The specimen's own scaffolding: swatches, scale rows and the frames that label each component. It ships
+   only in a build made with --specimen; no public page loads it. */
+@layer identity {
+	.spec section {
+		padding-block: var(--space-8);
+	}
+	.spec-head {
+		max-inline-size: var(--measure);
+		margin-block-end: var(--space-6);
+	}
+	.spec-head h2 {
+		margin-block: var(--space-3) var(--space-3);
+	}
+	.spec-head p:not(.eyebrow) {
+		color: var(--ink-soft);
+	}
+	.spec-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+		gap: var(--space-4);
+	}
+	.spec-swatch {
+		display: grid;
+		gap: var(--space-2);
+		margin: 0;
+	}
+	.spec-swatch > span {
+		display: block;
+		block-size: 4.5rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+	}
+	.spec-swatch figcaption {
+		font: var(--type-label);
+		letter-spacing: var(--tracking-label);
+		color: var(--muted);
+	}
+	.spec-swatch figcaption code {
+		display: block;
+		color: var(--ink-soft);
+		text-transform: none;
+	}
+	[data-swatch="paper"] > span {
+		background: var(--paper);
+	}
+	[data-swatch="paper-raised"] > span {
+		background: var(--paper-raised);
+	}
+	[data-swatch="paper-sunk"] > span {
+		background: var(--paper-sunk);
+	}
+	[data-swatch="code"] > span {
+		background: var(--code);
+	}
+	[data-swatch="ink"] > span {
+		background: var(--ink);
+	}
+	[data-swatch="muted"] > span {
+		background: var(--muted);
+	}
+	[data-swatch="accent"] > span {
+		background: var(--accent);
+	}
+	[data-swatch="secondary"] > span {
+		background: var(--secondary);
+	}
+	[data-swatch="teal"] > span {
+		background: var(--spectrum-3);
+	}
+	[data-swatch="success"] > span {
+		background: var(--success);
+	}
+	[data-swatch="warning"] > span {
+		background: var(--warning);
+	}
+	[data-swatch="error"] > span {
+		background: var(--error);
+	}
+	[data-swatch="ramp"] > span {
+		background: var(--ramp);
+	}
+	[data-swatch="facet"] > span {
+		background: var(--facet);
+	}
+	[data-swatch="spectrum"] > span {
+		background: linear-gradient(
+			90deg,
+			var(--spectrum-1) 0 20%,
+			var(--spectrum-2) 0 40%,
+			var(--spectrum-3) 0 60%,
+			var(--spectrum-4) 0 80%,
+			var(--spectrum-5) 0
+		);
+	}
+	[data-swatch="stone"] > span {
+		position: relative;
+		background: var(--paper-sunk);
+	}
+	[data-swatch="stone"] > span::before {
+		content: "";
+		position: absolute;
+		inset: var(--space-2);
+		background: var(--ramp-diagonal);
+		-webkit-mask: url("/assets/brand/pancode-mark.svg") center / contain no-repeat;
+		mask: url("/assets/brand/pancode-mark.svg") center / contain no-repeat;
+	}
+	.spec-type {
+		display: grid;
+		gap: var(--space-5);
+	}
+	.spec-type > div {
+		display: grid;
+		grid-template-columns: 9rem minmax(0, 1fr);
+		gap: var(--space-4);
+		align-items: baseline;
+		padding-block-start: var(--space-4);
+		border-block-start: 1px solid var(--line);
+	}
+	.spec-type .eyebrow {
+		margin: 0;
+	}
+	.spec-type-display {
+		font: var(--type-display);
+		letter-spacing: var(--tracking-display);
+	}
+	.spec-type-headline {
+		font: var(--type-headline);
+		letter-spacing: var(--tracking-headline);
+	}
+	.spec-type-title {
+		font: var(--type-title);
+	}
+	.spec-type-lede {
+		font: var(--type-lede);
+		color: var(--ink-soft);
+	}
+	.spec-type-small {
+		font: var(--type-small);
+	}
+	.spec-type-term {
+		font: var(--type-term);
+	}
+	.spec-type-stat {
+		font: var(--type-stat);
+		letter-spacing: var(--tracking-stat);
+	}
+	.spec-space {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.spec-space > div {
+		display: grid;
+		grid-template-columns: 7rem minmax(0, 1fr);
+		align-items: center;
+		gap: var(--space-4);
+		font: var(--type-label);
+		color: var(--muted);
+	}
+	.spec-space span {
+		display: block;
+		block-size: var(--space-3);
+		border-radius: 2px;
+		background: var(--ramp);
+	}
+	.spec-space [data-space="1"] span {
+		inline-size: var(--space-1);
+	}
+	.spec-space [data-space="2"] span {
+		inline-size: var(--space-2);
+	}
+	.spec-space [data-space="3"] span {
+		inline-size: var(--space-3);
+	}
+	.spec-space [data-space="4"] span {
+		inline-size: var(--space-4);
+	}
+	.spec-space [data-space="5"] span {
+		inline-size: var(--space-5);
+	}
+	.spec-space [data-space="6"] span {
+		inline-size: var(--space-6);
+	}
+	.spec-space [data-space="7"] span {
+		inline-size: var(--space-7);
+	}
+	.spec-space [data-space="8"] span {
+		inline-size: var(--space-8);
+	}
+	.spec-space [data-space="9"] span {
+		inline-size: var(--space-9);
+	}
+	.spec-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-4);
+	}
+	.spec-stack {
+		display: grid;
+		gap: var(--space-6);
+	}
+	@media (max-width: 600px) {
+		.spec-type > div {
+			grid-template-columns: minmax(0, 1fr);
+			gap: var(--space-2);
+		}
+	}
+}

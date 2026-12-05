@@ -34,7 +34,8 @@ export async function checkPolicy() {
 		for (const match of css.matchAll(
 			/(?:^|[;{])\s*(?:color|background(?:-color)?|border(?:-(?:top|right|bottom|left))?(?:-color)?|(?:fill|stroke)|outline(?:-color)?)\s*:\s*([^;}]+)/g,
 		)) {
-			if (!/var\(|^(?:transparent|inherit|currentColor|none|0)\b/i.test(match[1].trim()))
+			// A shorthand such as `1px solid transparent` names its colour after the width and style.
+			if (!/var\(|\b(?:transparent|inherit|currentColor)\b|^(?:none|0)\b/i.test(match[1].trim()))
 				errors.push(`css/${file}: color declaration must use a semantic token: ${match[1].trim()}`);
 		}
 	}

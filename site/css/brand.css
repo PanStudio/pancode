@@ -110,6 +110,10 @@
 	--viz-6: var(--pancode-leaf300);
 	--viz-7: var(--pancode-ink1);
 	--viz-8: var(--pancode-ink3);
+	--mark-top: var(--pancode-green400);
+	--mark-right: var(--pancode-teal400);
+	--mark-point: var(--pancode-orange400);
+	--mark-left: var(--pancode-green500);
 	--code: var(--pancode-graphite2);
 	--code-sunk: var(--pancode-graphite3);
 	--code-border: var(--pancode-graphite5);
@@ -137,7 +141,7 @@
 	--glow-brand-soft: 0 0 64px color-mix(in srgb, var(--accent) 16%, transparent);
 	--glow-accent: 0 0 0 1px color-mix(in srgb, var(--secondary) 60%, transparent), 0 0 28px color-mix(in srgb, var(--secondary) 30%, transparent);
 	--glow-text: 0 0 28px color-mix(in srgb, var(--accent) 45%, transparent);
-	--glow-halo: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 22%, transparent), transparent);
+	--glow-halo: radial-gradient(closest-side, color-mix(in srgb, var(--spectrum-3) 20%, transparent), transparent);
 	--font-display: "Schibsted Grotesk", "Arial Narrow", Arial, sans-serif;
 	--font-ui: "Instrument Sans", system-ui, sans-serif;
 	--font-mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -201,6 +205,10 @@
 	--thread-contain: var(--spectrum-3);
 	--thread-delegate: var(--spectrum-4);
 	--thread-remember: var(--spectrum-5);
+	--ramp: linear-gradient(90deg, var(--accent), var(--secondary));
+	--ramp-down: linear-gradient(180deg, var(--accent), var(--secondary));
+	--ramp-diagonal: linear-gradient(135deg, var(--accent), var(--secondary));
+	--facet: conic-gradient(from -45deg, var(--mark-top) 0 25%, var(--mark-right) 0 50%, var(--mark-point) 0 75%, var(--mark-left) 0);
 	--selection-bg: var(--selection);
 	--selection-ink: var(--on-selection);
 	--menu-shadow: var(--elevation-2);
@@ -247,6 +255,10 @@ html[data-theme="dark"] {
 	--viz-6: var(--pancode-leaf300);
 	--viz-7: var(--pancode-ink1);
 	--viz-8: var(--pancode-ink3);
+	--mark-top: var(--pancode-green400);
+	--mark-right: var(--pancode-teal400);
+	--mark-point: var(--pancode-orange400);
+	--mark-left: var(--pancode-green500);
 	--code: var(--pancode-graphite2);
 	--code-sunk: var(--pancode-graphite3);
 	--code-border: var(--pancode-graphite5);
@@ -274,7 +286,7 @@ html[data-theme="dark"] {
 	--glow-brand-soft: 0 0 64px color-mix(in srgb, var(--accent) 16%, transparent);
 	--glow-accent: 0 0 0 1px color-mix(in srgb, var(--secondary) 60%, transparent), 0 0 28px color-mix(in srgb, var(--secondary) 30%, transparent);
 	--glow-text: 0 0 28px color-mix(in srgb, var(--accent) 45%, transparent);
-	--glow-halo: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 22%, transparent), transparent);
+	--glow-halo: radial-gradient(closest-side, color-mix(in srgb, var(--spectrum-3) 20%, transparent), transparent);
 }
 html[data-theme="light"] {
 	color-scheme: light;
@@ -318,6 +330,10 @@ html[data-theme="light"] {
 	--viz-6: var(--pancode-leaf700);
 	--viz-7: var(--pancode-slate1);
 	--viz-8: var(--pancode-slate3);
+	--mark-top: var(--pancode-green700);
+	--mark-right: var(--pancode-teal700);
+	--mark-point: var(--pancode-orange700);
+	--mark-left: var(--pancode-green800);
 	--code: var(--pancode-cream1);
 	--code-sunk: var(--pancode-cream3);
 	--code-border: var(--pancode-cream4);

@@ -43,6 +43,7 @@ export async function tokenCSS() {
 		[
 			`\tcolor-scheme: ${name};`,
 			...Object.entries(themes[name]).map(([key, color]) => `\t--${key}: ${sanctioned(color)};`),
+			...Object.entries(design.mark[name]).map(([facet, color]) => `\t--mark-${facet}: ${sanctioned(color)};`),
 			codeRoles(name),
 			lines(elevation[name], "elevation-"),
 			lines(glow[name], "glow-"),
@@ -62,6 +63,15 @@ export async function tokenCSS() {
 					: `color-mix(in ${spectrum.space}, var(--${spectrum.from}), var(--${spectrum.to}) ${stop})`;
 		return `\t--spectrum-${i + 1}: ${value};`;
 	});
+	// The ramp and the facet chip mix themed roles too, so they are declared once on the root.
+	const { ramp } = design;
+	const rampStops = `var(--${ramp.from}), var(--${ramp.to})`;
+	const identity = [
+		`\t--ramp: linear-gradient(90deg, ${rampStops});`,
+		`\t--ramp-down: linear-gradient(180deg, ${rampStops});`,
+		`\t--ramp-diagonal: linear-gradient(135deg, ${rampStops});`,
+		"\t--facet: conic-gradient(from -45deg, var(--mark-top) 0 25%, var(--mark-right) 0 50%, var(--mark-point) 0 75%, var(--mark-left) 0);",
+	];
 	const threads = Object.entries(spectrum.threads).map(([name, stop]) => {
 		if (!stops[stop - 1]) throw new Error(`spectrum thread ${name} names a missing stop ${stop}.`);
 		return `\t--thread-${name}: var(--spectrum-${stop});`;
@@ -95,6 +105,7 @@ ${lines(space, "space-")}
 ${lines(motion, "motion-")}
 ${stops.join("\n")}
 ${threads.join("\n")}
+${identity.join("\n")}
 	--selection-bg: var(--selection);
 	--selection-ink: var(--on-selection);
 	--menu-shadow: var(--elevation-2);
