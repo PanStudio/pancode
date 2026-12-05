@@ -16,6 +16,7 @@ import {
 	planTaskLand,
 	type TaskLandPlan,
 } from "../../tools/task-land.js";
+import { taskWorktreeRemote } from "../../tools/task-worktree.js";
 import { allowedWorktreeParents } from "../../tools/worktree-root.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { operatorContainedYolo } from "./bundle-support.js";
@@ -24,6 +25,7 @@ import type { DispatchLandOutcome, WorkerGrantView } from "./contract.js";
 import { createCrossProcessFleet, type ForeignAnswerOrigin } from "./cross-process-fleet.js";
 import { listDetachedBatches } from "./detached-batches.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import { releaseKeptRemoteTaskWorktree } from "./fleet-change-return.js";
 import { createGrantBroker, type GrantRecord, type GrantState } from "./grant-broker.js";
 import { projectGrant } from "./grant-ledger.js";
 import {
@@ -129,9 +131,11 @@ async function runDiscardKeptTasks(
 	const summaries: string[] = [];
 	const done: string[] = [];
 	for (const [idx, item] of replanned.entries()) {
+		const remote = item.kind === "task" ? taskWorktreeRemote(item.plan.root, item.plan.runId) : null;
 		const res = item.kind === "task" ? discardTaskLandResult(item.plan) : await discardCompeteResult(item.plan);
 		if (res.ok) {
-			summaries.push(res.summary);
+			const stayed = item.kind === "task" ? await releaseKeptRemoteTaskWorktree(item.plan.worktree, remote) : null;
+			summaries.push(stayed === null ? res.summary : `${res.summary}; ${stayed}`);
 			done.push(item.label);
 			continue;
 		}
@@ -295,11 +299,13 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			const refusal = hostLandRefusal(landing, protectedNow());
 			if (refusal !== null) return { ...refused(`the operator chose Land, but ${refusal}`), branch: plan.branch };
 			await options?.beforeLandSnapshot?.(input.cwd).catch(() => undefined);
+			const remote = taskWorktreeRemote(landing.root, landing.runId);
 			const result = executeTaskLand(landing);
+			const stayed = await releaseKeptRemoteTaskWorktree(landing.worktree, remote);
 			return {
 				outcome: "landed",
 				branch: landing.branch,
-				detail: `${result.landed !== null ? `landed ${result.landed.slice(0, 9)} on ${landing.destination}` : `nothing new to land on ${landing.destination}`} on the operator's Land; ${result.detail}`,
+				detail: `${result.landed !== null ? `landed ${result.landed.slice(0, 9)} on ${landing.destination}` : `nothing new to land on ${landing.destination}`} on the operator's Land; ${result.detail}${stayed !== null ? `; ${stayed}` : ""}`,
 			};
 		} catch (error) {
 			return {

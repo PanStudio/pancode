@@ -23,6 +23,7 @@ import { collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
 import { measureSubmissionSelect } from "../domains/dispatch/attempt-ledger.js";
 import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
+import { releaseKeptRemoteTaskWorktree } from "../domains/dispatch/fleet-change-return.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
 import type { BodyOf } from "../lib/worker-wire/agentives.js";
@@ -50,7 +51,7 @@ import {
 	envelopeLimitsFor,
 } from "./dispatch-types.js";
 import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "./task-land.js";
-import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
+import { gitHeadCommit, taskWorktreeRemote, withWorktreeLandingOutcome } from "./task-worktree.js";
 import { git } from "./worktree-git.js";
 
 export class PipelineHaltError extends Error {
@@ -358,10 +359,15 @@ export async function runPipeline(
 						const earlierWt = runs[i]?.receipt.worktree;
 						if (earlierWt === undefined || earlierWt.applied === true || earlierWt.branch === undefined) continue;
 						try {
-							const res = discardTaskLandResult(
-								planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" }),
-							);
+							const earlier = planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" });
+							const remote = taskWorktreeRemote(earlier.root, earlier.runId);
+							const res = discardTaskLandResult(earlier);
 							if (!res.ok) reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, res.reason);
+							else {
+								const stayed = await releaseKeptRemoteTaskWorktree(earlier.worktree, remote);
+								if (stayed !== null)
+									reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, new Error(stayed));
+							}
 						} catch (error) {
 							reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, error);
 						}
