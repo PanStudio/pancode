@@ -605,9 +605,13 @@ pass through this machine. The source host therefore needs its own
 noninteractive SSH access to the destination. PanCode checks that first; when
 the source cannot reach the destination it refuses, names both hosts, and
 prints the two commands that would relay the copy through this machine instead.
-After the copy it checks that the destination exists and reports the bytes,
-the file count, the time and where `rsync` ran. `--json` prints the same report
-as JSON. Both machines need `rsync`.
+PanCode creates the destination's parent directories itself, so any `rsync`
+works, including the older ones macOS ships. After the copy it checks the
+destination and measures it there, then reports its bytes and file count, the
+time, where `rsync` ran, and the bytes `rsync` sent when its statistics say.
+`--json` prints the same report as JSON, with `transferredBytes` null when
+`rsync` did not report it. Both machines need `rsync`; when one lacks it the
+copy is refused with `rsync is not installed on <host>`.
 
 ## Doctor preflight
 

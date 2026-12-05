@@ -1110,7 +1110,7 @@ The main agent reaches `fleet_transfer` through the gateway; dispatched workers 
 | `from` | `<host>:<path>` on a registered host; `local:<path>` or a bare path is this machine. A relative host path is relative to the SSH user's home. |
 | `to` | The destination in the same form. `<host>:` keeps the source path. A destination that is an existing directory or ends in `/` receives the source under its own name. |
 
-Host to host, `rsync` runs on the source host, so the bytes never pass through this machine. Before copying, PanCode checks that the source host can reach the destination over SSH; when it cannot, the call is refused, the refusal names both hosts, and nothing is relayed. After the copy it checks that the destination exists, then reports the bytes, the file count, the time and the host `rsync` ran on. A call is admitted as the `ssh` or `rsync` command it amounts to, so at `default` the safety judge reviews it.
+Host to host, `rsync` runs on the source host, so the bytes never pass through this machine. Before copying, PanCode checks that the source host can reach the destination over SSH; when it cannot, the call is refused, the refusal names both hosts, and nothing is relayed. Both machines need `rsync`; when one lacks it the call is refused. After the copy PanCode measures the destination, then reports its bytes and file count, the time and the host `rsync` ran on. A call is admitted as the `ssh` or `rsync` command it amounts to, so at `default` the safety judge reviews it.
 
 ## web_read and web_fetch: read web pages or make full HTTP requests
 

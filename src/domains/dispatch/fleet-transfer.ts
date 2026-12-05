@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { FleetHostSettings } from "../../core/defaults.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import { shellJoin, shellQuote } from "../../core/shell-quote.js";
+import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { fleetHost } from "./fleet-hosts.js";
 import { type FleetTransferEndpoint, formatFleetTransferEndpoint } from "./fleet-transfer-endpoint.js";
 import { buildSshArgs, LOCAL_HOST_ID } from "./transport.js";
@@ -17,9 +19,11 @@ export interface FleetTransferResult {
 	kind: "file" | "directory";
 	/** Where rsync ran; bytes never pass through this machine unless one side is local. */
 	ranOn: string;
-	/** Total size of the regular files at the destination, from rsync's own count. */
+	/** Total size of the regular files at the destination, measured there after the copy. */
 	bytes: number;
-	transferredBytes: number;
+	/** Bytes rsync sent, from its statistics; null when this rsync's output did not report them. */
+	transferredBytes: number | null;
+	/** Regular files at the destination, measured there after the copy. */
 	files: number;
 	durationMs: number;
 }
@@ -68,6 +72,17 @@ function rsyncShell(host: FleetHostSettings, withIdentity: boolean): string {
 const KIND_PROBE = (path: string) =>
 	`if [ -d ${shellQuote(path)} ]; then echo directory; elif [ -e ${shellQuote(path)} ]; then echo file; else echo missing; fi`;
 
+/** What is at `path`, then whether this host has rsync: two lines. */
+const PROBE = (path: string) =>
+	`${KIND_PROBE(path)}; if command -v rsync >/dev/null 2>&1; then echo rsync=yes; else echo rsync=no; fi`;
+
+/**
+ * Regular files under `path` and their total bytes as `<files> <bytes>`, with only POSIX find, sh, wc and awk so GNU
+ * and BSD hosts answer alike. Each size is `wc -c < file`, so no file name is ever parsed.
+ */
+const SIZE_PROBE = (path: string) =>
+	`find ${shellQuote(path)} -type f -exec sh -c 'for f do wc -c < "$f"; done' sh {} + | awk '{ n += 1; s += $1 } END { printf "%.0f %.0f\\n", n, s }'`;
+
 function lastLine(text: string): string {
 	return (
 		text
@@ -100,14 +115,79 @@ function localKind(path: string): Kind {
 	return stat === undefined ? "missing" : stat.isDirectory() ? "directory" : "file";
 }
 
-async function remoteKind(host: FleetHostSettings, path: string, signal?: AbortSignal): Promise<Kind> {
-	const result = await ssh(host, KIND_PROBE(path), 30_000, signal);
-	const answer = result.stdout.trim();
-	if (result.exitCode !== 0 || (answer !== "file" && answer !== "directory" && answer !== "missing"))
-		throw new FleetTransferRefused(
-			`this machine cannot reach ${host.id} over SSH (${host.host}): ${lastLine(result.stderr || result.stdout)}`,
-		);
-	return answer;
+function isKind(value: string | undefined): value is Kind {
+	return value === "file" || value === "directory" || value === "missing";
+}
+
+interface Probe {
+	kind: Kind;
+	rsync: boolean;
+}
+
+/** A PROBE answer's two lines, or null when the output is not one. */
+function readProbe(kindLine: string | undefined, rsyncLine: string | undefined): Probe | null {
+	if (!isKind(kindLine) || (rsyncLine !== "rsync=yes" && rsyncLine !== "rsync=no")) return null;
+	return { kind: kindLine, rsync: rsyncLine === "rsync=yes" };
+}
+
+function unreachable(host: FleetHostSettings, result: SafeCommandResult): FleetTransferRefused {
+	return new FleetTransferRefused(
+		`this machine cannot reach ${host.id} over SSH (${host.host}): ${lastLine(result.stderr || result.stdout)}`,
+	);
+}
+
+async function remoteProbe(host: FleetHostSettings, path: string, signal?: AbortSignal): Promise<Probe> {
+	const result = await ssh(host, PROBE(path), 30_000, signal);
+	const lines = result.stdout
+		.trim()
+		.split("\n")
+		.map((line) => line.trim());
+	const probe = result.exitCode === 0 ? readProbe(lines.at(-2), lines.at(-1)) : null;
+	if (probe === null) throw unreachable(host, result);
+	return probe;
+}
+
+function localProbe(path: string): Probe {
+	return { kind: localKind(path), rsync: findExecutableOnPath("rsync") !== null };
+}
+
+/** What landed at `path` and its regular files' count and bytes. */
+async function measureRemote(
+	host: FleetHostSettings,
+	path: string,
+	signal?: AbortSignal,
+): Promise<{ kind: Kind; files: number; bytes: number }> {
+	const result = await ssh(host, `${KIND_PROBE(path)}; ${SIZE_PROBE(path)}`, 0, signal);
+	const lines = result.stdout
+		.trim()
+		.split("\n")
+		.map((line) => line.trim());
+	const kind = lines.at(-2);
+	const size = lines.at(-1)?.match(/^(\d+) (\d+)$/u);
+	if (result.exitCode !== 0 || !isKind(kind) || size?.[1] === undefined || size[2] === undefined)
+		throw unreachable(host, result);
+	return { kind, files: Number(size[1]), bytes: Number(size[2]) };
+}
+
+function measureLocal(path: string): { kind: Kind; files: number; bytes: number } {
+	const kind = localKind(path);
+	let files = 0;
+	let bytes = 0;
+	const walk = (current: string): void => {
+		const stat = lstatSync(current);
+		if (stat.isFile()) {
+			files += 1;
+			bytes += stat.size;
+		} else if (stat.isDirectory()) for (const name of readdirSync(current)) walk(join(current, name));
+	};
+	if (kind !== "missing") walk(path);
+	return { kind, files, bytes };
+}
+
+function noRsync(id: string): FleetTransferRefused {
+	return new FleetTransferRefused(
+		`rsync is not installed on ${id === LOCAL_HOST_ID ? "this machine" : id}; install rsync there and try again`,
+	);
 }
 
 /**
@@ -119,29 +199,19 @@ async function hostToHostProbe(
 	to: Side & { host: FleetHostSettings },
 	destPath: string,
 	signal?: AbortSignal,
-): Promise<{ source: Kind; destination: Kind }> {
-	const inner = `${rsyncShell(to.host, false)} -T ${shellQuote(to.host.host)} -- ${shellQuote(KIND_PROBE(destPath))}`;
-	const script = [
-		KIND_PROBE(from.path),
-		`out=$(${inner} 2>&1); code=$?`,
-		`echo "reach=$code"`,
-		`printf '%s\\n' "$out"`,
-	].join("\n");
+): Promise<{ source: Probe; destination: Probe }> {
+	const inner = `${rsyncShell(to.host, false)} -T ${shellQuote(to.host.host)} -- ${shellQuote(PROBE(destPath))}`;
+	const script = [PROBE(from.path), `out=$(${inner} 2>&1); code=$?`, `echo "reach=$code"`, `printf '%s\\n' "$out"`].join(
+		"\n",
+	);
 	const result = await ssh(from.host, script, 60_000, signal);
 	const lines = result.stdout.split("\n").map((line) => line.trim());
-	const source = lines[0];
-	const reach = lines[1]?.match(/^reach=(\d+)$/u)?.[1];
-	if (
-		result.exitCode !== 0 ||
-		(source !== "file" && source !== "directory" && source !== "missing") ||
-		reach === undefined
-	)
-		throw new FleetTransferRefused(
-			`this machine cannot reach ${from.id} over SSH (${from.host.host}): ${lastLine(result.stderr || result.stdout)}`,
-		);
-	const answer = lines.slice(2).filter(Boolean);
-	const destination = answer.at(-1);
-	if (reach !== "0" || (destination !== "directory" && destination !== "file" && destination !== "missing"))
+	const source = readProbe(lines[0], lines[1]);
+	const reach = lines[2]?.match(/^reach=(\d+)$/u)?.[1];
+	if (result.exitCode !== 0 || source === null || reach === undefined) throw unreachable(from.host, result);
+	const answer = lines.slice(3).filter(Boolean);
+	const destination = readProbe(answer.at(-2), answer.at(-1));
+	if (reach !== "0" || destination === null)
 		throw new FleetTransferRefused(
 			[
 				`${from.id} cannot reach ${to.id} over SSH (ssh to ${to.host.host} from ${from.id}: ${answer.at(-1) ?? `exit ${reach}`}).`,
@@ -153,16 +223,12 @@ async function hostToHostProbe(
 	return { source, destination };
 }
 
-function parseStats(stdout: string): { bytes: number; transferredBytes: number; files: number } | null {
-	const number = (label: RegExp): number | null => {
-		const match = stdout.match(label);
-		return match?.[1] !== undefined ? Number(match[1].replace(/[,.]/gu, "")) : null;
-	};
-	const bytes = number(/^Total file size: ([\d,.]+) bytes/mu);
-	const transferredBytes = number(/^Total transferred file size: ([\d,.]+) bytes/mu);
-	const files = number(/^Number of files: [\d,.]+ \(reg: ([\d,.]+)/mu) ?? number(/^Number of files: ([\d,.]+)/mu);
-	if (bytes === null || transferredBytes === null || files === null) return null;
-	return { bytes, transferredBytes, files };
+/** rsync's own count of bytes sent, when its --stats output has the line in a form this reads. */
+function parseStats(stdout: string): { transferredBytes: number } | null {
+	const match = stdout.match(/^Total transferred file size: ([\d,.]+) bytes$/mu);
+	if (match?.[1] === undefined) return null;
+	const transferredBytes = Number(match[1].replace(/[,.]/gu, ""));
+	return Number.isSafeInteger(transferredBytes) ? { transferredBytes } : null;
 }
 
 /**
@@ -187,8 +253,8 @@ export async function transferFleetPath(
 	const destPath = sidePath(to.host, to.path);
 	const { signal } = options;
 
-	let source: Kind;
-	let destination: Kind;
+	let source: Probe;
+	let destination: Probe;
 	if (from.host !== null && to.host !== null) {
 		({ source, destination } = await hostToHostProbe(
 			{ ...from, host: from.host, path: sourcePath },
@@ -197,31 +263,47 @@ export async function transferFleetPath(
 			signal,
 		));
 	} else {
-		source = from.host === null ? localKind(sourcePath) : await remoteKind(from.host, sourcePath, signal);
-		destination = to.host === null ? localKind(destPath) : await remoteKind(to.host, destPath, signal);
+		source = from.host === null ? localProbe(sourcePath) : await remoteProbe(from.host, sourcePath, signal);
+		destination = to.host === null ? localProbe(destPath) : await remoteProbe(to.host, destPath, signal);
 	}
-	if (source === "missing") throw new FleetTransferRefused(`${from.id} has nothing at ${from.path}`);
+	if (source.kind === "missing") throw new FleetTransferRefused(`${from.id} has nothing at ${from.path}`);
+	// Both ends need rsync: one side runs it and the other runs it as its server over SSH.
+	if (!source.rsync) throw noRsync(from.id);
+	if (!destination.rsync) throw noRsync(to.id);
 	const finalPath =
-		destination === "directory" || /\/$/u.test(to.path)
+		destination.kind === "directory" || /\/$/u.test(to.path)
 			? `${destPath.replace(/\/+$/u, "")}/${basename(sourcePath.replace(/\/+$/u, ""))}`
 			: destPath;
-	if (source === "directory" && destination === "file" && finalPath === destPath)
+	if (source.kind === "directory" && destination.kind === "file" && finalPath === destPath)
 		throw new FleetTransferRefused(`${to.id} has a file at ${finalPath}; a directory cannot replace it`);
 	// A trailing slash copies a directory's contents onto the exact final path rather than nesting it once more.
-	const src = source === "directory" ? `${sourcePath.replace(/\/+$/u, "")}/` : sourcePath;
-	const dst = source === "directory" ? `${finalPath}/` : finalPath;
-	const rsyncArgs = ["-a", "--mkpath", "--stats", "--no-human-readable"];
+	const src = source.kind === "directory" ? `${sourcePath.replace(/\/+$/u, "")}/` : sourcePath;
+	const dst = source.kind === "directory" ? `${finalPath}/` : finalPath;
+	// Options every rsync takes, including the 2.6.9 and openrsync macOS ships: no --mkpath, so the parent is made here.
+	const rsyncArgs = ["-a", "--stats"];
+	const parent = dirname(finalPath);
+	const makeParent = `mkdir -p -- ${shellQuote(parent)}`;
 
 	let ranOn: string;
 	let result: SafeCommandResult;
 	const started = performance.now();
 	if (from.host !== null && to.host !== null) {
 		ranOn = from.id;
-		const command = shellJoin(["rsync", ...rsyncArgs, "-e", rsyncShell(to.host, false), src, `${to.host.host}:${dst}`]);
+		const destShell = rsyncShell(to.host, false);
+		const command = [
+			`${destShell} -T ${shellQuote(to.host.host)} -- ${shellQuote(makeParent)}`,
+			shellJoin(["rsync", ...rsyncArgs, "-e", destShell, src, `${to.host.host}:${dst}`]),
+		].join(" && ");
 		result = await ssh(from.host, command, 0, signal);
 	} else {
 		ranOn = LOCAL_HOST_ID;
 		const remote = (from.host ?? to.host) as FleetHostSettings;
+		if (to.host === null) makeDirectorySync(parent);
+		else {
+			const made = await ssh(to.host, makeParent, 30_000, signal);
+			if (made.exitCode !== 0)
+				throw new Error(`could not create ${parent} on ${to.id}: ${lastLine(made.stderr || made.stdout)}`);
+		}
 		const args = [
 			...rsyncArgs,
 			"-e",
@@ -241,21 +323,19 @@ export async function transferFleetPath(
 		throw new Error(
 			`rsync on ${ranOn === LOCAL_HOST_ID ? "this machine" : ranOn} failed copying ${from.id}:${from.path} to ${to.id}:${finalPath}${result.aborted ? " (canceled)" : ""}: ${lastLine(result.stderr || result.stdout)}`,
 		);
-	const stats = parseStats(result.stdout);
-	if (stats === null)
-		throw new Error(`rsync on ${ranOn} finished without its transfer statistics; the copy is unverified`);
-
+	// The copy is verified by what the destination holds; rsync's statistics, whose format varies by version, only add
+	// the bytes sent when they parse.
 	const landed =
 		to.host === null
-			? localKind(finalPath)
-			: await remoteKind(to.host, finalPath, signal).catch((error: unknown) => {
+			? measureLocal(finalPath)
+			: await measureRemote(to.host, finalPath, signal).catch((error: unknown) => {
 					throw new Error(
 						`rsync reported success, but the destination check failed: ${error instanceof Error ? error.message : String(error)}`,
 					);
 				});
-	if (landed !== source)
+	if (landed.kind !== source.kind)
 		throw new Error(
-			`rsync reported success but ${to.id} has ${landed === "missing" ? "nothing" : `a ${landed}`} at ${finalPath}`,
+			`rsync reported success but ${to.id} has ${landed.kind === "missing" ? "nothing" : `a ${landed.kind}`} at ${finalPath}`,
 		);
 	return {
 		from: { host: from.id, path: from.path },
@@ -264,9 +344,11 @@ export async function transferFleetPath(
 			host: to.id,
 			path: to.host === null || finalPath.startsWith("/") ? finalPath : `~/${finalPath.replace(/^\.\//u, "")}`,
 		},
-		kind: source,
+		kind: source.kind,
 		ranOn,
-		...stats,
+		bytes: landed.bytes,
+		transferredBytes: parseStats(result.stdout)?.transferredBytes ?? null,
+		files: landed.files,
 		durationMs,
 	};
 }
@@ -274,12 +356,10 @@ export async function transferFleetPath(
 export function describeFleetTransfer(result: FleetTransferResult): string {
 	const seconds = result.durationMs / 1000;
 	const mib = result.bytes / 1024 / 1024;
-	const rate =
-		seconds > 0 && result.transferredBytes >= 1024 * 1024
-			? ` (${(result.transferredBytes / 1024 / 1024 / seconds).toFixed(1)} MiB/s)`
-			: "";
+	const sent = result.transferredBytes ?? result.bytes;
+	const rate = seconds > 0 && sent >= 1024 * 1024 ? ` (${(sent / 1024 / 1024 / seconds).toFixed(1)} MiB/s)` : "";
 	return [
 		`Copied ${result.kind} ${formatFleetTransferEndpoint(result.from)} to ${formatFleetTransferEndpoint(result.to)}: ${result.bytes} bytes (${mib.toFixed(1)} MiB) in ${result.files} file${result.files === 1 ? "" : "s"}, ${seconds.toFixed(1)} s${rate}.`,
-		`${result.transferredBytes} bytes sent; rsync ran on ${result.ranOn === LOCAL_HOST_ID ? "this machine" : result.ranOn}; ${result.to.host === LOCAL_HOST_ID ? "this machine" : result.to.host} has ${result.to.path}.`,
+		`${result.transferredBytes === null ? "rsync did not report the bytes it sent" : `${result.transferredBytes} bytes sent`}; rsync ran on ${result.ranOn === LOCAL_HOST_ID ? "this machine" : result.ranOn}; ${result.to.host === LOCAL_HOST_ID ? "this machine" : result.to.host} has ${result.to.path}.`,
 	].join("\n");
 }
