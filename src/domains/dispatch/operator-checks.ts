@@ -3,15 +3,14 @@
 import { DISPATCH_INTENT_VERIFICATION_CAP } from "./intent.js";
 
 const SHELL_ARGS =
-	/^(?:[ \t]+(?:--?[A-Za-z0-9][\w:./=-]*|"[^"\n]*"|'[^'\n]*'|(?!(?:and|or|then|but|not|if|when|while|before|after|until|pnpm|npm|yarn|bun)(?:[ \t]|$))[A-Za-z0-9_][\w:./@=-]*))*/u;
+	/^(?:[ \t]+(?:--?[A-Za-z0-9][\w:./=-]*|"[^"\n]*"|'[^'\n]*'|(?!(?:and|or|then|but|not|if|when|while|before|after|until|pnpm|npm|yarn|bun)(?:[ \t]|$))[A-Za-z0-9_./~][\w:./@~=-]*))*/u;
 const SHELL_DOUBLE_DASH = /^[ \t]+--(?:\s|$)/u;
 const SHELL_PIPE = /\|(?!\|)[ \t]*&?[ \t]*[^\s|]/u;
 const SHELL_REDIRECT = /(?:\d+|&)?>>?[ \t]*(?:&\d+|[^\s<>\n])|<(?!\w+>)[ \t]*[^\s<\n]/u;
 const TABLE_SEP = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/u;
 
 function inMarkdownTable(text: string, lineStart: number, linePrefix: string): boolean {
-	const pre = linePrefix.replace(/`[^`]*`/gu, "");
-	if (/^[ \t]*\|/u.test(pre) || /(?:^|[^|])\|[ \t]*`?$/u.test(pre)) return true;
+	if (/^[ \t]*\|/u.test(linePrefix)) return true;
 	for (let pos = lineStart; pos > 0; ) {
 		const prevStart = pos === 1 ? 0 : text.lastIndexOf("\n", pos - 2) + 1;
 		const prev = text.slice(prevStart, pos - 1);
