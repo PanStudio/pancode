@@ -251,7 +251,7 @@ export function fullscreenTuiOptions(terminal: Terminal): TuiAltScreenOptions {
 		wheelScrollLines: "auto",
 		...transcriptSearchTheme(theme),
 		// Drawn on the transcript's last row while it is scrolled away from the live edge; a click returns there.
-		scrollToEndIndicator: () => theme.paint(` ${GLYPH.down} latest `, { fg: "scrollMarker", bg: "raisedSurface" }),
+		scrollToEndIndicator: () => theme.paint(` ${GLYPH.down} latest `, { fg: "guidance", bg: "raisedSurface" }),
 		// #437: confirm copies through a system clipboard tool instead of a bare OSC 52.
 		copySelection: (text) =>
 			import("../engine/clipboard.js")

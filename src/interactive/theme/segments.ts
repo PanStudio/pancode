@@ -14,16 +14,18 @@ import type { PancodeTheme } from "./tokens.js";
  */
 
 /**
- * The mark as a tile: the for-all sign in the on-accent ink over the brand green, between two half blocks in that green. Where
- * the theme cannot fill a cell with the brand colour (ASCII, no colour, 16 colours, an unknown background) the three
- * cells stay text in the wordmark ink.
+ * The half blocks frame a green tile: an explicit badge fill where available, otherwise inverse wordmark ink.
+ * ASCII and no-colour marks stay a single wordmark span.
  */
 export function brandMark(theme: PancodeTheme): string {
 	const [left, initial, right] = [...GLYPH.brand];
-	const tile = { fg: "onSelection", bg: "selectionBadge", bold: true } as const;
-	if (left !== "▐" || initial === undefined || right === undefined || !theme.sgr(tile).open.includes("48;"))
+	if (left !== "▐" || initial === undefined || right === undefined || theme.depth === "none")
 		return theme.fg("wordmark", GLYPH.brand);
-	return `${theme.fg("wordmark", left)}${theme.paint(initial, tile)}${theme.fg("wordmark", right)}`;
+	const tile = { fg: "onSelection", bg: "selectionBadge", bold: true } as const;
+	const center = theme.sgr(tile).open.includes("48;")
+		? theme.paint(initial, tile)
+		: theme.style("wordmark", initial, { bold: true, inverse: true });
+	return `${theme.fg("wordmark", left)}${center}${theme.fg("wordmark", right)}`;
 }
 
 /** The brackets close around the fixed for-all sign without moving the phase text. */

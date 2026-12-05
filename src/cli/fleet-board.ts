@@ -503,7 +503,7 @@ export function renderBoard(
 	});
 	if (scrolls) {
 		const last = Math.min(cards.length, top + pageCards);
-		body.push(cut(` ${paint.fg("scrollMarker", `${top + 1}-${last} of ${cards.length} runs`)}`, columns));
+		body.push(cut(` ${paint.fg("positionCount", `${top + 1}-${last} of ${cards.length} runs`)}`, columns));
 	}
 	while (body.length < bodyHeight) body.push("");
 	return [...header, ...body.slice(0, bodyHeight), ...footer];
@@ -978,7 +978,7 @@ export function renderTakeover(
 	const body = lines.slice(top, top + bodyHeight);
 	const below = lines.length - (top + bodyHeight);
 	if (below > 0)
-		body[body.length - 1] = cut(` ${paint.fg("scrollMarker", `${GLYPH.ellipsis} ${below + 1} more rows`)}`, columns);
+		body[body.length - 1] = cut(` ${paint.fg("positionCount", `${GLYPH.ellipsis} ${below + 1} more rows`)}`, columns);
 	while (body.length < bodyHeight) body.push("");
 	return [...header, ...body, ...footer];
 }

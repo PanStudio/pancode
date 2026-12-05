@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ColorDepth } from "./terminal-preferences.js";
-import { ANSI16, type PaletteColor, paletteProjection, type Rgb, type ThemeBackground } from "./theme-token-hex.js";
+import { isSemanticRole, type RoleState, roleDimsWithoutColor, type SemanticRole } from "./theme-roles.js";
+import {
+	ANSI16,
+	type PancodeToken as NamedColorToken,
+	type PaletteColor,
+	paletteProjection,
+	type Rgb,
+	type ThemeBackground,
+} from "./theme-token-hex.js";
 
 /**
  * The one place palette colors become SGR parameters. A paint request is a pair, a foreground, a background, either
@@ -13,12 +21,16 @@ export interface SgrColor {
 	readonly name?: PaletteColor;
 	readonly rgb: Rgb;
 	readonly xterm: number;
-	/** Primary text on an unknown background is the terminal's own foreground, the one color certain to read. */
-	readonly terminalForeground?: boolean;
+	/** An unskinned palette projection uses terminal-owned ink when the ground is unknown. */
+	readonly useHostInk?: boolean;
 }
 interface SgrPair {
 	readonly fg?: PaletteColor | SgrColor;
 	readonly bg?: PaletteColor | SgrColor;
+	/** A mark and a label can share a palette family; only the mark gets the host hue on unknown ground. */
+	readonly fgRole?: SemanticRole | NamedColorToken;
+	readonly state?: RoleState;
+	readonly bold?: boolean;
 }
 /** SGR parameters without the `ESC [` and `m`; empty when the pair paints nothing at this depth. */
 export interface Sgr {
@@ -26,18 +38,40 @@ export interface Sgr {
 	readonly close: string;
 }
 
-/**
- * With no background reported, primary text is the terminal's own default foreground. Secondary text and accents
- * stay in the mid-luminance band so the hierarchy survives.
- */
-export const TERMINAL_FOREGROUND_ON_UNKNOWN: ReadonlySet<PaletteColor> = new Set<PaletteColor>([
-	"neutralReading",
-	"neutralFocal",
-	"neutralStrong",
-	"ivoryReading",
-	"ivoryFocal",
-	"ivoryStrong",
+/** These roles paint identity or structural marks, not information-bearing words. */
+const PALETTE_MARKS = new Set<SemanticRole | NamedColorToken>([
+	"border",
+	"separator",
+	"divider",
+	"gutter",
+	"quoteRail",
+	"transcriptRule",
+	"listMarker",
+	"scrollMarker",
+	"composerRail",
+	"attentionRail",
+	"meterFill",
+	"activityLow",
+	"activityMedium",
+	"activityHigh",
+	"meterFree",
+	"meterReserve",
+	"meterSystem",
+	"meterTools",
+	"meterResults",
+	"meterAgents",
+	"meterSkills",
+	"meterMemory",
+	"meterProject",
+	"meterConversation",
+	"toolGlyph",
+	"wordmark",
+	"wordmarkCode",
+	"frame",
+	"frameStrong",
 ]);
+/** A bare palette family has no role to distinguish a label from a mark. Keep only mark-only inks in color. */
+const MARK_ONLY_INKS = new Set<PaletteColor>(["border", "divider", "meterTrack", "cyanDeep"]);
 
 /** Backgrounds PanCode paints behind text. Any other background in a pair is the selection badge's inverse pair. */
 export const OWNED_BACKGROUNDS: ReadonlySet<PaletteColor> = new Set<PaletteColor>([
@@ -77,7 +111,7 @@ function project(color: PaletteColor | SgrColor, background: ThemeBackground | n
 		name: color,
 		rgb: hexRgb(hex),
 		xterm,
-		terminalForeground: background === null && TERMINAL_FOREGROUND_ON_UNKNOWN.has(color),
+		useHostInk: true,
 	};
 }
 
@@ -101,13 +135,31 @@ function ansiHue([red, green, blue]: Rgb): string {
 	return "35";
 }
 
-function foreground(color: SgrColor, depth: ColorDepth, scheme: ThemeBackground | null): Sgr {
+function hostForeground(name: PaletteColor, { fgRole, state, bold }: SgrPair): string {
+	const canDim = !bold && state !== "error" && state !== "warning" && state !== "success";
+	const mark = fgRole === undefined ? MARK_ONLY_INKS.has(name) : PALETTE_MARKS.has(fgRole);
+	if (mark) {
+		const slot = ANSI16[name].sgr;
+		return !canDim && slot === "39;2" ? "39" : slot;
+	}
+	const quiet =
+		fgRole !== undefined && isSemanticRole(fgRole)
+			? roleDimsWithoutColor(fgRole, state)
+			: name.endsWith("Supporting") || name.endsWith("Subdued");
+	return canDim && quiet ? "39;2" : "39";
+}
+
+function slotSgr(open: string): Sgr {
+	return { open, close: open === "39;2" ? "22;39" : "39" };
+}
+
+function foreground(color: SgrColor, depth: ColorDepth, scheme: ThemeBackground | null, pair: SgrPair): Sgr {
 	if (depth === "none") return { open: "", close: "" };
-	if (color.terminalForeground === true) return { open: "39", close: "39" };
+	if (scheme === null && color.useHostInk && color.name !== undefined) return slotSgr(hostForeground(color.name, pair));
 	if (depth === "16") {
 		const slot = color.name === undefined ? undefined : ANSI16[color.name];
 		const sgr = slot === undefined ? ansiHue(color.rgb) : ((scheme === "dark" ? slot.dark : undefined) ?? slot.sgr);
-		return { open: sgr, close: sgr.endsWith(";2") ? "22;39" : "39" };
+		return slotSgr(sgr);
 	}
 	return {
 		open: depth === "truecolor" ? `38;2;${color.rgb[0]};${color.rgb[1]};${color.rgb[2]}` : `38;5;${color.xterm}`,
@@ -115,10 +167,10 @@ function foreground(color: SgrColor, depth: ColorDepth, scheme: ThemeBackground 
 	};
 }
 
-function backgroundSgr(color: SgrColor, depth: ColorDepth): Sgr {
-	// Contrast cannot be measured without a palette, so the selection band becomes an underline and the other owned
-	// surfaces paint nothing; the composer keeps its rail and label.
-	if (depth === "none" || depth === "16") {
+function backgroundSgr(color: SgrColor, depth: ColorDepth, scheme: ThemeBackground | null): Sgr {
+	// A fixed surface could hide nested text in the terminal's own ink. With no known ground or usable palette,
+	// leave the row transparent and distinguish the selection band by underline.
+	if (scheme === null || depth === "none" || depth === "16") {
 		return color.name === "selectionSurface" ? { open: "4", close: "24" } : { open: "", close: "" };
 	}
 	return {
@@ -139,8 +191,8 @@ export function sgrFor(pair: SgrPair, depth: ColorDepth, background: ThemeBackgr
 		if (depth === "16" || background === null) return { open: "1;7", close: "27;22" };
 	}
 	const parts = [
-		...(pair.fg === undefined ? [] : [foreground(project(pair.fg, background), depth, background)]),
-		...(bg === undefined ? [] : [backgroundSgr(bg, depth)]),
+		...(pair.fg === undefined ? [] : [foreground(project(pair.fg, background), depth, background, pair)]),
+		...(bg === undefined ? [] : [backgroundSgr(bg, depth, background)]),
 	].filter((part) => part.open.length > 0);
 	return { open: parts.map((part) => part.open).join(";"), close: parts.map((part) => part.close).join(";") };
 }

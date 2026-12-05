@@ -5,6 +5,17 @@ export type ThemeBackground = "dark" | "light";
 export type Hex = `#${string}`;
 export type Rgb = readonly [number, number, number];
 
+const CUBE = [0, 95, 135, 175, 215, 255] as const;
+/** The fixed xterm color at an index in 16-255. */
+export function xtermRgb(index: number): Rgb {
+	if (index >= 232) {
+		const value = 8 + (index - 232) * 10;
+		return [value, value, value];
+	}
+	const cube = index - 16;
+	return [CUBE[Math.floor(cube / 36)] ?? 0, CUBE[Math.floor(cube / 6) % 6] ?? 0, CUBE[cube % 6] ?? 0];
+}
+
 export function relativeLuminance(rgb: Rgb): number {
 	const channel = (value: number): number => {
 		const unit = value / 255;
@@ -147,7 +158,7 @@ export const TERMINAL_PALETTE = {
 	surface: [
 		["#0b0b0a", 232],
 		["#0b0b0a", 232],
-		["#ffffff", 231],
+		["#f2efe9", 255],
 	],
 	selectionSurface: [
 		["#001a12", 232],
