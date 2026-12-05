@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { motionEnabled } from "../core/terminal-preferences.js";
 import { type TUI, TuiAltScreen } from "../engine/tui.js";
 import {
 	MOTION_BASE_MS,
@@ -9,6 +8,7 @@ import {
 	motionClockFor,
 	type SpringState,
 	stepSpring,
+	tuiMotionAllowed,
 } from "./motion.js";
 
 /**
@@ -227,6 +227,8 @@ export interface CanvasSpringController {
 	isAnimating(): boolean;
 	/** Immediately settle any active collapse (for example on keypress in the composer). */
 	cancelCollapse(): void;
+	/** Clear active canvas state and stop any running spring (for example when switching to a non-canvas dock). */
+	reset(): void;
 }
 
 export interface CanvasSpringOptions {
@@ -243,7 +245,7 @@ export interface CanvasSpringOptions {
  * closing uses a visual tail after focus returns to the composer, and any keypress cancels it immediately.
  */
 export function createCanvasSpring(options: CanvasSpringOptions): CanvasSpringController {
-	const enabled = options.enabled ?? (() => motionEnabled() && process.stdout.isTTY === true);
+	const enabled = options.enabled ?? (() => tuiMotionAllowed() && process.stdout.isTTY === true);
 	const spring: SpringState = { value: 1, velocity: 0 };
 	let activeEntry: DockEntry | null = null;
 	let targetRows = 1;
@@ -358,6 +360,13 @@ export function createCanvasSpring(options: CanvasSpringOptions): CanvasSpringCo
 		cancelCollapse() {
 			if (phase !== "collapsing") return;
 			stopSpring();
+			lastSnapshot = null;
+			phase = "idle";
+			spring.velocity = 0;
+		},
+		reset() {
+			stopSpring();
+			activeEntry = null;
 			lastSnapshot = null;
 			phase = "idle";
 			spring.velocity = 0;

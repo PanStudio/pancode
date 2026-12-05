@@ -10,15 +10,19 @@
  * background is unknown.
  */
 
-import { motionEnabled } from "../../core/terminal-preferences.js";
 import { type Color, colorToOklch, mixColors, oklchColor, rgbColor, styleText } from "../../engine/tui.js";
-import { easePancode } from "../motion.js";
+import { easePancode, tuiMotionAllowed } from "../motion.js";
 import { GLYPH } from "./glyphs.js";
 import { type PaintMods, type PancodeTheme, type PancodeToken, roleRgb } from "./tokens.js";
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // Guard RTL / Arabic / Hebrew text so per-grapheme ANSI wraps never disrupt terminal bidi shaping.
 const RTL_OR_ARABIC = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/u;
+
+/** True when `theme` can paint 24-bit OKLCH motion ramps (truecolor + known terminal background). */
+export function hasTruecolorMotionPalette(theme: PancodeTheme): boolean {
+	return theme.truecolor && roleRgb(theme, "wordmark") !== null;
+}
 
 function roleColor(theme: PancodeTheme, role: PancodeToken): Color | null {
 	if (!theme.truecolor) return null;
@@ -44,7 +48,7 @@ export function paintBrandShimmer(
 	baseRole: PancodeToken = "fieldValue",
 ): string {
 	if (text.length === 0) return "";
-	if (!motionEnabled() || !theme.truecolor || RTL_OR_ARABIC.test(text)) return theme.fg(baseRole, text);
+	if (!tuiMotionAllowed() || !theme.truecolor || RTL_OR_ARABIC.test(text)) return theme.fg(baseRole, text);
 	const base = roleColor(theme, baseRole);
 	const pan = roleColor(theme, "wordmark");
 	const code = roleColor(theme, "wordmarkCode");
@@ -86,7 +90,7 @@ export function paintRoleTransition(
 ): string {
 	if (text.length === 0) return "";
 	const clamped = Math.max(0, Math.min(1, progress));
-	if (!motionEnabled() || !theme.truecolor || clamped >= 1 || fromRole === toRole) {
+	if (!tuiMotionAllowed() || !theme.truecolor || clamped >= 1 || fromRole === toRole) {
 		return theme.style(toRole, text, mods);
 	}
 	const from = roleColor(theme, fromRole);
@@ -137,7 +141,7 @@ export function paintRailSweep(
 	const bold = options.bold ?? true;
 	const toneT = Math.max(0, Math.min(1, options.toneProgress));
 	const sweep = options.sweepPhase;
-	if (!motionEnabled() || !theme.truecolor) {
+	if (!tuiMotionAllowed() || !theme.truecolor) {
 		return theme.style(options.toRole, glyph.repeat(count), { bold });
 	}
 	const from = roleColor(theme, options.fromRole);
@@ -187,7 +191,7 @@ export function paintWelcomeSweep(
 	progress: number,
 	horizontal = false,
 ): string[] | null {
-	if (!motionEnabled() || !theme.truecolor || progress <= 0 || progress >= 1) return null;
+	if (!tuiMotionAllowed() || !theme.truecolor || progress <= 0 || progress >= 1) return null;
 	const pan = roleColor(theme, "wordmark");
 	const code = roleColor(theme, "wordmarkCode");
 	if (pan === null || code === null) return null;

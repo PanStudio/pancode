@@ -10,8 +10,7 @@
  * and tests drive the deadline without waiting for it.
  */
 
-import { motionEnabled } from "../core/terminal-preferences.js";
-import { MOTION_COUNTDOWN_STEP_MS } from "./motion.js";
+import { MOTION_COUNTDOWN_STEP_MS, tuiMotionAllowed } from "./motion.js";
 
 export interface UnattendedTimers {
 	/** Monotonic milliseconds. */
@@ -58,8 +57,8 @@ export interface UnattendedCountdownInput {
 
 export function startUnattendedCountdown(input: UnattendedCountdownInput): UnattendedCountdown {
 	const timers = input.timers ?? SYSTEM_UNATTENDED_TIMERS;
-	// Smooth 5 Hz half-cell draining on real terminals; deterministic 1 s ticks for injected clocks and reduced motion.
-	const tickMs = input.timers === undefined && motionEnabled() ? MOTION_COUNTDOWN_STEP_MS : TICK_MS;
+	// Smooth 5 Hz half-cell draining on real terminals; deterministic 1 s ticks for injected clocks, SSH, and reduced motion.
+	const tickMs = input.timers === undefined && tuiMotionAllowed() ? MOTION_COUNTDOWN_STEP_MS : TICK_MS;
 	let state: UnattendedCountdownState = "running";
 	let deadline = timers.now() + Math.max(0, input.windowMs);
 	let handle: unknown = null;

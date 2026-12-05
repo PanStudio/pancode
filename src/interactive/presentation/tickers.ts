@@ -4,13 +4,12 @@
 /** The presentation's tickers stage: the footer and workspace refresh tickers, the silence row, and teardown. */
 
 import { performance } from "node:perf_hooks";
-import { motionEnabled } from "../../core/terminal-preferences.js";
 import { dockTop } from "../dock.js";
 import type { PresentationTickerHandle } from "../interactive-presentation.js";
 import { continuousMotionAllowed, continuousStepMs, MOTION_SHIMMER_STEP_MS, motionClockFor } from "../motion.js";
 import { createSilenceTranscriptRow } from "../silence-row.js";
 import { ACTIVITY_STEP_MS } from "../theme/glyphs.js";
-import { pancodeTheme } from "../theme/index.js";
+import { hasTruecolorMotionPalette, pancodeTheme } from "../theme/index.js";
 import { modelNickname } from "../theme/labels.js";
 import type { PresentationScope } from "./scope.js";
 
@@ -62,7 +61,8 @@ export function createPresentationTickers(
 	};
 	const motionClock = motionClockFor(deps.tui);
 	let shimmerActive = false;
-	const shouldShimmer = (): boolean => workIsMoving() && continuousMotionAllowed() && pancodeTheme().truecolor;
+	const shouldShimmer = (): boolean =>
+		workIsMoving() && continuousMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme());
 	const syncShimmer = (): void => {
 		if (scope.tickersStopped) return;
 		const want = shouldShimmer();
@@ -87,9 +87,9 @@ export function createPresentationTickers(
 	const unsubscribeShimmerStatus =
 		typeof statusController.subscribe === "function" ? statusController.subscribe(() => syncShimmer()) : () => {};
 	syncShimmer();
-	// When truecolor shimmer is driven by the shared motion clock, the counter ticker stays on 1 s ticks.
+	// When truecolor shimmer is driven by the shared motion clock, or over SSH/reduced motion, the counter ticker stays on 1 s ticks.
 	const presentationInterval = (): number =>
-		motionEnabled() && workIsMoving() && !shouldShimmer() ? ACTIVITY_STEP_MS : 1_000;
+		continuousMotionAllowed() && workIsMoving() && !shouldShimmer() ? ACTIVITY_STEP_MS : 1_000;
 	let tickerInterval = presentationInterval();
 	// A minute of silence on a model call earns a transcript row that outlives the rail's escalation (F8).
 	const silenceRow = createSilenceTranscriptRow({

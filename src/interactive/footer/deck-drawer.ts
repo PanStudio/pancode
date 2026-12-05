@@ -16,7 +16,6 @@ import { formatCount, formatElapsed } from "../../core/format-time.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { COST_NOT_MEASURED, renderUsdLimit } from "../../core/telemetry/render.js";
-import { motionEnabled } from "../../core/terminal-preferences.js";
 import { autonomyModeReadout, autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
@@ -27,7 +26,14 @@ import { contextPercentRole, renderContextMeterBar } from "../context-meter.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import { continuousMotionAllowed, continuousStepMs, MOTION_SHIMMER_STEP_MS } from "../motion.js";
 import type { BoxIslandOptions } from "../theme/index.js";
-import { boxIsland, GLYPH, onRaisedTheme, type PancodeTheme, pancodeTheme } from "../theme/index.js";
+import {
+	boxIsland,
+	GLYPH,
+	hasTruecolorMotionPalette,
+	onRaisedTheme,
+	type PancodeTheme,
+	pancodeTheme,
+} from "../theme/index.js";
 import { type PancodeToken, skinEpoch } from "../theme/tokens.js";
 import {
 	type ContextOccupancyFacts,
@@ -697,11 +703,11 @@ export function renderDeckDrawer(
 	const busy = isMainBusy(state.status);
 	const capLines = !busy && options.capabilityMapLines ? options.capabilityMapLines : [];
 
-	const animating = busy && state.status.phase !== "tool_blocked" && motionEnabled();
+	const animating = busy && state.status.phase !== "tool_blocked" && continuousMotionAllowed();
 	const timed = busy || (state.loops?.length ?? 0) > 0 || (state.background?.length ?? 0) > 0;
 	const activeTheme = options.themeOverride ?? pancodeTheme();
 	const shimmerTick =
-		animating && continuousMotionAllowed() && activeTheme.truecolor
+		animating && hasTruecolorMotionPalette(activeTheme)
 			? Math.floor(state.now / continuousStepMs(MOTION_SHIMMER_STEP_MS))
 			: state.tick;
 	const timeKey = animating

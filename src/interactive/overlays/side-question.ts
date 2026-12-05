@@ -24,7 +24,16 @@ import {
 	motionClockFor,
 } from "../motion.js";
 import { buildResponsiveHint, showPancodeOverlayFrame } from "../overlay-frame.js";
-import { activityCue, GLYPH, paintBrandShimmer, pancodeTheme, rule } from "../theme/index.js";
+import {
+	activityCue,
+	GLYPH,
+	hasTruecolorMotionPalette,
+	paintBrandShimmer,
+	pancodeTheme,
+	rule,
+} from "../theme/index.js";
+
+let sideQuestionSeq = 0;
 
 const SIDE_QUESTION_OVERLAY_TITLE = "Side question";
 
@@ -199,8 +208,12 @@ export function openSideQuestionOverlay(tui: TUI, options: OpenSideQuestionOverl
 		footerHint: (innerWidth) => buildResponsiveHint([], { key: "Esc", verb: settled ? "close" : "cancel" })(innerWidth),
 	});
 	// Shared lazy motion clock drives the wait; stops immediately on settle or close (0 fps at rest).
-	const stopClock = motionClockFor(tui).start(`side-question:${Date.now()}`, {
-		intervalMs: continuousMotionAllowed() ? continuousStepMs(MOTION_SHIMMER_STEP_MS) : 250,
+	sideQuestionSeq += 1;
+	const stopClock = motionClockFor(tui).start(`side-question:${sideQuestionSeq}`, {
+		intervalMs:
+			continuousMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme())
+				? continuousStepMs(MOTION_SHIMMER_STEP_MS)
+				: 1_000,
 		kind: "continuous",
 		onTick: () => !settled && !closed,
 	});

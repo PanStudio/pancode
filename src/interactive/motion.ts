@@ -76,10 +76,17 @@ export function stepSpring(
 	return true;
 }
 
-/** Continuous loops (shimmer) stay off over SSH, CI, or when reduced motion is active. */
-export function continuousMotionAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+/** Motion (one-shot and continuous) stays off under reduced motion, NO_COLOR, screen reader, ASCII, dumb TERM, or SSH. */
+export function tuiMotionAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
 	if (!motionEnabled(env)) return false;
-	if (env.SSH_CONNECTION || env.SSH_TTY || env.CI) return false;
+	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return false;
+	return true;
+}
+
+/** Continuous loops (shimmer) also stay off in CI in addition to all `tuiMotionAllowed` gates. */
+export function continuousMotionAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+	if (!tuiMotionAllowed(env)) return false;
+	if (env.CI) return false;
 	return true;
 }
 

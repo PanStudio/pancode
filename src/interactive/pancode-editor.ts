@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
-import { motionEnabled } from "../core/terminal-preferences.js";
 import {
 	Editor,
 	getKeybindings,
@@ -36,7 +35,7 @@ import {
 } from "./editor-completion.js";
 import { type EditorRailMotion, type EditorRailState, renderEditorRail } from "./editor-rails.js";
 import { steerDraftToken } from "./editor-steer.js";
-import { MOTION_BASE_MS, MOTION_FRAME_MS, MOTION_SWEEP_MS, motionClockFor } from "./motion.js";
+import { MOTION_BASE_MS, MOTION_FRAME_MS, MOTION_SWEEP_MS, motionClockFor, tuiMotionAllowed } from "./motion.js";
 import { centeredWindow, fitHintEntries } from "./overlay-frame.js";
 import type { ComposerMode, EditorChrome, RuleUnit } from "./pancode-editor-model.js";
 import {
@@ -54,7 +53,7 @@ import {
 } from "./pancode-editor-model.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
-import { editorTheme, GLYPH, padAnsi, pancodeTheme, rule } from "./theme/index.js";
+import { editorTheme, GLYPH, hasTruecolorMotionPalette, padAnsi, pancodeTheme, rule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import { createComposerSurfacePainter } from "./theme/yolo-surface.js";
 
@@ -224,6 +223,7 @@ export class PancodeEditor extends Editor {
 	} | null = null;
 	private lastRailTone: PancodeToken | null = null;
 	private lastWaitingEntry: DockEntry | null = null;
+	private composerRailMotion: EditorRailMotion | undefined = undefined;
 
 	constructor(
 		tui: TUI,
@@ -249,8 +249,8 @@ export class PancodeEditor extends Editor {
 		if (
 			(toneChanged || isWaitingArrival) &&
 			process.stdout.isTTY === true &&
-			motionEnabled() &&
-			pancodeTheme().truecolor
+			tuiMotionAllowed() &&
+			hasTruecolorMotionPalette(pancodeTheme())
 		) {
 			const fromTone = toneChanged ? previousTone : targetTone;
 			const duration = isWaitingArrival ? MOTION_SWEEP_MS : MOTION_BASE_MS;
@@ -446,7 +446,7 @@ export class PancodeEditor extends Editor {
 		const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
 		const queueKey = queuedCount > 0 ? (this.chrome.getQueueReviewKeyLabel?.() ?? "") : "";
 		const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
-		const railMotion = this.resolveRailMotion(mode === "CONFIRM" ? "attentionRail" : "composerRail", null);
+		const railMotion = this.composerRailMotion;
 		const cacheKey = `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${text.length > 0 ? 1 : 0}|${draftOp}|${steerKey}|${noteKey}|${queuedCount}|${queueKey}${this.railMotionKey(railMotion)}`;
 		if (this.topBorderCache?.key === cacheKey) return this.topBorderCache.line;
 		const theme = pancodeTheme();
@@ -603,15 +603,16 @@ export class PancodeEditor extends Editor {
 		const inspection = mode === "CONFIRM" ? (this.chrome.getPermissionInspection?.() ?? "none") : "none";
 		const terms = mode === "CONFIRM" ? (this.chrome.getPermissionTerms?.() ?? "closed") : "closed";
 		const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
+		const railMotion = this.composerRailMotion;
 		const cacheKey = showingAutocomplete
 			? null
-			: `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${mode === "CONFIRM" ? `${text.length > 0 ? 1 : 0}|${inspection}|${terms}` : ""}|${steerKey}|${leadShellKind}|${leadShellLearned ? 1 : 0}|${leadLineCount}`;
+			: `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${mode === "CONFIRM" ? `${text.length > 0 ? 1 : 0}|${inspection}|${terms}` : ""}|${steerKey}|${leadShellKind}|${leadShellLearned ? 1 : 0}|${leadLineCount}${this.railMotionKey(railMotion)}`;
 		if (cacheKey !== null && this.bottomBorderCache?.key === cacheKey) {
 			this.renderedBottomRail = this.bottomBorderCache.line;
 			return this.renderedBottomRail;
 		}
 		const theme = pancodeTheme();
-		const rail = this.railState(mode);
+		const rail = this.railState(mode, railMotion);
 		const scroll = hiddenLineCount > 0 ? `${GLYPH.down}${hiddenLineCount}` : "";
 		const room = this.approvalLabelRoom(width);
 		const hint =
@@ -1141,6 +1142,11 @@ export class PancodeEditor extends Editor {
 		const text = this.getText();
 		const mode = composerMode(this.chrome, text);
 		const docked = dockTop(this.dockHost);
+		if (docked !== null && !docked.canvas) {
+			this.canvasSpring.reset();
+		} else if (docked === null && this.isShowingAutocomplete()) {
+			this.canvasSpring.cancelCollapse();
+		}
 		if (docked === null && !this.isShowingAutocomplete()) {
 			const closing = this.canvasSpring.closingLines(safeWidth, Math.max(1, this.getLines().length));
 			if (closing !== null) {
@@ -1148,10 +1154,15 @@ export class PancodeEditor extends Editor {
 				return this.paintComposerBody(closing, safeWidth, closing.length - 1, "menuOption");
 			}
 		}
+		this.composerRailMotion =
+			docked === null || docked.keepComposer
+				? this.resolveRailMotion(mode === "CONFIRM" ? "attentionRail" : "composerRail", null)
+				: undefined;
 		let surfaceKey: string | null = null;
 		if (
 			docked === null &&
 			!this.isShowingAutocomplete() &&
+			this.composerRailMotion === undefined &&
 			this.railMotion === null &&
 			!this.canvasSpring.isAnimating()
 		) {

@@ -4,7 +4,6 @@
 import { formatCount, formatElapsed } from "../core/format-time.js";
 /** The receipt row under a finished turn: outcome, duration, spend, cache and worker facts. */
 import { renderCalls } from "../core/telemetry/render.js";
-import { motionEnabled } from "../core/terminal-preferences.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { turnNoAnswerSentence, writtenCallsFact } from "../session-control/chat-loop/messages.js";
 import { coldReasonList } from "../session-control/cold-reasons.js";
@@ -20,15 +19,30 @@ import {
 } from "./chat-ink.js";
 import { type ChatPanelTurnUsage, reasoningFromTurnUsage } from "./chat-transcript-model.js";
 import { wallClockLocal } from "./format-time.js";
-import { MOTION_BASE_MS } from "./motion.js";
-import { GLYPH, joinFacts, paintRoleTransition, pancodeTheme, releaseSpaces } from "./theme/index.js";
+import { MOTION_BASE_MS, tuiMotionAllowed } from "./motion.js";
+import {
+	GLYPH,
+	hasTruecolorMotionPalette,
+	joinFacts,
+	paintRoleTransition,
+	pancodeTheme,
+	releaseSpaces,
+} from "./theme/index.js";
 import { modelNickname } from "./theme/labels.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
 import { turnWorkersFact } from "./turn-spend.js";
 
 /** True while a live turn's receipt glyph is within its one-shot 220 ms OKLCH settle window. */
 export function isReceiptSettling(usage: ChatPanelTurnUsage | undefined, nowMs: number): boolean {
-	if (usage === undefined || usage.replayed === true || usage.endedAtMs === undefined || !motionEnabled()) return false;
+	if (
+		usage === undefined ||
+		usage.replayed === true ||
+		usage.endedAtMs === undefined ||
+		!tuiMotionAllowed() ||
+		!hasTruecolorMotionPalette(pancodeTheme())
+	) {
+		return false;
+	}
 	const elapsed = nowMs - usage.endedAtMs;
 	if (elapsed < 0 || elapsed >= MOTION_BASE_MS) return false;
 	const outcome = usage.outcome ?? "Done";

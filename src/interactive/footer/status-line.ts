@@ -17,7 +17,7 @@
 import { formatElapsed, formatWaitClock } from "../../core/format-time.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, type TierPolicy, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
-import { asciiOnly, motionEnabled } from "../../core/terminal-preferences.js";
+import { asciiOnly } from "../../core/terminal-preferences.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
@@ -37,6 +37,7 @@ import type { AgentStatus } from "../status/index.js";
 import {
 	brandMark,
 	GLYPH,
+	hasTruecolorMotionPalette,
 	onRaisedTheme,
 	type PancodeTheme,
 	type PancodeToken,
@@ -1216,11 +1217,11 @@ export function renderStatusLineParts(
 	const deckOpen = state.deckOpen === true;
 	const hasExpiringNotice = state.notices.some((notice) => notice.expiresAt !== null);
 	const hasLoops = (state.loops?.length ?? 0) > 0;
-	const animating = busy && state.status.phase !== "tool_blocked" && motionEnabled();
+	const animating = busy && state.status.phase !== "tool_blocked" && continuousMotionAllowed();
 	const timed = busy || hasLoops || (state.background?.length ?? 0) > 0 || hasExpiringNotice;
 	const activeTheme = themeOverride ?? pancodeTheme();
 	const shimmerTick =
-		animating && continuousMotionAllowed() && activeTheme.truecolor
+		animating && hasTruecolorMotionPalette(activeTheme)
 			? Math.floor(state.now / continuousStepMs(MOTION_SHIMMER_STEP_MS))
 			: state.tick;
 	const timeKey = animating

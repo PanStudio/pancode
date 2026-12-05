@@ -9,7 +9,7 @@ import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import type { YoloShellState } from "../core/sandbox/main-session.js";
 import type { SandboxOutcome } from "../core/sandbox/status.js";
-import { asciiOnly, motionEnabled } from "../core/terminal-preferences.js";
+import { asciiOnly } from "../core/terminal-preferences.js";
 import { markProjectSeen, projectSeen } from "../core/welcome-seen.js";
 import type { ContextState } from "../domains/context/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/index.js";
@@ -18,11 +18,12 @@ import { type Component, type Keybinding, truncateToWidth, visibleWidth, wrapTex
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { relative } from "./format-time.js";
-import { createMotionClock, MOTION_ENTER_MS, MOTION_FRAME_MS, type MotionClock } from "./motion.js";
+import { createMotionClock, MOTION_ENTER_MS, MOTION_FRAME_MS, type MotionClock, tuiMotionAllowed } from "./motion.js";
 import {
 	brandMark,
 	collapseHomePath,
 	GLYPH,
+	hasTruecolorMotionPalette,
 	meter,
 	type PancodeTheme,
 	padAnsi,
@@ -876,7 +877,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		const mode = richWelcomeEnabled() ? this.mode : "session";
 		const terminalRows = this.deps.getTerminalRows?.();
 		const stats = this.stats(mode, terminalRows);
-		const sweep = this.activeSweepProgress(mode);
+		const sweep = this.activeSweepProgress(mode, width, terminalRows, stats.firstBoot === true);
 		const sweepBucket = sweep === undefined ? "" : `\0s:${Math.floor(sweep * 60)}`;
 		const signature = `${skinEpoch()}\0${tierRevision()}\0${mode}\0${statsSignature(stats)}\0${terminalRows}${sweepBucket}`;
 		const cached = this.cachedRender;
@@ -896,14 +897,22 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		return lines;
 	}
 
-	/** One-shot 560 ms cold-boot wordmark sweep; skipped on resume (`collapseToSessionHeader`), non-TTY, or reduced motion. */
-	private activeSweepProgress(mode: WelcomeDashboardMode): number | undefined {
+	/** One-shot 560 ms cold-boot wordmark sweep; skipped on resume (`collapseToSessionHeader`), narrow mark-only, non-TTY, SSH, or reduced motion. */
+	private activeSweepProgress(
+		mode: WelcomeDashboardMode,
+		width: number,
+		terminalRows: number | undefined,
+		firstBoot: boolean,
+	): number | undefined {
 		if (this.sweepDone || this.disposed || mode !== "launchpad") return undefined;
+		const safeWidth = Math.max(20, width);
+		const form = brandForm(firstBoot, safeWidth, terminalRows ?? 30, tierPolicy().evidence);
 		if (
+			form === "mark" ||
 			process.stdout.isTTY !== true ||
 			this.deps.onFactsRefreshed === undefined ||
-			!motionEnabled() ||
-			!pancodeTheme().truecolor
+			!tuiMotionAllowed() ||
+			!hasTruecolorMotionPalette(pancodeTheme())
 		) {
 			this.sweepDone = true;
 			return undefined;

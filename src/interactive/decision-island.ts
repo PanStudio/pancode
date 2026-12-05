@@ -7,9 +7,9 @@
  */
 
 import { formatCountdown } from "../core/format-time.js";
-import { asciiOnly, motionEnabled } from "../core/terminal-preferences.js";
+import { asciiOnly } from "../core/terminal-preferences.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
-import { MOTION_BASE_MS } from "./motion.js";
+import { MOTION_BASE_MS, tuiMotionAllowed } from "./motion.js";
 import {
 	GLYPH,
 	keyName,
@@ -153,7 +153,7 @@ export function timerFill(
 	let barFilled = "";
 	let emptyCount = track;
 	if (clock !== null && remaining !== null && remaining > 0 && track > 0) {
-		if (!asciiOnly() && motionEnabled()) {
+		if (!asciiOnly() && tuiMotionAllowed()) {
 			// Option B flush half-rule: `━` + `╸` + `─` doubles horizontal precision without thickening the border.
 			const subUnits = Math.min(track * 2, Math.max(1, Math.round((track * 2 * remaining) / whole)));
 			const full = Math.floor(subUnits / 2);

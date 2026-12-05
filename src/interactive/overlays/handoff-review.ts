@@ -28,9 +28,18 @@ import {
 	motionClockFor,
 } from "../motion.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
-import { activityCue, GLYPH, markdownTheme, paintBrandShimmer, pancodeTheme } from "../theme/index.js";
+import {
+	activityCue,
+	GLYPH,
+	hasTruecolorMotionPalette,
+	markdownTheme,
+	paintBrandShimmer,
+	pancodeTheme,
+} from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { scrollJump } from "./confirm-once.js";
+
+let handoffPrepSeq = 0;
 
 const HANDOFF_REVIEW_OVERLAY_TITLE = "Handoff review";
 const HANDOFF_PREPARING_OVERLAY_TITLE = `Handoff ${GLYPH.sep} preparing`;
@@ -172,10 +181,14 @@ export function openHandoffReviewOverlay(
 
 	// Shared lazy motion clock drives the wait; stops immediately on document arrival or close (0 fps at rest).
 	const clock = motionClockFor(tui);
-	const taskId = `handoff-prep:${openedAt}`;
+	handoffPrepSeq += 1;
+	const taskId = `handoff-prep:${handoffPrepSeq}`;
 	let stopMotion: (() => void) | null = preparing
 		? clock.start(taskId, {
-				intervalMs: continuousMotionAllowed() ? continuousStepMs(MOTION_SHIMMER_STEP_MS) : 1_000,
+				intervalMs:
+					continuousMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme())
+						? continuousStepMs(MOTION_SHIMMER_STEP_MS)
+						: 1_000,
 				kind: "continuous",
 				onTick: () => {
 					if (!preparing || settled) return false;

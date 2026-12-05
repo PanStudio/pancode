@@ -95,12 +95,16 @@ function prerenderEntryOtherStyles(
 	}
 }
 
-function armReceiptSettle(clock: import("../motion.js").MotionClock | undefined, deadline: number): void {
+function armReceiptSettle(scope: ChatPanelScope, deadline: number): void {
+	const clock = scope.options.motionClock;
 	if (clock === undefined) return;
 	clock.start("receipt-settle", {
 		intervalMs: MOTION_FRAME_MS,
 		kind: "oneshot",
 		onTick: () => Date.now() < deadline,
+		onFinish: () => {
+			scope.dirty = true;
+		},
 	});
 }
 
@@ -444,7 +448,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		cachedDay = day;
 		renderedRunningTool = sawRunningTool;
 		renderedSettlingReceipt = sawSettlingReceipt;
-		if (sawSettlingReceipt && options.now === undefined) armReceiptSettle(options.motionClock, settlingDeadline);
+		if (sawSettlingReceipt && options.now === undefined) armReceiptSettle(scope, settlingDeadline);
 		scope.dirty = false;
 		scrollback.update(viewport, belowRows, total, terminalRows, width, detail, day);
 		options.onRenderMetrics?.({
