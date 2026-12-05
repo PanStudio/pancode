@@ -68,10 +68,7 @@ export const Routing = Type.Object(
 		preset: nullable,
 		/** The active preset's routed slots. */
 		slots: Type.Array(
-			Type.Object(
-				{ slot: text, connection: text, runtime: nullable, model: nullable, thinkingLevel: text },
-				closed,
-			),
+			Type.Object({ slot: text, connection: text, runtime: nullable, model: nullable, thinkingLevel: text }, closed),
 			{ maxItems: 2000 },
 		),
 		/** The fleet default an agent whose slot is unset uses; null when no default connection is set. */
@@ -89,10 +86,7 @@ export const Routing = Type.Object(
 			Type.Null(),
 		]),
 		bindings: Type.Array(
-			Type.Object(
-				{ agentId: text, slot: text, connection: nullable, model: nullable, resolved: Type.Boolean() },
-				closed,
-			),
+			Type.Object({ agentId: text, slot: text, connection: nullable, model: nullable, resolved: Type.Boolean() }, closed),
 			{ maxItems: 2000 },
 		),
 		truncated: Type.Boolean(),

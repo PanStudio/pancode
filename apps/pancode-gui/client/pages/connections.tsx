@@ -232,8 +232,8 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 							<div className="routing-guide">
 								<strong>Agent → slot → connection & model</strong>
 								<p>
-									The active preset ({routing.data.preset ?? "none"}) routes each slot. Agents take their slot; an unset slot uses
-									the fleet default. Inspect each step below or{" "}
+									The active preset ({routing.data.preset ?? "none"}) routes each slot. Agents take their slot; an unset slot
+									uses the fleet default. Inspect each step below or{" "}
 									<Link to={`/settings/advanced?${new URLSearchParams({ ...(id ? { workspace: id } : {}), q: "presets" })}`}>
 										edit presets
 									</Link>
