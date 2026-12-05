@@ -69,6 +69,7 @@ import {
 	validateHomeReads,
 	validateKeybindings,
 	validateModels,
+	validatePresets,
 	validatePrompts,
 	validateReport,
 	validateRoute,
@@ -85,6 +86,7 @@ const TOP_LEVEL_KEYS = [
 	"turnControl",
 	"connections",
 	"funding",
+	"presets",
 	"chat",
 	"fleet",
 	"context",
@@ -268,6 +270,7 @@ export function validateSettings(raw: unknown): SettingsValidationResult {
 	}
 
 	if ("chat" in raw) validateChat(issues, raw.chat, settings);
+	if ("presets" in raw) validatePresets(issues, raw.presets, settings);
 	if ("fleet" in raw) validateFleet(issues, raw.fleet, settings);
 	if ("context" in raw) validateContext(issues, raw.context, settings);
 	if ("systemOne" in raw) validateSystemOne(issues, raw.systemOne, settings);
@@ -450,9 +453,7 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 		rawFleet = value;
 		issues.unknownKeys("fleet", rawFleet, [
 			"default",
-			"profiles",
 			"rosters",
-			"agentProfiles",
 			"defaultHost",
 			"adaptiveRouting",
 			"hosts",
@@ -491,31 +492,6 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 				settings.fleet.default,
 				settings.connections,
 			);
-		}
-		if ("profiles" in rawFleet) {
-			if (!isRecord(rawFleet.profiles)) issues.add("fleet.profiles", `expected a map, got ${describe(rawFleet.profiles)}`);
-			else {
-				const profiles: PancodeSettings["fleet"]["profiles"] = {};
-				for (const [rawName, rawProfile] of Object.entries(rawFleet.profiles)) {
-					const name = rawName.trim();
-					if (!name) {
-						issues.add("fleet.profiles", "empty profile name");
-						continue;
-					}
-					const profile = validateRoute(
-						issues,
-						`fleet.profiles.${name}`,
-						rawProfile,
-						DEFAULT_SETTINGS.fleet.default,
-						settings.connections,
-						{
-							hostIds: fleetHostIds,
-						},
-					);
-					if (profile.connection) profiles[name] = profile;
-				}
-				settings.fleet.profiles = profiles;
-			}
 		}
 		if ("rosters" in rawFleet) {
 			if (!isRecord(rawFleet.rosters)) issues.add("fleet.rosters", `expected a map, got ${describe(rawFleet.rosters)}`);
@@ -584,27 +560,6 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 						rosters[name] = { members };
 				}
 				settings.fleet.rosters = rosters;
-			}
-		}
-		if ("agentProfiles" in rawFleet) {
-			if (!isRecord(rawFleet.agentProfiles))
-				issues.add("fleet.agentProfiles", `expected a map, got ${describe(rawFleet.agentProfiles)}`);
-			else {
-				const bindings: PancodeSettings["fleet"]["agentProfiles"] = {};
-				for (const [rawAgentId, rawProfileName] of Object.entries(rawFleet.agentProfiles)) {
-					const agentId = rawAgentId.trim();
-					if (!agentId) {
-						issues.add("fleet.agentProfiles", "empty agent id");
-						continue;
-					}
-					if (agentId === "auto") {
-						issues.add("fleet.agentProfiles", "'auto' is reserved for coordinator-owned agent selection");
-						continue;
-					}
-					const profile = expectString(issues, `fleet.agentProfiles.${agentId}`, rawProfileName);
-					if (profile !== undefined) bindings[agentId] = profile;
-				}
-				settings.fleet.agentProfiles = bindings;
 			}
 		}
 		if ("adaptiveRouting" in rawFleet) {

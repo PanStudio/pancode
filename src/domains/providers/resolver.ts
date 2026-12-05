@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { splitThinkingSuffix } from "../../core/presets.js";
 import { getCatalogModelForRuntime } from "./catalog.js";
 import type { ProvidersContract } from "./contract.js";
 import { isOrchestratorEligibleRuntime } from "./eligibility.js";
 import { modelCandidatesForStatus } from "./model-discovery.js";
 import { modelDateMs, modelFamilyForId } from "./model-recency.js";
 import type { ThinkingLevel } from "./types/capability-flags.js";
-import { THINKING_LEVELS } from "./types/capability-flags.js";
 
 interface ResolveModelOptions {
 	use?: "chat";
@@ -28,24 +28,6 @@ interface ResolveModelResult {
 }
 
 const GLOB_CHARS = /[*?[]/;
-
-function isThinkingLevel(token: string): token is ThinkingLevel {
-	return (THINKING_LEVELS as ReadonlyArray<string>).includes(token);
-}
-
-/**
- * Strip an optional `:thinkingLevel` suffix. Only `low`/`medium`/`high`/etc.
- * are recognised; anything else is considered part of the model id (which can
- * legitimately contain colons, e.g. OpenRouter's `model:exacto`).
- */
-function splitThinkingSuffix(pattern: string): { base: string; thinkingLevel?: ThinkingLevel } {
-	const idx = pattern.lastIndexOf(":");
-	if (idx === -1) return { base: pattern };
-	const suffix = pattern.slice(idx + 1).trim();
-	if (!isThinkingLevel(suffix)) return { base: pattern };
-	const base = pattern.slice(0, idx).trim();
-	return base ? { base, thinkingLevel: suffix } : { base: pattern };
-}
 
 /** Convert a `*`/`?`/`[…]` glob into an anchored case-insensitive regex. */
 function globToRegExp(glob: string): RegExp {

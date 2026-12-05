@@ -11,9 +11,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateStoreProjectId } from "@pancode/store/paths";
 import { parse as parseYaml } from "yaml";
-import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE, type ThinkingLevel } from "./defaults.js";
+import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
 import { markUserConnections } from "./project-connection-urls.js";
+import { type PresetBody, PRESET_SLOTS, parseSlotRoute, presetNames } from "./presets.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, readSettingsDocument } from "./settings-document.js";
 import {
@@ -456,7 +457,7 @@ export function useConnectionInSettings(
 	return { workerConnectionId: workerConnection.id, roles, changedRoles };
 }
 
-/** Drop a connection and every routing field, profile, and scope entry that named it. */
+/** Drop a connection and every routing field, preset slot, and scope entry that named it. */
 export function removeConnectionFromSettings(settings: PancodeSettings, id: string): boolean {
 	if (!settings.connections.some((entry) => entry.id === id)) return false;
 	settings.connections = settings.connections.filter((entry) => entry.id !== id);
@@ -472,49 +473,16 @@ export function removeConnectionFromSettings(settings: PancodeSettings, id: stri
 		settings.fleet.default.connection = null;
 		settings.fleet.default.model = null;
 	}
-	for (const [name, profile] of Object.entries(settings.fleet.profiles)) {
-		if (profile.connection === id) delete settings.fleet.profiles[name];
+	for (const name of presetNames(settings)) {
+		const preset = settings.presets[name] as PresetBody;
+		for (const slot of PRESET_SLOTS) {
+			const text = preset[slot];
+			if (text !== undefined && parseSlotRoute(text)?.connection === id) delete preset[slot];
+		}
 	}
 	settings.chat.modelPicker.cycleSet = settings.chat.modelPicker.cycleSet.filter((entry) => entry.split("/")[0] !== id);
 	settings.chat.modelPicker.favorites = settings.chat.modelPicker.favorites.filter(
 		(entry) => entry.split("/")[0] !== id,
 	);
-	return true;
-}
-
-/** Create or repoint a fleet profile; the model rebases on the connection default unless given. */
-export function setFleetProfileInSettings(
-	settings: PancodeSettings,
-	name: string,
-	connectionId: string,
-	options: { model?: string; thinkingLevel?: ThinkingLevel } = {},
-): boolean {
-	const connection = settings.connections.find((entry) => entry.id === connectionId);
-	if (!connection) return false;
-	const existing = settings.fleet.profiles[name];
-	settings.fleet.profiles[name] = {
-		connection: connection.id,
-		model: options.model ?? connection.defaultModel ?? null,
-		thinkingLevel: options.thinkingLevel ?? existing?.thinkingLevel ?? "off",
-	};
-	return true;
-}
-
-/** Remove a fleet profile and its agent bindings; returns how many bindings went with it. */
-export function removeFleetProfileFromSettings(settings: PancodeSettings, name: string): number {
-	delete settings.fleet.profiles[name];
-	let removedBindings = 0;
-	for (const [agentId, profileName] of Object.entries(settings.fleet.agentProfiles)) {
-		if (profileName !== name) continue;
-		delete settings.fleet.agentProfiles[agentId];
-		removedBindings += 1;
-	}
-	return removedBindings;
-}
-
-/** Bind a native agent to a profile. False for an ACP delegation agent, which ignores native routing. */
-export function bindAgentProfileInSettings(settings: PancodeSettings, agentId: string, profileName: string): boolean {
-	if (settings.integrations.externalAgents.entries.some((agent) => agent.id === agentId)) return false;
-	settings.fleet.agentProfiles[agentId] = profileName;
 	return true;
 }

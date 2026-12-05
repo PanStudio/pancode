@@ -61,11 +61,10 @@ export function settingsAwareness(
 		.filter(({ control, score }) => (area ? settingsAreaForPath(control.path) === area : terms.length === 0 || score > 0))
 		.sort((a, b) => (area ? a.index - b.index : b.score - a.score || a.index - b.index))
 		.map(({ control }) => control);
-	const route = (value: PancodeSettings["fleet"]["profiles"][string]) => ({
+	const route = (value: PancodeSettings["fleet"]["default"]) => ({
 		connection: value.connection ?? null,
 		model: value.model ?? null,
 		thinkingLevel: value.thinkingLevel,
-		...(value.host ? { host: value.host } : {}),
 	});
 	// Active value, its source, and the saved route a session override hides (DF-7).
 	const sourced = (route: RouteName, value: Record<string, unknown>) => {
@@ -105,8 +104,7 @@ export function settingsAwareness(
 			memory: sourced("memory", routeFields("memory", settings)),
 			compaction: sourced("compaction", routeFields("compaction", settings)),
 			fleetDefault: sourced("fleet", route(settings.fleet.default)),
-			profiles: Object.fromEntries(Object.entries(settings.fleet.profiles).map(([name, value]) => [name, route(value)])),
-			agentProfiles: { ...settings.fleet.agentProfiles },
+			presets: structuredClone(settings.presets),
 			connections: settings.connections.map((connection) => ({
 				id: connection.id,
 				runtime: connection.runtime,

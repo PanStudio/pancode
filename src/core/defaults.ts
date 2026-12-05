@@ -15,6 +15,7 @@ import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js
 import type { TurnControlSettings } from "../lib/turn-control/index.js";
 import type { FundingDefinitions } from "./funding-config.js";
 import type { ModelTier } from "./model-tier.js";
+import type { PresetSettings } from "./presets.js";
 import type {
 	EgressMode,
 	EgressPresetName,
@@ -38,12 +39,6 @@ interface RouteConnection {
 	thinkingLevel: ThinkingLevel;
 }
 
-interface WorkerConnection extends RouteConnection {
-	/** Optional fleet host pin: workers routed through this profile run on that host. */
-	host?: string;
-}
-
-type WorkerProfiles = Record<string, WorkerConnection>;
 export const COUNCIL_MEMBER_LABEL_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
 export const THEME_NAMED_COLORS = [
 	"accent",
@@ -71,8 +66,6 @@ interface WorkerRosterMember {
 	agent?: string;
 }
 export type WorkerRosters = Record<string, { members: WorkerRosterMember[] }>;
-/** Map of native agent id -> fleet.profiles key. Empty means no agent is pinned to a profile. */
-type FleetAgentProfiles = Record<string, string>;
 
 /**
  * What answers a System One question. `systemone` is any `POST /v1/systemone`
@@ -163,9 +156,7 @@ interface FleetHistorySettings {
 
 interface FleetRouteSettings {
 	default: RouteConnection;
-	profiles: WorkerProfiles;
 	rosters: WorkerRosters;
-	agentProfiles: FleetAgentProfiles;
 }
 
 /**
@@ -1026,6 +1017,7 @@ export const DEFAULT_SETTINGS = {
 	} as TurnControlSettings,
 	connections: [] as ConnectionDescriptor[],
 	funding: {} as FundingDefinitions,
+	presets: { use: null } as PresetSettings,
 	chat: {
 		connection: null as string | null,
 		model: null as string | null,
@@ -1067,9 +1059,7 @@ export const DEFAULT_SETTINGS = {
 			model: null as string | null,
 			thinkingLevel: "off" as ThinkingLevel,
 		} as RouteConnection,
-		profiles: {} as WorkerProfiles,
 		rosters: {} as WorkerRosters,
-		agentProfiles: {} as FleetAgentProfiles,
 		/**
 		 * Experimental. With the `workerPrepare` site bound, a measured pick of the
 		 * worker the main agent is about to dispatch starts that worker's process

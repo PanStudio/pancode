@@ -7,6 +7,7 @@
  */
 
 import type { PancodeSettings } from "./config.js";
+import { presetRoute, WORKER_SLOTS } from "./presets.js";
 
 /**
  * Which plane of the operator's configuration references a model:
@@ -37,7 +38,7 @@ export function protectedResidencyModels(settings: PancodeSettings): ProtectedMo
 	add(settings.chat.model, "chat");
 	add(settings.context.memory.model, "memory");
 	add(settings.fleet.default.model, "worker");
-	for (const profile of Object.values(settings.fleet.profiles ?? {})) add(profile.model, "worker");
+	for (const slot of WORKER_SLOTS) add(presetRoute(settings, slot)?.model, "worker");
 	for (const connection of settings.connections) add(connection.defaultModel, "connection-default");
 	return [...byId].map(([modelId, role]) => ({ modelId, role }));
 }

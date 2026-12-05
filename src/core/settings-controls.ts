@@ -198,9 +198,8 @@ const STRUCTURED = new Set([
 	"funding",
 	"models",
 	"context.semantic.inboxes",
-	"fleet.profiles",
+	"presets",
 	"fleet.rosters",
-	"fleet.agentProfiles",
 	"fleet.hosts",
 	"fleet.adaptiveRouting.agentRoles",
 	"store.shared",
@@ -223,6 +222,7 @@ const NULLABLE_NUMBERS = new Set<string>([
 	"safety.resources.workers.cpuPercent",
 ]);
 const OPTIONAL_STRINGS = new Set([
+	"presets.use",
 	"safety.review.connection",
 	"context.compaction.model",
 	"context.compaction.systemPrompt",
@@ -288,7 +288,7 @@ export function orderedAreaControls(area: SettingsAreaId): Array<{ group: string
 /**
  * Interactive counterpart of `orderSettingsEntries`: rows are ordered by their
  * area's group sequence, then by the control catalog, so guided actions and live
- * entries (profiles, agent routes) stay beside the controls they represent.
+ * entries stay beside the controls they represent.
  */
 export function orderAreaEntries<T>(
 	area: SettingsAreaId,
@@ -437,18 +437,6 @@ export function applyControlValue(
 	for (const root of routeRoots) {
 		if (path === `${root}.model` && value && !getAtPath(candidate, `${root}.connection`))
 			throw new Error("Choose a connection for this role before setting a model override.");
-	}
-	if (path === "fleet.profiles") {
-		for (const [name, profile] of Object.entries(candidate.fleet.profiles ?? {})) {
-			if (!candidate.connections.some((connection) => connection.id === profile?.connection))
-				throw new Error(`Profile ${name} must name an existing connection.`);
-		}
-	}
-	if (path === "fleet.profiles" || path === "fleet.agentProfiles") {
-		for (const [agent, profile] of Object.entries(candidate.fleet.agentProfiles ?? {})) {
-			if (!Object.hasOwn(candidate.fleet.profiles, profile))
-				throw new Error(`Agent ${agent} names missing profile ${profile}; remove or change its assignment first.`);
-		}
 	}
 	const result = validateSettings(candidate);
 	if (result.issues.length) throw new SettingsValidationError(result.issues);

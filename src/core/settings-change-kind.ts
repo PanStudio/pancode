@@ -114,9 +114,8 @@ const NEXT_TURN_FIELDS = new Set<string>([
 	// Read by ensureSessionPrompt on the next turn; the main prompt recompiles once when changed.
 	"chat.replyLanguage",
 	"fleet.default",
-	"fleet.profiles",
+	"presets",
 	"fleet.rosters",
-	"fleet.agentProfiles",
 	"fleet.adaptiveRouting",
 	"fleet.hosts",
 	"fleet.defaultHost",

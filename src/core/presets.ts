@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Presets: named templates that map role slots to routes. `presets.use` names the active one; the session's routing
+ * overlays its own choice (`--preset`, `/preset`) onto the effective view, so this module reads only that view.
+ */
+
+import type { PancodeSettings } from "./config.js";
+import { isRecord } from "./type-guards.js";
+import { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
+
+export const PRESET_SLOTS = [
+	"chat",
+	"architect",
+	"critical",
+	"workers",
+	"harness",
+	"memory",
+	"compaction",
+	"judge",
+	"triage",
+	"vision",
+] as const;
+export type PresetSlot = (typeof PRESET_SLOTS)[number];
+/** Slots routed to dispatched workers or side models rather than the chat plane. */
+export const WORKER_SLOTS: ReadonlyArray<PresetSlot> = ["architect", "critical", "workers", "harness", "vision"];
+
+/** A named preset: slots to `connection/model[:thinking]` routes, plus agents pinned to another slot. */
+export type PresetBody = { [slot in PresetSlot]?: string } & { agents?: Record<string, PresetSlot> };
+/** `use` names the active preset; every other key is a preset. */
+export type PresetSettings = { use: string | null } & { [name: string]: PresetBody | string | null };
+
+const slotAgents = (slot: PresetSlot, ids: ReadonlyArray<string>) => ids.map((id) => [id, slot] as const);
+
+/** The slot each built-in agent dispatches on; an agent not listed takes `workers`. */
+export const AGENT_SLOTS: Readonly<Record<string, PresetSlot>> = Object.fromEntries([
+	...slotAgents("critical", ["oracle", "debugger"]),
+	...slotAgents("harness", ["scout", "provenance", "researcher", "world-knowledge", "context-bootstrap", "wiki-repair"]),
+	...slotAgents("workers", ["verifier", "tester", "reviewer", "coder", "documenter", "wiki-writer", "git-master"]),
+	...slotAgents("architect", ["architect"]),
+]);
+
+export interface SlotRoute {
+	connection: string;
+	/** Null takes the connection's default model. */
+	model: string | null;
+	/** Null when the route names none; the consumer keeps its own level. */
+	thinkingLevel: ThinkingLevel | null;
+}
+
+/**
+ * Strip an optional `:thinkingLevel` suffix. Only the known levels are recognised; anything else is part of the model
+ * id, which can legitimately contain colons (OpenRouter's `model:exacto`).
+ */
+export function splitThinkingSuffix(pattern: string): { base: string; thinkingLevel?: ThinkingLevel } {
+	const idx = pattern.lastIndexOf(":");
+	if (idx === -1) return { base: pattern };
+	const suffix = pattern.slice(idx + 1).trim();
+	if (!(THINKING_LEVELS as ReadonlyArray<string>).includes(suffix)) return { base: pattern };
+	const base = pattern.slice(0, idx).trim();
+	return base ? { base, thinkingLevel: suffix as ThinkingLevel } : { base: pattern };
+}
+
+/** Parse `connection[/model][:thinking]`; null for an empty connection. */
+export function parseSlotRoute(text: string): SlotRoute | null {
+	const { base, thinkingLevel } = splitThinkingSuffix(text.trim());
+	const slash = base.indexOf("/");
+	const connection = (slash === -1 ? base : base.slice(0, slash)).trim();
+	const model = slash === -1 ? "" : base.slice(slash + 1).trim();
+	if (!connection) return null;
+	return { connection, model: model || null, thinkingLevel: thinkingLevel ?? null };
+}
+
+/** Defined preset names, in file order. */
+export function presetNames(settings: Readonly<Pick<PancodeSettings, "presets">>): string[] {
+	return Object.keys(settings.presets).filter((name) => name !== "use" && isRecord(settings.presets[name]));
+}
+
+function activePreset(settings: Readonly<Pick<PancodeSettings, "presets">>): PresetBody | null {
+	const name = settings.presets.use;
+	const body = name === null ? undefined : settings.presets[name];
+	return isRecord(body) ? (body as PresetBody) : null;
+}
+
+/** The active preset's route for a slot, or null when no preset is active or it leaves the slot unset. */
+export function presetRoute(settings: Readonly<Pick<PancodeSettings, "presets">>, slot: PresetSlot): SlotRoute | null {
+	const text = activePreset(settings)?.[slot];
+	return typeof text === "string" ? parseSlotRoute(text) : null;
+}
+
+/** The slot an agent dispatches on: the active preset's pin, else the built-in table, else `workers`. */
+export function agentSlot(settings: Readonly<Pick<PancodeSettings, "presets">>, agentId: string): PresetSlot {
+	return activePreset(settings)?.agents?.[agentId] ?? AGENT_SLOTS[agentId] ?? "workers";
+}
+
+/** The active preset's route for an agent (its slot, or the named slot), null when that slot is unset. */
+export function agentRoute(
+	settings: Readonly<Pick<PancodeSettings, "presets">>,
+	agentId: string,
+	slot?: PresetSlot,
+): { slot: PresetSlot; route: SlotRoute | null } {
+	const resolved = slot ?? agentSlot(settings, agentId);
+	return { slot: resolved, route: presetRoute(settings, resolved) };
+}
+
+/** `connection/model` text of a slot's route, for consumers that read a model reference. */
+export function presetModelRef(settings: Readonly<Pick<PancodeSettings, "presets">>, slot: PresetSlot): string | null {
+	const route = presetRoute(settings, slot);
+	return route === null ? null : route.model === null ? route.connection : `${route.connection}/${route.model}`;
+}
+
+export function isPresetSlot(value: string): value is PresetSlot {
+	return (PRESET_SLOTS as ReadonlyArray<string>).includes(value);
+}
