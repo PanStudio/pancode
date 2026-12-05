@@ -6,7 +6,19 @@ import { type JsonProbeResult, probeHttp, probeHttpAndJson, probeJson } from "..
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import { type ContextWindowSlots, formatContextWindowSlots } from "../../types/context-window-slots.js";
-import type { ProbeContext, ProbeModelStatus, ProbeResult } from "../../types/runtime-descriptor.js";
+import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
+
+export function probeWithModelListing(
+	probe: (connection: ConnectionDescriptor, ctx: ProbeContext) => Promise<ProbeResult>,
+): Pick<RuntimeDescriptor, "probe" | "probeModels"> {
+	return {
+		probe,
+		async probeModels(connection, ctx) {
+			const result = await probe(connection, ctx);
+			return result.ok && result.models ? [...result.models] : [];
+		},
+	};
+}
 
 export interface OpenAIModelsResponse {
 	data?: Array<Record<string, unknown> & { id?: unknown; status?: unknown }>;
@@ -35,7 +47,7 @@ export async function probeOpenAIModels(
 	return (await probeOpenAIModelCatalog(base, ctx, modelsPath, headers)).models;
 }
 
-export interface OpenAIModelCatalogProbe {
+interface OpenAIModelCatalogProbe {
 	models: string[];
 	modelCapabilities: Record<string, Partial<CapabilityFlags>>;
 	modelStates: Record<string, ProbeModelStatus>;
@@ -179,14 +191,6 @@ function capabilityListFlag(record: Record<string, unknown>, name: string): true
 	return list.some((entry) => entry === name) ? true : undefined;
 }
 
-function booleanFromAny(record: Record<string, unknown>, keys: ReadonlyArray<string>): boolean | undefined {
-	for (const key of keys) {
-		const value = record[key];
-		if (typeof value === "boolean") return value;
-	}
-	return undefined;
-}
-
 function nestedRecord(record: Record<string, unknown>, key: string): Record<string, unknown> | null {
 	const value = record[key];
 	return isRecord(value) ? value : null;
@@ -326,13 +330,13 @@ function capabilitiesFromOpenAIModelEntry(row: Record<string, unknown>): Partial
 	if (maxTokens !== undefined) caps.maxTokens = Math.floor(maxTokens);
 	const tools =
 		flags.jinja ??
-		booleanFromAny(row, ["tools", "tool_use", "toolUse", "trained_for_tool_use"]) ??
+		firstBoolean(row, ["tools", "tool_use", "toolUse", "trained_for_tool_use"]) ??
 		capabilityListFlag(row, "tool_use");
 	if (tools !== undefined) caps.tools = tools;
 	const reasoning =
 		flags.reasoning ??
 		(flags.reasoningBudget !== undefined ? true : undefined) ??
-		booleanFromAny(row, ["reasoning", "thinking"]);
+		firstBoolean(row, ["reasoning", "thinking"]);
 	if (reasoning !== undefined) caps.reasoning = reasoning;
 	const architecture = nestedRecord(row, "architecture");
 	const architectureInput = architecture?.input_modalities;
@@ -391,12 +395,12 @@ interface LlamaCppProps {
 	total_slots?: unknown;
 }
 
-export interface LlamaCppPropsEnrichment {
+interface LlamaCppPropsEnrichment {
 	discoveredCapabilities?: Partial<CapabilityFlags>;
 	serverVersion?: string;
 }
 
-export interface LlamaCppServerFlags {
+interface LlamaCppServerFlags {
 	contextSize?: number;
 	maxTokens?: number;
 	flashAttention?: boolean;
@@ -420,7 +424,7 @@ export interface LlamaCppServerFlags {
 	chatTemplateKwargs?: string;
 }
 
-export interface LlamaCppRequestContextWindow {
+interface LlamaCppRequestContextWindow {
 	/** What one request can use. */
 	contextWindow: number;
 	/** Present when `contextWindow` is a quotient of the server's total. */
@@ -474,7 +478,7 @@ function llamaCppIdleSlotEvictionNote(id: string, flags: LlamaCppServerFlags): s
 	return `${id} clears idle slots from its unified KV cache on every new request (--kv-unified, --parallel ${parallel}, idle-slot caching on): a returning prompt is restored from host RAM and can stall every slot for seconds; start it with --no-cache-idle-slots (preset: cache-idle-slots = false)`;
 }
 
-export interface LlamaCppStatusEnrichment {
+interface LlamaCppStatusEnrichment {
 	discoveredCapabilities?: Partial<CapabilityFlags>;
 	modelId?: string;
 	serverFlags?: LlamaCppServerFlags;

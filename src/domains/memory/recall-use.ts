@@ -57,10 +57,10 @@ export interface RecallUseLedger {
 }
 
 /** `unscored`: the record recommends no command and was not cited, so the turn says nothing about its use. */
-export type MemoryUseSignal = "cited" | "command" | "exposed" | "unscored";
+type MemoryUseSignal = "cited" | "command" | "exposed" | "unscored";
 
 /** What one turn did, in typed facts. */
-export interface TurnUseEvidence {
+interface TurnUseEvidence {
 	/** The turn's final text and tool arguments; searched for a cited record id and nothing else. */
 	readonly text: string;
 	/** Evidence identities of the shell segments that succeeded in the turn. */
@@ -97,7 +97,7 @@ export function detectMemoryUse(
  * One turn: every recalled id, those used, those exposed, and those the turn could not score. Exposed and unscored
  * ids leave the unused run as it was.
  */
-export interface RecallUseTurn {
+interface RecallUseTurn {
 	recalled: ReadonlyArray<string>;
 	used: ReadonlyArray<string>;
 	exposed?: ReadonlyArray<string>;
@@ -211,7 +211,7 @@ async function recordRecallUse(stateDir: string, turn: RecallUseTurn): Promise<v
 
 const MEMORY_RECALL_USE_REGISTRATION_ID = "observer.memory-recall-use";
 
-export interface MemoryRecallUseDeps {
+interface MemoryRecallUseDeps {
 	dataDir(): string;
 	stateDir(): string;
 	enabled(): boolean;

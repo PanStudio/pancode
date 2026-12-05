@@ -13,7 +13,7 @@ import { filterEntriesToActivePath } from "../session/tree/active-path.js";
 import { completedLessonSource } from "./history-review.js";
 import { entriesBeforeMemoryOff } from "./recording-marker.js";
 
-export interface MemorySessionProjection {
+interface MemorySessionProjection {
 	sessionId: string;
 	pinned: string | null;
 	entries: readonly SessionEntry[];

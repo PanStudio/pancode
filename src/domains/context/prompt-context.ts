@@ -69,7 +69,7 @@ function readUserHandbook(file: string): UserHandbookRead {
 	return read;
 }
 
-export interface PromptContextOptions {
+interface PromptContextOptions {
 	/**
 	 * The compiled handbook to serve when no PANCODE.md loads, read from its
 	 * cache and never compiled here. Injected rather than imported, so the

@@ -31,7 +31,7 @@ import type { RuntimeApiFamily, RuntimeDescriptor } from "./types/runtime-descri
 
 export type AppliedThinkingNoticeKind = "applied" | "ignored-on-off" | "always-on" | "unsupported";
 export type ThinkingBudgetEnforcement = "enforced" | "informational" | "none";
-export type ResponseParserKind = "none" | "harmony";
+type ResponseParserKind = "none" | "harmony";
 
 export interface AppliedThinking {
 	thinkingActive: boolean;
@@ -65,7 +65,7 @@ export interface ResolvedRequestCapability {
 	undeliverableChatTemplateKwargs?: UndeliverableChatTemplateKwargs;
 }
 
-export interface UndeliverableChatTemplateKwargs {
+interface UndeliverableChatTemplateKwargs {
 	keys: string[];
 	/** True when the family entry itself marks the block `lmstudio: unsupported`. */
 	declaredUnsupported: boolean;
@@ -103,7 +103,7 @@ export interface ResolvedModelRuntimeCapabilities {
 	response: ResolvedResponseCapability;
 }
 
-export interface ResolveRuntimeCapabilitiesInput {
+interface ResolveRuntimeCapabilitiesInput {
 	connectionId?: string | null;
 	runtimeId: string;
 	apiFamily?: RuntimeApiFamily | string | null;

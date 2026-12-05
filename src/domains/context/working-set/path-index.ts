@@ -30,7 +30,7 @@ import { basename, isAbsolute, join, normalize, resolve } from "node:path";
 import { canonicalJson } from "../../../core/canonical-json.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../../../core/tool-surface.js";
-import { isRecord } from "../../../core/type-guards.js";
+import { asRecord, isRecord } from "../../../core/type-guards.js";
 import type { MessageEntry, SessionEntry, WorkingSetRef } from "../../session/entries.js";
 import { isTurnStart } from "./horizon.js";
 import { isRefusedVerdict, toolResultText } from "./payload.js";
@@ -160,7 +160,7 @@ const CODE_NAV_PATH_MODES = new Set(["path", "outline", "deps", "dependents"]);
 /** Ops whose result is a list of other paths. */
 const LISTING_OPS = new Set<PathOp>(["grep", "find", "ls", "bash"]);
 
-export interface PathIndexOptions {
+interface PathIndexOptions {
 	/** Session working directory; relative arguments resolve against it. Null leaves them relative (normalized). */
 	cwd?: string | null;
 }
@@ -208,16 +208,12 @@ function stringField(record: Record<string, unknown> | null, ...keys: string[]):
 	return null;
 }
 
-function payloadRecord(payload: unknown): Record<string, unknown> | null {
-	return isRecord(payload) ? payload : null;
-}
-
 /** Record every tool call the ledger holds, in both shapes it persists them. */
 function collectToolCalls(entries: ReadonlyArray<SessionEntry>): Map<string, ToolCallFacts> {
 	const calls = new Map<string, ToolCallFacts>();
 	for (const entry of entries) {
 		if (entry.kind !== "message") continue;
-		const obj = payloadRecord(entry.payload);
+		const obj = asRecord(entry.payload);
 		if (entry.role === "tool_call" && obj !== null) {
 			const id = stringField(obj, "toolCallId", "tool_call_id", "id") ?? entry.turnId;
 			const name = stringField(obj, "name", "toolName", "tool") ?? "tool";
@@ -392,7 +388,7 @@ function chainStepBlocked(obj: Record<string, unknown> | null): boolean {
 }
 
 function chainMember(child: MessageEntry, observation: PathObservation | null): ChainMember {
-	const obj = payloadRecord(child.payload);
+	const obj = asRecord(child.payload);
 	return {
 		toolCallId: stringField(obj, "toolCallId") ?? "",
 		capability: stringField(obj, "toolName") ?? "tool",
@@ -412,7 +408,7 @@ function toolResultObservation(
 		calls: { get(id: string): ToolCallFacts | undefined };
 	},
 ): PathObservation | null {
-	const obj = payloadRecord(entry.payload);
+	const obj = asRecord(entry.payload);
 	const toolCallId = stringField(obj, "toolCallId", "tool_call_id", "id");
 	const call = toolCallId === null ? undefined : context.calls.get(toolCallId);
 	// The paired call is already unwrapped; a gateway op=call result names only the wrapper.

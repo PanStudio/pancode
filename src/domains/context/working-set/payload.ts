@@ -23,7 +23,7 @@ export function isRefusedVerdict(record: Record<string, unknown>): boolean {
 	return record.outcome === "blocked";
 }
 
-export interface ToolResultPayload {
+interface ToolResultPayload {
 	/** The payload object itself, or a synthetic wrapper when the payload is a bare value. */
 	obj: Record<string, unknown>;
 	/** The tool's own result value, wherever the payload put it. */

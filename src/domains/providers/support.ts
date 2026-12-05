@@ -207,7 +207,7 @@ function compareProviderSupportEntries(a: ProviderSupportEntry, b: ProviderSuppo
 	);
 }
 
-export interface ListProviderSupportOptions {
+interface ListProviderSupportOptions {
 	includeHidden?: boolean;
 }
 

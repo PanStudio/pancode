@@ -10,5 +10,3 @@ export function createContextDomainModule(options: ContextBundleOptions): Domain
 		createExtension: (context) => createContextBundle(context, options),
 	};
 }
-
-export type { ContextBundleOptions, StartupHintHost } from "./extension.js";

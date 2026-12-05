@@ -4,7 +4,7 @@ import { type ResolveConfigValueOptions, resolveDynamicConfigValue } from "../..
 import { findEngineEnvKeys, getEngineEnvApiKey } from "../../../engine/env-api-keys.js";
 import { isPluginProviderId } from "../plugin-provider-ids.js";
 
-export interface EnvironmentApiKeyResolution {
+interface EnvironmentApiKeyResolution {
 	apiKey: string | undefined;
 	source: string | null;
 }

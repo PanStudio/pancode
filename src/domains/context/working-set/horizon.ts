@@ -18,7 +18,7 @@
 
 import type { SessionEntry } from "../../session/entries.js";
 
-export interface ProtectionHorizon {
+interface ProtectionHorizon {
 	protectLastTurns: number;
 	protectLastSteps: number;
 }

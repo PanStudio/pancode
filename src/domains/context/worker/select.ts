@@ -5,7 +5,13 @@ import { resolve } from "node:path";
 import { canonicalJson } from "../../../core/canonical-json.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
 import type { AgentMessage } from "../../../engine/types.js";
-import { carriedMarkers, WORKER_CONTEXT_MAX_BYTES } from "../../../lib/worker-wire/context-seed.js";
+import {
+	carriedMarkers,
+	completeHistoryLength,
+	contextHash,
+	messageToolCalls,
+	WORKER_CONTEXT_MAX_BYTES,
+} from "../../../lib/worker-wire/context-seed.js";
 import { estimateAgentMessageTokens } from "../../session/context-accounting.js";
 import {
 	WORKER_CONTEXT_SPLICE_TOKENS,
@@ -13,7 +19,6 @@ import {
 	type WorkerContextSeed,
 	type WorkerContextSnapshot,
 } from "./contract.js";
-import { completeHistoryLength, contextHash, messageToolCalls } from "./snapshot.js";
 
 export const WORKER_CONTEXT_PREAMBLE =
 	"Historical context from the parent agent follows. Perform only the delegated task. " +

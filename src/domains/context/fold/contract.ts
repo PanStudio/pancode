@@ -26,7 +26,7 @@ export interface FoldOwner {
 export type FoldCheckpoint = "submit" | "tool_batch" | "overflow" | "operator" | "step";
 
 /** What the session route reports about itself, from its runtime resolution. */
-export interface FoldRouteFacts {
+interface FoldRouteFacts {
 	modelTier?: ModelTier;
 	promptCaching?: boolean;
 }

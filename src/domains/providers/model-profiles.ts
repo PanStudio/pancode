@@ -38,12 +38,12 @@ export interface ModelProfile {
 	provenance?: Record<string, unknown>;
 }
 
-export interface ModelProfileHit {
+interface ModelProfileHit {
 	profile: ModelProfile;
 	kind: "exact" | "family";
 }
 
-export interface ProfileComparison {
+interface ProfileComparison {
 	connectionId: string;
 	runtimeId: string;
 	modelId: string | null;

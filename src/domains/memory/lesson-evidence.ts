@@ -38,10 +38,11 @@ import {
 	trivialInvocation,
 } from "./command-evidence.js";
 import type { TaskMemoryEntry } from "./task-bank.js";
+import { collapseWhitespace } from "./util.js";
 
-export type LessonEvidenceKind = "command" | "source";
+type LessonEvidenceKind = "command" | "source";
 
-export interface LessonEvidenceInput {
+interface LessonEvidenceInput {
 	/** Commands the shell tool reported succeeding, byte for byte, each already admitted from the workspace root. */
 	succeededCommands: ReadonlySet<string>;
 	/**
@@ -77,12 +78,12 @@ export function lessonEvidence(entry: TaskMemoryEntry, input: LessonEvidenceInpu
 	if (source === undefined) return null;
 	const path = repositoryRelativePath(source.path, [input.workspaceRoot]);
 	if (path === null) return null;
-	const quote = collapse(source.quote);
-	if (quote.length === 0 || !collapse(entry.content).includes(quote)) return null;
+	const quote = collapseWhitespace(source.quote);
+	if (quote.length === 0 || !collapseWhitespace(entry.content).includes(quote)) return null;
 	const observed = input.observedReads.get(path) ?? [];
-	if (!observed.some((snippet) => collapse(snippet).includes(quote))) return null;
+	if (!observed.some((snippet) => collapseWhitespace(snippet).includes(quote))) return null;
 	const content = readInsideRoot(input.workspaceRoot, path);
-	return content !== null && collapse(content).includes(quote) ? "source" : null;
+	return content !== null && collapseWhitespace(content).includes(quote) ? "source" : null;
 }
 
 function simpleEvidenceCommand(command: string): boolean {
@@ -164,7 +165,7 @@ export function recordObservedRead(observed: Map<string, string[]>, path: string
  * Paths and environment variables are the other handles an operator searches
  * by. No model reads this, and nothing outside the text is consulted.
  */
-export interface LessonSubject {
+interface LessonSubject {
 	readonly commands: readonly string[];
 	readonly paths: readonly string[];
 	readonly envVars: readonly string[];
@@ -215,10 +216,6 @@ export function commandRefKeys(refs: readonly string[]): Set<string> {
 		if (hash !== null) keys.add(segmentKeyRef(hash) ? hash : `text:${hash}`);
 	}
 	return keys;
-}
-
-function collapse(value: string): string {
-	return value.replace(/\s+/gu, " ").trim();
 }
 
 /**
@@ -471,7 +468,7 @@ function withoutLaunchers(words: readonly string[]): string[] {
  * Search key, never evidence: the program, its subcommand and the script it runs. It finds candidate claims for a
  * failed call; equal subjects vouch for nothing, since `node x.mjs --a` and `node x.mjs --b` share one.
  */
-export interface CommandSubject {
+interface CommandSubject {
 	readonly program: string;
 	readonly subcommand?: string;
 	readonly script?: string;

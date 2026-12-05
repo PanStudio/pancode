@@ -36,7 +36,7 @@ import {
 
 type Planner = (policy: WorkingSetPolicy, input: PolicyInput) => EvictionPlan | null;
 
-export interface FoldPlanInput {
+interface FoldPlanInput {
 	/** S1's policy; null when the checkpoint reaches S0 only. */
 	policy: (WorkingSetPolicy & { selectCandidates?: (input: PolicyInput) => ReadonlyArray<EvictionCandidate> }) | null;
 	/** S0's selection; empty off an uncached route. */

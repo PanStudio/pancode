@@ -9,7 +9,7 @@ import { inspectRuntimeComponent } from "../install/index.js";
 
 const MAX_METADATA_BYTES = 1024 * 1024;
 
-export interface DetectedClaudeLogin {
+interface DetectedClaudeLogin {
 	binary: string;
 	componentInstalled: boolean;
 	/** Non-secret display hint (subscription type or account label) when metadata carries one. */
@@ -134,13 +134,13 @@ export function detectClaudeLogin(
 	return null;
 }
 
-export interface ClaudeSetupIo {
+interface ClaudeSetupIo {
 	confirm?: (question: string) => Promise<boolean>;
 	ensureSdk: (options: { confirm?: (question: string) => Promise<boolean> }) => Promise<void>;
 	print(text: string): void;
 }
 
-export type ClaudeSetupResult = { ok: true } | { ok: false; message: string };
+type ClaudeSetupResult = { ok: true } | { ok: false; message: string };
 
 /**
  * Prepare a `claude-sdk` connection: install the SDK component through the existing installer path

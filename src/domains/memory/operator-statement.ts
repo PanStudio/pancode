@@ -157,7 +157,7 @@ export function slashRememberIntent(text: string): RememberIntent | null {
 	return trimmed.length === 0 ? null : rememberIntent(trimmed, true, false);
 }
 
-export type RememberIntent = Extract<OperatorMemoryIntent, { action: "remember" }>;
+type RememberIntent = Extract<OperatorMemoryIntent, { action: "remember" }>;
 
 function rememberIntent(raw: string, captureOnly: boolean, fromNowOn: boolean, sentence = raw): RememberIntent {
 	const text = statementText(raw);
@@ -238,7 +238,7 @@ function isOperatorStated(record: MemoryRecord): boolean {
 /** The store scope a durable operator scope writes. */
 export type DurableOperatorScope = Exclude<OperatorMemoryScope, "session">;
 
-export interface OperatorStatementInput {
+interface OperatorStatementInput {
 	text: string;
 	kind: OperatorStatedKind;
 	scope: DurableOperatorScope;
@@ -249,7 +249,7 @@ export interface OperatorStatementInput {
 }
 
 /** One store change and the record it replaced, so undo can put it back exactly. */
-export interface OperatorStatementWrite {
+interface OperatorStatementWrite {
 	record: MemoryRecord;
 	previous: MemoryRecord | null;
 }
@@ -337,7 +337,7 @@ export async function restoreOperatorStatement(
 	});
 }
 
-export interface OperatorRetraction {
+interface OperatorRetraction {
 	/** The record as it stood before the retraction. */
 	previous: MemoryRecord;
 	/** False when the record was removed; true when an evidence-backed lesson was rejected instead. */
@@ -389,7 +389,7 @@ const CLASSIFY_SYSTEM_PROMPT = [
 	"kind fact: how something is. kind preference: what the operator likes. kind rule: always or never do something. kind command: a shell command or invocation to use for a task.",
 ].join("\n");
 
-export interface OperatorStatementClassification {
+interface OperatorStatementClassification {
 	scope: OperatorMemoryScope;
 	kind: OperatorStatedKind;
 }

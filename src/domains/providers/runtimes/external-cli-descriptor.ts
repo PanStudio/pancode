@@ -28,7 +28,7 @@ const opaqueCliCapabilities: CapabilityFlags = {
 	maxTokens: 0,
 };
 
-export interface CliRuntimeRecipe {
+interface CliRuntimeRecipe {
 	id: string;
 	displayName: string;
 	binaryName: string;

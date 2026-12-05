@@ -15,7 +15,7 @@ import type {
 import { connectionBaseUrl, synthLocalModel, withAsIs } from "../common/local-synth.js";
 import { probeOpenAIModels, probeUrl } from "../common/probe-helpers.js";
 
-export interface AnthropicCompatSpec {
+interface AnthropicCompatSpec {
 	id: string;
 	displayName: string;
 	provider: string;
@@ -27,7 +27,7 @@ export interface AnthropicCompatSpec {
 	modelsPath?: string;
 }
 
-export interface AnthropicCompatSynthesisInput {
+interface AnthropicCompatSynthesisInput {
 	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
@@ -87,19 +87,21 @@ export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDe
 	};
 }
 
-const defaultCapabilities: CapabilityFlags = {
-	chat: true,
-	tools: true,
-	toolCallFormat: "anthropic",
-	reasoning: false,
-	vision: false,
-	audio: false,
-	embeddings: false,
-	rerank: false,
-	fim: false,
-	contextWindow: PANCODE_MIN_CONTEXT_WINDOW,
-	maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
-};
+export function defaultAnthropicCompatCapabilities(): CapabilityFlags {
+	return {
+		chat: true,
+		tools: true,
+		toolCallFormat: "anthropic",
+		reasoning: false,
+		vision: false,
+		audio: false,
+		embeddings: false,
+		rerank: false,
+		fim: false,
+		contextWindow: PANCODE_MIN_CONTEXT_WINDOW,
+		maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
+	};
+}
 
 export default makeAnthropicCompatRuntime({
 	id: "anthropic-compat",
@@ -107,5 +109,5 @@ export default makeAnthropicCompatRuntime({
 	provider: "anthropic-compat",
 	auth: "api-key",
 	tier: "protocol",
-	defaultCapabilities,
+	defaultCapabilities: defaultAnthropicCompatCapabilities(),
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { effectiveToolCall } from "../../../core/tool-surface.js";
+import { asRecord as payloadObject } from "../../../core/type-guards.js";
 import {
 	latestSkillContextState,
 	type SessionEntry,
@@ -9,7 +10,7 @@ import {
 	skillContextContentHash,
 	verifiedSkillContextCheckpoint,
 } from "../../session/index.js";
-import { contentBlocks, findLatestCompactionIndex, payloadObject } from "./ledger-extract.js";
+import { contentBlocks, findLatestCompactionIndex } from "./ledger-extract.js";
 
 const isUserMessage = (entry: SessionEntry | undefined): boolean => entry?.kind === "message" && entry.role === "user";
 

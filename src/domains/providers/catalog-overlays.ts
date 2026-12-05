@@ -56,7 +56,7 @@ export function resolveModelCatalogOverlayRoots(options: { cwd?: string } = {}):
 }
 
 /** A file the last load skipped: its path, and what is wrong with it, which can run over several lines. */
-export interface ModelCatalogOverlayProblem {
+interface ModelCatalogOverlayProblem {
 	path: string;
 	message: string;
 }

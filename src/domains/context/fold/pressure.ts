@@ -10,7 +10,7 @@ import type { BudgetInspection } from "../budget/inspection.js";
  * attempt's input against the real window. Neither answers for the other.
  */
 
-export interface FoldTriggerReserveInput {
+interface FoldTriggerReserveInput {
 	/** The route's real context window, the one its turn reserve is bounded by; zero or less when it reports none. */
 	window: number;
 	/** The summary's output reserve; it shares the window with the context it reads. */
@@ -46,7 +46,7 @@ export function foldTriggerReserve(input: FoldTriggerReserveInput): number {
 /** Twice a reasoning route's default 26,214 summary reserve: below this known window A1 bounds the trigger's share. */
 export const SMALL_WINDOW_TOKENS = 52_428;
 
-export interface EvictionPressureInput {
+interface EvictionPressureInput {
 	/** The automatic checkpoint; `/compact`, overflow recovery and the worker guard are not. */
 	automatic: boolean;
 	/** The route's real context window; zero or less when it reports none. */
@@ -115,7 +115,7 @@ export function batchOutgrowsRoom(input: {
 	return input.window > 0 && input.batchTokens > input.window - input.reserve - input.fixedTokens;
 }
 
-export interface FitOutputReserveInput {
+interface FitOutputReserveInput {
 	/** The route's real context window; zero or less when it reports none. */
 	window: number;
 	/** The turn's own output reserve, the one the automatic trigger counts. */
@@ -158,10 +158,10 @@ export function summaryOutputCap(input: {
  * cached prefix, `portable` sends history to a separate summary request, `native` is the provider's own compaction,
  * `none` means no automatic fold fires.
  */
-export type FoldPath = "live" | "portable" | "native" | "none";
+type FoldPath = "live" | "portable" | "native" | "none";
 
 /** The fold planner's projection: the path, and pressure against the trigger in the same units (shares of the window). */
-export interface FoldProjection {
+interface FoldProjection {
 	readonly path: FoldPath;
 	/** The next request's input as a share of the route's window. */
 	readonly pressure: number;

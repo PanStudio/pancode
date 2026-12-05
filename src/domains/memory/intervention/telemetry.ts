@@ -4,7 +4,6 @@
 import type { TelemetryContext } from "../../../core/telemetry/context.js";
 import type { Fact } from "../../../core/telemetry/fact.js";
 import {
-	type TaskMemoryBankDelta,
 	type TaskMemoryTelemetryDecision,
 	type TaskMemoryTelemetryTier,
 	type TaskMemoryTelemetryTrigger,
@@ -12,7 +11,7 @@ import {
 } from "../memory-events.js";
 import type { TaskMemoryEntry } from "../task-bank.js";
 import type { TaskMemoryPolicyReason, TaskMemoryPolicyResult, TaskMemoryRoute } from "../task-memory-policy.js";
-import type { TaskMemoryActivityEvent } from "../task-memory-status.js";
+import { taskMemoryActivityFromStep } from "../task-memory-status.js";
 import type { InterventionScope } from "./scope.js";
 
 export const MEMORY_INTERVENTION_ACTIVITY_LIMIT = 20;
@@ -67,17 +66,19 @@ export function emitTelemetry(
 	} catch {
 		// Observability must never steer or block the memory policy.
 	}
-	const event: TaskMemoryActivityEvent = {
-		at: new Date().toISOString(),
-		triggerReasons: [...new Set(triggerReasons)],
-		tier,
-		decision,
-		reason,
-		citedEntries: citedEntriesCount,
-		bankWrites: countBankWrites(bankDelta),
-		latencyMs,
-		...(operations.resumeAt === undefined ? {} : { resumeAt: operations.resumeAt }),
-	};
+	const event = taskMemoryActivityFromStep(
+		{
+			triggerReasons,
+			tier,
+			bankDelta,
+			decision,
+			reason,
+			citedEntries: citedEntriesCount,
+			latencyMs,
+		},
+		new Date().toISOString(),
+	);
+	if (operations.resumeAt !== undefined) event.resumeAt = operations.resumeAt;
 	scope.activity.unshift(event);
 	if (scope.activity.length > MEMORY_INTERVENTION_ACTIVITY_LIMIT)
 		scope.activity.length = MEMORY_INTERVENTION_ACTIVITY_LIMIT;
@@ -87,11 +88,4 @@ export function citedEntries(scope: InterventionScope, message: string | null): 
 	if (message === null) return [];
 	const snapshot = scope.deps.bank.snapshot();
 	return [...snapshot.knowledge, ...snapshot.procedural].filter((entry) => message.includes(`[${entry.id}]`));
-}
-
-function countBankWrites(delta: TaskMemoryBankDelta): number {
-	return [delta.status, delta.knowledge, delta.procedural].reduce(
-		(total, entry) => total + entry.added + entry.updated + entry.deleted,
-		0,
-	);
 }

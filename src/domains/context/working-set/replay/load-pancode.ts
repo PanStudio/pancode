@@ -10,13 +10,13 @@ import { buildPathIndex } from "../path-index.js";
 import { buildReferenceGraph } from "./reference-graph.js";
 import { countReplayTurns, type Trace } from "./trace.js";
 
-export interface ReplayFilterOptions {
+interface ReplayFilterOptions {
 	minTurns?: number;
 	minToolResults?: number;
 	requireFileReread?: boolean;
 }
 
-export interface LoadPancodeTraceOptions {
+interface LoadPancodeTraceOptions {
 	/** False is the CLI's --no-filter behavior. */
 	filter?: false | ReplayFilterOptions;
 }

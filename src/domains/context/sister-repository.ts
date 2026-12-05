@@ -52,7 +52,7 @@ export interface SisterRepositoryRules {
 }
 
 /** A sister repository as a synchronous caller sees it: its rules, or null while the first compile is still running. */
-export interface SisterRepositoryRead {
+interface SisterRepositoryRead {
 	root: string;
 	name: string;
 	rules: SisterRepositoryRules | null;

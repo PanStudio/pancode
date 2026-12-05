@@ -28,6 +28,7 @@ import { sameDirectory, withoutLeadingCdTo } from "../../core/leading-cd.js";
 import { isStrictDescendant } from "../../core/path-containment.js";
 import { shellLikeChain, shellLikeInvocation } from "../../core/shell-argv.js";
 import { isRecord } from "../../core/type-guards.js";
+import { collapseWhitespace } from "./util.js";
 
 export interface SimpleInvocation {
 	readonly assignments: readonly string[];
@@ -55,7 +56,7 @@ export function simpleInvocation(command: string): SimpleInvocation | null {
 	return parsed instanceof Error ? null : parsed;
 }
 
-export interface CommandChain {
+interface CommandChain {
 	/** Each simple command in order, with the exact text the shell ran for it. */
 	readonly segments: ReadonlyArray<SimpleInvocation & { readonly text: string }>;
 	/** The directory a leading `cd` moved to before the rest ran, or null. */
@@ -278,7 +279,7 @@ export function identityArgv(argv: readonly string[]): readonly string[] {
  * parameter, and then a receipt that holds a path under a scratch root at that position, and is equal everywhere
  * else, matches it. The claim is parametric by its own declaration; the receipt is never rewritten.
  */
-export interface CommandClaim {
+interface CommandClaim {
 	readonly assignments: readonly string[];
 	readonly argv: readonly string[];
 	readonly key: string;
@@ -388,11 +389,6 @@ export function trivialInvocation(invocation: SimpleInvocation): boolean {
 	return false;
 }
 
-/** Whitespace-collapsed text: what a command without evidence identity, and a quoted span, is hashed over. */
-function collapsedText(text: string): string {
-	return text.replace(/\s+/gu, " ").trim();
-}
-
 export const COMMAND_EVIDENCE_REF_PREFIX = "command:";
 export const COMMAND_CLAIM_REF_PREFIX = "command-claimed:";
 
@@ -401,7 +397,7 @@ export const COMMAND_CLAIM_REF_PREFIX = "command-claimed:";
  * the whitespace-collapsed text. It vouches for nothing; it only names the command.
  */
 export function commandTextHash(command: string): string {
-	return sha256Hex(collapsedText(command)).slice(0, 16);
+	return sha256Hex(collapseWhitespace(command)).slice(0, 16);
 }
 
 /** Whether a ref's hash is a segment key, as opposed to a text hash. */
@@ -435,7 +431,7 @@ export interface SourceEvidence {
 }
 
 function sourceEvidence(path: string, quote: string): SourceEvidence {
-	return { path, spanHash: sha256Hex(collapsedText(quote)) };
+	return { path, spanHash: sha256Hex(collapseWhitespace(quote)) };
 }
 
 /** Durable evidence identity for one quoted source span. */

@@ -51,7 +51,7 @@ export type ContextWindowSource =
 	| "descriptor-default"
 	| "unknown";
 
-export type ResolvedFieldKind = "serving-limit" | "model-maximum" | "default" | "request-choice" | "unknown";
+type ResolvedFieldKind = "serving-limit" | "model-maximum" | "default" | "request-choice" | "unknown";
 
 /** A positive serving limit is distinct from a model's declared maximum. */
 export interface ResolvedNumericField {
@@ -86,7 +86,7 @@ export interface ContextWindowDetails {
 	provenanceNotice: string | null;
 }
 
-export type RuntimeResolutionUse = "orchestrator" | "print" | "dispatch";
+type RuntimeResolutionUse = "orchestrator" | "print" | "dispatch";
 export type RuntimeResolutionSeverity = "info" | "warning" | "error";
 
 export interface RuntimeResolutionDiagnostic {
@@ -183,11 +183,11 @@ export interface RuntimeConnectionSnapshot {
 	toolsVerification?: ToolsVerification;
 }
 
-export type RuntimeConnectionResolution =
+type RuntimeConnectionResolution =
 	| { ok: true; connection: ResolvedRuntimeConnection; diagnostics: RuntimeResolutionDiagnostic[] }
 	| { ok: false; diagnostics: RuntimeResolutionDiagnostic[] };
 
-export interface ResolveRuntimeConnectionInput {
+interface ResolveRuntimeConnectionInput {
 	connectionId?: string | null;
 	wireModelId?: string | null;
 	requestedThinkingLevel?: ThinkingLevel;

@@ -54,12 +54,12 @@ export interface TaskMemoryHandoffSeedResult {
 	skipped: number;
 }
 
-export interface TaskMemoryHandoffArtifact {
+interface TaskMemoryHandoffArtifact {
 	path: string;
 	snapshot: TaskMemoryHandoffSnapshot;
 }
 
-export interface TaskMemoryHandoffOffer {
+interface TaskMemoryHandoffOffer {
 	source: string;
 	count: number;
 }

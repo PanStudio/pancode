@@ -9,14 +9,14 @@
  * codewiki schema without pretending to model CMake execution.
  */
 
-export interface CMakeExtractedSymbol {
+interface CMakeExtractedSymbol {
 	name: string;
 	kind: "const";
 	line: number;
 	sig?: string;
 }
 
-export interface CMakeExtraction {
+interface CMakeExtraction {
 	symbols: CMakeExtractedSymbol[];
 	imports: string[];
 }

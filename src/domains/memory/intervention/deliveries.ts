@@ -4,8 +4,9 @@
 import { type CommandSegment, commandSegment, receiptVouches } from "../command-evidence.js";
 import { lessonEvidence, readInsideRoot, repositoryRelativePath } from "../lesson-evidence.js";
 import type { TaskMemoryEntry } from "../task-bank.js";
+import { collapseWhitespace } from "../util.js";
 import { citedStillHolds } from "./offers.js";
-import { collapseWhitespace, type InterventionScope, workspaceRoot } from "./scope.js";
+import { type InterventionScope, workspaceRoot } from "./scope.js";
 import type { MemoryDeliveryOutcome, MemoryInterventionOffer } from "./types.js";
 
 /** Recurrences after submission of a failure the reminder was about before it counts as contradicted. */

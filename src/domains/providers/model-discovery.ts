@@ -11,7 +11,7 @@ import type { ProbeContext, RuntimeDescriptor } from "./types/runtime-descriptor
 
 export type ProviderModelSource = "configured" | "live" | "cache" | "catalog" | "default";
 
-export interface ProviderModelCandidate {
+interface ProviderModelCandidate {
 	id: string;
 	label?: string;
 	createdAt?: string;
@@ -33,7 +33,7 @@ function uniqueModels(ids: ReadonlyArray<string | undefined>): string[] {
 }
 
 /** Whether the model is serving, waiting to serve, or not on the server at all. */
-export type ModelResidency = "resident" | "loading" | "absent" | "unknown";
+type ModelResidency = "resident" | "loading" | "absent" | "unknown";
 
 type DiscoveryStatus = Pick<ConnectionStatus, "discoveredModelStates">;
 
@@ -98,7 +98,7 @@ export function runtimeListsModelsLive(runtime: Pick<RuntimeDescriptor, "kind" |
 	);
 }
 
-export type UnverifiedModelListOrigin = "cache" | "catalog" | "configured";
+type UnverifiedModelListOrigin = "cache" | "catalog" | "configured";
 
 /**
  * The words every surface puts beside a model list that is not the provider's
@@ -226,7 +226,7 @@ export function modelIdsForStatus(status: ConnectionStatus): string[] {
 }
 
 /** What a connection's model list says about one requested id (row 384). */
-export type ModelOffer = { kind: "offered" } | { kind: "not-offered"; available: string[] } | { kind: "unknown" };
+type ModelOffer = { kind: "offered" } | { kind: "not-offered"; available: string[] } | { kind: "unknown" };
 
 /**
  * Whether a connection offers a model, judged on its live list only. A runtime that does not list live, a local engine or

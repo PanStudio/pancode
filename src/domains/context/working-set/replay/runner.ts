@@ -34,14 +34,14 @@ import type { Trace } from "./trace.js";
  * paraphrase, and counts it, so a policy is judged by how rarely it forces the
  * one lossy, token-spending stage.
  */
-export interface ReplaySummaryModel {
+interface ReplaySummaryModel {
 	/** Mirrors `compaction.keepRecentTokens`: the cut keeps at least this many recent tokens. */
 	keepRecentTokens: number;
 	/** Tokens the stand-in summary occupies. */
 	summaryTokens: number;
 }
 
-export interface ReplayConfig {
+interface ReplayConfig {
 	policyId: string;
 	budgetTokens: number;
 	threshold: number;

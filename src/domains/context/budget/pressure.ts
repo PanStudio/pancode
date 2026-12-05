@@ -98,7 +98,7 @@ export interface PressureFacts {
 	contextIdentity?: AdvisoryContextIdentity;
 }
 
-export interface PressurePolicyInput {
+interface PressurePolicyInput {
 	reduceThreshold?: number;
 	workingSetTarget?: number;
 	/** Supply both or neither; omitted advisories are derived from `reduceThreshold`. */
@@ -121,7 +121,7 @@ export type PolicyRejection =
 	| "advisory-thresholds-incomplete"
 	| "advisory-thresholds-out-of-order";
 
-export type PolicyResolution = { ok: true; policy: ResolvedPressurePolicy } | { ok: false; reason: PolicyRejection };
+type PolicyResolution = { ok: true; policy: ResolvedPressurePolicy } | { ok: false; reason: PolicyRejection };
 
 /** Prior advisory state; `INITIAL_ADVISORY_MEMORY` starts a session. */
 export interface AdvisoryMemory {

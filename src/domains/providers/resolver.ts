@@ -8,7 +8,7 @@ import { modelDateMs, modelFamilyForId } from "./model-recency.js";
 import type { ThinkingLevel } from "./types/capability-flags.js";
 import { THINKING_LEVELS } from "./types/capability-flags.js";
 
-export interface ResolveModelOptions {
+interface ResolveModelOptions {
 	use?: "chat";
 	preferConnection?: string;
 }
@@ -19,7 +19,7 @@ export interface ResolvedModelRef {
 	thinkingLevel?: ThinkingLevel;
 }
 
-export interface ResolveModelResult {
+interface ResolveModelResult {
 	ref: ResolvedModelRef | null;
 	/** Set when the input was non-empty but no candidate could match. */
 	error?: string;

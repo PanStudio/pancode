@@ -11,7 +11,7 @@ import type { SessionEntry } from "../../session/entries.js";
 import { foldWorkingSet } from "../working-set/fold.js";
 import type { WorkerContextRecallMarks, WorkerContextSnapshot, WorkerContextSource } from "./contract.js";
 
-export { completeHistoryLength, contextHash, messageToolCalls } from "../../../lib/worker-wire/context-seed.js";
+export { completeHistoryLength, contextHash } from "../../../lib/worker-wire/context-seed.js";
 
 /**
  * The parent's recall aliases from its view: the alias mark across every branch of the file, and the markers the

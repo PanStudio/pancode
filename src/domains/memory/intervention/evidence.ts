@@ -20,15 +20,10 @@ import {
 } from "../command-evidence.js";
 import { commandSubject, readInsideRoot, repositoryRelativePath } from "../lesson-evidence.js";
 import { exercisesWork, fixPairOf, type MemoryNoteArgs, type MemoryNoteEvidence } from "../notes.js";
+import { collapseWhitespace } from "../util.js";
 import { noteCommandEvidence } from "./deliveries.js";
 import { settleDurableLessons } from "./lessons.js";
-import {
-	collapseWhitespace,
-	type InterventionScope,
-	interventionSettings,
-	setBounded,
-	workspaceRoot,
-} from "./scope.js";
+import { type InterventionScope, interventionSettings, setBounded, workspaceRoot } from "./scope.js";
 import { WORKSPACE_CHANGING_CLASSES } from "./tool-step.js";
 
 /**

@@ -42,7 +42,7 @@ export interface ReadRecallPort {
 	recordReread(input: { ref: string; toolCallId?: string; tokensReadmitted: number }): string | null;
 }
 
-export interface RereadPortDeps {
+interface RereadPortDeps {
 	sessionId(): string | null;
 	readEntries(): ReadonlyArray<SessionEntry>;
 	activeLeafTurnId(): string | undefined;
@@ -57,7 +57,7 @@ interface HashIndex {
 	byHash: Map<string, Array<{ ref: string; path: string }>>;
 }
 
-export interface RereadRecallPort extends ReadRecallPort {
+interface RereadRecallPort extends ReadRecallPort {
 	/** Forget the index; the next lookup rebuilds it. Call on every eviction event. */
 	invalidate(): void;
 }

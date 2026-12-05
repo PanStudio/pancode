@@ -38,12 +38,12 @@ export type MemoryScopeSelection =
 	| { scope: "runtime"; runtime: MemoryRuntimeIdentity }
 	| { scope: "agent"; agent: MemoryAgentIdentity };
 
-export interface MemoryPromotionSourceRedaction {
+interface MemoryPromotionSourceRedaction {
 	replacementCount: number;
 	sourceFields: ReadonlyArray<string>;
 }
 
-export interface MemoryPromotionSource {
+interface MemoryPromotionSource {
 	kind: "task-bank-entry" | "handoff-snapshot";
 	sessionId: string;
 	evidenceRefs: ReadonlyArray<string>;

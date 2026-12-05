@@ -81,7 +81,7 @@ function availabilityFor(
 	return { available: true, reason: desc.auth };
 }
 
-export interface MergedCapabilities {
+interface MergedCapabilities {
 	capabilities: CapabilityFlags;
 	contextWindowProvenance: ContextWindowProvenance;
 }
@@ -172,7 +172,7 @@ function sameProbeIdentity(previous: ConnectionDescriptor, next: ConnectionDescr
 	);
 }
 
-export interface ProbeMerge {
+interface ProbeMerge {
 	discoveredModels: string[];
 	discoveredModelLabels: Readonly<Record<string, string>>;
 	discoveredModelCreatedAt?: Readonly<Record<string, string>>;

@@ -71,12 +71,12 @@ const SHIPPED: ReadonlyMap<string, ReadonlyArray<RungId>> = new Map([
 	["structural-v2", STRUCTURAL_V2_RUNGS],
 ]);
 
-export interface ComposedPolicyOptions {
+interface ComposedPolicyOptions {
 	/** Fixed profile; absent means the profile named by the policy input's settings. */
 	profile?: WorkingSetProfile;
 }
 
-export interface ComposedWorkingSetPolicy extends WorkingSetPolicy {
+interface ComposedWorkingSetPolicy extends WorkingSetPolicy {
 	/** Effective churn pin, exposed so replay reports the same rule selection uses. */
 	readonly pinRecalledTwice: boolean;
 	/** The selection before head pricing, so the fold prices S0's and S1's union once (SPEC §2.4). */

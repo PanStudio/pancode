@@ -35,7 +35,7 @@ export interface MemoryPromptRequest {
 	readonly activeSymbols?: readonly string[];
 }
 
-export interface MemoryPromptReaderOptions {
+interface MemoryPromptReaderOptions {
 	onSelection?: (selection: MemoryPromptSelection) => void;
 	getDataDir: () => string;
 	/**

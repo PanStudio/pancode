@@ -91,7 +91,7 @@ export const BOOTSTRAP_OUTPUT_JSON_SCHEMA = {
 	},
 } satisfies Record<string, unknown>;
 
-export interface BootstrapPromptInput {
+interface BootstrapPromptInput {
 	cwd: string;
 	expectedProjectName?: string;
 	projectType: ProjectType;

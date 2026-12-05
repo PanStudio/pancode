@@ -17,7 +17,7 @@ import { inspectRuntimeComponent } from "../install/index.js";
 import { isNonEmptyFile, readSmallJsonFile, resolveForeignHome } from "./claude-setup.js";
 import { COPILOT_SDK_DEFAULT_MODEL } from "./runtimes/copilot/copilot-sdk.js";
 
-export interface CopilotSetupIo {
+interface CopilotSetupIo {
 	/** Absent when nobody can answer (headless, non-TTY); the SDK install is then named, never assumed. */
 	confirm?: (question: string) => Promise<boolean>;
 	/**
@@ -28,7 +28,7 @@ export interface CopilotSetupIo {
 	print(text: string): void;
 }
 
-export type CopilotSetupResult = { ok: true; account: CopilotAccount } | { ok: false; message: string };
+type CopilotSetupResult = { ok: true; account: CopilotAccount } | { ok: false; message: string };
 
 /** `github.com` for the public host, the bare host name for a GHE server. */
 function copilotHostLabel(host: string): string {
@@ -67,7 +67,7 @@ export async function prepareCopilotSdk(io: CopilotSetupIo): Promise<CopilotSetu
 	}
 }
 
-export interface DetectedCopilotLogin {
+interface DetectedCopilotLogin {
 	account: CopilotAccount;
 	model: string;
 	/** Model ids returned by the SDK when already installed; absent before component install. */

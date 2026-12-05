@@ -96,7 +96,7 @@ export interface AdoptionScanResult {
 	sourceSnapshots: AdoptionSourceSnapshot[];
 }
 
-export interface AdoptionScanOptions {
+interface AdoptionScanOptions {
 	cwd: string;
 	homeDir?: string;
 	includeGlobal?: boolean;
@@ -104,7 +104,7 @@ export interface AdoptionScanOptions {
 	workspaceFiles?: ReadonlyArray<string>;
 }
 
-export interface AdoptionSourcesChangedOptions {
+interface AdoptionSourcesChangedOptions {
 	cwd?: string;
 	homeDir?: string;
 	includeGlobal?: boolean;

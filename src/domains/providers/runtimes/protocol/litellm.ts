@@ -40,7 +40,7 @@ import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { stripTrailingSlash, synthLocalModel, withV1 } from "../common/local-synth.js";
+import { connectionRootUrl, synthLocalModel, withV1 } from "../common/local-synth.js";
 
 const LITELLM_PROVIDER = "litellm";
 
@@ -64,13 +64,6 @@ const defaultCapabilities: CapabilityFlags = {
 	contextWindow: PANCODE_MIN_CONTEXT_WINDOW,
 	maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
 };
-
-/** The server root. This runtime's own paths carry `/v1` where they need it. */
-function rootUrl(connection: ConnectionDescriptor): string | null {
-	if (!connection.url) return null;
-	const trimmed = stripTrailingSlash(connection.url);
-	return trimmed.endsWith("/v1") ? trimmed.slice(0, -"/v1".length) : trimmed;
-}
 
 function bearerHeaders(connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
 	const headers: Record<string, string> = { ...(connection.auth?.headers ?? {}) };
@@ -286,7 +279,7 @@ const litellmRuntime: RuntimeDescriptor = {
 	defaultCapabilities,
 
 	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = rootUrl(connection);
+		const base = connectionRootUrl(connection);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const headers = bearerHeaders(connection, ctx);
 
@@ -358,7 +351,7 @@ const litellmRuntime: RuntimeDescriptor = {
 	},
 
 	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = rootUrl(connection);
+		const base = connectionRootUrl(connection);
 		if (!base) return [];
 		const catalog = await fetchCatalog(base, ctx, bearerHeaders(connection, ctx));
 		// This string-array surface cannot distinguish hints from live IDs.

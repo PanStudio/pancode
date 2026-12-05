@@ -35,7 +35,7 @@ export interface ParsedPancodeMd {
 	warnings: string[];
 }
 
-export interface LoadedPancodeMdFile {
+interface LoadedPancodeMdFile {
 	path: string;
 	/** Exact UTF-8 authored source for prompt rendering. */
 	source: string;
@@ -43,12 +43,12 @@ export interface LoadedPancodeMdFile {
 	value: ParsedPancodeMd | null;
 }
 
-export interface PancodeMdLoadError {
+interface PancodeMdLoadError {
 	path: string;
 	error: string;
 }
 
-export interface LoadedProjectPancodeMd {
+interface LoadedProjectPancodeMd {
 	/** Effective files in ancestor-to-descendant order. */
 	files: LoadedPancodeMdFile[];
 	/** Selected files that could not be read or were empty. */
@@ -57,11 +57,9 @@ export interface LoadedProjectPancodeMd {
 	value: ParsedPancodeMd | null;
 }
 
-export type PancodeMdParseResult =
-	| { ok: true; value: ParsedPancodeMd }
-	| { ok: false; errors: string[]; warnings: string[] };
+type PancodeMdParseResult = { ok: true; value: ParsedPancodeMd } | { ok: false; errors: string[]; warnings: string[] };
 
-export interface SerializePancodeMdInput {
+interface SerializePancodeMdInput {
 	projectName: string;
 	identity: string;
 	conventions: ReadonlyArray<string>;

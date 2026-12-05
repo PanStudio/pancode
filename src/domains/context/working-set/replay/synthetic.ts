@@ -32,7 +32,7 @@ import type { SessionEntry } from "../../../session/entries.js";
 import type { ReplayLoadCascade } from "./load-pancode.js";
 import { countReplayTurns, type Trace } from "./trace.js";
 
-export interface SyntheticCorpusSpec {
+interface SyntheticCorpusSpec {
 	/** Stable id, also the trace id prefix and the JSON `corpus` field. */
 	id: string;
 	seed: number;

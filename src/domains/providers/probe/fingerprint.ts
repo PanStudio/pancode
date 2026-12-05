@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-export interface NativeRuntimeFingerprint {
+interface NativeRuntimeFingerprint {
 	runtimeId: "lmstudio" | "ollama";
 	displayName: string;
 }
