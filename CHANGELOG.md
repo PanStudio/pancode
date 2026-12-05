@@ -37,7 +37,7 @@
 - A keepalive refresh checks the session cost ceiling at the refresh's cold price.
 - Keepalive refreshes appear under the `keepalive` role in `/usage` and `pancode telemetry cost`.
 - `pancode telemetry cost` shows seat credits when no USD cost was measured.
-- PanCode's own compaction summaries, the first attempt of a reseed after a fold, and memory's observe, reflect and history calls are sent to Copilot as non-billable requests.
+- PanCode's own compaction summaries, the first attempt of a reseed after a fold, and memory's observe, reflect and history calls are sent to Copilot as non-billable requests. A summary of the live Copilot conversation fails rather than fall back, and the others fall back to a regular send when Copilot lacks the non-billable call or rejects it before admitting it.
 - Idle Copilot conversations stay open across branch navigation in the same session instead of being reseeded.
 - A leaf fork of a settled parent clones the parent's Copilot session and resumes its cached history instead of reseeding.
 - A Copilot runtime that exits mid-answer is reported as a dropped stream with advice to resend, not as a provider error.
