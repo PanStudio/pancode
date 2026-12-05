@@ -238,11 +238,13 @@
 		color: var(--syntax-function);
 	}
 	/* The welcome lettering, PAN over CODE, runs the ramp from top to bottom as the terminal draws it. */
+	/* Block lettering may set its rows tighter than its glyphs; the box clips that sliver rather than
+	   becoming a scroll region. */
 	.tui-wordmark {
 		margin: 0;
 		line-height: 1.05;
 		white-space: pre;
-		overflow-x: auto;
+		overflow: hidden;
 		color: var(--accent);
 	}
 	@supports ((background-clip: text) or (-webkit-background-clip: text)) {
