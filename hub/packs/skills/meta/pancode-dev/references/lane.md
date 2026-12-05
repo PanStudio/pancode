@@ -1,37 +1,13 @@
-# Lane handback
+# When more than one lane is working
 
-Use the brief's own format when it gives one. Otherwise end your final reply,
-and the report file when the brief names one, with this block. One fact per
-line so a manager can parse it.
+**Lead.** Cut one branch and worktree per lane from a recorded version-branch SHA. Send each lane the maintainer's words verbatim, separately from your interpretation; name owned paths, non-goals, acceptance observation, scratch root and integration owner. Put a size or time bound on exploratory work. An estimate is not a stop condition. Give shared registry edits one owner. Pick a reviewer who wrote none of this wave's code.
 
-    ## HANDBACK
-    lane: <name>
-    spec: <id or issue>
-    state: READY | BLOCKED | PARTIAL
-    base: <sha the lane was cut from>
-    head: <full sha of the last landable commit>
-    commits: <count above base>
-    changed: <repo paths, comma separated>
-    check: typecheck pass
-    check: lint pass
-    check: test:file tests/contracts/x.test.ts pass (12 pass, 0 fail, 0 skipped) node 24
-    check: openapi regenerated | not needed
-    live: <surface> | <command> | <what you observed>
-    not-run: <check> | <reason>
-    limits: <known limits, or none>
-    changelog: <one proposed line>
-    docs-later: <page: what changes, or none>
-    question: <id and one line, or none>
+**Lane.** Verify base, head and worktree before editing. In herdr, create a dedicated tab for the lane and its candidate or render panes. Record the returned tab and pane IDs; never split the lead's tab, send keys to an assumed active pane or close a neighbor. For a native writer whose work needs independent review, dispatch with `worktree: true, apply: "preserve"`; the default apply mode may merge before review. A worker does not inherit your loaded skills. Pass its scope, brief, constraints and expected evidence explicitly. A worker's sealed answer is its claim, not your verification.
 
-Rules:
-- `state: READY` needs every acceptance criterion mapped to a `check:` or
-  `live:` line. A criterion with neither makes the state PARTIAL.
-- A check that was skipped, timed out or could not start is `not-run`, never
-  `pass`. A test run that reports skipped tests is not a pass.
-- `head` is the last commit that is ready. Never leave unready commits below it.
-- BLOCKED names the one decision or resource you need and what you did while
-  waiting.
-- Questions go where the brief says, numbered, each with options and your
-  default. Continue on the default; do not wait idle.
-- Report failures as they are. Do not call a red test pre-existing until you
-  ran it on the base commit.
+**Devlog.** Use the shared log named by the lead, not a tracked status document. Announce STARTED with base and ownership. Post a QUESTION with the options, recommendation and what is blocked; continue only independent work. Post READY or DONE with exact head, observed result, unrun checks and open decisions. A handoff includes unresolved holds, lane/pane IDs, last read log position and who now watches it. Retire only your own watchers and panes after acknowledgment. Keep private paths and credentials out of briefs sent to workers.
+
+**Reviewer.** Review the actual base-to-head diff and exercise the acceptance path independently when possible. Report PASS or HOLD with each blocking finding, not just a summary. The lead reads the *whole* verdict and matches each hold to a fix and recheck. If a lane calls a failure pre-existing, reproduce on its base; if it blocks a release, compare the last published baseline before dismissing it.
+
+**Integration owner only.** Require acceptance evidence and every HOLD cleared for the exact lane head. Record that head and the current target head by SHA. With a clean integration worktree at the target, build a merge tree with `git merge-tree --write-tree <target-sha> <lane-sha>`; stop on conflict. Create the merge commit with `git commit-tree` using that tree and both exact parents, target first. Advance by `git merge --ff-only <merge-sha>` only if target still equals the recorded head. If it moved, rebuild and review the integration against the new head; never reset it or borrow another lane's index/stash. Do not squash away authorship.
+
+**After landing.** Verify the target SHA and rerun the discriminating check on the integrated bytes. For a release wave with an authorized install check, use a separate clean checkout at that merge with no live process running from it. Export the lane's scratch `TMPDIR` and allocate a fresh output directory for this build: the builder removes its output directory and cleans `dist/` even with `--no-site`. Build via `pnpm run release:build -- --out <scratch>/rel --no-site`, install the matching platform asset in the designated destination and exercise its launcher. Report the merge SHA, bundle version, platform and outcome separately from lane evidence. An isolated install does not prove a shared install was upgraded. Only the release owner uses the publication flow in `scripts/release/README.md`; a passed landing never authorizes publication.

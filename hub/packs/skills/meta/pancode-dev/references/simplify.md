@@ -1,21 +1,5 @@
-# Simplifying PanCode code
+# When the assignment is to remove code
 
-For a cleanup or simplification task, install `plugin:ts-simplify` and follow
-its `ts-simplify` skill, or dispatch its `ts-simplifier` agent. In this
-repository the skill's checks are concrete:
+Trace a real caller through the path you want to remove. Preserve its inputs, outputs, failure behavior and ownership, then remove the dead entry points and imports in the same change. A rename is not a reason to keep an alias or migration. A new abstraction needs a second actual caller, not a hypothetical future one.
 
-- No compatibility code exists to preserve: a removed name loses every use and
-  its old spelling in the same commit.
-- `pnpm run lint` runs the boundary checker. Inlining across domains must keep
-  the hard invariants, and inlining a domain's `index.ts` export into a caller
-  must not reach into another domain's internals.
-- An `await import()` or a lazy getter on the startup path is deliberate. Turning
-  it static can break the Stage 0 chunk budget, which only
-  `tests/extended/instant-shell-import-graph.test.ts` after a full build
-  catches.
-- Export hygiene already flags an `export function` named in one file; drop the
-  keyword rather than adding a caller.
-- Colors stay behind `src/interactive/theme/tokens.ts`; folding a token into a
-  literal fails `theme-discipline`.
-- Error and notice strings reach tests, the GUI contract and the docs; changing
-  one is a behavior change.
+An async import on the startup path is often a chunk boundary. Before inlining it, inspect `STAGE0_SEAMS` in `tests/boundaries/check-boundaries.ts` and the built import graph. Fewer source lines are not a win if the instant shell now imports the full app. Remove unused exports instead of adding artificial consumers. Show what behavior stayed the same with a real input on the surviving path; do not add a test to pin the deleted implementation.

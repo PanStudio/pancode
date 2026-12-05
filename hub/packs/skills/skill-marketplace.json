@@ -258,30 +258,29 @@
 		},
 		{
 			"name": "pancode-dev",
-			"description": "Develop PanCode inside its own repository: orient on the running build versus the workspace, trace owners, avoid the checks that fail landings, apply each edit the right way and hand the work back. Use before changing PanCode source, prompts, tools or the hub; pair with pancode-test for validation.",
+			"description": "Change PanCode in its own checkout, from finding the owning seam to handing a reviewable commit back to the lead. For proving the change, use pancode-test.",
 			"triggers": [
-				"develop PanCode in its own repository",
-				"implement a PanCode sprint packet",
-				"change PanCode context or session lifecycle",
-				"edit PanCode skills tools or prompts",
-				"work a PanCode lane brief or spec"
+				"fix a bug in PanCode itself",
+				"change the PanCode turn loop",
+				"update a PanHub pack",
+				"work a PanCode lane brief"
 			],
 			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-dev",
-			"version": "0.7.9",
+			"version": "0.8.1",
 			"audit": "pass",
 			"category": "meta"
 		},
 		{
 			"name": "pancode-test",
-			"description": "Validate PanCode changes: pick checks from the diff, know what each test tier proves, keep runs isolated, verify behaviour live in a candidate build and report evidence without claiming unrun coverage. Use when developing or diagnosing PanCode itself.",
+			"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
 			"triggers": [
-				"validate a PanCode change",
-				"test PanCode context compaction or memory",
-				"verify PanCode skill activation",
-				"choose PanCode test gates"
+				"verify my PanCode fix",
+				"smoke the candidate build",
+				"check the live Copilot route",
+				"choose a focused PanCode test"
 			],
 			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-test",
-			"version": "0.5.5",
+			"version": "0.6.1",
 			"audit": "pass",
 			"category": "meta"
 		},

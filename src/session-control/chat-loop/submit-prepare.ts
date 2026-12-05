@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
+import { detectPancodeRepo, PANCODE_SELF_DEVELOPMENT_SKILLS } from "../../core/pancode-repo.js";
 import { isPlanOnlyRequest } from "../../core/plan-request.js";
-import { hostFramedTexts } from "../../core/reminder-framing.js";
-import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
-import { withModelSkillActivation } from "../../core/skill-activation.js";
+import { hostFramedTexts, neutralizeFraming } from "../../core/reminder-framing.js";
+import type { PendingSkillToolPolicy, SkillActivation } from "../../core/skill-activation.js";
+import { skillActivationFromToolDetails, withModelSkillActivation } from "../../core/skill-activation.js";
 import { mainAgent } from "../../core/telemetry/context.js";
+import { ToolNames } from "../../core/tool-names.js";
 import {
 	narrowTurnConstraints,
 	routeScopedTurnConstraints,
@@ -23,6 +25,7 @@ import type { TurnControlRecord } from "../../lib/turn-control/index.js";
 import { resolveSessionTools } from "../../tools/agent-tools.js";
 import { scopedCapabilityShapes, scopeShapesDelta } from "../../tools/gateway/scope-shapes.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
+import { toolResultContextText } from "../../tools/result-disposition.js";
 import { visionObservationText } from "../../tools/vision-sidecar.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
 import type { AwaitedTurnStart } from "../turn-middleware.js";
@@ -63,11 +66,95 @@ interface SubmitPrepared {
 	referencedPaths: readonly string[];
 	turnControlRecord: TurnControlRecord | null;
 	pendingSkillPolicy: PendingSkillToolPolicy | undefined;
+	hostSkills: Array<{ activation: SkillActivation; body: string }>;
 	skillsLoadedBeforeTurn: Set<string>;
 	toolSignature: string;
 	askUserPolicy: AskUserToolPolicy | undefined;
 	composeSubmittedText: () => string;
 	submittedText: string;
+}
+
+/** Stage the same admitted context-tool bytes as an explicit load. Only commit files their receipt. */
+async function hostSelfDevelopmentSkills(
+	loop: ChatLoopScope,
+	state: ChatLoopSubmitState,
+	options: ChatSubmitOptions,
+	input: {
+		policy: PendingSkillToolPolicy | undefined;
+		runtime: AgentRuntime;
+		turnId: string;
+		signal: AbortSignal;
+	},
+): Promise<SubmitPrepared["hostSkills"]> {
+	const { deps } = loop;
+	const { policy } = input;
+	if (
+		options.requestContinuation === true ||
+		options.yoloContinuation === true ||
+		options.machineTurn !== undefined ||
+		policy?.modelActivation !== true ||
+		policy.requests.length > 0 ||
+		state.currentTurnConstraints?.skills === "disabled" ||
+		state.currentTurnConstraints?.mode === "answer" ||
+		state.currentTurnConstraints?.mode === "proposal" ||
+		input.runtime.agent.state.messages.some((message) => message.role === "user")
+	)
+		return [];
+	const registry = deps.toolRegistry;
+	const available = deps.isSkillStillAvailable;
+	if (
+		!deps.session ||
+		!registry ||
+		!available ||
+		!input.runtime.agent.state.tools.some((tool) => tool.name === ToolNames.Context)
+	)
+		return [];
+	// The session is created in the launch directory on its first turn, so that is its cwd until it exists.
+	const cwd = deps.session.current()?.cwd ?? process.cwd();
+	if (!detectPancodeRepo(cwd).isPancodeRepo) return [];
+	const loads: SubmitPrepared["hostSkills"] = [];
+	for (const name of PANCODE_SELF_DEVELOPMENT_SKILLS) {
+		if (input.signal.aborted || !available(name)) continue;
+		const staged = {
+			...policy,
+			loadedSkillNames: new Set(policy.loadedSkillNames),
+			loadedSkillPolicies: new Map(policy.loadedSkillPolicies),
+		};
+		let verdict: Awaited<ReturnType<typeof registry.invoke>>;
+		try {
+			verdict = await registry.invoke(
+				{ tool: ToolNames.Context, args: { scope: "skills", name } },
+				{
+					...loop.currentToolInvokeOptions(),
+					origin: "harness",
+					pendingSkillPolicy: staged,
+					turnId: input.turnId,
+					signal: input.signal,
+				},
+			);
+		} catch {
+			// A startup skill is optional; a refused or unavailable load is not delivered.
+			continue;
+		}
+		if (verdict.kind !== "ok" || verdict.result.kind !== "ok") continue;
+		const details = verdict.result.details;
+		const observation = details?.observation;
+		if (
+			!observation ||
+			typeof observation !== "object" ||
+			!("truncated" in observation) ||
+			observation.truncated !== false ||
+			details?.workingSet !== undefined
+		)
+			continue;
+		const activation = skillActivationFromToolDetails(details, input.turnId);
+		const declared = staged.loadedSkillPolicies.get(name);
+		if (!declared || activation?.name !== name || activation.drift === "mismatch") continue;
+		policy.loadedSkillNames.add(name);
+		policy.loadedSkillPolicies.set(name, declared);
+		loads.push({ activation, body: neutralizeFraming(toolResultContextText(verdict.result)) });
+	}
+	return loads;
 }
 
 /**
@@ -430,6 +517,14 @@ export async function prepareSubmittedTurn(
 	if (askUserPolicy) askUserPolicy.planOnly = isPlanOnlyRequest(text);
 	if (options.yoloContinuation !== true && options.requestContinuation !== true) loop.promptInterview = undefined;
 	else if (askUserPolicy && loop.promptInterview) askUserPolicy.closedEarlier = loop.promptInterview;
+	// PanCode's own checkout: the self-development skills load before the first request, never by the model.
+	const hostSkills = await hostSelfDevelopmentSkills(loop, state, options, {
+		policy: pendingSkillPolicy,
+		runtime: agentRuntime,
+		turnId: reservedUserTurnId,
+		signal: owner.signal,
+	});
+	if (!admissionCurrent()) return null;
 	// turn_start: the prompt is accepted; registrations may inject
 	// context for this request. Accumulated reminders (turn_end
 	// advisories from the previous turn plus anything turn_start just
@@ -457,6 +552,7 @@ export async function prepareSubmittedTurn(
 	const reminderProjection = middleware.takePendingReminderProjection(() =>
 		[
 			turnScope,
+			...hostSkills.map((load) => load.body),
 			scopeShapesDelta(scopeShapes, hostFramedTexts(agentRuntime.agent.state.messages)),
 			context.sessionPromptDelta(),
 			...context.pinnedContextDelta(agentRuntime),
@@ -506,6 +602,7 @@ export async function prepareSubmittedTurn(
 		referencedPaths,
 		turnControlRecord,
 		pendingSkillPolicy,
+		hostSkills,
 		skillsLoadedBeforeTurn,
 		toolSignature,
 		askUserPolicy,

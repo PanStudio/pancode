@@ -1,104 +1,41 @@
-# PanCode test harness reference
+# Exercise a separate candidate
 
-This reference covers the harness modules in the current tree: temporary-state isolation, a headless CLI driver, dispatch fixtures, a loopback OpenAI-compatible server and the ACP stdio driver. Deterministic tests do not contact a real model. There is no shared PTY harness; three files use `node-pty` directly.
+Run in the assigned worktree. Start a subshell; set `TMPDIR` to an existing, private task scratch directory outside the checkout, never system temp. Use a short path for Unix sockets. The example assumes that `LANE_SCRATCH` names that directory.
 
-## Temporary roots and state isolation
+```sh
+set -eu
+TMPDIR=$(cd "${LANE_SCRATCH:?set to the private lane directory}" && pwd -P) || exit 1
+case "$TMPDIR" in /|/tmp|/tmp/*) exit 1;; esac
+test -w "$TMPDIR" || exit 1
+export TMPDIR
+candidate_home=$(mktemp -d "$TMPDIR/home.XXXXXX") || exit 1
+test -d "$candidate_home" || exit 1
+export HOME="$candidate_home"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
+export PANCODE_HOME="$HOME" PANCODE_CONFIG_DIR="$HOME/config" PANCODE_DATA_DIR="$HOME/data"
+export PANCODE_STATE_DIR="$HOME/state" PANCODE_CACHE_DIR="$HOME/cache" PANCODE_INTEROP_HOME=none
+export COPILOT_HOME="$HOME/.copilot"
+pnpm run build || exit 1
+cli="$PWD/dist/cli/index.js"
+node "$cli" hub skills --json
+```
 
-The `test:file` and `test` package scripts preload `tests/harness/tmp-root.ts`.
-It creates one guarded root below the system temp directory, points `TMPDIR`
-inside it before test modules load, sweeps abandoned roots only after a bounded
-age, and removes the current root on process exit. `tmp-git-guard.ts` prevents
-a test from creating `.git` at the system or run temp root, where it would alter
-project-boundary discovery for unrelated tests.
+`hub skills` needs no provider. For repo discovery, compare that result in the worktree and in an unrelated checkout, using the same CLI and clean home. For **activation**, a permitted `context(scope="skills", name="pancode-dev")` or the operator's `/skill pancode-dev` requests a body. Inspect the load result and next model request for its source and instruction, not merely a readiness count or a self-report. This proves an explicit load. To check automatic checkout activation, start a fresh main session *without* requesting skills. Inspect the very first model request for both bodies. Repeat outside the checkout and with discovery disabled: neither should acquire them. A successful explicit load or a later model-initiated tool call does not prove startup activation.
 
-An exported `TMPDIR` is honored as the parent of the run root, so point it at your lane's scratch directory. The harness scrubs `GIT_CONFIG_*`, `GIT_DIR` and its peers, `HERDR_*` and color variables from the environment; still unset the `GIT_*` repository variables yourself for any git command you run outside the pnpm scripts under a git-driven runner.
+For a **live** smoke, use a separately provisioned scratch home with those overrides, **one** connection `copilot` (`copilot-sdk`, `claude-haiku-5.5`) and no fallback. `site/capture/run.mjs` shows the scratch settings and component layout: `pancode programs install copilot-sdk` targets the scratch home, and the capture mounts the prepared components read-only. Only the operator provisions an authorized copy of the CLI login; never print credentials, copy a whole profile, start sign-in, open a URL or modify the real home. Stop if these prerequisites are missing.
 
-Use `tests/harness/scratch-env.ts` for PanCode-specific state:
+```sh
+node "$cli" run --read-only --connection copilot --model claude-haiku-5.5 \
+  --output-format json --timeout 2m --exit-code -- '<bounded observation task>'
+```
 
-- `makeScratchHome()` returns a directory, a child-process environment, and a
-  cleanup function without mutating `process.env`.
-- `isolatePancodeEnv()` snapshots and mutates `process.env`, resets the XDG cache,
-  and returns a restoring teardown.
-- `newScratchPancodeHome()` and `clearScratchPancodeHome()` provide the same
-  in-process isolation when a plain directory string is more convenient.
-- `scratchPancodeEnvVars()` keeps `PANCODE_HOME` and the data, config, state,
-  and cache overrides in one root. The child-process form also sets
-  `PANCODE_REQUIRE_HOME_PREFIX=1`.
+Inspect the `run_end` envelope, exit code, outcome, causes and the changed external state. An exit code for completing the turn is not proof of its claim. A loopback fixture (`tests/harness/openai-compat-fixture.ts`) lets you inspect the real request without a live account; label it fixture evidence. A faux worker is not proof of the SDK or network route.
 
-In-process environment isolation is a process-wide critical section. Await the
-acquire helper in setup and always invoke its matching restore or clear helper
-in teardown.
+- **TUI:** drive the workspace CLI in a new herdr tab with these overrides. Keep its pane ID, read the resulting display, quit and close only that tab. No pane host means no TUI observation.
+- **Worker:** use a fresh dispatch or `run --read-only --agent <recipe>` for a read-only observation; check the recorded worker route. Main chat does not run that boot path.
+- **ACP:** drive the built `acp` command over JSON-RPC stdio; `tests/smoke/acp-boundary.test.ts` shows the client and session lifecycle. Inspect protocol frames, not terminal rendering.
+- **GUI:** use `gui --foreground --no-open --port 0` for a private candidate server, a scratch profile and the changed API or explicitly requested browser surface. Never start a real browser or sign-in flow as a side effect of a smoke.
+- **Existing tests:** use the root pnpm scripts; `tests/harness/tmp-root.ts` isolates their temp roots. `tests/harness/scratch-env.ts` provides a fresh PanCode environment, `tests/harness/headless-run.ts` drives the built CLI. Do not create a test file for a one-off probe.
 
-## Driving the built CLI
-
-Built-process tests under `tests/smoke/` spawn `dist/cli/index.js` through a local
-process driver suited to that boundary:
-
-- `cli-core.test.ts` captures stdout and stderr with a bounded timeout.
-- `acp-boundary.test.ts` keeps stdin open and frames ACP v1 JSON-RPC messages.
-- `installed-package.test.ts` packs, installs, and launches the installed
-  artifact.
-- `process-lifecycle.test.ts` keeps the process live long enough to verify
-  signal propagation into a tool child.
-- `real-binary-boot.test.ts` supports interactive setup input and bounded
-  shutdown during first-run and migration checks.
-
-Build before a focused smoke run. No test script builds for you; run `pnpm run build` first. Keep environment roots under a scratch directory, capture both
-output streams, bound every wait, and terminate a surviving child in teardown.
-`tests/harness/headless-run.ts` exports `runCli`, `headlessScratch`, `initializeScratchHome`, `privateCliCopy` and `sealedReceipt`; use it for a headless subprocess instead of writing a new driver.
-
-## Loopback provider fixtures
-
-`tests/harness/openai-compat-fixture.ts` exports
-`startOpenAICompatFixture()` and `closeServer()`. The fixture listens on an
-ephemeral loopback port, serves `/v1/models` and `/v1/chat/completions`, supports
-streaming text and one scripted tool call, and records request bodies for
-assertions. Its seed helpers write scratch connection configurations for
-orchestrator, tool, fleet, bootstrap, and unregistered-runtime cases.
-
-The fixture is the standard way to drive the real CLI without a model; `seedOpenAICompat*` helpers write the scratch connection configuration. `toolCall` may be a function of the request. Workers use `PANCODE_WORKER_FAUX=1` (with `_MODEL`, `_TEXT`, `_STOP_REASON`, `_ERROR_MESSAGE`), which affects worker subprocesses only; in-process tests register `registerEngineFauxProvider`.
-
-## Dispatch contracts
-
-`tests/harness/dispatch.ts` provides:
-
-- `makeDispatchBundle()` with the real prompt customization path and a fast,
-  argument-preserving reproducibility collector.
-- `isolateDispatchState()` and `restoreDispatchState()` for ledger, receipt,
-  and environment isolation.
-- `holdEventLoop()` for contracts that await an unref'd production watchdog.
-
-`dispatch-stub-context.ts` supplies the minimal domain context used by dispatch
-tests. `receipt.ts` supplies typed envelope and receipt drafts. Prefer these
-fixtures over reconstructing broad domain objects in each test.
-
-## ACP over JSON-RPC stdio
-
-`tests/smoke/acp-boundary.test.ts` owns the current `AcpClient`. It launches
-`pancode acp` with piped stdio, parses one JSON object per line, correlates
-responses by id, collects `session/update` notifications, and handles inbound
-`session/request_permission` calls.
-
-The exercised sequence is `initialize`, `session/new`, `session/prompt`, then
-`session/close`. Permission cases answer the inbound request with a selected
-`allow-once` or `reject-once` option and assert both the final tool-call update
-and the filesystem outcome. Keep stdout exclusively for protocol frames;
-diagnostics belong on stderr.
-
-## Disposable probes
-
-A one-off diagnostic lives in your lane's scratch directory, never under
-system `/tmp` and never in `tests/` or `scripts/`. Run TypeScript probes with
-`node --import tsx`, point all PanCode state variables at a fresh directory under
-the scratch root, and delete the probe after recording the result. A result
-from a loopback fixture is machinery evidence, not live-model evidence.
-
-## Driving the TUI in its own pane
-
-Never launch PanCode inside your own pane or split your own pane for it. When a
-pane host is available (`HERDR_ENV=1`), create a separate tab, take the pane
-id the host returns, export the isolated home and `TMPDIR` in that pane, start
-the candidate (`node <workspace>/dist/cli/index.js`), drive it by sending
-keys and reading the pane, quit with `/quit`, and close only the tab you
-created. One TUI at a time. Record what you typed and what the pane showed.
-Without a pane host, say the TUI was not driven.
+Bound the wait, shut down the child and remove only scratch resources created for this check. Never sweep a shared temp directory.

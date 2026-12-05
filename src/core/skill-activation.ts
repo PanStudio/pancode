@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isPackIdentity } from "./pack-identity.js";
 
-type SkillActivationTrigger = "slash-command" | "tool";
+type SkillActivationTrigger = "slash-command" | "tool" | "host";
 type PendingSkillRequestSource = "slash-command" | "selector" | "marketplace" | "recipe";
 
 /**
@@ -446,7 +446,7 @@ export function isSkillActivation(value: unknown): value is SkillActivation {
 			record.requestSource === "recipe" ||
 			record.requestSource === "model" ||
 			record.requestSource === "operator") &&
-		(record.triggeredBy === "slash-command" || record.triggeredBy === "tool") &&
+		(record.triggeredBy === "slash-command" || record.triggeredBy === "tool" || record.triggeredBy === "host") &&
 		(record.turnId === undefined || typeof record.turnId === "string") &&
 		(record.runId === undefined || typeof record.runId === "string")
 	);

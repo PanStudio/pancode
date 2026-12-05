@@ -143,7 +143,7 @@ function estimateSummary(entry: BranchSummaryEntry | CompactionSummaryEntry): nu
 	if (entry.kind !== "compactionSummary") return tokens;
 	if (entry.userContext) tokens += ceilChars(entry.userContext.text.length + 40) + 4;
 	for (const skill of entry.skillContext?.skills ?? []) {
-		tokens += ceilChars(skill.requestText.length + 40) + 4;
+		if (skill.requestText !== undefined) tokens += ceilChars(skill.requestText.length + 40) + 4;
 		tokens += ceilChars(JSON.stringify(skill.activation).length + 32) + 4;
 		for (const block of skill.content) tokens += ceilChars(block.text.length) + 4;
 	}

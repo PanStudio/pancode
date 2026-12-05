@@ -863,7 +863,7 @@ const UNVERIFIED_SKILL_CHECKPOINT_TEXT =
 /** Selected but unverifiable: name the skill and the exact ledger ref instead of dropping it. */
 function unverifiedSkillContextText(skill: PreservedSkillContext): string {
 	const activation = skill.activation;
-	return `Preserved skill instructions for ${activation.name} (source=${activation.source} hash=${activation.hash} path=${activation.filePath}) could not be re-verified against this session's ledger and were not replayed. If the skill still applies, recall the original load with context(scope="recall", ref="${skill.resultRef}") or ask the operator to run /skill ${activation.name} again.`;
+	return `Preserved skill instructions for ${activation.name} (source=${activation.source} hash=${activation.hash} path=${activation.filePath}) could not be re-verified against this session's ledger and were not replayed. If the skill still applies, recall the original load with context(scope="recall", ref="${skill.hostReceiptRef ?? skill.resultRef}") or ask the operator to run /skill ${activation.name} again.`;
 }
 
 function skillActivationContextText(entry: Extract<SessionEntry, { kind: "skillActivation" }>): string {
@@ -1168,10 +1168,11 @@ export function renderReplayElements(
 						}
 						// This is historical instruction context, not a generated summary or a tool result.
 						// Keep the exact captured blocks outside summary replay's text cap.
-						out.push(
-							makeTextMessage("user", `Preserved skill request (verbatim):\n${skill.requestText}`, entry.timestamp),
-							entry.turnId,
-						);
+						if (skill.hostReceiptRef === undefined)
+							out.push(
+								makeTextMessage("user", `Preserved skill request (verbatim):\n${skill.requestText}`, entry.timestamp),
+								entry.turnId,
+							);
 						out.push(
 							makeTextMessage("user", `Verified loaded skill: ${JSON.stringify(skill.activation)}`, entry.timestamp),
 							entry.turnId,
@@ -1188,7 +1189,8 @@ export function renderReplayElements(
 			case "skillActivation":
 				// A tool-triggered load sits between its call and result in the ledger; the tool result already
 				// carries the skill body, so replay sends what the live process sent and keeps the pairing intact.
-				if (entry.activation.triggeredBy === "tool") break;
+				// A host load is already present in the committed request's reminder.
+				if (entry.activation.triggeredBy === "tool" || entry.activation.triggeredBy === "host") break;
 				if (entry.activation.runId !== undefined || (skillState && !skillState.activationRefs.includes(entry.turnId)))
 					break;
 				appendContextMessage(out, "user", skillActivationContextText(entry), entry);

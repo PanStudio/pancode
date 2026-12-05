@@ -1,41 +1,11 @@
-# After an edit: what makes it live
+# Which bytes did the process read?
 
-First settle which process you mean.
+| Changed input | Shortest useful observation |
+| --- | --- |
+| Checkout skill body | Use a fresh session in the worktree. Inspect the `context(scope="skills", name=...)` result: origin, path, hash and changed instruction. An installed owner can suppress the checkout fallback. A ready name is not a loaded body. |
+| Skill reference | Follow the body pointer and read the file relative to the returned skill base. References are not automatically injected. |
+| Handbook or project rule | Start a fresh process in the checkout; inspect its supplied project context. Editing an install's handbook is not the test. |
+| Prompt Markdown or built-in recipe | A process reads these from its own package root. Use a candidate whose root contains the edit; `/reload prompts` refreshes fragments and recipes there, not in an unrelated install. Inspect the rendered prompt or actual worker route. |
+| TypeScript, including a tool description, startup path, UI or worker | Build the lane and start a new candidate. Drive the exact entry point; use a new dispatch for worker code. `/reload prompts` cannot replace compiled JavaScript. |
 
-- The session you are in runs the build `pancode --version` names. When
-  that build's checkout is not your workspace, nothing you edit in the workspace reaches
-  this session, except three things read from the workspace: the handbook
-  and `.pancode/rules/` (next session), these two skills (next load) and
-  project files under `.pancode/` such as verifiers (next use).
-- A candidate is a separate process started from the workspace:
-  `pnpm run build`, then `node dist/cli/index.js` with an isolated home.
-
-The table is about a process whose install root is the tree you edited: a
-candidate, or your own session when its install root is the workspace.
-
-| You edited | To make it live in that process | How to check |
-| --- | --- | --- |
-| A skill body or reference under `hub/packs/skills/` | nothing; read on each load | load the skill again and quote the changed line |
-| A playbook, `.pancode/verifiers.yaml` | nothing; read on each use | run it |
-| The repository handbook, `.pancode/rules/*.md` | `/new` or `/context refresh` | ask for the changed rule |
-| A prompt fragment under `src/domains/prompts/fragments/` | `/reload hub`, no rebuild; `/new` alone does not re-read fragments | ask something the fragment answers; headless: a new `run` |
-| A built-in recipe under `src/domains/agents/builtins/` | a new process (`/restart`), no rebuild | `pancode agents`, or dispatch it |
-| A value in `settings.yaml` | depends on the key: live, next turn or restart (`src/domains/config/classify.ts`) | `/reload settings` prints which |
-| Worker runtime `src/worker/**` and code only workers run | rebuild; the next dispatch spawns it | `run --agent <recipe>` |
-| A CLI subcommand | rebuild; the next invocation | run it |
-| An operator extension or its runtime | `/reload extensions` | the reload report |
-| GUI server | rebuild, then `pancode gui background restart --if-idle` | the page after a browser reload |
-| GUI client | rebuild, then reload the browser | the page |
-| Any other TypeScript: tools and their descriptions, domains, slash commands, TUI renderers and overlays, session-control, engine, providers, safety, defaults | rebuild, then a new process; `/restart` resumes the session, headless starts a new `run` | exercise the behaviour; `pancode --version` shows the new commit |
-| A page under `docs/` | a new process if `pancode_docs` was already used in this one | query `pancode_docs` |
-
-Rules:
-
-- A build replaces `dist/` under every process started from that tree. Quit
-  the candidate before building, or expect it to fail on the next feature it
-  has not loaded yet. Never build the tree another session runs from.
-- `pnpm run dev` rebuilds on every save and has the same effect.
-- A test that imports source through tsx sees your edit at once. A test that
-  spawns `dist/cli/index.js` sees the last build.
-- "It compiles" and "the test passes" do not show a change is live. Before you
-  claim behaviour, name the process, how it was started and what you observed.
+Set the lane's `TMPDIR` first. `pnpm run build` in the workspace yields `dist/cli/index.js`. Launch it with the isolated home in `pancode-test`. Do not run a clean build, relink a launcher or reinstall a shared build to make your edit live. `pancode --version` identifies a version, not proof of the commit or of a dirty change. Record the worktree head and actual entry path.

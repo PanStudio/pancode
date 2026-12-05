@@ -1,66 +1,18 @@
-# Selecting PanCode test gates
+# Find the smallest existing check
 
-Read current `package.json` scripts before running a gate; this map is navigation,
-not a substitute for executable source. Use `rg --files tests` to locate stems
-because a test's directory is its tier.
+Start at the diff's consumer, not a suite name. Use `code_nav` for the owner's importers; search existing tests for the observable event, payload or file operation. Read the assertion. If the test would still pass with the fix reverted, it does not prove the fix.
 
-| Command | Runs | Needs `dist/` | Proves |
-| --- | --- | --- | --- |
-| `pnpm run typecheck` | src, tests, scripts | no | types |
-| `pnpm run lint` | biome, then `scripts/check-hygiene.ts` (formatting, export hygiene, inventories, packaging, every boundary rule) | no | static contracts |
-| `pnpm run test:file -- <files>` | the named files, from the repo root | if the file spawns the CLI | one behaviour |
-| `pnpm run test` | every file in `tests/contracts/` | no | the default contracts only |
-| `pnpm run test:gui` | every top-level file in `apps/pancode-gui/tests/`, including the OpenAPI contract | no | GUI API and models |
-| `pnpm run test:package` | four files against the packed build | yes, current | the installed artifact |
-| `pnpm run test:full` | every file in `tests/contracts/`, `tests/extended/` and `tests/smoke/` | yes, built from HEAD | everything, slowly |
-| `pnpm run check:gui` | GUI types and lint | no | GUI static |
-| `pnpm --filter pancode-gui verify` | extended GUI tests, Vite build, browser smoke | no | GUI app end to end; needs a browser |
-| `pnpm run ci` | the checks beside a release build, the core, GUI and package tiers against the built tarball, the npm install check, then install, upgrade, rollback and uninstall of this machine's bundle | builds its own | the whole gate CI runs, on this machine's Node |
-
-No test script builds. `pretest:full` refuses a `dist/` built from another commit; it cannot see uncommitted edits. `pnpm run build` runs `scripts/build.ts`, `scripts/build-source-pack.ts` and the codewiki asset build.
-
-## Find focused coverage
-
-| Change | Useful existing test stems |
+| Need | Use on the 0.9.8 tree |
 | --- | --- |
-| Context/summary | `compaction-controls`, `compaction-projection`, `compaction-summary-format`, `compaction-skill-checkpoint`, `context-lifecycle`, `live-context-anchor`, `working-set-core` |
-| Session/memory | `session-durability`, `memory-session-isolation`, `memory-scope`, `memory-convention-workflow`, `no-edit-memory` |
-| Skill/prompt policy | `prompt-skill-policy`, `skill-install`, `skill-hub-activation`, `headless-skill-activation`, `skill-tool-surface`, `prompt-session-snapshot`, `prompt-prefix-layout` |
-| Dispatch/providers | `dispatch-admission`, `dispatch-lifecycle`, `worker-boundary`, `provider-context-boundary`, `provider-transport` |
-| CLI/ACP | `tests/smoke/acp-boundary.test.ts`, `tests/smoke/cli-core.test.ts` |
-| Resource packages | `hub-lifecycle`, `hub-package-kinds`, `hub-import`, `hub-context` |
-| GUI contract | `apps/pancode-gui/tests/openapi.test.ts`, `apps/pancode-gui/tests/boundaries.test.ts` |
+| One existing file | `pnpm run test:file <path>` from the repo root; `pnpm run test:file --test-name-pattern='<case>' <path>` selects a case. Use the path in *this* checkout. |
+| A compiled CLI or worker | Build first, then invoke the entry point or run the relevant file. Source-only checks need no build. A commit stamp alone cannot detect uncommitted source edits. |
+| Types or import boundaries | `pnpm run typecheck` checks types; `pnpm run lint` includes Biome and the boundaries checked by `scripts/check-hygiene.ts`. Neither proves runtime behavior. |
+| A hub package | `hub validate <package-root> --json` on the candidate; inspect the returned components. Check a fresh session's consumer path too. Follow `pancode-dev` for regeneration. |
+| GUI API change | Inspect the changed HTTP response; when the exported contract changes, regenerate with `pnpm --filter pancode-gui run openapi` and inspect `apps/pancode-gui/contracts/openapi.json`. A schema or `check:gui` pass is not a browser observation. |
 
-Do not guess a broad domain test filename or assume a test belongs to contracts.
-For example:
+For a requested wider gate, `scripts/ci-tests.mjs` is the suite definition, `package.json` the command list. On 0.9.8:
 
-```bash
-rg --files tests | rg 'compaction|memory-session|skill|hub'
-pnpm run test:file -- tests/extended/compaction-controls.test.ts
-pnpm run test:file -- --test-name-pattern='cancellation' tests/extended/compaction-controls.test.ts
-```
-
-## Skill and package edits
-
-Update `SKILL.md` version/description and `plugin.json` consistently. Supporting
-references participate in full-tree integrity too.
-
-```bash
-pnpm run hub:skill:pin
-pnpm run hub:skill:check
-pnpm run hub:pin
-pnpm run hub:check
-```
-
-Inspect the generated diff; do not accept unrelated pin drift. The skill hash
-and full hub digest are different contracts. Package validation uses
-`pancode hub validate <package-root> --json` with a current candidate CLI.
-The portable manifest and house frontmatter are richer than a generic skill
-validator; use PanCode's own validation as the authority for PanCode metadata.
-
-## Checks proportional to the change
-
-A docs-only correction needs source/command/link verification, not a fabricated
-runtime test. A runtime discovery change needs admission tests, including no-
-skills, hidden/disabled content, wrong repository, and restrictive policies.
-`pnpm run ci` is requested work; do not start it from a lane.
+- `test`: top-level `tests/contracts/` cases, package tests and the report-label check. Core and full both require built CLI and worker entries.
+- `test:full`: top-level contracts, extended and smoke files; not the GUI suite. Its precheck builds missing `dist/` or refuses a mismatched commit. Do not use it to avoid selecting a check.
+- `test:gui`: top-level GUI test files, not the real-browser scenarios. `test:package` selects the install, native-call timing, instant-shell graph and read-only doctor checks; use it for package qualification, not ordinary edits.
+- `ci`: release qualification for the current machine. It is neither necessary for every fix nor evidence on another operating system. For release work use `scripts/release/README.md`.

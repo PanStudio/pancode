@@ -12,7 +12,6 @@ import { PANE_PEER_IDS } from "../../core/pane-peers.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { projectPythonLine } from "../../core/project-python.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
-import { isAutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { type FragmentTable, loadFragments } from "../../lib/fragments/fragment-loader.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import { headForRedaction } from "../../lib/secrets/redact.js";
@@ -47,7 +46,6 @@ import {
 	type RenderedPromptFragment,
 	renderSessionPostureUpdate,
 	type SessionPromptInputs,
-	sessionCanUseSkills,
 	sessionHasContext,
 } from "./compiler.js";
 import type { CompileSessionPromptInput, CompileWorkerPromptInput, PromptsContract } from "./contract.js";
@@ -401,7 +399,6 @@ export function createPromptsBundle(
 							]
 						: []),
 					...sources.pancodeRepoAwareness,
-					...selfDevelopmentSkillFragments(sources.pancodeRepoAwareness.length > 0, sessionInputs, safety),
 					...catalogFragments(sources.catalogs, sessionInputs, safety),
 					// bt-10: only unconditional rules, so the prefix is the same before and after a file is referenced.
 					...renderCustomizationFragments(sources.customization, cwd, []).fragments,
@@ -902,32 +899,4 @@ function pancodeRepoAwarenessFragments(cwd: string): RenderedPromptFragment[] {
 		"Shared contribution/publishing/push/PR/release requires explicit user intent and normal Git/GitHub etiquette. Do not imply autonomous publishing.",
 	].join("\n");
 	return [inlineFragment(PANCODE_REPO_AWARENESS_ID, "inline/pancode-repo-awareness", body)];
-}
-
-/** A small task-aware nudge; actual loading still uses normal skill admission. */
-function selfDevelopmentSkillFragments(
-	selfRepo: boolean,
-	inputs: SessionPromptInputs,
-	autonomy: string,
-): RenderedPromptFragment[] {
-	if (!selfRepo || !sessionCanUseSkills(inputs) || inputs.turnConstraints?.mode === "proposal") return [];
-	const loadCall = (name: string) => `context(scope="skills", name="${name}")`;
-	// A CONTRIBUTING.md pointer would resend about 25 KB per request (T3); without
-	// it a headless edit loads the skills.
-	const body = [
-		"# Self-development skills",
-		...(inputs.headless === true
-			? [
-					`For a task that changes this repository, load pancode-dev before the first edit and pancode-test before choosing checks: ${loadCall("pancode-dev")}, ${loadCall("pancode-test")}. Skip both for a question or a read-only task, and skip one already loaded this session: its instructions stay in context.`,
-				]
-			: [
-					"For a task that changes PanCode's source, harness, prompts, or hub packs, pancode-dev guides the editing step and pancode-test the validation step. Skip both for unrelated or self-contained questions.",
-					'These two skills are discoverable from this checkout\'s hub/packs/skills/meta when no installed package owns their names. Check context(scope="skills") for current readiness; disabled, damaged, or hidden skills stay unavailable.',
-					isAutonomyLevel(autonomy)
-						? `Load each one when its step arrives, without waiting for a separate skill request, unless it is already loaded this session (by you, by the operator's /skill, or by the host): ${loadCall("pancode-dev")} once you have read the code and are about to make the first edit, ${loadCall("pancode-test")} once the change is made and you are choosing how to validate it. A loaded skill stays in context and is never loaded again. Never load both up front or for a step the task does not reach; a loaded skill is resent on every later request. Do not load every reference or the whole catalog.`
-						: "Only the operator activates skills at this autonomy level. Suggest /skill pancode-dev or /skill pancode-test when relevant, then continue permitted work without waiting or bypassing the activation gate.",
-					"The brief or spec is the assignment; a plan or skill does not authorize publication.",
-				]),
-	].join("\n");
-	return [inlineFragment("context.self-development-skills", "inline/self-development-skills", body)];
 }
