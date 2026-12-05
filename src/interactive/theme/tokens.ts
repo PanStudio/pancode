@@ -12,15 +12,7 @@ import {
 	type SemanticRole,
 	type ThemeContext,
 } from "../../core/theme-roles.js";
-import {
-	hexRgb,
-	OWNED_BACKGROUNDS,
-	rgbXterm,
-	type Sgr,
-	type SgrColor,
-	sgrFor,
-	TERMINAL_FOREGROUND_ON_UNKNOWN,
-} from "../../core/theme-sgr.js";
+import { hexRgb, OWNED_BACKGROUNDS, rgbXterm, type Sgr, type SgrColor, sgrFor } from "../../core/theme-sgr.js";
 import {
 	ANSI16,
 	NAMED_TOKEN_COLOR,
@@ -39,8 +31,7 @@ export type { ThemeBackground } from "../../core/theme-token-hex.js";
 /** Semantic roles plus the named colors a roster member may configure. */
 export type PancodeToken = SemanticRole | NamedColorToken;
 
-type TokenColor = ProjectedColor & { readonly terminalForeground?: boolean };
-const PALETTES = new Map<ThemeBackground | null, Record<PaletteColor, TokenColor>>();
+const PALETTES = new Map<ThemeBackground | null, Record<PaletteColor, ProjectedColor>>();
 let palettesVersion = terminalColorVersion();
 let overrides: Record<string, { dark: string; light: string }> | undefined;
 let epoch = 0;
@@ -58,7 +49,7 @@ export function setPaletteSkin(palette: typeof overrides): void {
 }
 /** Any SGR sequence; built from the escape code so the source carries no control character. */
 const SGR_SEQUENCE = new RegExp(`${String.fromCharCode(27)}\\[[\\d;]*m`, "gu");
-function palette(background: ThemeBackground | null): Record<PaletteColor, TokenColor> {
+function palette(background: ThemeBackground | null): Record<PaletteColor, ProjectedColor> {
 	if (palettesVersion !== terminalColorVersion()) {
 		palettesVersion = terminalColorVersion();
 		PALETTES.clear();
@@ -66,14 +57,13 @@ function palette(background: ThemeBackground | null): Record<PaletteColor, Token
 	let colors = PALETTES.get(background);
 	if (colors === undefined) {
 		const projected = Object.fromEntries(
-			(Object.keys(TERMINAL_PALETTE) as PaletteColor[]).map((name): [PaletteColor, TokenColor] => {
+			(Object.keys(TERMINAL_PALETTE) as PaletteColor[]).map((name): [PaletteColor, ProjectedColor] => {
 				const override = overrides?.[name]?.[background ?? "dark"];
 				const [hex, xterm] = override === undefined ? paletteProjection(name, background) : [override, 0];
 				const rgb = hexRgb(hex);
-				if (override !== undefined) return [name, { rgb, xterm: rgbXterm(rgb) }];
-				return [name, { rgb, xterm, terminalForeground: background === null && TERMINAL_FOREGROUND_ON_UNKNOWN.has(name) }];
+				return [name, { rgb, xterm: override === undefined ? xterm : rgbXterm(rgb) }];
 			}),
-		) as Record<PaletteColor, TokenColor>;
+		) as Record<PaletteColor, ProjectedColor>;
 		// The reported color solves only the palette of the scheme it belongs to, so
 		// a theme pinned to the other scheme keeps its declared projection.
 		const reported = background !== null && background === terminalBackground() ? terminalBackgroundColor() : null;
@@ -86,7 +76,7 @@ function palette(background: ThemeBackground | null): Record<PaletteColor, Token
 	return colors;
 }
 
-/** Inspect the active projection, including the operator's skin. */
+/** Inspect a palette swatch, including the operator's skin. Use roleRgb for the foreground actually painted. */
 export function paletteRgb(
 	color: PaletteColor,
 	background: ThemeBackground | null = terminalBackground(),
@@ -140,7 +130,7 @@ export interface PaintMods {
 	italic?: boolean;
 	underline?: boolean;
 	dim?: boolean;
-	/** Swap the ink and the ground, so a role's hue fills the cell at every depth, an unknown background included. */
+	/** Swap ink and ground. A colored mark fills the cell; terminal-default ink uses the terminal's inverse pair. */
 	inverse?: boolean;
 }
 
@@ -211,13 +201,58 @@ function sgrResetsIntensity(code: string): boolean {
 	return parameters === "" || sgrGroups(parameters).some((group) => group === "0" || group === "22");
 }
 
-function named(colors: Record<PaletteColor, TokenColor>, name: PaletteColor): SgrColor {
-	return { ...colors[name], name };
+/** Only these roles paint marks, not information-bearing words. A label can share a mark's palette family. */
+const PALETTE_MARKS: ReadonlySet<PancodeToken> = new Set<PancodeToken>([
+	"border",
+	"separator",
+	"divider",
+	"gutter",
+	"quoteRail",
+	"transcriptRule",
+	"listMarker",
+	"scrollMarker",
+	"composerRail",
+	"attentionRail",
+	"meterFill",
+	"activityLow",
+	"activityMedium",
+	"activityHigh",
+	"meterFree",
+	"meterReserve",
+	"meterSystem",
+	"meterTools",
+	"meterResults",
+	"meterAgents",
+	"meterSkills",
+	"meterMemory",
+	"meterProject",
+	"meterConversation",
+	"toolGlyph",
+	"wordmark",
+	"wordmarkCode",
+	"frame",
+	"frameStrong",
+]);
+
+function colorFor(
+	token: PancodeToken,
+	scope: ThemeContext,
+	background: ThemeBackground | null,
+	state?: RoleState,
+	overOwned = false,
+): SgrColor {
+	let name = tokenStyle(token, scope, state).color;
+	if (background !== null && (overOwned || projectsYolo(scope)) && RECEDING.has(name)) name = "neutralSubdued";
+	return {
+		...palette(background)[name],
+		name,
+		terminalForeground: background === null && !PALETTE_MARKS.has(token) && overrides?.[name] === undefined,
+	};
 }
 
 export function fgSequence(token: PancodeToken, depth: ColorDepth = colorDepth()): string {
 	const background = terminalBackground();
-	const color = named(palette(background), tokenStyle(token, DEFAULT_THEME_CONTEXT).color);
+	const color = colorFor(token, DEFAULT_THEME_CONTEXT, background);
 	const { open } = sgrFor({ fg: color }, depth, background);
 	return open.length > 0 ? `\u001b[${open}m` : "";
 }
@@ -238,32 +273,25 @@ export function createPancodeTheme(
 		return followed;
 	};
 	const context = () => options.context ?? renderContext;
-	/** The background the palette is projected for: a declared composer surface always has one. */
-	const projectedBackground = (): ThemeBackground | null => {
-		const background = currentBackground();
-		return projectsYolo(context()) ? (background ?? "dark") : background;
-	};
-	const colorFor = (token: PancodeToken, state?: RoleState, overOwned = false): SgrColor => {
-		const scope = context();
-		let name = tokenStyle(token, scope, state).color;
-		if ((overOwned || projectsYolo(scope)) && RECEDING.has(name)) name = "neutralSubdued";
-		const scheme = projectedBackground();
-		// An owned surface has a known dark projection even if the terminal never answered OSC 11.
-		return named(palette(overOwned && depth !== "16" && depth !== "none" ? (scheme ?? "dark") : scheme), name);
-	};
 	const sgr = (mods: PaintMods): Sgr => {
-		const bold = mods.bold ?? (mods.fg === undefined ? false : tokenStyle(mods.fg, context(), mods.state).bold);
+		const scope = context();
+		const background = currentBackground();
+		const bold = mods.bold ?? (mods.fg === undefined ? false : tokenStyle(mods.fg, scope, mods.state).bold);
 		const dim =
 			mods.dim === true || (depth === "none" && !bold && mods.fg !== undefined && dimsWithoutColor(mods.fg, mods.state));
-		const bg = mods.bg === undefined ? undefined : colorFor(mods.bg);
-		const overOwned = bg?.name !== undefined && OWNED_BACKGROUNDS.has(bg.name);
+		const bg = mods.bg === undefined ? undefined : colorFor(mods.bg, scope, background);
+		const bgName = bg?.name;
+		const overOwned = bgName !== undefined && OWNED_BACKGROUNDS.has(bgName);
+		// On unknown ground an explicit skin surface already uses its dark swatch. Paint its ink from the same pair.
+		const skinnedSurface = overOwned && overrides?.[bgName] !== undefined;
+		const projection = background ?? (skinnedSurface && (depth === "truecolor" || depth === "256") ? "dark" : null);
 		const pair = sgrFor(
 			{
-				...(mods.fg === undefined ? {} : { fg: colorFor(mods.fg, mods.state, overOwned) }),
+				...(mods.fg === undefined ? {} : { fg: colorFor(mods.fg, scope, projection, mods.state, overOwned) }),
 				...(bg === undefined ? {} : { bg }),
 			},
 			depth,
-			projectedBackground(),
+			projection,
 		);
 		const open = [bold ? "1" : "", dim ? "2" : "", mods.italic ? "3" : "", mods.underline ? "4" : ""].filter(Boolean);
 		const close = [bold || dim ? "22" : "", mods.italic ? "23" : "", mods.underline ? "24" : ""].filter(Boolean);
@@ -278,7 +306,8 @@ export function createPancodeTheme(
 		return open.length === 0 ? text : `\u001b[${open}m${text}${SGR_RESET}`;
 	};
 	const fgOpen = (token: PancodeToken): string => {
-		const { open } = sgrFor({ fg: colorFor(token) }, depth, projectedBackground());
+		const background = currentBackground();
+		const { open } = sgrFor({ fg: colorFor(token, context(), background) }, depth, background);
 		return open.length > 0 ? `\u001b[${open}m` : "";
 	};
 	return {
@@ -302,6 +331,8 @@ export function createPancodeTheme(
 				return `${SGR_DIM}${resumed}${SGR_RESET}`;
 			}
 			const foreground = fgOpen(role);
+			// A reset already restores the terminal's own ink. Leave nested spans intact.
+			if (foreground === "\u001b[39m") return `${foreground}${text}${SGR_RESET}`;
 			const dims = foreground.endsWith(";2m");
 			const resumed = text.replace(SGR_SEQUENCE, (code) =>
 				sgrResetsForeground(code) || (dims && sgrResetsIntensity(code)) ? `${code}${foreground}` : code,
@@ -319,8 +350,8 @@ export function isPancodeToken(value: string): value is PancodeToken {
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/u;
 
 /**
- * The 24-bit color a theme paints a role in, or null below truecolor. A painter that blends between two roles reads
- * its end points here, so a ramp starts and ends on the theme's own inks.
+ * The 24-bit color a theme paints a role in, or null for terminal-default ink or below truecolor. A painter that
+ * blends between two roles reads its end points here, so a ramp starts and ends on the theme's own inks.
  */
 export function roleRgb(
 	theme: PancodeTheme,

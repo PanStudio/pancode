@@ -13,7 +13,7 @@ export interface SgrColor {
 	readonly name?: PaletteColor;
 	readonly rgb: Rgb;
 	readonly xterm: number;
-	/** Primary text on an unknown background is the terminal's own foreground, the one color certain to read. */
+	/** Use the terminal's own ink for words on a background it has not reported. */
 	readonly terminalForeground?: boolean;
 }
 interface SgrPair {
@@ -26,18 +26,8 @@ export interface Sgr {
 	readonly close: string;
 }
 
-/**
- * With no background reported, primary text is the terminal's own default foreground. Secondary text and accents
- * stay in the mid-luminance band so the hierarchy survives.
- */
-export const TERMINAL_FOREGROUND_ON_UNKNOWN: ReadonlySet<PaletteColor> = new Set<PaletteColor>([
-	"neutralReading",
-	"neutralFocal",
-	"neutralStrong",
-	"ivoryReading",
-	"ivoryFocal",
-	"ivoryStrong",
-]);
+/** A bare palette family has no role to distinguish a label from a mark. Keep only mark-only inks in color. */
+const MARK_ONLY_INKS = new Set<PaletteColor>(["border", "divider", "meterTrack", "cyanDeep"]);
 
 /** Backgrounds PanCode paints behind text. Any other background in a pair is the selection badge's inverse pair. */
 export const OWNED_BACKGROUNDS: ReadonlySet<PaletteColor> = new Set<PaletteColor>([
@@ -77,7 +67,7 @@ function project(color: PaletteColor | SgrColor, background: ThemeBackground | n
 		name: color,
 		rgb: hexRgb(hex),
 		xterm,
-		terminalForeground: background === null && TERMINAL_FOREGROUND_ON_UNKNOWN.has(color),
+		terminalForeground: background === null && !MARK_ONLY_INKS.has(color),
 	};
 }
 
@@ -115,10 +105,10 @@ function foreground(color: SgrColor, depth: ColorDepth, scheme: ThemeBackground 
 	};
 }
 
-function backgroundSgr(color: SgrColor, depth: ColorDepth): Sgr {
-	// Contrast cannot be measured without a palette, so the selection band becomes an underline and the other owned
-	// surfaces paint nothing; the composer keeps its rail and label.
-	if (depth === "none" || depth === "16") {
+function backgroundSgr(color: SgrColor, depth: ColorDepth, scheme: ThemeBackground | null): Sgr {
+	// A fixed surface could hide nested text in the terminal's own ink. With no known ground or usable palette,
+	// leave the row transparent and distinguish the selection band by underline.
+	if (scheme === null || depth === "none" || depth === "16") {
 		return color.name === "selectionSurface" ? { open: "4", close: "24" } : { open: "", close: "" };
 	}
 	return {
@@ -140,7 +130,7 @@ export function sgrFor(pair: SgrPair, depth: ColorDepth, background: ThemeBackgr
 	}
 	const parts = [
 		...(pair.fg === undefined ? [] : [foreground(project(pair.fg, background), depth, background)]),
-		...(bg === undefined ? [] : [backgroundSgr(bg, depth)]),
+		...(bg === undefined ? [] : [backgroundSgr(bg, depth, background)]),
 	].filter((part) => part.open.length > 0);
 	return { open: parts.map((part) => part.open).join(";"), close: parts.map((part) => part.close).join(";") };
 }
