@@ -966,6 +966,12 @@ test("each provider failure names its own way out", () => {
 		providerFailureAdvice({ ...route, stage: "provider", errorClass: "http_400" }),
 		/pancode configure --id gw edits this connection/u,
 	);
+	deepStrictEqual(classifyCallFailure("The GitHub Copilot runtime exited; its sessions were lost.", { invoked: true }), {
+		invoked: true,
+		stage: "transport",
+		httpStatus: null,
+		errorClass: "stream_dropped",
+	});
 });
 
 test("a provider failure leads with a plain sentence and its evidence", () => {
