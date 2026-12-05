@@ -650,11 +650,11 @@ export class PancodeEditor extends Editor {
 		// An adaptive surface waiting on the operator's answer (the interview) may fill the screen, so its question reads whole.
 		const fill = adaptive && entry.frame.dockAwaitingInput?.() === true;
 		const bodyRows = grows ? dockGrowthRows(this.dockHost, fill) : dockBodyRows(this.dockHost);
-		// The body learns the rail's room first, so a list can draw in its own
-		// rows every key the rail below will have to drop. The rail is the keys'
-		// alone: thinking and context describe the composer, which is not open (F07).
-		const room = this.approvalLabelRoom(width);
-		entry.frame.setRailRoom?.(room);
+		// Islands have no top rail. Reserve the mode on their key rail before the body lays out any overflow hints.
+		const mode = entry.island && rail.yolo ? theme.fg("yoloLabel", "YOLO") : "";
+		const room = mode ? Math.max(visibleWidth(mode), width - OVERLAY_RULE_BARE) : this.approvalLabelRoom(width);
+		const keyRoom = mode ? Math.max(0, room - visibleWidth(mode) - 3) : room;
+		entry.frame.setRailRoom?.(keyRoom);
 		let body = entry.frame.renderDockBody(contentWidth, Math.max(1, bodyRows));
 		// The frame pads to its budget, and blank rows above the keys say nothing. A short surface keeps the rows its content
 		// has used so far, so a filter that narrows a list or a tab with less to show does not make the rails jump. That
@@ -683,7 +683,9 @@ export class PancodeEditor extends Editor {
 						`${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.style("decisionCue", "waiting for you", { bold: true })}`,
 				}
 			: null;
-		const hint = entry.frame.dockHint(room + 4);
+		const hint = keyRoom > 0 ? entry.frame.dockHint(keyRoom + 4) : "";
+		const keys = hint?.trim() ? theme.base("keyboardHint", truncateToWidth(hint, keyRoom, GLYPH.ellipsis, false)) : "";
+		const right = [keys, mode].filter(Boolean).join(theme.fg("separator", ` ${GLYPH.sep} `));
 		const lines = [
 			this.overlayRule(
 				width,
@@ -698,7 +700,7 @@ export class PancodeEditor extends Editor {
 			...body.map((row) => padAnsi(`${pad}${row}${pad}`, width)),
 			// The dock's keys get the hint role like every other rail; unpainted, they took the terminal's own
 			// foreground, which a light scheme such as Solarized sets below 4.5:1.
-			this.bottomRail(width, theme, rail, hint?.trim().length ? theme.base("keyboardHint", hint) : "", room),
+			this.bottomRail(width, theme, rail, right, room),
 		];
 		// The run's state rides on the top rule, so nothing joins the dock under its key rail. An island is its own frame
 		// and says its own wait, so it has no rule.
