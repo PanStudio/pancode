@@ -6,11 +6,20 @@ import {
 	getKeybindings,
 	stripTerminalSequences,
 	type TUI,
+	TuiMainScreen,
 	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
-import { type DockEntry, decisionRows, dockAdaptiveRows, dockBodyRows, dockGrowthRows, dockTop } from "./dock.js";
+import {
+	type DockEntry,
+	decisionRows,
+	dockAdaptiveRows,
+	dockBodyRows,
+	dockCanvasRows,
+	dockGrowthRows,
+	dockTop,
+} from "./dock.js";
 import { guardPastedEditorOperator, remapPastedBangOffsets, startsWithPastedOperator } from "./editor-bash.js";
 import type { SuggestionEngine } from "./editor-completion.js";
 import {
@@ -642,6 +651,7 @@ export class PancodeEditor extends Editor {
 		width: number,
 		theme: PancodeTheme,
 		rail: EditorRailState,
+		imageRows: number,
 	): { lines: string[]; bodyEnd: number } {
 		const gutter = PancodeEditor.DOCK_GUTTER;
 		const contentWidth = Math.max(1, width - gutter * 2);
@@ -649,7 +659,11 @@ export class PancodeEditor extends Editor {
 		const grows = adaptive || entry.frame.dockWantsGrowth?.() === true;
 		// An adaptive surface waiting on the operator's answer (the interview) may fill the screen, so its question reads whole.
 		const fill = adaptive && entry.frame.dockAwaitingInput?.() === true;
-		const bodyRows = grows ? dockGrowthRows(this.dockHost, fill) : dockBodyRows(this.dockHost);
+		const bodyRows = entry.canvas
+			? Math.max(1, dockCanvasRows(this.dockHost) - imageRows)
+			: grows
+				? dockGrowthRows(this.dockHost, fill)
+				: dockBodyRows(this.dockHost);
 		// Islands have no top rail. Reserve the mode on their key rail before the body lays out any overflow hints.
 		const mode = entry.island && rail.yolo ? theme.fg("yoloLabel", "YOLO") : "";
 		const room = mode ? Math.max(visibleWidth(mode), width - OVERLAY_RULE_BARE) : this.approvalLabelRoom(width);
@@ -660,18 +674,20 @@ export class PancodeEditor extends Editor {
 		// has used so far, so a filter that narrows a list or a tab with less to show does not make the rails jump. That
 		// height belongs to the layout it was measured in: a resize or a tier change starts it again, or the rows a wider
 		// or fuller layout needed stay on screen as blank rows above the keys (FX-10).
-		let used = body.length;
-		while (used > 1 && stripTerminalSequences(body[used - 1] ?? "").trim() === "") used -= 1;
-		const layout = `${contentWidth}|${bodyRows}|${tierRevision()}`;
-		if (entry.rowsUsedLayout !== layout) {
-			entry.rowsUsedLayout = layout;
-			entry.rowsUsed = 0;
+		if (!entry.canvas) {
+			let used = body.length;
+			while (used > 1 && stripTerminalSequences(body[used - 1] ?? "").trim() === "") used -= 1;
+			const layout = `${contentWidth}|${bodyRows}|${tierRevision()}`;
+			if (entry.rowsUsedLayout !== layout) {
+				entry.rowsUsedLayout = layout;
+				entry.rowsUsed = 0;
+			}
+			entry.rowsUsed = Math.max(entry.rowsUsed ?? 0, used);
+			// A body that stops asking to grow returns to the shared height, so the slice is also capped at what it was given.
+			const shown = adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : Math.min(entry.rowsUsed, bodyRows);
+			// An island is framed, so it takes the rows it uses and no compact floor.
+			body = body.slice(0, entry.island ? Math.min(used, shown) : shown);
 		}
-		entry.rowsUsed = Math.max(entry.rowsUsed ?? 0, used);
-		// A body that stops asking to grow returns to the shared height, so the slice is also capped at what it was given.
-		const shown = adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : Math.min(entry.rowsUsed, bodyRows);
-		// An island is framed, so it takes the rows it uses and no compact floor.
-		body = body.slice(0, entry.island ? Math.min(used, shown) : shown);
 		const pad = " ".repeat(gutter);
 		// A title that can shorten itself is told the room it may take.
 		const tone = entry.frame.dockTone() ?? "sectionHeading";
@@ -1011,7 +1027,7 @@ export class PancodeEditor extends Editor {
 		super.invalidate();
 	}
 
-	override render(width: number): string[] {
+	override render(width: number, imageRows = 0): string[] {
 		if (this.renderedSkinEpoch !== skinEpoch()) {
 			this.renderedSkinEpoch = skinEpoch();
 			this.surfacePainters.clear();
@@ -1019,7 +1035,7 @@ export class PancodeEditor extends Editor {
 		}
 		// The border and wrap need a few columns; narrower would overflow the stack.
 		if (width < 3) return [" ".repeat(Math.max(0, width))];
-		return this.renderSurface(width);
+		return this.renderSurface(width, imageRows);
 	}
 
 	/** A docked menu or card holds the composer's rows. */
@@ -1027,7 +1043,17 @@ export class PancodeEditor extends Editor {
 		return dockTop(this.dockHost) !== null;
 	}
 
-	private renderSurface(width: number): string[] {
+	/** A page borrows the viewport; an ordinary dock stays in flow. */
+	isCanvasPage(): boolean {
+		return dockTop(this.dockHost)?.canvas === true;
+	}
+
+	/** Read the physical scrollback boundary once on canvas entry, never on a composer keystroke. */
+	canvasViewport(): ReturnType<TuiMainScreen["captureRenderState"]> | undefined {
+		return this.dockHost instanceof TuiMainScreen ? this.dockHost.captureRenderState() : undefined;
+	}
+
+	private renderSurface(width: number, imageRows: number): string[] {
 		this.autocompleteRowMap = null;
 		this.autocompleteSourceStart = Number.POSITIVE_INFINITY;
 		const safeWidth = Math.max(0, width);
@@ -1074,7 +1100,7 @@ export class PancodeEditor extends Editor {
 				yolo: this.chrome.getAutonomy?.() === "yolo",
 				...(docked.approval && docked.island !== true ? { tone: "attentionRail" as const } : {}),
 			};
-			const { lines, bodyEnd } = this.renderDock(docked, safeWidth, theme, rail);
+			const { lines, bodyEnd } = this.renderDock(docked, safeWidth, theme, rail, imageRows);
 			this.autocompleteRowMap = lines.map(() => -1);
 			return this.paintComposerBody(lines, safeWidth, bodyEnd, "menuOption");
 		}

@@ -62,13 +62,15 @@ export interface DockEntry {
 	ownsStatus?: boolean;
 	/** Stable surface marker id when mounted through `showPancodeOverlayFrame`. */
 	markerId?: string;
+	/** A page uses the whole editor viewport even when its contents are short. */
+	canvas?: boolean;
 	/** A decision island draws its own frame and its own wait, so the dock adds no rule above it. */
 	island?: boolean;
 }
 
 /** Every open menu shares this body height while the terminal has room. */
 export const DOCK_BODY_ROWS_MAX = 16;
-/** Two rails and a sliver of transcript, in addition to the current footer. */
+/** Two editor rails, the transcript's trailing spacer and two rows of conversation, in addition to the live footer. */
 const DOCK_RESERVED_ROWS = 5;
 const DOCK_BODY_ROWS_MIN = 3;
 const DEFAULT_TERMINAL_ROWS = 24;
@@ -95,6 +97,7 @@ export function dockMount(
 	ownsStatus = false,
 	markerId?: string,
 	island = false,
+	canvas = false,
 ): DockEntry {
 	const entry: DockEntry = {
 		frame,
@@ -106,6 +109,7 @@ export function dockMount(
 		...(ownsStatus ? { ownsStatus } : {}),
 		...(markerId ? { markerId } : {}),
 		...(island ? { island } : {}),
+		...(canvas ? { canvas } : {}),
 	};
 	entriesFor(tui).push(entry);
 	return entry;
@@ -138,12 +142,14 @@ function terminalRows(tui: object): number {
 	return typeof rows === "number" && Number.isFinite(rows) && rows > 0 ? Math.floor(rows) : DEFAULT_TERMINAL_ROWS;
 }
 
+/** A page fills the remaining space, down to one body row on a short terminal. */
+export function dockCanvasRows(tui: object): number {
+	return Math.max(1, terminalRows(tui) - DOCK_RESERVED_ROWS - (footerHeights.get(tui) ?? 2));
+}
+
 /** Body rows the dock draws on this terminal. */
 export function dockBodyRows(tui: object): number {
-	return Math.max(
-		DOCK_BODY_ROWS_MIN,
-		Math.min(DOCK_BODY_ROWS_MAX, terminalRows(tui) - DOCK_RESERVED_ROWS - (footerHeights.get(tui) ?? 2)),
-	);
+	return Math.max(DOCK_BODY_ROWS_MIN, Math.min(DOCK_BODY_ROWS_MAX, dockCanvasRows(tui)));
 }
 
 /** Rows an adaptive surface keeps when its content is small, so one or two options never leave a tall empty dock. */
@@ -154,7 +160,7 @@ const DOCK_COMPACT_ROWS = 6;
  * leave, with no shared ceiling, so a long plan never pushes the choices out of the window (7.4).
  */
 export function decisionRows(tui: object): number {
-	return Math.max(DOCK_BODY_ROWS_MIN, terminalRows(tui) - DOCK_RESERVED_ROWS - (footerHeights.get(tui) ?? 2));
+	return Math.max(DOCK_BODY_ROWS_MIN, dockCanvasRows(tui));
 }
 
 /**

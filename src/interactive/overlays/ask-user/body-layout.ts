@@ -81,7 +81,6 @@ interface AskUserBodyLayoutState {
 	readonly confirmation: boolean;
 	readonly countdown: UnattendedCountdown | null;
 	readonly deps: { readonly tui?: TUI };
-	maxInnerRows(): number;
 	currentQuestion(): AskUserQuestion | null;
 	currentState(): QuestionState | null;
 	escapeLayers(): EscapeLayers;
@@ -114,9 +113,8 @@ function textPreview(
 	).slice(0, 2);
 }
 
-export function renderBody(ctx: AskUserBodyLayoutState, width: number, hasMenu: boolean): string[] {
+export function renderBody(ctx: AskUserBodyLayoutState, width: number, hasMenu: boolean, maxRows: number): string[] {
 	const safeWidth = Math.max(1, width);
-	const maxRows = ctx.maxInnerRows();
 	if (ctx.phase !== "asking") return renderWaiting(ctx, safeWidth, maxRows);
 	const question = ctx.currentQuestion();
 	if (!question) return emptyState(pancodeTheme(), "No questions.", safeWidth);

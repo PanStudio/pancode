@@ -22,18 +22,12 @@ import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { stampLocal } from "./format-time.js";
 import type { RowBudgetedBody } from "./overlay-frame.js";
-import {
-	buildHint,
-	cutRowWithEllipsis,
-	fitRow,
-	selectionLabel,
-	selectionMark,
-	showPancodeOverlayFrame,
-} from "./overlay-frame.js";
+import { buildHint, cutRowWithEllipsis, fitRow, selectionMark, showPancodeOverlayFrame } from "./overlay-frame.js";
 import { confirmOnceRail } from "./overlays/confirm-once.js";
 import type { PancodeToken } from "./theme/index.js";
-import { fitUnits, GLYPH, pancodeTheme, positionRow } from "./theme/index.js";
+import { fitUnits, GLYPH, onRaisedTheme, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
+import { roomyWorkPage, WORK_CARD_GAP, workPageDeck, workPageTop } from "./work-page.js";
 
 /**
  * The `/tasks` overlay: one reopenable board for current agent work, prior
@@ -131,21 +125,28 @@ function taskPresentation(task: TaskBoardTask): { glyph: string; token: PancodeT
 /** A row a tight width cuts in its title, so the state beside the title stays readable. */
 const TASK_TITLE_FLOOR = 12;
 
-function taskRow(task: TaskBoardTask, width: number, selected?: boolean): string {
-	const theme = pancodeTheme();
+function taskTitle(text: string, selected: boolean, settled = false): string {
+	if (selected) return pancodeTheme().style("selectedOption", text, { bold: true, bg: "selectionBackground" });
+	return settled ? dim(text) : muted(text);
+}
+
+/** A page wraps the whole entry; the compact list keeps its single-row reading order. */
+function entryRows(prefix: string, value: string, width: number, page: boolean): string[] {
+	const row = `${prefix}${value}`;
+	if (!page) return [fitRow(row, width)];
+	if (!row.includes("\n") && visibleWidth(row) <= width) return [row];
+	return visibleWidth(prefix) < width ? wrapTaskProse(prefix, value, width) : wrapTextWithAnsi(row, width);
+}
+
+function taskRows(task: TaskBoardTask, width: number, selected: boolean, page: boolean): string[] {
 	const presentation = taskPresentation(task);
-	const glyph = theme.fg(presentation.token, presentation.glyph);
-	const cursor = selected === undefined ? "" : `${selectionMark(selected)} `;
-	const lead = `${cursor}${glyph} ${dim(task.id.padEnd(4))} `;
+	const glyph = pancodeTheme().fg(presentation.token, presentation.glyph);
+	const lead = `${selectionMark(selected)} ${glyph} ${dim(task.id.padEnd(4))} `;
 	const clause = ` ${GLYPH.sep} ${taskStateClause(task)}`;
 	const room = Math.max(TASK_TITLE_FLOOR, width - visibleWidth(lead) - visibleWidth(clause));
-	const shown = truncateToWidth(task.title, room, GLYPH.ellipsis, false);
-	const title = selected
-		? selectionLabel(true, shown)
-		: task.status === "completed" || task.status === "cancelled"
-			? dim(shown)
-			: muted(shown);
-	return fitRow(`${lead}${title}${dim(clause)}`, width);
+	const title = page ? task.title : truncateToWidth(task.title, room, GLYPH.ellipsis, false);
+	const value = taskTitle(title, selected, task.status === "completed" || task.status === "cancelled");
+	return entryRows(lead, `${value}${dim(clause)}`, width, page);
 }
 
 function wrapTaskProse(prefix: string, prose: string, width: number): string[] {
@@ -242,18 +243,14 @@ interface TasksOverlayLayout {
 
 function formatTasksOverlayBodyLines(
 	board: TaskBoardSnapshot | null,
-	contentWidth = DEFAULT_CONTENT_WIDTH,
-	selectedTaskId?: string | null,
-	userTasks: ReadonlyArray<UserTask> = [],
+	width: number,
+	selectedTaskId: string | null,
+	userTasks: ReadonlyArray<UserTask>,
+	page: boolean,
 ): TasksOverlayLayout {
 	const theme = pancodeTheme();
-	const width = Math.max(1, Math.floor(contentWidth));
 	if (!board || board.tasks.length === 0) {
-		// The empty state is one statement with its remedy on one row, so an empty board never sits above real content.
-		return {
-			lines: [collapsedSection("Agent board", "none yet", "the agent plans multi-step work here", width)],
-			spans: [],
-		};
+		return { lines: [], spans: [] };
 	}
 	const policy = tierPolicy();
 	const counts = taskBoardCounts(board);
@@ -278,13 +275,15 @@ function formatTasksOverlayBodyLines(
 	const chipsText = chips.join(sep);
 	// Compact omits the board title and keeps counts inline; standard and detailed include the board title.
 	const headerSummary = policy.evidence ? `${theme.fg("sectionHeading", board.title)}${sep}${chipsText}` : chipsText;
-	const inlineHeading = `${pancodeTheme().style("menuDescription", "Agent board", { bold: true })}${sep}${headerSummary}`;
+	const inlineHeading = page
+		? headerSummary
+		: `${theme.style("sectionHeading", "Agent board", { bold: true })}${sep}${headerSummary}`;
 	// A tight width gives the title and counts their own rows, because a cut would hide the blocked one.
 	const lines: string[] =
 		visibleWidth(inlineHeading) <= width
 			? [fitRow(inlineHeading, width)]
 			: [
-					sectionHeading("Agent board", width),
+					...(page ? [] : [sectionHeading("Agent board", width)]),
 					...(visibleWidth(headerSummary) + SECTION_GUTTER.length <= width
 						? [fitRow(`${SECTION_GUTTER}${headerSummary}`, width)]
 						: wrapTextWithAnsi(
@@ -302,11 +301,11 @@ function formatTasksOverlayBodyLines(
 	const scope = receiptScope();
 	for (const task of tasksInReadingOrder(board.tasks)) {
 		const line = lines.length;
-		const isSelected = selectedTaskId === undefined ? undefined : selectedTaskId === task.id;
-		lines.push(taskRow(task, width, isSelected));
+		const isSelected = selectedTaskId === task.id;
+		lines.push(...taskRows(task, width, isSelected, page));
 		lines.push(
 			...overrideRows(task, userTasks, width),
-			...taskReceiptRows(task, width, scope === "all" || (scope === "selected" && isSelected !== false), policy.evidence),
+			...taskReceiptRows(task, width, scope === "all" || (scope === "selected" && isSelected), policy.evidence),
 		);
 		// The first task carries the board's title, counts and proof above it.
 		spans.push({ line, start: spans.length === 0 ? 0 : line, end: lines.length });
@@ -369,7 +368,7 @@ function selectableRows(state: CompositeTasksOverlayState): TasksOverlaySelectio
 const SECTION_GUTTER = "  ";
 
 function sectionHeading(label: string, width: number, summary?: string): string {
-	const head = pancodeTheme().style("menuDescription", label, { bold: true });
+	const head = pancodeTheme().style("sectionHeading", label, { bold: true });
 	return fitRow(summary ? `${head}${dim(` ${GLYPH.sep} ${summary}`)}` : head, width);
 }
 
@@ -395,8 +394,8 @@ function userTasksSummary(tasks: ReadonlyArray<UserTask>): string {
 }
 
 /** A section with nothing in it: its name, what is missing, then what fills it; a narrow row keeps the remedy. */
-function collapsedSection(label: string, missing: string, remedy: string, width: number): string {
-	const head = pancodeTheme().style("menuDescription", label, { bold: true });
+function collapsedSection({ label, missing, remedy }: TaskSectionInfo, width: number): string {
+	const head = pancodeTheme().style("sectionHeading", label, { bold: true });
 	const full = `${head}${dim(` ${GLYPH.sep} ${missing} ${GLYPH.sep} ${remedy}`)}`;
 	return fitRow(visibleWidth(full) <= width ? full : `${head}${dim(` ${GLYPH.sep} ${remedy}`)}`, width);
 }
@@ -445,47 +444,153 @@ export function formatCompositeTasksOverlayBodyLines(
 	return layoutCompositeTasksOverlay(state, contentWidth).lines;
 }
 
-function layoutCompositeTasksOverlay(state: CompositeTasksOverlayState, contentWidth: number): TasksOverlayLayout {
-	const width = Math.max(1, Math.floor(contentWidth));
+interface TaskSectionInfo {
+	label: string;
+	missing: string;
+	remedy: string;
+}
+
+const TASK_SECTIONS = {
+	current: {
+		label: "Agent board",
+		missing: "none yet",
+		remedy: "the agent plans multi-step work here",
+	},
+	user: { label: "Operator tasks", missing: "none in this project", remedy: "[a] adds one" },
+	history: { label: "Task history", missing: "none yet", remedy: "earlier boards settle here" },
+	artifact: {
+		label: "Artifacts",
+		missing: "none recorded",
+		remedy: "files the agent writes land here",
+	},
+} satisfies Record<TasksOverlaySelection["kind"], TaskSectionInfo>;
+
+interface TaskSection extends TasksOverlayLayout {
+	info: TaskSectionInfo;
+	summary?: string;
+}
+
+function emptyTaskDeck(sections: readonly TaskSection[], width: number): string[] {
 	const theme = pancodeTheme();
-	const rows = selectableRows(state);
-	const selectedIndex = Math.max(0, Math.min(state.selectedIndex ?? 0, Math.max(0, rows.length - 1)));
-	const selected = rows[selectedIndex];
+	const ink = onRaisedTheme(theme);
+	const room = width - (sections.length - 1) * WORK_CARD_GAP;
+	return workPageDeck(
+		theme,
+		sections.map(({ info }, index) => {
+			const cells = Math.floor((room * (index + 1)) / sections.length) - Math.floor((room * index) / sections.length);
+			return {
+				title: info.label,
+				width: cells,
+				lines: [
+					ink.style("fieldValue", info.missing, { bold: true }),
+					...wrapTextWithAnsi(ink.fg(info === TASK_SECTIONS.user ? "commandHint" : "annotation", info.remedy), cells - 4),
+				],
+			};
+		}),
+	);
+}
+
+/** The section rows and their spans have already been measured at the width this layout grants. */
+function composeTaskSections(
+	sections: readonly TaskSection[],
+	width: number,
+	layout: "boxed" | "ruled" | "compact",
+): TasksOverlayLayout {
+	const theme = pancodeTheme();
+	const filled = sections.filter((section) => section.spans.length > 0);
+	const empty = sections.filter((section) => section.spans.length === 0);
+	const boxed = layout === "boxed";
+	if (boxed && filled.length === 0) {
+		return {
+			spans: [],
+			lines: [
+				sectionRule(theme, width, "Current work"),
+				"",
+				...emptyTaskDeck(empty.slice(0, 2), width),
+				"",
+				sectionRule(theme, width, "Session record"),
+				"",
+				...emptyTaskDeck(empty.slice(2), width),
+			],
+		};
+	}
+	const stubs = tierPolicy().evidence || filled.length === 0 ? empty : [];
+	const lines: string[] = [];
+	const spans: TasksRowSpan[] = [];
+	for (const section of filled) {
+		if (spans.length) lines.push("");
+		const start = lines.length;
+		// Both the card's top border and the unboxed section rule occupy exactly one row.
+		const offset = start + (layout === "compact" ? 0 : 1);
+		if (boxed) {
+			lines.push(
+				...workPageDeck(theme, [
+					{
+						title: section.info.label,
+						width,
+						lines: section.lines,
+						...(section.summary ? { rightMeta: section.summary } : {}),
+					},
+				]),
+			);
+		} else {
+			if (layout === "ruled")
+				lines.push(sectionRule(theme, width, section.info.label, section.summary ? { meta: section.summary } : {}));
+			lines.push(...section.lines);
+		}
+		for (const [index, span] of section.spans.entries()) {
+			spans.push({ line: offset + span.line, start: index === 0 ? start : offset + span.start, end: offset + span.end });
+		}
+	}
+	if (stubs.length) {
+		if (lines.length) lines.push("");
+		if (boxed) lines.push(sectionRule(theme, width, "Other sections"), ...emptyTaskDeck(stubs, width));
+		else lines.push(...stubs.map((section) => collapsedSection(section.info, width)));
+	}
+	const last = spans.at(-1);
+	if (last) last.end = lines.length;
+	return { lines, spans };
+}
+
+function formatTaskSections(
+	state: CompositeTasksOverlayState,
+	selected: TasksOverlaySelection | undefined,
+	width: number,
+	page: boolean,
+): TaskSection[] {
+	const theme = pancodeTheme();
 	const currentSelected = selected?.kind === "current" ? selected.task.id : null;
-	// The frame title already says Tasks; a second heading under it was the one
-	// title the overlay repeated.
-	const current = formatTasksOverlayBodyLines(state.board, width, currentSelected, state.userTasks);
-	const boardEmpty = current.spans.length === 0;
-	const lines = boardEmpty ? [] : [...current.lines];
-	const spans = [...current.spans];
-	// Sections with content read first, in their usual order; the empty ones gather on single rows beneath them.
-	const empties = boardEmpty ? [...current.lines] : [];
-	let heading = 0;
-	const openSection = (label: string, summary?: string): void => {
-		if (lines.length > 0) lines.push("");
-		heading = lines.length;
-		lines.push(sectionHeading(label, width, summary));
+	const current = formatTasksOverlayBodyLines(state.board, width, currentSelected, state.userTasks, page);
+	const sections: TaskSection[] = [{ info: TASK_SECTIONS.current, ...current }];
+	const openSection = (info: TaskSectionInfo, summary?: string): TaskSection => {
+		const section: TaskSection = {
+			info,
+			...(summary ? { summary } : {}),
+			lines: summary && !page ? [sectionHeading(info.label, width, summary)] : [],
+			spans: [],
+		};
+		sections.push(section);
+		return section;
 	};
-	const pushRow = (rowLines: ReadonlyArray<string>): void => {
-		const line = lines.length;
-		const opensSection = line === heading + 1;
-		lines.push(...rowLines);
-		spans.push({ line, start: opensSection ? heading : line, end: lines.length });
+	const pushRow = (section: TaskSection, rowLines: ReadonlyArray<string>, headingRows = 0): void => {
+		const start = section.lines.length;
+		section.lines.push(...rowLines);
+		section.spans.push({ line: start + headingRows, start: section.spans.length ? start : 0, end: section.lines.length });
 	};
 
 	const policy = tierPolicy();
-	if (state.userTasks.length === 0)
-		empties.push(collapsedSection("Operator tasks", "none in this project", "[a] adds one", width));
-	else openSection("Operator tasks", userTasksSummary(state.userTasks));
+	const user = openSection(TASK_SECTIONS.user, userTasksSummary(state.userTasks));
 	const scope = receiptScope();
 	for (const task of state.userTasks) {
 		const rowSelection: TasksOverlaySelection = { kind: "user", task };
 		const presentation = USER_TASK_PRESENTATION[task.status];
 		const isSelected = isSameSelection(selected, rowSelection);
-		pushRow([
-			fitRow(
-				`${selectionMark(isSelected)} ${theme.fg(presentation.token, presentation.glyph)} ${dim(task.id.padEnd(4))} ${muted(task.title)} ${dim(`${GLYPH.sep} ${task.status}`)}`,
+		pushRow(user, [
+			...entryRows(
+				`${selectionMark(isSelected)} ${theme.fg(presentation.token, presentation.glyph)} ${dim(task.id.padEnd(4))} `,
+				`${taskTitle(task.title, isSelected)} ${dim(`${GLYPH.sep} ${task.status}`)}`,
 				width,
+				page,
 			),
 			...(task.note && (scope === "all" || (scope === "selected" && isSelected))
 				? wrapTaskProse(`       ${dim("note")} `, muted(task.note), width)
@@ -494,12 +599,8 @@ function layoutCompositeTasksOverlay(state: CompositeTasksOverlayState, contentW
 	}
 
 	const historyRows = terminalHistoryRows(state.board, state.history);
-	if (historyRows.length === 0)
-		empties.push(collapsedSection("Task history", "none yet", "earlier boards settle here", width));
-	else {
-		const boardCount = new Set(historyRows.map((row) => row.board.boardId)).size;
-		openSection("Task history", `${boardCount} settled ${boardCount === 1 ? "board" : "boards"}`);
-	}
+	const boardCount = new Set(historyRows.map((row) => row.board.boardId)).size;
+	const history = openSection(TASK_SECTIONS.history, `${boardCount} settled ${boardCount === 1 ? "board" : "boards"}`);
 	// Each earlier board's tasks sit under that board's title once, rather than repeating it on every row.
 	let lastBoard: SessionTaskHistoryBoard | null = null;
 	for (const row of historyRows) {
@@ -507,50 +608,83 @@ function layoutCompositeTasksOverlay(state: CompositeTasksOverlayState, contentW
 		const presentation = taskPresentation(row.task);
 		const isSelected = isSameSelection(selected, rowSelection);
 		const boardTitle =
-			row.board === lastBoard ? [] : [fitRow(`${SECTION_GUTTER}${theme.fg("menuDescription", row.board.title)}`, width)];
+			row.board === lastBoard ? [] : entryRows(SECTION_GUTTER, theme.fg("sectionHeading", row.board.title), width, page);
 		lastBoard = row.board;
-		pushRow([
-			...boardTitle,
-			fitRow(
-				`${selectionMark(isSelected)} ${theme.fg(presentation.token, presentation.glyph)} ${dim(row.task.id.padEnd(4))} ${muted(row.task.title)} ${dim(`${GLYPH.sep} ${taskStateClause(row.task)}`)}`,
-				width,
-			),
-			...taskReceiptRows(row.task, width, scope === "all" || (scope === "selected" && isSelected), policy.evidence),
-		]);
+		pushRow(
+			history,
+			[
+				...boardTitle,
+				...entryRows(
+					`${selectionMark(isSelected)} ${theme.fg(presentation.token, presentation.glyph)} ${dim(row.task.id.padEnd(4))} `,
+					`${taskTitle(row.task.title, isSelected)} ${dim(`${GLYPH.sep} ${taskStateClause(row.task)}`)}`,
+					width,
+					page,
+				),
+				...taskReceiptRows(row.task, width, scope === "all" || (scope === "selected" && isSelected), policy.evidence),
+			],
+			boardTitle.length,
+		);
 	}
 
-	if (state.artifacts.length === 0)
-		empties.push(collapsedSection("Artifacts", "none recorded", "files the agent writes land here", width));
-	else openSection("Artifacts", `${state.artifacts.length} recorded`);
+	const artifacts = openSection(TASK_SECTIONS.artifact, `${state.artifacts.length} recorded`);
 	const workspace = state.workspace ?? process.cwd();
 	for (const artifact of state.artifacts) {
 		const rowSelection: TasksOverlaySelection = { kind: "artifact", artifact };
 		const kind = artifact.artifactKind ? `:${artifact.artifactKind}` : "";
-		pushRow([
-			fitRow(
-				`${selectionMark(isSameSelection(selected, rowSelection))} ${theme.fg("menuDescription", GLYPH.toolHeader)} ${muted(displayArtifactPath(artifact.path, workspace))} ${dim(`${GLYPH.sep} ${artifact.tool}${kind} ${GLYPH.sep} ${stampLocal(artifact.timestamp)}`)}`,
+		const isSelected = isSameSelection(selected, rowSelection);
+		pushRow(
+			artifacts,
+			entryRows(
+				`${selectionMark(isSelected)} ${theme.fg("menuDescription", GLYPH.toolHeader)} `,
+				`${taskTitle(displayArtifactPath(artifact.path, workspace), isSelected)} ${dim(`${GLYPH.sep} ${artifact.tool}${kind} ${GLYPH.sep} ${stampLocal(artifact.timestamp)}`)}`,
 				width,
+				page,
 			),
-		]);
+		);
 	}
 
-	// Compact omits empty section stubs once any populated section is present; when everything is empty, keep them.
-	if (empties.length > 0 && (policy.evidence || lines.length === 0)) {
-		if (lines.length > 0) lines.push("");
-		lines.push(...empties);
+	return sections;
+}
+
+function layoutCompositeTasksOverlay(
+	state: CompositeTasksOverlayState,
+	contentWidth: number,
+	budget = 0,
+): TasksOverlayLayout {
+	const width = Math.max(1, Math.floor(contentWidth));
+	const page = roomyWorkPage(width, budget);
+	const rows = selectableRows(state);
+	const selected = rows[Math.max(0, Math.min(state.selectedIndex ?? 0, rows.length - 1))];
+	let layout: TasksOverlayLayout | undefined;
+	if (page && rows.length < budget) {
+		// Wrap first, including each full title, at the width between the two rails and pads.
+		const sections = formatTaskSections(state, selected, width - 4, true);
+		if (sections.reduce((count, section) => count + section.lines.length, 0) < budget) {
+			const boxed = composeTaskSections(sections, width, "boxed");
+			if (boxed.lines.length <= budget) layout = boxed;
+		}
 	}
-	const last = spans.at(-1);
-	if (last) last.end = lines.length;
-	return { lines, spans };
+	// If the cards would force a scroll, reflow at the real unboxed width, spans included.
+	layout ??= composeTaskSections(formatTaskSections(state, selected, width, page), width, page ? "ruled" : "compact");
+	if (page && workPageTop(layout.lines.length, budget)) {
+		layout.lines.unshift("");
+		for (const span of layout.spans) {
+			span.line++;
+			span.start++;
+			span.end++;
+		}
+	}
+	return layout;
 }
 
 /**
  * The first line of a `height`-row window that shows `span`, moved from
- * `offset` as little as possible. A span taller than the window shows its head.
+ * `offset` as little as possible. A tall span starts at its heading unless that would hide the cursor.
  */
 function followTasksWindow(offset: number, span: TasksRowSpan, height: number, total: number): number {
 	let next = offset;
-	if (span.end - span.start > height || span.start < next) next = span.start;
+	if (span.end - span.start > height) next = Math.max(span.start, span.line - height + 1);
+	else if (span.start < next) next = span.start;
 	else if (span.end > next + height) next = span.end - height;
 	return Math.max(0, Math.min(next, total - height));
 }
@@ -683,8 +817,6 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			].join("\0");
 		const memoKey = this.addInput === null ? cacheKey(this.offset, this.followSelection ? 1 : 0) : null;
 		if (memoKey !== null && this.renderMemo?.key === memoKey) return this.renderMemo.lines;
-		const layout = layoutCompositeTasksOverlay(state, safeWidth);
-		this.layout = layout;
 		const pinned: string[] = [];
 		if (this.addInput) {
 			const heading = this.insertAfter ? `New step after ${this.insertAfter.task.id}` : "New operator task";
@@ -692,10 +824,12 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			pinned.push(...this.addInput.render(safeWidth).map((line) => fitRow(line, safeWidth)));
 		}
 		if (this.status) pinned.push("", ...wrapTextWithAnsi(pancodeTheme().fg("warning", this.status), safeWidth));
+		const layout = layoutCompositeTasksOverlay(state, safeWidth, this.bodyRows - pinned.length);
+		const follow = this.followSelection || this.layout === null;
+		this.layout = layout;
 		const total = layout.lines.length;
 		const room = this.bodyRows - pinned.length - 1;
 		const span = layout.spans[Math.min(this.selectedIndex, layout.spans.length - 1)];
-		const follow = this.followSelection;
 		this.followSelection = false;
 		// With no known budget, or no room left for a window, the board renders
 		// whole and the frame's cut still marks what is missing.
@@ -1012,7 +1146,7 @@ export function openTasksOverlay(
 		markerId: "tasks",
 		title: () => "Tasks",
 		footerHint: () => body.footerHint(),
-		adaptiveHeight: true,
+		canvas: true,
 	});
 	// The board mutates mid-turn as the agent works; a coarse ticker keeps the
 	// open overlay live without wiring a dedicated event channel.

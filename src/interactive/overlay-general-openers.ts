@@ -269,6 +269,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.dispatchBoard.resetSelection();
 		deps.transitions.handle = showOverlayFrameFactory(deps.tui, deps.dispatchBoard, {
 			markerId: "dispatch-board",
+			canvas: true,
 			title: "Fleet Runs",
 			footerHint: dispatchBoardHint,
 			anchor: "center",

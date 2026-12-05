@@ -17,8 +17,8 @@ import type { AskUserAnswer, AskUserQuestion, AskUserResult } from "../../tools/
 import { cancelledAskUserResult, unavailableAskUserResult } from "../../tools/ask-user.js";
 import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "../card.js";
-import { ISLAND_FRAME, ISLAND_MAX_WIDTH, type IslandClock, islandFrame, islandVerdict } from "../decision-island.js";
-import { dockGrowthRows } from "../dock.js";
+import { type IslandClock, islandVerdict, timerFill } from "../decision-island.js";
+import { dockCanvasRows } from "../dock.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
 import { scrollTranscriptPage } from "../layout.js";
 import { DEFAULT_SELECT_THEME, showPancodeOverlayFrame } from "../overlay-frame.js";
@@ -45,11 +45,8 @@ import {
 	selectedOptionLabels,
 } from "./ask-user-model.js";
 
-/** An interview owns the viewport for every round, including one-question rounds. */
-const ASK_USER_FRAME_AND_MARGIN_ROWS = 4;
-const MIN_INNER_ROWS = 6;
-/** The island's two edges, out of the rows the dock gives the body; the verdict counts its own rows. */
-const ISLAND_EDGE_ROWS = 2;
+/** Before the frame hands the interview its body-row budget. */
+const DEFAULT_BODY_ROWS = 40;
 const MAX_LABEL_COLUMN = 30;
 const MIN_LABEL_COLUMN = 12;
 
@@ -98,8 +95,7 @@ export interface AskUserOverlaySession extends OverlayHandle {
 
 type InterviewPhase = "waiting" | "asking" | "closed";
 
-export interface AskUserOverlayViewDeps extends OpenAskUserOverlayDeps {
-	getTerminalRows: () => number;
+interface AskUserOverlayViewDeps extends OpenAskUserOverlayDeps {
 	requestRender: () => void;
 	/** The engine, for the multi-line answer editor. Absent, the field is a one-line input. */
 	tui?: TUI;
@@ -139,9 +135,9 @@ class AskUserOverlayView implements Component {
 	confirmation = false;
 	/** The round's unattended countdown, while one runs or until the operator holds it. */
 	countdown: UnattendedCountdown | null = null;
-	/** The whole window the round was given, which the island's edge drains against. */
+	/** The whole window the round was given, which the meter above its key rail drains against. */
 	private windowMs: number | null = null;
-	private verdictRows = 1;
+	private bodyRows = DEFAULT_BODY_ROWS;
 	private memo: { key: string; lines: string[] } | null = null;
 
 	constructor(readonly deps: AskUserOverlayViewDeps) {}
@@ -198,7 +194,10 @@ class AskUserOverlayView implements Component {
 		});
 	}
 
-	/** What the timer does if it runs out, in the words the option list uses. */
+	setBodyRows(rows: number): void {
+		this.bodyRows = Number.isFinite(rows) && rows >= 1 ? Math.floor(rows) : DEFAULT_BODY_ROWS;
+	}
+
 	setRailRoom(cells: number): void {
 		this.railRoom = Math.max(0, Math.floor(cells));
 	}
@@ -353,46 +352,48 @@ class AskUserOverlayView implements Component {
 	 * rows it needs.
 	 */
 	render(width: number): string[] {
-		const maxRows = this.maxInnerRows();
 		const countdownKey =
 			this.countdown === null
 				? ""
 				: this.countdown.state() === "held"
 					? "held"
 					: String(Math.ceil((this.countdown.remainingMs() ?? 0) / 1000));
-		const key = `${width}|${maxRows}|${this.railRoom}|${this.phase}|${countdownKey}|${skinEpoch()}|${tierRevision()}`;
+		const key = `${width}|${this.bodyRows}|${this.railRoom}|${this.phase}|${countdownKey}|${skinEpoch()}|${tierRevision()}`;
 		if (this.memo?.key === key) return this.memo.lines;
 		const theme = pancodeTheme();
-		const island = Math.min(width, ISLAND_MAX_WIDTH);
-		const inner = Math.max(1, island - ISLAND_FRAME);
-		const verdict = this.verdict(theme, inner);
-		this.verdictRows = verdict.length;
-		// While the round's timer runs, its edge names the key that opens what running out does.
+		const inner = Math.max(1, width);
 		const clock = this.clock();
-		const explain = clock === null ? null : { key: "?", verb: "details" };
-		const lines = islandFrame(
-			theme,
-			[...verdict, ...this.renderFresh(inner, this.maxInnerRows())],
-			island,
-			clock,
-			explain,
-		);
+		const available = this.bodyRows - (clock === null ? 0 : 1);
+		// A wide round puts its question names in the side list instead of the verdict. Budget for the heading first.
+		let wide = this.wide(inner, available - 1);
+		let verdict = this.verdict(theme, inner, wide);
+		if (wide && !this.wide(inner, available - verdict.length)) {
+			wide = false;
+			verdict = this.verdict(theme, inner, false);
+		}
+		const room = available - verdict.length;
+		const lines = room > 0 ? [...verdict, ...this.renderFresh(inner, room, wide)] : verdict.slice(0, available);
+		// The clock stays just above the key rail; navigating a short question must not move it.
+		if (clock !== null) {
+			while (lines.length < available) lines.push("");
+			lines.push(timerFill(theme, clock, { key: "?", verb: "details" }, inner));
+		}
 		this.memo = { key, lines };
 		return lines;
 	}
 
 	/** Who asks and how far the answer reaches; a waiting interview says so in its own title row instead. */
-	private verdict(theme: PancodeTheme, width: number): string[] {
+	private verdict(theme: PancodeTheme, width: number, hasMenu: boolean): string[] {
 		if (this.phase !== "asking") return [];
 		const who = theme.style("heading", this.interviewTitle() ?? "Panos asks you", { bold: true });
-		const said = [who, ...verdictFacts(this, this.wide(width, this.maxInnerRows()))].join(dotSep(theme));
+		const said = [who, ...verdictFacts(this, hasMenu)].join(dotSep(theme));
 		// A question's answer is local unless its tier says it reaches out; only then does it carry a risk tag.
 		const tier = this.presentation.tier;
 		const risk = tier === DEFAULT_ASK_USER_PRESENTATION.tier ? null : tier === "outward" ? "error" : "warning";
 		return islandVerdict(theme, said, risk, width);
 	}
 
-	/** The round's clock for the island's edge: held for good once the operator is present (#421). */
+	/** The clock above the key rail is held for good once the operator is present (#421). */
 	private clock(): IslandClock | null {
 		if (this.countdown === null || this.phase !== "asking") return null;
 		const outcome = timeoutWord(this);
@@ -405,12 +406,11 @@ class AskUserOverlayView implements Component {
 		return width >= 120 && maxRows >= 24 && this.phase === "asking" && this.questions.length > 1;
 	}
 
-	private renderFresh(width: number, maxRows: number): string[] {
-		const wide = this.wide(width, maxRows);
+	private renderFresh(width: number, maxRows: number, wide: boolean): string[] {
 		const menuWidth = 28;
 		// The question reads as a callout: on a wide terminal it stops at the card width, not the dock's.
 		const bodyWidth = Math.min(CARD_CALLOUT_MAX_WIDTH, Math.max(1, width - (wide ? menuWidth + 5 : 0)));
-		const body = renderBody(this, bodyWidth, wide);
+		const body = renderBody(this, bodyWidth, wide, maxRows);
 		if (!wide) return body;
 		const theme = pancodeTheme();
 		// The side list follows the one selection rule: the cursor on the active
@@ -549,20 +549,6 @@ class AskUserOverlayView implements Component {
 		if (this.phase !== "closed") this.phase = "waiting";
 		this.deps.requestRender();
 		resolve?.(result);
-	}
-
-	/**
-	 * Rows the body may draw. The frame budgets the same number from the live
-	 * terminal, so the body never hands the frame more than it can draw and the
-	 * frame's "… N more rows" cut never fires on a decision.
-	 */
-	maxInnerRows(): number {
-		const rows = this.deps.getTerminalRows();
-		if (!Number.isFinite(rows) || rows <= 0) return 40;
-		return Math.max(
-			MIN_INNER_ROWS,
-			Math.floor(rows) - ASK_USER_FRAME_AND_MARGIN_ROWS - ISLAND_EDGE_ROWS - this.verdictRows,
-		);
 	}
 
 	currentQuestion(): AskUserQuestion | null {
@@ -965,10 +951,10 @@ export function createAskUserViewForTesting(deps: {
 	const view = new AskUserOverlayView({
 		onCancel: deps.onCancel ?? (() => {}),
 		...(deps.screenKeys ? { screenKeys: deps.screenKeys } : {}),
-		getTerminalRows: () => deps.rows,
 		requestRender: () => {},
 		...(deps.tui ? { tui: deps.tui } : {}),
 	});
+	view.setBodyRows(dockCanvasRows({ terminal: { rows: deps.rows } }));
 	return {
 		ask: (questions, presentation, round) => view.begin(questions, presentation, round),
 		render: (width) => view.render(width),
@@ -989,9 +975,6 @@ export function openAskUserOverlay(tui: TUI, deps: OpenAskUserOverlayDeps): AskU
 
 	const view = new AskUserOverlayView({
 		...deps,
-		// The dock's growth ceiling, spelled as the terminal height the body subtracts its frame rows from.
-		// A pending decision fills the screen, the way the composer grants it (`awaitingInput` below).
-		getTerminalRows: () => dockGrowthRows(tui, view.isDecisionPending()) + ASK_USER_FRAME_AND_MARGIN_ROWS,
 		requestRender: () => tui.requestRender(),
 		tui,
 		defaultInputGuardMs: PERMISSION_SETTLE_MS,
@@ -1004,9 +987,7 @@ export function openAskUserOverlay(tui: TUI, deps: OpenAskUserOverlayDeps): AskU
 		// Not derived from the title: this modal swaps between a waiting title
 		// and a classified decision title without ever changing hands.
 		markerId: "ask-user",
-		// Option-heavy interviews grow toward half the terminal; a short question stays compact.
-		adaptiveHeight: true,
-		island: true,
+		canvas: true,
 		// The interview names waiting, sent and between-rounds in its own body.
 		ownsStatus: true,
 		// Chrome per spec 2.5: the rule names the surface, and the body's own rows say who asks and what kind of

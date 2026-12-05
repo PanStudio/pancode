@@ -27,7 +27,7 @@ import { contextPercentRole, renderContextMeterBar } from "../context-meter.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import type { BoxIslandOptions } from "../theme/index.js";
 import { boxIsland, GLYPH, onRaisedTheme, type PancodeTheme, pancodeTheme } from "../theme/index.js";
-import { skinEpoch } from "../theme/tokens.js";
+import { type PancodeToken, skinEpoch } from "../theme/tokens.js";
 import {
 	type ContextOccupancyFacts,
 	contextBreakdownForBar,
@@ -51,9 +51,16 @@ const DECK_W1_CELLS = 44;
 const DECK_TWO_COL_MIN = 60;
 const DECK_THREE_COL_MIN = 80;
 const DECK_WIDE_MIN = 112;
+const TITLE_META_CHROME = 8; // boxIsland's corners, leads and spaces around the title and meta
+const CONTEXT_META_RESERVE = 9; // `100% full`
 const LOOP_METER_CELLS = 6;
+const CONTEXT_METER_TARGET = 6;
+const CONTEXT_METER_MAX = 16;
 
 const clean = (value: string): string => sanitizeCallTargetText(redactSecretString(value));
+
+/** A card title stays neutral (`sectionHeading`) while the agent is idle; a live turn lends it the card's role accent. */
+const cardTitleToken = (busy: boolean, live: PancodeToken): PancodeToken => (busy ? live : "sectionHeading");
 
 const COMPACT_COUNT = /^(\d+(?:\.\d+)?)([kmgb]?)$/iu;
 const COUNT_SCALE: Readonly<Record<string, number>> = { "": 1, k: 1e3, m: 1e6, g: 1e9, b: 1e9 };
@@ -162,7 +169,8 @@ function routeMeta(theme: PancodeTheme, state: FooterDashboardRenderState, narro
 	if (autonomy === "yolo") {
 		const confinement = state.session.yoloConfinement === "unconfined" ? "unconfined" : "contained";
 		const osSandbox = state.session.autonomyWindow?.osSandbox !== false;
-		const readout = autonomyModeReadout({ confinement, osSandbox, narrow, dot: GLYPH.sep });
+		// A missing OS sandbox reads `no sandbox` at every width; the verbose form fits only a wide Route card.
+		const readout = autonomyModeReadout({ confinement, osSandbox, narrow: narrow || !osSandbox, dot: GLYPH.sep });
 		const label = narrow && confinement === "contained" && osSandbox ? "YOLO" : readout.text;
 		return theme.style(readout.tone === "warning" ? "warning" : "yoloLabel", label, { bold: true });
 	}
@@ -179,17 +187,26 @@ function routeBox(
 ): BoxIslandOptions {
 	const yolo = state.session.autonomy === "yolo";
 	const mode = contextMeta === undefined || yolo ? routeMeta(theme, state, width < 30 || contextMeta !== undefined) : "";
-	const room = width - visibleWidth(title) - 8;
+	const room = width - visibleWidth(title) - TITLE_META_CHROME;
 	let rightMeta = [mode, contextMeta].filter(Boolean).join(theme.fg("separator", ` ${GLYPH.sep} `));
 	if (mode && visibleWidth(rightMeta) > room) {
 		rightMeta = routeMeta(theme, state, true);
 		if (yolo && visibleWidth(rightMeta) > room) {
-			// The deck owns model identity while open; the disclosure gets a row without displacing it.
-			lines.push(rightMeta);
+			// Keep the model on row one. Use a spare body row for the disclosure before growing the whole deck.
+			const spare = lines.indexOf("", 1);
+			if (spare < 0) lines.push(rightMeta);
+			else lines[spare] = rightMeta;
 			rightMeta = contextMeta ?? "";
 		}
 	}
-	return { title, width, lines, rightMeta, rightMetaRaw: true };
+	return {
+		title,
+		titleToken: cardTitleToken(isMainBusy(state.status), "activeModelIdentity"),
+		width,
+		lines,
+		rightMeta,
+		rightMetaRaw: true,
+	};
 }
 
 function routeThinkingLine(
@@ -270,13 +287,17 @@ function renderRouteIsland(
 			? contentWidth - connectionSuffixWidth
 			: contentWidth,
 	);
-	const row1Parts = [
-		theme.style("activeModelIdentity", fittedModel, { bold: true }),
-		...(connection && state.session.modelId ? [theme.fg("footerIdentity", connection)] : []),
-	];
-	const row1 = joinParts(theme, row1Parts, contentWidth);
-	const row2 = routeThinkingLine(theme, state, detailed, contentWidth);
-
+	const model = theme.style("activeModelIdentity", fittedModel, { bold: true });
+	const connectionFact = connection && state.session.modelId ? theme.fg("footerIdentity", connection) : "";
+	const row1 = joinParts(theme, [model, connectionFact], contentWidth);
+	const thinking = routeThinkingLine(theme, state, detailed, contentWidth);
+	// At 80 cols a full model name can leave no room for its connection. Use the existing support row
+	// if both facts fit; never buy the connection by shortening a thinking or safety readout.
+	const spillConnection = connectionFact && visibleWidth(fittedModel) + connectionSuffixWidth > contentWidth;
+	const row2 =
+		spillConnection && visibleWidth(connectionFact) <= contentWidth
+			? joinParts(theme, [thinking, connectionFact], contentWidth)
+			: thinking;
 	const lines = [row1, row2];
 	if (detailed) {
 		const autonomy = state.session.autonomy ?? "default";
@@ -433,6 +454,7 @@ function renderWorkIsland(
 		busy && state.status.phase !== "cancelling" ? theme.style("warning", "Esc cancels", { bold: true }) : "";
 	return {
 		title: "Work",
+		titleToken: cardTitleToken(busy, "activity"),
 		borderToken: busy ? "transcriptRule" : "border",
 		rightMeta,
 		rightMetaRaw: true,
@@ -463,25 +485,31 @@ function contextBarRow(theme: PancodeTheme, facts: ContextOccupancyFacts, room: 
 	const qualifier = contextReadingQualifier(facts);
 	const qualPrefix =
 		qualifier === "" ? "" : `${theme.fg("annotation", qualifier)}${qualifier === GLYPH.estimate ? "" : " "}`;
-	const pair = win
-		? `${qualPrefix}${theme.fg("counter", formatCount(used))} ${theme.fg("separator", "/")} ${theme.fg("metadata", formatCount(win))}`
-		: `${qualPrefix}${theme.fg("counter", `${formatCount(used)} used`)}`;
-	const barCells = room >= 30 ? 10 : 6;
+	// Right-align the reading with the card's header meta. Size the meter to what's left, not the other way around:
+	// a long qualifier or window must not turn a measured limit into an ellipsis at 80 columns.
+	const usedPart = `${qualPrefix}${theme.fg("metricValue", formatCount(used))}`;
+	let reading = `${usedPart} ${theme.fg("metricUnit", "used")}`;
+	if (win) {
+		const limit = theme.fg("metricUnit", formatCount(win));
+		const slash = theme.fg("separator", "/");
+		reading = `${usedPart} ${slash} ${limit}`;
+		if (room - visibleWidth(reading) - 1 < CONTEXT_METER_TARGET) reading = `${usedPart}${slash}${limit}`;
+	}
+	const trackRoom = room - visibleWidth(reading);
+	const barCells = Math.min(CONTEXT_METER_MAX, trackRoom - 1);
+	if (barCells <= 0) return truncateToWidth(reading, room, GLYPH.ellipsis, false);
 	const bar =
 		!facts.budget && facts.ledger
 			? renderContextMeterBar(facts.ledger, barCells, theme)
 			: buildSegmentedContextBar(theme, barCells, facts.contextWindow ?? 0, contextBreakdownForBar(facts), false);
-	const combined = `${bar} ${pair}`;
-	if (visibleWidth(combined) <= room) return combined;
-	const tightPair = win ? `${qualPrefix}${theme.fg("counter", `${formatCount(used)}/${formatCount(win)}`)}` : pair;
-	return truncateToWidth(`${bar} ${tightPair}`, room, GLYPH.ellipsis, false);
+	return `${bar}${" ".repeat(trackRoom - barCells)}${reading}`;
 }
 
 function renderContextIsland(
 	baseTheme: PancodeTheme,
 	state: FooterDashboardRenderState,
 	islandWidth: number,
-	totalWidth: number,
+	title: string,
 	detailed: boolean,
 ): BoxIslandOptions {
 	const theme = onRaisedTheme(baseTheme);
@@ -550,9 +578,9 @@ function renderContextIsland(
 		lines.push(joinParts(theme, row2Parts, contentWidth));
 	}
 
-	const title = detailed && totalWidth >= DECK_WIDE_MIN ? "Context & Spend" : "Context";
 	return {
 		title,
+		titleToken: cardTitleToken(isMainBusy(state.status), "metricValue"),
 		rightMeta: contextHeaderMeta(theme, facts),
 		rightMetaRaw: true,
 		lines,
@@ -613,11 +641,9 @@ function renderStackedCompactDeck(baseTheme: PancodeTheme, state: FooterDashboar
 	const row1 = renderRouteModelRow(theme, state, contentWidth);
 	const row2 = renderPhaseSegment(theme, state, width, contentWidth);
 	const facts = contextOccupancyFrom(state);
-	const row3 = joinParts(
-		theme,
-		[contextBarRow(theme, facts, contentWidth), contextHeaderMeta(theme, facts)],
-		contentWidth,
-	);
+	const percent = contextHeaderMeta(theme, facts);
+	const meterRoom = percent ? Math.max(1, contentWidth - visibleWidth(percent) - 3) : contentWidth;
+	const row3 = joinParts(theme, [contextBarRow(theme, facts, meterRoom), percent], contentWidth);
 	return boxIsland(baseTheme, {
 		title: "Details",
 		rightMeta: routeMeta(theme, state, true),
@@ -695,24 +721,19 @@ export function renderDeckDrawer(
 
 	const theme = options.themeOverride ?? pancodeTheme();
 	let islandRows: string[];
-	if (w >= DECK_WIDE_MIN) {
-		const w1 = 35;
-		const w2 = 49;
-		const w3 = w - w1 - w2 - 2;
-		islandRows = joinIslandsHorizontal(theme, [
-			renderRouteIsland(theme, state, w1, w, detailed),
-			renderWorkIsland(theme, state, w2, w, detailed),
-			renderContextIsland(theme, state, w3, w, detailed),
-		]);
-	} else if (w >= DECK_THREE_COL_MIN) {
+	if (w >= DECK_THREE_COL_MIN) {
+		// Grow Route and Work along with Context rather than leaving long model and task names in fixed columns.
 		const inner = w - 2;
-		const w1 = Math.max(24, Math.round((inner * 27) / 94));
-		const w3 = Math.max(23, Math.round((inner * 27) / 94));
+		const w1 = Math.max(24, Math.round(inner * 0.32));
+		const contextTitle = detailed && w >= DECK_WIDE_MIN ? "Context & Spend" : "Context";
+		// Reserve the pressure word even when usage is low, so crossing a threshold never shifts the columns.
+		const contextFloor = visibleWidth(contextTitle) + TITLE_META_CHROME + CONTEXT_META_RESERVE;
+		const w3 = Math.max(contextFloor, Math.round(inner * 0.28));
 		const w2 = inner - w1 - w3;
 		islandRows = joinIslandsHorizontal(theme, [
 			renderRouteIsland(theme, state, w1, w, detailed),
 			renderWorkIsland(theme, state, w2, w, detailed),
-			renderContextIsland(theme, state, w3, w, detailed),
+			renderContextIsland(theme, state, w3, contextTitle, detailed),
 		]);
 	} else if (w >= DECK_TWO_COL_MIN) {
 		const w1 = Math.floor((w - 1) / 2);
