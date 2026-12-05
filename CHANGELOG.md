@@ -103,7 +103,8 @@
 
 - Inside a herdr pane, PanCode reports its state (working, blocked or idle) and its session to that herdr with the command that resumes it, and releases the pane on a clean quit.
 - The ACP registry `agent.json` pins the npm package to the released version, and the release build refuses a mismatch.
-- An install with `--bundle` (`-Bundle` on Windows) makes no network call. It keeps a pane host already installed, and otherwise says panes were not set up and to run `pancode panes install` when online.
+- An install with `--bundle` (`-Bundle` on Windows) fetches nothing: neither the terminal pane host nor SDK components. It keeps a pane host already installed or reads a local `PANCODE_PROGRAMS_MIRROR` directory, and otherwise says panes were not set up and to run `pancode panes install` when online.
+- After a bundle install, PanCode names each missing SDK component, the connections that need it, and the command to run when online. `--include-claude-sdk` (`-IncludeClaudeSdk`) is refused with a bundle before anything changes.
 - Release archives carry a `pancode` launcher at their root (`pancode.cmd` on Windows), so an unpacked archive runs without the installer.
 - An ACP `turn_failed` for a turn that failed before the model call carries the failure's `stage` and `errorClass` in its error data.
 
