@@ -4,6 +4,7 @@ import { readSettings } from "../core/config.js";
 import type { FleetHostSettings } from "../core/defaults.js";
 import {
 	addFleetHost,
+	FILES_LEFT_ON_HOST,
 	inspectFleetHosts,
 	readActiveLeaseHosts,
 	removeFleetHost,
@@ -169,8 +170,14 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 		if (sub === "remove") {
 			const parsed = parse(args.slice(1), [], []);
 			if (parsed.positional.length !== 1) throw new Error("remove requires one host id");
-			removeFleetHost(parsed.positional[0] as string);
-			process.stdout.write(`Removed host ${parsed.positional[0]}. Remote files were left in place.\n`);
+			const id = parsed.positional[0] as string;
+			const running = readActiveLeaseHosts()[id] ?? 0;
+			removeFleetHost(id);
+			process.stdout.write(`Removed host ${id}. ${FILES_LEFT_ON_HOST}\n`);
+			if (running > 0)
+				process.stdout.write(
+					`  ${running} worker${running === 1 ? " is" : "s are"} still running there; each finishes and returns its result, and no new work goes there.\n`,
+				);
 			return 0;
 		}
 		if (sub === "add") {
