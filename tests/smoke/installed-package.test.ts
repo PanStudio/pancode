@@ -802,7 +802,7 @@ describe("smoke/installed package", { concurrency: false }, () => {
 
 			const packageRoot = join(prefix, "node_modules", "@panstudio", "pancode");
 			const bin = join(packageRoot, "dist", "cli", "index.js");
-			const sdkChunks = emittedFilesContaining(packageRoot, "async function ensureClaudeAgentSdk(");
+			const sdkChunks = emittedFilesContaining(packageRoot, /(?<![\w$])function ensureClaudeAgentSdk\(/);
 			strictEqual(sdkChunks.size, 1);
 			const sdkChunk = [...sdkChunks][0];
 			ok(sdkChunk);
