@@ -43,6 +43,11 @@ function evidence(item: FleetHostInspection): string {
 
 const SET_UP_LABEL = "Set up this host: install, create or update the checkout, record";
 
+/** Setup's CLI lines without the CLI's indentation; one write may carry several lines. */
+function setupLines(written: ReadonlyArray<string>): string[] {
+	return written.flatMap((chunk) => chunk.split("\n")).map((line) => line.trim());
+}
+
 interface Step {
 	show: () => void;
 }
@@ -157,13 +162,12 @@ export function fleetHostSettingsSubmenu(
 					else done();
 				},
 			);
-		/** What setup did and the host's recorded evidence after it. */
+		/** The host's recorded evidence after setup, then what setup did. */
 		const setupNote = async (lines: ReadonlyArray<string>, hostId: string): Promise<string> => {
 			const service = await import("../../domains/dispatch/fleet-hosts.js");
 			const item = service.inspectFleetHosts().find((entry) => entry.host.id === hostId);
-			return [...lines.map((line) => line.trim()), "", item ? evidence(item) : "Host was removed during setup."].join(
-				"\n",
-			);
+			// Readiness leads: a short terminal keeps the note's head.
+			return [item ? evidence(item) : "Host was removed during setup.", "", ...setupLines(lines)].join("\n");
 		};
 		// The CLI's setup, so a host added here reaches ready the same way: preview what would change on the host, confirm,
 		// then install, create or fast-forward the checkout, and record.
@@ -184,7 +188,8 @@ export function fleetHostSettingsSubmenu(
 							{ value: "cancel", label: "Cancel" },
 							{ value: "setup", label: "Make these changes on the host and record readiness" },
 						],
-						preview.map((line) => line.trim()).join("\n"),
+						// A short terminal keeps the note's head, so the changes lead and the probe details follow.
+						[...(checked.steps ?? []), "", ...setupLines(preview)].join("\n"),
 						(value) => {
 							if (value !== "setup") {
 								back();

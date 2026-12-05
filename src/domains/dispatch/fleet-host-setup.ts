@@ -33,6 +33,8 @@ interface FleetHostSetupResult {
 	record: FleetPreflightRecord;
 	/** False when setup stopped before recording; it has already written why. */
 	recorded: boolean;
+	/** On a preview, one line per change setup would make on the host, for a confirm card too short for the details. */
+	steps?: string[];
 }
 
 /** Entries setup may replace: the remote PATH default and installs that setup itself made. */
@@ -123,7 +125,17 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 				...(plannedSync !== null ? ["fast-forward the checkout"] : []),
 			];
 			write(`  Run 'pancode fleet hosts setup ${id} --yes' to ${steps.join(" and ")}, then record.`);
-			return { outcome: "previewed", record: probe, recorded: false };
+			const headline = (text: string): string => text.split("\n")[0] ?? text;
+			return {
+				outcome: "previewed",
+				record: probe,
+				recorded: false,
+				steps: [
+					...(install !== null ? [headline(describeFleetHostInstall(install))] : []),
+					...(plannedCheckout !== null ? [headline(describeFleetHostCheckout(plannedCheckout))] : []),
+					...(plannedSync !== null ? [headline(describeFleetHostSync(plannedSync))] : []),
+				],
+			};
 		}
 		if (install !== null) {
 			await executeFleetHostInstall(install);
