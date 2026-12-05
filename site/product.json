@@ -12,7 +12,7 @@
 	},
 	"hub": {
 		"title": "PanHub: skills, plugins and extensions for PanCode",
-		"description": "Browse the PanHub packs bundled with this PanCode release. Check each pack's trust tier, license and source before you install."
+		"description": "Browse packs in the PanHub index bundled with PanCode. Check each pack's trust tier, license and source before you install."
 	},
 	"pages": {
 		"/compare.html": {
@@ -37,7 +37,7 @@
 		},
 		"/hub.html": {
 			"title": "PanHub: skills, plugins and extensions for PanCode",
-			"description": "Browse the PanHub packs bundled with this PanCode release. Check each pack's trust tier, license and source before you install.",
+			"description": "Browse packs in the PanHub index bundled with PanCode. Check each pack's trust tier, license and source before you install.",
 			"preview": "tui-hub-installed"
 		},
 		"/privacy.html": {
