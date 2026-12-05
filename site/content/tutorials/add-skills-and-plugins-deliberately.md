@@ -1,8 +1,6 @@
 Choose one procedure you want to add, such as test-driven development. Preview its PanHub pack, inspect what it contains and decide whether it belongs in this project or in your user setup.
 
-::: note Version scope
-PanHub recipes and extensions have different roles, and installing either is not a grant of authority.
-:::
+## How a PanHub pack reaches your project
 
 ::: diagram hub-flow
 :::

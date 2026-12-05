@@ -1,5 +1,7 @@
 Before a long session fills, open `/context`. Decide which objective, files, decisions and outstanding checks the next turn needs. Read the handoff before you rely on it.
 
+## Four ways to manage session context
+
 ::: diagram context-controls
 :::
 
