@@ -193,8 +193,12 @@ export async function runPancodeCommand(
 		startupSettings = readStartupSettings();
 		const routed = applyRouteOverlay(startupSettings, options.route);
 		let verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
-		// The first boot after an upgrade installs a component the new version needs instead of stopping on it.
-		if (verdict.kind === "missing-component" && install.pendingUpgrade() !== null) {
+		// The first boot after an upgrade installs a component the new version needs instead of stopping on it,
+		// once per upgrade, unless updates are opted out or the install came from a bundle file.
+		if (
+			verdict.kind === "missing-component" &&
+			install.claimComponentRestore(install.inspectInstallation().installer?.pinSource === "bundle-file")
+		) {
 			const { restoreConfiguredRuntimeComponents } = await import("../domains/install/runtime-components.js");
 			const say = (text: string): void => void process.stderr.write(`PanCode: ${text}\n`);
 			await restoreConfiguredRuntimeComponents(

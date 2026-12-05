@@ -5,7 +5,7 @@
  * blank lines and flow style stay byte for byte what the operator wrote.
  */
 
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
 import { isMap, isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
@@ -529,6 +529,7 @@ function removeUnknownKeysFromText(
 	onlyPaths?: ReadonlySet<string>,
 	renameSuggested = false,
 	validate: (doc: unknown) => ReturnType<typeof validateSettings> = validateSettings,
+	strictBackup?: string,
 ): UnknownSettingsKeyRepairResult & { written?: string; settingsUnchanged?: boolean } {
 	let parsedBefore: unknown;
 	try {
@@ -570,6 +571,15 @@ function removeUnknownKeysFromText(
 	) {
 		return rejected;
 	}
+	if (strictBackup !== undefined) {
+		// The upgrade repair commits only a file that then loads cleanly, and keeps the exact preimage once.
+		if (checked.issues.length > 0 || extraIssues.some((issue) => issue.unknownKey !== true)) return rejected;
+		try {
+			writeFileSync(strictBackup, text, { encoding: "utf8", flag: "wx", mode: mode ?? SETTINGS_FILE_MODE });
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") return rejected;
+		}
+	}
 	safeResourceWrite(file, next, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
 	return { removed, ...(renamed.length > 0 ? { renamed } : {}), skipped, written: next, settingsUnchanged };
 }
@@ -581,7 +591,7 @@ function removeUnknownKeysFromText(
  */
 export function removeUnknownSettingsKeys(
 	onlyPaths?: ReadonlySet<string>,
-	options?: { renameSuggested?: boolean },
+	options?: { renameSuggested?: boolean; strictBackup?: string },
 ): UnknownSettingsKeyRepairResult {
 	const path = settingsPath();
 	if (!existsSync(path)) return { removed: [], skipped: [] };
@@ -592,7 +602,16 @@ export function removeUnknownSettingsKeys(
 			written: _written,
 			settingsUnchanged: _unchanged,
 			...result
-		} = removeUnknownKeysFromText(path, text, extra, SETTINGS_FILE_MODE, onlyPaths, options?.renameSuggested === true);
+		} = removeUnknownKeysFromText(
+			path,
+			text,
+			extra,
+			SETTINGS_FILE_MODE,
+			onlyPaths,
+			options?.renameSuggested === true,
+			validateSettings,
+			options?.strictBackup,
+		);
 		return result;
 	});
 }

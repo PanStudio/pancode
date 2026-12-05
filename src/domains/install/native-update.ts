@@ -51,11 +51,11 @@ interface NativeUpdateResult {
 const WRAPPER = String.raw`
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const [file, args, out, from, to] = JSON.parse(process.argv[1]);
+const [file, args, out, from, to, attempt] = JSON.parse(process.argv[1]);
 const r = spawnSync(file, args, { stdio: ["ignore", "ignore", "pipe"], timeout: ${NATIVE_UPDATE_TIMEOUT_MS}, killSignal: "SIGTERM", windowsHide: true, maxBuffer: 1 << 20 });
 const last = String(r.stderr || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop();
 const detail = r.status === 0 ? "" : r.error && r.error.code === "ETIMEDOUT" ? "timed out after 10 minutes" : last || (r.signal ? "killed by " + r.signal : "exit " + r.status);
-fs.writeFileSync(out + ".tmp", JSON.stringify({ at: Date.now(), from, to, ok: r.status === 0, exitCode: r.status, detail: detail.slice(0, 160), pid: process.pid }));
+fs.writeFileSync(out + ".tmp", JSON.stringify({ at: Date.now(), from, to, ok: r.status === 0, exitCode: r.status, detail: detail.slice(0, 160), pid: process.pid, attempt }));
 fs.renameSync(out + ".tmp", out);
 `;
 
@@ -69,7 +69,7 @@ export async function runNativeBackgroundUpdate(
 	version: string,
 	signal: AbortSignal,
 	setting: boolean,
-	outcome: { resultPath: string; from: string },
+	outcome: { resultPath: string; from: string; attempt: string },
 ): Promise<NativeUpdateResult> {
 	const skipped = (detail: string): NativeUpdateResult => ({ ok: false, exitCode: null, detail });
 	const policy = nativeAutoUpdatePolicy(installation, setting);
@@ -120,7 +120,7 @@ export async function runNativeBackgroundUpdate(
 	signal.throwIfAborted();
 	const { spawn } = await import("node:child_process");
 	try {
-		const payload = [windows ? "powershell.exe" : "sh", args, outcome.resultPath, outcome.from, version];
+		const payload = [windows ? "powershell.exe" : "sh", args, outcome.resultPath, outcome.from, version, outcome.attempt];
 		const child = spawn(process.execPath, ["-e", WRAPPER, JSON.stringify(payload)], {
 			detached: true,
 			stdio: "ignore",

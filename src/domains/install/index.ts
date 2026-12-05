@@ -3,8 +3,8 @@
 export { inspectInstallation } from "./install-method.js";
 export { inspectRuntimeComponent } from "./runtime-components.js";
 export {
+	claimComponentRestore,
 	ensurePancodeState,
-	pendingUpgrade,
 	repairSettingsAfterUpgrade,
 	takeContainedYoloNotice,
 	takeSettingsRepairNote,

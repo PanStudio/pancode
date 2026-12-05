@@ -189,7 +189,7 @@ export async function main(args = process.argv.slice(2)) {
 	const port = persistent?.port ?? values.port;
 	// Read before anything starts, so a parent that sends nothing costs no workers or children.
 	const stdinToken = values.tokenStdin ? await readStdinToken(process.stdin) : undefined;
-	restrictNetwork();
+	const releaseFetch = restrictNetwork();
 	if (!existsSync(join(clientDir, "index.html")))
 		throw new Error("Client build is missing. Run pnpm --filter pancode-gui build before starting.");
 	const scratch = values.fixture ? await mkdtemp(join(tmpdir(), "pancode-gui-fixture-")) : undefined;
@@ -207,7 +207,7 @@ export async function main(args = process.argv.slice(2)) {
 	if (!scratch) {
 		registerRunningBuild("gui");
 		// The GUI has no footer: a native install updates itself in the background, as a terminal session does.
-		startDailyUpdates();
+		startDailyUpdates(releaseFetch);
 	}
 	const compiledDirectory = bundled ? new URL("./", import.meta.url) : undefined;
 	const reads = new WorkerHost("reads", settings, env, compiledDirectory),

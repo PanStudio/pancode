@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -66,6 +66,8 @@ interface UpdateCache {
 	updateBirth?: string;
 	/** Lease length for this holder; a deferred wrapper may wait for sessions before it runs. */
 	updateLeaseMs?: number;
+	/** The native attempt holding the lease; only its wrapper's result releases it. */
+	updateAttempt?: string;
 	/** Outcome of the newest background install, read by later sessions and `doctor`. */
 	lastUpdate?: LastBackgroundUpdate;
 	/** A deferred wrapper gave up waiting; `detail` names what held it (pid@host). Not a failure. */
@@ -246,11 +248,13 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 	 * day-long back-off for that version (#436).
 	 */
 	async function mergeDeferredResult(signal: AbortSignal): Promise<void> {
-		const result = readDeferredResult(resultPath);
-		if (result === null) return;
+		if (!existsSync(resultPath)) return;
 		await withStateFileLock(
 			cachePath,
 			async () => {
+				// Read and consumed under the lock, so two probes never merge one result twice.
+				const result = readDeferredResult(resultPath);
+				if (result === null) return;
 				const cache = await readCache();
 				const {
 					updateAttemptedAt: _at,
@@ -258,8 +262,11 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					updateHost: _host,
 					updateBirth: _birth,
 					updateLeaseMs: _ms,
-					...rest
+					updateAttempt: _attempt,
+					...released
 				} = cache;
+				// Only the attempt that wrote this result releases the lease; a stale result never clears a successor's.
+				const rest = result.attempt === undefined || result.attempt === cache.updateAttempt ? released : cache;
 				const lastUpdate: LastBackgroundUpdate = {
 					at: result.at,
 					from: result.from,
@@ -466,6 +473,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 	 */
 	async function maybeInstall(signal: AbortSignal): Promise<boolean> {
 		if (!installPolicy()?.enabled) return false;
+		const attempt = randomUUID();
 		const version = await withStateFileLock(
 			cachePath,
 			async () => {
@@ -478,16 +486,9 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					(installation.installer && readInstallerRecord(installation.installer.root)?.skipVersion === cache.available)
 				)
 					return null;
-				await writeCache(
-					{
-						...cache,
-						updateAttemptedAt: now(),
-						updatePid: process.pid,
-						updateHost: hostname(),
-						...(processBirthToken() ? { updateBirth: processBirthToken() as string } : {}),
-					},
-					signal,
-				);
+				// A provisional lease: no pid yet, so it holds for its whole length until the wrapper's pid is recorded.
+				const { updatePid: _pid, updateBirth: _birth, ...held } = cache;
+				await writeCache({ ...held, updateAttemptedAt: now(), updateHost: hostname(), updateAttempt: attempt }, signal);
 				return cache.available;
 			},
 			{ timeoutMs: 50, signal },
@@ -498,7 +499,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 			version,
 			signal,
 			options.autoUpdate?.() ?? true,
-			{ resultPath, from: runningVersion },
+			{ resultPath, from: runningVersion, attempt },
 		);
 		const { pid } = result;
 		// Our own shutdown killed the run, or install.sh found its lock held
@@ -517,9 +518,10 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					updateHost: _host,
 					updateBirth: _birth,
 					updateLeaseMs: _ms,
+					updateAttempt: _attempt,
 					...rest
 				} = cache;
-				if (cache.updatePid !== process.pid || cache.updateHost !== hostname()) return;
+				if (cache.updateAttempt !== attempt) return;
 				if (pid !== undefined) {
 					const birth = processBirthToken(pid);
 					await writeCache({ ...cache, updatePid: pid, ...(birth ? { updateBirth: birth } : {}) });
@@ -647,9 +649,11 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 /**
  * The GUI server has no footer, so it only probes and installs: a minute after start, then daily. Only a
  * native install with background updates on is installed; every failure stays silent and the next tick retries.
+ * The server denies ambient fetch, so it hands in the fetch it kept, used here only for the release lookup.
  */
-export function startDailyUpdates(): void {
-	if (process.env.PANCODE_UPDATE_CHECK === "0" || process.env.NO_UPDATE_NOTIFIER || process.env.CI) return;
+export function startDailyUpdates(releaseFetch: typeof fetch): void {
+	const env = process.env;
+	if (env.PANCODE_UPDATE_CHECK === "0" || env.NO_UPDATE_NOTIFIER || env.CI || env.NODE_ENV === "test") return;
 	const run = async (): Promise<void> => {
 		const check = createUpdateCheck({
 			installation: inspectInstallation(),
@@ -657,6 +661,7 @@ export function startDailyUpdates(): void {
 			cacheDir: resolvePancodeDirs().cache,
 			processStartedAt: Date.now() - performance.now(),
 			autoUpdate: () => readSettings().interface.autoUpdate,
+			fetchVersion: (channel, signal, source) => fetchTagVersion(channel, signal, source, releaseFetch),
 		});
 		const signal = new AbortController().signal;
 		if ((await check.probe(signal))?.install) await check.maybeInstall(signal);
