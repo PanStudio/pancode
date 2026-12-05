@@ -31,6 +31,7 @@ import {
 	type WorkerTranscriptEntry,
 	workerGroupKey,
 } from "./chat-transcript-model.js";
+import type { LoweredCompletion, TurnTimingRecord } from "./command-output.js";
 import type { ToolExecutionFinished } from "./renderers/tool-call-model.js";
 import { renderToolPreview } from "./renderers/tool-execution.js";
 import { type TranscriptDetailPolicy, transcriptDetail } from "./transcript-detail.js";
@@ -51,6 +52,8 @@ export interface ReplayedRunFacts {
 	workersRunning?: number;
 	/** The runs of those workers, whose calls the turn's receipt leaves out. */
 	workerRunIdsRunning?: ReadonlyArray<string>;
+	/** What the host's seal lowered a declared `done` to, as the live settle journaled it; absent if the claim stood. */
+	assessed?: LoweredCompletion;
 }
 
 export interface ChatPanelRenderMetrics {
@@ -138,8 +141,11 @@ export interface ChatPanelOptions {
 	getRunModel?: () => string | null;
 	/** What the current turn has spent on an operator-owned wait, which its receipt keeps apart from work. */
 	getHumanWaitMs?: () => number;
-	/** Keeps a settled run's measured duration and operator wait in the session, so its resumed receipt reads the same. */
-	recordTurnTiming?: (fields: { turnId: string; elapsedMs: number; humanWaitMs?: number }) => void;
+	/**
+	 * Keeps a settled run's measured duration, operator wait and any lowered completion in the session, so its resumed
+	 * receipt reads the same.
+	 */
+	recordTurnTiming?: (fields: TurnTimingRecord) => void;
 	/** True while the transient Fleet band or visible Watch pane owns live per-worker progress. */
 	fleetOwnsLiveProgress?: () => boolean;
 	/** The host's seal of the turn that just ended: what `finish` claimed beside what the turn's facts assessed. */

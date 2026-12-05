@@ -272,14 +272,27 @@ function renderCommandReport(report: TranscriptReport, width: number, style: Out
  */
 export const OPERATOR_COMMAND_ENTRY = "operatorCommand";
 /**
- * Session entry holding a settled run's measured duration and operator wait, so its resumed receipt states the
- * figures the live one did rather than the gap between ledger rows. Never model context.
+ * Session entry holding a settled run's measured duration and operator wait, and the state the host's seal lowered a
+ * declared `done` to. A resumed receipt states the figures and the end state the live one did, rather than the gap
+ * between ledger rows or the claim the seal overrode. Never model context.
  */
 export const TURN_TIMING_ENTRY = "turnHumanWait";
+
+/** The state the host's seal lowered a declared `done` to. A seal that kept the claim records none. */
+export type LoweredCompletion = "partly_done" | "not_done";
+
+/** The fields a settled run journals beside its turn id, as `TURN_TIMING_ENTRY` data. */
+export interface TurnTimingRecord {
+	turnId: string;
+	elapsedMs: number;
+	humanWaitMs?: number;
+	assessed?: LoweredCompletion;
+}
 
 export interface RecordedTurnTiming {
 	elapsedMs?: number;
 	humanWaitMs?: number;
+	assessed?: LoweredCompletion;
 }
 
 /** The recorded timing of each settled run, by the turn id of the prompt that opened it. */
@@ -287,15 +300,17 @@ export function recordedTurnTimings(entries: ReadonlyArray<SessionEntry>): Map<s
 	const timings = new Map<string, RecordedTurnTiming>();
 	for (const entry of entries) {
 		if (entry.kind !== "custom" || entry.customType !== TURN_TIMING_ENTRY) continue;
-		const { turnId, elapsedMs, humanWaitMs } = (entry.data ?? {}) as {
+		const { turnId, elapsedMs, humanWaitMs, assessed } = (entry.data ?? {}) as {
 			turnId?: unknown;
 			elapsedMs?: unknown;
 			humanWaitMs?: unknown;
+			assessed?: unknown;
 		};
 		if (typeof turnId !== "string") continue;
 		timings.set(turnId, {
 			...(typeof elapsedMs === "number" ? { elapsedMs } : {}),
 			...(typeof humanWaitMs === "number" ? { humanWaitMs } : {}),
+			...(assessed === "partly_done" || assessed === "not_done" ? { assessed } : {}),
 		});
 	}
 	return timings;

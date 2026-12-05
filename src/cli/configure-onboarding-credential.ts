@@ -44,12 +44,13 @@ function defaultCredentialSource(runtime: RuntimeDescriptor, connectionId: strin
 async function connectOAuth(wizard: Wizard, runtime: RuntimeDescriptor): Promise<"connected" | "failed" | "stopped"> {
 	if (wizard.host) {
 		const outcome = { stopped: false };
-		const connected = await loginOAuthRuntime(null, runtime, wizard.host, outcome);
+		const connected = await loginOAuthRuntime(null, runtime, { host: wizard.host, outcome });
 		return connected ? "connected" : outcome.stopped ? "stopped" : "failed";
 	}
 	const rl = createInterface({ input: wizard.streams.in, output: wizard.streams.out });
 	try {
-		return (await loginOAuthRuntime(rl, runtime)) ? "connected" : "failed";
+		const connected = await loginOAuthRuntime(rl, runtime, { note: (text) => wizard.presenter.note(text) });
+		return connected ? "connected" : "failed";
 	} finally {
 		rl.close();
 	}

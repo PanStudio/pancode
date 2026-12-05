@@ -29,9 +29,16 @@ import { credentialWriteFailed } from "./shared.js";
 export async function loginOAuthRuntime(
 	rl: Pick<ReturnType<typeof createInterface>, "question"> | null,
 	runtime: RuntimeDescriptor,
-	host?: ConfigureWizardHost,
-	/** Set when the operator stopped the wait from the host, so the caller can ask again rather than move on. */
-	outcome?: { stopped: boolean },
+	{
+		host,
+		outcome,
+		note,
+	}: {
+		host?: ConfigureWizardHost;
+		/** Set when the operator stopped the wait from the host, so the caller can ask again rather than move on. */
+		outcome?: { stopped: boolean };
+		note?: (text: string) => void;
+	} = {},
 ): Promise<boolean> {
 	const auth = openAuthStorage();
 	const stop = new AbortController();
@@ -56,7 +63,11 @@ export async function loginOAuthRuntime(
 	if (!rl) throw new Error("Sign-in requires a prompt host");
 	// A fresh attempt starts clean: the last attempt's `Sign-in stopped` stood over the new method list and wait.
 	host?.clearMessages();
-	if (runtime.authNotice) report(`note: ${runtime.authNotice}\n`);
+	if (runtime.authNotice) {
+		const text = `note: ${runtime.authNotice}`;
+		if (note) note(text);
+		else report(`${text}\n`);
+	}
 	const browser = canOpenBrowser();
 	const open = (url: string): boolean => {
 		if (!browser) return false;
