@@ -676,8 +676,9 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 }
 
 /**
- * The GUI server has no footer, so it only probes and installs: a minute after start, then daily. Only a
- * native install with background updates on is installed; every failure stays silent and the next tick retries.
+ * The GUI server has no footer, so it only probes and installs: a minute after start, then a day after each
+ * check ends. Only a native install with background updates on is installed; every failure stays silent and the
+ * next tick retries.
  * The server denies ambient fetch, so it hands in the fetch it kept, used here only for the release lookup.
  */
 export function startDailyUpdates(releaseFetch: typeof fetch): void {
@@ -695,7 +696,16 @@ export function startDailyUpdates(releaseFetch: typeof fetch): void {
 		const signal = new AbortController().signal;
 		if ((await check.probe(signal))?.install) await check.maybeInstall(signal);
 	};
-	const tick = (): void => void run().catch(() => undefined);
-	setTimeout(tick, 60_000).unref();
-	setInterval(tick, UPDATE_CHECK_INTERVAL_MS).unref();
+	// Each tick is scheduled from the end of the one before, so the day between lookups is never shorter than
+	// the cache's freshness window and a fresh check is never skipped for a second day.
+	const tick = (delay: number): void => {
+		setTimeout(
+			() =>
+				void run()
+					.catch(() => undefined)
+					.finally(() => tick(UPDATE_CHECK_INTERVAL_MS)),
+			delay,
+		).unref();
+	};
+	tick(60_000);
 }
