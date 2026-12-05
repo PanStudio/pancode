@@ -502,9 +502,9 @@ on the workstation, and treat the laptop as an SSH terminal client:
    ```
    PanCode runs in that pane's plain terminal and reports its state and session
    to your `herdr`, so it can show whether the turn is working, waiting on you or idle.
-3. Detach from `herdr` before closing the lid, or let the SSH link drop. The
-   `herdr` server, PanCode, in-flight shell commands and dispatched workers keep
-   running on the workstation.
+3. Detach from `herdr` with Ctrl+B then q before closing the lid, or let the SSH
+   link drop. The `herdr` server, PanCode, in-flight shell commands and
+   dispatched workers keep running on the workstation.
 4. When you return, SSH back into the workstation and run `herdr` (or
    `herdr session attach <name>`) to see the finished or still-running turn.
 
