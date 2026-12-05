@@ -43,6 +43,8 @@ interface RuntimeComponentRestoreOutput {
 
 interface RuntimeComponentRestoreOptions {
 	dryRun?: boolean;
+	/** Name what is missing without installing: a bundle install makes no network call. */
+	offline?: boolean;
 	settings?: RuntimeComponentSettings;
 	inspect?: (id: RuntimeComponentId) => RuntimeComponentInspection;
 	install?: (id: RuntimeComponentId) => Promise<string>;
@@ -146,6 +148,14 @@ export async function restoreConfiguredRuntimeComponents(
 	const borrowed = options.usesOperator ?? usesOperatorComponents;
 	const missing = missingRuntimeComponents(settings, inspect);
 	if (missing.length === 0) return { restored: [], missing: [] };
+	if (options.offline) {
+		const names = missing.map(({ id, connections }) => `${id} (needed by ${formatComponentConnections(connections)})`);
+		const commands = missing.map(({ inspection }) => inspection.command);
+		out.warn(
+			`Not restored, because a bundle install makes no network call: ${names.join(", ")}. When online, run: ${commands.join(" and ")}`,
+		);
+		return { restored: [], missing };
+	}
 
 	const restored: RuntimeComponentId[] = [];
 	const stillMissing: MissingRuntimeComponent[] = [];

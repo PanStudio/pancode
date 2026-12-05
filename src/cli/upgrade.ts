@@ -1065,7 +1065,9 @@ export async function runUpgradeCommand(
 		}
 	}
 
-	await deps.restoreRuntimeComponents(presenter, { dryRun: false });
+	// A bundle install makes no network call, so its post-install names the missing components instead of fetching them.
+	const offline = opts.postInstall && Boolean(process.env.PANCODE_BUNDLE?.trim());
+	await deps.restoreRuntimeComponents(presenter, { dryRun: false, ...(offline ? { offline } : {}) });
 	if (!opts.postInstall && method === "source") sourceAdvice();
 
 	const after = getVersionInfo().pancode;
