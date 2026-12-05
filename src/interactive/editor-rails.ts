@@ -4,7 +4,7 @@ import { GLYPH, type PancodeTheme, type PancodeToken, type RuleOptions, rule } f
 
 export interface EditorRailState {
 	yolo: boolean;
-	/** The rail's own ink while a decision owns the editor; otherwise the composer rail, or the attention rail in yolo. */
+	/** Decisions can draw attention to the rail without recoloring the draft. */
 	tone?: PancodeToken;
 }
 
@@ -15,7 +15,7 @@ export function renderEditorRail(
 	options: RuleOptions,
 	state: EditorRailState,
 ): string {
-	const base: PancodeToken = state.tone ?? (state.yolo ? "attentionRail" : "composerRail");
+	const base: PancodeToken = state.tone ?? "composerRail";
 	const paint = (columns: number): string => theme.style(base, GLYPH.laneRule.repeat(columns), { bold: true });
 	return rule(theme, width, {
 		...options,

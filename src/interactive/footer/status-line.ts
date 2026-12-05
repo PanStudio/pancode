@@ -19,7 +19,7 @@ import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, type TierPolicy, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { asciiOnly, motionEnabled } from "../../core/terminal-preferences.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { autonomyModeReadout, autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
+import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
 import { getKeybindings, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -58,7 +58,7 @@ const FOOTER_H1_ROWS = 20;
 const FOOTER_W1_CELLS = 44;
 /** At or under this width the key row keeps immediate controls only. */
 const FOOTER_NARROW_CELLS = 60;
-/** Below this width `default` autonomy drops from Row 1 (YOLO and non-default never drop). */
+/** Below this width `default` autonomy drops from Row 1. */
 const AUTONOMY_DEFAULT_MIN_COLS = 96;
 /** Below this width, shell commands drop the `bash ` prefix so the command stays whole. */
 const COMMAND_SPACIOUS_COLS = 104;
@@ -338,7 +338,7 @@ export function renderPhaseSegment(
 	}
 }
 
-/** Autonomy segment for Row 1. Default drops below 72 cols; non-default never drops. */
+/** YOLO belongs on the composer; the deck keeps the full confinement readout. */
 function renderAutonomySegment(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
@@ -347,14 +347,7 @@ function renderAutonomySegment(
 ): { text: string; required: boolean } {
 	const autonomy = state.session.autonomy ?? "default";
 	if (autonomy === "yolo") {
-		const confinement = state.session.yoloConfinement === "unconfined" ? "unconfined" : "contained";
-		const osSandbox = state.session.autonomyWindow?.osSandbox !== false;
-		const readout = autonomyModeReadout({ confinement, osSandbox, narrow: short, dot: GLYPH.sep });
-		const label = short && confinement === "contained" && osSandbox ? "YOLO" : readout.text;
-		return {
-			text: theme.style(readout.tone === "warning" ? "warning" : "yoloLabel", label, { bold: true }),
-			required: true,
-		};
+		return { text: "", required: false };
 	}
 	if (autonomy !== "default") {
 		return { text: theme.fg("annotation", clean(autonomy)), required: true };

@@ -40,7 +40,7 @@ import {
 } from "./pancode-editor-model.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
 import type { PancodeTheme } from "./theme/index.js";
-import { editorTheme, GLYPH, padAnsi, pancodeTheme, projectsYolo, rule, withThemeContext } from "./theme/index.js";
+import { editorTheme, GLYPH, padAnsi, pancodeTheme, rule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import { createComposerSurfacePainter } from "./theme/yolo-surface.js";
 
@@ -395,11 +395,13 @@ export class PancodeEditor extends Editor {
 			left = [draftLabel, note ? theme.style("draftState", note, { bold: true }) : ""].filter(Boolean).join(separator);
 		}
 		let queued = this.queuedSummary(width, theme, false);
-		let right = [position, queued].filter(Boolean).join(separator);
+		const modeLabel = yolo ? theme.fg("yoloLabel", "YOLO") : "";
+		let right = [position, queued, modeLabel].filter(Boolean).join(separator);
 		const bothChrome = left && right ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE;
-		if (left && right && visibleWidth(left) + visibleWidth(right) + bothChrome > width) {
+		if (right && visibleWidth(left) + visibleWidth(right) + bothChrome > width) {
 			queued = this.queuedSummary(width, theme, true);
-			right = [position, queued].filter(Boolean).join(separator);
+			right = [position, queued, modeLabel].filter(Boolean).join(separator);
+			if (modeLabel && visibleWidth(right) + bothChrome > width) right = modeLabel;
 		}
 		if (left) {
 			const room = Math.max(1, width - (right ? visibleWidth(right) + OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE));
@@ -604,13 +606,15 @@ export class PancodeEditor extends Editor {
 		pending: RuleUnit | null,
 	): string {
 		const separator = theme.fg("separator", ` ${GLYPH.sep} `);
-		const head = pending === null ? [] : [pending];
+		const yolo = rail.yolo ? { text: "YOLO", paint: (text: string) => theme.fg("yoloLabel", text) } : null;
+		const head = [...(pending ? [pending] : []), ...(yolo ? [yolo] : [])];
+		const choices = pending && yolo ? [head, [pending], []] : [head, []];
 		const cells = (units: readonly RuleUnit[]): number =>
 			units.reduce((sum, unit, index) => sum + visibleWidth(unit.text) + (index === 0 ? 0 : 3), 0);
 		const chrome = (units: readonly RuleUnit[]): number => (units.length > 0 ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE);
 		const whole = title.plain(Math.max(1, width - OVERLAY_RULE_BARE));
 		let fitted: { title: string; units: readonly RuleUnit[] } | null = null;
-		for (const units of [head, []]) {
+		for (const units of choices) {
 			if (visibleWidth(whole) + cells(units) + chrome(units) <= width) {
 				fitted = { title: whole, units };
 				break;
@@ -618,7 +622,7 @@ export class PancodeEditor extends Editor {
 		}
 		// Past that the title shortens to keep the pending state, and is cut only when nothing else is left on the rule.
 		if (fitted === null) {
-			for (const units of [head, []]) {
+			for (const units of choices) {
 				const room = width - cells(units) - chrome(units);
 				const shorter = room > 0 ? title.plain(room) : "";
 				if (room > 0 && visibleWidth(shorter) <= room) {
@@ -986,7 +990,6 @@ export class PancodeEditor extends Editor {
 		return this.autocompleteDockOpen || super.isShowingAutocomplete();
 	}
 
-	/** The composer surface includes its rails in yolo, including docked menus and blank padding. */
 	private paintComposerBody(
 		lines: string[],
 		width: number,
@@ -995,15 +998,14 @@ export class PancodeEditor extends Editor {
 		bodyStart = 1,
 	): string[] {
 		const theme = pancodeTheme();
-		const key = `${theme.context.mode}:${baseRole}:${width}`;
+		const key = `${baseRole}:${width}`;
 		let paint = this.surfacePainters.get(key);
 		if (paint === undefined) {
 			if (this.surfacePainters.size >= 4) this.surfacePainters.clear();
 			paint = createComposerSurfacePainter(theme, width, baseRole);
 			this.surfacePainters.set(key, paint);
 		}
-		const paintRails = projectsYolo(theme.context);
-		return lines.map((line, index) => (paintRails || (index >= bodyStart && index < bodyEnd) ? paint(line) : line));
+		return lines.map((line, index) => (index >= bodyStart && index < bodyEnd ? paint(line) : line));
 	}
 
 	override invalidate(): void {
@@ -1021,10 +1023,7 @@ export class PancodeEditor extends Editor {
 		}
 		// The border and wrap need a few columns; narrower would overflow the stack.
 		if (width < 3) return [" ".repeat(Math.max(0, width))];
-		return withThemeContext(
-			{ surface: "composer", mode: this.chrome.getAutonomy?.() === "yolo" ? "yolo" : "normal" },
-			() => this.renderSurface(width),
-		);
+		return this.renderSurface(width);
 	}
 
 	/** A docked menu or card holds the composer's rows. */
