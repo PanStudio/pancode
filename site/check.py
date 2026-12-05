@@ -168,7 +168,7 @@ for file in sorted(root.rglob('*.html')):
         target = redirects[path]
         target_path, _, target_anchor = target.partition('#')
         target_file = root / ('index.html' if target_path == '/' else target_path.lstrip('/'))
-        if url in urls or '<meta name="robots" content="noindex">' not in text or f'<link rel="canonical" href="{origin}{target}">' not in text:
+        if url in urls or '<meta name="robots" content="noindex">' not in text or f'<link rel="canonical" href="{origin}{target_path}">' not in text:
             errors.append(f'{path}: redirect must be noindex, name its target as canonical, and stay out of the sitemap')
         if not target_file.is_file() or (target_anchor and f'id="{target_anchor}"' not in target_file.read_text()):
             errors.append(f'{path}: redirect target {target} does not exist')

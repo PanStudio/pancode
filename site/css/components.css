@@ -419,11 +419,13 @@
 		color: var(--thread);
 	}
 	.pillar-index a:is(:hover, :focus-visible, [aria-current]),
-	.pillars:has(#route:target) [data-pillar="route"] a,
-	.pillars:has(#verify:target) [data-pillar="verify"] a,
-	.pillars:has(#contain:target) [data-pillar="contain"] a,
-	.pillars:has(#delegate:target) [data-pillar="delegate"] a,
-	.pillars:has(#remember:target) [data-pillar="remember"] a {
+	/* Without script a followed link stays marked: the target section names its pillar, whatever its id. */
+		.pillars:has(section[data-pillar="route"]:target) li[data-pillar="route"]
+		a,
+	.pillars:has(section[data-pillar="verify"]:target) li[data-pillar="verify"] a,
+	.pillars:has(section[data-pillar="contain"]:target) li[data-pillar="contain"] a,
+	.pillars:has(section[data-pillar="delegate"]:target) li[data-pillar="delegate"] a,
+	.pillars:has(section[data-pillar="remember"]:target) li[data-pillar="remember"] a {
 		color: var(--ink);
 		border-block-start-color: var(--thread);
 	}

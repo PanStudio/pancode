@@ -149,9 +149,19 @@
 			current = (position + captures.length) % captures.length;
 			const link = captures[current];
 			const source = link.querySelector("img");
-			// The dialog is named for what it shows: the figure's own short caption, then its place in the set.
-			const label = link.closest("figure")?.querySelector("figcaption")?.textContent.trim().replace(/\s+/g, " ");
-			title.textContent = `${label || "Screenshot"}${captures.length > 1 ? ` · ${current + 1} of ${captures.length}` : ""}`;
+			// The dialog is named for what it shows: the figure's short caption without its tags, download
+			// or step number, cut to its first sentence, then its place in the set. The long alt stays the
+			// description.
+			const caption = link.closest("figure")?.querySelector("figcaption")?.cloneNode(true);
+			for (const extra of caption?.querySelectorAll(".tag, .cast-download, .step-number, a[download]") ?? [])
+				extra.remove();
+			let label = (caption?.textContent ?? "")
+				.trim()
+				.replace(/\s+/g, " ")
+				.split(/(?<=\.)\s/)[0];
+			if (label.length > 72) label = `${label.slice(0, 71).replace(/\s+\S*$/, "")}…`;
+			// The place in the set leads, so a narrow header that cuts the name never cuts the count.
+			title.textContent = `${captures.length > 1 ? `${current + 1} of ${captures.length} · ` : ""}${label || "Screenshot"}`;
 			// Load the full WebP only when a reader opens the viewer; keep the original PNG available.
 			image.src = source.getAttribute("src");
 			image.alt = source.alt;

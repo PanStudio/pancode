@@ -492,7 +492,8 @@ function head(
 	const image = social.images[preview];
 	const imageUrl = `${product.origin}/${image.path}`;
 	// The shared preview card is named for the product; article covers keep their own description.
-	const imageAlt = preview === social.default ? product.name : captures[preview].alt;
+	// Every share image is a real capture, so its alt is that capture's short caption.
+	const imageAlt = captures[preview].caption;
 	const graph = {
 		"@context": "https://schema.org",
 		"@graph": [
@@ -589,7 +590,7 @@ function head(
 			author: { "@id": publisher["@id"] },
 			publisher: { "@id": publisher["@id"] },
 			image: imageUrl,
-			screenshot: ["gui-task", "tui-verify"].map((id) => ({
+			screenshot: ["tui-verify", social.default].map((id) => ({
 				"@type": "ImageObject",
 				url: `${product.origin}/${captures[id].original}`,
 				caption: captures[id].alt,
@@ -1112,7 +1113,12 @@ for (const item of articles) {
 		.concat("<!-- updated-fact -->");
 	// The cover sits in the guide's end matter, so it loads lazily like any capture below the fold.
 	const cover = item.cover
-		? captureFigure(item.cover).replace('class="guide-capture"', 'class="guide-capture guide-cover"')
+		? captureFigure(item.cover)
+				.replace('class="guide-capture"', 'class="guide-capture guide-cover"')
+				.replace(
+					' loading="lazy"',
+					' sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), min(1248px, calc(100vw - 96px))" loading="lazy"',
+				)
 		: item.image
 			? `<img class="cover" src="${escapeHtml(item.image)}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" />`
 			: "";
@@ -1404,7 +1410,7 @@ for (const [path, target] of Object.entries(redirects)) {
 	await mkdir(dirname(file), { recursive: true });
 	await writeFile(
 		file,
-		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continue to PanCode</title><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0; url=${escapeHtml(target)}"><link rel="canonical" href="${product.origin}${escapeHtml(target)}"><link rel="stylesheet" href="/css/site.css"><script src="/js/redirect.js" defer></script></head><body><main class="page page-intro"><h1>This page has moved.</h1><p><a data-redirect href="${escapeHtml(target)}">Continue to PanCode →</a></p></main></body></html>`,
+		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continue to PanCode</title><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0; url=${escapeHtml(target)}"><link rel="canonical" href="${product.origin}${escapeHtml(target.replace(/#.*$/, ""))}"><link rel="stylesheet" href="/css/site.css"><script src="/js/redirect.js" defer></script></head><body><main class="page page-intro"><h1>This page has moved.</h1><p><a data-redirect href="${escapeHtml(target)}">Continue to PanCode →</a></p></main></body></html>`,
 	);
 }
 await writeFile(
@@ -1592,7 +1598,9 @@ for (const item of index) {
 for (const item of published) {
 	const url = absolute(item.url);
 	const markdown = llmMarkdown(await read(`${item.folder}/${item.source}`), `site/${item.folder}/${item.source}`, url);
-	fullSections.push({ url, text: `# ${item.title}\n\n> ${item.description}\n\n${markdown}` });
+	// An article written for an earlier release says so, as its page does.
+	const scope = item.versionScope ? `\n\nWritten for PanCode v${item.versionScope}.` : "";
+	fullSections.push({ url, text: `# ${item.title}\n\n> ${item.description}${scope}\n\n${markdown}` });
 }
 const llmsFull = `${llmsSummary}
 
