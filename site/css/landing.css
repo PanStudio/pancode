@@ -4,115 +4,6 @@
 	.landing [hidden] {
 		display: none;
 	}
-	/* Install methods are tabs on paper; each command sits on the code surface. */
-	.installer {
-		border: 1px solid var(--line-control);
-		border-radius: var(--radius);
-		background: var(--paper-raised);
-	}
-	.installer > .installer-method {
-		padding: var(--space-4) var(--space-5);
-	}
-	.installer:not([data-tabs-ready]) .installer-method + .installer-method {
-		border-block-start: 1px solid var(--line);
-	}
-	.installer-note code {
-		white-space: nowrap;
-	}
-	.installer .tab-label {
-		margin-block-end: var(--space-3);
-		font: var(--type-label);
-		color: var(--ink);
-	}
-	.installer > .tab-list {
-		padding-inline: var(--space-5);
-	}
-	.installer-command {
-		display: flex;
-		align-items: center;
-		gap: var(--space-4);
-		padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-		border: 1px solid var(--code-border);
-		border-radius: var(--radius);
-		background: var(--code);
-		color: var(--code-ink);
-	}
-	.installer-command code {
-		flex: 1;
-		min-inline-size: 0;
-		padding-block: var(--space-1);
-		background: transparent;
-		color: inherit;
-		font: var(--type-code);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-	.installer-prompt {
-		margin-inline-end: 0.75ch;
-		color: var(--syntax-prompt);
-		user-select: none;
-	}
-	/* A compact icon control: the copy glyph, then a check while the copied
-	   state lasts. The tooltip and live region carry the words. */
-	.copy-icon-button {
-		display: inline-grid;
-		place-items: center;
-		align-self: start;
-		inline-size: calc(var(--space-6) + var(--space-1));
-		block-size: calc(var(--space-6) + var(--space-1));
-		min-inline-size: 0;
-		min-block-size: 0;
-		padding: 0;
-		border: 1px solid var(--code);
-		background: transparent;
-		border-radius: var(--radius-sm);
-		color: var(--code-muted);
-		transition:
-			color var(--motion-fast) var(--motion-ease),
-			border-color var(--motion-fast) var(--motion-ease);
-	}
-	.copy-icon-button svg {
-		grid-area: 1 / 1;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.4;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-	.copy-icon-button .copied-icon,
-	.copy-icon-button[data-copy-state="success"] .copy-icon {
-		visibility: hidden;
-	}
-	.copy-icon-button[data-copy-state="success"] .copied-icon {
-		visibility: visible;
-	}
-	.copy-icon-button:is(:hover, :focus-visible),
-	.copy-icon-button[data-copy-state="success"] {
-		color: var(--code-accent);
-		border-color: var(--code-border);
-	}
-	@media (pointer: coarse) {
-		.copy-icon-button {
-			inline-size: calc(var(--space-7) - var(--space-1));
-			block-size: calc(var(--space-7) - var(--space-1));
-		}
-	}
-	.copy-icon-button[data-copy-state="error"] {
-		color: var(--syntax-removed);
-		border-color: var(--syntax-removed);
-	}
-	.installer-note {
-		margin-block-start: var(--space-3);
-		color: var(--muted);
-		font: var(--type-caption);
-	}
-	.installer-status {
-		margin-block-start: var(--space-3);
-		padding-inline-start: var(--space-3);
-		border-inline-start: 2px solid var(--warning);
-		color: var(--ink-soft);
-		font: var(--type-caption);
-	}
 	.landing-hero {
 		display: grid;
 		grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
@@ -199,68 +90,10 @@
 	}
 	.term-body {
 		padding: var(--space-4) var(--space-5) var(--space-5);
-		font-family: var(--font-mono);
-		font-size: 0.8125rem;
-		line-height: 1.6;
 	}
-	.term-body .t-row {
-		margin: 0;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-	.term-body code {
-		font: inherit;
-		background: none;
-		padding: 0;
-		color: inherit;
-	}
-	.t-ask {
-		color: var(--code-ink);
-		margin-block-end: var(--space-3);
-	}
-	.t-sub,
-	.t-dim,
-	.t-more {
-		color: var(--code-muted);
-	}
-	.t-sub {
-		padding-inline-start: calc(var(--space-4) + var(--space-1));
-	}
-	.t-glyph {
-		color: var(--syntax-prompt);
-	}
-	/* The terminal takes the code palette, which follows the theme. */
-	.t-ok {
-		color: var(--syntax-added);
-	}
-	.t-bad {
-		color: var(--syntax-removed);
-	}
-	.t-answer {
-		color: var(--code-ink);
-		margin-block: var(--space-3);
-		padding-inline-start: calc(var(--space-4) + var(--space-1));
-		white-space: normal;
-	}
-	.t-status {
-		display: flex;
-		justify-content: space-between;
-		gap: var(--space-4);
-		margin-block-start: var(--space-4);
-		padding-block-start: var(--space-3);
-		border-block-start: 1px solid var(--code-border);
-		color: var(--code-muted);
-		flex-wrap: wrap;
-		row-gap: 0;
-	}
-	.t-status > span {
+	/* The hero keeps each status segment whole and hides the optional ones when narrow. */
+	.term .t-status > span {
 		white-space: nowrap;
-	}
-	.t-status > span:last-child {
-		margin-inline-start: auto;
-	}
-	.t-model {
-		color: var(--syntax-keyword);
 	}
 	.hero-caption {
 		font: var(--type-caption);
@@ -270,7 +103,8 @@
 	.term[data-term] .t-row {
 		transition: opacity var(--motion-base) var(--motion-ease);
 	}
-	.term[data-term="pending"] .t-row:not(.is-in) {
+	/* The final frame shows first. A replay is something landing.js starts; only then do rows wait. */
+	.term[data-term="replay"] .t-row:not(.is-in) {
 		opacity: 0;
 	}
 
@@ -434,9 +268,6 @@
 		margin: 0;
 		max-inline-size: none;
 	}
-	.installer-method .installer-command + .installer-command {
-		margin-block-start: var(--space-2);
-	}
 	.install-then {
 		list-style: none;
 		margin: 0;
@@ -496,7 +327,6 @@
 			margin-inline: 0;
 		}
 		.term-body {
-			font-size: 0.75rem;
 			padding: var(--space-3) var(--space-4) var(--space-4);
 		}
 		.term .t-more {

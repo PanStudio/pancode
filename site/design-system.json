@@ -327,8 +327,27 @@
 			"body": { "size": "1rem", "line": 1.65, "weight": 400, "tracking": "0", "face": "text" },
 			"small": { "size": "0.875rem", "line": 1.55, "weight": 400, "tracking": "0", "face": "text" },
 			"caption": { "size": "0.8rem", "line": 1.5, "weight": 400, "tracking": "0", "face": "text" },
-			"label": { "size": "0.72rem", "line": 1.5, "weight": 500, "tracking": "0.1em", "face": "mono", "case": "upper" },
-			"code": { "size": "0.84em", "line": 1.8, "weight": 400, "tracking": "0", "face": "mono" }
+			"label": { "size": "0.75rem", "line": 1.5, "weight": 500, "tracking": "0.1em", "face": "mono", "case": "upper" },
+			"code": { "size": "0.84em", "line": 1.8, "weight": 400, "tracking": "0", "face": "mono" },
+			"term": {
+				"size": "clamp(0.8125rem, 0.75rem + 0.25vw, 0.875rem)",
+				"line": 1.6,
+				"weight": 400,
+				"tracking": "0",
+				"face": "mono"
+			},
+			"stat": {
+				"size": "clamp(2rem, 1.5rem + 2vw, 3rem)",
+				"line": 1,
+				"weight": 700,
+				"tracking": "-0.035em",
+				"face": "display"
+			}
+		},
+		"twoTone": {
+			"h1": "accent",
+			"h2": "muted",
+			"use": "A headline is a claim, then its payoff on a second line in <em>. The payoff takes the brand green in an h1 and the muted ink in an h2. Headings never slant."
 		},
 		"steps": [12, 13, 14, 16, 18, 20, 24, 32, 44, 60, 88]
 	},
@@ -346,7 +365,17 @@
 	"layout": {
 		"page": "1248px",
 		"measure": "65ch",
-		"header": "4.5rem"
+		"header": "4.5rem",
+		"section": "clamp(4rem, 7vw, 7rem)",
+		"index": "3rem"
+	},
+	"spectrum": {
+		"from": "accent",
+		"to": "secondary",
+		"space": "srgb",
+		"stops": ["0%", "25%", "50%", "75%", "100%"],
+		"threads": { "route": 1, "verify": 2, "contain": 3, "delegate": 4, "remember": 5 },
+		"use": "The wordmark ramp, Pan green to Code azure, sampled at five points and mixed in sRGB as the terminal ramp is. Its midpoint is teal400. It adds no palette value and follows the theme because it mixes --accent and --secondary. It is the one thread through the pillar index, the pillar sections and the footer lockup: numerals, rules and index markers, never a fill behind text. Every stop meets 4.5:1 on paper, paper-raised and paper-sunk in both themes."
 	},
 	"radius": {
 		"xs": "4px",
@@ -425,7 +454,7 @@
 			"Say what the reader can do, with the command that does it.",
 			"Short declarative sentences, present tense, second person. No exclamation marks.",
 			"Name real things: the file, the flag, the model, the limit.",
-			"State limits and alpha status where the reader chooses the feature.",
+			"Limits live where the reader decides: in the section that offers the feature, or in the FAQ. A heading or the hero never carries a limit or a caveat.",
 			"Interface labels are verbs or nouns in sentence case; errors say what happened and what to do next.",
 			"Never use a dash to interrupt a sentence with a clause; write a second sentence."
 		]

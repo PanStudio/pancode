@@ -1,0 +1,667 @@
+/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* Page blocks every page may use: section layouts, the artifact frame, three-up points, the pillar
+   index, the comparison table, the work in numbers, the thanks list, the command line and the
+   closing section. DESIGN.md "Page blocks" is the markup contract. The build appends this file to
+   site.css, so every page has it without another request. */
+@layer blocks {
+	/* The thread: each pillar takes one stop of the green-to-azure spectrum. */
+	[data-pillar="route"] {
+		--thread: var(--thread-route);
+	}
+	[data-pillar="verify"] {
+		--thread: var(--thread-verify);
+	}
+	[data-pillar="contain"] {
+		--thread: var(--thread-contain);
+	}
+	[data-pillar="delegate"] {
+		--thread: var(--thread-delegate);
+	}
+	[data-pillar="remember"] {
+		--thread: var(--thread-remember);
+	}
+	[data-pillar] .chapter {
+		color: var(--thread);
+	}
+
+	/* Section layouts. The default .section stacks its heading over one artifact; these vary the rhythm. */
+	.split {
+		display: grid;
+		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+		grid-template-areas: "text art";
+		gap: var(--space-8);
+		align-items: center;
+	}
+	.split > :first-child {
+		grid-area: text;
+	}
+	.split > :last-child {
+		grid-area: art;
+	}
+	.split.flip {
+		grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+		grid-template-areas: "art text";
+	}
+	.split > * {
+		min-inline-size: 0;
+	}
+	/* A band on the raised paper across the full width; the shadow paints past the page column
+	   without widening the document. */
+	.tint {
+		background: var(--paper-raised);
+		box-shadow: 0 0 0 100vmax var(--paper-raised);
+		clip-path: inset(0 -100vmax);
+		border-block-start-color: transparent;
+	}
+	.tint + .section {
+		border-block-start-color: transparent;
+	}
+	.compact {
+		padding-block: var(--space-8);
+	}
+	.center {
+		text-align: center;
+	}
+	.center .section-heading > :where(p:not(.eyebrow)),
+	.center .section-heading h2 {
+		margin-inline: auto;
+	}
+	.section-heading + :is(.artifact, .points, .stat-strip, .compare-table, .thanks-list) {
+		margin-block-start: var(--space-7);
+	}
+
+	/* The artifact frame: one readable proof on the code surface, with what it is above and where it
+	   came from below. Terminal text is real text at 13 to 14 px. */
+	.artifact {
+		margin: 0;
+		min-inline-size: 0;
+		background: var(--code);
+		color: var(--code-ink);
+		border: 1px solid var(--code-border);
+		border-radius: var(--radius);
+		overflow: hidden;
+	}
+	[data-pillar] .artifact {
+		border-block-start: 2px solid var(--thread);
+	}
+	.artifact-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: var(--space-1) var(--space-4);
+		padding: var(--space-3) var(--space-5);
+		border-block-end: 1px solid var(--code-border);
+		font: var(--type-label);
+		letter-spacing: var(--tracking-label);
+		color: var(--code-muted);
+	}
+	.artifact-title {
+		color: var(--code-ink);
+	}
+	.artifact-body {
+		padding: var(--space-4) var(--space-5);
+	}
+	.artifact-body:has(> img, > a > img, > picture) {
+		padding: var(--space-3);
+	}
+	.artifact-body img {
+		display: block;
+		inline-size: 100%;
+		block-size: auto;
+		border-radius: var(--radius-sm);
+	}
+	.artifact > figcaption {
+		padding: var(--space-3) var(--space-5);
+		border-block-start: 1px solid var(--code-border);
+		font: var(--type-caption);
+		color: var(--code-muted);
+	}
+	.artifact > figcaption a {
+		color: var(--code-ink);
+	}
+	/* A transcript that must keep its columns scrolls inside the frame; give it tabindex="0". */
+	.artifact-pre {
+		margin: 0;
+		padding: var(--space-4) var(--space-5);
+		border: 0;
+		border-radius: 0;
+		background: none;
+		color: inherit;
+		font: var(--type-term);
+		white-space: pre;
+		overflow-x: auto;
+	}
+
+	/* Terminal rows: the vocabulary a recorded screen is set in. Colour carries status only. */
+	.term-body {
+		font: var(--type-term);
+	}
+	.term-body .t-row {
+		margin: 0;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.term-body code {
+		font: inherit;
+		background: none;
+		padding: 0;
+		color: inherit;
+	}
+	.t-ask {
+		color: var(--code-ink);
+		margin-block-end: var(--space-3);
+	}
+	.t-sub,
+	.t-dim,
+	.t-more {
+		color: var(--code-muted);
+	}
+	.t-sub {
+		padding-inline-start: calc(var(--space-4) + var(--space-1));
+	}
+	.t-glyph {
+		color: var(--syntax-prompt);
+	}
+	.t-ok {
+		color: var(--syntax-added);
+	}
+	.t-bad {
+		color: var(--syntax-removed);
+	}
+	.t-warn {
+		color: var(--syntax-string);
+	}
+	.t-answer {
+		color: var(--code-ink);
+		margin-block: var(--space-3);
+		padding-inline-start: calc(var(--space-4) + var(--space-1));
+		white-space: normal;
+	}
+	.t-status {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0 var(--space-4);
+		margin-block-start: var(--space-4);
+		padding-block-start: var(--space-3);
+		border-block-start: 1px solid var(--code-border);
+		color: var(--code-muted);
+	}
+	.t-status > span:last-child {
+		margin-inline-start: auto;
+	}
+	.t-model {
+		color: var(--syntax-keyword);
+	}
+
+	/* Three captioned points, one command each. */
+	.points {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: var(--space-6);
+		counter-reset: point;
+	}
+	.points > li {
+		display: flex;
+		flex-direction: column;
+		align-items: start;
+		gap: var(--space-2);
+		min-inline-size: 0;
+		padding-block-start: var(--space-4);
+		border-block-start: 1px solid var(--line-strong);
+		counter-increment: point;
+	}
+	.points > li::before {
+		content: counter(point, decimal-leading-zero);
+		font: var(--type-label);
+		letter-spacing: var(--tracking-label);
+		color: var(--thread, var(--secondary));
+	}
+	.points h3 {
+		margin: 0;
+	}
+	.points p {
+		margin: 0;
+		color: var(--ink-soft);
+	}
+	.points > li > :last-child:is(.cmd, .installer-command) {
+		margin-block-start: auto;
+	}
+	.points > li > .installer-command {
+		align-self: stretch;
+	}
+	.cmd {
+		display: inline-block;
+		max-inline-size: 100%;
+		padding: var(--space-1) var(--space-3);
+		background: var(--code);
+		color: var(--code-ink);
+		border: 1px solid var(--code-border);
+		border-radius: var(--radius-sm);
+		font: var(--type-term);
+		overflow-wrap: anywhere;
+	}
+	.cmd::before {
+		content: "$ " / "";
+		color: var(--syntax-prompt);
+	}
+	.cmd[data-prompt="none"]::before {
+		content: none;
+	}
+
+	/* The pillar index: a numbered contents list for the five pillars. It sticks under the header
+	   while its pillars are read; site.js marks the current one with aria-current. */
+	.pillar-index {
+		z-index: 20;
+		margin-block: var(--space-7) 0;
+		background: color-mix(in srgb, var(--paper) 92%, transparent);
+		backdrop-filter: blur(16px);
+	}
+	.pillar-index ol {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+	}
+	.pillar-index a {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-block-size: var(--index);
+		padding-inline-end: var(--space-3);
+		border-block-start: 2px solid color-mix(in srgb, var(--thread) 30%, transparent);
+		color: var(--muted);
+		font-weight: 600;
+		font-size: 0.9rem;
+		text-decoration: none;
+		transition:
+			color var(--motion-base) var(--motion-ease),
+			border-color var(--motion-base) var(--motion-ease);
+	}
+	.pillar-index-num {
+		font: var(--type-label);
+		color: var(--thread);
+	}
+	.pillar-index a:is(:hover, :focus-visible, [aria-current]),
+	.pillars:has(#route:target) [data-pillar="route"] a,
+	.pillars:has(#verify:target) [data-pillar="verify"] a,
+	.pillars:has(#contain:target) [data-pillar="contain"] a,
+	.pillars:has(#delegate:target) [data-pillar="delegate"] a,
+	.pillars:has(#remember:target) [data-pillar="remember"] a {
+		color: var(--ink);
+		border-block-start-color: var(--thread);
+	}
+	/* Sticky only where the viewport has room for the header, the index and the reading. */
+	@media (min-height: 34rem) {
+		.pillar-index {
+			position: sticky;
+			inset-block-start: var(--header);
+		}
+		html:has(.pillar-index) {
+			scroll-padding-block-start: calc(var(--header) + var(--index) + var(--space-4));
+		}
+	}
+	.pillars > .section:first-of-type {
+		border-block-start: 0;
+	}
+
+	/* One agent against PanCode: rows name the need, the PanCode column carries the emphasis rule. */
+	.compare-table {
+		inline-size: 100%;
+		border-collapse: collapse;
+		text-align: start;
+	}
+	.compare-table caption {
+		caption-side: bottom;
+		padding-block-start: var(--space-4);
+		font: var(--type-caption);
+		color: var(--muted);
+		text-align: start;
+	}
+	.compare-table :is(th, td) {
+		padding: var(--space-4) var(--space-5) var(--space-4) 0;
+		border-block-start: 1px solid var(--line);
+		vertical-align: top;
+		text-align: start;
+	}
+	.compare-table thead th {
+		padding-block: 0 var(--space-3);
+		border-block: 0 1px solid var(--line-strong);
+		font: var(--type-label);
+		letter-spacing: var(--tracking-label);
+		text-transform: uppercase;
+		color: var(--muted);
+	}
+	.compare-table thead th:last-child {
+		color: var(--accent);
+		box-shadow: inset 0 -2px 0 var(--accent);
+	}
+	.compare-table tbody th {
+		inline-size: 28%;
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.compare-table td {
+		color: var(--ink-soft);
+	}
+	.compare-table td:last-child {
+		color: var(--ink);
+	}
+	.compare-table td .text-link {
+		display: flex;
+		margin-block-start: var(--space-2);
+	}
+
+	/* The work in numbers: each figure says what it counts and links to where it can be checked. */
+	.stat-strip {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+		gap: var(--space-6) var(--space-5);
+	}
+	.stat-strip > li > :is(a, div) {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		block-size: 100%;
+		padding-block-start: var(--space-4);
+		border-block-start: 1px solid var(--line-strong);
+		text-decoration: none;
+	}
+	.stat-value {
+		font: var(--type-stat);
+		letter-spacing: var(--tracking-stat);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink);
+	}
+	.stat-label {
+		color: var(--ink-soft);
+		font: var(--type-small);
+	}
+	.stat-source {
+		margin-block-start: auto;
+		font: var(--type-label);
+		letter-spacing: var(--tracking-label);
+		color: var(--secondary);
+	}
+	.stat-strip a:is(:hover, :focus-visible) .stat-value {
+		color: var(--accent);
+	}
+
+	/* Thanks: the papers PanCode learned from, listed plainly. */
+	.thanks-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		max-inline-size: var(--measure);
+	}
+	.thanks-list li {
+		display: grid;
+		gap: var(--space-1);
+		padding-block: var(--space-4);
+		border-block-start: 1px solid var(--line);
+	}
+	.thanks-list cite {
+		font-style: normal;
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.thanks-list a {
+		text-decoration: none;
+	}
+	.thanks-list a:is(:hover, :focus-visible) cite {
+		color: var(--accent);
+		text-decoration: underline;
+	}
+	.thanks-meta {
+		color: var(--muted);
+		font: var(--type-small);
+	}
+
+	/* Install methods are tabs on paper; each command sits on the code surface. */
+	.installer {
+		border: 1px solid var(--line-control);
+		border-radius: var(--radius);
+		background: var(--paper-raised);
+		text-align: start;
+	}
+	.installer > .installer-method {
+		padding: var(--space-4) var(--space-5);
+	}
+	.installer:not([data-tabs-ready]) .installer-method + .installer-method {
+		border-block-start: 1px solid var(--line);
+	}
+	.installer .tab-label {
+		margin-block-end: var(--space-3);
+		font: var(--type-label);
+		color: var(--ink);
+	}
+	.installer > .tab-list {
+		padding-inline: var(--space-5);
+	}
+	.installer-method .installer-command + .installer-command {
+		margin-block-start: var(--space-2);
+	}
+	.installer-note {
+		margin-block-start: var(--space-3);
+		color: var(--muted);
+		font: var(--type-caption);
+	}
+	.installer-note code {
+		white-space: nowrap;
+	}
+	.installer-status {
+		margin-block-start: var(--space-3);
+		padding-inline-start: var(--space-3);
+		border-inline-start: 2px solid var(--warning);
+		color: var(--ink-soft);
+		font: var(--type-caption);
+	}
+	/* A command on one line. A long one scrolls sideways beside its Copy button, which stays in view;
+	   the build makes the scrolling code focusable so a keyboard can scroll it too. */
+	.installer-command {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-inline-size: 0;
+		max-inline-size: 100%;
+		padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+		border: 1px solid var(--code-border);
+		border-radius: var(--radius);
+		background: var(--code);
+		color: var(--code-ink);
+		text-align: start;
+	}
+	.installer-command code {
+		flex: 1 1 auto;
+		min-inline-size: 0;
+		padding-block: var(--space-1);
+		background: transparent;
+		color: inherit;
+		font: var(--type-term);
+		white-space: pre;
+		overflow-wrap: normal;
+		overflow-x: auto;
+		overscroll-behavior-x: contain;
+		scrollbar-width: thin;
+	}
+	.installer-prompt {
+		margin-inline-end: 0.75ch;
+		color: var(--syntax-prompt);
+		user-select: none;
+	}
+	.installer-command .copy-icon-button {
+		flex: none;
+	}
+	/* A compact icon control: the copy glyph, then a check while the copied state lasts. The tooltip
+	   and live region carry the words. */
+	.copy-icon-button {
+		display: inline-grid;
+		place-items: center;
+		align-self: center;
+		inline-size: calc(var(--space-6) + var(--space-1));
+		block-size: calc(var(--space-6) + var(--space-1));
+		min-inline-size: 0;
+		min-block-size: 0;
+		padding: 0;
+		border: 1px solid var(--code);
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--code-muted);
+		transition:
+			color var(--motion-fast) var(--motion-ease),
+			border-color var(--motion-fast) var(--motion-ease);
+	}
+	.copy-icon-button[hidden] {
+		display: none;
+	}
+	.copy-icon-button svg {
+		grid-area: 1 / 1;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.4;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.copy-icon-button .copied-icon,
+	.copy-icon-button[data-copy-state="success"] .copy-icon {
+		visibility: hidden;
+	}
+	.copy-icon-button[data-copy-state="success"] .copied-icon {
+		visibility: visible;
+	}
+	.copy-icon-button:is(:hover, :focus-visible),
+	.copy-icon-button[data-copy-state="success"] {
+		color: var(--code-accent);
+		border-color: var(--code-border);
+	}
+	.copy-icon-button[data-copy-state="error"] {
+		color: var(--syntax-removed);
+		border-color: var(--syntax-removed);
+	}
+	@media (pointer: coarse) {
+		.copy-icon-button {
+			inline-size: calc(var(--space-7) - var(--space-1));
+			block-size: calc(var(--space-7) - var(--space-1));
+		}
+	}
+
+	/* The closing section repeats the hero's promise with the install command for this system. */
+	.finale {
+		display: grid;
+		justify-items: center;
+		gap: var(--space-5);
+		text-align: center;
+	}
+	.finale h2 {
+		font: var(--type-display);
+		letter-spacing: var(--tracking-display);
+		max-inline-size: 18ch;
+		margin: 0;
+	}
+	.finale > p:not(.eyebrow, .actions) {
+		max-inline-size: 44ch;
+		color: var(--ink-soft);
+		font: var(--type-lede);
+	}
+	.finale :is(.installer-command, .installer) {
+		inline-size: min(100%, 36rem);
+	}
+	.finale .actions {
+		justify-content: center;
+	}
+
+	@media (max-width: 1023px) {
+		.split,
+		.split.flip {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-areas: "text" "art";
+			gap: var(--space-6);
+		}
+		.points {
+			grid-template-columns: minmax(0, 1fr);
+			gap: var(--space-5);
+		}
+	}
+	/* Below 600 px the index scrolls sideways rather than squeezing five names into a row. */
+	@media (max-width: 599px) {
+		.pillar-index ol {
+			display: flex;
+			overflow-x: auto;
+			scroll-snap-type: x proximity;
+			scrollbar-width: none;
+		}
+		.pillar-index li {
+			flex: none;
+			scroll-snap-align: start;
+		}
+		.pillar-index a {
+			padding-inline-end: var(--space-5);
+		}
+		.artifact-bar,
+		.artifact-body,
+		.artifact > figcaption {
+			padding-inline: var(--space-4);
+		}
+	}
+	/* A narrow table becomes one block per row, each cell under its column's name. */
+	@media (max-width: 719px) {
+		.compare-table,
+		.compare-table :is(tbody, tr, th, td) {
+			display: block;
+		}
+		.compare-table caption {
+			display: block;
+			padding-block: 0 var(--space-4);
+		}
+		.compare-table thead {
+			position: absolute;
+			inline-size: 1px;
+			block-size: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+		.compare-table tr {
+			padding-block: var(--space-4);
+			border-block-start: 1px solid var(--line-strong);
+		}
+		.compare-table :is(th, td) {
+			inline-size: auto;
+			padding: 0;
+			border: 0;
+		}
+		.compare-table tbody th {
+			inline-size: auto;
+			margin-block-end: var(--space-3);
+		}
+		.compare-table td + td {
+			margin-block-start: var(--space-3);
+		}
+		.compare-table td[data-label]::before {
+			content: attr(data-label);
+			display: block;
+			margin-block-end: var(--space-1);
+			font: var(--type-label);
+			letter-spacing: var(--tracking-label);
+			text-transform: uppercase;
+			color: var(--muted);
+		}
+		.compare-table td:last-child[data-label]::before {
+			color: var(--accent);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.pillar-index a,
+		.copy-icon-button {
+			transition: none;
+		}
+	}
+}

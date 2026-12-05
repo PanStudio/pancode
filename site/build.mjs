@@ -132,6 +132,20 @@ for (const item of articles)
 	if (item.cover && !social.images[item.cover])
 		throw new Error(`Article ${item.slug} has no social preview; run python3 site/image-variants.py --social.`);
 if (!social.images[social.default]) throw new Error("The default social preview is missing.");
+// product.json "pages" maps a top-level URL to its title, description and optional share card (a capture id
+// with a preview in social-images.json); an entry overrides what the build would otherwise write. A listed
+// page that no other part of this build writes is built from the template of the same name, so a new page is
+// a template plus an entry here.
+const pageMeta = product.pages ?? {};
+for (const [path, meta] of Object.entries(pageMeta)) {
+	if (!/^\/(?:[a-z0-9-]+\.html)?$/.test(path)) throw new Error(`product.json pages: ${path} is not a top-level page.`);
+	for (const key of Object.keys(meta))
+		if (!["title", "description", "preview"].includes(key))
+			throw new Error(`product.json pages ${path}: unknown key ${key}.`);
+	if (!meta.title || !meta.description) throw new Error(`product.json pages ${path}: needs a title and a description.`);
+	if (meta.preview && !social.images[meta.preview])
+		throw new Error(`product.json pages ${path}: preview ${meta.preview} has no social image.`);
+}
 // Sitemap lastmod and article dateModified come from the last commit that
 // touched a page's sources. Without Git history (a deploy snapshot) they are omitted.
 // product.json counts only when its version changes, the one field page text shows.
@@ -213,7 +227,8 @@ const ref = (product.linkRef ?? source.ref).split("/").map(encodeURIComponent).j
 const repository = product.repository.replace(/\/$/, "");
 // The badge's release-notes link: the CHANGELOG section of this version, by GitHub's heading anchor. A changelog
 // without that section leaves the badge without the link.
-const releaseHeading = (await readFile(join(root, "..", "CHANGELOG.md"), "utf8"))
+const changelog = await readFile(join(root, "..", "CHANGELOG.md"), "utf8");
+const releaseHeading = changelog
 	.split("\n")
 	.find((line) => line.startsWith(`## ${product.version} `))
 	?.slice(3);
@@ -223,6 +238,95 @@ const releaseNotes =
 		.toLowerCase()
 		.replace(/[^\w\- ]/g, "")
 		.replaceAll(" ", "-")}`;
+// Figures a page shows as <!-- count:NAME -->, each read at build time from the source a reader can check:
+// the public Git history, CHANGELOG.md, the guide and tutorial registries, the PanHub index and the capture
+// registry. Dates come from commits and the changelog, never the build clock. The Git counts need a checkout
+// with history, as every release and Pages build has; a page that shows one fails to build without it.
+const releases = [...changelog.matchAll(/^## (\d+\.\d+\.\d+) - (\d{4}-\d{2}-\d{2})$/gm)].map(([, version, date]) => ({
+	version,
+	date,
+}));
+const figure = (n) => n.toLocaleString("en-US");
+const gitCount = (args, pattern, what) => {
+	let value = "";
+	try {
+		value = execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+	} catch {
+		/* Reported below with what the slot needed. */
+	}
+	if (!pattern.test(value)) throw new Error(`<!-- count:${what} --> needs a Git checkout with history.`);
+	return value;
+};
+const counts = {
+	commits: () => figure(Number(gitCount(["rev-list", "--count", "HEAD"], /^\d+$/, "commits"))),
+	"commits-date": () =>
+		updatedOn(gitCount(["log", "-1", "--format=%cs", "HEAD"], /^\d{4}-\d{2}-\d{2}$/, "commits-date")),
+	releases: () => figure(releases.length),
+	"first-release": () => updatedOn(releases.at(-1).date),
+	"latest-release": () => `v${escapeHtml(releases[0].version)}`,
+	"latest-release-date": () => updatedOn(releases[0].date),
+	tutorials: () => figure(tutorials.filter((item) => !item.draft).length),
+	guides: () => figure(index.length),
+	packs: () => figure(hubCatalog.rows.length),
+	recordings: () => figure(Object.values(captures).filter((item) => item.cast).length),
+	captures: () => figure(Object.keys(captures).length),
+};
+if (!releases.length) throw new Error("CHANGELOG.md has no release headings of the form ## X.Y.Z - YYYY-MM-DD.");
+const countCache = new Map();
+const count = (name, path) => {
+	if (!counts[name]) throw new Error(`${path} names an unknown count:${name}.`);
+	if (!countCache.has(name)) countCache.set(name, counts[name]());
+	return countCache.get(name);
+};
+// content/thanks.json: the papers PanCode thanks, listed plainly as <!-- thanks-list -->. Each entry is an
+// arXiv paper with its own title, authors and year, checked against its abstract page before it is added.
+const thanks = await read("content/thanks.json").then(JSON.parse, (error) => {
+	if (error.code === "ENOENT") return null;
+	throw error;
+});
+if (thanks) {
+	if (!Array.isArray(thanks)) throw new Error("content/thanks.json must be a list of papers.");
+	const seen = new Set();
+	for (const paper of thanks) {
+		const id = paper.arxiv_id;
+		if (!/^\d{4}\.\d{4,5}$/.test(id ?? "") || seen.has(id))
+			throw new Error(`content/thanks.json: invalid or repeated arxiv_id ${id}.`);
+		seen.add(id);
+		if (paper.url !== `https://arxiv.org/abs/${id}`)
+			throw new Error(`content/thanks.json ${id}: url must be https://arxiv.org/abs/${id}.`);
+		if (typeof paper.title !== "string" || !paper.title.trim()) throw new Error(`content/thanks.json ${id}: no title.`);
+		if (!Array.isArray(paper.authors) || !paper.authors.length || paper.authors.some((name) => !String(name).trim()))
+			throw new Error(`content/thanks.json ${id}: authors must be a list of names.`);
+		// An arXiv id starts with the year and month of first submission; a paper is not from before it.
+		if (!Number.isInteger(paper.year) || paper.year < 2000 + Number(id.slice(0, 2)))
+			throw new Error(`content/thanks.json ${id}: year must be a number no earlier than its arXiv id.`);
+	}
+}
+const authorList = (names) =>
+	names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+const thanksList = (path) => {
+	if (!thanks) throw new Error(`${path} shows the thanks list, but content/thanks.json does not exist.`);
+	return `<ol class="thanks-list">${thanks
+		.map(
+			(paper) =>
+				`<li><a href="${paper.url}"><cite>${escapeHtml(paper.title)}</cite></a><span class="thanks-meta">${escapeHtml(authorList(paper.authors))} · ${paper.year} · arXiv:${paper.arxiv_id}</span></li>`,
+		)
+		.join("")}</ol>`;
+};
+// <!-- command: TEXT --> is one command on one line with its Copy button, as the overview's install line.
+const copyIcons =
+	'<svg class="copy-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg><svg class="copied-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 8.5l3.25 3.25L13 5"/></svg>';
+// Slots any page template may use; the FAQ's structured data reads the same expanded text.
+const expandSlots = (html, path) =>
+	html
+		.replace(/<!--\s*command:\s*([\s\S]*?)\s*-->/g, (_, text) => commandLine(text))
+		.replace(/<!--\s*count:([a-z-]+)\s*-->/g, (_, name) => count(name, path))
+		.replace(/<!--\s*thanks-list\s*-->/g, () => thanksList(path));
+const commandLine = (text) => {
+	const command = text.trim();
+	const prompt = /^(?:irm|iwr)\s/.test(command) ? "PS&gt;" : "$";
+	return `<div class="installer-command"><code tabindex="0"><span class="installer-prompt" aria-hidden="true">${prompt}</span>${escapeHtml(command)}</code><button class="copy copy-icon-button" type="button" data-copy="${escapeHtml(command)}" data-copy-icon aria-label="Copy ${escapeHtml(command)}" title="Copy" hidden>${copyIcons}</button></div>`;
+};
 const sourceMap = new Map([
 	...index.map((item) => [item.source, docUrl(item.path)]),
 	...articles.map((item) => [`site/${item.folder}/${item.source}`, item.url]),
@@ -399,9 +503,9 @@ const plainText = (html) =>
 		.trim();
 // The overview's question list is a real FAQ; its structured data is read from the same HTML.
 const faq = [
-	...((await read("index.html")).match(/<div class="faq-items">([\s\S]*?)<\/div>\s*<\/section>/)?.[1] ?? "").matchAll(
-		/<details><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g,
-	),
+	...(
+		expandSlots(await read("index.html"), "/").match(/<div class="faq-items">([\s\S]*?)<\/div>\s*<\/section>/)?.[1] ?? ""
+	).matchAll(/<details><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g),
 ].map(([, question, answer]) => ({
 	"@type": "Question",
 	name: plainText(question),
@@ -544,7 +648,11 @@ function shell(html, path, title, description, type, options) {
 	);
 	let number = 0;
 	const result = inlineArt(
-		html.replace("<!-- site-header -->", consent + header).replace("<!-- site-footer -->", footer),
+		expandSlots(html, path)
+			// A command that scrolls sideways at narrow widths must take keyboard focus to be scrolled.
+			.replace(/(<div class="installer-command">\s*<code)(?![^>]*\stabindex=)/g, '$1 tabindex="0"')
+			.replace("<!-- site-header -->", consent + header)
+			.replace("<!-- site-footer -->", footer),
 		path,
 	)
 		.replace("<!-- site-head -->", head(path, title, description, type, options))
@@ -788,6 +896,10 @@ function docDescription(item, markdown) {
 		: item.excerpt;
 }
 async function writePage(path, html, title, description, type, { sources = [], preview } = {}) {
+	if (pageMeta[path]) {
+		({ title, description } = pageMeta[path]);
+		preview = pageMeta[path].preview ?? preview;
+	}
 	const file = join(out, path === "/" ? "index.html" : path.slice(1));
 	await mkdir(dirname(file), { recursive: true });
 	const lastmod = sources.length ? lastModified(sources) : null;
@@ -808,7 +920,7 @@ async function writePage(path, html, title, description, type, { sources = [], p
 		cast,
 		...(preview ? { preview } : {}),
 	});
-	if (/<!--\s*(?:site-|doc-|tutorial-|source-|hub-|footer-|version|art:)/.test(result))
+	if (/<!--\s*(?:site-|doc-|tutorial-|source-|hub-|footer-|version|art:|count:|thanks-|command:)/.test(result))
 		throw new Error(`Unresolved template slot in ${path}`);
 	await writeFile(file, result);
 	if (path !== "/404.html") urls.push({ path, lastmod });
@@ -876,9 +988,12 @@ for (const asset of JSON.parse(await read("animation-assets.json"))) {
 	}
 }
 await mkdir(join(out, "css"));
-// One render-blocking stylesheet: the generated tokens, then the site styles, in
-// the order the two separate files cascaded.
-await writeFile(join(out, "css/site.css"), minifyCss(`${await read("css/brand.css")}\n${await read("css/site.css")}`));
+// One render-blocking stylesheet: the generated tokens, the site styles, then the shared page blocks. The
+// layer order declared at the top of site.css decides precedence, not this file order.
+await writeFile(
+	join(out, "css/site.css"),
+	minifyCss(`${await read("css/brand.css")}\n${await read("css/site.css")}\n${await read("css/components.css")}`),
+);
 await writeFile(join(out, "css/landing.css"), minifyCss(await read("css/landing.css")));
 await writeFile(join(out, "css/art.css"), minifyCss(await read("css/art.css")));
 await mkdir(join(out, "js"));
@@ -1277,7 +1392,28 @@ for (const collection of collections) {
 	);
 }
 
+// Pages listed in product.json that nothing above wrote: a top-level template with the page's own name.
+const listedPages = [];
+for (const [path, meta] of Object.entries(pageMeta)) {
+	if (path === "/404.html" || urls.some((url) => url.path === path)) continue;
+	const name = path.slice(1);
+	if (!name || ["docs.html", "tutorial.html", "partials.html"].includes(name))
+		throw new Error(`product.json pages ${path}: this template is not a page of its own.`);
+	await writePage(path, await read(name), meta.title, meta.description, "WebPage", {
+		sources: [name, "product.json"],
+	});
+	listedPages.push({ path, ...meta });
+}
+// A top-level template that is neither a page nor one of the build's own templates was forgotten.
+for (const name of (await readdir(root)).filter((file) => file.endsWith(".html")))
+	if (
+		!["docs.html", "tutorial.html", "partials.html", "404.html", "index.html"].includes(name) &&
+		!urls.some((url) => url.path === `/${name}`)
+	)
+		throw new Error(`site/${name} is not built; list /${name} in product.json pages.`);
 for (const [path, target] of Object.entries(redirects)) {
+	if (path === "/404.html" || urls.some((url) => url.path === path))
+		throw new Error(`${path} is a page and a redirect; remove it from redirects.json.`);
 	const file = join(out, path.slice(1));
 	await mkdir(dirname(file), { recursive: true });
 	await writeFile(
@@ -1451,6 +1587,7 @@ await writeFile(
 				"every guide, the PanHub catalog, and every tutorial and research page above as Markdown in one file",
 			),
 			llmsLink("Overview", "/", "capabilities, models, installation, and common questions"),
+			...listedPages.map((page) => llmsLink(page.title.replace(titleSuffix, ""), page.path, page.description)),
 			llmsLink("Source repository", repository, "code, issues, and the full upstream guides"),
 			llmsLink("npm package", "https://www.npmjs.com/package/@panstudio/pancode"),
 			llmsLink("License", `${repository}/blob/main/LICENSE`, "PanCode License 1.0"),
