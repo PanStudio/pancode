@@ -7,14 +7,8 @@ import type { FleetHostSettings } from "../../core/defaults.js";
 import { runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import { shellJoin, shellQuote } from "../../core/shell-quote.js";
 import { fleetHost } from "./fleet-hosts.js";
+import { type FleetTransferEndpoint, formatFleetTransferEndpoint } from "./fleet-transfer-endpoint.js";
 import { buildSshArgs, LOCAL_HOST_ID } from "./transport.js";
-
-/** One side of a transfer: `local` is this machine, any other id a registered fleet host. */
-export interface FleetTransferEndpoint {
-	host: string;
-	/** Empty on the destination means the source path. On a host, a relative path is relative to the SSH user's home. */
-	path: string;
-}
 
 export interface FleetTransferResult {
 	from: FleetTransferEndpoint;
@@ -32,23 +26,6 @@ export interface FleetTransferResult {
 
 /** The transfer was not attempted; the message says why and what to do instead. */
 export class FleetTransferRefused extends Error {}
-
-const HOST_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u;
-
-/**
- * `<host>:<path>` names a path on a registered host (`local:` is this machine); anything else is a path here.
- * A destination of `<host>:` keeps the source path.
- */
-export function parseFleetTransferEndpoint(value: string): FleetTransferEndpoint {
-	const colon = value.indexOf(":");
-	const prefix = colon > 0 ? value.slice(0, colon) : "";
-	if (HOST_ID.test(prefix)) return { host: prefix, path: value.slice(colon + 1) };
-	return { host: LOCAL_HOST_ID, path: value };
-}
-
-export function formatFleetTransferEndpoint(endpoint: FleetTransferEndpoint): string {
-	return `${endpoint.host}:${endpoint.path}`;
-}
 
 interface Side {
 	id: string;

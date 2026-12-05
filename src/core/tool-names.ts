@@ -46,6 +46,7 @@ export const ToolNames = {
 	Verify: "verify",
 	RunScript: "run_script",
 	Browser: "browser",
+	FleetTransfer: "fleet_transfer",
 	// ORCHESTRATE
 	Dispatch: "dispatch",
 	Job: "job",

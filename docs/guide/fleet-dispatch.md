@@ -563,6 +563,8 @@ workstation ([Panes and the Files Pane](panes-and-files.md)):
 `pancode fleet transfer <from> <to>` copies a file or directory between this
 machine and a registered host, or from one host straight to another, with
 `rsync` over SSH ([fleet-transfer.ts](../../src/domains/dispatch/fleet-transfer.ts)).
+In a session, Panos does the same copy with the `fleet_transfer` tool when asked,
+for example "copy results/run1 from host-a to host-b".
 
 ```sh
 pancode fleet transfer host-a:/data/run1 host-b:/data/        # host to host
