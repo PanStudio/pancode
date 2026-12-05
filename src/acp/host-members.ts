@@ -329,7 +329,7 @@ function readResult(value: unknown, wire: WireQuestion[], original: AskUserQuest
 /**
  * `unattendedWindowMs` is the operator's `safety.unattendedAfterMs` (0 for none). An ask_user round
  * (`unattendedFallback`) waits the smaller of it and the client's request timeout, and a round nobody answered
- * comes back `timedOut`, so the tool takes the recommended option as the terminal does, instead of ending the turn.
+ * comes back `timedOut`, so the tool closes it with no answer as the terminal does, instead of ending the turn.
  */
 export function createAcpInterviewChannel(
 	channelOptions: { unattendedWindowMs?: () => number } = {},
@@ -404,7 +404,7 @@ export function createAcpInterviewChannel(
 				bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, { sessionId, interviewId });
 				// A round nobody answered gets the TUI's outcome when its window
 				// passes: an operator's own choice closes unanswered, and an ask_user
-				// round takes its recommended options. Any other round keeps the cancel below.
+				// round closes with no answer. Any other round keeps the cancel below.
 				if (outcome.err instanceof AcpTimeoutError && (operatorOnly || fallback)) {
 					return { answers: [], timedOut: { afterSeconds: Math.round(timeoutMs / 1000) } };
 				}

@@ -580,7 +580,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"safety.unattendedAfterMs": [
 		"Unattended timeout",
-		"Milliseconds a permission card or ask_user question waits for you before PanCode resolves it and keeps working: the parked call is denied, each unanswered question takes its recommended option unless that option leaves the workspace, and the session summary counts both. Any key on the card or question holds it. 0 waits forever, except that a YOLO question waits 300 s at most, and after one lapses with no key pressed since, later questions wait at most 30 s. User settings only.",
+		"Milliseconds a permission card or ask_user question waits for you before PanCode resolves it and keeps working: the parked call is denied, each unanswered question closes with no answer and no option picked, and the session summary counts both. Any key on the card or question holds it. 0 waits forever, except that a YOLO question waits 300 s at most, and after one lapses with no key pressed since, later questions wait at most 30 s. User settings only.",
 	],
 	"safety.yoloAccepted": [
 		"YOLO accepted",
