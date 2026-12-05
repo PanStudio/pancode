@@ -2897,7 +2897,7 @@ describe("transcript block grammar", () => {
 				{
 					level: "warn" as const,
 					text:
-						"Worker scout asks to run bash, which runs a shell command: autonomy default asks. Approve once, or Esc denies this call. /view dispatch:run-9",
+						"Worker scout asks to run bash, which runs a command: autonomy default asks. Approve once, or Esc denies this call. /view dispatch:run-9",
 					source: "fleet" as const,
 				},
 				"Fleet",

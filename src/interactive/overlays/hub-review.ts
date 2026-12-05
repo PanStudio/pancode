@@ -842,7 +842,7 @@ interface ReviewOverlaySpec {
 	/** Refresh only; never repeats a write. */
 	retryRefresh: () => HubRefreshResult;
 	onCancel: () => void;
-	onDone: (result: HubApplyResult) => void;
+	onDone: (getApplied: () => HubApplyResult) => void;
 }
 
 function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
@@ -891,7 +891,7 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 				}
 				if (matchesKey(data, "escape") || matchesKey(data, "enter")) {
 					settled = true;
-					if (applied) spec.onDone(applied);
+					if (applied) spec.onDone(() => applied as HubApplyResult);
 					return;
 				}
 			} else {
@@ -995,7 +995,7 @@ export function openHubReviewOverlay(tui: TUI, options: OpenHubReviewOptions): O
 			: {}),
 		retryRefresh: () => options.retryRefresh(),
 		onCancel: options.onCancel,
-		onDone: (result) => options.onDone(result),
+		onDone: (getApplied) => options.onDone(getApplied()),
 	});
 }
 
@@ -1028,6 +1028,6 @@ export function openHubImportOverlay(tui: TUI, options: OpenHubImportOptions): O
 		commit: () => options.outcome(options.plan, options.commit(options.plan)),
 		retryRefresh: () => options.retryRefresh(),
 		onCancel: options.onCancel,
-		onDone: (result) => options.onDone(result),
+		onDone: (getApplied) => options.onDone(getApplied()),
 	});
 }
