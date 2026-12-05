@@ -802,8 +802,8 @@ function isFullWindowPrompt(inputs: SessionPromptInputs): boolean {
 	return typeof inputs.contextWindow === "number" && inputs.contextWindow >= COMPACT_CONTEXT_WINDOW_TOKENS;
 }
 
-/** The exact wire model id, case-normalized, the full-window working notes are pinned to. */
-const FULL_WINDOW_NOTES_MODELS: ReadonlySet<string> = new Set(["claude-opus-5.5"]);
+/** The exact wire model ids, case-normalized, the full-window working notes are pinned to. */
+const FULL_WINDOW_NOTES_MODELS: ReadonlySet<string> = new Set(["claude-opus-5.5", "claude-opus-5-5"]);
 
 function renderToolContractBlock(inputs: SessionPromptInputs, autonomyLevel: string): string {
 	if (inputs.providerSupportsTools === false) {
