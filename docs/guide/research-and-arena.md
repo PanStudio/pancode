@@ -94,9 +94,9 @@ pancode research start --check bench --metric wall_ms --direction min \
 model; name both or neither. The campaign prints one line per step and ends with a summary:
 
 ```text
-A/A: inconclusive (too few trials to judge the noise; raise --trials); inconclusive, median delta +5.15%, 95% CI [-14.69%, +21.51%]
-  it-0001  ratcheted; improved, median delta -99.43%, 95% CI [-99.58%, -99.37%]; gates correct pass; cost unknown
-  it-0002  not-improved; unchanged, median delta -3.28%, 95% CI [-20.43%, +33.28%]; gates correct pass; cost unknown
+A/A: inconclusive (too few trials to judge the noise; raise --trials); inconclusive, median delta <delta>, 95% CI [<low>, <high>]
+  it-0001  ratcheted; improved, median delta <delta>, 95% CI [<low>, <high>]; gates correct pass; cost unknown
+  it-0002  not-improved; unchanged, median delta <delta>, 95% CI [<low>, <high>]; gates correct pass; cost unknown
 stopped: max-iterations: ran 2 of 2 iterations
 ```
 
