@@ -44,6 +44,8 @@ export async function prepareFleetHostCheckout(
 	const head = await git(["rev-parse", "HEAD"]);
 	if (head.exitCode !== 0) return { refusal: `${root} has no commit yet; commit once so the host can clone it` };
 	const origin = await git(["config", "--get", "remote.origin.url"]);
+	const originUrl =
+		origin.exitCode === 0 && origin.stdout.trim() !== "" ? withoutCredentials(origin.stdout.trim()) : null;
 	const directory = mkdtempSync(join(pancodeCacheDir(), "fleet-checkout-"));
 	try {
 		const bundle = join(directory, "project.bundle");
@@ -55,7 +57,7 @@ export async function prepareFleetHostCheckout(
 			root,
 			branch: name,
 			head: head.stdout.trim(),
-			origin: origin.exitCode === 0 && origin.stdout.trim() !== "" ? origin.stdout.trim() : null,
+			origin: originUrl,
 			bundle,
 			bytes: statSync(bundle).size,
 			cleanup: () => rmSync(directory, { recursive: true, force: true }),
@@ -64,6 +66,25 @@ export async function prepareFleetHostCheckout(
 		rmSync(directory, { recursive: true, force: true });
 		throw error;
 	}
+}
+
+/**
+ * The origin URL with no secret in it, so setup never copies a credential to a host or prints one. An HTTP(S) URL loses
+ * its whole userinfo, since a token may sit in the user field; any other URL keeps its user (an SSH login such as
+ * `git@`) and loses a password. The scp-like `git@host:path` form is not a URL and carries no password.
+ */
+function withoutCredentials(url: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return url;
+	}
+	const web = parsed.protocol === "http:" || parsed.protocol === "https:";
+	if (parsed.password === "" && (!web || parsed.username === "")) return url;
+	parsed.password = "";
+	if (web) parsed.username = "";
+	return parsed.toString();
 }
 
 export function describeFleetHostCheckout(plan: FleetHostCheckoutPlan): string {
