@@ -19,7 +19,7 @@ import type { NoticeLevel } from "./notice-source.js";
  *   /loop <every> [--count N | --for DUR | --until-stopped] [--timeout DUR] <task...>
  *   /loop <every> [--count N | --for DUR | --until-stopped] [--timeout DUR] [--until PRED]
  *         [--on-match notice|main_turn] [--follow-up TEXT] --command <program> [args...]
- *   /loop | status [id] | pause <id> | resume <id> | cancel <id> [--now]
+ *   /loop | status [id] | pause <id> | resume <id> | cancel [id] [--now]
  *
  * Three rules keep the grammar honest:
  *
@@ -366,11 +366,11 @@ export function parseLoopArgv(argv: ReadonlyArray<string>): LoopParseResult {
 		return "error" in parsed ? fail(parsed.error) : { ok: true, command: { kind: "status", id: parsed.id } };
 	}
 	if (LOOP_CONTROL_VERBS.includes(verb)) {
-		// `cancel <id> --now` aborts the current run, and bare `cancel --now` picks the one active loop.
+		// `cancel <id> --now` aborts the current run, and a bare `cancel`, with or without `--now`, picks the one active loop.
 		const now = verb === "cancel" && tokens.includes("--now");
 		if (now) tokens = [verb, ...tokens.slice(1).filter((token) => token !== "--now")];
-		if (now && tokens.length === 1)
-			return { ok: true, command: { kind: "control", action: "cancel", id: undefined, now: true } };
+		if (verb === "cancel" && tokens.length === 1)
+			return { ok: true, command: { kind: "control", action: "cancel", id: undefined, ...(now ? { now: true } : {}) } };
 		const parsed = parseId(verb, tokens);
 		const action = verb as JobControlAction;
 		return "error" in parsed
@@ -636,9 +636,7 @@ function loopCreatedLines(job: JobRecord, args: LoopCreateArgs, now: number): st
 			...alsoLines(job),
 		);
 	}
-	lines.push(
-		`/loop status ${job.id} · /loop cancel ${job.id} finishes the current run · /loop cancel ${job.id} --now aborts it`,
-	);
+	lines.push("/loop status · /loop cancel finishes the current run · --now aborts it");
 	return lines;
 }
 
@@ -735,7 +733,7 @@ export async function runLoopCommand(command: LoopCommand, host: LoopHost): Prom
 					"error",
 					active.length === 0
 						? "No active loop to cancel. Run /loop to see the jobs"
-						: "/loop cancel --now needs a job id when several loops are active. Run /loop to see them",
+						: "/loop cancel needs a job id when several loops are active. Run /loop to see them",
 				);
 				return;
 			}
