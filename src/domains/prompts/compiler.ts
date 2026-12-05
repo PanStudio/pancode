@@ -467,7 +467,7 @@ function settingsChangePolicy(inputs: SessionPromptInputs, autonomyLevel: string
 	return "Changing a setting is the operator's step: name the /settings area or the pancode configure command that changes it.";
 }
 
-export function sessionCanUseSkills(inputs: SessionPromptInputs): boolean {
+function sessionCanUseSkills(inputs: SessionPromptInputs): boolean {
 	return (
 		sessionHasContext(inputs) &&
 		inputs.skillDiscoveryEnabled !== false &&
