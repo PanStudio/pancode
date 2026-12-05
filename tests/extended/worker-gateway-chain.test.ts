@@ -648,5 +648,7 @@ test("an unavailable verifier entry cannot rerun with changed arguments and stil
 	strictEqual(run.result.exitCode, 0);
 	strictEqual(lastAssistantText(run.events), report);
 	strictEqual(run.requests, 5);
-	ok(!run.bodies.at(-1)?.tools, "the final synthesis request has no work tools");
+	// Design 11a (#78): on openai-completions the synthesis round keeps the work round's tools with tool_choice auto.
+	deepStrictEqual(run.bodies.at(-1)?.tools, run.bodies[0]?.tools, "the final synthesis keeps the tool prefix");
+	strictEqual(run.bodies.at(-1)?.tool_choice, "auto", "the final synthesis leaves the tool choice to the model");
 });
