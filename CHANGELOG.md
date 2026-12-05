@@ -35,6 +35,7 @@
 - A dispatch task takes `slot` instead of `workerProfile`, and a playbook step takes `slot` instead of `profile`.
 - The `interface.demo` setting and the `--demo` and `--no-demo` flags are removed. Ask `Show me around PanCode` for a guided look, and use `interface.outputDetail: compact` to quiet tips and footer hints.
 - The `pancode-tour` hub skill is removed. PanCode follows the shipped `docs/guide/show-me-around.md` guide instead.
+- croc is removed from the optional programs and from `pancode doctor`. Use `pancode fleet transfer` to move data between hosts.
 - Inside a pane of your own herdr, bare `pancode` no longer opens a nested pane host. It stays in that pane, as it does under tmux, zellij or screen.
 
 ### Hosts
@@ -46,6 +47,12 @@
 - Settings lets you clear the standing worker host preference, `fleet.defaultHost`.
 - The standing worker host setting says workers run here without a preference unless you choose another host when asked.
 - The host removal card says to clear the standing preference if it names that host.
+- Work on a host keeps running when the laptop sleeps or the link drops. A run reattaches when the client comes back, and a run that finished while the client was away is replayed from the host's record. A host run keeps going until its own deadline.
+- Outside Windows, opening a session over SSH that is already open in a local terminal takes it over: the local terminal says so and exits, and the draft carries across. Ctrl+B then q detaches.
+- `pancode fleet transfer <from> <to>` copies a file or directory between this machine and a host, or between two hosts, over rsync and SSH. A host-to-host copy runs on the source host and is refused, naming both hosts, when the source cannot reach the destination. Panos does the same with the `fleet_transfer` tool.
+- Landing, discarding or cancelling a host run removes its task worktree on the host, and a run that brings nothing back releases it when it ends. An unreachable or removed host keeps the worktree, and the land result says so.
+- Removing a host says which files stay on it and that running work finishes. The unreachable-host hint matches the failure, and a host that was never checked points at `pancode fleet hosts setup`.
+- A new tutorial shows how to leave work running on a remote host overnight and collect it the next morning.
 
 ### Onboarding
 
