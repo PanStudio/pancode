@@ -24,7 +24,7 @@ export function createRolePaint(depth: ColorDepth = colorDepth()): RolePaint {
 			const resolved = resolveRole(role);
 			const strong = bold || resolved.bold === true;
 			const dim = depth === "none" && !strong && roleDimsWithoutColor(role);
-			const color = sgrFor({ fg: resolved.color }, depth, background);
+			const color = sgrFor({ fg: resolved.color, fgRole: role, bold: strong }, depth, background);
 			const intensityClose = (strong || dim) && !color.close.split(";").includes("22") ? "22" : "";
 			found = {
 				open: [strong ? "1" : "", dim ? "2" : "", color.open].filter((part) => part.length > 0).join(";"),

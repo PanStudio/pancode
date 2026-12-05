@@ -186,8 +186,8 @@ function sgrGroups(parameters: string): string[] {
 	const groups: string[] = [];
 	for (let index = 0; index < values.length; index += 1) {
 		const value = values[index] ?? "";
-		const size =
-			value === "38" || value === "48" ? (values[index + 1] === "2" ? 5 : values[index + 1] === "5" ? 3 : 1) : 1;
+		const color = value === "38" || value === "48" || value === "58";
+		const size = color ? (values[index + 1] === "2" ? 5 : values[index + 1] === "5" ? 3 : 1) : 1;
 		groups.push(values.slice(index, index + size).join(";"));
 		index += size - 1;
 	}
@@ -198,41 +198,15 @@ const joinGroups = (...lists: string[][]): string => [...new Set(lists.flat())].
 /** An intensity reset ends a dim that `base` must then resume. */
 function sgrResetsIntensity(code: string): boolean {
 	const parameters = code.slice(2, -1);
-	return parameters === "" || sgrGroups(parameters).some((group) => group === "0" || group === "22");
+	if (parameters === "") return true;
+	// A compound can reset intensity and then request bold or dim for the nested span.
+	let reset = false;
+	for (const group of sgrGroups(parameters)) {
+		if (group === "" || group === "0" || group === "22") reset = true;
+		else if (group === "1" || group === "2") reset = false;
+	}
+	return reset;
 }
-
-/** Only these roles paint marks, not information-bearing words. A label can share a mark's palette family. */
-const PALETTE_MARKS: ReadonlySet<PancodeToken> = new Set<PancodeToken>([
-	"border",
-	"separator",
-	"divider",
-	"gutter",
-	"quoteRail",
-	"transcriptRule",
-	"listMarker",
-	"scrollMarker",
-	"composerRail",
-	"attentionRail",
-	"meterFill",
-	"activityLow",
-	"activityMedium",
-	"activityHigh",
-	"meterFree",
-	"meterReserve",
-	"meterSystem",
-	"meterTools",
-	"meterResults",
-	"meterAgents",
-	"meterSkills",
-	"meterMemory",
-	"meterProject",
-	"meterConversation",
-	"toolGlyph",
-	"wordmark",
-	"wordmarkCode",
-	"frame",
-	"frameStrong",
-]);
 
 function colorFor(
 	token: PancodeToken,
@@ -246,15 +220,22 @@ function colorFor(
 	return {
 		...palette(background)[name],
 		name,
-		terminalForeground: background === null && !PALETTE_MARKS.has(token) && overrides?.[name] === undefined,
+		useHostInk: overrides?.[name] === undefined,
 	};
 }
 
-export function fgSequence(token: PancodeToken, depth: ColorDepth = colorDepth()): string {
-	const background = terminalBackground();
-	const color = colorFor(token, DEFAULT_THEME_CONTEXT, background);
-	const { open } = sgrFor({ fg: color }, depth, background);
+function foregroundSequence(
+	token: PancodeToken,
+	scope: ThemeContext,
+	depth: ColorDepth,
+	background: ThemeBackground | null,
+): string {
+	const { open } = sgrFor({ fg: colorFor(token, scope, background), fgRole: token }, depth, background);
 	return open.length > 0 ? `\u001b[${open}m` : "";
+}
+
+export function fgSequence(token: PancodeToken, depth: ColorDepth = colorDepth()): string {
+	return foregroundSequence(token, DEFAULT_THEME_CONTEXT, depth, terminalBackground());
 }
 
 export function createPancodeTheme(
@@ -276,7 +257,7 @@ export function createPancodeTheme(
 	const sgr = (mods: PaintMods): Sgr => {
 		const scope = context();
 		const background = currentBackground();
-		const bold = mods.bold ?? (mods.fg === undefined ? false : tokenStyle(mods.fg, scope, mods.state).bold);
+		const bold = mods.bold ?? (mods.fg !== undefined && tokenStyle(mods.fg, scope, mods.state).bold === true);
 		const dim =
 			mods.dim === true || (depth === "none" && !bold && mods.fg !== undefined && dimsWithoutColor(mods.fg, mods.state));
 		const bg = mods.bg === undefined ? undefined : colorFor(mods.bg, scope, background);
@@ -287,7 +268,11 @@ export function createPancodeTheme(
 		const projection = background ?? (skinnedSurface && (depth === "truecolor" || depth === "256") ? "dark" : null);
 		const pair = sgrFor(
 			{
-				...(mods.fg === undefined ? {} : { fg: colorFor(mods.fg, scope, projection, mods.state, overOwned) }),
+				...(mods.fg === undefined
+					? {}
+					: { fg: colorFor(mods.fg, scope, projection, mods.state, overOwned), fgRole: mods.fg }),
+				...(mods.state === undefined ? {} : { state: mods.state }),
+				bold,
 				...(bg === undefined ? {} : { bg }),
 			},
 			depth,
@@ -305,11 +290,7 @@ export function createPancodeTheme(
 		const { open } = sgr(mods);
 		return open.length === 0 ? text : `\u001b[${open}m${text}${SGR_RESET}`;
 	};
-	const fgOpen = (token: PancodeToken): string => {
-		const background = currentBackground();
-		const { open } = sgrFor({ fg: colorFor(token, context(), background) }, depth, background);
-		return open.length > 0 ? `\u001b[${open}m` : "";
-	};
+	const fgOpen = (token: PancodeToken): string => foregroundSequence(token, context(), depth, currentBackground());
 	return {
 		depth,
 		truecolor: depth === "truecolor",
@@ -333,10 +314,15 @@ export function createPancodeTheme(
 			const foreground = fgOpen(role);
 			// A reset already restores the terminal's own ink. Leave nested spans intact.
 			if (foreground === "\u001b[39m") return `${foreground}${text}${SGR_RESET}`;
-			const dims = foreground.endsWith(";2m");
-			const resumed = text.replace(SGR_SEQUENCE, (code) =>
-				sgrResetsForeground(code) || (dims && sgrResetsIntensity(code)) ? `${code}${foreground}` : code,
-			);
+			const dims = sgrGroups(foreground.slice(2, -1)).includes("2");
+			const resumed = text.replace(SGR_SEQUENCE, (code) => {
+				if (dims) {
+					// Dim ink is terminal-default. A lone 22 leaves a nested syntax color in force; restore only dim.
+					if (!sgrResetsIntensity(code)) return code;
+					return `${code}${sgrResetsForeground(code) ? foreground : SGR_DIM}`;
+				}
+				return sgrResetsForeground(code) ? `${code}${foreground}` : code;
+			});
 			return `${foreground}${resumed}${SGR_RESET}`;
 		},
 	};
