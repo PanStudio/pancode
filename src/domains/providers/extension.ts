@@ -15,7 +15,7 @@ import { authNotRequiredStatus, connectionRequiresAuth, openAuthStorage, resolve
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
 import { readConnectionCheck } from "./connection-check-record.js";
-import { readConnectionModelSnapshot, recordProbedModelSnapshot } from "./connection-model-cache.js";
+import { readConnectionModelSnapshot, recordProbedModelSnapshotAsync } from "./connection-model-cache.js";
 import {
 	type ConnectionHealth,
 	type ConnectionStatus,
@@ -875,7 +875,7 @@ export function createProvidersBundle(
 			const status = buildStatus(current, desc, probeResult, previous);
 			if (toolProbe) status.toolProbe = toolProbe;
 			statuses.set(connection.id, status);
-			recordProbedModelSnapshot(connection, desc, probeResult);
+			await recordProbedModelSnapshotAsync(connection, desc, probeResult);
 			// Durable so the next process resolves this endpoint's real slot count
 			// instead of the conservative default. Fire and forget: the probe's answer
 			// is already in `statuses`, and a failed write must not fail the probe.

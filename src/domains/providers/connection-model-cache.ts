@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CatalogRow, parseCatalogRow } from "../../core/catalog-row.js";
 import { sha256Hex } from "../../core/hash.js";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
 import { setConnectionCatalogRows } from "./connection-catalog-rows.js";
 import { type CapabilityFlags, THINKING_LEVELS, type ThinkingLevel } from "./types/capability-flags.js";
@@ -269,16 +269,15 @@ function readSnapshotFile(
 	}
 }
 
-/** Best-effort atomic replacement of one connection's disposable probe snapshot. */
-export function recordConnectionModelSnapshot(
+function buildConnectionModelSnapshot(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	models: ReadonlyArray<string>,
 	options: Pick<
 		ConnectionModelCacheOptions,
 		"cacheDir" | "nowMs" | "modelLabels" | "modelCreatedAt" | "modelCapabilities" | "modelContextWindows" | "modelRates"
-	> = {},
-): boolean {
-	if (connection.id.length === 0 || connection.runtime.length === 0) return false;
+	>,
+): ConnectionModelSnapshot | null {
+	if (connection.id.length === 0 || connection.runtime.length === 0) return null;
 	const snapshot: ConnectionModelSnapshot = {
 		version: CONNECTION_MODEL_CACHE_VERSION,
 		connectionId: connection.id,
@@ -299,6 +298,20 @@ export function recordConnectionModelSnapshot(
 	if (modelRates !== undefined) snapshot.modelRates = modelRates;
 	// This process prices from what was just listed, whether or not the file write below succeeds.
 	setConnectionCatalogRows(connection, snapshot.modelRates);
+	return snapshot;
+}
+
+/** Best-effort atomic replacement of one connection's disposable probe snapshot. */
+export function recordConnectionModelSnapshot(
+	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
+	models: ReadonlyArray<string>,
+	options: Pick<
+		ConnectionModelCacheOptions,
+		"cacheDir" | "nowMs" | "modelLabels" | "modelCreatedAt" | "modelCapabilities" | "modelContextWindows" | "modelRates"
+	> = {},
+): boolean {
+	const snapshot = buildConnectionModelSnapshot(connection, models, options);
+	if (snapshot === null) return false;
 	try {
 		// Every successful probe confirms the same list. Rewriting it costs a synchronous fsync on the probe path,
 		// so a snapshot that already says the same and is not yet half way to expiry stands as written.
@@ -319,6 +332,36 @@ export function recordConnectionModelSnapshot(
 	}
 }
 
+/** Async variant for background provider probes so fsync runs in libuv instead of stalling the TUI loop. */
+export async function recordConnectionModelSnapshotAsync(
+	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
+	models: ReadonlyArray<string>,
+	options: Pick<
+		ConnectionModelCacheOptions,
+		"cacheDir" | "nowMs" | "modelLabels" | "modelCreatedAt" | "modelCapabilities" | "modelContextWindows" | "modelRates"
+	> = {},
+): Promise<boolean> {
+	const snapshot = buildConnectionModelSnapshot(connection, models, options);
+	if (snapshot === null) return false;
+	try {
+		const existing = readSnapshotFile(connection, {
+			...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
+			...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
+			ttlMs: CONNECTION_MODEL_CACHE_TTL_MS / 2,
+		});
+		if (existing !== null && sameSnapshotContent(existing, snapshot)) return true;
+		const cacheDir = options.cacheDir ?? pancodeCacheDir();
+		await safeResourceWriteAsync(
+			connectionModelSnapshotPath(connection.id, cacheDir),
+			`${JSON.stringify(snapshot, null, 2)}\n`,
+			{ encoding: "utf8" },
+		);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Record what a successful probe listed, with everything the listing said. A probe that answered from this cache
  * records nothing, and a partial rewrite would drop the capabilities a later process needs to answer from it.
@@ -330,6 +373,22 @@ export function recordProbedModelSnapshot(
 ): void {
 	if (!probe.ok || probe.modelsSource === "cache" || probe.models === undefined || probe.models.length === 0) return;
 	recordConnectionModelSnapshot(connection, probe.models, {
+		...(probe.modelLabels ? { modelLabels: probe.modelLabels } : {}),
+		...(probe.modelCreatedAt ? { modelCreatedAt: probe.modelCreatedAt } : {}),
+		...(runtime.listsModelCapabilities && probe.modelCapabilities ? { modelCapabilities: probe.modelCapabilities } : {}),
+		...(probe.modelContextWindows ? { modelContextWindows: probe.modelContextWindows } : {}),
+		...(probe.modelRates ? { modelRates: probe.modelRates } : {}),
+	});
+}
+
+/** Async variant of `recordProbedModelSnapshot` for live background probes. */
+export async function recordProbedModelSnapshotAsync(
+	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
+	runtime: Pick<RuntimeDescriptor, "listsModelCapabilities">,
+	probe: ProbeResult,
+): Promise<void> {
+	if (!probe.ok || probe.modelsSource === "cache" || probe.models === undefined || probe.models.length === 0) return;
+	await recordConnectionModelSnapshotAsync(connection, probe.models, {
 		...(probe.modelLabels ? { modelLabels: probe.modelLabels } : {}),
 		...(probe.modelCreatedAt ? { modelCreatedAt: probe.modelCreatedAt } : {}),
 		...(runtime.listsModelCapabilities && probe.modelCapabilities ? { modelCapabilities: probe.modelCapabilities } : {}),

@@ -1112,18 +1112,66 @@ function createWriter(
 		return appendFd;
 	}
 
+	let asyncFsyncInFlight = false;
+
 	function scheduleFsync(): void {
 		if (fsyncTimer !== null) return;
 		fsyncTimer = setTimeout(() => {
 			fsyncTimer = null;
-			try {
-				flushPendingAppends();
-			} catch {
-				// Keep the obligation pending. Explicit flush/checkpoint/close
-				// retries and reports an error if storage is still unavailable.
-			}
+			void flushPendingAppendsAsync();
 		}, APPEND_FSYNC_DEBOUNCE_MS);
 		fsyncTimer.unref?.();
+	}
+
+	/**
+	 * Background debounce flush runs fsync in libuv on a separate handle so it never blocks the
+	 * event loop or aliases `appendFd` if `closeAppendFd` runs concurrently (#428). Explicit
+	 * flush, checkpoint, and close still call synchronous `flushPendingAppends()`.
+	 */
+	async function flushPendingAppendsAsync(): Promise<void> {
+		if (asyncFsyncInFlight || stateRootRemoved()) return;
+		let observed: BigIntStats | null = null;
+		try {
+			if (appendFd !== null) {
+				observed = fstatSync(appendFd, { bigint: true });
+				if (!pendingFsync && sameFileSnapshot(lastFsyncStat, observed)) return;
+			} else if (!pendingFsync) {
+				return;
+			}
+		} catch {
+			return;
+		}
+		asyncFsyncInFlight = true;
+		let handle: Awaited<ReturnType<typeof fsOpen>> | undefined;
+		try {
+			handle = await fsOpen(paths.current, process.platform === "win32" ? "r+" : "r");
+			await handle.sync();
+			if (appendFd !== null && observed !== null) {
+				try {
+					const after = fstatSync(appendFd, { bigint: true });
+					if (sameFileSnapshot(observed, after)) {
+						lastFsyncStat = observed;
+						pendingFsync = false;
+					} else if (pendingFsync) {
+						scheduleFsync();
+					}
+				} catch {
+					// Descriptor closed or rotated while syncing; explicit close flushed it.
+				}
+			} else {
+				pendingFsync = false;
+			}
+		} catch {
+			// Keep the obligation pending. Explicit flush/checkpoint/close
+			// retries and reports an error if storage is still unavailable.
+		} finally {
+			asyncFsyncInFlight = false;
+			try {
+				await handle?.close();
+			} catch {
+				// Best-effort close of the background sync handle.
+			}
+		}
 	}
 
 	function flushPendingAppends(): void {

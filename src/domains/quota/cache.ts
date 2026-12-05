@@ -20,6 +20,7 @@ import {
 	readSharedQuotaState,
 	type SharedQuotaState,
 	updateSharedQuotaState,
+	updateSharedQuotaStateAsync,
 } from "./shared-state.js";
 import type { QuotaProvider, UsageSnapshot } from "./types.js";
 
@@ -120,6 +121,11 @@ export function createQuotaCache(options: QuotaCacheOptions = {}): QuotaCache {
 		const merged = updateSharedQuotaState(sharedStatePath, state, now());
 		if (merged !== null) adopt(merged);
 	};
+	const publishAsync = async (): Promise<void> => {
+		if (sharedStatePath === undefined) return;
+		const merged = await updateSharedQuotaStateAsync(sharedStatePath, state, now());
+		if (merged !== null) adopt(merged);
+	};
 
 	/** What resolve answers without spending a read, or null when the provider is due. */
 	const heldAnswer = async (
@@ -185,7 +191,7 @@ export function createQuotaCache(options: QuotaCacheOptions = {}): QuotaCache {
 				...(scope !== undefined ? { scope } : {}),
 			});
 		}
-		if (shared) publish();
+		if (shared) await publishAsync();
 		return answer;
 	};
 

@@ -6,7 +6,7 @@ import { ANTIGRAVITY_RUNTIME_ID, delegationAgentFor, stockAntigravityAgent } fro
 import type { Api, Model } from "../../../engine/types.js";
 import { findExecutableOnPath } from "../../../lib/programs/resolve.js";
 import { synthesizeCatalogBackedModel } from "../catalog.js";
-import { readConnectionModelSnapshot, recordConnectionModelSnapshot } from "../connection-model-cache.js";
+import { readConnectionModelSnapshot, recordConnectionModelSnapshotAsync } from "../connection-model-cache.js";
 import type { CapabilityFlags } from "../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../types/knowledge-base.js";
@@ -78,7 +78,7 @@ async function probeAntigravity(connection: ConnectionDescriptor, ctx: ProbeCont
 			return { ok: false, failureKind: "catalog-unavailable", error: "agy offered no models in session/new" };
 		}
 		ctx.signal?.throwIfAborted();
-		recordConnectionModelSnapshot(connection, listed.models);
+		await recordConnectionModelSnapshotAsync(connection, listed.models);
 		return { ok: true, latencyMs: Math.round(performance.now() - started), models: listed.models };
 	} catch (err) {
 		return {

@@ -6,7 +6,7 @@ import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import {
 	type ConnectionModelSnapshot,
 	readConnectionModelSnapshot,
-	recordConnectionModelSnapshot,
+	recordConnectionModelSnapshotAsync,
 } from "../../connection-model-cache.js";
 import { applyModelCapabilityPatch } from "../../model-capabilities.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
@@ -167,7 +167,7 @@ async function probeCopilotSdk(
 				longContext: row.longContext ? rowCapabilities(row, row.longContext.contextWindow) : undefined,
 			});
 		}
-		recordConnectionModelSnapshot(connection, models, { modelLabels, modelCapabilities, modelContextWindows });
+		await recordConnectionModelSnapshotAsync(connection, models, { modelLabels, modelCapabilities, modelContextWindows });
 		const capabilityModelId =
 			connection.defaultModel && listed.has(connection.defaultModel) ? connection.defaultModel : models[0];
 		const discoveredCapabilities = capabilityModelId ? modelCapabilities[capabilityModelId] : undefined;

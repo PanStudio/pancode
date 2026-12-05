@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { outputStyleLabel } from "../../core/defaults.js";
-import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profile.js";
+import { peekHarnessProfile, scheduleLessonShown } from "../../core/harness-profile.js";
 import { setPresentationTier, tierPolicy } from "../../core/presentation-tier.js";
 import { resolveSteerTarget } from "../editor-steer.js";
 import { harnessEditorChrome, projectThinkingRail } from "../footer/chrome-projection.js";
@@ -55,7 +55,7 @@ export function createPresentationEditor(scope: PresentationScope) {
 		onCompactKeysDoorShown: () => {
 			if (compactKeysDoorCounted) return;
 			compactKeysDoorCounted = true;
-			setImmediate(() => recordLessonShown("compact:keys"));
+			setImmediate(() => scheduleLessonShown("compact:keys"));
 		},
 		getSubmitKeyLabel: () => formatKeyLabel(keybindings.getKeys("tui.input.submit")[0], "Enter"),
 		getNewlineKeyLabel: () => formatKeyLabel(keybindings.getKeys("tui.input.newLine")[0], "Ctrl+J"),

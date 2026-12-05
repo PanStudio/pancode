@@ -13,9 +13,10 @@
  */
 
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { tryWithStateFileLockSync } from "../../core/state-file-lock.js";
+import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
+import { tryWithStateFileLockSync, withStateFileLock } from "../../core/state-file-lock.js";
 import { QUOTA_STATUSES } from "../../core/telemetry/session-vocabulary.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStatePath, stateRootRemoved } from "../../core/xdg.js";
@@ -60,14 +61,8 @@ export function quotaSharedStatePath(): string {
  * Read the shared state, keeping only well-formed items. A stamp ahead of `nowMs` reads as expired and is dropped,
  * and a hold is clamped to [0, QUOTA_HOLD_CAP_MS], so no stored item can hold a provider past the cap.
  */
-export function readSharedQuotaState(path: string, nowMs: number): SharedQuotaState {
+function parseSharedQuotaState(raw: unknown, nowMs: number): SharedQuotaState {
 	const state = emptySharedQuotaState();
-	let raw: unknown;
-	try {
-		raw = JSON.parse(readFileSync(path, "utf8"));
-	} catch {
-		return state;
-	}
 	if (!isRecord(raw) || raw.version !== VERSION) return state;
 	const stamp = (value: unknown): number | null => {
 		const at = finite(value);
@@ -103,6 +98,26 @@ export function readSharedQuotaState(path: string, nowMs: number): SharedQuotaSt
 		}
 	}
 	return state;
+}
+
+export function readSharedQuotaState(path: string, nowMs: number): SharedQuotaState {
+	let raw: unknown;
+	try {
+		raw = JSON.parse(readFileSync(path, "utf8"));
+	} catch {
+		return emptySharedQuotaState();
+	}
+	return parseSharedQuotaState(raw, nowMs);
+}
+
+async function readSharedQuotaStateAsync(path: string, nowMs: number): Promise<SharedQuotaState> {
+	let raw: unknown;
+	try {
+		raw = JSON.parse(await readFile(path, "utf8"));
+	} catch {
+		return emptySharedQuotaState();
+	}
+	return parseSharedQuotaState(raw, nowMs);
 }
 
 /**
@@ -146,12 +161,37 @@ export function updateSharedQuotaState(path: string, local: SharedQuotaState, no
 	}
 }
 
+/**
+ * Asynchronous variant for live async polls: runs file reads and fsync in libuv so quota updates
+ * mid-turn do not stall the TUI render loop. Uses `timeoutMs: 0` so a busy lock is skipped immediately.
+ */
+export async function updateSharedQuotaStateAsync(
+	path: string,
+	local: SharedQuotaState,
+	nowMs: number,
+): Promise<SharedQuotaState | null> {
+	if (stateRootRemoved()) return null;
+	try {
+		return await withStateFileLock(
+			path,
+			async () => {
+				const merged = mergeSharedQuotaState(local, await readSharedQuotaStateAsync(path, nowMs));
+				await safeResourceWriteAsync(path, serializeShared(merged, nowMs), { mode: 0o600 });
+				return merged;
+			},
+			{ timeoutMs: 0 },
+		);
+	} catch {
+		return null;
+	}
+}
+
 export function emptySharedQuotaState(): SharedQuotaState {
 	return { entries: new Map(), misses: new Map(), cleared: new Map() };
 }
 
 /** Only credential-scoped items are written, holds still in force, clear stamps young enough to matter, redacted. */
-function writeShared(path: string, state: SharedQuotaState, nowMs: number): void {
+function serializeShared(state: SharedQuotaState, nowMs: number): string {
 	const entries: Record<string, CacheEntry> = {};
 	for (const [id, entry] of state.entries) {
 		if (entry.scope !== undefined) entries[id] = { ...entry, snapshot: redactSnapshot(entry.snapshot) };
@@ -163,7 +203,11 @@ function writeShared(path: string, state: SharedQuotaState, nowMs: number): void
 	}
 	const cleared: Record<string, number> = {};
 	for (const [id, at] of state.cleared) if (nowMs - at < QUOTA_HOLD_CAP_MS) cleared[id] = at;
-	safeResourceWrite(path, `${JSON.stringify({ version: VERSION, entries, misses, cleared })}\n`, { mode: 0o600 });
+	return `${JSON.stringify({ version: VERSION, entries, misses, cleared })}\n`;
+}
+
+function writeShared(path: string, state: SharedQuotaState, nowMs: number): void {
+	safeResourceWrite(path, serializeShared(state, nowMs), { mode: 0o600 });
 }
 
 /** The free-text fields of a snapshot pass through the same redaction the telemetry journal applies (reading.ts). */

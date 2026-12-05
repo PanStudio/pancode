@@ -14,7 +14,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { safeResourceWrite } from "./safe-resource-write.js";
+import { safeResourceWrite, safeResourceWriteAsync } from "./safe-resource-write.js";
 import { pancodeStateDir, stateRootRemoved } from "./xdg.js";
 
 export interface HarnessProfileLesson {
@@ -105,6 +105,11 @@ interface PendingFeatureDelta {
 	lastUsedAt: string;
 }
 
+interface PendingLessonDelta {
+	delta: number;
+	lastShownAt: string;
+}
+
 const EMPTY_PROFILE: HarnessProfile = Object.freeze({ version: 1, lessons: {}, features: {}, topics: {} });
 
 let cache: HarnessProfile | null = null;
@@ -114,7 +119,10 @@ let hydrateInFlight: { path: string; promise: Promise<HarnessProfile> } | null =
 let profileRevision = 0;
 let pendingPath: string | null = null;
 const pendingFeatures = new Map<string, PendingFeatureDelta>();
+const pendingLessons = new Map<string, PendingLessonDelta>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let asyncFlushInFlight = false;
+let writeEpoch = 0;
 const listeners = new Set<() => void>();
 
 function notifyListeners(): void {
@@ -143,16 +151,25 @@ function recordTiming(profile: HarnessProfile, key: string, firstUsedAt: string,
 }
 
 function applyPending(profile: HarnessProfile, path: string): void {
-	if (pendingPath !== path || pendingFeatures.size === 0) return;
+	if (pendingPath !== path || (pendingFeatures.size === 0 && pendingLessons.size === 0)) return;
 	for (const [key, entry] of pendingFeatures) {
 		if (profile.features[key] === undefined && Object.keys(profile.features).length >= MAX_KEYS) continue;
 		profile.features[key] = (profile.features[key] ?? 0) + entry.delta;
 		recordTiming(profile, key, entry.firstUsedAt, entry.lastUsedAt);
 	}
+	for (const [key, entry] of pendingLessons) {
+		if (profile.lessons[key] === undefined && Object.keys(profile.lessons).length >= MAX_KEYS) continue;
+		const existing = profile.lessons[key];
+		profile.lessons[key] = {
+			shown: (existing?.shown ?? 0) + entry.delta,
+			lastShownAt: existing === undefined ? entry.lastShownAt : maxIso(existing.lastShownAt, entry.lastShownAt),
+		};
+	}
 }
 
 function clearPending(): void {
 	pendingFeatures.clear();
+	pendingLessons.clear();
 	pendingPath = null;
 	if (flushTimer !== null) {
 		clearTimeout(flushTimer);
@@ -244,6 +261,7 @@ export function readHarnessProfile(): HarnessProfile {
 
 function update(mutate: (profile: HarnessProfile) => void): HarnessProfile {
 	const path = harnessProfilePath();
+	writeEpoch += 1;
 	// Re-read so what other sessions recorded since the last load merges in.
 	const next = readFromDisk(path);
 	applyPending(next, path);
@@ -261,6 +279,75 @@ function update(mutate: (profile: HarnessProfile) => void): HarnessProfile {
 		// Best-effort: the in-memory profile still steers this session.
 	}
 	return next;
+}
+
+function scheduleDebouncedFlush(): void {
+	if (flushTimer !== null) clearTimeout(flushTimer);
+	flushTimer = setTimeout(() => {
+		flushTimer = null;
+		void flushHarnessProfileAsync();
+	}, WRITE_DEBOUNCE_MS);
+	flushTimer.unref?.();
+}
+
+async function flushHarnessProfileAsync(): Promise<void> {
+	if (asyncFlushInFlight) return;
+	if ((pendingFeatures.size === 0 && pendingLessons.size === 0) || pendingPath === null) return;
+	const path = pendingPath;
+	if (stateRootRemoved()) {
+		clearPending();
+		return;
+	}
+	asyncFlushInFlight = true;
+	const epoch = ++writeEpoch;
+	const featuresSnapshot = new Map(pendingFeatures);
+	const lessonsSnapshot = new Map(pendingLessons);
+	pendingFeatures.clear();
+	pendingLessons.clear();
+	pendingPath = null;
+	try {
+		let disk: HarnessProfile;
+		try {
+			disk = parseProfile(await readFile(path, "utf8"));
+		} catch {
+			disk = emptyHarnessProfile();
+		}
+		if (epoch !== writeEpoch || stateRootRemoved()) return;
+		for (const [key, entry] of featuresSnapshot) {
+			if (disk.features[key] === undefined && Object.keys(disk.features).length >= MAX_KEYS) continue;
+			disk.features[key] = (disk.features[key] ?? 0) + entry.delta;
+			recordTiming(disk, key, entry.firstUsedAt, entry.lastUsedAt);
+		}
+		for (const [key, entry] of lessonsSnapshot) {
+			if (disk.lessons[key] === undefined && Object.keys(disk.lessons).length >= MAX_KEYS) continue;
+			const existing = disk.lessons[key];
+			disk.lessons[key] = {
+				shown: (existing?.shown ?? 0) + entry.delta,
+				lastShownAt: existing === undefined ? entry.lastShownAt : maxIso(existing.lastShownAt, entry.lastShownAt),
+			};
+		}
+		await safeResourceWriteAsync(path, `${JSON.stringify(disk, null, "\t")}\n`, {
+			encoding: "utf8",
+			withRename: (commit) => {
+				if (epoch !== writeEpoch || stateRootRemoved()) return;
+				commit();
+			},
+		});
+		if (epoch === writeEpoch && harnessProfilePath() === path) {
+			const updated = structuredClone(disk);
+			applyPending(updated, path);
+			cache = updated;
+			cachePath = path;
+			hydratedPath = path;
+		}
+	} catch {
+		// Best-effort: the in-memory profile still steers this session.
+	} finally {
+		asyncFlushInFlight = false;
+		if ((pendingFeatures.size > 0 || pendingLessons.size > 0) && flushTimer === null) {
+			scheduleDebouncedFlush();
+		}
+	}
 }
 
 function bump(record: Record<string, number>, key: string): string | null {
@@ -317,22 +404,52 @@ export function scheduleHarnessFeature(feature: string, now = new Date()): void 
 	);
 	profileRevision += 1;
 	notifyListeners();
-	if (flushTimer !== null) clearTimeout(flushTimer);
-	flushTimer = setTimeout(() => {
-		flushTimer = null;
-		flushHarnessProfile();
-	}, WRITE_DEBOUNCE_MS);
-	flushTimer.unref?.();
+	scheduleDebouncedFlush();
 }
 
-/** Flush any debounced feature uses to disk via `safeResourceWrite`. */
+/** Record one guidance lesson in memory immediately and flush asynchronously off the render path. */
+export function scheduleLessonShown(id: string, now = new Date()): void {
+	const key = id.slice(0, MAX_KEY_LENGTH);
+	if (key.length === 0) return;
+	const iso = now.toISOString();
+	const path = harnessProfilePath();
+	if (pendingPath !== null && pendingPath !== path) clearPending();
+	const base = cache !== null && cachePath === path ? cache : emptyHarnessProfile();
+	if (base.lessons[key] === undefined && Object.keys(base.lessons).length >= MAX_KEYS) return;
+	const existing = base.lessons[key];
+	cache = {
+		...base,
+		lessons: {
+			...base.lessons,
+			[key]: {
+				shown: (existing?.shown ?? 0) + 1,
+				lastShownAt: existing === undefined ? iso : maxIso(existing.lastShownAt, iso),
+			},
+		},
+	};
+	cachePath = path;
+	pendingPath = path;
+	const pending = pendingLessons.get(key);
+	pendingLessons.set(
+		key,
+		pending === undefined
+			? { delta: 1, lastShownAt: iso }
+			: { delta: pending.delta + 1, lastShownAt: maxIso(pending.lastShownAt, iso) },
+	);
+	profileRevision += 1;
+	notifyListeners();
+	scheduleDebouncedFlush();
+}
+
+/** Flush any debounced feature or lesson uses to disk via `safeResourceWrite`. */
 export function flushHarnessProfile(): void {
 	if (flushTimer !== null) {
 		clearTimeout(flushTimer);
 		flushTimer = null;
 	}
-	if (pendingFeatures.size === 0 || pendingPath === null) return;
+	if ((pendingFeatures.size === 0 && pendingLessons.size === 0) || pendingPath === null) return;
 	const path = pendingPath;
+	writeEpoch += 1;
 	if (stateRootRemoved()) {
 		clearPending();
 		return;
