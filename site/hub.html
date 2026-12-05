@@ -1,26 +1,23 @@
 <!doctype html>
 <html lang="en"><head><!-- site-head --></head><body>
 <a class="skip" href="#content">Skip to content</a><!-- site-header -->
-<main id="content" class="page hub"><header class="page-intro guide-head"><p class="eyebrow"><span class="chapter">PanCode's marketplace</span>pancode hub</p><h1 class="hub-title"><span class="brand-pan">Pan</span><span class="brand-code">Hub</span></h1><p class="lede">Skills, plugins and extensions for PanCode, each pinned by the SHA-256 of its whole tree. These are the <!-- hub-count --> packs listed in the index bundled with PanCode v<!-- version -->.</p><dl class="guide-facts"><!-- hub-facts --></dl></header>
-<details class="hub-about"><summary>How packs and tiers work</summary>
-<div class="doc hub-intro">
-<p>A pack has one kind. A skill is written instructions the agent loads when a task needs them. A plugin carries several skills, prompts, agents or playbooks, and may declare MCP servers. An extension is code that runs in its own process and installs only after you review what it may do. Nothing here is installed automatically.</p>
-<p>A core plugin's MCP servers are trusted when it installs with the files its row pins. Any other plugin's servers stay untrusted until you trust them.</p>
-<p>A skill, plugin or extension installs with the command on its row. It installs for your user by default; add <code>--project</code> to install it into the current project, or <code>--dry-run</code> to see the plan first. In the terminal, <code>/hub</code> browses the same packs.</p>
-<h2 id="tiers">Tiers</h2>
-<div class="doc-table" role="region" aria-label="PanHub tiers" tabindex="0"><table><thead><tr><th>Tier</th><th>Which packs</th><th>Installs as</th></tr></thead><tbody>
-<tr><td><code>core</code></td><td>First-party packs, published by <code>pancode</code> from <code>hub/packs/</code>.</td><td><code>trusted</code></td></tr>
-<tr><td><code>verified</code></td><td>Community packs that passed the full review, with a licence on the allowlist.</td><td><code>trusted</code></td></tr>
-<tr><td><code>listed</code></td><td>Community packs with a valid row, a reachable commit and a matching digest.</td><td><code>foreign</code>: their skills and prompts load only while you trust project imports.</td></tr>
-</tbody></table></div>
-<p>A listing at any tier is not an endorsement. <a href="/docs/guide/panhub.html">The PanHub guide</a> covers scopes, updates, revocation and how a community pack enters the index.</p>
-<p>Since 0.9.6 the remote hub index is signed. PanCode ships the hub’s root public key and verifies a remote index before it offers that index’s entries; one whose signature does not verify is refused, and the bundled and local packs stay available. The catalog on this page is the index bundled with this release.</p>
-</div>
-</details>
-<!-- hub-filter -->
-<!-- hub-featured -->
-<!-- hub-groups -->
-<p class="hub-source caption"><!-- hub-source --></p>
+<main id="content" class="page hub">
+  <header class="page-intro guide-head"><p class="eyebrow"><span class="chapter">PanCode marketplace</span></p><h1 class="hub-title"><span class="brand-pan">Pan</span><span class="brand-code">Hub</span></h1><p class="lede"><!-- hub-count --> packs in the bundled PanCode v<!-- version --> index. Each pins its whole tree by SHA-256.</p><dl class="guide-facts"><!-- hub-facts --></dl></header>
+  <details class="hub-about"><summary>Packs and trust</summary>
+    <div class="doc hub-intro">
+      <p>Skills load instructions; plugins can bundle skills, prompts, agents, playbooks or MCP servers. Extensions run separately and require review. Nothing installs automatically.</p>
+      <p>Use each row's command. Install per user or add <code>--project</code>. Preview with <code>--dry-run</code>; browse in <code>/hub</code>. Core MCP servers are trusted with pinned files. Others need explicit trust.</p>
+      <h2 id="tiers">Tiers</h2>
+      <div class="doc-table" role="region" aria-label="PanHub tiers" tabindex="0"><table><thead><tr><th>Tier</th><th>Requirement</th><th>Installs as</th></tr></thead><tbody>
+      <tr><th scope="row"><code>core</code></th><td>First-party, <code>hub/packs/</code></td><td>Trusted</td></tr>
+      <tr><th scope="row"><code>verified</code></th><td>Reviewed; allowlisted license</td><td>Trusted</td></tr>
+      <tr><th scope="row"><code>listed</code></th><td>Valid row, reachable commit, matching digest</td><td>Foreign; skills and prompts need trusted project imports</td></tr>
+      </tbody></table></div>
+      <p>Listing is not endorsement. Since 0.9.6, PanCode checks remote indexes against its bundled key. If verification fails, bundled and local packs remain available. <a href="/docs/guide/panhub.html">Scopes, updates, revocation and submissions</a>.</p>
+    </div>
+  </details>
+  <!-- hub-filter --><!-- hub-featured --><!-- hub-groups -->
+  <p class="hub-source caption"><!-- hub-source --></p>
 </main>
 <!-- site-footer --><script src="/js/site.js" defer></script><script src="/js/hub.js" defer></script>
 </body></html>

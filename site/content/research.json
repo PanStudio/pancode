@@ -1,214 +1,161 @@
 [
   {
     "slug": "drivers",
-    "title": "Drivers: the model you have, on its own wire",
-    "description": "How PanCode shapes each request for its provider wire, names the cause of a cache break, and an experiment to measure the saving.",
-    "question": "Does shaping each request for its provider wire reduce the fresh input a session pays for, and by how much on each model lineage?",
+    "title": "Drivers: model routes and the prompt cache",
+    "description": "See how PanCode formats requests for each provider, keeps a stable prompt prefix and records why a cache broke.",
+    "question": "Does request shaping reduce paid fresh input across model lineages?",
     "category": "Subsystem",
-    "time": "6 min",
+    "time": "3 min",
     "author": "Anthony Kougkas",
     "source": "drivers.md",
-    "basis": "Read from source; first experiment not yet run",
+    "basis": "Read from source",
     "versionScope": "0.9.1",
-    "status": "In the release. Not yet measured.",
-    "interfaces": [
-      "Terminal"
-    ],
-    "guides": [
-      "guide/configuration-and-connections.md"
-    ]
+    "status": "Shipped; not yet measured.",
+    "interfaces": ["Terminal"],
+    "guides": ["guide/configuration-and-connections.md"]
   },
   {
     "slug": "memory",
-    "title": "Memory: context as a priced storage tier",
-    "description": "How PanCode tiers the context window, prices an eviction against the prompt cache, and recalls evicted output exactly, with a first experiment.",
-    "question": "Does pricing an eviction against the provider's cache beat evicting by age on a long task?",
+    "title": "Memory: retain, recall and summarize",
+    "description": "Follow a tool result through eviction, exact recall and checkpoint summaries, and see what the cache costs to rewrite.",
+    "question": "Does cache-priced eviction beat age alone while the task still passes?",
     "category": "Subsystem",
-    "time": "6 min",
+    "time": "3 min",
     "author": "Anthony Kougkas",
     "source": "memory.md",
-    "basis": "Read from source; first experiment not yet run",
+    "basis": "Read from source",
     "versionScope": "0.9.1",
-    "status": "In the release. Not yet measured.",
-    "interfaces": [
-      "Terminal"
-    ],
-    "guides": [
-      "guide/context-continuity.md"
-    ]
+    "status": "Shipped; not yet measured.",
+    "interfaces": ["Terminal"],
+    "guides": ["guide/context-continuity.md"]
   },
   {
     "slug": "scheduling",
-    "title": "Scheduling: a mixed fleet under one policy",
-    "description": "How PanCode admits, bounds, and grades its workers and other coding agents, with a first experiment against a single agent.",
-    "question": "Does a graded fleet finish more work per token than one agent on the same tasks?",
+    "title": "Scheduling: bound and grade worker runs",
+    "description": "See how PanCode assigns worker permissions and capacity, checks the returned work and decides whether to retry.",
+    "question": "Does review or competition complete more checked work per token than one agent?",
     "category": "Subsystem",
-    "time": "6 min",
+    "time": "3 min",
     "author": "Anthony Kougkas",
     "source": "scheduling.md",
-    "basis": "Read from source; first experiment not yet run",
+    "basis": "Read from source",
     "versionScope": "0.9.1",
-    "status": "In the release. Not yet measured.",
-    "interfaces": [
-      "Terminal"
-    ],
-    "guides": [
-      "guide/fleet-dispatch.md",
-      "guide/built-in-agents.md"
-    ]
+    "status": "Shipped; not yet measured.",
+    "interfaces": ["Terminal"],
+    "guides": ["guide/fleet-dispatch.md", "guide/built-in-agents.md"]
   },
   {
     "slug": "protection",
-    "title": "Protection: a floor at every autonomy level",
-    "description": "How PanCode decides each call: a fixed floor, containment, a judge that never reads model text, and flow rules, with a first experiment.",
-    "question": "How many approval cards can containment and a judge remove without admitting a call you would have refused?",
+    "title": "Protection: containment and approvals",
+    "description": "Read the rules that decide whether a call is blocked, contained or approved, including the limits on what can leave a session.",
+    "question": "Can containment reduce approvals without allowing a call you would refuse?",
     "category": "Subsystem",
-    "time": "6 min",
+    "time": "3 min",
     "author": "Anthony Kougkas",
     "source": "protection.md",
-    "basis": "Read from source; first experiment not yet run",
+    "basis": "Read from source",
     "versionScope": "0.9.1",
-    "status": "In the release. Not yet measured.",
-    "interfaces": [
-      "Terminal"
-    ],
-    "guides": [
-      "guide/sandbox-and-safety.md",
-      "guide/information-flow.md"
-    ]
+    "status": "Shipped; not yet measured.",
+    "interfaces": ["Terminal"],
+    "guides": ["guide/sandbox-and-safety.md", "guide/information-flow.md"]
   },
   {
     "slug": "accounting",
-    "title": "Accounting: done, checked against what ran",
-    "description": "How PanCode checks a finished task against what it observed and seals the record, with the first experiment the project plans to run.",
-    "question": "How often does a model declare a task done when the evidence does not support it, and how often does the host catch it?",
+    "title": "Accounting: checks and completion records",
+    "description": "See how PanCode separates an agent's completion claim from current checks, observed commands and sealed run records.",
+    "question": "How often does the host identify unsupported completion, and what does it miss?",
     "category": "Subsystem",
-    "time": "6 min",
+    "time": "3 min",
     "author": "Anthony Kougkas",
     "source": "accounting.md",
-    "basis": "Read from source; first experiment not yet run",
+    "basis": "Read from source",
     "versionScope": "0.9.1",
-    "status": "In the release. Not yet measured.",
-    "interfaces": [
-      "Terminal"
-    ],
-    "guides": [
-      "guide/quality-policy.md",
-      "guide/exit-codes-and-output.md"
-    ]
+    "status": "Shipped; not yet measured.",
+    "interfaces": ["Terminal"],
+    "guides": ["guide/quality-policy.md", "guide/exit-codes-and-output.md"]
   },
   {
     "slug": "system-one-decisions",
-    "title": "Can a small decision model improve an agent's work?",
-    "description": "Open questions on System One: evaluating on trajectories, asking better questions, and bringing a decision model, with a first experiment.",
+    "title": "Where can a small decision model help?",
+    "description": "Read what System One's early filter and judge tests showed, what they did not show and how to repeat the comparison.",
     "category": "Drivers · Open question",
-    "time": "12 min",
+    "time": "4 min",
     "author": "Anthony Kougkas",
     "source": "system-one-decisions.md",
-    "basis": "Small samples; first experiment not yet run",
+    "basis": "Small samples on earlier builds",
     "versionScope": "0.9.0",
-    "status": "Open question. System One is off by default.",
-    "interfaces": [
-      "Terminal"
-    ],
-    "guides": [
-      "guide/system-one.md"
-    ]
+    "status": "Off by default; early tests only.",
+    "interfaces": ["Terminal"],
+    "guides": ["guide/system-one.md"]
   },
   {
     "slug": "sealed-run-records",
-    "title": "Can an agent run be a scientific record?",
-    "description": "What a sealed run record proves and what it cannot, how far repeated runs differ, and a first experiment to measure that spread with PanCode.",
+    "title": "What does a sealed run record prove?",
+    "description": "Find out what someone else can verify from a PanCode run archive and how to compare repeated runs of the same task.",
     "category": "Accounting · Open question",
-    "time": "10 min",
-    "basis": "Read from source; first experiment not yet run",
-    "status": "Open question. The records have shipped; no study exists yet.",
+    "time": "3 min",
+    "basis": "Read from source",
+    "status": "Run records ship; no study yet.",
     "author": "Anthony Kougkas",
     "versionScope": "0.9.0",
-    "interfaces": [
-      "Terminal"
-    ],
+    "interfaces": ["Terminal"],
     "source": "sealed-run-records.md",
-    "guides": [
-      "guide/built-in-agents.md",
-      "guide/fleet-dispatch.md"
-    ]
+    "guides": ["guide/built-in-agents.md", "guide/fleet-dispatch.md"]
   },
   {
     "slug": "proactive-memory",
-    "title": "Does agent memory change outcomes?",
-    "description": "Whether lessons change what an agent does, whether self-approval is safe, and a first experiment on one repeated mistake.",
+    "title": "Can memory stop a mistake from recurring?",
+    "description": "Inspect PanCode's lesson approval and reminder rules, then compare repeated tasks with memory on and off.",
     "category": "Memory · Open question",
-    "time": "8 min",
-    "basis": "Read from source; first experiment not yet run",
-    "status": "Open question. Memory has shipped; its effect is unmeasured.",
+    "time": "3 min",
+    "basis": "Read from source",
+    "status": "Memory ships; effects unmeasured.",
     "author": "Anthony Kougkas",
     "versionScope": "0.9.0",
-    "interfaces": [
-      "Terminal"
-    ],
+    "interfaces": ["Terminal"],
     "source": "proactive-memory.md",
-    "guides": [
-      "guide/proactive-memory.md"
-    ]
+    "guides": ["guide/proactive-memory.md"]
   },
   {
     "slug": "context-and-retrieval",
-    "title": "What does an agent lose when its context is reduced?",
-    "description": "Fidelity of summaries, the cost of reduction, and search by meaning, with a first experiment that counts how many planted facts survive.",
+    "title": "Which facts survive a context summary?",
+    "description": "Compare what context reduction costs, what a summary retains and where semantic search needs its own evaluation.",
     "category": "Memory · Open question",
-    "time": "8 min",
-    "basis": "Read from source; first experiment not yet run",
-    "status": "Open question. Cost is measured; fidelity is not.",
+    "time": "3 min",
+    "basis": "Read from source",
+    "status": "Cost recorded; fidelity unmeasured.",
     "author": "Anthony Kougkas",
     "versionScope": "0.9.0",
-    "interfaces": [
-      "Terminal"
-    ],
+    "interfaces": ["Terminal"],
     "source": "context-and-retrieval.md",
-    "guides": [
-      "guide/context-continuity.md",
-      "guide/semantic-context.md"
-    ]
+    "guides": ["guide/context-continuity.md", "guide/semantic-context.md"]
   },
   {
     "slug": "fleets-and-local-models",
-    "title": "When do several agents or small models pay off?",
-    "description": "Compete, council, heterogeneous fleets and local models, with no comparative numbers yet and a first experiment on one seeded bug.",
+    "title": "When is more than one agent worth it?",
+    "description": "Compare one agent, competing workers and read-only councils on local models with the same task and checks.",
     "category": "Scheduling · Open question",
-    "time": "7 min",
-    "basis": "Read from source; first experiment not yet run",
-    "status": "Open question. The controls have shipped; no comparison exists.",
+    "time": "3 min",
+    "basis": "Read from source",
+    "status": "Fleet controls ship; no comparison yet.",
     "author": "Anthony Kougkas",
     "versionScope": "0.9.0",
-    "interfaces": [
-      "Terminal"
-    ],
+    "interfaces": ["Terminal"],
     "source": "fleets-and-local-models.md",
-    "guides": [
-      "guide/fleet-dispatch.md",
-      "guide/configuration-and-connections.md",
-      "guide/research-and-arena.md"
-    ]
+    "guides": ["guide/fleet-dispatch.md", "guide/configuration-and-connections.md", "guide/research-and-arena.md"]
   },
   {
     "slug": "scientific-and-hpc-workflows",
-    "title": "What would make a scientist trust an agent's change?",
-    "description": "Pre-registered checks, validated modernization, a project store and scheduler use on scientific code, with a first experiment on catching a numerical error.",
+    "title": "Can a check catch a wrong numerical change?",
+    "description": "Use fixed tolerances, reference outputs and run records to check a PanCode change, including work on cluster systems.",
     "category": "Accounting · Open question",
-    "time": "8 min",
-    "basis": "Read from source; first experiment not yet run",
-    "status": "Open question. The skills have shipped; no study exists.",
+    "time": "3 min",
+    "basis": "Read from source",
+    "status": "Skills ship; no study yet.",
     "author": "Anthony Kougkas",
     "versionScope": "0.9.0",
-    "interfaces": [
-      "Terminal"
-    ],
+    "interfaces": ["Terminal"],
     "source": "scientific-and-hpc-workflows.md",
-    "guides": [
-      "guide/hpc-clusters.md",
-      "guide/quality-policy.md",
-      "guide/tool-usage.md"
-    ]
+    "guides": ["guide/hpc-clusters.md", "guide/quality-policy.md", "guide/tool-usage.md"]
   }
 ]

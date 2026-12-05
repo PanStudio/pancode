@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><!-- site-head --></head><body>
+<a class="skip" href="#content">Skip to content</a><!-- site-header -->
+<main id="content" class="page compare">
+  <header class="page-intro">
+    <p class="eyebrow"><span class="chapter">PanCode /</span> Compare</p>
+    <h1>One agent vs. PanCode</h1>
+    <p class="lede">One agent is a good starting point. Add PanCode when you want to keep your session, rules and checks across models and workers.</p>
+  </header>
+  <section class="section compact" aria-labelledby="comparison-title">
+    <div class="section-heading"><h2 id="comparison-title">What to look for</h2><p>Standalone agents differ. Some already offer these controls. Compare what you can verify in your own setup.</p></div>
+    <table class="compare-table" role="table">
+      <caption>Controls and evidence, not a benchmark of patch quality.</caption>
+      <thead><tr><th scope="col">Decision</th><th scope="col">One agent</th><th scope="col">With PanCode</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Did the check run?</th><td data-label="One agent">Look for the command, output and exit status after the last edit.</td><td data-label="With PanCode"><code>pancode run --verify "npm test" --fail-on-verify "&lt;task&gt;"</code> runs the check after the turn and fails the job if it fails or times out. <a class="text-link" href="/docs/guide/exit-codes-and-output.html">Read the run result</a></td></tr>
+        <tr><th scope="row">What can a command touch?</th><td data-label="One agent">Check whether your agent uses OS isolation or only prompts for permission.</td><td data-label="With PanCode"><code>pancode doctor</code> reports sandbox availability. On Linux and WSL, PanCode can isolate supported commands. Native Windows has no sandbox; the macOS profile is unverified. External agents run outside PanCode’s sandbox. <a class="text-link" href="/docs/guide/sandbox-and-safety.html">Check the boundaries</a></td></tr>
+        <tr><th scope="row">Can you change models mid-task?</th><td data-label="One agent">Check whether a switch keeps your conversation or makes you start over.</td><td data-label="With PanCode"><code>/model</code> switches to another configured model in the same terminal session. Workers can use another route. <a class="text-link" href="/docs/guide/configuration-and-connections.html">Connect another model</a></td></tr>
+        <tr><th scope="row">What did a worker deliver?</th><td data-label="One agent">If your agent delegates, look for a record beyond the returned summary.</td><td data-label="With PanCode"><code>/run reviewer &lt;task&gt;</code> dispatches a reviewer. PanCode grades returns by role and checks review citations against recorded evidence. <a class="text-link" href="/docs/guide/fleet-dispatch.html">See how workers are graded</a></td></tr>
+      </tbody>
+    </table>
+  </section>
+  <div class="actions"><a class="btn" href="/#start">Install PanCode</a><a class="text-link" href="/tutorials/first-session.html">Run a first task</a></div>
+</main>
+<!-- site-footer --><script src="/js/site.js" defer></script>
+</body></html>

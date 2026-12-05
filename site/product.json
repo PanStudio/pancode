@@ -1,8 +1,8 @@
 {
 	"name": "PanCode",
-	"tagline": "Systems software for coding agents",
-	"summary": "PanCode is one harness for the models and coding agents you already use. It routes tasks, sandboxes commands and checks finished work against what ran.",
-	"description": "PanCode is one harness for the models and coding agents you already use. Panos, its orchestrator agent, routes work across providers, sandboxes commands, checks finished work against what ran, keeps memory and runs fleets of workers, in the terminal, in scripts and CI, in ACP editors and on the desktop (alpha). It installs on HPC login nodes without root and ships checks for numerical work.",
+	"tagline": "One harness for your coding agents and models",
+	"summary": "Use your models and coding agents in one place. Switch models mid-task, run commands within set limits and see which checks ran.",
+	"description": "PanCode runs coding work in the terminal, on the desktop, in scripts and CI, or in ACP editors. It routes across models, checks work, contains commands, grades worker results and keeps context. Install without root, including on HPC login nodes, and run numerical checks.",
 	"version": "0.9.8",
 	"origin": "https://pancode.dev",
 	"repository": "https://github.com/PanStudio/pancode",
@@ -11,7 +11,46 @@
 		"ga4": "G-65SSCG9E0G"
 	},
 	"hub": {
-		"title": "PanHub: packs for PanCode",
-		"description": "The PanHub marketplace: every pack in the index bundled with this PanCode release, with its tier, licence, source and the command that installs it."
+		"title": "PanHub: skills, plugins and extensions for PanCode",
+		"description": "Browse the PanHub packs bundled with this PanCode release. Check each pack's trust tier, license and source before you install."
+	},
+	"pages": {
+		"/compare.html": {
+			"title": "One agent vs. PanCode: what changes",
+			"description": "Compare what one agent and PanCode can show about checks, sandboxing, model changes and delegated work.",
+			"preview": "tui-interop"
+		},
+		"/learn.html": {
+			"title": "PanCode tutorials: run a real task",
+			"description": "Follow a PanCode tutorial to connect a model, check a patch, delegate work, automate CI or run on another machine.",
+			"preview": "cast-first-launch"
+		},
+		"/research.html": {
+			"title": "PanCode research: design notes and open questions",
+			"description": "Read the design, source maps and open questions behind PanCode's routing, checks, sandbox, workers and memory.",
+			"preview": "cli-recorded-run"
+		},
+		"/docs.html": {
+			"title": "PanCode Docs: install, configure and run",
+			"description": "Install PanCode, connect a local or hosted model, and find commands, configuration, troubleshooting and full source guides.",
+			"preview": "tui-configure-saved"
+		},
+		"/hub.html": {
+			"title": "PanHub: skills, plugins and extensions for PanCode",
+			"description": "Browse the PanHub packs bundled with this PanCode release. Check each pack's trust tier, license and source before you install.",
+			"preview": "tui-hub-installed"
+		},
+		"/privacy.html": {
+			"title": "PanCode website privacy and analytics choices",
+			"description": "See what pancode.dev measures, how Google Consent Mode handles your choice and how to withdraw analytics consent."
+		},
+		"/404.html": {
+			"title": "Page not found: back to PanCode",
+			"description": "This address has no page. Return to the PanCode overview or find what you need in the documentation."
+		},
+		"/thanks.html": {
+			"title": "Acknowledgments · PanCode",
+			"description": "PanCode thanks the authors who share their work. Find the titles, authors and arXiv links in this list."
+		}
 	}
 }
