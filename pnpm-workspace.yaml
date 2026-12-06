@@ -18,14 +18,16 @@ ignoredBuiltDependencies:
 
 # Keep dependency overrides effective across every workspace importer.
 overrides:
-  # Includes GHSA-jpvv-r467-5p4w and GHSA-qv5m-9pm6-hqp3; fits the MCP SDK's range.
-  "@hono/node-server@<2.1.8": "2.1.8"
-  # GHSA-6qxp-vccf-f47h (high): the peer that @google/genai and the Claude Agent SDK resolve.
-  "@modelcontextprotocol/sdk@<1.31.0": "1.32.1"
+  # Includes GHSA-jpvv-r467-5p4w, GHSA-qv5m-9pm6-hqp3, GHSA-8wcc-wqxr-28qp and GHSA-qhm2-7mpr-ghjp; fits the MCP SDK's range.
+  "@hono/node-server@<2.1.11": "2.1.11"
+  # GHSA-6qxp-vccf-f47h, GHSA-46jr-4wx8-v453 and GHSA-22jm-h49p-29qw (high), GHSA-rvq5-wwqv-78pq and
+  # GHSA-6prh-2h8m-c8cw: the peer that @google/genai and the Claude Agent SDK resolve.
+  "@modelcontextprotocol/sdk@<1.32.2": "1.32.2"
   # GHSA-27r3-jxmh-p828 (high): reached through the MCP SDK's express.
   "body-parser@<2.4.0": "2.4.0"
-  # GHSA-w3gc-668g-rf8f (high) and GHSA-ghv9-86vm-4v8m (critical): reached through the MCP SDK.
-  "cross-spawn@<7.1.1": "7.1.1"
+  # GHSA-ghv9-86vm-4v8m (critical) and GHSA-m6qr-m48x-3xhh fixed in 7.1.0, GHSA-w3gc-668g-rf8f (high) in 7.1.1; 7.1.2
+  # restores batch files found on PATH. Reached through the MCP SDK.
+  "cross-spawn@<7.1.2": "7.1.2"
   # GHSA-37g9-w4hg-h9qr (high): reached through @google/genai and openai.
   "ws@>=8.0.0 <8.23.0": "8.23.0"
   # GHSA-hrxw-jjj6-2g2j (high), GHSA-qm7q-q8h9-jg8q and the earlier GHSA-p98j-92pf-mc4p, GHSA-cg2g-xh64-v4q7 and
@@ -39,10 +41,6 @@ overrides:
   # GHSA-238p-pmpm-9mq7: force 0.18.2 outside Mermaid 11.17.2's declared ^0.16.47.
   "katex@<0.18.2": "0.18.2"
   marked: "18.0.11"
-  # GHSA-jqcg-44mw-7w3h (critical): reached through the MCP SDK's express.
-  proxy-addr@<2.0.8: "2.0.8"
-  # GHSA-68fv-2mgg-jv7q (high): development tree only, through tsup and Vite.
-  "source-map-js@<1.2.2": "1.2.2"
   # GHSA-mrhx-c7xc-m3w5 (high): the zod the Anthropic, OpenAI and MCP SDKs resolve.
   "zod@<4.6.6": "4.6.6"
 patchedDependencies:
