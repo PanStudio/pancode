@@ -52,6 +52,33 @@ function macosManifestLive(manifestPath: string): boolean {
 	}
 }
 
+function isRegularFile(path: string, maxBytes?: number): boolean {
+	try {
+		const info = lstatSync(path);
+		return info.isFile() && (maxBytes === undefined || info.size <= maxBytes);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * WSL's Windows-side GUI launcher shares `%LOCALAPPDATA%\pancode\gui\<16-hex>` with native Windows,
+ * while its ownership manifest (`windows.json`) lives inside WSL's state root. Native Windows writes
+ * only `pancode-*.ico` there; `app-id` (`dev.pancode.PanCode.<16-hex>`) and `open.ps1` mark a WSL entry.
+ */
+function isWslGuiLauncherDir(localGuiDir: string, entry: string): boolean {
+	if (!/^[a-f0-9]{16}$/.test(entry)) return false;
+	const dir = join(localGuiDir, entry);
+	try {
+		if (!lstatSync(dir).isDirectory()) return false;
+	} catch {
+		return false;
+	}
+	const appIdPath = join(dir, "app-id");
+	if (!isRegularFile(appIdPath, 256) || !isRegularFile(join(dir, "open.ps1"))) return false;
+	return readText(appIdPath)?.trim() === `dev.pancode.PanCode.${entry}`;
+}
+
 function serviceOwnerLive(file: string, pattern: RegExp, decode?: (value: string) => string): boolean {
 	const match = pattern.exec(readText(file) ?? "")?.[1];
 	return match !== undefined && existsSync(join(dirname(decode ? decode(match) : match), "owner.json"));
@@ -146,9 +173,10 @@ function guiOrphanFindings(
 				`orphaned Start Menu shortcut ${shortcut} has no matching background setup; remove it or reinstall with \`pancode gui background install\``,
 			);
 		const localGuiDir = join(env.LOCALAPPDATA || join(home, "AppData/Local"), "pancode/gui");
-		if (listMatching(localGuiDir, () => true).length > 0)
+		const orphanedEntries = listMatching(localGuiDir, (entry) => !isWslGuiLauncherDir(localGuiDir, entry));
+		if (orphanedEntries.length > 0)
 			warn(
-				`orphaned Windows launcher files in ${localGuiDir} have no matching background setup; remove them or reinstall with \`pancode gui background install\``,
+				`orphaned Windows launcher files in ${localGuiDir} (${orphanedEntries.join(", ")}) have no matching background setup; remove them or reinstall with \`pancode gui background install\``,
 			);
 	}
 	return rows;
