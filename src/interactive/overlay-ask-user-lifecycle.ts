@@ -22,6 +22,8 @@ import type { UnattendedTimers } from "./unattended-countdown.js";
  * keystroke well inside it, and an operator reading the card is outside it.
  */
 const HARNESS_INPUT_GUARD_MS = 400;
+/** Keep the frame for a near-immediate follow-up, never for the duration of a model request. */
+const ROUND_HANDOFF_MS = 120;
 
 /** Stands in for the hold of a card that took none, so it too is noticed once. */
 const UNHELD_CARD = {};
@@ -114,7 +116,14 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		deps.requestRender();
 	};
 
+	let dismissTimer: ReturnType<typeof setTimeout> | null = null;
+	const clearDismissTimer = (): void => {
+		if (dismissTimer !== null) clearTimeout(dismissTimer);
+		dismissTimer = null;
+	};
+
 	const closeSession = (): void => {
+		clearDismissTimer();
 		pendingCancel = null;
 		const current = session;
 		session = null;
@@ -301,11 +310,13 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		// A round nobody's tool asked for is the operator's own action asking to be confirmed.
 		const confirmation = !recordAnswer && !toolBacked;
 		const round = {
+			...(toolBacked && invokeOptions?.askUserPolicy ? { priorRounds: invokeOptions.askUserPolicy.rounds } : {}),
 			...(windowMs > 0
 				? { unattended: { windowMs, ...(deps.unattendedTimers !== undefined ? { timers: deps.unattendedTimers } : {}) } }
 				: {}),
 			...(confirmation ? { confirmation } : {}),
 		};
+		clearDismissTimer();
 		const result = await activeSession.ask(
 			questions,
 			invokeOptions?.decisionPresentation,
@@ -325,6 +336,9 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		if (result.cancelled === true || !toolBacked) {
 			if (result.cancelled === true) cancelledForTurn = true;
 			close();
+		} else if (result.timedOut === undefined && result.answers.length > 0 && activeSession === session) {
+			// Resolve the tool now. Only the visual handoff is coalesced; another round may reuse the frame.
+			dismissTimer = setTimeout(close, ROUND_HANDOFF_MS);
 		} else {
 			refresh();
 		}
@@ -344,7 +358,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 			pendingCancel();
 			return true;
 		},
-		isWaiting: () => harnessHold === null && (session?.isWaiting() ?? false),
+		isWaiting: () => dismissTimer === null && harnessHold === null && (session?.isWaiting() ?? false),
 		notePresence: () => {
 			if (deps.getOverlayState() !== "ask-user") return;
 			(deps.getOverlayHandle() as AskUserOverlaySession | null)?.notePresence?.();
@@ -353,6 +367,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 			cancelledForTurn = false;
 		},
 		dispose: () => {
+			clearDismissTimer();
 			unregisterHandler?.();
 			unregisterHandler = null;
 			pendingCancel?.();

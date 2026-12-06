@@ -61,6 +61,8 @@ export interface OpenAskUserOverlayDeps {
 
 /** How a round is put in front of the operator beyond its questions. */
 export interface AskUserRoundOptions {
+	/** The same interview's committed rounds, including when its previous frame has already closed. */
+	priorRounds?: ReadonlyArray<{ answers: readonly AskUserAnswer[] }>;
 	/**
 	 * Ignore every key but Esc for this long after the round appears. A round the
 	 * harness opens unprompted can land while the operator is typing in the
@@ -150,6 +152,10 @@ class AskUserOverlayView implements Component {
 		if (this.phase === "closed") return Promise.resolve(cancelledAskUserResult());
 		// A round is already on screen; the caller is not the one being answered.
 		if (this.resolveCurrent) return Promise.resolve(unavailableAskUserResult());
+		if (round?.priorRounds !== undefined) {
+			this.history = round.priorRounds.flatMap((prior) => prior.answers);
+			this.roundsAnswered = round.priorRounds.length;
+		}
 		this.memo = null;
 		this.phase = "asking";
 		const guardMs = round?.inputGuardMs ?? (round?.confirmation === true ? 0 : (this.deps.defaultInputGuardMs ?? 0));
