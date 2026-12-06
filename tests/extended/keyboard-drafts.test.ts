@@ -64,7 +64,6 @@ function fixture(expand?: (text: string) => Promise<EditorSubmitExpansion>) {
 		sessionTranscript: {
 			ensureSessionForLocalEntry: noop,
 			refreshChatContextFromSession: noop,
-			recordSubmittedTurn: noop,
 		},
 		chatPanel: { appendReplayBlock: noop },
 		dispatchCommand: () => "accepted",

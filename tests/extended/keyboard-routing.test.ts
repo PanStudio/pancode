@@ -973,7 +973,6 @@ it("keeps a rejected queued boot command editable, replays later items, and surf
 		sessionTranscript: {
 			ensureSessionForLocalEntry: noop,
 			refreshChatContextFromSession: noop,
-			recordSubmittedTurn: noop,
 		},
 		chatPanel: { appendReplayBlock: noop },
 		dispatchCommand,
