@@ -134,6 +134,12 @@ export function conservativeRouteAdmissionEstimateUsd(
 	return calculatePricingCostUsd(pricing.rates, { input: inputTokens, output: Math.max(1, maxOutputTokens) });
 }
 
+export function assignmentScopeFor(req: DispatchRequest, depth: number): "single" | "fleet" {
+	return depth === 0 && req.reservation === undefined && req.council === undefined && req.gate === undefined
+		? "single"
+		: "fleet";
+}
+
 export function rootOriginFields(req: DispatchRequest): { rootRequestOrigin?: DispatchRequestOrigin } {
 	return req.rootRequestOrigin !== undefined ? { rootRequestOrigin: req.rootRequestOrigin } : {};
 }

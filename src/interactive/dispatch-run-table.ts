@@ -28,6 +28,7 @@ import {
 	SEP,
 	terminalDetail,
 } from "./dispatch-row-model.js";
+import { classifySettledFailures } from "./footer/fleet-band.js";
 import type { QuotaProviders } from "./quota-view.js";
 import { routeWeeklyQuota } from "./quota-view.js";
 import type { PancodeTheme } from "./theme/index.js";
@@ -108,6 +109,7 @@ export function runStatusCell(
 	tick: number | undefined,
 	width: number,
 	glyphOnly = false,
+	recovered = false,
 ): string {
 	// A plan whose worker steps finished with warnings reads as its card does, never as a clean done.
 	if (row.plan !== undefined && row.plan.state === "passed" && planWarnedStepCount(row.plan) > 0) {
@@ -134,6 +136,7 @@ export function runStatusCell(
 	});
 	// A table has room for the whole word; only `completed` shortens, to the word the island uses.
 	const presentation = row.status === "completed" ? { ...full, label: "done" } : full;
+	if (recovered) return theme.fg("annotation", `${presentation.glyph} ${presentation.label}`);
 	const token =
 		row.status === "running" && (row.agentAudience === "shadow" || row.agentAudience === "internal")
 			? "shadowDispatchAction"
@@ -327,6 +330,7 @@ interface BoardCellContext {
 	anyAccount: boolean;
 	inspectFinished: boolean;
 	glyphOnly: boolean;
+	unresolved: ReadonlySet<DispatchBoardRow>;
 	creditsOf: ((runId: string) => string | null) | undefined;
 }
 
@@ -380,12 +384,14 @@ function itemCells(theme: PancodeTheme, item: DispatchBoardItem, context: BoardC
 		row.phase === undefined || row.plan !== undefined
 			? ""
 			: theme.fg("info", ` ${GLYPH.sep} ${sanitizeCallTargetText(row.phase.stepId)}`);
+	const recovered = (row.status === "failed" || row.status === "dead") && !context.unresolved.has(row);
+	const text = runTextCell(theme, row, context);
 	const cells: BoardCells = {
-		state: `${cursorLead(theme, context, selected)}${runStatusCell(theme, row, context.tick, context.width, context.glyphOnly)}`,
+		state: `${cursorLead(theme, context, selected)}${runStatusCell(theme, row, context.tick, context.width, context.glyphOnly, recovered)}`,
 		agent: `${prefix.text}${selected ? theme.style("selectedOption", label, { bold: true }) : theme.fg("workerIdentity", label)}${step}`,
 		time: row.telemetry?.activity.elapsed.display ?? (row.status === "enqueued" ? "" : formatElapsed(row.elapsedMs)),
 		host: row.host ?? "local",
-		text: runTextCell(theme, row, context),
+		text: recovered ? { ...text, tone: "muted" } : text,
 	};
 	if (row.plan !== undefined) {
 		// A plan's workers have their own rows, so its row sums nothing a reader could mistake for measured.
@@ -449,6 +455,8 @@ export function runTable(items: ReadonlyArray<DispatchBoardItem>, width: number,
 		anyAccount,
 		inspectFinished: options.inspectFinished === true,
 		glyphOnly: oneColumn,
+		// No clean-parent timestamp: the table mutes only rows proven superseded by a retry.
+		unresolved: new Set(classifySettledFailures([], runs).unresolved),
 		creditsOf: options.creditsOf,
 	};
 	const cells = items.map((item) => itemCells(theme, item, context));

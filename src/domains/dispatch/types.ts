@@ -449,6 +449,8 @@ export interface RunLedgerProjection {
 }
 
 export interface RunEnvelope {
+	/** Display scope of the assignment; absent on older rows. */
+	assignmentScope?: "single" | "fleet";
 	/** Display-only state reference, outside sealed receipt authority. */
 	recording?: import("./recording.js").RecordingReference;
 	projection?: RunLedgerProjection;

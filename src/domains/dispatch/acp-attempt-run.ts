@@ -9,6 +9,7 @@ import type { SpawnedDelegation } from "./acp-attempt-state.js";
 import { joinAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
+	assignmentScopeFor,
 	DEFAULT_ACP_STALL_TIMEOUT_MS,
 	LOCAL_RUN_HOST,
 	rootOriginFields,
@@ -101,13 +102,15 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 				route: { connection: connectionId, model: wireModelId },
 				capabilities: acp.capabilities?.() ?? acpDelegationCapabilities(lifecycle.agentConfig),
 			});
+		const ledgerLineage = publishedLineage(lineage, hostRun);
 		runRegistryRef.update(envelope.id, {
 			...(joined ? { ledgerLocator: { ledger: seat.ref.id, collective: seat.ref.collective, member: seat.member } } : {}),
 			budget: budgetEnvelope,
 			status: "running",
 			pid: acp.pid,
 			heartbeatAt: rt.heartbeat.heartbeatIso(acp.heartbeatAt),
-			lineage: publishedLineage(lineage, hostRun),
+			lineage: ledgerLineage,
+			assignmentScope: assignmentScopeFor(req, ledgerLineage.depth),
 			identity,
 			host: LOCAL_RUN_HOST,
 			...runProvenanceFields(req, lifecycle),
@@ -153,10 +156,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 				pid: acp.pid,
 				processCommand: JSON.stringify([lifecycle.agentConfig.command, ...(lifecycle.agentConfig.args ?? [])]),
 				assignmentId: lineage.rootRunId,
-				assignmentScope:
-					lineage.depth === 0 && req.reservation === undefined && req.council === undefined && req.gate === undefined
-						? "single"
-						: "fleet",
+				assignmentScope: assignmentScopeFor(req, lineage.depth),
 				attempt: lineage.attempt,
 				...(req.parentToolCallId !== undefined ? { parentToolCallId: req.parentToolCallId } : {}),
 			},

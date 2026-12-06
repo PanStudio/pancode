@@ -77,6 +77,10 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus, read: RunResu
 			: {};
 	return {
 		runId: run.id,
+		...(run.lineage !== undefined && run.assignmentScope !== undefined
+			? { assignmentId: run.lineage.rootRunId, assignmentScope: run.assignmentScope, attempt: run.lineage.attempt }
+			: {}),
+		...(run.gate !== undefined ? { gate: { role: run.gate.role, cycle: run.gate.cycle } } : {}),
 		...(run.sessionId !== undefined ? { sessionId: run.sessionId } : {}),
 		agentId: run.agentId,
 		...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),

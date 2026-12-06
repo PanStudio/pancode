@@ -12,6 +12,7 @@ import { followSeat, joinAttemptSeat, recordEnvelopeStop } from "./attempt-ledge
 import type { FoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
+	assignmentScopeFor,
 	attemptEventIdentity,
 	budgetExemptRoute,
 	fleetBoardFields,
@@ -174,10 +175,12 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			for (const post of heldLedgerPosts.splice(0)) void admitLedgerPost(post.proposal, post.flow).then(post.answer);
 		}
 		identity = detectRunIdentity();
+		const ledgerLineage = publishedLineage(attempt.lineage, hostRun);
 		runRegistryRef.update(envelope.id, {
 			status: "running",
 			pid: worker.pid,
-			lineage: publishedLineage(attempt.lineage, hostRun),
+			lineage: ledgerLineage,
+			assignmentScope: assignmentScopeFor(req, ledgerLineage.depth),
 			identity,
 			host: attempt.host,
 			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
@@ -218,10 +221,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 					...fleetIdentity,
 					...routeMoveFields(req, lifecycle.connection.connection.id, lifecycle.connection.wireModelId),
 					assignmentId: startedLineage.rootRunId,
-					assignmentScope:
-						startedLineage.depth === 0 && req.reservation === undefined && req.council === undefined && req.gate === undefined
-							? "single"
-							: "fleet",
+					assignmentScope: assignmentScopeFor(req, startedLineage.depth),
 					attempt: startedLineage.attempt,
 					...(req.parentToolCallId !== undefined ? { parentToolCallId: req.parentToolCallId } : {}),
 				},
