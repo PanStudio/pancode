@@ -20,7 +20,6 @@ import type { RunToolBudgetEnvelope } from "../run-budget-envelope.js";
 import type { SkillActivation } from "../skill-activation.js";
 import type { ContextFoldSchema, ContextPrunedSchema, ContextRecalledSchema } from "./context-schemas.js";
 import type { EvidenceAssessed } from "./evidence-schemas.js";
-import type { PluginReloadedSchema } from "./host-schemas.js";
 import type { HostVerificationStatus } from "./run-vocabulary.js";
 import type { RunUsageFacts } from "./schemas.js";
 import type {
@@ -849,7 +848,12 @@ export interface CompactionPayload {
 // ---------------------------------------------------------------------------
 
 /** Data-only plugin generation publication, independent of extension hook generations. */
-export type PluginsReloadedPayload = Static<typeof PluginReloadedSchema>;
+export interface PluginsReloadedPayload {
+	generation: number;
+	previousGeneration: number;
+	changed: boolean;
+	digest: string;
+}
 
 /** Operator diagnostics for skipped extension or project-hook configuration. */
 export interface ExtensionsLoadIssuePayload {

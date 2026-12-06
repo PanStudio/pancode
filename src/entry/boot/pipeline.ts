@@ -206,33 +206,12 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 			: undefined,
 	);
 	const termination = getTerminationCoordinator();
-	/**
-	 * The boot timer's phases as process.booted, once, when the surface first answers: the numbers PANCODE_TRACE_BOOT
-	 * prints are the ones the process journal keeps (#434). The spilled tool output sweep starts then, off the boot path.
-	 */
+	/** Start the spilled tool-output sweep once the surface first answers, off the boot path. */
 	let bootRecorded = false;
-	const recordBoot = (interactivity?: BootInteractivity): void => {
+	const recordBoot = (_interactivity?: BootInteractivity): void => {
 		if (bootRecorded) return;
 		bootRecorded = true;
 		termination.onTerminate(startToolOffloadSweep());
-		const tenth = (ms: number) => Math.max(0, Math.round(ms * 10) / 10);
-		const snapshot = timer.snapshot();
-		telemetryHub().emit("process.booted", {
-			surface: bootSurface,
-			node: process.version,
-			platform: `${process.platform}-${process.arch}`,
-			totalMs: tenth(snapshot.totalMs),
-			phases: snapshot.marks.slice(0, 64).map((mark) => ({ name: mark.name, atMs: tenth(mark.at) })),
-			...(interactivity
-				? {
-						interactivity: {
-							stage0Ms: tenth(interactivity.stage0Ms),
-							hydratedMs: tenth(interactivity.hydratedMs),
-							inputBlockedMaxMs: tenth(interactivity.inputBlockedMaxMs),
-						},
-					}
-				: {}),
-		});
 	};
 	// The Stage 0 shell answers the terminal only when the event loop turns.
 	// Boot yields at each phase boundary, so typing, submits, Ctrl+C, resize and

@@ -163,7 +163,6 @@ export async function loadDomains<M extends object = DomainContractMap>(
 			await bundle.extension.start();
 			contracts.set(name, bundle.contract);
 			loaded.push(name);
-			bus.emit("domain.loaded", { name });
 		} catch (error) {
 			failed.push({ name, error });
 			bus.emit("domain.failed", { name, error });

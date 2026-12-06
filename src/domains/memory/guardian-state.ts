@@ -32,11 +32,7 @@ export function createGuardianStatePublisher(
 			if (state === publishedGuardianState) return;
 			publishedGuardianState = state;
 			const sessionId = currentSessionId();
-			bus.emit(
-				"memory.guardian_changed",
-				{ sessionId, state },
-				sessionId ? { sessionId, agent: { role: "memory", id: sessionId } } : undefined,
-			);
+			bus.emit("memory.guardian_changed", { sessionId, state });
 		},
 	};
 }
