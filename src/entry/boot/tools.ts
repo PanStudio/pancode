@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { AcpElicitationChannel } from "../../acp/server-options.js";
-import { type PancodeSettings, readSettings } from "../../core/config.js";
+import type { PancodeSettings } from "../../core/config.js";
 import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
 import { readPancodeVersion } from "../../core/package-root.js";
@@ -12,6 +12,7 @@ import { presetNames } from "../../core/presets.js";
 import { protectedResidencyModels } from "../../core/residency-protection.js";
 import { sandboxAvailability, sandboxUsable } from "../../core/sandbox/availability.js";
 import { mainSandboxEnvPolicy } from "../../core/sandbox/env-scrub.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
@@ -471,7 +472,7 @@ export function registerBootTools(input: BootToolsInput) {
 	// routing change updates the set on the next read.
 	setProtectedModelsProvider(() => protectedResidencyModels(getCurrentSettings()));
 
-	const validatedKeybindings = validateKeybindings((config?.get() ?? readSettings()).interface.keybindings ?? {});
+	const validatedKeybindings = validateKeybindings(effectiveSettings(config).interface.keybindings ?? {});
 	const invalidBindings = validatedKeybindings.invalid;
 	if (invalidBindings.length > 0) {
 		const notice = formatInvalidKeybindingNotice(invalidBindings);

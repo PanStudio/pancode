@@ -15,7 +15,6 @@
 import type { AcpSafeSettingsSnapshot } from "../acp/server-options.js";
 import type { AcpSafeSettingsPatch } from "../acp/types-settings.js";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
-import { readSettings } from "../core/config.js";
 import type { OutputStyle } from "../core/defaults.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../core/guardrails.js";
@@ -38,6 +37,7 @@ import {
 	setAtPath,
 } from "../core/session-routing.js";
 import {
+	effectiveSettings,
 	type SettingsOrigin,
 	settingsSourceFor,
 	updateLayeredSettings,
@@ -181,11 +181,11 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		// directly, so an Alt+M pick in another session does not churn the
 		// config watcher here.
 		const base = config?.get();
-		// No config domain (unit tests, degraded boot): readSettings() returns a
-		// fresh object every call, so there is nothing stable to key a cache on.
+		// No config domain (unit tests, degraded boot): effectiveSettings() returns a
+		// fresh layered object every call, so there is nothing stable to key a cache on.
 		if (base === undefined) {
 			return applySessionRouting(
-				applyOverrides(readSettings(), new Map([...startupOverrides, ...sessionOverrides])),
+				applyOverrides(effectiveSettings(), new Map([...startupOverrides, ...sessionOverrides])),
 				sessionRouting,
 			);
 		}
@@ -231,7 +231,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	// dropped a session-only route cannot change what PanCode says about it (DF-7).
 	const routeProvenance = (): RouteProvenance => {
 		const sources = config?.sources?.() ?? {};
-		return resolveRouteProvenance(getCurrentSettings(), config?.get() ?? readSettings(), (path) =>
+		return resolveRouteProvenance(getCurrentSettings(), effectiveSettings(config), (path) =>
 			settingsSourceFor(sources, path),
 		);
 	};
@@ -241,8 +241,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		// A session route change lives in the session's routing state, not its overrides.
 		if (
 			isRoutingPath(path) &&
-			JSON.stringify(getAtPath(getCurrentSettings(), path)) !==
-				JSON.stringify(getAtPath(config?.get() ?? readSettings(), path))
+			JSON.stringify(getAtPath(getCurrentSettings(), path)) !== JSON.stringify(getAtPath(effectiveSettings(config), path))
 		) {
 			return "session";
 		}
@@ -425,7 +424,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	 * persisted without leaking this session's routing into the saved defaults.
 	 */
 	const applySettingsBlob = (next: PancodeSettings, source: ConfigChangeSource): void => {
-		const patch = diffRouting(getCurrentSettings(), next, config?.get() ?? readSettings());
+		const patch = diffRouting(getCurrentSettings(), next, effectiveSettings(config));
 		commitRoutingPatch(
 			sessionRouting,
 			patch ?? {},
@@ -465,7 +464,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			// routing state, so a diff would be empty and the global save would
 			// silently no-op. Only the touched fields are persisted, so concurrent
 			// sessions never clobber each other's saved routing.
-			const patch = routingPatchForId(id, next, config?.get() ?? readSettings());
+			const patch = routingPatchForId(id, next, effectiveSettings(config));
 			if (!patch) return;
 			if (scope === "global") {
 				updateSessionRouting(patch, source);
@@ -522,14 +521,14 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			{
 				session: session ?? null,
 				currentSettings: getCurrentSettings,
-				defaultThinkingLevel: () => (config?.get() ?? readSettings()).chat.thinkingLevel ?? "off",
+				defaultThinkingLevel: () => effectiveSettings(config).chat.thinkingLevel ?? "off",
 				applyPatch: (patch) => {
 					applyRoutingPatch(sessionRouting, patch);
 					bumpSessionState();
 				},
 				persistThinkingLevel: persistCurrentThinkingLevel,
 				configuredChatRoute: () => {
-					const chat = (config?.get() ?? readSettings()).chat;
+					const chat = effectiveSettings(config).chat;
 					return { connection: chat.connection ?? null, model: chat.model ?? null };
 				},
 				isModelNotOffered: (connectionId, modelId) =>

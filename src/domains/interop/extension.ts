@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readSettings } from "../../core/config.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { acceptInteropAgents, declineInteropAgents, interopProposals } from "./consent.js";
 import type { InteropContract } from "./contract.js";
 import { detectInteropAgents } from "./detect.js";
@@ -30,20 +30,15 @@ export function createInteropBundle(context: DomainContext): DomainBundle<Intero
 			return detected ?? readInteropReport();
 		},
 		proposals(report) {
-			return interopProposals(report, readSettings());
+			return interopProposals(report, effectiveSettings(config()));
 		},
-		// Read here, not from the hot settings snapshot the TUI holds: that one is
-		// refreshed by the config watcher a tick after the write, and the overlay
-		// rebuilds its rows the moment accept returns. An accepted peer was gone
-		// from the proposals, which read the file, and not yet in the configured
-		// list, which read the snapshot, so it was in neither until a reopen.
 		configured() {
-			return readSettings().integrations.externalAgents.entries;
+			return effectiveSettings(config()).integrations.externalAgents.entries;
 		},
 		accept(ids) {
 			const cfg = config();
 			const result = acceptInteropAgents(ids, detected ?? readInteropReport() ?? EMPTY_REPORT, {
-				...(cfg ? { readSettings: () => cfg.get() } : {}),
+				readSettings: () => effectiveSettings(cfg),
 				...(cfg?.update ? { writeSettings: (mutate) => cfg.update?.(mutate, "settings-ui") } : {}),
 			});
 			detected = readInteropReport() ?? detected;

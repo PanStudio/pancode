@@ -1635,6 +1635,25 @@ export function readLayeredSettings(cwd: string | null, options: ReadLayeredSett
 }
 
 /**
+ * Effective settings for `cwd`: the live config snapshot (or getter result)
+ * when running, otherwise the layered settings for `cwd` (defaulting to
+ * `process.cwd()`). Replaces `config?.get() ?? readSettings()`, whose fallback
+ * silently dropped trusted project layers.
+ */
+export function effectiveSettings(
+	source?: { get(): Readonly<PancodeSettings> } | (() => Readonly<PancodeSettings> | undefined) | null,
+	cwd: string = process.cwd(),
+): Readonly<PancodeSettings> {
+	if (typeof source === "function") {
+		const live = source();
+		if (live !== undefined) return live;
+	} else if (source != null) {
+		return source.get();
+	}
+	return readLayeredSettings(cwd).settings;
+}
+
+/**
  * Read the complete effective stack once while retaining settings.yaml's
  * strict launch gate. Project-layer issues remain diagnostics, matching the
  * established best-effort workspace overlay contract.

@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { readFileSync } from "node:fs";
-import { type PancodeSettings, readSettings } from "../../core/config.js";
+import type { PancodeSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
@@ -95,7 +96,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 	} = input;
 	const { cells } = input;
 	const taskMemoryBank = memoryOwner.bank;
-	const memorySettings = (config?.get() ?? readSettings()).context.memory;
+	const memorySettings = effectiveSettings(config).context.memory;
 	// Bound late: the registration is built here, but the buffer a deferred
 	// reminder lands in belongs to the chat loop that has not been composed yet.
 	let deferredMemoryReminderSink: ((message: string, isCurrent?: () => boolean) => void) | null = null;
@@ -189,7 +190,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 		}),
 	);
 	const memoryRouteAvailable = (): boolean =>
-		memoryRouteConfigured(cells.effectiveSettingsForDispatch?.() ?? config?.get() ?? readSettings());
+		memoryRouteConfigured(effectiveSettings(() => cells.effectiveSettingsForDispatch?.() ?? config?.get()));
 	memoryGuardian = memoryOwner.startGuardian({
 		// A headless run exits after its turn, so there is no idle time to use.
 		enabled: () => options.headless === undefined && memoryRouteAvailable(),

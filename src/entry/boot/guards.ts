@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { writeHeadlessNoticesToStderr } from "../../cli/headless-notices.js";
-import { type PancodeSettings, readSettings } from "../../core/config.js";
+import type { PancodeSettings } from "../../core/config.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../../core/guardrails.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
@@ -147,7 +148,7 @@ export function buildBootGuards(input: BootGuardsInput) {
 
 	// Install guardrail policy before any guard registration or tool reads it.
 	// The effective session view (session-settings-view.ts) replaces this boot projection once initialized.
-	const resolvedSettings = config?.get() ?? readSettings();
+	const resolvedSettings = effectiveSettings(config);
 	configureGuardrails(guardrailValuesFromSettings(resolvedSettings));
 
 	// The journal sink sits on the dispatch event path, where reading settings

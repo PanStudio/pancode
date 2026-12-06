@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
-import { readSettings, updateSettings } from "../../core/config.js";
+import { updateSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
 import { presetLeaves } from "../../core/session-routing.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
@@ -66,7 +67,7 @@ export function inspectFleetHosts(
 	const records = readFleetPreflightRecords();
 	const stateEvents = readHostStateEvents();
 	const resolvedProject = resolve(projectRoot);
-	return readSettings().fleet.hosts.map((host) => {
+	return effectiveSettings(undefined, projectRoot).fleet.hosts.map((host) => {
 		const record = records.find((item) => item.hostId === host.id && item.projectRoot === resolvedProject) ?? null;
 		const verdict = fleetPreflightVerdict(host, resolvedProject, records);
 		const age = record ? Date.now() - Date.parse(record.checkedAt) : null;
@@ -108,8 +109,8 @@ export function inspectFleetHosts(
 	});
 }
 
-export function fleetHost(id: string): FleetHostSettings {
-	const host = readSettings().fleet.hosts.find((item) => item.id === id);
+export function fleetHost(id: string, projectRoot = process.cwd()): FleetHostSettings {
+	const host = effectiveSettings(undefined, projectRoot).fleet.hosts.find((item) => item.id === id);
 	if (!host) throw new Error(`unknown fleet host '${id}'; use 'pancode fleet hosts list'`);
 	return host;
 }
@@ -153,11 +154,14 @@ export function removeFleetHost(id: string): void {
  * pinned to carry credentials; a dispatch sends one connection's key, and a check must not send every key the operator
  * holds. Other connections, and connections that need no credential, get an anonymous probe.
  */
-async function fleetPreflightConnections(hostId: string): Promise<FleetPreflightConnection[]> {
+async function fleetPreflightConnections(
+	hostId: string,
+	projectRoot = process.cwd(),
+): Promise<FleetPreflightConnection[]> {
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
 	const auth = openAuthStorage();
-	const settings = presetLeaves(readSettings());
+	const settings = presetLeaves(effectiveSettings(undefined, projectRoot));
 	const pinned = new Set<string | null>();
 	if (settings.fleet.defaultHost === hostId) pinned.add(settings.fleet.default.connection);
 	const connections: FleetPreflightConnection[] = [];
@@ -197,10 +201,10 @@ export async function testFleetHost(
 	projectRoot = process.cwd(),
 	options: FleetPreflightRunOptions & { record?: boolean; verifyProject?: boolean; sharedProbe?: boolean } = {},
 ): Promise<FleetPreflightRecord> {
-	const host = fleetHost(id);
+	const host = fleetHost(id, projectRoot);
 	const result = await runFleetHostPreflight(host, resolve(projectRoot), {
 		...options,
-		connections: options.connections ?? (await fleetPreflightConnections(id)),
+		connections: options.connections ?? (await fleetPreflightConnections(id, projectRoot)),
 	});
 	if (result.ok && options.verifyProject !== false) {
 		result.project = await verifyFleetProject(
@@ -219,7 +223,7 @@ export async function testFleetHost(
 }
 
 function machineHolders(excluded: ReadonlySet<string>): FleetPreflightRecord[] {
-	const registered = new Set(readSettings().fleet.hosts.map((host) => host.id));
+	const registered = new Set(effectiveSettings().fleet.hosts.map((host) => host.id));
 	return readFleetPreflightRecords().filter(
 		(record) => record.ok && record.machine && registered.has(record.hostId) && !excluded.has(record.hostId),
 	);
