@@ -27,7 +27,6 @@ use system `/tmp` or commit run output under `scripts/`.
 | `pnpm run test` / `pnpm run test:gui` / `pnpm run test:list` | Run the default root or GUI selection in `ci-tests.mjs`, or list every selection. Root tests need a build. |
 | `pnpm run test:full` | Run every root test file. First refuses a `dist/` built from another commit (`check-dist.mjs`). |
 | `pnpm run test:package` / `pnpm run check:packed-install -- --tarball <file> --prefix <dir>` | Exercise the installed package, or install a packed tarball alone into an empty prefix and check its commands, SDK exports and extension scaffold. |
-| `pnpm run test:maintenance` | Run the keyboard routing and draft regressions. |
 | `pnpm run hooks:install` | Install the pre-commit and pre-push guards against committing ignored files. |
 | `pnpm run hub:check` / `pnpm run hub:skill:check` | Verify local catalog content and generated projections against committed pins, or only the curated-skill registry. |
 | `pnpm run hub:pin` / `pnpm run hub:skill:pin` | Refresh generated catalogs and the curated-skill registry, or only that registry. `hub:pin` also fetches blessed remote packs. |

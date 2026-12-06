@@ -270,7 +270,7 @@ On each Pi upgrade, check stock APIs and dry-run the patch against the published
 package, then regenerate `docs/pi-surface.json`. Routine `pnpm lint` does not
 compare the installed declarations with that snapshot; `pnpm run pi:surface-diff`
 does. Run
-`pnpm test:maintenance` (keyboard routing and drafts: deletion under submit
+`pnpm run test:file -- tests/extended/keyboard-routing.test.ts tests/extended/keyboard-drafts.test.ts` (keyboard routing and drafts: deletion under submit
 overrides, search ownership and navigation, editor undo, and policy-first
 ordering through the gate), `tests/extended/tui-view-ergonomics.test.ts`
 (whole-query undo and the Unicode kill ring on `Input.applyEdit`), and the

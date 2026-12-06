@@ -150,8 +150,7 @@
 		"test:package": "node scripts/ci/ci-tests.mjs package",
 		"eval:onboarding": "node --import tsx scripts/evals/eval-onboarding.ts",
 		"eval:prompts": "python3 -B scripts/evals/prompt-eval/run.py",
-		"eval:prompts:selftest": "python3 -B scripts/evals/prompt-eval/selftest.py",
-		"test:maintenance": "node scripts/ci/pnpm.mjs run test:file -- tests/extended/keyboard-routing.test.ts tests/extended/keyboard-drafts.test.ts"
+		"eval:prompts:selftest": "python3 -B scripts/evals/prompt-eval/selftest.py"
 	},
 	"dependencies": {
 		"@earendil-works/pi-ai": "1.7.0",
