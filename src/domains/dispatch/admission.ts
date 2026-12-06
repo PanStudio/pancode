@@ -7,7 +7,7 @@ import { tryWithStateFileLockSync, withStateFileLockSection } from "../../core/s
 import { endpointLabel, maxConcurrentRequestsRemedy } from "../providers/endpoint-capacity.js";
 import type { ActionClass } from "../safety/action-classifier.js";
 import type { ScopeSpec } from "../safety/scope.js";
-import { AdmissionCanceledError, AdmissionTimedOutError } from "./admission-error.js";
+import { AdmissionCanceledError, AdmissionTimedOutError, CapacityReachedError } from "./admission-error.js";
 import { type AdmissionQueue, createAdmissionQueue } from "./admission-queue.js";
 import {
 	acquireCapacityLeaseUnsafe,
@@ -566,7 +566,7 @@ export function createCapacityAdmissionController(options: {
 					// Saturation at any capacity dimension is transient and keeps its
 					// assignment in the one bounded admission queue. Unavailable capacity,
 					// draining, corrupt state, and every other error still fail immediately.
-					if (error instanceof Error && /capacity reached/.test(error.message)) return false;
+					if (error instanceof CapacityReachedError) return false;
 					queue.fail(request.requestId, error instanceof Error ? error : new Error(String(error)));
 					return false;
 				}

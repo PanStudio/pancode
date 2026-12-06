@@ -36,3 +36,13 @@ export class AdmissionLockBusyError extends Error {
 		this.name = "AdmissionLockBusyError";
 	}
 }
+
+/** Transient capacity saturation on global, host, or endpoint slots; keeps the assignment queued. */
+export class CapacityReachedError extends Error {
+	readonly code = "capacity_reached" as const;
+
+	constructor(message: string) {
+		super(message);
+		this.name = "CapacityReachedError";
+	}
+}
