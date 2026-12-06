@@ -1455,6 +1455,126 @@ test("a sandbox escape approved for this session covers reruns of the same uncha
 	strictEqual((await yolo.registry.invoke(unsandboxed("bash other/c.sh"))).kind, "ok");
 });
 
+test("sandbox-escape approval notes distinguish allow-once, session grant, grant reuse, and ACP attribution", async (t) => {
+	const cwd = workspace("pancode-escape-notes-");
+	mkdirSync(join(cwd, "probes"));
+	writeFileSync(join(cwd, "probes/a.sh"), "echo hi\n");
+	enterWorkspace(t, cwd);
+	const unsandboxed = bash("bash probes/a.sh", { unsandboxed: true, unsandboxed_reason: "it needs the host" });
+
+	const noteTexts = (
+		verdict: Awaited<ReturnType<ReturnType<typeof defaultSession>["registry"]["invoke"]>>,
+	): string[] => {
+		strictEqual(verdict.kind, "ok");
+		if (verdict.kind !== "ok") throw new Error("unreachable");
+		strictEqual(verdict.result.kind, "ok");
+		if (verdict.result.kind !== "ok") throw new Error("unreachable");
+		ok(verdict.result.modelContext !== undefined, "expected bash modelContext projection");
+		return [verdict.result.output, verdict.result.modelContext];
+	};
+
+	const runCase = async (requestedBy: "tool:one_shot" | "acp-client", activeSession: string | null) => {
+		const entries: unknown[] = [];
+		const escapeScopes = createEscapeScopeLedger({
+			session: () => activeSession,
+			entries: () => entries,
+			append: (grant) => entries.push({ kind: "custom", customType: ESCAPE_SCOPE_CUSTOM_TYPE, data: grant }),
+			roots: () => [cwd],
+		});
+		const session = defaultSession(cwd, { sandbox: true, snapshots: false }, { escapeScopes });
+		const asked: PermissionRequiredMeta[] = [];
+		session.registry.onPermissionRequired((_call, _decision, meta) => asked.push(meta));
+
+		const invokeAndResume = async (sessionScope: boolean) => {
+			const before = asked.length;
+			const pending = session.registry.invoke(unsandboxed);
+			await new Promise((settle) => setImmediate(settle));
+			const meta = asked[before];
+			ok(meta !== undefined, "expected parked escape ask");
+			await session.registry.resumeParkedCalls({
+				actionClass: "execute",
+				requestId: meta.requestId,
+				requestedBy,
+				...(sessionScope ? { sessionScope: true } : {}),
+			});
+			return pending;
+		};
+
+		return { session, asked, entries, invokeAndResume };
+	};
+
+	// Operator TUI card: allow-once, then session grant, then reuse without a new card.
+	const operator = await runCase("tool:one_shot", "session-op");
+	for (const text of noteTexts(await operator.invokeAndResume(false))) {
+		match(text, /^\[operator approval\] The operator approved this execute call once \(/u);
+		match(text, /The grant covers this call only; another call still needs its own approval\./u);
+		doesNotMatch(text, /sandbox-escape grant/u);
+	}
+	strictEqual(operator.entries.length, 0);
+
+	for (const text of noteTexts(await operator.invokeAndResume(true))) {
+		match(text, /^\[operator approval\] The operator approved this execute call \(/u);
+		doesNotMatch(text, /approved this execute call once/u);
+		doesNotMatch(text, /this call only/u);
+		match(
+			text,
+			/For the rest of this session, this sandbox-escape grant covers only the same unchanged script files, working directory and environment assignments\./u,
+		);
+		match(text, /say the operator approved it/u);
+	}
+	strictEqual(operator.entries.length, 1);
+
+	const operatorReused = await operator.session.registry.invoke(unsandboxed);
+	strictEqual(operator.asked.length, 2, "reusing the session grant must not ask again");
+	for (const text of noteTexts(operatorReused)) {
+		match(
+			text,
+			/^\[approval\] This call used the existing sandbox-escape grant for this session\. No new approval was requested\./u,
+		);
+		doesNotMatch(text, /\[operator approval\]|The operator approved|this call only/u);
+	}
+
+	// Without an active session id, a sessionScope pick cannot persist a grant and must report allow-once.
+	const noSession = await runCase("tool:one_shot", null);
+	for (const text of noteTexts(await noSession.invokeAndResume(true))) {
+		match(text, /^\[operator approval\] The operator approved this execute call once \(/u);
+		match(text, /The grant covers this call only/u);
+		doesNotMatch(text, /sandbox-escape grant/u);
+	}
+	strictEqual(noSession.entries.length, 0);
+
+	// ACP client attribution: allow-once, session grant, and grant reuse keep client attribution distinct from operator.
+	const acp = await runCase("acp-client", "session-acp");
+	for (const text of noteTexts(await acp.invokeAndResume(false))) {
+		match(text, /^\[approval\] The connected ACP client approved this execute call once \(/u);
+		match(text, /The grant covers this call only/u);
+		match(text, /do not claim this session's operator approved it/u);
+		doesNotMatch(text, /\[operator approval\]/u);
+	}
+	strictEqual(acp.entries.length, 0);
+
+	for (const text of noteTexts(await acp.invokeAndResume(true))) {
+		match(text, /^\[approval\] The connected ACP client approved this execute call \(/u);
+		doesNotMatch(text, /approved this execute call once|this call only|\[operator approval\]/u);
+		match(
+			text,
+			/For the rest of this session, this sandbox-escape grant covers only the same unchanged script files, working directory and environment assignments\./u,
+		);
+		match(text, /do not claim this session's operator approved it/u);
+	}
+	strictEqual(acp.entries.length, 1);
+
+	const acpReused = await acp.session.registry.invoke(unsandboxed);
+	strictEqual(acp.asked.length, 2, "reusing the ACP session grant must not ask again");
+	for (const text of noteTexts(acpReused)) {
+		match(
+			text,
+			/^\[approval\] This call used the existing sandbox-escape grant for this session\. No new approval was requested\./u,
+		);
+		doesNotMatch(text, /\[operator approval\]|The operator approved/u);
+	}
+});
+
 // M-7 bounce: the refused escape says one true thing about retrying, and once the operator grants its scope the
 // refusal is no failed attempt the loop guard counts, so two reruns in the same turn both run.
 test("a contained-yolo escape refusal tells when to retry, and a granted rerun is not a repeat of a failed attempt", async (t) => {
