@@ -360,7 +360,7 @@ async function withPackBinaries(id: string, code: number, json: boolean): Promis
 			if (!json) process.stderr.write(`${message}\n`);
 		},
 	});
-	for (const failure of failures) printError(`a pinned program did not download: ${failure}`);
+	for (const failure of failures) printError(failure.message);
 	return failures.length > 0 ? 1 : code;
 }
 

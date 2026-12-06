@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { PackBinaryInstallOptions } from "./services/binaries.js";
+import type { PackBinaryFailure, PackBinaryInstallOptions } from "./services/binaries.js";
 
 export type {
 	ExtensionContentAccess,
@@ -32,6 +32,7 @@ export {
 	type ExtensionRuntimeHookBridge,
 	type ExtensionRuntimeHookExecutor,
 } from "./runtime-hook-bridge.js";
+export type { PackBinaryFailure } from "./services/binaries.js";
 export { EXTENSION_SNAPSHOT_DIAGNOSTIC_MESSAGE_CAP } from "./snapshot.js";
 export {
 	assignExtensionModel,
@@ -63,7 +64,7 @@ export async function syncPackBinaries(
 	extensionId: string,
 	cwd: string,
 	options?: PackBinaryInstallOptions,
-): Promise<string[]> {
+): Promise<PackBinaryFailure[]> {
 	const { syncPackBinaries: sync } = await import("./services/binaries.js");
 	return sync(extensionId, cwd, options);
 }

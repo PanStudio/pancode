@@ -21,6 +21,7 @@ import {
 	disableExtension,
 	type ExtensionCapabilityEnvelope,
 	enableExtension,
+	type PackBinaryFailure,
 	removeExtension,
 	reviewExtensionEnvelope,
 	syncPackBinaries,
@@ -1052,13 +1053,13 @@ export async function syncHubPackBinaries(
 	apply: HubApplyResult,
 	cwd: string,
 	onProgress?: (message: string) => void,
-): Promise<string[]> {
+): Promise<PackBinaryFailure[]> {
 	const ids = new Set(
 		apply.outcomes
 			.filter((outcome) => outcome.status === "committed" && outcome.identity.kind === "extension")
 			.map((outcome) => outcome.identity.name),
 	);
-	const failures: string[] = [];
+	const failures: PackBinaryFailure[] = [];
 	for (const id of ids) failures.push(...(await syncPackBinaries(id, cwd, onProgress ? { onProgress } : {})));
 	return failures;
 }
