@@ -74,6 +74,7 @@ export interface AcpSessionBoard {
 		id: string;
 		title: string;
 		status: UserTask["status"];
+		blockedReason?: string | null;
 		expectedOutputs: string[];
 		verificationChecks: number;
 	}>;
@@ -384,9 +385,11 @@ export const AcpSessionBoardSchema = Type.Object(
 						Type.Literal("open"),
 						Type.Literal("handed"),
 						Type.Literal("picked"),
+						Type.Literal("blocked"),
 						Type.Literal("done"),
 						Type.Literal("dropped"),
 					]),
+					blockedReason: Type.Optional(wireBoardNullableText),
 					expectedOutputs: Type.Array(wireBoardText, { maxItems: 8 }),
 					verificationChecks: Type.Integer({ minimum: 0 }),
 				},

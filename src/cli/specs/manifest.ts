@@ -328,6 +328,8 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 		"tasks edit <uN> [--title <text>] [--note <text> | --clear-note] [--expect <path>] [--verify <checkId>[:<duration>]] [--clear-acceptance] [--json] [<text>]",
 	],
 	["tasks reorder", "", "tasks reorder <uN> (--before <uM> | --after <uM> | --top | --bottom) [--json]"],
+	["tasks block", "", "tasks block <uN> [--json] <reason>"],
+	["tasks unblock", "", "tasks unblock <uN> [--json]"],
 	["tasks done", "", "tasks done|remove <uN> [--json]"],
 	["tasks remove", "", "tasks done|remove <uN> [--json]"],
 	["tasks hand", "", "tasks hand <uN> [--session <id>] [--json]"],

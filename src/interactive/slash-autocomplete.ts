@@ -227,6 +227,8 @@ const COMPLETION_SLOT_MANIFEST: Readonly<Record<string, CompletionSlotName>> = {
 	"tasks/reorder:pos:id": "tasks",
 	"tasks/reorder:flag:--before": "tasks",
 	"tasks/reorder:flag:--after": "tasks",
+	"tasks/block:pos:id": "tasks",
+	"tasks/unblock:pos:id": "tasks",
 	"tasks/done:pos:id": "tasks",
 	"tasks/remove:pos:id": "tasks",
 	"view/verify:pos:runId": "runs",

@@ -123,19 +123,31 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		name: "tasks",
 		rank: 1,
 		acp: {
-			subcommands: ["add", "hand", "edit", "reorder", "done", "remove"],
+			subcommands: ["add", "hand", "edit", "reorder", "block", "unblock", "done", "remove"],
 			injectsUserTurn: true,
-			injectsUserTurnExcept: ["edit", "reorder"],
-			readOnlyRefuses: ["add", "hand", "edit", "reorder", "done", "remove"],
+			injectsUserTurnExcept: ["edit", "reorder", "block", "unblock"],
+			readOnlyRefuses: ["add", "hand", "edit", "reorder", "block", "unblock", "done", "remove"],
 		},
 		description: "Show the session task board, or manage project tasks",
 		group: "Work",
-		kinds: ["tasks", "tasks-add", "tasks-hand", "tasks-edit", "tasks-reorder", "tasks-done", "tasks-remove"],
+		kinds: [
+			"tasks",
+			"tasks-add",
+			"tasks-hand",
+			"tasks-edit",
+			"tasks-reorder",
+			"tasks-block",
+			"tasks-unblock",
+			"tasks-done",
+			"tasks-remove",
+		],
 		subcommandDescriptions: {
 			add: "Log a project task without notifying the agent",
 			hand: "Hand an operator task to the agent",
 			edit: "Edit an operator task's title, note or acceptance",
 			reorder: "Move an operator task in the project list",
+			block: "Mark an operator task blocked with a reason",
+			unblock: "Clear a blocked operator task",
 			done: "Mark an operator task done",
 			remove: "Remove an operator task",
 		},
@@ -184,6 +196,14 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 					],
 					positionals: [{ name: "id", required: true }],
 				},
+				block: {
+					strictFlags: true,
+					positionals: [
+						{ name: "id", required: true },
+						{ name: "reason", required: true, rest: true },
+					],
+				},
+				unblock: { positionals: [{ name: "id", required: true }] },
 				done: { positionals: [{ name: "id", required: true }] },
 				remove: { positionals: [{ name: "id", required: true }] },
 			},
@@ -295,7 +315,10 @@ function userTasksFromArgs(parsed: ParsedArgs): SlashCommand {
 			...(parsed.flagValues.has("--verify") ? { verification: parsed.flagValues.get("--verify") ?? [] } : {}),
 		};
 	}
-	if (subcommand === undefined || !["hand", "edit", "reorder", "done", "remove"].includes(subcommand)) {
+	if (
+		subcommand === undefined ||
+		!["hand", "edit", "reorder", "block", "unblock", "done", "remove"].includes(subcommand)
+	) {
 		return { kind: "tasks" };
 	}
 	const id = parsed.positionals[0];
@@ -304,6 +327,12 @@ function userTasksFromArgs(parsed: ParsedArgs): SlashCommand {
 	}
 	if (subcommand === "edit") return editFromArgs(parsed, id);
 	if (subcommand === "reorder") return reorderFromArgs(parsed, id);
+	if (subcommand === "block") {
+		const reason = parsed.positionals[1]?.trim() ?? "";
+		if (reason.length === 0) return tasksUsage("block requires a reason", "block");
+		return { kind: "tasks-block", id, reason };
+	}
+	if (subcommand === "unblock") return { kind: "tasks-unblock", id };
 	if (subcommand === "done") return { kind: "tasks-done", id };
 	if (subcommand === "remove") return { kind: "tasks-remove", id };
 	const session = parsed.flagValues.get("--session")?.[0]?.trim();
@@ -356,6 +385,12 @@ function runUserTaskCommand(command: SlashCommand, tasks: UserTaskCommands, ctx:
 	} else if (command.kind === "tasks-reorder") {
 		tasks.reorder(command.id, command.placement);
 		ctx.notice("success", `moved ${command.id} ${placementWords(command.placement)}`);
+	} else if (command.kind === "tasks-block") {
+		const task = tasks.block(command.id, command.reason);
+		ctx.notice("success", `blocked operator task ${task.id}: ${task.blockedReason}`);
+	} else if (command.kind === "tasks-unblock") {
+		const task = tasks.unblock(command.id);
+		ctx.notice("success", `unblocked operator task ${task.id} (${task.status})`);
 	} else if (command.kind === "tasks-done") {
 		const task = tasks.done(command.id);
 		ctx.notice("success", `marked operator task ${task.id} done`);

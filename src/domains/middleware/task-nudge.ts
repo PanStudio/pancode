@@ -89,9 +89,9 @@ function taskBoardDigest(board: TaskBoardSnapshot): string {
 /** Operator inbox rows the digest names before `+N more`. */
 const INBOX_NAMED = 3;
 
-/** Another session's handed or picked work is never this session's to see. */
+/** Another session's handed, picked, or blocked work is never this session's to see. */
 function inboxVisible(task: UserTask, sessionId: string | null): boolean {
-	if (task.status !== "handed" && task.status !== "picked") return true;
+	if (task.status !== "handed" && task.status !== "picked" && task.status !== "blocked") return true;
 	return task.handedSessionId === undefined || task.handedSessionId === sessionId;
 }
 
@@ -105,12 +105,22 @@ function inboxWaiting(tasks: ReadonlyArray<UserTask>, sessionId: string | null):
 }
 
 function sameInboxText(left: UserTask, right: UserTask): boolean {
-	return left.title === right.title && left.note === right.note && isDeepStrictEqual(left.acceptance, right.acceptance);
+	return (
+		left.title === right.title &&
+		left.note === right.note &&
+		left.blockedReason === right.blockedReason &&
+		isDeepStrictEqual(left.acceptance, right.acceptance)
+	);
 }
 
 /** A linked board row the agent completed: its own recordDone, not the operator's word. */
 function completedOnBoard(board: TaskBoardSnapshot | null, userTaskId: string): boolean {
 	return board?.tasks.some((row) => row.userTaskId === userTaskId && row.status === "completed") === true;
+}
+
+/** A linked board row the agent blocked: its own recordBlocked, not the operator's word. */
+function blockedOnBoard(board: TaskBoardSnapshot | null, userTaskId: string): boolean {
+	return board?.tasks.some((row) => row.userTaskId === userTaskId && row.status === "blocked") === true;
 }
 
 /** What the operator changed in the inbox since the last read; the agent's own picks and completions are not news. */
@@ -131,8 +141,17 @@ function inboxChanges(
 			if (visible) changes.push(`handed ${task.id}${task.handedSessionId === sessionId ? " to this session" : ""}`);
 		} else if (old.status === task.status) {
 			if (visible && !sameInboxText(old, task)) changes.push(`edited ${task.id}`);
+		} else if (task.status === "blocked") {
+			if (visible && !blockedOnBoard(board, task.id)) {
+				changes.push(`operator blocked ${task.id}${task.blockedReason ? `: ${task.blockedReason}` : ""}`);
+			}
 		} else if (
-			(old.status === "open" || old.status === "handed") &&
+			old.status === "blocked" &&
+			(task.status === "open" || task.status === "handed" || task.status === "picked")
+		) {
+			if (visible) changes.push(`operator unblocked ${task.id}`);
+		} else if (
+			(old.status === "open" || old.status === "handed" || old.status === "blocked") &&
 			(task.status === "done" || task.status === "dropped")
 		) {
 			// A waiting task closed is the operator's word unless a linked board row the agent completed recorded it as done;

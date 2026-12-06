@@ -166,7 +166,13 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 					.filter((task) =>
 						subcommand === "hand"
 							? task.status === "open" || task.status === "handed"
-							: subcommand === "reorder" || task.status === "open" || task.status === "handed" || task.status === "picked",
+							: subcommand === "unblock"
+								? task.status === "blocked"
+								: subcommand === "reorder" ||
+									task.status === "open" ||
+									task.status === "handed" ||
+									task.status === "picked" ||
+									task.status === "blocked",
 					)
 					.map((task) => ({
 						id: task.id,

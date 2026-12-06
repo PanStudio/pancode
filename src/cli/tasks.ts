@@ -19,6 +19,8 @@ const USAGE = `Usage:
   pancode tasks edit <uN> [--title <text>] [--note <text> | --clear-note] [--expect <path>] [--verify <checkId>[:<duration>]] [--clear-acceptance] [--json] [<text>]
   pancode tasks reorder <uN> (--before <uM> | --after <uM> | --top | --bottom) [--json]
   pancode tasks hand <uN> [--session <id>] [--json]
+  pancode tasks block <uN> [--json] <reason>
+  pancode tasks unblock <uN> [--json]
   pancode tasks done|remove <uN> [--json]
 `;
 
@@ -26,22 +28,23 @@ const HELP = `${USAGE}
 list hides done and dropped tasks by default; pass --all to include them.
 --expect and --verify are repeatable. Check ids must be declared in package.json or .pancode/verifiers.yaml.
 edit changes only what it names: text or --title retitles, --expect and --verify replace the whole acceptance,
-and --clear-note and --clear-acceptance remove them. Only open, handed or picked tasks can be edited.
+and --clear-note and --clear-acceptance remove them. Only open, handed, picked or blocked tasks can be edited.
 Every verb prints lines for a person by default. With --json, list and reorder print the task array, edit, hand,
-done and remove print the task record, and add prints {"version":1,"task":{...}}.`;
+block, unblock, done and remove print the task record, and add prints {"version":1,"task":{...}}.`;
 
 const TASK_ID = /^u[1-9]\d*$/u;
 
-/** One task as `pancode tasks` lists it: id, state, title, and what it is linked to. */
+/** One task as `pancode tasks` lists it: id, state, title, links, and any blocked reason. */
 function taskLine(task: UserTask): string {
 	const links = [
 		...(task.boardTaskId !== undefined ? [`board ${task.boardTaskId}`] : []),
 		...(task.handedSessionId !== undefined ? [`session ${task.handedSessionId}`] : []),
 	];
-	return `${task.id}  ${task.status}  ${task.title}${links.length > 0 ? `  (${links.join(", ")})` : ""}`;
+	const reason = task.status === "blocked" && task.blockedReason ? ` — ${task.blockedReason}` : "";
+	return `${task.id}  ${task.status}  ${task.title}${links.length > 0 ? `  (${links.join(", ")})` : ""}${reason}`;
 }
 
-const VERBS = new Set(["add", "list", "edit", "reorder", "hand", "done", "remove"]);
+const VERBS = new Set(["add", "list", "edit", "reorder", "hand", "block", "unblock", "done", "remove"]);
 
 class TasksUsageError extends Error {
 	constructor(
@@ -252,9 +255,17 @@ function sessionFlag(leaf: Leaf): string | undefined {
 	return session;
 }
 
+function runBlock(store: UserTasksStore, rest: ReadonlyArray<string>, json: boolean): void {
+	const leaf = parseLeaf(rest, {});
+	const id = requireTaskId("block", leaf.positionals[0]);
+	const reason = leaf.positionals.slice(1).join(" ").trim();
+	if (reason.length === 0) throw new TasksUsageError("tasks block requires a reason");
+	printTask(store.block(id, reason), json);
+}
+
 function runIdVerb(
 	store: UserTasksStore,
-	action: "hand" | "done" | "remove",
+	action: "hand" | "unblock" | "done" | "remove",
 	rest: ReadonlyArray<string>,
 	json: boolean,
 ): void {
@@ -262,13 +273,20 @@ function runIdVerb(
 	if (rest.includes("--")) throw unexpected("--");
 	const leaf = parseLeaf(rest, action === "hand" ? { values: ["--session"] } : {});
 	const [token, extra] = leaf.positionals;
-	// Only hand checks the id's shape; done and remove leave an unknown id to the store (not_found, exit 1).
+	// Only hand and unblock check the id's shape; done and remove leave an unknown id to the store (not_found, exit 1).
 	if (token === undefined) throw new TasksUsageError(`tasks ${action} requires a task id (uN)`);
 	if (token.startsWith("-")) throw unexpected(token);
-	const id = action === "hand" ? requireTaskId(action, token) : token;
+	const id = action === "hand" || action === "unblock" ? requireTaskId(action, token) : token;
 	if (extra !== undefined) throw unexpected(extra);
 	const session = sessionFlag(leaf);
-	const task = action === "remove" ? store.drop(id) : action === "done" ? store.done(id) : store.hand(id, session);
+	const task =
+		action === "remove"
+			? store.drop(id)
+			: action === "done"
+				? store.done(id)
+				: action === "unblock"
+					? store.unblock(id)
+					: store.hand(id, session);
 	printTask(task, json);
 	if (action !== "hand") return;
 	console.error(
@@ -321,8 +339,10 @@ export function runTasksCommand(argv: string[]): number {
 		if (action === "add") runAdd(store, rest, json);
 		else if (action === "edit") runEdit(store, rest, json);
 		else if (action === "reorder") runReorder(store, rest, json);
+		else if (action === "block") runBlock(store, rest, json);
 		else if (action === "list") runList(store, rest, json);
-		else if (action === "hand" || action === "done" || action === "remove") runIdVerb(store, action, rest, json);
+		else if (action === "hand" || action === "unblock" || action === "done" || action === "remove")
+			runIdVerb(store, action, rest, json);
 		else
 			throw action.startsWith("-")
 				? new TasksUsageError(`unknown flag: ${action}`, "unknown_flag")
