@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
+import type { PancodeSettings } from "../core/config.js";
 import {
 	combineSafeOutput,
 	resolveSafeCwd,
@@ -9,6 +10,7 @@ import {
 	SAFE_EXEC_DEFAULT_TIMEOUT_MS,
 	type SafeCommandResult,
 } from "../core/safe-exec.js";
+import { homeReadList } from "../core/sandbox/home-read-roots.js";
 import {
 	type HostLaunchLabel,
 	hostLaunchPhrase,
@@ -207,7 +209,7 @@ export async function runVectorTool(
  */
 function typedGitLaunch(
 	workspace: string = process.cwd(),
-	confine: ReadonlyArray<string> = layeredConfineList(workspace),
+	getSettings?: () => Readonly<PancodeSettings>,
 ): { label: HostLaunchLabel; policy?: MainSandboxPolicy } | { refused: string } {
 	if (workerSandboxConfigured()) {
 		return {
@@ -216,6 +218,8 @@ function typedGitLaunch(
 				: uncontainedLabel("typed-git", "unconfined-opt-in", "git"),
 		};
 	}
+	const settings = getSettings?.();
+	const confine = settings !== undefined ? settings.safety.confine : layeredConfineList(workspace);
 	const decided = optInLaunch("typed-git", "git", confine);
 	if ("refused" in decided) return decided;
 	if (!decided.confined) return { label: decided.label };
@@ -226,7 +230,8 @@ function typedGitLaunch(
 			scratchRoots: effectiveScratchRoots([], workspace),
 			stateDirs: [],
 			network: "off",
-			homeReads: layeredMainHomeReads(workspace),
+			homeReads:
+				settings !== undefined ? homeReadList(settings.safety.homeReads, "main") : layeredMainHomeReads(workspace),
 		}),
 	};
 }
@@ -295,83 +300,87 @@ async function runTypedGitMutation(
 	});
 }
 
-export const gitTool: ToolSpec = {
-	name: ToolNames.Git,
-	description:
-		'Typed git fields, never a shell or an argv array. args.op status, diff, log, or show inspects; args.rev names a revision or an a..b range (one commit: args={op:"show",rev:"HEAD~1"}; 20 commits: args={op:"log",limit:20}). args.op add stages args.paths (literal paths); args.op commit commits the index with args.message. add and commit need approval unless a worker owns an attested task worktree under git worktree. A field the op does not take is refused, and free-form command strings are not accepted.',
-	parameters: Type.Object({
-		// `mode` is what code_nav, evidence and monitor call their selector, and a
-		// model reaching for it here spent three calls on "last 3 commits".
-		op: Type.Optional(
-			StringEnum([...GIT_OPS], {
-				description:
-					"status, diff, log, or show to inspect; add (with paths) or commit (with message) to stage and commit. For 20 commits use op=log and limit=20.",
-			}),
-		),
-		mode: Type.Optional(StringEnum([...GIT_OPS], { description: "Same as op." })),
-		action: Type.Optional(StringEnum([...GIT_OPS], { description: "Same as op." })),
-		rev: Type.Optional(
-			Type.String({
-				description:
-					"show: one revision (default HEAD); log: that revision or an a..b range; diff: one revision against the worktree, or a..b between two.",
-			}),
-		),
-		path: Type.Optional(Type.String({ description: "Limit status/diff/log/show to one path." })),
-		paths: Type.Optional(Type.Array(Type.String(), { description: "add: literal paths to stage." })),
-		message: Type.Optional(Type.String({ description: "commit: the commit message." })),
-		cached: Type.Optional(Type.Boolean({ description: "diff: staged changes (--cached)." })),
-		stat: Type.Optional(
-			Type.Boolean({ description: "diff/show: summary only; log: changed files per commit (--stat)." }),
-		),
-		name_only: Type.Optional(Type.Boolean({ description: "diff/show: file names only." })),
-		limit: Type.Optional(Type.Number({ description: "log: commits to show (default 20, max 200)." })),
-		cwd: Type.Optional(Type.String({ description: "Working directory." })),
-		timeout_ms: Type.Optional(Type.Number({ description: "Timeout in ms (default 120000)." })),
-		max_output_bytes: Type.Optional(Type.Number({ description: "Output cap in bytes (default 600000)." })),
-	}),
-	baseActionClass: "read",
-	// add and commit write the index and the task branch; two in one batch must not race.
-	executionMode: "sequential",
-	/**
-	 * add and commit are Git mutations, so the safety net and the Git
-	 * classifier judge the exact argv they run, spelled as the bash command a
-	 * model would have written. Inspection runs as the read it is.
-	 */
-	safetyCall(args) {
-		const check = checkGitFields(args);
-		if (!check.ok) return undefined;
-		const built = typedGitMutationArgv(check.op, check.args);
-		if (built === null || !built.ok) return undefined;
-		const cwd = cwdArg(args);
-		return {
-			tool: ToolNames.Bash,
-			projection: "typed-git",
-			args: { command: gitArgvCommand(built.argv), ...(cwd !== undefined ? { cwd } : {}) },
-		};
-	},
-	hostLaunchNote() {
-		const launch = typedGitLaunch();
-		return "refused" in launch ? `git will not run: ${launch.refused}` : `git ${hostLaunchPhrase(launch.label)}`;
-	},
-	async run(args, options) {
-		const check = checkGitFields(args);
-		if (!check.ok) return { kind: "error", message: check.error };
-		const launch = typedGitLaunch();
-		if ("refused" in launch) return { kind: "error", message: `git: ${launch.refused}; nothing ran` };
-		if (isGitInspectOp(check.op)) {
-			// Inspection never runs an external diff, a text conversion filter, or a pager.
-			const inspect = {
-				...(options?.signal !== undefined ? { signal: options.signal } : {}),
-				...(launch.policy !== undefined ? { shellSandbox: launch.policy } : {}),
-				launchLabel: launch.label,
-				env: typedGitInspectEnv(),
-				truncateOutputOnly: true,
+export function createGitTool(deps: { getSettings?: () => Readonly<PancodeSettings> } = {}): ToolSpec {
+	return {
+		name: ToolNames.Git,
+		description:
+			'Typed git fields, never a shell or an argv array. args.op status, diff, log, or show inspects; args.rev names a revision or an a..b range (one commit: args={op:"show",rev:"HEAD~1"}; 20 commits: args={op:"log",limit:20}). args.op add stages args.paths (literal paths); args.op commit commits the index with args.message. add and commit need approval unless a worker owns an attested task worktree under git worktree. A field the op does not take is refused, and free-form command strings are not accepted.',
+		parameters: Type.Object({
+			// `mode` is what code_nav, evidence and monitor call their selector, and a
+			// model reaching for it here spent three calls on "last 3 commits".
+			op: Type.Optional(
+				StringEnum([...GIT_OPS], {
+					description:
+						"status, diff, log, or show to inspect; add (with paths) or commit (with message) to stage and commit. For 20 commits use op=log and limit=20.",
+				}),
+			),
+			mode: Type.Optional(StringEnum([...GIT_OPS], { description: "Same as op." })),
+			action: Type.Optional(StringEnum([...GIT_OPS], { description: "Same as op." })),
+			rev: Type.Optional(
+				Type.String({
+					description:
+						"show: one revision (default HEAD); log: that revision or an a..b range; diff: one revision against the worktree, or a..b between two.",
+				}),
+			),
+			path: Type.Optional(Type.String({ description: "Limit status/diff/log/show to one path." })),
+			paths: Type.Optional(Type.Array(Type.String(), { description: "add: literal paths to stage." })),
+			message: Type.Optional(Type.String({ description: "commit: the commit message." })),
+			cached: Type.Optional(Type.Boolean({ description: "diff: staged changes (--cached)." })),
+			stat: Type.Optional(
+				Type.Boolean({ description: "diff/show: summary only; log: changed files per commit (--stat)." }),
+			),
+			name_only: Type.Optional(Type.Boolean({ description: "diff/show: file names only." })),
+			limit: Type.Optional(Type.Number({ description: "log: commits to show (default 20, max 200)." })),
+			cwd: Type.Optional(Type.String({ description: "Working directory." })),
+			timeout_ms: Type.Optional(Type.Number({ description: "Timeout in ms (default 120000)." })),
+			max_output_bytes: Type.Optional(Type.Number({ description: "Output cap in bytes (default 600000)." })),
+		}),
+		baseActionClass: "read",
+		// add and commit write the index and the task branch; two in one batch must not race.
+		executionMode: "sequential",
+		/**
+		 * add and commit are Git mutations, so the safety net and the Git
+		 * classifier judge the exact argv they run, spelled as the bash command a
+		 * model would have written. Inspection runs as the read it is.
+		 */
+		safetyCall(args) {
+			const check = checkGitFields(args);
+			if (!check.ok) return undefined;
+			const built = typedGitMutationArgv(check.op, check.args);
+			if (built === null || !built.ok) return undefined;
+			const cwd = cwdArg(args);
+			return {
+				tool: ToolNames.Bash,
+				projection: "typed-git",
+				args: { command: gitArgvCommand(built.argv), ...(cwd !== undefined ? { cwd } : {}) },
 			};
-			return runVectorTool("git", "git", gitInspectArgv(check.op, check.args), check.args, inspect);
-		}
-		const built = typedGitMutationArgv(check.op, check.args);
-		if (built === null) return { kind: "error", message: `git: op ${check.op} has no argv; nothing ran` };
-		if (!built.ok) return { kind: "error", message: built.error };
-		return runTypedGitMutation(built.argv, built.op, check.args, options, launch);
-	},
-};
+		},
+		hostLaunchNote() {
+			const launch = typedGitLaunch(process.cwd(), deps.getSettings);
+			return "refused" in launch ? `git will not run: ${launch.refused}` : `git ${hostLaunchPhrase(launch.label)}`;
+		},
+		async run(args, options) {
+			const check = checkGitFields(args);
+			if (!check.ok) return { kind: "error", message: check.error };
+			const launch = typedGitLaunch(process.cwd(), deps.getSettings);
+			if ("refused" in launch) return { kind: "error", message: `git: ${launch.refused}; nothing ran` };
+			if (isGitInspectOp(check.op)) {
+				// Inspection never runs an external diff, a text conversion filter, or a pager.
+				const inspect = {
+					...(options?.signal !== undefined ? { signal: options.signal } : {}),
+					...(launch.policy !== undefined ? { shellSandbox: launch.policy } : {}),
+					launchLabel: launch.label,
+					env: typedGitInspectEnv(),
+					truncateOutputOnly: true,
+				};
+				return runVectorTool("git", "git", gitInspectArgv(check.op, check.args), check.args, inspect);
+			}
+			const built = typedGitMutationArgv(check.op, check.args);
+			if (built === null) return { kind: "error", message: `git: op ${check.op} has no argv; nothing ran` };
+			if (!built.ok) return { kind: "error", message: built.error };
+			return runTypedGitMutation(built.argv, built.op, check.args, options, launch);
+		},
+	};
+}
+
+export const gitTool: ToolSpec = createGitTool();
