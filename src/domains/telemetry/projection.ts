@@ -622,13 +622,12 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		applyTerminalTokens(summary, payload);
 		applyTerminalDetail(summary, payload);
 		summary.outcomeDetail = typeof payload.outcomeDetail === "string" ? payload.outcomeDetail : null;
-		const lineage = payload.lineage as { rootRunId?: unknown; attempt?: unknown; depth?: unknown } | undefined;
+		const lineage = payload.lineage as { rootRunId?: unknown; attempt?: unknown } | undefined;
 		if (typeof lineage?.rootRunId === "string" && lineage.rootRunId.length > 0) {
 			summary.assignmentId ??= lineage.rootRunId;
 		}
-		if (summary.assignmentScope === undefined && typeof lineage?.depth === "number") {
-			summary.assignmentScope =
-				lineage.depth === 0 && !summary.phase && !summary.council && !summary.gate ? "single" : "fleet";
+		if (payload.assignmentScope === "single" || payload.assignmentScope === "fleet") {
+			summary.assignmentScope = payload.assignmentScope;
 		}
 		if (typeof lineage?.attempt === "number" && Number.isFinite(lineage.attempt)) {
 			summary.attempt ??= lineage.attempt;
