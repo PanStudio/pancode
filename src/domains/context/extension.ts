@@ -39,6 +39,7 @@ import {
 	refreshOperationFacts,
 } from "./operation-result.js";
 import { loadProjectPancodeMd } from "./pancode-md.js";
+import { loadProjectRules } from "./project-rules.js";
 import { renderPromptContext } from "./prompt-context.js";
 import { runContextRefresh } from "./refresh.js";
 import { stopSisterRepositoryRefreshes } from "./sister-repository.js";
@@ -200,6 +201,9 @@ function collectStartupHints(
 			level: "info",
 			text: `No PANCODE.md detected. Run ${initCommand} to explore the repo and bootstrap context.`,
 		});
+	}
+	if (!options.noContextFiles) {
+		for (const issue of loadProjectRules(cwd).issues) hints.push({ level: "warning", text: `Project rules: ${issue}` });
 	}
 	for (const issue of pancode.errors) {
 		hints.push({ level: "warning", text: `malformed ${issue.path} ignored: ${issue.error}` });
