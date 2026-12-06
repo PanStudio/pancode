@@ -340,6 +340,10 @@ function nativeWindowsHostTarget(env: NodeJS.ProcessEnv): string {
 	return win32.join(env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows", "System32", "conhost.exe");
 }
 
+function unverifiedShortcutError(path: string): Error {
+	return new Error(`A shortcut at ${path} already exists and cannot be verified as PanCode's; it was left alone.`);
+}
+
 type RepairShortcutMatcher = (actual: { target: string; args: string }) => boolean;
 
 async function assertRepairableShortcut(
@@ -360,10 +364,7 @@ async function assertRepairableShortcut(
 	} catch {
 		// Unreadable shortcut or non-JSON reply never proves PanCode ownership.
 	}
-	if (actual === null || !matches(actual))
-		throw new Error(
-			`Cannot repair the invalid Windows launcher record because ${localPath} does not point to PanCode's launcher; it was left alone.`,
-		);
+	if (actual === null || !matches(actual)) throw unverifiedShortcutError(windowsPath);
 }
 
 /** Checked before native Windows background install mutates the service or task. */
@@ -378,7 +379,7 @@ export async function assertWindowsLauncherInstallable(
 	const menu = join(programs, nativeMenuName);
 	if (existing) {
 		if (!existing.files.some((file) => file.path === menu) && (await bytes(menu)) !== null)
-			throw new Error(`A shortcut at ${menu} already exists and is not PanCode's; it was left alone.`);
+			throw unverifiedShortcutError(menu);
 		return;
 	}
 	if (repairing) {
@@ -392,8 +393,7 @@ export async function assertWindowsLauncherInstallable(
 		);
 		return;
 	}
-	if ((await bytes(menu)) !== null)
-		throw new Error(`A shortcut at ${menu} already exists and is not PanCode's; it was left alone.`);
+	if ((await bytes(menu)) !== null) throw unverifiedShortcutError(menu);
 }
 
 async function installNativeWindowsLauncher(
@@ -408,8 +408,7 @@ async function installNativeWindowsLauncher(
 	const menu = join(programs, nativeMenuName);
 	await makeDirectory(dirname(menu));
 	const ownsMenu = existing?.files.some((file) => file.path === menu) ?? false;
-	if (!ownsMenu && !repairing && (await bytes(menu)) !== null)
-		throw new Error(`A shortcut at ${menu} already exists and is not PanCode's; it was left alone.`);
+	if (!ownsMenu && !repairing && (await bytes(menu)) !== null) throw unverifiedShortcutError(menu);
 	const target = nativeWindowsHostTarget(env);
 	const launcher = await resolveStableLauncher(launch.entry);
 	const menuArgs = nativeWindowsLaunchArguments(launch, directory, launcher);
@@ -491,8 +490,7 @@ export async function installWindowsLauncher(
 			[menu, `${programs}\\${wslMenuName}`],
 			[boot, `${startup}\\${startupName}`],
 		] as const)
-			if ((await bytes(localPath)) !== null)
-				throw new Error(`A shortcut at ${displayPath} already exists and is not PanCode's; it was left alone.`);
+			if ((await bytes(localPath)) !== null) throw unverifiedShortcutError(displayPath);
 	if (repairing) {
 		const psTarget = target.toLowerCase();
 		const matchesPsShortcut =
