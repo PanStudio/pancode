@@ -27,9 +27,10 @@ export function brandMark(theme: PancodeTheme): string {
 	return `${theme.fg("wordmark", left)}${center}${theme.fg("wordmark", right)}`;
 }
 
-/** The name as live text: Pan in the brand green, Code in the secondary azure, as the wordmark sets it. */
-export function wordmarkName(theme: PancodeTheme): string {
-	return `${theme.style("wordmark", "Pan", { bold: true })}${theme.style("wordmarkCode", "Code", { bold: true })}`;
+/** The name as live text: Pan in the brand green, Code in the secondary azure, matching the website wordmark. */
+export function wordmarkName(theme: PancodeTheme, options?: { bold?: boolean }): string {
+	const bold = options?.bold ?? true;
+	return `${theme.style("wordmark", "Pan", { bold })}${theme.style("wordmarkCode", "Code", { bold })}`;
 }
 
 /** Quiet structural middot used to separate chips inside a single section. */
