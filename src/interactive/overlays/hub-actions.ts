@@ -67,7 +67,7 @@ export function createHubActions(
 			const result = applyHubAction(plan, { refresh, ...(options?.egress ? { egress: options.egress } : {}) });
 			touched = hubRefreshTouch(result.outcomes);
 			void syncHubPackBinaries(result, plan.cwd).then((failures) => {
-				for (const failure of failures) onBinaryFailure?.(failure);
+				for (const failure of failures) onBinaryFailure?.(failure.message);
 			});
 			return result;
 		},

@@ -1174,10 +1174,17 @@ async function executeHubCommand(
 				: await syncHubPackBinaries(apply, options.cwd, (message) => {
 						if (!parsed.json) process.stderr.write(`${message}\n`);
 					});
-			for (const failure of binaries) printError(`a pinned program did not download: ${failure}`);
-			if (parsed.json) emit(lifecycleJson(operation, plan, apply, ok, changelog));
-			else printRefreshNote(apply, options.cwd);
-			return ok && binaries.length === 0 ? 0 : 1;
+			for (const failure of binaries) printError(failure.message);
+			const commandOk = ok && binaries.length === 0;
+			if (parsed.json) {
+				// The pack receipt stands even if a subsequent pinned program download failed.
+				emit({
+					...lifecycleJson(operation, plan, apply, ok, changelog),
+					ok: commandOk,
+					...(binaries.length > 0 ? { binaryFailures: binaries } : {}),
+				});
+			} else printRefreshNote(apply, options.cwd);
+			return commandOk ? 0 : 1;
 		}
 		const entry = resolveInstalledHubEntry(ref, options);
 		const scoped = { ...options, scope: entry.scope };
