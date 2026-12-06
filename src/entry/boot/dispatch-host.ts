@@ -10,7 +10,7 @@ import type { ContextBundleOptions } from "../../domains/context/extension.js";
 import { createContextDomainModule } from "../../domains/context/module.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import type { DispatchBundleOptions } from "../../domains/dispatch/extension.js";
-import { renderFleetInventory } from "../../domains/dispatch/fleet-inventory.js";
+import { renderFleetInventory, renderFleetObservations } from "../../domains/dispatch/fleet-inventory.js";
 import { createDispatchDomainModule } from "../../domains/dispatch/module.js";
 import { configureRunEventJournal } from "../../domains/dispatch/run-event-journal.js";
 import { createExtensionsDomainModule } from "../../domains/extensions/module.js";
@@ -125,6 +125,7 @@ export async function bootDispatchHost(options: BootDispatchHostOptions): Promis
 		SafetyDomainModule,
 		createPromptsDomainModule({
 			fleetInventory: renderFleetInventory,
+			fleetObservations: renderFleetObservations,
 			noContextFiles: options.promptsNoContextFiles ?? true,
 		}),
 		createAgentsDomainModule({ loadSkills }),

@@ -132,8 +132,6 @@ export const WORKSPACE_EXCLUDED_DIRS: ReadonlySet<string> = new Set([
 	"__pycache__",
 	"target",
 	"vendor",
-	".superpowers",
-	".mine",
 	".codex",
 	".claude",
 ]);
