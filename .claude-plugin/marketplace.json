@@ -186,7 +186,7 @@
 			"name": "pancode-test",
 			"source": "./hub/packs/skills/meta/pancode-test",
 			"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
-			"version": "0.6.1",
+			"version": "0.6.2",
 			"category": "meta",
 			"license": "LicenseRef-PanCode-1.0"
 		},

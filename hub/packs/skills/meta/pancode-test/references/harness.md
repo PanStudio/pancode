@@ -23,14 +23,15 @@ node "$cli" hub skills --json
 
 `hub skills` needs no provider. For repo discovery, compare that result in the worktree and in an unrelated checkout, using the same CLI and clean home. For **activation**, a permitted `context(scope="skills", name="pancode-dev")` or the operator's `/skill pancode-dev` requests a body. Inspect the load result and next model request for its source and instruction, not merely a readiness count or a self-report. This proves an explicit load. To check automatic checkout activation, start a fresh main session *without* requesting skills. Inspect the very first model request for both bodies. Repeat outside the checkout and with discovery disabled: neither should acquire them. A successful explicit load or a later model-initiated tool call does not prove startup activation.
 
-For a **live** smoke, use a separately provisioned scratch home with those overrides, **one** connection `copilot` (`copilot-sdk`, `claude-haiku-5.5`) and no fallback. `site/capture/run.mjs` shows the scratch settings and component layout: `pancode programs install copilot-sdk` targets the scratch home, and the capture mounts the prepared components read-only. Only the operator provisions an authorized copy of the CLI login; never print credentials, copy a whole profile, start sign-in, open a URL or modify the real home. Stop if these prerequisites are missing.
+For an authorized **live** smoke, use the scratch home provisioned for the route the operator, lead or project rule names. Keep only that connection, with no fallback. Use the named preset if one is specified; for an explicit connection and model, set the two shell variables below to those exact IDs. Stop and report a missing route, scratch home or credentials. Never print credentials, copy a whole profile, start sign-in, open a URL or use the real home.
 
 ```sh
-node "$cli" run --read-only --connection copilot --model claude-haiku-5.5 \
+node "$cli" run --read-only --connection "${smoke_connection:?missing named connection}" \
+  --model "${smoke_model:?missing named model}" \
   --output-format json --timeout 2m --exit-code -- '<bounded observation task>'
 ```
 
-Inspect the `run_end` envelope, exit code, outcome, causes and the changed external state. An exit code for completing the turn is not proof of its claim. A loopback fixture (`tests/harness/openai-compat-fixture.ts`) lets you inspect the real request without a live account; label it fixture evidence. A faux worker is not proof of the SDK or network route.
+Check that `run_end.route` matches the named route. Inspect the exit code, outcome, causes and the changed external state. An exit code for completing the turn is not proof of its claim. A loopback fixture (`tests/harness/openai-compat-fixture.ts`) lets you inspect the real request without a live account; label it fixture evidence. A faux worker is not proof of the SDK or network route.
 
 - **TUI:** drive the workspace CLI in a new herdr tab with these overrides. Keep its pane ID, read the resulting display, quit and close only that tab. No pane host means no TUI observation.
 - **Worker:** use a fresh dispatch or `run --read-only --agent <recipe>` for a read-only observation; check the recorded worker route. Main chat does not run that boot path.

@@ -698,11 +698,11 @@ entries:
     triggers:
       - verify my PanCode fix
       - smoke the candidate build
-      - check the live Copilot route
+      - check the live smoke route
       - choose a focused PanCode test
-    version: 0.6.1
+    version: 0.6.2
     sourceUrl: packs/skills/meta/pancode-test
-    sha256: 8e09c95348155131684a3916fb934cc8b3e755796b453bdbcd8f3ff7812a91cb
+    sha256: b11cfa2590e76b5eff7ad3ea61e27a94301d2041b14c4f831968c8cf806f70f6
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
