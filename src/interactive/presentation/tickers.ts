@@ -92,9 +92,11 @@ export function createPresentationTickers(
 	const unsubscribeShimmerStatus =
 		typeof statusController.subscribe === "function" ? statusController.subscribe(() => syncShimmer()) : () => {};
 	syncShimmer();
-	// When truecolor shimmer is driven by the shared motion clock, or over SSH/reduced motion, the counter ticker stays on 1 s ticks.
+	// Below truecolor, activityMark is static; wake at 480 ms only when a low-color braille spinner is actually visible.
+	const hasLowColorSpinner = (): boolean =>
+		contextActivityStore.active() || dispatchBoardStore.rows().some((row) => row.status === "running");
 	const presentationInterval = (): number =>
-		continuousMotionAllowed() && workIsMoving() && !shouldShimmer() ? ACTIVITY_STEP_MS : 1_000;
+		continuousMotionAllowed() && !shouldShimmer() && hasLowColorSpinner() ? ACTIVITY_STEP_MS : 1_000;
 	let tickerInterval = presentationInterval();
 	// A minute of silence on a model call earns a transcript row that outlives the rail's escalation (F8).
 	const silenceRow = createSilenceTranscriptRow({

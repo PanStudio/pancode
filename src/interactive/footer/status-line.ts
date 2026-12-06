@@ -166,17 +166,27 @@ export function isMainBusy(status: AgentStatus): boolean {
 	return status.phase !== "idle" && status.phase !== "ended";
 }
 
+function humanizeToolName(name: string): string {
+	const cleaned = name
+		.replace(/^mcp_[^_]+__/u, "")
+		.replace(/^run_/u, "")
+		.replace(/_+/gu, " ")
+		.trim();
+	return cleaned.length > 0 ? cleaned : "tool";
+}
+
 /** Concise argument-free activity phrase per tool kind; full commands stay in the transcript cell and /view. */
 function toolActivityPhrase(name: string): { full: string; short: string } {
 	if (name === ToolNames.Bash || name === "bash") return { full: "running shell", short: "shell" };
 	const verb = callActionVerb(name);
-	if (verb === null) return { full: `running ${name}`, short: name };
+	if (verb === "calling") return { full: "running tool", short: "tool" };
 	if (verb === "running") {
-		const target = name.replace(/^run_/u, "").replace(/_/gu, " ");
+		const target = humanizeToolName(name);
 		return { full: `running ${target}`, short: target };
 	}
-	if (verb === name || verb === "calling") return { full: `running ${name}`, short: name };
-	return { full: verb, short: verb };
+	if (verb !== null && verb !== name) return { full: verb, short: verb };
+	const target = humanizeToolName(name);
+	return { full: `using ${target}`, short: target };
 }
 
 /** Provider waits count up separately and do not spend PanCode's retry limit. */
