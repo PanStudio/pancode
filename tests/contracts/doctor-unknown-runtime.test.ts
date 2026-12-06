@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { match, ok, strictEqual } from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { installationFindings } from "../../src/cli/doctor-installation.js";
 import { runPancodeRun } from "../../src/cli/run.js";
 import { readSettings } from "../../src/core/config.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
-import { resolvePancodeDirs } from "../../src/core/xdg.js";
+import { resetXdgCache, resolvePancodeDirs } from "../../src/core/xdg.js";
 import { runDoctorModelChecks } from "../../src/domains/install/doctor/connections.js";
 import { runDoctorHarnessChecks } from "../../src/domains/install/doctor/harness.js";
 import { runDoctor, withDoctorCommand } from "../../src/domains/install/doctor.js";
@@ -39,6 +40,97 @@ test("doctor proposes the provider catalog model and changes it only after confi
 	strictEqual(readSettings().context.memory.model, "claude-haiku-4-5");
 	match(readFileSync(file, "utf8"), /# keep the note/);
 	strictEqual(after.find((row) => row.name === "model anthropic")?.level, undefined);
+});
+
+test("win32 doctor skips live WSL GUI launcher dirs and names only the native orphans", async (t) => {
+	const home = await isolatePancodeEnv("pancode-doctor-win-gui-");
+	t.after(() => home.restore());
+	const profile = join(home.dir, "profile");
+	mkdirSync(profile);
+	process.env.HOME = profile;
+	process.env.USERPROFILE = profile;
+	process.env.APPDATA = join(profile, "AppData", "Roaming");
+	resetXdgCache();
+
+	const wsl = "0123456789abcdef";
+	const native = "fedcba9876543210";
+	let scenario = 0;
+	const guiRoot = () => {
+		const local = join(profile, `local-${scenario++}`);
+		process.env.LOCALAPPDATA = local;
+		return join(local, "pancode", "gui");
+	};
+	const writeEntry = (dir: string, files: Record<string, string>) => {
+		mkdirSync(dir, { recursive: true });
+		for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+	};
+	const wslFiles = (entry: string) => ({ "app-id": `dev.pancode.PanCode.${entry}\n`, "open.ps1": "# open\n" });
+	const orphanDetails = async () => {
+		const original = Object.getOwnPropertyDescriptor(process, "platform");
+		Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+		let pending: ReturnType<typeof installationFindings>;
+		try {
+			pending = installationFindings(false);
+		} finally {
+			if (original) Object.defineProperty(process, "platform", original);
+		}
+		return (await pending).filter((row) => row.name === "GUI orphan").map((row) => row.detail);
+	};
+
+	// (1) A live WSL launcher dir is not an orphan.
+	let gui = guiRoot();
+	writeEntry(join(gui, wsl), wslFiles(wsl));
+	strictEqual((await orphanDetails()).length, 0);
+
+	// (2) A native Windows entry with no background setup warns and is named.
+	gui = guiRoot();
+	writeEntry(join(gui, native), { "pancode-1.ico": "ico" });
+	let details = await orphanDetails();
+	strictEqual(details.length, 1);
+	ok(details[0]?.includes(`${gui} (${native})`), details[0]);
+
+	// (3) Alongside a live WSL dir, only the native orphan is named.
+	gui = guiRoot();
+	writeEntry(join(gui, wsl), wslFiles(wsl));
+	writeEntry(join(gui, native), { "pancode-1.ico": "ico" });
+	details = await orphanDetails();
+	strictEqual(details.length, 1);
+	ok(details[0]?.includes(`(${native})`), details[0]);
+	ok(!details[0]?.includes(wsl), details[0]);
+
+	// (4) Entries that only resemble a WSL launcher still warn by name.
+	const lookalikes: Array<[string, (dir: string, entry: string) => void]> = [
+		[
+			"symlinked dir",
+			(dir, entry) => {
+				const target = join(profile, `target-${scenario}`);
+				writeEntry(target, wslFiles(entry));
+				mkdirSync(dirname(dir), { recursive: true });
+				symlinkSync(target, dir, "dir");
+			},
+		],
+		["mismatched app-id", (dir) => writeEntry(dir, wslFiles(native))],
+		["missing open.ps1", (dir, entry) => writeEntry(dir, { "app-id": `dev.pancode.PanCode.${entry}\n` })],
+		[
+			"oversized app-id",
+			(dir, entry) => writeEntry(dir, { ...wslFiles(entry), "app-id": `dev.pancode.PanCode.${entry}${" ".repeat(300)}` }),
+		],
+		[
+			"symlinked app-id",
+			(dir, entry) => {
+				writeEntry(dir, { "open.ps1": "# open\n", "real-app-id": `dev.pancode.PanCode.${entry}\n` });
+				symlinkSync(join(dir, "real-app-id"), join(dir, "app-id"));
+			},
+		],
+	];
+	for (const [label, build] of lookalikes) {
+		gui = guiRoot();
+		writeEntry(join(gui, native), wslFiles(native));
+		build(join(gui, wsl), wsl);
+		details = await orphanDetails();
+		strictEqual(details.length, 1, label);
+		ok(details[0]?.includes(`(${wsl})`), `${label}: ${details[0]}`);
+	}
 });
 
 // `run --read-only` enters read-only mode for the rest of this process, so it runs last.
