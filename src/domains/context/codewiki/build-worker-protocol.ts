@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Fingerprint } from "../fingerprint.js";
+import type { ProjectOrientation } from "../orientation.js";
 import type { Codewiki } from "./schema.js";
 
 /**
@@ -59,13 +60,35 @@ export type NavWorkerRequest =
 			cachedArtifact: NavWorkerArtifactSummary | null;
 			previous: Fingerprint | null;
 	  }
+	| {
+			kind: "commit-incremental";
+			cwd: string;
+			paths: string[];
+			previous: Fingerprint | null;
+	  }
+	| {
+			kind: "commit-ensure";
+			cwd: string;
+			language?: Codewiki["language"];
+			previous: Fingerprint | null;
+	  }
 	| { kind: "pancode"; packageRoot: string };
+
+export interface CodewikiCommitSummary {
+	changed: boolean;
+	wrote: boolean;
+	fingerprint: Fingerprint;
+	codewikiVersion: number;
+	language: Codewiki["language"];
+	orientation?: ProjectOrientation;
+}
 
 export interface NavWorkerOutcome {
 	navIndex: Uint8Array | null;
 	artifact?: NavWorkerArtifactSummary;
 	fingerprint?: Fingerprint;
 	changed?: boolean;
+	commit?: CodewikiCommitSummary | null;
 }
 
 export type NavWorkerCall = { id: number; request: NavWorkerRequest };

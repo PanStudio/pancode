@@ -23,7 +23,11 @@ import { runBootstrap } from "./bootstrap.js";
 import { acceptHandbookProposal, proposalId } from "./bootstrap-proposals.js";
 import { runContextClear } from "./clear.js";
 import { codemapPath } from "./codewiki/artifact.js";
-import { coordinateCodewikiExclusive, coordinateCodewikiWrite, drainCodewikiWrites } from "./codewiki/coordinator.js";
+import {
+	coordinateCodewikiExclusive,
+	coordinateCodewikiWorkerCommit,
+	drainCodewikiWrites,
+} from "./codewiki/coordinator.js";
 import {
 	compiledProjectHandbook,
 	refreshCompiledHandbook,
@@ -38,6 +42,7 @@ import {
 	clearOperationFacts,
 	refreshOperationFacts,
 } from "./operation-result.js";
+import type { ProjectOrientation } from "./orientation.js";
 import { loadProjectPancodeMd } from "./pancode-md.js";
 import { loadProjectRules } from "./project-rules.js";
 import { renderPromptContext } from "./prompt-context.js";
@@ -55,26 +60,24 @@ function persistState(
 	fingerprint: PancodeProjectState["fingerprint"],
 	indexedAt: string,
 	prev: PancodeProjectState | null,
-	codewiki: import("./codewiki/schema.js").Codewiki,
+	codewikiVersion: number,
 	projectType: ProjectType,
+	orientation?: ProjectOrientation,
 ): void {
-	writePancodeState(
-		cwd,
-		{
-			version: 1,
-			projectType: prev?.projectType ?? projectType,
-			fingerprint,
-			codewikiVersion: codewiki.version,
-			...(prev?.contextSources ? { contextSources: prev.contextSources } : {}),
-			...(prev?.contextSourceHash ? { contextSourceHash: prev.contextSourceHash } : {}),
-			...(prev?.lastBootstrap ? { lastBootstrap: prev.lastBootstrap } : {}),
-			...(prev?.bootstrapFingerprint ? { bootstrapFingerprint: prev.bootstrapFingerprint } : {}),
-			...(prev?.lastInitAt ? { lastInitAt: prev.lastInitAt } : {}),
-			lastSessionAt: prev?.lastSessionAt ?? new Date().toISOString(),
-			lastIndexedAt: indexedAt,
-		},
-		codewiki,
-	);
+	writePancodeState(cwd, {
+		version: 1,
+		...(orientation ? { orientation } : {}),
+		projectType: prev?.projectType ?? projectType,
+		fingerprint,
+		codewikiVersion,
+		...(prev?.contextSources ? { contextSources: prev.contextSources } : {}),
+		...(prev?.contextSourceHash ? { contextSourceHash: prev.contextSourceHash } : {}),
+		...(prev?.lastBootstrap ? { lastBootstrap: prev.lastBootstrap } : {}),
+		...(prev?.bootstrapFingerprint ? { bootstrapFingerprint: prev.bootstrapFingerprint } : {}),
+		...(prev?.lastInitAt ? { lastInitAt: prev.lastInitAt } : {}),
+		lastSessionAt: prev?.lastSessionAt ?? new Date().toISOString(),
+		lastIndexedAt: indexedAt,
+	});
 }
 
 /**
@@ -96,21 +99,27 @@ async function ensureCodewikiFresh(cwd: string): Promise<boolean> {
 	const state = readPancodeState(cwd);
 	if (!state && !existsSync(codemapPath(cwd))) return false;
 	const indexedAt = new Date().toISOString();
-	await coordinateCodewikiWrite(
+	await coordinateCodewikiWorkerCommit(
 		cwd,
-		(current, workspace) => {
-			const language = readPancodeState(workspace)?.projectType ?? current?.language;
+		(workspace) => {
+			const currentState = readPancodeState(workspace);
 			return {
-				kind: "ensure",
-				cwd,
-				...(language ? { language } : {}),
-				current,
-				previous: readPancodeState(workspace)?.fingerprint ?? null,
+				kind: "commit-ensure",
+				...(currentState?.projectType ? { language: currentState.projectType } : {}),
+				previous: currentState?.fingerprint ?? null,
 			};
 		},
 		{
-			afterCommit: ({ codewiki, fingerprint }, workspace) =>
-				persistState(workspace, fingerprint, indexedAt, readPancodeState(workspace), codewiki, codewiki.language),
+			afterCommit: ({ codewikiVersion, fingerprint, language, orientation }, workspace) =>
+				persistState(
+					workspace,
+					fingerprint,
+					indexedAt,
+					readPancodeState(workspace),
+					codewikiVersion,
+					language,
+					orientation,
+				),
 		},
 	);
 	return true;
@@ -266,54 +275,75 @@ export function createContextBundle(
 		if (sink) for (const hint of startupHints) sink(hint);
 	};
 
-	// Incremental updates are read-modify-write on the artifact; overlapping runs
-	// would compute from a stale base and drop each other's records, so batches
-	// serialize through this queue and stop() drains it before the process exits.
+	// Incremental updates coalesce all paths noted before the queued write runs
+	// (parallel edits in one tool batch, plus edits arriving while an earlier
+	// write is in flight) and run parse/sync/serialize in the resident worker so
+	// the main thread stays free. stop() drains every queued write before exit.
+	const pendingPaths = new Map<string, Set<string>>();
+	const flushQueued = new Set<string>();
 	let incrementalQueue: Promise<void> = Promise.resolve();
 	const noteFileChanges = (paths: ReadonlyArray<string>, cwd: string = lastCwd): void => {
-		if (stopping) return;
+		if (stopping || paths.length === 0) return;
 		const workspace = resolve(cwd);
-		incrementalQueue = incrementalQueue
-			.then(async () => {
-				if (paths.length === 0) return;
-				const rel = paths
-					.map((p) => (isAbsolute(p) ? relative(workspace, p) : p))
-					.filter((p) => p.length > 0 && !relativePathEscapes(p));
-				// Fires after every write the agent makes, mid-turn, with the TUI
-				// mounted; an edge rebuild here is the same cost as one at start.
-				await coordinateCodewikiWrite(
-					workspace,
-					(current) =>
-						current
-							? {
-									kind: "incremental",
-									cwd: workspace,
-									current,
-									paths: rel,
-									previous: readPancodeState(workspace)?.fingerprint ?? null,
-								}
-							: null,
-					{
-						requireExisting: true,
-						afterCommit: ({ codewiki, fingerprint, changed }, committedWorkspace) => {
-							if (!changed) return;
-							persistState(
-								committedWorkspace,
-								fingerprint,
-								new Date().toISOString(),
-								readPancodeState(committedWorkspace),
-								codewiki,
-								codewiki.language,
-							);
-							semanticBackground.schedule(committedWorkspace);
-						},
-					},
-				);
+		const rel = paths
+			.map((p) => (isAbsolute(p) ? relative(workspace, p) : p))
+			.filter((p) => p.length > 0 && !relativePathEscapes(p));
+		if (rel.length === 0) return;
+		let batch = pendingPaths.get(workspace);
+		if (!batch) {
+			batch = new Set<string>();
+			pendingPaths.set(workspace, batch);
+		}
+		for (const p of rel) batch.add(p);
+		if (flushQueued.has(workspace)) return;
+		flushQueued.add(workspace);
+		let drained = false;
+		const run = coordinateCodewikiWorkerCommit(
+			workspace,
+			async (lockedWorkspace) => {
+				if (!stopping) await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+				drained = true;
+				flushQueued.delete(lockedWorkspace);
+				const collected = pendingPaths.get(lockedWorkspace);
+				pendingPaths.delete(lockedWorkspace);
+				const batchPaths = collected ? [...collected] : [];
+				if (batchPaths.length === 0) return null;
+				return {
+					kind: "commit-incremental",
+					paths: batchPaths,
+					previous: readPancodeState(lockedWorkspace)?.fingerprint ?? null,
+				};
+			},
+			{
+				requireExisting: true,
+				afterCommit: ({ codewikiVersion, fingerprint, changed, language, orientation }, committedWorkspace) => {
+					if (!changed) return;
+					persistState(
+						committedWorkspace,
+						fingerprint,
+						new Date().toISOString(),
+						readPancodeState(committedWorkspace),
+						codewikiVersion,
+						language,
+						orientation,
+					);
+					semanticBackground.schedule(committedWorkspace);
+				},
+			},
+		)
+			.then(() => {
 				contextState.invalidate(workspace);
 			})
 			.catch(() => {
 				// Best-effort: never let incremental indexing surface as a tool error.
+			})
+			.finally(() => {
+				if (!drained) {
+					flushQueued.delete(workspace);
+					pendingPaths.delete(workspace);
+				}
 			});
+		incrementalQueue = incrementalQueue.then(() => run);
 	};
 
 	let unsubscribeSessionStart: (() => void) | null = null;
