@@ -1,6 +1,6 @@
 {
 	"name": "@panstudio/pancode",
-	"version": "0.9.8",
+	"version": "0.9.9-dev",
 	"description": "Terminal coding agent for local and cloud models. Switch models mid-session, delegate work to other coding agents, and verify changes with your project's tests.",
 	"keywords": [
 		"coding-agent",
