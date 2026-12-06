@@ -124,37 +124,63 @@ function isProvenRetry(failed: DispatchBoardRow, candidate: DispatchBoardRow): b
 	);
 }
 
+export interface SettledFailureClassification {
+	readonly unresolved: DispatchBoardRow[];
+	/** Total quieted failures (`succeededRetryCount + retryingCount + earlierFailureCount`). */
+	readonly recoveredCount: number;
+	/** Failures superseded by a terminally successful retry of the same work item (matches `/fleet` recovered). */
+	readonly succeededRetryCount: number;
+	/** Failures currently being retried by an active same-work-item attempt. */
+	readonly retryingCount: number;
+	/** Failures with no retry quieted only because the parent moved on cleanly (`/fleet` still lists them). */
+	readonly earlierFailureCount: number;
+}
+
 /**
  * Partition settled worker failures into unresolved failures that still need the operator (earn red)
- * vs. failures proven recovered by a strictly later retry attempt on the same per-work-item identity
- * or by a later clean parent turn stop (`lastCleanTurnSettledAt > settledAtMs`).
+ * vs. quieted failures, preserving the exact reason breakdown so the live deck never mislabels
+ * in-flight retries or parent-moved-on failures as `/fleet`-recovered:
+ *   - `succeededRetryCount`: terminally successful retry of the same work item (exact `/fleet` recovery predicate)
+ *   - `retryingCount`: same-work-item retry still in flight (`enqueued` / `running` / `cancelling` / `retrying` / `stale`)
+ *   - `earlierFailureCount`: no retry, quieted only because `lastCleanTurnSettledAt > settledAtMs`
  * Never infers recovery from equal attempts, shared fleet roots alone, or matching task summaries.
  */
 export function classifySettledFailures(
 	liveRows: ReadonlyArray<DispatchBoardRow>,
 	settledRows: ReadonlyArray<DispatchBoardRow>,
 	lastCleanTurnSettledAt: number | null = null,
-): { unresolved: DispatchBoardRow[]; recoveredCount: number } {
+): SettledFailureClassification {
 	const failed = settledRows.filter(settledFailure);
-	if (failed.length === 0) return { unresolved: [], recoveredCount: 0 };
+	if (failed.length === 0) {
+		return { unresolved: [], recoveredCount: 0, succeededRetryCount: 0, retryingCount: 0, earlierFailureCount: 0 };
+	}
 
-	const healthy = [...liveRows, ...settledRows].filter(
-		(row) => !isTerminal(row) || (row.status === "completed" && !settledFailure(row)),
-	);
+	const succeeded = settledRows.filter((row) => row.status === "completed" && !settledFailure(row));
+	const active = liveRows.filter((row) => !isTerminal(row));
 	const unresolved: DispatchBoardRow[] = [];
-	let recoveredCount = 0;
+	let succeededRetryCount = 0;
+	let retryingCount = 0;
+	let earlierFailureCount = 0;
 
 	for (const row of failed) {
 		const failedAt = row.settledAtMs ?? 0;
-		const superseded = healthy.some((other) => other.runId !== row.runId && isProvenRetry(row, other));
-		const parentRecovered = lastCleanTurnSettledAt !== null && failedAt > 0 && lastCleanTurnSettledAt > failedAt;
-		if (superseded || parentRecovered) {
-			recoveredCount += 1;
+		if (succeeded.some((other) => other.runId !== row.runId && isProvenRetry(row, other))) {
+			succeededRetryCount += 1;
+		} else if (active.some((other) => other.runId !== row.runId && isProvenRetry(row, other))) {
+			retryingCount += 1;
+		} else if (lastCleanTurnSettledAt !== null && failedAt > 0 && lastCleanTurnSettledAt > failedAt) {
+			earlierFailureCount += 1;
 		} else {
 			unresolved.push(row);
 		}
 	}
-	return { unresolved, recoveredCount };
+	return {
+		unresolved,
+		recoveredCount: succeededRetryCount + retryingCount + earlierFailureCount,
+		succeededRetryCount,
+		retryingCount,
+		earlierFailureCount,
+	};
 }
 
 function bandRuns(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {

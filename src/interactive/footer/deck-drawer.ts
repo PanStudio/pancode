@@ -223,7 +223,7 @@ function buildStandingSummary(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
 	loops: readonly JobRecord[],
-	recoveredFailures: number,
+	quietedFailures: { readonly succeededRetryCount: number; readonly earlierFailureCount: number },
 ): { boardSummary: string | null; activeTaskLine: string | null; standingLine: string } {
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	let boardSummary: string | null = null;
@@ -284,8 +284,12 @@ function buildStandingSummary(
 		});
 		if (cap) parts.push(theme.fg(cap.tone === "warning" ? "warning" : "annotation", cap.text));
 	}
-	if (recoveredFailures > 0) {
-		parts.push(theme.fg("metadata", `${recoveredFailures} recovered (/fleet)`));
+	if (quietedFailures.succeededRetryCount > 0) {
+		parts.push(theme.fg("metadata", `${quietedFailures.succeededRetryCount} recovered (/fleet)`));
+	}
+	if (quietedFailures.earlierFailureCount > 0) {
+		const count = quietedFailures.earlierFailureCount;
+		parts.push(theme.fg("metadata", `${count} earlier ${count === 1 ? "failure" : "failures"} (/fleet)`));
 	}
 	if (parts.length === 0) {
 		parts.push(theme.fg("annotation", "ready for turns, workers, or background agents"));
@@ -363,7 +367,7 @@ export function renderDeckDrawer(
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const innerW = Math.max(16, w - 4); // `paintRaisedSurfaceRow` pads 1 col each side + `┃ ` (2)
 
-	const { unresolved, recoveredCount } = classifySettledFailures(
+	const { unresolved, succeededRetryCount, retryingCount, earlierFailureCount } = classifySettledFailures(
 		activeWorkers,
 		state.settledWorkerRows ?? [],
 		state.lastCleanTurnSettledAt ?? null,
@@ -410,6 +414,9 @@ export function renderDeckDrawer(
 				{ bold: true },
 			),
 		);
+	}
+	if (retryingCount > 0) {
+		statusPills.push(theme.fg("annotation", `${retryingCount} retrying`));
 	}
 	if (compacting) {
 		statusPills.push(theme.style("warning", `${GLYPH.running} compacting`, { bold: true }));
@@ -632,7 +639,10 @@ export function renderDeckDrawer(
 	const workerExpansion = activeWorkers.length > 0 && policy.dockRuns > 0 ? Math.min(2, activeWorkers.length) : 0;
 	const maxRows = Math.max(2, policy.dashboardRows + workerExpansion);
 	const preTraceLimit = policy.provenance ? Math.max(2, maxRows - 1) : maxRows;
-	const { activeTaskLine, standingLine } = buildStandingSummary(theme, state, loops, recoveredCount);
+	const { activeTaskLine, standingLine } = buildStandingSummary(theme, state, loops, {
+		succeededRetryCount,
+		earlierFailureCount,
+	});
 	const toolsLine = buildToolTallyLine(theme, state);
 
 	if (policy.evidence && rows.length < preTraceLimit) {
