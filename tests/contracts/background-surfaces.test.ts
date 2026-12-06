@@ -13,7 +13,7 @@ import { renderFleetPlanCard } from "../../src/interactive/dispatch-plan-card.js
 import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
 import { dockTop } from "../../src/interactive/dock.js";
 import type { FleetPlanRunView } from "../../src/interactive/fleet-plan-runs.js";
-import { createFleetBand } from "../../src/interactive/footer/fleet-band.js";
+import { classifySettledFailures, createFleetBand } from "../../src/interactive/footer/fleet-band.js";
 import { healthLines } from "../../src/interactive/health-overlay.js";
 import { renderDoctorReport } from "../../src/interactive/renderers/doctor-report.js";
 import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-entry.js";
@@ -137,6 +137,31 @@ test("fleet band follows live tiers, folds at compact, prioritizes approval wait
 	} finally {
 		setPresentationTier("standard");
 	}
+});
+
+test("classifySettledFailures drops superseded and parent-turn-recovered failures while keeping unresolved ones", () => {
+	const fixture = footerState().dispatchRows[0];
+	ok(fixture);
+	const failed: DispatchBoardRow = { ...fixture, status: "failed", outcomeDetail: "tool error" };
+
+	const recoveredByRetry = classifySettledFailures(
+		[],
+		[
+			{ ...failed, runId: "f-old", settledAtMs: 1_000 },
+			{ ...fixture, runId: "f-ok", status: "completed", settledAtMs: 2_000 },
+		],
+		null,
+	);
+	strictEqual(recoveredByRetry.unresolved.length, 0);
+	strictEqual(recoveredByRetry.recoveredCount, 1);
+
+	const recoveredByTurn = classifySettledFailures([], [{ ...failed, runId: "f-turn", settledAtMs: 1_000 }], 2_500);
+	strictEqual(recoveredByTurn.unresolved.length, 0);
+	strictEqual(recoveredByTurn.recoveredCount, 1);
+
+	const stillUnresolved = classifySettledFailures([], [{ ...failed, runId: "f-live", settledAtMs: 3_000 }], 2_500);
+	strictEqual(stillUnresolved.unresolved.length, 1);
+	strictEqual(stillUnresolved.recoveredCount, 0);
 });
 
 test("a run waiting for the verification slot says so on its worker card and Fleet Runs row until its checks start", () => {
