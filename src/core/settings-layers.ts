@@ -90,9 +90,6 @@ export interface LayeredSettings {
 	layers: SettingsLayerInfo[];
 }
 
-const STRICT_USER_ISSUES = Symbol("strict-user-issues");
-type InternalLayeredSettings = LayeredSettings & { [STRICT_USER_ISSUES]: SettingsIssue[] };
-
 // Keys whose presence in a project layer means a credential leaked into a
 // committed file. `auth` carries connection headers and api keys; the rest cover
 // stray secrets. Stripped from project layers with a diagnostic.
@@ -1471,14 +1468,11 @@ function validateLayerStack(
 	return { settings: validation.settings, sources };
 }
 
-/**
- * Read and layer settings for `cwd`, returning the validated effective settings
- * plus per-leaf source attribution. Never throws: validation issues and layer
- * problems are returned, and the effective settings always validate (invalid
- * merges fall back to the schema defaults for the offending keys). A null `cwd`
- * reads the user layer alone, with no project lookup and no project layers.
- */
-export function readLayeredSettings(cwd: string | null, options: ReadLayeredSettingsOptions = {}): LayeredSettings {
+function readLayeredSettingsCore(
+	cwd: string | null,
+	options: ReadLayeredSettingsOptions,
+	computeStrictUserIssues: boolean,
+): { layered: LayeredSettings; strictUserIssues: SettingsIssue[] } {
 	const issues: SettingsLayerIssue[] = [];
 	const userFile = options.userPath ?? settingsReadPath();
 	const user = stripUserStoreProjectId(readRawLayer("user", userFile, issues), issues);
@@ -1486,19 +1480,19 @@ export function readLayeredSettings(cwd: string | null, options: ReadLayeredSett
 	const { settings, sources } = validateLayerStack(user, prepared, issues);
 	reportSettingsWarnings(settings);
 
-	const rawStrictUserIssues =
-		user.blob === undefined
-			? []
-			: validateSettings(user.blob).issues.map((issue) => ({
-					path: issue.path,
-					message: issue.message,
-					...(issue.kind ? { kind: issue.kind } : {}),
-				}));
-	const strictUserIssues =
-		user.text !== undefined && rawStrictUserIssues.length > 0
-			? attachSettingsIssueLocations(rawStrictUserIssues, userFile, user.text)
-			: rawStrictUserIssues;
-	return {
+	let strictUserIssues: SettingsIssue[] = [];
+	if (computeStrictUserIssues && user.blob !== undefined) {
+		const rawStrictUserIssues = validateSettings(user.blob).issues.map((issue) => ({
+			path: issue.path,
+			message: issue.message,
+			...(issue.kind ? { kind: issue.kind } : {}),
+		}));
+		strictUserIssues =
+			user.text !== undefined && rawStrictUserIssues.length > 0
+				? attachSettingsIssueLocations(rawStrictUserIssues, userFile, user.text)
+				: rawStrictUserIssues;
+	}
+	const layered: LayeredSettings = {
 		settings,
 		sources,
 		issues,
@@ -1516,8 +1510,19 @@ export function readLayeredSettings(cwd: string | null, options: ReadLayeredSett
 						},
 					]),
 		],
-		[STRICT_USER_ISSUES]: strictUserIssues,
-	} as InternalLayeredSettings;
+	};
+	return { layered, strictUserIssues };
+}
+
+/**
+ * Read and layer settings for `cwd`, returning the validated effective settings
+ * plus per-leaf source attribution. Never throws: validation issues and layer
+ * problems are returned, and the effective settings always validate (invalid
+ * merges fall back to the schema defaults for the offending keys). A null `cwd`
+ * reads the user layer alone, with no project lookup and no project layers.
+ */
+export function readLayeredSettings(cwd: string | null, options: ReadLayeredSettingsOptions = {}): LayeredSettings {
+	return readLayeredSettingsCore(cwd, options, false).layered;
 }
 
 /**
@@ -1526,7 +1531,7 @@ export function readLayeredSettings(cwd: string | null, options: ReadLayeredSett
  * established best-effort workspace overlay contract.
  */
 export function readStrictLayeredSettings(cwd: string, options: ReadLayeredSettingsOptions = {}): LayeredSettings {
-	const layered = readLayeredSettings(cwd, options) as InternalLayeredSettings;
+	const { layered, strictUserIssues } = readLayeredSettingsCore(cwd, options, true);
 	const userFile = layered.layers.find((layer) => layer.origin === "user")?.path;
 	const reportedUserIssues = layered.issues
 		.filter((issue) => issue.origin === "user")
@@ -1539,7 +1544,7 @@ export function readStrictLayeredSettings(cwd: string, options: ReadLayeredSetti
 			}),
 		);
 	const same = (a: SettingsIssue, b: SettingsIssue) => a.path === b.path && a.message === b.message && a.kind === b.kind;
-	const all = [...reportedUserIssues, ...layered[STRICT_USER_ISSUES]];
+	const all = [...reportedUserIssues, ...strictUserIssues];
 	const userIssues = all.filter((issue, index) => all.findIndex((candidate) => same(candidate, issue)) === index);
 	if (userIssues.length > 0) throw new SettingsValidationError(userIssues);
 	return layered;
