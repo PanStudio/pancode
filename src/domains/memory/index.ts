@@ -56,6 +56,8 @@ export { MemoryRuntime } from "./runtime.js";
 export {
 	fallbackSemanticTitle,
 	generateSemanticSessionTitle,
+	type PreparedSemanticTitleInput,
+	prepareSemanticTitleInput,
 	type SemanticSessionTitle,
 	type SemanticTitleInput,
 } from "./semantic-title.js";

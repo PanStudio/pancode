@@ -245,11 +245,19 @@ export function createPresentationFacts(scope: PresentationScope) {
 		syncOscTitle(null);
 		harnessFacts.bump();
 	});
+	const unsubscribeSessionRenamed = deps.bus.subscribe("session.renamed", (payload) => {
+		if (deps.chat.getSessionId() !== payload.sessionId) return;
+		const cleaned = payload.name.trim();
+		latestSemanticTitle = cleaned.length > 0 ? { sessionId: payload.sessionId, title: cleaned } : null;
+		syncOscTitle(cleaned.length > 0 ? cleaned : null);
+		harnessFacts.bump();
+	});
 	const unsubscribeStatusFacts = (): void => {
 		unsubscribeStatus?.();
 		unsubscribeTitle();
 		unsubscribeSessionSwitch();
 		unsubscribeSessionParked();
+		unsubscribeSessionRenamed();
 	};
 	const fleetBand: FleetBand = createFleetBand({
 		facts: harnessFacts,

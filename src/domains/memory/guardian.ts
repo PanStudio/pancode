@@ -95,6 +95,7 @@ const HISTORY_UNANSWERED_LIMIT = 2;
 
 export interface MemoryGuardianClient {
 	getModelClient(): TaskMemoryModelClient | null;
+	getDedicatedModelClient?(): TaskMemoryModelClient | null;
 	getFallbackModelClient(): TaskMemoryModelClient | null;
 	getModelMaxTokens(configuredMaxTokens: number): number;
 	backgroundEndpointBusy(): boolean;

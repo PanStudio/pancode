@@ -570,6 +570,10 @@ export const EVENTS = {
 		state?: string;
 		source: "memory" | "fallback";
 	}>(),
+	"session.renamed": live<{
+		sessionId: string;
+		name: string;
+	}>(),
 	/** The board-facts collector stored a turn's figures, datasets or queries; the board reruns its core views. */
 	"board.facts_stored": live<{ sessionId: string }>(),
 	"session.started": live<SessionStartPayload>(),

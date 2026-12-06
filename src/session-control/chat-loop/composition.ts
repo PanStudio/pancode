@@ -6,6 +6,7 @@ import { followMainPeerData, normalizeLedgerId } from "../../domains/agentives/i
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { acceptsImageInput, runtimeConnectionSnapshot } from "../../domains/providers/index.js";
 import { BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
+import { foldTaskBoard } from "../../domains/session/index.js";
 import { countImageBlocks } from "../../engine/image-context.js";
 import type { AgentEvent, AgentMessage, EngineModel } from "../../engine/types.js";
 import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
@@ -153,11 +154,45 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 				...(report.chip ? { memory: report.chip } : {}),
 			}),
 	});
+	const readBoundedTitleTasks = (): readonly string[] => {
+		try {
+			const entries = deps.readSessionEntries?.() ?? [];
+			const board = foldTaskBoard(entries);
+			if (!board || board.tasks.length === 0) return [];
+			return board.tasks
+				.filter((task) => task.status !== "completed")
+				.slice(0, 3)
+				.map((task) => task.title);
+		} catch {
+			return [];
+		}
+	};
+	const readBoundedRecentTools = (): readonly string[] => {
+		try {
+			const entries = deps.readSessionEntries?.() ?? [];
+			const tools: string[] = [];
+			const start = Math.max(0, entries.length - 40);
+			for (let index = entries.length - 1; index >= start && tools.length < 3; index -= 1) {
+				const entry = entries[index];
+				if (entry?.kind === "message" && entry.role === "tool_result") {
+					const name = (entry.payload as { toolName?: unknown } | null)?.toolName;
+					if (typeof name === "string" && name.length > 0) tools.push(name);
+				} else if (entry?.kind === "bashExecution") {
+					tools.push("bash");
+				}
+			}
+			return tools;
+		} catch {
+			return [];
+		}
+	};
 	const semanticTitle = createSemanticSessionTitleController({
 		store: deps.operatorMemory,
 		session: deps.session,
 		bus: deps.bus,
 		headless: deps.headless === true,
+		getActiveTasks: readBoundedTitleTasks,
+		getRecentTools: readBoundedRecentTools,
 	});
 	const context = createChatLoopTurnContext(loop, state, { hostInserts, operatorMemory, middleware });
 

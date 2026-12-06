@@ -273,6 +273,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 			void renameCurrentSession(
 				{
 					session,
+					bus: deps.bus,
 					entries: () => {
 						const id = session.current()?.id;
 						return id ? deps.readStructuredEntries(id) : [];

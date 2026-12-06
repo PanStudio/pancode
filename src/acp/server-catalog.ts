@@ -189,6 +189,7 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		} catch {
 			throw new AcpRequestError(-32603, "session label could not be saved", { code: "internal_error" });
 		}
+		options.bus?.emit("session.renamed", { sessionId: id, name: label });
 		if (scope.sessions.has(id)) {
 			options.transport.notify("session/update", {
 				sessionId: id,

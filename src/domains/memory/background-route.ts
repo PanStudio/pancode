@@ -931,6 +931,50 @@ export function createBackgroundMemoryRouting(
 					}
 				: null;
 		},
+		getDedicatedModelClient: (): TaskMemoryModelClient | null => {
+			const current = getSettings();
+			if (current === undefined || !current.context.memory.enabled) return null;
+			const memoryRoute = resolveMemoryRoute(current);
+			if (memoryRoute.source !== "dedicated") return null;
+			const configuredConnection = memoryRoute.connection?.trim();
+			const configuredModel = memoryRoute.model?.trim();
+			if (!configuredConnection || !configuredModel) return null;
+			const chatConnection = current.chat.connection?.trim() || current.connections[0]?.id || "";
+			const chatModel =
+				current.chat.model?.trim() ||
+				current.connections.find((entry) => entry.id === chatConnection)?.defaultModel?.trim() ||
+				"";
+			if (configuredConnection === chatConnection && configuredModel === chatModel) return null;
+			const budget: BackgroundBudgetInputs = {
+				settings: current,
+				...(sessionSpendUsd === undefined ? {} : { sessionSpendUsd }),
+				...(callJournal?.sideShare === undefined ? {} : { sideShare: callJournal.sideShare }),
+			};
+			try {
+				const dedicated = prepareBackgroundMemoryRoute(
+					providers,
+					configuredConnection,
+					configuredModel,
+					current.context.memory.timeoutMs,
+					bus,
+					"dedicated",
+					current.connections,
+					admitModelFlow,
+					budget,
+					current.context.memory.thinkingLevel,
+				);
+				if (dedicated.connectionId === chatConnection && dedicated.wireModelId === chatModel) return null;
+				if (
+					dedicated.endpointKey !== null &&
+					backgroundMemoryEndpointBusy(providers, dedicated.endpointKey, current.connections)
+				) {
+					return null;
+				}
+				return observeClient(dedicated.client);
+			} catch {
+				return null;
+			}
+		},
 		getFallbackModelClient: (): TaskMemoryModelClient | null => {
 			if (route?.selection !== "dedicated" || snapshot === undefined) return null;
 			route = createBackgroundMemoryModelClient(
