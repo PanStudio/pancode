@@ -34,6 +34,7 @@ function toRow(
 		runId: entry.runId,
 		...(entry.sessionId !== undefined ? { sessionId: entry.sessionId } : {}),
 		...(entry.assignmentId !== undefined ? { assignmentId: entry.assignmentId } : {}),
+		...(entry.assignmentScope !== undefined ? { assignmentScope: entry.assignmentScope } : {}),
 		...(entry.attempt !== undefined ? { attempt: entry.attempt } : {}),
 		agentId: entry.agentId,
 		...(entry.agentAudience !== undefined ? { agentAudience: entry.agentAudience } : {}),

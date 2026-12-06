@@ -112,7 +112,8 @@ function workItemIdentity(row: DispatchBoardRow): string | null {
 		return `${row.assignmentId}:council:${row.council.group}:${row.council.label}:${row.council.round}`;
 	}
 	if (row.gate) return `${row.assignmentId}:gate:${row.gate.role}:${row.gate.cycle}`;
-	return row.assignmentId;
+	// Only an explicitly single-work-item dispatch may use a bare assignmentId; a shared or unclassified root stays unresolved.
+	return row.assignmentScope === "single" ? `single:${row.assignmentId}` : null;
 }
 
 function isProvenRetry(failed: DispatchBoardRow, candidate: DispatchBoardRow): boolean {

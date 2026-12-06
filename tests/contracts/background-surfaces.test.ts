@@ -152,6 +152,7 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 				...failed,
 				runId: "f-old",
 				assignmentId: "asgn-1",
+				assignmentScope: "fleet",
 				phase: { wave: 0, stepId: "s1" },
 				attempt: 0,
 				settledAtMs: 1_000,
@@ -160,6 +161,7 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 				...fixture,
 				runId: "f-ok",
 				assignmentId: "asgn-1",
+				assignmentScope: "fleet",
 				phase: { wave: 0, stepId: "s1" },
 				attempt: 1,
 				status: "completed",
@@ -170,6 +172,82 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 	);
 	strictEqual(recoveredByRetry.unresolved.length, 0);
 	strictEqual(recoveredByRetry.recoveredCount, 1);
+
+	// Explicit plain single dispatch with bare assignmentId + strictly greater attempt recovers.
+	const recoveredSingle = classifySettledFailures(
+		[],
+		[
+			{ ...failed, runId: "s-old", assignmentId: "single-1", assignmentScope: "single", attempt: 0, settledAtMs: 1_000 },
+			{
+				...fixture,
+				runId: "s-ok",
+				assignmentId: "single-1",
+				assignmentScope: "single",
+				attempt: 1,
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(recoveredSingle.unresolved.length, 0);
+	strictEqual(recoveredSingle.recoveredCount, 1);
+
+	// Bare fleet root (no member/step) must STAY RED even with a strictly greater attempt.
+	const bareFleetRoot = classifySettledFailures(
+		[],
+		[
+			{
+				...failed,
+				runId: "f-compile",
+				assignmentId: "fleet-root",
+				assignmentScope: "fleet",
+				attempt: 0,
+				taskSummary: "compile sources",
+				settledAtMs: 1_000,
+			},
+			{
+				...fixture,
+				runId: "ok-docs",
+				assignmentId: "fleet-root",
+				assignmentScope: "fleet",
+				attempt: 1,
+				taskSummary: "publish docs",
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(bareFleetRoot.unresolved.length, 1);
+	strictEqual(bareFleetRoot.recoveredCount, 0);
+
+	// Unclassified bare root (no assignmentScope, no member/step) also stays red even with a greater attempt.
+	const unclassifiedBareRoot = classifySettledFailures(
+		[],
+		[
+			{
+				...failed,
+				runId: "f-bare0",
+				assignmentId: "fleet-root",
+				attempt: 0,
+				taskSummary: "compile sources",
+				settledAtMs: 1_000,
+			},
+			{
+				...fixture,
+				runId: "ok-bare1",
+				assignmentId: "fleet-root",
+				attempt: 1,
+				taskSummary: "publish docs",
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(unclassifiedBareRoot.unresolved.length, 1);
+	strictEqual(unclassifiedBareRoot.recoveredCount, 0);
 
 	// Same fleet assignmentId + SAME attempt must NOT recover (peer settling later).
 	const sameAttemptPeer = classifySettledFailures(

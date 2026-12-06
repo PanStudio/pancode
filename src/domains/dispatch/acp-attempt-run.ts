@@ -153,6 +153,10 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 				pid: acp.pid,
 				processCommand: JSON.stringify([lifecycle.agentConfig.command, ...(lifecycle.agentConfig.args ?? [])]),
 				assignmentId: lineage.rootRunId,
+				assignmentScope:
+					lineage.depth === 0 && req.reservation === undefined && req.council === undefined && req.gate === undefined
+						? "single"
+						: "fleet",
 				attempt: lineage.attempt,
 				...(req.parentToolCallId !== undefined ? { parentToolCallId: req.parentToolCallId } : {}),
 			},

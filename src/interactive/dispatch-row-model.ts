@@ -50,6 +50,8 @@ export interface DispatchBoardRow {
 	sessionId?: string | null;
 	/** Logical work item shared across retries and failovers (`RunLineage.rootRunId`). */
 	assignmentId?: string;
+	/** Explicit scope of `assignmentId`: `"single"` identifies one work item alone; `"fleet"` shares a fleet root across steps. */
+	assignmentScope?: "single" | "fleet";
 	/** 0-based retry attempt index within `assignmentId`. */
 	attempt?: number;
 	agentId: string;

@@ -688,9 +688,13 @@ export function createAutoCompactSummary(
 			budget.keepRecentTokens = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyBudget * suffixShare)));
 			budget.retainedTargetTokens = Math.floor(historyBudget * 0.6);
 			// Compare full context before (`footerTokensBefore`) against full context after (`fixedTokens + retainedTargetTokens`),
-			// so fixed prompt/tool/pending-input tokens never look reclaimable.
-			const projectedFullTarget = fixedTokens + budget.retainedTargetTokens;
-			if (projectedFullTarget < footerTokensBefore) fullContextTargetTokens = projectedFullTarget;
+			// omitting `targetTokens` whenever there is no positive history budget or the projected target drops below `fixedTokens`.
+			if (historyBudget > 0 && budget.retainedTargetTokens > 0) {
+				const projectedFullTarget = fixedTokens + budget.retainedTargetTokens;
+				if (projectedFullTarget >= fixedTokens && projectedFullTarget < footerTokensBefore) {
+					fullContextTargetTokens = projectedFullTarget;
+				}
+			}
 			if (requiredFit) budget.requireFit = true;
 			if (activeAutoTurnId) budget.preserveUserTurnId = activeAutoTurnId;
 		}
