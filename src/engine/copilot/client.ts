@@ -47,7 +47,7 @@ const TOKEN_ENV_VARS = [
 ] as const;
 
 /**
- * Variables a parent Copilot CLI exports to its children. Pinned SDK 1.0.26 launches `COPILOT_CLI_PATH` in
+ * Variables a parent Copilot CLI exports to its children. Pinned SDK 1.0.34 launches `COPILOT_CLI_PATH` in
  * place of its bundled runtime (`client.js` `conn.path ?? effectiveEnv.COPILOT_CLI_PATH`), so an inherited
  * value would start the parent's Copilot CLI, whose protocol the pinned SDK may not speak. The rest describe
  * the parent's loader and session, not the runtime PanCode starts.
@@ -112,9 +112,9 @@ let holds = 0;
  * The `@github/copilot-sdk` release whose private fields and runtime environment this module reads. A bump of
  * `COPILOT_SDK_VERSION` fails typecheck here until those reads are verified against the new release.
  */
-const VERIFIED_COPILOT_SDK = "1.0.26" satisfies typeof COPILOT_SDK_VERSION;
+const VERIFIED_COPILOT_SDK = "1.0.34" satisfies typeof COPILOT_SDK_VERSION;
 
-/** The private fields of pinned SDK 1.0.26 this module relies on; nothing public exposes them. */
+/** The private fields of pinned SDK 1.0.34 this module relies on; nothing public exposes them. */
 interface PinnedClientInternals {
 	cliProcess?: ChildProcess | null;
 	cliStartTimeout?: ReturnType<typeof setTimeout> | null;
@@ -180,7 +180,7 @@ function disconnected(client: CopilotClient): boolean {
  * stdin closes. Live sessions survive an idle period between turns: nothing is stopped, only unreferenced.
  */
 function setRuntimeReferenced(client: CopilotClient, referenced: boolean): void {
-	// Pinned SDK 1.0.26 keeps the stdio child in `cliProcess` and leaves its 30 s start timeout armed after a
+	// Pinned SDK 1.0.34 keeps the stdio child in `cliProcess` and leaves its 30 s start timeout armed after a
 	// successful start (`cliStartTimeout`); it exposes no public handle for either. watchRuntime warns when absent.
 	const internals = client as unknown as PinnedClientInternals;
 	const child = internals.cliProcess;
@@ -221,7 +221,7 @@ async function held<T>(use: () => Promise<T>): Promise<T> {
 type RuntimeEnv = Record<string, string | undefined>;
 
 /**
- * Let the runtime read its own system keychain. Pinned SDK 1.0.26 sets `COPILOT_DISABLE_KEYTAR=1` in
+ * Let the runtime read its own system keychain. Pinned SDK 1.0.34 sets `COPILOT_DISABLE_KEYTAR=1` in
  * `buildRuntimeEnv` for `mode: "empty"`, after the caller's `env`, so no option can clear it. The wrapper drops
  * only that variable from the child's environment; the empty-mode prompt, tool and persistence settings and
  * its file-logging default are untouched. The SDK is a separately installed component, so a dependency patch

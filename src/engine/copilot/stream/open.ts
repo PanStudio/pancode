@@ -243,7 +243,7 @@ export function copilotSessionConfig(
 	};
 }
 
-/** One block of a replace-mode system message, in the runtime's experimental wire shape (SDK 1.0.26 rpc.d.ts). */
+/** One block of a replace-mode system message, in the runtime's experimental wire shape (SDK 1.0.34 rpc.d.ts). */
 export interface SystemBlock {
 	content: string;
 	isStatic?: boolean;

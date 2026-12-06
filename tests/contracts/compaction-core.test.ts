@@ -1178,7 +1178,7 @@ export class CopilotClient {
 			resolvePancodeDirs().data,
 			"components",
 			"copilot-sdk",
-			"1.0.26",
+			"1.0.34",
 			"node_modules",
 			"@github",
 			"copilot-sdk",

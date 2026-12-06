@@ -11,11 +11,11 @@ import { componentInstallDir, operatorComponentDir, runtimeComponentInstallComma
 
 /**
  * The official GitHub Copilot SDK. Its per-platform optional dependency carries the Copilot runtime
- * (about 180 MB installed on Linux x64, measured with this file's npm flags), so like the Claude SDK it is
+ * (about 215 MB installed on Linux x64, measured with this file's npm flags), so like the Claude SDK it is
  * a separate per-user component installed on first use, never a runtime dependency of PanCode's own package.
  */
 export const COPILOT_SDK_PACKAGE = "@github/copilot-sdk";
-export const COPILOT_SDK_VERSION = "1.0.26";
+export const COPILOT_SDK_VERSION = "1.0.34";
 const COPILOT_SDK_INSTALL_COMMAND = runtimeComponentInstallCommand("copilot-sdk");
 
 interface CopilotSdkInstallOptions {
@@ -78,7 +78,7 @@ export function ensureCopilotSdk(options: CopilotSdkInstallOptions = {}): Promis
 	return ensureNpmComponent({
 		target: copilotSdkComponentDir,
 		resolveEntry: resolveCopilotSdkEntry,
-		confirmPrompt: `The copilot-sdk runtime needs the official GitHub Copilot SDK (${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION}, about 180 MB with its runtime) as a separate component. Install it now?`,
+		confirmPrompt: `The copilot-sdk runtime needs the official GitHub Copilot SDK (${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION}, about 215 MB with its runtime) as a separate component. Install it now?`,
 		unavailableError: () => new CopilotSdkUnavailableError(),
 		install: installCopilotSdk,
 		attempts,
