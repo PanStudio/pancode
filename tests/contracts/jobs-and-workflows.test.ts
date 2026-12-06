@@ -66,12 +66,15 @@ import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { createJobEventHub } from "../../src/entry/job-events.js";
 import { createJobHost } from "../../src/entry/job-host.js";
-import { createJobRuntime } from "../../src/entry/job-runtime.js";
+import { createJobRuntime, type JobNoticeDelivery } from "../../src/entry/job-runtime.js";
 import { stepPipelineEnd } from "../../src/session-control/chat-loop/submit-settle.js";
 import { type ChatLoop, type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
+import { loopTransitionNotices, reportLoopChanges } from "../../src/session-control/loop-command.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { registerCoreTools } from "../../src/tools/core-bootstrap.js";
+import type { McpCapabilitySource } from "../../src/tools/gateway/mcp-capability-types.js";
 import { createJobTool, type JobToolDeps } from "../../src/tools/job.js";
 import {
 	executeJobCommand,
@@ -2407,5 +2410,252 @@ describe("escalation-timeout-clamp", () => {
 	it("a non-integer fleet.permissions.escalation.timeoutMs is still rejected", () => {
 		const result = validateSettings(withTimeout("soon"));
 		ok(result.issues.some((issue) => issue.path === "fleet.permissions.escalation.timeoutMs"));
+	});
+});
+
+describe("job event warnings and cleanup pause notices", () => {
+	const makeJob = (overrides: Partial<JobRecord> = {}): JobRecord => ({
+		version: 1,
+		id: "job-1",
+		revision: 1,
+		spec: {
+			intervalMs: 1000,
+			runner: { kind: "command", argv: ["node", "--version"] },
+			count: null,
+			deadlineAt: null,
+			timeoutMs: 30_000,
+			until: null,
+			onMatch: { kind: "notice" },
+			constraints: null,
+			originTurnId: null,
+		},
+		specHash: "hash-1",
+		owner: { sessionId: "sess-1", cwd: "/repo", generation: "gen-1" },
+		generation: 1,
+		process: { pid: 1234, birthToken: "birth-1", instanceId: "inst-1" },
+		createdAt: 1000,
+		updatedAt: 1000,
+		state: "active",
+		reason: null,
+		cancelRequested: false,
+		nextDueAt: 2000,
+		starts: 1,
+		settled: 1,
+		consecutiveFailures: 0,
+		pendingReason: null,
+		active: null,
+		pending: null,
+		history: [],
+		delivery: null,
+		costUsd: null,
+		persistenceError: null,
+		...overrides,
+	});
+
+	it("routes MCP event markGap and onError warnings through deliverNotice with safeText and 0 deps.notice calls", async () => {
+		const job = makeJob({
+			id: "job-evt-1",
+			spec: {
+				intervalMs: 1000,
+				runner: { kind: "mcp_event", server: "secret-srv", event: "deploy.done", arguments: {} },
+				count: null,
+				deadlineAt: null,
+				timeoutMs: 30_000,
+				until: null,
+				onMatch: { kind: "notice" },
+				constraints: null,
+				originTurnId: null,
+			},
+		});
+		const notices: string[] = [];
+		const delivered: JobNoticeDelivery[] = [];
+		let resolveEnded!: (value: Error | null) => void;
+		let streamCallbacks:
+			| {
+					onActive(cursor: string | null, truncated: boolean): void;
+					onError(error: unknown): void;
+			  }
+			| undefined;
+		let resolveSubscribed!: () => void;
+		const subscribed = new Promise<void>((resolve) => {
+			resolveSubscribed = resolve;
+		});
+		const source = {
+			eventServer: async () => ({
+				events: [
+					{
+						name: "deploy.done",
+						title: null,
+						description: "Deployment completed",
+						delivery: ["push"],
+						inputSchema: {},
+					},
+				],
+				client: {
+					streamEvents: (
+						_request: unknown,
+						callbacks: {
+							onActive(cursor: string | null, truncated: boolean): void;
+							onError(error: unknown): void;
+						},
+					) => {
+						streamCallbacks = callbacks;
+						resolveSubscribed();
+						const ended = new Promise<Error | null>((resolve) => {
+							resolveEnded = resolve;
+						});
+						return {
+							ended,
+							cancel: () => resolveEnded(null),
+						};
+					},
+				},
+			}),
+		} as unknown as McpCapabilitySource;
+		const hub = createJobEventHub({
+			source: () => source,
+			wake: () => {},
+			recordCursor: () => {},
+			notice: (text) => notices.push(text),
+			deliverNotice: async (notice) => {
+				delivered.push(notice);
+				return { handedOff: true, summary: "handed off" };
+			},
+		});
+		try {
+			hub.reconcile(job, true);
+			await subscribed;
+			ok(streamCallbacks);
+			streamCallbacks.onActive("cursor-1", true);
+			streamCallbacks.onError(new Error("raw upstream timeout"));
+			await new Promise<void>((resolve) => setImmediate(resolve));
+
+			strictEqual(notices.length, 0);
+			strictEqual(delivered.length, 2);
+			deepStrictEqual(delivered[0], {
+				kind: "event",
+				level: "warn",
+				text:
+					"job job-evt-1: MCP server 'secret-srv' reported a gap in event 'deploy.done'; occurrences may have been missed.",
+				safeText: "job job-evt-1: MCP event stream reported a gap; /loop status job-evt-1 for details",
+				key: "job:event_gap:job-evt-1",
+				owner: job.owner,
+			});
+			deepStrictEqual(delivered[1], {
+				kind: "event",
+				level: "warn",
+				text: "job job-evt-1: MCP server 'secret-srv' reported a transient event error: raw upstream timeout",
+				safeText: "job job-evt-1: MCP event stream reported a transient error; /loop status job-evt-1 for details",
+				key: "job:event_error:job-evt-1",
+				owner: job.owner,
+			});
+			strictEqual(delivered[0]?.safeText.includes("secret-srv"), false);
+			strictEqual(delivered[1]?.safeText.includes("raw upstream timeout"), false);
+			const drained = hub.drain(job.id);
+			strictEqual(drained?.gap, true);
+		} finally {
+			hub.close();
+		}
+	});
+
+	it("omits /loop resume in loop pause text for cleanup-blocked jobs and keeps it on ordinary pauses", () => {
+		const unresolvedHistory: JobRecord["history"] = [
+			{
+				id: "occ-1",
+				scheduledAt: 1000,
+				startedAt: 1000,
+				endedAt: 1100,
+				state: "terminal",
+				evidence: {
+					outcome: "failed",
+					summary: "process cleanup unresolved",
+					json: null,
+					jsonComplete: false,
+					cleanupUnresolved: true,
+					evidenceRefs: [],
+					costUsd: null,
+					truncated: false,
+					errorClass: "infrastructure",
+				},
+			},
+		];
+		const ordinaryPaused = makeJob({
+			id: "job-ord",
+			state: "paused",
+			pendingReason: "operator paused",
+		});
+		const hostBlockedPaused = makeJob({
+			id: "job-host",
+			state: "paused",
+			pendingReason: "blocked by unresolved subprocess cleanup",
+		});
+		const foreignBlockedPaused = makeJob({
+			id: "job-foreign",
+			state: "paused",
+			pendingReason: "process cleanup unresolved",
+			history: unresolvedHistory,
+		});
+
+		const ordinaryNotices = loopTransitionNotices(undefined, ordinaryPaused, false);
+		strictEqual(ordinaryNotices.length, 1);
+		ok(ordinaryNotices[0]?.text.includes("/loop resume job-ord restarts its schedule"), ordinaryNotices[0]?.text);
+
+		const hostBlockedNotices = loopTransitionNotices(undefined, hostBlockedPaused, true);
+		strictEqual(hostBlockedNotices.length, 1);
+		strictEqual(hostBlockedNotices[0]?.text.includes("/loop resume"), false, hostBlockedNotices[0]?.text);
+		ok(
+			hostBlockedNotices[0]?.text.includes("command launches are blocked in this host; /loop status job-host for details"),
+			hostBlockedNotices[0]?.text,
+		);
+
+		const foreignBlockedNotices = loopTransitionNotices(undefined, foreignBlockedPaused, false);
+		strictEqual(foreignBlockedNotices.length, 1);
+		strictEqual(foreignBlockedNotices[0]?.text.includes("/loop resume"), false, foreignBlockedNotices[0]?.text);
+		ok(
+			foreignBlockedNotices[0]?.text.includes(
+				"Subprocess cleanup is unresolved (resume blocked); /loop status job-foreign for details",
+			),
+			foreignBlockedNotices[0]?.text,
+		);
+
+		const inferredHostBlocked = loopTransitionNotices(undefined, hostBlockedPaused);
+		strictEqual(inferredHostBlocked.length, 1);
+		strictEqual(inferredHostBlocked[0]?.text.includes("/loop resume"), false, inferredHostBlocked[0]?.text);
+
+		// reportLoopChanges threads jobs.commandCleanupBlocked() on active -> paused transitions.
+		let publish: ((job: JobRecord) => void) | undefined;
+		let cleanupBlocked = true;
+		const emitted: Array<{ text: string; kind?: string }> = [];
+		const reporting = reportLoopChanges(
+			{
+				list: () => [],
+				get: () => undefined,
+				create: async () => ordinaryPaused,
+				control: async () => ordinaryPaused,
+				subscribe: (listener: (job: JobRecord) => void) => {
+					publish = listener;
+					return () => {};
+				},
+				commandCleanupBlocked: () => cleanupBlocked,
+			} as unknown as Parameters<typeof reportLoopChanges>[0],
+			(notice) => emitted.push({ text: notice.text, ...(notice.kind !== undefined ? { kind: notice.kind } : {}) }),
+		);
+		try {
+			ok(publish);
+			publish(makeJob({ id: "job-live", revision: 1, state: "active" }));
+			publish(makeJob({ id: "job-live", revision: 2, state: "paused", pendingReason: "cleanup blocked" }));
+			strictEqual(emitted.length, 1);
+			strictEqual(emitted[0]?.kind, "paused");
+			strictEqual(emitted[0]?.text.includes("/loop resume"), false, emitted[0]?.text);
+
+			cleanupBlocked = false;
+			publish(makeJob({ id: "job-live-2", revision: 1, state: "active" }));
+			publish(makeJob({ id: "job-live-2", revision: 2, state: "paused", pendingReason: "waiting for input" }));
+			strictEqual(emitted.length, 2);
+			strictEqual(emitted[1]?.kind, "paused");
+			ok(emitted[1]?.text.includes("/loop resume job-live-2 restarts its schedule"), emitted[1]?.text);
+		} finally {
+			reporting.dispose();
+		}
 	});
 });

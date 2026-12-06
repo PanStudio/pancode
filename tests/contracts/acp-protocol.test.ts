@@ -3,7 +3,7 @@
 import assert, { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -28,7 +28,7 @@ import type {
 } from "../../src/acp/server-collectives.js";
 import { createAcpHandshake } from "../../src/acp/server-handshake.js";
 import { safeConnectionProjection, safeProbeReason } from "../../src/acp/server-models.js";
-import type { AcpServerChat } from "../../src/acp/server-options.js";
+import type { AcpJobNoticeSink, AcpServerChat, PancodeAcpServerOptions } from "../../src/acp/server-options.js";
 import type { AcpJsonRpcPeerTransport, StdioTransportOptions } from "../../src/acp/transport.js";
 import {
 	ACP_MAX_INPUT_LINE_BYTES,
@@ -2387,6 +2387,150 @@ describe("acp confirmed notification handoff", () => {
 			}
 		});
 	}
+
+	test("a throwing onClose handler during sendNotification preflight settles handedOff:false and runs sibling handlers", async () => {
+		const output = new Writable({
+			write(_chunk, _encoding, callback) {
+				callback();
+			},
+		});
+		const input = new PassThrough();
+		const diagnostics: string[] = [];
+		const events: string[] = [];
+		const transport = createStdioServerTransport({
+			input,
+			output,
+			diagnostics: (line) => diagnostics.push(line),
+		});
+		transport.onClose(() => {
+			events.push("throwing");
+			throw new Error("boom in onClose");
+		});
+		transport.onClose(() => {
+			events.push("sibling");
+		});
+		try {
+			Object.defineProperty(output, "writable", { configurable: true, get: () => false });
+			assert.equal(transport.closed, false);
+			assert.equal(typeof transport.sendNotification, "function");
+			const result = await transport.sendNotification?.("session/update", { ok: false });
+			assert.deepEqual(result, { handedOff: false, reason: "ACP transport output is closed" });
+			assert.equal(transport.closed, true);
+			assert.deepEqual(events, ["throwing", "sibling"]);
+			assert.equal(
+				diagnostics.some((line) => line.includes("boom in onClose")),
+				true,
+				diagnostics.join("\n"),
+			);
+		} finally {
+			transport.close();
+			input.destroy();
+			output.destroy();
+		}
+	});
+
+	test("reentrant isCurrentJobOwner calling session/close sends 0 session_info_update", async () => {
+		const requests = new Map<string, (params: unknown) => Promise<unknown> | unknown>();
+		const sent: Array<{ method: string; params: unknown }> = [];
+		const closeHandlers: Array<() => void> = [];
+		let closed = false;
+		const transport: AcpJsonRpcPeerTransport = {
+			get closed() {
+				return closed;
+			},
+			request: async () => ({}) as never,
+			notify: (method, params) => {
+				sent.push({ method, params });
+			},
+			sendNotification: async (method, params) => {
+				sent.push({ method, params });
+				return { handedOff: true };
+			},
+			onRequest: (method, handler) => {
+				requests.set(method, handler);
+				return () => requests.delete(method);
+			},
+			onNotification: () => () => {},
+			onClose: (handler) => {
+				closeHandlers.push(handler);
+				return () => {};
+			},
+			close: () => {
+				if (closed) return;
+				closed = true;
+				for (const handler of closeHandlers) handler();
+			},
+		};
+		const call = async (method: string, params: unknown): Promise<unknown> => {
+			const handler = requests.get(method);
+			if (!handler) throw new Error(`missing handler: ${method}`);
+			return await handler(params);
+		};
+		const cwd = realpathSync(process.cwd());
+		let boundSessionId: string | null = null;
+		let sink: AcpJobNoticeSink | undefined;
+		let ownerChecks = 0;
+		let closePromise: Promise<unknown> | undefined;
+		const served = servePancodeAcpAgent({
+			transport,
+			chat: {
+				submit: async () => {},
+				cancel: () => {},
+				onEvent: () => () => {},
+				isStreaming: () => false,
+				getSessionId: () => boundSessionId,
+			},
+			cwd,
+			bindJobNoticeSink: (next) => {
+				sink = next;
+				return () => {
+					sink = undefined;
+				};
+			},
+			commands: {
+				catalog: () => ({ version: 1, commands: [] }),
+				invoke: async () => {
+					throw new Error("unused");
+				},
+				injectsUserTurn: () => false,
+				capability: {},
+				isCurrentJobOwner: (owner: { sessionId: string; cwd: string; generation: string }) => {
+					ownerChecks += 1;
+					closePromise = call("session/close", { sessionId: owner.sessionId });
+					return true;
+				},
+			} as unknown as NonNullable<PancodeAcpServerOptions["commands"]>,
+		});
+		try {
+			await call("initialize", { protocolVersion: 1, clientCapabilities: {} });
+			const created = (await call("session/new", { cwd, mcpServers: [] })) as { sessionId: string };
+			boundSessionId = created.sessionId;
+			assert.ok(sink, "ACP server must bind its job notice sink");
+			const baseline = sent.length;
+			const receipt = await sink.deliver({
+				level: "info",
+				safeText: "job matched",
+				key: "job:match:j1",
+				owner: { sessionId: created.sessionId, cwd, generation: "gen-1" },
+			});
+			assert.ok(closePromise, "reentrant session/close must have started");
+			await closePromise;
+			assert.equal(ownerChecks, 1);
+			assert.equal(receipt.handedOff, false);
+			const sessionInfoUpdates = sent
+				.slice(baseline)
+				.filter(
+					(frame) =>
+						frame.method === "session/update" &&
+						(frame.params as { update?: { sessionUpdate?: string } } | undefined)?.update?.sessionUpdate ===
+							"session_info_update",
+				);
+			assert.equal(sessionInfoUpdates.length, 0);
+		} finally {
+			transport.close();
+			await served;
+		}
+	});
 
 	// Runs in its own process: it replaces the real stdout's `_write` and takes over stdout through the guard,
 	// which the test runner's own stdout must never see across an await.

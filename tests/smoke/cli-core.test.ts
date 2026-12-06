@@ -352,6 +352,71 @@ it("CLI tasks reorder moves one task, keeps every updatedAt, and takes exactly o
 	}
 });
 
+it("CLI tasks block and unblock show and clear blockedReason, restore earlier status, and refuse invalid calls", async () => {
+	const scratch = home("pancode-task-block-");
+	try {
+		const options = { env: scratch.env, cwd: scratch.root };
+		strictEqual((await runCli(["tasks", "add", "Wait on schema"], options)).code, 0);
+		strictEqual((await runCli(["tasks", "add", "Handed work"], options)).code, 0);
+		strictEqual((await runCli(["tasks", "add", "Closed work"], options)).code, 0);
+		strictEqual((await runCli(["tasks", "hand", "u2", "--session", "sess-a"], options)).code, 0);
+		strictEqual((await runCli(["tasks", "done", "u3"], options)).code, 0);
+
+		const blockedOpen = await runCli(["tasks", "block", "u1", "--json", "waiting", "on", "upstream"], options);
+		strictEqual(blockedOpen.code, 0, blockedOpen.stderr);
+		const u1Blocked = JSON.parse(blockedOpen.stdout) as { status: string; blockedReason?: string };
+		strictEqual(u1Blocked.status, "blocked");
+		strictEqual(u1Blocked.blockedReason, "waiting on upstream");
+
+		const blockedHanded = await runCli(["tasks", "block", "u2", "--json", "needs", "approval"], options);
+		strictEqual(blockedHanded.code, 0, blockedHanded.stderr);
+		const u2Blocked = JSON.parse(blockedHanded.stdout) as { status: string; blockedReason?: string };
+		strictEqual(u2Blocked.status, "blocked");
+		strictEqual(u2Blocked.blockedReason, "needs approval");
+
+		const listed = await runCli(["tasks", "list"], options);
+		strictEqual(listed.code, 0, listed.stderr);
+		strictEqual(
+			listed.stdout,
+			"u1  blocked  Wait on schema — waiting on upstream\nu2  blocked  Handed work  (session sess-a) — needs approval\n",
+		);
+
+		const unblockedOpen = await runCli(["tasks", "unblock", "u1", "--json"], options);
+		strictEqual(unblockedOpen.code, 0, unblockedOpen.stderr);
+		const u1Restored = JSON.parse(unblockedOpen.stdout) as { status: string; blockedReason?: string };
+		strictEqual(u1Restored.status, "open");
+		strictEqual(u1Restored.blockedReason, undefined);
+
+		const unblockedHanded = await runCli(["tasks", "unblock", "u2", "--json"], options);
+		strictEqual(unblockedHanded.code, 0, unblockedHanded.stderr);
+		const u2Restored = JSON.parse(unblockedHanded.stdout) as {
+			status: string;
+			handedSessionId?: string;
+			blockedReason?: string;
+		};
+		strictEqual(u2Restored.status, "handed");
+		strictEqual(u2Restored.handedSessionId, "sess-a");
+		strictEqual(u2Restored.blockedReason, undefined);
+
+		const listedAfter = await runCli(["tasks", "list"], options);
+		strictEqual(listedAfter.code, 0, listedAfter.stderr);
+		strictEqual(listedAfter.stdout, "u1  open  Wait on schema\nu2  handed  Handed work  (session sess-a)\n");
+
+		for (const args of [
+			["block", "u1"],
+			["block", "u1", "   "],
+			["block", "u3", "already done"],
+			["unblock", "u1"],
+		] as const) {
+			const refused = await runCli(["tasks", ...args, "--json"], options);
+			strictEqual(refused.code, 2, refused.stderr);
+			strictEqual(JSON.parse(refused.stdout).error.code, "usage");
+		}
+	} finally {
+		scratch.cleanup();
+	}
+});
+
 it("CLI tasks hand retains JSON state and emits the explicit headless pickup turn", async () => {
 	const scratch = home("pancode-task-handoff-");
 	try {

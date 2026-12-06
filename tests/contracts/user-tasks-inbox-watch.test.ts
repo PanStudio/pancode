@@ -5,12 +5,20 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { stripVTControlCharacters } from "node:util";
+import { createTaskBoardStore } from "../../src/domains/session/task-board.js";
 import { formatUserTaskHandoff } from "../../src/domains/user-tasks/handoff.js";
-import { createUserTasksStore, type UserTask, type UserTaskStatus } from "../../src/domains/user-tasks/store.js";
+import {
+	createUserTasksStore,
+	type UserTask,
+	type UserTaskStatus,
+	UserTasksStoreError,
+} from "../../src/domains/user-tasks/store.js";
 import { watchUserTasksInbox } from "../../src/domains/user-tasks/watch.js";
 import { dockTop } from "../../src/interactive/dock.js";
 import { openTasksOverlay } from "../../src/interactive/tasks-overlay.js";
 import { createUserTasksInbox } from "../../src/interactive/user-tasks-inbox.js";
+import { createTasksTool } from "../../src/tools/tasks.js";
 
 const AT = "2026-12-06T00:00:00.000Z";
 
@@ -249,5 +257,97 @@ describe("live operator inbox: /tasks overlay", () => {
 		assert.equal(frame.render(100).join("\n").includes("Ship it"), true);
 		handle.hide();
 		assert.equal(unsubscribed, 1);
+	});
+
+	it("shows the blocked count and blocked reason for blocked operator tasks", () => {
+		let userTasks: UserTask[] = [
+			task("u1", "open", { title: "First thing" }),
+			task("u2", "blocked", { title: "Blocked work", blockedReason: "waiting on schema sign-off" }),
+		];
+		let listener: (() => void) | undefined;
+		const tui = {
+			terminal: { columns: 100, rows: 40, setTitle() {} },
+			requestRender: () => {},
+			showOverlay: () => ({ hide() {} }),
+		};
+		const handle = openTasksOverlay(tui as never, () => null, {
+			getUserTasks: () => userTasks,
+			subscribeUserTasks: (next) => {
+				listener = next;
+				return () => {};
+			},
+			requestRender: () => {},
+		});
+		try {
+			const frame = dockTop(tui)?.frame as unknown as { render(width: number): string[] } | undefined;
+			assert.ok(frame);
+			assert.ok(listener);
+			const rendered = stripVTControlCharacters(frame.render(100).join("\n"));
+			assert.equal(rendered.includes("1 open"), true, rendered);
+			assert.equal(rendered.includes("1 blocked"), true, rendered);
+			assert.equal(rendered.includes("Blocked work"), true, rendered);
+			assert.equal(rendered.includes("blocked waiting on schema sign-off"), true, rendered);
+
+			userTasks = [task("u1", "open", { title: "First thing" }), task("u2", "open", { title: "Blocked work" })];
+			listener();
+			const afterUnblock = stripVTControlCharacters(frame.render(100).join("\n"));
+			assert.equal(afterUnblock.includes("1 blocked"), false, afterUnblock);
+			assert.equal(afterUnblock.includes("waiting on schema sign-off"), false, afterUnblock);
+		} finally {
+			handle.hide();
+		}
+	});
+});
+
+describe("operator task blocked status and tasks tool sync", () => {
+	it("tasks tool action=block syncs blockedReason, unblock restores picked status, and invalid transitions are refused", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "pancode-task-block-sync-"));
+		try {
+			const store = createUserTasksStore({ cwd });
+			const ledger: unknown[] = [];
+			const board = createTaskBoardStore({
+				getSessionId: () => "sess-1",
+				readEntries: () => ledger,
+				appendEntry: (entry) => ledger.push(entry),
+			});
+			const tool = createTasksTool({ board, userTasks: store, getSessionId: () => "sess-1" });
+			const added = store.add("Sync blocker");
+
+			const picked = await tool.run({ action: "pick", id: added.id });
+			assert.equal(picked.kind, "ok", picked.kind === "error" ? picked.message : undefined);
+
+			const blocked = await tool.run({ action: "block", id: "t1", note: "waiting on API fixture" });
+			assert.equal(blocked.kind, "ok", blocked.kind === "error" ? blocked.message : undefined);
+			assert.equal(blocked.output.includes("durable status=blocked"), true, blocked.output);
+			assert.equal(blocked.output.includes("blocked reason=waiting on API fixture"), true, blocked.output);
+
+			const durable = store.snapshot().find((item) => item.id === added.id);
+			assert.equal(durable?.status, "blocked");
+			assert.equal(durable?.blockedReason, "waiting on API fixture");
+			assert.equal(durable?.handedSessionId, "sess-1");
+			assert.equal(durable?.boardTaskId, "t1");
+
+			const unblocked = store.unblock(added.id);
+			assert.equal(unblocked.status, "picked");
+			assert.equal(unblocked.blockedReason, undefined);
+			assert.equal(unblocked.handedSessionId, "sess-1");
+			assert.equal(unblocked.boardTaskId, "t1");
+
+			assert.throws(
+				() => store.block(added.id, "   "),
+				(error: unknown) => error instanceof UserTasksStoreError && error.code === "validation",
+			);
+			assert.throws(
+				() => store.unblock(added.id),
+				(error: unknown) => error instanceof UserTasksStoreError && error.code === "invalid_state",
+			);
+			store.done(added.id);
+			assert.throws(
+				() => store.block(added.id, "after done"),
+				(error: unknown) => error instanceof UserTasksStoreError && error.code === "invalid_state",
+			);
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
 	});
 });
