@@ -233,6 +233,12 @@ export interface ContextActivityPayload {
 	unit?: "tokens";
 	detail?: string;
 	stages?: ReadonlyArray<ContextActivityPhase>;
+	/** Live token-reclamation metadata emitted while compaction is running. */
+	compaction?: {
+		readonly beforeTokens: number;
+		readonly targetTokens?: number;
+		readonly route?: string;
+	};
 }
 
 /**

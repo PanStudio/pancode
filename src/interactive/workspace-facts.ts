@@ -13,7 +13,15 @@ export interface WorkspaceFactsDeps {
 	getSessionWorkspace: () => WorkspaceSnapshot | null;
 	extensions?:
 		| {
-				list(cwd?: string, options?: { all?: boolean }): ReadonlyArray<{ enabled: boolean; effective: boolean }>;
+				list(
+					cwd?: string,
+					options?: { all?: boolean },
+				): ReadonlyArray<{
+					enabled: boolean;
+					effective: boolean;
+					loadable?: boolean;
+					runtimeV2?: { hooks?: ReadonlyArray<unknown> };
+				}>;
 		  }
 		| undefined;
 	now?: () => number;
@@ -26,6 +34,8 @@ export interface WorkspaceFactsDeps {
 export interface ExtensionStats {
 	active: number;
 	installed: number;
+	/** Total declared hooks across active, effective, loadable extensions. */
+	hooks?: number;
 }
 
 export interface WorkspaceFacts {
@@ -147,9 +157,15 @@ export function createWorkspaceFacts(deps: WorkspaceFactsDeps): WorkspaceFacts {
 		const at = now();
 		if (cachedExtensionStats && at - cachedExtensionStats.at < EXTENSION_STATS_TTL_MS) return cachedExtensionStats.stats;
 		const items = deps.extensions?.list(deps.cwd, { all: true }) ?? [];
-		const stats = {
-			active: items.filter((entry) => entry.enabled && entry.effective).length,
+		const activeItems = items.filter((entry) => entry.enabled && entry.effective);
+		const hooks = activeItems.reduce(
+			(sum, entry) => sum + (entry.loadable ? (entry.runtimeV2?.hooks?.length ?? 0) : 0),
+			0,
+		);
+		const stats: ExtensionStats = {
+			active: activeItems.length,
 			installed: items.length,
+			hooks,
 		};
 		cachedExtensionStats = { at, stats };
 		return stats;

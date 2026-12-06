@@ -3,7 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { formatCount } from "../../core/format-time.js";
-import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
+import type { ContextActivityPayload, ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
 import { compactionCut } from "../../domains/context/working-set/visible.js";
 import { checkpointContinuityCarry, hostCheckpoint } from "../../domains/memory/compaction/ledger-extract.js";
@@ -72,7 +72,12 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 			: status === "failed"
 				? compaction.compactionActivityPhase
 				: "compact",
-		measure?: { current?: number; total?: number; unit: "tokens" },
+		measure?: {
+			current?: number;
+			total?: number;
+			unit: "tokens";
+			compaction?: ContextActivityPayload["compaction"];
+		},
 	): void => {
 		if (status === "started" && !compaction.compactionLifecycleStarted) {
 			compaction.compactionLifecycleStarted = true;
@@ -87,7 +92,10 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 			phase,
 			status,
 			message,
-			...(measure ?? {}),
+			...(measure?.current !== undefined ? { current: measure.current } : {}),
+			...(measure?.total !== undefined ? { total: measure.total } : {}),
+			...(measure?.unit !== undefined ? { unit: measure.unit } : {}),
+			...(measure?.compaction !== undefined ? { compaction: measure.compaction } : {}),
 			...(phase === "summarize" ? { stages: ["compact", "summarize", "state"] as const } : {}),
 		});
 	};

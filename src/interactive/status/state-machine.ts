@@ -91,6 +91,14 @@ interface ToolJudgingStatusEvent {
 	toolCallId: string;
 }
 
+/** The safety judge settled a verdict for the active main-session tool call. */
+interface ToolJudgedStatusEvent {
+	type: "tool_judged";
+	toolName: string;
+	verdict: "allow" | "block" | "none" | "escalated";
+	latencyMs: number;
+}
+
 /** The cancelled submit has returned, so nothing of the turn is still running. */
 interface CancelSettledStatusEvent {
 	type: "cancel_settled";
@@ -108,7 +116,8 @@ export type StatusInputEvent =
 	| SubmitSettledStatusEvent
 	| CancelSettledStatusEvent
 	| ToolResumedStatusEvent
-	| ToolJudgingStatusEvent;
+	| ToolJudgingStatusEvent
+	| ToolJudgedStatusEvent;
 
 const OVERLAY_PHASES = new Set<StatusPhase>(["tool_blocked", "retrying", "compacting", "dispatching", "stuck"]);
 const CORE_ACTIVE_PHASES = new Set<StatusPhase>(["preparing", "waiting_model", "thinking", "writing", "tool_running"]);
@@ -698,6 +707,18 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 			const held = (tool: ToolOverlay): ToolOverlay =>
 				tool.toolCallId === event.toolCallId ? { ...tool, judging: true } : tool;
 			return mapToolOverlays(prev, event.toolCallId, held);
+		}
+		case "tool_judged": {
+			const admission = { verdict: event.verdict, latencyMs: event.latencyMs };
+			const tag = (tool: ToolOverlay): ToolOverlay => (tool.toolName === event.toolName ? { ...tool, admission } : tool);
+			const tool = prev.tool ? tag(prev.tool) : undefined;
+			const activeTools = prev.activeTools?.map(tag);
+			if (tool === prev.tool && activeTools === prev.activeTools) return prev;
+			return {
+				...prev,
+				...(tool !== undefined ? { tool } : {}),
+				...(activeTools !== undefined ? { activeTools } : {}),
+			};
 		}
 		case "tool_resumed": {
 			// The engine started this call before it parked on the card or the judge's review; that time is not time running.

@@ -44,6 +44,7 @@ export interface ContextActivitySnapshot {
 	unit?: "tokens";
 	detail: string | null;
 	stages?: ReadonlyArray<ContextActivityPhase>;
+	compaction?: ContextActivityPayload["compaction"];
 }
 
 const PHASES: ReadonlyArray<ContextActivityPhase> = ["scan", "codewiki", "generate", "pancode-md", "state", "done"];
@@ -349,6 +350,11 @@ export function createContextActivityStore(
 			total: typeof raw.total === "number" && Number.isFinite(raw.total) ? raw.total : null,
 			...(raw.unit === "tokens" ? { unit: "tokens" as const } : {}),
 			detail: typeof raw.detail === "string" && raw.detail.length > 0 ? raw.detail : null,
+			...(raw.compaction !== undefined
+				? { compaction: raw.compaction }
+				: previous?.compaction !== undefined
+					? { compaction: previous.compaction }
+					: {}),
 			...(raw.timing &&
 			Number.isFinite(raw.timing.startedAtMs) &&
 			Number.isFinite(raw.timing.timeoutMs) &&

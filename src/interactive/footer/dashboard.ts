@@ -95,7 +95,7 @@ export interface FooterDashboardDeps {
 	getSessionInfo?: () => { id: string | null; name: string | null; turns: number | null };
 	getHistorySessionId?: () => string | null;
 	getLastTurnSummary?: () => TurnSummary | null;
-	getExtensionStats?: () => { active: number; installed: number };
+	getExtensionStats?: () => { active: number; installed: number; hooks?: number };
 	getContextState?: () => ContextState;
 	getNotifications?: () => ReadonlyArray<Notification>;
 	getEndedNotifications?: () => ReadonlyArray<Notification>;

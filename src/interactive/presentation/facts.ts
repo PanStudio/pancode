@@ -96,6 +96,18 @@ export function createPresentationFacts(scope: PresentationScope) {
 			},
 		};
 	};
+	const ledgerSeqByBoard = new Map<string, number>();
+	let ledgerSessionId = deps.chat.getSessionId();
+	const currentLedgerEntries = (): number => {
+		const sid = deps.chat.getSessionId();
+		if (sid !== ledgerSessionId) {
+			ledgerSessionId = sid;
+			ledgerSeqByBoard.clear();
+		}
+		let total = 0;
+		for (const seq of ledgerSeqByBoard.values()) total += seq;
+		return total;
+	};
 	const harnessFacts = createHarnessFactsSource({
 		providers: deps.providers,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
@@ -115,6 +127,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 		getLoops: () => scope.loopSnapshot,
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
 		...(deps.getLocalCapacity ? { getLocalCapacity: deps.getLocalCapacity } : {}),
+		getLedgerEntries: currentLedgerEntries,
 		...(deps.isWatchPaneVisible ? { isWatchPaneVisible: deps.isWatchPaneVisible } : {}),
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
 		getTokenThroughput: () => (scope.liveGeneration ? currentLiveThroughput() : null),
@@ -157,7 +170,19 @@ export function createPresentationFacts(scope: PresentationScope) {
 	// updates only advance `lastMeaningfulAt` (read directly by `silenceRow`) and must not force
 	// `facts.snapshot()` / `#historyBudget` recomputation during streaming.
 	let lastBumpedStatus = statusController.current();
-	const unsubscribeStatusFacts = statusController.subscribe?.((next) => {
+	const unsubscribeLedger = deps.bus.subscribe("ledger.appended", (payload) => {
+		const sid = deps.chat.getSessionId();
+		if (sid !== ledgerSessionId) {
+			ledgerSessionId = sid;
+			ledgerSeqByBoard.clear();
+		}
+		const prev = ledgerSeqByBoard.get(payload.ledger) ?? 0;
+		if (payload.seq > prev) {
+			ledgerSeqByBoard.set(payload.ledger, payload.seq);
+			harnessFacts.bump();
+		}
+	});
+	const unsubscribeStatus = statusController.subscribe?.((next) => {
 		const prev = lastBumpedStatus;
 		if (
 			prev.phase === next.phase &&
@@ -170,6 +195,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 			prev.writingCallAsText === next.writingCallAsText &&
 			prev.tool?.toolName === next.tool?.toolName &&
 			prev.tool?.judging === next.tool?.judging &&
+			prev.tool?.admission === next.tool?.admission &&
 			prev.tool?.operatorShell === next.tool?.operatorShell &&
 			prev.retry === next.retry &&
 			prev.summary === next.summary &&
@@ -182,6 +208,10 @@ export function createPresentationFacts(scope: PresentationScope) {
 		lastBumpedStatus = next;
 		harnessFacts.bump();
 	});
+	const unsubscribeStatusFacts = (): void => {
+		unsubscribeStatus?.();
+		unsubscribeLedger();
+	};
 	const fleetBand: FleetBand = createFleetBand({
 		facts: harnessFacts,
 		isDeckOpen: () => scope.footer?.isExpanded() === true,

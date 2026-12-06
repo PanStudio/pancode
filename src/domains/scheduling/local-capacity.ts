@@ -28,6 +28,8 @@ export type LocalCapacityBound = "configured" | "cpu" | "memory" | "cgroup" | "c
 export interface LocalCapacity {
 	limit: number;
 	bound: LocalCapacityBound;
+	/** Live count of running local workers when sampled; absent for pure calculation callers. */
+	used?: number;
 }
 
 export interface HostCapacityFacts {
@@ -297,10 +299,11 @@ export function createLocalCapacitySampler(options: LocalCapacitySamplerOptions)
 
 	return {
 		resolve(configured) {
+			const used = options.activeLocalWorkers();
 			if (configured !== undefined && configured !== "auto")
-				return { limit: resolveGlobalConcurrency(configured), bound: "configured" };
+				return { limit: resolveGlobalConcurrency(configured), bound: "configured", used };
 			const { facts, activeWorkers } = current();
-			return resolveLocalConcurrency("auto", facts, activeWorkers * WORKER_MEMORY_ESTIMATE_BYTES);
+			return { ...resolveLocalConcurrency("auto", facts, activeWorkers * WORKER_MEMORY_ESTIMATE_BYTES), used };
 		},
 	};
 }

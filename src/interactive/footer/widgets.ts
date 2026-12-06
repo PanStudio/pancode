@@ -91,7 +91,7 @@ export interface ContextEngineFacts {
 	compactionActive?: boolean;
 	pancodeMd: string | null;
 	memory: string | null;
-	extensions: { active: number; installed: number } | null;
+	extensions: { active: number; installed: number; hooks?: number } | null;
 	breakdown?: ContextUsageBreakdown | null;
 	/** Full categorized ledger; when present the quadrant renders the richer meter. */
 	ledger?: ContextLedger | null;
@@ -114,6 +114,8 @@ export interface AgentWorkFacts {
 	taskBoard?: TaskBoardSnapshot | null;
 	/** Local host worker limit and what bound it; null when unknown. */
 	localCapacity?: LocalCapacity | null;
+	/** Count of collective agent-ledger entries observed this session via `ledger.appended`. */
+	ledgerEntries?: number;
 }
 
 /** What a running compaction reports about itself, read from the operation's own stage events. */

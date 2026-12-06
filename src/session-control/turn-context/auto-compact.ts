@@ -78,7 +78,12 @@ type EmitCompactionActivity = (
 	status: ContextActivityStatus,
 	message: string,
 	phase?: ContextActivityPhase,
-	measure?: { current?: number; total?: number; unit: "tokens" },
+	measure?: {
+		current?: number;
+		total?: number;
+		unit: "tokens";
+		compaction?: { readonly beforeTokens: number; readonly targetTokens?: number; readonly route?: string };
+	},
 ) => void;
 
 type CompactionRoute = ReturnType<TurnContextScope["routeCompaction"]>;
@@ -820,8 +825,14 @@ export function createAutoCompactSummary(
 							// Nothing is measurable while the summarizer reads, so the rail
 							// stays indeterminate and says what it is waiting for.
 							summaryReportedAt = 0;
+							const compactionMeta = {
+								beforeTokens: footerTokensBefore,
+								...(budget.retainedTargetTokens !== undefined ? { targetTokens: budget.retainedTargetTokens } : {}),
+								...(settings.context.compaction.model ? { route: settings.context.compaction.model } : {}),
+							};
 							emitCompactionActivity("running", `reading ${formatCount(footerTokensBefore)} tokens of history`, "summarize", {
 								unit: "tokens",
+								compaction: compactionMeta,
 							});
 						},
 						// Once the summary streams, its written size is the scale: against
@@ -830,11 +841,21 @@ export function createAutoCompactSummary(
 							const now = Date.now();
 							if (now - summaryReportedAt < SUMMARY_PROGRESS_INTERVAL_MS) return;
 							summaryReportedAt = now;
+							const compactionMeta = {
+								beforeTokens: footerTokensBefore,
+								...(budget.retainedTargetTokens !== undefined ? { targetTokens: budget.retainedTargetTokens } : {}),
+								...(settings.context.compaction.model ? { route: settings.context.compaction.model } : {}),
+							};
 							emitCompactionActivity(
 								"running",
 								`summarizing ${formatCount(footerTokensBefore)} tokens of history`,
 								"summarize",
-								{ current: tokens, ...(limit !== undefined ? { total: limit } : {}), unit: "tokens" },
+								{
+									current: tokens,
+									...(limit !== undefined ? { total: limit } : {}),
+									unit: "tokens",
+									compaction: compactionMeta,
+								},
 							);
 						},
 					})) ?? null

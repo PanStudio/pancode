@@ -82,6 +82,8 @@ export interface ToolOverlay {
 	operatorShell?: boolean | undefined;
 	/** The safety judge holds the call before admission: started by the engine, not yet running. */
 	judging?: boolean | undefined;
+	/** Safety judge verdict recorded when `safety.judged` fires for this main-session tool call. */
+	admission?: { readonly verdict: "allow" | "block" | "none" | "escalated"; readonly latencyMs?: number } | undefined;
 }
 
 interface DispatchOverlay {

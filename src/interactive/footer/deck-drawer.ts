@@ -282,6 +282,11 @@ function buildStandingSummary(
 	if (ext && ext.installed > 0) {
 		parts.push(`${theme.fg("fieldName", "ext")} ${theme.fg("counter", `${ext.active}/${ext.installed}`)}`);
 	}
+	if (ext?.hooks !== undefined && ext.hooks > 0) {
+		parts.push(
+			`${theme.fg("fieldName", "hooks")} ${theme.fg("counter", `${ext.hooks}`)} ${theme.fg("annotation", "active")}`,
+		);
+	}
 	const activeLoops = loops.filter((job) => job.state !== "terminal");
 	if (activeLoops.length > 0) {
 		parts.push(
@@ -424,8 +429,13 @@ export function renderDeckDrawer(
 		statusPills.push(theme.style("warning", `${GLYPH.running} compacting`, { bold: true }));
 	}
 	if (activeWorkers.length > 0) {
-		const cap = state.agent.localCapacity?.limit;
-		const capTxt = cap !== undefined && policy.evidence ? ` (cap ${cap})` : "";
+		const localCap = state.agent.localCapacity;
+		const capTxt =
+			localCap !== undefined && localCap !== null && policy.evidence
+				? localCap.used !== undefined
+					? ` (${localCap.used}/${localCap.limit} slots)`
+					: ` (cap ${localCap.limit})`
+				: "";
 		statusPills.push(
 			theme.style(
 				"wordmark",
@@ -479,7 +489,7 @@ export function renderDeckDrawer(
 		}
 	}
 
-	// 2. COMPACTION BAND (live pipeline stepper from real ContextActivitySnapshot)
+	// 2. COMPACTION BAND (live pipeline stepper + token reclaim delta from real ContextActivitySnapshot)
 	if (compacting) {
 		const stepper =
 			ctxSnapshot !== null
@@ -487,11 +497,30 @@ export function renderDeckDrawer(
 				: theme.style("warning", `${GLYPH.running} compacting context`, { bold: true });
 		const elapsed =
 			ctxSnapshot !== null ? theme.fg("counter", formatElapsed(Math.max(0, state.now - ctxSnapshot.startedAtMs))) : "";
+		const comp = ctxSnapshot?.compaction;
+		const routePart = comp?.route
+			? `${theme.fg("fieldName", "route")} ${theme.fg("wordmarkCode", clean(comp.route))}`
+			: "";
+		const compRight = [routePart, elapsed].filter(Boolean).join(sep);
 		const detail = ctxSnapshot?.detail ? `${sep}${theme.fg("annotation", clean(ctxSnapshot.detail))}` : "";
-		rows.push(taggedRow(theme, "COMPACT", "warning", `${stepper}${detail}`, elapsed, innerW));
+		rows.push(taggedRow(theme, "COMPACT", "warning", `${stepper}${detail}`, compRight, innerW));
+		if (comp && policy.evidence) {
+			const reclaimParts = [
+				`${theme.fg("warning", formatCount(comp.beforeTokens))}`,
+				...(comp.targetTokens !== undefined
+					? [
+							`${theme.fg("separator", GLYPH.next)} ${theme.fg("wordmark", `${GLYPH.estimate}${formatCount(comp.targetTokens)}`)}`,
+							...(comp.beforeTokens > comp.targetTokens
+								? [theme.fg("annotation", `(freeing ${GLYPH.estimate}${formatCount(comp.beforeTokens - comp.targetTokens)})`)]
+								: []),
+						]
+					: [theme.fg("annotation", "tokens in flight")]),
+			];
+			rows.push(taggedRow(theme, "RECLAIM", "metricValue", reclaimParts.join(" "), "", innerW));
+		}
 	}
 
-	// 3. FLEET / WORKERS BAND (bounded by policy.dockRuns)
+	// 3. FLEET / WORKERS BAND (bounded by policy.dockRuns; includes live collective ledger count)
 	if (activeWorkers.length > 0 && policy.dockRuns > 0) {
 		const shown = activeWorkers.slice(0, Math.min(3, policy.dockRuns));
 		for (let i = 0; i < shown.length; i += 1) {
@@ -512,6 +541,19 @@ export function renderDeckDrawer(
 			const elapsed = theme.fg("counter", formatElapsed(worker.elapsedMs));
 			const body = `${theme.fg("wordmark", GLYPH.cursor)} ${role} ${theme.fg("fieldValue", action)}`;
 			rows.push(taggedRow(theme, i === 0 ? "FLEET" : "", "wordmark", body, `${elapsed}${sep}${model}`, innerW));
+		}
+		if ((state.agent.ledgerEntries ?? 0) > 0 && policy.evidence) {
+			const n = state.agent.ledgerEntries ?? 0;
+			rows.push(
+				taggedRow(
+					theme,
+					"LEDGER",
+					"wordmarkCode",
+					`${theme.fg("counter", `${n}`)} ${theme.fg("annotation", n === 1 ? "collective entry" : "collective entries")}`,
+					"",
+					innerW,
+				),
+			);
 		}
 	}
 
@@ -556,7 +598,13 @@ export function renderDeckDrawer(
 			state.session.autonomyWindow !== undefined
 				? `${sep}${theme.fg(state.session.autonomyWindow.osSandbox ? "annotation" : "warning", state.session.autonomyWindow.osSandbox ? "os sandbox" : "unsandboxed")}`
 				: "";
-		const judgePart = tool?.judging === true ? `${sep}${theme.fg("warning", "safety judge")}` : "";
+		const admission = tool?.admission;
+		const judgePart =
+			tool?.judging === true
+				? `${sep}${theme.fg("warning", "safety judge")}`
+				: admission !== undefined
+					? `${sep}${theme.fg(admission.verdict === "allow" ? "success" : admission.verdict === "block" ? "error" : "warning", `judge: ${admission.verdict}${admission.latencyMs !== undefined ? ` (${admission.latencyMs}ms)` : ""}`)}`
+					: "";
 		const execBody = `${theme.fg("wordmark", GLYPH.running)} ${theme.style("fieldValue", name, { bold: true })}${sandboxPart}${judgePart}${sep}${theme.fg("counter", elapsed)}`;
 		const totalTools = Object.values(state.toolCounts.tools).reduce((sum, count) => sum + count, 0);
 		const tallyRight =
