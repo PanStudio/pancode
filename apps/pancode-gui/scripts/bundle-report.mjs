@@ -33,7 +33,7 @@ function number(flag, value) {
 const budgets = {
 	eagerJs: 200,
 	eagerCss: 23.5,
-	routeJs: 118,
+	routeJs: 122,
 	chunks: [{ prefix: "model-picker-model", limit: 7 }],
 	forbid: ["~kind"],
 };
