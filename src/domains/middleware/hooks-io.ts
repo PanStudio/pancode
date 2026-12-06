@@ -22,7 +22,7 @@
  * file is reported as an issue without aborting anything.
  */
 
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -51,6 +51,7 @@ import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js"
 import {
 	type HookReceiptSink,
 	loadUserHooks,
+	type UserHookAsyncCommandRunner,
 	type UserHookCommandResult,
 	type UserHookCommandRunner,
 	type UserHookDeclarationBatch,
@@ -219,6 +220,7 @@ export function buildUserHookRegistrations(
 	const { batches, fileIssues, projectSurface } = readHookSources(readOptions);
 	const loaded = loadUserHooks(batches, { workspaceRoot });
 	const runCommand = options.runCommand ?? spawnSyncCommandRunner(workspaceRoot);
+	const runCommandAsync = options.runCommand !== undefined ? undefined : spawnAsyncCommandRunner(workspaceRoot);
 	let reportedUntrusted = false;
 	const projectStillTrusted = (): boolean => {
 		const current = captureProjectSurface(options.cwd, "hooks");
@@ -235,6 +237,7 @@ export function buildUserHookRegistrations(
 		userHookToRegistration(hook, {
 			recordReceipt: options.recordReceipt,
 			runCommand,
+			...(runCommandAsync !== undefined ? { runCommandAsync } : {}),
 			...(hook.source.origin === "project" || hook.source.origin === "project.local"
 				? { isTrusted: projectStillTrusted }
 				: {}),
@@ -273,6 +276,170 @@ function hookLaunch(
 	};
 }
 
+const ASYNC_HOOK_KILL_GRACE_MS = 200;
+
+type PreparedHookSpawn =
+	| { immediate: UserHookCommandResult }
+	| {
+			launch: Extract<HookLaunch, { label: HostLaunchLabel }>;
+			planned: Extract<ReturnType<typeof planMainSandboxSpawn>, { kind: "sandboxed" }> | undefined;
+			command: string;
+			args: string[];
+			cwd: string | undefined;
+			env: NodeJS.ProcessEnv;
+	  };
+
+function prepareHookSpawn(
+	argv: string[],
+	options: { cwd?: string; origin?: UserHookOrigin },
+	workspaceRoot: string,
+	confine: () => ReadonlyArray<string>,
+): PreparedHookSpawn {
+	const launch = hookLaunch(options.origin, workspaceRoot, options.origin === "user" ? [] : confine());
+	if ("refused" in launch) return { immediate: { code: null, timedOut: false, stdout: "", stderr: launch.refused } };
+	const cwd = options.cwd ?? process.cwd();
+	const planned = launch.policy !== undefined ? planMainSandboxSpawn(launch.policy, { argv }, cwd) : undefined;
+	if (planned?.kind === "refused") {
+		const record = settleHostLaunch(launch.label, { outcome: "refused" }, planned.launch);
+		return { immediate: { code: null, timedOut: false, stdout: "", stderr: planned.message, launch: record } };
+	}
+	const [command, ...args] = planned !== undefined ? [planned.file, ...planned.args] : argv;
+	// A user hook is operator automation, not PanCode work: the environment is
+	// normalized so a nested seam sees consistent state, but no role is claimed.
+	const attribution = withManagedGitCommitAttributionEnvironment(buildSafeToolEnv(), {
+		cwd,
+		enabled: gitCommitAttributionEnabled(process.env),
+		evidence: {},
+		author: "human",
+	});
+	reportCommitAttributionDiagnostic(attribution.diagnostic);
+	return { launch, planned, command: command ?? "", args, cwd: options.cwd, env: attribution.env };
+}
+
+/**
+ * Asynchronous production command runner for awaited command hooks (`before_tool`, `turn_start`).
+ * Runs the argv with no shell, a wall-clock timeout, bounded stdout/stderr buffers, and the same
+ * sandbox confinement and environment hygiene as {@link spawnSyncCommandRunner} without blocking
+ * the event loop.
+ */
+function spawnAsyncCommandRunner(
+	workspaceRoot: string = process.cwd(),
+	confine: () => ReadonlyArray<string> = () => layeredConfineList(workspaceRoot),
+): UserHookAsyncCommandRunner {
+	return (argv, options): Promise<UserHookCommandResult> => {
+		const prepared = prepareHookSpawn(argv, options, workspaceRoot, confine);
+		if ("immediate" in prepared) return Promise.resolve(prepared.immediate);
+		const { launch, planned, command, args, cwd, env } = prepared;
+		return new Promise<UserHookCommandResult>((resolve) => {
+			let settled = false;
+			let timedOut = false;
+			let stdoutBytes = 0;
+			let stderrBytes = 0;
+			const stdoutChunks: Buffer[] = [];
+			const stderrChunks: Buffer[] = [];
+			let spawnError: Error | null = null;
+			let killGraceTimer: ReturnType<typeof setTimeout> | undefined;
+			let settleTimer: ReturnType<typeof setTimeout> | undefined;
+
+			let child: ChildProcess;
+			try {
+				child = spawn(command, args, {
+					...(cwd !== undefined ? { cwd } : {}),
+					shell: false,
+					env,
+					detached: process.platform !== "win32",
+					windowsHide: true,
+					stdio: [options.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+				});
+			} catch (err) {
+				planned?.afterExit();
+				const record = settleHostLaunch(launch.label, { outcome: "launch-failed", exitCode: null }, planned?.launch);
+				resolve({
+					code: null,
+					timedOut: false,
+					stdout: "",
+					stderr: err instanceof Error ? err.message : String(err),
+					launch: record,
+				});
+				return;
+			}
+
+			const killGroup = (signal: NodeJS.Signals): void => {
+				try {
+					if (process.platform !== "win32" && child.pid !== undefined) {
+						process.kill(-child.pid, signal);
+						return;
+					}
+				} catch {
+					// Fall back to signaling the direct child if group signaling fails.
+				}
+				try {
+					child.kill(signal);
+				} catch {
+					// Already exited.
+				}
+			};
+
+			const finish = (exitCode: number | null, launched: boolean): void => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timeoutTimer);
+				if (killGraceTimer !== undefined) clearTimeout(killGraceTimer);
+				if (settleTimer !== undefined) clearTimeout(settleTimer);
+				planned?.afterExit();
+				const record = settleHostLaunch(
+					launch.label,
+					{ outcome: launched ? "ran" : "launch-failed", exitCode },
+					planned?.launch,
+				);
+				const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+				const stderrText = Buffer.concat(stderrChunks).toString("utf8");
+				const stderr = stderrText.length > 0 ? stderrText : (spawnError?.message ?? "");
+				resolve({ code: exitCode, timedOut, stdout, stderr, launch: record });
+			};
+
+			const timeoutTimer = setTimeout(() => {
+				if (settled) return;
+				timedOut = true;
+				killGroup("SIGTERM");
+				killGraceTimer = setTimeout(() => {
+					if (settled) return;
+					killGroup("SIGKILL");
+					child.stdout?.destroy();
+					child.stderr?.destroy();
+					settleTimer = setTimeout(() => finish(null, child.pid !== undefined && child.pid > 0), ASYNC_HOOK_KILL_GRACE_MS);
+				}, ASYNC_HOOK_KILL_GRACE_MS);
+			}, options.timeoutMs);
+
+			child.stdout?.on("data", (chunk: Buffer) => {
+				if (stdoutBytes >= COMMAND_OUTPUT_MAX_BYTES) return;
+				const remaining = COMMAND_OUTPUT_MAX_BYTES - stdoutBytes;
+				const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+				stdoutChunks.push(slice);
+				stdoutBytes += slice.length;
+			});
+			child.stderr?.on("data", (chunk: Buffer) => {
+				if (stderrBytes >= COMMAND_OUTPUT_MAX_BYTES) return;
+				const remaining = COMMAND_OUTPUT_MAX_BYTES - stderrBytes;
+				const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+				stderrChunks.push(slice);
+				stderrBytes += slice.length;
+			});
+			if (child.stdin !== null && options.input !== undefined) {
+				child.stdin.on("error", () => {});
+				child.stdin.end(options.input);
+			}
+			child.once("error", (err) => {
+				spawnError = err;
+				finish(null, false);
+			});
+			child.once("close", (code) => {
+				finish(code, child.pid !== undefined && child.pid > 0);
+			});
+		});
+	};
+}
+
 /**
  * Production command runner. Runs the argv with no shell (so there is no string
  * to inject into), a wall-clock timeout, and a bounded output buffer, where
@@ -283,32 +450,17 @@ export function spawnSyncCommandRunner(
 	confine: () => ReadonlyArray<string> = () => layeredConfineList(workspaceRoot),
 ): UserHookCommandRunner {
 	return (argv, options): UserHookCommandResult => {
-		const launch = hookLaunch(options.origin, workspaceRoot, options.origin === "user" ? [] : confine());
-		if ("refused" in launch) return { code: null, timedOut: false, stdout: "", stderr: launch.refused };
-		const cwd = options.cwd ?? process.cwd();
-		const planned = launch.policy !== undefined ? planMainSandboxSpawn(launch.policy, { argv }, cwd) : undefined;
-		if (planned?.kind === "refused") {
-			const record = settleHostLaunch(launch.label, { outcome: "refused" }, planned.launch);
-			return { code: null, timedOut: false, stdout: "", stderr: planned.message, launch: record };
-		}
-		const [command, ...args] = planned !== undefined ? [planned.file, ...planned.args] : argv;
-		// A user hook is operator automation, not PanCode work: the environment is
-		// normalized so a nested seam sees consistent state, but no role is claimed.
-		const attribution = withManagedGitCommitAttributionEnvironment(buildSafeToolEnv(), {
-			cwd,
-			enabled: gitCommitAttributionEnabled(process.env),
-			evidence: {},
-			author: "human",
-		});
-		reportCommitAttributionDiagnostic(attribution.diagnostic);
-		const result = spawnSync(command ?? "", args, {
-			...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+		const prepared = prepareHookSpawn(argv, options, workspaceRoot, confine);
+		if ("immediate" in prepared) return prepared.immediate;
+		const { launch, planned, command, args, cwd, env } = prepared;
+		const result = spawnSync(command, args, {
+			...(cwd !== undefined ? { cwd } : {}),
 			timeout: options.timeoutMs,
 			...(options.input !== undefined ? { input: options.input } : {}),
 			maxBuffer: COMMAND_OUTPUT_MAX_BYTES,
 			encoding: "utf8",
 			shell: false,
-			env: attribution.env,
+			env,
 		});
 		planned?.afterExit();
 		const record = settleHostLaunch(
@@ -317,11 +469,12 @@ export function spawnSyncCommandRunner(
 			planned?.launch,
 		);
 		const timedOut = result.error !== undefined && (result.error as NodeJS.ErrnoException).code === "ETIMEDOUT";
+		const stderrText = typeof result.stderr === "string" ? result.stderr : "";
 		return {
 			code: result.status,
 			timedOut,
 			stdout: typeof result.stdout === "string" ? result.stdout : "",
-			stderr: typeof result.stderr === "string" ? result.stderr : "",
+			stderr: stderrText.length > 0 ? stderrText : !timedOut && result.error !== undefined ? result.error.message : "",
 			launch: record,
 		};
 	};
