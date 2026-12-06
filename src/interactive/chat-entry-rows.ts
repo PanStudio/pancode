@@ -77,7 +77,7 @@ import {
 } from "./renderers/provider-error.js";
 import { renderRetryStatus } from "./renderers/retry-status.js";
 import { renderSkillSuggestionRow } from "./renderers/skill-rows.js";
-import { hasToolBody, isTaskFold, renderFoldedGroup } from "./renderers/tool-fold.js";
+import { hasToolBody, isTaskFold, renderFoldedGroup, type ToolFoldFamily } from "./renderers/tool-fold.js";
 import type { WorkerEntryRenderOptions } from "./renderers/worker-entry.js";
 import { renderWorkerEntryLines } from "./renderers/worker-entry.js";
 import { UNMEASURED_REASONING } from "./status/index.js";
@@ -724,6 +724,24 @@ export function renderEntryLines(
 		if (rendered.length === 0) return null;
 		return { kind: "prose", lines: hangSegmentLines(target, rendered, PANCODE_PREFIX(), copyMarks) };
 	};
+	const toolScope: ToolBlockScope = {
+		segments: entry.segments,
+		blocks,
+		width,
+		nowMs,
+		unboundedToolBodies,
+		copyMarks,
+		detail,
+		terminalRows,
+		stopRequestedAt,
+		nameRequester,
+		settledKey,
+		queued,
+		flushBeforeAction: (absorbed) => {
+			reasoning = joinReasoning(reasoning, absorbed);
+			flushReasoning("action");
+		},
+	};
 	for (let segIndex = start; segIndex < entry.segments.length; segIndex += 1) {
 		const seg = entry.segments[segIndex];
 		if (seg === undefined) continue;
@@ -748,95 +766,14 @@ export function renderEntryLines(
 			continue;
 		}
 		if (seg.kind === "tool") {
-			// Compact folds a run of one fold family (explorations, knowledge
-			// lookups, changes) into one row; every other act keeps its own. A
-			// thinking model reasons before nearly every call, so the fold spans
-			// that reasoning, and the reasoning inside the fold joins the marker
-			// ahead of it rather than splitting the run into one-call folds.
-			// A run of task-board calls of one action also folds in Standard, where it is housekeeping between answers;
-			// Detailed keeps each call and its note.
-			const settled = unboundedToolBodies ? null : foldFamily(seg);
-			const taskRun = settled !== null && isTaskFold(settled);
-			const family = settled === null || (taskRun ? detail.provenance : detail.evidence) ? null : settled;
-			const grouped: ToolSegment[] = [seg];
-			let end = segIndex;
-			let absorbed = "";
-			if (family) {
-				let between = "";
-				for (let next = segIndex + 1; next < entry.segments.length; next += 1) {
-					const candidate = entry.segments[next];
-					if (candidate?.kind === "thinking") {
-						between = joinReasoning(between, candidate.text);
-						continue;
-					}
-					if (candidate?.kind === "text" && candidate.text.length === 0) continue;
-					if (candidate?.kind !== "tool" || foldFamily(candidate) !== family) break;
-					grouped.push(candidate);
-					end = next;
-					absorbed = joinReasoning(absorbed, between);
-					between = "";
-				}
+			const end = pushToolBlock(toolScope, seg, segIndex);
+			// A fold covers the calls up to `end`; the head can only grow past it once every one of them settled.
+			for (let member = segIndex + 1; headable && member <= end; member += 1) {
+				const covered = entry.segments[member];
+				if (covered !== undefined && !segmentSettled(covered)) headable = false;
 			}
-			// One task call is its own row with its note; only a run of them folds.
-			if (family && !(taskRun && grouped.length < 2)) {
-				reasoning = joinReasoning(reasoning, absorbed);
-				flushReasoning("action");
-				let revisions = 0;
-				for (const call of grouped) revisions += call.settledRevision ?? 0;
-				let fold = seg.settledFold;
-				if (
-					fold === undefined ||
-					fold.key !== settledKey ||
-					fold.calls !== grouped.length ||
-					fold.revisions !== revisions
-				) {
-					const lines = renderFoldedGroup(
-						family,
-						grouped.map((member) => finishedCall(member, nameRequester)),
-						width,
-						previewBudget(detail.invocationRows, terminalRows),
-					);
-					fold = {
-						key: settledKey,
-						lines: markActionLead(lines, copyMarks),
-						body: hasToolBody(lines),
-						calls: grouped.length,
-						revisions,
-					};
-					seg.settledFold = fold;
-				}
-				blocks.push({ kind: "tool", lines: fold.lines, body: toolBlockGap(fold.body, fold.lines, false, detail) });
-				for (let member = segIndex + 1; headable && member <= end; member += 1) {
-					const covered = entry.segments[member];
-					if (covered !== undefined && !segmentSettled(covered)) headable = false;
-				}
-				segmentsWalked += end - segIndex;
-				segIndex = end;
-			} else {
-				flushReasoning("action");
-				let rows = seg.finished && seg.settledRows?.key === settledKey ? seg.settledRows : undefined;
-				if (rows === undefined) {
-					const lines = renderToolSegmentLines(
-						seg,
-						width,
-						nowMs,
-						unboundedToolBodies,
-						detail,
-						terminalRows,
-						seg.finished ? null : stopRequestedAt,
-						nameRequester,
-					);
-					rows = { key: settledKey, lines: markActionLead(lines, copyMarks), body: hasToolBody(lines) };
-					if (seg.finished) seg.settledRows = rows;
-				}
-				// A live dispatch lists every task from its first frame: the ones no worker has started read as queued.
-				const waiting = seg.finished ? [] : (queued?.call(seg, width, detail) ?? []);
-				blocks.push({
-					kind: "tool",
-					lines: waiting.length === 0 ? rows.lines : [...rows.lines, ...waiting],
-					body: toolBlockGap(rows.body, rows.lines, failedCall(seg), detail),
-				});
-			}
+			segmentsWalked += end - segIndex;
+			segIndex = end;
 			continue;
 		}
 		// Every prose block carries the agent glyph on its first row, so narration
@@ -949,6 +886,125 @@ export function renderEntryLines(
 		}
 	}
 	return joinTurnBlocks(blocks, joined);
+}
+
+/** What `pushToolBlock` reads of the turn `renderEntryLines` is rendering, and where it puts the block. */
+interface ToolBlockScope {
+	segments: readonly AssistantSegment[];
+	blocks: TurnBlock[];
+	width: number;
+	nowMs: number;
+	unboundedToolBodies: boolean;
+	copyMarks: boolean;
+	detail: TranscriptDetailPolicy;
+	terminalRows: number;
+	stopRequestedAt: number | null;
+	nameRequester: boolean;
+	settledKey: string;
+	queued: QueuedRows | undefined;
+	/** Flushes the reasoning held ahead of an action, after joining the reasoning a fold absorbed. */
+	flushBeforeAction: (absorbed: string) => void;
+}
+
+/** Whether a settled call of `family` folds at this tier. */
+function foldsAt(family: ToolFoldFamily, detail: TranscriptDetailPolicy): boolean {
+	// A run of task-board calls of one action also folds in Standard, where it is housekeeping between answers;
+	// Detailed keeps each call and its note.
+	if (isTaskFold(family)) return !detail.provenance;
+	// Clean reads and searches stack wherever the tier gives them a burst budget.
+	if (family === "explore") return detail.exploreBurstRows !== null;
+	return !detail.evidence;
+}
+
+/**
+ * The block of the tool call at `segIndex`, pushed onto `scope.blocks`, and the index of the last segment it covers.
+ * A run of one fold family (explorations, knowledge lookups, task-board calls) folds into one block where the tier
+ * folds it; every other act keeps its own. A thinking model reasons before nearly every call, so the fold spans that
+ * reasoning, and the reasoning inside the fold joins the marker ahead of it rather than splitting the run into
+ * one-call folds.
+ */
+function pushToolBlock(scope: ToolBlockScope, seg: ToolSegment, segIndex: number): number {
+	const { segments, blocks, width, unboundedToolBodies, copyMarks, detail, terminalRows, nameRequester, settledKey } =
+		scope;
+	const settled = unboundedToolBodies ? null : foldFamily(seg);
+	const taskRun = settled !== null && isTaskFold(settled);
+	const family = settled !== null && foldsAt(settled, detail) ? settled : null;
+	const grouped: ToolSegment[] = [seg];
+	let end = segIndex;
+	let absorbed = "";
+	if (family) {
+		let between = "";
+		for (let next = segIndex + 1; next < segments.length; next += 1) {
+			const candidate = segments[next];
+			if (candidate?.kind === "thinking") {
+				// Preserve provider reasoning notices inside explore bursts without altering task/knowledge folds.
+				if (family === "explore" && (candidate.notRetained || candidate.hiddenByProvider || candidate.summarizedByProvider))
+					break;
+				between = joinReasoning(between, candidate.text);
+				continue;
+			}
+			if (candidate?.kind === "text" && candidate.text.length === 0) continue;
+			if (candidate?.kind !== "tool" || foldFamily(candidate) !== family) break;
+			grouped.push(candidate);
+			end = next;
+			absorbed = joinReasoning(absorbed, between);
+			between = "";
+		}
+	}
+	// One task call or one read is its own row; only a run of them folds.
+	if (family && !((taskRun || family === "explore") && grouped.length < 2)) {
+		scope.flushBeforeAction(absorbed);
+		// Compact's one summary row takes no preview budget, so a budget of 0 stays 0.
+		const burst = detail.exploreBurstRows;
+		const burstRows =
+			family !== "explore" || burst === null ? null : burst === 0 ? 0 : previewBudget(burst, terminalRows);
+		let revisions = 0;
+		for (const call of grouped) revisions += call.settledRevision ?? 0;
+		let fold = seg.settledFold;
+		if (fold === undefined || fold.key !== settledKey || fold.calls !== grouped.length || fold.revisions !== revisions) {
+			const lines = renderFoldedGroup(
+				family,
+				grouped.map((member) => finishedCall(member, nameRequester)),
+				width,
+				previewBudget(detail.invocationRows, terminalRows),
+				burstRows,
+			);
+			fold = {
+				key: settledKey,
+				lines: markActionLead(lines, copyMarks),
+				body: hasToolBody(lines),
+				calls: grouped.length,
+				revisions,
+			};
+			seg.settledFold = fold;
+		}
+		blocks.push({ kind: "tool", lines: fold.lines, body: toolBlockGap(fold.body, fold.lines, false, detail) });
+		return end;
+	}
+	scope.flushBeforeAction("");
+	let rows = seg.finished && seg.settledRows?.key === settledKey ? seg.settledRows : undefined;
+	if (rows === undefined) {
+		const lines = renderToolSegmentLines(
+			seg,
+			width,
+			scope.nowMs,
+			unboundedToolBodies,
+			detail,
+			terminalRows,
+			seg.finished ? null : scope.stopRequestedAt,
+			nameRequester,
+		);
+		rows = { key: settledKey, lines: markActionLead(lines, copyMarks), body: hasToolBody(lines) };
+		if (seg.finished) seg.settledRows = rows;
+	}
+	// A live dispatch lists every task from its first frame: the ones no worker has started read as queued.
+	const waiting = seg.finished ? [] : (scope.queued?.call(seg, width, detail) ?? []);
+	blocks.push({
+		kind: "tool",
+		lines: waiting.length === 0 ? rows.lines : [...rows.lines, ...waiting],
+		body: toolBlockGap(rows.body, rows.lines, failedCall(seg), detail),
+	});
+	return segIndex;
 }
 
 /**

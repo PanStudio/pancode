@@ -44,6 +44,13 @@ export interface TierPolicy {
 	toolDurations: ToolDurationBudget;
 	/** Whether a tool card adds a row for the arguments its header does not consume. */
 	toolArgRow: boolean;
+	/**
+	 * Child rows of a stacked run of clean reads and searches: 0 folds the run to one summary row, a positive budget
+	 * lists the calls under one header, and null never stacks them, so each call keeps its own row.
+	 */
+	exploreBurstRows: number | null;
+	/** Blank rows between two tool rows that carry no body. */
+	toolInterGap: number;
 	/** Answer preview rows of a worker card. */
 	workerRows: number;
 	workerActivity: boolean;
@@ -105,6 +112,8 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		receipt: "outcome",
 		toolDurations: "never",
 		toolArgRow: false,
+		exploreBurstRows: 0,
+		toolInterGap: 0,
 		workerRows: 0,
 		workerActivity: false,
 		runSubRows: 0,
@@ -146,6 +155,8 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		receipt: "summary",
 		toolDurations: "long",
 		toolArgRow: false,
+		exploreBurstRows: 6,
+		toolInterGap: 0,
 		workerRows: 3,
 		workerActivity: false,
 		runSubRows: 0,
@@ -187,6 +198,8 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		receipt: "full",
 		toolDurations: "always",
 		toolArgRow: true,
+		exploreBurstRows: null,
+		toolInterGap: 0,
 		workerRows: 8,
 		workerActivity: true,
 		runSubRows: 1,

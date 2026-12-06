@@ -185,7 +185,8 @@ export function foldFamily(seg: AssistantSegment | undefined): ToolFoldFamily | 
 
 /**
  * Whether a tool block opens a blank row on both sides. Compact stacks every tool row. Elsewhere a body (arguments,
- * output, a diff) opens a gap, except a failure's own reason rows, which belong to its row as its wrap does.
+ * output, a diff) opens a gap, except a failure's own reason rows, which belong to its row as its wrap does. A row with
+ * no body opens one only when the tier spaces such rows (`toolInterGap`).
  */
 export function toolBlockGap(
 	body: boolean,
@@ -193,7 +194,8 @@ export function toolBlockGap(
 	failed: boolean,
 	detail: TranscriptDetailPolicy,
 ): boolean {
-	if (!body || !detail.evidence) return false;
+	if (!body) return detail.toolInterGap > 0;
+	if (!detail.evidence) return false;
 	if (!failed) return true;
 	const rail = cardRail();
 	return lines.some((line) => line.startsWith(rail));
