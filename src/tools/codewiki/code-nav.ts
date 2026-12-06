@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFile } from "node:fs/promises";
-import { join, normalize } from "node:path";
+import { join, normalize, resolve } from "node:path";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { loadPancodeNavIndex } from "../../domains/context/codewiki/coordinator.js";
@@ -580,14 +580,13 @@ function definitionSummary(symbol: CodewikiSymbol): Record<string, unknown> {
 }
 
 function observedNavLines(payload: Record<string, unknown>, cwd: string): Record<string, number[]> | undefined {
-	const byFile = new Map<string, Set<number>>();
+	const byRawPath = new Map<string, Set<number>>();
 	const record = (rawPath: unknown, line: unknown): void => {
 		if (typeof rawPath !== "string" || rawPath.length === 0) return;
 		if (typeof line !== "number" || !Number.isInteger(line) || line <= 0) return;
-		const abs = resolveReadPath(rawPath, cwd);
-		const lines = byFile.get(abs) ?? new Set<number>();
+		const lines = byRawPath.get(rawPath) ?? new Set<number>();
 		lines.add(line);
-		byFile.set(abs, lines);
+		byRawPath.set(rawPath, lines);
 	};
 	const ownerFile = payload.file;
 	const ownerPath =
@@ -605,10 +604,15 @@ function observedNavLines(payload: Record<string, unknown>, cwd: string): Record
 	collect(payload.symbols, ownerPath);
 	collect(payload.definitions, ownerPath);
 	collect(payload.candidates, undefined);
-	if (byFile.size === 0) return undefined;
+	if (byRawPath.size === 0) return undefined;
 	const observed: Record<string, number[]> = {};
-	for (const [file, lines] of byFile) {
-		observed[file] = [...lines].sort((a, b) => a - b);
+	for (const [rawPath, lines] of byRawPath) {
+		const file = resolveReadPath(resolve(cwd, rawPath), cwd);
+		const existing = observed[file];
+		observed[file] =
+			existing === undefined
+				? [...lines].sort((a, b) => a - b)
+				: [...new Set([...existing, ...lines])].sort((a, b) => a - b);
 	}
 	return observed;
 }

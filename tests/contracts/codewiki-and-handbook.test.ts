@@ -353,6 +353,12 @@ describe("code nav", () => {
 			const limitedOutline = await call({ mode: "outline", query: "src/grid.ts", limit: 1 });
 			deepStrictEqual(observed(limitedOutline), { [gridPath]: [2] });
 
+			// Literal indexed paths beginning with "@" must keep their prefix rather than being rewritten as user input.
+			mkdirSync(join(workspace, "@scope"), { recursive: true });
+			writeFileSync(join(workspace, "@scope/x.ts"), "export function scopedFn(): number {\n\treturn 1;\n}\n");
+			const scopedResult = await call({ mode: "symbol", query: "scopedFn" });
+			deepStrictEqual(observed(scopedResult), { [resolveReadPath(join(workspace, "@scope/x.ts"), workspace)]: [1] });
+
 			// Oversize JSON stub replaces payload whole (shownCount 0) and must not carry observedLines.
 			writeFileSync(join(workspace, "src/dup-a.ts"), "export function dupTarget(): number {\n\treturn 1;\n}\n");
 			writeFileSync(join(workspace, "src/dup-b.ts"), "export function dupTarget(): number {\n\treturn 2;\n}\n");
