@@ -1007,8 +1007,11 @@ export function planSandboxedSpawn(
 				if (backend === "bwrap") {
 					const masks = [...base.masks];
 					const mountPoints = [...base.mountPoints];
+					const writableDirs = policy.writableRoots.map(physicalSandboxPath).filter((root) => isDirectorySync(root));
 					for (const ro of policy.readOnlyPaths.map(physicalSandboxPath)) {
-						if (path.basename(ro) !== ".pancode" || existsSync(ro) || mountPoints.includes(ro)) continue;
+						const name = path.basename(ro);
+						if ((name !== ".pancode" && name !== "dist") || existsSync(ro) || mountPoints.includes(ro)) continue;
+						if (name === "dist" && !writableDirs.some((root) => isStrictDescendant(ro, root))) continue;
 						masks.push({ path: ro, kind: "directory", readOnly: true, createIfAbsent: true });
 						mountPoints.push(ro);
 					}

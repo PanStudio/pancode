@@ -54,6 +54,38 @@ export function protectedInside(root: string): string[] {
 }
 
 /**
+ * Whether a task's declared write boundaries explicitly name `distDir` (or a
+ * path inside it). An enclosing ancestor such as the workspace root does not
+ * qualify; a dispatched worker writes `dist/` only when its declared write
+ * roots name `dist/` explicitly.
+ */
+export function writeBoundariesNameDist(
+	distDir: string,
+	writeBoundaries: ReadonlyArray<string>,
+	cwd?: string,
+): boolean {
+	const target = distDir.length > 1 ? distDir.replace(/\/+$/u, "") : distDir;
+	const baseDir = path.dirname(target);
+	return writeBoundaries.some((boundary) => {
+		const raw = cwd !== undefined ? path.resolve(cwd, boundary) : boundary;
+		const trimmed = raw.length > 1 ? raw.replace(/\/+$/u, "") : raw;
+		if (isSameOrDescendant(trimmed, target)) return true;
+		if (cwd !== undefined && cwd !== baseDir) {
+			const rel = path.relative(cwd, trimmed);
+			if (rel === "dist" || rel.startsWith(`dist${path.sep}`)) return true;
+		}
+		return false;
+	});
+}
+
+function protectedDistInside(root: string, writeBoundaries: ReadonlyArray<string>, cwd: string): string[] {
+	const base = root.length > 1 ? root.replace(/\/+$/u, "") : root;
+	if (path.basename(base) === "dist") return [];
+	const distDir = path.join(base, "dist");
+	return writeBoundariesNameDist(distDir, writeBoundaries, cwd) ? [] : [distDir];
+}
+
+/**
  * Dispatch-side policy for one native worker run, or undefined when the
  * operator turned the sandbox off. Writable roots are the run's write
  * boundaries, else its task worktree, else its cwd; a read-only run gets none.
@@ -107,7 +139,13 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 		// Exact-file boundaries contain no .git to protect, and binding
 		// `<file>/.git` fails bwrap with ENOTDIR, which -try does not skip, so
 		// every sandboxed command in a run with file write roots failed.
-		readOnlyPaths: [...new Set([...protectedRoots.flatMap(protectedInside), ...(input.dependencyRoots ?? [])])],
+		readOnlyPaths: [
+			...new Set([
+				...protectedRoots.flatMap(protectedInside),
+				...protectedRoots.flatMap((root) => protectedDistInside(root, input.writeBoundaries, input.cwd)),
+				...(input.dependencyRoots ?? []),
+			]),
+		],
 		gitWritablePaths: [],
 		readableRoots: [...new Set(readableRoots)],
 		network: input.network,
@@ -284,7 +322,9 @@ export function workerSandboxLine(spec: WorkerSandboxSpec | undefined, availabil
 		spec.homeReads !== undefined
 			? " The home directory is hidden from your commands except your own roots and the paths the operator listed."
 			: "";
-	return `Shell sandbox: ${backend}.${partial} Commands you run can write ${writes}; .git and .pancode stay read-only; ${workerNetworkPhrase(spec, availability)}; credential variables are unset and secret files such as .env and private keys cannot be read, so name a command that needs one in your result instead of working around it.${home}${seed}`;
+	const distReadOnly = spec.readOnlyPaths.some((entry) => path.basename(entry.replace(/\/+$/u, "")) === "dist");
+	const protectedNames = distReadOnly ? ".git, .pancode and dist" : ".git and .pancode";
+	return `Shell sandbox: ${backend}.${partial} Commands you run can write ${writes}; ${protectedNames} stay read-only; ${workerNetworkPhrase(spec, availability)}; credential variables are unset and secret files such as .env and private keys cannot be read, so name a command that needs one in your result instead of working around it.${home}${seed}`;
 }
 
 function workerNetworkPhrase(spec: WorkerSandboxSpec, availability: SandboxAvailability): string {
