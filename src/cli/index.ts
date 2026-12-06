@@ -385,7 +385,7 @@ async function main(argv: string[]): Promise<number> {
 		return 2;
 	}
 	if (route?.preset !== undefined) {
-		const { unknownPresetError } = await import("./run.js");
+		const { unknownPresetError } = await import("./route-validators.js");
 		const presetError = unknownPresetError(route.preset);
 		if (presetError !== null) {
 			printError(presetError);
@@ -393,7 +393,7 @@ async function main(argv: string[]): Promise<number> {
 		}
 	}
 	if (route?.connection !== undefined) {
-		const { explicitConnectionMissing } = await import("./run.js");
+		const { explicitConnectionMissing } = await import("./route-validators.js");
 		if (explicitConnectionMissing(route.connection)) {
 			printError(
 				`connection '${route.connection}' not found in settings.connections`,
