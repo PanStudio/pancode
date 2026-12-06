@@ -229,7 +229,7 @@ export const BranchPanel = memo(function BranchPanel({
 											disabled={busy || row.tip}
 											{...(row.tip ? { "data-tip": "" } : {})}
 											onClick={() => change.mutate({ action: "continue", row })}
-											aria-label={`Continue from this ${row.word.toLowerCase()}: ${excerpt(row.text)}`}
+											aria-label={`Continue here from this ${row.word.toLowerCase()}: ${excerpt(row.text)}`}
 										>
 											Continue here
 										</button>

@@ -600,7 +600,7 @@ export function HubCatalog({
 												type="button"
 												key={scope}
 												className={pkg.copies.length ? undefined : scope === "user" ? "primary" : undefined}
-												aria-label={`Install ${pkg.ref} ${scope === "user" ? "for me" : "in this project"}`}
+												aria-label={`${scope === "user" ? "Install for me" : "Install in this project"}: ${pkg.ref}`}
 												onClick={() => review({ operation: "install", ref: pkg.ref, scope })}
 											>
 												{scope === "user" ? "Install for me" : "Install in this project"}

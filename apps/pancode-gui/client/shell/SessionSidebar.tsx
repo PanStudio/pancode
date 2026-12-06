@@ -147,11 +147,11 @@ export function SessionSidebar({
 					className="wb-brand"
 					to="/"
 					onClick={onNavigate}
-					aria-label={version ? `PanCode ${version} home` : "PanCode home"}
+					aria-label={version ? `PanCode v${version} home` : "PanCode home"}
 				>
 					<PancodeLogo size={20} />
 					<span className="wb-brand__identity">
-						<PancodeWordmark />
+						<PancodeWordmark />{" "}
 						{version ? (
 							<span className="wb-brand__version" title={`Running PanCode ${version}`}>
 								v{version}
@@ -281,25 +281,21 @@ export function SessionSidebar({
 				</div>
 			)}
 			<div className="wb-side__foot">
-				<Link
-					className="wb-runtime"
-					to="/system"
-					onClick={onNavigate}
-					aria-label={`System health: ${status.label}. Open system details`}
-					title={runtimeDetail}
-				>
+				<Link className="wb-runtime" to="/system" onClick={onNavigate} title={runtimeDetail}>
 					<Icon name="system" />
 					<span className="wb-runtime__identity">
 						<strong>
 							System <span className="wb-runtime__platform">{platformName}</span>
 						</strong>
-						<span className="wb-status" role="status" data-tone={status.tone}>
+						{/* aria-live, not role="status": role="status" blocks name-from-content descent on the enclosing Link. */}
+						<span className="wb-status" aria-live="polite" aria-atomic="true" data-tone={status.tone}>
 							<span className="wb-status__glyph" aria-hidden="true">
 								{TONE_GLYPHS[status.tone]}
 							</span>
 							<span className="wb-status__label">{status.label}</span>
 						</span>
 					</span>
+					<span className="sr-only">— open system health details</span>
 				</Link>
 				<button type="button" className="wb-icon" aria-label="Open help" title="Help and shortcuts" onClick={onHelp}>
 					<Icon name="docs" />

@@ -593,7 +593,7 @@ export async function sessionActionSteps(run: SmokeRun) {
 			await page.screenshot({ path: join(output, `branches-${width}.png`) });
 		}
 		await branches
-			.getByRole("button", { name: "Continue from this reply: The second sample reads 4.2", exact: true })
+			.getByRole("button", { name: "Continue here from this reply: The second sample reads 4.2", exact: true })
 			.click();
 		await page.locator(".chat-request", { hasText: "Measure the second sample" }).waitFor();
 		assert.equal(

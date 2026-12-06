@@ -332,8 +332,9 @@ function ApprovalButtons({
 	const describedBy = useId();
 	return (
 		<>
-			{/* The button is named by its label alone; what the choice does is its description. A title
-			    attribute was read out as the name by some tools, so the text is a hidden element instead. */}
+			{/* The button is named by its label alone (the chord beside it is hidden from the name); what the choice
+			    does is its description. A title attribute was read out as the name by some tools, so the text is a
+			    hidden element instead. */}
 			{approvalActions(permission).map((action) => {
 				// The turn-ending refusal's chord is declared here; the model keeps its two wire-era answers' ids.
 				const chord = action.keybinding ?? (action.decision === "reject-and-stop" ? "rejectAndStop" : null);
@@ -343,7 +344,6 @@ function ApprovalButtons({
 						type="button"
 						className={action.variant === "primary" ? "primary" : ""}
 						data-decision={action.decision}
-						aria-label={action.label}
 						aria-describedby={`${describedBy}-${action.decision}`}
 						disabled={answering || answerSent}
 						onClick={() => answer.mutate({ id: permission.id, decision: action.decision })}
