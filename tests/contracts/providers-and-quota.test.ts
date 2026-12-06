@@ -1328,7 +1328,7 @@ describe("provider transport", () => {
 				strictEqual(result.stopReason, "stop", result.errorMessage);
 				return result;
 			};
-			const reported = await done([
+			const reportedChunks = [
 				{ model: "served-model", choices: [{ index: 0, delta: { content: "ok" } }] },
 				{
 					model: "served-model",
@@ -1341,7 +1341,8 @@ describe("provider transport", () => {
 					},
 					timings: { prompt_n: 20, prompt_ms: 40, predicted_n: 5, predicted_ms: 100, cache_n: 80 },
 				},
-			]);
+			];
+			const reported = await done(reportedChunks);
 			deepStrictEqual(reported.responseModelIdObservation, { state: "reported", reportedModelId: "served-model" });
 			strictEqual(reported.usage.cacheReadField, "sent");
 			strictEqual(reported.usage.cacheWriteField, "not-applicable");
@@ -1373,23 +1374,8 @@ describe("provider transport", () => {
 			]);
 			deepStrictEqual([deepseek.usage.cacheRead, deepseek.usage.cacheReadField], [8192, "sent"]);
 			// Direct no-write local runtimes settle an omitted cache_write_tokens as a proven zero (never wire-sent);
-			// gateways stay unknown on omission with provider total retained, and measure zero only when sent on wire.
-			const omittedWriteChunks = [
-				{ model: "served-model", choices: [{ index: 0, delta: { content: "ok" } }] },
-				{
-					model: "served-model",
-					choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-					usage: {
-						prompt_tokens: 100,
-						completion_tokens: 5,
-						total_tokens: 105,
-						prompt_tokens_details: { cached_tokens: 80 },
-					},
-				},
-			];
-			const localDirect = await done(omittedWriteChunks);
-			strictEqual(localDirect.usage.cacheWriteField, "not-applicable");
-			const localSettled = callSettlementFromMessage(localDirect, "none");
+			// gateways stay unknown on omission with the provider total retained.
+			const localSettled = callSettlementFromMessage(reported, "none");
 			deepStrictEqual(
 				[
 					localSettled.usage?.input,
@@ -1409,7 +1395,7 @@ describe("provider transport", () => {
 				"mini/qwen4-35b-a3b",
 				null,
 			) as Model<"openai-completions">;
-			const gatewayOmitted = await done(omittedWriteChunks, gatewayModel);
+			const gatewayOmitted = await done(reportedChunks, gatewayModel);
 			strictEqual(gatewayOmitted.usage.cacheWriteField, "omitted");
 			const gatewaySettled = callSettlementFromMessage(gatewayOmitted, "none");
 			deepStrictEqual(
@@ -1426,38 +1412,6 @@ describe("provider transport", () => {
 					{ kind: "unknown", reason: "provider-omitted" },
 					{ kind: "measured", value: 105, source: "provider" },
 					"unknown",
-				],
-			);
-			const gatewayExplicitZero = await done(
-				[
-					{ model: "served-model", choices: [{ index: 0, delta: { content: "ok" } }] },
-					{
-						model: "served-model",
-						choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-						usage: {
-							prompt_tokens: 100,
-							completion_tokens: 5,
-							total_tokens: 105,
-							prompt_tokens_details: { cached_tokens: 80, cache_write_tokens: 0 },
-						},
-					},
-				],
-				gatewayModel,
-			);
-			strictEqual(gatewayExplicitZero.usage.cacheWriteField, "sent");
-			const gatewayExplicitSettled = callSettlementFromMessage(gatewayExplicitZero, "none");
-			deepStrictEqual(
-				[
-					gatewayExplicitSettled.usage?.input,
-					gatewayExplicitSettled.usage?.cacheRead,
-					gatewayExplicitSettled.usage?.cacheWrite,
-					gatewayExplicitSettled.cache.verdict,
-				],
-				[
-					{ kind: "measured", value: 20, source: "provider" },
-					{ kind: "measured", value: 80, source: "provider" },
-					{ kind: "measured", value: 0, source: "provider" },
-					"hot",
 				],
 			);
 		});

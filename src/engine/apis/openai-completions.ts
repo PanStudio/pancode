@@ -227,19 +227,27 @@ function observeProviderChunk(payload: unknown, capture: ResponseModelIdCapture)
 		capture.finishReasonObserved = true;
 	}
 	if (capture.diffusionFrames !== null) observeDiffusionFrameChunk(payload, capture.diffusionFrames);
-	const usage = isRecord(payload.usage) ? payload.usage : {};
-	const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {};
-	if (nonnegativeFiniteNumber(usage.prompt_tokens) !== null) capture.promptTokensObserved = true;
-	// The aliases mirror Pi's parseChunkUsage (pi-ai 1.5.2) and move with a Pi
-	// upgrade: a count Pi reads is "sent", and a field it ignores is not.
-	if (
-		nonnegativeFiniteNumber(details.cached_tokens) !== null ||
-		nonnegativeFiniteNumber(usage.prompt_cache_hit_tokens) !== null ||
-		nonnegativeFiniteNumber(usage.cached_tokens) !== null
-	) {
-		capture.cacheReadField = "sent";
+	// Match Pi's replacement precedence (chunk.usage over choice.usage): replace
+	// all three presence flags atomically whenever a chunk carries usage, and
+	// leave them untouched on chunks without usage.
+	const usage = isRecord(payload.usage)
+		? payload.usage
+		: isRecord(choice) && isRecord(choice.usage)
+			? choice.usage
+			: null;
+	if (usage !== null) {
+		const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {};
+		capture.promptTokensObserved = nonnegativeFiniteNumber(usage.prompt_tokens) !== null;
+		// The aliases mirror Pi's parseChunkUsage (pi-ai 1.5.2) and move with a Pi
+		// upgrade: a count Pi reads is "sent", and a field it ignores is not.
+		capture.cacheReadField =
+			nonnegativeFiniteNumber(details.cached_tokens) !== null ||
+			nonnegativeFiniteNumber(usage.prompt_cache_hit_tokens) !== null ||
+			nonnegativeFiniteNumber(usage.cached_tokens) !== null
+				? "sent"
+				: "omitted";
+		capture.cacheWriteField = nonnegativeFiniteNumber(details.cache_write_tokens) !== null ? "sent" : "omitted";
 	}
-	if (nonnegativeFiniteNumber(details.cache_write_tokens) !== null) capture.cacheWriteField = "sent";
 	if (!capture.modelIdDone) {
 		const model = payload.model;
 		if (typeof model === "string" && model.trim().length > 0) {
@@ -447,7 +455,7 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 					: { state: "not-observed" };
 				if (event.type === "done") {
 					event.message.usage.cacheReadField = capture.cacheReadField;
-					event.message.usage.cacheWriteField = settledCacheWriteField(model, capture);
+					event.message.usage.cacheWriteField = capture.cacheWriteField;
 					event.message.responseModelIdObservation = observation;
 					if (capture.gatewayRouting !== null) event.message.gatewayRouting = capture.gatewayRouting;
 					if (capture.backendTimings !== null) event.message.backendTimings = capture.backendTimings;
@@ -466,6 +474,9 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 						annotated.push({ type: "error", reason: "error", error: event.message });
 						continue;
 					}
+					if (event.message.stopReason !== "error" && event.message.stopReason !== "aborted") {
+						event.message.usage.cacheWriteField = settledCacheWriteField(model, capture);
+					}
 				} else if (event.type === "error") {
 					if (capture.nonStreamBody !== null && event.error.stopReason === "error") {
 						event.error.errorMessage = nonStreamBodyMessage(capture.nonStreamBody);
@@ -480,7 +491,7 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 						event.error.errorMessage = providerContentFilterMessage(event.error.errorMessage ?? "");
 					}
 					event.error.usage.cacheReadField = capture.cacheReadField;
-					event.error.usage.cacheWriteField = settledCacheWriteField(model, capture);
+					event.error.usage.cacheWriteField = capture.cacheWriteField;
 					event.error.responseModelIdObservation = observation;
 					if (capture.gatewayRouting !== null) event.error.gatewayRouting = capture.gatewayRouting;
 					if (capture.backendTimings !== null) event.error.backendTimings = capture.backendTimings;
