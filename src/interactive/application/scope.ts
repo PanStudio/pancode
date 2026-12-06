@@ -51,7 +51,7 @@ export interface ApplicationScope {
 	readonly readStructuredEntries: SessionTranscript["readStructuredEntries"];
 	readonly recordChatEventIngress: (event: ChatLoopEvent) => void;
 	readonly exitSummary: ReturnType<typeof createExitSummaryCollector>;
-	readonly sessionFile: ReturnType<typeof createSessionFileRecorder> | null;
+	readonly sessionFile: ReturnType<typeof createSessionFileRecorder>;
 	readonly disposeSessionFileListeners: () => void;
 	readonly refreshLiveWorkspaceGit: WorkspaceFacts["refreshLiveWorkspaceGit"];
 	readonly renderTrace: ReturnType<typeof getActiveRenderTrace>;

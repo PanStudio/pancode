@@ -5,9 +5,19 @@ import { readBuildProvenance, runningBuildId } from "../core/build-info.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import type { Quantity } from "../core/telemetry/dto-quantities.js";
-import type { PermissionRequestedPayload } from "../core/telemetry/live-events.js";
+import type { PermissionRequestedPayload, PermissionResolvedPayload } from "../core/telemetry/live-events.js";
+import { isRecord } from "../core/type-guards.js";
+import { describeCallTarget, sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import type {
+	LiveSessionActivity,
+	LiveSessionLaneState,
+	LiveSessionLastTurn,
+	LiveWaitingOn,
+} from "../lib/heartbeat/heartbeat.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
+import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
+import type { AskUserQuestion } from "../tools/ask-user.js";
 import type { ExitSummarySnapshot } from "./exit-summary-collector.js";
 
 /** How the session ended: `/quit`, ctrl+c or a terminating signal, or anything else that ended the process. */
@@ -38,15 +48,7 @@ interface SessionFileRecord {
 }
 
 /** Where the session's lane stands: in a turn, between turns, parked on the operator, or over. */
-type SessionLaneState = "working" | "idle" | "awaiting-approval" | "awaiting-answer" | "ended";
-
-/** How the last finished turn ended. */
-interface SessionFileLastTurn {
-	endedAt: string;
-	stopReason: string | null;
-	toolCalls: number;
-	failedToolCalls: number;
-}
+type SessionLaneState = LiveSessionLaneState | "ended";
 
 /** The live `--session-file` record, rewritten at every turn boundary and wait transition until the exit record replaces it. */
 interface SessionFileLiveRecord {
@@ -57,9 +59,9 @@ interface SessionFileLiveRecord {
 	/** ISO time of the last state transition. */
 	since: string;
 	turns: number;
-	lastTurn: SessionFileLastTurn | null;
-	/** Awaiting states only: the tool and the first 200 characters of its command or question, redacted. */
-	waitingOn?: { tool: string; text: string };
+	lastTurn: LiveSessionLastTurn | null;
+	/** Awaiting states only: sanitized, bounded facts for the pending approval or ask_user card. */
+	waitingOn?: LiveWaitingOn;
 	/**
 	 * Input the operator submitted that has not reached the model yet: queued
 	 * messages, and of those the prompt templates waiting to start their own
@@ -121,7 +123,25 @@ function writeSessionFile(path: string, record: SessionFileRecord | SessionFileL
 }
 
 const WAITING_TEXT_LIMIT = 200;
+const WAITING_OPTION_LIMIT = 120;
+const WAITING_MAX_OPTIONS = 12;
 const ASK_USER_TOOL = "ask_user";
+const GATEWAY_TOOL = "gateway";
+const DEFAULT_APPROVAL_KEY = "__default__";
+const DEFAULT_APPROVAL_OPTIONS: ReadonlyArray<string> = ["approve", "deny"];
+const SESSION_APPROVAL_OPTIONS: ReadonlyArray<string> = ["approve", "approve-session", "deny"];
+
+function boundedSanitized(text: string | undefined, limit = WAITING_TEXT_LIMIT): string | undefined {
+	if (typeof text !== "string") return undefined;
+	const cleaned = sanitizeCallTargetText(redactSecretString(text)).slice(0, limit).trim();
+	return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	return trimmed.length > 0 ? trimmed : undefined;
+}
 
 /** The question, command or first string argument a parked call shows the operator, redacted and cut to 200 characters. */
 function waitingText(args: unknown): string {
@@ -143,6 +163,148 @@ function waitingText(args: unknown): string {
 	return redactSecretString(text).slice(0, WAITING_TEXT_LIMIT);
 }
 
+function extractAskUserOptions(rawOptions: unknown): string[] | undefined {
+	if (!Array.isArray(rawOptions)) return undefined;
+	const labels: string[] = [];
+	for (const entry of rawOptions.slice(0, WAITING_MAX_OPTIONS)) {
+		const label =
+			typeof entry === "string"
+				? boundedSanitized(entry, WAITING_OPTION_LIMIT)
+				: isRecord(entry)
+					? boundedSanitized(typeof entry.label === "string" ? entry.label : undefined, WAITING_OPTION_LIMIT)
+					: undefined;
+		if (label !== undefined) labels.push(label);
+	}
+	return labels.length > 0 ? labels : undefined;
+}
+
+function unwrapGatewayAskUserArgs(toolName: string, args: unknown): unknown | null {
+	if (toolName === ASK_USER_TOOL) return args;
+	if (toolName !== GATEWAY_TOOL || !isRecord(args)) return null;
+	if (args.op === "call" && args.capability === ASK_USER_TOOL) return args.args;
+	return null;
+}
+
+function waitingOnFromAskUserArgs(args: unknown, origin: "main" | "harness" = "main"): LiveWaitingOn | null {
+	if (isRecord(args) && args.action === "complete") return null;
+	let target: string | undefined;
+	let options: string[] | undefined;
+	if (isRecord(args) && Array.isArray(args.questions) && args.questions.length > 0) {
+		const first = args.questions[0];
+		if (isRecord(first)) {
+			target = boundedSanitized(typeof first.header === "string" ? first.header : undefined);
+			options = extractAskUserOptions(first.options);
+		}
+	}
+	return {
+		tool: ASK_USER_TOOL,
+		text: waitingText(args),
+		kind: "ask_user",
+		origin,
+		...(target !== undefined ? { target } : {}),
+		...(options !== undefined ? { options } : {}),
+	};
+}
+
+function waitingOnFromAskUserQuestions(
+	questions: ReadonlyArray<AskUserQuestion>,
+	origin: "main" | "harness",
+): LiveWaitingOn {
+	const first = questions[0];
+	const text = first ? (boundedSanitized(first.question) ?? "") : "";
+	const target = first ? boundedSanitized(first.header) : undefined;
+	const options = first ? extractAskUserOptions(first.options) : undefined;
+	return {
+		tool: ASK_USER_TOOL,
+		text,
+		kind: "ask_user",
+		origin,
+		...(target !== undefined ? { target } : {}),
+		...(options !== undefined ? { options } : {}),
+	};
+}
+
+function waitingOnFromApproval(payload: PermissionRequestedPayload, args: unknown): LiveWaitingOn {
+	const requestId = nonEmptyString(payload.requestId);
+	const actionClass = nonEmptyString(payload.actionClass);
+	const origin = nonEmptyString(payload.origin);
+	const agentId = nonEmptyString(payload.agentId);
+	const requestedBy = nonEmptyString(payload.requestedBy);
+	const reason =
+		boundedSanitized(payload.rejection?.short) ??
+		boundedSanitized(payload.summary) ??
+		boundedSanitized(payload.reasonCode);
+	const derivedTarget =
+		boundedSanitized(payload.target) ??
+		(isRecord(args) ? boundedSanitized(describeCallTarget(payload.tool, args)) : undefined);
+	const rawText = boundedSanitized(waitingText(args));
+	const text = rawText ?? derivedTarget ?? reason ?? "";
+	return {
+		tool: payload.tool,
+		text,
+		kind: "approval",
+		...(requestId !== undefined ? { requestId } : {}),
+		...(actionClass !== undefined ? { actionClass } : {}),
+		...(origin !== undefined ? { origin } : {}),
+		...(agentId !== undefined ? { agentId } : {}),
+		...(requestedBy !== undefined ? { requestedBy } : {}),
+		...(reason !== undefined ? { reason } : {}),
+		...(derivedTarget !== undefined ? { target: derivedTarget } : {}),
+		options: DEFAULT_APPROVAL_OPTIONS,
+	};
+}
+
+function waitingOnFromApprovalView(view: ApprovalRequestView, previous?: LiveWaitingOn): LiveWaitingOn {
+	const origin = view.origin.kind === "worker" ? `worker:${view.origin.runId}` : "main";
+	const reason = boundedSanitized(view.netReason ?? view.reason) ?? previous?.reason;
+	const target = boundedSanitized(view.target) ?? previous?.target;
+	const text = target ?? boundedSanitized(previous?.text) ?? reason ?? "";
+	return {
+		tool: view.tool,
+		text,
+		kind: "approval",
+		requestId: view.requestId,
+		actionClass: view.actionClass,
+		origin,
+		...(view.origin.kind === "worker" ? { agentId: view.origin.agentId, requestedBy: view.origin.runId } : {}),
+		...(reason !== undefined ? { reason } : {}),
+		...(target !== undefined ? { target } : {}),
+		options: view.escapeScope !== undefined ? SESSION_APPROVAL_OPTIONS : DEFAULT_APPROVAL_OPTIONS,
+	};
+}
+
+function sameWaitingOn(a: LiveWaitingOn | undefined, b: LiveWaitingOn | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	if (
+		a.tool !== b.tool ||
+		a.text !== b.text ||
+		a.kind !== b.kind ||
+		a.requestId !== b.requestId ||
+		a.actionClass !== b.actionClass ||
+		a.origin !== b.origin ||
+		a.agentId !== b.agentId ||
+		a.requestedBy !== b.requestedBy ||
+		a.reason !== b.reason ||
+		a.target !== b.target
+	)
+		return false;
+	const aOpts = a.options ?? [];
+	const bOpts = b.options ?? [];
+	return aOpts.length === bOpts.length && aOpts.every((value, index) => value === bOpts[index]);
+}
+
+function pendingArgsForApproval(pending: ReadonlyMap<string, { tool: string; args: unknown }>, tool: string): unknown {
+	let matched: unknown;
+	for (const call of pending.values()) {
+		if (call.tool === tool) matched = call.args;
+		else if (call.tool === GATEWAY_TOOL && isRecord(call.args) && call.args.capability === tool) {
+			matched = call.args.args;
+		}
+	}
+	return matched;
+}
+
 export interface SessionFileRecorder {
 	/** Write the exit record once; later calls do nothing. False when this call did not write it. */
 	record(outcome: SessionFileOutcome, exitCode: number | null): boolean;
@@ -150,42 +312,54 @@ export interface SessionFileRecorder {
 	observeChat(event: ChatLoopEvent): void;
 	/** Follow a permission card opening for the operator. */
 	observeApprovalRequested(payload: PermissionRequestedPayload): void;
+	/** Enrich a pending approval card with the sanitized ApprovalRequestView shown on screen. */
+	observeApprovalCardShown(view: ApprovalRequestView): void;
 	/** Follow a permission card closing. */
-	observeApprovalResolved(): void;
+	observeApprovalResolved(payload?: PermissionResolvedPayload): void;
+	/** Follow an interactive ask_user round (model or harness) opening on screen. */
+	observeAskUserOpened(roundId: number, questions: ReadonlyArray<AskUserQuestion>, origin: "main" | "harness"): void;
+	/** Follow an interactive ask_user round closing. */
+	observeAskUserClosed(roundId: number): void;
+	/** Reset per-session counters and publish idle activity after `/new`, `/resume`, or `/fork`. */
+	observeSessionChanged(): void;
+	/** Publish current activity to the per-session live record without triggering an early `--session-file` write. */
+	publishLive(): void;
 }
-
-type Waiting = { tool: string; text: string };
 
 /**
  * The exit paths race (clean exit, signal drain, process exit), so the first to arrive writes and the rest are no-ops.
  * Until then each turn boundary and each wait transition rewrites the live record.
  */
 export function createSessionFileRecorder(deps: {
-	path: string;
+	path?: string;
 	snapshot: () => ExitSummarySnapshot | null;
 	cwd: string;
 	now?: () => Date;
 	warn?: (line: string) => void;
+	onLiveChange?: (sessionId: string | null, activity: LiveSessionActivity, sessionName: string | null) => void;
 }): SessionFileRecorder {
 	let done = false;
 	let warned = false;
 	let inTurn = false;
-	let state: SessionFileLiveRecord["state"] = "idle";
+	let state: LiveSessionLaneState = "idle";
 	let since = "";
 	let turns = 0;
-	let lastTurn: SessionFileLastTurn | null = null;
-	let waitingOn: Waiting | undefined;
-	let approvalWaiting: Waiting | undefined;
-	let askWaiting: Waiting | undefined;
+	let lastTurn: LiveSessionLastTurn | null = null;
+	let waitingOn: LiveWaitingOn | undefined;
+	const pendingApprovals = new Map<string, LiveWaitingOn>();
+	let onScreenApprovalId: string | undefined;
+	const askToolCalls = new Map<string, LiveWaitingOn>();
+	const askRounds = new Map<number, LiveWaitingOn>();
 	let stopReason: string | null = null;
 	let toolCalls = 0;
 	let failedToolCalls = 0;
-	let pendingInput: SessionFileLiveRecord["pendingInput"] = { queued: 0, queuedTurns: 0 };
+	let pendingInput: LiveSessionActivity["pendingInput"] = { queued: 0, queuedTurns: 0 };
 	const pending = new Map<string, { tool: string; args: unknown }>();
 	const now = (): Date => deps.now?.() ?? new Date();
 	const warn = (error: unknown): void => {
+		const targetPath = deps.path ?? "live session record";
 		(deps.warn ?? ((line) => process.stderr.write(`${line}\n`)))(
-			`PanCode: could not write the session record to ${deps.path}: ${error instanceof Error ? error.message : String(error)}`,
+			`PanCode: could not write the session record to ${targetPath}: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	};
 	const readSnapshot = (): ExitSummarySnapshot | null => {
@@ -196,8 +370,31 @@ export function createSessionFileRecorder(deps: {
 			return null;
 		}
 	};
+	const currentApprovalWaiting = (): LiveWaitingOn | undefined =>
+		(onScreenApprovalId !== undefined ? pendingApprovals.get(onScreenApprovalId) : undefined) ??
+		pendingApprovals.values().next().value;
+	const currentAskWaiting = (): LiveWaitingOn | undefined => {
+		let latest: LiveWaitingOn | undefined;
+		for (const round of askRounds.values()) latest = round;
+		if (latest !== undefined) return latest;
+		for (const call of askToolCalls.values()) latest = call;
+		return latest;
+	};
+	const buildActivity = (effectiveSince: string): LiveSessionActivity => ({
+		state,
+		since: effectiveSince,
+		turns,
+		lastTurn,
+		...(waitingOn ? { waitingOn } : {}),
+		pendingInput: { queued: pendingInput.queued, queuedTurns: pendingInput.queuedTurns },
+	});
+	const notifyLive = (snapshot: ExitSummarySnapshot | null, effectiveSince: string): void => {
+		deps.onLiveChange?.(snapshot?.sessionId ?? null, buildActivity(effectiveSince), snapshot?.sessionName ?? null);
+	};
 	const writeLive = (): void => {
 		const snapshot = readSnapshot();
+		notifyLive(snapshot, since);
+		if (deps.path === undefined) return;
 		const provenance = readBuildProvenance();
 		const record: SessionFileLiveRecord = {
 			version: 1,
@@ -225,7 +422,9 @@ export function createSessionFileRecorder(deps: {
 	};
 	/** Settle the state the waits and the turn add up to; a change rewrites the record, a turn boundary always does. */
 	const settle = (boundary = false): void => {
-		const next: SessionFileLiveRecord["state"] = approvalWaiting
+		const approvalWaiting = currentApprovalWaiting();
+		const askWaiting = currentAskWaiting();
+		const next: LiveSessionLaneState = approvalWaiting
 			? "awaiting-approval"
 			: askWaiting
 				? "awaiting-answer"
@@ -233,7 +432,7 @@ export function createSessionFileRecorder(deps: {
 					? "working"
 					: "idle";
 		const nextWaiting = approvalWaiting ?? askWaiting;
-		if (!boundary && next === state && since !== "" && nextWaiting === waitingOn) return;
+		if (!boundary && next === state && since !== "" && sameWaitingOn(nextWaiting, waitingOn)) return;
 		if (next !== state || since === "") since = now().toISOString();
 		state = next;
 		waitingOn = nextWaiting;
@@ -243,6 +442,7 @@ export function createSessionFileRecorder(deps: {
 		record(outcome, exitCode) {
 			if (done) return false;
 			done = true;
+			if (deps.path === undefined) return false;
 			try {
 				const snapshot = readSnapshot();
 				writeSessionFile(deps.path, sessionFileRecord({ snapshot, outcome, exitCode, cwd: deps.cwd, endedAt: now() }));
@@ -268,17 +468,20 @@ export function createSessionFileRecorder(deps: {
 			} else if (event.type === "tool_execution_start") {
 				toolCalls += 1;
 				pending.set(event.toolCallId, { tool: event.toolName, args: event.args });
-				if (event.toolName === ASK_USER_TOOL) {
-					askWaiting = { tool: event.toolName, text: waitingText(event.args) };
-					settle();
+				const askArgs = unwrapGatewayAskUserArgs(event.toolName, event.args);
+				if (askArgs !== null) {
+					const waiting = waitingOnFromAskUserArgs(askArgs, "main");
+					if (waiting !== null) {
+						askToolCalls.set(event.toolCallId, waiting);
+						settle();
+					}
 				}
 			} else if (event.type === "tool_execution_end") {
 				// A call the output limit cut off never ran: no call and no failure (bt-39 a).
 				if ((event as { notRun?: unknown }).notRun !== undefined) toolCalls = Math.max(0, toolCalls - 1);
 				else if (event.isError) failedToolCalls += 1;
 				pending.delete(event.toolCallId);
-				if (event.toolName === ASK_USER_TOOL && askWaiting) {
-					askWaiting = undefined;
+				if (askToolCalls.delete(event.toolCallId)) {
 					settle();
 				}
 			} else if (event.type === "queue_update") {
@@ -288,12 +491,19 @@ export function createSessionFileRecorder(deps: {
 				};
 				if (next.queued === pendingInput.queued && next.queuedTurns === pendingInput.queuedTurns) return;
 				pendingInput = next;
-				// Before the first transition there is no live record to amend.
+				// Before the first transition there is no `--session-file` live record to amend; still update live heartbeat.
 				if (since !== "") writeLive();
+				else notifyLive(readSnapshot(), now().toISOString());
 			} else if (event.type === "agent_end" && !event.retryPending) {
 				// An attempt that recovery will retry ends no turn.
 				inTurn = false;
-				askWaiting = undefined;
+				askToolCalls.clear();
+				for (const [key, entry] of pendingApprovals) {
+					if (!entry.origin?.startsWith("worker:")) {
+						pendingApprovals.delete(key);
+						if (onScreenApprovalId === key) onScreenApprovalId = undefined;
+					}
+				}
 				pending.clear();
 				turns += 1;
 				lastTurn = { endedAt: now().toISOString(), stopReason, toolCalls, failedToolCalls };
@@ -303,15 +513,70 @@ export function createSessionFileRecorder(deps: {
 		observeApprovalRequested(payload) {
 			// A worker ask with the safety judge or the main agent is not waiting on the person yet.
 			if (done || payload.escalation === false) return;
-			let args: unknown;
-			for (const call of pending.values()) if (call.tool === payload.tool) args = call.args;
-			approvalWaiting = { tool: payload.tool, text: waitingText(args) };
+			const args = pendingArgsForApproval(pending, payload.tool);
+			const key = nonEmptyString(payload.requestId) ?? DEFAULT_APPROVAL_KEY;
+			pendingApprovals.set(key, waitingOnFromApproval(payload, args));
 			settle();
 		},
-		observeApprovalResolved() {
-			if (done || !approvalWaiting) return;
-			approvalWaiting = undefined;
+		observeApprovalCardShown(view) {
+			if (done) return;
+			const previous = pendingApprovals.get(view.requestId);
+			pendingApprovals.set(view.requestId, waitingOnFromApprovalView(view, previous));
+			onScreenApprovalId = view.requestId;
 			settle();
+		},
+		observeApprovalResolved(payload) {
+			if (done || pendingApprovals.size === 0) return;
+			const requestId = nonEmptyString(payload?.requestId);
+			if (requestId !== undefined) {
+				if (onScreenApprovalId === requestId) onScreenApprovalId = undefined;
+				if (!pendingApprovals.delete(requestId) && pendingApprovals.size === 1) {
+					pendingApprovals.delete(DEFAULT_APPROVAL_KEY);
+				}
+			} else {
+				onScreenApprovalId = undefined;
+				pendingApprovals.clear();
+			}
+			settle();
+		},
+		observeAskUserOpened(roundId, questions, origin) {
+			if (done) return;
+			askRounds.set(roundId, waitingOnFromAskUserQuestions(questions, origin));
+			settle();
+		},
+		observeAskUserClosed(roundId) {
+			if (done) return;
+			if (!askRounds.delete(roundId)) return;
+			settle();
+		},
+		observeSessionChanged() {
+			if (done) return;
+			inTurn = false;
+			stopReason = null;
+			toolCalls = 0;
+			failedToolCalls = 0;
+			turns = 0;
+			lastTurn = null;
+			pending.clear();
+			pendingApprovals.clear();
+			onScreenApprovalId = undefined;
+			askToolCalls.clear();
+			const askWaiting = currentAskWaiting();
+			state = askWaiting ? "awaiting-answer" : "idle";
+			waitingOn = askWaiting;
+			const effectiveSince = now().toISOString();
+			if (since !== "") {
+				since = effectiveSince;
+				writeLive();
+			} else {
+				notifyLive(readSnapshot(), effectiveSince);
+			}
+		},
+		publishLive() {
+			if (done) return;
+			const snapshot = readSnapshot();
+			if (!snapshot?.sessionId) return;
+			notifyLive(snapshot, since || now().toISOString());
 		},
 	};
 }

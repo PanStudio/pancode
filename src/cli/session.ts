@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * `pancode session list|terminate`: see and end open sessions on a shared
+ * `pancode session list|inspect|terminate`: see, inspect, and end open sessions on a shared
  * state dir from any host (#439). The persisted-session leaves
  * (`history|show|export|artifacts|rename|fork|remove|compact`) live in session-history.ts.
  *
@@ -52,6 +52,7 @@ import type { ErrorSlug } from "./lib/slugs.js";
 import type { SessionHistoryVerb } from "./session-history.js";
 
 const USAGE = `usage: pancode session list [--json] [--stale]
+       pancode session inspect <id> [--json]
        pancode session attach <id> [--role observer|approver|pair] [--label <name>] [--json]
        pancode session terminate <id> [--force] [--reason <text>] [--json]
        pancode session history [--all-projects] [--limit N] [--json]
@@ -86,7 +87,10 @@ const SIGNAL_SETTLE_WAIT_MS = 5_000;
 export async function runSessionCommand(args: ReadonlyArray<string>): Promise<number> {
 	const [sub, ...rest] = args;
 	const historyVerb = sub !== undefined && HISTORY_VERBS.has(sub);
-	if ((sub === "list" || sub === "terminate" || historyVerb) && (rest.includes("--help") || rest.includes("-h"))) {
+	if (
+		(sub === "list" || sub === "inspect" || sub === "terminate" || historyVerb) &&
+		(rest.includes("--help") || rest.includes("-h"))
+	) {
 		process.stdout.write(USAGE);
 		return 0;
 	}
@@ -95,6 +99,7 @@ export async function runSessionCommand(args: ReadonlyArray<string>): Promise<nu
 		return runSessionHistoryCommand(sub as SessionHistoryVerb, rest);
 	}
 	if (sub === "list") return runList(rest);
+	if (sub === "inspect") return runInspect(rest);
 	if (sub === "terminate") return runTerminate(rest);
 	if (sub === "attach") return (await import("./session-attach.js")).runSessionAttach(rest);
 	if (sub === undefined || sub === "--help" || sub === "-h") {
@@ -108,6 +113,12 @@ export async function runSessionCommand(args: ReadonlyArray<string>): Promise<nu
 function stateOf(view: LiveSessionView): string {
 	const state = view.terminateRequested ? "terminating" : view.stale ? `stale ${formatWaitClock(view.ageMs)}` : "live";
 	return view.skewMs > HEARTBEAT_SKEW_MS ? `${state} skew ${formatWaitClock(view.skewMs)}` : state;
+}
+
+function activitySummaryOf(view: LiveSessionView): string {
+	const activity = view.record.activity;
+	if (!activity) return "-";
+	return activity.waitingOn ? `${activity.state}:${activity.waitingOn.tool}` : activity.state;
 }
 
 function runList(args: ReadonlyArray<string>): number {
@@ -163,7 +174,7 @@ function runList(args: ReadonlyArray<string>): number {
 		return 0;
 	}
 	const rows = [
-		["ID", "HOST", "PID", "SURFACE", "STARTED", "HEARTBEAT", "STATE", "CWD"],
+		["ID", "HOST", "PID", "SURFACE", "STARTED", "HEARTBEAT", "STATE", "ACTIVITY", "CWD"],
 		...views
 			.map((view) => [
 				view.record.id,
@@ -173,6 +184,7 @@ function runList(args: ReadonlyArray<string>): number {
 				view.record.startedAt.replace(/\.\d+Z$/, "Z"),
 				`${formatWaitClock(view.ageMs)} ago`,
 				stateOf(view),
+				activitySummaryOf(view),
 				view.record.cwd,
 			])
 			.map((row) => row.map(printable)),
@@ -184,6 +196,177 @@ function runList(args: ReadonlyArray<string>): number {
 		);
 	}
 	listNotes();
+	return 0;
+}
+
+interface InspectArgs {
+	id: string;
+	json: boolean;
+}
+
+function parseInspect(args: ReadonlyArray<string>): InspectArgs | string {
+	let id: string | undefined;
+	let json = false;
+	for (const arg of args) {
+		if (arg === "--json") json = true;
+		else if (arg.startsWith("-")) return `unknown flag: ${arg}`;
+		else if (id === undefined) id = arg;
+		else return `unexpected argument: ${arg}`;
+	}
+	if (id === undefined) return "missing <id>";
+	if (id.trim().length === 0) return "<id> is empty";
+	return { id, json };
+}
+
+function inspectFailure(json: boolean, slug: ErrorSlug, message: string, code: number, usage = ""): number {
+	if (json) writeJson(process.stdout, jsonFailure(slug, message));
+	process.stderr.write(`pancode session inspect: ${message}\n${usage}`);
+	return code;
+}
+
+function isSafeSessionSelector(id: string): boolean {
+	try {
+		assertSafeId(id, "session");
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function resolveLiveInspectTarget(
+	selector: string,
+	sessions: ReadonlyArray<LiveSessionView>,
+):
+	| { kind: "found"; view: LiveSessionView }
+	| { kind: "malformed"; path: string }
+	| { kind: "ambiguous"; ids: string[] }
+	| { kind: "not_found" } {
+	const exact = sessions.find((view) => view.record.id === selector);
+	if (exact !== undefined) return { kind: "found", view: exact };
+	if (isSafeSessionSelector(selector) && existsSync(liveRecordPath(selector))) {
+		return { kind: "malformed", path: liveRecordPath(selector) };
+	}
+	const matches = sessions.filter((view) => view.record.id.startsWith(selector) || view.record.name === selector);
+	if (matches.length === 1 && matches[0] !== undefined) return { kind: "found", view: matches[0] };
+	if (matches.length > 1) return { kind: "ambiguous", ids: matches.map((view) => view.record.id) };
+	return { kind: "not_found" };
+}
+
+function runInspect(args: ReadonlyArray<string>): number {
+	const parsed = parseInspect(args);
+	if (typeof parsed === "string") {
+		const slug: ErrorSlug = parsed.startsWith("unknown flag") ? "unknown_flag" : "usage";
+		return inspectFailure(args.includes("--json"), slug, parsed, 2, USAGE);
+	}
+	const { id, json } = parsed;
+	const listed = listLiveSessions();
+	const resolved = resolveLiveInspectTarget(id, listed.sessions);
+	if (resolved.kind === "malformed") {
+		return inspectFailure(
+			json,
+			"io",
+			`live record ${resolved.path} is malformed or names another session; run pancode session list to see what is open`,
+			1,
+		);
+	}
+	if (resolved.kind === "ambiguous") {
+		return inspectFailure(
+			json,
+			"ambiguous",
+			`session '${id}' matches multiple live sessions: ${resolved.ids.join(", ")}`,
+			1,
+		);
+	}
+	if (resolved.kind === "not_found") {
+		return inspectFailure(
+			json,
+			"not_found",
+			`no live session ${id} under ${liveSessionsDir()}; run pancode session list to see open sessions`,
+			1,
+		);
+	}
+	const { view } = resolved;
+	const { record } = view;
+	const clockOffsetMs = record.host !== hostname() ? stateDirClockOffsetMs() : 0;
+	const clockSkewed = clockOffsetMs !== null && Math.abs(clockOffsetMs) > HEARTBEAT_SKEW_MS;
+	const owner = ownerOnThisHost(view);
+	const attachAvailable = existsSync(join(liveSessionsDir(), `${record.id}.attach.sock`));
+	const livenessState = view.terminateRequested ? "terminating" : view.stale ? "stale" : "live";
+	if (json) {
+		process.stdout.write(
+			`${JSON.stringify(
+				{
+					stateDir: pancodeStateDir(),
+					staleAfterMs: HEARTBEAT_STALE_MS,
+					session: {
+						...record,
+						ageMs: Math.round(view.ageMs),
+						skewMs: Math.round(view.skewMs),
+						state: livenessState,
+						owner,
+						terminateRequested: view.terminateRequested,
+						attachAvailable,
+						activity: record.activity ?? null,
+					},
+					clockOffsetMs,
+				},
+				null,
+				2,
+			)}\n`,
+		);
+		return 0;
+	}
+	const lines: string[] = [
+		`session   ${printable(record.id)}${record.name ? ` (${printable(record.name)})` : ""}`,
+		`state     ${printable(stateOf(view))} · owner ${owner} · surface ${record.surface} · pid ${record.pid} on ${printable(record.host)}`,
+		`cwd       ${printable(record.cwd)}`,
+	];
+	if (record.connection || record.model) {
+		const route = [record.connection, record.model].filter((part): part is string => Boolean(part)).join("/");
+		lines.push(`model     ${printable(route)}`);
+	}
+	lines.push(
+		`started   ${printable(record.startedAt.replace(/\.\d+Z$/, "Z"))} · heartbeat ${formatWaitClock(view.ageMs)} ago · version ${printable(record.version)}`,
+	);
+	if (attachAvailable) lines.push("attach    available");
+	const activity = record.activity;
+	if (!activity) {
+		lines.push("activity  unavailable");
+	} else {
+		const turnsLabel = `${activity.turns} ${activity.turns === 1 ? "turn" : "turns"}`;
+		lines.push(
+			`activity  ${activity.state} (since ${printable(activity.since.replace(/\.\d+Z$/, "Z"))}) · ${turnsLabel} · queued ${activity.pendingInput.queued}`,
+		);
+		if (activity.lastTurn) {
+			const last = activity.lastTurn;
+			const toolsLabel = `${last.toolCalls} ${last.toolCalls === 1 ? "tool" : "tools"}`;
+			const failedSuffix = last.failedToolCalls > 0 ? `, ${last.failedToolCalls} failed` : "";
+			lines.push(
+				`last turn ${printable(last.endedAt.replace(/\.\d+Z$/, "Z"))}${last.stopReason ? ` · stop ${printable(last.stopReason)}` : ""} · ${toolsLabel}${failedSuffix}`,
+			);
+		}
+		if (activity.waitingOn) {
+			const w = activity.waitingOn;
+			const head = [
+				w.kind ?? "card",
+				w.actionClass ? `${w.tool} [${w.actionClass}]` : w.tool,
+				...(w.origin ? [`origin ${w.origin}`] : []),
+				...(w.agentId ? [`agent ${w.agentId}`] : []),
+				...(w.requestId ? [`request ${w.requestId}`] : []),
+			];
+			lines.push(`waiting   ${printable(head.join(" · "))}`);
+			if (w.reason) lines.push(`reason    ${printable(w.reason)}`);
+			if (w.target) lines.push(`target    ${printable(w.target)}`);
+			if (w.text && w.text !== w.target) lines.push(`text      ${printable(w.text)}`);
+			if (w.options && w.options.length > 0) lines.push(`options   ${printable(w.options.join(" | "))}`);
+		}
+	}
+	process.stdout.write(`${lines.join("\n")}\n`);
+	if (clockSkewed && clockOffsetMs !== null) {
+		process.stdout.write(
+			`warning: this host's clock is ${formatWaitClock(Math.abs(clockOffsetMs))} ${clockOffsetMs < 0 ? "ahead of" : "behind"} the state dir's file times; heartbeat ages of other hosts are off by that much\n`,
+		);
+	}
 	return 0;
 }
 

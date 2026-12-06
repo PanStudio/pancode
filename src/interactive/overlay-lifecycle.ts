@@ -137,6 +137,12 @@ export interface OverlayLifecycleRuntimeDeps {
 	 * Wired to the desktop notification; absent hosts simply do not notify.
 	 */
 	onOperatorParked?: () => void;
+	onAskUserRoundOpened?: (
+		roundId: number,
+		questions: ReadonlyArray<import("../tools/ask-user.js").AskUserQuestion>,
+		origin: "main" | "harness",
+	) => void;
+	onAskUserRoundClosed?: (roundId: number) => void;
 	showOverlayFrame?: typeof showPancodeOverlayFrame;
 	openAuthDialog?: typeof import("./overlays/auth-dialog.js").openAuthDialog;
 	openAskUserOverlay?: typeof import("./overlays/ask-user.js").openAskUserOverlay;
@@ -406,6 +412,8 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.registerAskUserHandler ? { registerAskUserHandler: deps.app.registerAskUserHandler } : {}),
 		...(deps.lastOperatorInputAt ? { lastOperatorInputAt: deps.lastOperatorInputAt } : {}),
 		...(deps.onOperatorParked ? { onOperatorParked: deps.onOperatorParked } : {}),
+		...(deps.onAskUserRoundOpened ? { onAskUserRoundOpened: deps.onAskUserRoundOpened } : {}),
+		...(deps.onAskUserRoundClosed ? { onAskUserRoundClosed: deps.onAskUserRoundClosed } : {}),
 		...(deps.openAskUserOverlay ? { openAskUserOverlay: deps.openAskUserOverlay } : {}),
 	});
 
