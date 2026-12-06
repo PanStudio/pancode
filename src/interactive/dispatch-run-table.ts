@@ -455,8 +455,13 @@ export function runTable(items: ReadonlyArray<DispatchBoardItem>, width: number,
 		anyAccount,
 		inspectFinished: options.inspectFinished === true,
 		glyphOnly: oneColumn,
-		// No clean-parent timestamp: the table mutes only rows proven superseded by a retry.
-		unresolved: new Set(classifySettledFailures([], runs).unresolved),
+		// Unlike the live footer, attempt history stays red until the retry has actually succeeded.
+		unresolved: new Set(
+			classifySettledFailures(
+				[],
+				runs.filter((run) => isTerminalStatus(run.status)),
+			).unresolved,
+		),
 		creditsOf: options.creditsOf,
 	};
 	const cells = items.map((item) => itemCells(theme, item, context));
