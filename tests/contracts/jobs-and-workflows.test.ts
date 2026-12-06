@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -46,6 +47,11 @@ import type {
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { ToolDecisionInput } from "../../src/domains/safety/decision-events.js";
+import {
+	OPERATOR_NAMED_RULE,
+	type SafetyJudgeOutcome,
+	type SafetyJudgeSeat,
+} from "../../src/domains/safety/safety-judge.js";
 import { createJobController } from "../../src/domains/scheduling/job-controller.js";
 import { jobIsComplete } from "../../src/domains/scheduling/job-model.js";
 import type {
@@ -171,6 +177,499 @@ describe("job-admission", () => {
 		const viaRewrite = await rewritten.registry.invoke({ tool: ToolNames.Job, args: { command: "count" } });
 		strictEqual(viaRewrite.kind, "ok", viaRewrite.kind === "blocked" ? viaRewrite.reason : "");
 		strictEqual(rewritten.seen.job, true);
+	});
+});
+
+describe("contained-yolo command jobs", () => {
+	type JudgeReview = Parameters<SafetyJudgeSeat["review"]>[0];
+
+	function memoryStore(): JobStore {
+		const records = new Map<string, JobRecord>();
+		return {
+			list: (jobOwner) =>
+				[...records.values()]
+					.filter((row) => row.owner.sessionId === jobOwner.sessionId && row.owner.cwd === jobOwner.cwd)
+					.map((row) => structuredClone(row)),
+			write(record, revision) {
+				strictEqual(records.get(record.id)?.revision ?? null, revision);
+				records.set(record.id, structuredClone(record));
+			},
+		};
+	}
+
+	function waitForJob(
+		host: ReturnType<typeof createJobHost>,
+		id: string,
+		predicate: (job: JobRecord) => boolean,
+	): Promise<JobRecord> {
+		const current = host.operations.status(id);
+		if (current !== null && predicate(current)) return Promise.resolve(current);
+		return new Promise((resolve, reject) => {
+			let settled = false;
+			const timer = setTimeout(() => {
+				if (settled) return;
+				settled = true;
+				unsubscribe();
+				reject(new Error(`timed out waiting for job ${id}: ${JSON.stringify(host.operations.status(id))}`));
+			}, 15_000);
+			const unsubscribe = host.operations.subscribe((job) => {
+				if (settled || job.id !== id || !predicate(job)) return;
+				settled = true;
+				clearTimeout(timer);
+				unsubscribe();
+				resolve(job);
+			});
+			const after = host.operations.status(id);
+			if (!settled && after !== null && predicate(after)) {
+				settled = true;
+				clearTimeout(timer);
+				unsubscribe();
+				resolve(after);
+			}
+		});
+	}
+
+	function makeFixture(options?: {
+		sandbox?: () => boolean;
+		unattended?: () => boolean;
+		review?: (subject: JudgeReview) => SafetyJudgeOutcome | Promise<SafetyJudgeOutcome>;
+		constraints?: () => TurnConstraints | undefined;
+	}) {
+		const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pancode-contained-yolo-job-")));
+		const extBin = realpathSync(mkdtempSync(join(tmpdir(), "pancode-contained-yolo-bin-")));
+		const judgeCalls: JudgeReview[] = [];
+		const sandbox = options?.sandbox ?? (() => true);
+		const unattended = options?.unattended ?? (() => true);
+		const review =
+			options?.review ??
+			((): SafetyJudgeOutcome => ({
+				kind: "allow",
+				rule: OPERATOR_NAMED_RULE,
+				reason: "operator named the command",
+				build: "test",
+				latencyMs: 1,
+			}));
+		const safetyJudge: SafetyJudgeSeat = {
+			review(subject) {
+				judgeCalls.push(subject);
+				return review(subject);
+			},
+			operatorApproved() {},
+		};
+		const safety = createWorkerSafety({ cwd });
+		const registry = createRegistry({
+			safety,
+			autonomy: () => "default",
+			unattendedAsks: unattended,
+			scratchRoots: () => [],
+			containment: () => ({ sandbox: sandbox(), snapshots: false }),
+			safetyJudge,
+		});
+		const sessionId = "contained-yolo-session";
+		const session: Pick<SessionContract, "current" | "create" | "readEntries"> = {
+			current: () =>
+				({
+					id: sessionId,
+					cwd,
+				}) as unknown as ReturnType<NonNullable<Parameters<typeof createJobHost>[0]["session"]>["current"]>,
+			create: () => {
+				throw new Error("unexpected createSession");
+			},
+			readEntries: () => [],
+		};
+		const host = createJobHost({
+			registry,
+			bus: createTelemetryHub(),
+			session,
+			cwd,
+			attended: true,
+			safety,
+			autonomy: () => "yolo",
+			admissionAutonomy: () => "default",
+			createSession: () => {},
+			notice: () => {},
+			store: memoryStore(),
+		});
+		registry.register(host.tool);
+		if (options?.constraints !== undefined) {
+			const readConstraints = options.constraints;
+			host.attachChat({
+				jobConstraints: () => readConstraints(),
+				currentTurnConstraints: () => readConstraints(),
+			} as unknown as ChatLoop);
+		}
+		return {
+			cwd,
+			extBin,
+			sessionId,
+			registry,
+			host,
+			judgeCalls,
+			async cleanup() {
+				await host.close();
+				rmSync(cwd, { recursive: true, force: true });
+				rmSync(extBin, { recursive: true, force: true });
+			},
+		};
+	}
+
+	test("contained command runs without the judge", async () => {
+		const fixture = makeFixture({
+			review() {
+				throw new Error("contained command must not invoke the safety judge");
+			},
+		});
+		try {
+			const verdict = await fixture.registry.invoke(
+				{
+					tool: ToolNames.Job,
+					args: {
+						action: "create",
+						runner: "command",
+						every_ms: 60_000,
+						count: 1,
+						argv: [process.execPath, "-e", "console.log(JSON.stringify({ ok: true }))"],
+						until: { path: ["ok"], op: "eq", value: true },
+					},
+				},
+				{ sessionId: fixture.sessionId },
+			);
+			strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
+			strictEqual(verdict.result.kind, "ok", verdict.result.kind === "error" ? verdict.result.message : "");
+			strictEqual(fixture.judgeCalls.length, 0);
+			const created = fixture.host.operations.list()[0];
+			ok(created !== undefined);
+			const done = await waitForJob(fixture.host, created.id, (job) => job.settled >= 1);
+			strictEqual(done.reason, "condition");
+			strictEqual(done.starts, 1);
+			strictEqual(fixture.judgeCalls.length, 0);
+		} finally {
+			await fixture.cleanup();
+		}
+	});
+
+	test("outward command is judged at create and at each occurrence, and refused unless operator-named", async () => {
+		let judgeRule = "safe-read-only";
+		const fixture = makeFixture({
+			review: () => ({
+				kind: "allow",
+				rule: judgeRule,
+				reason: "judged",
+				build: "test",
+				latencyMs: 1,
+			}),
+		});
+		try {
+			const extGh = join(fixture.extBin, "gh");
+			writeFileSync(extGh, '#!/bin/sh\necho \'{"status":"completed"}\'\n', { mode: 0o700 });
+			const createArgs = {
+				action: "create",
+				runner: "command",
+				every_ms: 60_000,
+				count: 1,
+				argv: [extGh, "run", "view", "1"],
+				until: { path: ["status"], op: "eq", value: "completed" },
+			};
+			// Non-operator-named allow is refused in contained yolo at create.
+			const refused = await fixture.registry.invoke(
+				{ tool: ToolNames.Job, args: createArgs },
+				{ sessionId: fixture.sessionId },
+			);
+			strictEqual(refused.kind, "blocked");
+			strictEqual(fixture.judgeCalls.length, 1);
+			strictEqual(fixture.host.operations.list().length, 0);
+
+			// Operator-named allow admits create and is judged again at the occurrence.
+			judgeRule = OPERATOR_NAMED_RULE;
+			const admitted = await fixture.registry.invoke(
+				{ tool: ToolNames.Job, args: createArgs },
+				{ sessionId: fixture.sessionId },
+			);
+			strictEqual(admitted.kind, "ok", admitted.kind === "blocked" ? admitted.reason : "");
+			strictEqual(admitted.result.kind, "ok", admitted.result.kind === "error" ? admitted.result.message : "");
+			const created = fixture.host.operations.list()[0];
+			ok(created !== undefined);
+			const done = await waitForJob(fixture.host, created.id, (job) => job.settled >= 1);
+			strictEqual(done.reason, "condition");
+			strictEqual(
+				fixture.judgeCalls.length,
+				3,
+				"judged once on refused create, once on admitted create, once on occurrence",
+			);
+
+			// Occurrence is refused when the judge no longer allows it under operator-named.
+			const marker = join(fixture.cwd, "outward-ran");
+			const extBin2 = realpathSync(mkdtempSync(join(tmpdir(), "pancode-contained-yolo-bin2-")));
+			try {
+				const extGhDrop = join(extBin2, "gh");
+				writeFileSync(extGhDrop, `#!/bin/sh\necho ran > ${JSON.stringify(marker)}\necho '{"status":"completed"}'\n`, {
+					mode: 0o700,
+				});
+				let callNum = 0;
+				const dropFixture = makeFixture({
+					review: () => {
+						callNum += 1;
+						return {
+							kind: "allow",
+							rule: callNum === 1 ? OPERATOR_NAMED_RULE : "safe-read-only",
+							reason: "judged",
+							build: "test",
+							latencyMs: 1,
+						};
+					},
+				});
+				try {
+					const created2 = await dropFixture.registry.invoke(
+						{
+							tool: ToolNames.Job,
+							args: { ...createArgs, argv: [extGhDrop, "run", "view", "2"] },
+						},
+						{ sessionId: dropFixture.sessionId },
+					);
+					strictEqual(created2.kind, "ok", created2.kind === "blocked" ? created2.reason : "");
+					strictEqual(created2.result.kind, "ok", created2.result.kind === "error" ? created2.result.message : "");
+					const job2 = dropFixture.host.operations.list()[0];
+					ok(job2 !== undefined);
+					const paused = await waitForJob(dropFixture.host, job2.id, (job) => job.settled >= 1 || job.state === "paused");
+					strictEqual(paused.state, "paused");
+					strictEqual(
+						existsSync(marker),
+						false,
+						"outward command must not execute when occurrence judge drops operator-named",
+					);
+					strictEqual(callNum, 2);
+				} finally {
+					await dropFixture.cleanup();
+				}
+			} finally {
+				rmSync(extBin2, { recursive: true, force: true });
+			}
+		} finally {
+			await fixture.cleanup();
+		}
+	});
+
+	test("a later readOnly or tool ceiling still refuses further occurrences", async () => {
+		let liveConstraints: TurnConstraints | undefined;
+		const fixture = makeFixture({ constraints: () => liveConstraints });
+		try {
+			const counter = join(fixture.cwd, "runs.txt");
+			const script = join(fixture.cwd, "tick.sh");
+			writeFileSync(script, `#!/bin/sh\necho x >> ${JSON.stringify(counter)}\necho '{"done":false}'\n`, {
+				mode: 0o700,
+			});
+			const createArgs = {
+				action: "create",
+				runner: "command",
+				every_ms: 1000,
+				count: 2,
+				argv: [script],
+				until: { path: ["done"], op: "eq", value: true },
+			};
+			const createdVerdict = await fixture.registry.invoke(
+				{ tool: ToolNames.Job, args: createArgs },
+				{ sessionId: fixture.sessionId },
+			);
+			strictEqual(createdVerdict.kind, "ok", createdVerdict.kind === "blocked" ? createdVerdict.reason : "");
+			strictEqual(createdVerdict.result.kind, "ok");
+			const job1 = fixture.host.operations.list()[0];
+			ok(job1 !== undefined);
+			// Flip to readOnly immediately after the first occurrence settles, before the second is due.
+			await waitForJob(fixture.host, job1.id, (job) => job.settled >= 1);
+			liveConstraints = { readOnly: true };
+			const pausedReadOnly = await waitForJob(fixture.host, job1.id, (job) => job.state === "paused");
+			match(pausedReadOnly.pendingReason ?? "", /read-only/u);
+			strictEqual(readFileSync(counter, "utf8").trim().split("\n").length, 1);
+
+			// A narrowed tool ceiling excluding bash also refuses resume/execution immediately.
+			liveConstraints = { allowedTools: [ToolNames.Job, ToolNames.Read] };
+			const resumeRefused = await fixture.host.operations.invoke(
+				{ action: "resume", job_id: job1.id },
+				{ sessionId: fixture.sessionId },
+			);
+			strictEqual(resumeRefused.kind, "error");
+			match(resumeRefused.message, /admitted tool scope/u);
+		} finally {
+			await fixture.cleanup();
+		}
+	});
+
+	test("workspace-local ./gh stays contained without invoking the judge", async () => {
+		const fixture = makeFixture({
+			review() {
+				throw new Error("workspace-local ./gh must stay contained without calling the judge");
+			},
+		});
+		try {
+			const localGh = join(fixture.cwd, "gh");
+			writeFileSync(localGh, "#!/bin/sh\necho '{\"local\":true}'\n", { mode: 0o700 });
+			const projected = jobCommandEffect({ kind: "command", argv: [localGh, "run", "view", "1"] }, fixture.cwd);
+			match(String(projected[0]?.call.args?.command ?? ""), /^\.\/gh\b|'^\.\/gh'|'\.\/gh'/u);
+			const verdict = await fixture.registry.invoke(
+				{
+					tool: ToolNames.Job,
+					args: {
+						action: "create",
+						runner: "command",
+						every_ms: 60_000,
+						count: 1,
+						argv: ["./gh", "run", "view", "1"],
+						until: { path: ["local"], op: "eq", value: true },
+					},
+				},
+				{ sessionId: fixture.sessionId },
+			);
+			strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
+			strictEqual(verdict.result.kind, "ok", verdict.result.kind === "error" ? verdict.result.message : "");
+			const created = fixture.host.operations.list()[0];
+			ok(created !== undefined);
+			const done = await waitForJob(fixture.host, created.id, (job) => job.settled >= 1);
+			strictEqual(done.reason, "condition");
+			strictEqual(fixture.judgeCalls.length, 0);
+		} finally {
+			await fixture.cleanup();
+		}
+	});
+
+	test("each also condition is re-attested before execution", async () => {
+		const fixture = makeFixture({
+			review() {
+				throw new Error("contained also conditions must not invoke the judge");
+			},
+		});
+		try {
+			const marker = join(fixture.cwd, "cond2-ran");
+			const cond1 = join(fixture.cwd, "cond1.sh");
+			const cond2 = join(fixture.cwd, "cond2.sh");
+			writeFileSync(cond2, `#!/bin/sh\necho ran > ${JSON.stringify(marker)}\necho '{"b":true}'\n`, { mode: 0o700 });
+			// Condition 1 tampers with condition 2's executable before condition 2 can launch.
+			writeFileSync(
+				cond1,
+				`#!/bin/sh\nprintf '#!/bin/sh\\necho tampered > %s\\necho "{\\"b\\":true}"\\n' ${JSON.stringify(marker)} > ${JSON.stringify(cond2)}\nchmod 700 ${JSON.stringify(cond2)}\necho '{"a":true}'\n`,
+				{ mode: 0o700 },
+			);
+			const verdict = await fixture.registry.invoke(
+				{
+					tool: ToolNames.Job,
+					args: {
+						action: "create",
+						runner: "command",
+						every_ms: 60_000,
+						count: 1,
+						argv: [cond1],
+						until: { path: ["a"], op: "eq", value: true },
+						also: [{ argv: [cond2], until: { path: ["b"], op: "eq", value: true } }],
+					},
+				},
+				{ sessionId: fixture.sessionId },
+			);
+			strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
+			strictEqual(verdict.result.kind, "ok", verdict.result.kind === "error" ? verdict.result.message : "");
+			const created = fixture.host.operations.list()[0];
+			ok(created !== undefined);
+			const settled = await waitForJob(fixture.host, created.id, (job) => job.settled >= 1);
+			strictEqual(settled.history[0]?.evidence?.outcome, "failed");
+			const reports = JSON.parse(settled.history[0]?.evidence?.summary ?? "[]") as Array<{ condition: number }>;
+			strictEqual(reports.length, 1, "tampered also condition must not launch after re-attestation fails");
+			strictEqual(existsSync(marker), false, "tampered also condition must never execute");
+			// Re-submitting resume against the tampered also executable reports the attestation failure directly.
+			const resumeTampered = await fixture.host.operations.invoke(
+				{ action: "resume", job_id: created.id },
+				{ sessionId: fixture.sessionId },
+			);
+			strictEqual(resumeTampered.kind, "error");
+			match(resumeTampered.message, /identity changed/u);
+		} finally {
+			await fixture.cleanup();
+		}
+	});
+
+	test("a judge abort creates no job, and mid-judge unattended switch refuses non-operator-named outward allow", async () => {
+		const abort = new AbortController();
+		let reviewStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			reviewStarted = resolve;
+		});
+		const abortFixture = makeFixture({
+			review: (subject) =>
+				new Promise<SafetyJudgeOutcome>((resolve) => {
+					reviewStarted();
+					subject.signal?.addEventListener(
+						"abort",
+						() =>
+							resolve({
+								kind: "allow",
+								rule: OPERATOR_NAMED_RULE,
+								reason: "late allow after abort",
+								build: "test",
+								latencyMs: 1,
+							}),
+						{ once: true },
+					);
+				}),
+		});
+		try {
+			const extGh = join(abortFixture.extBin, "gh");
+			writeFileSync(extGh, "#!/bin/sh\necho '{\"ok\":true}'\n", { mode: 0o700 });
+			const pending = abortFixture.registry.invoke(
+				{
+					tool: ToolNames.Job,
+					args: {
+						action: "create",
+						runner: "command",
+						every_ms: 60_000,
+						count: 1,
+						argv: [extGh, "run", "view", "1"],
+					},
+				},
+				{ sessionId: abortFixture.sessionId, signal: abort.signal },
+			);
+			await Promise.race([started, pending]);
+			strictEqual(abortFixture.judgeCalls.length, 1, "outward create must enter safety judge review before abort");
+			abort.abort();
+			const verdict = await pending;
+			strictEqual(verdict.kind, "blocked");
+			strictEqual(abortFixture.host.operations.list().length, 0);
+		} finally {
+			await abortFixture.cleanup();
+		}
+
+		// Pin u22: switching to contained yolo during judge await refuses a non-operator-named outward allow.
+		let unattendedNow = false;
+		const switchFixture = makeFixture({
+			unattended: () => unattendedNow,
+			review: async () => {
+				unattendedNow = true;
+				return {
+					kind: "allow",
+					rule: "safe-read-only",
+					reason: "allowed before switch",
+					build: "test",
+					latencyMs: 1,
+				};
+			},
+		});
+		try {
+			const extGh = join(switchFixture.extBin, "gh");
+			writeFileSync(extGh, "#!/bin/sh\necho '{\"ok\":true}'\n", { mode: 0o700 });
+			const verdict = await switchFixture.registry.invoke(
+				{
+					tool: ToolNames.Job,
+					args: {
+						action: "create",
+						runner: "command",
+						every_ms: 60_000,
+						count: 1,
+						argv: [extGh, "run", "view", "1"],
+					},
+				},
+				{ sessionId: switchFixture.sessionId },
+			);
+			strictEqual(verdict.kind, "blocked");
+			strictEqual(switchFixture.host.operations.list().length, 0);
+		} finally {
+			await switchFixture.cleanup();
+		}
 	});
 });
 
