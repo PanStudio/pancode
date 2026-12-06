@@ -823,6 +823,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 			return {
 				...refreshMeaningful(prev, ctx),
 				phase: "ended",
+				settledAt: ctx.now,
 				summary,
 				resumePhase: undefined,
 				activePhases: undefined,

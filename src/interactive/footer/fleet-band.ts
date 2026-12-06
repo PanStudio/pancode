@@ -111,6 +111,29 @@ function normalizedAssignmentKey(row: DispatchBoardRow): string | null {
 	return summary && summary.length > 0 ? `task:${summary}` : null;
 }
 
+function sameAssignment(failed: DispatchBoardRow, candidate: DispatchBoardRow): boolean {
+	if (failed.assignmentId !== undefined && candidate.assignmentId !== undefined) {
+		return failed.assignmentId === candidate.assignmentId;
+	}
+	if (failed.agentId !== candidate.agentId) return false;
+	const failedKey = normalizedAssignmentKey(failed);
+	const candidateKey = normalizedAssignmentKey(candidate);
+	return failedKey !== null && candidateKey !== null && failedKey === candidateKey;
+}
+
+function isLaterAttempt(failed: DispatchBoardRow, candidate: DispatchBoardRow): boolean {
+	if (failed.attempt !== undefined && candidate.attempt !== undefined) {
+		if (candidate.attempt !== failed.attempt) return candidate.attempt > failed.attempt;
+	}
+	const failedAt = failed.settledAtMs ?? 0;
+	if (!isTerminal(candidate)) {
+		if (candidate.startedAtMs !== undefined && failedAt > 0) return candidate.startedAtMs >= failedAt;
+		return candidate.attempt !== undefined && failed.attempt !== undefined && candidate.attempt > failed.attempt;
+	}
+	const candidateAt = candidate.settledAtMs ?? 0;
+	return failedAt > 0 && candidateAt > failedAt;
+}
+
 /**
  * Partition settled worker failures into unresolved failures that still need the operator (earn red)
  * vs. recovered/superseded failures that Panos already relaunched or settled a later clean turn past
@@ -132,14 +155,9 @@ export function classifySettledFailures(
 
 	for (const row of failed) {
 		const failedAt = row.settledAtMs ?? 0;
-		const failedKey = normalizedAssignmentKey(row);
-		const superseded = healthy.some((other) => {
-			if (other.runId === row.runId || other.agentId !== row.agentId) return false;
-			const otherAt = !isTerminal(other) ? Number.MAX_SAFE_INTEGER : (other.settledAtMs ?? 0);
-			if (otherAt > failedAt) return true;
-			const otherKey = normalizedAssignmentKey(other);
-			return failedKey !== null && otherKey !== null && failedKey === otherKey;
-		});
+		const superseded = healthy.some(
+			(other) => other.runId !== row.runId && sameAssignment(row, other) && isLaterAttempt(row, other),
+		);
 		const parentRecovered = lastCleanTurnSettledAt !== null && failedAt > 0 && lastCleanTurnSettledAt > failedAt;
 		if (superseded || parentRecovered) {
 			recoveredCount += 1;

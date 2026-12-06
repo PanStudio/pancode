@@ -782,16 +782,26 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		};
 	};
 
-	let observedLastTurn: TurnSummary | null = null;
+	let observedSessionId: string | null = producers.getSessionInfo?.()?.id ?? null;
+	let observedCleanSummary: TurnSummary | null = null;
 	let lastCleanTurnSettledAt: number | null = null;
 	const syncCleanTurnSettledAt = (): number | null => {
-		const last = producers.getLastTurnSummary?.() ?? null;
-		if (last !== observedLastTurn) {
-			observedLastTurn = last;
-			if (last !== null && last.stopReason === "stop") {
-				const st = producers.getAgentStatus?.();
-				lastCleanTurnSettledAt = st?.phase === "ended" && st.since > 0 ? st.since : Date.now();
-			}
+		const sid = producers.getSessionInfo?.()?.id ?? null;
+		if (sid !== observedSessionId) {
+			observedSessionId = sid;
+			observedCleanSummary = null;
+			lastCleanTurnSettledAt = null;
+		}
+		const st = producers.getAgentStatus?.();
+		if (
+			st?.phase === "ended" &&
+			st.summary?.stopReason === "stop" &&
+			st.summary !== observedCleanSummary &&
+			typeof st.settledAt === "number" &&
+			st.settledAt > 0
+		) {
+			observedCleanSummary = st.summary;
+			lastCleanTurnSettledAt = st.settledAt;
 		}
 		return lastCleanTurnSettledAt;
 	};

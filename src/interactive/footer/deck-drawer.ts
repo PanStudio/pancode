@@ -57,8 +57,6 @@ import { contextOccupancyFrom, footerRateSpeed, isMainBusy } from "./status-line
 const PACKAGE_VERSION = readPancodeVersionLabel().split(" ")[0] ?? "0.9.8";
 const TAG_COL_WIDTH = 10;
 const TAG_COL_NARROW = 7;
-const COMPACT_COUNT = /^(\d+(?:\.\d+)?)([kmgb]?)$/iu;
-const COUNT_SCALE: Readonly<Record<string, number>> = { "": 1, k: 1e3, m: 1e6, g: 1e9, b: 1e9 };
 
 const STAGE_LABELS: Readonly<Record<ContextActivityPhase, string>> = {
 	scan: "scan",
@@ -72,23 +70,6 @@ const STAGE_LABELS: Readonly<Record<ContextActivityPhase, string>> = {
 };
 
 const clean = (value: string): string => sanitizeCallTargetText(redactSecretString(value));
-
-function countValue(text: string): number | null {
-	const match = COMPACT_COUNT.exec(text.replaceAll(",", ""));
-	if (!match) return null;
-	const scale = COUNT_SCALE[(match[2] ?? "").toLowerCase()];
-	return scale === undefined ? null : Number(match[1]) * scale;
-}
-
-function cacheHitPercent(cache: { read: string; write: string; uncached: string } | null | undefined): number | null {
-	if (!cache) return null;
-	const read = countValue(cache.read);
-	const write = countValue(cache.write);
-	const uncached = countValue(cache.uncached);
-	if (read === null || write === null || uncached === null) return null;
-	const total = read + write + uncached;
-	return total > 0 ? Math.round((read / total) * 100) : null;
-}
 
 function joinParts(theme: PancodeTheme, parts: readonly string[], room: number): string {
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
@@ -183,12 +164,13 @@ function formatBudgetRow(
 	}
 	const segText = segParts.length > 0 ? theme.fg("metadata", segParts.join(` ${GLYPH.sep} `)) : "";
 	const compactThreshold = state.context.compactionThreshold;
-	const compactMeta =
+	const compactPct =
 		typeof compactThreshold === "number" && Number.isFinite(compactThreshold) && compactThreshold > 0
-			? theme.fg(
-					"metadata",
-					`${state.context.compactionAuto === false ? "compact" : "autocompact"} ${Math.round(compactThreshold)}%`,
-				)
+			? Math.round(compactThreshold <= 1 ? compactThreshold * 100 : compactThreshold)
+			: null;
+	const compactMeta =
+		compactPct !== null
+			? theme.fg("metadata", `${state.context.compactionAuto === false ? "compact" : "autocompact"} ${compactPct}%`)
 			: "";
 	const meterLead = reading ? `${bar}  ${reading}` : bar;
 	return {
@@ -392,9 +374,9 @@ export function renderDeckDrawer(
 	const ttft = telemetry.kind === "ready" ? (telemetry.speed?.ttft ?? null) : null;
 	const rawCost = telemetry.kind === "ready" ? telemetry.cost : null;
 	const hasMeasuredCost = rawCost !== null && rawCost !== COST_NOT_MEASURED;
-	const cachePct = telemetry.kind === "ready" ? cacheHitPercent(telemetry.promptCache) : null;
-	const cachedReadRaw = telemetry.kind === "ready" ? (telemetry.promptCache?.read ?? null) : null;
-	const cachedRead = cachedReadRaw !== null && (countValue(cachedReadRaw) ?? 0) > 0 ? cachedReadRaw : null;
+	const cacheShare = telemetry.kind === "ready" ? (telemetry.promptCache?.share ?? null) : null;
+	const cachedRead =
+		telemetry.kind === "ready" && telemetry.promptCache?.hasRead === true ? telemetry.promptCache.read : null;
 
 	const ctxSnapshot = isContextActivitySnapshot(state.agent.contextActivity) ? state.agent.contextActivity : null;
 	const ctxActivityRunning = ctxSnapshot !== null && ctxSnapshot.status === "running";
@@ -462,7 +444,8 @@ export function renderDeckDrawer(
 		);
 	}
 	if (statusPills.length === 0) {
-		const cachePill = cachePct !== null && policy.evidence ? `${sep}${theme.fg("annotation", `${cachePct}% cache`)}` : "";
+		const cachePill =
+			cacheShare !== null && policy.evidence ? `${sep}${theme.fg("annotation", `${cacheShare} cache`)}` : "";
 		statusPills.push(`${theme.fg("success", `${GLYPH.ok} idle`)}${cachePill}`);
 	}
 	if (activeWorkers.length > 0 && w >= 88) {
@@ -632,7 +615,7 @@ export function renderDeckDrawer(
 			...(ttft ? [`${theme.fg("fieldName", "ttft")} ${theme.fg("counter", ttft)}`] : []),
 			...(turn?.output ? [`${theme.fg("counter", turn.output)} ${theme.fg("annotation", "out")}`] : []),
 			...(turn?.prompt ? [`${theme.fg("annotation", "in")} ${theme.fg("counter", turn.prompt)}`] : []),
-			...(cachePct !== null ? [theme.fg("wordmark", `${cachePct}% cache`)] : []),
+			...(cacheShare !== null ? [theme.fg("wordmark", `${cacheShare} cache`)] : []),
 		];
 		const right = `${speed ? `${theme.style("wordmark", speed, { bold: true })}${sep}` : ""}${theme.fg("counter", elapsed)}`;
 		rows.push(taggedRow(theme, "STREAM", "wordmark", joinParts(theme, streamParts, innerW - 24), right, innerW));
@@ -641,8 +624,8 @@ export function renderDeckDrawer(
 	// 7. BUDGET ROW (always shown — high-density context + breakdown + cache + perf)
 	const ctxFacts = contextOccupancyFrom(state);
 	const cacheText =
-		cachePct !== null
-			? `${theme.fg("wordmark", `${cachePct}% cache`)}${cachedRead ? theme.fg("metadata", ` (${cachedRead})`) : ""}`
+		cacheShare !== null
+			? `${theme.fg("wordmark", `${cacheShare} cache`)}${cachedRead ? theme.fg("metadata", ` (${cachedRead})`) : ""}`
 			: cachedRead !== null
 				? theme.fg("wordmark", `cached ${cachedRead}`)
 				: "";

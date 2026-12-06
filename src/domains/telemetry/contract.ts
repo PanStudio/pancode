@@ -57,6 +57,10 @@ export interface TokenThroughputSnapshot {
 export interface TelemetryRunSummary {
 	runId: string;
 	sessionId?: string;
+	/** Logical work item shared across retries and failovers (`RunLineage.rootRunId`). */
+	assignmentId?: string;
+	/** 0-based retry attempt index within `assignmentId`. */
+	attempt?: number;
 	agentId: string;
 	connectionId?: string;
 	modelId?: string;
