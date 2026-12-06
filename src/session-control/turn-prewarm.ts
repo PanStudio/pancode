@@ -16,7 +16,6 @@ import type { CallJournalOptions } from "../domains/telemetry/call-scope.js";
 import type { PancodeSettings } from "../core/config.js";
 import { sha256Hex } from "../core/hash.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
-import { telemetryHub } from "../core/telemetry/hub.js";
 import { endpointCapacityUsage } from "../domains/dispatch/index.js";
 import { registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
 import {
@@ -351,15 +350,6 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 					maxInputTokens: Math.min(256, connection.cache.warm.maxInputTokens ?? 256),
 					canSend,
 				});
-				telemetryHub().emit("prewarm.settled", {
-					round: "model-wake",
-					connectionId: connection.id,
-					model: selectedModel,
-					ttftMs: wake.timing.ttftMs,
-					apiMs: wake.timing.apiMs,
-					aborted: wake.aborted,
-					failed: Boolean(wake.errorMessage),
-				});
 				if (wake.aborted || wake.errorMessage) return { ran: false, reason: "deployment", detail: "wake-incomplete" };
 			} finally {
 				clearTimeout(deadline);
@@ -462,18 +452,6 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				aborted: result.aborted,
 			});
 		}
-		telemetryHub().emit("prewarm.settled", {
-			round: "prompt",
-			connectionId: runtime.connectionId,
-			model: runtime.wireModelId,
-			trigger,
-			ttftMs: result.timing.ttftMs,
-			apiMs: result.timing.apiMs,
-			...(promptTokens === null ? {} : { promptTokens }),
-			aborted: result.aborted,
-			detached: wasDetached,
-			failed: Boolean(result.errorMessage),
-		});
 
 		try {
 			deps.session?.appendEntry({
@@ -529,7 +507,6 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		pendingTrigger = null;
 		if (trigger === null) return;
 		const controller = new AbortController();
-		const diagnosticStart = performance.now();
 		active = controller;
 		running = controller;
 		inFlight = (
@@ -538,19 +515,6 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				: runOnce(trigger, controller)
 		)
 			.then((outcome) => {
-				if (deps.isLatencySurface()) {
-					const { connection, model } = deps.getSettings().chat;
-					telemetryHub().emit("prewarm.decided", {
-						round: "prompt",
-						trigger,
-						...(connection ? { connectionId: connection } : {}),
-						...(model ? { model } : {}),
-						durationMs: Math.round(performance.now() - diagnosticStart),
-						ran: outcome.ran,
-						...(outcome.ran ? {} : { reason: outcome.reason }),
-						...(!outcome.ran && outcome.detail ? { detail: outcome.detail } : {}),
-					});
-				}
 				if (!outcome.ran && deps.getSettings().chat.prewarm && outcome.reason !== "surface") {
 					const unbound = outcome.unbound;
 					if (unbound && deps.isAttended?.() === true && !unboundNoticed.has(unbound.connectionId)) {
@@ -576,8 +540,6 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				return outcome;
 			})
 			.catch(() => {
-				if (deps.isLatencySurface())
-					telemetryHub().emit("prewarm.decided", { round: "prompt", trigger, ran: false, reason: "preparation-failed" });
 				return null;
 			})
 			.finally(() => {

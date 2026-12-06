@@ -4,7 +4,6 @@ import { publishPancodeCompileCache } from "../core/compile-cache.js";
 import type { PancodeSettings } from "../core/config.js";
 import { canonicalEndpointUrl } from "../core/endpoint-key.js";
 import { presetRoute, WORKER_SLOTS } from "../core/presets.js";
-import { telemetryHub } from "../core/telemetry/hub.js";
 import { endpointCapacityUsage } from "../domains/dispatch/index.js";
 import { observeCacheDeployment } from "../domains/providers/cache-deployment.js";
 import { type EffectivePricing, resolveEffectivePricing } from "../domains/providers/catalog.js";
@@ -53,13 +52,6 @@ async function warmWorkerConnection(
 		!deployment.endpoint ||
 		(deployment.warm !== "bounded" && !(deployment.backend === "lmstudio" && deployment.reason === "model-not-loaded"))
 	) {
-		telemetryHub().emit("prewarm.decided", {
-			round: "worker",
-			connectionId: connection.id,
-			model: modelId,
-			ran: false,
-			reason: deployment.reason,
-		});
 		return;
 	}
 	if (signal.aborted || input.isBusy() || JSON.stringify(input.providers.getConnection(connection.id)) !== identity)
@@ -91,15 +83,7 @@ async function warmWorkerConnection(
 	} finally {
 		release();
 	}
-	telemetryHub().emit("prewarm.settled", {
-		round: "worker",
-		connectionId: connection.id,
-		model: modelId,
-		ttftMs: result.timing.ttftMs,
-		apiMs: result.timing.apiMs,
-		aborted: result.aborted,
-		failed: Boolean(result.errorMessage),
-	});
+	void result;
 }
 
 /** Post-paint, bounded work. No model requests unless the connection explicitly opts in. */

@@ -34,7 +34,7 @@ export const QUOTA_STATUSES = ["ok", "no_credentials", "expired", "error", "load
 export type QuotaStatus = (typeof QUOTA_STATUSES)[number];
 
 /** The memory guardian's state, which operator surfaces project from `memory.guardian_changed`. */
-export const MEMORY_GUARDIAN_STATES = ["off", "idle", "reviewing", "waiting-capacity", "unavailable"] as const;
+const MEMORY_GUARDIAN_STATES = ["off", "idle", "reviewing", "waiting-capacity", "unavailable"] as const;
 export type MemoryGuardianState = (typeof MEMORY_GUARDIAN_STATES)[number];
 
 /**

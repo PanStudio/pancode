@@ -5,11 +5,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { startedUnderPancodeAgent } from "./agent-environment.js";
 import { writeDiagnostic } from "./diagnostics.js";
-import { sha256Hex } from "./hash.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
-import type { EventName } from "./telemetry/events.js";
-import { telemetryHub } from "./telemetry/hub.js";
 import { pancodeStateDir } from "./xdg.js";
 
 type LifecycleActor = "operator" | "model-confirmed" | "upgrade";
@@ -41,17 +38,6 @@ interface LifecycleReceipt {
 	at: string;
 	actor: LifecycleActor;
 }
-/** The journal event each lifecycle operation records (#434). */
-const LIFECYCLE_EVENTS = {
-	install: "hub.installed",
-	update: "hub.updated",
-	enable: "hub.enabled",
-	disable: "hub.disabled",
-	remove: "hub.removed",
-	register: "hub.registered",
-	import: "hub.imported",
-	"share-import": "hub.share_imported",
-} as const satisfies Record<LifecycleOperation, EventName>;
 const HUB_RECEIPT_LIMIT = 512;
 const MAX_BYTES = 1024 * 1024;
 function receiptPath(): string {
@@ -123,16 +109,5 @@ export function recordLifecycleReceipt(
 				`[pancode:hub] receipt could not be saved: ${error instanceof Error ? error.message : String(error)}\n`,
 			);
 		}
-	}
-	// The receipt file is state, the latest provenance per package that /hub shows; the journal keeps the
-	// operation itself (#434).
-	try {
-		const { operation, at: _at, source, ...facts } = receipt;
-		telemetryHub().emit(LIFECYCLE_EVENTS[operation], {
-			...facts,
-			sourceId: `sha256:${sha256Hex(source)}`,
-		});
-	} catch {
-		// Telemetry emission is advisory and never rolls back installed bytes.
 	}
 }

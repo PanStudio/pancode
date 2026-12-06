@@ -111,16 +111,6 @@ const STEP_PIPELINE = {
 	template: "name",
 } as const satisfies FieldProjection;
 const SEAL = keep("head", "records", "segments", "objects");
-const HUB = {
-	...keep("sourceId", "actor"),
-	operationId: "id",
-	kind: "token",
-	id: "name",
-	version: "token",
-	contentDigest: "id",
-	envelopeDigest: "id",
-	scope: "token",
-} as const satisfies FieldProjection;
 /** One trust axis: who attested it is an identity; the run, seal and artifacts it names are ids. */
 const TRUST_AXIS = {
 	...keep("state", "reason"),
@@ -360,26 +350,6 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 	"process.started": {},
 	"host.state_changed": { hostId: "host", state: "keep", reason: "withhold" },
 	"process.exited": keep("exitCode"),
-	"process.booted": {
-		...keep("surface", "totalMs", "interactivity"),
-		node: "token",
-		platform: "token",
-		phases: { name: "token", atMs: "keep" },
-	},
-	"prewarm.decided": {
-		...keep("round", "ran", "durationMs"),
-		trigger: "token",
-		reason: "token",
-		detail: "withhold",
-		connectionId: "model-id",
-		model: "model-id",
-	},
-	"prewarm.settled": {
-		...keep("round", "ttftMs", "apiMs", "promptTokens", "aborted", "detached", "failed"),
-		trigger: "token",
-		connectionId: "model-id",
-		model: "model-id",
-	},
 	// Trust axes, finding tags and verdicts are vocabularies and ids; the finding prose is the referenced object (#434).
 	"evidence.assessed": {
 		...keep("version", "attempt", "firstPassSuccess", "failureCause", "findings", "text"),
@@ -661,14 +631,6 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		binary: "name",
 		version: "token",
 	},
-	"hub.installed": HUB,
-	"hub.updated": HUB,
-	"hub.enabled": HUB,
-	"hub.disabled": HUB,
-	"hub.removed": HUB,
-	"hub.registered": HUB,
-	"hub.imported": HUB,
-	"hub.share_imported": HUB,
 	"skill.offer": {
 		...keep("outcome", "mode", "basis", "score", "scope", "choice", "installed"),
 		offerId: "id",
@@ -676,15 +638,10 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		version: "token",
 	},
 	"session.parked": keep("reason"),
-	"domain.loaded": { name: "token" },
-	"domain.failed": { name: "token" },
-	"config.reload_failed": keep("state"),
 	"middleware.hook_failed": {
 		...keep("kind", "hook", "elapsedMs", "budgetMs", "steadyStateWarn", "p50Ms", "p95Ms", "overCount", "windowSamples"),
 		registrationId: "name",
 	},
-	"plugin.reloaded": { ...keep("generation", "previousGeneration", "changed"), digest: "id" },
-	"extension.load_failed": {},
 	"context.warning_raised": keep("state"),
 	"context.pruned": {
 		...keep("stage", "tokensBefore", "tokensAfter", "trigger", "at", "pressure", "evictedItems"),
@@ -787,11 +744,6 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 			reason: "withhold",
 		},
 	},
-	"memory.guardian_changed": keep("state"),
-	"shutdown.requested": keep("phase"),
-	"shutdown.drained": {},
-	"shutdown.terminated": {},
-	"shutdown.persisted": {},
 };
 
 /**

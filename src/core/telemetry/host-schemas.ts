@@ -42,7 +42,6 @@ const lagPercentiles = Type.Array(Type.Object({ p: Type.Number({ minimum: 0, max
 	maxItems: 64,
 });
 
-export const DomainLoadedSchema = Type.Object({ name: ExistingId }, closed);
 /** One user or extension hook execution, under the session, run and turn it ran for (#434). */
 export const HookRanSchema = Type.Object(
 	{
@@ -120,22 +119,6 @@ export const ExtensionBinaryRanSchema = Type.Object(
 	},
 	closed,
 );
-/** One hub lifecycle operation on a pack: what changed, at which digests, and who confirmed it (#434). */
-export const HubActionSchema = Type.Object(
-	{
-		operationId: ExistingId,
-		kind: ExistingId,
-		id: ExistingId,
-		version: Type.Union([ExistingId, Type.Null()]),
-		contentDigest: Type.Union([ExistingId, Type.Null()]),
-		envelopeDigest: Type.Union([ExistingId, Type.Null()]),
-		scope: ExistingId,
-		sourceId: Type.String({ pattern: "^sha256:[0-9a-f]{64}$" }),
-		actor: vocabulary(["operator", "model-confirmed", "upgrade"]),
-	},
-	closed,
-);
-export const DomainFailedSchema = Type.Object({ name: ExistingId }, closed);
 /**
  * One marketplace skill offer and each outcome it reached (FX-28): `offered` when it reached the model as an ask
  * (`ask`, bound by `offerId`) or a plain mention with no ask (`mention`); `ignored` when the offer's turn ended with no
@@ -159,75 +142,9 @@ export const SkillOfferSchema = Type.Object(
 	},
 	closed,
 );
-/** A settings reload the watcher rejected, keeping the last good settings, or the reload that ended the rejection. */
-export const ConfigReloadFailedSchema = Type.Object({ state: vocabulary(["rejected", "recovered"]) }, closed);
-
-/** A plugin resource reload: the generation it committed and the snapshot's content identity (#434). */
-export const PluginReloadedSchema = Type.Object(
-	{ generation: count, previousGeneration: count, changed: Type.Boolean(), digest: ExistingId },
-	closed,
-);
-export const ShutdownRequestedSchema = Type.Object(
-	{ phase: vocabulary(["idle", "draining", "terminating", "persisting", "exiting"]) },
-	closed,
-);
-
 export const ProcessExitedSchema = Type.Object({ exitCode: Type.Integer() }, closed);
-/**
- * One boot, once its surface answers: the boot timer's phases as offsets from the timer's start, and on the TUI how
- * long the Stage 0 shell could not answer input. The writer header already names the build (#434).
- */
-export const ProcessBootedSchema = Type.Object(
-	{
-		surface: vocabulary(["tui", "run", "acp"]),
-		node: Type.String({ minLength: 1, maxLength: 64 }),
-		platform: Type.String({ minLength: 1, maxLength: 64 }),
-		totalMs: duration,
-		phases: Type.Array(Type.Object({ name: Type.String({ minLength: 1, maxLength: 128 }), atMs: duration }, closed), {
-			maxItems: 64,
-		}),
-		interactivity: Type.Optional(
-			Type.Object({ stage0Ms: duration, hydratedMs: duration, inputBlockedMaxMs: duration }, closed),
-		),
-	},
-	closed,
-);
 /** A live event the hub delivered, journaled only under research mode's bus-trace flag: its name, never its payload (#434). */
 export const BusTracedSchema = Type.Object({ event: Type.String({ minLength: 1, maxLength: 128 }) }, closed);
-const prewarmLabel = Type.String({ minLength: 1, maxLength: 128 });
-/**
- * Whether a cache pre-warm was admitted: the chat route's prompt warm on a latency surface, or a startup worker warm
- * that its deployment refused. A run that went ahead settles as prewarm.settled (#434).
- */
-export const PrewarmDecidedSchema = Type.Object(
-	{
-		round: vocabulary(["prompt", "worker"]),
-		trigger: Type.Optional(prewarmLabel),
-		connectionId: Type.Optional(ExistingId),
-		model: Type.Optional(ExistingId),
-		ran: Type.Boolean(),
-		reason: Type.Optional(prewarmLabel),
-		detail: Type.Optional(prewarmLabel),
-		durationMs: Type.Optional(duration),
-	},
-	closed,
-);
-/** One pre-warm round that reached its provider; its spend, when any, is the call it journaled (#434). */
-export const PrewarmSettledSchema = Type.Object(
-	{
-		round: vocabulary(["prompt", "model-wake", "worker"]),
-		connectionId: ExistingId,
-		model: ExistingId,
-		trigger: Type.Optional(prewarmLabel),
-		ttftMs: Type.Union([duration, Type.Null()]),
-		apiMs: duration,
-		promptTokens: Type.Optional(count),
-		aborted: Type.Boolean(),
-		detached: Type.Optional(Type.Boolean()),
-		failed: Type.Boolean(),
-	},
-	closed,
-);
 /**
  * A scope's seal (#434): `head` is the journal's hash chain head before the seal line, `records` the number of chained
  * lines (segment headers included) that head covers, and the file lists name every journal segment and object of the

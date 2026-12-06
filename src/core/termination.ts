@@ -278,13 +278,11 @@ export class TerminationCoordinator {
 		log("terminate:start");
 		await this.runHooks(this.terminateHooks, "terminate", budgetMs, log);
 		log("terminate:end");
-		bus.emit("shutdown.terminated", {});
 
 		setTerminationPhase("persisting");
 		log("persist:start");
 		await this.runHooks(this.persistHooks, "persist", budgetMs, log);
 		log("persist:end");
-		bus.emit("shutdown.persisted", {});
 
 		setTerminationPhase("exiting");
 		bus.emit("session.ended", { exitCode: this.exitCode });
