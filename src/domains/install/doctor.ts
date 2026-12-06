@@ -237,7 +237,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 					}
 				}
 			}
-			initReport = initializePancodeHome();
+			initReport = initializePancodeHome({ force: true });
 			// After init, so a root it just stamped as PanCode's passes the same test reset uses.
 			if (process.platform !== "win32" && pancodeDirLayoutProblems(roots).length === 0) {
 				for (const role of PRIVATE_ROOT_ROLES) {

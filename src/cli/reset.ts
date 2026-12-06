@@ -464,7 +464,7 @@ export async function runResetCommand(argv: ReadonlyArray<string>): Promise<numb
 	resetXdgCache();
 	if (cleared > 0) {
 		try {
-			initializePancodeHome();
+			initializePancodeHome({ force: true });
 			presenter.completedStep("Recreated the empty roots");
 		} catch (error) {
 			failures.push({
