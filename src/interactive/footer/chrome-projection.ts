@@ -180,7 +180,7 @@ export function projectFooterRenderState(
 		},
 		agent: {
 			statusText: null,
-			dispatchRows: work.dispatchRows,
+			dispatchRows: work.liveRows,
 			contextActivity: activity.contextActivity,
 			lastTurn: activity.lastTurn,
 			taskBoard: work.taskBoard,
@@ -198,7 +198,7 @@ export function projectFooterRenderState(
 		...(notices.dismissKeyLabel ? { dismissKeyLabel: notices.dismissKeyLabel } : {}),
 		status: activity.status,
 		toolCounts: activity.toolCounts,
-		dispatchRows: work.dispatchRows,
+		dispatchRows: work.liveRows,
 		settledWorkerRows: work.settledWorkerRows,
 		lastCleanTurnSettledAt: work.lastCleanTurnSettledAt,
 		semanticTitle: workspace.semanticTitle,

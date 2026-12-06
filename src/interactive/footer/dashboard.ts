@@ -468,7 +468,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const settings = deps.getSettings?.();
 		const status = snapshot.activity.status;
 		const notices = snapshot.notices.live;
-		const dispatch = snapshot.work.dispatchRows;
+		const dispatch = snapshot.work.liveRows;
 		const profile = peekHarnessProfile().profile;
 		const rows = terminalRows();
 		const fleetBoardOpen = fleetBoardOpenProbe();
