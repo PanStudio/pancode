@@ -17,14 +17,14 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineConfig } from "tsup";
-import { artifactBytes, buildVerbose, reportBuildStage } from "./scripts/build/build-output.js";
-import { chunkMergePlugin } from "./scripts/build/chunk-merge.js";
 import {
 	FETCHED_GRAMMAR_PACKAGE,
 	FETCHED_GRAMMARS,
 	GRAMMAR_ASSETS,
 	type GrammarAssetSource,
-} from "./src/domains/context/codewiki/grammar-assets.js";
+} from "../../src/domains/context/codewiki/grammar-assets.js";
+import { artifactBytes, buildVerbose, reportBuildStage } from "./build-output.js";
+import { chunkMergePlugin } from "./chunk-merge.js";
 
 const require = createRequire(import.meta.url);
 const buildStartedAt = performance.now();

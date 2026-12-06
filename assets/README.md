@@ -51,16 +51,16 @@ intact when preparing derivatives.
 ## Synchronize and check
 
 ```bash
-python3 scripts/media-assets.py --sync
-python3 scripts/media-assets.py --check
+python3 scripts/maint/media-assets.py --sync
+python3 scripts/maint/media-assets.py --check
 ```
 
 The check verifies hashes, dimensions, delivery copies, and card exports.
 After replacing a master, update its description and record the new hashes:
 
 ```bash
-python3 scripts/media-assets.py --record-hashes
-python3 scripts/media-assets.py --check
+python3 scripts/maint/media-assets.py --record-hashes
+python3 scripts/maint/media-assets.py --check
 ```
 
 ## Preview cards

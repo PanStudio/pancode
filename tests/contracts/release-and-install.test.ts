@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { isPackagedPath } from "../../scripts/build/package-files.js";
+import { buildIdPlugin, currentBuildId, filesToPrune } from "../../scripts/build/tsup.config.js";
 import { shippedAdvisoryFindings } from "../../scripts/release/release-audit.mjs";
 import { readmeInstallVersion, releaseVersionErrors } from "../../scripts/release/release-version-policy.mjs";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
@@ -19,7 +20,6 @@ import { missingChunkNotice } from "../../src/domains/dispatch/worker-spawn.js";
 import { pnpmAddLaunch } from "../../src/domains/install/deferred-update.js";
 import { ApplicationInputTuiMainScreen, type ProcessTerminal, type Terminal, VStack } from "../../src/engine/tui.js";
 import { createProcessTerminalLease } from "../../src/interactive/terminal-lease.js";
-import { buildIdPlugin, currentBuildId, filesToPrune } from "../../tsup.config.js";
 
 describe("release-boundary", () => {
 	describe("published dependency advisory boundary", () => {

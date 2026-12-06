@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The tree-sitter wasm files the codewiki indexer loads, and the package each
- * one is copied from at build time. tsup.config.ts vendors exactly the
+ * one is copied from at build time. scripts/build/tsup.config.ts vendors exactly the
  * GRAMMAR_ASSETS list into dist/assets/grammars/, and tree-sitter.ts resolves
  * grammars from there, so the two cannot drift: the packages themselves are
  * devDependencies and are absent from an installed package. FETCHED_GRAMMARS
@@ -45,7 +45,7 @@ export interface FetchedGrammar {
 /**
  * Must equal the `@vscode/tree-sitter-wasm` devDependency: the fetched grammars
  * load into the runtime vendored from that package, so their ABI has to match.
- * tsup.config.ts refuses a build whose installed copies hash differently.
+ * scripts/build/tsup.config.ts refuses a build whose installed copies hash differently.
  */
 export const FETCHED_GRAMMAR_PACKAGE = { name: "@vscode/tree-sitter-wasm", version: "0.3.1" } as const;
 

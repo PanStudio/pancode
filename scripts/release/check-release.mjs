@@ -6,7 +6,7 @@
  *
  * Dist integrity: the two executable entries must exist and carry the
  * shebang, and no shared chunk may carry one (a shebang on a chunk means a
- * global banner leaked back into tsup.config.ts).
+ * global banner leaked back into scripts/build/tsup.config.ts).
  *
  * Package audit via `npm pack --dry-run --json`: forbids files that must
  * never ship (caches, source maps, benchmarks), requires the runtime

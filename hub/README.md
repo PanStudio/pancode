@@ -124,6 +124,6 @@ fallback when its extension is absent. An extension root never holds `plugin.jso
    pancode hub register <package-path> --project
    pancode hub install <kind>:<name> --project
    ```
-7. **Submit a focused fork PR**: Push to your fork and open the PR against the current version branch (`v` plus the digits of the `package.json` version, such as `v090`), not `main`. See "Submitting Changes" in [CONTRIBUTING.md](../CONTRIBUTING.md).
+7. **Submit a focused fork PR**: Push to your fork and open the PR against the current version branch (`v` plus the digits of the `package.json` version, such as `v090`), not `main`. See [Contributing and validation](../CONTRIBUTING.md#contributing-and-validation).
 
 Built-in agents and baseline playbooks remain product-owned under `src/domains/agents/builtins/` and `src/domains/agents/playbooks/`.

@@ -216,8 +216,9 @@ fills in your version and setup, masks private details, and shows you the
 text before it is sent.
 
 [Issues](https://github.com/PanStudio/pancode/issues) ·
-[Contributor guide](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) ·
-[Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+[Contributing and conduct](CONTRIBUTING.md) ·
+[Changelog](CHANGELOG.md) ·
+[Security](CONTRIBUTING.md#reporting-a-vulnerability)
 
 ## License
 

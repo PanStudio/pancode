@@ -7,7 +7,7 @@
  *
  * The package set is computed, not listed. The Node bundles are re-resolved
  * with esbuild from the entries, defines, shims and externals in
- * tsup.config.ts (a package counts when any of its modules is part of an
+ * scripts/build/tsup.config.ts (a package counts when any of its modules is part of an
  * output, which matches the list Vite writes for the client),
  * the GUI client the same way from apps/pancode-gui/client/main.tsx, the
  * grammar wasm from GRAMMAR_ASSETS, and the vendored GUI fonts from their
@@ -135,7 +135,10 @@ function bundledPackageDirs(base, metafile) {
 }
 
 async function nodeBundlePackages() {
-	const { default: config } = await tsImport(pathToFileURL(join(root, "tsup.config.ts")).href, import.meta.url);
+	const { default: config } = await tsImport(
+		pathToFileURL(join(root, "scripts", "build", "tsup.config.ts")).href,
+		import.meta.url,
+	);
 	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 	const external = [
 		...Object.keys(pkg.dependencies ?? {}),

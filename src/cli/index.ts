@@ -66,7 +66,7 @@ dropInheritedTerminalHandles();
 // imported dynamically through the command registry (see `dispatch`), so a bare `pancode`
 // (interactive) or `pancode --version` pays for its own module graph and nothing
 // else — this is the highest-value cut of the cold module-load tax. Code
-// splitting (tsup.config.ts) keeps each command's transitive heavy externals in
+// splitting (scripts/build/tsup.config.ts) keeps each command's transitive heavy externals in
 // its own chunk.
 import { traceBoot } from "../core/boot-trace.js";
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";

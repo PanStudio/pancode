@@ -26,7 +26,7 @@ interface ComponentSnapshot {
 }
 ```
 
-It does not execute scanned files. It scans the PanCode package root, not the project workspace. The root is the nearest directory with a `package.json` above the running code, or `PANCODE_PACKAGE_ROOT` when that variable is set ([package-root.ts](../../src/core/package-root.ts)). The published package ships `src/`, `damage-control-rules.yaml`, `CONTRIBUTING.md` and `SECURITY.md`, so an installed PanCode scans its own sources.
+It does not execute scanned files. It scans the PanCode package root, not the project workspace. The root is the nearest directory with a `package.json` above the running code, or `PANCODE_PACKAGE_ROOT` when that variable is set ([package-root.ts](../../src/core/package-root.ts)). The published package ships `src/`, `damage-control-rules.yaml` and `CONTRIBUTING.md`, so an installed PanCode scans its own sources.
 
 Each `HarnessComponent` has `id` (`<kind>:<path>`), `kind`, `path` (repository-relative with forward slashes), `ownerDomain`, `mutable` (always `true`), `authority`, `reloadClass`, `contentHash` (SHA-256 hex) and an optional `description`. Components sort by kind in the table order below, then by path.
 
@@ -45,7 +45,7 @@ Each `HarnessComponent` has `id` (`<kind>:<path>`), `kind`, `path` (repository-r
 | `config-schema` | [defaults.ts](../../src/core/defaults.ts), [config.ts](../../src/core/config.ts) | runtime-critical | `restart-required` |
 | `session-schema` | [entries.ts](../../src/domains/session/entries.ts), [contract.ts](../../src/domains/session/contract.ts), [session.ts](../../src/engine/session.ts) | runtime-critical | `restart-required` |
 | `run-schema` | [types.ts](../../src/domains/dispatch/types.ts), [seal.ts](../../src/domains/telemetry/seal.ts) | runtime-critical | `restart-required` |
-| `context-file` | `PANCODE.md`, `CONTRIBUTING.md`, `SECURITY.md` at the root | advisory | `hot` |
+| `context-file` | `PANCODE.md`, `CONTRIBUTING.md` at the root | advisory | `hot` |
 | `doc-spec` | reserved, never emitted | descriptive | `static` |
 | `middleware` | reserved, never emitted | enforcing | `restart-required` |
 | `memory` | reserved, never emitted | advisory | `hot` |

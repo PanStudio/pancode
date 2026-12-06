@@ -240,8 +240,8 @@ What arrives in the composer is appended to the draft, never submitted. A
 file becomes `@src/a.ts`; a directory (shown with a trailing `/`) or a path with spaces is inserted as
 plain backticked text, because those cannot be file mentions. Up to 32 paths
 and 4,096 characters land per pick, duplicates are skipped, and a notice
-counts what was inserted. Picking `SECURITY.md`, for example, appends
-`@SECURITY.md` to the draft, returns focus to the composer, and reports one added
+counts what was inserted. Picking `README.md`, for example, appends
+`@README.md` to the draft, returns focus to the composer, and reports one added
 path.
 
 ### Showing, hiding and closing docks

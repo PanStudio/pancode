@@ -9,7 +9,7 @@ import { buildColor, buildVerbose } from "./build-output.js";
 // tsup from writing a temporary bundled config into the checkout. Build and watch share the same entry and
 // asset policy; watch rebuilds the bundles only.
 if (process.argv.includes("--build-worker")) {
-	const [{ build }, { default: config }] = await Promise.all([import("tsup"), import("../../tsup.config.js")]);
+	const [{ build }, { default: config }] = await Promise.all([import("tsup"), import("./tsup.config.js")]);
 	if (typeof config === "function" || Array.isArray(config)) throw new Error("Expected one root build configuration.");
 	await build({
 		...config,
