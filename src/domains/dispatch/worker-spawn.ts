@@ -69,6 +69,7 @@ import {
 	WORKER_BULK_FRAME_MAX_BYTES,
 	WORKER_DETACH_EXITED_MARKER,
 	WORKER_HOOK_REQUEST_EVENT,
+	WORKER_STDIN_FRAME_MAX_BYTES,
 	WORKER_STDOUT_FAILURE_MARKER,
 	WORKER_STDOUT_INCOMPLETE_MARKER,
 	type WorkerAttestation,
@@ -331,13 +332,38 @@ function launchWorkerChild(
 	});
 }
 
+/**
+ * Serialize the initial stdin frame (`WorkerSpec` or attach handshake) once and enforce
+ * `WORKER_STDIN_FRAME_MAX_BYTES` on the final bytes written to the worker, after `cacheLane`,
+ * `detach`, and `isolatedSandbox` have been added. Drops optional `scopedRules` first if trimming
+ * them brings a `WorkerSpec` back within budget.
+ */
+function serializeInitialStdinFrame(spec: WorkerSpec, attach: WorkerProcessOptions["attachHandshake"]): string {
+	if (attach !== undefined) {
+		const line = `${JSON.stringify(attach.initialFrame)}\n`;
+		if (Buffer.byteLength(line, "utf8") > WORKER_STDIN_FRAME_MAX_BYTES) {
+			throw new Error(`worker attach frame exceeds the ${WORKER_STDIN_FRAME_MAX_BYTES} byte stdin frame budget`);
+		}
+		return line;
+	}
+	let line = `${JSON.stringify(spec)}\n`;
+	if (Buffer.byteLength(line, "utf8") <= WORKER_STDIN_FRAME_MAX_BYTES) return line;
+	if (spec.scopedRules !== undefined) {
+		const { scopedRules: _dropped, ...withoutScopedRules } = spec;
+		line = `${JSON.stringify(withoutScopedRules)}\n`;
+		if (Buffer.byteLength(line, "utf8") <= WORKER_STDIN_FRAME_MAX_BYTES) return line;
+	}
+	throw new Error("worker context: complete WorkerSpec exceeds the stdin frame budget; use a smaller splice");
+}
+
 export function spawnWorkerProcess(
 	command: string,
 	args: ReadonlyArray<string>,
 	spec: WorkerSpec,
 	opts?: WorkerProcessOptions,
 ): SpawnedWorker {
-	return attachWorkerChannel(launchWorkerChild(command, args, opts), command, args, spec, opts);
+	const initialLine = serializeInitialStdinFrame(spec, opts?.attachHandshake);
+	return attachWorkerChannel(launchWorkerChild(command, args, opts), command, args, spec, initialLine, opts);
 }
 
 /**
@@ -371,6 +397,7 @@ function attachWorkerChannel(
 	command: string,
 	args: ReadonlyArray<string>,
 	spec: WorkerSpec,
+	initialLine: string,
 	opts?: WorkerProcessOptions,
 	sandboxed = false,
 ): SpawnedWorker {
@@ -492,8 +519,7 @@ function attachWorkerChannel(
 		child.stdin.on("error", () => {
 			// #425: each write callback owns its frame type; the stream event has no frame identity.
 		});
-		const initialFrame = attach !== undefined ? attach.initialFrame : spec;
-		child.stdin.write(`${JSON.stringify(initialFrame)}\n`, (error) => {
+		child.stdin.write(initialLine, (error) => {
 			if (error) failChannel("spec", error.message, "write-failed", error);
 		});
 		startAnnounceDeadline(
@@ -821,19 +847,21 @@ export function spawnNativeWorker(spec: WorkerSpec, opts?: SpawnOptions): Spawne
 		...(isolation.credentialEnv !== undefined ? { credentialEnv: isolation.credentialEnv } : {}),
 	});
 	if (launch.kind === "refused") throw new Error(`dispatch: ${launch.message}`);
-	const child = launchWorkerChild(launch.file, launch.args, { cwd, env: launch.env }, true);
-	serveIsolatedWorker(child, isolation.policy, isolation.serveModelRoute);
 	// The worker's children chain to the host's proxy; the operator's upstream proxy stays on the host.
 	const isolated: WorkerSpec = {
 		...spec,
 		sandbox: isolatedChildPolicy(isolation.policy),
 		isolatedSandbox: { executable: launch.executable },
 	};
+	const initialLine = serializeInitialStdinFrame(isolated, processOptions.attachHandshake);
+	const child = launchWorkerChild(launch.file, launch.args, { cwd, env: launch.env }, true);
+	serveIsolatedWorker(child, isolation.policy, isolation.serveModelRoute);
 	return attachWorkerChannel(
 		child,
 		launch.file,
 		launch.args,
 		isolated,
+		initialLine,
 		{ ...processOptions, cwd, env: launch.env },
 		true,
 	);

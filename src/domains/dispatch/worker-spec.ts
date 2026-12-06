@@ -29,11 +29,7 @@ import { toolSurfaceSources, workerTurnConstraints } from "../../core/turn-const
 import { attestedToolSchemaSignature } from "../../engine/worker-tools.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { parseWorkerContextSeed } from "../../lib/worker-wire/context-seed.js";
-import {
-	WORKER_STDIN_FRAME_MAX_BYTES,
-	type WorkerExtensionHook,
-	workerStaticHead,
-} from "../../lib/worker-wire/protocol.js";
+import { type WorkerExtensionHook, workerStaticHead } from "../../lib/worker-wire/protocol.js";
 import {
 	DEFAULT_ESCALATION_FALLBACK,
 	DEFAULT_ESCALATION_TIMEOUT_MS,
@@ -659,14 +655,5 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	}
 	if (input.req.contextSeed && input.connection.runtime.kind === "http")
 		spec.contextSeed = parseWorkerContextSeed(input.req.contextSeed);
-	if (Buffer.byteLength(JSON.stringify(spec), "utf8") + 1 > WORKER_STDIN_FRAME_MAX_BYTES) {
-		if (spec.scopedRules === undefined) {
-			throw new Error("worker context: complete WorkerSpec exceeds the stdin frame budget; use a smaller splice");
-		}
-		delete spec.scopedRules;
-		if (Buffer.byteLength(JSON.stringify(spec), "utf8") + 1 > WORKER_STDIN_FRAME_MAX_BYTES) {
-			throw new Error("worker context: complete WorkerSpec exceeds the stdin frame budget; use a smaller splice");
-		}
-	}
 	return spec;
 }
