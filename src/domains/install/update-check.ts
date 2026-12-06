@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { readFile, rm, stat } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -18,6 +18,7 @@ import {
 	parseReleaseVersion,
 	releaseChannelTags,
 } from "../../core/release-version.js";
+import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import {
@@ -215,14 +216,10 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 	}
 	async function writeCache(value: UpdateCache, signal?: AbortSignal): Promise<void> {
 		signal?.throwIfAborted();
-		const temporary = `${cachePath}.${randomUUID()}.tmp`;
-		try {
-			await writeFile(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600, signal });
-			signal?.throwIfAborted();
-			await rename(temporary, cachePath);
-		} finally {
-			await rm(temporary, { force: true });
-		}
+		await safeResourceWriteAsync(cachePath, `${JSON.stringify(value)}\n`, {
+			mode: 0o600,
+			...(signal ? { beforeRename: () => signal.throwIfAborted() } : {}),
+		});
 	}
 	function readCacheSync(): UpdateCache {
 		try {
@@ -233,13 +230,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 		}
 	}
 	function writeCacheSync(value: UpdateCache): void {
-		const temporary = `${cachePath}.${randomUUID()}.tmp`;
-		try {
-			writeFileSync(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600 });
-			renameSync(temporary, cachePath);
-		} finally {
-			rmSync(temporary, { force: true });
-		}
+		safeResourceWrite(cachePath, `${JSON.stringify(value)}\n`, { mode: 0o600 });
 	}
 	/**
 	 * Folds a deferred wrapper's result into the shared record. A wrapper that

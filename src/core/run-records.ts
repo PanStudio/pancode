@@ -11,10 +11,8 @@ import {
 	readdirSync,
 	readSync,
 	realpathSync,
-	renameSync,
 	rmSync,
 	statSync,
-	writeFileSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
@@ -22,6 +20,7 @@ import { makeDirectorySync } from "./make-directory.js";
 import { canonicalizePath } from "./path-canonical.js";
 import { relativePathEscapes } from "./path-containment.js";
 import { ensureProjectIgnore } from "./project-root.js";
+import { safeResourceWrite } from "./safe-resource-write.js";
 
 /**
  * Run records: the durable provenance a `run_script` execution leaves behind.
@@ -382,12 +381,10 @@ export async function captureOutputRef(
 	return { ...after, status: unchanged ? "unchanged" : "modified" };
 }
 
-/** Write the manifest atomically: a temp file in the run directory, then a rename over the final name. */
+/** Write the manifest atomically and durably via safeResourceWrite. */
 export function writeRunManifest(paths: RunRecordPaths, manifest: RunManifest): void {
 	assertRunRecordIntact(paths);
-	const temp = path.join(paths.dir, `${RUN_MANIFEST_FILENAME}.${process.pid}.tmp`);
-	writeFileSync(temp, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-	renameSync(temp, paths.manifestPath);
+	safeResourceWrite(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf8" });
 }
 
 interface RunRecordSweepResult {

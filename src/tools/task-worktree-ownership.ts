@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { SAFE_TASK_RUN_ID, TASK_WORKTREE_KIND, TASK_WORKTREE_OWNER_SUFFIX } from "../core/task-worktree-claim.js";
 import type { TaskWorktree, TaskWorktreeApply, TaskWorktreeReceipt } from "./task-worktree.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
@@ -151,9 +151,7 @@ export function headMovedReceipt(
 }
 
 export function replaceMarker(ownerPath: string, marker: Record<string, unknown>): void {
-	const temporary = `${ownerPath}.${randomBytes(6).toString("hex")}.tmp`;
-	writeFileSync(temporary, `${JSON.stringify(marker, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
-	renameSync(temporary, ownerPath);
+	safeResourceWrite(ownerPath, `${JSON.stringify(marker, null, 2)}\n`, { encoding: "utf8" });
 }
 
 export function accountedField(accounted: TaskWorktreePreview): {

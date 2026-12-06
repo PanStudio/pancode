@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "./hash.js";
 import { resolvePackageRoot } from "./package-root.js";
+import { safeResourceWrite } from "./safe-resource-write.js";
 
 /**
  * The native Windows launcher ships prebuilt in
@@ -32,13 +33,7 @@ function readOrNull(path: string): Buffer | null {
 }
 
 function replaceFile(path: string, bytes: Buffer | string): void {
-	const temporary = `${path}.tmp-${process.pid}-${Date.now()}`;
-	try {
-		writeFileSync(temporary, bytes, { mode: 0o755 });
-		renameSync(temporary, path);
-	} finally {
-		rmSync(temporary, { force: true });
-	}
+	safeResourceWrite(path, bytes, { mode: 0o755 });
 }
 
 /** The pinned SHA-256 of the launcher built for `arch`, or undefined when none is built. */

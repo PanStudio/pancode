@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { randomUUID } from "node:crypto";
 import {
 	chmodSync,
 	type Dirent,
@@ -9,7 +8,6 @@ import {
 	readdirSync,
 	readFileSync,
 	realpathSync,
-	renameSync,
 	rmSync,
 	unlinkSync,
 	writeFileSync,
@@ -21,6 +19,7 @@ import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
 import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
+import { safeResourceWrite } from "../safe-resource-write.js";
 import { renderCount } from "../telemetry/render.js";
 import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
 import { isRecord } from "../type-guards.js";
@@ -841,7 +840,6 @@ export function mainSandboxNpmUserConfig(
 	const file = path.join(path.dirname(cache), "sandbox-npmrc");
 	if (sandboxWritable(file, policy)) return undefined;
 	const uid = process.getuid?.();
-	const temp = `${file}.${process.pid}.${randomUUID()}`;
 	try {
 		const stat = lstatSync(file, { throwIfNoEntry: false });
 		if (
@@ -852,13 +850,16 @@ export function mainSandboxNpmUserConfig(
 			(uid === undefined || stat.uid === uid)
 		)
 			return file;
-		writeFileSync(temp, "", { flag: "wx", mode: 0o444 });
-		chmodSync(temp, 0o444);
-		if (stat?.isDirectory() === true) rmSync(file, { recursive: true, force: true });
-		renameSync(temp, file);
+		safeResourceWrite(file, "", {
+			mode: 0o444,
+			durable: false,
+			beforeRename: ({ tempPath }) => {
+				chmodSync(tempPath, 0o444);
+				if (stat?.isDirectory() === true) rmSync(file, { recursive: true, force: true });
+			},
+		});
 		return file;
 	} catch {
-		rmSync(temp, { force: true });
 		return undefined;
 	}
 }

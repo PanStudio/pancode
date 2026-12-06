@@ -14,11 +14,12 @@
  * platform layout (src/domains/panes/workspace/platform.ts).
  */
 
-import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
 import { isInsidePancodePaneHost, isPancodeHostSocket } from "../../../core/pane-host-socket.js";
 import { processBirthToken } from "../../../core/process-identity.js";
+import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import { heldExitSummary } from "./exit-summary-handoff.js";
 
@@ -82,13 +83,11 @@ export function markWorkspacePid(env: NodeJS.ProcessEnv = process.env): void {
 	const paneId = env.HERDR_PANE_ID;
 	if (!isInsidePancodePaneHost(env) || !paneId) return;
 	const target = workspacePidPath(env.HERDR_SOCKET_PATH, paneId);
-	const staged = `${target}.${process.pid}.tmp`;
 	const value = `${process.pid}:${processBirthToken() ?? ""}`;
 	try {
-		writeFileSync(staged, value, { mode: 0o600 });
-		renameSync(staged, target);
+		safeResourceWrite(target, value, { mode: 0o600, durable: false });
 	} catch {
-		rmSync(staged, { force: true });
+		// Best-effort process-lifetime pid marker.
 	}
 }
 
@@ -161,14 +160,11 @@ export function markWorkspaceExit(env: NodeJS.ProcessEnv = process.env, exitCode
 	const header =
 		(exitCode === 0 ? "" : `pancode-exit:${exitCode}\n`) +
 		(failure === null ? "" : `${FAILURE_HEADER}${JSON.stringify(failure)}\n`);
-	// Sanitized pane ids hold no dot, so the staged name is never another pane's marker.
-	const staged = `${marker}.${process.pid}.tmp`;
 	try {
-		writeFileSync(staged, `${header}${heldExitSummary() ?? ""}`, { mode: 0o600 });
-		renameSync(staged, marker);
+		safeResourceWrite(marker, `${header}${heldExitSummary() ?? ""}`, { mode: 0o600, durable: false });
 		return;
 	} catch {
-		rmSync(staged, { force: true });
+		// Fall back to writing the minimal exit header below.
 	}
 	try {
 		writeFileSync(marker, header, { mode: 0o600 });

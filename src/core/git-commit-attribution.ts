@@ -1,15 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import {
-	accessSync,
-	chmodSync,
-	existsSync,
-	constants as fsConstants,
-	readFileSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { accessSync, chmodSync, existsSync, constants as fsConstants, readFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { AI_AGENT_NAME } from "./agent-environment.js";
 import {
@@ -27,6 +18,7 @@ import { writeDiagnostic } from "./diagnostics.js";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "./internal-git.js";
 import { gitExecFileSync } from "./internal-git-run.js";
 import { makeDirectorySync } from "./make-directory.js";
+import { safeResourceWrite } from "./safe-resource-write.js";
 import { installWindowsLauncher, windowsLaunchFile } from "./windows-launcher.js";
 import { pancodeStateDir } from "./xdg.js";
 
@@ -842,13 +834,7 @@ function installManagedScript(path: string, script: string): void {
 	} catch {
 		// Unreadable content is replaced below; the path is PanCode-owned.
 	}
-	const temporary = `${path}.tmp-${process.pid}-${Date.now()}`;
-	try {
-		writeFileSync(temporary, script, { encoding: "utf8", mode: 0o755 });
-		renameSync(temporary, path);
-	} finally {
-		rmSync(temporary, { force: true });
-	}
+	safeResourceWrite(path, script, { encoding: "utf8", mode: 0o755 });
 }
 
 function managedHooksDirectoryIsIntact(directory: string): boolean {

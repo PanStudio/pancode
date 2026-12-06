@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { randomUUID } from "node:crypto";
-import {
-	existsSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	renameSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gitExecFileSync, gitVia } from "../../core/internal-git-run.js";
-import { makeDirectorySync } from "../../core/make-directory.js";
 import { runCommandVector } from "../../core/safe-exec.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
 import { OUTPUT_TAIL_BYTES } from "./host-verification-runner.js";
 import type { RunHostVerificationCheck } from "./types.js";
@@ -114,14 +104,11 @@ export function readBaseReplay(stateDir: string, key: string): BaseReplay | unde
 export function storeBaseReplay(stateDir: string, key: string, replay: BaseReplay): void {
 	const target = baseReplayPath(stateDir, key);
 	const dir = dirname(target);
-	makeDirectorySync(dir);
-	const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
-	writeFileSync(
-		temporary,
+	safeResourceWrite(
+		target,
 		JSON.stringify({ version: BASE_REPLAY_VERSION, exitCode: replay.exitCode, lines: replay.lines }),
-		"utf8",
+		{ encoding: "utf8", durable: false },
 	);
-	renameSync(temporary, target);
 	const stale = readdirSync(dir)
 		.filter((name) => name.endsWith(".json"))
 		.map((name) => ({ name, mtimeMs: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))

@@ -19,7 +19,6 @@ import {
 	openSync,
 	readFileSync,
 	readSync,
-	renameSync,
 	rmSync,
 	statSync,
 	utimesSync,
@@ -32,6 +31,7 @@ import { StringDecoder } from "node:string_decoder";
 import { setTimeout as sleep } from "node:timers/promises";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
+import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { flushStdout } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { isControlLine, WORKER_DETACH_EXITED_MARKER } from "../lib/worker-wire/protocol.js";
@@ -124,12 +124,10 @@ function mtimeAgeMs(path: string): number | null {
 }
 
 function writeMetaAtomic(metaPath: string, meta: SpoolMeta): void {
-	const tmp = `${metaPath}.${process.pid}.tmp`;
 	try {
-		withFd(tmp, TRUNC_FLAGS, (fd) => writeAll(fd, `${JSON.stringify(meta)}\n`));
-		renameSync(tmp, metaPath);
+		safeResourceWrite(metaPath, `${JSON.stringify(meta)}\n`, { mode: 0o600 });
 	} catch {
-		rmSync(tmp, { force: true });
+		// Best-effort spool metadata update; callers tolerate a stale or absent meta file.
 	}
 }
 

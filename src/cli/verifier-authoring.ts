@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { randomUUID } from "node:crypto";
-import { existsSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { isMap, isSeq, parseDocument, stringify, type YAMLMap } from "yaml";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { compareCodepoints } from "../core/ordering.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../core/safe-exec.js";
+import { safeResourceWrite } from "../core/safe-resource-write.js";
 import type { DeclaredCheckKind } from "../core/telemetry/session-vocabulary.js";
 import { parseTomlDocument, tomlTableAt } from "../core/toml.js";
 import { loadValidationContract, VALIDATION_CONTRACT_MARKDOWN_PATH } from "../domains/safety/validation-contract.js";
@@ -896,17 +896,7 @@ function writeValidatedDraft(draft: VerifierDraft, validation: Extract<VerifierD
 	const realDirectory = realpathSync(directory);
 	resolveSafeCwd(realDirectory, realRoot);
 	const realCatalogPath = path.join(realDirectory, path.basename(draft.catalogPath));
-	const temporaryPath = path.join(
-		realDirectory,
-		`.${path.basename(draft.catalogPath)}.${process.pid}.${randomUUID()}.tmp`,
-	);
-	try {
-		writeFileSync(temporaryPath, validation.text, { encoding: "utf8", flag: "wx", mode: 0o644 });
-		renameSync(temporaryPath, realCatalogPath);
-	} catch (error) {
-		rmSync(temporaryPath, { force: true });
-		throw error;
-	}
+	safeResourceWrite(realCatalogPath, validation.text, { encoding: "utf8", mode: 0o644 });
 }
 
 /**
