@@ -302,7 +302,7 @@ describe("PanCode rendering invariants", () => {
 		]);
 		// One fold for the three explorations: the reasoning between them does not split it.
 		strictEqual(rendered.match(/explored/gu)?.length, 1, rendered);
-		match(rendered, /▸ explored 2 files, 1 search ✓\n {2}│ src\/retry\.js · `Math\.random` · tests\/retry\.test\.js/u);
+		match(rendered, /^▸ explored 2 files, 1 search {2,}✓$/mu);
 		// A marker ahead of the fold, one ahead of the command, and one ahead of the answer.
 		deepStrictEqual(markerRows(rendered), [
 			"│ Thinking · /view",
@@ -2810,14 +2810,14 @@ describe("transcript block grammar", () => {
 			const rows = panel.render(100).map(stripTerminalSequences);
 			const at = (pattern: RegExp) => rows.findIndex((row) => pattern.test(row));
 			const reading = at(/Reading first\./u);
-			const grep = at(style === "compact" ? /explored 1 search ✓/u : /searched for `needle` in src/u);
+			const grep = at(/searched for `needle` in src/u);
 			const git = at(/git status/u);
 			const found = at(/Found it\./u);
 			ok(reading > 0 && grep > reading && found > git, rows.join("\n"));
 			strictEqual(rows[reading - 1], "", "reasoning and prose are separated");
 			strictEqual(rows[grep - 1], "", "prose and the first action are separated");
-			// Compact folds the lone search into a counted row with its target nested beneath it.
-			strictEqual(git, grep + (style === "detailed" ? 5 : style === "compact" ? 2 : 1), rows.join("\n"));
+			// A lone search renders flat rather than wrapping, so Compact and Standard stack it right ahead of git status.
+			strictEqual(git, grep + (style === "detailed" ? 5 : 1), rows.join("\n"));
 			strictEqual(rows[found - 1], "", "resumed prose is separated from the actions");
 			ok(rows[reading]?.startsWith(`${GLYPH.agent} `));
 			ok(rows[found]?.startsWith(`${GLYPH.agent} `), "every prose block carries the agent glyph");
@@ -4136,20 +4136,14 @@ describe("tool classes", () => {
 		act(panel, "f1", "read", { path: "gone.ts" }, text("read: no such file"), true);
 		act(panel, "f2", "read", { path: "c.ts" }, lines(1));
 		const plain = plainRender(panel, 100);
-		match(
-			plain,
-			new RegExp(
-				`${GLYPH.toolHeader} explored 1 file, 1 search, 1 directory ✓\\n  │ a\\.ts · \`needle\` in src · src`,
-				"u",
-			),
-		);
+		match(plain, new RegExp(`^${GLYPH.toolHeader} explored 1 file, 1 search, 1 directory {2,}✓$`, "mu"));
 		match(
 			plain,
 			new RegExp(`${GLYPH.classMutate} edited a\\.ts · \\+1 -1 ✓.*\\n${GLYPH.classMutate} wrote b\\.ts · \\+1 -0 ✓`, "u"),
 		);
 		strictEqual(plain.match(new RegExp(`^\\${GLYPH.classExecute} Panos ran`, "gmu"))?.length, 2, plain);
 		match(plain, new RegExp(`${GLYPH.toolHeader} reading gone\\.ts ✗`, "u"));
-		match(plain, new RegExp(`${GLYPH.toolHeader} explored 1 file ✓\\n  │ c\\.ts`, "u"));
+		match(plain, new RegExp(`^${GLYPH.toolHeader} read c\\.ts · lines 1-1 of 1 ✓$`, "mu"));
 	});
 });
 
