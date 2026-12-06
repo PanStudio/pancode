@@ -113,7 +113,10 @@ export function registerDevRoot(root: string): { ok: true } | { ok: false; heldB
 			birthToken: processBirthToken(),
 			registeredAt: held?.registeredAt ?? new Date().toISOString(),
 		};
-		safeResourceWrite(file, `${JSON.stringify({ version: 1, roots }, null, 2)}\n`, { encoding: "utf8" });
+		safeResourceWrite(file, `${JSON.stringify({ version: 1, roots }, null, 2)}\n`, {
+			encoding: "utf8",
+			durable: false,
+		});
 		return { ok: true as const };
 	});
 }
@@ -127,7 +130,10 @@ export function releaseDevRoots(root?: string): void {
 		const roots = liveRoots(readRegistry(file));
 		for (const [candidate, record] of Object.entries(roots))
 			if (record.owner === OWNER && (key === undefined || candidate === key)) delete roots[candidate];
-		safeResourceWrite(file, `${JSON.stringify({ version: 1, roots }, null, 2)}\n`, { encoding: "utf8" });
+		safeResourceWrite(file, `${JSON.stringify({ version: 1, roots }, null, 2)}\n`, {
+			encoding: "utf8",
+			durable: false,
+		});
 	});
 }
 

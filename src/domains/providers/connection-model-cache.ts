@@ -312,6 +312,7 @@ export function recordConnectionModelSnapshot(
 		const cacheDir = options.cacheDir ?? pancodeCacheDir();
 		safeResourceWrite(connectionModelSnapshotPath(connection.id, cacheDir), `${JSON.stringify(snapshot, null, 2)}\n`, {
 			encoding: "utf8",
+			durable: false,
 		});
 		return true;
 	} catch {

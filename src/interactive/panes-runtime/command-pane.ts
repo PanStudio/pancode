@@ -160,7 +160,7 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 				shellSandbox: serializeMainSandboxPolicy(policy),
 				...(resourceLimits !== undefined ? { resourceLimits } : {}),
 			})}\n`,
-			{ mode: 0o600 },
+			{ mode: 0o600, durable: false },
 		);
 
 		const pendingId = ctx.beginPendingOpen(resolved.name);

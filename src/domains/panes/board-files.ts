@@ -79,11 +79,11 @@ function isBoardViewId(value: string): boolean {
 }
 
 export function writeBoardSelection(file: string, selection: BoardSelection): void {
-	safeResourceWrite(file, `${JSON.stringify(selection)}\n`);
+	safeResourceWrite(file, `${JSON.stringify(selection)}\n`, { durable: false });
 }
 
 export function writeBoardViewFile(dir: string, file: BoardViewFile): void {
-	safeResourceWrite(path.join(dir, boardViewFileName(file.viewId)), `${JSON.stringify(file)}\n`);
+	safeResourceWrite(path.join(dir, boardViewFileName(file.viewId)), `${JSON.stringify(file)}\n`, { durable: false });
 }
 
 /** Null on a missing, torn or foreign file: the pane keeps what it drew and tries again on the next poll. */

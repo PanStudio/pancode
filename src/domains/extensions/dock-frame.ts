@@ -89,7 +89,7 @@ export function writeExtensionDockFrame(file: string, frame: ExtensionDockFrame)
 	if (Buffer.byteLength(encoded) > MAX_FILE_BYTES) throw new Error("extension dock frame exceeds 8 MiB");
 	const previous = readExtensionDockFrame(file);
 	if (previous.ok && frame.seq <= previous.frame.seq) throw new Error("extension dock frame sequence must increase");
-	safeResourceWrite(file, encoded);
+	safeResourceWrite(file, encoded, { durable: false });
 }
 
 export function readExtensionDockFrame(

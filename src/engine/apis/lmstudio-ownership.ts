@@ -24,9 +24,9 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { BIRTH_TOKEN_SOURCE_AVAILABLE, processAlive, processBirthToken } from "../../core/process-identity.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { pancodeStatePath } from "../../core/xdg.js";
-import { atomicWrite } from "../session.js";
 
 interface PancodeLoadRecord {
 	instanceId: string;
@@ -107,7 +107,7 @@ async function withOwnership<T>(serverKey: string, fn: (file: OwnershipFile) => 
 			const before = JSON.stringify(file);
 			file.leases = liveLeases;
 			const result = fn(file);
-			if (JSON.stringify(file) !== before) atomicWrite(path, JSON.stringify(file, null, 2));
+			if (JSON.stringify(file) !== before) safeResourceWrite(path, JSON.stringify(file, null, 2), { durable: false });
 			return result;
 		},
 		{ timeoutMs: LOCK_TIMEOUT_MS, onAcquireFailure: "run-unlocked" },

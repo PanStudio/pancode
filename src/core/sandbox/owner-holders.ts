@@ -64,7 +64,11 @@ function readOwnerHolders(recordPath: string): OwnerHolders | "corrupt" {
 }
 
 function writeOwnerHolders(recordPath: string, holders: OwnerHolders): void {
-	safeResourceWrite(recordPath, `${JSON.stringify(holders, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+	safeResourceWrite(recordPath, `${JSON.stringify(holders, null, 2)}\n`, {
+		encoding: "utf8",
+		mode: 0o600,
+		durable: false,
+	});
 }
 
 /**

@@ -111,7 +111,7 @@ function firstTimeoutFor(root: string, inputKey: string): boolean {
 	}
 	try {
 		ensureProjectIgnore(root);
-		safeResourceWrite(path, `${JSON.stringify({ inputKey })}\n`, { encoding: "utf8" });
+		safeResourceWrite(path, `${JSON.stringify({ inputKey })}\n`, { encoding: "utf8", durable: false });
 	} catch {
 		// Without the marker the next timeout warns again, which is the old behaviour.
 	}

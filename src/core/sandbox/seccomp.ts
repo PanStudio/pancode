@@ -244,7 +244,7 @@ export function sandboxFilterFile(program: Buffer): string {
 	} catch {
 		// Absent: written below.
 	}
-	if (current === null || !current.equals(program)) safeResourceWrite(file, program, { mode: 0o444 });
+	if (current === null || !current.equals(program)) safeResourceWrite(file, program, { mode: 0o444, durable: false });
 	return file;
 }
 

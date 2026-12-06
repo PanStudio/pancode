@@ -446,7 +446,7 @@ function rememberNamedChoiceRejection(model: EngineModel, connectionId: string, 
 	try {
 		const marks = readNamedChoiceMarks();
 		marks[key] = { reason, at: Date.now() };
-		safeResourceWrite(namedChoiceMarksPath(), `${JSON.stringify(marks, null, 2)}\n`, { mode: 0o600 });
+		safeResourceWrite(namedChoiceMarksPath(), `${JSON.stringify(marks, null, 2)}\n`, { mode: 0o600, durable: false });
 	} catch {
 		/* Kept for this process only. */
 	}

@@ -141,7 +141,7 @@ export class SemanticStorage {
 	write(name: string, value: unknown): void {
 		const text = JSON.stringify(value);
 		if (Buffer.byteLength(text) > this.maxBytes) throw new Error("Semantic storage byte limit exceeded");
-		safeResourceWrite(join(this.directory, name), text, { mode: 0o600 });
+		safeResourceWrite(join(this.directory, name), text, { mode: 0o600, durable: false });
 	}
 
 	load(projectId: string, profileKey: string, attempts = 2): Generation | null {
@@ -203,7 +203,10 @@ export class SemanticStorage {
 	commit(data: Generation): void {
 		const text = JSON.stringify({ ...data, records: data.records.map(compactRecord) });
 		if (Buffer.byteLength(text) > this.maxBytes) throw new Error("Semantic storage byte limit exceeded");
-		safeResourceWrite(join(this.directory, `generation-${data.generation}.json`), text, { mode: 0o600 });
+		safeResourceWrite(join(this.directory, `generation-${data.generation}.json`), text, {
+			mode: 0o600,
+			durable: false,
+		});
 		// The manifest is the only visibility switch; interruption leaves the old complete generation readable.
 		this.write("manifest.json", {
 			version: SEMANTIC_FORMAT,

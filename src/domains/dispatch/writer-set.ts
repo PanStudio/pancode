@@ -31,7 +31,7 @@ import {
 	processBirthToken,
 	processIsZombie,
 } from "../../core/process-identity.js";
-import { safeResourceWriteAsync } from "../../core/safe-resource-write.js";
+import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import {
 	tryWithStateFileLockSync,
 	withStateFileLockSection,
@@ -39,7 +39,6 @@ import {
 } from "../../core/state-file-lock.js";
 import { isStorePath, storeGrantBoundaries } from "../../core/store-paths.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { atomicWrite } from "../../engine/session.js";
 import type { AgentSpec } from "../agents/spec.js";
 import type { DispatchRequest } from "./contract.js";
 import { withDispatchIntentWriteRoots } from "./intent.js";
@@ -309,7 +308,9 @@ function startHeartbeat(path: string, checkout: string, pid: number, token: stri
 				const record = readRecord(path);
 				if (record?.checkout !== checkout || record.pid !== pid || record.processBirthToken !== token) return;
 				if (record.host !== hostname()) return;
-				atomicWrite(path, JSON.stringify({ ...record, ...leaseRenewal(Date.now()) }, null, 2));
+				safeResourceWrite(path, JSON.stringify({ ...record, ...leaseRenewal(Date.now()) }, null, 2), {
+					durable: false,
+				});
 			});
 		} catch {
 			// A failed beat is retried on the next tick; only a long run of them lets the record lapse.
@@ -456,6 +457,7 @@ async function tryJoin(input: JoinInput, checkout: string, path: string): Promis
 			);
 			if ("waitingOn" in prepared) return prepared;
 			await safeResourceWriteAsync(path, prepared.contents, {
+				durable: false,
 				withRename: (commit) =>
 					withStateFileLockSection(path, () => {
 						if ((localOwner && held.has(checkout)) || readRaw() !== prepared.before) throw conflict;

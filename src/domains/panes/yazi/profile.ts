@@ -276,7 +276,13 @@ function recordGenerationFailure(dir: string): void {
 	try {
 		rmSync(dir, { recursive: true, force: true });
 		makeDirectorySync(dir);
-		safeResourceWrite(join(dir, FAILURE_FILE), "Yazi profile generation failed validation. Run doctor --fix to retry.\n");
+		safeResourceWrite(
+			join(dir, FAILURE_FILE),
+			"Yazi profile generation failed validation. Run doctor --fix to retry.\n",
+			{
+				durable: false,
+			},
+		);
 	} catch {
 		// The marker is diagnostic; the null return already keeps either launcher off a failed profile.
 	}

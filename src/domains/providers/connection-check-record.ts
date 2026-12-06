@@ -55,6 +55,7 @@ export function recordConnectionCheck(
 			`${JSON.stringify(record, null, 2)}\n`,
 			{
 				encoding: "utf8",
+				durable: false,
 			},
 		);
 		return true;

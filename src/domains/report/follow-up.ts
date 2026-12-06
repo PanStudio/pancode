@@ -186,7 +186,10 @@ export async function runReplyCheck(stateDir: string, deps: FollowUpDeps = {}): 
 	if (last !== null && now.getTime() - last >= 0 && now.getTime() - last < REPLY_CHECK_INTERVAL_MS) return [];
 	const gh = findGhFor(deps);
 	if (gh === null) return [];
-	safeResourceWrite(replyCheckMarker(stateDir), `${JSON.stringify({ at: now.toISOString() })}\n`, { mode: 0o600 });
+	safeResourceWrite(replyCheckMarker(stateDir), `${JSON.stringify({ at: now.toISOString() })}\n`, {
+		mode: 0o600,
+		durable: false,
+	});
 	const lines: string[] = [];
 	for (const [id, entry] of watched) {
 		const status = await readIssueStatus(gh, entry.number, deps);

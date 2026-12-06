@@ -263,7 +263,7 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 				pid: process.pid,
 				birthToken: processBirthToken(),
 			}),
-			{ mode: 0o600 },
+			{ mode: 0o600, durable: false },
 		);
 		pane = await options.mux.openUtilityPane({
 			argv,

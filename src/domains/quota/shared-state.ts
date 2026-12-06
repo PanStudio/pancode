@@ -163,7 +163,10 @@ function writeShared(path: string, state: SharedQuotaState, nowMs: number): void
 	}
 	const cleared: Record<string, number> = {};
 	for (const [id, at] of state.cleared) if (nowMs - at < QUOTA_HOLD_CAP_MS) cleared[id] = at;
-	safeResourceWrite(path, `${JSON.stringify({ version: VERSION, entries, misses, cleared })}\n`, { mode: 0o600 });
+	safeResourceWrite(path, `${JSON.stringify({ version: VERSION, entries, misses, cleared })}\n`, {
+		mode: 0o600,
+		durable: false,
+	});
 }
 
 /** The free-text fields of a snapshot pass through the same redaction the telemetry journal applies (reading.ts). */

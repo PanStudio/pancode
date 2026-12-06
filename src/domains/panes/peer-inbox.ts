@@ -409,7 +409,7 @@ export function openPeerInbox(
 		makeDirectorySync(join(staging, part), 0o700);
 	}
 	const record: PeerInboxOwner = { version: 1, ...owner, birthToken: processBirthToken(owner.pid) };
-	safeResourceWrite(join(staging, "owner.json"), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+	safeResourceWrite(join(staging, "owner.json"), `${JSON.stringify(record)}\n`, { mode: 0o600, durable: false });
 	renameSync(staging, dir);
 	return { id, dir };
 }

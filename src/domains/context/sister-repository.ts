@@ -328,10 +328,11 @@ function refresh(inputs: CompileInputs): Promise<SisterRepositoryRules | null> {
 		const record: CachedCompile = { version: CACHE_VERSION, key: inputs.key, head, rules, ledger };
 		memo.set(inputs.key, record);
 		try {
-			await safeResourceWriteAsync(cachePathFor(inputs), `${JSON.stringify(record, null, 2)}\n`);
+			await safeResourceWriteAsync(cachePathFor(inputs), `${JSON.stringify(record, null, 2)}\n`, { durable: false });
 			await safeResourceWriteAsync(
 				join(sisterRepositoryStateDir(inputs.root), "ledger.json"),
 				`${JSON.stringify({ version: 1, root: inputs.root, head, entries: ledger }, null, 2)}\n`,
+				{ durable: false },
 			);
 		} catch {
 			// The cache saves the next process a compile; it decides nothing.

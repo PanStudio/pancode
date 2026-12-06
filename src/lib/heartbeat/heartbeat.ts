@@ -444,7 +444,7 @@ export function stateDirClockOffsetMs(): number | null {
 	const probe = join(liveSessionsDir(), `.clock-probe-${process.pid}-${Date.now()}`);
 	try {
 		const before = Date.now();
-		safeResourceWrite(probe, "");
+		safeResourceWrite(probe, "", { durable: false });
 		const after = Date.now();
 		const mtimeMs = statSync(probe).mtimeMs;
 		if (mtimeMs < before - 1_000) return mtimeMs - before;
@@ -529,7 +529,7 @@ export function startSessionHeartbeat(input: {
 			...(activity !== undefined ? { activity } : {}),
 		};
 		try {
-			safeResourceWrite(liveRecordPath(meta.id), `${JSON.stringify(record)}\n`);
+			safeResourceWrite(liveRecordPath(meta.id), `${JSON.stringify(record)}\n`, { durable: false });
 		} catch {
 			// See the doc comment: a beat that cannot land is retried on the next one.
 		}

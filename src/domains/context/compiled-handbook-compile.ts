@@ -41,7 +41,10 @@ const MANIFESTS: ReadonlyArray<string> = [
 ];
 
 function writeSidecar(root: string, sidecar: CompiledHandbookSidecar): void {
-	safeResourceWrite(compiledHandbookSidecarPath(root), `${JSON.stringify(sidecar, null, 2)}\n`, { encoding: "utf8" });
+	safeResourceWrite(compiledHandbookSidecarPath(root), `${JSON.stringify(sidecar, null, 2)}\n`, {
+		encoding: "utf8",
+		durable: false,
+	});
 }
 
 /** Compile the handbook of the repository at `root` into its cache; returns the files it read, stamped. `onListed` gets a key for the listed tree. */
@@ -85,7 +88,7 @@ export function compileHandbookCache(root: string, onListed?: (inputKey: string)
 		const compiled = compileHandbookFromTree({ cwd: root, repositoryFiles: files, adoption, enforcement });
 		if (compiled) {
 			ensureProjectIgnore(root);
-			safeResourceWrite(compiledHandbookPath(root), compiled.markdown, { encoding: "utf8" });
+			safeResourceWrite(compiledHandbookPath(root), compiled.markdown, { encoding: "utf8", durable: false });
 			writeSidecar(root, {
 				version: COMPILE_VERSION,
 				fingerprint,

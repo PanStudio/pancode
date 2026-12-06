@@ -99,6 +99,7 @@ function saveDigestCache(cache: DigestCache, entries: Map<string, DigestEntry>):
 	try {
 		safeResourceWrite(cache.path, JSON.stringify({ v: 1, entries: Object.fromEntries(entries) }), {
 			encoding: "utf8",
+			durable: false,
 		});
 	} catch {
 		// Best effort; the next computation re-reads.
