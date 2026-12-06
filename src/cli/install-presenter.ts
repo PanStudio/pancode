@@ -118,9 +118,9 @@ export function measurePath(targetPath: string): {
 }
 
 export function shortenPath(targetPath: string, home = homedir()): string {
-	if (!targetPath) return targetPath;
+	if (!targetPath || process.platform === "win32") return targetPath;
 	if (targetPath === home) return "~";
-	if (targetPath.startsWith(`${home}/`) || targetPath.startsWith(`${home}\\`)) {
+	if (targetPath.startsWith(`${home}/`)) {
 		return `~/${targetPath.slice(home.length + 1)}`;
 	}
 	return targetPath;
