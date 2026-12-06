@@ -210,7 +210,12 @@ export async function loadBootDomains(input: BootDomainsInput) {
 	const result: LoadResult = await loadDomains(
 		[
 			options.startupSettings
-				? createConfigDomainModule(options.startupSettings, { holdReloads: bootPhaseBoundary !== undefined })
+				? createConfigDomainModule(options.startupSettings, {
+						holdReloads: bootPhaseBoundary !== undefined,
+						...(options.startupSettingsSources !== undefined ? { initialSources: options.startupSettingsSources } : {}),
+						...(options.startupProjectWarning !== undefined ? { initialProjectWarning: options.startupProjectWarning } : {}),
+						...(options.emitStartupProjectWarning === true ? { emitInitialProjectWarning: true } : {}),
+					})
 				: ConfigDomainModule,
 			createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 			PluginsDomainModule,

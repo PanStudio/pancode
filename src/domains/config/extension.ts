@@ -32,6 +32,12 @@ export interface ConfigBundleOptions {
 	 * reload pending, and `releaseReloads()` runs it once with both in place.
 	 */
 	holdReloads?: boolean;
+	/** Effective layer sources matching `initialSettings`, avoiding a second layered read on first `sources()`. */
+	initialSources?: Record<string, SettingsOrigin>;
+	/** Precomputed project-layer warning matching `initialSettings`; `null` means none. */
+	initialProjectWarning?: string | null;
+	/** Emit `initialProjectWarning` on start when the caller did not already print it. */
+	emitInitialProjectWarning?: boolean;
 }
 
 export function createConfigBundle(
@@ -120,6 +126,7 @@ export function createConfigBundle(
 			return;
 		}
 		let next: PancodeSettings;
+		let nextSources: Record<string, SettingsOrigin>;
 		try {
 			// One file read keeps the strict user-settings gate while workspace
 			// overlays retain their established best-effort diagnostics.
@@ -128,6 +135,7 @@ export function createConfigBundle(
 			if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
 			projectWarning = warning;
 			next = layered.settings;
+			nextSources = layered.sources;
 		} catch (err) {
 			// The rejection is the whole effect: `snapshot` is untouched, so the
 			// session keeps running on the last good settings.
@@ -143,6 +151,7 @@ export function createConfigBundle(
 		}
 		publishReloadFailure(null);
 		snapshot = retainSessionConnections(next);
+		sourcesFor = { snapshot, sources: nextSources };
 		configureGitCommitAttribution(next.integrations.git);
 		if (!prev) return;
 		dispatchChange(prev, snapshot, "file");
@@ -154,12 +163,23 @@ export function createConfigBundle(
 				const owned = structuredClone(initialSettings) as PancodeSettings;
 				keepConnectionOrigins(initialSettings.connections, owned.connections);
 				snapshot = pinRunSettings(owned);
-				projectWarning = formatSettingsLayerWarning(readLayeredSettings(process.cwd()));
+				if (options.initialSources !== undefined) {
+					sourcesFor = { snapshot, sources: { ...options.initialSources } };
+				}
+				if (options.initialProjectWarning !== undefined) {
+					projectWarning = options.initialProjectWarning;
+					if (options.emitInitialProjectWarning === true && projectWarning !== null) writeDiagnostic(projectWarning);
+				} else {
+					const layered = readLayeredSettings(process.cwd());
+					projectWarning = formatSettingsLayerWarning(layered);
+					if (sourcesFor === null) sourcesFor = { snapshot, sources: layered.sources };
+				}
 			} else {
 				const layered = readStrictLayeredSettings(process.cwd());
 				projectWarning = formatSettingsLayerWarning(layered);
 				if (projectWarning !== null) writeDiagnostic(projectWarning);
 				snapshot = pinRunSettings(layered.settings);
+				sourcesFor = { snapshot, sources: layered.sources };
 			}
 			configureGitCommitAttribution(snapshot.integrations.git);
 			// A command that loads domains without the session composition root (fleet, init, the context wiki)

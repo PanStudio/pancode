@@ -12,7 +12,8 @@ import { agentRoute, presetRoute, WORKER_SLOTS } from "../core/presets.js";
 import { keepConnectionOrigins } from "../core/project-connection-urls.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
-import { readStrictLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
+import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
+import { type LayeredSettings, readStrictLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
 import { telemetryHub } from "../core/telemetry/hub.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import { setRunDeadline } from "../core/termination-phase.js";
@@ -126,11 +127,12 @@ export async function borrowHeadlessRoute(
 	connectionId: string | undefined,
 	model: string | undefined,
 	preset?: string,
+	preloadedLayered?: LayeredSettings,
 ): Promise<{ settings: PancodeSettings; notice: string } | number | null> {
 	let settings: PancodeSettings;
 	let projectConnections: boolean;
 	try {
-		const layered = readStrictLayeredSettings(process.cwd());
+		const layered = preloadedLayered ?? readStrictLayeredSettings(process.cwd());
 		// The routes the run will take: the active preset (`--preset`, else `presets.use`) over the saved leaves.
 		settings = applyRouteOverlay(layered.settings, preset !== undefined ? { preset } : undefined);
 		// `connections` replaces wholesale across layers, so a project origin means every saved connection is the project's.
@@ -626,7 +628,13 @@ async function executeRunCommand(
 					// operator config error, not an assistant response. Reject it before the
 					// headless turn so the resolver diagnostic never streams to stdout as a
 					// message_end/agent_end assistant turn.
-					const borrowed = await borrowHeadlessRoute(parsed.connection, parsed.model, parsed.preset);
+					let startupLayered: LayeredSettings | undefined;
+					try {
+						startupLayered = readStrictLayeredSettings(process.cwd());
+					} catch {
+						// Unreadable or invalid settings keep the boot path's own diagnostic.
+					}
+					const borrowed = await borrowHeadlessRoute(parsed.connection, parsed.model, parsed.preset, startupLayered);
 					const presetRouted = (settings: PancodeSettings): PancodeSettings =>
 						applyRouteOverlay(settings, parsed.preset !== undefined ? { preset: parsed.preset } : undefined);
 					if (typeof borrowed === "number") return borrowed;
@@ -635,7 +643,8 @@ async function executeRunCommand(
 					if (parsed.dryRun === true) {
 						const { buildRunPlan, dryRunPricingRefusal, writeRunPlan } = await import("./run-plan.js");
 						// The same layered stack the real run boots from, so a trusted project's chat route is the one previewed.
-						const settings = borrowed?.settings ?? presetRouted(readStrictLayeredSettings(process.cwd()).settings);
+						const settings =
+							borrowed?.settings ?? presetRouted((startupLayered ?? readStrictLayeredSettings(process.cwd())).settings);
 						// CLI-P16: a run the require-priced preflight would refuse is refused here too, not previewed.
 						const pricing = await dryRunPricingRefusal(parsed, settings);
 						if (pricing !== undefined) {
@@ -649,16 +658,8 @@ async function executeRunCommand(
 						return writeRunPlan(parsed, shown);
 					}
 					// No route at all is a configuration refusal before any work: exit 2 under every output format.
-					if (borrowed === null && parsed.connection === undefined) {
-						let unconfigured = false;
-						try {
-							unconfigured =
-								classifyDefaultConnection(presetRouted(readStrictLayeredSettings(process.cwd()).settings)).kind ===
-								"no-connection";
-						} catch {
-							// Unreadable settings keep the boot path's own diagnostic.
-						}
-						if (unconfigured) {
+					if (borrowed === null && parsed.connection === undefined && startupLayered !== undefined) {
+						if (classifyDefaultConnection(presetRouted(startupLayered.settings)).kind === "no-connection") {
 							writeRunDiagnostic(
 								"pancode run: not configured: no model connection is saved; run `pancode configure` or pass --connection <id>\n",
 								"not_configured",
@@ -666,7 +667,13 @@ async function executeRunCommand(
 							return 2;
 						}
 					}
-					if (borrowed === null && parsed.connection !== undefined && explicitConnectionMissing(parsed.connection)) {
+					if (
+						borrowed === null &&
+						parsed.connection !== undefined &&
+						(startupLayered !== undefined
+							? !startupLayered.settings.connections.some((connection) => connection.id === parsed.connection)
+							: explicitConnectionMissing(parsed.connection))
+					) {
 						writeRunDiagnostic(`pancode run: connection '${parsed.connection}' not found in settings.connections\n`);
 						return 2;
 					}
@@ -680,7 +687,21 @@ async function executeRunCommand(
 							...(noSkills ? { noSkills: true } : {}),
 							...(options.noMcp ? { noMcp: true } : {}),
 							...(skillPaths.length > 0 ? { skillPaths } : {}),
-							...(borrowed !== null ? { startupSettings: borrowed.settings } : {}),
+							...(borrowed !== null
+								? {
+										startupSettings: borrowed.settings,
+										...(startupLayered !== undefined
+											? { startupProjectWarning: formatSettingsLayerWarning(startupLayered) }
+											: {}),
+									}
+								: startupLayered !== undefined
+									? {
+											startupSettings: startupLayered.settings,
+											startupSettingsSources: startupLayered.sources,
+											startupProjectWarning: formatSettingsLayerWarning(startupLayered),
+											emitStartupProjectWarning: true,
+										}
+									: {}),
 							headless: {
 								// SPEC 6.8 step 1: the schema and one line ride the task text; no tool or system fragment varies.
 								prompt:
