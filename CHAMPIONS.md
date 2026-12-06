@@ -4,4 +4,3 @@ Thank you to everyone who reported a problem and asked to be credited. Every rep
 
 @hagyro
 @ikourkouta-svg
-@JaimeCernuda
