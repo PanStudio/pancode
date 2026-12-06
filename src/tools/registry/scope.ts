@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ToolName } from "../../core/tool-names.js";
-import type { MiddlewareEffect, MiddlewareHookInput } from "../../domains/middleware/types.js";
+import type { MiddlewareEffect, MiddlewareHookInput, ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import type { AdmissionAskSource, AdmissionDisposition, ApprovalAuthority } from "../../domains/safety/admission.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
@@ -47,6 +47,8 @@ export interface ParkedCall {
 	hookDrift?: GitHookDriftReport;
 	/** Set when a before_tool hook's `request_approval` parked the call: what its hook stage decided. */
 	settledHookEffects?: ReadonlyArray<MiddlewareEffect>;
+	/** Physical path landing captured at admission so a symlink swap while parked cannot move the target (SAF-3). */
+	admittedLanding?: ToolCallLanding;
 	/** Settles an operator-only ask once the operator approves it (a contained command's egress ask). */
 	approve?: (requestedBy: string | undefined) => void;
 	/** Settles an operator-only ask as unasked (not remembered as a denial) when its turn ends. */

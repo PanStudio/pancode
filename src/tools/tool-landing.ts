@@ -33,7 +33,7 @@ export function pathToolLanding(
 		const target = resolveReadTarget(raw !== undefined && raw.length > 0 ? raw : ".");
 		return { path: { arg: "path", path: target.path, resolved: target.physical !== undefined } };
 	}
-	if (WRITE_PATH_TOOLS.has(tool) && raw !== undefined) {
+	if (WRITE_PATH_TOOLS.has(tool) && raw !== undefined && raw.length > 0) {
 		const target = resolveMutationTarget(raw);
 		return { path: { arg: "path", path: target.path, resolved: target.physical !== undefined } };
 	}
@@ -69,7 +69,7 @@ function movedLanding(tool: string, now: string, judged: string): string {
  * `publishFileAtomically`, as its `admitTarget`. The entry check
  * (`hookLandingRefusal`) runs before the mutation queue and the tool's own
  * reads; a link swapped in meanwhile moves the physical publish target, so
- * that target is held to the hook-judged landing as well as to the write
+ * that target is held to the admitted landing as well as to the write
  * roots. With neither a landing nor a write-root check there is nothing to
  * admit.
  */
