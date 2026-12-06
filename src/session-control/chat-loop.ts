@@ -305,6 +305,8 @@ export interface ChatSubmitOptions {
 	isAdmissionCurrent?: () => boolean;
 	/** Internal: the operator-stop serial when the public submit took its FIFO ticket; a stop since refuses admission. */
 	operatorStopSerialAtTicket?: number;
+	/** Internal: `activeSubmit` captured when `submitTracked` joined it; an interrupt awaits this run to settle. */
+	priorSubmitAtTicket?: Promise<void>;
 	/** Host-owned run identity, scoped to this submit and its internal continuations. */
 	hostRun?: ToolInvokeOptions["hostRun"];
 	images?: ReadonlyArray<ImageContent>;
@@ -1084,11 +1086,8 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		/** The running submit's runtime, where its own messages start, and whether it is a yolo continuation. */
 		stepTurnScope: null,
 		// Settlement tracking for whenSettled(): every submit still going, coerced
-		// to never reject so shutdown ordering cannot throw. `priorSubmit` is what
-		// `activeSubmit` held before the latest submit joined it, which is the run an
-		// interrupt has to wait out.
+		// to never reject so shutdown ordering cannot throw.
 		activeSubmit: Promise.resolve(),
-		priorSubmit: Promise.resolve(),
 		sessionResetSettlement: Promise.resolve(),
 		machinePreparation: null,
 		machineTurnRunning: null,

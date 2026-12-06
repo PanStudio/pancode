@@ -55,9 +55,9 @@ export async function submitWhileStreaming(
 		} else {
 			// Cancel, then wait for the cancelled run to settle (its in-flight
 			// tool results and closing ledger turn), then fall through to the
-			// fresh-prompt path below. `priorSubmit` is the run being cancelled;
-			// `activeSubmit` already points at this call.
-			const prior = loop.priorSubmit;
+			// fresh-prompt path below. `priorSubmitAtTicket` is the run being
+			// cancelled, captured before `activeSubmit` included this call.
+			const prior = options.priorSubmitAtTicket ?? Promise.resolve();
 			loop.api.cancel(
 				options.triageInterrupt === true
 					? {

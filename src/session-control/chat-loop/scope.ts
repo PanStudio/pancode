@@ -101,7 +101,6 @@ export interface ChatLoopScope {
 	lastStepPipeline: StepPipelineEnd | null;
 	stepTurnScope: { evidence: SubmitEvidence; continuation: boolean } | null;
 	activeSubmit: Promise<void>;
-	priorSubmit: Promise<void>;
 	sessionResetSettlement: Promise<void>;
 	machinePreparation: { token: object; runtime: AgentRuntime | null } | null;
 	machineTurnRunning: object | null;

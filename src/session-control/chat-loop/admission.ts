@@ -19,7 +19,6 @@ export function createChatLoopAdmission(
 		| "machinePreparation"
 		| "operatorStopSerial"
 		| "prewarm"
-		| "priorSubmit"
 		| "turnActive"
 	>,
 	submitInner: ChatLoop["submit"],
@@ -28,22 +27,24 @@ export function createChatLoopAdmission(
 	const submitTracked: ChatLoop["submit"] = (text, options) => {
 		// A public submit carries the serial it read at its ticket; an internal one is current from here.
 		const operatorStopSerialAtTicket = options?.operatorStopSerialAtTicket ?? loop.operatorStopSerial;
-		loop.priorSubmit = loop.activeSubmit;
+		const priorSubmit = loop.activeSubmit;
 		const preparationToken = options?.machineTurn?.preparationToken;
 		loop.machinePreparation = preparationToken === undefined ? null : { token: preparationToken, runtime: null };
 		// The flag brackets the whole submit, including the early returns an
 		// admission failure takes, so a refused turn does not leave the pre-warm
 		// believing a turn is still running.
 		loop.turnActive = true;
-		const run = submitInner(text, { ...options, operatorStopSerialAtTicket }).finally(() => {
-			if (loop.machinePreparation?.token === preparationToken) loop.machinePreparation = null;
-			loop.turnActive = false;
-			keepalive.cancel();
-		});
+		const run = submitInner(text, { ...options, operatorStopSerialAtTicket, priorSubmitAtTicket: priorSubmit }).finally(
+			() => {
+				if (loop.machinePreparation?.token === preparationToken) loop.machinePreparation = null;
+				loop.turnActive = false;
+				keepalive.cancel();
+			},
+		);
 		// A steer during a run is a submit that returns at once. Replacing the record with it forgot the
 		// live run, so an interrupt's wait for the cancel to settle returned early and shutdown could stop the writer
 		// under a persisting turn. The record covers every submit still going.
-		loop.activeSubmit = Promise.all([loop.priorSubmit, run.catch(() => {})]).then(() => {});
+		loop.activeSubmit = Promise.all([priorSubmit, run.catch(() => {})]).then(() => {});
 		return run;
 	};
 
