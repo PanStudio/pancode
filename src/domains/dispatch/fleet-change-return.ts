@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { relative, resolve, sep } from "node:path";
 import { PANCODE_COMMIT_EMAIL, PANCODE_COMMIT_NAME } from "../../core/commit-attribution.js";
-import { readSettings } from "../../core/config.js";
 import { landCommitAttribution } from "../../core/git-commit-attribution.js";
 import { sha256Hex } from "../../core/hash.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { writeRootsCover } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import type { TaskWorktree, TaskWorktreeRemote } from "../../tools/task-worktree.js";
 import {
@@ -280,5 +280,5 @@ export async function releaseKeptRemoteTaskWorktree(
 	record: TaskWorktreeRemote | null,
 ): Promise<string | null> {
 	if (worktree === null || record === null) return null;
-	return releaseRemoteTaskWorktree(worktree, record, readSettings().fleet.hosts);
+	return releaseRemoteTaskWorktree(worktree, record, effectiveSettings().fleet.hosts);
 }

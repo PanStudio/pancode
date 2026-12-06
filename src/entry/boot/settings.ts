@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { type PancodeSettings, readSettings } from "../../core/config.js";
+import type { PancodeSettings } from "../../core/config.js";
 import type { OutputStyle } from "../../core/defaults.js";
 import { type SessionOverrides, seedSessionRouting } from "../../core/session-routing.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
 import { takeContainedYoloNotice } from "../../domains/install/index.js";
@@ -67,7 +68,7 @@ export function buildBootSettings(input: BootSettingsInput) {
 	if (
 		options.headless !== undefined &&
 		options.headless.autonomy === undefined &&
-		(config?.get() ?? readSettings()).safety.autonomy === "yolo"
+		effectiveSettings(config).safety.autonomy === "yolo"
 	) {
 		process.stderr.write(
 			"pancode run: autonomy default (settings.yaml sets yolo, which a headless run takes only from --autonomy yolo)\n",
@@ -77,7 +78,7 @@ export function buildBootSettings(input: BootSettingsInput) {
 	// is refused here, and until the operator has accepted it once; the
 	// acceptance card then asks (#407). Headless `--autonomy yolo` and an ACP
 	// client's mode choice count as acceptance.
-	const savedSafety = (config?.get() ?? readSettings()).safety;
+	const savedSafety = effectiveSettings(config).safety;
 	let bootAutonomy = startupAutonomy;
 	let yoloHeldAtBoot = false;
 	if (options.headless === undefined && (startupAutonomy ?? savedSafety.autonomy) === "yolo") {

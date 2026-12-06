@@ -9,10 +9,11 @@ import type { RunJsonMainSessionFrame } from "../../cli/modes/run-json-schema.js
 import { writeRunDiagnostic } from "../../cli/run-failure.js";
 import { startLoginEnvCapture } from "../../core/bash-exec.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
-import { type PancodeSettings, readSettings } from "../../core/config.js";
+import type { PancodeSettings } from "../../core/config.js";
 import { setAutonomousCommitProcess } from "../../core/git-commit-attribution.js";
 import { ensureProjectIgnore } from "../../core/project-root.js";
 import { prewarmSandboxAvailability } from "../../core/sandbox/availability.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { StartupTimer } from "../../core/startup-timer.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
@@ -321,7 +322,7 @@ async function resolveInitialBootRoute(params: {
 	// connection catalog but never redirect this session's routing.
 	// `run --connection/--model` and the interactive `pancode --connection/--model` seed the session route the same way.
 	const routeRequest = options.headless ?? options.route;
-	const initialRoutingSettings = applyRouteOverlay(config?.get() ?? readSettings(), routeRequest);
+	const initialRoutingSettings = applyRouteOverlay(effectiveSettings(config), routeRequest);
 	if (routeRequest?.model !== undefined) {
 		// An explicit typed model resolves once, before the concrete session route is seeded (#416).
 		try {

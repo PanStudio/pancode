@@ -3,7 +3,7 @@
 
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { readSettings } from "../../core/config.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
 import type { DispatchBundleOptions } from "./bundle-types.js";
@@ -58,9 +58,9 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			});
 			// Reap any abandoned remote SSH workers whose orchestrator died before settling them (219b).
 			if (recovery.remoteOrphans.length > 0) {
-				let configuredHosts: ReturnType<typeof readSettings>["fleet"]["hosts"] = [];
+				let configuredHosts: ReturnType<typeof effectiveSettings>["fleet"]["hosts"] = [];
 				try {
-					configuredHosts = (options?.getSettings?.() ?? readSettings()).fleet.hosts;
+					configuredHosts = effectiveSettings(options?.getSettings).fleet.hosts;
 				} catch {
 					// Unreadable settings skips remote orphan reaping rather than failing boot.
 				}

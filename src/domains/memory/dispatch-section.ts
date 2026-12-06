@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
-import { type PancodeSettings, readSettings } from "../../core/config.js";
+import type { PancodeSettings } from "../../core/config.js";
 import { agentRoute, isPresetSlot } from "../../core/presets.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import type { DispatchContract, DispatchRequest } from "../dispatch/contract.js";
 import { canonicalMemoryRepositoryIdentity } from "./operations.js";
@@ -86,7 +87,7 @@ export function withDispatchMemory(
 	if (contract === undefined) return undefined;
 	const withMemory = (request: DispatchRequest): DispatchRequest => {
 		if (request.memorySection !== undefined) return request;
-		const settings = getSettings() ?? readSettings();
+		const settings = effectiveSettings(getSettings);
 		let section = "";
 		try {
 			section = buildDispatchMemorySection({

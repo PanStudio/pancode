@@ -3,9 +3,10 @@
 
 import { join } from "node:path";
 import { setToolEnvAutonomy } from "../../core/bash-exec.js";
-import { type PancodeSettings, readSettings } from "../../core/config.js";
+import type { PancodeSettings } from "../../core/config.js";
 import { installInternalGitPolicy } from "../../core/internal-git.js";
 import { createGitHooksFingerprinter } from "../../core/sandbox/git-hooks-fingerprint.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -150,7 +151,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 			cells.effectiveSettingsForDispatch?.().safety.autonomy ??
 			(options.headless !== undefined ? (options.headless.autonomy ?? "default") : undefined) ??
 			options.autonomy ??
-			(config?.get() ?? readSettings()).safety.autonomy ??
+			effectiveSettings(config).safety.autonomy ??
 			"default";
 		return level === "yolo" && yoloRefusal !== null ? "default" : level;
 	};
@@ -164,7 +165,8 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 	// confirmations still reach an attended operator card and auto-deny when
 	// nobody answers. Prompts, auto-continuation and the footer keep the
 	// operator's level.
-	const resolveSafetySettings = () => (cells.effectiveSettingsForDispatch?.() ?? config?.get() ?? readSettings()).safety;
+	const resolveSafetySettings = () =>
+		effectiveSettings(() => cells.effectiveSettingsForDispatch?.() ?? config?.get()).safety;
 	const resolveAdmissionAutonomy = (): AutonomyLevel =>
 		admissionAutonomy(resolveEffectiveAutonomy(), effectiveYoloConfinement(resolveSafetySettings()));
 	const unattendedYolo = (): boolean =>

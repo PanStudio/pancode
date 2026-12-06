@@ -7,10 +7,11 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionEmbeddingRequest } from "@pancode/sdk/extension";
 import type { PancodeSettings } from "../../core/config.js";
-import { readSettings, semanticUsable } from "../../core/config.js";
+import { semanticUsable } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeCacheDir, pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { readRunRecording } from "../dispatch/index.js";
 import { inspectRunEvidence, type RunEvidence } from "../evidence/index.js";
@@ -89,7 +90,7 @@ async function providerInput(
 
 /** Route, profile and service only; extension embeds and qualification never need the index. */
 async function openSemanticRoute(options: SemanticAppOptions) {
-	const settings = options.settings ?? readSettings();
+	const settings = options.settings ?? effectiveSettings(undefined, options.projectRoot);
 	const config = configured(settings);
 	const projectId = realpathSync(options.projectRoot);
 	const connection = settings.connections.find((entry) => entry.id === config.connection);
@@ -229,7 +230,7 @@ async function sampleQualifiedWav(
 }
 
 export async function previewSemanticInbox(options: SemanticAppOptions, id: string) {
-	const settings = options.settings ?? readSettings();
+	const settings = options.settings ?? effectiveSettings(undefined, options.projectRoot);
 	const projectId = realpathSync(options.projectRoot);
 	const inbox = registeredInboxes(configured(settings), projectId).find((entry) => entry.id === id);
 	if (!inbox) throw new Error(`Semantic inbox ${id} is not registered for this project`);

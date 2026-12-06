@@ -17,8 +17,8 @@
  * just after it.
  */
 
-import { readSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { pruneCompeteCheckpointRefs, recoverCleanupReadyCompeteGroups } from "../../tools/compete-worktrees.js";
 import { gitCheckoutRootAsync } from "../../tools/task-worktree.js";
 import { pruneMergedTaskWorktrees, recoverTaskWorktrees } from "../../tools/task-worktree-claims.js";
@@ -111,7 +111,7 @@ async function recoverWorktrees(
 	try {
 		// A configured absolute root is only known from settings; the disk and
 		// tmpfs locations are recognized whatever the settings say.
-		const parents = allowedWorktreeParents(worktreeRootSetting ?? configuredWorktreeRoot(), checkout);
+		const parents = allowedWorktreeParents(worktreeRootSetting ?? configuredWorktreeRoot(checkout), checkout);
 		const recovery = recoverTaskWorktrees(checkout, parents);
 		for (const kept of recovery.preserved) {
 			report(
@@ -131,9 +131,9 @@ async function recoverWorktrees(
 }
 
 /** The configured task worktree root, or the default when settings cannot be read. */
-function configuredWorktreeRoot(): WorktreeRootSetting {
+function configuredWorktreeRoot(cwd: string): WorktreeRootSetting {
 	try {
-		return readSettings().fleet.worktrees.root;
+		return effectiveSettings(undefined, cwd).fleet.worktrees.root;
 	} catch {
 		return "disk";
 	}

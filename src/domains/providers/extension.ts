@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
-import { type PancodeSettings, readSettings } from "../../core/config.js";
+import type { PancodeSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { runtimeModelInfo } from "../../core/model-tier.js";
 import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
 import { presetLeaves } from "../../core/session-routing.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { ensurePiAiRegistered } from "../../engine/ai.js";
 import { registerPancodeApiProviders, setGlobalDefaultMaxOutputTokens } from "../../engine/apis/index.js";
 import { releaseModelsLoadedDuring, releaseScopeFor } from "../../engine/apis/residency.js";
@@ -686,10 +687,8 @@ export function createProvidersBundle(
 	const unsubscribeConfigListeners: Array<() => void> = [];
 	let stopped = false;
 
-	function readConfig(): PancodeSettings {
-		const config = context.getContract("config");
-		if (config) return config.get();
-		return readSettings();
+	function readConfig(): Readonly<PancodeSettings> {
+		return effectiveSettings(context.getContract("config"));
 	}
 
 	function currentProbeConnection(probed: ConnectionDescriptor): ConnectionDescriptor | undefined {

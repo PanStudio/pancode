@@ -15,8 +15,9 @@ import { createStdioServerTransport } from "../acp/transport.js";
 import type { RunJsonMainSessionFrame } from "../cli/modes/run-json-schema.js";
 import { RUN_JSON_SCHEMA_VERSION } from "../cli/modes/run-json-schema.js";
 import { readPancodeVersionLabel } from "../core/build-info.js";
-import { type PancodeSettings, readSettings } from "../core/config.js";
+import type { PancodeSettings } from "../core/config.js";
 import { presetLeaves } from "../core/session-routing.js";
+import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import { prepareBackgroundMemoryModel } from "../domains/memory/background-route.js";
 import {
 	type CompactionFlowAdmission,
@@ -114,7 +115,7 @@ export interface BootResult {
 function bannerConfigurationLine(): string {
 	let settings: PancodeSettings;
 	try {
-		settings = presetLeaves(readSettings());
+		settings = presetLeaves(readStrictLayeredSettings(process.cwd()).settings);
 	} catch {
 		return chalk.yellow("settings.yaml is not valid. Run `pancode doctor` for the exact keys.");
 	}

@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { createCliWorkerHooks } from "../../cli/worker-extension-hooks.js";
-import { type PancodeSettings, readSettings } from "../../core/config.js";
+import type { PancodeSettings } from "../../core/config.js";
 import { type LoadResult, loadDomains } from "../../core/domain-loader.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import { createAgentsDomainModule } from "../../domains/agents/module.js";
 import { ConfigDomainModule } from "../../domains/config/module.js";
 import type { ContextBundleOptions } from "../../domains/context/extension.js";
@@ -170,7 +171,7 @@ export async function bootDispatchHost(options: BootDispatchHostOptions): Promis
 		return protectedArtifactsGuard.state();
 	};
 
-	const settings = loaded.getContract("config")?.get() ?? readSettings();
+	const settings = effectiveSettings(loaded.getContract("config"));
 	if (options.configureJournal ?? options.journalRunEvents === true) {
 		configureRunEventJournal(settings.fleet.history.journal);
 	}
