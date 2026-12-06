@@ -30,6 +30,7 @@ import {
 	releaseObservation,
 	reserveObservation,
 } from "../observation.js";
+import { resolveReadPath } from "../path-utils.js";
 import { writeToolOffload } from "../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import { byteLength } from "../truncate-utf8.js";
@@ -578,6 +579,40 @@ function definitionSummary(symbol: CodewikiSymbol): Record<string, unknown> {
 	return { name: symbol.name, kind: symbol.kind, line: symbol.line, ...(symbol.sig ? { sig: symbol.sig } : {}) };
 }
 
+function observedNavLines(payload: Record<string, unknown>, cwd: string): Record<string, number[]> | undefined {
+	const byFile = new Map<string, Set<number>>();
+	const record = (rawPath: unknown, line: unknown): void => {
+		if (typeof rawPath !== "string" || rawPath.length === 0) return;
+		if (typeof line !== "number" || !Number.isInteger(line) || line <= 0) return;
+		const abs = resolveReadPath(rawPath, cwd);
+		const lines = byFile.get(abs) ?? new Set<number>();
+		lines.add(line);
+		byFile.set(abs, lines);
+	};
+	const ownerFile = payload.file;
+	const ownerPath =
+		ownerFile !== null && typeof ownerFile === "object" && typeof (ownerFile as { path?: unknown }).path === "string"
+			? (ownerFile as { path: string }).path
+			: undefined;
+	const collect = (rows: unknown, fallbackPath: string | undefined): void => {
+		if (!Array.isArray(rows)) return;
+		for (const row of rows) {
+			if (row === null || typeof row !== "object") continue;
+			const item = row as { path?: unknown; line?: unknown };
+			record(typeof item.path === "string" ? item.path : fallbackPath, item.line);
+		}
+	};
+	collect(payload.symbols, ownerPath);
+	collect(payload.definitions, ownerPath);
+	collect(payload.candidates, undefined);
+	if (byFile.size === 0) return undefined;
+	const observed: Record<string, number[]> = {};
+	for (const [file, lines] of byFile) {
+		observed[file] = [...lines].sort((a, b) => a - b);
+	}
+	return observed;
+}
+
 function relatedLimit(count: number): number {
 	return Math.min(Math.max(count, 1), MAX_LIMIT);
 }
@@ -946,16 +981,20 @@ export const codeNavTool: ToolSpec = {
 			const close = (nav: NavPayload | ToolResult): ToolResult => {
 				if ("kind" in nav) return nav;
 				const { payload, next } = present(nav);
+				const output = renderJson(payload);
+				const observedLines =
+					byteLength(output) <= reservation.callCapBytes ? observedNavLines(payload, process.cwd()) : undefined;
 				return finalizeObservation({
 					tool: ToolNames.CodeNav,
 					unit: "results",
 					format: "json",
-					output: renderJson(payload),
+					output,
 					...(nav.fullOutput !== undefined ? { fullOutput: nav.fullOutput } : {}),
 					shownCount: nav.shownCount,
 					totalCount: nav.totalCount,
 					truncated: nav.shownCount < nav.totalCount,
 					...(next !== undefined ? { next } : {}),
+					...(observedLines !== undefined ? { details: { observedLines } } : {}),
 					reservation,
 					...(options ? { options } : {}),
 				});

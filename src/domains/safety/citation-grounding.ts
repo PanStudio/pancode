@@ -4,8 +4,8 @@
  * Citation grounding, packaged as an after_tool + turn_end hook registration.
  *
  * A `path:line` citation is grounded only when a tool printed that line number:
- * a `read` with `line_numbers: true`, a grep match, or a bash `grep -n` /
- * `rg -n` line the bash tool could pair with a file it named (bt-29). A model that read a file
+ * a `read` with `line_numbers: true`, a grep match, a `code_nav` definition, or
+ * a bash `grep -n` / `rg -n` line the bash tool could pair with a file it named (bt-29). A model that read a file
  * without the gutter and then cites physical ranges has counted or recalled
  * them, and on small local models those ranges drift by dozens of lines (DF-1:
  * `env_cache.py:327-350` for a function at 375, after a whole-file read). Prompt
@@ -23,8 +23,7 @@
  * compacted session would otherwise be flagged for reads it cannot see), a file
  * the session mutated is skipped (its line numbers moved), and bash output the
  * bash tool cannot pair with a file (`sed -n`, `nl`, a compound command) is
- * invisible to the hook. `code_nav` symbol lines are also invisible, so a citation of a definition line found only through `code_nav`
- * in a file read without numbers is flagged.
+ * invisible to the hook.
  */
 
 import { ToolNames } from "../../core/tool-names.js";
@@ -77,7 +76,7 @@ function finiteCount(value: unknown): number | null {
 /**
  * Fold one settled tool call into the evidence. `details` is the tool result's
  * structured details: `observation.shownCount`/`totalCount` for read, and
- * `observedLines` (absolute path to line list) for grep and bash.
+ * `observedLines` (absolute path to line list) for grep, code_nav, and bash.
  */
 function recordCitationEvidence(
 	evidence: CitationEvidence,
@@ -119,7 +118,7 @@ function recordCitationEvidence(
 		addNumbered(evidence, file, start, start + shown - 1);
 		return;
 	}
-	if (toolName === ToolNames.Grep || toolName === ToolNames.Bash) {
+	if (toolName === ToolNames.Grep || toolName === ToolNames.Bash || toolName === ToolNames.CodeNav) {
 		const observed = details?.observedLines;
 		if (observed !== null && typeof observed === "object" && !Array.isArray(observed)) {
 			for (const [file, lines] of Object.entries(observed as Record<string, unknown>)) {
@@ -127,7 +126,7 @@ function recordCitationEvidence(
 				for (const line of lines) if (Number.isInteger(line) && line > 0) addNumbered(evidence, file, line, line);
 			}
 		}
-		if (toolName === ToolNames.Grep) return;
+		if (toolName === ToolNames.Grep || toolName === ToolNames.CodeNav) return;
 	}
 	for (const raw of mutationPathsForTool(toolName, args as Record<string, unknown> | undefined)) {
 		evidence.mutated.add(resolveReadPath(raw, cwd));

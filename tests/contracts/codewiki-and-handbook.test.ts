@@ -37,8 +37,10 @@ import { FETCHED_GRAMMARS } from "../../src/domains/context/codewiki/grammar-ass
 import { buildCodewiki, codewikiPathsNeedUpdate, syncCodewiki } from "../../src/domains/context/codewiki/indexer.js";
 import { packNavIndex, unpackNavIndex } from "../../src/domains/context/codewiki/nav-index.js";
 import { loadProjectPancodeMd } from "../../src/domains/context/pancode-md.js";
+import { createCitationGroundingRegistration } from "../../src/domains/safety/citation-grounding.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { loadNavIndexForTool } from "../../src/tools/codewiki/shared.js";
+import { resolveReadPath } from "../../src/tools/path-utils.js";
 import type { ToolInvokeOptions, ToolRegistry } from "../../src/tools/registry/contract.js";
 import type { ToolResult, ToolSpec } from "../../src/tools/tool-spec.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -332,6 +334,65 @@ describe("code nav", () => {
 				chmodSync(blocked, 0o644);
 			}
 			strictEqual(existsSync(join(workspace, ".pancode")), false);
+		});
+
+		it("emits observedLines for shown definition rows only and grounds citations in unnumbered reads", async () => {
+			const gridPath = resolveReadPath("src/grid.ts", workspace);
+			const observed = (result: ToolResult): Record<string, number[]> | undefined => {
+				if (result.kind !== "ok") throw new Error(JSON.stringify(result));
+				return (result.details as { observedLines?: Record<string, number[]> } | undefined)?.observedLines;
+			};
+
+			const symbolResult = await call({ mode: "symbol", query: "parseGrid" });
+			deepStrictEqual(observed(symbolResult), { [gridPath]: [5] });
+
+			const outlineResult = await call({ mode: "outline", query: "src/grid.ts" });
+			deepStrictEqual(observed(outlineResult), { [gridPath]: [2, 5, 8] });
+
+			// Omitted rows must not be credited.
+			const limitedOutline = await call({ mode: "outline", query: "src/grid.ts", limit: 1 });
+			deepStrictEqual(observed(limitedOutline), { [gridPath]: [2] });
+
+			// Oversize JSON stub replaces payload whole (shownCount 0) and must not carry observedLines.
+			writeFileSync(join(workspace, "src/dup-a.ts"), "export function dupTarget(): number {\n\treturn 1;\n}\n");
+			writeFileSync(join(workspace, "src/dup-b.ts"), "export function dupTarget(): number {\n\treturn 2;\n}\n");
+			const stubResult = await call(
+				{ mode: "symbol", query: "dupTarget", related: true },
+				{ observationRunPool: { limitBytes: 1024 * 1024, resultCapBytes: 64 } },
+			);
+			if (stubResult.kind !== "ok") throw new Error(JSON.stringify(stubResult));
+			strictEqual((stubResult.details as { observation: { shownCount: number } }).observation.shownCount, 0);
+			strictEqual(observed(stubResult), undefined);
+
+			// In an unnumbered-read file, citing a code_nav-shown line passes while an unshown line still nudges.
+			const grounding = createCitationGroundingRegistration({ cwd: () => workspace });
+			const groundedRegistry = createWorkerToolRegistry(undefined, createWorkerSafety({ cwd: workspace }), undefined, [
+				grounding,
+			]);
+			const readVerdict = await groundedRegistry.invoke({ tool: ToolNames.Read, args: { path: "src/grid.ts" } });
+			if (readVerdict.kind !== "ok" || readVerdict.result.kind !== "ok") throw new Error(JSON.stringify(readVerdict));
+			const navVerdict = await groundedRegistry.invoke({
+				tool: ToolNames.CodeNav,
+				args: { mode: "symbol", query: "parseGrid" },
+			});
+			if (navVerdict.kind !== "ok" || navVerdict.result.kind !== "ok") throw new Error(JSON.stringify(navVerdict));
+
+			const backedEffects = grounding.evaluate({
+				hook: "turn_end",
+				text: "parseGrid is defined at src/grid.ts:5.",
+				metadata: { stopReason: "stop", userTurnId: "u1" },
+			});
+			deepStrictEqual(backedEffects, []);
+
+			const unbackedEffects = grounding.evaluate({
+				hook: "turn_end",
+				text: "loadGrid is defined at src/grid.ts:8.",
+				metadata: { stopReason: "stop", userTurnId: "u2" },
+			});
+			deepStrictEqual(
+				unbackedEffects.map((effect) => effect.kind),
+				["request_continuation", "inject_reminder"],
+			);
 		});
 	});
 
