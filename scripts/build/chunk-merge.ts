@@ -539,8 +539,6 @@ interface MergeOptions {
 	outdir: string;
 	/** Output names of the build's real entries, as the metafile spells them. */
 	entries: ReadonlySet<string>;
-	/** The banner esbuild put on every chunk; it is removed from each and written once per merged file. */
-	banner: string;
 }
 
 /** The string src/entry/stage1-preload.ts carries where the build writes the Stage 1 file list. */
@@ -561,7 +559,7 @@ const EXPECTED_NOTES = new Set(["THIS_IS_UNDEFINED", "EVAL"]);
  * artifact keep reading true numbers.
  */
 async function mergeChunks(options: MergeOptions): Promise<{ files: BuiltFile[]; metafile: Metafile }> {
-	const { metafile, outdir, entries, banner } = options;
+	const { metafile, outdir, entries } = options;
 	const stray = options.files.find((file) => !file.path.endsWith(".js"));
 	// Source maps would need composing through the merge; the build ships none.
 	if (stray) throw new Error(`chunk-merge: cannot carry ${stray.path} through the merge`);
@@ -578,7 +576,6 @@ async function mergeChunks(options: MergeOptions): Promise<{ files: BuiltFile[];
 			hashbangs.set(file.path, text.slice(0, end));
 			text = text.slice(end + 1);
 		}
-		if (text.startsWith(`${banner}\n`)) text = text.slice(banner.length + 1);
 		code.set(file.path, text);
 	}
 	const plan = planChunkGroups(metafile.outputs, entries);
@@ -713,7 +710,6 @@ async function mergeChunks(options: MergeOptions): Promise<{ files: BuiltFile[];
 		minifyInternalExports: false,
 		compact: true,
 		generatedCode: { preset: "es2015", symbols: true },
-		banner,
 	});
 	await bundle.close();
 
@@ -767,7 +763,7 @@ async function mergeChunks(options: MergeOptions): Promise<{ files: BuiltFile[];
  * Runs the merge on esbuild's in-memory result, before tsup writes anything, so
  * dist/ only ever holds merged files and the metafile tsup saves describes them.
  */
-export function chunkMergePlugin(banner: string): Plugin {
+export function chunkMergePlugin(): Plugin {
 	return {
 		name: "pancode-chunk-merge",
 		setup(build) {
@@ -783,7 +779,6 @@ export function chunkMergePlugin(banner: string): Plugin {
 					metafile: result.metafile,
 					outdir,
 					entries,
-					banner,
 				});
 				result.metafile = merged.metafile;
 				result.outputFiles = merged.files.map((file) => ({
