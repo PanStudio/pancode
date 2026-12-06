@@ -3,13 +3,16 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
-import { afterEach, beforeEach, it } from "node:test";
+import { dirname, join, relative, resolve } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { projectDispatchedRunOutcome } from "../../src/cli/modes/headless-dispatched-runs.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { mutationReportFailures, validateMutation } from "../../src/domains/agents/result-contract-builder-report.js";
+import type { ObservedRunEffects, ResultContract } from "../../src/domains/agents/result-contract-types.js";
 import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
+import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { createSessionCodeConsent } from "../../src/domains/safety/session-code-consent.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
@@ -541,4 +544,376 @@ it("a documenter whose only validation is inspection prose stays delivered: the 
 	strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? undefined);
 	strictEqual(receipt.exitCode, 0);
 	strictEqual(projectDispatchedRunOutcome(run).outcome, "succeeded");
+});
+
+describe("settledByObservedPass: final-tree observed passes settle matching reported failures", () => {
+	const contract: ResultContract = { kind: "mutation-report" };
+	const repoRoot = "/repo";
+	const filesystem = { readFile: () => "", pathExists: () => true };
+
+	function mutationOutput(validations: ReadonlyArray<object>): string {
+		return JSON.stringify({
+			completion: { state: "done", limitations: [], unverified: [] },
+			mutatedPaths: ["input.txt"],
+			validations,
+		});
+	}
+
+	function observedEffects(
+		checkOutcomes: ReadonlyMap<string, boolean>,
+		validationCommands: ReadonlyArray<string> = [...checkOutcomes.entries()]
+			.filter(([, passed]) => passed)
+			.map(([name]) => name),
+	): ObservedRunEffects {
+		return {
+			mutatedPaths: new Set([resolve(repoRoot, "input.txt")]),
+			failedMutationPaths: new Set(),
+			validationCommands: new Set(validationCommands),
+			checkOutcomes,
+			mutationObserved: true,
+		};
+	}
+
+	function toolCallEvents(
+		toolCallId: string,
+		toolName: string,
+		args: Record<string, unknown>,
+		failed = false,
+	): Array<Record<string, unknown>> {
+		return [
+			{ type: "tool_execution_start", toolCallId, toolName, args },
+			{
+				type: "pancode_tool_finish",
+				payload: { tool: toolName, toolCallId, outcome: failed ? "error" : "ok", durationMs: 1 },
+			},
+			{
+				type: "tool_execution_end",
+				toolCallId,
+				toolName,
+				isError: failed,
+				result: {
+					content: [{ type: "text", text: failed ? "fail" : "ok" }],
+					...(toolName === "bash" ? { details: { exitCode: failed ? 1 : 0 } } : {}),
+				},
+			},
+		];
+	}
+
+	function assertCleared(
+		label: string,
+		validations: ReadonlyArray<object>,
+		checkOutcomes: ReadonlyMap<string, boolean>,
+	): void {
+		const output = mutationOutput(validations);
+		const validated = validateMutation(contract, {
+			contract,
+			output,
+			cwd: repoRoot,
+			networkAllowed: false,
+			filesystem,
+			observedRunEffects: observedEffects(checkOutcomes),
+		});
+		strictEqual(validated.conformance, "pass", label);
+		strictEqual(validated.quality, "pass", label);
+		deepStrictEqual(mutationReportFailures(contract, output, undefined, checkOutcomes), [], label);
+	}
+
+	it("clears verify <id> and bare id intermediate failures on a final-tree pass", () => {
+		assertCleared(
+			"verify <id> settled by bare check id",
+			[
+				{ name: "verify lint", passed: false, evidence: "exit 1", baseline: false },
+				{ name: "verify lint", passed: true, evidence: "exit 0" },
+			],
+			new Map([["lint", true]]),
+		);
+		assertCleared(
+			"pnpm run <id> settled by bare check id",
+			[
+				{ name: "pnpm run lint", passed: false, evidence: "exit 1", baseline: false },
+				{ name: "verify lint", passed: true, evidence: "exit 0" },
+			],
+			new Map([["lint", true]]),
+		);
+	});
+
+	it("clears intermediate failures carrying trailing prose such as ', first run'", () => {
+		assertCleared(
+			"trailing phase prose and parenthetical annotation",
+			[
+				{ name: "verify check, first run", passed: false, evidence: "exit 1", baseline: false },
+				{ name: "pnpm run check (initial attempt)", passed: false, evidence: "exit 1", baseline: false },
+				{ name: "verify check", passed: true, evidence: "exit 0" },
+			],
+			new Map([
+				["check", true],
+				["pnpm run check", true],
+			]),
+		);
+	});
+
+	it("clears intermediate failures across pnpm and npm run spellings", () => {
+		assertCleared(
+			"npm run spelling settled by pnpm run pass",
+			[
+				{ name: "npm run lint", passed: false, evidence: "exit 1", baseline: false },
+				{ name: "pnpm run lint", passed: true, evidence: "exit 0" },
+			],
+			new Map([["pnpm run lint", true]]),
+		);
+		assertCleared(
+			"pnpm run with trailing prose settled by npm run pass",
+			[
+				{ name: "pnpm run lint, first run", passed: false, evidence: "exit 1", baseline: false },
+				{ name: "npm run lint", passed: true, evidence: "exit 0" },
+			],
+			new Map([["npm run lint", true]]),
+		);
+		assertCleared(
+			"npm run -- forwarded args settled by pnpm run with identical args",
+			[
+				{ name: "npm run test:file -- a.ts", passed: false, evidence: "exit 1", baseline: false },
+				{ name: "pnpm run test:file a.ts", passed: true, evidence: "exit 0" },
+			],
+			new Map([["pnpm run test:file a.ts", true]]),
+		);
+	});
+
+	it("omits settled failures from runEvidence storedQuality when the final tree passes", async () => {
+		const root = project([{ id: "check", command: ["pnpm", "run", "check"] }]);
+		const stateDir = process.env.PANCODE_STATE_DIR;
+		ok(stateDir);
+
+		const helperResult = (data: object) => ({
+			type: "pancode_helper_result",
+			payload: { version: 1, kind: "mutation-report", data },
+		});
+
+		const exactReport = {
+			completion: { state: "done", limitations: [], unverified: [] },
+			mutatedPaths: ["input.txt"],
+			validations: [
+				{ name: "pnpm run check", passed: false, evidence: "exit 1", baseline: false },
+				{ name: "pnpm run check", passed: true, evidence: "exit 0" },
+			],
+		};
+		const exactRun = await settleStubBuilder({
+			cwd: root,
+			events: [
+				...toolCallEvents("e1", "edit", { path: "input.txt", edits: [] }),
+				...toolCallEvents("b1", "bash", { command: "pnpm run check" }, true),
+				...toolCallEvents("e2", "edit", { path: "input.txt", edits: [] }),
+				...toolCallEvents("b2", "bash", { command: "pnpm run check" }, false),
+				helperResult(exactReport),
+			],
+			report: exactReport,
+		});
+		strictEqual(exactRun.receipt.outcome, "succeeded", exactRun.receipt.outcomeDetail ?? undefined);
+		strictEqual(exactRun.receipt.quality?.resultContract?.quality, "pass");
+		const exactEvidence = await inspectRunEvidence(stateDir, exactRun.receipt.runId);
+		strictEqual(exactEvidence.integrity.state, "verified");
+		deepStrictEqual(exactEvidence.quality, { verdict: "pass", failedValidations: [], baselines: [] });
+
+		const bashReport = {
+			completion: { state: "done", limitations: [], unverified: [] },
+			mutatedPaths: ["input.txt"],
+			validations: [
+				{ name: "npm run check, first run", passed: false, evidence: "exit 1", baseline: false },
+				{ name: "pnpm run check", passed: true, evidence: "exit 0" },
+			],
+		};
+		const bashRun = await settleStubBuilder({
+			cwd: root,
+			events: [
+				...toolCallEvents("e3", "edit", { path: "input.txt", edits: [] }),
+				...toolCallEvents("b3", "bash", { command: "pnpm run check" }, true),
+				...toolCallEvents("e4", "edit", { path: "input.txt", edits: [] }),
+				...toolCallEvents("b4", "bash", { command: "pnpm run check" }, false),
+				helperResult(bashReport),
+			],
+			report: bashReport,
+		});
+		strictEqual(bashRun.receipt.outcome, "succeeded", bashRun.receipt.outcomeDetail ?? undefined);
+		strictEqual(bashRun.receipt.exitCode, 0);
+		ok(bashRun.receipt.verdict?.assurance !== "compromised", bashRun.receipt.verdict?.assurance);
+		strictEqual(bashRun.receipt.quality?.resultContract?.quality, "pass");
+		const bashEvidence = await inspectRunEvidence(stateDir, bashRun.receipt.runId);
+		strictEqual(bashEvidence.integrity.state, "verified");
+		deepStrictEqual(bashEvidence.quality, { verdict: "pass", failedValidations: [], baselines: [] });
+
+		const verifyReport = {
+			completion: { state: "done", limitations: [], unverified: [] },
+			mutatedPaths: ["input.txt"],
+			validations: [
+				{ name: "verify check, first run", passed: false, evidence: "exit 1", baseline: false },
+				{ name: "verify check", passed: true, evidence: "exit 0" },
+			],
+		};
+		const verifyRun = await settleStubBuilder({
+			cwd: root,
+			events: [
+				...toolCallEvents("e5", "edit", { path: "input.txt", edits: [] }),
+				...toolCallEvents("v1", "verify", { check: "check" }, true),
+				...toolCallEvents("e6", "edit", { path: "input.txt", edits: [] }),
+				...toolCallEvents("v2", "verify", { check: "check" }, false),
+				helperResult(verifyReport),
+			],
+			report: verifyReport,
+		});
+		strictEqual(verifyRun.receipt.outcome, "succeeded", verifyRun.receipt.outcomeDetail ?? undefined);
+		strictEqual(verifyRun.receipt.exitCode, 0);
+		ok(verifyRun.receipt.verdict?.assurance !== "compromised", verifyRun.receipt.verdict?.assurance);
+		strictEqual(verifyRun.receipt.quality?.resultContract?.quality, "pass");
+		const verifyEvidence = await inspectRunEvidence(stateDir, verifyRun.receipt.runId);
+		strictEqual(verifyEvidence.integrity.state, "verified");
+		deepStrictEqual(verifyEvidence.quality, { verdict: "pass", failedValidations: [], baselines: [] });
+	});
+
+	it("keeps reported failures when observed passes are different, narrowed, contradicted by a false key, or have distinct args", () => {
+		const cases: ReadonlyArray<{
+			label: string;
+			failedName: string;
+			passedName: string;
+			checkOutcomes: ReadonlyMap<string, boolean>;
+		}> = [
+			{
+				label: "different check does not clear lint failure",
+				failedName: "pnpm run lint",
+				passedName: "pnpm run check",
+				checkOutcomes: new Map([
+					["check", true],
+					["pnpm run check", true],
+				]),
+			},
+			{
+				label: "narrowed verify test:file a.ts does not clear bare verify test:file failure",
+				failedName: "verify test:file",
+				passedName: "verify test:file a.ts",
+				checkOutcomes: new Map([
+					["test:file", true],
+					["pnpm run test:file a.ts", true],
+				]),
+			},
+			{
+				label: "narrowed test:file a.ts does not clear whole-script pnpm run test:file failure",
+				failedName: "pnpm run test:file",
+				passedName: "pnpm run test:file a.ts",
+				checkOutcomes: new Map([
+					["test:file", true],
+					["pnpm run test:file a.ts", true],
+				]),
+			},
+			{
+				label: "narrowed test:file a.ts does not clear whole-suite verify test failure",
+				failedName: "verify test",
+				passedName: "pnpm run test:file a.ts",
+				checkOutcomes: new Map([
+					["test:file", true],
+					["pnpm run test:file a.ts", true],
+				]),
+			},
+			{
+				label: "any matching key false keeps verify failure",
+				failedName: "verify lint",
+				passedName: "verify lint",
+				checkOutcomes: new Map([
+					["lint", true],
+					["pnpm run lint", false],
+				]),
+			},
+			{
+				label: "any matching package-script key false keeps failure",
+				failedName: "pnpm run lint",
+				passedName: "pnpm run lint",
+				checkOutcomes: new Map([
+					["pnpm run lint", true],
+					["npm run lint", false],
+				]),
+			},
+			{
+				label: "failing narrowed script keeps bare verify failure even when unnarrowed key passed",
+				failedName: "verify test:file",
+				passedName: "verify test:file",
+				checkOutcomes: new Map([
+					["test:file", true],
+					["pnpm run test:file", true],
+					["pnpm run test:file a.ts", false],
+				]),
+			},
+			{
+				label: "distinct forwarded args stay distinct",
+				failedName: "pnpm run test:file b.ts",
+				passedName: "pnpm run test:file a.ts",
+				checkOutcomes: new Map([
+					["test:file", true],
+					["pnpm run test:file a.ts", true],
+				]),
+			},
+			{
+				label: "distinct command flags stay distinct",
+				failedName: "pytest",
+				passedName: "pytest -q",
+				checkOutcomes: new Map([["pytest -q", true]]),
+			},
+			{
+				label: "workspace-filtered script does not clear root package script",
+				failedName: "pnpm run lint",
+				passedName: "pnpm --filter pancode-gui run lint",
+				checkOutcomes: new Map([["pnpm --filter pancode-gui run lint", true]]),
+			},
+		];
+
+		for (const entry of cases) {
+			const output = mutationOutput([
+				{ name: entry.failedName, passed: false, evidence: "exit 1", baseline: false },
+				{ name: entry.passedName, passed: true, evidence: "exit 0" },
+			]);
+			const validated = validateMutation(contract, {
+				contract,
+				output,
+				cwd: repoRoot,
+				networkAllowed: false,
+				filesystem,
+				observedRunEffects: observedEffects(entry.checkOutcomes),
+			});
+			strictEqual(validated.conformance, "pass", entry.label);
+			strictEqual(validated.quality, "fail", entry.label);
+			deepStrictEqual(
+				mutationReportFailures(contract, output, undefined, entry.checkOutcomes),
+				[entry.failedName],
+				entry.label,
+			);
+		}
+	});
+
+	it("keeps an M9 host-only pass over a different worker failure failed across receipt and runEvidence storedQuality", async () => {
+		const root = project([]);
+		const stateDir = process.env.PANCODE_STATE_DIR;
+		ok(stateDir);
+		const report = {
+			completion: { state: "done", limitations: [], unverified: [] },
+			mutatedPaths: ["input.txt"],
+			validations: [{ name: "python3 extra.py", passed: false, evidence: "exit 1", baseline: false }],
+		};
+		const { receipt, run } = await settleStubBuilder({
+			cwd: root,
+			resolvedVerification: [
+				{ check: "unit", argv: [process.execPath, "-e", "process.exit(0)"], cwd: root, timeoutMs: 5_000 },
+			],
+			events: [
+				{ type: "pancode_tool_finish", payload: { tool: "read", outcome: "ok", durationMs: 1 } },
+				{ type: "pancode_helper_result", payload: { version: 1, kind: "mutation-report", data: report } },
+			],
+			report,
+		});
+		strictEqual(receipt.hostVerification?.status, "verified");
+		strictEqual(receipt.verdict?.assurance, "compromised");
+		strictEqual(receipt.outcome, "failed");
+		strictEqual(receipt.outcomeCode, "assurance_compromised");
+		strictEqual(receipt.exitCode, 1);
+		strictEqual(projectDispatchedRunOutcome(run).outcomeCode, "assurance_compromised");
+		const evidence = await inspectRunEvidence(stateDir, receipt.runId);
+		strictEqual(evidence.integrity.state, "verified");
+		deepStrictEqual(evidence.quality, { verdict: "fail", failedValidations: ["python3 extra.py"], baselines: [] });
+	});
 });
