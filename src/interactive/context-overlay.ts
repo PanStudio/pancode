@@ -348,8 +348,9 @@ function nextRequestLines(inspection: BudgetInspection | undefined, width: numbe
 		!view.lastOutcome
 	)
 		return [sectionRule(theme, width, "Next request"), theme.fg("annotation", "no estimate yet")];
+	const phaseLabel = view.phase === "normal" && view.headroomTokens === null ? "unknown" : view.phase;
 	const lines = [
-		sectionRule(theme, width, "Next request", { meta: view.phase }),
+		sectionRule(theme, width, "Next request", { meta: phaseLabel }),
 		// Whole facts, wrapped between them when the body is narrow: every figure stays and no row ends in `· …` (2.9).
 		...chipRows(
 			theme,
