@@ -9,10 +9,11 @@
  * it without pulling `context/index.ts`, `yaml`, or `wiki/generate.js`.
  */
 
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, posix, relative, resolve } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { compileGlobRegex, normalizeGlobInput } from "../../tools/ignore-policy.js";
+import { expandPath } from "../../tools/path-utils.js";
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareHookRegistration } from "../middleware/index.js";
 import type { ProjectRule } from "./project-rules.js";
 
@@ -29,6 +30,8 @@ const NONE: ReadonlyArray<MiddlewareEffect> = [];
 interface CompiledScopedRule {
 	readonly rule: ProjectRule;
 	readonly matchers: ReadonlyArray<RegExp>;
+	/** Escaped pointer line relative to the session cwd, computed once at compile time. */
+	readonly pointer: string;
 }
 
 export interface CompiledScopedRules {
@@ -38,25 +41,32 @@ export interface CompiledScopedRules {
 
 export interface ScopedRuleSnapshot {
 	/** Precompiled rules built off the hook from a session snapshot. */
-	readonly compiled?: CompiledScopedRules;
-	/** Raw rules when no precompiled table was supplied; compiled once per array reference. */
-	readonly rules?: ReadonlyArray<ProjectRule>;
+	readonly compiled: CompiledScopedRules;
 	/** Rule ids already rendered by the turn tail (or worker prompt), seeded off-hook. */
 	readonly renderedRuleIds?: ReadonlySet<string>;
 }
 
 export interface ScopedRuleReminderDeps {
-	/** Read-only supplier over the session's captured rules; never reads from disk. */
+	/** Read-only supplier over the session's prepared rules snapshot; never reads from disk. */
 	getSnapshot: (sessionId: string, cwd: string) => ScopedRuleSnapshot | null;
 	/** Workspace root used for lexical path resolution; defaults to `process.cwd()`. */
 	getCwd?: () => string;
 }
 
+function compilePointerLine(rule: ProjectRule): string {
+	const posixSource = rule.sourcePath.replace(/\\/g, "/");
+	const relToCwd =
+		rule.pathBase && rule.pathBase.length > 0
+			? posix.relative(posix.resolve("/", rule.pathBase), posix.resolve("/", posixSource))
+			: posixSource;
+	return `Read rule ${JSON.stringify(relToCwd)} (applies to this file).`;
+}
+
 /**
- * Compile matchers for all enabled path-scoped rules once per snapshot.
- * Enforces `selectActiveRules` semantics (`enabled`, `paths:`, `pathBase`;
- * `excludes:` is not a matcher) and skips JIT delivery if the snapshot exceeds
- * the glob count or pattern length ceilings.
+ * Compile matchers and cwd-relative pointers for all enabled path-scoped rules
+ * once per snapshot. Enforces `selectActiveRules` semantics (`enabled`,
+ * `paths:`, `pathBase`; `excludes:` is not a matcher) and skips JIT delivery if
+ * the snapshot exceeds the glob count or pattern length ceilings.
  */
 export function compileScopedRules(rules: ReadonlyArray<ProjectRule>): CompiledScopedRules {
 	let totalGlobs = 0;
@@ -75,90 +85,76 @@ export function compileScopedRules(rules: ReadonlyArray<ProjectRule>): CompiledS
 			}
 		}
 		if (matchers.length > 0 && rule.body.length > 0) {
-			compiled.push({ rule, matchers });
+			compiled.push({ rule, matchers, pointer: compilePointerLine(rule) });
 		}
 	}
 	return { rules: compiled, skipped: false };
 }
 
-function escapeRulePath(filePath: string): string {
-	return JSON.stringify(filePath.replace(/\\/g, "/"));
+function bareOverflow(count: number): string {
+	return count === 1 ? "+1 more rule applies." : `+${count} more rules apply.`;
 }
 
-function pointerLine(rule: ProjectRule): string {
-	return `Read rule ${escapeRulePath(rule.sourcePath)} (applies to this file).`;
-}
-
-function inlineFits(body: string, maxLines: number, maxChars: number): boolean {
-	if (body.length === 0 || body.length > maxChars || body.includes("\r")) return false;
-	return body.split("\n").length <= maxLines;
-}
-
-function formatOverflowLine(extraRules: ReadonlyArray<ProjectRule>, relPath: string, maxChars: number): string | null {
-	const paths = extraRules.map((rule) => escapeRulePath(rule.sourcePath)).join(", ");
-	const named = `+${extraRules.length} more rules: ${paths}`;
-	if (named.length <= maxChars) return named;
-	const byPath = `+${extraRules.length} more rules for ${escapeRulePath(relPath)}`;
+function formatOverflowLine(count: number, relPath: string, maxChars: number): string | null {
+	const noun = count === 1 ? "rule" : "rules";
+	const byPath = `+${count} more ${noun} for ${JSON.stringify(relPath)}`;
 	if (byPath.length <= maxChars) return byPath;
-	const bare = `+${extraRules.length} more rules apply.`;
+	const bare = bareOverflow(count);
 	return bare.length <= maxChars ? bare : null;
 }
 
+function inlineOneLineFits(body: string, maxChars: number): boolean {
+	return body.length > 0 && body.length <= maxChars && !body.includes("\n") && !body.includes("\r");
+}
+
 function formatScopedRuleReminder(
-	matched: ReadonlyArray<ProjectRule>,
+	matched: ReadonlyArray<CompiledScopedRule>,
 	relPath: string,
 ): { message: string; offeredIds: string[] } | null {
-	if (matched.length === 0) return null;
-	const budget = MAX_REMINDER_CHARS - SCOPED_RULES_HEADER.length - 1;
-	if (matched.length === 1) {
-		const rule = matched[0];
-		if (!rule) return null;
-		const content = inlineFits(rule.body, MAX_REMINDER_LINES - 1, budget) ? rule.body : pointerLine(rule);
-		if (content.length > budget) return null;
-		const message = `${SCOPED_RULES_HEADER}\n${content}`;
-		if (message.length > MAX_REMINDER_CHARS || message.split("\n").length > MAX_REMINDER_LINES) return null;
-		return { message, offeredIds: [rule.id] };
-	}
-	if (matched.length === 2) {
-		const first = matched[0];
-		const second = matched[1];
-		if (!first || !second) return null;
-		const secondPtr = pointerLine(second);
-		const firstMax = budget - 1 - secondPtr.length;
-		const firstLine = firstMax > 0 && inlineFits(first.body, 1, firstMax) ? first.body : pointerLine(first);
-		const secondMax = budget - 1 - firstLine.length;
-		const secondLine = secondMax > 0 && inlineFits(second.body, 1, secondMax) ? second.body : secondPtr;
-		if (firstLine.length + 1 + secondLine.length > budget) {
-			const fallbackFirst = pointerLine(first);
-			const fallbackOverflow = formatOverflowLine([second], relPath, budget - 1 - fallbackFirst.length);
-			if (fallbackOverflow === null || fallbackFirst.length + 1 + fallbackOverflow.length > budget) return null;
-			return {
-				message: `${SCOPED_RULES_HEADER}\n${fallbackFirst}\n${fallbackOverflow}`,
-				offeredIds: [first.id, second.id],
-			};
+	const lines: string[] = [SCOPED_RULES_HEADER];
+	let chars = SCOPED_RULES_HEADER.length;
+	const offeredIds: string[] = [];
+
+	for (let index = 0; index < matched.length; index += 1) {
+		const entry = matched[index];
+		if (!entry) break;
+		const remainingAfter = matched.length - index - 1;
+		const slotsLeft = MAX_REMINDER_LINES - lines.length;
+		if (slotsLeft <= 0) break;
+
+		if (slotsLeft === 1 && remainingAfter > 0) {
+			const overflow = formatOverflowLine(remainingAfter + 1, relPath, MAX_REMINDER_CHARS - chars - 1);
+			if (overflow !== null) lines.push(overflow);
+			break;
 		}
-		const message = `${SCOPED_RULES_HEADER}\n${firstLine}\n${secondLine}`;
-		if (message.length > MAX_REMINDER_CHARS || message.split("\n").length > MAX_REMINDER_LINES) return null;
-		return { message, offeredIds: [first.id, second.id] };
+
+		const reserve = remainingAfter > 0 ? 1 + bareOverflow(remainingAfter).length : 0;
+		const available = MAX_REMINDER_CHARS - chars - 1 - reserve;
+		const line = inlineOneLineFits(entry.rule.body, available) ? entry.rule.body : entry.pointer;
+		if (line.length <= available) {
+			lines.push(line);
+			chars += 1 + line.length;
+			offeredIds.push(entry.rule.id);
+			continue;
+		}
+
+		const overflow = formatOverflowLine(remainingAfter + 1, relPath, MAX_REMINDER_CHARS - chars - 1);
+		if (overflow !== null) lines.push(overflow);
+		break;
 	}
-	const first = matched[0];
-	if (!first) return null;
-	const rest = matched.slice(1);
-	const firstPtr = pointerLine(first);
-	const minOverflow = `+${rest.length} more rules apply.`;
-	const firstMax = budget - 1 - minOverflow.length;
-	const firstLine = firstMax > 0 && inlineFits(first.body, 1, firstMax) ? first.body : firstPtr;
-	const overflowLine = formatOverflowLine(rest, relPath, budget - 1 - firstLine.length);
-	if (overflowLine === null || firstLine.length + 1 + overflowLine.length > budget) return null;
-	const message = `${SCOPED_RULES_HEADER}\n${firstLine}\n${overflowLine}`;
+
+	if (offeredIds.length === 0) return null;
+	const message = lines.join("\n");
 	if (message.length > MAX_REMINDER_CHARS || message.split("\n").length > MAX_REMINDER_LINES) return null;
-	return { message, offeredIds: matched.map((rule) => rule.id) };
+	return { message, offeredIds };
 }
 
 function resolveWorkspaceRelativePath(rawPath: string, cwd: string): string | null {
 	if (rawPath.length === 0 || rawPath.length > MAX_PATH_CHARS) return null;
+	const expanded = expandPath(rawPath);
+	if (expanded.length === 0 || expanded.length > MAX_PATH_CHARS) return null;
 	const root = resolve(cwd);
-	const target = isAbsolute(rawPath) ? resolve(rawPath) : resolve(root, rawPath);
+	const target = isAbsolute(expanded) ? resolve(expanded) : resolve(root, expanded);
 	const rel = relative(root, target);
 	if (rel.length === 0 || relativePathEscapes(rel)) return null;
 	const posixRel = rel.replace(/\\/g, "/");
@@ -167,18 +163,7 @@ function resolveWorkspaceRelativePath(rawPath: string, cwd: string): string | nu
 
 export function createScopedRuleReminderRegistration(deps: ScopedRuleReminderDeps): MiddlewareHookRegistration {
 	const getCwd = deps.getCwd ?? (() => process.cwd());
-	const compiledCache = new WeakMap<ReadonlyArray<ProjectRule>, CompiledScopedRules>();
 	const offeredBySession = new Map<string, Set<string>>();
-
-	const resolveCompiled = (snapshot: ScopedRuleSnapshot): CompiledScopedRules => {
-		if (snapshot.compiled !== undefined) return snapshot.compiled;
-		if (snapshot.rules === undefined) return { rules: [], skipped: false };
-		const cached = compiledCache.get(snapshot.rules);
-		if (cached !== undefined) return cached;
-		const fresh = compileScopedRules(snapshot.rules);
-		compiledCache.set(snapshot.rules, fresh);
-		return fresh;
-	};
 
 	return {
 		id: SCOPED_RULE_REMINDER_REGISTRATION_ID,
@@ -188,6 +173,7 @@ export function createScopedRuleReminderRegistration(deps: ScopedRuleReminderDep
 		toolNames: [ToolNames.Read, ToolNames.Edit, ToolNames.Write],
 		evaluate(input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> {
 			if (input.metadata?.resultKind !== "ok") return NONE;
+			if (input.toolResultDetails?.notExecuted) return NONE;
 			const rawPath = input.toolArgs?.path;
 			if (typeof rawPath !== "string") return NONE;
 			const cwd = getCwd();
@@ -196,16 +182,15 @@ export function createScopedRuleReminderRegistration(deps: ScopedRuleReminderDep
 			const sessionKey = input.sessionId ?? "";
 			const snapshot = deps.getSnapshot(sessionKey, cwd);
 			if (snapshot === null) return NONE;
-			const compiled = resolveCompiled(snapshot);
+			const { compiled, renderedRuleIds } = snapshot;
 			if (compiled.skipped || compiled.rules.length === 0) return NONE;
 
 			let offered = offeredBySession.get(sessionKey);
 			if (offered === undefined) {
-				offered = new Set<string>(snapshot.renderedRuleIds ?? []);
+				offered = new Set<string>(renderedRuleIds ?? []);
 				offeredBySession.set(sessionKey, offered);
 			}
-			const renderedRuleIds = snapshot.renderedRuleIds;
-			const matched: ProjectRule[] = [];
+			const matched: CompiledScopedRule[] = [];
 			for (const entry of compiled.rules) {
 				const { rule, matchers } = entry;
 				if (offered.has(rule.id)) continue;
@@ -216,7 +201,7 @@ export function createScopedRuleReminderRegistration(deps: ScopedRuleReminderDep
 				const candidate = normalizeGlobInput(rule.pathBase ? `${rule.pathBase}/${relPath}` : relPath);
 				if (candidate.length > MAX_PATH_CHARS) continue;
 				if (matchers.some((regex) => regex.test(candidate))) {
-					matched.push(rule);
+					matched.push(entry);
 				}
 			}
 			if (matched.length === 0) return NONE;

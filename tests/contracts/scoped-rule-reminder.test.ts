@@ -4,10 +4,10 @@
 import { ok, strictEqual } from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { Type } from "typebox";
-import { hostFramedTexts, neutralizeFraming, systemReminderBlock } from "../../src/core/reminder-framing.js";
+import { hostFramedTexts, neutralizeFraming } from "../../src/core/reminder-framing.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { loadProjectRules, type ProjectRule } from "../../src/domains/context/project-rules.js";
 import {
@@ -17,8 +17,11 @@ import {
 	type ScopedRuleSnapshot,
 } from "../../src/domains/context/scoped-rule-reminder.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
+import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
+import type { HostInsertSource } from "../../src/domains/session/entries.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
-import type { ToolBoundaryReminder } from "../../src/tools/registry/contract.js";
+import { createTurnMiddleware } from "../../src/session-control/turn-middleware.js";
+import type { TurnMiddlewareState } from "../../src/session-control/turn-state.js";
 import { createRegistry } from "../../src/tools/registry.js";
 
 function withTempWorkspace(run: (root: string) => Promise<void> | void): Promise<void> {
@@ -37,12 +40,20 @@ function writeRuleFile(root: string, relId: string, content: string): string {
 	return full;
 }
 
+interface QueuedHostReminder {
+	text: string;
+	source: HostInsertSource;
+	rule?: string;
+}
+
 function makeRegistryHarness(options: {
 	cwd: string;
 	getSnapshot: (sessionId: string, cwd: string) => ScopedRuleSnapshot | null;
 	failTools?: ReadonlySet<string>;
+	notExecutedPaths?: ReadonlySet<string>;
 }) {
-	const reminders: ToolBoundaryReminder[] = [];
+	const queued: QueuedHostReminder[] = [];
+	const notices: string[] = [];
 	const registration = createScopedRuleReminderRegistration({
 		getSnapshot: options.getSnapshot,
 		getCwd: () => options.cwd,
@@ -51,8 +62,20 @@ function makeRegistryHarness(options: {
 		safety: createWorkerSafety(),
 		middleware: createMiddlewareBundle({ registrations: [registration] }).contract,
 	});
+	const turnMiddleware = createTurnMiddleware({
+		state: {} as TurnMiddlewareState,
+		middlewareToolChoice: createMiddlewareToolChoiceControl(),
+		emitNotice: (text) => {
+			notices.push(text);
+		},
+		emitFooterNotice: () => {},
+		queueHostMessage: (text, source, rule) => {
+			queued.push({ text, source, ...(rule !== undefined ? { rule } : {}) });
+			return true;
+		},
+	});
 	registry.onToolBoundaryReminders?.((batch) => {
-		reminders.push(...batch);
+		turnMiddleware.applyToolBoundaryReminders(batch);
 	});
 	const registerStub = (name: typeof ToolNames.Read | typeof ToolNames.Edit | typeof ToolNames.Write) => {
 		registry.register({
@@ -60,14 +83,20 @@ function makeRegistryHarness(options: {
 			description: `${name} fixture`,
 			parameters: Type.Object({ path: Type.String() }),
 			baseActionClass: name === ToolNames.Read ? "read" : "write",
-			run: async () =>
-				options.failTools?.has(name) ? { kind: "error", message: `${name} failed` } : { kind: "ok", output: "ok" },
+			run: async (args) => {
+				if (options.failTools?.has(name)) return { kind: "error", message: `${name} failed` };
+				const rawPath = typeof args.path === "string" ? args.path : "";
+				if (options.notExecutedPaths?.has(rawPath)) {
+					return { kind: "ok", output: "budget exhausted", details: { notExecuted: true } };
+				}
+				return { kind: "ok", output: "ok" };
+			},
 		});
 	};
 	registerStub(ToolNames.Read);
 	registerStub(ToolNames.Edit);
 	registerStub(ToolNames.Write);
-	return { registry, reminders };
+	return { registry, queued, notices };
 }
 
 describe("observer.scoped-rules (S1)", () => {
@@ -82,7 +111,7 @@ describe("observer.scoped-rules (S1)", () => {
 			strictEqual(loaded.issues.length, 0);
 			const compiled = compileScopedRules(loaded.rules);
 			let snapshotCalls = 0;
-			const { registry, reminders } = makeRegistryHarness({
+			const { registry, queued, notices } = makeRegistryHarness({
 				cwd: root,
 				getSnapshot: () => {
 					snapshotCalls += 1;
@@ -90,31 +119,33 @@ describe("observer.scoped-rules (S1)", () => {
 				},
 			});
 
+			// Caller syntax with leading `@` expands lexically like the real tools do.
 			await registry.invoke(
-				{ tool: ToolNames.Read, args: { path: "src/core/defaults.ts" } },
+				{ tool: ToolNames.Read, args: { path: "@src/core/defaults.ts" } },
 				{ sessionId: "s1", turnId: "t1" },
 			);
-			strictEqual(reminders.length, 1);
-			const delivered = reminders[0];
+			strictEqual(queued.length, 1);
+			strictEqual(notices.length, 0);
+			const delivered = queued[0];
 			ok(delivered !== undefined);
-			strictEqual(delivered.ruleId, SCOPED_RULE_REMINDER_REGISTRATION_ID);
-			strictEqual(delivered.audience, "model");
-			ok(delivered.message.startsWith("# Project rules for files in working context\n"));
-			ok(delivered.message.includes("Keep core modules pure and free of domain imports."));
-			ok(delivered.message.split("\n").length <= 3);
-			ok(delivered.message.length <= 1500);
+			strictEqual(delivered.source, "reminder");
+			strictEqual(delivered.rule, SCOPED_RULE_REMINDER_REGISTRATION_ID);
 
-			// Confirm the host-framed user message matches scopedRulesDelta's hostFramedTexts dedupe.
-			const framed = systemReminderBlock([delivered.message]);
-			const extracted = hostFramedTexts([{ role: "user", content: framed }]);
-			ok(extracted.some((text) => text.includes(neutralizeFraming("Keep core modules pure and free of domain imports."))));
+			// Observe the production host-framed user message that scopedRulesDelta reads via hostFramedTexts.
+			const extracted = hostFramedTexts([{ role: "user", content: delivered.text }]);
+			strictEqual(extracted.length, 1);
+			const body = extracted[0] ?? "";
+			ok(body.startsWith("# Project rules for files in working context\n"));
+			ok(body.includes(neutralizeFraming("Keep core modules pure and free of domain imports.")));
+			ok(body.split("\n").length <= 3);
+			ok(body.length <= 1500);
 
 			// A subsequent edit of the same file in the same session emits nothing.
 			await registry.invoke(
 				{ tool: ToolNames.Edit, args: { path: "src/core/defaults.ts" } },
 				{ sessionId: "s1", turnId: "t1" },
 			);
-			strictEqual(reminders.length, 1);
+			strictEqual(queued.length, 1);
 			strictEqual(snapshotCalls, 2);
 		});
 	});
@@ -127,7 +158,7 @@ describe("observer.scoped-rules (S1)", () => {
 				[
 					"---",
 					"paths:",
-					"  - src/domains/prompts/**",
+					"  - packages/app/src/**",
 					"---",
 					"Step 1: update contract.",
 					"Step 2: update extension.",
@@ -136,25 +167,24 @@ describe("observer.scoped-rules (S1)", () => {
 				].join("\n"),
 			);
 			ok(existsSync(ruleFile));
-			const loaded = loadProjectRules(root);
+			const nestedCwd = join(root, "packages", "app");
+			mkdirSync(nestedCwd, { recursive: true });
+			const loaded = loadProjectRules(nestedCwd);
 			const compiled = compileScopedRules(loaded.rules);
-			const { registry, reminders } = makeRegistryHarness({
-				cwd: root,
+			const { registry, queued } = makeRegistryHarness({
+				cwd: nestedCwd,
 				getSnapshot: () => ({ compiled }),
 			});
 
-			await registry.invoke(
-				{ tool: ToolNames.Write, args: { path: "src/domains/prompts/contract.ts" } },
-				{ sessionId: "s2", turnId: "t1" },
-			);
-			strictEqual(reminders.length, 1);
-			const msg = reminders[0]?.message ?? "";
-			ok(msg.startsWith("# Project rules for files in working context\n"));
-			ok(msg.includes(".pancode/rules/recipes/long-rule.md"));
-			ok(!msg.includes("Step 1:"), "long body must not be truncated inline");
-			ok(msg.split("\n").length <= 3);
-			ok(msg.length <= 1500);
-			ok(existsSync(join(root, ".pancode/rules/recipes/long-rule.md")));
+			await registry.invoke({ tool: ToolNames.Write, args: { path: "src/index.ts" } }, { sessionId: "s2", turnId: "t1" });
+			strictEqual(queued.length, 1);
+			const body = hostFramedTexts([{ role: "user", content: queued[0]?.text ?? "" }])[0] ?? "";
+			ok(body.startsWith("# Project rules for files in working context\n"));
+			ok(body.includes("../../.pancode/rules/recipes/long-rule.md"));
+			ok(!body.includes("Step 1:"), "long body must not be truncated inline");
+			ok(body.split("\n").length <= 3);
+			ok(body.length <= 1500);
+			ok(existsSync(resolve(nestedCwd, "../../.pancode/rules/recipes/long-rule.md")));
 		});
 	});
 
@@ -168,7 +198,7 @@ describe("observer.scoped-rules (S1)", () => {
 			const loaded = loadProjectRules(root);
 			const compiled = compileScopedRules(loaded.rules);
 			const renderedRuleIds = new Set<string>(["seeded.md"]);
-			const { registry, reminders } = makeRegistryHarness({
+			const { registry, queued } = makeRegistryHarness({
 				cwd: root,
 				getSnapshot: () => ({ compiled, renderedRuleIds }),
 			});
@@ -177,11 +207,11 @@ describe("observer.scoped-rules (S1)", () => {
 				{ tool: ToolNames.Read, args: { path: "src/tools/read.ts" } },
 				{ sessionId: "s3", turnId: "t1" },
 			);
-			strictEqual(reminders.length, 0);
+			strictEqual(queued.length, 0);
 		});
 	});
 
-	test("negatives: nonmatching, disabled, unconditional, failed, and out-of-root calls emit nothing", async () => {
+	test("negatives: nonmatching, disabled, unconditional, failed, notExecuted, and out-of-root calls emit nothing", async () => {
 		await withTempWorkspace(async (root) => {
 			writeRuleFile(root, "active.md", ["---", "paths:", "  - src/feature/**", "---", "Active rule body."].join("\n"));
 			writeRuleFile(
@@ -193,10 +223,11 @@ describe("observer.scoped-rules (S1)", () => {
 
 			const loaded = loadProjectRules(root);
 			const compiled = compileScopedRules(loaded.rules);
-			const { registry, reminders } = makeRegistryHarness({
+			const { registry, queued } = makeRegistryHarness({
 				cwd: root,
 				getSnapshot: () => ({ compiled }),
 				failTools: new Set([ToolNames.Edit]),
+				notExecutedPaths: new Set(["src/feature/budgeted.ts"]),
 			});
 
 			// Nonmatching path
@@ -214,24 +245,33 @@ describe("observer.scoped-rules (S1)", () => {
 				{ tool: ToolNames.Edit, args: { path: "src/feature/file.ts" } },
 				{ sessionId: "s4", turnId: "t1" },
 			);
-			// Out-of-root relative and absolute paths (e.g. sister repo)
+			// Budget refusal (kind:"ok" with details.notExecuted) must not fire or burn the offered set
+			await registry.invoke(
+				{ tool: ToolNames.Read, args: { path: "src/feature/budgeted.ts" } },
+				{ sessionId: "s4", turnId: "t1" },
+			);
+			// Out-of-root relative, home-expanded, and absolute paths (e.g. sister repo)
 			await registry.invoke(
 				{ tool: ToolNames.Read, args: { path: "../sister-repo/src/feature/file.ts" } },
+				{ sessionId: "s4", turnId: "t1" },
+			);
+			await registry.invoke(
+				{ tool: ToolNames.Read, args: { path: "~/outside-home/src/feature/file.ts" } },
 				{ sessionId: "s4", turnId: "t1" },
 			);
 			await registry.invoke(
 				{ tool: ToolNames.Read, args: { path: join(root, "..", "outside", "src", "feature", "file.ts") } },
 				{ sessionId: "s4", turnId: "t1" },
 			);
-			strictEqual(reminders.length, 0);
+			strictEqual(queued.length, 0);
 
-			// Confirm the failed edit did not burn the offered set: a subsequent ok read still delivers.
+			// Confirm neither the failed edit nor the notExecuted read burned the offered set.
 			await registry.invoke(
 				{ tool: ToolNames.Read, args: { path: "src/feature/file.ts" } },
 				{ sessionId: "s4", turnId: "t1" },
 			);
-			strictEqual(reminders.length, 1);
-			ok(reminders[0]?.message.includes("Active rule body."));
+			strictEqual(queued.length, 1);
+			ok((hostFramedTexts([{ role: "user", content: queued[0]?.text ?? "" }])[0] ?? "").includes("Active rule body."));
 		});
 	});
 
@@ -256,7 +296,7 @@ describe("observer.scoped-rules (S1)", () => {
 				{ tool: ToolNames.Read, args: { path: "src/mod0/index.ts" } },
 				{ sessionId: "s5", turnId: "t1" },
 			);
-			strictEqual(h1.reminders.length, 0);
+			strictEqual(h1.queued.length, 0);
 
 			// 2. Any glob over 256 chars yields nothing.
 			const longGlob = `src/${"a".repeat(260)}/**`;
@@ -270,27 +310,51 @@ describe("observer.scoped-rules (S1)", () => {
 			const longPath = `src/${"segment/".repeat(140)}file.ts`;
 			ok(longPath.length > 1024);
 			await h2.registry.invoke({ tool: ToolNames.Read, args: { path: longPath } }, { sessionId: "s6", turnId: "t1" });
-			strictEqual(h2.reminders.length, 0);
+			strictEqual(h2.queued.length, 0);
 		});
 	});
 
-	test("multi-path read fans out to each matching member path once", async () => {
+	test("multi-path read delivers per matching member once per rule; overflowed rules stay unoffered", async () => {
 		await withTempWorkspace(async (root) => {
 			writeRuleFile(root, "alpha.md", ["---", "paths:", "  - src/alpha/**", "---", "Alpha rule."].join("\n"));
 			writeRuleFile(root, "beta.md", ["---", "paths:", "  - src/beta/**", "---", "Beta rule."].join("\n"));
+			writeRuleFile(root, "gamma1.md", ["---", "paths:", "  - src/gamma/**", "---", "Gamma one."].join("\n"));
+			writeRuleFile(root, "gamma2.md", ["---", "paths:", "  - src/gamma/**", "---", "Gamma two."].join("\n"));
+			writeRuleFile(root, "gamma3.md", ["---", "paths:", "  - src/gamma/**", "---", "Gamma three."].join("\n"));
 			const compiled = compileScopedRules(loadProjectRules(root).rules);
-			const { registry, reminders } = makeRegistryHarness({
+			const { registry, queued } = makeRegistryHarness({
 				cwd: root,
 				getSnapshot: () => ({ compiled }),
 			});
 
+			// Multi-path read fans out per member: alpha.md and beta.md each queue one <=3-line host message;
+			// the second src/alpha/ member does not repeat alpha.md.
 			await registry.invoke(
 				{ tool: ToolNames.Read, args: { paths: ["src/alpha/a.ts", "src/beta/b.ts", "src/alpha/c.ts"] } },
 				{ sessionId: "s7", turnId: "t1" },
 			);
-			strictEqual(reminders.length, 2);
-			ok(reminders[0]?.message.includes("Alpha rule."));
-			ok(reminders[1]?.message.includes("Beta rule."));
+			strictEqual(queued.length, 2);
+			const firstBody = hostFramedTexts([{ role: "user", content: queued[0]?.text ?? "" }])[0] ?? "";
+			const secondBody = hostFramedTexts([{ role: "user", content: queued[1]?.text ?? "" }])[0] ?? "";
+			ok(firstBody.includes("Alpha rule."));
+			ok(secondBody.includes("Beta rule."));
+			ok(firstBody.split("\n").length <= 3 && secondBody.split("\n").length <= 3);
+
+			// Three rules on one path: line 2 renders gamma1, line 3 shows +2 more without marking gamma2/gamma3 offered,
+			// so a subsequent read still delivers gamma2 and gamma3.
+			await registry.invoke({ tool: ToolNames.Read, args: { path: "src/gamma/x.ts" } }, { sessionId: "s7", turnId: "t1" });
+			strictEqual(queued.length, 3);
+			const gammaFirst = hostFramedTexts([{ role: "user", content: queued[2]?.text ?? "" }])[0] ?? "";
+			ok(gammaFirst.includes("Gamma one."));
+			ok(gammaFirst.includes("+2 more rules"));
+			strictEqual(gammaFirst.split("\n").length, 3);
+
+			await registry.invoke({ tool: ToolNames.Read, args: { path: "src/gamma/y.ts" } }, { sessionId: "s7", turnId: "t1" });
+			strictEqual(queued.length, 4);
+			const gammaRest = hostFramedTexts([{ role: "user", content: queued[3]?.text ?? "" }])[0] ?? "";
+			ok(gammaRest.includes("Gamma two."));
+			ok(gammaRest.includes("Gamma three."));
+			strictEqual(gammaRest.split("\n").length, 3);
 		});
 	});
 });
