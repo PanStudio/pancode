@@ -49,8 +49,20 @@ export function generateRuntimeRegistration(): string {
 	);
 }
 
+/**
+ * Writes the module only when its content changes, so a build in a tree whose src/ is read-only to it (a dispatched
+ * worker's write roots) succeeds while the committed module is current.
+ */
 export function writeRuntimeRegistration(): void {
-	writeFileSync(path.join(root, moduleRelative), generateRuntimeRegistration());
+	const target = path.join(root, moduleRelative);
+	const next = generateRuntimeRegistration();
+	let current: string | null = null;
+	try {
+		current = readFileSync(target, "utf8");
+	} catch {
+		// A missing module is written below.
+	}
+	if (current !== next) writeFileSync(target, next);
 }
 
 /** The drift message, or null when the committed module is current. */
