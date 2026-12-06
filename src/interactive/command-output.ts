@@ -26,10 +26,15 @@ const NOTICE_MARKS = { info: "info", success: "success", warn: "warning", error:
  * here as a persisted notice does on replay. The emitter chooses, never the
  * width.
  */
-export function appendNotice(level: NoticeLevel, text: string, sink: CommandOutputSink, source?: NoticeSource): void {
+export function appendNotice(
+	level: NoticeLevel,
+	text: string,
+	sink: CommandOutputSink,
+	source?: NoticeSource,
+): boolean {
 	// A notice can quote an error, and Node's own fetch error quotes the whole URL (#446).
 	const normalized = redactUrlCredentials(text).replace(/\r/g, "").trimEnd();
-	if (normalized.trim().length === 0) return;
+	if (normalized.trim().length === 0) return false;
 	if (source === undefined && normalized.includes("\n")) {
 		const report = transcriptReportFromText(normalized, undefined, level);
 		sink.appendReplayBlock((width, detail, unbounded) =>
@@ -45,6 +50,7 @@ export function appendNotice(level: NoticeLevel, text: string, sink: CommandOutp
 		});
 	}
 	sink.requestRender();
+	return true;
 }
 
 /** Cells a notice's words get: the content column beside the mark, or the inside of a callout's frame. */

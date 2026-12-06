@@ -13,6 +13,7 @@ export {
 	JOB_JSON_BYTES,
 	type JobConditionEvidence,
 	jobExecutionTimeoutMs,
+	jobHasUnresolvedCleanup,
 	jobIsComplete,
 	jobPendingConditions,
 	matchesJobPredicate,

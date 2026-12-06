@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { addAbortListener } from "node:events";
 import { performance } from "node:perf_hooks";
 import type { Readable, Writable } from "node:stream";
 import {
@@ -98,10 +99,21 @@ export interface AcpForceTerminationResult {
 	scope: AcpTerminationScope;
 }
 
+/**
+ * Per-frame local output-stream handoff result for one-way JSON-RPC notifications.
+ * `handedOff: true` proves the local output stream accepted and completed the write
+ * callback without error; it is not a remote-client acknowledgement.
+ */
+export type AcpNotificationHandoff = { handedOff: true } | { handedOff: false; reason: string };
+
 export interface AcpJsonRpcPeerTransport {
 	readonly closed: boolean;
 	request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T>;
 	notify(method: string, params?: unknown): void;
+	/** Whether the transport's local output stream can accept a notification right now. */
+	canSendNotification?(): boolean;
+	/** Send a notification and settle once the frame completes or fails local output handoff. */
+	sendNotification?(method: string, params?: unknown, signal?: AbortSignal): Promise<AcpNotificationHandoff>;
 	onNotification(method: string, handler: NotificationHandler): () => void;
 	onRequest(method: string, handler: RequestHandler): () => void;
 	/** How a `$/cancel_request` naming an in-flight `method` request stops it; without one the request answers -32800. */
@@ -392,7 +404,10 @@ export function boundAcpSessionUpdate(
 export interface StdioServerTransportOptions {
 	input?: Readable;
 	output?: Writable;
+	/** Legacy unconfirmed writer for ordinary replies; does not support per-frame notification handoff confirmation. */
 	write?: (chunk: string) => void;
+	/** Callback-capable writer (e.g. `writeRawStdout`) that reports backpressure and confirms per-frame completion. */
+	writeWithCallback?: (chunk: string, callback?: (error?: Error | null) => void) => boolean;
 	/**
 	 * Where the original text of an unclassified handler failure goes. Stdout is
 	 * JSON-RPC only, so the detail behind an `internal_error` frame lands on the
@@ -410,7 +425,11 @@ function isFailure(value: Record<string, unknown>): value is Record<string, unkn
 }
 
 function errorMessage(value: unknown): string {
-	return value instanceof Error ? value.message : String(value);
+	try {
+		return value instanceof Error ? String(value.message) : String(value);
+	} catch {
+		return "non-convertible error value";
+	}
 }
 
 function errorCode(value: unknown): string | undefined {
@@ -880,11 +899,26 @@ interface IncomingRequest {
 	cancelled: boolean;
 }
 
+interface QueuedOutputFrame {
+	line: string;
+	bytes: number;
+	settle?: (result: AcpNotificationHandoff) => void;
+	signal?: AbortSignal;
+	aborted?: boolean;
+	/** True once the frame has been handed to `output.write` / `writeCallbackOverride` and can no longer be recalled. */
+	started?: boolean;
+}
+
 class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 	private outputPaused = false;
+	private flushingOutput = false;
 	private queuedOutputBytes = 0;
 	private sinkOutputBytes = 0;
-	private readonly outputQueue: string[] = [];
+	private activeWriteBytes = 0;
+	private inFlightSinkBytes = 0;
+	private pendingSinkWrites = 0;
+	private readonly outputQueue: QueuedOutputFrame[] = [];
+	private readonly inFlightWrites = new Set<(reason: string) => void>();
 	private nextId = 1;
 	private buffer = "";
 	/** True while the bytes of an oversized line are being dropped up to its terminating newline. */
@@ -902,12 +936,14 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 	private readonly input: Readable;
 	private readonly output: Writable;
 	private readonly writeOverride?: (chunk: string) => void;
+	private readonly writeCallbackOverride?: (chunk: string, callback?: (error?: Error | null) => void) => boolean;
 	private readonly diagnostics?: (line: string) => void;
 
 	constructor(options: StdioServerTransportOptions = {}) {
 		this.input = options.input ?? process.stdin;
 		this.output = options.output ?? process.stdout;
-		if (options.write !== undefined) this.writeOverride = options.write;
+		if (options.writeWithCallback !== undefined) this.writeCallbackOverride = options.writeWithCallback;
+		else if (options.write !== undefined) this.writeOverride = options.write;
 		if (options.diagnostics !== undefined) this.diagnostics = options.diagnostics;
 		this.input.setEncoding("utf8");
 		this.input.on("data", (chunk: string) => this.consume(chunk));
@@ -917,6 +953,8 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 		this.input.on("end", () => this.markClosed(new AcpProcessError("ACP input closed")));
 		this.input.on("error", (err) => this.markClosed(new AcpProcessError(`ACP input error: ${errorMessage(err)}`)));
 		this.output.on?.("error", (err) => this.markClosed(new AcpProcessError(`ACP output error: ${errorMessage(err)}`)));
+		this.output.on?.("finish", () => this.markClosed(new AcpProcessError("ACP output finished")));
+		this.output.on?.("close", () => this.markClosed(new AcpProcessError("ACP output closed")));
 	}
 
 	get closed(): boolean {
@@ -952,6 +990,93 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 	notify(method: string, params?: unknown): void {
 		if (this.closed) return;
 		this.write({ jsonrpc: "2.0", method, params });
+	}
+
+	private supportsConfirmedWrite(): boolean {
+		return this.writeCallbackOverride !== undefined || this.writeOverride === undefined;
+	}
+
+	canSendNotification(): boolean {
+		if (this.closed || !this.supportsConfirmedWrite()) return false;
+		try {
+			const writable = this.outputWritable();
+			return !this.closed && writable;
+		} catch {
+			return false;
+		}
+	}
+
+	sendNotification(method: string, params?: unknown, signal?: AbortSignal): Promise<AcpNotificationHandoff> {
+		if (!this.supportsConfirmedWrite()) {
+			return Promise.resolve({
+				handedOff: false,
+				reason: "ACP transport write override does not support per-frame completion callbacks",
+			});
+		}
+		let writablePreflight = false;
+		try {
+			writablePreflight = !this.closed && this.outputWritable();
+		} catch (err) {
+			const reason = `ACP output write failed: ${errorMessage(err)}`;
+			if (!this.closed) this.markClosed(new AcpProcessError(reason));
+			return Promise.resolve({ handedOff: false, reason });
+		}
+		if (this.closed || !writablePreflight) {
+			const reason = "ACP transport output is closed";
+			if (!this.closed) this.markClosed(new AcpProcessError(reason));
+			return Promise.resolve({ handedOff: false, reason });
+		}
+		if (signal?.aborted) {
+			return Promise.resolve({ handedOff: false, reason: "ACP notification handoff aborted" });
+		}
+		let line: string;
+		try {
+			line = `${JSON.stringify({ jsonrpc: "2.0" as const, method, params })}\n`;
+		} catch (err) {
+			return Promise.resolve({
+				handedOff: false,
+				reason: `ACP notification serialization failed: ${errorMessage(err)}`,
+			});
+		}
+		if (signal?.aborted) {
+			return Promise.resolve({ handedOff: false, reason: "ACP notification handoff aborted before write" });
+		}
+		return new Promise<AcpNotificationHandoff>((resolve) => {
+			let done = false;
+			const entry: QueuedOutputFrame = {
+				line,
+				bytes: Buffer.byteLength(line, "utf8"),
+				...(signal !== undefined ? { signal } : {}),
+			};
+			const onAbort = (): void => {
+				entry.aborted = true;
+				if (!entry.started) {
+					const idx = this.outputQueue.indexOf(entry);
+					if (idx !== -1) {
+						this.outputQueue.splice(idx, 1);
+						this.queuedOutputBytes = Math.max(0, this.queuedOutputBytes - entry.bytes);
+					}
+					settle({ handedOff: false, reason: "ACP notification handoff aborted before write" });
+					if (!this.closed && !this.outputPaused && this.outputQueue.length > 0) this.flushOutput();
+					return;
+				}
+				settle({
+					handedOff: false,
+					reason: "ACP notification handoff aborted while write was already in flight (output flush uncertain)",
+				});
+			};
+			let abortDisposable: Disposable | undefined;
+			const settle = (result: AcpNotificationHandoff): void => {
+				if (done) return;
+				done = true;
+				abortDisposable?.[Symbol.dispose]();
+				abortDisposable = undefined;
+				resolve(result);
+			};
+			entry.settle = settle;
+			if (signal !== undefined) abortDisposable = addAbortListener(signal, onAbort);
+			this.enqueueOutput(entry);
+		});
 	}
 
 	onNotification(method: string, handler: NotificationHandler): () => void {
@@ -1011,54 +1136,219 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 		this.markClosed(new AcpProcessError("ACP transport closed"));
 	}
 
+	private outputWritable(): boolean {
+		return !this.output.destroyed && !this.output.writableEnded && this.output.writable !== false;
+	}
+
 	private write(message: AcpJsonRpcMessage): void {
 		if (this.closed) return;
 		const line = `${JSON.stringify(message)}\n`;
-		if (this.outputPaused) {
-			const bytes = Buffer.byteLength(line, "utf8");
-			// Include bytes already held by the sink in the existing frame budget.
-			if (this.queuedOutputBytes + this.sinkOutputBytes + bytes > ACP_MAX_INPUT_LINE_BYTES) {
-				this.markClosed(new AcpProcessError("ACP output buffer exceeded byte limit"));
+		this.enqueueOutput({ line, bytes: Buffer.byteLength(line, "utf8") });
+	}
+
+	private heldSinkBytes(): number {
+		const writableLength = this.output.writableLength;
+		const buffered = writableLength === 0 ? 0 : Math.min(this.sinkOutputBytes, writableLength * 3);
+		// `activeWriteBytes` is strictly disjoint from both `buffered` and `inFlightSinkBytes`:
+		// it holds only a dequeued frame's bytes before transfer into `inFlightSinkBytes` or `sinkOutputBytes`.
+		return Math.max(buffered, this.inFlightSinkBytes) + this.activeWriteBytes;
+	}
+
+	private enqueueOutput(entry: QueuedOutputFrame): void {
+		let writableNow = false;
+		let sinkBytes = 0;
+		try {
+			writableNow = !this.closed && this.outputWritable();
+			if (writableNow) sinkBytes = this.heldSinkBytes();
+		} catch (err) {
+			const reason = `ACP output write failed: ${errorMessage(err)}`;
+			entry.settle?.({ handedOff: false, reason });
+			this.markClosed(new AcpProcessError(reason));
+			return;
+		}
+		// Recheck closure, cancellation, and current queue/in-flight state AFTER all sink property
+		// reads so a getter side effect cannot insert an orphaned, aborted, or under-charged frame.
+		if (this.closed || !writableNow) {
+			const reason = "ACP transport output is closed";
+			entry.settle?.({ handedOff: false, reason });
+			if (!this.closed) this.markClosed(new AcpProcessError(reason));
+			return;
+		}
+		if (entry.aborted || entry.signal?.aborted) {
+			entry.settle?.({ handedOff: false, reason: "ACP notification handoff aborted before write" });
+			return;
+		}
+		const willHoldInQueue =
+			this.flushingOutput ||
+			this.outputPaused ||
+			this.outputQueue.length > 0 ||
+			(entry.settle !== undefined && this.pendingSinkWrites > 0);
+		if (willHoldInQueue) {
+			const currentSinkBytes = Math.max(sinkBytes, this.inFlightSinkBytes + this.activeWriteBytes);
+			if (this.queuedOutputBytes + currentSinkBytes + entry.bytes > ACP_MAX_INPUT_LINE_BYTES) {
+				const reason = "ACP output buffer exceeded byte limit";
+				entry.settle?.({ handedOff: false, reason });
+				this.markClosed(new AcpProcessError(reason));
 				return;
 			}
 		}
-		this.outputQueue.push(line);
-		this.queuedOutputBytes += Buffer.byteLength(line, "utf8");
+		this.outputQueue.push(entry);
+		this.queuedOutputBytes += entry.bytes;
 		if (!this.outputPaused) this.flushOutput();
 	}
 
-	private readonly flushOutput = (): void => {
+	private readonly onOutputDrain = (): void => {
 		this.outputPaused = false;
-		while (!this.closed && !this.outputPaused && this.outputQueue.length > 0) {
-			const line = this.outputQueue.shift();
-			if (line === undefined) break;
-			this.queuedOutputBytes -= Buffer.byteLength(line, "utf8");
-			try {
-				// Stdout can count buffered strings in UTF-16 units rather than bytes.
-				// Retain their byte count until drain, bounding earlier writes by at
-				// most three UTF-8 bytes per unit still held by the sink.
-				this.sinkOutputBytes = Math.min(this.sinkOutputBytes, this.output.writableLength * 3);
-				let ready: boolean;
-				if (this.writeOverride) {
-					this.writeOverride(line);
-					// The stdout guard writes to this sink but does not return write's boolean.
-					ready = !this.output.writableNeedDrain;
-				} else {
-					ready = this.output.write(line);
+		this.flushOutput();
+	};
+
+	private readonly flushOutput = (): void => {
+		if (this.flushingOutput || this.outputPaused) return;
+		this.flushingOutput = true;
+		try {
+			while (!this.closed && !this.outputPaused && this.outputQueue.length > 0) {
+				const head = this.outputQueue[0];
+				if (head === undefined) break;
+				if (head.aborted || head.signal?.aborted) {
+					this.outputQueue.shift();
+					this.queuedOutputBytes = Math.max(0, this.queuedOutputBytes - head.bytes);
+					head.settle?.({ handedOff: false, reason: "ACP notification handoff aborted before write" });
+					continue;
 				}
-				this.sinkOutputBytes =
-					this.output.writableLength === 0 ? 0 : this.sinkOutputBytes + Buffer.byteLength(line, "utf8");
-				if (!ready && !this.closed) {
-					if (this.queuedOutputBytes + this.sinkOutputBytes > ACP_MAX_INPUT_LINE_BYTES) {
-						this.markClosed(new AcpProcessError("ACP output buffer exceeded byte limit"));
-						return;
+				// Retain cancelable/confirmed frames in our own queue until all preceding transport
+				// writes have completed so host/session close can recall them before Writable buffers them.
+				if (head.settle !== undefined && this.pendingSinkWrites > 0) break;
+				const entry = this.outputQueue.shift();
+				if (entry === undefined) break;
+				this.queuedOutputBytes = Math.max(0, this.queuedOutputBytes - entry.bytes);
+				// Keep the dequeued frame charged across every sink property read so a reentrant
+				// getter cannot bypass the 1 MiB combined budget before the writer runs.
+				let activeCharged = entry.bytes;
+				const releaseActiveWrite = (): void => {
+					if (activeCharged === 0) return;
+					this.activeWriteBytes = Math.max(0, this.activeWriteBytes - activeCharged);
+					activeCharged = 0;
+				};
+				this.activeWriteBytes += activeCharged;
+				let writableNow = false;
+				let defaultWrite: ((chunk: string, callback?: (error?: Error | null) => void) => boolean) | undefined;
+				try {
+					writableNow = this.outputWritable();
+					if (writableNow) {
+						// Stdout can count buffered strings in UTF-16 units rather than bytes.
+						// Retain their byte count until drain, bounding earlier writes by at
+						// most three UTF-8 bytes per unit still held by the sink.
+						const preWritableLength = this.output.writableLength;
+						this.sinkOutputBytes = Math.min(this.sinkOutputBytes, preWritableLength * 3);
+						// Resolve the default writer before the final abort check so an accessor on
+						// `output.write` cannot abort after `entry.started` and still invoke the writer.
+						if (!this.writeCallbackOverride && !this.writeOverride) {
+							defaultWrite = this.output.write as (chunk: string, callback?: (error?: Error | null) => void) => boolean;
+						}
 					}
-					this.outputPaused = true;
-					this.output.once("drain", this.flushOutput);
+				} catch (err) {
+					releaseActiveWrite();
+					const reason = `ACP output write failed: ${errorMessage(err)}`;
+					entry.settle?.({ handedOff: false, reason });
+					this.markClosed(new AcpProcessError(reason));
+					return;
 				}
-			} catch (err) {
-				this.markClosed(new AcpProcessError(`ACP output write failed: ${errorMessage(err)}`));
+				if (this.closed || !writableNow) {
+					releaseActiveWrite();
+					const reason = "ACP transport output is closed";
+					entry.settle?.({ handedOff: false, reason });
+					if (!this.closed) this.markClosed(new AcpProcessError(reason));
+					return;
+				}
+				// Final pre-write cancellation check after all sink property reads and writer resolution.
+				if (entry.aborted || entry.signal?.aborted) {
+					releaseActiveWrite();
+					entry.settle?.({ handedOff: false, reason: "ACP notification handoff aborted before write" });
+					continue;
+				}
+				let settled = false;
+				const trackCallback = this.supportsConfirmedWrite();
+				let sinkDone = false;
+				const failInFlight = (reason: string): void => {
+					if (settled) return;
+					settled = true;
+					this.inFlightWrites.delete(failInFlight);
+					entry.settle?.({ handedOff: false, reason });
+				};
+				const onSinkDone = !trackCallback
+					? undefined
+					: (err?: Error | null): void => {
+							if (sinkDone) return;
+							sinkDone = true;
+							this.pendingSinkWrites = Math.max(0, this.pendingSinkWrites - 1);
+							this.inFlightSinkBytes = Math.max(0, this.inFlightSinkBytes - entry.bytes);
+							releaseActiveWrite();
+							if (!settled) {
+								settled = true;
+								this.inFlightWrites.delete(failInFlight);
+								if (err) {
+									const reason = `ACP output write failed: ${errorMessage(err)}`;
+									entry.settle?.({ handedOff: false, reason });
+									this.markClosed(new AcpProcessError(reason));
+									return;
+								}
+								entry.settle?.({ handedOff: true });
+							}
+							if (!this.closed && !this.outputPaused && this.pendingSinkWrites === 0 && this.outputQueue.length > 0) {
+								this.flushOutput();
+							}
+						};
+				if (entry.settle !== undefined) this.inFlightWrites.add(failInFlight);
+				if (trackCallback) {
+					this.pendingSinkWrites += 1;
+					this.inFlightSinkBytes += entry.bytes;
+					// Transfer the charge cleanly from `activeWriteBytes` into `inFlightSinkBytes`.
+					releaseActiveWrite();
+				}
+				entry.started = true;
+				try {
+					let ready: boolean;
+					if (this.writeCallbackOverride) {
+						ready = this.writeCallbackOverride(entry.line, onSinkDone);
+					} else if (this.writeOverride) {
+						this.writeOverride(entry.line);
+						// Legacy void writer writes to this sink but does not return write's boolean.
+						ready = !this.output.writableNeedDrain;
+					} else if (defaultWrite !== undefined) {
+						ready =
+							onSinkDone !== undefined
+								? defaultWrite.call(this.output, entry.line, onSinkDone)
+								: defaultWrite.call(this.output, entry.line);
+					} else {
+						throw new Error("ACP output writer is unavailable");
+					}
+					const postWritableLength = this.output.writableLength;
+					this.sinkOutputBytes = postWritableLength === 0 ? 0 : this.sinkOutputBytes + entry.bytes;
+					releaseActiveWrite();
+					if (!ready && !this.closed) {
+						const postSinkBytes = this.heldSinkBytes();
+						if (this.closed) return;
+						if (this.queuedOutputBytes + postSinkBytes > ACP_MAX_INPUT_LINE_BYTES) {
+							this.markClosed(new AcpProcessError("ACP output buffer exceeded byte limit"));
+							return;
+						}
+						this.outputPaused = true;
+						this.output.once("drain", this.onOutputDrain);
+					}
+				} catch (err) {
+					if (trackCallback && !sinkDone) {
+						sinkDone = true;
+						this.pendingSinkWrites = Math.max(0, this.pendingSinkWrites - 1);
+						this.inFlightSinkBytes = Math.max(0, this.inFlightSinkBytes - entry.bytes);
+					}
+					releaseActiveWrite();
+					const reason = `ACP output write failed: ${errorMessage(err)}`;
+					failInFlight(reason);
+					this.markClosed(new AcpProcessError(reason));
+				}
 			}
+		} finally {
+			this.flushingOutput = false;
 		}
 	};
 
@@ -1246,10 +1536,20 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 	private markClosed(reason: unknown): void {
 		if (this.isClosed) return;
 		this.isClosed = true;
-		this.output.removeListener("drain", this.flushOutput);
-		this.outputQueue.length = 0;
+		const message = errorMessage(reason);
+		const dropped = this.outputQueue.splice(0, this.outputQueue.length);
 		this.queuedOutputBytes = 0;
+		this.activeWriteBytes = 0;
+		this.inFlightSinkBytes = 0;
+		for (const entry of dropped) entry.settle?.({ handedOff: false, reason: message });
+		for (const fail of [...this.inFlightWrites]) fail(message);
+		this.inFlightWrites.clear();
 		this.failAll(reason);
+		try {
+			this.output.removeListener("drain", this.onOutputDrain);
+		} catch {
+			/* Close handlers still run even if removing the drain listener throws. */
+		}
 		for (const handler of this.closeHandlers) handler();
 	}
 

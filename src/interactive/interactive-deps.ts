@@ -202,6 +202,11 @@ export interface InteractiveDeps {
 	 * the operator's own `/report send`, never mid-turn under keys typed for something else (R2b-report-05).
 	 */
 	registerReportReviewOpener?: (open: (draftId: string) => void) => () => void;
+	/** Install the transcript sink for conversation-owned job notices; confirms actual transcript insertion. */
+	registerJobNoticeSink?: (sink: {
+		canDeliver: () => boolean;
+		deliver: (notice: { level: "info" | "warn"; text: string }) => boolean;
+	}) => () => void;
 	/** Live PANCODE.md and memory state for the footer Context quadrant. */
 	getContextState?: (cwd?: string) => ContextState;
 	/**

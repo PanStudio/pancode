@@ -19,7 +19,7 @@ import type {
 	ProviderHealthPayload,
 	ToolBudgetExceededPayload,
 } from "../core/telemetry/live-events.js";
-import { jobIsComplete } from "../domains/scheduling/index.js";
+import { jobHasUnresolvedCleanup, jobIsComplete } from "../domains/scheduling/index.js";
 import { budgetBlockFrame } from "./budget-notice.js";
 import { ACP_MAX_JOBS } from "./runtime.js";
 import { createAcpRuntimeNoticeRelay, subscribeAcpNotices } from "./runtime-notice.js";
@@ -31,6 +31,7 @@ import {
 	ACP_MAX_EVENT_TEXT_BYTES,
 	ACP_MAX_EVIDENCE_TAG_BYTES,
 	ACP_MAX_EVIDENCE_TAGS,
+	ACP_MAX_JOB_EVIDENCE_BYTES,
 	ACP_MAX_SCOPE_NOTICE_BYTES,
 	dispatchIdentity,
 	jobEventPayload,
@@ -42,7 +43,7 @@ import {
 	trackDispatchRun,
 } from "./server-event-frames.js";
 import { ACP_MAX_SESSION_ID_BYTES } from "./server-guards.js";
-import type { AcpForwardableEventKind } from "./server-options.js";
+import type { AcpForwardableEventKind, AcpJobNotice, AcpJobNoticeHandoff } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";
 import {
 	ACP_MAX_TOOL_CALL_AGENTS,
@@ -61,9 +62,222 @@ import {
 	ACP_NOTICE_META_KEY,
 } from "./types.js";
 
+/** Display-safe, bounded unsolicited notice text for ACP clients (never raw command stdout/stderr/cwd/argv). */
+function safeAcpJobTransitionText(
+	kind: "paused" | "persistence" | "ended" | "delivery_failed",
+	job: JobRecord,
+	commandCleanupBlocked?: boolean,
+): string {
+	const runs = `${job.starts} run${job.starts === 1 ? "" : "s"}`;
+	const inspect = `/loop status ${job.id} for details`;
+	if (kind === "persistence") return `job ${job.id}: could not save state; ${inspect}`;
+	if (kind === "paused") {
+		const ownUnresolved = jobHasUnresolvedCleanup(job);
+		if (ownUnresolved) {
+			return commandCleanupBlocked === false
+				? `job ${job.id}: paused (subprocess cleanup unresolved; resume blocked); ${inspect}`
+				: `job ${job.id}: paused (subprocess cleanup unresolved; command launches blocked in this host); ${inspect}`;
+		}
+		if (
+			job.spec.runner.kind === "command" &&
+			(commandCleanupBlocked === true ||
+				(commandCleanupBlocked === undefined &&
+					job.pendingReason !== null &&
+					/blocked by unresolved\b.*cleanup/iu.test(job.pendingReason)))
+		) {
+			return `job ${job.id}: paused (command launches blocked in this host by unresolved subprocess cleanup); ${inspect}`;
+		}
+		const last = job.history.at(-1)?.evidence;
+		const why =
+			last?.errorClass === "permission"
+				? "approval or permission required"
+				: job.consecutiveFailures >= 3
+					? "paused after repeated failures"
+					: "paused";
+		return `job ${job.id}: ${why}; /loop resume ${job.id} to restart`;
+	}
+	if (kind === "delivery_failed") {
+		const target = job.delivery?.kind === "main_turn" ? "follow-up turn" : "notice";
+		return `job ${job.id}: ${target} ${job.delivery?.state ?? "failed"}; ${inspect}`;
+	}
+	switch (job.reason) {
+		case "count": {
+			if (job.spec.until !== null) return `job ${job.id}: stopped after ${runs} before condition matched; ${inspect}`;
+			const last = job.history.at(-1)?.evidence;
+			const unfinished =
+				job.delivery?.continuation !== undefined
+					? job.delivery.state !== "delivered"
+					: last !== undefined && last !== null && last.outcome !== "succeeded" && last.outcome !== "noop";
+			if (unfinished) return `job ${job.id}: ended after ${runs} (last run failed); ${inspect}`;
+			return `job ${job.id}: finished after ${runs}`;
+		}
+		case "condition":
+			return `job ${job.id}: ended (condition met after ${runs})`;
+		case "deadline":
+			return `job ${job.id}: ended at deadline after ${runs}; ${inspect}`;
+		case "failure":
+			return `job ${job.id}: ${job.spec.runner.kind === "mcp_event" ? "ended (event subscription failed)" : "ended after repeated failures"}; ${inspect}`;
+		case "canceled":
+			return `job ${job.id}: canceled after ${runs}`;
+		default:
+			return `job ${job.id}: ended after ${runs}`;
+	}
+}
+
+function safeAcpErrorText(error: unknown): string {
+	try {
+		return error instanceof Error ? String(error.message) : String(error);
+	} catch {
+		return "non-convertible error value";
+	}
+}
+
+function safeAcpDiagnose(diagnostics: ((line: string) => void) | undefined, line: string): void {
+	try {
+		diagnostics?.(line);
+	} catch {
+		/* Diagnostic reporting must never disrupt ACP handoff receipts or lifecycle transitions. */
+	}
+}
+
+function createAcpJobNotices(scope: AcpServerScope, currentSessionId: () => string | null) {
+	const { options } = scope;
+	let closed = false;
+	let bindingAbort = new AbortController();
+	const canDeliver = (owner: { sessionId: string; cwd: string; generation: string }): boolean => {
+		if (
+			closed ||
+			options.transport.closed ||
+			typeof options.transport.sendNotification !== "function" ||
+			options.transport.canSendNotification?.() !== true ||
+			closed ||
+			options.transport.closed ||
+			!scope.handshake.initialized
+		) {
+			return false;
+		}
+		const sessionId = currentSessionId();
+		if (sessionId === null || scope.closingSessions.has(sessionId)) return false;
+		if (owner.sessionId !== sessionId || owner.cwd !== scope.canonicalCwd) return false;
+		return options.commands?.isCurrentJobOwner?.(owner) === true;
+	};
+	const deliver = async (notice: AcpJobNotice, signal?: AbortSignal): Promise<AcpJobNoticeHandoff> => {
+		const send = options.transport.sendNotification;
+		if (typeof send !== "function") {
+			return { handedOff: false, reason: "ACP transport does not confirm notification output handoff." };
+		}
+		if (!canDeliver(notice.owner)) {
+			return { handedOff: false, reason: "No live ACP client session is bound to receive the job notice." };
+		}
+		const text = safeStoredString(notice.safeText, ACP_MAX_JOB_EVIDENCE_BYTES);
+		if (text.trim().length === 0) {
+			return { handedOff: false, reason: "Job notice text was empty after sanitization." };
+		}
+		const effectiveSignal = signal === undefined ? bindingAbort.signal : AbortSignal.any([bindingAbort.signal, signal]);
+		const result = await send.call(
+			options.transport,
+			"session/update",
+			{
+				sessionId: notice.owner.sessionId,
+				update: {
+					sessionUpdate: "session_info_update",
+					_meta: {
+						[ACP_NOTICE_META_KEY]: {
+							level: notice.level === "warn" ? "warning" : "info",
+							text,
+							key: notice.key,
+						},
+					},
+				},
+			},
+			effectiveSignal,
+		);
+		if (!result.handedOff) {
+			let reason: string;
+			try {
+				const rawReason: unknown = result.reason;
+				reason = typeof rawReason === "string" ? rawReason : safeAcpErrorText(rawReason);
+			} catch {
+				reason = "ACP notification handoff failed";
+			}
+			safeAcpDiagnose(options.diagnostics, `job notice handoff failed: ${reason}`);
+			return { handedOff: false, reason };
+		}
+		return {
+			handedOff: true,
+			summary: "Condition notice handed off to ACP client output (peer rendering unconfirmed).",
+		};
+	};
+	const cancelQueued = (): void => {
+		if (closed) return;
+		bindingAbort.abort(new Error("ACP session binding changed"));
+		bindingAbort = new AbortController();
+	};
+	const detachSink = options.bindJobNoticeSink?.({ canDeliver, deliver, cancelQueued });
+	// Lifecycle transitions reach ACP on `session_info_update` `_meta["pancode/notice"]` even without `job.changed`
+	// opt-in; suppress redundant match/condition-ended prose when `deliver()` already handed off the match notice.
+	const onJobTransition: Parameters<NonNullable<NonNullable<typeof options.commands>["bindJobTransitions"]>>[0] = (
+		notice,
+		job,
+	) => {
+		if (closed) return;
+		if (notice.kind === undefined || notice.kind === "matched") return;
+		if (options.commands?.isCurrentJobOwner?.(job.owner) !== true) return;
+		if (
+			notice.kind === "ended" &&
+			job.reason === "condition" &&
+			job.delivery?.kind === "notice" &&
+			job.delivery.state === "delivered"
+		) {
+			return;
+		}
+		void deliver({
+			level: notice.level === "warn" ? "warn" : "info",
+			safeText: safeAcpJobTransitionText(notice.kind, job, options.commands?.commandCleanupBlocked?.()),
+			key: `job:${notice.kind}:${job.id}`,
+			owner: job.owner,
+		}).catch((error: unknown) => {
+			safeAcpDiagnose(options.diagnostics, `job notice handoff failed: ${safeAcpErrorText(error)}`);
+		});
+	};
+	let transitions: { reset(): void; dispose(): void } | undefined;
+	const bindTransitions = (): void => {
+		try {
+			transitions = options.commands?.bindJobTransitions?.(onJobTransition);
+		} catch (error: unknown) {
+			safeAcpDiagnose(options.diagnostics, `job transition subscription failed: ${safeAcpErrorText(error)}`);
+		}
+	};
+	bindTransitions();
+	return {
+		cancelQueued,
+		reset: () => {
+			if (closed) return;
+			cancelQueued();
+			if (transitions === undefined) {
+				bindTransitions();
+				return;
+			}
+			try {
+				transitions.reset();
+			} catch (error: unknown) {
+				safeAcpDiagnose(options.diagnostics, `job transition baseline reset failed: ${safeAcpErrorText(error)}`);
+			}
+		},
+		unbind: () => {
+			if (closed) return;
+			closed = true;
+			bindingAbort.abort(new Error("ACP transport closed"));
+			detachSink?.();
+			transitions?.dispose();
+		},
+	};
+}
+
 export function createAcpServerEvents(scope: AcpServerScope) {
 	const { options } = scope;
 	let eventSequence = 0;
+	let eventStreamDisposed = false;
 	/**
 	 * Per-run progress counters for the forwarded dispatch stream, insertion
 	 * ordered. A terminal event removes its run; the cap evicts the oldest live
@@ -157,7 +371,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 				...(meta !== undefined ? { _meta: meta } : {}),
 			});
 		} catch {
-			options.diagnostics?.("failed to send an opted-in ACP event");
+			safeAcpDiagnose(options.diagnostics, "failed to send an opted-in ACP event");
 		}
 	};
 
@@ -173,6 +387,8 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 		}),
 	);
 	const noticeSession = () => (scope.handshake.initialized ? currentSessionId() : null);
+	const jobNotices = createAcpJobNotices(scope, currentSessionId);
+	const unbindJobNotices = (): void => jobNotices.unbind();
 	/** True only while this job's scheduled turn has sent its first frame and not yet released. */
 	const jobTurnOpen = (jobId: string): boolean =>
 		scope.machineLease !== null &&
@@ -186,6 +402,15 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 	};
 	/** Re-sends the held record to open or close the turn bracket; the controller's own change follows when it commits. */
 	const forwardJobTurn = (jobId: string): void => {
+		if (
+			eventStreamDisposed ||
+			options.transport.closed ||
+			!scope.handshake.initialized ||
+			!scope.handshake.enabledEventKinds.has("job.changed") ||
+			currentSessionId() === null
+		) {
+			return;
+		}
 		const job = lastJobs.get(jobId) ?? options.commands?.jobs?.().find((candidate) => candidate.id === jobId);
 		if (job !== undefined) forwardJob(job, jobIsComplete(job));
 	};
@@ -433,16 +658,38 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 				setBounded(lastJobs, payload.job.id, payload.job, ACP_MAX_JOBS * 2);
 				forwardJob(payload.job, payload.complete === true);
 			}),
+			bus.subscribe("session.parked", () => {
+				jobNotices.cancelQueued();
+			}),
+			bus.subscribe("shutdown.requested", () => {
+				jobNotices.cancelQueued();
+			}),
+			bus.subscribe("session.turn_switched", () => {
+				jobNotices.reset();
+			}),
+			bus.subscribe("session.reattached", () => {
+				jobNotices.reset();
+			}),
 		);
 	}
+	const cancelQueuedJobNotices = (): void => {
+		jobNotices.cancelQueued();
+	};
+	const resetJobNotices = (): void => {
+		jobNotices.reset();
+	};
 	const resetForSession = (): void => {
 		dispatchProgress.clear();
 		lastJobs.clear();
+		jobNotices.reset();
 	};
 	const unsubscribeEventStream = (): void => {
+		eventStreamDisposed = true;
+		unbindJobNotices();
 		for (const unsubscribe of unsubscribeEvents) unsubscribe();
 		unsubscribeEvents.length = 0;
-		resetForSession();
+		dispatchProgress.clear();
+		lastJobs.clear();
 		runSessions.clear();
 	};
 
@@ -488,7 +735,17 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			toolCallUpdateMeta(snapshot),
 		);
 	}
-	return { forwardEvent, forwardJobTurn, jobTurnOpen, resetForSession, runtimeNotices, unsubscribeEventStream };
+	return {
+		cancelQueuedJobNotices,
+		forwardEvent,
+		forwardJobTurn,
+		jobTurnOpen,
+		resetForSession,
+		resetJobNotices,
+		runtimeNotices,
+		unbindJobNotices,
+		unsubscribeEventStream,
+	};
 }
 
 export type AcpServerEvents = ReturnType<typeof createAcpServerEvents>;

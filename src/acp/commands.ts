@@ -27,7 +27,7 @@ export type { AcpCommandArgsSpec, AcpCommandCatalog, AcpCommandDescriptor } from
  * admission and turn/stream behavior. This adapter projects that metadata and
  * supplies the host's operations and output sink.
  */
-import type { JobRecord } from "../core/job-types.js";
+import type { JobOwner, JobRecord } from "../core/job-types.js";
 import type { PendingSkillRequest } from "../core/skill-activation.js";
 import { ToolNames } from "../core/tool-names.js";
 import { type TurnConstraints, turnAllowsTool } from "../core/turn-constraints.js";
@@ -39,7 +39,7 @@ import {
 	extensionLineCommands,
 	screenExtensionLine,
 } from "../session-control/extension-line.js";
-import { parseLoopArgv } from "../session-control/loop-command.js";
+import { type LoopNotice, parseLoopArgv, reportLoopChanges } from "../session-control/loop-command.js";
 import type { ReloadTarget } from "../session-control/reload-report.js";
 import type { SlashCommand, SlashCommandContext, SlashCommandKind } from "../session-control/slash-command-types.js";
 import { BUILTIN_SLASH_COMMANDS, parseSlashCommand } from "../session-control/slash-commands.js";
@@ -558,6 +558,14 @@ export function invokeAcpCommand(
 	request: { command: unknown; argv: unknown; rawArgs?: string; askConsent?: AcpConsentAsk },
 	host: AcpCommandHost,
 ): Promise<AcpCommandResult> {
+	return invokeAcpCommandWithJobs(request, host);
+}
+
+function invokeAcpCommandWithJobs(
+	request: { command: unknown; argv: unknown; rawArgs?: string; askConsent?: AcpConsentAsk },
+	host: AcpCommandHost,
+	jobsOverride?: AcpCommandHost["jobs"],
+): Promise<AcpCommandResult> {
 	if (typeof request.command !== "string") throw invalid("invalid_params", "command must be a string");
 	const rule = RULE_BY_NAME.get(request.command);
 	if (rule === undefined) throw invalid("command_not_exposed", "command is not exposed over ACP");
@@ -651,6 +659,7 @@ export function invokeAcpCommand(
 			report = next;
 		},
 		request.askConsent,
+		jobsOverride,
 	);
 	let outcome: ReturnType<typeof dispatchSlashCommand>;
 	try {
@@ -751,6 +760,7 @@ function sessionCommandContext(
 	commandName: string,
 	onReport: (report: AcpCommandReportMeta) => void,
 	askConsent?: AcpConsentAsk,
+	jobsOverride?: AcpCommandHost["jobs"],
 ): SlashCommandContext {
 	const submitTurn = host.submitTurn;
 	// A context operation the operator stopped settles its own canonical
@@ -792,6 +802,7 @@ function sessionCommandContext(
 	const runContextRecall = host.runContextRecall;
 	const runContextRefresh = host.runContextRefresh;
 	const reloadClasses = host.reloadClasses;
+	const jobs = jobsOverride ?? host.jobs;
 	return {
 		io: { stdout: push, stderr: push },
 		notice,
@@ -814,7 +825,7 @@ function sessionCommandContext(
 		...(host.getAutonomy ? { getAutonomy: host.getAutonomy } : {}),
 		...(host.isTurnInFlight ? { isTurnInFlight: host.isTurnInFlight } : {}),
 		...(host.standingTurnConstraints ? { standingTurnConstraints: host.standingTurnConstraints } : {}),
-		...(host.jobs ? { jobs: host.jobs } : {}),
+		...(jobs ? { jobs } : {}),
 		...(host.getWorkerRosters ? { getWorkerRosters: host.getWorkerRosters } : {}),
 		...(host.runCouncilDispatch ? { runCouncilDispatch: host.runCouncilDispatch } : {}),
 		...(host.reportHost ? { reportHost: reportHostWithMeta(host.reportHost, onReport, askConsent) } : {}),
@@ -964,9 +975,15 @@ export interface AcpCommandControl {
 	/** The loaded extensions' commands; read per call because an extension restart changes them. */
 	extensionCommands?(): AcpTypedCommand[];
 	/** The jobs the bound session owns now. Present only when the host has a job control. */
-	jobs?(): ReadonlyArray<JobRecord>;
+	jobs?: (() => ReadonlyArray<JobRecord>) | undefined;
 	/** A job's model spend as the telemetry read model words it; null when nothing measured one. */
-	jobSpend?(id: string): string | null;
+	jobSpend?: ((id: string) => string | null) | undefined;
+	/** Whether `owner` still matches the host's current session, workspace and owner generation. */
+	isCurrentJobOwner?(owner: JobOwner): boolean;
+	/** Whether unresolved subprocess cleanup currently blocks further command job launches in this host. */
+	commandCleanupBlocked?(): boolean | undefined;
+	/** Subscribe to non-self-echoed job lifecycle transitions while this ACP server is live. */
+	bindJobTransitions?(emit: (notice: LoopNotice, job: JobRecord) => void): { reset(): void; dispose(): void };
 }
 
 export const ACP_MAX_TYPED_COMMANDS = 256;
@@ -1050,6 +1067,17 @@ function ruleInjectsUserTurn(rule: AcpCommandRule, argv: unknown): boolean {
 
 /** Binds one host to the control the ACP server takes. */
 export function acpCommandControl(host: AcpCommandHost): AcpCommandControl {
+	let loopReporting: {
+		token: symbol;
+		source: NonNullable<AcpCommandHost["jobs"]>;
+		reporting: ReturnType<typeof reportLoopChanges>;
+	} | null = null;
+	let activeBindingToken: symbol | null = null;
+	const activeJobs = (): AcpCommandHost["jobs"] => {
+		const current = host.jobs;
+		if (current === undefined) return undefined;
+		return loopReporting !== null && loopReporting.source === current ? loopReporting.reporting.jobs : current;
+	};
 	return {
 		catalog: () => acpCommandCatalog(host),
 		invoke: (request) => {
@@ -1057,7 +1085,7 @@ export function acpCommandControl(host: AcpCommandHost): AcpCommandControl {
 			if (!rule) throw invalid("command_unavailable", "command is not available in this host");
 			if (rule.subcommands && (!Array.isArray(request.argv) || !rule.subcommands.includes(request.argv[0])))
 				throw invalid("subcommand_not_exposed", "subcommand is not available in this host");
-			return invokeAcpCommand(request, host);
+			return invokeAcpCommandWithJobs(request, host, activeJobs());
 		},
 		injectsUserTurn: (command, argv) => {
 			if (typeof command !== "string") return false;
@@ -1091,9 +1119,62 @@ export function acpCommandControl(host: AcpCommandHost): AcpCommandControl {
 		},
 		capability: { ...ACP_COMMANDS_CAPABILITY, count: availableRules(host).length },
 		screenPrompt: (text) => screenAcpPromptLine(text, host),
-		...(host.jobs
-			? { jobs: () => host.jobs?.list() ?? [], jobSpend: (id: string) => host.jobs?.spend?.(id) ?? null }
-			: {}),
+		get jobs() {
+			if (host.jobs === undefined) return undefined;
+			return () => activeJobs()?.list() ?? [];
+		},
+		get jobSpend() {
+			if (host.jobs === undefined) return undefined;
+			return (id: string) => host.jobs?.spend?.(id) ?? null;
+		},
+		commandCleanupBlocked: () => host.jobs?.commandCleanupBlocked?.(),
+		isCurrentJobOwner: (owner: JobOwner) => host.jobs?.isCurrentOwner?.(owner) === true,
+		bindJobTransitions: (emit: (notice: LoopNotice, job: JobRecord) => void) => {
+			loopReporting?.reporting.dispose();
+			loopReporting = null;
+			const token = Symbol("acp-job-transitions");
+			activeBindingToken = token;
+			let handleDisposed = false;
+			const attach = (current: NonNullable<AcpCommandHost["jobs"]>): void => {
+				const reporting = reportLoopChanges(current, (notice, job) => {
+					if (handleDisposed || activeBindingToken !== token || host.jobs !== current) return;
+					emit(notice, job);
+				});
+				loopReporting = { token, source: current, reporting };
+			};
+			const initial = host.jobs;
+			if (initial !== undefined && initial.isCurrentOwner !== undefined) attach(initial);
+			return {
+				reset: () => {
+					if (handleDisposed || activeBindingToken !== token) return;
+					const current = host.jobs;
+					if (current === undefined || current.isCurrentOwner === undefined) {
+						if (loopReporting?.token === token) {
+							loopReporting.reporting.dispose();
+							loopReporting = null;
+						}
+						return;
+					}
+					if (loopReporting?.token === token && loopReporting.source === current) {
+						loopReporting.reporting.reset();
+						return;
+					}
+					if (loopReporting?.token === token) {
+						loopReporting.reporting.dispose();
+						loopReporting = null;
+					}
+					attach(current);
+				},
+				dispose: () => {
+					handleDisposed = true;
+					if (loopReporting?.token === token) {
+						loopReporting.reporting.dispose();
+						loopReporting = null;
+					}
+					if (activeBindingToken === token) activeBindingToken = null;
+				},
+			};
+		},
 		// Both `available_commands_update` and `_pancode/commands/list` read this one prompt (including MCP)
 		// and extension command listing, so every client sees the same rows.
 		...(host.listPromptsForDisplay || host.mcpPrompts

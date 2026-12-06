@@ -292,7 +292,10 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 		},
 		shutdown: {
-			stopTickers: presentation.stopTickers,
+			stopTickers: () => {
+				scope.appPresentation.closeJobNotices();
+				presentation.stopTickers();
+			},
 			disposeInteractiveTickers: interactiveTickers.dispose,
 			disposeBeforeStatus: presentation.disposeBeforeStatus,
 			disposeProjectionPrimary: eventProjection.disposePrimary,
@@ -340,6 +343,7 @@ export function createAppInput(scope: ApplicationScope) {
 		beforeStopUi: (() => {
 			let settlement: Promise<void> | null = null;
 			return () => {
+				scope.appPresentation.closeJobNotices();
 				settlement ??= chatRenderer
 					.flushAndCommit("teardown")
 					.finally(() => chatRenderer.dispose())

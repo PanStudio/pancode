@@ -7,6 +7,7 @@
  */
 
 import { detectEditorTerminal } from "../../core/editor-terminal.js";
+import { getTerminationCoordinator } from "../../core/termination.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
@@ -301,10 +302,48 @@ export function createAppPresentation(scope: ApplicationScope) {
 			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock), "bus-notice"),
 		requestRender: () => {},
 	};
+	// Registered during presentation setup (before input/startup) so an early shutdown during lease
+	// adoption can close the sink without racing appStartup initialization or a disposed renderer.
+	let jobNoticesOpen = true;
+	const unregisterJobNotices = deps.registerJobNoticeSink?.({
+		canDeliver: () => jobNoticesOpen,
+		deliver: (notice) => {
+			if (!jobNoticesOpen) return false;
+			let inserted = false;
+			const sink = {
+				appendReplayBlock: (renderBlock: Parameters<typeof chatPanel.appendReplayBlock>[0]) => {
+					chatRenderer.mutate(() => {
+						chatPanel.appendReplayBlock(renderBlock);
+						inserted = true;
+					}, "bus-notice");
+				},
+				requestRender: () => {},
+			};
+			return appendNotice(notice.level, notice.text, sink) && inserted;
+		},
+	});
+	const closeJobNotices = (): void => {
+		if (!jobNoticesOpen) return;
+		jobNoticesOpen = false;
+		unregisterJobNotices?.();
+	};
+	getTerminationCoordinator().onDrain(closeJobNotices);
 	// Job transitions (a pause, an ended job, a matched condition) reach the transcript
-	// once each; a command's own result is reported by the command, never again here.
+	// once each; a command's own result is reported by the command, never again here,
+	// and a match already inserted through registerJobNoticeSink is not repeated by the
+	// transition subscriber.
 	const loopJobs = deps.jobs
-		? reportLoopChanges(deps.jobs, ({ level, text }) => appendNotice(level, text, busNoticeSink))
+		? reportLoopChanges(deps.jobs, (notice, job) => {
+				if (
+					unregisterJobNotices !== undefined &&
+					job.delivery?.kind === "notice" &&
+					job.delivery.state === "delivered" &&
+					(notice.kind === "matched" || (notice.kind === "ended" && job.reason === "condition"))
+				) {
+					return;
+				}
+				appendNotice(notice.level, notice.text, busNoticeSink);
+			})
 		: undefined;
 	// `/attach`: a second terminal watches this session, answers its card, or pairs.
 	const attachController = createAttachController({
@@ -345,6 +384,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		staleBuildNotice,
 		desktopNotifications,
 		busNoticeSink,
+		closeJobNotices,
 		loopJobs,
 		attachController,
 		stopLivePromptsCache,

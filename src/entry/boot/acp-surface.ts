@@ -285,6 +285,7 @@ export async function runAcpSurface(
 				}
 				return { ...expansion, images };
 			},
+			bindJobNoticeSink: (sink) => jobHost.bindNoticeSink(sink),
 			// The read half of the terminal's /tasks, /decisions and /memory views.
 			board: () => {
 				const memory = getCurrentSettings().context.memory;

@@ -16,13 +16,12 @@ import {
 } from "./runtime.js";
 import { type SettleRuntime, settle } from "./settle.js";
 
-type LaunchRuntime = SettleRuntime & Pick<JobRuntime, "records" | "owned" | "live" | "canStart" | "startExecution">;
+type LaunchRuntime = SettleRuntime &
+	Pick<JobRuntime, "records" | "owned" | "isCommandCleanupBlocked" | "live" | "canStart" | "startExecution">;
 
 function launch(rt: LaunchRuntime, id: string, kind: LiveExecution["kind"]): void {
 	const {
 		current,
-		records,
-		owned,
 		failAdmission,
 		live,
 		retryAt,
@@ -38,11 +37,7 @@ function launch(rt: LaunchRuntime, id: string, kind: LiveExecution["kind"]): voi
 	} = rt;
 	const job = current(id);
 	// A bounded cleanup return cannot release its process capacity (#411).
-	if (
-		kind === "run" &&
-		job.spec.runner.kind === "command" &&
-		(rt.cleanupBlocked || [...records.values()].some((row) => owned(row) && jobHasUnresolvedCleanup(row)))
-	) {
+	if (kind === "run" && job.spec.runner.kind === "command" && rt.isCommandCleanupBlocked()) {
 		failAdmission(
 			id,
 			{ status: "denied", reason: "command capacity blocked by unresolved cleanup; termination unconfirmed" },

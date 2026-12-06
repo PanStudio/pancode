@@ -69,6 +69,9 @@ export function createJobController(options: JobControllerOptions): JobControlle
 	function owned(job: JobRecord): boolean {
 		return job.process.instanceId === instanceId;
 	}
+	function isCommandCleanupBlocked(): boolean {
+		return cleanupBlocked || [...records.values()].some((row) => owned(row) && jobHasUnresolvedCleanup(row));
+	}
 	function commit(job: JobRecord, edit: (draft: JobRecord) => void): JobRecord {
 		const draft = copy(job);
 		edit(draft);
@@ -292,6 +295,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 		report,
 		records,
 		owned,
+		isCommandCleanupBlocked,
 		live,
 		canStart,
 		startExecution,
@@ -461,6 +465,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 			await Promise.allSettled([...creating]);
 		},
 		tick: () => tick(rt),
+		commandCleanupBlocked: isCommandCleanupBlocked,
 		wake(id) {
 			const job = records.get(id);
 			if (

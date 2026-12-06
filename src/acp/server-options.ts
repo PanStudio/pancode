@@ -113,6 +113,22 @@ export interface AcpInterviewChannel {
 	attach(binding: AcpInterviewBinding): () => void;
 }
 
+export interface AcpJobNotice {
+	level: "info" | "warn";
+	/** Display-safe, bounded notice text (never raw command stdout/stderr/cwd/argv). */
+	safeText: string;
+	key: string;
+	owner: { sessionId: string; cwd: string; generation: string };
+}
+
+export type AcpJobNoticeHandoff = { handedOff: true; summary: string } | { handedOff: false; reason: string };
+
+export interface AcpJobNoticeSink {
+	canDeliver(owner: { sessionId: string; cwd: string; generation: string }): boolean;
+	deliver(notice: AcpJobNotice, signal?: AbortSignal): Promise<AcpJobNoticeHandoff>;
+	cancelQueued?(): void;
+}
+
 /** The board's writes, bound by the composition root. */
 export interface AcpBoardActions {
 	/** Throws when the decision is not on the board. */
@@ -259,6 +275,12 @@ export interface PancodeAcpServerOptions {
 	 * wired no fleet, bus, or provider contract must observe.
 	 */
 	commands?: AcpCommandControl;
+	/**
+	 * Binds this ACP server as the live notice sink for conversation-owned jobs.
+	 * Notices cross as `session_info_update` with `_meta["pancode/notice"]` only
+	 * while initialized, open and bound to the job's session/cwd; returns unbind.
+	 */
+	bindJobNoticeSink?: (sink: AcpJobNoticeSink) => () => void;
 	/**
 	 * The operator's tasks, the session's plan, its decisions and the memory
 	 * tier, read for `_pancode/session/board`. Absent means the method is not

@@ -21,7 +21,21 @@ import type { JobOperations } from "../tools/job-types.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
 import type { ToolSpec } from "../tools/tool-spec.js";
 import { createJobEventHub, jobEventRunResult, mcpEventJobRefusal } from "./job-events.js";
-import { createJobRuntime, jobAuthorityRefusal } from "./job-runtime.js";
+import {
+	createJobRuntime,
+	type JobNoticeDelivery,
+	type JobNoticeHandoffResult,
+	jobAuthorityRefusal,
+} from "./job-runtime.js";
+
+export interface JobNoticeSink {
+	/** Whether this surface can currently hand off a notice for `owner`. */
+	canDeliver(owner: JobOwner): boolean;
+	/** Positive owner-bound surface handoff; resolves `{ handedOff: true, summary }` only after confirmed handoff. */
+	deliver(notice: JobNoticeDelivery, signal?: AbortSignal): Promise<JobNoticeHandoffResult>;
+	/** Cancel any queued, unconfirmed notices immediately when the job host closes. */
+	cancelQueued?(): void;
+}
 
 interface JobHostDeps {
 	registry: ToolRegistry;
@@ -59,6 +73,7 @@ interface JobHost {
 	tool: ToolSpec;
 	operations: JobOperations;
 	attachChat(chat: ChatLoop): void;
+	bindNoticeSink(sink: JobNoticeSink): () => void;
 	close(): Promise<void>;
 }
 
@@ -71,6 +86,9 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 	let closed = false;
 	let closing: Promise<void> | null = null;
 	let detachChat = (): void => {};
+	let noticeSink: JobNoticeSink | null = null;
+	let unresolvedCommandCleanup = false;
+	const hostAbort = new AbortController();
 	const retiring = new Set<Promise<void>>();
 	const listeners = new Set<(job: JobRecord) => void>();
 	const hostRefusal = (): string | null =>
@@ -147,6 +165,18 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		recordCursor: (id, cursor) => controller.recordEventCursor(id, cursor),
 		notice: deps.notice,
 	});
+	const canDeliverNotice = (jobOwner: JobOwner): boolean =>
+		!closed && isCurrent(jobOwner) && noticeSink?.canDeliver(jobOwner) === true;
+	const deliverNotice = async (notice: JobNoticeDelivery, signal?: AbortSignal): Promise<JobNoticeHandoffResult> => {
+		if (closed || !isCurrent(notice.owner)) {
+			return { handedOff: false, reason: "The creator session, workspace or generation is no longer current." };
+		}
+		if (noticeSink === null || !noticeSink.canDeliver(notice.owner)) {
+			return { handedOff: false, reason: "No live operator surface is bound to receive the job notice." };
+		}
+		const effectiveSignal = signal === undefined ? hostAbort.signal : AbortSignal.any([hostAbort.signal, signal]);
+		return await noticeSink.deliver(notice, effectiveSignal);
+	};
 	const runtimeDeps = {
 		chat: () => chat,
 		isCurrent,
@@ -174,6 +204,11 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 			phase: Parameters<typeof mcpEventJobRefusal>[4],
 		) => mcpEventJobRefusal(mcpEvents(), runner, constraints, signal, phase),
 		drainEvents: (job: JobRecord) => jobEventRunResult(job, events.drain(job.id)),
+		canDeliverNotice,
+		deliverNotice,
+		onUnresolvedCommandCleanup: () => {
+			unresolvedCommandCleanup = true;
+		},
 		notice: deps.notice,
 	};
 	const controller = createJobController({
@@ -259,6 +294,8 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 			const turns = jobTurns(id);
 			return turns.length === 0 ? null : view.turns(turns, "usd").display;
 		},
+		isCurrentOwner: isCurrent,
+		commandCleanupBlocked: () => unresolvedCommandCleanup || controller.commandCleanupBlocked?.() === true,
 		subscribe(listener) {
 			listeners.add(listener);
 			return () => {
@@ -279,9 +316,18 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 				}) ?? (() => {});
 			owner();
 		},
+		bindNoticeSink(sink) {
+			noticeSink = sink;
+			return () => {
+				if (noticeSink === sink) noticeSink = null;
+			};
+		},
 		close() {
 			if (closing) return closing;
 			closed = true;
+			hostAbort.abort(new Error("Job host closed"));
+			noticeSink?.cancelQueued?.();
+			noticeSink = null;
 			detachChat();
 			for (const unsubscribe of subscriptions) unsubscribe();
 			closing = (async () => {

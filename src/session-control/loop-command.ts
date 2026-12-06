@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { JobControlAction, JobPredicate, JobRecord } from "../core/job-types.js";
+import type { JobControlAction, JobOwner, JobPredicate, JobRecord } from "../core/job-types.js";
 import { jobPollFailure } from "../core/job-types.js";
 import { plainOutcomeLabel } from "../domains/dispatch/failure-headline.js";
-import { jobExecutionTimeoutMs, jobIsComplete } from "../domains/scheduling/job-model.js";
+import { jobExecutionTimeoutMs, jobHasUnresolvedCleanup, jobIsComplete } from "../domains/scheduling/job-model.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolResult } from "../tools/tool-spec.js";
 import type { NoticeLevel } from "./notice-source.js";
@@ -515,9 +515,42 @@ function isStaleLoopJob(job: JobRecord, now: number): boolean {
 	return now - job.nextDueAt > Math.max(STALE_MIN_MS, 2 * job.spec.intervalMs);
 }
 
-function jobWarnings(job: JobRecord, now: number): string[] {
+/**
+ * Classifies a paused job's cleanup state:
+ * - `"host"`: command launches are blocked in this host (`commandCleanupBlocked === true`, or unknown host predicate with a cleanup-block reason/own unresolved cleanup).
+ * - `"foreign"`: the job itself carries unresolved cleanup while this host's explicit predicate reports `false` (a live foreign host's record).
+ * - `"none"`: ordinary pause where `/loop resume` applies.
+ */
+function cleanupPauseScope(job: JobRecord, commandCleanupBlocked?: boolean): "host" | "foreign" | "none" {
+	const ownUnresolved = jobHasUnresolvedCleanup(job);
+	const isCommand = job.spec.runner.kind === "command";
+	if (commandCleanupBlocked === true) {
+		return isCommand || ownUnresolved ? "host" : "none";
+	}
+	if (commandCleanupBlocked === false) {
+		return ownUnresolved ? "foreign" : "none";
+	}
+	if (
+		ownUnresolved ||
+		(isCommand && job.pendingReason !== null && /blocked by unresolved\b.*cleanup/iu.test(job.pendingReason))
+	) {
+		return "host";
+	}
+	return "none";
+}
+
+function jobWarnings(job: JobRecord, now: number, commandCleanupBlocked?: boolean): string[] {
 	const warnings: string[] = [];
-	if (job.state === "paused") warnings.push(`paused; /loop resume ${job.id} restarts its schedule`);
+	if (job.state === "paused") {
+		const scope = cleanupPauseScope(job, commandCleanupBlocked);
+		warnings.push(
+			scope === "host"
+				? "paused; subprocess cleanup is unresolved and command launches are blocked in this host"
+				: scope === "foreign"
+					? "paused; subprocess cleanup is unresolved (resume blocked)"
+					: `paused; /loop resume ${job.id} restarts its schedule`,
+		);
+	}
 	if (isStaleLoopJob(job, now))
 		warnings.push("stale: the next run is overdue and nothing is running; the job host may be gone");
 	if (job.persistenceError !== null) warnings.push(`not saved: ${preview(job.persistenceError, SUMMARY_CHARS)}`);
@@ -529,7 +562,7 @@ function jobWarnings(job: JobRecord, now: number): string[] {
 }
 
 /** One row of the bare `/loop` listing: what the job is, how far it got, when it runs next, how the last run ended. */
-function loopJobRow(job: JobRecord, now: number): string {
+function loopJobRow(job: JobRecord, now: number, commandCleanupBlocked?: boolean): string {
 	const parts = [
 		job.id,
 		stateText(job),
@@ -541,19 +574,34 @@ function loopJobRow(job: JobRecord, now: number): string {
 	const last = lastOutcomeText(job);
 	if (last !== null) parts.push(`last ${last}`);
 	if (job.pendingReason !== null) parts.push(`waiting: ${preview(job.pendingReason, 60)}`);
+	if (job.state === "paused") {
+		const pauseScope = cleanupPauseScope(job, commandCleanupBlocked);
+		if (pauseScope === "host") {
+			parts.push("command launches blocked in this host (unresolved cleanup)");
+		} else if (pauseScope === "foreign") {
+			parts.push("subprocess cleanup unresolved (resume blocked)");
+		} else {
+			parts.push(`/loop resume ${job.id}`);
+		}
+	}
 	return parts.join(" · ");
 }
 
 /** The level a job's row is reported at: a held, stale, unsaved or failed job is a warning. */
-function loopJobLevel(job: JobRecord, now: number): NoticeLevel {
-	return jobWarnings(job, now).length > 0 ? "warn" : "info";
+function loopJobLevel(job: JobRecord, now: number, commandCleanupBlocked?: boolean): NoticeLevel {
+	return jobWarnings(job, now, commandCleanupBlocked).length > 0 ? "warn" : "info";
 }
 
 /**
  * `/loop status <id>`: every canonical fact the record holds, and nothing it does not. `spend` is the job's model spend
  * as the telemetry read model words it, absent when nothing measured one.
  */
-export function loopJobDetail(job: JobRecord, now: number, spend: string | null = null): string[] {
+export function loopJobDetail(
+	job: JobRecord,
+	now: number,
+	spend: string | null = null,
+	commandCleanupBlocked?: boolean,
+): string[] {
 	const lines = [`${job.id} · ${stateText(job)} · ${runnerText(job)}`];
 	lines.push(
 		`every ${formatLoopDuration(job.spec.intervalMs)} · ${runsText(job)} · ${job.settled} settled · ${dueText(job, now)}`,
@@ -600,7 +648,7 @@ export function loopJobDetail(job: JobRecord, now: number, spend: string | null 
 		);
 	}
 	if (spend !== null) lines.push(`cost ${spend}`);
-	for (const warning of jobWarnings(job, now)) lines.push(`warning: ${warning}`);
+	for (const warning of jobWarnings(job, now, commandCleanupBlocked)) lines.push(`warning: ${warning}`);
 	return lines;
 }
 
@@ -706,9 +754,11 @@ export async function runLoopCommand(command: LoopCommand, host: LoopHost): Prom
 				host.notice("info", 'No loop jobs in this session. Start one with /loop 1m "task"');
 				return;
 			}
-			report(host, all.some((job) => loopJobLevel(job, now) === "warn") ? "warn" : "info", [
+			// Sample host block state after `jobs.list()`, which may perform initial recovery.
+			const cleanupBlocked = jobs.commandCleanupBlocked?.();
+			report(host, all.some((job) => loopJobLevel(job, now, cleanupBlocked) === "warn") ? "warn" : "info", [
 				`loop jobs (${all.length}):`,
-				...all.map((job) => loopJobRow(job, now)),
+				...all.map((job) => loopJobRow(job, now, cleanupBlocked)),
 			]);
 			return;
 		}
@@ -722,7 +772,12 @@ export async function runLoopCommand(command: LoopCommand, host: LoopHost): Prom
 				host.notice("error", `No loop job ${command.id} in this session. Run /loop to see the ids`);
 				return;
 			}
-			report(host, loopJobLevel(job, now), loopJobDetail(job, now, jobs.spend?.(job.id) ?? null));
+			const cleanupBlocked = jobs.commandCleanupBlocked?.();
+			report(
+				host,
+				loopJobLevel(job, now, cleanupBlocked),
+				loopJobDetail(job, now, jobs.spend?.(job.id) ?? null, cleanupBlocked),
+			);
 			return;
 		}
 		let jobId = command.kind === "control" ? command.id : undefined;
@@ -779,9 +834,12 @@ interface ReportedJob {
 	persistenceError: string | null;
 }
 
-interface LoopNotice {
+type LoopNoticeKind = "paused" | "persistence" | "ended" | "matched" | "delivery_failed";
+
+export interface LoopNotice {
 	level: NoticeLevel;
 	text: string;
+	kind?: LoopNoticeKind;
 }
 
 function reportedOf(job: JobRecord): ReportedJob {
@@ -847,28 +905,31 @@ export function loopTransitionNotices(previous: ReportedJob | undefined, job: Jo
 	const notices: LoopNotice[] = [];
 	const pausedText = `loop ${loopLabel(job)} is paused${job.pendingReason ? `: ${preview(job.pendingReason, SUMMARY_CHARS)}` : ""}. /loop resume ${job.id} restarts its schedule`;
 	if (previous === undefined) {
-		if (job.state === "paused") notices.push({ level: "warn", text: pausedText });
+		if (job.state === "paused") notices.push({ level: "warn", text: pausedText, kind: "paused" });
 		return notices;
 	}
 	if (job.persistenceError !== null && previous.persistenceError === null) {
 		notices.push({
 			level: "warn",
 			text: `loop ${loopLabel(job)} could not be saved: ${preview(job.persistenceError, SUMMARY_CHARS)}`,
+			kind: "persistence",
 		});
 	}
-	if (job.state !== previous.state && job.state === "paused") notices.push({ level: "warn", text: pausedText });
+	if (job.state !== previous.state && job.state === "paused")
+		notices.push({ level: "warn", text: pausedText, kind: "paused" });
 	// An end is reported once everything of the job has settled, not when recurrence stops.
-	if (jobIsComplete(job) && !previous.complete) notices.push(endedNotice(job));
+	if (jobIsComplete(job) && !previous.complete) notices.push({ ...endedNotice(job), kind: "ended" });
 	const delivery = job.delivery;
 	if (delivery !== null && (delivery.id !== previous.deliveryId || delivery.state !== previous.deliveryState)) {
 		const summary = delivery.evidence?.summary ? `: ${preview(delivery.evidence.summary, SUMMARY_CHARS)}` : "";
 		if (delivery.kind === "notice" && delivery.state === "delivered") {
-			notices.push({ level: "success", text: `loop ${loopLabel(job)} matched${summary}` });
+			notices.push({ level: "success", text: `loop ${loopLabel(job)} matched${summary}`, kind: "matched" });
 		} else if (delivery.state === "failed" || delivery.state === "dropped") {
 			const why = delivery.reason ? `: ${preview(delivery.reason, SUMMARY_CHARS)}` : summary;
 			notices.push({
 				level: "warn",
 				text: `loop ${loopLabel(job)} ${delivery.kind === "main_turn" ? "follow-up turn" : "notice"} ${delivery.state}${why}`,
+				kind: "delivery_failed",
 			});
 		}
 	}
@@ -878,6 +939,7 @@ export function loopTransitionNotices(previous: ReportedJob | undefined, job: Jo
 interface LoopChangeReporting {
 	/** The shared job control, with operator commands reported once by the command and not again as a change. */
 	jobs: JobOperations;
+	reset(): void;
 	dispose(): void;
 }
 
@@ -891,45 +953,92 @@ interface LoopChangeReporting {
  * and the held changes are replayed against that record, so only transitions
  * the command did not itself report reach the operator.
  */
-export function reportLoopChanges(jobs: JobOperations, emit: (notice: LoopNotice) => void): LoopChangeReporting {
+export function reportLoopChanges(
+	jobs: JobOperations,
+	emit: (notice: LoopNotice, job: JobRecord) => void,
+): LoopChangeReporting {
 	const reported = new Map<string, ReportedJob>();
 	const held = new Map<string, JobRecord>();
 	let inFlight = 0;
+	let disposed = false;
 	const settle = (job: JobRecord): void => {
+		if (disposed) return;
 		// A view older than what was already reported is a late delivery, not a transition.
 		if (job.revision < (reported.get(job.id)?.revision ?? 0)) return;
-		for (const notice of loopTransitionNotices(reported.get(job.id), job)) emit(notice);
-		reported.set(job.id, reportedOf(job));
+		for (const notice of loopTransitionNotices(reported.get(job.id), job)) {
+			if (disposed) return;
+			emit(notice, job);
+		}
+		if (!disposed) reported.set(job.id, reportedOf(job));
 	};
 	const unsubscribe = jobs.subscribe((job) => {
+		if (disposed) return;
 		if (inFlight > 0) held.set(job.id, job);
 		else settle(job);
 	});
-	for (const job of jobs.list()) reported.set(job.id, reportedOf(job));
+	const seed = (): void => {
+		for (const job of jobs.list()) reported.set(job.id, reportedOf(job));
+	};
+	try {
+		seed();
+	} catch (error) {
+		disposed = true;
+		held.clear();
+		reported.clear();
+		unsubscribe();
+		throw error;
+	}
 	return {
 		jobs: {
 			list: () => jobs.list(),
 			status: (id) => jobs.status(id),
+			get spend() {
+				return jobs.spend ? (id: string) => jobs.spend?.(id) ?? null : undefined;
+			},
+			get isCurrentOwner() {
+				return jobs.isCurrentOwner ? (owner: JobOwner) => jobs.isCurrentOwner?.(owner) === true : undefined;
+			},
+			get commandCleanupBlocked() {
+				return jobs.commandCleanupBlocked ? () => jobs.commandCleanupBlocked?.() === true : undefined;
+			},
 			subscribe: (listener) => jobs.subscribe(listener),
 			async invoke(args, options) {
 				inFlight++;
 				try {
 					const result = await jobs.invoke(args, options);
 					const job = jobFromResult(result);
-					if (job !== null) {
+					if (job !== null && !disposed) {
 						reported.set(job.id, reportedOf(job));
 					}
 					return result;
 				} finally {
 					inFlight--;
-					if (inFlight === 0) {
+					if (inFlight === 0 && !disposed) {
 						const pending = [...held.values()];
 						held.clear();
-						for (const job of pending) settle(job);
+						for (const job of pending) {
+							if (disposed) break;
+							settle(job);
+						}
 					}
 				}
 			},
 		},
-		dispose: unsubscribe,
+		reset() {
+			if (disposed) return;
+			// Held changes are dropped, never flushed into a later session, but the baseline is re-seeded so the
+			// next change to a known job is compared against its current record, not treated as a first sight
+			// (which reports only a pause and would lose an end, persistence or delivery failure).
+			held.clear();
+			reported.clear();
+			seed();
+		},
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			held.clear();
+			reported.clear();
+			unsubscribe();
+		},
 	};
 }

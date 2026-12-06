@@ -304,8 +304,9 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 			unsubscribeTelemetryUpdates?.();
 			detachInterviews?.();
 			detachElicitation?.();
-			// Unbound first: a scheduled turn must be refused, never run where no client can see it.
+			// Unbound first: a scheduled turn or job notice must be refused, never delivered where no client can see it.
 			machine.unbindMachineTurns?.();
+			events.unbindJobNotices();
 			scope.permission.unregister();
 			events.unsubscribeEventStream();
 			scope.permission.cancelPending("ACP transport closed");

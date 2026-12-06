@@ -78,6 +78,7 @@ export interface JobRuntime {
 	schedule(): void;
 	report(error: unknown): void;
 	owned(job: JobRecord): boolean;
+	isCommandCleanupBlocked(): boolean;
 	canStart(job: JobRecord, execution: LiveExecution): boolean;
 	startExecution(id: string, execution: LiveExecution): boolean;
 	pauseForNavigation(id: string, reason: string): void;

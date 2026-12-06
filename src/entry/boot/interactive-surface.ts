@@ -261,6 +261,18 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 				if (cells.askUserHandler === handler) cells.askUserHandler = null;
 			};
 		},
+		registerJobNoticeSink: (sink) =>
+			jobHost.bindNoticeSink({
+				canDeliver: (owner) => sink.canDeliver() && session?.current()?.id === owner.sessionId,
+				deliver: async (notice) => {
+					if (!sink.canDeliver() || session?.current()?.id !== notice.owner.sessionId) {
+						return { handedOff: false, reason: "The job's session is no longer active in this terminal." };
+					}
+					return sink.deliver({ level: notice.level, text: notice.text })
+						? { handedOff: true, summary: "Condition notice inserted into terminal transcript." }
+						: { handedOff: false, reason: "Terminal transcript did not accept the job notice." };
+				},
+			}),
 		getSettings: getCurrentSettings,
 		getFleetHosts: () => result.getContract("scheduling")?.fleet?.list() ?? [],
 		getRouteBreakers: () => result.getContract("dispatch")?.routeBreakers?.() ?? [],

@@ -214,6 +214,7 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 			throw new AcpRequestError(-32603, "branch switch failed", { code: "internal_error" });
 		}
 		resetForSession(turnId, restore.replayMessages, { preserveIdleConversations: true });
+		scope.events.resetJobNotices();
 		scope.open.bindRestored(bound, restore.replay);
 		const replay = restore.replay;
 		return {

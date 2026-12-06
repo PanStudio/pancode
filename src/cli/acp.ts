@@ -155,7 +155,7 @@ export async function runAcpCommand(
 		const launchCwd = process.cwd();
 		process.stdin.pause();
 		const transport = createStdioServerTransport({
-			write: writeRawStdout,
+			writeWithCallback: writeRawStdout,
 			diagnostics: (line) => process.stderr.write(`[pancode:acp] ${line}\n`),
 		});
 		process.stdin.pause();

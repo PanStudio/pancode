@@ -97,4 +97,6 @@ export interface JobController {
 	wake(id: string): void;
 	/** Persist an active mcp_event job's subscription cursor between starts, so a resubscribe replays nothing older. */
 	recordEventCursor(id: string, cursor: string): void;
+	/** Whether unresolved subprocess cleanup (in this process or recovered) blocks command job launches in this host. */
+	commandCleanupBlocked?(): boolean;
 }

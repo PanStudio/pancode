@@ -26,6 +26,19 @@ import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 import { attestJobCommand, jobCommandEffect } from "../tools/job-command.js";
 
+export type JobNoticeHandoffResult = { handedOff: true; summary: string } | { handedOff: false; reason: string };
+
+export interface JobNoticeDelivery {
+	kind: "match" | "cleanup" | "transition";
+	level: "info" | "warn";
+	/** Full local-surface prose (e.g. terminal transcript). */
+	text: string;
+	/** Display-safe, bounded prose (no raw stdout/stderr/cwd/argv) for non-opt-in ACP clients. */
+	safeText: string;
+	key: string;
+	owner: JobOwner;
+}
+
 interface JobRuntimeDeps {
 	chat(): ChatLoop | null;
 	isCurrent(owner: JobOwner): boolean;
@@ -47,6 +60,12 @@ interface JobRuntimeDeps {
 	): Promise<string | null>;
 	/** Take an mcp_event job's buffered arrivals as one start's result. */
 	drainEvents?(job: JobRecord): JobRunResult;
+	/** Whether a live operator surface is bound to receive a job notice for `owner` right now. */
+	canDeliverNotice?(owner: JobOwner): boolean;
+	/** Positive owner-bound surface handoff for job notices; never treats void or queued as delivered. */
+	deliverNotice?(notice: JobNoticeDelivery, signal?: AbortSignal): Promise<JobNoticeHandoffResult>;
+	/** Reported when a command job hits unresolved subprocess cleanup and blocks further host command launches. */
+	onUnresolvedCommandCleanup?(): void;
 	notice(text: string): void;
 }
 
@@ -188,7 +207,11 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 					"Command capacity is blocked by unresolved subprocess group or pipe cleanup. No replacement command job can launch in this host; inspect the owning job evidence and confirm cleanup before opening a new host.",
 			};
 		if (phase === "create" || phase === "resume") return { status: "ready" };
-		if (phase === "delivery" && job.delivery?.kind === "notice") return { status: "ready" };
+		if (phase === "delivery" && job.delivery?.kind === "notice") {
+			return deps.deliverNotice !== undefined && deps.canDeliverNotice?.(job.owner) === true
+				? { status: "ready" }
+				: { status: "wait", reason: "No live operator surface is bound to receive the job notice." };
+		}
 		if (starting || eventDrain) return { status: "ready" };
 		if (command)
 			return commandSlots < 2
@@ -300,12 +323,31 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 				if (result.cleanupUnresolved === true) {
 					releaseSlot = false;
 					unresolvedCommandCleanup = true;
-					try {
-						deps.notice(
-							`job ${context.job.id}: subprocess cleanup is unresolved; process termination is not confirmed. Further command job launches are blocked in this host.`,
-						);
-					} catch {
-						/* A failed presentation must not discard unresolved cleanup evidence (#411). */
+					deps.onUnresolvedCommandCleanup?.();
+					const warning = `job ${context.job.id}: subprocess cleanup is unresolved; process termination is not confirmed. Further command job launches are blocked in this host.`;
+					if (deps.isCurrent(context.job.owner)) {
+						try {
+							if (deps.deliverNotice !== undefined) {
+								// Deliver through the owner-bound surface sink only; never route a refused or failed
+								// job notice through the ownerless watchdog transcript sink into another conversation.
+								void Promise.resolve(
+									deps.deliverNotice({
+										kind: "cleanup",
+										level: "warn",
+										text: warning,
+										safeText: warning,
+										key: `job:cleanup:${context.job.id}`,
+										owner: context.job.owner,
+									}),
+								).catch(() => {
+									/* A failed presentation must not discard unresolved cleanup evidence (#411). */
+								});
+							} else {
+								deps.notice(warning);
+							}
+						} catch {
+							/* A failed presentation must not discard unresolved cleanup evidence (#411). */
+						}
 					}
 				}
 				return result;
@@ -330,14 +372,53 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 					"delivery",
 				);
 			}
-			if (
-				check({ job: context.job, phase: "delivery", signal: context.signal }, true).status !== "ready" ||
-				!context.start()
-			)
-				return { outcome: "deferred", summary: "Notice delivery retired before admission." };
+			const noticeAdmission = check({ job: context.job, phase: "delivery", signal: context.signal }, true);
+			if (noticeAdmission.status !== "ready" || !context.start()) {
+				return {
+					outcome: "deferred",
+					summary: noticeAdmission.status === "wait" ? noticeAdmission.reason : "Notice delivery retired before admission.",
+				};
+			}
 			const matched = context.job.spec.runner.kind === "mcp_event" ? "event arrived" : "condition matched";
-			deps.notice(`job ${context.job.id}: ${matched}${evidence ? `\n${evidence.summary}` : ""}`);
-			return { outcome: "succeeded", summary: "Condition notice delivered.", costUsd: 0 };
+			const runs = `${context.job.starts} run${context.job.starts === 1 ? "" : "s"}`;
+			const text = `job ${context.job.id}: ${matched}${evidence ? `\n${evidence.summary}` : ""}`;
+			const safeText = `job ${context.job.id}: ${matched} after ${runs}; /loop status ${context.job.id} for details`;
+			if (deps.deliverNotice === undefined) {
+				return {
+					outcome: "failed",
+					summary: "No live operator surface is bound to receive the job notice.",
+					errorClass: "infrastructure",
+				};
+			}
+			try {
+				const handoff = await deps.deliverNotice(
+					{
+						kind: "match",
+						level: "info",
+						text,
+						safeText,
+						key: `job:delivery:${context.job.delivery?.id ?? context.executionId}`,
+						owner: context.job.owner,
+					},
+					context.signal,
+				);
+				if (!handoff.handedOff) {
+					return { outcome: "failed", summary: handoff.reason, errorClass: "infrastructure" };
+				}
+				return { outcome: "succeeded", summary: handoff.summary, costUsd: 0 };
+			} catch (error) {
+				let detail: string;
+				try {
+					detail = error instanceof Error ? String(error.message) : String(error);
+				} catch {
+					detail = "non-convertible error value";
+				}
+				return {
+					outcome: "failed",
+					summary: `Condition notice delivery failed: ${detail}`,
+					errorClass: "infrastructure",
+				};
+			}
 		},
 	};
 }

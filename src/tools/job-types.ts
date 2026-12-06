@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { JobRecord } from "../core/job-types.js";
+import type { JobOwner, JobRecord } from "../core/job-types.js";
 import type { ToolResult } from "./tool-spec.js";
 
 type JobView = JobRecord;
@@ -14,6 +14,10 @@ export interface JobOperations {
 	 * What every model turn the job ran in this conversation spent, as the telemetry read model words it; null when the
 	 * host has no read model or the job ran no model turn.
 	 */
-	spend?(id: string): string | null;
+	spend?: ((id: string) => string | null) | undefined;
+	/** Whether `owner` still matches this host's current session, workspace and owner generation. */
+	isCurrentOwner?: ((owner: JobOwner) => boolean) | undefined;
+	/** Whether unresolved subprocess cleanup currently blocks further command job launches in this host. */
+	commandCleanupBlocked?: (() => boolean) | undefined;
 	subscribe(listener: (view: JobView) => void): () => void;
 }

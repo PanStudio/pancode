@@ -254,7 +254,17 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		const inFlightClose = scope.closingSessions.get(id);
 		if (inFlightClose) return inFlightClose;
 		const session = scope.guards.getSession(params);
-		const close = (async (): Promise<Record<string, never>> => {
+		let finishClose!: (result: Record<string, never>) => void;
+		let failClose!: (error: unknown) => void;
+		const close = new Promise<Record<string, never>>((resolve, reject) => {
+			finishClose = resolve;
+			failClose = reject;
+		});
+		// Mark the session closing before cancelling queued notices or running synchronous
+		// cancellation hooks so no hook can admit a fresh notice while close is in progress.
+		scope.closingSessions.set(id, close);
+		void (async (): Promise<Record<string, never>> => {
+			if (session.id === scope.boundSessionId) scope.events.cancelQueuedJobNotices();
 			const aside = scope.asideRound?.sessionId === session.id ? scope.asideRound : null;
 			aside?.abort.abort();
 			// The prompt writer must settle before the durable session is closed.
@@ -278,11 +288,15 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 			scope.replacedSessions.delete(session.id);
 			resetBoundSessionState(scope);
 			return {};
-		})();
-		scope.closingSessions.set(id, close);
-		void close.then(
-			() => scope.closingSessions.delete(id),
-			() => scope.closingSessions.delete(id),
+		})().then(
+			(value) => {
+				scope.closingSessions.delete(id);
+				finishClose(value);
+			},
+			(error) => {
+				scope.closingSessions.delete(id);
+				failClose(error);
+			},
 		);
 		return close;
 	});

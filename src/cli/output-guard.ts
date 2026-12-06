@@ -53,13 +53,15 @@ export function restoreStdout(): void {
 	stdoutTakeoverState = undefined;
 }
 
-export function writeRawStdout(text: string): void {
-	if (stdoutDead) return;
-	if (stdoutTakeoverState) {
-		stdoutTakeoverState.rawStdoutWrite(text);
-		return;
+export function writeRawStdout(text: string, callback?: (error?: Error | null) => void): boolean {
+	if (stdoutDead) {
+		callback?.(new Error("stdout is closed"));
+		return false;
 	}
-	process.stdout.write(text);
+	if (stdoutTakeoverState) {
+		return stdoutTakeoverState.rawStdoutWrite(text, callback);
+	}
+	return process.stdout.write(text, callback);
 }
 
 export async function flushRawStdout(): Promise<void> {

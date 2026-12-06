@@ -58,7 +58,7 @@ const ACP_MAX_TRACKED_DISPATCH_RUNS = 512;
 
 /** Bounds on one `job.changed` frame's prose. The exact prompt and argv never cross; a preview does. */
 const ACP_MAX_JOB_PREVIEW_BYTES = 160;
-const ACP_MAX_JOB_EVIDENCE_BYTES = 256;
+export const ACP_MAX_JOB_EVIDENCE_BYTES = 256;
 
 /**
  * The wire projection of one canonical job record, for `_pancode/jobs/list` and
