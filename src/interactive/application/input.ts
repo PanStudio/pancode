@@ -151,6 +151,9 @@ export function createAppInput(scope: ApplicationScope) {
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
+		onFocusIn: () => {
+			void scope.refreshLiveWorkspaceGit(true);
+		},
 		...extensionPane.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
 		hasQueuedMessages: () => {
 			const queue = deps.chat.queuedMessages();

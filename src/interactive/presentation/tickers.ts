@@ -39,7 +39,6 @@ export function createPresentationTickers(
 		contextActivityStore,
 		dispatchBoardStore,
 		quotaSummary,
-		refreshLiveWorkspaceGit,
 		statusController,
 		unbindRunReaders,
 	} = scope.panelsStage;
@@ -140,12 +139,6 @@ export function createPresentationTickers(
 	};
 	let footerTicker = scheduleInterval(tickPresentation, tickerInterval);
 	footerTicker.unref?.();
-	// `workspaceFacts.onRefreshed` refreshes the footer and requests a render only when Git facts actually change;
-	// unconditionally refreshing here caused idle redraws and terminal writes every 5 seconds with nothing changed.
-	const workspaceTicker = scheduleInterval(() => {
-		void refreshLiveWorkspaceGit(true);
-	}, 5_000);
-	workspaceTicker.unref?.();
 
 	let beforeStatusDisposed = false;
 	let statusDisposed = false;
@@ -156,7 +149,6 @@ export function createPresentationTickers(
 		unsubscribeShimmerStatus();
 		motionClock.stop("status-shimmer");
 		clearScheduledInterval(footerTicker);
-		clearScheduledInterval(workspaceTicker);
 	};
 	const disposeBeforeStatus = (): void => {
 		if (beforeStatusDisposed) return;
