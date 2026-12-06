@@ -45,6 +45,8 @@ type InteractiveInputKeyActionDeps = Omit<KeyBindingDeps, "canExit" | "toggleBoa
 
 export interface InteractiveInputRuntimeDeps {
 	tui?: TUI;
+	/** Called when the terminal reports focus-in (`ESC [ I`), so live workspace facts can refresh on return. */
+	onFocusIn?: () => void;
 	hasQueuedMessages?: () => boolean;
 	explainProtectedExit?: () => void;
 	explainEscapeGuard?: () => void;
@@ -793,7 +795,10 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 	});
 	deps.registerInputListener((data) => {
 		const focus = terminalFocusState(data);
-		if (focus !== undefined && deps.tui) motionClockFor(deps.tui).setFocused(focus);
+		if (focus !== undefined) {
+			if (deps.tui) motionClockFor(deps.tui).setFocused(focus);
+			if (focus) deps.onFocusIn?.();
+		}
 		deps.onInputIngress?.(classifyInputAction(data, deps), data);
 		if (data.length > 0 && !isKeyRelease(data)) deps.overlay.noteOperatorPresence?.();
 		// Enter arriving before the parked card mounts must neither submit a

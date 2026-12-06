@@ -50,7 +50,6 @@ import { renderDecisionHistory } from "./decision-history.js";
 import { renderDeckDrawer } from "./deck-drawer.js";
 import { type ExtensionFact, extensionFactsKey } from "./extension-facts.js";
 import type { FleetBand } from "./fleet-band.js";
-import { getCurrentBranch } from "./git.js";
 import type { ComposerKeyContext, KeyHintFacts } from "./key-hints.js";
 import type { Notification } from "./notifications.js";
 import type { FooterTelemetry } from "./spend.js";
@@ -587,15 +586,16 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		refresh();
 	};
 	refresh();
-	const resolveBranch = deps.resolveCurrentBranch ?? getCurrentBranch;
-	// Starting a Git child blocks for milliseconds in a large process; it starts in a loop turn of its own, not the one composing.
-	const branchCwd = process.cwd();
-	void runInOwnTurn(() => (disposed ? null : resolveBranch(branchCwd))).then((name) => {
-		if (disposed) return;
-		if (name === null) return;
-		branchSlot = name;
-		refresh();
-	});
+	// Workspace facts own the Git branch probe; only an explicit caller-supplied resolver populates the fallback slot.
+	if (deps.resolveCurrentBranch !== undefined) {
+		const resolveBranch = deps.resolveCurrentBranch;
+		const branchCwd = process.cwd();
+		void runInOwnTurn(() => (disposed ? null : resolveBranch(branchCwd))).then((name) => {
+			if (disposed || name === null) return;
+			branchSlot = name;
+			refresh();
+		});
+	}
 	return {
 		view,
 		activity: {

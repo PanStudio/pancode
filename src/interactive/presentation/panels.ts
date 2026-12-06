@@ -56,7 +56,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		return Number.isFinite(ms) && ms > 0 ? ms : null;
 	});
 	const keybindings = deps.keybindings ?? factories.createKeybindings(settings, process.env, detectTerminalKeyHost());
-	const { getExtensionStats, getLiveWorkspaceSnapshot, refreshLiveWorkspaceGit } = deps.workspaceFacts;
+	const { getExtensionStats, getLiveWorkspaceSnapshot } = deps.workspaceFacts;
 	/**
 	 * The submit binding as the operator has it, or null when it is unbound or
 	 * disabled. The header prints a key only when pressing it would actually
@@ -261,7 +261,6 @@ export function createPresentationPanels(scope: PresentationScope) {
 		quotaSummary,
 		reasoningRoutes,
 		recordChatEvent,
-		refreshLiveWorkspaceGit,
 		renderTrace,
 		routeKey,
 		settings,

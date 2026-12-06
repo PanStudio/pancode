@@ -103,8 +103,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getSessionWorkspace: () => deps.session?.current()?.workspace ?? null,
 		// The workspace probe lands after first paint now; ask for the frame that
 		// shows the branch chip once it does. The footer keeps the text it last
-		// composed until it is refreshed, so a frame alone repainted the old
-		// branch, or `no Git branch`, until the next five-second tick composed it.
+		// composed until it is refreshed, so a frame alone would repaint the old
+		// branch, or `no Git branch`.
 		onRefreshed: () => {
 			refreshPresentationFooter();
 			tui.requestRender();
@@ -332,6 +332,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	try {
 		return await scope.applicationController.run;
 	} finally {
+		workspaceFacts.dispose();
 		clearTimeout(scope.updateTimer);
 		updateAbort.abort();
 		clearTimeout(scope.startupTimer);
