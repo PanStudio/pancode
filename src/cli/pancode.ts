@@ -22,6 +22,7 @@ import {
 	homeIsReturning,
 	type RuntimeComponentInspector,
 } from "./default-connection.js";
+import { precheckProjectTrust } from "./project-trust-precheck.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
 
 /** A startup notice wrapped to the terminal, so a 60-column first run does not break it mid-word at the edge. */
@@ -309,25 +310,31 @@ export async function runPancodeCommand(
 	if (terminalLeaseEligible(options)) {
 		// One card for the repository's own configuration, before anything reads it into the session (S-76).
 		// It runs after the workspace relaunch so only the process that hosts the session asks.
-		const { launchTrustNotices, runProjectTrustCard } = await import("./project-trust-card.js");
-		const outcome = await runProjectTrustCard(process.cwd());
-		// Quitting the card opens no session, like declining the workspace check.
-		if (outcome === "quit") return 1;
-		if (outcome === "trusted" || (typeof outcome === "object" && outcome.kind === "partial")) {
-			// The layers the card just trusted can replace the user's connections; that notice was not printed untrusted.
-			const trustedSettings = readStartupSettings();
-			const trustedVerdict = classifyDefaultConnection(
-				applyRouteOverlay(trustedSettings, options.route),
-				deps.inspectRuntimeComponent,
-			);
-			if (trustedVerdict.kind === "missing-component") {
-				process.stderr.write(missingComponentExitMessage(trustedVerdict));
-				return 2;
+		const trustCheck = precheckProjectTrust(process.cwd());
+		if (trustCheck.hasUntrustedSurface) {
+			const { launchTrustNotices, runProjectTrustCard } = await import("./project-trust-card.js");
+			const outcome = await runProjectTrustCard(process.cwd());
+			// Quitting the card opens no session, like declining the workspace check.
+			if (outcome === "quit") return 1;
+			if (outcome === "trusted" || (typeof outcome === "object" && outcome.kind === "partial")) {
+				// The layers the card just trusted can replace the user's connections; that notice was not printed untrusted.
+				const trustedSettings = readStartupSettings();
+				const trustedVerdict = classifyDefaultConnection(
+					applyRouteOverlay(trustedSettings, options.route),
+					deps.inspectRuntimeComponent,
+				);
+				if (trustedVerdict.kind === "missing-component") {
+					process.stderr.write(missingComponentExitMessage(trustedVerdict));
+					return 2;
+				}
 			}
+			// The per-file notices are held after the card: a skipped card is answered by the header's `/trust`
+			// reminder, and a trusted project names what its connections still need, also after `/trust`'s restart.
+			trustCardNotices = launchTrustNotices(outcome, process.cwd(), startupSettings);
+		} else if (trustCheck.hasTrustedProjectConnections && startupSettings !== undefined) {
+			const { launchTrustNotices } = await import("./project-trust-card.js");
+			trustCardNotices = launchTrustNotices("none", process.cwd(), startupSettings);
 		}
-		// The per-file notices are held after the card: a skipped card is answered by the header's `/trust`
-		// reminder, and a trusted project names what its connections still need, also after `/trust`'s restart.
-		trustCardNotices = launchTrustNotices(outcome, process.cwd(), startupSettings);
 	}
 	let terminalLease: import("../interactive/terminal-lease.js").TerminalLease | undefined;
 	try {
