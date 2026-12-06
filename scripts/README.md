@@ -25,7 +25,7 @@ use system `/tmp` or commit run output under `scripts/`.
 | `pnpm run check:gui` | Typecheck and lint the GUI app, then build its client and check the bundle budgets. |
 | `pnpm run test:file -- <files>` | Run focused test files under `tests/harness/tmp-root.ts`, which gives each file its own temporary directory and PanCode home. |
 | `pnpm run test` / `pnpm run test:gui` / `pnpm run test:list` | Run the default root or GUI selection in `ci-tests.mjs`, or list every selection. Root tests need a build. |
-| `pnpm run test:full` / `pnpm run test:gui:full` | Run every root or GUI test file. `test:full` first refuses a `dist/` built from another commit (`check-dist.mjs`). |
+| `pnpm run test:full` | Run every root test file. First refuses a `dist/` built from another commit (`check-dist.mjs`). |
 | `pnpm run test:package` / `pnpm run check:packed-install -- --tarball <file> --prefix <dir>` | Exercise the installed package, or install a packed tarball alone into an empty prefix and check its commands, SDK exports and extension scaffold. |
 | `pnpm run test:maintenance` | Run the keyboard routing and draft regressions. |
 | `pnpm run hooks:install` | Install the pre-commit and pre-push guards against committing ignored files. |

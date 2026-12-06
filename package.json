@@ -148,7 +148,6 @@
 		"pretest:full": "node scripts/ci/check-dist.mjs",
 		"test:full": "node scripts/ci/ci-tests.mjs full",
 		"test:package": "node scripts/ci/ci-tests.mjs package",
-		"test:gui:full": "node scripts/ci/pnpm.mjs --filter pancode-gui test:full",
 		"eval:onboarding": "node --import tsx scripts/evals/eval-onboarding.ts",
 		"eval:prompts": "python3 -B scripts/evals/prompt-eval/run.py",
 		"eval:prompts:selftest": "python3 -B scripts/evals/prompt-eval/selftest.py",
