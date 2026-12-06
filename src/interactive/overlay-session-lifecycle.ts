@@ -24,7 +24,7 @@ import {
 } from "../domains/session/index.js";
 import { resolveSessionTarget } from "../domains/session/names.js";
 import type { TelemetryContract } from "../domains/telemetry/index.js";
-import type { TUI } from "../engine/tui.js";
+import type { ApplicationInputTui } from "../engine/tui.js";
 import { liveSessionOwner } from "../lib/heartbeat/live-owner.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 import { replayCurrentSession, restoreSession } from "../session-control/index.js";
@@ -49,7 +49,7 @@ import { settleChatBeforeSessionSwitch } from "./session-switch-settlement.js";
 import type { TurnSummary } from "./status/index.js";
 
 export interface OverlaySessionLifecycleDeps {
-	tui: TUI;
+	tui: ApplicationInputTui;
 	transitions: OverlayTransitions;
 	session?: SessionContract;
 	chat: Pick<ChatLoop, "cancel" | "isStreaming" | "resetForSession" | "whenSettled" | "extractHandoff">;

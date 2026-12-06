@@ -24,6 +24,7 @@ describe("settings controls HTTP", () => {
 	const HIDDEN = [
 		"interface.smoothStreaming",
 		"interface.mode",
+		"interface.frameRate",
 		"interface.fullscreenScrollbar",
 		"interface.terminalProgress",
 		"interface.panes.workers.ratio",

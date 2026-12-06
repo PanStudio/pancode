@@ -9,6 +9,8 @@
  * here directly to their presentation model.
  */
 
+import type { FrameClock } from "../core/frame-clock.js";
+
 export type SmoothStreamingMode = "off" | "auto" | "on";
 
 export type StreamEventClass =
@@ -118,15 +120,12 @@ interface StreamPacerFlushResult {
 
 export interface StreamPacerOptions {
 	mode: SmoothStreamingMode;
+	frameClock: FrameClock;
 	onSlice: (slice: StreamPacerSlice) => void;
 	/** Balances external queue accounting when a reset intentionally discards content. */
 	onDiscard?: (sequence: number) => void;
-	now?: () => number;
-	setTimer?: (callback: () => void, delayMs: number) => unknown;
-	clearTimer?: (handle: unknown) => void;
 	/** Re-evaluated at admission/tick time. Defaults false for conservative auto. */
 	isAutoPacingAllowed?: () => boolean;
-	tickMs?: number;
 	/** The shortest window a burst spreads over; a slower provider cadence widens it. */
 	maxOldestAgeMs?: number;
 	/** The widest window a burst spreads over, whatever the provider's cadence. */
@@ -167,9 +166,9 @@ interface QueueItem {
 	offset: number;
 }
 
-/** One 60 Hz frame, so a release never waits on a beat the renderer cannot show. */
-const DEFAULT_TICK_MS = 16;
+/** Wall-clock latency ceiling for queued streamed text, independent of display refresh rate. */
 const DEFAULT_MAX_AGE_MS = 60;
+/** Wall-clock upper bound on spreading a chunky provider burst, independent of display refresh rate. */
 const DEFAULT_MAX_BURST_SPREAD_MS = 250;
 /** Weight of the newest gap between bursts in the provider cadence estimate. */
 const CADENCE_WEIGHT = 0.3;
@@ -235,10 +234,8 @@ function countGraphemesFast(text: string): number {
 }
 
 export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
-	const now = options.now ?? (() => performance.now());
-	const setTimer = options.setTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs));
-	const clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
-	const tickMs = positiveFinite(options.tickMs, DEFAULT_TICK_MS);
+	const { frameClock } = options;
+	const now = frameClock.now;
 	const maxOldestAgeMs = positiveFinite(options.maxOldestAgeMs, DEFAULT_MAX_AGE_MS);
 	const maxBurstSpreadMs = Math.max(
 		maxOldestAgeMs,
@@ -262,8 +259,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 	let mode = options.mode;
 	let epoch = 0;
 	let disposed = false;
-	let timer: unknown = null;
-	let timerToken = 0;
+	let frameArmed = false;
 	let queue: QueueItem[] = [];
 	let queuedGraphemes = 0;
 	let queuedBytes = 0;
@@ -277,10 +273,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 	const pacingAllowed = (): boolean => mode === "on" || (mode === "auto" && (options.isAutoPacingAllowed?.() ?? false));
 
 	const cancelTimer = (): void => {
-		if (timer === null) return;
-		clearTimer(timer);
-		timer = null;
-		timerToken += 1;
+		frameArmed = false;
 	};
 
 	const oldestAge = (at: number): number => {
@@ -288,56 +281,58 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 		return head ? Math.max(0, at - head.ingressAt) : 0;
 	};
 
-	const schedule = (): void => {
-		if (disposed || timer !== null || queue.length === 0 || !pacingAllowed()) return;
-		const capturedEpoch = epoch;
-		const capturedTimerToken = ++timerToken;
-		const untilDeadline = Math.max(0, spreadWindowMs() - oldestAge(now()));
-		const delay = releaseAtOnce && firstSliceGraphemes > 0 ? 0 : Math.min(tickMs, untilDeadline);
-		timer = setTimer(() => {
-			if (disposed || capturedEpoch !== epoch || capturedTimerToken !== timerToken) return;
-			timer = null;
-			if (!pacingAllowed()) {
-				flush("auto-bypass");
-				return;
-			}
-			if (releaseAtOnce && firstSliceGraphemes > 0) {
-				releaseAtOnce = false;
-				// Deltas read from one network chunk are one arrival and share the release.
-				for (let budget = firstSliceGraphemes; budget > 0 && queue.length > 0; ) {
-					const first = dequeueInternal(budget, "first");
-					if (!first) break;
-					if (first.reason !== "folded") budget -= first.graphemes;
-				}
-				consumeFoldedHeads();
-				schedule();
-				return;
-			}
-			const tickAt = now();
-			const window = spreadWindowMs();
-
-			// Every overdue item is settled now. Per-slice limits remain intact, so
-			// mutation consumers never receive an unexpectedly giant visible chunk.
-			while (queue[0] && oldestAge(tickAt) >= window) {
-				const head = queue[0];
-				if (!head) break;
-				const before = head.offset;
-				dequeueInternal(maxSliceGraphemes, "deadline");
-				if (queue[0] === head && head.offset === before) break;
-			}
-
-			// Whatever is left shares the ticks remaining before its deadline, so a
-			// burst lands as even steps and never as a trickle and then a dump.
-			const ticksLeft = Math.max(1, Math.ceil((window - oldestAge(tickAt)) / tickMs));
-			let budget = Math.ceil(queuedGraphemes / ticksLeft);
-			while (budget > 0 && queue.length > 0) {
-				const slice = dequeueInternal(budget, "tick");
-				if (!slice) break;
-				if (slice.reason !== "folded") budget -= slice.graphemes;
+	const stepOnFrame = (tickAt: number): void => {
+		if (!frameArmed || disposed) {
+			frameArmed = false;
+			return;
+		}
+		frameArmed = false;
+		if (!pacingAllowed()) {
+			flush("auto-bypass");
+			return;
+		}
+		if (queue.length === 0) return;
+		if (releaseAtOnce && firstSliceGraphemes > 0) {
+			releaseAtOnce = false;
+			// Deltas read from one network chunk are one arrival and share the release.
+			for (let budget = firstSliceGraphemes; budget > 0 && queue.length > 0; ) {
+				const first = dequeueInternal(budget, "first");
+				if (!first) break;
+				if (first.reason !== "folded") budget -= first.graphemes;
 			}
 			consumeFoldedHeads();
 			schedule();
-		}, delay);
+			return;
+		}
+		const window = spreadWindowMs();
+
+		// Every overdue item is settled now. Per-slice limits remain intact, so
+		// mutation consumers never receive an unexpectedly giant visible chunk.
+		while (queue[0] && oldestAge(tickAt) >= window) {
+			const head = queue[0];
+			if (!head) break;
+			const before = head.offset;
+			dequeueInternal(maxSliceGraphemes, "deadline");
+			if (queue[0] === head && head.offset === before) break;
+		}
+
+		// Whatever is left shares the ticks remaining before its deadline, so a
+		// burst lands as even steps and never as a trickle and then a dump.
+		const ticksLeft = Math.max(1, Math.ceil((window - oldestAge(tickAt)) / frameClock.periodMs));
+		let budget = Math.ceil(queuedGraphemes / ticksLeft);
+		while (budget > 0 && queue.length > 0) {
+			const slice = dequeueInternal(budget, "tick");
+			if (!slice) break;
+			if (slice.reason !== "folded") budget -= slice.graphemes;
+		}
+		consumeFoldedHeads();
+		schedule();
+	};
+
+	const schedule = (): void => {
+		if (disposed || frameArmed || queue.length === 0 || !pacingAllowed()) return;
+		frameArmed = true;
+		frameClock.requestBeforeFrame(stepOnFrame);
 	};
 
 	/**
@@ -348,8 +343,8 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 
 	const noteArrival = (at: number): void => {
 		const gap = lastBurstAt === null ? null : at - lastBurstAt;
-		// Deltas read from one network chunk arrive inside a tick and are one burst.
-		if (gap !== null && gap <= tickMs) return;
+		// Two arrivals inside one frame period land in the same frame, so they are one burst.
+		if (gap !== null && gap <= frameClock.periodMs) return;
 		lastBurstAt = at;
 		if (gap !== null) burstCadenceMs += (gap - burstCadenceMs) * CADENCE_WEIGHT;
 	};
@@ -572,7 +567,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 				queuedGraphemes,
 				queuedBytes,
 				oldestAgeMs: oldestAge(now()),
-				timerPending: timer !== null,
+				timerPending: frameArmed,
 				disposed,
 			};
 		},

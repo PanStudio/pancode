@@ -69,7 +69,7 @@ const ELIGIBLE_PATHS: ReadonlySet<string> = new Set(
 		"chat.connection chat.model chat.thinkingLevel chat.modelPicker.cycleSet chat.modelPicker.favorites chat.modelPicker.recentLimit chat.maxOutputTokens chat.prewarm chat.cacheKeepalive chat.replyLanguage",
 		"presets fleet.defaultHost fleet.rosters fleet.concurrency",
 		"context.memory.connection context.memory.model safety.judge.connection safety.judge.model",
-		"interface.exitSummary interface.terminalProgress interface.outputDetail interface.mode interface.fullscreenScrollbar interface.smoothStreaming interface.desktopNotifications",
+		"interface.exitSummary interface.terminalProgress interface.outputDetail interface.mode interface.frameRate interface.fullscreenScrollbar interface.smoothStreaming interface.desktopNotifications",
 		"interface.panes.layout interface.panes.inEditorTerminal interface.panes.workers.ratio interface.panes.board.ratio interface.panes.files.enabled interface.panes.files.mode interface.panes.files.profile interface.panes.files.followCwd interface.panes.files.ratio",
 	].flatMap((group) => group.split(" ")),
 );

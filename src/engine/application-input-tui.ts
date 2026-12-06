@@ -12,15 +12,25 @@
  * lets through.
  */
 
-import type { TUI, TuiInputListener, TuiInputListenerResult, WheelScrollLines } from "@earendil-works/pi-tui";
+import type {
+	TUI,
+	TuiInputListener,
+	TuiInputListenerResult,
+	TuiStopOptions,
+	WheelScrollLines,
+} from "@earendil-works/pi-tui";
 import { isKeyRelease } from "@earendil-works/pi-tui/dist/keys.js";
+import type { TuiBase } from "@earendil-works/pi-tui/dist/tui.js";
 import { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
 import { TuiMainScreen } from "@earendil-works/pi-tui/dist/tui-main-screen.js";
 import { WheelScrollAccelerator } from "@earendil-works/pi-tui/dist/wheel-scroll.js";
+import { createFrameClock, type FrameClock } from "../core/frame-clock.js";
 
 type ApplicationInputPolicy = (data: string) => TuiInputListenerResult;
 
 interface ApplicationInputHost {
+	/** Single drift-free frame clock owning all periodic pacing for this TUI instance. */
+	readonly frameClock: FrameClock;
 	/**
 	 * Install the one application policy ahead of every other input listener.
 	 * Key releases are dropped before it runs, and bracketed paste reaches it as
@@ -31,6 +41,50 @@ interface ApplicationInputHost {
 }
 
 export type ApplicationInputTui = TUI & ApplicationInputHost;
+
+/**
+ * Mixin replacing `TuiBase.scheduleRender` with PanCode's single drift-free `FrameClock` on both
+ * concrete pi-tui screens, keeping keystroke preemption through `requestImmediateRender`.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: TypeScript mixin constraints (TS2545) require any[].
+function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBase): TBase {
+	const baseDoRender = (Base.prototype as unknown as { doRender: () => void }).doRender;
+	abstract class FrameClockScreen extends Base {
+		readonly frameClock: FrameClock = (() => {
+			const clock = createFrameClock();
+			clock.setSink(() => {
+				if (!this.stopped) this.doRender();
+			});
+			return clock;
+		})();
+
+		override requestRender(force = false): void {
+			if (force) {
+				super.requestRender(true);
+				return;
+			}
+			this.contentChanged = true;
+			this.requestViewRender();
+		}
+
+		protected override requestViewRender(): void {
+			if (this.stopped) return;
+			this.frameClock.requestFrame();
+		}
+
+		protected override doRender(): void {
+			this.frameClock.runExternalFrame(() => baseDoRender.call(this));
+		}
+
+		override stop(options?: TuiStopOptions): void {
+			this.frameClock.cancel();
+			super.stop(options);
+		}
+	}
+	// Return TBase so declaration emit does not synthesize an anonymous class over TuiBase's private members (TS4094);
+	// each concrete screen declares `readonly frameClock: FrameClock` from the mixin.
+	return FrameClockScreen as unknown as TBase;
+}
 
 interface Gate {
 	policy: ApplicationInputPolicy | undefined;
@@ -79,7 +133,8 @@ function replacePolicy(gate: Gate, policy: ApplicationInputPolicy): () => void {
 	};
 }
 
-export class ApplicationInputTuiAltScreen extends TuiAltScreen implements ApplicationInputHost {
+export class ApplicationInputTuiAltScreen extends withFrameClock(TuiAltScreen) implements ApplicationInputHost {
+	declare readonly frameClock: FrameClock;
 	/** The wheel step past an overlay, set from the same option as Pi's own viewport step. */
 	private readonly overlayWheel: WheelScrollAccelerator;
 
@@ -173,7 +228,9 @@ export class ApplicationInputTuiAltScreen extends TuiAltScreen implements Applic
 	}
 }
 
-export class ApplicationInputTuiMainScreen extends TuiMainScreen implements ApplicationInputHost {
+export class ApplicationInputTuiMainScreen extends withFrameClock(TuiMainScreen) implements ApplicationInputHost {
+	declare readonly frameClock: FrameClock;
+
 	constructor(...args: ConstructorParameters<typeof TuiMainScreen>) {
 		super(...args);
 		// TuiMainScreen registers no listener of its own, so the first one is ours.

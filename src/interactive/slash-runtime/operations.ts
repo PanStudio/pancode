@@ -8,7 +8,7 @@
 
 import { writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import { setTimeout as delay, setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { GLYPH } from "../../core/glyphs.js";
 import { makeDirectory } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
@@ -29,8 +29,6 @@ import { dateLocal } from "../format-time.js";
 import type { SlashRuntimeScope } from "./scope.js";
 
 const EXPORT_RENDER_WIDTH = 100;
-/** Two of pi-tui's 16 ms render intervals: long enough for the frame an export notice requests to commit first. */
-const EXPORT_PAINT_WAIT_MS = 32;
 
 function splitEntriesIntoTurns(entries: ReadonlyArray<SessionEntry>): Array<{ entries: SessionEntry[]; at?: string }> {
 	const groups: Array<{ entries: SessionEntry[]; at?: string }> = [];
@@ -141,9 +139,8 @@ export function createSlashOperations(
 				);
 				const workspace = resolve(cwd());
 				appendCommandNotice("info", `[/export] exporting session ${sessionId}${GLYPH.ellipsis}`);
-				// The notice paints before the render below holds the event loop: pi-tui throttles frames to one per
-				// render interval, so waiting two lets the frame the notice requested reach the terminal first.
-				await delay(EXPORT_PAINT_WAIT_MS);
+				// Commit the notice frame before synchronous transcript rendering holds the event loop.
+				await deps.settleVisibleFrame?.("export-notice");
 				const turns = deps.readStructuredEntries(sessionId);
 				// Same pure render pipeline as the live panel and /resume replay: a
 				// throwaway panel is rehydrated from the ledger under the verbose

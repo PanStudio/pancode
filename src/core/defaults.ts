@@ -12,6 +12,7 @@ import type { StoreTagClass } from "@pancode/store/backend";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProfileId } from "../domains/system-one/profiles.js";
 import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js";
+import { DEFAULT_FRAME_RATE } from "./frame-clock.js";
 import type { FundingDefinitions } from "./funding-config.js";
 import type { ModelTier } from "./model-tier.js";
 import type { PresetSettings } from "./presets.js";
@@ -373,6 +374,8 @@ interface InterfaceSettings {
 	outputDetail: OutputStyle;
 	/** Regular scrollback-preserving renderer or alternate-screen sticky layout. */
 	mode: TuiMode;
+	/** Target refresh rate in frames per second for terminal updates (1 to 1000). */
+	frameRate: number;
 	/** Fullscreen transcript scrollbar visibility. */
 	fullscreenScrollbar: FullscreenScrollbar;
 	/** Presentation-only pacing for streamed assistant text and thinking. */
@@ -1188,6 +1191,7 @@ export const DEFAULT_SETTINGS = {
 		terminalProgress: false,
 		outputDetail: "standard",
 		mode: "regular",
+		frameRate: DEFAULT_FRAME_RATE,
 		fullscreenScrollbar: "auto",
 		smoothStreaming: "auto",
 		desktopNotifications: false,

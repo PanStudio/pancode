@@ -8,7 +8,13 @@
  */
 
 import { formatWaitClock } from "../../core/format-time.js";
-import { isKeyRelease, matchesKey, type OverlayHandle, type TUI, visibleWidth } from "../../engine/tui.js";
+import {
+	type ApplicationInputTui,
+	isKeyRelease,
+	matchesKey,
+	type OverlayHandle,
+	visibleWidth,
+} from "../../engine/tui.js";
 import { Markdown } from "../../engine/tui-markdown.js";
 import type { IslandWindow } from "../decision-island.js";
 import {
@@ -99,7 +105,7 @@ const PREPARATION_WORDS: Readonly<Record<HandoffPreparationStage, string>> = {
 };
 
 export function openHandoffReviewOverlay(
-	tui: TUI,
+	tui: ApplicationInputTui,
 	options: OpenHandoffReviewOverlayOptions,
 ): HandoffReviewOverlaySession {
 	let text = options.document ?? "";

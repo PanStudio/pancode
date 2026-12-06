@@ -39,6 +39,7 @@ export function createPresentationLayout(
 	let lastPacingActive: boolean | undefined;
 	const chatRenderer = factories.createChatRenderer({
 		chatPanel,
+		frameClock: deps.tui.frameClock,
 		requestRender,
 		...(deps.resolveStreamIngress && deps.getSettings
 			? {

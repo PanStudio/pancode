@@ -18,7 +18,7 @@ import { type Component, type Keybinding, truncateToWidth, visibleWidth, wrapTex
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { relative } from "./format-time.js";
-import { createMotionClock, MOTION_ENTER_MS, MOTION_FRAME_MS, type MotionClock, tuiMotionAllowed } from "./motion.js";
+import { MOTION_ENTER_MS, type MotionClock, tuiMotionAllowed } from "./motion.js";
 import {
 	brandMark,
 	collapseHomePath,
@@ -840,7 +840,6 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 	/** Single-flight latch: a read slower than the TTL must not stack refreshes. */
 	private contextRefreshing = false;
 	private pendingTimer: ReturnType<typeof setTimeout> | null = null;
-	private sweepOwnedClock: MotionClock | null = null;
 	private sweepCancel: (() => void) | null = null;
 	private sweepStartedAt: number | null = null;
 	private sweepDone = false;
@@ -910,7 +909,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		if (
 			form === "mark" ||
 			process.stdout.isTTY !== true ||
-			this.deps.onFactsRefreshed === undefined ||
+			this.deps.motionClock === undefined ||
 			!tuiMotionAllowed() ||
 			!hasTruecolorMotionPalette(pancodeTheme())
 		) {
@@ -920,17 +919,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		const nowMs = performance.now();
 		if (this.sweepStartedAt === null) {
 			this.sweepStartedAt = nowMs;
-			const refresh = this.deps.onFactsRefreshed;
-			const clock =
-				this.deps.motionClock ??
-				createMotionClock({
-					requestRender: () => {
-						if (!this.disposed) refresh();
-					},
-				});
-			if (this.deps.motionClock === undefined) this.sweepOwnedClock = clock;
-			this.sweepCancel = clock.start("welcome-sweep", {
-				intervalMs: MOTION_FRAME_MS,
+			this.sweepCancel = this.deps.motionClock.start("welcome-sweep", {
 				kind: "oneshot",
 				onTick: (tickAt) => {
 					if (this.disposed || this.sweepDone || this.sweepStartedAt === null) return false;
@@ -955,8 +944,6 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		this.sweepDone = true;
 		this.sweepCancel?.();
 		this.sweepCancel = null;
-		this.sweepOwnedClock?.dispose();
-		this.sweepOwnedClock = null;
 	}
 
 	isLaunchpadVisible(): boolean {

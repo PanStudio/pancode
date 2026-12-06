@@ -35,6 +35,7 @@ import { AppProblem } from "../../services/problem.js";
 const HIDDEN = [
 	"interface.smoothStreaming",
 	"interface.mode",
+	"interface.frameRate",
 	"interface.fullscreenScrollbar",
 	"interface.terminalProgress",
 	"interface.panes.workers.ratio",

@@ -301,6 +301,7 @@ export function createAppPanes(scope: ApplicationScope) {
 	};
 	const interactiveSubscriptions = createInteractiveSubscriptions({
 		bus: deps.bus,
+		frameClock: tui.frameClock,
 		agentTraits: (agentId) => deps.agents?.getSpec(agentId)?.traits ?? [],
 		supersedeNotices: (scope) => notifications.supersede(scope),
 		dismissNotice: (key) => {

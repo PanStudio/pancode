@@ -342,6 +342,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			...(options.onStage0Commit ? { onFirstFrameCommit: options.onStage0Commit } : {}),
 		});
 	const tui = shell.tui;
+	tui.frameClock.setRate(settings.interface.frameRate);
 	const editor = new PancodeEditor(tui, editorChromeProxy);
 	editor.focused = true;
 	const pendingPanel = new BootSubmissionPanel();

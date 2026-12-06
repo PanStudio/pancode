@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { getKeybindings, setKeybindings, type Terminal, TuiMainScreen } from "../../src/engine/tui.js";
+import { ApplicationInputTuiMainScreen, getKeybindings, setKeybindings, type Terminal } from "../../src/engine/tui.js";
 import { parseEditorBashCommand } from "../../src/interactive/editor-bash.js";
 import {
 	createEditorSubmitController,
@@ -33,7 +33,7 @@ function fixture(expand?: (text: string) => Promise<EditorSubmitExpansion>) {
 	createKeybindingManager(DEFAULT_SETTINGS, {});
 	cleanups.push(() => setKeybindings(previous));
 	const terminal = { columns: 80, rows: 24, write: noop } as unknown as Terminal;
-	const tui = new TuiMainScreen(terminal);
+	const tui = new ApplicationInputTuiMainScreen(terminal);
 	const editor = new PancodeEditor(tui, {});
 	let queue = ["prior steer", "prior follow-up"];
 	let streaming = true;
@@ -282,7 +282,7 @@ it("Enter on a slash row that leaves the typed line unchanged submits it", async
 	cleanups.push(() => setKeybindings(previous));
 	// Submitting schedules a render, so every terminal method the render touches is a no-op.
 	const terminal = new Proxy({ columns: 80, rows: 24 }, { get: (target, key) => Reflect.get(target, key) ?? noop });
-	const tui = new TuiMainScreen(terminal as unknown as Terminal);
+	const tui = new ApplicationInputTuiMainScreen(terminal as unknown as Terminal);
 	const editor = new PancodeEditor(tui, {});
 	const submitted: string[] = [];
 	editor.onSubmit = (text) => submitted.push(text);
@@ -324,7 +324,7 @@ it("Enter sends an unknown /tools as typed instead of the /skill its description
 	createKeybindingManager(DEFAULT_SETTINGS, {});
 	cleanups.push(() => setKeybindings(previous));
 	const terminal = new Proxy({ columns: 80, rows: 24 }, { get: (target, key) => Reflect.get(target, key) ?? noop });
-	const editor = new PancodeEditor(new TuiMainScreen(terminal as unknown as Terminal), {});
+	const editor = new PancodeEditor(new ApplicationInputTuiMainScreen(terminal as unknown as Terminal), {});
 	const submitted: string[] = [];
 	editor.onSubmit = (text) => submitted.push(text);
 	editor.setAutocompleteProvider(createSlashCommandAutocompleteProvider({ fdPath: null }));
@@ -353,7 +353,7 @@ it("Enter sends a typed /thinking level as typed, never the sibling its letters 
 	createKeybindingManager(DEFAULT_SETTINGS, {});
 	cleanups.push(() => setKeybindings(previous));
 	const terminal = new Proxy({ columns: 80, rows: 24 }, { get: (target, key) => Reflect.get(target, key) ?? noop });
-	const editor = new PancodeEditor(new TuiMainScreen(terminal as unknown as Terminal), {});
+	const editor = new PancodeEditor(new ApplicationInputTuiMainScreen(terminal as unknown as Terminal), {});
 	const submitted: string[] = [];
 	editor.onSubmit = (text) => {
 		submitted.push(text);
@@ -395,7 +395,7 @@ it("Enter on a Tab path menu or slash-argument menu completes without submitting
 	createKeybindingManager(DEFAULT_SETTINGS, {});
 	cleanups.push(() => setKeybindings(previous));
 	const terminal = new Proxy({ columns: 80, rows: 24 }, { get: (target, key) => Reflect.get(target, key) ?? noop });
-	const editor = new PancodeEditor(new TuiMainScreen(terminal as unknown as Terminal), {});
+	const editor = new PancodeEditor(new ApplicationInputTuiMainScreen(terminal as unknown as Terminal), {});
 	const submitted: string[] = [];
 	editor.onSubmit = (text) => {
 		submitted.push(text);

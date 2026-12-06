@@ -81,6 +81,7 @@ export const SETTINGS_LABELS_BY_ID = {
 	"interface.terminalProgress": "Terminal progress indicator",
 	"interface.outputDetail": "Output detail",
 	"interface.mode": "Transcript layout",
+	"interface.frameRate": "Frame rate",
 	"interface.fullscreenScrollbar": "Fullscreen scrollbar",
 	"interface.smoothStreaming": "Smooth streaming",
 	"interface.desktopNotifications": "Desktop notifications",
@@ -193,6 +194,8 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"interface.outputDetail":
 		"Choose how much you see while PanCode works: just the result, short previews, or the details of each step.",
 	"interface.mode": "Use regular terminal scrollback or a fullscreen transcript with a sticky composer and footer.",
+	"interface.frameRate":
+		"Target frames per second for terminal updates (1 to 1000). Set to your display's refresh rate.",
 	"interface.fullscreenScrollbar": "When the draggable transcript scrollbar is visible in fullscreen mode.",
 	"interface.smoothStreaming": "Presentation-only pacing for streamed assistant text and thinking.",
 	"interface.desktopNotifications":

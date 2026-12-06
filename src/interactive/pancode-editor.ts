@@ -4,6 +4,7 @@ import { performance } from "node:perf_hooks";
 import type { JobRecord } from "../core/job-types.js";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import {
+	type ApplicationInputTui,
 	Editor,
 	getKeybindings,
 	stripTerminalSequences,
@@ -36,7 +37,7 @@ import {
 } from "./editor-completion.js";
 import { type EditorRailMotion, type EditorRailState, renderEditorRail } from "./editor-rails.js";
 import { steerDraftToken } from "./editor-steer.js";
-import { MOTION_BASE_MS, MOTION_FRAME_MS, MOTION_SWEEP_MS, motionClockFor, tuiMotionAllowed } from "./motion.js";
+import { MOTION_BASE_MS, MOTION_SWEEP_MS, motionClockFor, tuiMotionAllowed } from "./motion.js";
 import { centeredWindow, fitHintEntries } from "./overlay-frame.js";
 import type { ComposerMode, EditorChrome, RuleUnit } from "./pancode-editor-model.js";
 import {
@@ -215,7 +216,7 @@ export class PancodeEditor extends Editor {
 	}
 
 	/** The dock registry key; the base class keeps its own reference under a wider type. */
-	private readonly dockHost: TUI;
+	private readonly dockHost: ApplicationInputTui;
 	private readonly canvasSpring: CanvasSpringController;
 	private railMotion: {
 		fromTone: PancodeToken;
@@ -232,7 +233,7 @@ export class PancodeEditor extends Editor {
 	private loopSweepMotion: { startedAt: number; tone: PancodeToken } | null = null;
 
 	constructor(
-		tui: TUI,
+		tui: ApplicationInputTui,
 		private readonly chrome: EditorChrome,
 	) {
 		super(tui, editorTheme(pancodeTheme()), { autocompleteMaxVisible: PancodeEditor.suggestionListRows(tui) });
@@ -263,7 +264,6 @@ export class PancodeEditor extends Editor {
 			this.railMotion = { fromTone, toTone: targetTone, startedAt: nowMs, sweep: isWaitingArrival };
 			const startedAt = nowMs;
 			motionClockFor(this.dockHost).start("editor-rail-motion", {
-				intervalMs: MOTION_FRAME_MS,
 				kind: "oneshot",
 				onTick: (tickAt) => {
 					if (this.railMotion === null || this.railMotion.startedAt !== startedAt) return false;
@@ -315,7 +315,6 @@ export class PancodeEditor extends Editor {
 			const startedAt = performance.now();
 			this.loopSweepMotion = { startedAt, tone: "composerRail" };
 			motionClockFor(this.dockHost).start("editor-loop-rail-sweep", {
-				intervalMs: MOTION_FRAME_MS,
 				kind: "oneshot",
 				onTick: (tickAt) => {
 					if (this.loopSweepMotion === null || this.loopSweepMotion.startedAt !== startedAt) return false;

@@ -15,7 +15,7 @@ import type { SystemOne } from "../../domains/system-one/index.js";
 import type { TelemetryContract } from "../../domains/telemetry/index.js";
 import type { UserTasksStore } from "../../domains/user-tasks/store.js";
 import type { UserTasksInboxWatcher } from "../../domains/user-tasks/watch.js";
-import type { TUI } from "../../engine/tui.js";
+import type { ApplicationInputTui } from "../../engine/tui.js";
 import type { ChatLoop, DraftOutcome, QueuedChatMessage } from "../../session-control/chat-loop.js";
 import type { OutOfTurnRoute } from "../../session-control/side-question.js";
 import type {
@@ -46,7 +46,7 @@ import type { openViewOverlay } from "../view/view-overlay.js";
 
 export interface OverlayGeneralOpenersDeps {
 	readTranscript?: ArtifactProviderDeps["readTranscript"];
-	tui: TUI;
+	tui: ApplicationInputTui;
 	transitions: OverlayTransitions;
 	telemetry: TelemetryContract;
 	getDispatchRows?: () => ReadonlyArray<DispatchBoardRow>;

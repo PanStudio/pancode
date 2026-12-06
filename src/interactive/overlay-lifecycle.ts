@@ -89,7 +89,7 @@ export interface OverlayLifecycleRuntimeDeps {
 	getDispatchRows?: () => ReadonlyArray<import("./dispatch-row-model.js").DispatchBoardRow>;
 	/** Built-in commands this session leaves out of `/help`, as the palette does. */
 	commandHidden?: (command: string) => boolean;
-	tui: import("../engine/tui.js").TUI;
+	tui: import("../engine/tui.js").ApplicationInputTui;
 	footer: import("./footer/dashboard.js").FooterDashboardPanel;
 	interactiveTickers: import("./interactive-tickers.js").InteractiveTickers;
 	busNoticeSink: Parameters<typeof import("./command-output.js").appendNotice>[2];

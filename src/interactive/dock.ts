@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type TUI, TuiAltScreen } from "../engine/tui.js";
+import { type ApplicationInputTui, type TUI, TuiAltScreen } from "../engine/tui.js";
 import {
 	MOTION_BASE_MS,
-	MOTION_FRAME_MS,
 	type MotionClock,
 	motionClockFor,
 	type SpringState,
@@ -263,7 +262,6 @@ function createCanvasSpring(options: CanvasSpringOptions): CanvasSpringControlle
 		phase = nextPhase;
 		stopSpring();
 		stopTask = options.clock.start("canvas-rail-spring", {
-			intervalMs: MOTION_FRAME_MS,
 			kind: "oneshot",
 			onTick: (_nowMs, dtSeconds) => {
 				const moving = stepSpring(spring, targetRows, dtSeconds, MOTION_BASE_MS / 1_000);
@@ -380,7 +378,7 @@ function isFullscreenDockHost(tui: TUI): boolean {
 }
 
 /** Shared canvas spring factory bound to a TUI host. */
-export function canvasSpringFor(tui: TUI): CanvasSpringController {
+export function canvasSpringFor(tui: ApplicationInputTui): CanvasSpringController {
 	return createCanvasSpring({
 		isFullscreen: isFullscreenDockHost(tui),
 		clock: motionClockFor(tui),

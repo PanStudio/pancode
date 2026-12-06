@@ -17,7 +17,7 @@ import type { SessionContract, TaskBoardSnapshot } from "../domains/session/inde
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
 import type { UserTasksInboxWatcher } from "../domains/user-tasks/watch.js";
-import type { Component, TUI } from "../engine/tui.js";
+import type { ApplicationInputTui, Component } from "../engine/tui.js";
 import type { ChatLoop, ChatLoopEvent } from "../session-control/chat-loop.js";
 import type { RunIo } from "../session-control/slash-command-types.js";
 import type { JobOperations } from "../tools/job-types.js";
@@ -81,7 +81,7 @@ export interface InteractivePresentationFactories {
 	createContextActivityStore: typeof createContextActivityStore;
 	createNotificationCenter: typeof createNotificationCenter;
 	buildFooter: typeof buildFooterDashboard;
-	createEditor: (tui: TUI, chrome: ConstructorParameters<typeof PancodeEditor>[1]) => PancodeEditor;
+	createEditor: (tui: ApplicationInputTui, chrome: ConstructorParameters<typeof PancodeEditor>[1]) => PancodeEditor;
 	createAutocomplete: typeof createSlashCommandAutocompleteProvider;
 	createDispatchBoardView: typeof createDispatchBoardView;
 	createChatRenderer: typeof createCoalescingChatRenderer;
@@ -119,7 +119,7 @@ export interface InteractivePresentationDeps {
 	workersDockAvailable?: () => boolean;
 	workspaceFacts: WorkspaceFacts;
 	sessionTranscript: Pick<SessionTranscript, "liveSessionTurns">;
-	tui: TUI;
+	tui: ApplicationInputTui;
 	terminal: { readonly columns: number; readonly rows?: number };
 	mount?: (root: Component, editor: Component) => void;
 	/** Stage 0's exact editor; when present no replacement editor is constructed. */

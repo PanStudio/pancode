@@ -31,6 +31,8 @@ const HOT_RELOAD_FIELDS = new Set<string>([
 	// The offer watcher and the report tool read it each time they decide.
 	"report.offers",
 	"interface.smoothStreaming",
+	// FrameClock updates its exact period live on config reload and re-anchors its deadline grid.
+	"interface.frameRate",
 	// The update monitor reads it before each background install (#436).
 	"interface.autoUpdate",
 	"integrations.git.commitAttribution",

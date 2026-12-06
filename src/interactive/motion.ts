@@ -7,7 +7,7 @@
  * Idle surfaces hold zero active tasks, so the clock clears its timer and emits zero frames at rest.
  */
 
-import { performance } from "node:perf_hooks";
+import type { FrameClock, FrameClockTimerHandle } from "../core/frame-clock.js";
 import { motionEnabled } from "../core/terminal-preferences.js";
 
 /** Canonical PanCode motion timings (`MOTION_BASE_MS` / `MOTION_ENTER_MS` match `site/design-system.json`; `MOTION_FLOW_MS` deliberately paces all continuous TUI brand-shimmer and activity-mark loops at a calmer 3.6 s). */
@@ -15,10 +15,12 @@ export const MOTION_BASE_MS = 220;
 export const MOTION_ENTER_MS = 560;
 export const MOTION_FLOW_MS = 3_600;
 export const MOTION_SWEEP_MS = 260;
+/** Wall-clock 20 Hz cadence for the calm 3.6 s brand-shimmer gradient, independent of display refresh rate. */
 export const MOTION_SHIMMER_STEP_MS = 50;
+/** Wall-clock 5 Hz cadence for draining the multi-second unattended-wait bar, independent of display refresh rate. */
 export const MOTION_COUNTDOWN_STEP_MS = 200;
-export const MOTION_FRAME_MS = 16;
 
+/** Wall-clock 50 ms post-stall clamp for closed-form exponential spring decay so a pause cannot teleport a transition. */
 const MAX_DT_SECONDS = 0.05;
 const SPRING_REST_DELTA = 0.04;
 const SPRING_REST_VELOCITY = 0.1;
@@ -92,7 +94,7 @@ export function continuousMotionAllowed(env: NodeJS.ProcessEnv = process.env): b
 
 /** macOS Terminal.app lacks DEC 2026 synchronized output, so pace continuous ticks to avoid tearing. */
 export function continuousStepMs(baseMs = MOTION_SHIMMER_STEP_MS, env: NodeJS.ProcessEnv = process.env): number {
-	const safe = Math.max(MOTION_FRAME_MS, Math.floor(baseMs));
+	const safe = Math.max(1, Math.floor(baseMs));
 	if (process.platform === "darwin" && env.TERM_PROGRAM === "Apple_Terminal") return Math.max(safe, 100);
 	return safe;
 }
@@ -100,7 +102,8 @@ export function continuousStepMs(baseMs = MOTION_SHIMMER_STEP_MS, env: NodeJS.Pr
 export type MotionTaskKind = "oneshot" | "continuous";
 
 export interface MotionTaskOptions {
-	intervalMs: number;
+	/** Omit to tick on every frame of the shared FrameClock; set milliseconds for slower wall-clock cadences. */
+	intervalMs?: number;
 	kind: MotionTaskKind;
 	/** Called on each tick with monotonic `nowMs` and clamped `dtSeconds`. Return `false` to finish. */
 	onTick(nowMs: number, dtSeconds: number): boolean;
@@ -108,15 +111,9 @@ export interface MotionTaskOptions {
 	onFinish?(): void;
 }
 
-interface MotionTimerHandle {
-	unref?(): void;
-}
-
-export interface MotionClockDeps {
+interface MotionClockDeps {
+	frameClock: FrameClock;
 	requestRender: () => void;
-	now?: () => number;
-	setTimeout?: (callback: () => void, delayMs: number) => MotionTimerHandle;
-	clearTimeout?: (handle: MotionTimerHandle) => void;
 }
 
 export interface MotionClock {
@@ -124,12 +121,13 @@ export interface MotionClock {
 	stop(id: string): void;
 	setFocused(focused: boolean): void;
 	activeCount(): number;
+	frameCount(): number;
 	dispose(): void;
 }
 
 interface ActiveTask {
 	readonly id: string;
-	readonly intervalMs: number;
+	readonly intervalMs: number | null;
 	readonly kind: MotionTaskKind;
 	readonly onTick: (nowMs: number, dtSeconds: number) => boolean;
 	readonly onFinish: (() => void) | undefined;
@@ -138,57 +136,62 @@ interface ActiveTask {
 }
 
 /**
- * Single lazy animation clock wired to one `requestRender` sink.
+ * Single lazy animation coordinator driven by the shared `FrameClock`.
  *
- * When zero runnable tasks exist (idle, disposed, or all continuous tasks paused on blur), no timer
- * is armed and zero frames are requested.
+ * Per-frame tasks (omitting `intervalMs` or shorter than one frame period) run in `beforeFrame`
+ * with zero separate timers. Slower wall-clock loops (such as 50 ms shimmer) arm one lazy wake
+ * timer only while active so an idle screen does not wake at the display's full refresh rate.
  */
-export function createMotionClock(deps: MotionClockDeps): MotionClock {
-	const now = deps.now ?? (() => performance.now());
-	const schedule =
-		deps.setTimeout ??
-		((callback: () => void, delayMs: number): MotionTimerHandle => {
-			const handle = setTimeout(callback, delayMs);
-			handle.unref?.();
-			return handle;
-		});
-	const cancel =
-		deps.clearTimeout ?? ((handle: MotionTimerHandle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
-
+function createMotionClock(deps: MotionClockDeps): MotionClock {
+	const { frameClock } = deps;
 	const tasks = new Map<string, ActiveTask>();
-	let timer: MotionTimerHandle | null = null;
+	let slowTimer: FrameClockTimerHandle | null = null;
 	let focused = true;
 	let disposed = false;
 
-	const clearTimer = (): void => {
-		if (timer === null) return;
-		cancel(timer);
-		timer = null;
+	const clearSlowTimer = (): void => {
+		if (slowTimer === null) return;
+		frameClock.clearTimeout(slowTimer);
+		slowTimer = null;
 	};
 
 	const isRunnable = (task: ActiveTask): boolean => focused || task.kind === "oneshot";
+	const isPerFrame = (task: ActiveTask): boolean => task.intervalMs === null || task.intervalMs <= frameClock.periodMs;
+
+	const onSlowWake = (): void => {
+		slowTimer = null;
+		if (disposed || tasks.size === 0) return;
+		frameClock.requestBeforeFrame(runDue);
+	};
 
 	const armNext = (): void => {
-		clearTimer();
+		clearSlowTimer();
 		if (disposed || tasks.size === 0) return;
 		let earliest = Number.POSITIVE_INFINITY;
 		for (const task of tasks.values()) {
 			if (!isRunnable(task)) continue;
+			if (isPerFrame(task)) {
+				frameClock.requestBeforeFrame(runDue);
+				return;
+			}
 			if (task.nextDueAt < earliest) earliest = task.nextDueAt;
 		}
 		if (!Number.isFinite(earliest)) return;
-		const delay = Math.max(0, Math.round(earliest - now()));
-		timer = schedule(runDue, delay);
+		const remaining = earliest - frameClock.now();
+		if (remaining <= 0) {
+			frameClock.requestBeforeFrame(runDue);
+			return;
+		}
+		slowTimer = frameClock.setTimeout(onSlowWake, Math.ceil(remaining));
 	};
 
-	const runDue = (): void => {
-		timer = null;
+	const runDue = (tickAt: number): void => {
+		clearSlowTimer();
 		if (disposed || tasks.size === 0) return;
-		const tickAt = now();
 		let ticked = false;
 		for (const task of [...tasks.values()]) {
 			if (!tasks.has(task.id) || !isRunnable(task)) continue;
-			if (task.nextDueAt > tickAt + 1) continue;
+			if (!isPerFrame(task) && task.nextDueAt > tickAt + 1) continue;
 			const dtSeconds = Math.min(MAX_DT_SECONDS, Math.max(0, (tickAt - task.lastTickAt) / 1_000));
 			task.lastTickAt = tickAt;
 			ticked = true;
@@ -202,7 +205,7 @@ export function createMotionClock(deps: MotionClockDeps): MotionClock {
 			if (!keepGoing) {
 				tasks.delete(task.id);
 				task.onFinish?.();
-			} else if (tasks.has(task.id)) {
+			} else if (tasks.has(task.id) && task.intervalMs !== null) {
 				task.nextDueAt = tickAt + task.intervalMs;
 			}
 		}
@@ -218,8 +221,8 @@ export function createMotionClock(deps: MotionClockDeps): MotionClock {
 	return {
 		start(id, options) {
 			if (disposed) return () => {};
-			const startedAt = now();
-			const intervalMs = Math.max(MOTION_FRAME_MS, Math.floor(options.intervalMs));
+			const startedAt = frameClock.now();
+			const intervalMs = options.intervalMs === undefined ? null : Math.max(1, Math.floor(options.intervalMs));
 			tasks.set(id, {
 				id,
 				intervalMs,
@@ -227,7 +230,7 @@ export function createMotionClock(deps: MotionClockDeps): MotionClock {
 				onTick: options.onTick,
 				onFinish: options.onFinish,
 				lastTickAt: startedAt,
-				nextDueAt: startedAt + intervalMs,
+				nextDueAt: intervalMs === null ? startedAt : startedAt + intervalMs,
 			});
 			armNext();
 			return () => stop(id);
@@ -249,30 +252,36 @@ export function createMotionClock(deps: MotionClockDeps): MotionClock {
 				armNext();
 				return;
 			}
-			const resumedAt = now();
+			const resumedAt = frameClock.now();
 			for (const task of tasks.values()) {
 				task.lastTickAt = resumedAt;
-				task.nextDueAt = resumedAt + task.intervalMs;
+				task.nextDueAt = task.intervalMs === null ? resumedAt : resumedAt + task.intervalMs;
 			}
 			armNext();
 		},
 		activeCount: () => tasks.size,
+		frameCount: () => frameClock.frameCount,
 		dispose() {
 			if (disposed) return;
 			disposed = true;
-			clearTimer();
+			clearSlowTimer();
 			tasks.clear();
 		},
 	};
 }
 
+export interface FrameClockHost {
+	readonly frameClock: FrameClock;
+	requestRender(): void;
+}
+
 const clocksByTui = new WeakMap<object, MotionClock>();
 
-/** Return the single shared `MotionClock` bound to `tui.requestRender()`. */
-export function motionClockFor(tui: { requestRender(): void }): MotionClock {
+/** Return the single shared `MotionClock` bound to `tui.frameClock`. */
+export function motionClockFor(tui: FrameClockHost): MotionClock {
 	let clock = clocksByTui.get(tui);
 	if (clock === undefined) {
-		clock = createMotionClock({ requestRender: () => tui.requestRender() });
+		clock = createMotionClock({ frameClock: tui.frameClock, requestRender: () => tui.requestRender() });
 		clocksByTui.set(tui, clock);
 	}
 	return clock;

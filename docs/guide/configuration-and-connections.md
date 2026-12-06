@@ -424,6 +424,7 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `interface.terminalProgress` | `false` | next turn |
 | `interface.outputDetail` | `standard` | immediately; `compact` \| `standard` \| `detailed` |
 | `interface.mode` | `regular` | restart |
+| `interface.frameRate` | `60` | immediately; integer 1 to 1000; set to your display's refresh rate |
 | `interface.fullscreenScrollbar` | `auto` | restart |
 | `interface.smoothStreaming` | `auto` | immediately |
 | `interface.exitSummary` | `on` | immediately, at the next exit; `on` \| `off`, and `interface.outputDetail` sizes the summary |

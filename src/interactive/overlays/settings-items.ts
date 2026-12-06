@@ -492,6 +492,9 @@ function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): Sett
 		settingItem("interface.mode", terminal.mode, {
 			values: ["regular", "fullscreen"],
 		}),
+		settingItem("interface.frameRate", String(terminal.frameRate), {
+			affordance: "free text",
+		}),
 		settingItem("interface.fullscreenScrollbar", terminal.fullscreenScrollbar, {
 			values: ["hidden", "auto", "always"],
 		}),

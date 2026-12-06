@@ -4,7 +4,7 @@ import { optionAliasInput } from "../core/terminal-keys.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { PANCODE_APP_KEYBINDING_IDS } from "../domains/config/keybindings.js";
-import type { Keybinding, KeyId, TUI } from "../engine/tui.js";
+import type { ApplicationInputTui, Keybinding, KeyId } from "../engine/tui.js";
 import {
 	ApplicationInputTuiAltScreen,
 	decodePrintableKey,
@@ -44,7 +44,7 @@ type InteractiveInputKeyActionDeps = Omit<KeyBindingDeps, "canExit" | "toggleBoa
 };
 
 export interface InteractiveInputRuntimeDeps {
-	tui?: TUI;
+	tui?: ApplicationInputTui;
 	/** Called when the terminal reports focus-in (`ESC [ I`), so live workspace facts can refresh on return. */
 	onFocusIn?: () => void;
 	hasQueuedMessages?: () => boolean;

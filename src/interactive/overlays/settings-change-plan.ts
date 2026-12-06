@@ -5,6 +5,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import { removeConnectionFromSettings, useConnectionInSettings } from "../../core/config.js";
 import type { ActiveRoutingPosture, ActiveRoutingRole } from "../../core/defaults.js";
 import { ACTIVE_ROUTING_POSTURES, ACTIVE_ROUTING_ROLES } from "../../core/defaults.js";
+import { MAX_FRAME_RATE, MIN_FRAME_RATE } from "../../core/frame-clock.js";
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
 import { settingsChangeKind } from "../../core/settings-change-kind.js";
 /** Applying a setting change to the settings draft, and the change plan with its propagation timing and confirm titles. */
@@ -152,6 +153,12 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "interface.mode":
 			if (value === "regular" || value === "fullscreen") settings.interface.mode = value;
 			return;
+		case "interface.frameRate": {
+			const parsed = Number(value.trim());
+			if (Number.isInteger(parsed) && parsed >= MIN_FRAME_RATE && parsed <= MAX_FRAME_RATE)
+				settings.interface.frameRate = parsed;
+			return;
+		}
 		case "interface.fullscreenScrollbar":
 			if (value === "hidden" || value === "auto" || value === "always") {
 				settings.interface.fullscreenScrollbar = value;

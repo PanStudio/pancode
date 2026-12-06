@@ -28,6 +28,7 @@ import {
 	WORKING_SET_PROFILE_IDS,
 	WORKSPACE_SNAPSHOT_MODES,
 } from "./defaults.js";
+import { MAX_FRAME_RATE, MIN_FRAME_RATE } from "./frame-clock.js";
 import { FUNDING_ID_PATTERN } from "./funding-config.js";
 import { parseReplyLanguage } from "./reply-language.js";
 import { LIVE_CHECK_LOGIN_RUNTIMES } from "./sandbox/env-scrub.js";
@@ -1193,6 +1194,7 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			"outputDetail",
 			"smoothStreaming",
 			"mode",
+			"frameRate",
 			"fullscreenScrollbar",
 			"terminalProgress",
 			"desktopNotifications",
@@ -1201,6 +1203,13 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			"panes",
 			"keybindings",
 		]);
+		if ("frameRate" in ui) {
+			const parsed = expectInteger(issues, "interface.frameRate", ui.frameRate, {
+				min: MIN_FRAME_RATE,
+				max: MAX_FRAME_RATE,
+			});
+			if (parsed !== undefined) settings.interface.frameRate = parsed;
+		}
 		if ("guiTurnCapacity" in ui) {
 			const parsed = expectInteger(issues, "interface.guiTurnCapacity", ui.guiTurnCapacity, { min: 1, max: 16 });
 			if (parsed !== undefined) settings.interface.guiTurnCapacity = parsed;

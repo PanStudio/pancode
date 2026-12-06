@@ -163,6 +163,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		onConfigHotReload: (settings) => {
 			// Read the effective view so an unrelated hot reload keeps any session-scoped keybinding override.
 			const effective = deps.getSettings?.() ?? settings;
+			tui.frameClock.setRate(effective.interface.frameRate);
 			keybindings.reload(effective.interface.keybindings ?? {});
 			presentation.announceSettingChanges();
 			footer.refresh();

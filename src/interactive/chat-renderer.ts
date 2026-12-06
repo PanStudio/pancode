@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Coalescing wrapper around chat events.
+ * Event-driven presentation wrapper around chat events.
  *
  * Streaming responses fire text, thinking, and cumulative tool-result updates
- * at very high frequency. The TUI's per-event `requestRender()` call rebuilt the
- * entire transcript on every delta, which scaled linearly with response
- * length and made long answers visibly lag. This wrapper applies events to
- * the panel synchronously (so internal state stays consistent) but defers
- * `requestRender()` for delta events to a single coalesced timer (~16ms =
- * one frame at 60fps). Non-delta events render synchronously so finalizers
- * like `message_end` are never deferred. The one exception is the raw
+ * at very high frequency. This wrapper routes paced text and thinking deltas
+ * through the frame-clock-driven `StreamPacer` and applies events to the panel
+ * synchronously (so internal state stays consistent), then hands render
+ * requests directly to the TUI's `FrameClock` without a second coalescing
+ * timer. Non-delta events flush any queued paced slices first so finalizers
+ * like `message_end` are never out of order. The one exception is the raw
  * text/thinking wrapper, which is dropped before the panel entirely; see
  * `isTransparentAssistantWrapper`.
  */
@@ -18,6 +17,7 @@
 import { existsSync } from "node:fs";
 import { outputLimitCutOffToolCallIds } from "../core/assistant-output.js";
 import { CONTEXT_OPERATION_CUSTOM_TYPE, readContextOperation } from "../core/context-operation.js";
+import type { FrameClock, FrameClockTimerHandle } from "../core/frame-clock.js";
 import type { PackActivity } from "../core/pack-activity.js";
 import { EXTENSION_ACTIVITY, PLUGIN_RESOURCE_USE, packageActivityText } from "../core/pack-activity.js";
 import { isPackIdentity } from "../core/pack-identity.js";
@@ -95,7 +95,6 @@ import {
 	workerSettledFromData,
 } from "./worker-replay.js";
 
-const DEFAULT_COALESCE_MS = 16;
 /**
  * Stock Markdown re-lexes the whole open reply on every text change, about
  * 0.5 ms per KB per frame. Past this length that work is priced: buffered text
@@ -150,20 +149,15 @@ function isCoalescedDeltaEvent(event: ChatLoopEvent): boolean {
 
 export interface CreateCoalescingChatRendererDeps {
 	chatPanel: ChatPanel;
+	frameClock: FrameClock;
 	requestRender: () => void;
-	/** Override for tests. Mirrors the setTimeout signature. */
-	setTimer?: (cb: () => void, ms: number) => unknown;
-	/** Override for tests. Mirrors the clearTimeout signature. */
-	clearTimer?: (id: unknown) => void;
-	/** Monotonic clock shared with the pacer; injectable for deterministic tests. */
-	now?: () => number;
 	/** Sequence captured at canonical projection ingress before this panel consumer runs. */
 	visibleEventSequence?: (event: ChatLoopEvent) => number | null;
 	onQueue?: (eventSeq: number, action: "admit" | "dequeue") => void;
 	onPanelApplied?: (eventSeq: number) => void;
 	/** Aggregate callback for non-text cumulative tool-update observations. */
 	onDelta?: () => void;
-	/** Canonical presentation-ingress identity; absent keeps the unpaced coalescer. */
+	/** Canonical presentation-ingress identity; absent keeps the unpaced path. */
 	streamIngress?: (event: ChatLoopEvent) => { sequence: number; generation: string | number; ingressAt: number } | null;
 	getSmoothStreamingMode?: () => SmoothStreamingMode;
 	isAutoPacingAllowed?: () => boolean;
@@ -173,7 +167,7 @@ export interface CreateCoalescingChatRendererDeps {
 
 export interface CoalescingChatRenderer {
 	applyEvent(event: ChatLoopEvent): void;
-	/** Cancel the pending coalesce timer (if any) and request one synchronous render. */
+	/** Drain queued paced content and request one synchronous render. */
 	flush(): void;
 	/** Ordered barrier for replay, worker, command-output, and other panel mutations. */
 	mutate(mutation: () => void, reason?: string): void;
@@ -187,71 +181,29 @@ export interface CoalescingChatRenderer {
 }
 
 export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererDeps): CoalescingChatRenderer {
-	const setTimer = deps.setTimer ?? ((cb, ms) => setTimeout(cb, ms));
-	const clearTimer =
-		deps.clearTimer ??
-		((id) => {
-			clearTimeout(id as ReturnType<typeof setTimeout>);
-		});
-	const coalesceMs = DEFAULT_COALESCE_MS;
+	const { frameClock } = deps;
+	const clock = frameClock.now;
 
-	let pendingTimer: unknown = null;
 	let mutationDepth = 0;
 	let transactionNeedsRender = false;
 	let disposed = false;
 	let pacer: StreamPacer | null = null;
-	const clock = deps.now ?? (() => performance.now());
-	/** When this renderer last asked for a frame; the coalesce window runs from here. */
-	let lastRequestAt = Number.NEGATIVE_INFINITY;
 	/**
 	 * Text deltas waiting behind the cost gate. Held here and not at render: an
 	 * unapplied delta leaves the panel clean, so the frame a keystroke asks for
 	 * reuses the last layout instead of paying for the re-lex itself.
 	 */
 	let gatedText: Array<{ contentIndex: number; delta: string; sequence: number | null }> = [];
-	let gateTimer: unknown = null;
+	let gateTimer: FrameClockTimerHandle | null = null;
 	let lastTextAppliedAt = Number.NEGATIVE_INFINITY;
-
-	const requestNow = (): void => {
-		lastRequestAt = clock();
-		deps.requestRender();
-	};
-
-	const fireCoalesced = (): void => {
-		if (disposed) return;
-		pendingTimer = null;
-		requestNow();
-	};
-
-	const cancelPending = (): boolean => {
-		if (pendingTimer === null) return false;
-		clearTimer(pendingTimer);
-		pendingTimer = null;
-		return true;
-	};
 
 	const requestTransactionalRender = (coalesce: boolean): void => {
 		if (mutationDepth > 0) {
 			transactionNeedsRender = true;
 			return;
 		}
-		if (!coalesce) {
-			cancelPending();
-			requestNow();
-			return;
-		}
-		deps.onDelta?.();
-		if (pendingTimer !== null) return;
-		// Leading edge: a delta that arrives after a quiet window asks for its
-		// frame at once, and only the deltas inside a window wait for its end.
-		// A trailing-only timer held every first token of a burst for a full
-		// window before the renderer's own frame throttle added another.
-		const wait = coalesceMs - (clock() - lastRequestAt);
-		if (wait <= 0) {
-			requestNow();
-			return;
-		}
-		pendingTimer = setTimer(fireCoalesced, wait);
+		if (coalesce) deps.onDelta?.();
+		deps.requestRender();
 	};
 	const transaction = (operation: () => void, coalesce = false): void => {
 		mutationDepth += 1;
@@ -274,7 +226,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 	};
 	const cancelGateTimer = (): void => {
 		if (gateTimer === null) return;
-		clearTimer(gateTimer);
+		frameClock.clearTimeout(gateTimer);
 		gateTimer = null;
 	};
 	/** Apply everything the gate holds, in order. Every ordered boundary runs this first. */
@@ -299,7 +251,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		if (wait > 0) {
 			gatedText.push({ contentIndex, delta, sequence });
 			if (gateTimer === null) {
-				gateTimer = setTimer(() => {
+				gateTimer = frameClock.setTimeout(() => {
 					gateTimer = null;
 					if (!disposed) transaction(releaseGatedText, true);
 				}, Math.ceil(wait));
@@ -332,11 +284,9 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 	if (deps.streamIngress && deps.getSmoothStreamingMode) {
 		pacer = createStreamPacer({
 			mode: deps.getSmoothStreamingMode(),
+			frameClock,
 			onSlice: applySlice,
 			onDiscard: (sequence) => deps.onQueue?.(sequence, "dequeue"),
-			...(deps.now ? { now: deps.now } : {}),
-			...(deps.setTimer ? { setTimer: deps.setTimer } : {}),
-			...(deps.clearTimer ? { clearTimer: deps.clearTimer } : {}),
 			...(deps.isAutoPacingAllowed ? { isAutoPacingAllowed: deps.isAutoPacingAllowed } : {}),
 		});
 	}
@@ -419,8 +369,6 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		flush() {
 			if (disposed) return;
 			transaction(() => drainPacer("explicit-flush"));
-			const wasPending = cancelPending();
-			if (wasPending) requestNow();
 		},
 		mutate(mutation, reason = "panel-mutation") {
 			if (disposed) return;
@@ -445,8 +393,6 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		async flushAndCommit(reason = "final-frame") {
 			if (disposed) return;
 			transaction(() => drainPacer(reason));
-			cancelPending();
-			lastRequestAt = clock();
 			if (deps.commitFrame) await deps.commitFrame(reason);
 			else deps.requestRender();
 		},
@@ -460,7 +406,6 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 				pacer?.dispose("renderer-dispose");
 				releaseGatedText();
 			});
-			cancelPending();
 			disposed = true;
 		},
 	};

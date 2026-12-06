@@ -497,6 +497,8 @@ export function controlInstructions(control: SettingControl, surface: "configure
 	else if (fractional) entry = "Enter a fraction, such as 0.6 for 60%.";
 	else if (control.path.endsWith("Ms")) entry = "Enter milliseconds; 1000 means one second.";
 	else if (control.path.endsWith("Bytes")) entry = "Enter bytes; 1024 means one KB.";
+	else if (control.path === "interface.frameRate")
+		entry = "Enter a whole number from 1 to 1000, matching your display's refresh rate.";
 	else if (control.kind === "number") entry = "Enter a number; invalid values leave the setting unchanged.";
 	return [
 		control.description,

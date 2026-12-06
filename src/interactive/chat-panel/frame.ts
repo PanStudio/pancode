@@ -20,7 +20,7 @@ import type { ChatPanelRegions } from "../chat-panel.js";
 import { entryHasRunningTool, entryIsStable, type TranscriptEntry } from "../chat-transcript-model.js";
 import { isReceiptSettling } from "../chat-turn-receipt.js";
 import { dateLocal } from "../format-time.js";
-import { MOTION_BASE_MS, MOTION_FRAME_MS } from "../motion.js";
+import { MOTION_BASE_MS } from "../motion.js";
 import { type TranscriptDetailPolicy, transcriptDetail } from "../transcript-detail.js";
 import {
 	type EntryRun,
@@ -99,7 +99,6 @@ function armReceiptSettle(scope: ChatPanelScope, deadline: number): void {
 	const clock = scope.options.motionClock;
 	if (clock === undefined) return;
 	clock.start("receipt-settle", {
-		intervalMs: MOTION_FRAME_MS,
 		kind: "oneshot",
 		onTick: () => Date.now() < deadline,
 		onFinish: () => {
@@ -161,7 +160,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		// pinned to 0 whenever nothing is counting so a settled transcript
 		// re-renders no more often than it did before.
 		const tick = renderedRunningTool ? Math.floor(nowMs / 100) : 0;
-		const receiptTick = renderedSettlingReceipt ? Math.floor(nowMs / MOTION_FRAME_MS) : 0;
+		const receiptTick = renderedSettlingReceipt ? (options.motionClock?.frameCount() ?? 0) : 0;
 		// A receipt reads its end time bare on the day it ended and dated after, so a settled transcript
 		// renders again once the local day turns; a receipt cached across midnight kept reading as today.
 		const day = dateLocal(nowMs);

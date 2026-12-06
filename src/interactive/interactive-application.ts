@@ -33,6 +33,7 @@ import { createWorkspaceFacts } from "./workspace-facts.js";
 export async function createInteractiveApplication(host: InteractiveDeps): Promise<number> {
 	const deps = presentContextCommands(host);
 	const initialInterface = deps.getSettings?.().interface;
+	const initialFrameRate = initialInterface?.frameRate;
 	const initialSmoothStreaming = initialInterface?.smoothStreaming ?? "off";
 	const initialAutoPacingAllowed = processAutoPacingAllowed(false);
 	const lease = deps.terminalLease;
@@ -46,6 +47,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			...(deps.onFirstFrameCommit ? { onFirstFrameCommit: deps.onFirstFrameCommit } : {}),
 		});
 	const { terminal, tui } = shell;
+	if (initialFrameRate !== undefined) tui.frameClock.setRate(initialFrameRate);
 	const liveEdge = (): void => returnToLiveEdge(tui);
 	const renderTrace = getActiveRenderTrace();
 	// SIGTERM is the kill an operator reaches for when a pane stops answering, so

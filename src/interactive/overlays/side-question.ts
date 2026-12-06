@@ -10,7 +10,13 @@
 
 import { AssistantProseProjection } from "../../core/assistant-prose.js";
 import { formatWaitClock } from "../../core/format-time.js";
-import { type Component, type OverlayHandle, type TUI, truncateToWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import {
+	type ApplicationInputTui,
+	type Component,
+	type OverlayHandle,
+	truncateToWidth,
+	wrapTextWithAnsi,
+} from "../../engine/tui.js";
 import {
 	redactFinalUrlCredentials,
 	redactStreamingUrlCredentials,
@@ -194,7 +200,10 @@ export class SideQuestionOverlayBody implements Component {
  * round's live state without closing the overlay, so the operator reads the
  * answer and leaves with Esc.
  */
-export function openSideQuestionOverlay(tui: TUI, options: OpenSideQuestionOverlayOptions): SideQuestionOverlaySession {
+export function openSideQuestionOverlay(
+	tui: ApplicationInputTui,
+	options: OpenSideQuestionOverlayOptions,
+): SideQuestionOverlaySession {
 	const body = new SideQuestionOverlayBody(options.question, Date.now, options.isRunLive);
 	let settled = false;
 	let closed = false;

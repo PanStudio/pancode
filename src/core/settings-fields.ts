@@ -118,6 +118,7 @@ export const SETTINGS_FIELD_NAMES = [
 	"flashAttention",
 	"fleet",
 	"followCwd",
+	"frameRate",
 	"fullscreenScrollbar",
 	"funding",
 	"git",

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ContextOperation } from "../core/context-operation.js";
+import type { FrameClock } from "../core/frame-clock.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type {
@@ -31,12 +32,12 @@ import {
 	workerSettledFields,
 } from "./worker-replay.js";
 
-const WORKER_PAINT_INTERVAL_MS = 16;
 /** A failover's next attempt starts within this, so a failure it overturns never reaches the footer. */
 const FAILED_RUN_NOTICE_HOLD_MS = 400;
 
 export interface InteractiveSubscriptionsDeps {
 	bus: TelemetryHub;
+	frameClock: FrameClock;
 	/** Recipe traits; context-generator runs report through the context rail, not as helpers. */
 	agentTraits?: AgentTraitLookup;
 	getSessionId?: () => string | null;
@@ -222,12 +223,11 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		deps.requestRender();
 	};
 	// Keep the stream current for /share, but invalidate each card at most once
-	// per frame. The telemetry projection already refreshes the footer and
-	// task data; repeating those reads per token also hashes the live budget (#428).
+	// per frame through the shared FrameClock beforeFrame hook. The telemetry
+	// projection already refreshes the footer and task data; repeating those
+	// reads per token also hashes the live budget (#428).
 	const pendingWorkers = new Map<string, WorkerEntryState>();
-	let workerPaintTimer: ReturnType<typeof setTimeout> | null = null;
 	const paintWorkers = (): void => {
-		workerPaintTimer = null;
 		const pending = [...pendingWorkers.values()];
 		pendingWorkers.clear();
 		for (const entry of pending) {
@@ -237,9 +237,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 	};
 	const queueWorkerPaint = (entry: WorkerEntryState): void => {
 		pendingWorkers.set(entry.assignmentId, entry);
-		if (workerPaintTimer !== null) return;
-		workerPaintTimer = setTimeout(paintWorkers, WORKER_PAINT_INTERVAL_MS);
-		workerPaintTimer.unref?.();
+		deps.frameClock.requestBeforeFrame(paintWorkers);
 	};
 	const recordSettled = (change: WorkerStreamChange): void => {
 		const fields = workerSettledFields(change.entry);
@@ -285,10 +283,6 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		);
 	};
 	const clearSessionState = (preserveLive: boolean): void => {
-		if (workerPaintTimer !== null) {
-			clearTimeout(workerPaintTimer);
-			workerPaintTimer = null;
-		}
 		for (const held of heldRunFailures.values()) clearTimeout(held);
 		heldRunFailures.clear();
 		pendingWorkers.clear();

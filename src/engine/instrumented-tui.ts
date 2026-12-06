@@ -71,11 +71,12 @@ const WIDTH_SETTLE_MS = 100;
 /**
  * Coalesces a run of width changes into one re-wrap when it pauses.
  *
- * pi-tui asks for a frame on every resize event at its 16 ms throttle, and a frame at a new width re-wraps the whole
- * transcript, about 150 ms at 19,000 rows, so dragging a window edge stuttered. The first width change after a quiet
- * spell still renders at once. A change within `WIDTH_SETTLE_MS` of the one before starts or restarts one trailing
- * render, and until it fires no frame paints at a width the last frame did not have. A height-only change, a forced
- * request and a direct `renderNow` frame always paint.
+ * Resizing asks for a frame on every terminal width event, and a frame at a new width re-wraps the
+ * whole transcript, about 150 ms at 19,000 rows, so dragging a window edge stuttered. The first
+ * width change after a quiet spell still renders at once. A change within `WIDTH_SETTLE_MS` of the
+ * one before starts or restarts one trailing render, and until it fires no frame paints at a width
+ * the last frame did not have. A height-only change, a forced request and a direct `renderNow`
+ * frame always paint.
  */
 class WidthChangeCoalescer {
 	private paintedColumns: number | undefined;
@@ -200,6 +201,10 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 		if (!this.deferredAdmission.request(force)) super.requestRender(force);
 	}
 
+	protected override requestViewRender(): void {
+		if (!this.deferredAdmission.request(false)) super.requestViewRender();
+	}
+
 	override renderNow(force = false): void {
 		this.widthChanges.bypass = true;
 		super.renderNow(force);
@@ -273,26 +278,28 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 		const columns = this.terminal.columns;
 		if (this.widthChanges.defer(columns)) return;
 		this.widthChanges.painted(columns);
-		const showHardwareCursor = this.getShowHardwareCursor();
-		if (showHardwareCursor !== this.paintedHardwareCursor) this.invalidateFrameRows();
-		this.paintedHardwareCursor = showHardwareCursor;
-		this.awaitingFrameRows = true;
-		const redraws = this.fullRedraws;
-		const observed = this.renderObserver.isEnabled?.() !== false;
-		const frame = observed
-			? this.renderObserver.beginFrame({ mode: this.mode, columns, rows: this.terminal.rows })
-			: undefined;
-		this.currentFrame = frame;
-		try {
-			super.doRender();
-		} catch (error) {
-			this.invalidateFrameRows();
-			throw error;
-		} finally {
-			if (redraws !== this.fullRedraws) this.invalidateFrameRows();
-			this.currentFrame = undefined;
-			if (observed) this.renderObserver.endFrame(frame);
-		}
+		this.frameClock.runExternalFrame(() => {
+			const showHardwareCursor = this.getShowHardwareCursor();
+			if (showHardwareCursor !== this.paintedHardwareCursor) this.invalidateFrameRows();
+			this.paintedHardwareCursor = showHardwareCursor;
+			this.awaitingFrameRows = true;
+			const redraws = this.fullRedraws;
+			const observed = this.renderObserver.isEnabled?.() !== false;
+			const frame = observed
+				? this.renderObserver.beginFrame({ mode: this.mode, columns, rows: this.terminal.rows })
+				: undefined;
+			this.currentFrame = frame;
+			try {
+				super.doRender();
+			} catch (error) {
+				this.invalidateFrameRows();
+				throw error;
+			} finally {
+				if (redraws !== this.fullRedraws) this.invalidateFrameRows();
+				this.currentFrame = undefined;
+				if (observed) this.renderObserver.endFrame(frame);
+			}
+		});
 	}
 
 	protected override compositeOverlays(lines: string[], termWidth: number, termHeight: number): string[] {
@@ -402,6 +409,10 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 		if (!this.deferredAdmission.request(force)) super.requestRender(force);
 	}
 
+	protected override requestViewRender(): void {
+		if (!this.deferredAdmission.request(false)) super.requestViewRender();
+	}
+
 	override renderNow(force = false): void {
 		this.widthChanges.bypass = true;
 		super.renderNow(force);
@@ -429,22 +440,24 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 		this.widthChanges.painted(columns);
 		if (this.paintedColumns !== undefined && columns !== this.paintedColumns) this.resetTextSelection();
 		this.paintedColumns = columns;
-		if (this.renderObserver.isEnabled?.() === false) {
-			super.doRender();
-			return;
-		}
-		const frame = this.renderObserver.beginFrame({
-			mode: this.mode,
-			columns: this.terminal.columns,
-			rows: this.terminal.rows,
+		this.frameClock.runExternalFrame(() => {
+			if (this.renderObserver.isEnabled?.() === false) {
+				super.doRender();
+				return;
+			}
+			const frame = this.renderObserver.beginFrame({
+				mode: this.mode,
+				columns: this.terminal.columns,
+				rows: this.terminal.rows,
+			});
+			this.currentFrame = frame;
+			try {
+				super.doRender();
+			} finally {
+				this.currentFrame = undefined;
+				this.renderObserver.endFrame(frame);
+			}
 		});
-		this.currentFrame = frame;
-		try {
-			super.doRender();
-		} finally {
-			this.currentFrame = undefined;
-			this.renderObserver.endFrame(frame);
-		}
 	}
 
 	protected override compositeOverlays(lines: string[], termWidth: number, termHeight: number): string[] {

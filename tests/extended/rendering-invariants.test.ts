@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { DEFAULT_SETTINGS, type OutputStyle } from "../../src/core/defaults.js";
+import { createFrameClock } from "../../src/core/frame-clock.js";
 import { setPresentationTier } from "../../src/core/presentation-tier.js";
 import type { TelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
@@ -39,7 +40,6 @@ import {
 } from "../../src/engine/tui.js";
 import { budgetAlertNotice, safetyBlockedNotice } from "../../src/interactive/bus-notices.js";
 import { type ChatPanel, createChatPanel } from "../../src/interactive/chat-panel.js";
-import { createCoalescingChatRenderer } from "../../src/interactive/chat-renderer.js";
 import { appendNotice } from "../../src/interactive/command-output.js";
 import { openContextOverlay } from "../../src/interactive/context-overlay.js";
 import { dockTop } from "../../src/interactive/dock.js";
@@ -1003,50 +1003,90 @@ describe("streamed answers settle in place", () => {
 });
 
 describe("stream presentation timing", () => {
-	it("asks for a frame on the first delta after a quiet window and coalesces the rest", () => {
-		let clock = 1_000;
-		let requests = 0;
-		const timers: Array<{ callback: () => void; ms: number }> = [];
-		const renderer = createCoalescingChatRenderer({
-			chatPanel: createChatPanel({ now: () => clock }),
-			requestRender: () => {
-				requests += 1;
+	it("emits an idle request with no timer, coalesces inside a period, and holds an exact 120 Hz grid", () => {
+		let now = 1_000;
+		const ticks: Array<() => void> = [];
+		const timers: Array<{ callback: () => void; due: number; cancelled: boolean }> = [];
+		const emittedAt: number[] = [];
+		const clock = createFrameClock({
+			frameRate: 60,
+			now: () => now,
+			scheduleNextTick: (callback) => {
+				ticks.push(callback);
 			},
-			now: () => clock,
-			setTimer: (callback, ms) => timers.push({ callback, ms }),
-			clearTimer: () => {},
+			setTimeout: (callback, delayMs) => {
+				const handle = { callback, due: now + delayMs, cancelled: false, unref: () => {} };
+				timers.push(handle);
+				return handle;
+			},
+			clearTimeout: (handle) => {
+				(handle as { cancelled: boolean }).cancelled = true;
+			},
 		});
-		const delta = (text: string) =>
-			renderer.applyEvent({ type: "text_delta", contentIndex: 0, delta: text, partialText: "" } as never);
-		delta("First");
-		strictEqual(requests, 1, "the first token does not wait out a coalesce window");
+		clock.setSink((at) => emittedAt.push(at));
+
+		// Idle request emits via nextTick with no timer delay.
+		clock.requestFrame();
 		strictEqual(timers.length, 0);
-		clock += 5;
-		delta(" token");
-		delta(" burst");
-		strictEqual(requests, 1, "deltas inside the window share one frame");
+		strictEqual(ticks.length, 1);
+		ticks.shift()?.();
+		deepStrictEqual(emittedAt, [1_000]);
+
+		// Multiple requests inside one period share a single scheduled frame.
+		now += 5;
+		clock.requestFrame();
+		clock.requestFrame();
+		strictEqual(ticks.length, 0);
 		strictEqual(timers.length, 1);
-		strictEqual(timers[0]?.ms, 11, "the window runs from the last request, not from this delta");
-		timers[0]?.callback();
-		strictEqual(requests, 2);
-		clock += 40;
-		delta(" again");
-		strictEqual(requests, 3, "a delta after a quiet window is on the leading edge again");
+		strictEqual(timers[0]?.due, 1_017);
+		const firstTimer = timers.shift();
+		now = firstTimer?.due ?? now;
+		firstTimer?.callback();
+		deepStrictEqual(emittedAt, [1_000, 1_017]);
+
+		// Sustained demand at 120 Hz emits exactly rate * window (120) frames over a 1 s window.
+		emittedAt.length = 0;
+		clock.setRate(120);
+		now += 100;
+		const windowStart = now;
+		const windowEnd = windowStart + 1_000;
+		clock.setSink((at) => {
+			emittedAt.push(at);
+			if (at < windowEnd) clock.requestFrame();
+		});
+		clock.requestFrame();
+		while (ticks.length > 0 || timers.some((entry) => !entry.cancelled)) {
+			const tick = ticks.shift();
+			if (tick) {
+				tick();
+				continue;
+			}
+			const next = timers.shift();
+			if (!next || next.cancelled) continue;
+			now = next.due;
+			next.callback();
+		}
+		const sustainedFrames = emittedAt.filter((at) => at > windowStart && at <= windowEnd);
+		strictEqual(sustainedFrames.length, 120);
+		strictEqual(clock.overrunCount, 0);
 	});
 
 	it("shows the whole first delta of a paced stream at once", () => {
 		const slices: StreamPacerSlice[] = [];
-		const timers: Array<{ callback: () => void; ms: number }> = [];
+		const ticks: Array<() => void> = [];
 		const pacer = createStreamPacer({
 			mode: "on",
+			frameClock: createFrameClock({
+				now: () => 0,
+				scheduleNextTick: (callback) => {
+					ticks.push(callback);
+				},
+			}),
 			onSlice: (slice) => slices.push(slice),
-			now: () => 0,
-			setTimer: (callback, ms) => timers.push({ callback, ms }),
-			clearTimer: () => {},
 		});
 		pacer.enqueue({ sequence: 1, generation: 1, kind: "text", contentIndex: 0, text: "Hello there" });
-		strictEqual(timers[0]?.ms, 0);
-		timers[0]?.callback();
+		strictEqual(ticks.length, 1);
+		ticks[0]?.();
 		strictEqual(slices[0]?.text, "Hello there");
 		strictEqual(slices[0]?.reason, "first");
 		strictEqual(slices[0]?.finalForItem, true);
@@ -2181,6 +2221,7 @@ describe("Pi TUI compatibility", () => {
 
 	it("re-wraps a window-edge drag once it pauses and paints a height-only change at once", async (t) => {
 		t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+		t.mock.method(performance, "now", () => Date.now());
 		const terminal = new RenderingTerminal();
 		const painted: number[] = [];
 		const observer = {
