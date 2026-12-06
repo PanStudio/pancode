@@ -34,7 +34,12 @@ import {
 	type RegisteredDispatchToolDeps,
 	sessionLedgerId,
 } from "./dispatch-call.js";
-import { type BackgroundSwitch, DispatchBackgroundedError, watchGrantYield } from "./dispatch-detach.js";
+import {
+	type BackgroundSwitch,
+	DispatchBackgroundedError,
+	watchGrantYield,
+	watchOperatorMailYield,
+} from "./dispatch-detach.js";
 import { isPipelineStepFailure, pipelineFailureReason } from "./dispatch-gate-runs.js";
 import {
 	closeWhenSettled,
@@ -50,6 +55,7 @@ import {
 	type DispatchToolDeps,
 	envelopeLimitsFor,
 } from "./dispatch-types.js";
+import type { OperatorMailChannel } from "./registry/contract.js";
 import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, taskWorktreeRemote, withWorktreeLandingOutcome } from "./task-worktree.js";
 import { git } from "./worktree-git.js";
@@ -90,6 +96,7 @@ export async function runSequential(
 	signal: AbortSignal | undefined,
 	background: BackgroundSwitch,
 	sessionId: string | null | undefined,
+	operatorMail?: OperatorMailChannel,
 ): Promise<CompletedRun[]> {
 	const collective = await openSerializedLedger(
 		sessionLedgerId(deps.dispatch, sessionId),
@@ -132,12 +139,17 @@ export async function runSequential(
 			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
 			const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
 			const grantYield = watchGrantYield(deps.dispatch, () => [handle.runId]);
+			const mailYield = watchOperatorMailYield(operatorMail);
 			const settled = await Promise.race([
 				completion,
 				background.requested.then(() => ({ kind: "background" as const })),
 				grantYield.requested,
-			]).finally(() => grantYield.dispose());
-			if (settled.kind === "background" || settled.kind === "yield") {
+				mailYield.requested,
+			]).finally(() => {
+				grantYield.dispose();
+				mailYield.dispose();
+			});
+			if (settled.kind === "background" || settled.kind === "yield" || settled.kind === "mail") {
 				// activeRunId stays set on purpose: the finally below only clears the
 				// timer and the abort listener, and the live step must survive both.
 				completion.catch(() => {});
@@ -152,6 +164,7 @@ export async function runSequential(
 					null,
 					settled.kind === "yield" ? settled.views : [],
 					collectiveRef,
+					settled.kind === "mail",
 				);
 			}
 			activeRunId = null;
@@ -540,6 +553,7 @@ export async function runBatch(
 	envelope?: DispatchEnvelopeSettings,
 	select?: DispatchSelectRule,
 	deadlineAt?: number,
+	operatorMail?: OperatorMailChannel,
 ): Promise<BatchOutcome> {
 	// This arm is the concurrent parallel fan-out, so its peers can see each
 	// other. The ledger opens before admission and every request carries it, so
@@ -569,12 +583,17 @@ export async function runBatch(
 		abortGuard = createDispatchAbortGuard(deps.dispatch, () => handle.assignmentIds, timeoutMs, signal);
 		const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
 		const grantYield = watchGrantYield(deps.dispatch, () => handle.assignmentIds);
+		const mailYield = watchOperatorMailYield(operatorMail);
 		const settled = await Promise.race([
 			completion,
 			background.requested.then(() => ({ kind: "background" as const })),
 			grantYield.requested,
-		]).finally(() => grantYield.dispose());
-		if (settled.kind === "background" || settled.kind === "yield") {
+			mailYield.requested,
+		]).finally(() => {
+			grantYield.dispose();
+			mailYield.dispose();
+		});
+		if (settled.kind === "background" || settled.kind === "yield" || settled.kind === "mail") {
 			// The batch drain keeps metering; only this await unwinds. Every run in
 			// a parallel batch is already live, so the whole batch converts.
 			completion.catch(() => {});
@@ -592,6 +611,7 @@ export async function runBatch(
 				board,
 				settled.kind === "yield" ? settled.views : [],
 				board,
+				settled.kind === "mail",
 			);
 		}
 		const { summaries, receipts } = settled.value;

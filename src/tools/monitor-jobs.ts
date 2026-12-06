@@ -4,7 +4,7 @@ import type { JobRecord } from "../core/job-types.js";
 import { jobIsComplete } from "../domains/scheduling/index.js";
 import type { JobOperations } from "./job-types.js";
 import { monitorToolSurface } from "./monitor-surface.js";
-import type { ToolInvokeOptions } from "./registry/contract.js";
+import { OPERATOR_MAIL_YIELD_TEXT, type ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
 function jobLine(job: JobRecord): string {
@@ -69,15 +69,20 @@ export async function runJobMonitor(
 	}
 	let timedOut = false;
 	let canceled = false;
+	let mailYielded = false;
+	const startedAt = performance.now();
 	if (mode === "wait" && !jobIsComplete(job)) {
+		const operatorMail = options?.operatorMail;
 		await new Promise<void>((resolve) => {
 			let finished = false;
 			let unsubscribe = (): void => {};
+			let unsubscribeMail = (): void => {};
 			let timer: ReturnType<typeof setTimeout> | null = null;
 			const finish = (): void => {
 				if (finished) return;
 				finished = true;
 				unsubscribe();
+				unsubscribeMail();
 				if (timer !== null) clearTimeout(timer);
 				options?.signal?.removeEventListener("abort", abort);
 				resolve();
@@ -86,12 +91,18 @@ export async function runJobMonitor(
 				canceled = true;
 				finish();
 			};
+			const onMail = (): void => {
+				if (operatorMail?.hasPendingSteer() === false) return;
+				mailYielded = true;
+				finish();
+			};
 			unsubscribe = jobs.subscribe((view) => {
 				if (view.id === id) {
 					job = view;
 					if (jobIsComplete(view)) finish();
 				}
 			});
+			if (operatorMail !== undefined) unsubscribeMail = operatorMail.subscribe(onMail);
 			options?.signal?.addEventListener("abort", abort, { once: true });
 			timer = setTimeout(() => {
 				timedOut = true;
@@ -101,6 +112,7 @@ export async function runJobMonitor(
 			job = jobs.status(id);
 			if (!job || jobIsComplete(job)) finish();
 			else if (options?.signal?.aborted) abort();
+			else if (operatorMail?.hasPendingSteer() === true) onMail();
 		});
 		job = jobs.status(id);
 		if (!job)
@@ -109,11 +121,20 @@ export async function runJobMonitor(
 				message: "monitor: the creator conversation changed while waiting; this observation ended.",
 			};
 	}
+	const complete = jobIsComplete(job);
+	if (mode === "wait" && mailYielded && !complete && !canceled) {
+		const waitedMs = Math.round(performance.now() - startedAt);
+		return {
+			kind: "ok",
+			output: `${jobLine(job)}\nsession=${job.owner.sessionId}; cwd=${job.owner.cwd}\n${OPERATOR_MAIL_YIELD_TEXT}`,
+			details: { job, complete: false, timedOut: false, canceled: false, operatorMailPending: true, waitedMs },
+		};
+	}
 	const last = job.history.at(-1)?.evidence;
 	return {
 		kind: "ok",
 		output: `${jobLine(job)}\nsession=${job.owner.sessionId}; cwd=${job.owner.cwd}${mode === "wait" ? `\nwait: ${canceled ? "observation cancelled" : timedOut ? "timed out" : "settled"}` : ""}${last ? `\nlast occurrence: ${last.outcome}; displayTruncated=${last.truncated}; jsonComplete=${last.jsonComplete}\n${last.summary}` : ""}`,
-		details: { job, complete: jobIsComplete(job), timedOut, canceled },
+		details: { job, complete, timedOut, canceled },
 	};
 }
 
