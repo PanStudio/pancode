@@ -193,6 +193,8 @@ function baseClassify(tool: string): ActionClass | null {
 		case ToolNames.PancodeDocs:
 		case ToolNames.PancodeHub:
 		case ToolNames.Data:
+		// store's intrinsic base class is read; classify() still intercepts Store before baseClassify to judge write/remove ops.
+		case ToolNames.Store:
 		// memory_recall reads the task bank and the durable store; it never writes.
 		case ToolNames.MemoryRecall:
 		// memory_note writes one unverified note to PanCode's own memory store, never a workspace file.
@@ -259,6 +261,16 @@ function baseClassify(tool: string): ActionClass | null {
 		default:
 			return isHarnessExtensionToolName(tool) ? "execute" : null;
 	}
+}
+
+/**
+ * A tool's intrinsic base action class, with no argument inspection and no path
+ * resolution against `process.cwd()`. Load-time recipe policy, tool-policy
+ * validation, role ceilings and tool-name summaries ask what class a tool
+ * belongs to in general, not where one call writes.
+ */
+export function toolBaseActionClass(tool: string): ActionClass {
+	return baseClassify(tool) ?? "unknown";
 }
 
 function scanStringOf(args: Record<string, unknown> | undefined): string {

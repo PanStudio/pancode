@@ -13,7 +13,7 @@ import type { AgentCapabilityClass } from "../agents/spec.js";
 import type { McpAttestedSkill } from "../mcp/skill-catalog.js";
 import type { McpTrustActionClass } from "../mcp/trust.js";
 import type { RuntimeEnforcement } from "../providers/index.js";
-import { classify } from "./action-classifier.js";
+import { toolBaseActionClass } from "./action-classifier.js";
 import type { ApprovalAuthority } from "./admission.js";
 import { capabilityClassExcludes } from "./role-class.js";
 
@@ -233,7 +233,7 @@ function capabilityClassCeilingErrors(
 		if (tool === ToolNames.Gateway) continue;
 		// A name alone carries no MCP class; the attested one runs through the same table.
 		const attested = isMcpToolName(tool) ? mcpEntries.get(tool) : undefined;
-		const action = isMcpToolName(tool) ? (attested?.actionClass ?? "unknown") : classify({ tool }).actionClass;
+		const action = isMcpToolName(tool) ? (attested?.actionClass ?? "unknown") : toolBaseActionClass(tool);
 		if (action === "dispatch" || tool === ToolNames.AskUser) {
 			errors.push(`${tool} is orchestrator-only and no worker runtime mediates it`);
 			continue;

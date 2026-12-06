@@ -9,7 +9,7 @@ import {
 	type ToolName,
 	ToolNames,
 } from "../../core/tool-names.js";
-import { classify } from "../safety/action-classifier.js";
+import { toolBaseActionClass } from "../safety/action-classifier.js";
 import { capabilityClassExcludes } from "../safety/index.js";
 import { type WorkerPermissionDeclaration, workerPermissionDeclarationErrors } from "../safety/worker-permit.js";
 import type { AgentBudget, AgentRecipe, AgentToolRequirement } from "./recipe.js";
@@ -401,7 +401,7 @@ export function agentSpecPolicyErrors(spec: AgentSpec): string[] {
 	for (const tool of spec.tools) {
 		// An MCP name carries no class until dispatch admission resolves its server's trust; the permit applies it then.
 		if (isMcpToolName(tool)) continue;
-		const reason = capabilityClassExcludes(spec.capabilityClass, tool, classify({ tool }).actionClass);
+		const reason = capabilityClassExcludes(spec.capabilityClass, tool, toolBaseActionClass(tool));
 		if (reason !== null) errors.push(`${spec.capabilityClass} agent '${spec.id}' ${reason}`);
 	}
 	if (spec.capabilityClass !== "orchestration" && spec.tools.includes(ToolNames.Dispatch)) {

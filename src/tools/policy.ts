@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type BuiltinToolName, isBuiltinToolName, type ToolName, ToolNames } from "../core/tool-names.js";
-import { type ActionClass, classify } from "../domains/safety/action-classifier.js";
+import { type ActionClass, toolBaseActionClass } from "../domains/safety/action-classifier.js";
 import type { ToolExecutionMode } from "../engine/types.js";
 import {
 	DATA_OBSERVATION_SELF_CAP_BYTES,
@@ -252,7 +252,7 @@ export function validateBuiltinToolPolicy(
 		registered.set(spec.name, spec);
 
 		const expectation = TOOL_PLANES[spec.name];
-		const classified = classify({ tool: spec.name }).actionClass;
+		const classified = toolBaseActionClass(spec.name);
 		if (classified !== spec.baseActionClass) {
 			errors.push(`tool ${spec.name} baseActionClass=${spec.baseActionClass} but classifier returns ${classified}`);
 		}

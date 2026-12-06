@@ -12,7 +12,7 @@
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import type { AgentCapabilityClass } from "../agents/spec.js";
 import type { RunRole } from "../dispatch/obligation.js";
-import { classify } from "./action-classifier.js";
+import { toolBaseActionClass } from "./action-classifier.js";
 
 type RoleClass = RunRole | "coordinator";
 
@@ -102,10 +102,10 @@ function rowFor(role: RoleClass, capabilityClass: AgentCapabilityClass | string 
 	return ROLE_TABLE[role];
 }
 
-/** The action class the shared classifier gives a tool, or the one an MCP attestation gave it. */
+/** The intrinsic base action class of a tool, or the one an MCP attestation gave it. */
 export function toolActionClass(tool: string, mcpActionClass?: string): string {
 	if (mcpActionClass !== undefined) return mcpActionClass;
-	return classify({ tool }).actionClass;
+	return toolBaseActionClass(tool);
 }
 
 /**
