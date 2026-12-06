@@ -35,6 +35,7 @@ import { coordinateCodewikiWrite, reconcileNavIndexCandidate } from "../../src/d
 import { fetchedGrammarAsset, missingGrammarNote } from "../../src/domains/context/codewiki/fetched-grammars.js";
 import { FETCHED_GRAMMARS } from "../../src/domains/context/codewiki/grammar-assets.js";
 import { buildCodewiki, codewikiPathsNeedUpdate, syncCodewiki } from "../../src/domains/context/codewiki/indexer.js";
+import { packNavIndex, unpackNavIndex } from "../../src/domains/context/codewiki/nav-index.js";
 import { loadProjectPancodeMd } from "../../src/domains/context/pancode-md.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { loadNavIndexForTool } from "../../src/tools/codewiki/shared.js";
@@ -332,6 +333,37 @@ describe("code nav", () => {
 			}
 			strictEqual(existsSync(join(workspace, ".pancode")), false);
 		});
+	});
+
+	it("packNavIndex and symbolsForFile preserve exported true, false, and absent", () => {
+		const index = unpackNavIndex(
+			packNavIndex({
+				version: 5,
+				language: "typescript",
+				files: [
+					{
+						id: "f_1",
+						path: "src/mod.ts",
+						lang: "typescript",
+						loc: 10,
+						role: "module",
+						hash: "abc",
+						imports: [],
+					},
+				],
+				symbols: [
+					{ name: "pub", kind: "func", fileId: "f_1", line: 1, exported: true },
+					{ name: "priv", kind: "func", fileId: "f_1", line: 4, exported: false },
+					{ name: "legacy", kind: "func", fileId: "f_1", line: 7 },
+				],
+				edges: [],
+			}),
+		);
+		deepStrictEqual(index.symbolsForFile("f_1"), [
+			{ name: "pub", kind: "func", fileId: "f_1", line: 1, exported: true },
+			{ name: "priv", kind: "func", fileId: "f_1", line: 4, exported: false },
+			{ name: "legacy", kind: "func", fileId: "f_1", line: 7 },
+		]);
 	});
 });
 

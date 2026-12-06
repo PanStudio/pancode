@@ -128,6 +128,7 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 					fileId: s.fileId,
 					line: s.line,
 					...(s.sig ? { sig: s.sig } : {}),
+					...(s.exported !== undefined ? { exported: s.exported } : {}),
 				})),
 			),
 		),
