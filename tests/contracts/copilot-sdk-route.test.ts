@@ -615,11 +615,7 @@ export class CopilotClient {
 
 interface FakeSession {
 	sessionId: string;
-	config: Record<string, unknown> & {
-		tools: { definitions: Array<Record<string, unknown>>; availableTools: string[] };
-		inference?: { reasoningEffort?: string };
-		permissions: { onRequest: unknown };
-	};
+	config: Record<string, unknown> & { tools: Array<Record<string, unknown>> };
 	prompts: string[];
 	resumed?: boolean;
 	aborted?: boolean;
@@ -629,12 +625,7 @@ interface FakeSession {
 }
 interface FakeState {
 	models: Array<Record<string, unknown>>;
-	clients: Array<
-		Record<string, unknown> & {
-			runtime: { kind: string; env: Record<string, string | undefined> };
-			github: { useLoggedInUser?: boolean };
-		}
-	>;
+	clients: Array<Record<string, unknown> & { env: Record<string, string | undefined> }>;
 	sessions: FakeSession[];
 	deleted: string[];
 	disconnected: string[];
@@ -1116,7 +1107,7 @@ test("Copilot's listed reasoning efforts are the model's thinking levels, and ea
 		}).result();
 		const session = fake().sessions.at(-1);
 		ok(session);
-		strictEqual(session.config.inference?.reasoningEffort, "max");
+		strictEqual((session.config.inference as { reasoningEffort?: string } | undefined)?.reasoningEffort, "max");
 		await engineStreamSimple(synth("with-none"), normalizeContext({ messages: [user("hello"), first, user("again")] }), {
 			sessionId: "effort-session",
 		}).result();
@@ -1154,7 +1145,11 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 			maxTokens: 512,
 			signal: new AbortController().signal,
 		});
-		strictEqual(asked()?.config.inference?.reasoningEffort, "low", "the lowest listed effort, not the default");
+		strictEqual(
+			(asked()?.config.inference as { reasoningEffort?: string } | undefined)?.reasoningEffort,
+			"low",
+			"the lowest listed effort, not the default",
+		);
 		const free: readonly MemorySurfaceId[] = ["memory.observe", "memory.reflect", "memory.history"];
 		const billed = SURFACE_IDS.filter(
 			(id): id is MemorySurfaceId =>
@@ -1183,13 +1178,13 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 		await engineStreamSimple(model, normalizeContext({ messages: [user("hello")] }), {
 			sessionId: "off-session",
 		}).result();
-		strictEqual(asked()?.config.inference?.reasoningEffort, undefined);
+		strictEqual((asked()?.config.inference as { reasoningEffort?: string } | undefined)?.reasoningEffort, undefined);
 		const minimal = copilotSdkRuntime.synthesizeModel(connection as ConnectionDescriptor, "minimal-levels", null);
 		const sent = await engineStreamSimple(minimal, normalizeContext({ messages: [user("hello")] }), {
 			sessionId: "minimal-session",
 			reasoning: "minimal",
 		}).result();
-		strictEqual(asked()?.config.inference?.reasoningEffort, "minimal");
+		strictEqual((asked()?.config.inference as { reasoningEffort?: string } | undefined)?.reasoningEffort, "minimal");
 		strictEqual((sent as { pancodeWireEffort?: string }).pancodeWireEffort, "minimal", "the effort the send ran under");
 	} finally {
 		disposeCopilotConversations("default");
@@ -1458,17 +1453,17 @@ test("a model the runtime does not serve fails naming the account's enabled mode
 test("the runtime authenticates as the copilot login user only, and no token reaches PanCode's files", () => {
 	const options = fake().clients[0];
 	ok(options);
-	strictEqual(options.github.useLoggedInUser, true);
-	strictEqual(options.runtime.kind, "spawned-stdio");
+	strictEqual((options.github as { useLoggedInUser?: boolean }).useLoggedInUser, true);
+	strictEqual((options.runtime as { kind: string }).kind, "spawned-stdio");
 	strictEqual("gitHubToken" in options, false);
 	for (const name of ["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"])
-		strictEqual(options.runtime.env[name], undefined);
+		strictEqual((options.runtime as { env: Record<string, string | undefined> }).env[name], undefined);
 	const session = fake().sessions[0];
 	ok(session);
 	strictEqual(session.config.clientName, "pancode");
-	deepStrictEqual(session.config.tools.availableTools, ["custom:*"]);
-	ok(Array.isArray(session.config.tools.definitions));
-	strictEqual(typeof session.config.permissions.onRequest, "function");
+	deepStrictEqual((session.config.tools as unknown as { availableTools: string[] }).availableTools, ["custom:*"]);
+	ok(Array.isArray((session.config.tools as unknown as { definitions: unknown }).definitions));
+	strictEqual(typeof (session.config.permissions as { onRequest: unknown }).onRequest, "function");
 	deepStrictEqual(session.config.systemMessage, { mode: "replace", content: "" });
 	for (const file of filesUnder(env.dir)) {
 		if (file.includes(join("components", "copilot-sdk"))) continue;
@@ -1501,7 +1496,8 @@ test("a parent Copilot CLI's runtime is never launched, and a protocol mismatch 
 		strictEqual(/update your SDK/.test(error.message), false);
 		const options = fake().clients.at(-1);
 		ok(options);
-		for (const name of Object.keys(inherited)) strictEqual(options.runtime.env[name], undefined, name);
+		for (const name of Object.keys(inherited))
+			strictEqual((options.runtime as { env: Record<string, string | undefined> }).env[name], undefined, name);
 	} finally {
 		for (const name of Object.keys(inherited)) delete process.env[name];
 		fake().startError = undefined;
@@ -3577,7 +3573,10 @@ test("steering triage at thinking off on a Copilot model that cannot turn thinki
 		ok(await eventually(() => fake().sessions.length > sessionsBefore, 15_000), "the triage side call reached Copilot");
 		// Off resolves through the listing like any level: this model has no off, so the round runs at low, never at
 		// the server's default effort.
-		strictEqual(fake().sessions.at(-1)?.config.inference?.reasoningEffort, "low");
+		strictEqual(
+			(fake().sessions.at(-1)?.config.inference as { reasoningEffort?: string } | undefined)?.reasoningEffort,
+			"low",
+		);
 		release();
 		await turn;
 	} finally {
@@ -3614,7 +3613,9 @@ function lockedWorkerSession(start: number, matchesWorker: (session: FakeSession
 	strictEqual(created.length, 1, "the locked round continues the work session");
 	const session = created[0];
 	ok(session);
-	const declared = (session.config.tools?.definitions ?? []).map((tool) => tool.name);
+	const declared = (
+		(session.config.tools as unknown as { definitions?: Array<Record<string, unknown>> }).definitions ?? []
+	).map((tool) => tool.name);
 	deepStrictEqual([...session.tools.keys()], declared, "the tool set the session was created with");
 	return { session, declared };
 }
@@ -3644,7 +3645,7 @@ test("a locked Copilot worker round keeps the session's reasoning effort and too
 		});
 		strictEqual(worker.exitCode, 0);
 		const { session } = lockedWorkerSession(sessionsBefore, (entry) => entry.config.model === "locked-levels");
-		strictEqual(session.config.inference?.reasoningEffort, "high");
+		strictEqual((session.config.inference as { reasoningEffort?: string } | undefined)?.reasoningEffort, "high");
 		strictEqual(session.switches, undefined, "no setModel on the locked round");
 		const [work, locked] = fake().toolResults.slice(-2);
 		match(work?.textResultForLlm ?? "", /# Champions/);
@@ -3697,7 +3698,9 @@ test("a locked Copilot scout round keeps pancode_submit_result declared, so the 
 		);
 		strictEqual(worker.exitCode, 0);
 		const { declared } = lockedWorkerSession(sessionsBefore, (entry) =>
-			(entry.config.tools?.definitions ?? []).some((tool) => tool.name === "pancode_submit_result"),
+			((entry.config.tools as unknown as { definitions?: Array<Record<string, unknown>> }).definitions ?? []).some(
+				(tool) => tool.name === "pancode_submit_result",
+			),
 		);
 		ok(declared.includes("pancode_submit_result"), "the work phase declared the result tool");
 		strictEqual(events.filter((event) => event.type === "pancode_helper_result").length, 1);
