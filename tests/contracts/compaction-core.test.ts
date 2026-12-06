@@ -29,6 +29,7 @@ import {
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import { compactionFailureOf } from "../../src/domains/memory/compaction/checkpoint-validation.js";
 import { compact } from "../../src/domains/memory/compaction/compact.js";
+import { runCompactionFlow } from "../../src/domains/memory/compaction/flow.js";
 import { hostCheckpoint } from "../../src/domains/memory/compaction/ledger-extract.js";
 import type { CompactionCallObservation } from "../../src/domains/memory/compaction/types.js";
 import {
@@ -69,6 +70,7 @@ import type { EngineAgent as Agent, AgentEvent, AgentMessage, EngineModel, Model
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createProductionAutoCompact } from "../../src/entry/orchestrator.js";
 import { type ChatLoopEvent, type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
+import { buildModelReplayAgentMessagesFromTurns } from "../../src/session-control/model-session-replay.js";
 import { replayCurrentSession } from "../../src/session-control/session-restore.js";
 import { createStepStartTracker } from "../../src/session-control/step-start.js";
 import { createContextTool } from "../../src/tools/context/index.js";
@@ -3512,5 +3514,170 @@ describe("in-prefix summary admission", () => {
 		strictEqual(summaryReq.sessionHeader, mainReq.sessionHeader);
 		strictEqual(summaryReq.body.max_output_tokens, 512);
 		strictEqual(summaryReq.body.previous_response_id, undefined);
+	});
+});
+
+describe("runCompactionFlow chat-route fallback on override window overflow", () => {
+	const WINDOWS = { "small-ov": 2_500, "mid-ov": 30_000, "big-chat": 100_000, "eq-chat": 30_000, "lt-chat": 20_000 };
+	const OVERFLOW = "prompt is too long: 35000 tokens > 30000 maximum";
+	const EMPTY_USAGE = {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
+	const SUMMARY = syntheticCompactionSummary("Chat-route fallback summary");
+	let faux: ReturnType<typeof registerEngineFauxProvider>;
+	beforeEach(() => {
+		faux = registerEngineFauxProvider({
+			api: "compaction-fallback-fixture",
+			models: Object.entries(WINDOWS).map(([id, contextWindow]) => ({ id, contextWindow, maxTokens: 1024 })),
+			tokensPerSecond: 0,
+		});
+	});
+	afterEach(() => faux.unregister());
+
+	const setup = (override: keyof typeof WINDOWS, chat: keyof typeof WINDOWS) => {
+		const called: string[] = [];
+		const modelIds = Object.keys(WINDOWS);
+		const caps = (contextWindow: number) => ({
+			...EMPTY_CAPABILITIES,
+			chat: true,
+			tools: true,
+			streaming: true,
+			contextWindow,
+			maxTokens: 1024,
+		});
+		const probeModelCapabilities = Object.fromEntries(Object.entries(WINDOWS).map(([id, w]) => [id, caps(w)]));
+		const runtime: RuntimeDescriptor = {
+			...litellm,
+			id: "litellm",
+			auth: "none",
+			defaultCapabilities: caps(100_000),
+			synthesizeModel: (_c, id) => {
+				const resolved = faux.getModel(id);
+				ok(resolved);
+				return { ...resolved };
+			},
+		};
+		const statuses = ["chat", "override"].map((id) => ({
+			connection: { id, runtime: "litellm", url: "http://127.0.0.1:0", defaultModel: chat, wireModels: modelIds },
+			runtime,
+			available: true,
+			capabilities: caps(100_000),
+			probeModelCapabilities,
+			discoveredModels: modelIds,
+			discoveredModelsSource: "probe" as const,
+			health: { status: "healthy" as const, lastCheckAt: null, lastError: null, latencyMs: null },
+		}));
+		const providers = {
+			list: () => statuses,
+			getConnection: (id: string) => statuses.find((s) => s.connection.id === id)?.connection ?? null,
+			getRuntime: (id: string) => (id === runtime.id ? runtime : null),
+			probeConnection: async (id: string) => statuses.find((s) => s.connection.id === id) ?? statuses[0],
+			getDetectedReasoning: () => null,
+			knowledgeBase: null,
+		} as unknown as ProvidersContract;
+		const entries: SessionEntry[] = chain([
+			message("u-old", "user", { text: "Earlier baseline." }),
+			{
+				kind: "compactionSummary",
+				turnId: "cs-prev",
+				parentTurnId: null,
+				timestamp,
+				firstKeptTurnId: "u0",
+				tokensBefore: 12_000,
+				messagesSummarized: 1,
+				isSplitTurn: false,
+				summary: syntheticCompactionSummary("prior constraint.\n".repeat(320)),
+			},
+			message("u0", "user", { text: "requirement alpha.\n".repeat(40) }),
+			message("a0", "assistant", { content: [{ type: "text", text: "finding beta.\n".repeat(40) }] }),
+			message("u-recent", "user", { text: "Wrap up." }),
+			message("a-recent", "assistant", { content: [{ type: "text", text: "Done." }] }),
+		]);
+		const session = {
+			current: () => ({ id: "s1", cwd: process.cwd(), createdAt: timestamp }),
+			leafId: () => entries.at(-1)?.turnId ?? null,
+			readEntries: () => [...entries],
+			appendEntry: (e: Omit<SessionEntry, "timestamp">) => entries.push({ ...e, timestamp } as SessionEntry),
+			flushAppends: () => {},
+		} as unknown as SessionContract;
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.chat.connection = "chat";
+		settings.chat.model = chat;
+		settings.context.compaction.model = `override/${override}`;
+		const reply =
+			(errorMessage?: string): FauxResponseFactory =>
+			(_ctx, _opts, _state, m) => {
+				called.push(m.id);
+				return {
+					role: "assistant",
+					content: errorMessage ? [] : [{ type: "text", text: SUMMARY }],
+					api: m.api,
+					provider: m.provider,
+					model: m.id,
+					usage: EMPTY_USAGE,
+					stopReason: errorMessage ? "error" : "stop",
+					...(errorMessage ? { errorMessage } : {}),
+					timestamp: Date.now(),
+				};
+			};
+		const run = () =>
+			runCompactionFlow(
+				(_s, history, leaf) => buildModelReplayAgentMessagesFromTurns(history, leaf ? { activeLeafTurnId: leaf } : {}),
+				session,
+				settings,
+				providers,
+				undefined,
+				"force",
+				undefined,
+				{ keepRecentTokens: 200 },
+			);
+		return { called, entries, reply, run };
+	};
+
+	it("falls back to the chat route before send when history exceeds the override window", async () => {
+		const { called, entries, reply, run } = setup("small-ov", "big-chat");
+		faux.setResponses([reply()]);
+		const result = await run();
+		ok(result?.checkpointId);
+		deepStrictEqual(called, ["big-chat"]);
+		strictEqual(result.usage?.connectionId, "chat");
+		strictEqual(result.usage?.modelId, "big-chat");
+		const saved = entries.at(-1);
+		ok(saved?.kind === "compactionSummary" && saved.turnId === result.checkpointId);
+		strictEqual(saved.usage?.connectionId, "chat");
+		strictEqual(saved.usage?.modelId, "big-chat");
+		strictEqual(saved.usage?.apiCalls, 1);
+		ok((saved.usage?.totalTokens ?? 0) > 0);
+	});
+
+	it("falls back to the chat route exactly once on a provider context-overflow error", async () => {
+		const okRun = setup("mid-ov", "big-chat");
+		faux.setResponses([okRun.reply(OVERFLOW), okRun.reply()]);
+		const result = await okRun.run();
+		ok(result?.checkpointId);
+		deepStrictEqual(okRun.called, ["mid-ov", "big-chat"]);
+		strictEqual(result.usage?.connectionId, "chat");
+		strictEqual(result.usage?.modelId, "big-chat");
+
+		const failRun = setup("mid-ov", "big-chat");
+		faux.setResponses([failRun.reply(OVERFLOW), failRun.reply(OVERFLOW), failRun.reply()]);
+		await rejects(failRun.run(), /prompt is too long/);
+		deepStrictEqual(failRun.called, ["mid-ov", "big-chat"]);
+	});
+
+	it("does not fall back when the chat route window is less than or equal to the override window", async () => {
+		for (const chat of ["lt-chat", "eq-chat"] as const) {
+			const { called, entries, reply, run } = setup("mid-ov", chat);
+			const before = entries.length;
+			faux.setResponses([reply(OVERFLOW), reply()]);
+			await rejects(run(), /prompt is too long/);
+			deepStrictEqual(called, ["mid-ov"]);
+			strictEqual(entries.length, before);
+		}
 	});
 });
