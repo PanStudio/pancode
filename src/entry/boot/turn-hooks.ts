@@ -315,12 +315,15 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		}),
 	);
 	// The board's Chart and Data views read what this records; it emits no effects and never holds a turn.
-	middlewareRegistrar.registerHook(
-		createBoardFactsRegistration({
-			cwd: () => process.cwd(),
-			onStored: (sessionId) => bus.publish("board.facts_stored", { sessionId }),
-		}),
-	);
+	// Headless runs have no board surface, so skip registration there too.
+	if (!options.headless) {
+		middlewareRegistrar.registerHook(
+			createBoardFactsRegistration({
+				cwd: () => process.cwd(),
+				onStored: (sessionId) => bus.publish("board.facts_stored", { sessionId }),
+			}),
+		);
+	}
 	// Analysis scripts the session runs write the project's fact files where PANCODE_BOARD_FACTS points; workers get none.
 	setToolEnvBoardFacts(() => factsDirectory(process.cwd()));
 	// `run --verify` checks the last finish decision credited to the agent's own run after its last edit.
