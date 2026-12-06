@@ -72,6 +72,18 @@ function dispatchErrorMessage(err: unknown): string {
 	return message.startsWith("dispatch: ") ? message : `dispatch: ${message}`;
 }
 
+async function ensureGateEvidenceRecovered(deps: RegisteredDispatchToolDeps): Promise<ToolResult | null> {
+	try {
+		await recoverPendingGateEvidence(deps);
+		return null;
+	} catch (error) {
+		return {
+			kind: "error",
+			message: `dispatch: pending gate evidence recovery failed closed: ${competeErrorMessage(error)}`,
+		};
+	}
+}
+
 /** `dispatch land` / `dispatch discard`: host-side kept-worktree action behind an operator card. */
 async function runWorktreeCardSnapshot(
 	deps: RegisteredDispatchToolDeps,
@@ -361,6 +373,8 @@ async function runCompeteMode(input: {
 	if (review !== undefined) return { kind: "error", message: COMPETE_NO_REVIEW_MESSAGE };
 	if (snapshot.compete === undefined)
 		return { kind: "error", message: "dispatch: trusted compete settings are unavailable" };
+	const recoveryError = await ensureGateEvidenceRecovered(deps);
+	if (recoveryError !== null) return recoveryError;
 	let compete = structuredClone(snapshot.compete);
 	if (resolvedPlan !== null) {
 		const judge = resolvedPlan.tasks.find((task) => task.role === "judge");
@@ -444,16 +458,11 @@ export async function runDispatchTool(
 	if (snapshot?.kind === "playbook") return runPlaybookSnapshot(deps, admissionState, args, snapshot, options);
 	// Gate evidence and compete recovery below must not race the boot's own recovery of the same groups.
 	await deps.dispatch.awaitStartupRecovery?.();
-	try {
-		await recoverPendingGateEvidence(deps);
-	} catch (error) {
-		return {
-			kind: "error",
-			message: `dispatch: pending gate evidence recovery failed closed: ${competeErrorMessage(error)}`,
-		};
-	}
-	if (snapshot?.kind === "apply-winner")
+	if (snapshot?.kind === "apply-winner") {
+		const recoveryError = await ensureGateEvidenceRecovered(deps);
+		if (recoveryError !== null) return recoveryError;
 		return runApplyWinnerSnapshot(deps, admissionState, args, snapshot, options, gateTelemetry);
+	}
 	if (snapshot?.kind === "collective-add") return runCollectiveAddSnapshot(deps, snapshot, options);
 	if (snapshot?.kind !== "dispatch") {
 		return { kind: "error", message: "dispatch: trusted execution admission snapshot is unavailable" };
@@ -800,6 +809,8 @@ export async function runDispatchTool(
 			if (mode !== "parallel") {
 				return { kind: "error", message: `dispatch: review does not combine with mode=${mode}` };
 			}
+			const recoveryError = await ensureGateEvidenceRecovered(deps);
+			if (recoveryError !== null) return recoveryError;
 			try {
 				const outcome = await runReviewGated(
 					deps,

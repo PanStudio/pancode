@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { resolve } from "node:path";
 import { isRecord } from "../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../core/worker-output.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import type { DispatchContract } from "../domains/dispatch/contract.js";
 import {
 	type AgentRoleFactsResolver,
 	agentRoleFactsResolver,
@@ -119,8 +121,30 @@ type GateRunFacts = Pick<
 	gateWorktreeBranch?: string;
 };
 
+type GateRecoveryDeps = {
+	dispatch: Pick<DispatchContract, "getRun" | "owner" | "protectedArtifactState">;
+};
+
+const MAX_RECONCILED_GATE_SCOPES = 256;
+/** Scopes whose prior-process durable winner artifacts were already reconciled in this process. */
+const durableCompeteReconciled = new Set<string>();
+
+function gateRecoveryScopeKey(deps: GateRecoveryDeps): string {
+	const owner = dispatchOwnerOf(deps.dispatch);
+	return `${resolve(pancodeStateDir())}\0${owner.sessionId ?? ""}\0${owner.cwd}`;
+}
+
+function markDurableCompeteReconciled(key: string): void {
+	durableCompeteReconciled.delete(key);
+	durableCompeteReconciled.add(key);
+	for (const stale of durableCompeteReconciled) {
+		if (durableCompeteReconciled.size <= MAX_RECONCILED_GATE_SCOPES) break;
+		durableCompeteReconciled.delete(stale);
+	}
+}
+
 /** A finished run read back from its sealed run scope for gate recovery; null when it has not settled under a verified seal. */
-function readVerifiedGateRun(deps: DispatchToolDeps, runId: string): GateRunFacts | null {
+function readVerifiedGateRun(deps: GateRecoveryDeps, runId: string): GateRunFacts | null {
 	const runRecord = deps.dispatch.getRun(runId);
 	if (runRecord === null) return null;
 	const run = readVerifiedRun(pancodeStateDir(), runId);
@@ -142,7 +166,7 @@ function readVerifiedGateRun(deps: DispatchToolDeps, runId: string): GateRunFact
 }
 
 function recoveredCorrelation(
-	deps: DispatchToolDeps,
+	deps: GateRecoveryDeps,
 	subjects: ReadonlyArray<RunGateSubjectRef>,
 	decider: GateRunFacts,
 ): GateDecisionCorrelation {
@@ -175,7 +199,7 @@ async function settlePendingCompeteResource(
  * mirror has no row for it, which covers a sibling's run started after this
  * process opened the ledger.
  */
-function gateRunOwnership(deps: DispatchToolDeps): (runId: string) => boolean | null {
+function gateRunOwnership(deps: GateRecoveryDeps): (runId: string) => boolean | null {
 	const ownership = dispatchOwnership(dispatchOwnerOf(deps.dispatch));
 	return (runId) => {
 		const run = deps.dispatch.getRun(runId);
@@ -190,11 +214,11 @@ function gateRunOwnership(deps: DispatchToolDeps): (runId: string) => boolean | 
  * collision-checked before compete worktrees move to their recovered state.
  *
  * Only this session's records and decisions are recovered. The journal and
- * the decision artifacts are machine-wide, and this runs before every
- * dispatch, so recovering a sibling's records failed this session's dispatch
- * on the sibling's live compete coordinator or its not-yet-sealed receipts.
+ * the decision artifacts are machine-wide, so recovering a sibling's records
+ * would fail this session on the sibling's live compete coordinator or its
+ * not-yet-sealed receipts.
  */
-export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promise<void> {
+export async function recoverPendingGateEvidence(deps: GateRecoveryDeps): Promise<void> {
 	const ownsRun = gateRunOwnership(deps);
 	const recovery = preparePendingGateDecisionRecovery(undefined, { ownsRun });
 	const resolved: PendingGateDecisionHandle[] = [];
@@ -323,7 +347,10 @@ export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promis
 
 	// A process may have died after the final winner artifact was written but
 	// before the worktree manifest moved to winner-preserved. Restore that safe
-	// decision point even though no pending WAL remains.
+	// decision point once per session scope even when no pending WAL remains,
+	// without re-scanning every historical decision on later gate calls.
+	const scopeKey = gateRecoveryScopeKey(deps);
+	if (durableCompeteReconciled.has(scopeKey)) return;
 	const durable = readGateDecisionArtifacts();
 	const confirmedGroups = new Set(
 		durable
@@ -348,6 +375,7 @@ export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promis
 		}
 		await settleRecoveredCompeteDecision(process.cwd(), artifact.group, artifact.winner.index, artifact.winner.member);
 	}
+	markDurableCompeteReconciled(scopeKey);
 }
 
 /** A pipeline step failed when its worker exited nonzero or its outcome is not success. */
