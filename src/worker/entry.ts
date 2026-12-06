@@ -319,7 +319,16 @@ async function main(): Promise<number> {
 		}
 	}
 
-	const runtime = await resolveWorkerRuntime(spec.runtimeId);
+	let runtime: Awaited<ReturnType<typeof resolveWorkerRuntime>>;
+	try {
+		runtime = await resolveWorkerRuntime(spec.runtimeId, spec.providerPackages);
+	} catch (err) {
+		process.stderr.write(
+			`[worker] failed to resolve runtime '${spec.runtimeId}': ${err instanceof Error ? err.message : String(err)}\n`,
+		);
+		stopHeartbeat();
+		return 2;
+	}
 	if (!runtime) {
 		process.stderr.write(`[worker] runtime '${spec.runtimeId}' not registered\n`);
 		stopHeartbeat();

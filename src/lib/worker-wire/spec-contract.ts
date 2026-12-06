@@ -272,6 +272,8 @@ interface WorkerSpecFields {
 	gitCommitAttribution?: boolean;
 	/** `integrations.git.commitAuthor`; a worker is autonomous, so `auto` makes PanCode the author of its commits. */
 	gitCommitAuthor?: "auto" | "human";
+	/** `integrations.providerPackages` from the parent's admitted settings snapshot, so the worker does not re-read settings.yaml. */
+	providerPackages?: ReadonlyArray<string>;
 	/**
 	 * The dispatching session's dev-root owner token, so this worker counts as the
 	 * owner of the dev extension folders that session registered. Secret: read once
@@ -1529,6 +1531,9 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 	}
 	if (spec.gitCommitAttribution !== undefined && typeof spec.gitCommitAttribution !== "boolean") {
 		throw new Error("WorkerSpec.gitCommitAttribution must be a boolean");
+	}
+	if (spec.providerPackages !== undefined) {
+		readStringArray(spec.providerPackages, "WorkerSpec.providerPackages");
 	}
 	if (spec.devRootOwner !== undefined && !/^[0-9a-f-]{36}$/.test(String(spec.devRootOwner))) {
 		throw new Error("WorkerSpec.devRootOwner must be a UUID");

@@ -24,7 +24,7 @@ import type { RuntimeRegistry } from "./registry.js";
 
 export async function loadPluginRuntimes(
 	registry: RuntimeRegistry,
-	settings?: Pick<PancodeSettings, "integrations">,
+	settings?: { integrations: Pick<PancodeSettings["integrations"], "providerPackages"> },
 ): Promise<ReadonlyArray<string>> {
 	const loaded: string[] = [];
 
