@@ -976,7 +976,9 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			...(current ? [{ key: "i", verb: "insert step" }] : []),
 			...(current?.status === "pending" ? [{ key: "J/K", verb: "reorder" }] : []),
 			...(current && taskIsLive(current) ? [{ key: "x", verb: "drop" }] : []),
-			...(selected?.kind === "user" && selected.task.status === "open" ? [{ key: "h", verb: "hand" }] : []),
+			...(selected?.kind === "user" && (selected.task.status === "open" || selected.task.status === "handed")
+				? [{ key: "h", verb: "hand" }]
+				: []),
 			...(selected?.kind === "user" && selected.task.status !== "done" && selected.task.status !== "dropped"
 				? [
 						{ key: "d", verb: "done" },

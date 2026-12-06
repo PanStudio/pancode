@@ -45,7 +45,13 @@ import type { SlashCommand, SlashCommandContext, SlashCommandKind } from "../ses
 import { BUILTIN_SLASH_COMMANDS, parseSlashCommand } from "../session-control/slash-commands.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import { commandReference } from "../session-control/slash-reference.js";
-import type { CommandArgsSpec, CommandFlagSpec, CommandPositionalSpec } from "../session-control/slash-spec.js";
+import {
+	type CommandArgsSpec,
+	type CommandFlagSpec,
+	type CommandPositionalSpec,
+	matchFromSpecArgv,
+	parseCommandArgsLine,
+} from "../session-control/slash-spec.js";
 import { bounded, commandResultLines } from "./command-result.js";
 import { AcpRequestError } from "./errors.js";
 import {
@@ -225,8 +231,8 @@ function projectPositional(positional: CommandPositionalSpec): AcpCommandPositio
 }
 
 /**
- * The grammar, minus the two parser-internal switches. `parseFlagsBeforeRest`
- * and `parseFlagsInRest` describe how this process tokenizes a line, and a
+ * The grammar, minus the parser-internal switches. `parseFlagsBeforeRest`,
+ * `parseFlagsInRest`, `completeFlagsInRest` and `strictFlags` describe how this process parses a line, and a
  * client that never builds the line has no use for them; `invokeAcpCommand`
  * takes argv and does the joining itself.
  *
@@ -440,7 +446,8 @@ function invalid(reason: string, message: string): AcpRequestError {
 }
 
 /**
- * Rebuild the command line the registry parses.
+ * Rebuild the command line the registry parses, for a command with its own
+ * matcher; a spec-typed command parses the argv directly (`parseTypedRequest`).
  *
  * Nothing is quoted. A rest positional is taken verbatim to end of line
  * (`slash-spec.ts:305`), so a quoted task would arrive with its quotes inside
@@ -492,6 +499,48 @@ function parseLoopRequest(argv: ReadonlyArray<string>): SlashCommand {
 		: { kind: "usage-error", command: "loop", reason: loop.reason };
 }
 
+/**
+ * `/tasks` parses the argv elements as its tokens: `--note "retry
+ * twice"` stays one value whether it comes first, in the middle or last, and a
+ * rest slot still receives its words joined by single spaces.
+ */
+function parseTypedRequest(entry: (typeof BUILTIN_SLASH_COMMANDS)[number], argv: ReadonlyArray<string>): SlashCommand {
+	checkArgv(argv, true);
+	return matchFromSpecArgv(entry, argv) ?? { kind: "usage-error", command: entry.name, reason: "command is not typed" };
+}
+
+/**
+ * A `session/prompt` line for `/tasks` parses with the terminal's own grammar,
+ * so `--note "--dry-run"` stays a quoted value and `-- don't retry` stays
+ * verbatim. Every parsed value meets the argv bounds before the command is
+ * built, a failed parse included. `argv[0]`, the whitespace word the guards
+ * already screened, must be the subcommand the line parsed to.
+ */
+function parseTypedLine(
+	entry: (typeof BUILTIN_SLASH_COMMANDS)[number],
+	argv: ReadonlyArray<string>,
+	rawArgs: string,
+): SlashCommand {
+	if (Buffer.byteLength(rawArgs, "utf8") > ACP_MAX_COMMAND_ARGV * ACP_MAX_COMMAND_ARGV_BYTES) {
+		throw invalid("argv_too_long", "the command line is too long");
+	}
+	if (!entry.fromArgs) return { kind: "usage-error", command: entry.name, reason: "command is not typed" };
+	const parsed = parseCommandArgsLine(entry.args ?? {}, rawArgs);
+	checkArgv(
+		[
+			...(parsed.subcommand !== undefined ? [parsed.subcommand] : []),
+			...parsed.positionals,
+			...[...parsed.flagValues.values()].flat(),
+		],
+		true,
+	);
+	if (parsed.subcommand !== argv[0]) {
+		throw invalid("subcommand_not_exposed", "this command is exposed only through its subcommands");
+	}
+	const command = entry.fromArgs(parsed, rawArgs.length === 0 ? `/${entry.name}` : `/${entry.name} ${rawArgs}`);
+	return command.kind === "usage-error" && rawArgs.length === 0 ? { ...command, bare: true } : command;
+}
+
 /** The parse must land on a kind the allowlisted entry itself declares, or on that entry's usage error. */
 
 function parsedBelongsTo(parsed: SlashCommand, name: string, kinds: ReadonlyArray<SlashCommandKind>): boolean {
@@ -506,7 +555,7 @@ function parsedBelongsTo(parsed: SlashCommand, name: string, kinds: ReadonlyArra
  * keep reporting progress through their existing event stream.
  */
 export function invokeAcpCommand(
-	request: { command: unknown; argv: unknown; askConsent?: AcpConsentAsk },
+	request: { command: unknown; argv: unknown; rawArgs?: string; askConsent?: AcpConsentAsk },
 	host: AcpCommandHost,
 ): Promise<AcpCommandResult> {
 	if (typeof request.command !== "string") throw invalid("invalid_params", "command must be a string");
@@ -533,7 +582,19 @@ export function invokeAcpCommand(
 		throw invalid("not_wired", "skill expansion is not wired in this session");
 	}
 
-	const parsed = rule.name === "loop" ? parseLoopRequest(argv) : parseSlashCommand(joinArgv(rule.name, argv));
+	// Only `/tasks` parses its argv elements as tokens; every other command keeps
+	// the joined-line contract (docs/architecture/acp.md), `/run` included. A
+	// `session/prompt` line for `/tasks` carries its typed text in `rawArgs`,
+	// which parses as the terminal parses it.
+	const typed = rule.name === "tasks" && entry.match === undefined && entry.fromArgs !== undefined;
+	const parsed =
+		rule.name === "loop"
+			? parseLoopRequest(argv)
+			: typed
+				? typeof request.rawArgs === "string"
+					? parseTypedLine(entry, argv, request.rawArgs)
+					: parseTypedRequest(entry, argv)
+				: parseSlashCommand(joinArgv(rule.name, argv));
 	if (!parsedBelongsTo(parsed, rule.name, entry.kinds)) {
 		throw invalid("command_not_exposed", "command is not exposed over ACP");
 	}
@@ -877,6 +938,8 @@ export interface AcpCommandControl {
 	invoke(request: {
 		command: unknown;
 		argv: unknown;
+		/** A `session/prompt` line's typed argument text; `_pancode/commands/invoke` never sets it. */
+		rawArgs?: string;
 		/** Asks the client before a diagnostic bundle is attached; absent means nothing is attached. */
 		askConsent?: AcpConsentAsk;
 	}): AcpCommandResult | Promise<AcpCommandResult>;

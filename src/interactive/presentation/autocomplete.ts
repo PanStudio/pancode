@@ -165,8 +165,8 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				(deps.userTasks?.snapshot() ?? [])
 					.filter((task) =>
 						subcommand === "hand"
-							? task.status === "open"
-							: task.status === "open" || task.status === "handed" || task.status === "picked",
+							? task.status === "open" || task.status === "handed"
+							: subcommand === "reorder" || task.status === "open" || task.status === "handed" || task.status === "picked",
 					)
 					.map((task) => ({
 						id: task.id,

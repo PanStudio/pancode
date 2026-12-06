@@ -10,7 +10,7 @@ import {
 	taskBoardCounts,
 	unverifiedTaskChecks,
 } from "../domains/session/task-board.js";
-import type { UserTask, UserTasksStore } from "../domains/user-tasks/store.js";
+import { type UserTask, type UserTasksStore, UserTasksStoreError } from "../domains/user-tasks/store.js";
 import { StringEnum } from "../engine/ai.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
@@ -46,9 +46,17 @@ interface TasksToolDeps {
 	getSessionId?: () => string | null;
 }
 
-function waitingTrailer(tasks: ReadonlyArray<UserTask>): string[] {
+/**
+ * Operator tasks this session may pick; a task handed to another session is that session's to deliver.
+ * Matches `waitingOperatorTasks`: without a session, a task addressed to any session is not advertised.
+ */
+function waitingTrailer(tasks: ReadonlyArray<UserTask>, sessionId?: string | null): string[] {
 	return tasks
-		.filter((task) => task.status === "open" || task.status === "handed")
+		.filter(
+			(task) =>
+				task.status === "open" ||
+				(task.status === "handed" && (task.handedSessionId === undefined || task.handedSessionId === (sessionId ?? null))),
+		)
 		.map(
 			(task) =>
 				`operator tasks waiting: ${task.id} ${JSON.stringify(task.title)} — durable status=${task.status}; ` +
@@ -60,6 +68,7 @@ function renderTaskBoardText(
 	board: TaskBoardSnapshot,
 	userTasks: ReadonlyArray<UserTask> = [],
 	after?: TasksAction,
+	sessionId?: string | null,
 ): string {
 	const counts = taskBoardCounts(board);
 	const lines: string[] = [`board "${board.title}" ${counts.completed}/${counts.total} done`];
@@ -115,7 +124,7 @@ function renderTaskBoardText(
 				`Block only tasks that propose unrequested file changes or await a real operator decision, naming that decision; continue other authorized tasks.`,
 		);
 	}
-	lines.push(...waitingTrailer(userTasks));
+	lines.push(...waitingTrailer(userTasks, sessionId));
 	return lines.join("\n");
 }
 
@@ -157,6 +166,150 @@ const TASKS_KEY_HINTS: Readonly<Record<string, string>> = {
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+type BoardApplyResult = ReturnType<TaskBoardStore["apply"]>;
+
+type LinkedCompletion = { result: BoardApplyResult; operatorDone: boolean; task?: UserTask } | { error: ToolResult };
+
+function droppedRowError(userTaskId: string, rowId: string): { error: ToolResult } {
+	return {
+		error: {
+			kind: "error",
+			message: `tasks: the operator dropped ${userTaskId}; ${rowId} is unchanged. Drop it with action="drop" id="${rowId}" instead of completing it`,
+		},
+	};
+}
+
+/**
+ * Complete board row `row`, linked to an operator task. The inbox check, the
+ * board mutation and the inbox write run under one inbox lock, so a drop or a
+ * re-hand to another session that lands after this call's reconcile still
+ * leaves the row open and the inbox untouched.
+ */
+function completeLinkedRow(
+	store: UserTasksStore,
+	row: { id: string; userTaskId: string },
+	sessionId: string | null | undefined,
+	reconciled: ReadonlyArray<UserTask>,
+	apply: () => BoardApplyResult,
+): LinkedCompletion {
+	if (!sessionId) {
+		// Without a session only a task the operator already finished may close; done is terminal, so nothing can race it.
+		const durable = reconciled.find((task) => task.id === row.userTaskId);
+		if (durable?.status === "dropped") return droppedRowError(durable.id, row.id);
+		if (durable?.status !== "done") {
+			return { error: { kind: "error", message: "tasks: durable completion requires an active session" } };
+		}
+		return { result: apply(), operatorDone: true };
+	}
+	const applied: { result?: BoardApplyResult } = {};
+	try {
+		const completion = store.recordDone(row.userTaskId, sessionId, row.id, () => {
+			applied.result = apply();
+			return applied.result.ok;
+		});
+		if (applied.result === undefined) {
+			return {
+				error: { kind: "error", message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} was not checked` },
+			};
+		}
+		return { result: applied.result, operatorDone: completion.alreadyDone, task: completion.task };
+	} catch (error) {
+		const durable = error instanceof UserTasksStoreError ? error.task : undefined;
+		if (durable?.status === "dropped") return droppedRowError(durable.id, row.id);
+		// A row left over after the operator re-handed its task stays open: completing it
+		// would close work the other session now owns.
+		if (durable && durable.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
+			return {
+				error: {
+					kind: "error",
+					message: `tasks: the operator reassigned ${durable.id} to session ${durable.handedSessionId}; ${row.id} is unchanged and ${durable.id} stays with that session. Drop it with action="drop" id="${row.id}" instead of completing it`,
+				},
+			};
+		}
+		if (applied.result?.ok) {
+			return {
+				error: {
+					kind: "error",
+					message: `tasks: ${row.id} completed durably, but operator task ${row.userTaskId} could not be updated: ${errorMessage(error)}`,
+					details: boardDetails("done", applied.result.board),
+				},
+			};
+		}
+		return {
+			error: {
+				kind: "error",
+				message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} could not be checked: ${errorMessage(error)}`,
+			},
+		};
+	}
+}
+
+/**
+ * Pick operator task `id` for `sessionId`. The inbox check, the board pickup
+ * and the inbox write run under one inbox lock, so a re-hand to another session
+ * that lands after this call's reconcile refuses the pickup before the board
+ * moves and never leaves an orphan runnable row in this session.
+ */
+function pickOperatorTask(
+	store: UserTasksStore,
+	board: TaskBoardStore,
+	id: string,
+	sessionId: string,
+): { result: Extract<BoardApplyResult, { ok: true }> } | { error: ToolResult } {
+	const picked: { result?: BoardApplyResult; rowId?: string } = {};
+	try {
+		store.recordPicked(id, sessionId, (task) => {
+			picked.result = board.apply({
+				op: "pick",
+				title: task.title,
+				userTaskId: task.id,
+				...(task.acceptance ? { verification: task.acceptance.verification } : {}),
+			});
+			if (!picked.result.ok) return null;
+			const row = picked.result.board.tasks.find(
+				(candidate) => candidate.userTaskId === task.id && candidate.status === "pending",
+			);
+			if (row === undefined) return null;
+			picked.rowId = row.id;
+			return row.id;
+		});
+	} catch (error) {
+		const durable = error instanceof UserTasksStoreError ? error.task : undefined;
+		if (durable && durable.status !== "open" && durable.status !== "handed") {
+			return { error: { kind: "error", message: `tasks: operator task ${id} is ${durable.status}; it cannot be picked` } };
+		}
+		if (durable?.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
+			return {
+				error: {
+					kind: "error",
+					message: `tasks: operator task ${id} is handed to session ${durable.handedSessionId}; only that session picks it`,
+				},
+			};
+		}
+		if (error instanceof UserTasksStoreError && error.code === "not_found") {
+			return { error: { kind: "error", message: `tasks: operator task ${id} was not found` } };
+		}
+		if (picked.result?.ok && picked.rowId !== undefined) {
+			return {
+				error: {
+					kind: "error",
+					message: `tasks: ${picked.rowId} durably picked up ${id}, but the operator inbox update failed: ${errorMessage(error)}`,
+					details: boardDetails("pick", picked.result.board),
+				},
+			};
+		}
+		return { error: { kind: "error", message: `tasks: could not pick operator task ${id}: ${errorMessage(error)}` } };
+	}
+	if (picked.result === undefined) {
+		return { error: { kind: "error", message: `tasks: operator task ${id} was not checked; nothing was picked` } };
+	}
+	if (!picked.result.ok) return { error: { kind: "error", message: `tasks: ${picked.result.message}` } };
+	if (picked.rowId === undefined) {
+		return { error: { kind: "error", message: `tasks: durable pickup for ${id} did not produce a board row` } };
+	}
+	return { result: picked.result };
 }
 
 function unknownKeyError(args: Record<string, unknown>): string | null {
@@ -359,13 +512,14 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 			} catch (error) {
 				return { kind: "error", message: `tasks: could not reconcile the operator task inbox: ${errorMessage(error)}` };
 			}
+			const currentSessionId = deps.getSessionId?.() ?? null;
 			if (typedAction === "list") {
 				const board = deps.board.snapshot();
 				const output = board
-					? renderTaskBoardText(board, userTasks)
+					? renderTaskBoardText(board, userTasks, undefined, currentSessionId)
 					: [
 							'no task board yet; for an operator handoff, pick the intended uN before work; otherwise declare one with action="plan"',
-							...waitingTrailer(userTasks),
+							...waitingTrailer(userTasks, currentSessionId),
 						].join("\n");
 				return { kind: "ok", output, details: boardDetails("list", board) };
 			}
@@ -377,33 +531,21 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 				if (!id || !/^u[1-9]\d*$/.test(id)) {
 					return { kind: "error", message: 'tasks: pick requires an operator task id (e.g. id="u3")' };
 				}
-				const userTask = userTasks.find((task) => task.id === id);
-				if (!userTask) return { kind: "error", message: `tasks: operator task ${id} was not found` };
-				if (userTask.status !== "open" && userTask.status !== "handed") {
-					return { kind: "error", message: `tasks: operator task ${id} is ${userTask.status}; it cannot be picked` };
-				}
-				const result = deps.board.apply({
-					op: "pick",
-					title: userTask.title,
-					userTaskId: userTask.id,
-					...(userTask.acceptance ? { verification: userTask.acceptance.verification } : {}),
-				});
-				if (!result.ok) return { kind: "error", message: `tasks: ${result.message}` };
-				const picked = result.board.tasks.find((task) => task.userTaskId === userTask.id && task.status === "pending");
-				if (!picked) return { kind: "error", message: `tasks: durable pickup for ${id} did not produce a board row` };
+				const pickup = pickOperatorTask(deps.userTasks, deps.board, id, sessionId);
+				if ("error" in pickup) return pickup.error;
+				const result = pickup.result;
 				try {
-					deps.userTasks.recordPicked(userTask.id, sessionId, picked.id);
 					userTasks = deps.userTasks.snapshot();
 				} catch (error) {
 					return {
 						kind: "error",
-						message: `tasks: ${picked.id} durably picked up ${id}, but the operator inbox update failed: ${errorMessage(error)}`,
+						message: `tasks: ${id} was durably picked up, but the operator inbox could not be read back: ${errorMessage(error)}`,
 						details: boardDetails("pick", result.board),
 					};
 				}
 				return {
 					kind: "ok",
-					output: renderTaskBoardText(result.board, userTasks),
+					output: renderTaskBoardText(result.board, userTasks, undefined, sessionId),
 					details: boardDetails("pick", result.board),
 				};
 			}
@@ -414,26 +556,35 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 				typedAction === "done" && mutation.op === "done"
 					? before?.tasks.find((task) => task.id === mutation.id && task.userTaskId)
 					: undefined;
-			const completionSessionId = completedUserTask?.userTaskId && deps.userTasks ? deps.getSessionId?.() : undefined;
-			if (completedUserTask?.userTaskId && deps.userTasks && !completionSessionId) {
-				return { kind: "error", message: "tasks: durable completion requires an active session" };
+			let result: BoardApplyResult;
+			let operatorDone = false;
+			const linkedUserTaskId = completedUserTask?.userTaskId;
+			if (completedUserTask && linkedUserTaskId && deps.userTasks) {
+				const row = { id: completedUserTask.id, userTaskId: linkedUserTaskId };
+				const completion = completeLinkedRow(deps.userTasks, row, deps.getSessionId?.(), userTasks, () =>
+					deps.board.apply(mutation),
+				);
+				if ("error" in completion) return completion.error;
+				result = completion.result;
+				operatorDone = completion.operatorDone;
+				if (!result.ok) return { kind: "error", message: `tasks: ${result.message}` };
+				const recorded = completion.task;
+				if (recorded) userTasks = userTasks.map((task) => (task.id === recorded.id ? recorded : task));
+			} else {
+				result = deps.board.apply(mutation);
+				if (!result.ok) return { kind: "error", message: `tasks: ${result.message}` };
 			}
-			const result = deps.board.apply(mutation);
-			if (!result.ok) return { kind: "error", message: `tasks: ${result.message}` };
-			if (completedUserTask?.userTaskId && deps.userTasks && completionSessionId) {
-				try {
-					deps.userTasks.recordDone(completedUserTask.userTaskId, completionSessionId, completedUserTask.id);
-					userTasks = deps.userTasks.snapshot();
-				} catch (error) {
-					return {
-						kind: "error",
-						message: `tasks: ${completedUserTask.id} completed durably, but operator task ${completedUserTask.userTaskId} could not be updated: ${errorMessage(error)}`,
-						details: boardDetails("done", result.board),
-					};
-				}
-			}
-			const noteLines = result.notes.map((note) => `note: ${note}`);
-			const output = [...noteLines, renderTaskBoardText(result.board, userTasks, typedAction)].join("\n");
+			const noteLines = [
+				...(operatorDone && completedUserTask
+					? [
+							`note: the operator already marked ${completedUserTask.userTaskId} done; ${completedUserTask.id} is closed and the operator task is unchanged`,
+						]
+					: []),
+				...result.notes.map((note) => `note: ${note}`),
+			];
+			const output = [...noteLines, renderTaskBoardText(result.board, userTasks, typedAction, currentSessionId)].join(
+				"\n",
+			);
 			return { kind: "ok", output, details: boardDetails(typedAction, result.board) };
 		},
 	};

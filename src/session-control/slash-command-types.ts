@@ -32,7 +32,7 @@ import type { ReportTextDuplicate, ReportTextHost } from "../domains/report/text
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { ShareImportPlan } from "../domains/share/index.js";
 import type { UserTaskAcceptance } from "../domains/user-tasks/acceptance.js";
-import type { UserTask } from "../domains/user-tasks/store.js";
+import type { UserTask, UserTaskEdit, UserTaskPlacement } from "../domains/user-tasks/store.js";
 import type { ExtensionReloadOutcome } from "../entry/extension-reload.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { JobOperations } from "../tools/job-types.js";
@@ -162,8 +162,19 @@ type SlashCommandVariant =
 	| { kind: "context-view" }
 	| { kind: "tasks" }
 	| { kind: "decisions" }
-	| { kind: "tasks-add"; text: string; expectedOutputs?: string[]; verification?: string[] }
-	| { kind: "tasks-hand"; id: string }
+	| { kind: "tasks-add"; text: string; note?: string; expectedOutputs?: string[]; verification?: string[] }
+	| { kind: "tasks-hand"; id: string; sessionId?: string }
+	| {
+			kind: "tasks-edit";
+			id: string;
+			title?: string;
+			note?: string;
+			clearNote?: true;
+			expectedOutputs?: string[];
+			verification?: string[];
+			clearAcceptance?: true;
+	  }
+	| { kind: "tasks-reorder"; id: string; placement: UserTaskPlacement }
 	| { kind: "tasks-done"; id: string }
 	| { kind: "tasks-remove"; id: string }
 	| { kind: "memory" }
@@ -578,10 +589,14 @@ interface SessionCommandContext {
 	openDecisions?: () => void;
 	/** Project-scoped operator task inbox backing `/tasks` mutations. */
 	userTasks?: {
-		add(title: string, acceptance?: UserTaskAcceptance): UserTask;
-		hand(id: string): UserTask;
+		add(title: string, options?: { note?: string; acceptance?: UserTaskAcceptance }): UserTask;
+		/** An absent session id hands the task to the current session. */
+		hand(id: string, sessionId?: string): UserTask;
+		edit(id: string, patch: UserTaskEdit): UserTask;
+		reorder(id: string, placement: UserTaskPlacement): ReadonlyArray<UserTask>;
 		done(id: string): UserTask;
 		drop(id: string): UserTask;
+		currentSessionId(): string | null;
 	};
 	/** `/remember`: capture, move or undo what the operator told PanCode to remember. Absent with no chat loop. */
 	operatorMemory?: OperatorMemoryCommands;

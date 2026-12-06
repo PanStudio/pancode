@@ -9,6 +9,7 @@ import { lazyReportTextHost } from "../../domains/report/wiring.js";
 import { writePromptExport, writeTranscriptExport } from "../../domains/session/transcript-export.js";
 import { archiveCommandHost, shareArchiver } from "../../domains/share/index.js";
 import type { UserTaskAcceptance } from "../../domains/user-tasks/acceptance.js";
+import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
 import type { ReloadTarget } from "../../session-control/reload-report.js";
 import type { ExportRequest } from "../../session-control/slash-command-types.js";
 import type { createSessionExtensionHosting } from "../session-extension-hosting.js";
@@ -101,13 +102,17 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 		clearSkillSurface: () => chat.clearSkillSurface(),
 		eggsCommand: (action, id) => chat.eggsCommand?.(action, id) ?? "No active eggs.",
 		// Narrowed exactly as `interactive-slash-runtime.ts` narrows it:
-		// the store's `note` parameter has no command-line spelling, and
-		// a handoff is attributed to the session that asked for it.
+		// a handoff with no named session is attributed to the session that
+		// asked for it.
 		userTasks: {
-			add: (title: string, acceptance?: UserTaskAcceptance) => userTasks.add(title, undefined, acceptance),
-			hand: (id: string) => userTasks.hand(id, chat.getSessionId() ?? undefined),
+			add: (title: string, options?: { note?: string; acceptance?: UserTaskAcceptance }) =>
+				userTasks.add(title, options?.note, options?.acceptance),
+			hand: (id: string, sessionId?: string) => userTasks.hand(id, sessionId ?? chat.getSessionId() ?? undefined),
+			edit: (id: string, patch: UserTaskEdit) => userTasks.edit(id, patch),
+			reorder: (id: string, placement: UserTaskPlacement) => userTasks.reorder(id, placement),
 			done: (id: string) => userTasks.done(id),
 			drop: (id: string) => userTasks.drop(id),
+			currentSessionId: () => chat.getSessionId(),
 		},
 		getDecisionBoard: () => decisionBoard.snapshot(),
 		isTurnInFlight: () => chat.isStreaming(),

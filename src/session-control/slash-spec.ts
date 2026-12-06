@@ -8,7 +8,7 @@ export interface CommandFlagSpec {
 	name: string;
 	/** True when the flag consumes the next token as its value. */
 	takesValue?: boolean;
-	/** True when every occurrence should be retained instead of last-one-wins. */
+	/** True when every occurrence is retained; see {@link CommandArgsSpec.strictFlags} for a repeat of any other flag. */
 	repeatable?: boolean;
 	/** Closed set of legal values; parse failure produces the usage result. */
 	values?: ReadonlyArray<string>;
@@ -66,6 +66,19 @@ export interface CommandArgsSpec {
 	parseFlagsBeforeRest?: boolean;
 	/** Recognize flags throughout a rest positional (operator task acceptance). */
 	parseFlagsInRest?: boolean;
+	/**
+	 * Strict flag parsing: a non-repeatable flag given twice is a usage error,
+	 * and an unquoted `--word` after a value flag is the next flag, not its
+	 * value. Off by default, where the last occurrence wins (`/run --model a
+	 * --model b` runs on b) and the next token is the value whatever it is.
+	 */
+	strictFlags?: boolean;
+	/**
+	 * Complete declared flags between the words of a rest positional that
+	 * `parseFlagsInRest` reads. Off by default, so a rest slot stops completing
+	 * once its text begins (`/fleet run <playbook> <task>`).
+	 */
+	completeFlagsInRest?: boolean;
 }
 
 export interface ParsedArgs {
@@ -106,7 +119,108 @@ export function usageLine(entry: { name: string; args?: CommandArgsSpec }, subco
 	return `\nusage: ${prefix}${argsStr ? ` ${argsStr}` : ""}\n`;
 }
 
-function parseArgs(spec: CommandArgsSpec, argsLine: string): ParsedArgs {
+/** One argument token: its value, its source text, and whether the source opened with a quote. */
+interface ArgToken {
+	token: string;
+	raw: string;
+	quoted: boolean;
+}
+
+/** A token source the parser walks: a typed line, or argv whose elements are already tokens. */
+interface ArgCursor {
+	/** True when only whitespace remains. */
+	atEnd(): boolean;
+	mark(): number;
+	reset(mark: number): void;
+	/** The next token after any whitespace, or null at the end. */
+	read(): ArgToken | null;
+	/** Everything left, trimmed, as rest text; consumes it. */
+	rest(): string;
+}
+
+function lineCursor(argsLine: string): ArgCursor {
+	let index = 0;
+	const skipWhitespace = (): void => {
+		while (index < argsLine.length && /\s/.test(argsLine[index] ?? "")) index++;
+	};
+	return {
+		atEnd() {
+			skipWhitespace();
+			return index >= argsLine.length;
+		},
+		mark: () => index,
+		reset(mark) {
+			index = mark;
+		},
+		// A token ends at whitespace unless a quote is open: `--var task="do it"`
+		// and `--var "task=do it"` both carry the spaces through, and the quotes
+		// themselves are dropped. An unterminated quote runs to the end of the line.
+		read() {
+			skipWhitespace();
+			const tokenStart = index;
+			let token = "";
+			let quote: string | null = null;
+			while (index < argsLine.length) {
+				const char = argsLine[index] ?? "";
+				if (quote !== null) {
+					if (char === quote) quote = null;
+					else token += char;
+					index++;
+					continue;
+				}
+				if (char === '"' || char === "'") {
+					quote = char;
+					index++;
+					continue;
+				}
+				if (/\s/.test(char)) break;
+				token += char;
+				index++;
+			}
+			if (index === tokenStart) return null;
+			const first = argsLine[tokenStart];
+			return { token, raw: argsLine.slice(tokenStart, index), quoted: first === '"' || first === "'" };
+		},
+		rest() {
+			const text = argsLine.slice(index).trim();
+			index = argsLine.length;
+			return text;
+		},
+	};
+}
+
+/**
+ * Parse a typed argument line with the terminal's grammar: a quoted `--word`
+ * stays a value and rest text after `--` stays verbatim, so an ACP prompt line
+ * reaches the same values the terminal would.
+ */
+export function parseCommandArgsLine(spec: CommandArgsSpec, argsLine: string): ParsedArgs {
+	return parseArgs(spec, lineCursor(argsLine));
+}
+
+/** Pre-tokenized argv (ACP): each element is one token verbatim, so its spaces and quotes stay inside it. */
+function argvCursor(argv: ReadonlyArray<string>): ArgCursor {
+	let index = 0;
+	return {
+		atEnd: () => index >= argv.length,
+		mark: () => index,
+		reset(mark) {
+			index = mark;
+		},
+		read() {
+			if (index >= argv.length) return null;
+			const token = argv[index++] ?? "";
+			return { token, raw: token, quoted: false };
+		},
+		rest() {
+			const text = argv.slice(index).join(" ").trim();
+			index = argv.length;
+			return text;
+		},
+	};
+}
+
+function parseArgs(spec: CommandArgsSpec, cursor: ArgCursor): ParsedArgs {
 	const flags = new Map<string, string | true>();
 	const flagValues = new Map<string, string[]>();
 	const positionals: string[] = [];
@@ -114,38 +228,16 @@ function parseArgs(spec: CommandArgsSpec, argsLine: string): ParsedArgs {
 	let rest: string | undefined;
 
 	let currentSpec = spec;
-	let index = 0;
 
-	const skipWhitespace = () => {
-		while (index < argsLine.length) {
-			const char = argsLine[index];
-			if (char && /\s/.test(char)) {
-				index++;
-			} else {
-				break;
-			}
-		}
-	};
-
-	skipWhitespace();
-
-	if (currentSpec.subcommands && index < argsLine.length) {
-		const start = index;
-		while (index < argsLine.length) {
-			const char = argsLine[index];
-			if (char && !/\s/.test(char)) {
-				index++;
-			} else {
-				break;
-			}
-		}
-		const sub = argsLine.slice(start, index);
-		if (currentSpec.subcommands[sub]) {
-			subcommand = sub;
-			currentSpec = currentSpec.subcommands[sub];
-			skipWhitespace();
+	if (currentSpec.subcommands && !cursor.atEnd()) {
+		const start = cursor.mark();
+		const sub = cursor.read();
+		const subSpec = sub && sub.raw === sub.token ? currentSpec.subcommands[sub.token] : undefined;
+		if (sub && subSpec) {
+			subcommand = sub.token;
+			currentSpec = subSpec;
 		} else {
-			index = start;
+			cursor.reset(start);
 		}
 	}
 
@@ -153,41 +245,20 @@ function parseArgs(spec: CommandArgsSpec, argsLine: string): ParsedArgs {
 	const positionalSpecs = currentSpec.positionals ?? [];
 	let positionalIndex = 0;
 
-	// A token ends at whitespace unless a quote is open: `--var task="do it"`
-	// and `--var "task=do it"` both carry the spaces through, and the quotes
-	// themselves are dropped. An unterminated quote runs to the end of the line.
-	const readToken = (): { token: string } | null => {
-		const tokenStart = index;
-		let token = "";
-		let quote: string | null = null;
-		while (index < argsLine.length) {
-			const char = argsLine[index] ?? "";
-			if (quote !== null) {
-				if (char === quote) quote = null;
-				else token += char;
-				index++;
-				continue;
-			}
-			if (char === '"' || char === "'") {
-				quote = char;
-				index++;
-				continue;
-			}
-			if (/\s/.test(char)) break;
-			token += char;
-			index++;
-		}
-		if (index === tokenStart) return null;
-		return { token };
-	};
-
+	const seenFlags = new Set<string>();
 	const consumeFlag = (matchedFlagSpec: CommandFlagSpec, token: string): string | null => {
 		const flagName = matchedFlagSpec.name;
+		if (currentSpec.strictFlags && !matchedFlagSpec.repeatable && seenFlags.has(flagName)) {
+			return `duplicate flag: ${flagName}`;
+		}
+		seenFlags.add(flagName);
 		if (matchedFlagSpec.takesValue) {
-			skipWhitespace();
-			if (index >= argsLine.length) return `Flag ${token} requires a value`;
-			const value = readToken();
+			const value = cursor.atEnd() ? null : cursor.read();
 			if (value === null) return `Flag ${token} requires a value`;
+			// An unquoted `--word` is the next flag, not this one's value; quote it to pass it as a value.
+			if (currentSpec.strictFlags && !value.quoted && value.token.startsWith("--")) {
+				return `Flag ${token} requires a value`;
+			}
 			const val = value.token;
 
 			if (matchedFlagSpec.values && !matchedFlagSpec.values.includes(val)) {
@@ -216,27 +287,29 @@ function parseArgs(spec: CommandArgsSpec, argsLine: string): ParsedArgs {
 		error,
 	});
 
-	while (index < argsLine.length) {
+	while (!cursor.atEnd()) {
 		const currentPositionalSpec = positionalSpecs[positionalIndex];
 		if (currentPositionalSpec?.rest) {
 			if (currentSpec.parseFlagsInRest) {
 				const text: string[] = [];
-				while (index < argsLine.length) {
-					const start = index;
-					const read = readToken();
+				const failWithRest = (error: string): ParsedArgs => {
+					const restVal = text.join(" ").trim();
+					if (restVal) positionals.push(restVal);
+					return errorResult(error);
+				};
+				while (!cursor.atEnd()) {
+					const read = cursor.read();
 					if (!read) break;
 					if (read.token === "--") {
-						text.push(argsLine.slice(index).trim());
-						index = argsLine.length;
+						text.push(cursor.rest());
 						break;
 					}
 					const flag = flagSpecs.find((item) => item.name === read.token);
 					if (flag) {
 						const error = consumeFlag(flag, read.token);
-						if (error) return errorResult(error);
-					} else if (read.token.startsWith("--")) return errorResult(`Unknown flag: ${read.token}`);
-					else text.push(argsLine.slice(start, index));
-					skipWhitespace();
+						if (error) return failWithRest(error);
+					} else if (read.token.startsWith("--")) return failWithRest(`Unknown flag: ${read.token}`);
+					else text.push(read.raw);
 				}
 				const restVal = text.join(" ").trim();
 				if (restVal) {
@@ -249,31 +322,29 @@ function parseArgs(spec: CommandArgsSpec, argsLine: string): ParsedArgs {
 				break;
 			}
 			if (currentSpec.parseFlagsBeforeRest) {
-				while (index < argsLine.length) {
-					const tokenStart = index;
-					const read = readToken();
+				while (!cursor.atEnd()) {
+					const tokenStart = cursor.mark();
+					const read = cursor.read();
 					if (read === null) break;
 					const matchedFlagSpec = flagSpecs.find((f) => f.name === read.token);
 					if (!matchedFlagSpec) {
-						index = tokenStart;
+						cursor.reset(tokenStart);
 						break;
 					}
 					const error = consumeFlag(matchedFlagSpec, read.token);
 					if (error) return errorResult(error);
-					skipWhitespace();
 				}
 			}
-			const restVal = argsLine.slice(index).trim();
+			const restVal = cursor.rest();
 			if (restVal.length > 0) {
 				positionals.push(restVal);
 				rest = restVal;
 			}
 			positionalIndex++;
-			index = argsLine.length;
 			break;
 		}
 
-		const read = readToken();
+		const read = cursor.read();
 		if (read === null) break;
 		const token = read.token;
 
@@ -300,8 +371,6 @@ function parseArgs(spec: CommandArgsSpec, argsLine: string): ParsedArgs {
 				return errorResult(`Unexpected argument: ${token}`);
 			}
 		}
-
-		skipWhitespace();
 	}
 
 	for (let idx = positionalIndex; idx < positionalSpecs.length; idx++) {
@@ -438,13 +507,21 @@ function walkCompletedTokens(spec: CommandArgsSpec, tokens: ReadonlyArray<string
 			continue;
 		}
 		const atRest = positionalSpecs[walk.positionalIndex]?.rest === true;
-		const flagsParseable = !atRest || spec.parseFlagsBeforeRest === true;
+		const flagsInRest = atRest && spec.parseFlagsInRest === true && spec.completeFlagsInRest === true;
+		// `--` ends flag parsing inside a flag-aware rest; what follows is text.
+		if (flagsInRest && token === "--") {
+			walk.restBegun = true;
+			break;
+		}
+		const flagsParseable = !atRest || spec.parseFlagsBeforeRest === true || flagsInRest;
 		const matched = flagsParseable && token.startsWith("--") ? flagSpecs.find((flag) => flag.name === token) : undefined;
 		if (matched) {
 			walk.usedFlags.add(matched.name);
 			if (matched.takesValue) walk.awaitingValue = matched;
 			continue;
 		}
+		// Rest words between flags keep the slot open when the rest parses flags.
+		if (flagsInRest) continue;
 		if (atRest) {
 			walk.restBegun = true;
 			break;
@@ -557,7 +634,10 @@ export function completeArgs(
 			required: positionalRequired,
 		});
 	}
-	const flagsParseable = !atRest || active.parseFlagsBeforeRest === true;
+	const flagsParseable =
+		!atRest ||
+		active.parseFlagsBeforeRest === true ||
+		(active.parseFlagsInRest === true && active.completeFlagsInRest === true);
 	if (flagsParseable && (current.length === 0 || current.startsWith("-"))) {
 		completions.push(...flagCompletions(active, walk, current));
 	}
@@ -576,7 +656,7 @@ export function matchFromSpec(
 	const matchedPrefix = `/${entry.name}`;
 	if (trimmed !== matchedPrefix && !trimmed.startsWith(`${matchedPrefix} `)) return null;
 	const argsLine = trimmed.slice(matchedPrefix.length);
-	const parsed = parseArgs(entry.args ?? {}, argsLine);
+	const parsed = parseArgs(entry.args ?? {}, lineCursor(argsLine));
 
 	if (entry.fromArgs) {
 		const command = entry.fromArgs(parsed, trimmed);
@@ -586,4 +666,26 @@ export function matchFromSpec(
 	}
 
 	return null;
+}
+
+/**
+ * Parse a spec-typed command from argv whose elements are already tokens (ACP):
+ * `["edit", "u1", "--note", "retry twice"]` keeps "retry twice" as one value
+ * wherever it stands, which a line rebuilt from the elements could not.
+ * Returns null when the entry has no spec parser.
+ */
+export function matchFromSpecArgv(
+	entry: {
+		name: string;
+		args?: CommandArgsSpec;
+		fromArgs?: (parsed: ParsedArgs, trimmed: string) => SlashCommand;
+	},
+	argv: ReadonlyArray<string>,
+): SlashCommand | null {
+	if (!entry.fromArgs) return null;
+	const parsed = parseArgs(entry.args ?? {}, argvCursor(argv));
+	const line = argv.length === 0 ? `/${entry.name}` : `/${entry.name} ${argv.join(" ")}`;
+	const command = entry.fromArgs(parsed, line);
+	if (command.kind === "usage-error" && argv.length === 0) return { ...command, bare: true };
+	return command;
 }

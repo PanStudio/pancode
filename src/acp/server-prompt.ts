@@ -221,6 +221,9 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 				active.sawTurnEnd = true;
 			} else if (command !== undefined) {
 				let argv = commandMatch?.[2]?.trim().split(/\s+/u) ?? [];
+				// `/tasks` parses the typed line itself, so quoting and verbatim rest text match the terminal;
+				// argv keeps the whitespace words, whose first is the subcommand the guards read.
+				const rawArgs = command === "tasks" ? (commandMatch?.[2] ?? "").trim() : undefined;
 				if (command === "loop") {
 					// A whitespace split would cut a quoted task or program argument into words and keep the quotes.
 					const words = tokenizeLoopLine(commandMatch?.[2] ?? "");
@@ -235,6 +238,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 					result = await options.commands?.invoke({
 						command,
 						argv,
+						...(rawArgs !== undefined ? { rawArgs } : {}),
 						askConsent: reportConsentAsk(options.transport, session.id),
 					});
 					if (options.commands?.injectsUserTurn(command, argv)) await options.chat.whenSettled?.();

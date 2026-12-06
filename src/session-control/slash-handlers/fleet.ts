@@ -4,7 +4,9 @@
 import { bindPlaybookTask } from "../../domains/agents/playbook-task.js";
 import { acceptanceFromTaskFlags } from "../../domains/dispatch/task-acceptance.js";
 import { formatUserTaskHandoff } from "../../domains/user-tasks/handoff.js";
-import type { BuiltinSlashCommand } from "../slash-command-types.js";
+import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
+import type { BuiltinSlashCommand, SlashCommand, SlashCommandContext } from "../slash-command-types.js";
+import type { ParsedArgs } from "../slash-spec.js";
 import { shareWorkerRun } from "./run.js";
 import { usageError } from "./usage-error.js";
 
@@ -121,16 +123,19 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		name: "tasks",
 		rank: 1,
 		acp: {
-			subcommands: ["add", "hand", "done", "remove"],
+			subcommands: ["add", "hand", "edit", "reorder", "done", "remove"],
 			injectsUserTurn: true,
-			readOnlyRefuses: ["add", "hand", "done", "remove"],
+			injectsUserTurnExcept: ["edit", "reorder"],
+			readOnlyRefuses: ["add", "hand", "edit", "reorder", "done", "remove"],
 		},
 		description: "Show the session task board, or manage project tasks",
 		group: "Work",
-		kinds: ["tasks", "tasks-add", "tasks-hand", "tasks-done", "tasks-remove"],
+		kinds: ["tasks", "tasks-add", "tasks-hand", "tasks-edit", "tasks-reorder", "tasks-done", "tasks-remove"],
 		subcommandDescriptions: {
 			add: "Log a project task without notifying the agent",
 			hand: "Hand an operator task to the agent",
+			edit: "Edit an operator task's title, note or acceptance",
+			reorder: "Move an operator task in the project list",
 			done: "Mark an operator task done",
 			remove: "Remove an operator task",
 		},
@@ -138,44 +143,52 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			subcommands: {
 				add: {
 					parseFlagsInRest: true,
+					completeFlagsInRest: true,
+					strictFlags: true,
 					flags: [
+						{ name: "--note", takesValue: true, valueName: "text" },
 						{ name: "--expect", takesValue: true, repeatable: true, valueName: "path" },
 						{ name: "--verify", takesValue: true, repeatable: true, valueName: "checkId[:<duration>]" },
 					],
 					positionals: [{ name: "text", required: true, rest: true }],
 				},
-				hand: { positionals: [{ name: "id", required: true }] },
+				hand: {
+					strictFlags: true,
+					flags: [{ name: "--session", takesValue: true, valueName: "id" }],
+					positionals: [{ name: "id", required: true }],
+				},
+				edit: {
+					parseFlagsInRest: true,
+					completeFlagsInRest: true,
+					strictFlags: true,
+					flags: [
+						{ name: "--title", takesValue: true, valueName: "text" },
+						{ name: "--note", takesValue: true, valueName: "text" },
+						{ name: "--clear-note" },
+						{ name: "--expect", takesValue: true, repeatable: true, valueName: "path" },
+						{ name: "--verify", takesValue: true, repeatable: true, valueName: "checkId[:<duration>]" },
+						{ name: "--clear-acceptance" },
+					],
+					positionals: [
+						{ name: "id", required: true },
+						{ name: "title", required: false, rest: true },
+					],
+				},
+				reorder: {
+					strictFlags: true,
+					flags: [
+						{ name: "--before", takesValue: true, valueName: "uM" },
+						{ name: "--after", takesValue: true, valueName: "uM" },
+						{ name: "--top" },
+						{ name: "--bottom" },
+					],
+					positionals: [{ name: "id", required: true }],
+				},
 				done: { positionals: [{ name: "id", required: true }] },
 				remove: { positionals: [{ name: "id", required: true }] },
 			},
 		},
-		fromArgs(parsed) {
-			if (parsed.error) return { kind: "usage-error", command: "tasks", reason: parsed.error };
-			switch (parsed.subcommand) {
-				case "add":
-					return parsed.rest
-						? {
-								kind: "tasks-add",
-								text: parsed.rest,
-								...(parsed.flagValues.has("--expect") ? { expectedOutputs: parsed.flagValues.get("--expect") ?? [] } : {}),
-								...(parsed.flagValues.has("--verify") ? { verification: parsed.flagValues.get("--verify") ?? [] } : {}),
-							}
-						: { kind: "usage-error", command: "tasks", reason: "add requires task text" };
-				case "hand":
-				case "done":
-				case "remove": {
-					const id = parsed.positionals[0];
-					if (!id || !/^u[1-9]\d*$/.test(id)) {
-						return { kind: "usage-error", command: "tasks", reason: `${parsed.subcommand} requires a uN id` };
-					}
-					if (parsed.subcommand === "hand") return { kind: "tasks-hand", id };
-					if (parsed.subcommand === "done") return { kind: "tasks-done", id };
-					return { kind: "tasks-remove", id };
-				}
-				default:
-					return { kind: "tasks" };
-			}
-		},
+		fromArgs: userTasksFromArgs,
 		handle(command, ctx) {
 			if (command.kind === "tasks") {
 				ctx.openTasks?.();
@@ -186,28 +199,7 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				return;
 			}
 			try {
-				if (command.kind === "tasks-add") {
-					const task = ctx.userTasks.add(
-						command.text,
-						acceptanceFromTaskFlags(process.cwd(), command.expectedOutputs ?? [], command.verification ?? []),
-					);
-					ctx.notice("success", `logged operator task ${task.id}: ${task.title}`);
-					return;
-				}
-				if (command.kind === "tasks-hand") {
-					const task = ctx.userTasks.hand(command.id);
-					ctx.submitChat(formatUserTaskHandoff(task));
-					return;
-				}
-				if (command.kind === "tasks-done") {
-					const task = ctx.userTasks.done(command.id);
-					ctx.notice("success", `marked operator task ${task.id} done`);
-					return;
-				}
-				if (command.kind === "tasks-remove") {
-					const task = ctx.userTasks.drop(command.id);
-					ctx.notice("success", `dropped operator task ${task.id}`);
-				}
+				runUserTaskCommand(command, ctx.userTasks, ctx);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				ctx.notice("error", message);
@@ -215,3 +207,160 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 	},
 ];
+
+const USER_TASK_ID = /^u[1-9]\d*$/u;
+
+type UserTaskCommands = NonNullable<SlashCommandContext["userTasks"]>;
+
+function tasksUsage(reason: string, subcommand?: string): SlashCommand {
+	return usageError("tasks", reason, subcommand);
+}
+
+/** `/tasks edit`: the same conflicts and required change as `pancode tasks edit`. */
+function editFromArgs(parsed: ParsedArgs, id: string): SlashCommand {
+	const text = parsed.positionals[1];
+	const title = parsed.flagValues.get("--title")?.[0];
+	const note = parsed.flagValues.get("--note")?.[0];
+	const clearNote = parsed.flags.has("--clear-note");
+	const expectedOutputs = parsed.flagValues.get("--expect");
+	const verification = parsed.flagValues.get("--verify");
+	const clearAcceptance = parsed.flags.has("--clear-acceptance");
+	if (text !== undefined && title !== undefined) {
+		return tasksUsage("give the new title as text or with --title, not both", "edit");
+	}
+	if (note !== undefined && clearNote) return tasksUsage("--note and --clear-note are exclusive", "edit");
+	if ((expectedOutputs !== undefined || verification !== undefined) && clearAcceptance) {
+		return tasksUsage("--expect and --verify are exclusive with --clear-acceptance", "edit");
+	}
+	const newTitle = text ?? title;
+	if (
+		newTitle === undefined &&
+		note === undefined &&
+		!clearNote &&
+		expectedOutputs === undefined &&
+		verification === undefined &&
+		!clearAcceptance
+	) {
+		return tasksUsage(
+			"tasks edit requires a change: --title, --note, --clear-note, --expect, --verify or --clear-acceptance",
+			"edit",
+		);
+	}
+	return {
+		kind: "tasks-edit",
+		id,
+		...(newTitle !== undefined ? { title: newTitle } : {}),
+		...(note !== undefined ? { note } : {}),
+		...(clearNote ? { clearNote: true as const } : {}),
+		...(expectedOutputs !== undefined ? { expectedOutputs } : {}),
+		...(verification !== undefined ? { verification } : {}),
+		...(clearAcceptance ? { clearAcceptance: true as const } : {}),
+	};
+}
+
+/** `/tasks reorder`: exactly one of --before, --after, --top or --bottom. */
+function reorderFromArgs(parsed: ParsedArgs, id: string): SlashCommand {
+	const before = parsed.flagValues.get("--before")?.[0];
+	const after = parsed.flagValues.get("--after")?.[0];
+	const placements: UserTaskPlacement[] = [
+		...(before !== undefined ? [{ before }] : []),
+		...(after !== undefined ? [{ after }] : []),
+		...(parsed.flags.has("--top") ? [{ position: "top" as const }] : []),
+		...(parsed.flags.has("--bottom") ? [{ position: "bottom" as const }] : []),
+	];
+	const [placement] = placements;
+	if (placements.length > 1) return tasksUsage("choose one of --before, --after, --top or --bottom", "reorder");
+	if (!placement) return tasksUsage("tasks reorder requires --before <uM>, --after <uM>, --top or --bottom", "reorder");
+	const anchor = before ?? after;
+	if (anchor !== undefined && !USER_TASK_ID.test(anchor)) {
+		return tasksUsage(
+			`${before !== undefined ? "--before" : "--after"} requires a task id (uN), not ${anchor}`,
+			"reorder",
+		);
+	}
+	return { kind: "tasks-reorder", id, placement };
+}
+
+function userTasksFromArgs(parsed: ParsedArgs): SlashCommand {
+	if (parsed.error) return { kind: "usage-error", command: "tasks", reason: parsed.error };
+	const subcommand = parsed.subcommand;
+	if (subcommand === "add") {
+		if (!parsed.rest) return { kind: "usage-error", command: "tasks", reason: "add requires task text" };
+		const note = parsed.flagValues.get("--note")?.[0];
+		return {
+			kind: "tasks-add",
+			text: parsed.rest,
+			...(note !== undefined ? { note } : {}),
+			...(parsed.flagValues.has("--expect") ? { expectedOutputs: parsed.flagValues.get("--expect") ?? [] } : {}),
+			...(parsed.flagValues.has("--verify") ? { verification: parsed.flagValues.get("--verify") ?? [] } : {}),
+		};
+	}
+	if (subcommand === undefined || !["hand", "edit", "reorder", "done", "remove"].includes(subcommand)) {
+		return { kind: "tasks" };
+	}
+	const id = parsed.positionals[0];
+	if (!id || !USER_TASK_ID.test(id)) {
+		return { kind: "usage-error", command: "tasks", reason: `${subcommand} requires a uN id` };
+	}
+	if (subcommand === "edit") return editFromArgs(parsed, id);
+	if (subcommand === "reorder") return reorderFromArgs(parsed, id);
+	if (subcommand === "done") return { kind: "tasks-done", id };
+	if (subcommand === "remove") return { kind: "tasks-remove", id };
+	const session = parsed.flagValues.get("--session")?.[0]?.trim();
+	if (session !== undefined && (session.length === 0 || /\s/u.test(session))) {
+		return tasksUsage("--session requires a session id without whitespace", "hand");
+	}
+	return { kind: "tasks-hand", id, ...(session !== undefined ? { sessionId: session } : {}) };
+}
+
+function placementWords(placement: UserTaskPlacement): string {
+	if ("before" in placement) return `before ${placement.before}`;
+	if ("after" in placement) return `after ${placement.after}`;
+	return `to ${placement.position}`;
+}
+
+function editPatch(command: Extract<SlashCommand, { kind: "tasks-edit" }>): UserTaskEdit {
+	const acceptance = command.clearAcceptance
+		? null
+		: acceptanceFromTaskFlags(process.cwd(), command.expectedOutputs ?? [], command.verification ?? []);
+	return {
+		...(command.title !== undefined ? { title: command.title } : {}),
+		...(command.note !== undefined ? { note: command.note } : command.clearNote ? { note: null } : {}),
+		...(acceptance !== undefined ? { acceptance } : {}),
+	};
+}
+
+function runUserTaskCommand(command: SlashCommand, tasks: UserTaskCommands, ctx: SlashCommandContext): void {
+	if (command.kind === "tasks-add") {
+		const acceptance = acceptanceFromTaskFlags(process.cwd(), command.expectedOutputs ?? [], command.verification ?? []);
+		const task = tasks.add(command.text, {
+			...(command.note !== undefined ? { note: command.note } : {}),
+			...(acceptance !== undefined ? { acceptance } : {}),
+		});
+		ctx.notice("success", `logged operator task ${task.id}: ${task.title}`);
+	} else if (command.kind === "tasks-hand") {
+		const current = tasks.currentSessionId();
+		const task = tasks.hand(command.id, command.sessionId);
+		// A hand to another session is delivered by that session's terminal, not as a turn here.
+		if (command.sessionId !== undefined && command.sessionId !== current) {
+			ctx.notice(
+				"success",
+				`handed operator task ${task.id} to session ${command.sessionId}; that session's terminal delivers it`,
+			);
+			return;
+		}
+		ctx.submitChat(formatUserTaskHandoff(task));
+	} else if (command.kind === "tasks-edit") {
+		const task = tasks.edit(command.id, editPatch(command));
+		ctx.notice("success", `edited operator task ${task.id}`);
+	} else if (command.kind === "tasks-reorder") {
+		tasks.reorder(command.id, command.placement);
+		ctx.notice("success", `moved ${command.id} ${placementWords(command.placement)}`);
+	} else if (command.kind === "tasks-done") {
+		const task = tasks.done(command.id);
+		ctx.notice("success", `marked operator task ${task.id} done`);
+	} else if (command.kind === "tasks-remove") {
+		const task = tasks.drop(command.id);
+		ctx.notice("success", `dropped operator task ${task.id}`);
+	}
+}

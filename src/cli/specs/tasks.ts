@@ -4,6 +4,6 @@ import { defineCommandSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["tasks"],
-	summary: "list, add, hand, finish, or remove project operator tasks",
+	summary: "list, add, edit, reorder, hand, finish, or remove project operator tasks",
 	hidden: false,
 });

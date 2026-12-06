@@ -16,6 +16,7 @@ import {
 } from "../../domains/providers/index.js";
 import { archiveCommandHost } from "../../domains/share/index.js";
 import type { UserTaskAcceptance } from "../../domains/user-tasks/acceptance.js";
+import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { dispatchSlashCommand } from "../../session-control/slash-dispatch.js";
 import { runCompactWithNotice } from "../command-fallbacks.js";
@@ -127,10 +128,14 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		...(userTasks
 			? {
 					userTasks: {
-						add: (title: string, acceptance?: UserTaskAcceptance) => userTasks.add(title, undefined, acceptance),
-						hand: (id: string) => userTasks.hand(id, deps.chat.getSessionId() ?? undefined),
+						add: (title: string, options?: { note?: string; acceptance?: UserTaskAcceptance }) =>
+							userTasks.add(title, options?.note, options?.acceptance),
+						hand: (id: string, sessionId?: string) => userTasks.hand(id, sessionId ?? deps.chat.getSessionId() ?? undefined),
+						edit: (id: string, patch: UserTaskEdit) => userTasks.edit(id, patch),
+						reorder: (id: string, placement: UserTaskPlacement) => userTasks.reorder(id, placement),
 						done: (id: string) => userTasks.done(id),
 						drop: (id: string) => userTasks.drop(id),
+						currentSessionId: () => deps.chat.getSessionId(),
 					},
 				}
 			: {}),

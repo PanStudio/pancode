@@ -221,6 +221,108 @@ it("CLI tasks prints lines for a person by default and JSON with --json (R2-F14)
 	}
 });
 
+it("CLI tasks hand --session records the target session and a re-hand clears it", async () => {
+	const scratch = home("pancode-task-session-");
+	try {
+		const options = { env: scratch.env, cwd: scratch.root };
+		strictEqual((await runCli(["tasks", "add", "Probe"], options)).code, 0);
+		const handed = await runCli(["tasks", "hand", "u1", "--session", "sess-other", "--json"], options);
+		strictEqual(handed.code, 0, handed.stderr);
+		const task = JSON.parse(handed.stdout);
+		strictEqual(task.status, "handed");
+		strictEqual(task.handedSessionId, "sess-other");
+		match(handed.stderr, /session sess-other/);
+		const rehanded = await runCli(["tasks", "hand", "u1", "--json"], options);
+		strictEqual(rehanded.code, 0, rehanded.stderr);
+		const again = JSON.parse(rehanded.stdout);
+		strictEqual(again.status, "handed");
+		strictEqual(again.handedSessionId, undefined);
+	} finally {
+		scratch.cleanup();
+	}
+});
+
+it("CLI tasks add --note stores the note beside the title", async () => {
+	const scratch = home("pancode-task-note-");
+	try {
+		const options = { env: scratch.env, cwd: scratch.root };
+		const added = await runCli(["tasks", "add", "--note", "retry twice", "--json", "Inspect", "results"], options);
+		strictEqual(added.code, 0, added.stderr);
+		const doc = JSON.parse(added.stdout) as { task: { note: string; title: string } };
+		strictEqual(doc.task.note, "retry twice");
+		strictEqual(doc.task.title, "Inspect results");
+		deepStrictEqual(JSON.parse((await runCli(["tasks", "list", "--json"], options)).stdout), [doc.task]);
+	} finally {
+		scratch.cleanup();
+	}
+});
+
+it("CLI tasks edit changes only what it names and refuses conflicts, no-ops and closed tasks", async () => {
+	const scratch = home("pancode-task-edit-");
+	try {
+		const options = { env: scratch.env, cwd: scratch.root };
+		strictEqual((await runCli(["tasks", "add", "Draft"], options)).code, 0);
+		const edited = await runCli(["tasks", "edit", "u1", "--title", "Final", "--note", "n", "--json"], options);
+		strictEqual(edited.code, 0, edited.stderr);
+		const task = JSON.parse(edited.stdout);
+		strictEqual(task.title, "Final");
+		strictEqual(task.note, "n");
+		const cleared = await runCli(["tasks", "edit", "u1", "--clear-note", "--json"], options);
+		strictEqual(cleared.code, 0, cleared.stderr);
+		strictEqual(JSON.parse(cleared.stdout).note, undefined);
+		for (const [args, code, slug] of [
+			[["edit", "u1", "--note", "x", "--clear-note"], 2, "flag_conflict"],
+			[["edit", "u1"], 2, "usage"],
+			[["edit", "u9", "--title", "x"], 1, "not_found"],
+		] as const) {
+			const refused = await runCli(["tasks", ...args, "--json"], options);
+			strictEqual(refused.code, code, refused.stderr);
+			strictEqual(JSON.parse(refused.stdout).error.code, slug);
+		}
+		strictEqual((await runCli(["tasks", "done", "u1"], options)).code, 0);
+		const closed = await runCli(["tasks", "edit", "u1", "--title", "y", "--json"], options);
+		strictEqual(closed.code, 2, closed.stderr);
+		strictEqual(JSON.parse(closed.stdout).error.code, "usage");
+	} finally {
+		scratch.cleanup();
+	}
+});
+
+it("CLI tasks reorder moves one task, keeps every updatedAt, and takes exactly one placement", async () => {
+	const scratch = home("pancode-task-reorder-");
+	try {
+		const options = { env: scratch.env, cwd: scratch.root };
+		for (const title of ["a", "b", "c"]) strictEqual((await runCli(["tasks", "add", title], options)).code, 0);
+		const listed = JSON.parse((await runCli(["tasks", "list", "--json"], options)).stdout) as Array<{
+			id: string;
+			updatedAt: string;
+		}>;
+		const updatedAt = listed.find((task) => task.id === "u3")?.updatedAt;
+		const ids = (stdout: string): string[] => (JSON.parse(stdout) as Array<{ id: string }>).map((task) => task.id);
+		const top = await runCli(["tasks", "reorder", "u3", "--top", "--json"], options);
+		strictEqual(top.code, 0, top.stderr);
+		deepStrictEqual(ids(top.stdout), ["u3", "u1", "u2"]);
+		const after = await runCli(["tasks", "reorder", "u3", "--after", "u2", "--json"], options);
+		strictEqual(after.code, 0, after.stderr);
+		deepStrictEqual(ids(after.stdout), ["u1", "u2", "u3"]);
+		strictEqual(
+			(JSON.parse(after.stdout) as Array<{ id: string; updatedAt: string }>).find((task) => task.id === "u3")?.updatedAt,
+			updatedAt,
+		);
+		for (const [args, slug] of [
+			[["u1", "--top", "--bottom"], "flag_conflict"],
+			[["u1", "--before", "u1"], "usage"],
+			[["u1"], "usage"],
+		] as const) {
+			const refused = await runCli(["tasks", "reorder", ...args, "--json"], options);
+			strictEqual(refused.code, 2, refused.stderr);
+			strictEqual(JSON.parse(refused.stdout).error.code, slug);
+		}
+	} finally {
+		scratch.cleanup();
+	}
+});
+
 it("CLI tasks hand retains JSON state and emits the explicit headless pickup turn", async () => {
 	const scratch = home("pancode-task-handoff-");
 	try {
