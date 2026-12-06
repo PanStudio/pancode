@@ -22,12 +22,13 @@ import {
 	VStack,
 	visibleWidth,
 } from "../../src/engine/tui.js";
-import { dockBodyRows } from "../../src/interactive/dock.js";
+import { dockBodyRows, dockTop } from "../../src/interactive/dock.js";
 import { createEditorSubmitController } from "../../src/interactive/editor-submit.js";
 import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js";
 import { createInteractiveInputRuntime } from "../../src/interactive/interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../../src/interactive/interactive-key-actions.js";
 import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
+import { createOverlayAskUserLifecycle } from "../../src/interactive/overlay-ask-user-lifecycle.js";
 import { DEFAULT_SELECT_THEME, FocusBox, showPancodeOverlayFrame } from "../../src/interactive/overlay-frame.js";
 import type { OverlayState } from "../../src/interactive/overlay-key-routing.js";
 import { openAskUserOverlay } from "../../src/interactive/overlays/ask-user.js";
@@ -43,8 +44,11 @@ import { SettingsCenter } from "../../src/interactive/overlays/settings.js";
 import { PancodeEditor } from "../../src/interactive/pancode-editor.js";
 import { createProcessTerminalLease } from "../../src/interactive/terminal-lease.js";
 import { ViewOverlayView } from "../../src/interactive/view/view-overlay.js";
+import { createAskUserToolPolicy } from "../../src/session-control/chat-loop/messages.js";
 import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";
+import { createAskUserTool } from "../../src/tools/ask-user.js";
 import { hubApplyFixture, hubPlanFixture } from "../harness/hub-plan-fixture.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 class KeyboardTerminal implements Terminal {
 	columns = 100;
@@ -617,6 +621,94 @@ it("keeps interview word editing on its answer and Escape on the local question"
 	assert.doesNotMatch(composerText(f.editor), /alpha Xbeta/);
 	interview.cancel();
 	await result;
+});
+it("hands an answered interview back to the composer without waiting for the model and keeps follow-up history", async (t) => {
+	await isolatePancodeEnvForTest(t);
+	let now = 0;
+	t.mock.method(performance, "now", () => now);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const advance = (ms: number) => {
+		now += ms;
+		t.mock.timers.tick(ms);
+	};
+	const terminal = new KeyboardTerminal();
+	const tui = new ApplicationInputTuiAltScreen(terminal);
+	const editor = new PancodeEditor(tui, {});
+	tui.addChild(editor);
+	tui.setFocus(editor);
+	tui.start();
+	let state: OverlayState = "closed";
+	let handle: ReturnType<typeof openAskUserOverlay> | null = null;
+	const interview = createOverlayAskUserLifecycle({
+		tui,
+		getOverlayState: () => state,
+		setOverlayState: (next) => {
+			state = next;
+		},
+		getOverlayHandle: () => handle,
+		setOverlayHandle: (next) => {
+			handle = next;
+		},
+		renderContextIsland: noop,
+		renderTaskIsland: noop,
+		requestRender: () => tui.requestRender(),
+	});
+	t.after(() => {
+		interview.dispose();
+		tui.stop();
+	});
+	const tool = createAskUserTool({ askUser: interview.handler });
+	const askUserPolicy = createAskUserToolPolicy([tool]);
+	assert.ok(askUserPolicy);
+	const ask = (question: string, label: string) =>
+		tool.run(
+			{ questions: [{ question, options: [{ label }, { label: "Skip" }] }] },
+			{ turnId: "interview", toolCallId: question, askUserPolicy },
+		);
+	const submit = () => {
+		advance(500);
+		terminal.send(enter);
+	};
+
+	const first = ask("Shape?", "Circle");
+	await nextTurn();
+	const frame = dockTop(tui);
+	assert.ok(frame);
+	submit();
+	assert.equal((await first).kind, "ok");
+	advance(90);
+	assert.equal(dockTop(tui), frame, "no transcript flash before the rapid follow-up");
+	const second = ask("Color?", "Blue");
+	await nextTurn();
+	advance(100);
+	assert.equal(dockTop(tui), frame, "the original dismissal must not take round 2 off screen");
+	assert.match(composerText(editor), /Color\?/u);
+	submit();
+	assert.equal((await second).kind, "ok");
+
+	let releaseResponse: () => void = noop;
+	const heldResponse = new Promise<void>((resolve) => {
+		releaseResponse = resolve;
+	});
+	const third = heldResponse.then(() => ask("Border?", "Thin"));
+	advance(250);
+	assert.ok(!dockTop(tui), "final Enter releases the transcript while the response is still held");
+	terminal.send("x");
+	assert.equal(editor.getText(), "x", "the composer owns input again");
+	releaseResponse();
+	await nextTurn();
+	assert.match(composerText(editor), /Round 3/u);
+	advance(500);
+	terminal.send("a");
+	const history = composerText(editor);
+	assert.match(history, /Circle/u);
+	assert.match(history, /Blue/u);
+	terminal.send(enter);
+	assert.equal((await third).kind, "ok");
+	assert.deepEqual(
+		askUserPolicy.rounds.map((round) => round.answers.map((answer) => answer.answer)),
+		[["Circle"], ["Blue"], ["Thin"]],
+	);
 });
 it("honors resume selection overrides and refreshes help while it remains open", () => {
 	const f = fixture({ "tui.select.down": "ctrl+n", "tui.select.confirm": "ctrl+y" });
