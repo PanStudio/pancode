@@ -22,8 +22,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, openSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { type PancodeSettings, readSettings } from "../core/config.js";
-import { loadDomains } from "../core/domain-loader.js";
+import type { PancodeSettings } from "../core/config.js";
 import { parseDuration } from "../core/duration.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { enterAutonomousCommitScope } from "../core/git-commit-attribution.js";
@@ -44,10 +43,7 @@ import {
 	playbookCommandsFor,
 	renderPlaybookPrompt,
 } from "../domains/agents/index.js";
-import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { bindPlaybookTask, playbookTaskRefusal } from "../domains/agents/playbook-task.js";
-import { ConfigDomainModule } from "../domains/config/module.js";
-import { createContextDomainModule } from "../domains/context/module.js";
 import { clearRootCancelRequest, readRootCancelRequest } from "../domains/dispatch/cancel-requests.js";
 import { capacityDrain, fleetAdmissionRefusal, setCapacityDraining } from "../domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
@@ -61,7 +57,6 @@ import {
 	fleetRunFailedMessage,
 	fleetStepFailureReason,
 } from "../domains/dispatch/fleet-end-document.js";
-import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { compileFleetExecutionPlan } from "../domains/dispatch/fleet-plan.js";
 import {
 	type FleetRootRecord,
@@ -83,29 +78,14 @@ import {
 	readFleetRun,
 	WriterSetBusyError,
 } from "../domains/dispatch/index.js";
-import { createDispatchDomainModule } from "../domains/dispatch/module.js";
-import { configureRunEventJournal } from "../domains/dispatch/run-event-journal.js";
 import { WRITE_BOUNDARY_VIOLATION_REASON } from "../domains/dispatch/write-boundary.js";
 import { preflightWriteBoundaries } from "../domains/dispatch/write-boundary-enforcer.js";
-import { createExtensionsDomainModule } from "../domains/extensions/module.js";
-import { HubDomainModule } from "../domains/hub/module.js";
-import { loadSkills } from "../domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../domains/install/index.js";
-import { InteropDomainModule } from "../domains/interop/module.js";
-import { memoryRecordCount } from "../domains/memory/index.js";
-import { readServedPlugins } from "../domains/plugins/index.js";
-import { PluginsDomainModule } from "../domains/plugins/module.js";
-import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { foregroundStreamUsage } from "../domains/providers/index.js";
-import { ProvidersDomainModule } from "../domains/providers/module.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
-import { SafetyDomainModule } from "../domains/safety/module.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import { budgetRemainingText } from "../domains/scheduling/index.js";
-import { SchedulingDomainModule } from "../domains/scheduling/module.js";
-import { SessionDomainModule } from "../domains/session/module.js";
-import { createTelemetryDomainModule } from "../domains/telemetry/module.js";
-import { retentionPruners } from "../entry/retention-pruners.js";
+import { bootDispatchHost } from "../entry/boot/dispatch-host.js";
 import { answerFleetHelp, FLEET_HELP as HELP } from "./fleet-help.js";
 import { runFleetWithShutdown } from "./fleet-lifecycle.js";
 import { createFleetReporter } from "./fleet-reporting.js";
@@ -115,7 +95,6 @@ import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { type RunCause, resolveRunExit, signalForExitCode } from "./modes/run-json-schema-v2.js";
 import { playbookAgents, playbookPreflightDiagnostic, resolvedFleetAgentAuthority } from "./playbook-preflight.js";
 import { parsePlaybookVars } from "./playbook-vars.js";
-import { createCliWorkerHooks } from "./worker-extension-hooks.js";
 
 /** A checkout whose writer set stayed busy past the run's deadline is not a usage error, so it exits 1 like the other refusals. */
 function fleetFailureExitCode(err: unknown): number {
@@ -443,47 +422,28 @@ async function runFleetTracked(
 		return fail(err instanceof Error ? err.message : String(err));
 	}
 
-	ensurePancodeState();
-	const workerHooks = createCliWorkerHooks("fleet");
-	const loaded = await loadDomains([
-		ConfigDomainModule,
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
-		PluginsDomainModule,
-		InteropDomainModule,
-		HubDomainModule,
-		createContextDomainModule({ memoryCount: memoryRecordCount }),
-		ProvidersDomainModule,
-		SafetyDomainModule,
-		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
-		createAgentsDomainModule({ loadSkills }),
-		workerHooks.middlewareModule,
-		createTelemetryDomainModule({ retention: retentionPruners }),
-		SchedulingDomainModule,
-		// A fleet step is dispatched by executeFleetRun, which drains the handle
-		// itself and never builds a dispatch event registry, so the domain is the
-		// only thing that can write each step's durable transcript.
-		createDispatchDomainModule({ journalRunEvents: true, workerSteering: false, workerHooks: workerHooks.workerHooks }),
-		SessionDomainModule,
-	]);
-	const dispatch = loaded.getContract("dispatch");
+	// A fleet step is dispatched by executeFleetRun, which drains the handle
+	// itself and never builds a dispatch event registry, so the domain is the
+	// only thing that can write each step's durable transcript.
+	const host = await bootDispatchHost({
+		command: "fleet",
+		ensureState: true,
+		journalRunEvents: true,
+		workerSteering: false,
+	});
+	const { loaded, dispatch, settings: fleetSettings } = host;
 	const agents = loaded.getContract("agents");
 	const config = loaded.getContract("config");
 	const safety = loaded.getContract("safety");
 	const scheduling = loaded.getContract("scheduling");
 	// The process journal records the status an early exit returns, as the settled run's exit does (#434).
-	const exitWith = async (code: number, stop: () => Promise<void>): Promise<number> => {
-		loaded.getContract("telemetry")?.setExitStatus?.(code);
-		await stop();
+	const exitWith = async (code: number): Promise<number> => {
+		await host.stop({ exitCode: code });
 		return code;
 	};
 	if (!dispatch || !agents || !safety) {
-		return exitWith(fail("required domains unavailable (dispatch/agents/safety)"), () => loaded.stop());
+		return exitWith(fail("required domains unavailable (dispatch/agents/safety)"));
 	}
-	const fleetSettings = config?.get() ?? readSettings();
-	// Install `fleet.history.journal` the same way the interactive composition root
-	// does, so a fleet run honours the setting without the journal ever reading
-	// settings.yaml from the dispatch event path.
-	configureRunEventJournal(fleetSettings.fleet.history.journal);
 	const roleFacts = agentRoleFactsResolver((id) => agents.getSpec(id));
 	// The effective cap is the lower of --max-cost-usd and the playbook's own budgetUsd (6.6).
 	const effectiveBudgetUsd =
@@ -509,11 +469,11 @@ async function runFleetTracked(
 		budgetUsd: effectiveBudgetUsd,
 	});
 	if (preflightError !== null) {
-		return exitWith(fail(`preflight failed: ${preflightError}`), () => loaded.stop());
+		return exitWith(fail(`preflight failed: ${preflightError}`));
 	}
 	// Before a root id is minted or its record written: a drained gate leaves no root behind (fleet finding 12).
 	const admissionRefusal = fleetAdmissionRefusal();
-	if (admissionRefusal !== null) return exitWith(fail(admissionRefusal), () => loaded.stop());
+	if (admissionRefusal !== null) return exitWith(fail(admissionRefusal));
 
 	const fleetRootId = options.detachedRootId ?? newFleetRootId();
 	track.rootId = fleetRootId;
@@ -527,24 +487,20 @@ async function runFleetTracked(
 			resolveAgent: (context) => resolvedFleetAgentAuthority(agents.getSpec(context.agentId), context, roleFacts, "fleet"),
 		});
 	} catch (err) {
-		return exitWith(fail(err instanceof Error ? err.message : String(err)), () => loaded.stop());
+		return exitWith(fail(err instanceof Error ? err.message : String(err)));
 	}
 	track.planHash = plan.hash;
 	// Started before route preflight, so preview sees the tool hooks dispatch
 	// will and refuses a step whose route cannot carry a blocking one before any
 	// step runs and writes. Every exit from here disposes the host.
-	const stopRun = async (): Promise<void> => {
-		await workerHooks.dispose();
-		await loaded.stop();
-	};
 	let hookRefusal: string | null;
 	try {
-		hookRefusal = await workerHooks.start(loaded);
+		hookRefusal = await host.startWorkerHooks();
 	} catch (err) {
-		return exitWith(fail(err instanceof Error ? err.message : String(err)), stopRun);
+		return exitWith(fail(err instanceof Error ? err.message : String(err)));
 	}
 	if (hookRefusal !== null) {
-		return exitWith(refuse(hookRefusal), stopRun);
+		return exitWith(refuse(hookRefusal));
 	}
 	if (dispatch.preview !== undefined) {
 		try {
@@ -573,42 +529,40 @@ async function runFleetTracked(
 			// Endpoint bounds are in the hash, and the root record and journal carry the bound plan's.
 			track.planHash = plan.hash;
 		} catch (err) {
-			return exitWith(fail(`route preflight failed: ${err instanceof Error ? err.message : String(err)}`), stopRun);
+			return exitWith(fail(`route preflight failed: ${err instanceof Error ? err.message : String(err)}`));
 		}
 	}
 	try {
 		preflightWriteBoundaries(plan, process.cwd());
 	} catch (err) {
-		return exitWith(fail(`preflight failed: ${err instanceof Error ? err.message : String(err)}`), stopRun);
+		return exitWith(fail(`preflight failed: ${err instanceof Error ? err.message : String(err)}`));
 	}
 
 	let resume: ExecuteFleetRunInput["resume"];
 	if (resumeId !== undefined) {
 		const record = readFleetRun(resumeId);
 		if (record === null) {
-			return exitWith(refuse(`resume run '${resumeId}' was not found in the durable fleet ledger`), stopRun);
+			return exitWith(refuse(`resume run '${resumeId}' was not found in the durable fleet ledger`));
 		}
 		const planned = planFleetResume(record, plan, playbook, vars, process.cwd(), { verifySealed: true });
 		if (!planned.ok) {
 			if (planned.reason === "fleet-name") {
 				return exitWith(
 					refuse(`resume run '${resumeId}' belongs to fleet '${planned.priorFleet}', not '${planned.currentFleet}'`),
-					stopRun,
 				);
 			}
 			if (planned.reason === "workspace") {
-				return exitWith(refuse(`resume run '${resumeId}' ran in ${planned.priorCwd}, not ${planned.currentCwd}`), stopRun);
+				return exitWith(refuse(`resume run '${resumeId}' ran in ${planned.priorCwd}, not ${planned.currentCwd}`));
 			}
 			if (planned.reason === "running") {
 				return exitWith(
 					refuse(
 						`resume run '${resumeId}' is still running in process ${planned.pid}; wait for it to settle or stop it first`,
 					),
-					stopRun,
 				);
 			}
 			if (planned.reason === "vars") {
-				return exitWith(refuse(`resume run '${resumeId}' used different --var values`), stopRun);
+				return exitWith(refuse(`resume run '${resumeId}' used different --var values`));
 			}
 			process.stderr.write(
 				`pancode fleet: resume plan hash differs: prior=${planned.priorHash} current=${planned.currentHash}\n`,
@@ -627,7 +581,7 @@ async function runFleetTracked(
 					process.stderr.write(`    current: ${JSON.stringify(entry.current)}\n`);
 				}
 			});
-			return exitWith(1, stopRun);
+			return exitWith(1);
 		}
 		resume = { record, replayed: planned.replayed };
 	}
@@ -664,7 +618,6 @@ async function runFleetTracked(
 		clearTimeout(deadline);
 		return exitWith(
 			refuse(`cannot record fleet root ${fleetRootId}: ${err instanceof Error ? err.message : String(err)}`),
-			stopRun,
 		);
 	}
 	/** A durable root stop request stops the fleet: checked now, before each step starts, and on a short poll. */
@@ -789,19 +742,14 @@ async function runFleetTracked(
 			},
 			async (settled) => {
 				await beginDispatchDrain();
-				await workerHooks.drain();
-				await workerHooks.dispose();
 				// The process journal records the status this command returns (#434).
-				loaded
-					.getContract("telemetry")
-					?.setExitStatus?.(
-						settled.ok
-							? settledExitCode(settled.value.cleanRun)
-							: runSignal?.aborted
-								? settledExitCode(false)
-								: fleetFailureExitCode(settled.error),
-					);
-				await loaded.stop();
+				await host.stop({
+					exitCode: settled.ok
+						? settledExitCode(settled.value.cleanRun)
+						: runSignal?.aborted
+							? settledExitCode(false)
+							: fleetFailureExitCode(settled.error),
+				});
 			},
 			dispatch.drainAllowanceMs?.(),
 			undefined,

@@ -6,7 +6,6 @@ import {
 	executionPlanIsolationText,
 	executionPlanStepScope,
 } from "../domains/dispatch/execution-plan.js";
-import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import type { FleetRunPreviewInput, FleetRunPreviewRoute } from "../domains/dispatch/fleet-run-preview.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { inspectPlaybook } from "./playbook-preflight.js";
@@ -89,75 +88,20 @@ function projectedStep(
  * preview only, so a step its preset slot places reads the connection and model it will call.
  */
 export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): Promise<number> {
-	const [
-		{ loadDomains },
-		{ ensurePancodeState },
-		{ ConfigDomainModule },
-		{ createExtensionsDomainModule },
-		{ PluginsDomainModule },
-		{ readServedPlugins },
-		{ InteropDomainModule },
-		{ HubDomainModule },
-		{ createContextDomainModule },
-		{ memoryRecordCount },
-		{ ProvidersDomainModule },
-		{ SafetyDomainModule },
-		{ createPromptsDomainModule },
-		{ createAgentsDomainModule },
-		{ loadSkills },
-		{ createCliWorkerHooks },
-		{ createTelemetryDomainModule },
-		{ SchedulingDomainModule },
-		{ createDispatchDomainModule },
-		{ SessionDomainModule },
-		{ fleetRouteResolver },
-		{ agentRoleFactsResolver },
-	] = await Promise.all([
-		import("../core/domain-loader.js"),
-		import("../domains/install/index.js"),
-		import("../domains/config/module.js"),
-		import("../domains/extensions/module.js"),
-		import("../domains/plugins/module.js"),
-		import("../domains/plugins/index.js"),
-		import("../domains/interop/module.js"),
-		import("../domains/hub/module.js"),
-		import("../domains/context/module.js"),
-		import("../domains/memory/index.js"),
-		import("../domains/providers/module.js"),
-		import("../domains/safety/module.js"),
-		import("../domains/prompts/module.js"),
-		import("../domains/agents/module.js"),
-		import("../domains/hub/skills/loader.js"),
-		import("./worker-extension-hooks.js"),
-		import("../domains/telemetry/module.js"),
-		import("../domains/scheduling/module.js"),
-		import("../domains/dispatch/module.js"),
-		import("../domains/session/module.js"),
+	const [{ bootDispatchHost }, { fleetRouteResolver }, { agentRoleFactsResolver }] = await Promise.all([
+		import("../entry/boot/dispatch-host.js"),
 		import("../domains/dispatch/fleet-run-preview.js"),
 		import("../domains/dispatch/execution-role.js"),
 	]);
-	ensurePancodeState();
-	// Never started: the graph dispatches no worker, so no extension host runs and no hook is asked.
-	const workerHooks = createCliWorkerHooks("playbook graph");
-	const loaded = await loadDomains([
-		ConfigDomainModule,
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
-		PluginsDomainModule,
-		InteropDomainModule,
-		HubDomainModule,
-		createContextDomainModule({ memoryCount: memoryRecordCount }),
-		ProvidersDomainModule,
-		SafetyDomainModule,
-		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
-		createAgentsDomainModule({ loadSkills }),
-		workerHooks.middlewareModule,
-		createTelemetryDomainModule(),
-		SchedulingDomainModule,
-		createDispatchDomainModule({ workerSteering: false, workerHooks: workerHooks.workerHooks }),
-		SessionDomainModule,
-	]);
+	// Worker hooks are never started: the graph dispatches no worker, so no extension host runs and no hook is asked.
+	const host = await bootDispatchHost({
+		command: "playbook graph",
+		ensureState: true,
+		telemetryRetention: false,
+		workerSteering: false,
+	});
 	try {
-		const dispatch = loaded.getContract("dispatch");
+		const { dispatch, loaded } = host;
 		const agents = loaded.getContract("agents");
 		const resolveRoute: PlaybookGraphRouteResolver =
 			dispatch && agents
@@ -168,8 +112,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 				: () => null;
 		return runPlaybookGraph(args, resolveRoute);
 	} finally {
-		await loaded.stop();
-		await workerHooks.dispose();
+		await host.stop();
 	}
 }
 
