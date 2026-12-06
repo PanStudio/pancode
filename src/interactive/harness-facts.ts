@@ -153,6 +153,7 @@ interface HarnessWorkFacts {
 	readonly dispatchRows: ReadonlyArray<DispatchBoardRow>;
 	readonly liveRows: ReadonlyArray<DispatchBoardRow>;
 	readonly settledWorkerRows: ReadonlyArray<DispatchBoardRow>;
+	readonly lastCleanTurnSettledAt: number | null;
 	readonly loops: ReadonlyArray<JobRecord>;
 	readonly taskBoard: TaskBoardSnapshot | null;
 	readonly localCapacity: LocalCapacity | null;
@@ -551,6 +552,7 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		sameArray(prev.work.dispatchRows, next.work.dispatchRows) &&
 		sameArray(prev.work.liveRows, next.work.liveRows) &&
 		sameArray(prev.work.settledWorkerRows, next.work.settledWorkerRows) &&
+		prev.work.lastCleanTurnSettledAt === next.work.lastCleanTurnSettledAt &&
 		sameArray(prev.work.loops, next.work.loops) &&
 		prev.work.taskBoard === next.work.taskBoard &&
 		prev.work.localCapacity === next.work.localCapacity &&
@@ -777,12 +779,27 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		};
 	};
 
+	let observedLastTurn: TurnSummary | null = null;
+	let lastCleanTurnSettledAt: number | null = null;
+	const syncCleanTurnSettledAt = (): number | null => {
+		const last = producers.getLastTurnSummary?.() ?? null;
+		if (last !== observedLastTurn) {
+			observedLastTurn = last;
+			if (last !== null && last.stopReason === "stop") {
+				const st = producers.getAgentStatus?.();
+				lastCleanTurnSettledAt = st?.phase === "ended" && st.since > 0 ? st.since : Date.now();
+			}
+		}
+		return lastCleanTurnSettledAt;
+	};
+
 	const work = (): HarnessWorkFacts => {
 		const dispatchRows = producers.getDispatchRows?.() ?? [];
 		return {
 			dispatchRows,
 			liveRows: producers.getLiveDispatchRows?.() ?? dispatchRows,
 			settledWorkerRows: producers.getSettledWorkerRows?.() ?? [],
+			lastCleanTurnSettledAt: syncCleanTurnSettledAt(),
 			loops: producers.getLoops?.() ?? [],
 			taskBoard: producers.getTaskBoard?.() ?? null,
 			localCapacity: dispatchRows.length > 0 ? (producers.getLocalCapacity?.() ?? null) : null,

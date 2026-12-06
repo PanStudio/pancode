@@ -202,6 +202,8 @@ export function projectFooterRenderState(
 		status: activity.status,
 		toolCounts: activity.toolCounts,
 		dispatchRows: work.dispatchRows,
+		settledWorkerRows: work.settledWorkerRows,
+		lastCleanTurnSettledAt: work.lastCleanTurnSettledAt,
 		throughput: telemetry.throughput,
 		telemetry: spend,
 		tick: frame,

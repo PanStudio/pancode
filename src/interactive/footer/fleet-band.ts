@@ -105,6 +105,51 @@ function settledFailure(row: DispatchBoardRow): boolean {
 	);
 }
 
+function normalizedAssignmentKey(row: DispatchBoardRow): string | null {
+	if (row.plan?.rootId) return `plan:${row.plan.rootId}`;
+	const summary = row.taskSummary?.trim().toLowerCase().replace(/\s+/gu, " ");
+	return summary && summary.length > 0 ? `task:${summary}` : null;
+}
+
+/**
+ * Partition settled worker failures into unresolved failures that still need the operator (earn red)
+ * vs. recovered/superseded failures that Panos already relaunched or settled a later clean turn past
+ * (dropped from the red Fleet band and folded to a quiet count in the expanded deck).
+ */
+export function classifySettledFailures(
+	liveRows: ReadonlyArray<DispatchBoardRow>,
+	settledRows: ReadonlyArray<DispatchBoardRow>,
+	lastCleanTurnSettledAt: number | null = null,
+): { unresolved: DispatchBoardRow[]; recoveredCount: number } {
+	const failed = settledRows.filter(settledFailure);
+	if (failed.length === 0) return { unresolved: [], recoveredCount: 0 };
+
+	const healthy = [...liveRows, ...settledRows].filter(
+		(row) => !isTerminal(row) || (row.status === "completed" && !settledFailure(row)),
+	);
+	const unresolved: DispatchBoardRow[] = [];
+	let recoveredCount = 0;
+
+	for (const row of failed) {
+		const failedAt = row.settledAtMs ?? 0;
+		const failedKey = normalizedAssignmentKey(row);
+		const superseded = healthy.some((other) => {
+			if (other.runId === row.runId || other.agentId !== row.agentId) return false;
+			const otherAt = !isTerminal(other) ? Number.MAX_SAFE_INTEGER : (other.settledAtMs ?? 0);
+			if (otherAt > failedAt) return true;
+			const otherKey = normalizedAssignmentKey(other);
+			return failedKey !== null && otherKey !== null && failedKey === otherKey;
+		});
+		const parentRecovered = lastCleanTurnSettledAt !== null && failedAt > 0 && lastCleanTurnSettledAt > failedAt;
+		if (superseded || parentRecovered) {
+			recoveredCount += 1;
+		} else {
+			unresolved.push(row);
+		}
+	}
+	return { unresolved, recoveredCount };
+}
+
 function bandRuns(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {
 	const planLive = rows.some((row) => row.plan !== undefined && !isTerminal(row));
 	if (!planLive) return [...rows];
@@ -471,14 +516,15 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 			? deps.isWatchPaneVisible() === true
 			: deps.facts?.work().watchPaneVisible === true;
 
-	/** The band's runs; a failure `/fleet` or the workers dock has shown the operator stops pinning the band. */
+	/** The band's runs; recovered/superseded failures leave automatically, and `/fleet` acknowledges unresolved ones. */
 	const currentFeed = (shown: boolean): { runs: DispatchBoardRow[]; loops: ReadonlyArray<JobRecord> } => {
 		const work = deps.facts?.work();
 		const live = deps.getRows?.() ?? work?.liveRows ?? [];
-		const failed = (deps.getSettledRows?.() ?? work?.settledWorkerRows ?? []).filter(settledFailure);
-		if (shown) for (const row of failed) acknowledged.add(row.runId);
+		const allSettled = deps.getSettledRows?.() ?? work?.settledWorkerRows ?? [];
+		const { unresolved } = classifySettledFailures(live, allSettled, work?.lastCleanTurnSettledAt ?? null);
+		if (shown) for (const row of unresolved) acknowledged.add(row.runId);
 		const listed = new Set(live.map((row) => row.runId));
-		const kept = failed.filter((row) => !acknowledged.has(row.runId) && !listed.has(row.runId));
+		const kept = unresolved.filter((row) => !acknowledged.has(row.runId) && !listed.has(row.runId));
 		const runs = bandRuns(kept.length === 0 ? live : [...live, ...kept]);
 		const loops = deps.getLoops?.() ?? work?.loops ?? [];
 		return { runs, loops };

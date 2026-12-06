@@ -92,11 +92,17 @@ function paintRaisedRow(theme: PancodeTheme, inner: string, width: number): stri
 
 /** Format left identity for Unicode (`default · dir · branch*`) vs ASCII (`default  dir (branch*)`). */
 function formatIdentity(autonomyText: string, cwdText: string, branchText: string, sep: string): string {
+	const cwdPlain = stripTerminalSequences(cwdText).trim();
+	const branchPlain = stripTerminalSequences(branchText).replace(/\*$/u, "").trim();
+	const effectiveCwd = cwdPlain.length > 0 && cwdPlain === branchPlain ? "" : cwdText;
 	if (asciiOnly()) {
-		const loc = cwdText && branchText ? `${cwdText} (${branchText})` : cwdText || (branchText ? `(${branchText})` : "");
+		const loc =
+			effectiveCwd && branchText
+				? `${effectiveCwd} (${branchText})`
+				: effectiveCwd || (branchText ? `(${branchText})` : "");
 		return [autonomyText, loc].filter(Boolean).join("  ");
 	}
-	return [autonomyText, cwdText, branchText].filter(Boolean).join(sep);
+	return [autonomyText, effectiveCwd, branchText].filter(Boolean).join(sep);
 }
 
 /** Word-boundary truncation for alerts and feedback lines. */
@@ -199,7 +205,7 @@ function retryCountLabel(retry: RetryOverlay | undefined): string | null {
 }
 
 /** Concise phase/command phrase for Row 1 (and compact busy Row 1 / Work island). */
-export function renderPhaseSegment(
+function renderPhaseSegment(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
 	width: number,
@@ -746,74 +752,6 @@ function knowsBasicKeys(learned: HarnessLearnedFacts | undefined): boolean {
 	);
 }
 
-/** Slimmed 1-row `raisedSurface` anchor bar when the Alt+U deck drawer is open (no repeated facts). */
-function renderSlimAnchorBar(
-	baseTheme: PancodeTheme,
-	state: FooterDashboardRenderState,
-	width: number,
-	policy: TierPolicy,
-	inlineFeedback?: Notification,
-): string {
-	const theme = onRaisedTheme(baseTheme);
-	const innerWidth = width >= 4 ? width - 2 : width;
-	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
-	const railSep = theme.fg("separator", ` ${GLYPH.rail} `);
-	const brand = wordmarkName(theme);
-	const cwdList = pathForms(clean(state.workspace.cwd), width >= ROUTE_CONNECTION_MIN_COLS ? "full" : "base");
-	const branch = renderBranchSegment(theme, state);
-	const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
-	const fold = theme.fg("keyboardHint", `${deckKey} fold`);
-
-	const busy = isMainBusy(state.status);
-	const leaderKey = actionKeyLabel("pancode.leader") ?? "Ctrl+G";
-
-	const workspaceSlot = state.workspaceLine?.trim() ? state.workspaceLine : null;
-	const controlParts: string[] = inlineFeedback
-		? [formatCalmFeedback(theme, inlineFeedback.text, Math.max(16, Math.floor(innerWidth * 0.5)))]
-		: workspaceSlot
-			? [truncateToWidth(workspaceSlot, Math.max(16, Math.floor(innerWidth * 0.6)), GLYPH.ellipsis, false)]
-			: busy
-				? [
-						theme.fg("keyboardHint", "Enter steers"),
-						...(width >= 96 ? [theme.fg("keyboardHint", "/usage"), theme.fg("keyboardHint", "/context")] : []),
-					]
-				: knowsBasicKeys(state.learned) || policy.provenance
-					? width >= 96
-						? ["/usage", "/context", "/fleet"].map((cmd) => theme.fg("keyboardHint", cmd))
-						: width >= 80
-							? ["/usage", "/context"].map((cmd) => theme.fg("keyboardHint", cmd))
-							: []
-					: width >= 96
-						? [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", `${leaderKey} actions`)]
-						: width >= 80
-							? [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", leaderKey)]
-							: [theme.fg("keyboardHint", "? keys")];
-
-	const rightCandidates: string[] = [
-		...(controlParts.length > 0 ? [`${controlParts.join(sep)}${railSep}${fold}`] : []),
-		...(controlParts.length > 1 ? [`${controlParts[0]}${railSep}${fold}`] : []),
-		fold,
-	];
-
-	// Route island owns the autonomy / YOLO badge while the deck is open, so the slimmed anchor bar leads with PanCode.
-	const leftCandidates: string[] = [
-		formatIdentity(brand, cwdList[0] ? theme.fg("workspacePath", cwdList[0]) : "", branch, sep),
-		formatIdentity(brand, cwdList.at(-1) ? theme.fg("workspacePath", cwdList.at(-1) as string) : "", branch, sep),
-		formatIdentity(brand, cwdList.at(-1) ? theme.fg("workspacePath", cwdList.at(-1) as string) : "", "", sep),
-		brand,
-	];
-
-	for (const left of leftCandidates) {
-		for (const right of rightCandidates) {
-			if (visibleWidth(left) + 2 + visibleWidth(right) <= innerWidth) {
-				const gap = innerWidth - visibleWidth(left) - visibleWidth(right);
-				return paintRaisedRow(baseTheme, `${left}${" ".repeat(gap)}${right}`, width);
-			}
-		}
-	}
-	return paintRaisedRow(baseTheme, truncateToWidth(`${brand} ${fold}`, innerWidth, GLYPH.ellipsis, false), width);
-}
-
 /** Compact busy Row 1 (plain ground above status bar): `<spinner> <phase/cmd> · <elapsed> · Esc stops` + workers/loop. */
 function renderCompactBusyRow(theme: PancodeTheme, state: FooterDashboardRenderState, width: number): string {
 	const innerWidth = width >= 4 ? width - 2 : width;
@@ -847,7 +785,7 @@ function renderCompactBusyRow(theme: PancodeTheme, state: FooterDashboardRenderS
 	return `${pad}${truncateToWidth(left, innerWidth, GLYPH.ellipsis, false)}`;
 }
 
-export function activeTaskBrief(theme: PancodeTheme, state: FooterDashboardRenderState, room: number): string | null {
+function activeTaskBrief(theme: PancodeTheme, state: FooterDashboardRenderState, room: number): string | null {
 	const board = state.agent.taskBoard;
 	if (!board || board.tasks.length === 0) return null;
 	const counts = taskBoardCounts(board);
@@ -904,7 +842,7 @@ function renderKeyWhisperRow(
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const railSep = theme.fg("separator", ` ${GLYPH.rail} `);
 	const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
-	const deckCue = theme.fg("keyboardHint", `${deckKey} details`);
+	const deckCue = theme.fg("keyboardHint", state.deckOpen === true ? `${deckKey} fold` : `${deckKey} harness`);
 	const deckWidth = visibleWidth(deckCue);
 
 	const composeAnchored = (left: string, rightPrefix = ""): string => {
@@ -1012,6 +950,19 @@ function renderKeyWhisperRow(
 			learning: false,
 		});
 		left = hint ? theme.fg("keyboardHint", hint) : "";
+	} else if (state.deckOpen === true) {
+		const leaderKey = actionKeyLabel("pancode.leader") ?? "Ctrl+G";
+		const openItems =
+			width >= 96
+				? [
+						theme.fg("keyboardHint", "? keys"),
+						theme.fg("keyboardHint", `${leaderKey} actions`),
+						theme.fg("keyboardHint", "/usage"),
+						theme.fg("keyboardHint", "/context"),
+					]
+				: [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", "/usage")];
+		left = openItems.join(sep);
+		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
 	} else if (knowsBasicKeys(state.learned)) {
 		const parts: string[] = [];
 		const last = state.agent.lastTurn;
@@ -1052,10 +1003,43 @@ function renderKeyWhisperRow(
 			rightPrefix = rightPrefix === "" ? line : `${rightPrefix}${sep}${line}`;
 		}
 	}
+	const bgAgents = state.background?.length ?? 0;
+	const livePulseParts: string[] = [];
+	if (idleWorkers > 0) {
+		livePulseParts.push(
+			theme.fg("wordmark", `${GLYPH.running} ${idleWorkers} ${idleWorkers === 1 ? "worker" : "workers"}`),
+		);
+	}
+	if (bgAgents > 0) {
+		livePulseParts.push(
+			theme.fg("wordmarkCode", `${GLYPH.running} ${clean(state.background?.[0]?.purpose ?? "background")}`),
+		);
+	}
+	if (!rightPrefix && livePulseParts.length > 0 && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
+		rightPrefix = truncateToWidth(livePulseParts.join(sep), rightPrefixRoom, GLYPH.ellipsis, false);
+	}
+	if (
+		!rightPrefix &&
+		!draftContext &&
+		tierPolicy(state.outputStyle ?? presentationTier()).provenance &&
+		state.deckOpen !== true
+	) {
+		const last = state.agent.lastTurn;
+		const speed = footerRateSpeed(state);
+		const provParts = [
+			...(last !== null
+				? [theme.fg("metadata", `last ${formatElapsed(Math.max(0, last.elapsedMs - (last.humanWaitMs ?? 0)))}`)]
+				: []),
+			...(speed ? [theme.fg("metadata", speed)] : []),
+		];
+		if (provParts.length > 0 && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
+			rightPrefix = truncateToWidth(provParts.join(sep), rightPrefixRoom, GLYPH.ellipsis, false);
+		}
+	}
 	if (!rightPrefix && !draftContext && state.whisper && rightPrefixRoom >= 14) {
 		rightPrefix = truncateToWidth(theme.fg("annotation", clean(state.whisper)), rightPrefixRoom, GLYPH.ellipsis, false);
 	}
-	if (!draftContext && width >= 80) {
+	if (!draftContext && width >= 80 && state.deckOpen !== true) {
 		const brand = wordmarkName(theme, { bold: false });
 		const combined = rightPrefix ? `${rightPrefix}${railSep}${brand}` : brand;
 		if (visibleWidth(combined) <= rightPrefixRoom) rightPrefix = combined;
@@ -1277,7 +1261,7 @@ export function renderStatusLineParts(
 	const theme = themeOverride ?? pancodeTheme();
 	const surfaceOwnsKeys = keyContext === "surface" || state.approvalDocked === true;
 	const reduced = w < FOOTER_W1_CELLS || terminalRows < FOOTER_H1_ROWS || surfaceOwnsKeys;
-	const showRow2 = !deckOpen && policy.hintRow && !reduced;
+	const showRow2 = policy.hintRow && !reduced;
 	const staticMemo =
 		baseKey !== null && lastMemo !== null && lastMemo.baseKey === baseKey && !hasExpiringNotice ? lastMemo : null;
 
@@ -1320,29 +1304,30 @@ export function renderStatusLineParts(
 				: renderPhaseSegment(theme, state, w, innerWidth);
 	const activityRow = compactBusy ? phase : phase ? `${pad}${fitRoom(phase, innerWidth)}` : "";
 	let cachedRow2: string | null = null;
-	if (deckOpen) {
-		bodyRows.push(renderSlimAnchorBar(theme, state, w, policy, feedback));
-	} else {
-		const compactDoor =
-			!policy.hintRow && !busy && !reduced && state.compactKeysDoor === true && state.learned?.hydrated === true;
-		const inlineFeedback =
-			!showRow2 && !(!policy.hintRow && !busy && !reduced && alertRows.length === 0) ? feedback : undefined;
-		bodyRows.push(
-			renderStatusBar(theme, state, w, policy, {
-				compactKeysDoor: compactDoor,
-				inlineFeedback,
-			}),
-		);
-		if (showRow2) {
-			cachedRow2 =
-				staticMemo !== null && !hasLoops && staticMemo.row2 !== null
-					? staticMemo.row2
-					: renderKeyWhisperRow(theme, state, w, feedback);
-			bodyRows.push(cachedRow2);
-		} else if (!policy.hintRow && !busy && !reduced && alertRows.length === 0 && feedback !== undefined) {
-			// Compact idle setting feedback renders below the status bar in calm body tone (never above, <= 2 rows).
-			bodyRows.push(`${pad}${formatCalmFeedback(theme, feedback.text, innerWidth)}`);
-		}
+	const compactDoor =
+		!deckOpen &&
+		!policy.hintRow &&
+		!busy &&
+		!reduced &&
+		state.compactKeysDoor === true &&
+		state.learned?.hydrated === true;
+	const inlineFeedback =
+		!showRow2 && !(!policy.hintRow && !busy && !reduced && alertRows.length === 0) ? feedback : undefined;
+	bodyRows.push(
+		renderStatusBar(theme, state, w, policy, {
+			compactKeysDoor: compactDoor,
+			inlineFeedback,
+		}),
+	);
+	if (showRow2) {
+		cachedRow2 =
+			staticMemo !== null && !hasLoops && staticMemo.row2 !== null
+				? staticMemo.row2
+				: renderKeyWhisperRow(theme, state, w, feedback);
+		bodyRows.push(cachedRow2);
+	} else if (!deckOpen && !policy.hintRow && !busy && !reduced && alertRows.length === 0 && feedback !== undefined) {
+		// Compact idle setting feedback renders below the status bar in calm body tone (never above, <= 2 rows).
+		bodyRows.push(`${pad}${formatCalmFeedback(theme, feedback.text, innerWidth)}`);
 	}
 
 	const activityRows = activityRow ? [activityRow] : [];
