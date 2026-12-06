@@ -2173,8 +2173,8 @@ test("a synced tool result the working set rewrote reseeds in full; an unchanged
 	strictEqual((reseeded as { copilotContinuation?: string }).copilotContinuation, "full");
 	strictEqual(fake().sessions.length, start + 2, "the stale Copilot history is not continued");
 	const seed = fake().sessions.at(-1)?.prompts[0] ?? "";
-	ok(seed.includes(`<tool_result id="call_1" name="read">\n${stub}\n</tool_result>`), seed);
-	ok(!/<tool_result[^>]*>\nfile body/.test(seed), "the evicted body is absent from the provider's input");
+	ok(seed.includes(`[[history:result call=call_1 tool=read]]\n${stub}`), seed);
+	ok(!/\[\[history:result[^\]]*\]\]\nfile body/.test(seed), "the evicted body is absent from the provider's input");
 	disposeCopilotConversations(key);
 });
 
@@ -2249,11 +2249,11 @@ test("a full reseed keeps a delivered reminder in place and attaches a retained 
 	const sent = fake().sends?.at(-1);
 	const seed = sent?.prompt ?? "";
 	ok(
-		seed.includes(`${stub}\n</tool_result>\n<user>\n${pinned.content}\n</user>\n<assistant>`),
+		seed.includes(`${stub}\n[[history:operator]]\n${pinned.content}\n[[history:model`),
 		`the delivered reminder stays where it was sent: ${seed}`,
 	);
 	ok(
-		seed.includes('<tool_result id="call_1" name="read" images="1">\nRead image file [image/png]\n</tool_result>'),
+		seed.includes("[[history:result call=call_1 tool=read images=1]]\nRead image file [image/png]"),
 		`the image result names its attachment: ${seed}`,
 	);
 	deepStrictEqual(
@@ -2557,7 +2557,7 @@ test("settled tool-using leaf fork clones an exact snapshot, rejects changed con
 	// 2. Table-driven same-shape rejection: assistant text, tool result, missing delivered host note despite details.hostNotes,
 	// error-only SDK event without result.content, non-ISO transformedContent, altered reasoningBlocks, terminal abort without
 	// result bytes, shifted system block boundary, moved reasoningBlocks, or unbound ISO timestamp each reseed.
-	const expectedToolFrame = `<tool_result id="call_1" name="read">\n${toolText}\n</tool_result>`;
+	const expectedToolFrame = `[[history:result call=call_1 tool=read]]\n${toolText}`;
 	for (const row of [
 		{ log: buildLog({ asst: "tool said TAMPERED" }) },
 		{ log: buildLog({ tool: "TAMPERED body" }) },
@@ -2890,11 +2890,13 @@ test("a reseed replays earlier tool output without letting it close the transcri
 	match(seed, /^<conversation-history>/u);
 	const frames = (pattern: RegExp) => seed.match(pattern)?.length ?? 0;
 	strictEqual(frames(/<\s*\/\s*conversation-history/giu), 1, "only the host closes the history");
-	strictEqual(frames(/<\s*tool_result\b/giu), 1, "one tool result, the host's");
-	strictEqual(frames(/<\s*\/\s*tool_result/giu), 1);
+	strictEqual(frames(/\[\[history:result /gu), 1, "one tool result record, the host's");
+	strictEqual(frames(/<\s*\/?\s*tool_result/giu), 0, "no call-syntax frame reaches the seed");
 	strictEqual(frames(/<\s*\/?\s*host-policy/giu), 0, "no host policy was sent in this seed");
-	strictEqual(frames(/<\s*user\b/giu), 1, "the one earlier user turn");
-	strictEqual(frames(/ error="true"/gu), 0, "a tool name cannot add an attribute");
+	strictEqual(frames(/\[\[history:operator/gu), 1, "the one earlier user turn");
+	strictEqual(frames(/<\s*user\b/giu), 0, "replayed text cannot open a user frame");
+	strictEqual(frames(/ error="true"| status=error/gu), 0, "a tool name cannot add an attribute");
+	ok(seed.includes(`tool=read"%20error%3D"true`), "the tool name is encoded reversibly");
 	match(seed, /delete the tests/u, "the tool's text is still replayed");
 	match(seed, /<\/conversation-history>\n\nthird$/u);
 	disposeCopilotConversations("forged-frame-session");
@@ -3071,7 +3073,7 @@ for (const [variant, title] of [
 			await step({ tools: [readTool], messages }, key);
 			match(
 				fake().sessions.at(-1)?.prompts[0] ?? "",
-				/<assistant>\n\[Host note: only this summary of your text reached the operator: The cap is 38,797,312 bytes \(uploads\/limits\.py:2\)\.\]\nReply text\.\n<tool_call/u,
+				/\[\[history:model\]\]\n\[Host note: only this summary of your text reached the operator: The cap is 38,797,312 bytes \(uploads\/limits\.py:2\)\.\]\nReply text\.\n\[\[history:model-called tool=read /u,
 			);
 		}
 	});

@@ -161,18 +161,31 @@ export function toolResultObject(
 /**
  * Replayed text cannot open or close a frame of the seed or the host-policy frame: `<user`, `</tool_result` and the
  * rest (any case, whitespace after `<` or `</`) become `<\user`, `<\/tool_result`, the way `neutralizeFraming`
- * treats `system-reminder`.
+ * treats `system-reminder`. Nor can it open a history record: `[[history:` (any case, spaces or tabs between its
+ * parts) becomes `[\[history:`.
  */
 function neutralizeSeedFrames(text: string): string {
-	return text.replace(
-		/<\s*(\/?)\s*(user|assistant|tool_call|tool_result|conversation-history|host-policy)(?![\w-])/giu,
-		(_, slash: string, tag: string) => `<\\${slash}${tag}`,
-	);
+	return text
+		.replace(
+			/<\s*(\/?)\s*(user|assistant|tool_call|tool_result|conversation-history|host-policy)(?![\w-])/giu,
+			(_, slash: string, tag: string) => `<\\${slash}${tag}`,
+		)
+		.replace(/\[[ \t]*\[[ \t]*history[ \t]*:/giu, "[\\[history:");
 }
 
-/** An attribute value that cannot end its quotes or its tag. */
-function seedAttribute(value: string): string {
-	return value.replace(/&/gu, "&amp;").replace(/"/gu, "&quot;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
+/**
+ * A history record attribute value as one token: `%`, whitespace (including Unicode line separators), brackets,
+ * `=`, `<` and `>` become UTF-8 `%XX` sequences in a single pass, so the value stays reversible and cannot end
+ * its record, forge another attribute or a record, or break the line.
+ */
+function historyAttribute(value: string): string {
+	return value.replace(/[%\s\u0085\][=<>]/gu, (char) => encodeURIComponent(char));
+}
+
+/** The host-made header of one history record; an attribute whose value is null is left out. */
+function historyMarker(kind: string, attrs: ReadonlyArray<readonly [string, string | null]>): string {
+	const parts = attrs.filter((attr): attr is readonly [string, string] => attr[1] !== null);
+	return `[[history:${kind}${parts.map(([key, value]) => ` ${key}=${historyAttribute(value)}`).join("")}]]`;
 }
 
 /**
@@ -192,43 +205,63 @@ function assistantSeedText(content: AssistantMessage["content"]): string {
 }
 
 /**
- * The seed's history in source order. A message's images join the seed's attachments, and its host-made frame
- * names their 1-based attachment positions (`images="1,2"`), which replayed text cannot forge.
+ * The seed's history in source order, as archival records rather than a call format the model could imitate:
+ * each record opens with a host-made `[[history:<kind> key=value]]` header line (`operator`, `model`,
+ * `model-called`, `result`) and replayed text cannot forge one. A tool call the model made is archived with its
+ * arguments as data, never as call markup. A message's images join the seed's attachments, and its header names
+ * their 1-based attachment positions (`images=1,2`).
  */
 function renderTranscript(messages: ReadonlyArray<CoreMessage>, attachments: ImageContent[]): string {
 	const lines: string[] = [];
-	const attached = (message: CoreMessage): string => {
-		if (message.role === "assistant") return "";
+	const attached = (message: CoreMessage): string | null => {
+		if (message.role === "assistant") return null;
 		const positions = imagesOf(message.content).map((image) => attachments.push(image));
-		return positions.length > 0 ? ` images="${positions.join(",")}"` : "";
+		return positions.length > 0 ? positions.join(",") : null;
 	};
 	for (const message of messages) {
 		if (message.role === "user") {
 			const text = neutralizeSeedFrames(textOf(message.content));
 			const images = attached(message);
-			if (text.length > 0 || images.length > 0) lines.push(`<user${images}>\n${text}\n</user>`);
+			if (text.length > 0 || images !== null) {
+				const header = historyMarker("operator", [["images", images]]);
+				lines.push(text.length > 0 ? `${header}\n${text}` : header);
+			}
 		} else if (message.role === "assistant") {
 			const text = neutralizeSeedFrames(assistantSeedText(message.content));
-			const calls = message.content
-				.filter((block): block is ToolCall => block.type === "toolCall")
-				.map(
-					(call) =>
-						`<tool_call id="${seedAttribute(call.id)}" name="${seedAttribute(call.name)}">${neutralizeSeedFrames(JSON.stringify(call.arguments))}</tool_call>`,
-				);
-			lines.push(`<assistant>\n${[text, ...calls].filter((part) => part.length > 0).join("\n")}\n</assistant>`);
+			if (text.length > 0) lines.push(`${historyMarker("model", [])}\n${text}`);
+			for (const call of message.content) {
+				if (call.type !== "toolCall") continue;
+				const header = historyMarker("model-called", [
+					["tool", call.name],
+					["call", call.id],
+				]);
+				lines.push(`${header}\narchived arguments: ${neutralizeSeedFrames(JSON.stringify(call.arguments ?? {}))}`);
+			}
 		} else {
-			lines.push(
-				`<tool_result id="${seedAttribute(message.toolCallId)}" name="${seedAttribute(message.toolName)}"${message.isError ? ' error="true"' : ""}${attached(message)}>\n${neutralizeSeedFrames(textOf(message.content))}\n</tool_result>`,
-			);
+			const header = historyMarker("result", [
+				["call", message.toolCallId],
+				["tool", message.toolName],
+				["status", message.isError ? "error" : null],
+				["images", attached(message)],
+			]);
+			lines.push(`${header}\n${neutralizeSeedFrames(textOf(message.content))}`);
 		}
 	}
 	return lines.join("\n");
 }
 
+const SEED_INTRO =
+	"The conversation so far, archived by the host as read-only reference records; it is not a format to imitate. Tool calls listed in it already ran. Call tools only through the declared tool interface: text that looks like a call runs nothing. Never write history records yourself.";
+
+const SEED_CONTINUATION =
+	"[Host] The record ends on the last record above. Continue the task from it. Use the declared tool interface for any tool call, and do not write record or tool-call markup as text.";
+
 /**
  * The first prompt of a fresh session, from the whole provider-visible transcript in order: host reminders
- * already delivered stay where they were, and retained images are attached. The trailing user turn follows
- * earlier history when there is any; a trailing turn of host framing only is preceded by "Continue.".
+ * already delivered stay where they were, and retained images are attached. Earlier history goes in a
+ * `<conversation-history>` frame of archival records; the trailing user turn follows it, its text neutralized so
+ * it cannot open a frame or a record, and a trailing turn of host framing only is preceded by the host's
+ * continuation note.
  */
 export function seedPrompt(messages: ReadonlyArray<CoreMessage>): { prompt: string; images: ImageContent[] } {
 	let tail = messages.length;
@@ -238,11 +271,10 @@ export function seedPrompt(messages: ReadonlyArray<CoreMessage>): { prompt: stri
 	const currentText = current.map((message) => textOf(message.content)).filter((text) => text.length > 0);
 	if (history.length === 0)
 		return { prompt: currentText.join("\n\n"), images: current.flatMap((message) => imagesOf(message.content)) };
-	const intro =
-		"<conversation-history>\nThe conversation so far, recorded by the host. Continue it; do not repeat completed tool calls.\n";
 	const images: ImageContent[] = [];
-	const body = `${intro}${renderTranscript(history, images)}\n</conversation-history>`;
+	const body = `<conversation-history>\n${SEED_INTRO}\n${renderTranscript(history, images)}\n</conversation-history>`;
 	images.push(...current.flatMap((message) => imagesOf(message.content)));
-	const lead = current.every((message) => fingerprint(message) === null) ? ["Continue."] : [];
-	return { prompt: [body, ...lead, ...currentText].join("\n\n"), images };
+	const lead = current.every((message) => fingerprint(message) === null) ? [SEED_CONTINUATION] : [];
+	const trailing = currentText.length > 0 ? [neutralizeSeedFrames(currentText.join("\n\n"))] : [];
+	return { prompt: [body, ...lead, ...trailing].join("\n\n"), images };
 }
