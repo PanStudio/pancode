@@ -342,6 +342,16 @@ function stakeInstall(
  */
 const UPGRADE_CHILD_ENV = { PANCODE_UPGRADE_PARENT: "1" } as const;
 
+/**
+ * The environment of a child an upgrade starts. A process started from a GUI session or another install
+ * carries that install's PANCODE_PACKAGE_ROOT, which would pin the child to the old package.
+ */
+function childEnv(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
+	delete env.PANCODE_PACKAGE_ROOT;
+	return env;
+}
+
 async function runInstallerUpgrade(installation: Installation, invocation: UpgradeInvocation): Promise<Installation> {
 	const record = installation.installer;
 	if (installation.kind !== "installer" || record === undefined)
@@ -350,11 +360,7 @@ async function runInstallerUpgrade(installation: Installation, invocation: Upgra
 		invocation.command,
 		invocation.args,
 		process.platform === "win32" ? "install.ps1" : "install.sh",
-		{
-			...process.env,
-			...invocation.env,
-			...UPGRADE_CHILD_ENV,
-		},
+		childEnv({ ...invocation.env, ...UPGRADE_CHILD_ENV }),
 		{ cwd: packageManagerCwd(record.root) },
 	);
 	const updated = readInstallerRecord(record.root);
@@ -384,10 +390,12 @@ async function runPostInstallUpgrade(
 	presenter: InstallPresenter,
 ): Promise<void> {
 	const args = [installation.entry, "upgrade", "--post-install", `--channel=${opts.channel}`, "--json"];
-	const output = await runChild(nodeFor(installation), args, "pancode upgrade --post-install", {
-		...process.env,
-		...UPGRADE_CHILD_ENV,
-	});
+	const output = await runChild(
+		nodeFor(installation),
+		args,
+		"pancode upgrade --post-install",
+		childEnv(UPGRADE_CHILD_ENV),
+	);
 	let report: {
 		steps: Array<{ type: string; message: string }>;
 		warnings: string[];
@@ -434,6 +442,7 @@ async function runBackgroundRestart(installation: Installation): Promise<string>
 		nodeFor(installation),
 		[installation.entry, "gui", "background", "restart", "--if-idle"],
 		"pancode gui background restart --if-idle",
+		childEnv(),
 	);
 	const lines = output.trim().split(/\r?\n/).filter(Boolean);
 	if (lines.length !== 1) throw new Error("background restart did not return its one-line result");
@@ -458,7 +467,7 @@ function handoverCommand(installation: Installation): string {
 
 async function runRestart(installation: Installation): Promise<number> {
 	return new Promise((resolve, reject) => {
-		const child = spawn(nodeFor(installation), [installation.entry], { stdio: "inherit" });
+		const child = spawn(nodeFor(installation), [installation.entry], { stdio: "inherit", env: childEnv() });
 		// Both share the foreground process group. Let the new CLI own Ctrl+C.
 		const interrupt = () => {};
 		const terminate = () => {
@@ -590,7 +599,9 @@ async function runUpgradeRollback(
 	try {
 		result = await runCommandVector(windows ? "powershell.exe" : "sh", args, {
 			env: Object.fromEntries(
-				Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+				Object.entries(process.env).filter(
+					(entry): entry is [string, string] => entry[1] !== undefined && entry[0] !== "PANCODE_PACKAGE_ROOT",
+				),
 			),
 			timeoutMs: 60_000,
 		});

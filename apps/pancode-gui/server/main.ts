@@ -131,7 +131,7 @@ export async function main(args = process.argv.slice(2)) {
 		const reused =
 			values.reuse === "required"
 				? await background
-						.tryStartBackground(directory, resolvePackageRoot())
+						.tryStartBackground(directory, resolvePackageRoot(), undefined, undefined, launch())
 						.then((url) => (url ? { kind: "open" as const, url, running: null } : { kind: "absent" as const }))
 				: await background.preferBackground(
 						directory,
@@ -206,6 +206,8 @@ export async function main(args = process.argv.slice(2)) {
 	const settings = { fixture: values.fixture, installDelayMs: 900 };
 	if (!scratch) {
 		registerRunningBuild("gui");
+		// The startup version is cached before an in-place upgrade can overwrite package.json.
+		getVersionInfo();
 		// The GUI has no footer: a native install updates itself in the background, as a terminal session does.
 		startDailyUpdates(releaseFetch);
 	}
@@ -261,6 +263,7 @@ export async function main(args = process.argv.slice(2)) {
 	});
 	// Held here so the opener's URL carries a single-use launch ticket rather than the launch token.
 	const clients = new ClientRegistry();
+	const isIdle = () => !(operations.activeCount || cli.activeCount || setup.busy) && supervisor.restartSafe;
 	const app = createApp({
 		token,
 		clients,
@@ -285,7 +288,7 @@ export async function main(args = process.argv.slice(2)) {
 		evidence: new EvidenceService(reads, cli, workspaces, operations),
 		connections: new ConnectionsService(cli, workspaces, settingsService, operations, supervisor),
 		sessions,
-		idle: () => !(operations.activeCount || cli.activeCount || setup.busy) && supervisor.restartSafe,
+		idle: isIdle,
 		clientDir,
 		pwa: !!persistent,
 		desktopManaged: () => !!values.persistent && existsSync(join(dirname(values.persistent), "windows.json")),
@@ -365,10 +368,12 @@ export async function main(args = process.argv.slice(2)) {
 		if (release) response.once("close", release);
 	});
 	let closing = false;
+	let stopUpgradeWatch: (() => void) | undefined;
 	const close = async (reason: string) => {
 		if (closing) return;
 		closing = true;
 		idle?.stop();
+		stopUpgradeWatch?.();
 		process.removeListener("SIGINT", onSignal);
 		process.removeListener("SIGTERM", onSignal);
 		process.removeListener("SIGHUP", onSignal);
@@ -438,6 +443,20 @@ export async function main(args = process.argv.slice(2)) {
 	process.once("SIGTERM", onSignal);
 	// A closed terminal must not orphan detached children such as research campaigns.
 	process.once("SIGHUP", onSignal);
+	// The background app moves itself to a newer installed PanCode once it is idle, on every upgrade path.
+	if (persistent && values.persistent && !scratch && process.env.NODE_ENV !== "test") {
+		const { watchInstalledUpgrade } = await import("./launcher/background.js");
+		if (!closing)
+			stopUpgradeWatch = watchInstalledUpgrade({
+				directory: dirname(resolve(values.persistent)),
+				isIdle,
+				onInPlaceRestart: () => {
+					// launchd's KeepAlive starts the same job again, now from the upgraded package.
+					process.exitCode = 1;
+					void close("restarting for updated PanCode").catch(failClose);
+				},
+			});
+	}
 	if (values.tokenStdin) {
 		// The parent holds stdin open for the server's lifetime; its end means the parent is gone.
 		process.stdin.once("end", onStdinEnd);

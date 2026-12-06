@@ -174,6 +174,32 @@ export function startSshForward(
 	return { child, birthToken: child.pid ? processBirthToken(child.pid) : "" };
 }
 
+/**
+ * Asks an upgraded PanCode to restart the idle background app it now owns. The child is detached so it
+ * outlives the server it restarts, and drops the old PANCODE_PACKAGE_ROOT so it runs from its own package.
+ */
+export function spawnBackgroundRestart(
+	node: string,
+	entry: string,
+	directory: string,
+	env: NodeJS.ProcessEnv = process.env,
+): ChildProcess {
+	if (!isAbsolute(node) || !isAbsolute(entry) || !isAbsolute(directory))
+		throw new Error("A background restart needs absolute node, entry and directory paths.");
+	const cleanEnv: NodeJS.ProcessEnv = { ...env };
+	delete cleanEnv.PANCODE_PACKAGE_ROOT;
+	const child = spawn(node, [entry, "gui", "background", "restart", "--if-idle", "--directory", directory], {
+		env: cleanEnv,
+		shell: false,
+		detached: true,
+		stdio: "ignore",
+		windowsHide: true,
+	});
+	child.on("error", () => undefined);
+	child.unref();
+	return child;
+}
+
 export function stopPancodeCommand(child: ChildProcess, birthToken: string | null, signal: "SIGTERM" | "SIGKILL") {
 	if (!child.pid || child.exitCode !== null || child.signalCode !== null) return false;
 	if (birthToken && !birthToken.startsWith("pid-") && process.platform !== "win32")
