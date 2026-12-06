@@ -14,9 +14,11 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { Plugin } from "esbuild";
 import { defineConfig } from "tsup";
+import ts from "typescript";
 import {
 	FETCHED_GRAMMAR_PACKAGE,
 	FETCHED_GRAMMARS,
@@ -232,9 +234,76 @@ function vendorGrammars(): void {
 	}
 }
 
-/** Bundled CommonJS dependencies call `require`; every output file gets one bound to its own location. */
+/** Bundled CommonJS dependencies call `require`; only chunks that reference `require` get one. */
 const REQUIRE_BANNER =
 	'import { createRequire as __pancodeCreateRequire } from "node:module"; const require = __pancodeCreateRequire(import.meta.url);';
+
+function chunkReferencesRequire(code: string): boolean {
+	if (!code.includes("require")) return false;
+	const sourceFile = ts.createSourceFile("chunk.js", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+	let found = false;
+	const visit = (node: ts.Node): void => {
+		if (found) return;
+		if (ts.isIdentifier(node) && node.text === "require") {
+			const parent = node.parent;
+			if (parent) {
+				if ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAccessChain(parent)) && parent.name === node) return;
+				if (ts.isPropertyAssignment(parent) && parent.name === node) return;
+				if (
+					(ts.isMethodDeclaration(parent) ||
+						ts.isGetAccessorDeclaration(parent) ||
+						ts.isSetAccessorDeclaration(parent) ||
+						ts.isPropertyDeclaration(parent)) &&
+					parent.name === node
+				) {
+					return;
+				}
+				if (ts.isImportSpecifier(parent) && parent.propertyName === node) return;
+				if (ts.isExportSpecifier(parent) && parent.name === node && parent.propertyName !== undefined) return;
+				if (ts.isLabeledStatement(parent) && parent.label === node) return;
+			}
+			found = true;
+			return;
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(sourceFile);
+	return found;
+}
+
+function prependRequireBanner(text: string): string {
+	if (text.startsWith("#!")) {
+		const end = text.indexOf("\n");
+		return end === -1
+			? `${text}\n${REQUIRE_BANNER}\n`
+			: `${text.slice(0, end + 1)}${REQUIRE_BANNER}\n${text.slice(end + 1)}`;
+	}
+	return `${REQUIRE_BANNER}\n${text}`;
+}
+
+const requireBannerPlugin: Plugin = {
+	name: "pancode-require-banner",
+	setup(build) {
+		build.onEnd((result) => {
+			if (result.errors.length > 0 || !result.outputFiles) return;
+			const metaByPath = new Map<string, string>();
+			if (result.metafile) {
+				for (const key of Object.keys(result.metafile.outputs)) metaByPath.set(resolve(key), key);
+			}
+			for (let i = 0; i < result.outputFiles.length; i += 1) {
+				const file = result.outputFiles[i];
+				if (!file?.path.endsWith(".js") || !chunkReferencesRequire(file.text)) continue;
+				const text = prependRequireBanner(file.text);
+				const contents = Buffer.from(text);
+				result.outputFiles[i] = { path: file.path, text, contents, hash: file.hash };
+				const metaKey = metaByPath.get(resolve(file.path));
+				if (metaKey !== undefined && result.metafile?.outputs[metaKey]) {
+					result.metafile.outputs[metaKey].bytes = contents.byteLength;
+				}
+			}
+		});
+	},
+};
 
 /** Prepended to every file under dist/sdk/: the extension API is Apache-2.0, like its source in packages/sdk/ (NOTICE). */
 const SDK_LICENSE_HEADER = "// SPDX-License-Identifier: Apache-2.0\n// SPDX-FileCopyrightText: 2026 Anthony Kougkas\n";
@@ -276,7 +345,11 @@ export default defineConfig({
 	define: { __PANCODE_GUI_BUNDLED__: "true", ...buildProvenanceDefines() },
 	// The merge rewrites the build result, so it runs before the build id plugin reads the output list. It adds
 	// about eight seconds, so a watch rebuild skips it and keeps esbuild's chunks: same code, slower module loading.
-	esbuildPlugins: [...(process.argv.includes("--watch") ? [] : [chunkMergePlugin(REQUIRE_BANNER)]), buildIdPlugin],
+	esbuildPlugins: [
+		...(process.argv.includes("--watch") ? [] : [chunkMergePlugin()]),
+		requireBannerPlugin,
+		buildIdPlugin,
+	],
 	format: ["esm"],
 	target: "node22",
 	platform: "node",
@@ -345,10 +418,6 @@ export default defineConfig({
 		// Workspace packages resolve to their source through tsconfig paths and are bundled like src/.
 		/^@pancode\//,
 	],
-	// The shebang comes from the hashbang line in each entry source file;
-	// esbuild hoists it above this banner on the entry chunks and never puts
-	// one on a shared chunk.
-	banner: { js: REQUIRE_BANNER },
 	async onSuccess() {
 		reportBuildStage(
 			"Node bundles",
