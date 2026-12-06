@@ -372,6 +372,7 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 					...context,
 					start: () =>
 						check({ job: context.job, phase: "run", signal: context.signal }, true).status === "ready" && context.start(),
+					canContinue: () => check({ job: context.job, phase: "run", signal: context.signal }, true).status === "ready",
 				});
 				if (result.cleanupUnresolved === true) {
 					releaseSlot = false;

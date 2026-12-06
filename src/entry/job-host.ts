@@ -7,6 +7,7 @@ import { type JobOwner, type JobRecord, TURN_CONTINUATION_CAP } from "../core/jo
 import type { SandboxEnvPolicy } from "../core/sandbox/types.js";
 import { ownerTelemetryContext } from "../core/telemetry/context.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
+import type { TurnConstraints } from "../core/turn-constraints.js";
 import { captureProjectSurface } from "../core/workspace-trust.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import { createJobController, createJobStore } from "../domains/scheduling/index.js";
@@ -19,7 +20,7 @@ import type { ChatLoop } from "../session-control/chat-loop.js";
 import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
 import { createJobTool } from "../tools/job.js";
 import type { JobOperations } from "../tools/job-types.js";
-import type { ToolRegistry } from "../tools/registry/contract.js";
+import type { HostEffectCall, ToolRegistry } from "../tools/registry/contract.js";
 import type { ToolSpec } from "../tools/tool-spec.js";
 import { createJobEventHub, jobEventRunResult, mcpEventJobRefusal } from "./job-events.js";
 import {
@@ -162,14 +163,24 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 	// A command job runs when its commands would run directly, with the same containment (u8).
 	const admitJobCommands = deps.registry.admitJobCommands?.bind(deps.registry);
 	// Overlapping command slots cannot borrow another invoke's judge allow; a timer cannot outlive it either.
-	const registryJudgeScope = new AsyncLocalStorage<{ registryJudgedDepth: number }>();
-	const withRegistryJudged = async <T>(judged: boolean, fn: () => Promise<T>): Promise<T> => {
-		if (!judged) return registryJudgeScope.exit(fn);
-		const scope = { registryJudgedDepth: 1 };
+	const registryJudgeScope = new AsyncLocalStorage<{
+		registryJudgedDepth: number;
+		launchContained?: ReadonlyArray<boolean>;
+	}>();
+	const withRegistryJudged = async <T>(
+		judged: boolean,
+		fn: () => Promise<T>,
+		launchContained?: ReadonlyArray<boolean>,
+	): Promise<T> => {
+		if (!judged && launchContained === undefined) return registryJudgeScope.exit(fn);
+		const scope = {
+			registryJudgedDepth: judged ? 1 : 0,
+			...(launchContained !== undefined ? { launchContained } : {}),
+		};
 		try {
 			return await registryJudgeScope.run(scope, fn);
 		} finally {
-			scope.registryJudgedDepth -= 1;
+			scope.registryJudgedDepth = 0;
 		}
 	};
 	const mcpEvents = (): McpCapabilitySource | null => deps.mcpEvents?.() ?? null;
@@ -223,7 +234,12 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		onUnresolvedCommandCleanup: () => {
 			unresolvedCommandCleanup = true;
 		},
-		...(admitJobCommands !== undefined ? { admitCommand: admitJobCommands } : {}),
+		...(admitJobCommands !== undefined
+			? {
+					admitCommand: (effects: ReadonlyArray<HostEffectCall>, constraints?: TurnConstraints) =>
+						admitJobCommands(effects, constraints, registryJudgeScope.getStore()?.launchContained),
+				}
+			: {}),
 		isRegistryJudged: () => (registryJudgeScope.getStore()?.registryJudgedDepth ?? 0) > 0,
 		notice: deps.notice,
 	};

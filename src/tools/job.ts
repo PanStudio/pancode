@@ -54,8 +54,8 @@ export interface JobToolDeps {
 	constraints(): ToolInvokeOptions["turnConstraints"];
 	hostRefusal(): string | null;
 	admissionRefusal?(runner: JobRunner, owner: JobOwner, constraints: TurnConstraints | null): string | null;
-	/** Carries the registry's judge verdict into the controller's final authority check. */
-	withRegistryJudged?<T>(judged: boolean, fn: () => Promise<T>): Promise<T>;
+	/** Carries the registry's judge verdict and per-command containment into the controller's final authority check. */
+	withRegistryJudged?<T>(judged: boolean, fn: () => Promise<T>, launchContained?: ReadonlyArray<boolean>): Promise<T>;
 }
 
 function predicateSchema(description: string) {
@@ -405,6 +405,7 @@ export function createJobTool(deps: JobToolDeps): {
 					const runner = artifact.context.job.spec.runner;
 					const effectSandboxes = options?.effectShellSandboxes;
 					let launch: JobLaunch | JobLaunch[];
+					let launchContained: boolean[];
 					if (effectSandboxes !== undefined && runner.kind === "command") {
 						// Each command runs in the sandbox its own direct call was admitted in.
 						const launches: JobLaunch[] = [];
@@ -415,15 +416,20 @@ export function createJobTool(deps: JobToolDeps): {
 							launches.push(decided);
 						}
 						launch = launches;
+						launchContained = launches.map((entry) => entry.policy !== undefined);
 					} else {
 						const decided = jobLaunch(options?.shellSandbox, confine, cwd);
 						if ("refused" in decided) return { kind: "error", message: `job: ${decided.refused}` };
 						launch = decided;
+						const commands = runner.kind === "command" ? 1 + (runner.also?.length ?? 0) : 1;
+						launchContained = Array.from({ length: commands }, () => decided.policy !== undefined);
 					}
 					if (options?.signal?.aborted === true) return { kind: "error", message: "job: cancelled before execution." };
 					const { value: result, launches } = await collectHostLaunches(() =>
-						withRegistryJudged(options?.safetyJudgeAllowed === true, () =>
-							executeJobCommand(artifact.context, deps.autonomy?.(), deps.sandboxEnv?.(), launch),
+						withRegistryJudged(
+							options?.safetyJudgeAllowed === true,
+							() => executeJobCommand(artifact.context, deps.autonomy?.(), deps.sandboxEnv?.(), launch),
+							launchContained,
 						),
 					);
 					const record = launches.at(-1);
