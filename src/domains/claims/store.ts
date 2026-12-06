@@ -9,7 +9,6 @@ import {
 	openSync,
 	readFileSync,
 	readSync,
-	renameSync,
 	rmSync,
 	writeSync,
 } from "node:fs";
@@ -1291,16 +1290,7 @@ function rewriteLogLocked(
 	if (quarantine.length > 0) writeFileLines(siblingPath(path, "quarantine.jsonl"), quarantine);
 	if (evictedLines.length > 0) writeFileLines(claimsEvictedPath(project), evictedLines);
 	copyFileSync(path, siblingPath(path, "prev.jsonl"));
-	const temporary = siblingPath(path, `compact-${process.pid}.tmp`);
-	const fd = openSync(temporary, "w", 0o600);
-	try {
-		writeSync(fd, next);
-		fsyncSync(fd);
-	} finally {
-		closeSync(fd);
-	}
-	renameSync(temporary, path);
-	fsyncDirectory(dirname(path));
+	safeResourceWrite(path, next, { mode: 0o600 });
 	// The index described the old generation; the next append rebuilds it from this one.
 	rmSync(claimsIndexPath(project), { force: true });
 	return evicted.size;

@@ -27,7 +27,6 @@ import {
 	readdirSync,
 	readFileSync,
 	realpathSync,
-	renameSync,
 	rmdirSync,
 	rmSync,
 	unlinkSync,
@@ -39,6 +38,7 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { safeResourceWrite } from "../core/safe-resource-write.js";
 import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/dispatch/contract.js";
 import type { MeasuredDiff } from "../domains/dispatch/evidence-packet.js";
 import type { RunGateWorktreeProvenance, RunKind } from "../domains/dispatch/types.js";
@@ -345,14 +345,7 @@ function assertOwnership(ownership: CompeteGroupOwnership): CompeteGroupManifest
 
 function replaceManifest(ownership: CompeteGroupOwnership, manifest: CompeteGroupManifest): void {
 	assertOwnership(ownership);
-	const destination = manifestPath(ownership.directory);
-	const temporary = `${destination}.${randomBytes(6).toString("hex")}.tmp`;
-	try {
-		writeFileSync(temporary, `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
-		renameSync(temporary, destination);
-	} finally {
-		if (existsSync(temporary)) rmSync(temporary, { force: true });
-	}
+	safeResourceWrite(manifestPath(ownership.directory), `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf8" });
 }
 
 export function isGitRepository(root: string): boolean {

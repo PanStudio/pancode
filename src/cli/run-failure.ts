@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { existsSync, rmSync, writeSync } from "node:fs";
 import path from "node:path";
 import { type TurnAnswerEntry, turnAnswer } from "../core/answer-segments.js";
 import { readPancodeVersion } from "../core/package-root.js";
+import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { compromisedSuccess } from "../domains/dispatch/gate-verdict.js";
 import type { RunCallUsage } from "../domains/dispatch/run-call-usage.js";
 import type { RunResult } from "../domains/dispatch/types.js";
@@ -211,13 +212,10 @@ function prepareOutputTarget(resolved: string): boolean {
 
 /** `-o` is written once, by temp file and rename; false when the write failed, which leaves no file. */
 function writeOutputFile(resolved: string, bytes: string): boolean {
-	const temporary = `${resolved}.${process.pid}.tmp`;
 	try {
-		writeFileSync(temporary, bytes);
-		renameSync(temporary, resolved);
+		safeResourceWrite(resolved, bytes);
 		return true;
 	} catch {
-		rmSync(temporary, { force: true });
 		return false;
 	}
 }
