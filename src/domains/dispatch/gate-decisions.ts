@@ -13,12 +13,13 @@
 
 import { randomBytes } from "node:crypto";
 import type { Stats } from "node:fs";
-import { closeSync, existsSync, fsyncSync, lstatSync, openSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Value } from "typebox/value";
 import { sha256Hex } from "../../core/hash.js";
 import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
+import { fsyncDirectory } from "../../core/safe-resource-write.js";
 import { listStateDirectorySync, readStateFileSync } from "../../core/state-boundary.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { TelemetryContextSchema, telemetryContext } from "../../core/telemetry/context.js";
@@ -957,23 +958,10 @@ function loadPendingGateDecision(handle: PendingGateDecisionHandle): PendingGate
 	return pendingHandle(record, handle.stateDir);
 }
 
-function fsyncDirectoryBestEffort(path: string): void {
-	let fd: number | null = null;
-	try {
-		fd = openSync(path, "r");
-		fsyncSync(fd);
-	} catch {
-		// Some filesystems/platforms reject directory fsync. A resurrected
-		// pending record is harmless because materialization is idempotent.
-	} finally {
-		if (fd !== null) closeSync(fd);
-	}
-}
-
 function clearPendingGateDecision(handle: PendingGateDecisionHandle): void {
 	assertPendingHandlePath(handle);
 	rmSync(handle.path, { force: true });
-	fsyncDirectoryBestEffort(dirname(handle.path));
+	fsyncDirectory(dirname(handle.path));
 }
 
 function sameSubjectRefs(left: ReadonlyArray<RunGateSubjectRef>, right: ReadonlyArray<RunGateSubjectRef>): boolean {
