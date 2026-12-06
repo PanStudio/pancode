@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Semantic session titles generated asynchronously on a dedicated `memory` role model
- * (never the chat model), with a deterministic zero-LLM fallback so Turn 1 and
- * offline/unconfigured sessions still get a clean, concise session label.
+ * (never the chat model). When no dedicated memory route is configured, or inference
+ * fails/returns unusable output, callers emit nothing and leave the session name untouched.
  */
 
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -13,18 +13,18 @@ import type { TaskMemoryModelClient } from "./task-memory-policy.js";
 export interface SemanticSessionTitle {
 	readonly title: string;
 	readonly state?: string;
-	readonly source: "memory" | "fallback";
+	readonly source: "memory";
 }
 
 export interface SemanticTitleInput {
 	readonly prompt: string;
 	readonly activeTasks?: readonly string[];
 	readonly recentTools?: readonly string[];
-	readonly currentTitle?: string | null;
 }
 
 export interface PreparedSemanticTitleInput {
 	readonly userPrompt: string;
+	/** Exact outbound prompt string so equal dedup keys guarantee identical outbound bytes. */
 	readonly inputKey: string;
 }
 
@@ -34,6 +34,7 @@ const MAX_PROMPT_INPUT_CHARS = 600;
 const MAX_TASK_INPUT_CHARS = 120;
 const MAX_TOOL_INPUT_CHARS = 40;
 const ELLIPSIS = "...";
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const TITLE_SYSTEM_PROMPT = `You write ultra-concise live titles for an engineering agent session shown in a terminal tab and footer.
 Given the user's latest prompt and optional active task titles and recent tools, return ONLY one JSON object:
@@ -42,6 +43,25 @@ Rules:
 - Start "title" with a capitalized gerund or action verb (e.g. "Fixing tile contrast on mid-gray grounds", "Auditing Pi SDK breaking changes").
 - Never include file paths with home directories, secrets, quotes, markdown, or trailing punctuation.
 - Keep "title" under 48 characters and "state" under 20 characters (omit "state" if nothing specific).`;
+
+function toGraphemes(text: string): string[] {
+	return Array.from(GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
+}
+
+/** Cap a string by grapheme clusters AND Unicode code points so neither ever exceeds `maxChars`. */
+function takeWithinCap(graphemes: readonly string[], maxChars: number): string {
+	let out = "";
+	let codePoints = 0;
+	let count = 0;
+	for (const grapheme of graphemes) {
+		const cp = [...grapheme].length;
+		if (count + 1 > maxChars || codePoints + cp > maxChars) break;
+		out += grapheme;
+		count += 1;
+		codePoints += cp;
+	}
+	return out;
+}
 
 /**
  * Strip terminal sequences and redact secrets on the COMPLETE field BEFORE capping length,
@@ -53,12 +73,16 @@ function cleanFieldForModel(raw: string, maxChars: number): string {
 		.replace(/\p{Cc}+/gu, " ")
 		.replace(/\s+/gu, " ")
 		.trim();
-	if (cleaned.length <= maxChars) return cleaned;
-	return cleaned.slice(0, maxChars).trim();
+	const graphemes = toGraphemes(cleaned);
+	if (graphemes.length <= maxChars && [...cleaned].length <= maxChars) return cleaned;
+	return takeWithinCap(graphemes, maxChars).trim();
 }
 
-/** Sanitize and cap a single-line output so the returned string (including `...`) never exceeds `maxChars`. */
-function sanitizeSingleLine(raw: string, maxChars: number): string {
+/**
+ * Sanitize, apply leading capitalization FIRST (so multi-char uppercase expansions like `ß` -> `SS`
+ * happen before measuring), and apply the final grapheme/code-point cap including `...`.
+ */
+function sanitizeSemanticOutput(raw: string, maxChars: number, capitalizeFirst: boolean): string {
 	const cleaned = redactForMemoryRoute(sanitizeCallTargetText(raw))
 		.replace(/```[\s\S]*?```/gu, " ")
 		.replace(/`([^`]+)`/gu, "$1")
@@ -67,15 +91,25 @@ function sanitizeSingleLine(raw: string, maxChars: number): string {
 		.replace(/^["'`#\-\s]+|["'`.\s]+$/gu, "")
 		.replace(/\s+/gu, " ")
 		.trim();
-	if (cleaned.length <= maxChars) return cleaned;
+	if (cleaned.length === 0) return "";
+	let cased = cleaned;
+	if (capitalizeFirst) {
+		const parts = toGraphemes(cleaned);
+		const first = parts[0];
+		if (first !== undefined) {
+			cased = `${first.toUpperCase()}${parts.slice(1).join("")}`;
+		}
+	}
+	const graphemes = toGraphemes(cased);
+	if (graphemes.length <= maxChars && [...cased].length <= maxChars) return cased;
 	const bodyMax = Math.max(1, maxChars - ELLIPSIS.length);
-	const slice = cleaned.slice(0, bodyMax);
-	const boundary = slice.lastIndexOf(" ");
-	const head = (boundary >= Math.floor(bodyMax * 0.55) ? slice.slice(0, boundary) : slice).trim();
+	const prefix = takeWithinCap(graphemes, bodyMax);
+	const boundary = prefix.lastIndexOf(" ");
+	const head = (boundary >= Math.floor(prefix.length * 0.55) ? prefix.slice(0, boundary) : prefix).trim();
 	return `${head}${ELLIPSIS}`;
 }
 
-/** Clean, redact, and cap every input field before building the model prompt and dedupe key. */
+/** Clean, redact, and cap every input field before building the model prompt and dedup key. */
 export function prepareSemanticTitleInput(input: SemanticTitleInput): PreparedSemanticTitleInput {
 	const cleanPrompt = cleanFieldForModel(input.prompt, MAX_PROMPT_INPUT_CHARS);
 	const cleanTasks = (input.activeTasks ?? [])
@@ -86,31 +120,14 @@ export function prepareSemanticTitleInput(input: SemanticTitleInput): PreparedSe
 		.map((tool) => cleanFieldForModel(tool, MAX_TOOL_INPUT_CHARS))
 		.filter((tool) => tool.length > 0)
 		.slice(0, 3);
-	const cleanCurrent = input.currentTitle ? cleanFieldForModel(input.currentTitle, MAX_TITLE_CHARS) : "";
 
-	const keyLines: string[] = [];
-	if (cleanTasks.length > 0) keyLines.push(`Active tasks: ${cleanTasks.join(" | ")}`);
-	if (cleanTools.length > 0) keyLines.push(`Recent tools: ${cleanTools.join(", ")}`);
-	keyLines.push(`Latest prompt: ${cleanPrompt}`);
+	const lines: string[] = [];
+	if (cleanTasks.length > 0) lines.push(`Active tasks: ${cleanTasks.join(" | ")}`);
+	if (cleanTools.length > 0) lines.push(`Recent tools: ${cleanTools.join(", ")}`);
+	lines.push(`Latest prompt: ${cleanPrompt}`);
 
-	const promptLines: string[] = [];
-	if (cleanCurrent.length > 0) promptLines.push(`Current title: ${cleanCurrent}`);
-	promptLines.push(...keyLines);
-
-	return {
-		userPrompt: promptLines.join("\n"),
-		inputKey: keyLines.join("\n"),
-	};
-}
-
-/** Deterministic, zero-LLM session title from the active task board or user prompt. */
-export function fallbackSemanticTitle(prompt: string, activeTasks?: readonly string[]): SemanticSessionTitle | null {
-	const taskLead = activeTasks?.find((t) => t.trim().length >= 3);
-	const sourceText = taskLead ?? prompt.replace(/^\/[a-z0-9_-]+\s*/iu, "");
-	const title = sanitizeSingleLine(sourceText, MAX_TITLE_CHARS);
-	if (title.length < 3) return null;
-	const capitalized = title.charAt(0).toUpperCase() + title.slice(1);
-	return { title: capitalized, source: "fallback" };
+	const userPrompt = lines.join("\n");
+	return { userPrompt, inputKey: userPrompt };
 }
 
 function parseSemanticTitle(raw: string): SemanticSessionTitle | null {
@@ -119,9 +136,9 @@ function parseSemanticTitle(raw: string): SemanticSessionTitle | null {
 	try {
 		const parsed = JSON.parse(match[0]) as { title?: unknown; state?: unknown };
 		if (typeof parsed.title !== "string") return null;
-		const title = sanitizeSingleLine(parsed.title, MAX_TITLE_CHARS);
-		if (title.length < 3) return null;
-		const state = typeof parsed.state === "string" ? sanitizeSingleLine(parsed.state, MAX_STATE_CHARS) : "";
+		const title = sanitizeSemanticOutput(parsed.title, MAX_TITLE_CHARS, true);
+		if (toGraphemes(title).length < 3) return null;
+		const state = typeof parsed.state === "string" ? sanitizeSemanticOutput(parsed.state, MAX_STATE_CHARS, false) : "";
 		return {
 			title,
 			...(state.length > 0 ? { state } : {}),
@@ -134,8 +151,8 @@ function parseSemanticTitle(raw: string): SemanticSessionTitle | null {
 
 /**
  * Ask the dedicated background `memory` role route for a crisp 4–7 word semantic title.
- * Returns null on any error, cancellation, or malformed JSON so the caller keeps
- * its existing title without affecting the main chat turn.
+ * Returns null on any error, cancellation, or malformed JSON so the caller leaves
+ * the existing session name untouched without affecting the main chat turn.
  */
 export async function generateSemanticSessionTitle(
 	client: TaskMemoryModelClient,

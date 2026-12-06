@@ -568,7 +568,7 @@ export const EVENTS = {
 		sessionId: string;
 		title: string;
 		state?: string;
-		source: "memory" | "fallback";
+		source: "memory";
 	}>(),
 	"session.renamed": live<{
 		sessionId: string;

@@ -4,17 +4,19 @@
  * Asynchronous session titler wired strictly to a dedicated `memory` role route
  * (`operatorMemory.dedicatedModelClient()`).
  *
- * - Runs strictly off the critical chat path; never calls the chat model or falls back to chat.
- * - Immediately emits a deterministic zero-LLM fallback title on Turn 1 (persisting metadata off the submit call stack).
- * - Dedupes on the full cleaned & redacted model input, drops any superseded in-flight result,
- *   and schedules exactly one trailing refresh when changes arrive during the 15 s cooldown.
- * - Tracks explicit operator `/rename` ownership (and treats any pre-existing name as operator-owned across restarts),
- *   and invalidates all pending work on session park/switch via a session generation counter.
+ * - Never emits a prompt-derived fallback title: if no dedicated memory route is
+ *   configured, or the call fails/times out/returns junk, nothing is emitted or saved.
+ * - Runs completely off the submit path: `onOperatorTurn` only bumps the turn
+ *   generation, aborts any in-flight call, and schedules one `setImmediate` callback.
+ * - Supersession runs before dedup: every new turn invalidates any earlier in-flight
+ *   request even when the input is identical. Dedup compares exact outbound prompt
+ *   bytes against the last completed refresh to avoid redundant calls.
+ * - Tracks explicit operator `/rename` ownership (and treats pre-existing names as
+ *   operator-owned across restarts) and invalidates all pending work on park/switch.
  */
 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import {
-	fallbackSemanticTitle,
 	generateSemanticSessionTitle,
 	prepareSemanticTitleInput,
 	type SemanticSessionTitle,
@@ -26,13 +28,18 @@ import type { OperatorMemoryStorePort } from "./operator-memory.js";
 const DEFAULT_REFRESH_DEBOUNCE_MS = 15_000;
 const TITLE_CALL_TIMEOUT_MS = 10_000;
 
+export interface SemanticTitleSnapshot {
+	readonly activeTasks: readonly string[];
+	readonly recentTools: readonly string[];
+}
+
 export interface SemanticSessionTitleDeps {
 	readonly store?: OperatorMemoryStorePort | undefined;
 	readonly session?: SessionContract | undefined;
 	readonly bus?: TelemetryHub | undefined;
 	readonly headless?: boolean;
-	readonly getActiveTasks?: () => readonly string[];
-	readonly getRecentTools?: () => readonly string[];
+	/** Read bounded task titles + recent tool names once per title attempt (no reconciliation). */
+	readonly getTitleSnapshot?: () => SemanticTitleSnapshot;
 	readonly debounceMs?: number;
 	readonly now?: () => number;
 }
@@ -45,7 +52,8 @@ export interface SemanticSessionTitleController {
 
 interface PendingRefresh {
 	readonly sessionId: string;
-	readonly generation: number;
+	readonly sessionGeneration: number;
+	readonly turnGeneration: number;
 	readonly input: SemanticTitleInput;
 	readonly inputKey: string;
 }
@@ -57,15 +65,27 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 	const operatorOwnedSessions = new Set<string>();
 	/** Sessions already observed by this controller so pre-existing names are distinguished from our own auto-titles. */
 	const seenSessions = new Set<string>();
-	const lastDispatchedKey = new Map<string, string>();
+	/** Last outbound `inputKey` that COMPLETED and published for each session (used only for dedup, never supersession). */
+	const lastCompletedKey = new Map<string, string>();
 	const lastModelCallAt = new Map<string, number>();
+
 	let activeSessionId: string | null = deps.session?.current()?.id ?? null;
 	let sessionGeneration = 0;
-	let requestSeq = 0;
+	let turnGeneration = 0;
 	let inFlight: AbortController | null = null;
+	let submitTimer: ReturnType<typeof setImmediate> | null = null;
+	let pendingSubmit: { prompt: string; turnGeneration: number } | null = null;
 	let trailingTimer: ReturnType<typeof setTimeout> | null = null;
 	let pendingRefresh: PendingRefresh | null = null;
 	let disposed = false;
+
+	const clearSubmit = (): void => {
+		if (submitTimer !== null) {
+			clearImmediate(submitTimer);
+			submitTimer = null;
+		}
+		pendingSubmit = null;
+	};
 
 	const clearTrailing = (): void => {
 		if (trailingTimer !== null) {
@@ -76,14 +96,15 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 	};
 
 	const abortInFlight = (): void => {
-		requestSeq += 1;
 		inFlight?.abort();
 		inFlight = null;
 	};
 
 	const invalidateSession = (): void => {
 		sessionGeneration += 1;
+		turnGeneration += 1;
 		abortInFlight();
+		clearSubmit();
 		clearTrailing();
 		activeSessionId = deps.session?.current()?.id ?? null;
 	};
@@ -92,8 +113,14 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		if (!sessionId) return;
 		seenSessions.add(sessionId);
 		operatorOwnedSessions.add(sessionId);
-		if (deps.session?.current()?.id === sessionId || pendingRefresh?.sessionId === sessionId) {
+		if (
+			deps.session?.current()?.id === sessionId ||
+			pendingRefresh?.sessionId === sessionId ||
+			activeSessionId === sessionId
+		) {
+			turnGeneration += 1;
 			abortInFlight();
+			clearSubmit();
 			clearTrailing();
 		}
 	};
@@ -109,60 +136,47 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		);
 	}
 
-	const persistNameAsync = (sessionId: string, generation: number, title: string): void => {
-		const timer = setImmediate(() => {
-			if (disposed || generation !== sessionGeneration || operatorOwnedSessions.has(sessionId)) return;
-			if (deps.session?.current()?.id !== sessionId) return;
-			try {
-				deps.session?.setName(title, sessionId);
-			} catch {
-				// Persistence failure never blocks UI publication.
-			}
-		});
-		timer.unref?.();
-	};
-
-	const publish = (sessionId: string, generation: number, next: SemanticSessionTitle): void => {
-		if (disposed || generation !== sessionGeneration) return;
+	const publish = (
+		sessionId: string,
+		sGen: number,
+		tGen: number,
+		inputKey: string,
+		next: SemanticSessionTitle,
+	): void => {
+		if (disposed || sGen !== sessionGeneration || tGen !== turnGeneration) return;
 		const currentMeta = deps.session?.current();
 		if (currentMeta && currentMeta.id !== sessionId) return;
-		if (operatorOwnedSessions.has(sessionId)) {
-			const existing = currentMeta?.name?.trim() ?? "";
-			if (existing.length > 0) {
-				deps.bus?.emit("session.title_changed", {
-					sessionId,
-					title: existing,
-					...(next.state !== undefined ? { state: next.state } : {}),
-					source: next.source,
-				});
-			}
-			return;
+		if (operatorOwnedSessions.has(sessionId)) return;
+		lastCompletedKey.set(sessionId, inputKey);
+		try {
+			deps.session?.setName(next.title, sessionId);
+		} catch {
+			// Persistence failure never blocks UI publication.
 		}
 		deps.bus?.emit("session.title_changed", {
 			sessionId,
 			title: next.title,
 			...(next.state !== undefined ? { state: next.state } : {}),
-			source: next.source,
+			source: "memory",
 		});
-		persistNameAsync(sessionId, generation, next.title);
 	};
 
 	const dispatchModelRefresh = (
 		sessionId: string,
-		generation: number,
+		sGen: number,
+		tGen: number,
 		input: SemanticTitleInput,
 		inputKey: string,
 	): void => {
-		if (disposed || generation !== sessionGeneration || operatorOwnedSessions.has(sessionId)) return;
+		if (disposed || sGen !== sessionGeneration || tGen !== turnGeneration) return;
+		if (operatorOwnedSessions.has(sessionId)) return;
 		if (deps.session?.current()?.id !== sessionId) return;
 		// Titles run ONLY on a dedicated non-chat memory route; never fall back to chat.
 		const client = deps.store?.dedicatedModelClient?.() ?? null;
 		if (client === null) return;
 
-		lastDispatchedKey.set(sessionId, inputKey);
 		lastModelCallAt.set(sessionId, now());
 		abortInFlight();
-		const seq = requestSeq;
 		const controller = new AbortController();
 		inFlight = controller;
 		const timer = setTimeout(() => controller.abort(), TITLE_CALL_TIMEOUT_MS);
@@ -171,9 +185,9 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		void generateSemanticSessionTitle(client, input, controller.signal)
 			.then((generated) => {
 				if (disposed || controller.signal.aborted || generated === null) return;
-				if (seq !== requestSeq || generation !== sessionGeneration) return;
+				if (sGen !== sessionGeneration || tGen !== turnGeneration) return;
 				if (deps.session?.current()?.id !== sessionId) return;
-				publish(sessionId, generation, generated);
+				publish(sessionId, sGen, tGen, inputKey, generated);
 			})
 			.catch(() => {
 				// Best-effort background titler: never surfaces errors onto the chat loop.
@@ -192,24 +206,25 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 				const next = pendingRefresh;
 				pendingRefresh = null;
 				if (disposed || next === null) return;
-				if (next.generation !== sessionGeneration) return;
+				if (next.sessionGeneration !== sessionGeneration || next.turnGeneration !== turnGeneration) return;
 				if (deps.session?.current()?.id !== next.sessionId) return;
 				if (operatorOwnedSessions.has(next.sessionId)) return;
-				if (lastDispatchedKey.get(next.sessionId) === next.inputKey) return;
-				dispatchModelRefresh(next.sessionId, next.generation, next.input, next.inputKey);
+				if (lastCompletedKey.get(next.sessionId) === next.inputKey) return;
+				dispatchModelRefresh(next.sessionId, next.sessionGeneration, next.turnGeneration, next.input, next.inputKey);
 			},
 			Math.max(1, waitMs),
 		);
 		trailingTimer.unref?.();
 	};
 
-	const onOperatorTurn = (prompt: string): void => {
-		if (disposed || deps.headless === true) return;
+	const processDeferredTurn = (prompt: string, tGen: number): void => {
+		if (disposed || tGen !== turnGeneration) return;
 		const meta = deps.session?.current();
 		const sessionId = meta?.id;
 		if (!sessionId) return;
 		if (activeSessionId !== null && activeSessionId !== sessionId) {
-			invalidateSession();
+			sessionGeneration += 1;
+			clearTrailing();
 		}
 		activeSessionId = sessionId;
 
@@ -224,46 +239,58 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		const trimmed = prompt.trim();
 		if (trimmed.length === 0) return;
 
-		const activeTasks = deps.getActiveTasks?.() ?? [];
-		const recentTools = deps.getRecentTools?.() ?? [];
-		const generation = sessionGeneration;
-
-		// 1. Instant deterministic zero-LLM fallback on Turn 1 when the session has no name yet.
-		if (currentName.length === 0) {
-			const fallback = fallbackSemanticTitle(trimmed, activeTasks);
-			if (fallback !== null) publish(sessionId, generation, fallback);
-		}
-
-		// 2. Dedupe on the complete cleaned & redacted model input.
+		// Single bounded snapshot read per title attempt (no reconciliation).
+		const snapshot = deps.getTitleSnapshot?.() ?? { activeTasks: [], recentTools: [] };
 		const input: SemanticTitleInput = {
 			prompt: trimmed,
-			activeTasks,
-			recentTools,
-			currentTitle: currentName.length > 0 ? currentName : null,
+			activeTasks: snapshot.activeTasks,
+			recentTools: snapshot.recentTools,
 		};
 		const { inputKey } = prepareSemanticTitleInput(input);
-		if (lastDispatchedKey.get(sessionId) === inputKey && pendingRefresh === null) return;
 
-		// Supersede any in-flight request from an earlier turn immediately so stale results never land.
-		abortInFlight();
+		// Dedup runs strictly AFTER supersession and only decides whether to start a new call.
+		if (lastCompletedKey.get(sessionId) === inputKey) return;
 
+		const sGen = sessionGeneration;
 		const prevAt = lastModelCallAt.get(sessionId) ?? 0;
 		const elapsed = prevAt > 0 ? now() - prevAt : debounceMs;
 		if (prevAt > 0 && elapsed < debounceMs) {
-			// Record latest snapshot and schedule exactly one trailing refresh when the cooldown elapses.
-			pendingRefresh = { sessionId, generation, input, inputKey };
+			pendingRefresh = { sessionId, sessionGeneration: sGen, turnGeneration: tGen, input, inputKey };
 			scheduleTrailingRefresh(debounceMs - elapsed);
 			return;
 		}
 
 		clearTrailing();
-		dispatchModelRefresh(sessionId, generation, input, inputKey);
+		dispatchModelRefresh(sessionId, sGen, tGen, input, inputKey);
+	};
+
+	/**
+	 * Cheap submit-path marker only: bumps turn generation, aborts any superseded in-flight call,
+	 * and schedules all snapshot reading, redaction, route prep, and inference off the submit stack.
+	 */
+	const onOperatorTurn = (prompt: string): void => {
+		if (disposed || deps.headless === true) return;
+		turnGeneration += 1;
+		abortInFlight();
+		clearTrailing();
+		const tGen = turnGeneration;
+		pendingSubmit = { prompt, turnGeneration: tGen };
+		if (submitTimer !== null) return;
+		submitTimer = setImmediate(() => {
+			submitTimer = null;
+			const next = pendingSubmit;
+			pendingSubmit = null;
+			if (next !== null) processDeferredTurn(next.prompt, next.turnGeneration);
+		});
+		submitTimer.unref?.();
 	};
 
 	const dispose = (): void => {
 		disposed = true;
 		sessionGeneration += 1;
+		turnGeneration += 1;
 		abortInFlight();
+		clearSubmit();
 		clearTrailing();
 		for (const off of unsubscribes.splice(0)) off();
 	};

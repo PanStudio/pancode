@@ -154,36 +154,40 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 				...(report.chip ? { memory: report.chip } : {}),
 			}),
 	});
-	const readBoundedTitleTasks = (): readonly string[] => {
+	const readTitleSnapshot = (): { activeTasks: readonly string[]; recentTools: readonly string[] } => {
 		try {
-			const entries = deps.readSessionEntries?.() ?? [];
-			const board = foldTaskBoard(entries);
-			if (!board || board.tasks.length === 0) return [];
-			return board.tasks
-				.filter((task) => task.status !== "completed")
-				.slice(0, 3)
-				.map((task) => task.title);
-		} catch {
-			return [];
-		}
-	};
-	const readBoundedRecentTools = (): readonly string[] => {
-		try {
-			const entries = deps.readSessionEntries?.() ?? [];
-			const tools: string[] = [];
-			const start = Math.max(0, entries.length - 40);
-			for (let index = entries.length - 1; index >= start && tools.length < 3; index -= 1) {
+			// Read the current session file directly (no reconciliation) once per title attempt,
+			// and scan backward over at most the last 80 entries for the newest taskLedger snapshot + 3 recent tools.
+			const entries = deps.session?.readEntries() ?? [];
+			const start = Math.max(0, entries.length - 80);
+			let activeTasks: readonly string[] = [];
+			let foundBoard = false;
+			const recentTools: string[] = [];
+			for (let index = entries.length - 1; index >= start; index -= 1) {
 				const entry = entries[index];
-				if (entry?.kind === "message" && entry.role === "tool_result") {
-					const name = (entry.payload as { toolName?: unknown } | null)?.toolName;
-					if (typeof name === "string" && name.length > 0) tools.push(name);
-				} else if (entry?.kind === "bashExecution") {
-					tools.push("bash");
+				if (!entry) continue;
+				if (!foundBoard && entry.kind === "taskLedger") {
+					const board = foldTaskBoard([entry]);
+					if (board && board.tasks.length > 0) {
+						activeTasks = board.tasks
+							.filter((task) => task.status !== "completed")
+							.slice(0, 3)
+							.map((task) => task.title);
+					}
+					foundBoard = true;
+				} else if (recentTools.length < 3) {
+					if (entry.kind === "message" && entry.role === "tool_result") {
+						const name = (entry.payload as { toolName?: unknown } | null)?.toolName;
+						if (typeof name === "string" && name.length > 0) recentTools.push(name);
+					} else if (entry.kind === "bashExecution") {
+						recentTools.push("bash");
+					}
 				}
+				if (foundBoard && recentTools.length >= 3) break;
 			}
-			return tools;
+			return { activeTasks, recentTools };
 		} catch {
-			return [];
+			return { activeTasks: [], recentTools: [] };
 		}
 	};
 	const semanticTitle = createSemanticSessionTitleController({
@@ -191,8 +195,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		session: deps.session,
 		bus: deps.bus,
 		headless: deps.headless === true,
-		getActiveTasks: readBoundedTitleTasks,
-		getRecentTools: readBoundedRecentTools,
+		getTitleSnapshot: readTitleSnapshot,
 	});
 	const context = createChatLoopTurnContext(loop, state, { hostInserts, operatorMemory, middleware });
 
