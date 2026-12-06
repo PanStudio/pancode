@@ -424,5 +424,5 @@ export default defineConfig({
 	// `await import()` in src/engine/claude/sdk-module.ts and
 	// src/engine/copilot/sdk-module.ts real runtime imports.
 	// The builtin entry is for removeNodeProtocol above.
-	external: ["node:sqlite", "@anthropic-ai/claude-agent-sdk", "@github/copilot-sdk"],
+	external: ["node:sqlite", "@anthropic-ai/claude-agent-sdk", "@microsoft/copilot-sdk"],
 });

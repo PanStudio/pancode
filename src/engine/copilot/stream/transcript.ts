@@ -15,7 +15,7 @@ import type {
 	Tool,
 	ToolCall,
 } from "@earendil-works/pi-ai";
-import type { ToolResultObject } from "@github/copilot-sdk";
+import type { ToolResultObject } from "@microsoft/copilot-sdk";
 import { canonicalJsonStrict } from "../../../core/canonical-json.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { isNarrationSummary } from "../../../core/narration-summary.js";

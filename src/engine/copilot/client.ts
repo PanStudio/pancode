@@ -14,7 +14,7 @@
  * headers of its own.
  */
 import type { ChildProcess } from "node:child_process";
-import type { CopilotClient, ModelInfo } from "@github/copilot-sdk";
+import type { CopilotClient, Model, SpawnedStdioRuntimeConnection } from "@microsoft/copilot-sdk";
 import { COPILOT_HEADLESS_LOGIN_FIX, copilotKeychainAllowed } from "../../core/copilot-keychain.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../../core/views/thinking-levels.js";
 import type { COPILOT_SDK_VERSION } from "../../domains/install/copilot-sdk-install.js";
@@ -47,8 +47,8 @@ const TOKEN_ENV_VARS = [
 ] as const;
 
 /**
- * Variables a parent Copilot CLI exports to its children. Pinned SDK 1.0.34 launches `COPILOT_CLI_PATH` in
- * place of its bundled runtime (`client.js` `conn.path ?? effectiveEnv.COPILOT_CLI_PATH`), so an inherited
+ * Variables a parent Copilot CLI exports to its children. Pinned SDK 2.0.8 launches `COPILOT_CLI_PATH` in
+ * place of its bundled runtime (`client.js` `conn.path ?? normalizeEnvironment(effectiveEnv).COPILOT_CLI_PATH`), so an inherited
  * value would start the parent's Copilot CLI, whose protocol the pinned SDK may not speak. The rest describe
  * the parent's loader and session, not the runtime PanCode starts.
  */
@@ -68,7 +68,7 @@ class CopilotRuntimeMismatchError extends Error {
 	readonly code = "COPILOT_RUNTIME_MISMATCH";
 	constructor(detail: string) {
 		super(
-			`The GitHub Copilot runtime that started speaks a different protocol version than PanCode's pinned @github/copilot-sdk, so it is not the runtime bundled with that SDK. The likely cause is an inherited or foreign Copilot CLI runtime, such as another Copilot CLI install the SDK resolved in place of its own. Reinstall the component with \`pancode programs install copilot-sdk\` and retry. (${detail})`,
+			`The GitHub Copilot runtime that started speaks a different protocol version than PanCode's pinned @microsoft/copilot-sdk, so it is not the runtime bundled with that SDK. The likely cause is an inherited or foreign Copilot CLI runtime, such as another Copilot CLI install the SDK resolved in place of its own. Reinstall the component with \`pancode programs install copilot-sdk\` and retry. (${detail})`,
 		);
 		this.name = "CopilotRuntimeMismatchError";
 	}
@@ -112,12 +112,12 @@ let shared: { client: CopilotClient; started: Promise<void>; keychain: boolean }
 let holds = 0;
 
 /**
- * The `@github/copilot-sdk` release whose private fields and runtime environment this module reads. A bump of
+ * The `@microsoft/copilot-sdk` release whose private fields and runtime environment this module reads. A bump of
  * `COPILOT_SDK_VERSION` fails typecheck here until those reads are verified against the new release.
  */
-const VERIFIED_COPILOT_SDK = "1.0.34" satisfies typeof COPILOT_SDK_VERSION;
+const VERIFIED_COPILOT_SDK = "2.0.8" satisfies typeof COPILOT_SDK_VERSION;
 
-/** The private fields of pinned SDK 1.0.34 this module relies on; nothing public exposes them. */
+/** The private fields of pinned SDK 2.0.8 this module relies on; nothing public exposes them. */
 interface PinnedClientInternals {
 	cliProcess?: ChildProcess | null;
 	cliStartTimeout?: ReturnType<typeof setTimeout> | null;
@@ -134,7 +134,7 @@ function warnLayout(missingFields: readonly string[]): void {
 	if (layoutWarned || missingFields.length === 0) return;
 	layoutWarned = true;
 	process.emitWarning(
-		`@github/copilot-sdk no longer exposes ${missingFields.join(", ")} where PanCode expects them (pinned ${VERIFIED_COPILOT_SDK}); one-shot commands may not exit and a lost Copilot runtime may not be detected.`,
+		`@microsoft/copilot-sdk no longer exposes ${missingFields.join(", ")} where PanCode expects them (pinned ${VERIFIED_COPILOT_SDK}); one-shot commands may not exit and a lost Copilot runtime may not be detected.`,
 		{ code: "PANCODE_COPILOT_SDK_LAYOUT" },
 	);
 }
@@ -183,7 +183,7 @@ function disconnected(client: CopilotClient): boolean {
  * stdin closes. Live sessions survive an idle period between turns: nothing is stopped, only unreferenced.
  */
 function setRuntimeReferenced(client: CopilotClient, referenced: boolean): void {
-	// Pinned SDK 1.0.34 keeps the stdio child in `cliProcess` and leaves its 30 s start timeout armed after a
+	// Pinned SDK 2.0.8 keeps the stdio child in `cliProcess` and leaves its 30 s start timeout armed after a
 	// successful start (`cliStartTimeout`); it exposes no public handle for either. watchRuntime warns when absent.
 	const internals = client as unknown as PinnedClientInternals;
 	const child = internals.cliProcess;
@@ -224,7 +224,7 @@ async function held<T>(use: () => Promise<T>): Promise<T> {
 type RuntimeEnv = Record<string, string | undefined>;
 
 /**
- * Let the runtime read its own system keychain. Pinned SDK 1.0.34 sets `COPILOT_DISABLE_KEYTAR=1` in
+ * Let the runtime read its own system keychain. Pinned SDK 2.0.8 sets `COPILOT_DISABLE_KEYTAR=1` in
  * `buildRuntimeEnv` for `mode: "empty"`, after the caller's `env`, so no option can clear it. The wrapper drops
  * only that variable from the child's environment; the empty-mode prompt, tool and persistence settings and
  * its file-logging default are untouched. The SDK is a separately installed component, so a dependency patch
@@ -236,13 +236,13 @@ function openRuntimeKeychain(client: CopilotClient): void {
 	const build = internals.buildRuntimeEnv;
 	if (typeof build !== "function")
 		throw new Error(
-			`@github/copilot-sdk no longer has buildRuntimeEnv (pinned ${VERIFIED_COPILOT_SDK}); PanCode cannot open the Copilot runtime's keychain. Re-verify the keychain override in src/engine/copilot/client.ts.`,
+			`@microsoft/copilot-sdk no longer has buildRuntimeEnv (pinned ${VERIFIED_COPILOT_SDK}); PanCode cannot open the Copilot runtime's keychain. Re-verify the keychain override in src/engine/copilot/client.ts.`,
 		);
 	internals.buildRuntimeEnv = function (this: unknown): RuntimeEnv {
 		const env = build.call(this);
 		if (env.COPILOT_DISABLE_KEYTAR !== "1")
 			throw new Error(
-				`@github/copilot-sdk no longer sets COPILOT_DISABLE_KEYTAR where PanCode expects it (pinned ${VERIFIED_COPILOT_SDK}); PanCode cannot open the Copilot runtime's keychain. Re-verify the keychain override in src/engine/copilot/client.ts.`,
+				`@microsoft/copilot-sdk no longer sets COPILOT_DISABLE_KEYTAR where PanCode expects it (pinned ${VERIFIED_COPILOT_SDK}); PanCode cannot open the Copilot runtime's keychain. Re-verify the keychain override in src/engine/copilot/client.ts.`,
 			);
 		delete env.COPILOT_DISABLE_KEYTAR;
 		return env;
@@ -251,16 +251,20 @@ function openRuntimeKeychain(client: CopilotClient): void {
 
 /** A client in PanCode's isolation settings; `keychain` decides whether the runtime may read the system keychain. */
 export function createCopilotClient(sdk: CopilotSdkModule, keychain: boolean): CopilotClient {
+	// The runtime always runs as its own child: SDK 2.x defaults to an in-process runtime, which has no crash
+	// isolation and no `cliProcess` to watch. The connection is the literal `RuntimeConnection.forSpawnedStdio`
+	// returns, so the SDK's own `RuntimeConnection` value need not be loaded.
+	const runtime: SpawnedStdioRuntimeConnection = { kind: "spawned-stdio", env: runtimeEnvironment() };
 	const client = new sdk.CopilotClient({
-		useLoggedInUser: true,
+		runtime,
+		github: { useLoggedInUser: true },
 		// "empty" keeps the runtime's own memory, skills, session store and config discovery off: PanCode
 		// supplies the prompt and every tool, and keeps the transcript.
 		mode: "empty",
 		// Empty mode needs a persistence location; session records go under PanCode's cache, or stay in memory in
 		// read-only mode (session-fs.ts).
 		sessionFs: copilotSessionFsConfig(),
-		env: runtimeEnvironment(),
-		logLevel: "error",
+		observability: { logLevel: "error" },
 	});
 	if (keychain) openRuntimeKeychain(client);
 	return client;
@@ -376,13 +380,9 @@ interface CopilotModelPrices {
 interface CopilotListingTierPrices {
 	inputPrice?: number;
 	outputPrice?: number;
-	/** The SDK marks this deprecated in favour of `cacheReadPrice`; carried while the listing still states it. */
-	cachePrice?: number;
 	cacheReadPrice?: number;
 	cacheWritePrice?: number;
 	cacheWrite1hPrice?: number;
-	/** The SDK marks this deprecated in favour of `maxPromptTokens`; carried while the listing still states it. */
-	contextMax?: number;
 	maxPromptTokens?: number;
 }
 
@@ -466,7 +466,7 @@ export async function listHeldCopilotModels(): Promise<CopilotModelRow[] | null>
  * (live 2026-11-10: Claude Opus 5.5 limits 1M, default tier 200K, the budget the runtime refused at). A model
  * whose listing has no long-context budget keeps its default budget whatever tier was asked for.
  */
-function promptWindow(model: ModelInfo, tier: CopilotContextTier): number | undefined {
+function promptWindow(model: Model, tier: CopilotContextTier): number | undefined {
 	const limits = model.capabilities?.limits;
 	const prices = model.billing?.tokenPrices;
 	const longBudget = tier === "long_context" ? prices?.longContext?.maxPromptTokens : undefined;
@@ -479,14 +479,14 @@ function promptWindow(model: ModelInfo, tier: CopilotContextTier): number | unde
 }
 
 /** The tier's prices: the long-context ones under `long_context` when the listing has them, else the default ones. */
-function tierPrices(model: ModelInfo, tier: CopilotContextTier): CopilotModelPrices | undefined {
+function tierPrices(model: Model, tier: CopilotContextTier): CopilotModelPrices | undefined {
 	const prices = model.billing?.tokenPrices;
 	if (!prices) return undefined;
 	const source = tier === "long_context" && prices.longContext ? prices.longContext : prices;
 	return {
 		input: source.inputPrice,
 		output: source.outputPrice,
-		cacheRead: source.cacheReadPrice ?? source.cachePrice,
+		cacheRead: source.cacheReadPrice,
 		cacheWrite: source.cacheWritePrice,
 		batchSize: prices.batchSize,
 	};
@@ -499,7 +499,7 @@ function listedLevel(effort: string | undefined): ThinkingLevel | undefined {
 }
 
 /** The listing's effort set, ordered and deduplicated, for a model that takes an effort. */
-function listedReasoning(model: ModelInfo): Pick<CopilotModelRow, "reasoningLevels" | "reasoningDefaultLevel"> {
+function listedReasoning(model: Model): Pick<CopilotModelRow, "reasoningLevels" | "reasoningDefaultLevel"> {
 	if (model.capabilities?.supports?.reasoningEffort !== true) return {};
 	const listed = new Set((model.supportedReasoningEfforts ?? []).map((effort) => listedLevel(effort)));
 	const levels = THINKING_LEVELS.filter((level) => listed.has(level));
@@ -511,11 +511,9 @@ function listedReasoning(model: ModelInfo): Pick<CopilotModelRow, "reasoningLeve
 const TIER_PRICE_KEYS = [
 	"inputPrice",
 	"outputPrice",
-	"cachePrice",
 	"cacheReadPrice",
 	"cacheWritePrice",
 	"cacheWrite1hPrice",
-	"contextMax",
 	"maxPromptTokens",
 ] as const satisfies readonly (keyof CopilotListingTierPrices)[];
 const PROMO_KEYS = [
@@ -533,8 +531,8 @@ function stated<T extends object>(source: T, keys: readonly (keyof T)[]): T {
 	return out as T;
 }
 
-/** The listing's billing for one model, field for field. The SDK's public `ModelInfo` type omits `promo` and `discountPercent`. */
-function listingBilling(model: ModelInfo): CopilotListingBilling | undefined {
+/** The listing's billing for one model, field for field. The SDK's public `Model` type omits `promo` and `discountPercent`. */
+function listingBilling(model: Model): CopilotListingBilling | undefined {
 	const billing = model.billing as CopilotListingBilling | undefined;
 	if (!billing) return undefined;
 	const prices = billing.tokenPrices;
@@ -554,7 +552,7 @@ function listingBilling(model: ModelInfo): CopilotListingBilling | undefined {
 
 /** One listing row read for a tier; the contract test feeds it a faked listing row. */
 export function copilotModelRow(
-	model: ModelInfo,
+	model: Model,
 	contextTier: CopilotContextTier = "default",
 	listingReadAt: string = new Date().toISOString(),
 ): CopilotModelRow {
@@ -588,7 +586,7 @@ export function copilotModelRow(
  * the same model objects until it refetches, so a cache hit keeps the time of the fetch that produced it and never
  * passes an old tariff off as freshly read.
  */
-const listingFetchedAt = new WeakMap<ModelInfo, string>();
+const listingFetchedAt = new WeakMap<Model, string>();
 
 /** Last observed listing billing per model id, for synchronous economics checks without spawning a runtime. */
 const billingByModel = new Map<string, CopilotListingBilling>();
@@ -601,7 +599,7 @@ export function cachedCopilotModelBilling(modelId: string): CopilotListingBillin
 async function listHeld(): Promise<CopilotModelRow[]> {
 	await copilotAccount();
 	const client = await copilotClient();
-	const models: ModelInfo[] = await client.listModels();
+	const models: Model[] = await client.listModels();
 	const unitsResult = await client.rpc?.models?.listTokenPriceUnits?.({}).catch(() => null);
 	const priceUnits = new Map<string, "ai_credits" | "nano_aiu">();
 	for (const entry of unitsResult?.units ?? []) {

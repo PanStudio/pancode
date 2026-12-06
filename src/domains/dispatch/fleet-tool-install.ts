@@ -73,7 +73,7 @@ export async function executeFleetToolInstall(plan: FleetToolInstallPlan): Promi
 	)
 		throw new Error("remote PanCode version must match this client before program provisioning");
 	const result = await runCommandVector("ssh", buildSshArgs(current.host, current.command), {
-		// An SDK component is an npm install of up to about 215 MB, which the remote client bounds at 10 minutes.
+		// An SDK component is an npm install of up to about 250 MB, which the remote client bounds at 10 minutes.
 		timeoutMs: plan.tool === "asciinema" ? 300_000 : 11 * 60_000,
 		maxOutputBytes: 128_000,
 	});

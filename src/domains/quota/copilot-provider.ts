@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * GitHub Copilot quota provider (read-only poll via `@github/copilot-sdk` `account.getQuota`).
+ * GitHub Copilot quota provider (read-only poll via `@microsoft/copilot-sdk` `account.getQuota`).
  *
  * Uses the signed-in Copilot runtime identity through the `src/engine/ai.ts` lazy seam:
  * - never reads external credential files

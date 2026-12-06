@@ -30,7 +30,7 @@ import type {
 	TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
-import type { ToolResultObject } from "@github/copilot-sdk";
+import type { ToolResultObject } from "@microsoft/copilot-sdk";
 import { sha256Hex } from "../../core/hash.js";
 import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import { claimWireEffort, stampWireEffort } from "../../core/telemetry/call-effort.js";

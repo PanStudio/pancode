@@ -194,7 +194,7 @@ export function copilotBillingTier(model: Model<Api>, promptTokens: number): Cop
 	const longTier = prices.longContext;
 	let tier = prices;
 	if (copilotContextTierFor(model) === "long_context" && longTier !== undefined) {
-		const cutoff = prices.maxPromptTokens ?? prices.contextMax;
+		const cutoff = prices.maxPromptTokens;
 		if (typeof cutoff !== "number" || !Number.isFinite(cutoff) || cutoff <= 0) return { kind: "indeterminate" };
 		if (!(promptTokens <= cutoff)) tier = longTier;
 	}
@@ -222,7 +222,7 @@ function copilotNanoAiuRates(
 		price !== undefined && Number.isFinite(price) && price >= 0 ? price * factor : null;
 	const input = rate(tier.inputPrice);
 	const output = rate(tier.outputPrice);
-	const cacheRead = rate(tier.cacheReadPrice ?? tier.cachePrice);
+	const cacheRead = rate(tier.cacheReadPrice);
 	const cacheWrite = tier.cacheWritePrice === undefined ? 0 : rate(tier.cacheWritePrice);
 	if (input === null || output === null || cacheRead === null || cacheWrite === null) return null;
 	return { input, output, cacheRead, cacheWrite };

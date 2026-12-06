@@ -4,7 +4,7 @@ import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/str
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import * as realSdk from "@github/copilot-sdk";
+import * as realSdk from "@microsoft/copilot-sdk";
 import { copilotSignInFinding } from "../../src/cli/doctor-copilot.js";
 import { runPancodeCommand } from "../../src/cli/pancode.js";
 import { COPILOT_HEADLESS_LOGIN_FIX, copilotKeychainAllowed } from "../../src/core/copilot-keychain.js";
@@ -107,15 +107,15 @@ test("a keychain-only login turns the chat target's Copilot connection row into 
 		resolvePancodeDirs().data,
 		"components",
 		"copilot-sdk",
-		"1.0.34",
+		"2.0.8",
 		"node_modules",
-		"@github",
+		"@microsoft",
 		"copilot-sdk",
 	);
 	mkdirSync(sdkDir, { recursive: true });
 	writeFileSync(
 		join(sdkDir, "package.json"),
-		JSON.stringify({ name: "@github/copilot-sdk", type: "module", exports: "./index.js" }),
+		JSON.stringify({ name: "@microsoft/copilot-sdk", type: "module", exports: "./index.js" }),
 	);
 	writeFileSync(join(sdkDir, "index.js"), SIGNED_OUT_SDK);
 	mkdirSync(join(env.dir, "config"), { recursive: true });

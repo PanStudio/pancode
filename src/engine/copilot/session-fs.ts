@@ -50,7 +50,7 @@ import {
 } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink } from "node:fs/promises";
 import { join, relative, resolve as resolvePath, sep } from "node:path";
-import type { SessionFsConfig, SessionFsProvider } from "@github/copilot-sdk";
+import type { SessionFsConfig, SessionFsProvider } from "@microsoft/copilot-sdk";
 import { sha256Hex } from "../../core/hash.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -418,7 +418,7 @@ function validReasoningBlocks(rb: unknown, rText: string, opaque: unknown): bool
 
 function isSubagentEvent(ev: Record<string, unknown>, d: Record<string, unknown> | null): boolean {
 	if (typeof ev.type === "string" && ev.type.startsWith("subagent.")) return true;
-	if ([ev.agentId, d?.agentId, d?.parentToolCallId].some((v) => v !== undefined && v !== null)) return true;
+	if (ev.agentId !== undefined && ev.agentId !== null) return true;
 	if (
 		d?.parentAgentTaskId !== undefined &&
 		d.parentAgentTaskId !== null &&

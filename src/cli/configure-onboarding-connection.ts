@@ -453,7 +453,7 @@ const SDK_COMPONENT_PROMPTS = {
 		title: "Install Copilot SDK component and connect",
 		foundLine: "GitHub Copilot CLI was found on this machine.",
 		missingLine: "The copilot-sdk runtime needs the official GitHub Copilot SDK component.",
-		installLine: `Install ${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION} (about 215 MB) as a separate PanCode component and connect your existing Copilot login?`,
+		installLine: `Install ${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION} (about 250 MB) as a separate PanCode component and connect your existing Copilot login?`,
 		confirmHint: "installs the PanCode component and connects your Copilot login",
 		waitingStep: "Installing the Copilot SDK component and connecting...",
 		waitingHost: "Installing the Copilot SDK component and connecting…",
