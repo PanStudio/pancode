@@ -101,12 +101,20 @@ function sanitizeSemanticOutput(raw: string, maxChars: number, capitalizeFirst: 
 		}
 	}
 	const graphemes = toGraphemes(cased);
-	if (graphemes.length <= maxChars && [...cased].length <= maxChars) return cased;
-	const bodyMax = Math.max(1, maxChars - ELLIPSIS.length);
-	const prefix = takeWithinCap(graphemes, bodyMax);
-	const boundary = prefix.lastIndexOf(" ");
-	const head = (boundary >= Math.floor(prefix.length * 0.55) ? prefix.slice(0, boundary) : prefix).trim();
-	return `${head}${ELLIPSIS}`;
+	let result: string;
+	if (graphemes.length <= maxChars && [...cased].length <= maxChars) {
+		result = cased;
+	} else {
+		const bodyMax = Math.max(1, maxChars - ELLIPSIS.length);
+		const prefix = takeWithinCap(graphemes, bodyMax);
+		const boundary = prefix.lastIndexOf(" ");
+		const head = (boundary >= Math.floor(prefix.length * 0.55) ? prefix.slice(0, boundary) : prefix).trim();
+		if (head.length === 0 || !/[\p{L}\p{N}]/u.test(head)) return "";
+		result = `${head}${ELLIPSIS}`;
+	}
+	// Reject bare ellipses, punctuation-only, or whitespace-only output as unusable junk.
+	if (!/[\p{L}\p{N}]/u.test(result)) return "";
+	return result;
 }
 
 /** Clean, redact, and cap every input field before building the model prompt and dedup key. */
