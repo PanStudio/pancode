@@ -643,6 +643,7 @@ function exitFacts(code: number, seen: SeenFrames, state: RunFailureState, reque
 	const hasMessage = text !== undefined && text.length > 0;
 	const message = hasMessage ? { message: text } : {};
 	const detail = seen.runEnd?.outcomeDetail ?? seen.receipt?.outcomeDetail ?? undefined;
+	const causeCode = seen.runEnd?.causeCode;
 	// A worker that started and failed names its cause: the sealed receipt's detail when nothing else was said (M9).
 	const receiptDetail = seen.receipt?.outcome !== "succeeded" ? (seen.receipt?.outcomeDetail ?? undefined) : undefined;
 	const workerMessage =
@@ -650,7 +651,7 @@ function exitFacts(code: number, seen: SeenFrames, state: RunFailureState, reque
 	const signal = signalForExitCode(code);
 	if (signal !== null) return [{ code: "interrupted", signal, ...message }];
 	// The read-streak decision gate ended the run (X7); its exit code is the cause's own, whatever it is set to.
-	if (detail === "exploration_stalled") return [{ code: "exploration_stalled", ...message }];
+	if ((causeCode ?? detail) === "exploration_stalled") return [{ code: "exploration_stalled", ...message }];
 	// An exit no row names keeps its code; run_failed carries what was said about it.
 	const unnamed: RunExitFact[] = [
 		{ code: "forced_exit", exitCode: code },
@@ -678,13 +679,13 @@ function exitFacts(code: number, seen: SeenFrames, state: RunFailureState, reque
 		case 5:
 			return [{ code: "unscripted", ...message }];
 		case 3: {
-			const code = /judge/i.test(text ?? "") ? "judge_streak" : "permission_required";
+			const code = causeCode === "judge_streak" || detail === "judge_streak" ? "judge_streak" : "permission_required";
 			// A worker's refusal limit names each refused command in its receipt; the cause carries those words (fleet finding 6).
 			const refused = !hasMessage && request.mode === "agent" ? workerFailureText(seen.receipt) : undefined;
 			return [{ code, ...(refused !== undefined ? { message: refused } : message) }];
 		}
 		case 4: {
-			const limit = LIMIT_CODES.find((entry) => entry === detail);
+			const limit = LIMIT_CODES.find((entry) => entry === (causeCode ?? detail));
 			if (limit !== undefined) {
 				// A run cap's refusal names its numbers: "(limit N, observed M)".
 				const counts = /\(limit (\d+), observed (\d+)\)/.exec(text ?? "");

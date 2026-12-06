@@ -48,6 +48,8 @@ function isMainAgentRunKind(value: string): value is RunKind {
 	return value === "http" || value === "sdk" || value === "subprocess";
 }
 
+import type { RunCauseCode } from "./run-json-schema-v2.js";
+
 /**
  * Terminal accounting for one headless turn. `outcome`/`status` are resolved
  * from how the turn ended, not from the exit code alone: a turn the operator
@@ -58,8 +60,10 @@ export interface HeadlessTerminalOutcome {
 	outcome: RunOutcome;
 	status: RunStatus;
 	failureMessage: string | null;
-	/** Machine-readable outcome detail; absent means the failure message is the detail. */
+	/** Machine-readable outcome detail stored in the durable run record and ledger; absent means the failure message is the detail. */
 	outcomeDetail?: string;
+	/** Structured JSON envelope cause code when it uses a distinct layer spelling from `outcomeDetail`. */
+	causeCode?: RunCauseCode;
 }
 
 function sortedToolStats(stats: Map<string, ToolCallStat>): ToolCallStat[] {

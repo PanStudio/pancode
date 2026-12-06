@@ -10,6 +10,7 @@ import type { RunResultOutput, ToolCallStat } from "../../domains/dispatch/types
 import {
 	AUTONOMOUS_CAP_EXIT_CODE,
 	AUTONOMY_JUDGE_STREAK_EXIT_CODE,
+	type AutonomyHalt,
 	autonomyHaltReason,
 	headlessHaltNotice,
 } from "../../domains/safety/autonomy-window.js";
@@ -285,12 +286,18 @@ export function resolveHeadlessTerminalVerdict(params: {
 	// The answer a text run prints, computed once: stdout prints it and the result object stores it (C-12).
 	let answerMessage: string | null = null;
 	let answerState: RunResultOutput["state"] = "final";
-	const failed = (failureMessage: string, outcomeDetail?: string, exitCode = 1): HeadlessTerminalOutcome => ({
+	const failed = (
+		failureMessage: string,
+		outcomeDetail?: string,
+		exitCode = 1,
+		causeCode?: HeadlessTerminalOutcome["causeCode"],
+	): HeadlessTerminalOutcome => ({
 		exitCode,
 		outcome: "failed",
 		status: "failed",
 		failureMessage,
 		...(outcomeDetail !== undefined ? { outcomeDetail } : {}),
+		...(causeCode !== undefined ? { causeCode } : {}),
 	});
 	const appendStderr = (line: string | null): void => {
 		if (line) stderrMessage = stderrMessage ? `${stderrMessage}\n${line}` : line;
@@ -446,6 +453,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 				: halt.kind === "exploration"
 					? EXPLORATION_STALLED_EXIT_CODE
 					: AUTONOMOUS_CAP_EXIT_CODE,
+			autonomyHaltCause(halt),
 		);
 		stderrMessage = failureMessage;
 	}
@@ -476,4 +484,9 @@ export function resolveHeadlessTerminalVerdict(params: {
 		appendStderr(failureMessage);
 	}
 	return { terminal, stderrMessage, answerMessage, answerState, sealedCompletion };
+}
+
+/** Map a safety-layer autonomy halt to its headless CLI/JSON cause code (one naming convention per layer). */
+function autonomyHaltCause(halt: AutonomyHalt): "judge_streak" | "exploration_stalled" | "autonomous_cap" {
+	return halt.kind === "judge" ? "judge_streak" : halt.kind === "exploration" ? "exploration_stalled" : "autonomous_cap";
 }

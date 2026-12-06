@@ -26,6 +26,7 @@ import type { AgentMessage } from "../../engine/types.js";
 import type { ChatLoopEvent, StepPipelineEnd } from "../../session-control/chat-loop.js";
 import type { VIA_GATEWAY } from "../../tools/gateway-display.js";
 import type { RecordedScriptedAnswer } from "../run-answers.js";
+import type { RunCauseCode } from "./run-json-schema-v2.js";
 
 export const RUN_JSON_SCHEMA_VERSION = 1;
 
@@ -223,6 +224,8 @@ export interface RunJsonRunEndFrame {
 	error?: string;
 	outcome: RunResult["outcome"];
 	outcomeDetail?: string;
+	/** Structured CLI/JSON cause code carried to the v3 envelope projector when distinct from the persisted `outcomeDetail`. */
+	causeCode?: RunCauseCode;
 	/** The run's safety summary; a `permissionRequired` attempt needed an approval the run could not give. */
 	safety?: Pick<
 		NonNullable<RunResult["safety"]>,
