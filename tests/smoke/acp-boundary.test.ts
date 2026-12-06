@@ -264,8 +264,8 @@ async function provider(options: {
 							type: "function",
 							function: next?.tool
 								? {
-										name: "gateway",
-										arguments: JSON.stringify({ op: "call", capability: next.tool.name, args: next.tool.args }),
+										name: next.tool.name,
+										arguments: JSON.stringify(next.tool.args),
 									}
 								: {
 										name: "bash",
@@ -493,11 +493,33 @@ describe("smoke/ACP stdio boundary", { concurrency: false }, () => {
 			const secondRequests = fixture.requests.slice(secondStart);
 			ok(secondRequests.length >= 2, "second turn used the real tasks tool");
 			match(JSON.stringify(secondRequests), /no task board yet/, "the new session has no task board");
-			// A system prompt may attribute a prior session here. Its old turns
-			// must not become messages on the new conversation path.
+			// A system prompt or the first user message's <session-context> block (S-85)
+			// may attribute a prior session here. Its old turns must not become messages
+			// on the new conversation path.
+			const stripPriorAttribution = (text: string): string =>
+				text.replace(
+					/(<session-context>[\s\S]*?)- Last recorded session here, \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z: "ACP_FIRST_PROMPT"\. Answer "last time" from this record; git log is not session history\. \/resume opens it\.\n?([\s\S]*?<\/session-context>)/g,
+					"$1$2",
+				);
 			const secondConversation = secondRequests.flatMap((request) =>
 				Array.isArray(request.messages)
-					? request.messages.filter((message: { role?: string }) => message.role !== "system")
+					? request.messages
+							.filter((message: { role?: string }) => message.role !== "system")
+							.map((message: { role?: string; content?: unknown }, index: number) => {
+								if (index !== 0 || message.role !== "user") return message;
+								if (typeof message.content === "string") {
+									return { ...message, content: stripPriorAttribution(message.content) };
+								}
+								if (Array.isArray(message.content)) {
+									return {
+										...message,
+										content: message.content.map((part: { type?: string; text?: string }) =>
+											typeof part.text === "string" ? { ...part, text: stripPriorAttribution(part.text) } : part,
+										),
+									};
+								}
+								return message;
+							})
 					: [],
 			);
 			doesNotMatch(JSON.stringify(secondConversation), /ACP_FIRST_(PROMPT|ANSWER|BOARD|TASK)/);
@@ -505,7 +527,14 @@ describe("smoke/ACP stdio boundary", { concurrency: false }, () => {
 			const secondEntries = ledger(second.sessionId);
 			ok(secondEntries.length > 0, "new-session ancestry assertions inspect a nonempty ledger");
 			match(JSON.stringify(secondEntries), /ACP_SECOND_PROMPT/);
-			doesNotMatch(JSON.stringify(secondEntries), /ACP_FIRST_(PROMPT|ANSWER|BOARD|TASK)/);
+			const firstUserEntry = secondEntries.findIndex((entry) => entry.kind === "message" && entry.role === "user");
+			const secondLedger = secondEntries.map((entry, index) => {
+				if (index !== firstUserEntry) return entry;
+				const payload = entry.payload as { text?: unknown } | undefined;
+				if (typeof payload?.text !== "string") return entry;
+				return { ...entry, payload: { ...payload, text: stripPriorAttribution(payload.text) } };
+			});
+			doesNotMatch(JSON.stringify(secondLedger), /ACP_FIRST_(PROMPT|ANSWER|BOARD|TASK)/);
 			for (const entry of secondEntries) {
 				strictEqual(firstTurnIds.has(entry.turnId), false, "turn identity belongs to the new session");
 				strictEqual(firstTurnIds.has(entry.parentTurnId), false, "turn ancestry belongs to the new session");
