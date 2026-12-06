@@ -39,6 +39,7 @@ import {
 } from "../session-control/chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY } from "../session-control/compaction-lines.js";
 import { gatewayChainPlan } from "../tools/gateway-display.js";
+import { builtinToolClass, type ToolClass } from "../tools/presentation.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
 import { toolResultPresentationText } from "../tools/result-disposition.js";
 import { commandResultLines } from "./command-result.js";
@@ -270,28 +271,21 @@ export function textContent(text: string): { type: "text"; text: string } {
 }
 
 /**
- * Maps PanCode canonical tool names onto the ACP v1 `ToolKind` closed enum. The
- * kind is a UI hint; the human-readable tool name travels in `title`. Anything
- * unrecognised (dynamic/MCP tools) falls back to `other` so the discriminated
- * union always deserialises on strict clients.
+ * Maps PanCode's canonical `ToolClass` onto the ACP v1 `ToolKind` closed enum.
+ * The kind is a UI hint; the human-readable tool name travels in `title`.
+ * Dynamic/MCP tools and `gateway` fall back via their admission action class,
+ * then `other`, so the discriminated union always deserialises on strict clients.
  */
-const TOOL_KIND_BY_NAME: Record<string, AcpToolKind> = {
-	read: "read",
-	ls: "read",
-	context: "read",
-	write: "edit",
-	edit: "edit",
-	artifact: "edit",
-	grep: "search",
-	find: "search",
-	code_nav: "search",
-	bash: "execute",
-	verify: "execute",
-	web_fetch: "fetch",
-	git: "other",
-	dispatch: "other",
-	monitor: "read",
-	steer: "other",
+const TOOL_KIND_BY_CLASS: Readonly<Record<ToolClass, AcpToolKind>> = {
+	observe: "read",
+	search: "search",
+	knowledge: "read",
+	mutate: "edit",
+	execute: "execute",
+	network: "fetch",
+	delegate: "other",
+	interaction: "other",
+	external: "other",
 };
 
 const ACP_ADMISSION_REASON_SET: ReadonlySet<string> = new Set(ACP_ADMISSION_REASONS);
@@ -334,8 +328,8 @@ export function resolveDynamicToolActionClass(
 
 export function toolKind(name: string | undefined, actionClass?: string): AcpToolKind {
 	if (name !== undefined) {
-		const known = TOOL_KIND_BY_NAME[name];
-		if (known !== undefined) return known;
+		const toolClass = builtinToolClass(name);
+		if (toolClass !== undefined && toolClass !== "external") return TOOL_KIND_BY_CLASS[toolClass];
 	}
 	if (actionClass === "read") return "read";
 	if (actionClass === "write") return "edit";

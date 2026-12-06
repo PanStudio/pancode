@@ -843,6 +843,11 @@ function rowArgs(value: unknown): ToolRowArgs {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as ToolRowArgs) : {};
 }
 
+/** Canonical presentation class of a built-in tool, or undefined for dynamic/unknown names. */
+export function builtinToolClass(name: string): ToolClass | undefined {
+	return TOOL_ROWS[name]?.class;
+}
+
 /**
  * Resolve the row for one call. A gateway `call` reads as the capability it
  * reached: a builtin keeps its own class and gains `via gateway`, an MCP or
