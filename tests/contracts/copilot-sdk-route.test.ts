@@ -118,7 +118,7 @@ import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 /**
- * A stand-in for @github/copilot-sdk, installed where PanCode installs the real component. It records every
+ * A stand-in for @microsoft/copilot-sdk, installed where PanCode installs the real component. It records every
  * constructor option, session config and send, and plays scripted turns: plain text, one tool round
  * trip through a parked handler, a quota refusal, and a step whose tool is never answered.
  */

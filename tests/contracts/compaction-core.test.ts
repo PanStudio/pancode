@@ -1099,7 +1099,7 @@ describe("overflow fit pins the admitted request", () => {
 	}
 
 	/**
-	 * A stand-in for @github/copilot-sdk whose sessions keep, as the live server does, every prompt and tool result
+	 * A stand-in for @microsoft/copilot-sdk whose sessions keep, as the live server does, every prompt and tool result
 	 * they were handed. Each model call reports that held history at 3.3 characters a token, reads the next path of
 	 * the script and ends with "done"; `__pancodeCopilotHeld` records what each call saw.
 	 */
@@ -1155,7 +1155,7 @@ export class CopilotClient {
 	constructor(options) {
 		this.options = options;
 		this.state = "disconnected";
-		// The private 1.0.26 layout PanCode's client watches.
+		// The private 2.0.8 layout PanCode's client watches.
 		const handle = () => Object.assign(new EventEmitter(), { ref() {}, unref() {} });
 		this.cliProcess = Object.assign(handle(), { stdin: handle(), stdout: handle(), stderr: handle() });
 		this.cliStartTimeout = null;
