@@ -94,6 +94,7 @@ export function wireBootExtensions(input: BootExtensionsInput) {
 		reloadPluginResourcesAndNotify(process.cwd(), (event) => bus.emit("plugin.reloaded", event));
 	const chatIdle = () => !cells.chat.isStreaming() && cells.chat.turnPreparation().phase === "idle";
 	const reloadClasses = createReloadClasses({
+		noContextFiles: options.noContextFiles === true,
 		config,
 		bus,
 		cwd: () => process.cwd(),

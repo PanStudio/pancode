@@ -66,7 +66,7 @@ export type FleetInventoryRenderer = (
 
 export interface PromptsBundleOptions {
 	fleetInventory: FleetInventoryRenderer;
-	/** When true, the dynamic context.files fragment renders the empty string. */
+	/** Omit project context files, including both unconditional and path-scoped rules. */
 	noContextFiles?: boolean;
 	/** Discovery policy for the session; explicitly supplied skills remain usable. */
 	noSkills?: boolean;
@@ -264,7 +264,7 @@ export function createPromptsBundle(
 		} catch {
 			// Git facts are orientation, not authority; a failed probe renders none.
 		}
-		const customization = captureCustomizationSources(cwd);
+		const customization = captureCustomizationSources(cwd, options);
 		return {
 			cwd,
 			capturedAt,
@@ -443,7 +443,7 @@ export function createPromptsBundle(
 			}
 			const { cwd: inputCwd, workingContextPaths, projectCustomization, ...workerInputs } = input;
 			const cwd = inputCwd ?? process.cwd();
-			const sources = captureCustomizationSources(cwd, projectCustomization === "operator-only");
+			const sources = captureCustomizationSources(cwd, options, projectCustomization === "operator-only");
 			const customization = renderCustomizationFragments(sources, cwd, workingContextPaths ?? []);
 			const activeRuleSet = new Set(customization.activeRuleIds);
 			const omittedScopedRules = sources.rules.filter(
@@ -534,11 +534,15 @@ interface CustomizationFragmentsResult {
  * `operatorProfileApplied` off the result rather than re-deriving them, so the
  * receipt can never disagree with what actually rendered.
  */
-function captureCustomizationSources(cwd: string, operatorOnly = false): CustomizationSourceSnapshot {
+function captureCustomizationSources(
+	cwd: string,
+	options: Pick<PromptsBundleOptions, "noContextFiles">,
+	operatorOnly = false,
+): CustomizationSourceSnapshot {
 	let rules: ProjectRulesLoad["rules"] = [];
 	let operatorProfile: LoadedOperatorProfile | null = null;
 	try {
-		if (!operatorOnly) rules = loadProjectRules(cwd).rules;
+		if (!operatorOnly) rules = loadProjectRules(cwd, options).rules;
 	} catch {
 		// Project rules are best-effort; a load failure freezes an empty set.
 	}

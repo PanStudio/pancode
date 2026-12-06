@@ -63,24 +63,17 @@ function readStringArray(value: unknown): string[] | undefined {
 	return out.length > 0 ? out : undefined;
 }
 
-function validateGlobArray(
-	value: unknown,
-	field: "paths" | "excludes",
-	id: string,
-	issues: string[],
-): string[] | undefined {
+function validateGlobArray(value: unknown, field: "paths" | "excludes", issues: string[]): string[] | undefined {
 	const parsed = readStringArray(value);
 	if (parsed === undefined) {
-		issues.push(`${id}: frontmatter ${field} must be a non-empty string array`);
+		issues.push(`frontmatter ${field} must be a non-empty string array`);
 		return undefined;
 	}
 	for (const pattern of parsed) {
 		try {
 			compileGlobRegex(pattern);
 		} catch (err) {
-			issues.push(
-				`${id}: invalid ${field} glob ${JSON.stringify(pattern)}: ${err instanceof Error ? err.message : String(err)}`,
-			);
+			issues.push(`invalid ${field} glob ${JSON.stringify(pattern)}: ${err instanceof Error ? err.message : String(err)}`);
 			return undefined;
 		}
 	}
@@ -115,7 +108,7 @@ function parseRule(filePath: string, root: string, issues: string[]): { rule?: P
 	let excludes: string[] = [];
 	let enabled = true;
 	let description: string | undefined;
-	let invalidFrontmatter = false;
+	const frontmatterIssues: string[] = [];
 
 	const match = FRONTMATTER_RE.exec(text);
 	if (match) {
@@ -124,42 +117,32 @@ function parseRule(filePath: string, root: string, issues: string[]): { rule?: P
 			const front = parseYaml(match[1] ?? "");
 			if (isRecord(front)) {
 				if (Object.hasOwn(front, "paths")) {
-					const parsedPaths = validateGlobArray(front.paths, "paths", id, issues);
-					if (parsedPaths === undefined) invalidFrontmatter = true;
-					else paths = parsedPaths;
+					paths = validateGlobArray(front.paths, "paths", frontmatterIssues);
 				}
 				if (Object.hasOwn(front, "excludes")) {
-					const parsedExcludes = validateGlobArray(front.excludes, "excludes", id, issues);
-					if (parsedExcludes === undefined) invalidFrontmatter = true;
-					else excludes = parsedExcludes;
+					excludes = validateGlobArray(front.excludes, "excludes", frontmatterIssues) ?? [];
 				}
 				if (Object.hasOwn(front, "enabled")) {
 					if (typeof front.enabled === "boolean") enabled = front.enabled;
-					else {
-						issues.push(`${id}: frontmatter enabled must be a boolean`);
-						invalidFrontmatter = true;
-					}
+					else frontmatterIssues.push("frontmatter enabled must be a boolean");
 				}
 				if (Object.hasOwn(front, "description")) {
 					if (typeof front.description === "string") description = front.description;
-					else {
-						issues.push(`${id}: frontmatter description must be a string`);
-						invalidFrontmatter = true;
-					}
+					else frontmatterIssues.push("frontmatter description must be a string");
 				}
 			} else if (front !== null && front !== undefined) {
-				issues.push(`${id}: frontmatter must be a mapping`);
-				invalidFrontmatter = true;
+				frontmatterIssues.push("frontmatter must be a mapping");
 			}
 		} catch (err) {
-			issues.push(`${id}: invalid frontmatter: ${err instanceof Error ? err.message : String(err)}`);
-			invalidFrontmatter = true;
+			frontmatterIssues.push(`invalid frontmatter: ${err instanceof Error ? err.message : String(err)}`);
 		}
 	} else if (text.startsWith("---\n")) {
-		issues.push(`${id}: invalid frontmatter: missing closing marker`);
-		invalidFrontmatter = true;
+		frontmatterIssues.push("invalid frontmatter: missing closing marker");
 	}
-	if (invalidFrontmatter) return { excludes: [] };
+	if (frontmatterIssues.length > 0) {
+		issues.push(`${id}: ${frontmatterIssues.join("; ")}`);
+		return { excludes: [] };
+	}
 
 	const trimmedBody = body.trim();
 	const hash = sha256Hex(trimmedBody).slice(0, 16);
@@ -180,7 +163,8 @@ function parseRule(filePath: string, root: string, issues: string[]): { rule?: P
  * Load every rule under `.pancode/rules`, deterministically ordered by id. Returns
  * the rules, the aggregated exclude set, and any per-file issues.
  */
-export function loadProjectRules(cwd: string): ProjectRulesLoad {
+export function loadProjectRules(cwd: string, options: { noContextFiles?: boolean } = {}): ProjectRulesLoad {
+	if (options.noContextFiles) return { rules: [], excludes: [], issues: [] };
 	const projectRoot = pancodeProjectRoot(cwd, "rules");
 	const root = join(projectRoot, ".pancode", "rules");
 	const pathBase = relative(projectRoot, resolve(cwd)).split(sep).join("/");
