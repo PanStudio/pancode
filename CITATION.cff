@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use PanCode in your work, please cite it using the metadata below."
+type: software
+title: "PanCode"
+abstract: >-
+  PanCode is a source-available terminal coding agent for local and cloud models. It can switch models mid-session, delegate work to other coding agents, and verify changes with a project's own tests.
+authors:
+  - family-names: Kougkas
+    given-names: Anthony
+    orcid: "https://orcid.org/0000-0003-3943-663X"
+    affiliation: PanStudio
+  - name: PanStudio
+    website: "https://github.com/PanStudio"
+contact:
+  - family-names: Kougkas
+    given-names: Anthony
+    orcid: "https://orcid.org/0000-0003-3943-663X"
+    affiliation: PanStudio
+repository-code: "https://github.com/PanStudio/pancode"
+url: "https://pancode.dev/"
+license-url: "https://github.com/PanStudio/pancode/blob/main/LICENSE"
+version: "0.9.8"
+date-released: "2026-12-05"
+keywords:
+  - "coding agent"
+  - "terminal"
+  - "local models"
+  - "large language models"
+  - "software engineering"
