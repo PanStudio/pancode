@@ -401,7 +401,7 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 	private labelBuffer = "";
 	/** Labels typed and stepped out of with Esc, by turn: `e` on that turn offers the text again. */
 	private readonly keptLabels = new Map<string, string>();
-	private readonly labelInput = new Input();
+	private labelInput = new Input();
 	undoInput(): boolean {
 		if (this.submode !== "edit-label") return false;
 		this.labelInput.applyEdit("undo");
@@ -706,6 +706,8 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 			this.submode = "edit-label";
 			const node = this.currentRow()?.node;
 			this.labelBuffer = (node ? this.keptLabels.get(node.id) : undefined) ?? node?.label ?? "";
+			// A fresh field per edit, so Undo never reaches the label typed on another turn.
+			this.labelInput = new Input();
 			this.labelInput.setValue(this.labelBuffer);
 			this.setStatus("");
 			return;
