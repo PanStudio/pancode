@@ -602,7 +602,15 @@ function cachedScan(root: string, workspace: boolean, exclude: ReadonlySet<strin
  * When `roots` is given (a worker's own roots), every cached root equal to or
  * nested under one of them is cleared while sibling checkouts stay cached.
  */
+let workspaceScanGeneration = 0;
+
+/** Monotonic generation bumped whenever workspace secret scans are invalidated. */
+export function workspaceSecretScanGeneration(): number {
+	return workspaceScanGeneration;
+}
+
 export function invalidateWorkspaceSecretScans(roots?: ReadonlyArray<string>): void {
+	workspaceScanGeneration += 1;
 	const targets = roots?.map((entry) => realpathOrNull(entry) ?? path.resolve(entry));
 	for (const [key, cached] of scanCache) {
 		if (
