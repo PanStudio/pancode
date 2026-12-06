@@ -183,10 +183,15 @@ export function classifySettledFailures(
 	};
 }
 
+function isOwnBandRow(row: DispatchBoardRow): boolean {
+	return row.foreign !== true && row.earlier !== true;
+}
+
 function bandRuns(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {
-	const planLive = rows.some((row) => row.plan !== undefined && !isTerminal(row));
-	if (!planLive) return [...rows];
-	return rows.filter(
+	const own = rows.filter(isOwnBandRow);
+	const planLive = own.some((row) => row.plan !== undefined && !isTerminal(row));
+	if (!planLive) return own;
+	return own.filter(
 		(row) => row.plan !== undefined || row.phase === undefined || row.progress?.awaitingApproval === true,
 	);
 }
@@ -468,8 +473,8 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 	/** The band's runs; recovered/superseded failures leave automatically, and `/fleet` acknowledges unresolved ones. */
 	const currentFeed = (shown: boolean): { runs: DispatchBoardRow[] } => {
 		const work = deps.facts?.work();
-		const live = deps.getRows?.() ?? work?.liveRows ?? [];
-		const allSettled = deps.getSettledRows?.() ?? work?.settledWorkerRows ?? [];
+		const live = (deps.getRows?.() ?? work?.liveRows ?? []).filter(isOwnBandRow);
+		const allSettled = (deps.getSettledRows?.() ?? work?.settledWorkerRows ?? []).filter(isOwnBandRow);
 		const { unresolved } = classifySettledFailures(live, allSettled, work?.lastCleanTurnSettledAt ?? null);
 		if (shown) for (const row of unresolved) acknowledged.add(row.runId);
 		const listed = new Set(live.map((row) => row.runId));

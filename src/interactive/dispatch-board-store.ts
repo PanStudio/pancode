@@ -314,6 +314,10 @@ export function createDispatchBoardStore(
 		for (const row of rows) (row.earlier === true ? earlier : active).push(row);
 		return earlier.length === 0 ? boardOrder(active) : [...boardOrder(active), ...boardOrder(earlier)];
 	};
+	const isSessionRow = (row: DispatchBoardRow, activeSession: string | null): boolean =>
+		row.foreign !== true &&
+		row.earlier !== true &&
+		(activeSession === null || typeof row.sessionId !== "string" || row.sessionId === activeSession);
 	const emptyRows: ReadonlyArray<DispatchBoardRow> = [];
 	return {
 		plans,
@@ -327,10 +331,14 @@ export function createDispatchBoardStore(
 		activeRows: () => (current.runs.length === 0 ? emptyRows : projectRows(true)),
 		liveRows: () => {
 			// Fast path when no runs or plans are active: avoids sorting and projecting on every keystroke.
-			const live = plans.live();
+			const activeSession = currentSessionId?.() ?? null;
+			const live = plans
+				.live()
+				.filter((plan) => activeSession === null || typeof plan.sessionId !== "string" || plan.sessionId === activeSession);
 			if (current.runs.length === 0 && live.length === 0) return emptyRows;
-			// One projection per frame: the active rows and their settled council siblings are both read from it.
-			const all = projectRows(false);
+			// One projection per frame: the active rows and their settled council siblings are both read from it,
+			// scoped to this session so cross-process runs in a shared state home do not crowd another session's band.
+			const all = projectRows(false).filter((row) => isSessionRow(row, activeSession));
 			const workers = withCouncilSiblings(
 				all.filter((row) => !isTerminalStatus(row.status)),
 				all,
@@ -340,7 +348,10 @@ export function createDispatchBoardStore(
 			return [...live.map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now())), ...workers];
 		},
 		workerRows: () => orderedBySession([...projectRows(false), ...historyRows()]),
-		sessionWorkerRows: () => boardOrder(projectRows(false).filter((row) => row.earlier !== true)),
+		sessionWorkerRows: () => {
+			const activeSession = currentSessionId?.() ?? null;
+			return boardOrder(projectRows(false).filter((row) => isSessionRow(row, activeSession)));
+		},
 		reconcile() {
 			projection.reconcileRuns();
 			current = projection.snapshot();
