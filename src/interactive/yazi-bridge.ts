@@ -157,7 +157,6 @@ async function runYaziTerminalChooser(options: YaziTerminalChooserOptions): Prom
 		options.profileMode === "managed"
 			? (options.ensureProfile ?? ensureYaziProfile)({
 					yaPath: binaries.yaPath as string,
-					yaziPath: binaries.yaziPath,
 					profileDir: yaziProfileDir(cacheDir),
 				})
 			: null;

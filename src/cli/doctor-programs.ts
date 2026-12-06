@@ -40,12 +40,12 @@ function yaziProfileFinding(enabled: boolean, fix: boolean): DoctorFinding {
 			const yazi = resolveProgramBinary("yazi").binaryPath;
 			const ya = resolveProgramBinary("ya").binaryPath;
 			if (yazi && ya) {
-				if (!ensureYaziProfile({ yaziPath: yazi, yaPath: ya })) {
+				if (!ensureYaziProfile({ yaPath: ya })) {
 					return {
 						ok: true,
 						name: "files pane profile",
 						level: "warn",
-						detail: "managed profile regeneration failed Yazi validation",
+						detail: "managed profile regeneration failed",
 					};
 				}
 				repaired = true;

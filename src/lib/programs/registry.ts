@@ -153,27 +153,25 @@ export const PINNED_PROGRAMS: ReadonlyArray<PinnedProgram> = [
 	},
 	{
 		id: "yazi",
-		version: "26.8.15",
+		version: "26.9.1",
 		summary: "terminal file manager; the file-picker pane preset",
 		homepage: "https://yazi-rs.github.io",
 		license: "MIT",
 		binaries: ["yazi", "ya"],
 		primaryBinary: "yazi",
-		// Stays at the pin, now for a measured reason rather than caution. On
-		// 26.1.22 the one command PanCode sends, `ya emit-to <receiver> cd <path>`,
-		// has the same signature it has at the pin. What was never exercised
-		// there is the rest of the surface: the managed profile PanCode generates
-		// (`yazi.toml`, `keymap.toml`, `init.lua`) and the DDS payload shapes a
-		// pick comes back in. A profile schema mismatch degrades quietly into a
-		// file manager that opens and does the wrong thing, which is worse than
-		// vendoring a second copy. Lower this once a pick round trip has been
-		// driven end to end on the older release.
-		minimumVersion: "26.8.15",
+		// Stays at the pin. The managed profile PanCode generates (`yazi.toml`,
+		// `keymap.toml`, `init.lua`) and the DDS payload shapes a pick comes
+		// back in were driven end to end on this release only, and a profile
+		// schema mismatch degrades quietly into a file manager that opens and
+		// does the wrong thing, which is worse than vendoring a second copy.
+		// Lower this once a pick round trip has been driven on an older
+		// release, never below 26.8.15 (GHSA-9g7f-j48q-ppp9).
+		minimumVersion: "26.9.1",
 		versionArgs: ["--version"],
 		downloads: {
 			"linux-x64": {
-				url: "https://github.com/sxyazi/yazi/releases/download/v26.8.15/yazi-x86_64-unknown-linux-gnu.zip",
-				sha256: "cc67eb7991550c2f9407cda52d3f5af0937627aa6884e7de99a04fcf059807e0",
+				url: "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-x86_64-unknown-linux-gnu.zip",
+				sha256: "a02fe91d3304294048c681f010f1100856872a4e98ecf6927328e888d40a6ad2",
 				archive: "zip",
 				binaryMembers: {
 					yazi: "yazi-x86_64-unknown-linux-gnu/yazi",
@@ -182,8 +180,8 @@ export const PINNED_PROGRAMS: ReadonlyArray<PinnedProgram> = [
 				documentMembers: ["yazi-x86_64-unknown-linux-gnu/LICENSE"],
 			},
 			"linux-arm64": {
-				url: "https://github.com/sxyazi/yazi/releases/download/v26.8.15/yazi-aarch64-unknown-linux-gnu.zip",
-				sha256: "f5a85771f06bb0e8c488136ae0aedaec8d341a7cee995549df391d7d852fe8d1",
+				url: "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-aarch64-unknown-linux-gnu.zip",
+				sha256: "02807f08d6b589b65b7516a4e259d83f5995d7a23bb12b3a155141385b370b3a",
 				archive: "zip",
 				binaryMembers: {
 					yazi: "yazi-aarch64-unknown-linux-gnu/yazi",
@@ -192,8 +190,8 @@ export const PINNED_PROGRAMS: ReadonlyArray<PinnedProgram> = [
 				documentMembers: ["yazi-aarch64-unknown-linux-gnu/LICENSE"],
 			},
 			"darwin-x64": {
-				url: "https://github.com/sxyazi/yazi/releases/download/v26.8.15/yazi-x86_64-apple-darwin.zip",
-				sha256: "70bb2bcf57d8af862a54e2d12f2fddceefb9aa4ba3783e9a4dcbf2a8e64aacb3",
+				url: "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-x86_64-apple-darwin.zip",
+				sha256: "36e09036fcc446488d876d139a5e303f2443b82cfb6ac7dfcb43892d6fe6fa20",
 				archive: "zip",
 				binaryMembers: {
 					yazi: "yazi-x86_64-apple-darwin/yazi",
@@ -202,8 +200,8 @@ export const PINNED_PROGRAMS: ReadonlyArray<PinnedProgram> = [
 				documentMembers: ["yazi-x86_64-apple-darwin/LICENSE"],
 			},
 			"darwin-arm64": {
-				url: "https://github.com/sxyazi/yazi/releases/download/v26.8.15/yazi-aarch64-apple-darwin.zip",
-				sha256: "3f54907ea08abe96506f4b22239340ed8923a6aeaeae78f33d59bce57daca4cd",
+				url: "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-aarch64-apple-darwin.zip",
+				sha256: "3921182a21cceb0a505e5dac578e1487d48104caa5f114e9f8adf40b5a7289a9",
 				archive: "zip",
 				binaryMembers: {
 					yazi: "yazi-aarch64-apple-darwin/yazi",
@@ -214,8 +212,8 @@ export const PINNED_PROGRAMS: ReadonlyArray<PinnedProgram> = [
 			// Same shape as the other three: two executables and a LICENSE at
 			// known member paths, so the installer needs nothing new to place it.
 			"win32-x64": {
-				url: "https://github.com/sxyazi/yazi/releases/download/v26.8.15/yazi-x86_64-pc-windows-msvc.zip",
-				sha256: "451f6770999fa8f9b08e6c9f94a688c263b6d3007b0944c4407f1ae335eace30",
+				url: "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-x86_64-pc-windows-msvc.zip",
+				sha256: "7c033e5f2de6355fd03d865319053fc97db780275974ed17653c057f5d0f8d21",
 				archive: "zip",
 				binaryMembers: {
 					yazi: "yazi-x86_64-pc-windows-msvc/yazi.exe",
