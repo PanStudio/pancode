@@ -20,7 +20,7 @@ import type { TaskBoardSnapshot } from "../../domains/session/task-board.js";
 import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { TokenThroughputSnapshot } from "../../domains/telemetry/index.js";
-import { type Component, Text } from "../../engine/tui.js";
+import { type Component, Text, visibleWidth } from "../../engine/tui.js";
 import type { BackgroundCall } from "../background-calls.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES, type FooterPanel } from "../footer-panel.js";
@@ -31,10 +31,18 @@ import type {
 	HarnessRouteReadinessData,
 } from "../harness-facts.js";
 import { createHarnessFactsSource } from "../harness-facts.js";
+import { actionKeyLabel } from "../keybinding-manager.js";
 import { continuousMotionAllowed, continuousStepMs, MOTION_SHIMMER_STEP_MS } from "../motion.js";
 import type { QuotaProviders } from "../quota-view.js";
 import type { AgentStatus, TurnSummary } from "../status/index.js";
-import { animationStep, hasTruecolorMotionPalette, pancodeTheme } from "../theme/index.js";
+import {
+	animationStep,
+	GLYPH,
+	hasTruecolorMotionPalette,
+	onRaisedTheme,
+	paintRaisedSurfaceRow,
+	pancodeTheme,
+} from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { projectFooterRenderState } from "./chrome-projection.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
@@ -322,6 +330,38 @@ class FooterView extends Text {
 	}
 }
 
+const DECK_MIN_COLS = 44;
+const DECK_MIN_ROWS = 20;
+
+/**
+ * One-line raised hint shown when the operator explicitly toggles `Alt+U` on a terminal
+ * too small to fit the Session-Aware Harness Deck (`< 44` cols or `< 20` rows), so `Alt+U`
+ * never toggles invisibly.
+ */
+function renderDeckTooSmallHint(width: number, rows: number): string {
+	const baseTheme = pancodeTheme();
+	const theme = onRaisedTheme(baseTheme);
+	const inner = width >= 4 ? width - 2 : Math.max(1, width);
+	const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
+	const need =
+		width < DECK_MIN_COLS && rows < DECK_MIN_ROWS
+			? `${DECK_MIN_COLS}x${DECK_MIN_ROWS}+`
+			: width < DECK_MIN_COLS
+				? `${DECK_MIN_COLS}+ cols`
+				: `${DECK_MIN_ROWS}+ rows`;
+	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
+	const key = theme.fg("keyboardHint", deckKey);
+	const full = `${theme.fg("annotation", `Too small for details (${need})`)}${sep}${key}`;
+	const short = `${theme.fg("annotation", `Need ${need}`)}${sep}${key}`;
+	const content =
+		visibleWidth(full) <= inner
+			? full
+			: visibleWidth(short) <= inner
+				? short
+				: fitDashboardLine(theme.fg("annotation", `Need ${need}`), inner);
+	return paintRaisedSurfaceRow(baseTheme, content, width);
+}
+
 export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboardPanel {
 	const facts = factsSourceFromDeps(deps);
 	const terminalRows = () => deps.getTerminalRows?.() ?? process.stdout.rows ?? 40;
@@ -399,8 +439,14 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			? explicitDeckOverride.open
 			: tierPolicy(tier).provenance && !welcomeVisible;
 	};
-	const isDeckAutoHidden = (width: number, rows: number, keyContext: ComposerKeyContext | undefined): boolean =>
-		keyContext === "surface" || fleetBoardOpenProbe() || rows < 20 || width < 44;
+	const isDeckSuppressedByDock = (keyContext: ComposerKeyContext | undefined): boolean =>
+		keyContext === "surface" || fleetBoardOpenProbe();
+	const isViewportTooSmallForDeck = (width: number, rows: number): boolean =>
+		rows < DECK_MIN_ROWS || width < DECK_MIN_COLS;
+	const explicitDeckRequested = (tier: OutputStyle): boolean => {
+		syncTier(tier);
+		return explicitDeckOverride !== null && explicitDeckOverride.tier === tier && explicitDeckOverride.open;
+	};
 
 	function composeFooter(width: number, refreshFacts = true): string[] {
 		const now = deps.now?.() ?? Date.now();
@@ -426,7 +472,10 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const profile = peekHarnessProfile().profile;
 		const rows = terminalRows();
 		const fleetBoardOpen = fleetBoardOpenProbe();
-		const deckOpen = desiredDeckOpen(snapshot.tier, welcomeVisible) && !isDeckAutoHidden(width, rows, keyContext);
+		const suppressed = isDeckSuppressedByDock(keyContext);
+		const tooSmall = isViewportTooSmallForDeck(width, rows);
+		const deckOpen = desiredDeckOpen(snapshot.tier, welcomeVisible) && !suppressed && !tooSmall;
+		const smallViewportHint = explicitDeckRequested(snapshot.tier) && !suppressed && tooSmall;
 		const mainBusy = status.phase !== "idle" && status.phase !== "ended";
 		if (snapshot.activity.lastTurn !== null && snapshot.activity.lastTurn !== seenLastTurn) {
 			if (seenLastTurn !== null) whisperSeed += 1;
@@ -496,7 +545,11 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		if (contextProgressRows.length > 0 && lastTimeKind !== "animate") {
 			lastTimeKind = "animate";
 		}
-		const panel = deckOpen ? renderDeckDrawer(current, width, rows) : [];
+		const panel = deckOpen
+			? renderDeckDrawer(current, width, rows)
+			: smallViewportHint
+				? [renderDeckTooSmallHint(width, rows)]
+				: [];
 		const historyId = historySession();
 		const history =
 			historyId !== null && rows >= 20 && width >= 40 && baseState.approvalDocked !== true
@@ -522,7 +575,11 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	const isExpanded = (): boolean => {
 		const tier = currentTier();
 		const width = deps.getTerminalColumns?.() ?? process.stdout.columns ?? 80;
-		return desiredDeckOpen(tier, welcomeOpen()) && !isDeckAutoHidden(width, terminalRows(), deps.getKeyContext?.());
+		const rows = terminalRows();
+		const keyContext = deps.getKeyContext?.();
+		if (isDeckSuppressedByDock(keyContext)) return false;
+		if (isViewportTooSmallForDeck(width, rows)) return explicitDeckRequested(tier);
+		return desiredDeckOpen(tier, welcomeOpen());
 	};
 	const setExpanded = (expanded: boolean): void => {
 		explicitDeckOverride = { tier: currentTier(), open: expanded };
@@ -556,8 +613,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		isExpanded,
 		setExpanded,
 		toggleExpanded() {
-			const tier = currentTier();
-			const next = !desiredDeckOpen(tier, welcomeOpen());
+			const next = !isExpanded();
 			setExpanded(next);
 			return isExpanded() ? "open" : "closed";
 		},
