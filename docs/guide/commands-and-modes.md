@@ -192,7 +192,7 @@ reports its state and session to that herdr. The pane contracts are in
 
 | Subcommand | Effect |
 | --- | --- |
-| `pancode gui background install [--handover] [--port <1-65535>]` | Install the optional login service and platform launcher: a systemd user unit and `.desktop` entry on Linux, a launchd agent and `~/Applications/PanCode.app` on macOS, a Task Scheduler logon task and Start Menu `PanCode.lnk` on Windows. `--handover` takes over a verified idle service that another installation owns and keeps its address and credentials. The stable address is `127.0.0.1:4343`, or `127.0.0.1:7373` while another program holds it; `--port` replaces 4343 as the first choice. |
+| `pancode gui background install [--handover] [--port <1-65535>]` | Install the optional login service and platform launcher: a systemd user unit and `.desktop` entry on Linux, a launchd agent and `~/Applications/PanCode.app` on macOS, a Task Scheduler logon task and Start Menu `PanCode (Windows).lnk` on Windows. `--handover` takes over a verified idle service that another installation owns and keeps its address and credentials. The stable address is `127.0.0.1:4343`, or `127.0.0.1:7373` while another program holds it; `--port` replaces 4343 as the first choice. |
 | `pancode gui background status\|start\|open\|stop\|uninstall` | Inspect, start, open or stop the service, or remove it together with its login, desktop, macOS `.app` and Windows entries. |
 | `pancode gui background restart [--if-idle]` | Load a newly installed version; `--if-idle` leaves the service alone while work or a conversation is open. |
 | `pancode gui launcher install\|status\|uninstall` | Manage a standalone desktop launcher (`.desktop` entry on Linux, `~/Applications/PanCode.app` on macOS). |
