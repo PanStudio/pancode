@@ -171,7 +171,7 @@ export function footerTelemetry(view: TelemetryView | null | undefined): FooterT
 			? (() => {
 					const shareQty = view.quantity(
 						factRef({
-							scope: "session",
+							scope: "own",
 							owner: session.sessionId,
 							attemptId: main.attemptId,
 							metric: "cacheShare",
