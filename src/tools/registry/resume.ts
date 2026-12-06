@@ -109,15 +109,17 @@ export function createRegistryResume(reg: RegistryScope) {
 				}
 				// The operator picked the parked escape's session option: the scope it showed is granted before
 				// re-admission, so this call and later ones inside it no longer ask (M-7).
+				let escapeScopeGranted = false;
 				if (
 					grant?.sessionScope === true &&
 					(grant.issuer ?? "operator") === "operator" &&
 					entry.meta.escapeScope !== undefined
 				) {
-					deps.escapeScopes?.grant(
-						entry.meta.escapeScope,
-						grant.requestedBy === "acp-client" ? "acp-client" : "approval-card",
-					);
+					escapeScopeGranted =
+						deps.escapeScopes?.grant(
+							entry.meta.escapeScope,
+							grant.requestedBy === "acp-client" ? "acp-client" : "approval-card",
+						) ?? false;
 				}
 				// The operator allowed a git-hooks-changed ask: the files the card
 				// named join the baseline before re-admission, so a file changed
@@ -191,6 +193,7 @@ export function createRegistryResume(reg: RegistryScope) {
 									requestedBy: grant.requestedBy,
 									ruleId: reg.approvalRailOf(entry.decision),
 									gateReason: entry.meta.gateReason,
+									escapeScopeGranted,
 								}),
 							}
 						: verdict,

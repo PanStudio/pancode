@@ -21,10 +21,9 @@
  * The operator's own card already recorded the answer, so the operator notes
  * are conditional: a model told to "say" the approval narrated it at the end of
  * every reply (v0.6.0 flywheel s3, s6). Every wording states the scope the
- * registry already enforces: the grant covers this call and nothing else, so
- * the model cannot read it as standing permission for a later one. The
- * session's test-runner consent is the one exception: approving it also lets
- * later test runners run (#377 follow-up), and its note says so.
+ * registry already enforces: one call, session test-runner consent, or an
+ * exact sandbox escape scope for the session. Reusing that scope is not a
+ * fresh approval.
  *
  * A call the System One gate parked also carries the gate's reason. The rail
  * id says which rail asked, but a gate park is a judgment of this command and
@@ -52,7 +51,7 @@ export function isOperatorApprovalSource(requestedBy: string | undefined): boole
 	return requestedBy !== undefined && OPERATOR_APPROVAL_SOURCES.has(requestedBy);
 }
 
-interface ApprovalNoteInput {
+interface FreshApproval {
 	actionClass: string;
 	/** `OneShotGrant.requestedBy`: which surface released the parked call. */
 	requestedBy: string;
@@ -60,7 +59,11 @@ interface ApprovalNoteInput {
 	ruleId?: string | undefined;
 	/** `PermissionRequiredMeta.gateReason`: why the System One gate parked the call, set only for a gate park. */
 	gateReason?: string | undefined;
+	/** The session option was selected and the registry kept the grant. */
+	escapeScopeGranted?: boolean;
 }
+
+type ApprovalNoteInput = FreshApproval | { reusedEscapeScope: true };
 
 const SCOPE = "The grant covers this call only; another call still needs its own approval.";
 const SESSION_CONSENT_SCOPE =
@@ -84,7 +87,7 @@ export function gateReasonText(reason: string | undefined): string {
 }
 
 /** ` (rail: <id>)`, extended with the gate's reason when there is one, or empty when neither exists. */
-function railClause(input: ApprovalNoteInput): string {
+function railClause(input: FreshApproval): string {
 	const ruleId = input.ruleId?.trim() ?? "";
 	const reason = gateReasonText(input.gateReason);
 	const parts = [...(ruleId !== "" ? [`rail: ${ruleId}`] : []), ...(reason !== "" ? [`reason: "${reason}"`] : [])];
@@ -92,16 +95,24 @@ function railClause(input: ApprovalNoteInput): string {
 }
 
 function approvalNote(input: ApprovalNoteInput): string {
+	if ("reusedEscapeScope" in input) {
+		return `${APPROVAL_NOTE_PREFIX} This call used the existing sandbox-escape grant for this session. No new approval was requested.`;
+	}
 	const rail = railClause(input);
 	const call = `this ${input.actionClass} call`;
-	const scope = input.ruleId?.trim() === SESSION_CODE_CONSENT_RULE_ID ? SESSION_CONSENT_SCOPE : SCOPE;
+	const once = input.escapeScopeGranted ? "" : " once";
+	const scope = input.escapeScopeGranted
+		? "For the rest of this session, this sandbox-escape grant covers only the same unchanged script files, working directory and environment assignments."
+		: input.ruleId?.trim() === SESSION_CODE_CONSENT_RULE_ID
+			? SESSION_CONSENT_SCOPE
+			: SCOPE;
 	if (isOperatorApprovalSource(input.requestedBy)) {
 		const via = input.requestedBy === "escalation:operator" ? ", through a forwarded worker escalation" : "";
-		return `${OPERATOR_APPROVAL_NOTE_PREFIX} The operator approved ${call} once${rail}${via}. ${scope} If you describe how this call ran, say the operator approved it, never that it ran without a prompt.`;
+		return `${OPERATOR_APPROVAL_NOTE_PREFIX} The operator approved ${call}${once}${rail}${via}. ${scope} If you describe how this call ran, say the operator approved it, never that it ran without a prompt.`;
 	}
 	switch (input.requestedBy) {
 		case "acp-client":
-			return `${APPROVAL_NOTE_PREFIX} The connected ACP client approved ${call} once${rail}. ${scope} Say the client was asked and granted it, and do not claim this session's operator approved it.`;
+			return `${APPROVAL_NOTE_PREFIX} The connected ACP client approved ${call}${once}${rail}. ${scope} Say the client was asked and granted it, and do not claim this session's operator approved it.`;
 		case "grant:main":
 			return `${APPROVAL_NOTE_PREFIX} The main agent granted ${call} once${rail}, through its grant broker. ${scope} Say the main agent approved it, and do not claim the operator was asked.`;
 		default:

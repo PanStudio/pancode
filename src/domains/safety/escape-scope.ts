@@ -277,8 +277,8 @@ export interface EscapeScopeLedger {
 	noScopeReason(call: ClassifierCall, decision: SafetyDecision): string | null;
 	/** The grant that covers this ask, or null. */
 	covering(call: ClassifierCall, decision: SafetyDecision): EscapeScopeGrant | null;
-	/** Records a grant the operator chose for the current session. */
-	grant(scope: EscapeScope, source: EscapeScopeSource): void;
+	/** Records the chosen grant; returns false if there was no session to grant it to. */
+	grant(scope: EscapeScope, source: EscapeScopeSource): boolean;
 	/** Holds `scope` as the option the next ask_user question that names leaving the sandbox carries. */
 	offer(scope: EscapeScope): void;
 	/** The scope on offer for this session, or null. */
@@ -342,7 +342,7 @@ export function createEscapeScopeLedger(port: EscapeScopeLedgerPort): EscapeScop
 		},
 		grant(scope, source) {
 			const id = session();
-			if (id === null) return;
+			if (id === null) return false;
 			const { envShown: _shown, ...kept } = scope;
 			const grant: EscapeScopeGrant = { version: 1, scope: kept, source, at: new Date().toISOString() };
 			try {
@@ -351,6 +351,7 @@ export function createEscapeScopeLedger(port: EscapeScopeLedgerPort): EscapeScop
 				made.set(id, [...(made.get(id) ?? []), grant]);
 			}
 			if (offered?.session === id) offered = null;
+			return true;
 		},
 		offer(scope) {
 			offered = { session: session(), scope };

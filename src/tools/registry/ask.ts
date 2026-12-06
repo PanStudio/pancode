@@ -8,6 +8,7 @@ import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { mainCallExposure } from "../../domains/safety/call-consequence.js";
 import { isSettingsConfirmationRule } from "../../domains/safety/routing-settings.js";
 import { OPERATOR_NAMED_RULE, SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
+import { withApprovalNote } from "../approval-note.js";
 import { approvalConsequencesOf, disposeAdmissionArgs } from "./call-prep.js";
 import type { PermissionRequiredMeta, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
 import type { AdmitOutcome, ParkedCall, RegistryScope } from "./scope.js";
@@ -58,7 +59,10 @@ export function createRegistryAsk(reg: RegistryScope) {
 		if (scopedSpec !== undefined) {
 			const allowed = escapeScopeAllowedDecision(outcome.decision);
 			reg.recordRegistryDisposition(admissionCall, allowed, "allowed", { reasonCode: ESCAPE_SCOPE_ALLOW_REASON_CODE });
-			return reg.runSpec(scopedSpec, admissionCall, allowed, options);
+			const verdict = await reg.runSpec(scopedSpec, admissionCall, allowed, options);
+			return verdict.kind === "ok"
+				? { ...verdict, result: withApprovalNote(verdict.result, { reusedEscapeScope: true }) }
+				: verdict;
 		}
 		// The scope a session option would offer for this escape: on the card, or to contained yolo's next ask_user.
 		const offeredScope = mainAsk ? (deps.escapeScopes?.scopeFor(admissionCall, outcome.decision) ?? null) : null;
