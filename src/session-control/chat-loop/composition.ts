@@ -5,7 +5,7 @@ import type { ToolName } from "../../core/tool-names.js";
 import { followMainPeerData, normalizeLedgerId } from "../../domains/agentives/index.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { acceptsImageInput, runtimeConnectionSnapshot } from "../../domains/providers/index.js";
-import { BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
+import { AUTONOMOUS_CAP_REASON, BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
 import { foldTaskBoard } from "../../domains/session/index.js";
 import { countImageBlocks } from "../../engine/image-context.js";
 import type { AgentEvent, AgentMessage, EngineModel } from "../../engine/types.js";
@@ -258,9 +258,23 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		return [...messages];
 	};
 	const currentTurnFailure = (): TurnFailureRecord | undefined => loop.terminalTurnFailure;
+	// An automatic retry sends another request without passing through submit's autonomy admission.
+	const isAutonomyCapBlocked = (): boolean =>
+		loop.boundaryStop?.abortReason === AUTONOMOUS_CAP_REASON || (deps.autonomy?.halted() ?? null) !== null;
+	const blockRecoveryForCap = (): boolean => {
+		const stop = loop.boundaryStop;
+		if (stop?.abortReason === AUTONOMOUS_CAP_REASON) {
+			loop.boundaryStop = null;
+			loop.api.cancel(stop);
+			return true;
+		}
+		return (deps.autonomy?.halted() ?? null) !== null;
+	};
 	const recovery = createTurnRecovery({
 		auth: deps.providers.auth,
 		isYolo: () => (deps.getAutonomy?.() ?? deps.getSettings().safety.autonomy) === "yolo",
+		isCapBlocked: isAutonomyCapBlocked,
+		blockRetryForCap: blockRecoveryForCap,
 		turnSignal: () => loop.submitOwner?.signal,
 		turnIdentity: () => loop.submitGeneration,
 		state,
@@ -383,7 +397,9 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 				attemptRetryForecast = state.runtime ? recovery.forecastRetry(state.runtime, event.message) : null;
 				// A reply the repetition check stopped, when a recovery follows, closes an attempt and not the turn (bt-48-1).
 				const repetitionStage =
-					attemptRetryForecast === null && (event.message as { stopReason?: unknown }).stopReason === "aborted"
+					attemptRetryForecast === null &&
+					!isAutonomyCapBlocked() &&
+					(event.message as { stopReason?: unknown }).stopReason === "aborted"
 						? repetitionRecoveryStage(state)
 						: null;
 				if (repetitionStage !== null) attemptRetryForecast = repetitionRecoveryForecast(repetitionStage);
@@ -391,6 +407,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 				// read "Output limit" before the recovered turn's own outcome (f-repeat).
 				else if (
 					attemptRetryForecast === null &&
+					!isAutonomyCapBlocked() &&
 					state.activeInterruptReason === null &&
 					state.activeUserTurnId !== null &&
 					state.thinkingLengthRecoveryTurnId !== state.activeUserTurnId &&

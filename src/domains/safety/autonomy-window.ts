@@ -281,7 +281,7 @@ export function createAutonomyWindow(deps: AutonomyWindowDeps): AutonomyWindow {
 			turnToolCalls += 1;
 			if (countTowardsCap) toolCalls += 1;
 			flushJudge();
-			if (countTowardsCap) check(caps);
+			check(caps);
 		},
 		turnToolCalls: () => turnToolCalls,
 		tokens(callUsage) {

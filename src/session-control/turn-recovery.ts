@@ -103,6 +103,10 @@ export interface TurnRecoveryDeps {
 	applyRouteMove?: (agentRuntime: AgentRuntime) => Promise<{ from: MovedRoute; to: MovedRoute } | null>;
 	/** Autonomy yolo waits out a rate limit, because nobody is there to send the turn again (#445). */
 	isYolo?: () => boolean;
+	/** Read-only check for retry forecasting: whether an autonomous cap will block another request. */
+	isCapBlocked?: () => boolean;
+	/** Land any pending autonomous-cap boundary stop before an automatic retry sends another request. */
+	blockRetryForCap?: () => boolean;
 	markPersistedUserEcho: (text: string, prompt: () => Promise<void>) => Promise<void>;
 	emitRetryStatus: (status: RetryStatusPayload) => void;
 	emitFailureMessage: (message: AgentMessage) => void;
@@ -254,6 +258,7 @@ async function compactAndRetry(
 	let sizeAccepted = false;
 	try {
 		if (cancelled()) return;
+		if (deps.blockRetryForCap?.() === true) return;
 		const windowUnknown = agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow <= 0;
 		const refusedLocally = overflow.message.startsWith(LOCAL_CONTEXT_OVERFLOW_PREFIX);
 		deps.emitNotice(
@@ -278,7 +283,7 @@ async function compactAndRetry(
 				`[PanCode] compact-on-overflow failed: ${compactErr instanceof Error ? compactErr.message : String(compactErr)}`,
 			);
 		}
-		if (cancelled()) return;
+		if (cancelled() || deps.blockRetryForCap?.() === true) return;
 		if (!compacted) {
 			deps.emitNotice(
 				`[PanCode] context overflow could not be compacted: ${overflow.message}. Use ${deps.compactCommand?.() ?? "/context compact"} or reduce the request.`,
@@ -471,6 +476,7 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 			openForecast = { attempt: 1, maxAttempts: 1 };
 			return openForecast;
 		}
+		if (deps.isCapBlocked?.() === true) return null;
 		const attempted = state.runEvidence.attempt();
 		const classified = classifyRecoveryFailure({
 			message: failure.errorMessage,
