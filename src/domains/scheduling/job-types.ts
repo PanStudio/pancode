@@ -23,6 +23,8 @@ export interface JobExecutionContext {
 	signal: AbortSignal;
 	/** Call synchronously immediately before effects. False forbids execution. Persists start before true. */
 	start(): boolean;
+	/** Recheck owner and command authority before launching a later condition, without acknowledging a second start. */
+	canContinue?(): boolean;
 }
 export interface JobRunResult {
 	/** deferred is legal only before start(); retains pending work without charging a start. */

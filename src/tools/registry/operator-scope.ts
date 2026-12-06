@@ -213,11 +213,22 @@ export function createOperatorScopes(reg: RegistryScope) {
 		return evaluation;
 	};
 	/** The host's check of a command job's effects, by the evaluation the registry admits the job call with. */
-	const admitJobCommands: NonNullable<ToolRegistry["admitJobCommands"]> = (effects, constraints) => {
+	const admitJobCommands: NonNullable<ToolRegistry["admitJobCommands"]> = (effects, constraints, launchContained) => {
 		const evaluation = evaluateJobCommands(effects, deps.autonomy?.() ?? DEFAULT_AUTONOMY_LEVEL, constraints);
 		const refused = evaluation.hard ?? evaluation.soft ?? evaluation.consent;
 		if (refused !== null)
 			return { kind: "deny", reason: `${refused.label} would not be admitted as a direct call (${refused.cause})` };
+		if (launchContained !== undefined) {
+			for (const [index, sandbox] of evaluation.sandboxes.entries()) {
+				if (sandbox !== null && launchContained[index] !== true) {
+					const label = effects[index]?.label ?? "scheduled command";
+					return {
+						kind: "deny",
+						reason: `${label} now requires the sandbox, and this launch was prepared without it`,
+					};
+				}
+			}
+		}
 		const pending = evaluation.judgeableAsks[0];
 		return pending !== undefined ? { kind: "needs_judge", reason: pending.admission.reason } : { kind: "allow" };
 	};

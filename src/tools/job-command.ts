@@ -327,6 +327,7 @@ export async function executeJobCommand(
 	const polls: Array<{ condition: number; poll: CommandPoll }> = [];
 	for (const [index, condition] of conditions.entries()) {
 		if (context.signal.aborted) break;
+		if (index > 0 && context.canContinue?.() === false) break;
 		attestSingleCommand(condition);
 		polls.push({
 			condition: index + 1,

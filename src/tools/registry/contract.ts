@@ -782,6 +782,7 @@ export interface ToolRegistry {
 	admitJobCommands?(
 		effects: ReadonlyArray<HostEffectCall>,
 		constraints?: TurnConstraints,
+		launchContained?: ReadonlyArray<boolean>,
 	): { kind: "allow" } | { kind: "needs_judge"; reason: string } | { kind: "deny"; reason: string };
 	/**
 	 * Resolve one parked call with a `blocked` verdict carrying `reason`.
