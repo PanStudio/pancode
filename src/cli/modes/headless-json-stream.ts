@@ -82,6 +82,7 @@ export function createHeadlessJsonStream(params: {
 		...(terminal.failureMessage !== null ? { error: terminal.failureMessage } : {}),
 		outcome: terminal.outcome,
 		...(terminal.outcomeDetail !== undefined ? { outcomeDetail: terminal.outcomeDetail } : {}),
+		...(terminal.causeCode !== undefined ? { causeCode: terminal.causeCode } : {}),
 		...stepPipelineField(),
 		...scriptedAnswersField(),
 		safety: headlessSafetySummary(runStats),

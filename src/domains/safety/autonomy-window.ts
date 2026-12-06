@@ -85,7 +85,7 @@ export interface OpenDecision {
 export const OPEN_DECISION_LIMIT = 50;
 const OPEN_DECISION_COMMAND_MAX_CHARS = 200;
 
-/** The audit `run --json` and the exit summary read: the window, its halt and the open decisions. */
+/** The audit `run --output-format stream-json` (its `autonomy` frame) and the exit summary read: the window, its halt and the open decisions. */
 export interface AutonomyReport {
 	confinement: "contained" | "unconfined";
 	caps: AutonomousCaps;
