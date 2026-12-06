@@ -13,7 +13,7 @@ import { componentInstallDir, componentSearchDirs, usesOperatorComponents } from
  * shell is downloaded.
  */
 export const PLAYWRIGHT_CORE_PACKAGE = "playwright-core";
-export const PLAYWRIGHT_CORE_VERSION = "1.65.1";
+export const PLAYWRIGHT_CORE_VERSION = "1.65.2";
 export const BROWSER_INSTALL_COMMAND = "pancode programs install browser";
 
 const COMPONENT_ID = "browser";
