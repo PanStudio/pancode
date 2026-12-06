@@ -169,15 +169,14 @@ export function createEditorInterrupt(
 				}
 			}
 			// An interrupt is a fresh prompt, so it carries what the idle path
-			// carries: the launchpad collapse, the submitted-turn count, and the
-			// expansion's working-context paths and pending skill requests. Only
-			// images stay behind, rejected above, as they are for a follow-up.
+			// carries: the launchpad collapse and the expansion's working-context
+			// paths and pending skill requests; the turn counts when its run starts.
+			// Only images stay behind, rejected above, as they are for a follow-up.
 			// Taken only now: until here an entry the operator kept stays where it was,
 			// and from here the chat loop returns it if the prompt never starts (#447).
 			const taken = flushed ? deps.chat.removeQueuedEntry(flushed.id, "sent-now") : null;
 			if (flushed && taken === null) return;
 			deps.collapseLaunchpadBeforeSubmit?.();
-			deps.sessionTranscript.recordSubmittedTurn();
 			deps.beforeSemanticBoundary?.("interrupt-submit");
 			await deps.chat.submit(submitted.text, {
 				steering: "interrupt",

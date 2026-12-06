@@ -334,6 +334,7 @@ export async function settleSubmittedTurn(
 		});
 	}
 	state.activeUserTurnId = null;
+	state.continuation.clearActiveRequestContinuation();
 	const guardFailure = loop.loopGuardFailure;
 	loop.loopGuardFailure = null;
 	const stepStop = loop.stepPolicyStop;

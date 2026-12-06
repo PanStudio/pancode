@@ -116,6 +116,8 @@ export type TurnStop =
 export class ContinuationState {
 	/** A middleware request_continuation is waiting to resubmit after settle. */
 	#requested = false;
+	/** The running prompt is a synthetic `requestContinuation` resubmit (`payload.synthetic = true`). */
+	#activeRequestContinuation = false;
 	/** That request moved into the run still out, delivered by the runtime's prepareNextTurn. */
 	#inRun = false;
 	/** One stalled-turn nudge per user prompt; reset when a real prompt arrives. */
@@ -129,6 +131,10 @@ export class ContinuationState {
 
 	get requested(): boolean {
 		return this.#requested;
+	}
+
+	get activeRequestContinuation(): boolean {
+		return this.#activeRequestContinuation;
 	}
 
 	get nudgeSpent(): boolean {
@@ -149,6 +155,7 @@ export class ContinuationState {
 
 	/** Prompt acceptance: a fresh operator prompt resets the caps its own continuations, middleware or yolo, do not (FX-41). */
 	beginPrompt(kind: { requestContinuation: boolean; yoloContinuation: boolean }): void {
+		this.#activeRequestContinuation = kind.requestContinuation;
 		this.#inRun = false;
 		this.#stop = null;
 		if (kind.yoloContinuation) return;
@@ -157,6 +164,11 @@ export class ContinuationState {
 			this.#nudgeSpent = false;
 			this.#verificationNudgeSpent = false;
 		}
+	}
+
+	/** Prompt settlement: clears the active synthetic-continuation marker for the finished turn. */
+	clearActiveRequestContinuation(): void {
+		this.#activeRequestContinuation = false;
 	}
 
 	/**

@@ -113,8 +113,6 @@ type EditorSubmitSession = Pick<SessionContract, "appendEntry" | "current" | "le
 interface EditorSubmitSessionTranscript {
 	ensureSessionForLocalEntry(): void;
 	refreshChatContextFromSession(leafTurnId: string | null): void;
-	/** Count a prompt the operator submitted; the idle path does this through the slash runtime. */
-	recordSubmittedTurn(): void;
 }
 
 export interface EditorSubmitDeps {

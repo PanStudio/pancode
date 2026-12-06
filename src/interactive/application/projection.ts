@@ -11,6 +11,7 @@ import { scheduleHarnessFeature } from "../../core/harness-profile.js";
 import { firePendingModelRestart } from "../../core/restart-request.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { isArcadeTrigger } from "../../domains/session/easter-eggs.js";
+import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { ARCADE_PAUSED_NOTICE, openArcadeOverlay } from "../arcade-overlay.js";
 import { appendNotice } from "../command-output.js";
 import { dockTop } from "../dock.js";
@@ -23,9 +24,46 @@ import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
 import type { ApplicationScope } from "./scope.js";
 
 export function createAppProjection(scope: ApplicationScope) {
-	const { deps, terminal, tui, shell, exitSummary, sessionFile, recordChatEventIngress, refreshLiveWorkspaceGit } =
-		scope;
+	const {
+		deps,
+		terminal,
+		tui,
+		shell,
+		exitSummary,
+		sessionTranscript,
+		sessionFile,
+		recordChatEventIngress,
+		refreshLiveWorkspaceGit,
+	} = scope;
 	const { operatorExtensions, turnUsage, turnObservations, devSession } = scope.appExtensions;
+	/** Whether a run is live: only a steer it delivers between `agent_start` and `agent_end` is a committed turn. */
+	let inRun = false;
+	/**
+	 * Every committed turn is observed here, from the engine's own events, whatever started it: `agent_start` fires only
+	 * after the turn's user row is on the ledger, so a refused preflight or a capture-only statement never counts; its
+	 * `synthetic` flag (from `requestContinuation`) excludes synthetic continuations directly without guessing from
+	 * rendered text, and its `turnId` counts recovery re-prompts once and is recorded before later ingress listeners
+	 * (such as `--session-file`) can snapshot the ledger. A steer the live run delivers counts on its `queued_user_turn`;
+	 * one before any run started is a stranded resubmit that counts at its own `agent_start`. The ledger is recounted at
+	 * turn boundaries, never on a repaint.
+	 */
+	const observeCommittedTurn = (event: ChatLoopEvent): void => {
+		if (event.type === "agent_start") {
+			inRun = true;
+			const start = event as { turnId?: unknown; synthetic?: unknown };
+			if (start.synthetic !== true) {
+				sessionTranscript.recordCommittedTurn(typeof start.turnId === "string" ? start.turnId : undefined);
+			}
+			sessionTranscript.refreshTurnCount();
+		} else if (event.type === "queued_user_turn") {
+			if (inRun && event.kind !== "interrupt") sessionTranscript.recordCommittedTurn();
+		} else if (event.type === "message_start" && event.message.role === "assistant") {
+			sessionTranscript.refreshTurnCount();
+		} else if (event.type === "agent_end") {
+			inRun = false;
+			sessionTranscript.refreshTurnCount();
+		}
+	};
 	const {
 		keybindings,
 		editor,
@@ -66,6 +104,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		getTerminalColumns: () => terminal.columns,
 		onChatEventIngress: (event) => {
+			observeCommittedTurn(event);
 			turnUsage?.observe(event);
 			exitSummary.observeChat(event);
 			sessionFile?.observeChat(event);

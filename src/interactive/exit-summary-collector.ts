@@ -32,6 +32,7 @@ import type { AutonomyReport } from "../domains/safety/autonomy-window.js";
 import { mutatingReceipts } from "../domains/safety/finish-mutations.js";
 import { UNATTENDED_DECIDED_BY } from "../domains/safety/unattended.js";
 import type { SessionContract } from "../domains/session/contract.js";
+import type { SessionEntry } from "../domains/session/index.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { TelemetryContract } from "../domains/telemetry/index.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
@@ -152,10 +153,23 @@ interface CollectorDeps {
 	dispatch: Pick<DispatchContract, "observedRunWrites" | "observedRunWriteAttribution">;
 	session?: Pick<SessionContract, "current">;
 	getTurns: () => number | null;
+	/**
+	 * Recounts the turns `getTurns` answers from, at a session boundary before the collector reads them, from `entries`
+	 * when the collector already read the ledger. `getTurns` itself stays free of ledger reads, since the footer calls it
+	 * on every repaint.
+	 */
+	refreshTurns?: (entries?: ReadonlyArray<SessionEntry> | null) => void;
+	/**
+	 * The current stint's first successful ledger count less the turns the stint committed before it, or null before a
+	 * read succeeded. A baseline taken while the ledger could not be read is recovered from it.
+	 */
+	firstLedgerBaseline?: () => number | null;
+	/** Starts the turn count's fresh stint for a session that just became current, before its baseline is taken. */
+	beginTurnStint?: () => void;
 	getToolCounts: () => ReadonlyMap<string, number>;
 	getModel: () => { connection: string; model: string } | null;
 	/** The session's whole ledger, every branch, for the verified outcomes its spend is divided over. */
-	readSessionEntries?: () => ReadonlyArray<unknown>;
+	readSessionEntries?: () => ReadonlyArray<SessionEntry>;
 	/** The git hook drift guard's account of hook files changed this visit (src/domains/safety/hook-drift.ts). */
 	gitHookChanges?: () => ReadonlyArray<{ path: string; kind: string; key?: string }>;
 	/** The autonomy window's audit; null when the session never ran at yolo. */
@@ -165,11 +179,6 @@ interface CollectorDeps {
 	 * /resume replaced never hands its receipt over, so a run with no write record is read here at the snapshot.
 	 */
 	readRunResult?: (runId: string) => WorkerRunResultFacts | null;
-	/**
-	 * Operator messages still queued: each counted as a turn when typed, none ever reached the model. A steer queued
-	 * behind a turn Ctrl+C stopped read `2 turns` for one prompt.
-	 */
-	undeliveredTurns?: () => number;
 	now?: () => number;
 }
 
@@ -385,14 +394,92 @@ function workerBlockWords(
 	};
 }
 
+type VisitTurnDeps = Pick<
+	CollectorDeps,
+	"session" | "getTurns" | "refreshTurns" | "firstLedgerBaseline" | "beginTurnStint"
+>;
+
+/**
+ * The visit's operator turns across every session it had current. A session's turns count from its baseline, taken when
+ * it became current; a park folds the turns it ran into the visit's prior turns.
+ */
+function createVisitTurns(deps: VisitTurnDeps) {
+	/**
+	 * The current session's turn count when it became current this visit, or null after a park until the next session
+	 * names its own: a fork's or handoff's seeded turns were the parent's, and the parent's ran turns are in `priorTurns`.
+	 */
+	let baseTurns: number | null = 0;
+	/**
+	 * Whether `baseTurns` came from a successful ledger read when the stint began. `meta.messageCount` counts synthetic
+	 * user rows too, whereas ledger turns exclude them, so a baseline taken while the ledger was unreadable stays synced
+	 * to `firstLedgerBaseline()` once a read arrives — even if a mid-submit snapshot read a newly appended row before its
+	 * `agent_start` recorded the ID.
+	 */
+	let baselineFromInitialRead = true;
+	let priorTurns = 0;
+	/** Turns each parked session ran this visit, so the card can name the current session's own beside the visit's. */
+	const parkedTurns = new Map<string, number>();
+	/**
+	 * The session `baseTurns` counts from. Switching leaves in it (/tree) or resuming it again without a park keeps its
+	 * baseline, so the turns it ran this visit stay counted; only another session re-baselines.
+	 */
+	let currentSessionId: string | null = null;
+	const rebaseline = (sessionId: string): void => {
+		// A new stint, so a session resumed back after a park or another session counts only what it commits from now.
+		deps.beginTurnStint?.();
+		deps.refreshTurns?.();
+		baselineFromInitialRead = deps.firstLedgerBaseline === undefined || deps.firstLedgerBaseline() !== null;
+		baseTurns = deps.getTurns() ?? 0;
+		currentSessionId = sessionId;
+	};
+	const initialSessionId = deps.session?.current()?.id ?? null;
+	if (initialSessionId === null) deps.refreshTurns?.();
+	else rebaseline(initialSessionId);
+	/** The stint's first successful read names the session's history: its count less the turns this stint committed. */
+	const reconcileRecoveredBaseline = (): void => {
+		if (baselineFromInitialRead || deps.firstLedgerBaseline === undefined) return;
+		const recovered = deps.firstLedgerBaseline();
+		if (recovered !== null) baseTurns = recovered;
+	};
+	return {
+		/**
+		 * A session became current without a reattach. The first one a fresh launch creates keeps the visit's baseline,
+		 * since turns submitted before it existed are its own; any other session counts from its own turns.
+		 */
+		adopt(sessionId: string | null): void {
+			if (sessionId === null || sessionId === currentSessionId) return;
+			if (currentSessionId === null && baseTurns !== null) currentSessionId = sessionId;
+			else rebaseline(sessionId);
+		},
+		reattached(sessionId: string): void {
+			if (sessionId !== currentSessionId) rebaseline(sessionId);
+		},
+		parked(sessionId: string): void {
+			// The parked session is still current while its park is announced, so this reads its own final count.
+			deps.refreshTurns?.();
+			reconcileRecoveredBaseline();
+			const ran = Math.max(0, (deps.getTurns() ?? 0) - (baseTurns ?? 0));
+			priorTurns += ran;
+			parkedTurns.set(sessionId, (parkedTurns.get(sessionId) ?? 0) + ran);
+			baseTurns = null;
+			baselineFromInitialRead = true;
+			currentSessionId = null;
+		},
+		/** The visit's turns and the named session's own, read after the caller refreshed the count. */
+		count(sessionId: string): { visit: number; session: number } {
+			reconcileRecoveredBaseline();
+			const turnsNow = deps.getTurns() ?? 0;
+			const live = Math.max(0, turnsNow - (baseTurns ?? turnsNow));
+			return { visit: priorTurns + live, session: (parkedTurns.get(sessionId) ?? 0) + live };
+		},
+	};
+}
+
 export function createExitSummaryCollector(deps: CollectorDeps) {
 	const now = deps.now ?? (() => performance.now());
 	const startedAt = now();
 	const visitFrom = new Date().toISOString();
-	let baseTurns = deps.getTurns() ?? 0;
-	let priorTurns = 0;
-	/** Turns each parked session ran this visit, so the card can name the current session's own beside the visit's. */
-	const parkedTurns = new Map<string, number>();
+	const visitTurns = createVisitTurns(deps);
 	let hasModelTurn = deps.session?.current()?.hasModelTurn === true;
 	/**
 	 * The session this visit reopened rather than started. A live session's meta
@@ -497,10 +584,11 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 	 * Another session became current. The visit is the process, so its turns, files, workers and time keep counting
 	 * across the switch; wiping them read "0 turns · 0 files changed · 8.9s" after a /resume in a 5m49s visit with two
 	 * edits (bt-11). The park before the switch already folded the old session's turns into `priorTurns`, so only the
-	 * turn baseline and the resume line's facts move to the new session.
+	 * turn baseline and the resume line's facts move to the new session, and only when the session itself changed: a
+	 * /tree leaf switch parks nothing, and re-baselining there read `0 turns` after four.
 	 */
 	const sessionChanged = (): void => {
-		baseTurns = deps.getTurns() ?? 0;
+		visitTurns.adopt(deps.session?.current()?.id ?? null);
 		hasModelTurn ||= deps.session?.current()?.hasModelTurn === true;
 		noteSession();
 	};
@@ -580,19 +668,17 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			}
 			internalGit.set(id, entry);
 		}),
+		deps.bus.subscribe("session.created", ({ sessionId }) => visitTurns.adopt(sessionId)),
 		deps.bus.subscribe("session.reattached", ({ sessionId }) => {
 			visitSessions.add(sessionId);
-			baseTurns = deps.getTurns() ?? 0;
+			visitTurns.reattached(sessionId);
 			hasModelTurn ||= deps.session?.current()?.hasModelTurn === true;
 			reopenedSessionId = sessionId;
 		}),
 		deps.bus.subscribe("session.parked", ({ sessionId }) => {
 			visitSessions.add(sessionId);
 			reopenedSessionId = null;
-			const ran = Math.max(0, (deps.getTurns() ?? 0) - baseTurns);
-			priorTurns += ran;
-			parkedTurns.set(sessionId, (parkedTurns.get(sessionId) ?? 0) + ran);
-			baseTurns = deps.getTurns() ?? 0;
+			visitTurns.parked(sessionId);
 			// The footer's tally restarts with the next session, so the visit keeps the parked one's here.
 			const parked = parkedTools.get(sessionId) ?? new Map<string, number>();
 			for (const [tool, count] of deps.getToolCounts()) parked.set(tool, (parked.get(tool) ?? 0) + count);
@@ -806,22 +892,28 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 					else otherSessionToolCalls += count;
 				}
 			}
-			let entries: ReadonlyArray<unknown> = [];
+			let entries: ReadonlyArray<SessionEntry> = [];
 			try {
-				entries = deps.readSessionEntries?.() ?? [];
+				if (deps.readSessionEntries) {
+					entries = deps.readSessionEntries();
+					// The turn count is recounted from this same read, so the ledger is reconciled once.
+					deps.refreshTurns?.(entries);
+				}
 			} catch {
-				// An unreadable ledger counts no ledger outcome; the card still closes with the spend it has.
+				// An unreadable ledger counts no ledger outcome; the card still closes with the spend it has. The cached
+				// turn count goes stale, so the turns delivered since its last read still count.
+				deps.refreshTurns?.(null);
 			}
 			const ownWorkerRunIds = [...workers.keys()].filter((runId) => (runSessions.get(runId) ?? session.id) === session.id);
 			const spend = exitSpend(deps.telemetry.read?.live(), visitFrom, entries, ownWorkerRunIds);
 			const autonomy = deps.autonomy?.() ?? null;
 			const sessions = new Set([...visitSessions, session.id]).size;
-			const liveTurns = Math.max(0, (deps.getTurns() ?? 0) - baseTurns - (deps.undeliveredTurns?.() ?? 0));
+			const turns = visitTurns.count(session.id);
 			return {
 				sessionId: session.id,
 				sessionName: session.name ?? null,
 				wallMs: Math.max(0, now() - startedAt),
-				turns: priorTurns + liveTurns,
+				turns: turns.visit,
 				models: [...models.values()],
 				spend,
 				// A tool no call ran (a worker's refused calls settle as zero) is not a row.
@@ -853,7 +945,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 				...(sessions > 1
 					? {
 							visitSessions: sessions,
-							sessionTurns: (parkedTurns.get(session.id) ?? 0) + liveTurns,
+							sessionTurns: turns.session,
 							otherSessionToolCalls,
 						}
 					: {}),

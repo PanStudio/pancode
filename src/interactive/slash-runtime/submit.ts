@@ -49,7 +49,6 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 			// the wrong point in the turn's order.
 			const willQueue = deps.chat.isStreaming();
 			if (willQueue && !captured) deps.recordFeature?.("steer");
-			deps.recordSubmittedTurn();
 			deps.refreshFooter();
 			// The row is painted now, so the operator sees their prompt land, but
 			// it is marked pending until the durable append at admission: nothing

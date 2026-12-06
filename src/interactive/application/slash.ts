@@ -17,7 +17,6 @@ import type { ApplicationScope } from "./scope.js";
 
 export function createAppSlash(scope: ApplicationScope) {
 	const { deps, tui, sessionTranscript, readStructuredEntries, renderTrace, liveEdge } = scope;
-	const { recordSubmittedTurn } = sessionTranscript;
 	const { updateAbort, armDeferredUpdate, operatorExtensions, devSession, ambientSurfaces } = scope.appExtensions;
 	const {
 		projectTrust,
@@ -191,7 +190,6 @@ export function createAppSlash(scope: ApplicationScope) {
 		requestRender: () => tui.requestRender(),
 		refreshFooter: () => footer.refresh(),
 		dismissContextBootstrapNotices,
-		recordSubmittedTurn,
 		readStructuredEntries,
 		expandSubmit: expandSubmitCancellable,
 		...(renderTrace ? { onSubmitPhase: (seq, phase) => renderTrace.recordSubmitPhase(seq, phase) } : {}),

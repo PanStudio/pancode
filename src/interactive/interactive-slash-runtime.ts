@@ -167,7 +167,6 @@ export interface InteractiveSlashRuntimeDeps {
 	settleVisibleFrame?: (reason: string) => Promise<void>;
 	refreshFooter: () => void;
 	dismissContextBootstrapNotices: () => void;
-	recordSubmittedTurn: () => void;
 	readStructuredEntries: (sessionId: string) => ReadonlyArray<SessionEntry>;
 	/** The live telemetry view whose turn spend `/export` receipts read, as the transcript's do (#434 §11.3). */
 	getTelemetry?: () => TelemetryView | null;

@@ -254,10 +254,12 @@ export function createAgentEventHandler(
 					? state.activeInterruptAbortReason
 					: null;
 			const turnId = scope.runTurnId ?? state.activeUserTurnId;
-			if (turnId || abortReason !== null)
+			const synthetic = enrichedEvent.type === "agent_start" && state.continuation.activeRequestContinuation;
+			if (turnId || abortReason !== null || synthetic)
 				enrichedEvent = {
 					...enrichedEvent,
 					...(turnId ? { turnId } : {}),
+					...(synthetic ? { synthetic: true } : {}),
 					...(abortReason !== null ? { pancodeAbortReason: abortReason } : {}),
 				} as unknown as typeof enrichedEvent;
 		}

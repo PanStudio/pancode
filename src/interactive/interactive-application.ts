@@ -127,12 +127,14 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		dispatch: deps.dispatch,
 		...(deps.session ? { session: deps.session } : {}),
 		getTurns: sessionTranscript.liveSessionTurns,
+		refreshTurns: sessionTranscript.refreshTurnCount,
+		firstLedgerBaseline: sessionTranscript.firstLedgerBaseline,
+		beginTurnStint: sessionTranscript.beginTurnStint,
 		getToolCounts: () => presentation.toolCounts(),
 		...(deps.readSessionEntries ? { readSessionEntries: deps.readSessionEntries } : {}),
 		...(deps.gitHookChanges !== undefined ? { gitHookChanges: deps.gitHookChanges } : {}),
 		...(deps.autonomy !== undefined ? { autonomy: deps.autonomy } : {}),
 		readRunResult: (runId) => readWorkerRunResultFacts(runId, deps.stateDir),
-		undeliveredTurns: () => undeliveredMessages().length,
 		getModel: () => {
 			const settings = deps.getSettings?.();
 			return settings?.chat.connection && settings.chat.model
@@ -308,7 +310,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const appPanes = createAppPanes(scope);
 	const { showMachineTurn, detachedBatchWake, watchPane, interactiveSubscriptions } = appPanes;
 	const appInput = createAppInput(scope);
-	const { undeliveredMessages } = appInput;
 
 	const appStartup = createAppStartup(scope);
 	const { operatorSubscriptions, startupAbort } = appStartup;
