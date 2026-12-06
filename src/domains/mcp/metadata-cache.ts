@@ -258,7 +258,11 @@ export function writeMcpCatalogFile(
 	const text = `${JSON.stringify(catalog, null, 2)}\n`;
 	if (Buffer.byteLength(text, "utf8") > maxBytes) return false;
 	try {
-		safeResourceWrite(mcpCatalogFilePath(identity, subdirectory, cacheDir), text, { encoding: "utf8", mode: 0o600 });
+		safeResourceWrite(mcpCatalogFilePath(identity, subdirectory, cacheDir), text, {
+			encoding: "utf8",
+			mode: 0o600,
+			durable: false,
+		});
 		return true;
 	} catch {
 		// A cache write failure must never fail the live listing that produced it.

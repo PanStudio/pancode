@@ -72,14 +72,16 @@ export async function loadPinnedAsset(asset: PinnedAsset, options: PinnedAssetLo
 	}
 	try {
 		const bytes = await download(asset, options.timeoutMs);
-		safeResourceWrite(asset.path, bytes);
+		safeResourceWrite(asset.path, bytes, { durable: false });
 		if (options.retryAfterMs !== undefined) rmSync(failurePath(asset), { force: true });
 		return bytes;
 	} catch (err) {
 		const reason = err instanceof Error ? err.message : String(err);
 		if (options.retryAfterMs !== undefined) {
 			try {
-				safeResourceWrite(failurePath(asset), `${JSON.stringify({ failedAt: Date.now(), reason })}\n`);
+				safeResourceWrite(failurePath(asset), `${JSON.stringify({ failedAt: Date.now(), reason })}\n`, {
+					durable: false,
+				});
 			} catch {
 				// An unwritable cache dir only costs the next process another bounded attempt.
 			}

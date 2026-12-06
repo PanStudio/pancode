@@ -84,7 +84,7 @@ function commit(update: (base: SettingsShortcuts) => SettingsShortcuts): Setting
 	// A Settings screen outliving `pancode uninstall` must not rebuild the state root.
 	if (stateRootRemoved()) return { pinned: [...next.pinned], recent: [...next.recent] };
 	try {
-		safeResourceWrite(path, `${JSON.stringify(next, null, "\t")}\n`, { encoding: "utf8" });
+		safeResourceWrite(path, `${JSON.stringify(next, null, "\t")}\n`, { encoding: "utf8", durable: false });
 	} catch {
 		// Best-effort: the in-memory list still serves the rest of this session.
 	}

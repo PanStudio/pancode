@@ -255,7 +255,7 @@ function flushFrontmatterCache(): void {
 		entries: Object.fromEntries(cache.entries),
 	};
 	try {
-		safeResourceWrite(cache.file, `${JSON.stringify(body)}\n`);
+		safeResourceWrite(cache.file, `${JSON.stringify(body)}\n`, { durable: false });
 		cache.dirty = false;
 		cache.signature = fileSignature(cache.file);
 	} catch {

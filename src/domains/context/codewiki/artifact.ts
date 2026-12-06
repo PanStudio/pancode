@@ -87,7 +87,7 @@ export function serializeCodewiki(codewiki: Codewiki): string {
 export function writeCodewiki(cwd: string, codewiki: Codewiki): string {
 	const serialized = serializeCodewiki(codewiki);
 	ensureProjectIgnore(cwd);
-	safeResourceWrite(codemapPath(cwd), serialized, { encoding: "utf8" });
+	safeResourceWrite(codemapPath(cwd), serialized, { encoding: "utf8", durable: false });
 	return serialized;
 }
 

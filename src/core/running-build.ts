@@ -133,7 +133,11 @@ function holdBuildFiles(record: RunningBuild): string | null {
 		const directory = join(record.root, "dist", "builds", "holds");
 		makeDirectorySync(directory);
 		const hold = join(directory, `${record.pid}.json`);
-		settleQuietly(safeResourceWriteAsync(hold, `${JSON.stringify({ pid: record.pid, build: record.build })}\n`));
+		settleQuietly(
+			safeResourceWriteAsync(hold, `${JSON.stringify({ pid: record.pid, build: record.build })}\n`, {
+				durable: false,
+			}),
+		);
 		return hold;
 	} catch {
 		return null;
@@ -170,7 +174,7 @@ export function registerRunningBuild(surface: "gui" | "tui" | "acp" | "run"): vo
 			build: runningBuildId,
 			surface,
 		};
-		settleQuietly(safeResourceWriteAsync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 }));
+		settleQuietly(safeResourceWriteAsync(file, `${JSON.stringify(record)}\n`, { mode: 0o600, durable: false }));
 		const hold = holdBuildFiles(record);
 		process.once("exit", () => {
 			try {

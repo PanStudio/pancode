@@ -224,11 +224,11 @@ export function selfPancodeBinDir(create = true): string | null {
 		pancodeStateDir();
 		makeDirectorySync(dir, 0o700);
 		if (!existsSync(posixFile) || readFileSync(posixFile, "utf8") !== posixScript) {
-			safeResourceWrite(posixFile, posixScript, { encoding: "utf8", mode: 0o755 });
+			safeResourceWrite(posixFile, posixScript, { encoding: "utf8", mode: 0o755, durable: false });
 		}
 		chmodSync(posixFile, 0o755);
 		if (process.platform === "win32" && (!existsSync(cmdFile) || readFileSync(cmdFile, "utf8") !== cmdScript)) {
-			safeResourceWrite(cmdFile, cmdScript, { encoding: "utf8" });
+			safeResourceWrite(cmdFile, cmdScript, { encoding: "utf8", durable: false });
 		}
 		cachedSelfBin = { stateRoot, key, dir, marker };
 		return dir;

@@ -46,7 +46,7 @@ function readFromDisk(path: string): string[] | null {
 }
 
 function writeToDisk(path: string, refs: ReadonlyArray<string>): void {
-	safeResourceWrite(path, `${JSON.stringify(refs, null, "\t")}\n`, { encoding: "utf8" });
+	safeResourceWrite(path, `${JSON.stringify(refs, null, "\t")}\n`, { encoding: "utf8", durable: false });
 }
 
 /**

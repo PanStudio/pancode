@@ -148,7 +148,10 @@ function writeRecords(records: ReadonlyArray<DiscoveredEndpointSlots>): void {
 		version: 1,
 		endpoints: Object.fromEntries(kept.map((record) => [record.endpointKey, { ...record }])),
 	};
-	safeResourceWrite(endpointSlotsPath(true), `${JSON.stringify(file, null, 2)}\n`, { encoding: "utf8" });
+	safeResourceWrite(endpointSlotsPath(true), `${JSON.stringify(file, null, 2)}\n`, {
+		encoding: "utf8",
+		durable: false,
+	});
 }
 
 /**

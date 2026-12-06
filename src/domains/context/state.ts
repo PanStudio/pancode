@@ -247,5 +247,5 @@ export function writePancodeState(cwd: string, state: PancodeProjectState, codew
 	if (orientation?.treeHash === state.fingerprint.treeHash) next.orientation = orientation;
 	else delete next.orientation;
 	ensureProjectIgnore(cwd);
-	safeResourceWrite(statePath(cwd), `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8" });
+	safeResourceWrite(statePath(cwd), `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", durable: false });
 }

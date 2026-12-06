@@ -256,7 +256,7 @@ function update(mutate: (profile: HarnessProfile) => void): HarnessProfile {
 	notifyListeners();
 	if (stateRootRemoved()) return next;
 	try {
-		safeResourceWrite(path, `${JSON.stringify(next, null, "\t")}\n`, { encoding: "utf8" });
+		safeResourceWrite(path, `${JSON.stringify(next, null, "\t")}\n`, { encoding: "utf8", durable: false });
 	} catch {
 		// Best-effort: the in-memory profile still steers this session.
 	}
@@ -346,7 +346,7 @@ export function flushHarnessProfile(): void {
 		hydratedPath = path;
 	}
 	try {
-		safeResourceWrite(path, `${JSON.stringify(merged, null, "\t")}\n`, { encoding: "utf8" });
+		safeResourceWrite(path, `${JSON.stringify(merged, null, "\t")}\n`, { encoding: "utf8", durable: false });
 	} catch {
 		// Best-effort: the in-memory profile still steers this session.
 	}

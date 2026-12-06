@@ -39,7 +39,7 @@ export function projectSeen(root: string): boolean {
 export function markProjectSeen(root: string): void {
 	try {
 		const path = markerPath(root);
-		if (!existsSync(path)) safeResourceWrite(path, "");
+		if (!existsSync(path)) safeResourceWrite(path, "", { durable: false });
 	} catch {
 		// See the doc comment: the marker is a courtesy, never a reason to disturb the session.
 	}
