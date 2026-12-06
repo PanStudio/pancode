@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { initializeScratchHome } from "../harness/headless-run.js";
 import { editSettingsFile, section } from "../harness/openai-compat-fixture.js";
+import { dropGeneratedToolEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
 const CLI = join(ROOT, "dist", "cli", "index.js");
@@ -649,6 +650,363 @@ describe("smoke/ACP stdio boundary", { concurrency: false }, () => {
 				await closeServer(fixture.server);
 				target.cleanup();
 			}
+		}
+	});
+});
+
+type NoticeFrame = { sessionId: string; update: Record<string, unknown> };
+type PersistedJob = {
+	id: string;
+	state: string;
+	settled: number;
+	delivery: {
+		id: string;
+		kind: string;
+		state: string;
+		reason: string | null;
+		evidence: { summary: string } | null;
+	} | null;
+};
+const LOOP_MARKER_SOURCE = '"RAW_"+"STDOUT_MARKER"';
+const LOOP_MARKER = "RAW_STDOUT_MARKER";
+
+/** An ACP client over the same child that also keeps each `session/update` with its session id and the child's stderr. */
+class LoopClient extends AcpClient {
+	readonly frames: NoticeFrame[] = [];
+	readonly raw: string[] = [];
+	private log = "";
+	private pendingText = "";
+	constructor(readonly proc: ChildProcessWithoutNullStreams) {
+		super(proc);
+		proc.stdout.on("data", (text: string) => {
+			this.pendingText += text;
+			for (;;) {
+				const newline = this.pendingText.indexOf("\n");
+				if (newline === -1) return;
+				const line = this.pendingText.slice(0, newline);
+				this.pendingText = this.pendingText.slice(newline + 1);
+				if (!line.trim()) continue;
+				this.raw.push(line);
+				const frame = JSON.parse(line) as {
+					method?: string;
+					params?: { sessionId?: string; update?: Record<string, unknown> };
+				};
+				if (frame.method === "session/update" && frame.params?.update)
+					this.frames.push({ sessionId: String(frame.params.sessionId), update: frame.params.update });
+			}
+		});
+		proc.stderr.on("data", (text: string) => {
+			this.log += text;
+		});
+	}
+	jobNotices(): Array<{ sessionId: string; text: string; key: string; level: string }> {
+		return this.frames.flatMap(({ sessionId, update }) => {
+			const notice = (update._meta as Record<string, { text?: string; key?: string; level?: string }> | undefined)?.[
+				"pancode/notice"
+			];
+			if (update.sessionUpdate !== "session_info_update" || !notice?.key?.startsWith("job:")) return [];
+			return [{ sessionId, text: String(notice.text), key: notice.key, level: String(notice.level) }];
+		});
+	}
+	async until<T>(what: string, probe: () => T | undefined): Promise<T> {
+		for (let attempt = 0; attempt < 800; attempt++) {
+			const found = probe();
+			if (found !== undefined) return found;
+			await new Promise((resolve) => setTimeout(resolve, 25));
+		}
+		throw new Error(`timed out waiting for ${what}; stderr=${this.log}`);
+	}
+}
+function loopHome(): Home {
+	const root = mkdtempSync(join(tmpdir(), "pancode-acp-loop-"));
+	initializeScratchHome(root);
+	// A recurring command is admitted only at unconfined yolo; the generated tool env would cap it.
+	editSettingsFile(join(root, "config", "settings.yaml"), (settings) => {
+		Object.assign(section(settings, "safety"), {
+			autonomy: "yolo",
+			yoloConfinement: "unconfined",
+			yoloUnconfinedAccepted: true,
+		});
+	});
+	return {
+		root,
+		env: dropGeneratedToolEnv({
+			...process.env,
+			NODE_ENV: "test",
+			NO_COLOR: "1",
+			...scratchPancodeEnvVars(root, { requireHomePrefix: true }),
+		}),
+		cleanup: () => rmSync(root, { recursive: true, force: true }),
+	};
+}
+function launchLoop(target: Home, project: string): LoopClient {
+	return new LoopClient(
+		spawn(
+			process.execPath,
+			[CLI, "--no-context-files", "--no-skills", "acp", "--cwd", project, "--permission-timeout", "10000"],
+			{ cwd: target.root, env: target.env, stdio: ["pipe", "pipe", "pipe"] },
+		),
+	);
+}
+function persistedJobs(target: Home): PersistedJob[] {
+	const dir = join(target.root, "state", "jobs");
+	if (!existsSync(dir)) return [];
+	return readdirSync(dir)
+		.filter((name) => name.endsWith(".json"))
+		.flatMap((name) => (JSON.parse(readFileSync(join(dir, name), "utf8")) as { jobs: PersistedJob[] }).jobs);
+}
+/** A command whose JSON stdout matches `json.ok == true` once `flag` exists, carrying a marker built only at run time. */
+function flagCommand(flag: string, options: { block?: string } = {}): string {
+	const ok = `{ok:fs.existsSync(${JSON.stringify(flag)}),marker:${LOOP_MARKER_SOURCE}}`;
+	if (options.block === undefined) return `const fs=require("node:fs");console.log(JSON.stringify(${ok}))`;
+	// Blocks inside one run until the flag appears, after announcing the run started.
+	return `const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(options.block)},"1");while(!fs.existsSync(${JSON.stringify(flag)}))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);console.log(JSON.stringify(${ok}))`;
+}
+async function createNoticeLoop(client: AcpClient, sessionId: string, code: string): Promise<void> {
+	const created = await client.request<{ level: string; lines: string[] }>("_pancode/commands/invoke", {
+		sessionId,
+		command: "loop",
+		argv: [
+			"1s",
+			"--count",
+			"30",
+			"--until",
+			"json.ok == true",
+			"--on-match",
+			"notice",
+			"--command",
+			process.execPath,
+			"-e",
+			code,
+		],
+	});
+	strictEqual(created.level, "success", created.lines.join("\n"));
+}
+async function heldProvider(): Promise<{ server: Server; url: string; requested: Promise<void>; release(): void }> {
+	let release!: () => void;
+	const released = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let markRequested!: () => void;
+	const requested = new Promise<void>((resolve) => {
+		markRequested = resolve;
+	});
+	const server = createServer(async (request, response) => {
+		if (request.method === "GET" && request.url === "/v1/models") {
+			response.writeHead(200, { "content-type": "application/json" });
+			response.end(JSON.stringify({ data: [{ id: "mock-model", tools: true }] }));
+			return;
+		}
+		if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
+			response.statusCode = 404;
+			response.end();
+			return;
+		}
+		const payload = await readBody(request);
+		if (payload.stream === false) {
+			response.writeHead(200, { "content-type": "application/json" });
+			response.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "HELD_TURN_REPLY" } }] }));
+			return;
+		}
+		response.writeHead(200, { "content-type": "text/event-stream" });
+		response.write(
+			`data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", content: "HELD_TURN_REPLY" } }] })}\n\n`,
+		);
+		markRequested();
+		await released;
+		response.write(
+			`data: ${JSON.stringify({
+				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+				usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+			})}\n\n`,
+		);
+		response.end("data: [DONE]\n\n");
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requested, release };
+}
+
+describe("smoke/ACP loop notices", { concurrency: false }, () => {
+	it("delivers an idle condition notice on session_info_update without job.changed and records the local handoff", async () => {
+		const target = loopHome();
+		let client: LoopClient | undefined;
+		try {
+			const project = join(target.root, "project");
+			mkdirSync(project);
+			const flag = join(target.root, "flag");
+			writeFileSync(flag, "1");
+			client = launchLoop(target, project);
+			// The initialize request opts into no event kinds, so job.changed is off.
+			const sessionId = await openSession(client, project);
+			await createNoticeLoop(client, sessionId, flagCommand(flag));
+			const notice = await client.until("the idle job notice", () => client?.jobNotices()[0]);
+			const [job] = persistedJobs(target);
+			ok(job, "the loop job is persisted");
+			const settled = await client.until("the delivered record", () => {
+				const current = persistedJobs(target).find((candidate) => candidate.id === job.id);
+				return current?.delivery?.state === "delivered" ? current : undefined;
+			});
+			strictEqual(notice.sessionId, sessionId);
+			strictEqual(notice.level, "info");
+			strictEqual(notice.key, `job:delivery:${settled.delivery?.id}`);
+			match(notice.text, new RegExp(`^job ${job.id}: condition matched after 1 run`, "u"));
+			ok(Buffer.byteLength(notice.text, "utf8") <= 256, "the notice text is bounded");
+			strictEqual(settled.delivery?.kind, "notice");
+			strictEqual(
+				settled.delivery?.evidence?.summary,
+				"Condition notice handed off to ACP client output (peer rendering unconfirmed).",
+			);
+			doesNotMatch(client.raw.join("\n"), new RegExp(LOOP_MARKER, "u"), "raw command stdout never reaches the client");
+			strictEqual(client.jobNotices().length, 1);
+		} finally {
+			await client?.killAndWait();
+			target.cleanup();
+		}
+	});
+
+	it("keeps a notice that lands during an active prompt off agent_message_chunk", async () => {
+		const target = loopHome();
+		const fixture = await heldProvider();
+		let client: LoopClient | undefined;
+		try {
+			seedTarget(target, fixture.url);
+			const project = join(target.root, "project");
+			mkdirSync(project);
+			const flag = join(target.root, "flag");
+			const started = join(target.root, "started");
+			client = launchLoop(target, project);
+			const sessionId = await openSession(client, project);
+			await createNoticeLoop(client, sessionId, flagCommand(flag, { block: started }));
+			await client.until("the job's command run", () => (existsSync(started) ? true : undefined));
+			let turnSettled = false;
+			const turn = client
+				.request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: "hold" }] })
+				.finally(() => {
+					turnSettled = true;
+				});
+			await fixture.requested;
+			writeFileSync(flag, "1");
+			const notice = await client.until("the in-prompt job notice", () => client?.jobNotices()[0]);
+			strictEqual(turnSettled, false, "the notice arrived while the prompt was still active");
+			fixture.release();
+			strictEqual((await turn).stopReason, "end_turn");
+			const [job] = persistedJobs(target);
+			strictEqual(notice.sessionId, sessionId);
+			match(notice.text, new RegExp(`^job ${job?.id}: condition matched`, "u"));
+			const chunks = assistantText(client.frames.map((frame) => frame.update));
+			match(chunks, /HELD_TURN_REPLY/u);
+			doesNotMatch(chunks, /condition matched|job-|RAW_STDOUT_MARKER/u);
+			strictEqual(
+				client.frames.some(
+					(frame) => frame.update.sessionUpdate === "agent_message_chunk" && JSON.stringify(frame.update).includes("job-"),
+				),
+				false,
+			);
+		} finally {
+			fixture.release();
+			await client?.killAndWait();
+			await closeServer(fixture.server);
+			target.cleanup();
+		}
+	});
+
+	it("never delivers a closed session's job notice to the next session on the same child", async () => {
+		const target = loopHome();
+		let client: LoopClient | undefined;
+		try {
+			const project = join(target.root, "project");
+			mkdirSync(project);
+			const heldFlag = join(target.root, "held-flag");
+			const matchedFlag = join(target.root, "matched-flag");
+			writeFileSync(matchedFlag, "1");
+			client = launchLoop(target, project);
+			const firstSession = await openSession(client, project);
+			await createNoticeLoop(client, firstSession, flagCommand(heldFlag));
+			const [held] = persistedJobs(target);
+			ok(held, "the first session's polling job is persisted");
+			await client.until("the polling job's first settled run", () =>
+				persistedJobs(target).find((job) => job.id === held.id && job.settled >= 1),
+			);
+			await createNoticeLoop(client, firstSession, flagCommand(matchedFlag));
+			const matched = await client.until("the matching job", () =>
+				persistedJobs(target).find((job) => job.id !== held.id),
+			);
+			const delivered = await client.until("the first session's job notice", () =>
+				client?.jobNotices().find((notice) => notice.text.startsWith(`job ${matched.id}:`)),
+			);
+			strictEqual(delivered.sessionId, firstSession);
+			await client.request("session/close", { sessionId: firstSession });
+			const closed = persistedJobs(target).find((job) => job.id === held.id);
+			strictEqual(closed?.state, "paused", "closing the owning session holds its live job");
+			// The held job would match from here on if anything still ran it for the next session.
+			writeFileSync(heldFlag, "1");
+			const second = await client.request<{ sessionId: string }>("session/new", { cwd: project, mcpServers: [] });
+			notStrictEqual(second.sessionId, firstSession);
+			const listing = await client.request<{ lines: string[] }>("_pancode/commands/invoke", {
+				sessionId: second.sessionId,
+				command: "loop",
+				argv: [],
+			});
+			match(listing.lines.join("\n"), /No loop jobs in this session/u);
+			const after = persistedJobs(target).find((job) => job.id === held.id);
+			strictEqual(after?.state, "paused");
+			strictEqual(after?.delivery ?? null, null);
+			deepStrictEqual(
+				client.jobNotices().map((notice) => notice.sessionId),
+				[firstSession],
+				"closing and opening sessions emit no job notice, and none reaches the second session",
+			);
+			for (const notice of client.jobNotices()) ok(!notice.key.includes(held.id), notice.key);
+			strictEqual(
+				client.frames.some(
+					(frame) => frame.sessionId === second.sessionId && JSON.stringify(frame.update).includes("job-"),
+				),
+				false,
+			);
+		} finally {
+			await client?.killAndWait();
+			target.cleanup();
+		}
+	});
+
+	it("records a notice whose handoff hits EPIPE on a broken stdout as failed, never delivered", async () => {
+		const target = loopHome();
+		let client: LoopClient | undefined;
+		try {
+			const project = join(target.root, "project");
+			mkdirSync(project);
+			const flag = join(target.root, "flag");
+			const started = join(target.root, "started");
+			client = launchLoop(target, project);
+			const sessionId = await openSession(client, project);
+			await createNoticeLoop(client, sessionId, flagCommand(flag, { block: started }));
+			await client.until("the job's command run", () => (existsSync(started) ? true : undefined));
+			// Stop reading and queue far more than the pipe holds, so the confirmed notice waits behind pending writes.
+			client.proc.stdout.pause();
+			const flood = Array.from(
+				{ length: 20 },
+				(_, index) =>
+					`${JSON.stringify({ jsonrpc: "2.0", id: 10_000 + index, method: "_pancode/commands/list", params: {} })}\n`,
+			).join("");
+			await new Promise<void>((resolve, reject) =>
+				client?.proc.stdin.write(flood, (error) => (error ? reject(error) : resolve())),
+			);
+			writeFileSync(flag, "1");
+			const running = await client.until("the notice handoff in flight", () => {
+				const job = persistedJobs(target)[0];
+				return job?.delivery && job.delivery.state !== "pending" ? job : undefined;
+			});
+			strictEqual(running.delivery?.state, "running", "the notice is held behind the unread output");
+			client.proc.stdout.destroy();
+			const settled = await client.until("the settled delivery", () => {
+				const job = persistedJobs(target).find((candidate) => candidate.id === running.id);
+				return job?.delivery && job.delivery.state !== "running" && job.delivery.state !== "pending" ? job : undefined;
+			});
+			strictEqual(settled.delivery?.state, "failed");
+			match(String(settled.delivery?.reason), /EPIPE/u);
+		} finally {
+			await client?.killAndWait();
+			target.cleanup();
 		}
 	});
 });
