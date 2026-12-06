@@ -416,9 +416,25 @@ function validReasoningBlocks(rb: unknown, rText: string, opaque: unknown): bool
 	return opaque === undefined || (bs.length === 1 && (bs[0] as { signature?: unknown }).signature === opaque);
 }
 
+/** The 2.0.8 event types whose data still marks a sub-agent's event with `parentToolCallId` (session-events.d.ts). */
+const PARENT_MARKED = new Set([
+	"assistant.turn_start",
+	"assistant.turn_end",
+	"model.call_failure",
+	"hook.start",
+	"hook.end",
+]);
+
 function isSubagentEvent(ev: Record<string, unknown>, d: Record<string, unknown> | null): boolean {
 	if (typeof ev.type === "string" && ev.type.startsWith("subagent.")) return true;
 	if (ev.agentId !== undefined && ev.agentId !== null) return true;
+	if (
+		typeof ev.type === "string" &&
+		PARENT_MARKED.has(ev.type) &&
+		d?.parentToolCallId !== undefined &&
+		d.parentToolCallId !== null
+	)
+		return true;
 	if (
 		d?.parentAgentTaskId !== undefined &&
 		d.parentAgentTaskId !== null &&
