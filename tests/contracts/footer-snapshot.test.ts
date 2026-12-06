@@ -4,21 +4,28 @@ import { doesNotMatch, match, notStrictEqual, ok, strictEqual } from "node:asser
 import { it, test } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { presentationTier, setPresentationTier } from "../../src/core/presentation-tier.js";
+import { mainAgent, withTelemetryContext } from "../../src/core/telemetry/context.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { safetyJudgedPayload, safetyJudgementContext } from "../../src/domains/safety/decision-events.js";
 import type { TelemetryView } from "../../src/domains/telemetry/contract.js";
 import { getKeybindings, setKeybindings, stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import { createFollowUpQueuePanel } from "../../src/interactive/follow-up-queue-panel.js";
 import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js";
+import { renderDeckDrawer } from "../../src/interactive/footer/deck-drawer.js";
 import { createFleetBand } from "../../src/interactive/footer/fleet-band.js";
 import { footerKeyHint } from "../../src/interactive/footer/key-hints.js";
 import type { Notification } from "../../src/interactive/footer/notifications.js";
 import { formatNotificationPanel } from "../../src/interactive/footer/notifications.js";
 import { dashboardPageViewport, renderCompactDashboard } from "../../src/interactive/footer/pages.js";
+import { footerTelemetry } from "../../src/interactive/footer/spend.js";
 import { renderStatusLineParts } from "../../src/interactive/footer/status-line.js";
 import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
+import { createStatusController } from "../../src/interactive/status/controller.js";
 import { GLYPH } from "../../src/interactive/theme/index.js";
 import { redactSecretString } from "../../src/lib/secrets/redaction.js";
+import type { ChatLoop, ChatLoopEvent } from "../../src/session-control/chat-loop.js";
 import { footerState } from "../harness/footer-fixture.js";
-import { goldenTelemetryRecords, telemetryViewOf } from "../harness/telemetry-view.js";
+import { goldenTelemetryRecords, telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
 
 test("unchanged footer refresh preserves rendered rows while changed state and width invalidate them", () => {
 	let now = 10_000;
@@ -365,4 +372,119 @@ it("repeated idle renders and busy clock ticks reuse cached footer facts without
 	} finally {
 		panel.dispose();
 	}
+});
+
+test("two same-name reads attach a judge verdict badge only to the reviewed tool-call ID", () => {
+	const bus = createTelemetryHub();
+	const listeners = new Set<(event: ChatLoopEvent) => void>();
+	const emitChat = (event: ChatLoopEvent) => {
+		for (const listener of listeners) listener(event);
+	};
+	const chat = {
+		getSessionId: () => "session-1",
+		isStreaming: () => true,
+		onEvent: (listener: (event: ChatLoopEvent) => void) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+	} as unknown as ChatLoop;
+	const controller = createStatusController({
+		chat,
+		providers: { list: () => [] } as never,
+		bus,
+		now: () => 5000,
+		setInterval: () => 0,
+		clearInterval: () => {},
+	});
+	try {
+		emitChat({ type: "agent_start" });
+		emitChat({ type: "tool_execution_start", toolCallId: "read-1", toolName: "read", args: { path: "a.ts" } });
+		emitChat({ type: "tool_execution_start", toolCallId: "read-2", toolName: "read", args: { path: "b.ts" } });
+		const reviewed = {
+			sessionId: "session-1",
+			toolCallId: "read-1",
+			tool: "read",
+			actionClass: "read",
+			verdict: "allow" as const,
+			latencyMs: 42,
+		};
+		bus.emit("safety.judged", safetyJudgedPayload(reviewed), safetyJudgementContext(reviewed));
+
+		// Ambient toolCallId must not leak onto a verdict whose input omitted toolCallId.
+		const ambientCtx = withTelemetryContext(
+			{ sessionId: "session-1", agent: mainAgent("session-1"), toolCallId: "read-2" },
+			() =>
+				safetyJudgementContext({
+					sessionId: "session-1",
+					tool: "read",
+					actionClass: "read",
+					verdict: "block",
+					latencyMs: 9,
+				}),
+		);
+		strictEqual(ambientCtx?.toolCallId, undefined);
+		bus.emit(
+			"safety.judged",
+			safetyJudgedPayload({ sessionId: "session-1", tool: "read", actionClass: "read", verdict: "block", latencyMs: 9 }),
+			ambientCtx,
+		);
+
+		const state = footerState();
+		state.now = 6000;
+		state.status = controller.current();
+		strictEqual(state.status.tool?.toolCallId, "read-2");
+		strictEqual(state.status.tool?.admission, undefined);
+		strictEqual(state.status.activeTools?.find((t) => t.toolCallId === "read-1")?.admission?.verdict, "allow");
+		doesNotMatch(renderDeckDrawer(state, 120, 40).map(stripTerminalSequences).join("\n"), /judge:/u);
+
+		emitChat({ type: "tool_execution_end", toolCallId: "read-2", toolName: "read", result: "ok", isError: false });
+		state.status = controller.current();
+		strictEqual(state.status.tool?.toolCallId, "read-1");
+		match(renderDeckDrawer(state, 120, 40).map(stripTerminalSequences).join("\n"), /judge: allow \(42ms\)/u);
+	} finally {
+		controller.dispose();
+	}
+});
+
+test("deck cache share renders known attempt share and omits percentage when share is unknown", () => {
+	const knownView = telemetryViewOf(
+		"cache-known",
+		telemetryCall("cache-known", { usage: { input: 2500, cacheRead: 7500, output: 100 } }),
+	);
+	const knownSpend = footerTelemetry(knownView);
+	strictEqual(knownSpend.kind, "ready");
+	strictEqual(knownSpend.promptCache?.share, "75.0%");
+	const knownState = footerState();
+	knownState.telemetry = knownSpend;
+	match(renderDeckDrawer(knownState, 120, 40).map(stripTerminalSequences).join("\n"), /75\.0% cache/u);
+
+	const unknownInputView = telemetryViewOf(
+		"cache-unknown-input",
+		telemetryCall("cache-unknown-input", { usage: { input: null, cacheRead: 7500, output: 100 } }),
+	);
+	const unknownInputSpend = footerTelemetry(unknownInputView);
+	strictEqual(unknownInputSpend.kind, "ready");
+	strictEqual(unknownInputSpend.promptCache?.share, null);
+	const unknownInputState = footerState();
+	unknownInputState.telemetry = unknownInputSpend;
+	const unknownInputText = renderDeckDrawer(unknownInputState, 120, 40).map(stripTerminalSequences).join("\n");
+	doesNotMatch(unknownInputText, /\d+(?:\.\d+)?% cache|unknown cache/u);
+	match(unknownInputText, /cached 7\.5k/u);
+
+	const unknownReadView = telemetryViewOf(
+		"cache-unknown-read",
+		telemetryCall("cache-unknown-read", {
+			usage: { input: 2500, cacheRead: null, output: 100 },
+			cache: { uncachedPrefillTokens: { kind: "unknown", reason: "provider-omitted" } },
+		}),
+	);
+	const unknownReadSpend = footerTelemetry(unknownReadView);
+	strictEqual(unknownReadSpend.kind, "ready");
+	strictEqual(unknownReadSpend.promptCache?.share, null);
+	const unknownReadState = footerState();
+	unknownReadState.telemetry = unknownReadSpend;
+	doesNotMatch(
+		renderDeckDrawer(unknownReadState, 120, 40).map(stripTerminalSequences).join("\n"),
+		/\d+(?:\.\d+)?% cache|unknown cache/u,
+	);
 });
