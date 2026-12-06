@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { Pair, YAMLMap } from "yaml";
 import { isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, parse as parseYaml } from "yaml";
 import type { SettingsIssue } from "./settings-issues.js";
@@ -19,6 +19,11 @@ export type SettingsDocumentRead =
 	| { kind: "unreadable"; error: unknown }
 	| { kind: "invalid"; error: unknown };
 
+export type SettingsTextRead =
+	| { kind: "ok"; text: string }
+	| { kind: "missing" }
+	| { kind: "unreadable"; error: unknown };
+
 interface Kept {
 	text: string;
 	document: unknown;
@@ -29,14 +34,18 @@ const MAX_KEPT = 16;
 
 const kept = new Map<string, Kept>();
 
-/** Read and parse `path`. The two failures stay distinct because they point at different repairs. */
-export function readSettingsDocument(path: string): SettingsDocumentRead {
-	let text: string;
+/** Read `path` as UTF-8, distinguishing an absent file from an unreadable one. */
+export function readSettingsText(path: string): SettingsTextRead {
 	try {
-		text = readFileSync(path, "utf8");
+		return { kind: "ok", text: readFileSync(path, "utf8") };
 	} catch (error) {
+		if (!existsSync(path)) return { kind: "missing" };
 		return { kind: "unreadable", error };
 	}
+}
+
+/** Parse already-read settings YAML text, reusing the cached AST when `(path, text)` matches. */
+export function parseSettingsText(path: string, text: string): SettingsDocumentRead {
 	const hit = kept.get(path);
 	if (hit?.text === text) return { kind: "parsed", document: structuredClone(hit.document), text };
 	let document: unknown;
@@ -51,6 +60,17 @@ export function readSettingsDocument(path: string): SettingsDocumentRead {
 	const oldest = kept.keys().next();
 	if (kept.size > MAX_KEPT && !oldest.done) kept.delete(oldest.value);
 	return { kind: "parsed", document, text };
+}
+
+/** Read and parse `path`. The two failures stay distinct because they point at different repairs. */
+export function readSettingsDocument(path: string): SettingsDocumentRead {
+	let text: string;
+	try {
+		text = readFileSync(path, "utf8");
+	} catch (error) {
+		return { kind: "unreadable", error };
+	}
+	return parseSettingsText(path, text);
 }
 
 interface YamlPathTarget {

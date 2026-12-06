@@ -8,6 +8,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { validateStoreProjectId } from "@pancode/store/paths";
 import { parse as parseYaml } from "yaml";
@@ -15,9 +16,9 @@ import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
 import type { PresetBody } from "./presets.js";
 import { PRESET_SLOTS, parseSlotRoute, presetNames } from "./presets.js";
-import { markUserConnections } from "./project-connection-urls.js";
+import { keepConnectionOrigins, markUserConnections } from "./project-connection-urls.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
-import { attachSettingsIssueLocations, readSettingsDocument } from "./settings-document.js";
+import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
 import {
 	formatSettingsFailure,
 	issuesKind,
@@ -103,26 +104,51 @@ export function settingsReloadFailure(error: unknown): SettingsReloadFailure {
 	};
 }
 
+interface ValidatedUserEntry {
+	text: string;
+	home: string;
+	result: SettingsValidationResult;
+}
+
+const MAX_VALIDATED_USER = 16;
+const validatedUserCache = new Map<string, ValidatedUserEntry>();
+
+function cloneValidationResult(result: SettingsValidationResult): SettingsValidationResult {
+	const settings = structuredClone(result.settings);
+	keepConnectionOrigins(result.settings.connections, settings.connections);
+	return {
+		settings,
+		issues: result.issues.map((issue) => ({ ...issue })),
+		coercions: result.coercions.map((coercion) => ({ ...coercion })),
+	};
+}
+
 export function validateSettingsFile(): SettingsValidationResult {
 	const path = join(resolvePancodeDirs().config, "settings.yaml");
-	if (!existsSync(path)) return { settings: structuredClone(DEFAULT_SETTINGS), issues: [], coercions: [] };
+	const textRead = readSettingsText(path);
+	if (textRead.kind === "missing") return { settings: structuredClone(DEFAULT_SETTINGS), issues: [], coercions: [] };
 	// The read and the parse fail for separate reasons: reporting `chmod 000` as
 	// invalid YAML is a false statement about the file and points at the wrong repair.
-	const read = readSettingsDocument(path);
-	if (read.kind === "unreadable") {
+	if (textRead.kind === "unreadable") {
 		return {
 			settings: structuredClone(DEFAULT_SETTINGS),
 			issues: [
 				{
 					path: "(root)",
-					message: `unreadable: ${read.error instanceof Error ? read.error.message : String(read.error)}`,
+					message: `unreadable: ${textRead.error instanceof Error ? textRead.error.message : String(textRead.error)}`,
 					kind: "unreadable",
 				},
 			],
 			coercions: [],
 		};
 	}
-	if (read.kind === "invalid") {
+	const home = homedir();
+	const hit = validatedUserCache.get(path);
+	if (hit !== undefined && hit.text === textRead.text && hit.home === home) {
+		return cloneValidationResult(hit.result);
+	}
+	const read = parseSettingsText(path, textRead.text);
+	if (read.kind !== "parsed") {
 		return {
 			settings: structuredClone(DEFAULT_SETTINGS),
 			issues: [{ path: "(root)", message: `invalid YAML: ${yamlErrorSummary(read.error)}`, kind: "syntax" }],
@@ -136,8 +162,15 @@ export function validateSettingsFile(): SettingsValidationResult {
 	const projectIdIssue = userStoreProjectIdIssue(parsed);
 	if (projectIdIssue !== null) delete result.settings.store.projectId;
 	const combinedIssues = projectIdIssue === null ? result.issues : [...result.issues, projectIdIssue];
-	if (combinedIssues.length === 0) return result;
-	return { ...result, issues: attachSettingsIssueLocations(combinedIssues, path, read.text) };
+	const finalResult =
+		combinedIssues.length === 0
+			? result
+			: { ...result, issues: attachSettingsIssueLocations(combinedIssues, path, read.text) };
+	validatedUserCache.delete(path);
+	validatedUserCache.set(path, { text: textRead.text, home, result: cloneValidationResult(finalResult) });
+	const oldest = validatedUserCache.keys().next();
+	if (validatedUserCache.size > MAX_VALIDATED_USER && !oldest.done) validatedUserCache.delete(oldest.value);
+	return finalResult;
 }
 
 /** The issue user settings carry when they set `store.projectId`, which only a project's tracked file sets. */

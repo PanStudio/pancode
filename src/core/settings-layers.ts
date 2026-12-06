@@ -22,10 +22,10 @@
  * file degrades to the lower layers with an issue rather than throwing.
  */
 
-import { existsSync, lstatSync } from "node:fs";
+import { lstatSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { parse as parseYaml } from "yaml";
 import { type AutonomyLevel, autonomyRank, DEFAULT_AUTONOMY_LEVEL, isAutonomyLevel } from "../lib/autonomy/autonomy.js";
 import {
 	applySettingsDelta,
@@ -43,6 +43,7 @@ import {
 import { DEFAULT_SETTINGS } from "./defaults.js";
 import {
 	isProjectKeyVariableName,
+	keepConnectionOrigins,
 	markProjectConnection,
 	markUserConnections,
 	noteProjectConnections,
@@ -51,8 +52,13 @@ import { pancodeProjectRoot } from "./project-root.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { homeReadList } from "./sandbox/home-read-roots.js";
 import { type HomeReadList, RESOURCE_LIMIT_KEYS, RESOURCE_LIMIT_MAX, type SandboxMode } from "./sandbox/types.js";
-import type { SettingsDocumentRead } from "./settings-document.js";
-import { attachSettingsIssueLocations, createYamlLineLocator, readSettingsDocument } from "./settings-document.js";
+import type { SettingsDocumentRead, SettingsTextRead } from "./settings-document.js";
+import {
+	attachSettingsIssueLocations,
+	createYamlLineLocator,
+	parseSettingsText,
+	readSettingsText,
+} from "./settings-document.js";
 import { type SettingsIssue, SettingsValidationError } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -61,8 +67,10 @@ import {
 	assertOperatorTrustWriter,
 	captureProjectSurface,
 	type ProjectSurfaceFile,
+	type ProjectSurfaceSnapshot,
 	projectSurfaceTrustNotice,
 	recordProjectSurfaceTrust,
+	type WorkspaceTrustVerdict,
 } from "./workspace-trust.js";
 import { renderYamlPreservingLayout } from "./yaml-preserve.js";
 
@@ -167,17 +175,18 @@ function readRawLayer(
 	origin: SettingsOrigin,
 	path: string,
 	issues: SettingsLayerIssue[],
-	capturedText?: string,
+	capturedText?: string | SettingsTextRead,
 ): RawLayer {
-	if (capturedText === undefined && !existsSync(path)) return { origin, path, blob: undefined };
 	let read: SettingsDocumentRead;
-	if (capturedText === undefined) read = readSettingsDocument(path);
-	else {
-		try {
-			read = { kind: "parsed", document: parseYaml(capturedText, { maxAliasCount: 100 }), text: capturedText };
-		} catch (error) {
-			read = { kind: "invalid", error };
-		}
+	if (typeof capturedText === "string") {
+		read = parseSettingsText(path, capturedText);
+	} else {
+		const textRead = capturedText ?? readSettingsText(path);
+		if (textRead.kind === "missing") return { origin, path, blob: undefined };
+		read =
+			textRead.kind === "unreadable"
+				? { kind: "unreadable", error: textRead.error }
+				: parseSettingsText(path, textRead.text);
 	}
 	if (read.kind !== "parsed") {
 		const reason = read.error instanceof Error ? read.error.message : String(read.error);
@@ -1229,16 +1238,28 @@ export function projectSettingsPath(cwd: string): string {
 	return join(pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml"), ".pancode", "settings.yaml");
 }
 
+interface CapturedProjectSurface {
+	projectFile: string;
+	localFile: string;
+	snapshot: ProjectSurfaceSnapshot;
+}
+
+function captureProjectLayerSurface(cwd: string): CapturedProjectSurface {
+	const projectFile = projectSettingsPath(cwd);
+	const localFile = join(dirname(projectFile), "settings.local.yaml");
+	const snapshot = captureProjectSurface(cwd, "settings");
+	return { projectFile, localFile, snapshot };
+}
+
 function prepareProjectLayers(
 	cwd: string | null,
 	issues: SettingsLayerIssue[],
 	userBlob: Record<string, unknown> | undefined,
+	captured?: CapturedProjectSurface,
 ): PreparedLayers {
 	if (cwd === null) return NO_PROJECT_LAYERS;
 	const operatorLevel = userAutonomy(userBlob);
-	const projectFile = projectSettingsPath(cwd);
-	const localFile = join(dirname(projectFile), "settings.local.yaml");
-	const snapshot = captureProjectSurface(cwd, "settings");
+	const { projectFile, localFile, snapshot } = captured ?? captureProjectLayerSurface(cwd);
 	const readProjectLayer = (
 		origin: SettingsOrigin,
 		path: string,
@@ -1468,30 +1489,99 @@ function validateLayerStack(
 	return { settings: validation.settings, sources };
 }
 
+interface ValidatedLayeredEntry {
+	home: string;
+	userText: string | null;
+	verdict: WorkspaceTrustVerdict | null;
+	projectText: string | null;
+	projectError: string | undefined;
+	projectSurfacePath: string | undefined;
+	localText: string | null;
+	localError: string | undefined;
+	localSurfacePath: string | undefined;
+	hasProjectConnections: boolean;
+	layered: LayeredSettings;
+	strictUserIssues: SettingsIssue[] | undefined;
+}
+
+const MAX_VALIDATED_LAYERED = 16;
+const validatedLayeredCache = new Map<string, ValidatedLayeredEntry>();
+
+function cloneLayeredSettings(layered: LayeredSettings): LayeredSettings {
+	const settings = structuredClone(layered.settings);
+	keepConnectionOrigins(layered.settings.connections, settings.connections);
+	return {
+		settings,
+		sources: { ...layered.sources },
+		issues: layered.issues.map((issue) => ({ ...issue })),
+		layers: layered.layers.map((layer) => ({ ...layer })),
+	};
+}
+
+function strictIssuesForUser(user: RawLayer, userFile: string): SettingsIssue[] {
+	if (user.blob === undefined) return [];
+	const rawStrictUserIssues = validateSettings(user.blob).issues.map((issue) => ({
+		path: issue.path,
+		message: issue.message,
+		...(issue.kind ? { kind: issue.kind } : {}),
+	}));
+	return user.text !== undefined && rawStrictUserIssues.length > 0
+		? attachSettingsIssueLocations(rawStrictUserIssues, userFile, user.text)
+		: rawStrictUserIssues;
+}
+
 function readLayeredSettingsCore(
 	cwd: string | null,
 	options: ReadLayeredSettingsOptions,
 	computeStrictUserIssues: boolean,
 ): { layered: LayeredSettings; strictUserIssues: SettingsIssue[] } {
-	const issues: SettingsLayerIssue[] = [];
 	const userFile = options.userPath ?? settingsReadPath();
-	const user = stripUserStoreProjectId(readRawLayer("user", userFile, issues), issues);
-	const prepared = prepareProjectLayers(cwd, issues, user.blob);
+	const userRead = readSettingsText(userFile);
+	const captured = cwd === null ? undefined : captureProjectLayerSurface(cwd);
+	const projectInfo = captured?.snapshot.files[0];
+	const localInfo = captured?.snapshot.files[1];
+	const home = homedir();
+	const cacheKey =
+		captured === undefined ? userFile : `${userFile}\u0000${captured.projectFile}\u0000${captured.localFile}`;
+
+	if (userRead.kind !== "unreadable") {
+		const userText = userRead.kind === "ok" ? userRead.text : null;
+		const verdict = captured?.snapshot.verdict ?? null;
+		const hit = validatedLayeredCache.get(cacheKey);
+		if (
+			hit !== undefined &&
+			hit.home === home &&
+			hit.userText === userText &&
+			hit.verdict === verdict &&
+			hit.projectText === (projectInfo?.text ?? null) &&
+			hit.projectError === projectInfo?.error &&
+			hit.projectSurfacePath === projectInfo?.path &&
+			hit.localText === (localInfo?.text ?? null) &&
+			hit.localError === localInfo?.error &&
+			hit.localSurfacePath === localInfo?.path
+		) {
+			if (hit.hasProjectConnections) noteProjectConnections(hit.layered.settings.connections);
+			reportSettingsWarnings(hit.layered.settings);
+			if (computeStrictUserIssues && hit.strictUserIssues === undefined) {
+				hit.strictUserIssues =
+					userText === null
+						? []
+						: strictIssuesForUser(stripUserStoreProjectId(readRawLayer("user", userFile, [], userText), []), userFile);
+			}
+			return {
+				layered: cloneLayeredSettings(hit.layered),
+				strictUserIssues: computeStrictUserIssues ? (hit.strictUserIssues ?? []).map((issue) => ({ ...issue })) : [],
+			};
+		}
+	}
+
+	const issues: SettingsLayerIssue[] = [];
+	const user = stripUserStoreProjectId(readRawLayer("user", userFile, issues, userRead), issues);
+	const prepared = prepareProjectLayers(cwd, issues, user.blob, captured);
 	const { settings, sources } = validateLayerStack(user, prepared, issues);
 	reportSettingsWarnings(settings);
 
-	let strictUserIssues: SettingsIssue[] = [];
-	if (computeStrictUserIssues && user.blob !== undefined) {
-		const rawStrictUserIssues = validateSettings(user.blob).issues.map((issue) => ({
-			path: issue.path,
-			message: issue.message,
-			...(issue.kind ? { kind: issue.kind } : {}),
-		}));
-		strictUserIssues =
-			user.text !== undefined && rawStrictUserIssues.length > 0
-				? attachSettingsIssueLocations(rawStrictUserIssues, userFile, user.text)
-				: rawStrictUserIssues;
-	}
+	const strictUserIssues = computeStrictUserIssues ? strictIssuesForUser(user, userFile) : [];
 	const layered: LayeredSettings = {
 		settings,
 		sources,
@@ -1511,6 +1601,25 @@ function readLayeredSettingsCore(
 					]),
 		],
 	};
+	if (userRead.kind !== "unreadable") {
+		validatedLayeredCache.delete(cacheKey);
+		validatedLayeredCache.set(cacheKey, {
+			home,
+			userText: userRead.kind === "ok" ? userRead.text : null,
+			verdict: captured?.snapshot.verdict ?? null,
+			projectText: projectInfo?.text ?? null,
+			projectError: projectInfo?.error,
+			projectSurfacePath: projectInfo?.path,
+			localText: localInfo?.text ?? null,
+			localError: localInfo?.error,
+			localSurfacePath: localInfo?.path,
+			hasProjectConnections: sources.connections === "project" || sources.connections === "project.local",
+			layered: cloneLayeredSettings(layered),
+			strictUserIssues: computeStrictUserIssues ? strictUserIssues.map((issue) => ({ ...issue })) : undefined,
+		});
+		const oldest = validatedLayeredCache.keys().next();
+		if (validatedLayeredCache.size > MAX_VALIDATED_LAYERED && !oldest.done) validatedLayeredCache.delete(oldest.value);
+	}
 	return { layered, strictUserIssues };
 }
 

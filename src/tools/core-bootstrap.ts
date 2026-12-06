@@ -50,7 +50,7 @@ import { createReadTool } from "./read.js";
 import type { ToolRegistry } from "./registry/contract.js";
 import { createRestartSessionTool, restartSessionWorkspaceRefusal } from "./restart-session.js";
 import { runScriptToolSurface } from "./run-script-surface.js";
-import { gitTool } from "./safe-exec.js";
+import { createGitTool } from "./safe-exec.js";
 import { prepareStoreAdmissionArguments, storeToolSurface } from "./store/surface.js";
 import { createTasksTool } from "./tasks.js";
 import { verifyToolSurface } from "./verify/surface.js";
@@ -203,7 +203,10 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		});
 	}
 	registry.register({
-		...builtin(gitTool, { path: "src/tools/safe-exec.ts", scope: "core" }),
+		...builtin(createGitTool(deps.getSettings !== undefined ? { getSettings: deps.getSettings } : {}), {
+			path: "src/tools/safe-exec.ts",
+			scope: "core",
+		}),
 	});
 	registry.register({
 		...builtin(
