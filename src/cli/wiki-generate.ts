@@ -26,9 +26,7 @@ import { ALL_TOOL_NAMES, ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
-import { createContextDomainModule } from "../domains/context/module.js";
 import { pageSourceIndex } from "../domains/context/wiki/assemble.js";
 import { inspectWikiPageEvidence } from "../domains/context/wiki/evidence.js";
 import type { WikiGenerate, WikiGenerateInput } from "../domains/context/wiki/generate.js";
@@ -47,32 +45,17 @@ import {
 	wikiSourcesMatch,
 } from "../domains/context/wiki/source-content.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
-import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { DISPATCH_INTENT_PATH_LIST_CAP } from "../domains/dispatch/index.js";
 import { declaredScopeIntent } from "../domains/dispatch/intent.js";
-import { createDispatchDomainModule } from "../domains/dispatch/module.js";
 import { callLevelUpstreamResponses, type RunResult } from "../domains/dispatch/types.js";
 import type { JobSpec } from "../domains/dispatch/validation.js";
-import { createExtensionsDomainModule } from "../domains/extensions/module.js";
-import { HubDomainModule } from "../domains/hub/module.js";
-import { loadSkills } from "../domains/hub/skills/loader.js";
-import { InteropDomainModule } from "../domains/interop/module.js";
-import { memoryRecordCount } from "../domains/memory/index.js";
-import { readServedPlugins } from "../domains/plugins/index.js";
-import { PluginsDomainModule } from "../domains/plugins/module.js";
-import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { canonicalizeWireModelId } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
-import { SafetyDomainModule } from "../domains/safety/module.js";
-import { SchedulingDomainModule } from "../domains/scheduling/module.js";
-import { SessionDomainModule } from "../domains/session/module.js";
-import { createTelemetryDomainModule } from "../domains/telemetry/module.js";
 import { runsCost, runsTotal } from "../domains/telemetry/read-model-cost.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
-import { retentionPruners } from "../entry/retention-pruners.js";
+import { bootDispatchHost } from "../entry/boot/dispatch-host.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import { armInternalDispatchDeadline, eventPayloadString } from "./internal-dispatch.js";
-import { createCliWorkerHooks } from "./worker-extension-hooks.js";
 
 /**
  * Model id recorded on wiki metadata when the documenter connection cannot be
@@ -1061,42 +1044,18 @@ async function loadWikiDispatch(): Promise<{
 	dispatch: DispatchContract;
 	stop(): Promise<void>;
 }> {
-	const workerHooks = createCliWorkerHooks("context wiki");
-	const loaded = await loadDomains([
-		ConfigDomainModule,
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
-		PluginsDomainModule,
-		InteropDomainModule,
-		HubDomainModule,
-		createContextDomainModule({ memoryCount: memoryRecordCount }),
-		ProvidersDomainModule,
-		SafetyDomainModule,
-		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
-		createAgentsDomainModule({ loadSkills }),
-		workerHooks.middlewareModule,
-		SessionDomainModule,
-		createTelemetryDomainModule({ retention: retentionPruners }),
-		SchedulingDomainModule,
-		createDispatchDomainModule({ journalRunEvents: true, workerHooks: workerHooks.workerHooks }),
-	]);
-	// The command's own extension host runs the writer's tool hooks, as in
-	// fleet run; every exit from here disposes it.
-	const stop = async (): Promise<void> => {
-		try {
-			await workerHooks.drain();
-			await workerHooks.dispose();
-		} finally {
-			await loaded.stop();
-		}
-	};
-	const dispatch = loaded.getContract("dispatch");
+	const host = await bootDispatchHost({
+		command: "context wiki",
+		journalRunEvents: true,
+	});
+	const { dispatch, stop } = host;
 	if (!dispatch) {
 		await stop();
 		throw new Error("wiki writer dispatch unavailable");
 	}
 	let refusal: string | null;
 	try {
-		refusal = await workerHooks.start(loaded);
+		refusal = await host.startWorkerHooks();
 	} catch (err) {
 		await stop();
 		throw err;

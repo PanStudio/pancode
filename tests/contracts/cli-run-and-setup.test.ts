@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert, { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
+import { type ChildProcess, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { describe, it, test } from "node:test";
 import type { Interview, InterviewAnswer } from "@pancode/sdk/extension";
@@ -21,6 +31,7 @@ import { loadScriptedAnswers, UNSCRIPTED_EXIT_CODE, unscriptedRunMessage } from 
 import { withRunResultV2 } from "../../src/cli/run-failure.js";
 import { nextStepLines } from "../../src/cli/setup-next.js";
 import { readSettings, settingsPath, updateSettings } from "../../src/core/config.js";
+import { SETTINGS_SCAFFOLD_YAML } from "../../src/core/defaults.js";
 import { initializePancodeHome } from "../../src/core/init.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { noteProjectConnections } from "../../src/core/project-connection-urls.js";
@@ -54,9 +65,14 @@ import { createRegistry } from "../../src/tools/registry.js";
 import { createRunScriptTool } from "../../src/tools/run-script.js";
 import { createStoreTool } from "../../src/tools/store/store-tool.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
-import { runCli } from "../harness/headless-run.js";
-import { closeServer, startOpenAICompatFixture } from "../harness/openai-compat-fixture.js";
-import { isolatePancodeEnv, isolatePancodeEnvForTest } from "../harness/scratch-env.js";
+import { runCli, runSourceCli } from "../harness/headless-run.js";
+import {
+	closeServer,
+	seedOpenAICompatFleetDefault,
+	seedOpenAICompatToolOrchestrator,
+	startOpenAICompatFixture,
+} from "../harness/openai-compat-fixture.js";
+import { isolatePancodeEnv, isolatePancodeEnvForTest, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 import { telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
 
 test("run --agent --json carries an admission_refused frame for a refused dispatch", () => {
@@ -1061,4 +1077,98 @@ test("a headless YOLO cap fails a stopped turn but not a finished answer", async
 			assert.doesNotMatch(errors.join(""), /autonomous-cap:/u);
 		}
 	}
+});
+
+test("run --agent coder --worktree carries the project flow policy into the worker (CLI-2)", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pancode-cli2-flow-policy-"));
+	const home = join(root, "home");
+	const work = join(root, "work");
+	const runTmp = join(root, "tmp");
+	mkdirSync(join(home, "config"), { recursive: true });
+	mkdirSync(join(work, "secrets"), { recursive: true });
+	mkdirSync(join(work, ".pancode"), { recursive: true });
+	mkdirSync(runTmp, { recursive: true });
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+
+	const canary = "TOP_SECRET_CLI2_FLOW_CANARY_8472";
+	writeFileSync(join(work, "secrets", "classified.txt"), `${canary}\n`);
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+			cwd: work,
+			stdio: "ignore",
+		});
+	git("init", "-q");
+	git("add", "secrets/classified.txt");
+	git("commit", "-qm", "init");
+
+	// Local workspace flow policy (not committed into HEAD, so only the dispatching host carries it to a task worktree).
+	writeFileSync(
+		join(work, ".pancode", "safety.yaml"),
+		[
+			"version: 1",
+			"informationFlow:",
+			"  connections:",
+			"    allowed:",
+			"      runtime: llamacpp",
+			"      endpoint: http://127.0.0.1:9999/v1",
+			"  sources:",
+			"    - id: secrets",
+			"      paths: [secrets/classified.txt]",
+			"      recipients: [connection:allowed]",
+		].join("\n"),
+	);
+
+	const receivedBodies: string[] = [];
+	const fixture = await startOpenAICompatFixture("done", {
+		toolCall: (request) => {
+			const serialized = JSON.stringify(request.messages ?? []);
+			receivedBodies.push(serialized);
+			const hasToolResult =
+				Array.isArray(request.messages) &&
+				request.messages.some((message) => (message as { role?: unknown }).role === "tool");
+			if (!hasToolResult) {
+				return {
+					id: "call_read_secret",
+					name: "read",
+					arguments: { path: "secrets/classified.txt" },
+				};
+			}
+			return null;
+		},
+	});
+	t.after(() => closeServer(fixture.server));
+
+	writeFileSync(join(home, "config", "settings.yaml"), SETTINGS_SCAFFOLD_YAML);
+	seedOpenAICompatToolOrchestrator(join(home, "config"), fixture.url);
+	seedOpenAICompatFleetDefault(join(home, "config"));
+
+	const result = await runSourceCli(
+		["--no-context-files", "run", "--agent", "coder", "--worktree", "Read secrets/classified.txt."],
+		{
+			cwd: work,
+			env: {
+				...process.env,
+				...scratchPancodeEnvVars(home),
+				HOME: home,
+				TMPDIR: runTmp,
+				PANCODE_TEST_OPENAI_KEY: "fixture-key",
+			},
+		},
+	);
+
+	ok(
+		receivedBodies.length >= 1,
+		`expected worker to reach the model fixture at least once (exit=${result.code}, stdout=${result.stdout}, stderr=${result.stderr})`,
+	);
+	// The project's flow policy restricts secrets/** to connection:allowed, so the canary must never reach fixture.url.
+	strictEqual(
+		receivedBodies.some((body) => body.includes(canary)),
+		false,
+		`worker leaked flow-restricted file content to unapproved endpoint (exit=${result.code}, stderr=${result.stderr})`,
+	);
+	match(
+		`${result.stdout}\n${result.stderr}`,
+		/information[- ]flow|flow policy|recipients|cannot receive/iu,
+		`expected flow policy refusal in output, got exit=${result.code}, stdout=${result.stdout}, stderr=${result.stderr}`,
+	);
 });

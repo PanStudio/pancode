@@ -2,14 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
-import { loadDomains } from "../core/domain-loader.js";
 import { agentRoute } from "../core/presets.js";
 import { isResponseSchemaRejection, UnsupportedResponseSchemaError } from "../core/response-schema.js";
 import { presetLeaves } from "../core/session-routing.js";
 import { isRecord } from "../core/type-guards.js";
-import { createAgentsDomainModule } from "../domains/agents/module.js";
 import type { ConfigContract } from "../domains/config/contract.js";
-import { ConfigDomainModule } from "../domains/config/module.js";
 import { BOOTSTRAP_DEPTH_POLICY } from "../domains/context/bootstrap-evidence.js";
 import {
 	BOOTSTRAP_OUTPUT_JSON_SCHEMA,
@@ -26,30 +23,13 @@ import type {
 	BootstrapStructuredOutput,
 } from "../domains/context/index.js";
 import { fallbackBootstrapOutput } from "../domains/context/index.js";
-import { createContextDomainModule } from "../domains/context/module.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
-import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { declaredScopeIntent } from "../domains/dispatch/intent.js";
-import { createDispatchDomainModule } from "../domains/dispatch/module.js";
 import { newRunId } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
-import { createExtensionsDomainModule } from "../domains/extensions/module.js";
-import { HubDomainModule } from "../domains/hub/module.js";
-import { loadSkills } from "../domains/hub/skills/loader.js";
-import { InteropDomainModule } from "../domains/interop/module.js";
-import { memoryRecordCount } from "../domains/memory/index.js";
-import { readServedPlugins } from "../domains/plugins/index.js";
-import { PluginsDomainModule } from "../domains/plugins/module.js";
-import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import type { ThinkingLevel } from "../domains/providers/index.js";
-import { ProvidersDomainModule } from "../domains/providers/module.js";
-import { SafetyDomainModule } from "../domains/safety/module.js";
-import { SchedulingDomainModule } from "../domains/scheduling/module.js";
-import { SessionDomainModule } from "../domains/session/module.js";
-import { createTelemetryDomainModule } from "../domains/telemetry/module.js";
-import { retentionPruners } from "../entry/retention-pruners.js";
+import { bootDispatchHost } from "../entry/boot/dispatch-host.js";
 import { armInternalDispatchDeadline, eventPayloadString } from "./internal-dispatch.js";
-import { createCliWorkerHooks } from "./worker-extension-hooks.js";
 
 const BOOTSTRAP_MAX_OUTPUT_BYTES = 256 * 1024;
 
@@ -538,36 +518,12 @@ async function loadBootstrapDispatch(): Promise<{
 	config: ConfigContract;
 	stop(): Promise<void>;
 }> {
-	const workerHooks = createCliWorkerHooks("context init");
-	const loaded = await loadDomains([
-		ConfigDomainModule,
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
-		PluginsDomainModule,
-		InteropDomainModule,
-		HubDomainModule,
-		// The worker hooks' middleware reads sister-repository compiles that context owns and stops.
-		createContextDomainModule({ memoryCount: memoryRecordCount, noContextFiles: true }),
-		ProvidersDomainModule,
-		SafetyDomainModule,
-		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: true }),
-		createAgentsDomainModule({ loadSkills }),
-		workerHooks.middlewareModule,
-		SessionDomainModule,
-		createTelemetryDomainModule({ retention: retentionPruners }),
-		SchedulingDomainModule,
-		createDispatchDomainModule({ workerHooks: workerHooks.workerHooks }),
-	]);
-	// The command's own extension host runs the bootstrap worker's tool hooks,
-	// as in fleet run; every exit from here disposes it.
-	const stop = async (): Promise<void> => {
-		try {
-			await workerHooks.drain();
-			await workerHooks.dispose();
-		} finally {
-			await loaded.stop();
-		}
-	};
-	const dispatch = loaded.getContract("dispatch");
+	// The worker hooks' middleware reads sister-repository compiles that context owns and stops.
+	const host = await bootDispatchHost({
+		command: "context init",
+		noContextFiles: true,
+	});
+	const { dispatch, loaded, stop } = host;
 	const config = loaded.getContract("config");
 	if (!dispatch || !config) {
 		await stop();
@@ -577,7 +533,7 @@ async function loadBootstrapDispatch(): Promise<{
 	// falls back as for any unavailable agent.
 	let refusal: string | null;
 	try {
-		refusal = await workerHooks.start(loaded);
+		refusal = await host.startWorkerHooks();
 	} catch (err) {
 		await stop();
 		throw err;

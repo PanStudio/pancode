@@ -3,8 +3,7 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { type PancodeSettings, readSettings } from "../core/config.js";
-import { loadDomains } from "../core/domain-loader.js";
+import type { PancodeSettings } from "../core/config.js";
 import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
@@ -900,92 +899,43 @@ async function runDispatch(
 	const { setShutdownTextWrapper } = await import("../core/termination.js");
 	const { wrapTextWithAnsi } = await import("../engine/text-wrap.js");
 	setShutdownTextWrapper(wrapTextWithAnsi);
-	const { createAgentsDomainModule } = await import("../domains/agents/module.js");
-	const { loadSkills: loadSkillCatalog } = await import("../domains/hub/skills/loader.js");
 	const { audienceRefusalStandIn } = await import("../domains/agents/spec.js");
-	const { ConfigDomainModule } = await import("../domains/config/module.js");
-	const { createContextDomainModule } = await import("../domains/context/module.js");
 	const { agentRoleFactsResolver, withRunRole } = await import("../domains/dispatch/execution-role.js");
-	const { createDispatchDomainModule } = await import("../domains/dispatch/module.js");
-	const { renderFleetInventory } = await import("../domains/dispatch/fleet-inventory.js");
-	const { configureRunEventJournal } = await import("../domains/dispatch/run-event-journal.js");
 	const { WORKER_PROCESS_CLEANUP_BOUND_MS } = await import("../domains/dispatch/worker-spawn.js");
-	const { createExtensionsDomainModule } = await import("../domains/extensions/module.js");
-	const { InteropDomainModule } = await import("../domains/interop/module.js");
-	const { PluginsDomainModule } = await import("../domains/plugins/module.js");
-	const { readServedPlugins } = await import("../domains/plugins/index.js");
-	const { ensurePancodeState } = await import("../domains/install/index.js");
-	const { buildDispatchMemorySection, memoryRecordCount } = await import("../domains/memory/index.js");
-	const { createPromptsDomainModule } = await import("../domains/prompts/module.js");
+	const { buildDispatchMemorySection } = await import("../domains/memory/index.js");
 	const { resolveEffectivePricing } = await import("../domains/providers/catalog.js");
-	const { ProvidersDomainModule } = await import("../domains/providers/module.js");
-	const { HubDomainModule } = await import("../domains/hub/module.js");
-	const { SafetyDomainModule } = await import("../domains/safety/module.js");
-	const { SchedulingDomainModule } = await import("../domains/scheduling/module.js");
-	const { SessionDomainModule } = await import("../domains/session/module.js");
-	const { createTelemetryDomainModule } = await import("../domains/telemetry/module.js");
-	const { retentionPruners } = await import("../entry/retention-pruners.js");
+	const { bootDispatchHost } = await import("../entry/boot/dispatch-host.js");
 	const { assistantTextFromEvent } = await import("../tools/dispatch-event-text.js");
 	const { createJsonCredentialScrub, projectDispatchJsonEvent } = await import("./modes/json-stream.js");
 	const { agentRunCompletion, dispatchAnswerText, formatDispatchHumanOutput, verifierVerdict } = await import(
 		"./run-output.js"
 	);
-	const { createCliWorkerHooks } = await import("./worker-extension-hooks.js");
 
-	ensurePancodeState();
 	let effectiveSettings: Readonly<PancodeSettings> | undefined;
-	const workerHooks = createCliWorkerHooks("run");
-	const loaded = await loadDomains([
-		ConfigDomainModule,
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
-		PluginsDomainModule,
-		InteropDomainModule,
-		HubDomainModule,
-		createContextDomainModule({
-			memoryCount: memoryRecordCount,
-			noContextFiles: options.noContextFiles === true,
-			startupHintHost: {
-				initCommand: "pancode context init",
-				suggest: !parsed.json && process.stderr.isTTY === true,
-				sink: (hint) => process.stderr.write(`pancode: ${hint.text}\n`),
-			},
-		}),
-		ProvidersDomainModule,
-		SafetyDomainModule,
-		createPromptsDomainModule({ fleetInventory: renderFleetInventory, noContextFiles: options.noContextFiles === true }),
-		createAgentsDomainModule({ loadSkills: loadSkillCatalog }),
-		workerHooks.middlewareModule,
-		SessionDomainModule,
-		// Telemetry subscribes to the dispatch terminal events so a headless
-		// run auto-builds its forensic evidence bundle and sidecar index, the same
-		// as an interactive session. It depends only on providers + session, both
-		// loaded above.
-		createTelemetryDomainModule({ retention: retentionPruners }),
-		SchedulingDomainModule,
-		createDispatchDomainModule({
-			getSettings: () => effectiveSettings,
-			// This path iterates `handle.events` itself and builds no dispatch
-			// event registry, so the domain is the only thing that can write the
-			// run's durable transcript.
-			journalRunEvents: true,
-			workerSteering: parsed.steerChannel !== undefined,
-			workerHooks: workerHooks.workerHooks,
-			...(options.noMcp ? { noMcp: true } : {}),
-		}),
-	]);
+	const host = await bootDispatchHost({
+		command: "run",
+		ensureState: true,
+		noContextFiles: options.noContextFiles === true,
+		promptsNoContextFiles: options.noContextFiles === true,
+		startupHintHost: {
+			initCommand: "pancode context init",
+			suggest: !parsed.json && process.stderr.isTTY === true,
+			sink: (hint) => process.stderr.write(`pancode: ${hint.text}\n`),
+		},
+		getSettings: () => effectiveSettings,
+		// This path iterates `handle.events` itself and builds no dispatch
+		// event registry, so the domain is the only thing that can write the
+		// run's durable transcript.
+		journalRunEvents: true,
+		workerSteering: parsed.steerChannel !== undefined,
+		...(options.noMcp ? { noMcp: true } : {}),
+	});
+	const { loaded, dispatch, settings: baseSettings, workerHooks } = host;
 	// The process journal records the status this command returns, which no shutdown coordinator sets here (#434).
 	const stopDomains = async (code: number): Promise<number> => {
-		loaded.getContract("telemetry")?.setExitStatus?.(code);
-		await loaded.stop();
+		await host.stop({ exitCode: code });
 		return code;
 	};
-	const config = loaded.getContract("config");
-	const baseSettings = config?.get() ?? readSettings();
-	// Install `fleet.history.journal` the same way the interactive composition root
-	// does. The journal never reads settings.yaml itself: it sits on the
-	// dispatch event path, where a settings read would be both a cost and a
-	// throw site.
-	configureRunEventJournal(baseSettings.fleet.history.journal);
 	effectiveSettings = applyRouteOverlay(
 		baseSettings,
 		parsed.preset !== undefined ? { preset: parsed.preset } : undefined,
@@ -995,7 +945,6 @@ async function runDispatch(
 	// parser rejects --autonomy with --agent, so this path never takes it. Pin
 	// the clone to default so a settings-file yolo cannot reach it either.
 	effectiveSettings.safety.autonomy = "default";
-	const dispatch = loaded.getContract("dispatch");
 	if (!dispatch) {
 		writeRunDiagnostic("dispatch domain unavailable\n");
 		return await stopDomains(1);
@@ -1186,10 +1135,9 @@ async function runDispatch(
 	try {
 		// Started after every early exit, so a refused run never starts a runtime it
 		// would have to stop, and refused like fleet run when a blocking hook cannot run.
-		const hookRefusal = await workerHooks.start(loaded);
+		const hookRefusal = await host.startWorkerHooks();
 		if (hookRefusal !== null) {
 			unsubscribeScopeNotices();
-			await workerHooks.dispose();
 			writeRunDiagnostic(`pancode run: ${hookRefusal}\n`);
 			return await stopDomains(1);
 		}
@@ -1330,8 +1278,6 @@ async function runDispatch(
 				...(usage !== undefined ? { usage: { main: usage } } : {}),
 			});
 		}
-		await workerHooks.drain();
-		await workerHooks.dispose();
 		return await stopDomains(signalExit ?? (schemaMismatch ? 1 : await mapExitCode(receipt)));
 	} catch (err) {
 		unsubscribeScopeNotices();
