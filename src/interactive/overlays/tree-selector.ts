@@ -706,9 +706,8 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 			this.submode = "edit-label";
 			const node = this.currentRow()?.node;
 			this.labelBuffer = (node ? this.keptLabels.get(node.id) : undefined) ?? node?.label ?? "";
-			// A fresh field per edit, so Undo never reaches the label typed on another turn.
-			this.labelInput = new Input();
-			this.labelInput.setValue(this.labelBuffer);
+			// A fresh field per edit, preloaded without an undo step, so Undo stops at the opened label.
+			this.labelInput = new Input({ initialValue: this.labelBuffer });
 			this.setStatus("");
 			return;
 		}

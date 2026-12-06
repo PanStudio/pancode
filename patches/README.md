@@ -6,9 +6,9 @@
 by pnpm's exact `patchedDependencies` entry.
 **pi-ai is unpatched.** The
 [Anthropic thread idle limit](#pi-ai-152-anthropic-thread-idle-limit) lives in PanCode's engine.
-The pi-tui patch has forty-one hunks in fourteen `dist/` files and applies to the
+The pi-tui patch has forty-three hunks in fourteen `dist/` files and applies to the
 published, unmodified 1.8.0 package. It carries the semantic edit and search
-operations that stock 1.8.0 keeps private, the regular-screen render memo, the
+operations that stock 1.8.0 keeps private, the `Input` preload that is not an undo step, the regular-screen render memo, the
 kept-rows hook that lets that memo skip rows PanCode vouches for (including
 offscreen rows while a modal overlay is open and no image rows are present), the
 selection-text hook through which fullscreen copy rejoins wrapped prose, the
@@ -30,6 +30,7 @@ hunk total.
 | --- | --- | --- | --- |
 | 2: `components/editor.d.ts`, `components/editor.js` | `Editor.applyEdit` | Invoke undo and the six delete operations (character and word deletion in both directions, and deletion to line start and end) directly after PanCode resolves a semantic keyboard action, without passing through submission or a second keybinding lookup. | The edit operations are private and `handleInput` interprets bytes against configurable bindings. `setText` alone does not express the same undo, cursor and kill-ring semantics. |
 | 2: `components/input.d.ts`, `components/input.js` | `Input.applyEdit` | The same operations plus `clear`, which keeps undo and kill-ring behavior. | The same private operations on `Input`. |
+| 2: `components/input.d.ts`, `components/input.js` | `InputOptions.initialValue` | A new `Input` starts with this text and the cursor after it, and that text is not an undo step, so Undo in the `/tree` label editor stops at the label it opened with. | `setValue` records an undo step on 1.8.0, and the undo stack is private, so a preloaded field let one Undo empty the label and Enter then removed it. |
 | 2: `alt-screen-search.d.ts`, `alt-screen-search.js` | `AltScreenSearchComponent.applyEdit("undo")` | Undo the whole search query and notify the query listener. | The overlay's `Input` is private, and so is the `undo` it would need, so a router cannot undo a query. |
 | 2: `tui-alt-screen.d.ts`, `tui-alt-screen.js` | `TuiAltScreen.isSearchFocused` and `undoSearchQuery`; `scrollToPrompt`, `toggleSearch`, `closeSearch` and `navigateSearch` made public | PanCode's input router sends Escape, undo, prompt navigation and match navigation to the current owner, including the native search overlay. | Search focus and these methods are private. The public viewport scroll methods cannot query or manipulate search ownership or its undo history, and `getScreenLines()` exposes painted rows, not search state. |
 | 2: `tui-alt-screen.d.ts`, `tui-alt-screen.js` | `TuiAltScreen.selectionText` (protected hook; stock join by default) | `getActiveSelectionText` hands each selected source row and its selected columns to `selectionText`, whose default joins the rows exactly as stock 1.8.0 does. PanCode's `InstrumentedTuiAltScreen` overrides it (`src/engine/selection-text.ts`): a row the chat panel marked as a wrapped continuation joins the row above with one space, and the turn glyph and the 2-cell gutter are left out, so a dragged paragraph copies as one line (#453). Each mark names the decoration cells after it, so fenced code also copies without its block indent and its `↪` wrap marks, and prompt and action rows without their bar or glyph. | `getActiveSelectionText` is private and joins every painted row with a newline, and the copy reaches the clipboard through it, so neither `copySelection` nor a subclass could rebuild the text from the rows it read. |
@@ -60,7 +61,7 @@ auth boundary is PanCode application code and adds no dependency patch.
 ## What was removed
 
 The patch carried 26 hunks before the Pi 1.0 adoption series and carries
-forty-one now: thirteen kept from then, and the OSC 133 prefix check, the three
+forty-three now: thirteen kept from then, and the `initialValue` hunks, the OSC 133 prefix check, the three
 kept-rows hunks, the two selection-text hunks, the selection entry-point hunk,
 the overlay press hunk, the word-joiner hunk, the selection scrollbar hunk, the
 auto-scroll edge hunk, the two flash-renewal hunks, the five layout hunks, the
@@ -163,7 +164,9 @@ lines. The two `input` hunks applied only with fuzz, because stock 1.8.0's
 file was regenerated against the published 1.8.0 package. No hunk was dropped:
 1.8.0 makes none of the patched seams public. Because `setValue` records undo,
 PanCode gives each auth prompt and connection-wizard step a fresh `Input`, so an
-undo there cannot bring back a key submitted in an earlier one. The frame cost
+undo there cannot bring back a key submitted in an earlier one. The `/tree` label
+editor also needs its preloaded label kept out of the undo history, so two hunks
+add `InputOptions.initialValue`. The frame cost
 figures above were not measured again on 1.8.0.
 
 ## Alternatives considered

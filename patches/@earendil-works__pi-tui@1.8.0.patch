@@ -91,10 +91,19 @@ index 536dfcc..0795766 100644
          const kb = getKeybindings();
          // Handle character jump mode (awaiting next character to jump to)
 diff --git a/dist/components/input.d.ts b/dist/components/input.d.ts
-index 8a75e5b..ad50054 100644
+index 8a75e5b..7cabccb 100644
 --- a/dist/components/input.d.ts
 +++ b/dist/components/input.d.ts
-@@ -30,6 +30,7 @@ export declare class Input implements Component, Focusable {
+@@ -3,6 +3,8 @@ export interface InputOptions {
+     prompt?: string;
+     placeholder?: string;
+     placeholderStyle?: (text: string) => string;
++    /** Starting text with the cursor after it. Unlike `setValue`, it is not an undo step, so Undo never empties it. */
++    initialValue?: string;
+ }
+ /**
+  * Input component - single-line text input with horizontal scrolling
+@@ -30,6 +32,7 @@ export declare class Input implements Component, Focusable {
       * The change is one undo step, and typing, kills and yank-pop after it do not continue edits from before it.
       */
      setValue(value: string): void;
@@ -103,10 +112,19 @@ index 8a75e5b..ad50054 100644
      handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined;
      private insertCharacter;
 diff --git a/dist/components/input.js b/dist/components/input.js
-index 755a3c7..acbfaf6 100644
+index 755a3c7..1ebad2d 100644
 --- a/dist/components/input.js
 +++ b/dist/components/input.js
-@@ -47,6 +47,26 @@ export class Input {
+@@ -32,6 +32,8 @@ export class Input {
+         this.prompt = options.prompt ?? "> ";
+         this.placeholder = options.placeholder ?? "";
+         this.placeholderStyle = options.placeholderStyle ?? ((text) => text);
++        this.value = options.initialValue ?? "";
++        this.cursor = this.value.length;
+     }
+     getValue() {
+         return this.value;
+@@ -47,6 +49,26 @@ export class Input {
          this.value = value;
          this.cursor = value.length;
      }
