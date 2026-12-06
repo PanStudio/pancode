@@ -172,7 +172,13 @@ export function createAppPresentation(scope: ApplicationScope) {
 		io,
 	} = presentation;
 	if (deps.startsResumed && deps.session)
-		hydrateResumedSessionPresentation(deps.session, chatPanel, readStructuredEntries, presentation.setLastTurnSummary);
+		hydrateResumedSessionPresentation(
+			deps.session,
+			chatPanel,
+			readStructuredEntries,
+			presentation.setLastTurnSummary,
+			presentation.seedToolCounts,
+		);
 	// Every operator entry point reports the effective state after a successful
 	// change. One observer keeps shortcuts, slash commands, and forms consistent.
 	const withSettingFeedback =

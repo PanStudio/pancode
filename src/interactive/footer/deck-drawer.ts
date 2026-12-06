@@ -675,7 +675,7 @@ export function renderDeckDrawer(
 			pushSessionRow();
 		} else {
 			// Standard (`dashboardRows: 4`): prioritize `SESSION` tool/error counts (not on the transcript receipt),
-			// falling back to `LAST TURN` on tool-free turns.
+			// falling back to `LAST TURN` only when the accumulated session tally is empty.
 			pushSessionRow();
 			pushLastTurnRow();
 		}

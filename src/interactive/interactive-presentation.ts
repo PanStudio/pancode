@@ -36,7 +36,7 @@ import type { FooterDashboardPanel } from "./footer/dashboard.js";
 import { buildFooterDashboard } from "./footer/dashboard.js";
 import type { NotificationCenter } from "./footer/notifications.js";
 import { createNotificationCenter } from "./footer/notifications.js";
-import type { ShellSettlement } from "./footer/widgets.js";
+import type { ShellSettlement, ToolTallySnapshot } from "./footer/widgets.js";
 import type { HarnessFactsSource } from "./harness-facts.js";
 import type { PancodeKeybindingManager } from "./keybinding-manager.js";
 import { createKeybindingManager } from "./keybinding-manager.js";
@@ -223,6 +223,8 @@ export interface InteractivePresentation {
 	recordToolEnd(result: PresentationToolEnd): void;
 	/** The same accumulated tool counts shown by the footer. */
 	toolCounts(): ReadonlyMap<string, number>;
+	/** Seed whole-session tool/error counts from an already-loaded resumed or switched branch ledger. */
+	seedToolCounts(snapshot: ToolTallySnapshot): void;
 	setLastTurnSummary(summary: TurnSummary | null): void;
 	/** Drop every piece of presentation state that belonged to the old session. */
 	resetForNewSession(): void;
@@ -424,6 +426,17 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			harnessFacts.bump();
 		},
 		toolCounts: () => footerToolCounts,
+		seedToolCounts: (snapshot) => {
+			footerToolCounts.clear();
+			footerActiveTools.clear();
+			for (const [name, count] of Object.entries(snapshot.tools)) {
+				if (count > 0) footerToolCounts.set(name, count);
+			}
+			scope.footerToolErrors = snapshot.errors;
+			scope.footerToolTruncatedResults = snapshot.truncatedResults ?? 0;
+			scope.cachedToolCounts = null;
+			harnessFacts.bump();
+		},
 		setLastTurnSummary: (summary) => {
 			scope.lastTurnSummary = summary;
 			scope.lastShell = null;

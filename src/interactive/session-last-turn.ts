@@ -26,7 +26,9 @@ import type { MessageEntry, SessionEntry, SessionUsageDefaults } from "../domain
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import type { AgentMessage } from "../engine/types.js";
 import { classifyTurnEnding, endedOnCancelledInterview } from "../session-control/chat-loop/messages.js";
+import { displayToolCall, gatewayChainSteps } from "../tools/gateway-display.js";
 import { recordedTurnTimings } from "./command-output.js";
+import type { ToolTallySnapshot } from "./footer/widgets.js";
 import type { TurnStopReason, TurnSummary } from "./status/index.js";
 import { turnFailureFacts } from "./status/summary.js";
 
@@ -199,4 +201,66 @@ export function lastTurnSummaryFromLedger(
 		truncated: false,
 		responseModelIdObservation,
 	};
+}
+
+/**
+ * Whole-session (active-path) tool and error tally folded from already-loaded session entries
+ * so resumed and branch-switched sessions report accurate `SESSION` counts with zero extra file read.
+ * Mirrors `interactive-event-projection.ts`: counts gateway capability names, expands settled chain steps,
+ * and excludes tool calls cut off by output limits (`outputLimitCutOffToolCallIds`).
+ */
+export function toolCountsFromLedger(
+	entries: ReadonlyArray<SessionEntry>,
+	activeLeafTurnId?: string | null,
+): ToolTallySnapshot {
+	const scoped = filterEntriesToActivePath(entries, activeLeafTurnId ?? undefined);
+	const tools: Record<string, number> = {};
+	let errors = 0;
+	let truncatedResults = 0;
+	let notRun = new Set<string>();
+
+	const bumpTool = (name: string, isError: boolean, isTruncated: boolean): void => {
+		if (!name) return;
+		tools[name] = (tools[name] ?? 0) + 1;
+		if (isError) errors += 1;
+		if (isTruncated) truncatedResults += 1;
+	};
+
+	for (const entry of scoped) {
+		if (entry.kind !== "message") continue;
+		const record = payloadRecord(entry.payload);
+		if (!record) continue;
+		if (entry.role === "assistant") {
+			if (record.terminalToolResult === true) continue;
+			notRun = new Set(outputLimitCutOffToolCallIds(record));
+			continue;
+		}
+		if (entry.role !== "tool_result") continue;
+		if (typeof record.toolCallId === "string" && notRun.has(record.toolCallId)) continue;
+		const rawName = typeof record.toolName === "string" ? record.toolName.trim() : "";
+		if (rawName.length === 0) continue;
+		const resultObj = payloadRecord(record.result);
+		const details = payloadRecord(resultObj?.details);
+		const steps = gatewayChainSteps(rawName, record.result);
+		if (steps.length > 0) {
+			for (const step of steps) {
+				const stepDetails = payloadRecord(step.result.details);
+				const stepTruncated =
+					payloadRecord(stepDetails?.resultSize)?.truncated === true ||
+					payloadRecord(stepDetails?.observation)?.truncated === true;
+				bumpTool(step.capability, step.isError, stepTruncated);
+			}
+			continue;
+		}
+		const displayed = displayToolCall(rawName, undefined, details).toolName;
+		const isError = record.isError === true || record.error === true;
+		const isTruncated =
+			record.truncated === true ||
+			resultObj?.truncated === true ||
+			payloadRecord(details?.resultSize)?.truncated === true ||
+			payloadRecord(details?.observation)?.truncated === true;
+		bumpTool(displayed, isError, isTruncated);
+	}
+
+	return { tools, errors, active: 0, truncatedResults };
 }
