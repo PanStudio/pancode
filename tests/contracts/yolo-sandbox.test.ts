@@ -1266,7 +1266,7 @@ describe("true yolo", () => {
 		for (const [cmd, ruleId] of [
 			["pancode hub install plugin:demo --yes", "hub-confirm"],
 			["git reset --hard && echo x > .pancode/settings.yaml", "project-settings-confirm"],
-			["echo a > dist/x.js && echo b > .pancode/settings.yaml", "project-settings-confirm"],
+			["echo a > build/x.js && echo b > .pancode/settings.yaml", "project-settings-confirm"],
 			["echo a > .vscode/tasks.json && echo b > .pancode/settings.yaml", "project-settings-confirm"],
 		] as const) {
 			expectAskRule(bash(cmd), ruleId, cmd);
