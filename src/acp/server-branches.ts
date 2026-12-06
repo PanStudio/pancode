@@ -194,7 +194,7 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 
 	// Enter in /tree: the next request appends under the chosen turn, and the
 	// conversation is replayed as that branch. Sibling branches stay on disk.
-	options.transport.onRequest(ACP_SESSION_SWITCH_TURN_METHOD, (params) => {
+	options.transport.onRequest(ACP_SESSION_SWITCH_TURN_METHOD, async (params) => {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "turnId"]));
 		const { session, resetForSession } = requireBranches(options);
@@ -215,7 +215,7 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 		}
 		resetForSession(turnId, restore.replayMessages, { preserveIdleConversations: true });
 		scope.events.resetJobNotices();
-		scope.open.bindRestored(bound, restore.replay);
+		await scope.open.bindRestored(bound, restore.replay);
 		const replay = restore.replay;
 		return {
 			sessionId: bound.id,
@@ -331,7 +331,7 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 			replayFailed = true;
 		}
 		const ceilingEcho = scope.guards.applySessionCeiling(forked);
-		scope.open.bindRestored(forked, replay);
+		await scope.open.bindRestored(forked, replay);
 		const parent = { parentSessionId: bound.id, parentTurnId: turnId };
 		// Standard session/fork answers with exactly the unstable ForkSessionResponse fields, so its parent travels in
 		// `_meta`; the extension method keeps it beside the session id.

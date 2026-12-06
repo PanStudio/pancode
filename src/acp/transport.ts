@@ -35,6 +35,15 @@ import type { AcpJsonRpcFailure, AcpJsonRpcMessage, AcpJsonRpcSuccess } from "./
  */
 export const ACP_MAX_INPUT_LINE_BYTES = 1024 * 1024;
 
+/**
+ * Maximum queued and sink-held outbound bytes before the transport closes on a
+ * stalled output stream. Distinct from {@link ACP_MAX_INPUT_LINE_BYTES}, which
+ * bounds a single inbound stdin line: an outbound burst or slow reader holds
+ * multiple frames while waiting for `drain`, and only a sink that fails to
+ * drain past this ceiling closes the channel.
+ */
+export const ACP_MAX_OUTPUT_BUFFER_BYTES = 16 * 1024 * 1024;
+
 export const DEFAULT_CANCEL_GRACE_MS = 1_000;
 export const DEFAULT_TERMINATION_GRACE_MS = 500;
 export const DEFAULT_TERMINATION_WAIT_MS = 2_000;
@@ -1185,7 +1194,7 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 			(entry.settle !== undefined && this.pendingSinkWrites > 0);
 		if (willHoldInQueue) {
 			const currentSinkBytes = Math.max(sinkBytes, this.inFlightSinkBytes + this.activeWriteBytes);
-			if (this.queuedOutputBytes + currentSinkBytes + entry.bytes > ACP_MAX_INPUT_LINE_BYTES) {
+			if (this.queuedOutputBytes + currentSinkBytes + entry.bytes > ACP_MAX_OUTPUT_BUFFER_BYTES) {
 				const reason = "ACP output buffer exceeded byte limit";
 				entry.settle?.({ handedOff: false, reason });
 				this.markClosed(new AcpProcessError(reason));
@@ -1222,7 +1231,7 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 				if (entry === undefined) break;
 				this.queuedOutputBytes = Math.max(0, this.queuedOutputBytes - entry.bytes);
 				// Keep the dequeued frame charged across every sink property read so a reentrant
-				// getter cannot bypass the 1 MiB combined budget before the writer runs.
+				// getter cannot bypass the combined output buffer budget before the writer runs.
 				let activeCharged = entry.bytes;
 				const releaseActiveWrite = (): void => {
 					if (activeCharged === 0) return;
@@ -1328,7 +1337,7 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 					if (!ready && !this.closed) {
 						const postSinkBytes = this.heldSinkBytes();
 						if (this.closed) return;
-						if (this.queuedOutputBytes + postSinkBytes > ACP_MAX_INPUT_LINE_BYTES) {
+						if (this.queuedOutputBytes + postSinkBytes > ACP_MAX_OUTPUT_BUFFER_BYTES) {
 							this.markClosed(new AcpProcessError("ACP output buffer exceeded byte limit"));
 							return;
 						}

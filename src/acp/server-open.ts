@@ -171,18 +171,29 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			return replay;
 		}
 	};
-	const announceAndReplay = (sessionId: string, replay: PreparedAcpReplay | undefined): void => {
+	const announceAndReplay = async (sessionId: string, replay: PreparedAcpReplay | undefined): Promise<void> => {
 		scope.commands.announceCommands(sessionId);
 		if (replay === undefined) return;
-		for (const replayParams of replay.params) options.transport.notify("session/update", replayParams);
+		const send = options.transport.sendNotification;
+		for (const replayParams of replay.params) {
+			if (options.transport.closed || scope.boundSessionId !== sessionId || scope.closingSessions.has(sessionId)) return;
+			if (typeof send === "function") {
+				const handoff = await send.call(options.transport, "session/update", replayParams);
+				if (!handoff.handedOff) return;
+			} else {
+				options.transport.notify("session/update", replayParams);
+			}
+		}
+		if (options.transport.closed || scope.boundSessionId !== sessionId || scope.closingSessions.has(sessionId)) return;
 		replayDispatchTerminals(scope.events.forwardEvent, replay.runs);
 	};
 	/** Bind `session` as the one this process hosts, then replay its branch to the client. */
-	const bindRestored = (session: AcpServerSession, replay: PreparedAcpReplay | undefined): void => {
+	const bindRestored = async (session: AcpServerSession, replay: PreparedAcpReplay | undefined): Promise<void> => {
 		scope.sessions.set(session.id, session);
 		scope.boundSessionId = session.id;
 		options.bindTelemetrySession?.(session.id);
-		announceAndReplay(session.id, replay);
+		await announceAndReplay(session.id, replay);
+		if (options.transport.closed || scope.boundSessionId !== session.id) return;
 		// A restored session's meter goes out even when no history replays (session/resume), as session/load sends it.
 		scope.telemetry.bind(replay !== undefined, true);
 	};
@@ -284,7 +295,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 		if (replay !== undefined)
 			replay = withReplayUsage(replay, scope.guards.liveSessionView(), scope.handshake.fullUsageEnabled);
 		const ceilingEcho = scope.guards.applySessionCeiling(session);
-		announceAndReplay(session.id, replay);
+		await announceAndReplay(session.id, replay);
 		const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
 		return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), {});
 	};
@@ -386,7 +397,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			replay = await replayWithUsage(replay, id);
 			// The first usage frame and the ledger read the view the next request would publish, not the saved snapshot.
 			await options.chat.nextRequestReady?.();
-			bindRestored(session, replay);
+			await bindRestored(session, replay);
 			const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
 			return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), {});
 		});

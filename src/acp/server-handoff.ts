@@ -163,7 +163,7 @@ export function registerAcpServerHandoff(scope: AcpServerScope): void {
 		}
 		for (const warning of outcome.warnings) options.diagnostics?.(`handoff: ${warning}`);
 		const ceilingEcho = scope.guards.applySessionCeiling(successor);
-		scope.open.bindRestored(successor, replay);
+		await scope.open.bindRestored(successor, replay);
 		return {
 			status: "committed" as const,
 			sessionId: toSessionId,

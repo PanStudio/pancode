@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { AcpProcessError } from "../../src/acp/errors.js";
-import { ACP_MAX_INPUT_LINE_BYTES, createStdioServerTransport } from "../../src/acp/transport.js";
+import { ACP_MAX_OUTPUT_BUFFER_BYTES, createStdioServerTransport } from "../../src/acp/transport.js";
 import { restoreStdout, takeOverStdout, writeRawStdout } from "../../src/cli/output-guard.js";
 
 const scenario = process.argv[2];
@@ -51,8 +51,8 @@ try {
 	} else {
 		const text =
 			scenario === "initial-ascii"
-				? "x".repeat(ACP_MAX_INPUT_LINE_BYTES)
-				: "界".repeat(scenario === "initial" ? 400_000 : 70_000);
+				? "x".repeat(ACP_MAX_OUTPUT_BUFFER_BYTES)
+				: "界".repeat(scenario === "initial" ? Math.ceil(ACP_MAX_OUTPUT_BUFFER_BYTES / 3) + 1 : 70_000);
 		const pending = transport.request("fixture/request", { text }, 2_000);
 		const rejected = assert.rejects(pending, (error) => {
 			assert.ok(error instanceof AcpProcessError);
@@ -65,7 +65,7 @@ try {
 		});
 		if (scenario === "overflow") {
 			const overhead = Buffer.byteLength(`${JSON.stringify({ jsonrpc: "2.0", method: "update", params: "" })}\n`);
-			const available = ACP_MAX_INPUT_LINE_BYTES - Buffer.byteLength(received[0]) - overhead;
+			const available = ACP_MAX_OUTPUT_BUFFER_BYTES - Buffer.byteLength(received[0]) - overhead;
 			transport.notify("update", "界".repeat(Math.floor(available / 3)) + "x".repeat(available % 3));
 			assert.equal(transport.closed, false, "the exact byte budget remains admissible");
 			transport.notify("overflow");

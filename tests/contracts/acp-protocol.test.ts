@@ -32,6 +32,7 @@ import type { AcpJobNoticeSink, AcpServerChat, PancodeAcpServerOptions } from ".
 import type { AcpJsonRpcPeerTransport, StdioTransportOptions } from "../../src/acp/transport.js";
 import {
 	ACP_MAX_INPUT_LINE_BYTES,
+	ACP_MAX_OUTPUT_BUFFER_BYTES,
 	boundAcpSessionUpdate,
 	createStdioServerTransport,
 	createStdioTransport,
@@ -67,6 +68,7 @@ import type { StartupHint } from "../../src/domains/context/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import type { AutonomyStatus } from "../../src/domains/safety/autonomy-window.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
+import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import { createCollectivesViewService } from "../../src/session-control/collectives-view.js";
@@ -2026,7 +2028,7 @@ describe("acp transport", () => {
 			});
 			const sinkBytes = output.writableLength;
 			const overhead = Buffer.byteLength(`${JSON.stringify({ jsonrpc: "2.0", method: "update", params: "" })}\n`);
-			const available = ACP_MAX_INPUT_LINE_BYTES - sinkBytes - overhead;
+			const available = ACP_MAX_OUTPUT_BUFFER_BYTES - sinkBytes - overhead;
 			const params = "界".repeat(Math.floor(available / 3)) + "x".repeat(available % 3);
 			transport.notify("update", params);
 			assert.equal(transport.closed, false);
@@ -2076,7 +2078,8 @@ describe("acp transport", () => {
 		const output = new Writable({ highWaterMark: 1, write() {} });
 		const transport = createStdioServerTransport({ input, output });
 		try {
-			await assert.rejects(transport.request("large", "界".repeat(400_000), 2_000), (error: unknown) => {
+			const oversized = "界".repeat(Math.ceil(ACP_MAX_OUTPUT_BUFFER_BYTES / 3) + 1);
+			await assert.rejects(transport.request("large", oversized, 2_000), (error: unknown) => {
 				assert.ok(error instanceof AcpProcessError);
 				assert.match(error.message, /output buffer exceeded byte limit/);
 				return true;
@@ -2087,6 +2090,152 @@ describe("acp transport", () => {
 			transport.close();
 			input.destroy();
 			output.destroy();
+		}
+	});
+
+	test("ACP keeps the connection open across a > 1 MiB session/load replay and burst to a slow reader", async () => {
+		const cwd = realpathSync(process.cwd());
+		const sessionId = "s-acp1-replay";
+		const frameBody = "x".repeat(16_000);
+		const entries: SessionEntry[] = Array.from({ length: 80 }, (_, index) => ({
+			kind: "message",
+			turnId: `t-${index + 1}`,
+			parentTurnId: index === 0 ? null : `t-${index}`,
+			timestamp: "2026-12-06T00:00:00.000Z",
+			role: index % 2 === 0 ? "user" : "assistant",
+			payload: frameBody,
+		}));
+		const meta = {
+			id: sessionId,
+			cwd,
+			createdAt: "2026-12-06T00:00:00.000Z",
+			updatedAt: "2026-12-06T00:00:00.000Z",
+			endedAt: "2026-12-06T00:00:00.000Z",
+			title: null,
+			connection: null,
+			model: null,
+		};
+		const pendingRpc = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+		const replayFrames: Array<Record<string, unknown>> = [];
+		const burstIndices: number[] = [];
+		let replayBytes = 0;
+		let burstBytes = 0;
+		let lineBuffer = "";
+		let holdFirstReplay = false;
+		let holdWrites = false;
+		const heldCallbacks: Array<() => void> = [];
+		const output = new Writable({
+			highWaterMark: 16 * 1024,
+			write(chunk, _encoding, callback) {
+				const text = chunk.toString();
+				lineBuffer += text;
+				for (let nl = lineBuffer.indexOf("\n"); nl >= 0; nl = lineBuffer.indexOf("\n")) {
+					const rawLine = lineBuffer.slice(0, nl);
+					lineBuffer = lineBuffer.slice(nl + 1);
+					const frame = JSON.parse(rawLine) as Record<string, unknown>;
+					if (typeof frame.id === "number" && pendingRpc.has(frame.id)) {
+						const waiter = pendingRpc.get(frame.id);
+						pendingRpc.delete(frame.id);
+						if (frame.error) waiter?.reject(new Error(JSON.stringify(frame.error)));
+						else waiter?.resolve(frame.result);
+					} else if (frame.method === "session/update") {
+						replayFrames.push(frame);
+						replayBytes += Buffer.byteLength(rawLine, "utf8") + 1;
+						if (holdFirstReplay) {
+							holdFirstReplay = false;
+							holdWrites = true;
+						}
+					} else if (frame.method === "burst") {
+						const params = frame.params as { index: number };
+						burstIndices.push(params.index);
+						burstBytes += Buffer.byteLength(rawLine, "utf8") + 1;
+					}
+				}
+				if (holdWrites) {
+					heldCallbacks.push(callback);
+					return;
+				}
+				setImmediate(callback);
+			},
+		});
+		const input = new PassThrough();
+		const transport = createStdioServerTransport({ input, output });
+		let currentMeta: typeof meta | null = null;
+		const served = servePancodeAcpAgent({
+			transport,
+			cwd,
+			chat: {
+				submit: async () => {},
+				cancel: () => {},
+				onEvent: () => () => {},
+				isStreaming: () => false,
+				getSessionId: () => currentMeta?.id ?? null,
+				resetForSession: () => {},
+			},
+			session: {
+				current: () => currentMeta,
+				history: () => [meta],
+				leafId: () => `t-${entries.length}`,
+				resume: () => {
+					currentMeta = meta;
+				},
+				close: async () => {
+					currentMeta = null;
+				},
+			} as unknown as SessionContract,
+			readSessionEntries: () => entries,
+			buildReplayMessages: () => [],
+		});
+		transport.onClose(() => {
+			for (const waiter of pendingRpc.values()) waiter.reject(new Error("transport closed during ACP-1 test"));
+			pendingRpc.clear();
+		});
+		const rpc = (id: number, method: string, params: unknown) =>
+			new Promise<unknown>((resolve, reject) => {
+				pendingRpc.set(id, { resolve, reject });
+				input.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+			});
+		try {
+			await rpc(1, "initialize", { protocolVersion: 1, clientCapabilities: {} });
+			holdFirstReplay = true;
+			let loadSettled = false;
+			const loadPromise = rpc(2, "session/load", { sessionId, cwd, mcpServers: [] }).finally(() => {
+				loadSettled = true;
+			});
+			for (let i = 0; i < 10 && heldCallbacks.length === 0 && !transport.closed; i++) await immediate();
+			assert.equal(transport.closed, false, "slow reader pausing mid-replay must keep the connection open");
+			assert.equal(replayFrames.length, 1, "replay must yield to backpressure instead of flooding synchronously");
+			assert.equal(loadSettled, false, "session/load must not settle before replay frames hand off");
+			holdWrites = false;
+			while (heldCallbacks.length > 0) heldCallbacks.shift()?.();
+			await loadPromise;
+			assert.equal(transport.closed, false);
+			assert.ok(replayBytes > ACP_MAX_INPUT_LINE_BYTES, `expected > 1 MiB replay, got ${replayBytes} bytes`);
+			assert.equal(replayFrames.length, entries.length);
+
+			holdWrites = true;
+			for (let index = 0; index < 80; index++) {
+				transport.notify("burst", { index, text: frameBody });
+			}
+			assert.equal(transport.closed, false, "a > 1 MiB burst to a slow reader must stay within the output bound");
+			holdWrites = false;
+			while (heldCallbacks.length > 0 || burstIndices.length < 80) {
+				while (heldCallbacks.length > 0) heldCallbacks.shift()?.();
+				await immediate();
+			}
+			assert.equal(transport.closed, false);
+			assert.ok(burstBytes > ACP_MAX_INPUT_LINE_BYTES, `expected > 1 MiB burst, got ${burstBytes} bytes`);
+			assert.deepEqual(
+				burstIndices,
+				Array.from({ length: 80 }, (_, index) => index),
+			);
+		} finally {
+			holdWrites = false;
+			while (heldCallbacks.length > 0) heldCallbacks.shift()?.();
+			transport.close();
+			input.destroy();
+			output.destroy();
+			await served;
 		}
 	});
 
