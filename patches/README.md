@@ -202,7 +202,7 @@ were not measured again on 1.7.0.
 
 ### Measured cost of the kept-rows hook
 
-`scripts/bench-tui.ts` (regular screen, 120x40, 400 turns plus the reply, 120 frames, Node 24.20, medians of five
+`scripts/evals/bench-tui.ts` (regular screen, 120x40, 400 turns plus the reply, 120 frames, Node 24.20, medians of five
 repeats per run, two runs interleaved against the patch without the hook on a shared 24-core host at a one-minute load
 average of 17 to 22) gives these p50 frame times, before then after, one pair per run:
 
@@ -276,7 +276,7 @@ ordering through the gate), `tests/extended/tui-view-ergonomics.test.ts`
 (whole-query undo and the Unicode kill ring on `Input.applyEdit`), and the
 installed-package test, which drives the bundled executable. These cover the
 semantic edit and search hunks and the gate. No PanCode test pins the render memo;
-`node --import tsx scripts/bench-tui.ts --workload reply-500k --mode regular --verify` (add `--echo` for keystroke
+`node --import tsx scripts/evals/bench-tui.ts --workload reply-500k --mode regular --verify` (add `--echo` for keystroke
 frames) checks the kept-rows hook against a fresh render of the same frames and must report 0 mismatches;
 to check a rebase or a removal, rerun a probe that drives
 PanCode's chat panel over a fake terminal on a transcript of about 22.9k rows and
