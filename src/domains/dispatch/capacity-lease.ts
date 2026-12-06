@@ -3,9 +3,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { BIRTH_TOKEN_SOURCE_AVAILABLE, processAlive, processBirthToken } from "../../core/process-identity.js";
-import { fsyncDirectoryAsync, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
+import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import {
 	FILE_LOCK_ACQUIRE_TIMEOUT_MS,
 	type StateFileLockOptions,
@@ -14,7 +14,6 @@ import {
 	withStateFileLockSync,
 } from "../../core/state-file-lock.js";
 import { pancodeStatePath } from "../../core/xdg.js";
-import { atomicWrite } from "../../engine/session.js";
 import { endpointLabel, foregroundStreamUsage, maxConcurrentRequestsRemedy } from "../providers/endpoint-capacity.js";
 import { AdmissionLockBusyError, CapacityReachedError } from "./admission-error.js";
 import { capacityStatePath } from "./admission-store-path.js";
@@ -425,7 +424,7 @@ export function repairDispatchAdmissionStore(nowMs = Date.now()): DispatchAdmiss
 }
 export function writeCapacityStateUnsafe(file: CapacityStateFile): void {
 	assertCapacityLeaseBound(file);
-	atomicWrite(capacityStatePath(), JSON.stringify(file, null, 2));
+	safeResourceWrite(capacityStatePath(), JSON.stringify(file, null, 2), { durable: false });
 }
 
 function assertCapacityLeaseBound(file: CapacityStateFile): void {
@@ -451,13 +450,10 @@ export async function updateCapacityStateAsync<T>(
 			if (changed) assertCapacityLeaseBound(state);
 			return { before, contents: JSON.stringify(state, null, 2), result, changed };
 		});
-		if (!prepared.changed) {
-			// A sibling may have renamed this state and still be flushing it (#428).
-			await fsyncDirectoryAsync(dirname(capacityStatePath()));
-			return prepared.result;
-		}
+		if (!prepared.changed) return prepared.result;
 		try {
 			await safeResourceWriteAsync(capacityStatePath(), prepared.contents, {
+				durable: false,
 				withRename: (commit) =>
 					withStateFileLockSection(capacityStateLockPath(), () => {
 						if (JSON.stringify(readCapacityStateUnsafe()) !== prepared.before) throw conflict;

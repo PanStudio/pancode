@@ -32,6 +32,8 @@ interface SafeResourceWriteRenameContext {
 
 interface SafeResourceWriteOptions {
 	backup?: boolean | SafeResourceBackupOptions;
+	/** Flush the temp file and parent directory before returning. Default true; set false for process-lifetime state, leases, holds and caches. */
+	durable?: boolean;
 	encoding?: BufferEncoding;
 	mode?: number;
 	beforeRename?: (context: SafeResourceWriteRenameContext) => void;
@@ -121,6 +123,7 @@ export function safeResourceWrite(
 	options: SafeResourceWriteOptions = {},
 ): SafeResourceWriteResult {
 	const dir = path.dirname(targetPath);
+	const durable = options.durable ?? true;
 	makeDirectorySync(dir);
 	const tempPath = tempPathFor(targetPath);
 	const buffer = bufferFrom(contents, options.encoding);
@@ -132,7 +135,7 @@ export function safeResourceWrite(
 		tempExists = true;
 		try {
 			writeAll(fd, buffer);
-			fsyncSync(fd);
+			if (durable) fsyncSync(fd);
 		} finally {
 			closeSync(fd);
 		}
@@ -145,8 +148,10 @@ export function safeResourceWrite(
 			// A backup of a file being tightened must not keep the old, wider
 			// mode: the settings.yaml backups carry the same auth headers.
 			if (options.mode !== undefined) chmodSync(backupPath, statSync(targetPath).mode & 0o777 & options.mode);
-			fsyncFile(backupPath);
-			fsyncDirectory(path.dirname(backupPath));
+			if (durable) {
+				fsyncFile(backupPath);
+				fsyncDirectory(path.dirname(backupPath));
+			}
 		}
 
 		options.beforeRename?.({
@@ -157,7 +162,7 @@ export function safeResourceWrite(
 		});
 		renameSync(tempPath, targetPath);
 		tempExists = false;
-		fsyncDirectory(dir);
+		if (durable) fsyncDirectory(dir);
 		return {
 			path: targetPath,
 			tempPath,
@@ -175,7 +180,7 @@ interface SafeResourceWriteAsyncOptions extends SafeResourceWriteOptions {
 	withRename?: (commit: () => void) => void | Promise<void>;
 }
 
-export async function fsyncDirectoryAsync(dir: string): Promise<void> {
+async function fsyncDirectoryAsync(dir: string): Promise<void> {
 	let fd: Awaited<ReturnType<typeof open>> | undefined;
 	try {
 		fd = await open(dir, "r");
@@ -194,6 +199,7 @@ export async function safeResourceWriteAsync(
 	options: SafeResourceWriteAsyncOptions = {},
 ): Promise<SafeResourceWriteResult> {
 	const dir = path.dirname(targetPath);
+	const durable = options.durable ?? true;
 	const buffer = bufferFrom(contents, options.encoding);
 	await makeDirectory(dir);
 	const tempPath = tempPathFor(targetPath);
@@ -213,7 +219,7 @@ export async function safeResourceWriteAsync(
 		tempExists = true;
 		try {
 			await fd.writeFile(buffer);
-			await fd.sync();
+			if (durable) await fd.sync();
 		} finally {
 			await fd.close();
 		}
@@ -231,13 +237,15 @@ export async function safeResourceWriteAsync(
 			await makeDirectory(path.dirname(backupPath));
 			await copyFile(targetPath, backupPath);
 			if (options.mode !== undefined) await chmod(backupPath, targetStat.mode & 0o777 & options.mode);
-			const backupFd = await open(backupPath, process.platform === "win32" ? "r+" : "r");
-			try {
-				await backupFd.sync();
-			} finally {
-				await backupFd.close();
+			if (durable) {
+				const backupFd = await open(backupPath, process.platform === "win32" ? "r+" : "r");
+				try {
+					await backupFd.sync();
+				} finally {
+					await backupFd.close();
+				}
+				await fsyncDirectoryAsync(path.dirname(backupPath));
 			}
-			await fsyncDirectoryAsync(path.dirname(backupPath));
 		}
 		options.beforeRename?.({ targetPath, tempPath, bytes: buffer.byteLength, ...(backupPath ? { backupPath } : {}) });
 		if (options.withRename) {
@@ -252,7 +260,7 @@ export async function safeResourceWriteAsync(
 			await rename(tempPath, targetPath);
 			tempExists = false;
 		}
-		await fsyncDirectoryAsync(dir);
+		if (durable) await fsyncDirectoryAsync(dir);
 		return { path: targetPath, tempPath, bytes: buffer.byteLength, ...(backupPath ? { backupPath } : {}) };
 	} catch (error) {
 		if (tempExists) await rm(tempPath, { force: true });
