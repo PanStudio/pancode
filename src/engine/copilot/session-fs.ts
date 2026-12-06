@@ -632,6 +632,8 @@ export interface CopilotConversationRecord {
 	contextTier?: "default" | "long_context";
 	accountScope?: string;
 	sdkMetaDigest?: string;
+	/** The Copilot SDK component that wrote the session records; a conversation from another release starts fresh. */
+	sdkVersion?: string;
 	/** Fingerprints of the PanCode messages the conversation already holds, in order. */
 	synced: string[];
 	/** Host policy updates (#423) the conversation was already sent, by id. */
@@ -692,6 +694,7 @@ const RECORD_OPT_STRINGS = [
 	"reasoningEffort",
 	"accountScope",
 	"sdkMetaDigest",
+	"sdkVersion",
 ] as const;
 
 function parseRecord(text: string): CopilotConversationRecord | null {

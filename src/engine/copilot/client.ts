@@ -115,7 +115,7 @@ let holds = 0;
  * The `@microsoft/copilot-sdk` release whose private fields and runtime environment this module reads. A bump of
  * `COPILOT_SDK_VERSION` fails typecheck here until those reads are verified against the new release.
  */
-const VERIFIED_COPILOT_SDK = "2.0.8" satisfies typeof COPILOT_SDK_VERSION;
+export const VERIFIED_COPILOT_SDK = "2.0.8" satisfies typeof COPILOT_SDK_VERSION;
 
 /** The private fields of pinned SDK 2.0.8 this module relies on; nothing public exposes them. */
 interface PinnedClientInternals {

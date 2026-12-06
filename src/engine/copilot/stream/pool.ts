@@ -16,7 +16,7 @@ import {
 	readSessionMeta,
 	sessionCurrentPath,
 } from "../../session.js";
-import { onCopilotRuntimeGone } from "../client.js";
+import { onCopilotRuntimeGone, VERIFIED_COPILOT_SDK } from "../client.js";
 import {
 	type CopilotConversationRecord,
 	copilotConversationResumeAllowed,
@@ -181,6 +181,7 @@ export function persist(conversation: Conversation): boolean {
 			accountScope: conversation.accountScope,
 			...(conversation.systemBlocksHash !== undefined ? { systemBlocksHash: conversation.systemBlocksHash } : {}),
 			...(conversation.sdkMetaDigest !== undefined ? { sdkMetaDigest: conversation.sdkMetaDigest } : {}),
+			sdkVersion: VERIFIED_COPILOT_SDK,
 			synced: conversation.synced,
 			policies: [...conversation.policiesSent],
 			updatedAt: Date.now(),
@@ -227,8 +228,8 @@ function removeCopilotSessionRecordsSafely(sessionId: string): void {
 
 /**
  * The conversation an earlier process left for this PanCode session, when the transcript still extends exactly what
- * it holds, under the same system prompt, and only new user messages follow (as for in-process reuse). Model,
- * effort, tier and tools are passed afresh on resume. Anything else is stale: its record and session records go.
+ * it holds, under the same system prompt and Copilot SDK component, and only new user messages follow (as for
+ * in-process reuse). Model, effort, tier and tools are passed afresh on resume. Anything else is stale: its record and session records go.
  * A record naming a session open in this process is left to that conversation.
  */
 export function storedConversation(
@@ -242,6 +243,7 @@ export function storedConversation(
 	if (!record) return null;
 	if (conversations.some((open) => open.session.sessionId === record.sessionId)) return null;
 	const usable =
+		record.sdkVersion === VERIFIED_COPILOT_SDK &&
 		record.systemHash === systemHash &&
 		record.synced.length < prints.length &&
 		record.synced.every((print, index) => prints[index] === print) &&
@@ -492,6 +494,7 @@ export function leafForkSource(input: {
 	const accountScope = nonEmpty(record.accountScope);
 	const sdkMetaDigest = nonEmpty(record.sdkMetaDigest);
 	if (openOrClosing(record.sessionId) || !accountScope || !sdkMetaDigest) return fallback();
+	if (record.sdkVersion !== VERIFIED_COPILOT_SDK) return fallback();
 	if (record.systemBlocksHash !== systemBlocksHash || record.policies.length !== 0) return fallback();
 	if (record.systemHash !== systemHash || record.toolsHash !== toolsHash || record.model !== model.id) return fallback();
 	if (record.provider !== model.provider || record.baseUrlHash !== hash(model.baseUrl ?? "")) return fallback();
