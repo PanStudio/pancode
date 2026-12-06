@@ -215,6 +215,10 @@ external SIGTERM still seals "canceled" with exit 143. A timeout during boot,
 before the turn starts, exits 124 with no run recorded. With --agent, expiry
 aborts the dispatched worker, which is recorded as "canceled".
 
+For the main agent, a provider error exits 1, a missing configured route exits 2,
+--on-permission fail exits 3 when a tool needs approval, and Ctrl-C (SIGINT)
+exits 130. JSON output carries the cause separately from the stderr diagnostic.
+
 With --agent the exit code is the dispatched run's: 0 on success, 2 for a
 usage or admission error, 3 when the worker stopped on a refused permission
 (outcome "failed" with permission_required detail), 4 when the session cost ceiling ended the

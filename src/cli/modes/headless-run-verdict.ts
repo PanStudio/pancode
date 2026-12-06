@@ -191,11 +191,12 @@ export function prefixHeadlessFailure(
 	if (notFromRoute || message.startsWith(`${SESSION_COST_CEILING_REASON}:`) || runCapStopCode(message) !== undefined)
 		return message;
 	const snapshot = chat.lastRunSnapshot?.();
-	if (!snapshot) return message;
-	const route = [snapshot.runtimeId, snapshot.connectionUrl].filter(Boolean).join(" ");
-	return redactUrlCredentials(
-		`connection '${snapshot.connectionId}' (${route}): ${headlessRouteFailureText(message) ?? message}`,
-	);
+	const detail = headlessRouteFailureText(message) ?? message;
+	const prefix = snapshot
+		? `connection '${snapshot.connectionId}' (${[snapshot.runtimeId, snapshot.connectionUrl].filter(Boolean).join(" ")}): `
+		: "";
+	// Only stderr is a single line. The run_end cause retains the provider's structured detail.
+	return redactUrlCredentials(prefix + detail).replace(/[\r\n]+[ \t]*/gu, " ");
 }
 
 /**
@@ -305,7 +306,8 @@ export function resolveHeadlessTerminalVerdict(params: {
 			settlement.live.length > 0
 				? `pancode run: canceling ${settlement.live.length} dispatched run(s) still in flight: ${describeRuns(settlement.live)}`
 				: null;
-		if (options.deadline?.expired() !== true) {
+		// Ctrl-C already has a signal notice from the coordinator; keep its cause in the record, not a second line.
+		if (options.deadline?.expired() !== true && terminal.exitCode !== 130) {
 			stderrMessage = [terminal.failureMessage, stderrMessage].filter(Boolean).join("\n") || null;
 		}
 	} else if (result.abortReason !== null) {
