@@ -144,16 +144,58 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 	ok(fixture);
 	const failed: DispatchBoardRow = { ...fixture, status: "failed", outcomeDetail: "tool error" };
 
+	// Matching assignmentId + higher attempt recovers.
 	const recoveredByRetry = classifySettledFailures(
 		[],
 		[
-			{ ...failed, runId: "f-old", settledAtMs: 1_000 },
-			{ ...fixture, runId: "f-ok", status: "completed", settledAtMs: 2_000 },
+			{ ...failed, runId: "f-old", assignmentId: "asgn-1", attempt: 0, settledAtMs: 1_000 },
+			{ ...fixture, runId: "f-ok", assignmentId: "asgn-1", attempt: 1, status: "completed", settledAtMs: 2_000 },
 		],
 		null,
 	);
 	strictEqual(recoveredByRetry.unresolved.length, 0);
 	strictEqual(recoveredByRetry.recoveredCount, 1);
+
+	// Unrelated later success on the same agentId must NOT clear the failure.
+	const unrelatedSuccess = classifySettledFailures(
+		[],
+		[
+			{
+				...failed,
+				runId: "f-export",
+				agentId: "coder",
+				assignmentId: "asgn-export",
+				attempt: 0,
+				taskSummary: "repair export",
+				settledAtMs: 1_000,
+			},
+			{
+				...fixture,
+				runId: "ok-glossary",
+				agentId: "coder",
+				assignmentId: "asgn-glossary",
+				attempt: 0,
+				taskSummary: "update glossary",
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(unrelatedSuccess.unresolved.length, 1);
+	strictEqual(unrelatedSuccess.recoveredCount, 0);
+
+	// Earlier success on the same task must NOT clear a later failure.
+	const earlierSuccess = classifySettledFailures(
+		[],
+		[
+			{ ...fixture, runId: "ok-early", taskSummary: "repair export", status: "completed", settledAtMs: 1_000 },
+			{ ...failed, runId: "f-late", taskSummary: "repair export", settledAtMs: 2_000 },
+		],
+		null,
+	);
+	strictEqual(earlierSuccess.unresolved.length, 1);
+	strictEqual(earlierSuccess.recoveredCount, 0);
 
 	const recoveredByTurn = classifySettledFailures([], [{ ...failed, runId: "f-turn", settledAtMs: 1_000 }], 2_500);
 	strictEqual(recoveredByTurn.unresolved.length, 0);
