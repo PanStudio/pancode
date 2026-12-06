@@ -24,6 +24,7 @@ import {
 	statedRetryWaitMs,
 } from "../domains/session/retry.js";
 import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../engine/apis/output-budget.js";
+import { isStreamStallMessage } from "../engine/stream-idle.js";
 import { type AgentMessage, type EngineModel, type ImageContent, type Usage, zeroUsage } from "../engine/types.js";
 import type { TerminalAssistantFailure } from "./chat-loop/messages.js";
 import {
@@ -331,6 +332,9 @@ async function compactAndRetry(
 	}
 }
 
+/** At most this many identical retries after consecutive stream-stall aborts before stopping for the operator. */
+const STREAM_STALL_MAX_RETRIES = 1;
+
 export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	const { state, persistence } = deps;
 	let retryCountdown: RetryCountdownHandle | null = null;
@@ -338,6 +342,7 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	const scope: RecoveryScope = {
 		chainAttempt: 0,
 		chainOwnRetries: 0,
+		chainStreamStalls: 0,
 		chainProviderWaits: 0,
 		chainWaitedMs: 0,
 		refreshingAuth: false,
@@ -424,6 +429,7 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 		isRetryableRecoveryFailure(failure) ||
 		waitsOutRateLimit(failure) ||
 		(failure.kind === "terminal-provider" && statedRetryWaitMs(message, failure.message, failure.runtimeId) !== null);
+	const streamStallLimit = (): number => Math.min(deps.retrySettings().maxRetries, STREAM_STALL_MAX_RETRIES);
 	/** Whether the next attempt can happen at all: a stated wait spends the chain's time, anything else its attempts. */
 	const mayAttempt = (
 		attempt: number,
@@ -432,6 +438,9 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 		message?: unknown,
 	): boolean => {
 		if (statedRetryWaitMs(message, errorMessage, runtimeId) !== null) return true;
+		if (isStreamStallMessage(errorMessage)) {
+			return scope.chainStreamStalls < streamStallLimit() && attempt <= deps.retrySettings().maxRetries;
+		}
 		return waitsOutRateLimitMessage(errorMessage, runtimeId)
 			? scope.chainWaitedMs < RATE_LIMIT_WAIT_BUDGET_MS
 			: attempt <= deps.retrySettings().maxRetries;
@@ -445,8 +454,8 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	): boolean =>
 		statedRetryWaitMs(message, errorMessage, runtimeId) !== null || waitsOutRateLimitMessage(errorMessage, runtimeId);
 	/** The chain's retry limit as a status states it: never below what PanCode has spent of its own. */
-	const retryLimit = (attempt: number, waits: number): number =>
-		Math.max(attempt - waits, deps.retrySettings().maxRetries);
+	const retryLimit = (attempt: number, waits: number, errorMessage?: string | null): number =>
+		Math.max(attempt - waits, isStreamStallMessage(errorMessage) ? streamStallLimit() : deps.retrySettings().maxRetries);
 	const refreshesAuth = (agentRuntime: AgentRuntime): boolean => {
 		const rejected = agentRuntime.lastAuthResolution;
 		return deps.auth !== undefined && rejected?.source === "stored-oauth" && rejected.apiKey !== undefined;
@@ -485,7 +494,7 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 		const waits = scope.chainProviderWaits + (onWait ? 1 : 0);
 		openForecast = {
 			attempt: scope.chainAttempt + 1,
-			maxAttempts: retryLimit(scope.chainAttempt + 1, waits),
+			maxAttempts: retryLimit(scope.chainAttempt + 1, waits, failure.errorMessage),
 			...waitFacts(waits, onWait),
 		};
 		return openForecast;
@@ -513,6 +522,7 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 		} finally {
 			scope.chainAttempt = 0;
 			scope.chainOwnRetries = 0;
+			scope.chainStreamStalls = 0;
 			scope.chainProviderWaits = 0;
 			scope.chainWaitedMs = 0;
 			scope.refreshingAuth = false;

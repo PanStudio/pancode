@@ -29,6 +29,7 @@ import {
 	reportedModelFromMessage,
 } from "../../domains/telemetry/call-facts.js";
 import type { TelemetrySessionLease } from "../../domains/telemetry/session-journals.js";
+import { isStreamStallMessage } from "../../engine/stream-idle.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { type AttemptReceipt, carriedCheckpoints } from "../attempt-receipt.js";
 import { extractText, type TerminalAssistantFailure } from "../chat-loop/messages.js";
@@ -375,6 +376,14 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 					? (scope.guardStopCause ?? undefined)
 					: undefined;
 		scope.guardStopCause = null;
+		const streamStallAbortReason =
+			state.streamStallStage === null &&
+			state.activeInterruptReason === null &&
+			isStreamStallMessage(state.streamStallReason)
+				? scope.apiCallFirstDeltaAt === null
+					? "stream_stall_first_token"
+					: "stream_stall"
+				: null;
 		Object.assign(message, {
 			failure:
 				!failure.invoked && scope.preInvocationStage === "budget admission"
@@ -383,6 +392,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 						? { ...failure, stage: "harness", errorClass: harnessCause }
 						: failure,
 			callInvoked: failure.invoked,
+			...(streamStallAbortReason !== null ? { pancodeAbortReason: streamStallAbortReason } : {}),
 		});
 		// The harness, not the route, stopped this reply: it carries the harness's reason and names no route.
 		// A shutdown (a `run --timeout` deadline, a signal, quitting) aborts the stream through dispose.

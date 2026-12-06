@@ -315,6 +315,12 @@ async function runStep(
 	stream: AssistantMessageEventStream,
 ): Promise<void> {
 	const step = new Step(stream, model);
+	const onProviderStreamEvent = options?.onProviderStreamEvent;
+	if (onProviderStreamEvent !== undefined) {
+		step.onProgress = (event) => {
+			void Promise.resolve(onProviderStreamEvent(event, model)).catch(() => {});
+		};
+	}
 	// options.maxTokens has no per-send counterpart in the SDK (only a BYOK provider config takes maxOutputTokens), so a
 	// caller's output cap is advisory here; a compaction summary is stopped only by its stream bound of twice the cap.
 	const signal = options?.signal;

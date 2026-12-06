@@ -37,7 +37,8 @@ export function budgetCrossingContinues(input: {
 	continuations: number;
 }): boolean {
 	const failure = input.failure;
-	if (!input.yolo || input.machineTurn || failure?.cause === "wait_past_budget") return false;
+	if (!input.yolo || input.machineTurn || failure?.cause === "wait_past_budget" || failure?.cause === "stream_stall")
+		return false;
 	const cause = failure !== null ? failure.cause : input.locked ? "loop_guard" : "tool_budget";
 	return !(continuationCountsAgainstCap(cause) && input.continuations >= TURN_CONTINUATION_CAP);
 }

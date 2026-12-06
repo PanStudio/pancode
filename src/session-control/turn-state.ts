@@ -102,6 +102,11 @@ export type TurnStop =
 			cause: "wait_past_budget";
 			reason: string;
 			retryAfterMs: number;
+	  }
+	| {
+			/** Consecutive stream-stall timeouts hit the identical-retry cap; stop and let the operator steer. */
+			cause: "stream_stall";
+			reason: string;
 	  };
 
 /**

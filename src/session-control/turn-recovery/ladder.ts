@@ -15,6 +15,7 @@ import {
 	retryWaitCause,
 	statedRetryWaitMs,
 } from "../../domains/session/retry.js";
+import { isStreamStallMessage } from "../../engine/stream-idle.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { zeroUsage } from "../../engine/types.js";
 import { continueFailedRound } from "../../engine/unrecorded-tool-call.js";
@@ -34,12 +35,16 @@ export interface RecoveryScope {
 	chainAttempt: number;
 	/** Those PanCode chose to send on its own backoff, which `maxRetries` limits. A wait the provider stated spends none. */
 	chainOwnRetries: number;
+	/** Consecutive stream-stall retries sent unchanged on this chain, bounded separately from `maxRetries`. */
+	chainStreamStalls: number;
 	/** Those the provider's rate limit made PanCode sit out. No limit counts them, so nothing may show them against one. */
 	chainProviderWaits: number;
 	chainWaitedMs: number;
 	refreshingAuth: boolean;
 	inLadderWait: boolean;
 }
+
+const STREAM_STALL_STOP_NOTICE_KEY = "retry.stream_stall_stop";
 
 /** The recovery's own steps the ladder calls. */
 interface LadderSteps {
@@ -56,7 +61,7 @@ interface LadderSteps {
 	) => boolean;
 	pastWaitBudget: (statedMs: number) => boolean;
 	isProviderWait: (message: unknown, errorMessage: string | null | undefined, runtimeId: string | undefined) => boolean;
-	retryLimit: (attempt: number, waits: number) => number;
+	retryLimit: (attempt: number, waits: number, errorMessage?: string | null) => number;
 	runCompactAndRetry: (
 		agentRuntime: AgentRuntime,
 		text: string,
@@ -194,6 +199,21 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 		if (!moving() && classified.kind === "auth") return retryAuth(initialFailure);
 		const retryable = retryableFailure;
 		const recordRetriesExhausted = (errorMessage: string | null | undefined, message?: unknown): void => {
+			if (isStreamStallMessage(errorMessage)) {
+				const attempts = scope.chainStreamStalls + 1;
+				const thinking = agentRuntime.agent.state.thinkingLevel;
+				const thinkingLabel = thinking && thinking !== "off" ? ` (thinking: ${thinking})` : "";
+				state.continuation.recordStop({
+					cause: "stream_stall",
+					reason: errorMessage ?? "stream stalled repeatedly",
+				});
+				deps.emitNotice(
+					`[PanCode] Stopped after ${attempts} consecutive stream-stall ${attempts === 1 ? "timeout" : "timeouts"} on ${agentRuntime.connectionId}/${agentRuntime.wireModelId}${thinkingLabel} (${errorMessage}). Switch models (/model) or lower thinking (/thinking) before retrying.`,
+					"info",
+					STREAM_STALL_STOP_NOTICE_KEY,
+				);
+				return;
+			}
 			const retryAfterMs = failureRetryAfterMs(message, errorMessage);
 			state.continuation.recordStop({
 				cause: "retries_exhausted",
@@ -210,13 +230,19 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 		const noOwnRetries =
 			settings.maxRetries <= 0 &&
 			statedRetryWaitMs(initialFailure.message, initialFailure.errorMessage, agentRuntime.runtimeId) === null;
-		if (!moving() && (!settings.enabled || noOwnRetries)) return false;
+		if (!moving() && (!settings.enabled || noOwnRetries)) {
+			if (isStreamStallMessage(initialFailure.errorMessage)) {
+				recordRetriesExhausted(initialFailure.errorMessage, initialFailure.message);
+			}
+			return false;
+		}
 		if (!moving() && !retryable(classified, initialFailure.message)) return false;
 
 		let failure = initialFailure;
 		scope.chainWaitedMs = 0;
 		scope.chainAttempt = 0;
 		scope.chainOwnRetries = 0;
+		scope.chainStreamStalls = 0;
 		scope.chainProviderWaits = 0;
 		while (
 			moving() ||
@@ -237,7 +263,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 					recordRetryStatus({
 						phase: "exhausted",
 						attempt: scope.chainAttempt,
-						maxAttempts: retryLimit(scope.chainAttempt, scope.chainProviderWaits),
+						maxAttempts: retryLimit(scope.chainAttempt, scope.chainProviderWaits, failure.errorMessage),
 						...waitFacts(scope.chainProviderWaits, false),
 						errorMessage: failure.errorMessage,
 						retryAfterMs: statedMs,
@@ -259,6 +285,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				const backoffMs = recoveryRetryDelayMs(scope.chainAttempt, settings, classified);
 				// Going back when told to is not the retry a count limits.
 				if (statedMs === null) scope.chainOwnRetries += 1;
+				scope.chainStreamStalls = isStreamStallMessage(failure.errorMessage) ? scope.chainStreamStalls + 1 : 0;
 				onWait = isProviderWait(failure.message, failure.errorMessage, agentRuntime.runtimeId);
 				if (onWait) scope.chainProviderWaits += 1;
 				const retryAfterMs = failureRetryAfterMs(failure.message, failure.errorMessage);
@@ -270,7 +297,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 							? Math.min(backoffMs, RATE_LIMIT_WAIT_BUDGET_MS - scope.chainWaitedMs)
 							: backoffMs;
 				scope.chainWaitedMs += delayMs;
-				maxAttempts = retryLimit(attempt, scope.chainProviderWaits);
+				maxAttempts = retryLimit(attempt, scope.chainProviderWaits, failure.errorMessage);
 				cause = retryWaitCause(classified);
 				const scheduled: RetryStatusPayload = {
 					phase: "scheduled",
@@ -308,6 +335,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				// What the old route said about waiting, and what it used of the retries, is not the new route's to inherit.
 				scope.chainAttempt = 0;
 				scope.chainOwnRetries = 0;
+				scope.chainStreamStalls = 0;
 				scope.chainProviderWaits = 0;
 				scope.chainWaitedMs = 0;
 				attempt = 1;
@@ -360,6 +388,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 						maxAttempts = 0;
 						scope.chainAttempt = 0;
 						scope.chainOwnRetries = 0;
+						scope.chainStreamStalls = 0;
 						scope.chainProviderWaits = 0;
 						scope.chainWaitedMs = 0;
 					});
@@ -465,7 +494,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 		recordRetryStatus({
 			phase: "exhausted",
 			attempt: scope.chainAttempt,
-			maxAttempts: retryLimit(scope.chainAttempt, scope.chainProviderWaits),
+			maxAttempts: retryLimit(scope.chainAttempt, scope.chainProviderWaits, failure.errorMessage),
 			...waitFacts(scope.chainProviderWaits, false),
 			errorMessage: failure.errorMessage,
 		});
