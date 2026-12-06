@@ -143,6 +143,8 @@ export interface WireAskUserOverlayContext {
 	registerAskUserHandler?: InteractiveDeps["registerAskUserHandler"];
 	lastOperatorInputAt?: () => number;
 	onOperatorParked?: () => void;
+	onAskUserRoundOpened?: OverlayAskUserLifecycleDeps["onRoundOpened"];
+	onAskUserRoundClosed?: OverlayAskUserLifecycleDeps["onRoundClosed"];
 	openAskUserOverlay?: OverlayAskUserLifecycleDeps["openAskUserOverlay"];
 }
 
@@ -175,6 +177,8 @@ export function wireAskUserOverlay(ctx: WireAskUserOverlayContext): OverlayAskUs
 		...(ctx.registerAskUserHandler ? { registerHandler: ctx.registerAskUserHandler } : {}),
 		...(ctx.openAskUserOverlay ? { openAskUserOverlay: ctx.openAskUserOverlay } : {}),
 		...(ctx.onOperatorParked ? { onOperatorParked: ctx.onOperatorParked } : {}),
+		...(ctx.onAskUserRoundOpened ? { onRoundOpened: ctx.onAskUserRoundOpened } : {}),
+		...(ctx.onAskUserRoundClosed ? { onRoundClosed: ctx.onAskUserRoundClosed } : {}),
 		getUnattendedWindowMs: (questions) => {
 			const safety = ctx.getSettings?.().safety;
 			const lastInput = ctx.lastOperatorInputAt?.();

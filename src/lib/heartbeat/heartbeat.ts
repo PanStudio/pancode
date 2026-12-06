@@ -29,6 +29,47 @@ export const HEARTBEAT_SKEW_MS = 5_000;
 
 type SessionSurface = "tui" | "run" | "acp";
 
+/** Where a live session's lane stands: between turns, in a turn, or parked on the operator. */
+export type LiveSessionLaneState = "idle" | "working" | "awaiting-approval" | "awaiting-answer";
+
+/** How the last finished turn ended. */
+export interface LiveSessionLastTurn {
+	endedAt: string;
+	stopReason: string | null;
+	toolCalls: number;
+	failedToolCalls: number;
+}
+
+/**
+ * Sanitized, bounded description of a pending approval or ask_user card waiting
+ * on the operator. Shared between `--session-file` and `stateDir/live/<id>.json`,
+ * so external readers see pending cards without scraping pane text or reading raw args.
+ */
+export interface LiveWaitingOn {
+	tool: string;
+	text: string;
+	kind?: "approval" | "ask_user";
+	requestId?: string;
+	actionClass?: string;
+	origin?: string;
+	agentId?: string;
+	requestedBy?: string;
+	reason?: string;
+	target?: string;
+	options?: ReadonlyArray<string>;
+}
+
+/** What an open session is currently doing, updated at every turn, wait, and queue transition. */
+export interface LiveSessionActivity {
+	state: LiveSessionLaneState;
+	/** ISO time of the last activity state transition. */
+	since: string;
+	turns: number;
+	lastTurn: LiveSessionLastTurn | null;
+	waitingOn?: LiveWaitingOn;
+	pendingInput: { queued: number; queuedTurns: number };
+}
+
 export interface LiveSessionRecord {
 	schema: 1;
 	id: string;
@@ -42,8 +83,10 @@ export interface LiveSessionRecord {
 	surface: SessionSurface;
 	version: string;
 	user: string;
+	name?: string;
 	model?: string;
 	connection?: string;
+	activity?: LiveSessionActivity;
 }
 
 export interface SessionRequester {
@@ -69,15 +112,34 @@ export interface ReleasedFence {
 
 let surface: SessionSurface = "tui";
 let terminate: ((notice: string) => void) | null = null;
+interface HeldSessionHeartbeat {
+	id: string;
+	updateActivity: (activity: LiveSessionActivity, name?: string | null) => void;
+}
+
 /** Sessions this process holds, so a SIGTERM can name the terminate request that came with it. */
-const heldSessions = new Map<PancodeSessionWriter, string>();
+const heldSessions = new Map<PancodeSessionWriter, HeldSessionHeartbeat>();
 
 /** A process can host several bundles. A parked writer cannot release another writer's claim. */
 export function localSessionWriter(id: string, except?: PancodeSessionWriter): PancodeSessionWriter | undefined {
 	for (const [writer, held] of heldSessions) {
-		if (held === id && writer !== except && (writer.publishingClose || !writer.fenced)) return writer;
+		if (held.id === id && writer !== except && (writer.publishingClose || !writer.fenced)) return writer;
 	}
 	return undefined;
+}
+
+/**
+ * Push the current activity and pending-card state into an open session's live
+ * record (`live/<id>.json`) right away and keep it on subsequent heartbeat ticks.
+ */
+export function updateSessionLiveActivity(id: string, activity: LiveSessionActivity, name?: string | null): boolean {
+	for (const [writer, held] of heldSessions) {
+		if (held.id === id && !writer.fenced) {
+			held.updateActivity(activity, name);
+			return true;
+		}
+	}
+	return false;
 }
 
 /**
@@ -97,8 +159,8 @@ export function configureSessionHeartbeat(input: {
 	surface = input.surface;
 	terminate = input.terminate;
 	input.signalNotice(() => {
-		for (const id of heldSessions.values()) {
-			const notice = terminateNotice(id);
+		for (const held of heldSessions.values()) {
+			const notice = terminateNotice(held.id);
 			if (notice !== null) return notice;
 		}
 		return null;
@@ -133,6 +195,66 @@ function currentUser(): string {
 	}
 }
 
+function isOptionalString(value: unknown): boolean {
+	return value === undefined || typeof value === "string";
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+	return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+function isLiveWaitingOn(value: unknown): value is LiveWaitingOn {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+	const waiting = value as Partial<LiveWaitingOn>;
+	return (
+		typeof waiting.tool === "string" &&
+		typeof waiting.text === "string" &&
+		(waiting.kind === undefined || waiting.kind === "approval" || waiting.kind === "ask_user") &&
+		isOptionalString(waiting.requestId) &&
+		isOptionalString(waiting.actionClass) &&
+		isOptionalString(waiting.origin) &&
+		isOptionalString(waiting.agentId) &&
+		isOptionalString(waiting.requestedBy) &&
+		isOptionalString(waiting.reason) &&
+		isOptionalString(waiting.target) &&
+		(waiting.options === undefined ||
+			(Array.isArray(waiting.options) && waiting.options.every((entry) => typeof entry === "string")))
+	);
+}
+
+function isLiveLastTurn(value: unknown): value is LiveSessionLastTurn | null {
+	if (value === null) return true;
+	if (typeof value !== "object" || Array.isArray(value)) return false;
+	const turn = value as Partial<LiveSessionLastTurn>;
+	return (
+		typeof turn.endedAt === "string" &&
+		(turn.stopReason === null || typeof turn.stopReason === "string") &&
+		isNonNegativeInt(turn.toolCalls) &&
+		isNonNegativeInt(turn.failedToolCalls)
+	);
+}
+
+function isLiveActivity(value: unknown): value is LiveSessionActivity {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+	const activity = value as Partial<LiveSessionActivity>;
+	const pending = activity.pendingInput as Partial<LiveSessionActivity["pendingInput"]> | undefined;
+	return (
+		(activity.state === "idle" ||
+			activity.state === "working" ||
+			activity.state === "awaiting-approval" ||
+			activity.state === "awaiting-answer") &&
+		typeof activity.since === "string" &&
+		isNonNegativeInt(activity.turns) &&
+		isLiveLastTurn(activity.lastTurn) &&
+		(activity.waitingOn === undefined || isLiveWaitingOn(activity.waitingOn)) &&
+		pending !== null &&
+		pending !== undefined &&
+		typeof pending === "object" &&
+		isNonNegativeInt(pending.queued) &&
+		isNonNegativeInt(pending.queuedTurns)
+	);
+}
+
 /**
  * Records come from other hosts and other versions, so every field a reader
  * prints or compares is checked; a file that fails reads as absent rather than
@@ -155,8 +277,10 @@ function isLiveRecord(value: unknown): value is LiveSessionRecord {
 		(record.surface === "tui" || record.surface === "run" || record.surface === "acp") &&
 		typeof record.version === "string" &&
 		typeof record.user === "string" &&
+		(record.name === undefined || typeof record.name === "string") &&
 		(record.model === undefined || typeof record.model === "string") &&
-		(record.connection === undefined || typeof record.connection === "string")
+		(record.connection === undefined || typeof record.connection === "string") &&
+		(record.activity === undefined || isLiveActivity(record.activity))
 	);
 }
 
@@ -368,7 +492,10 @@ function removeQuietly(path: string): void {
  * forced release, and ends the process through the one shutdown path when
  * either is present.
  */
-export function startSessionHeartbeat(input: { meta: PancodeSessionMeta; writer: PancodeSessionWriter }): () => void {
+export function startSessionHeartbeat(input: {
+	meta: PancodeSessionMeta & { name?: string };
+	writer: PancodeSessionWriter;
+}): () => void {
 	const { meta, writer } = input;
 	const owner: PancodeSessionOwner = meta.owner ?? { pid: process.pid, host: hostname(), birth: processBirthToken() };
 	const startedAt = new Date().toISOString();
@@ -387,14 +514,19 @@ export function startSessionHeartbeat(input: { meta: PancodeSessionMeta; writer:
 	};
 	let stopped = false;
 	let ending = false;
+	let activity: LiveSessionActivity | undefined;
+	let liveName: string | undefined;
 
 	const publish = (): void => {
-		if (stateRootRemoved()) return;
+		if (stopped || ending || writer.fenced || stateRootRemoved()) return;
+		const effectiveName = liveName ?? meta.name;
 		const record: LiveSessionRecord = {
 			...base,
 			at: new Date().toISOString(),
+			...(effectiveName ? { name: effectiveName } : {}),
 			...(meta.model ? { model: meta.model } : {}),
 			...(meta.connection ? { connection: meta.connection } : {}),
+			...(activity !== undefined ? { activity } : {}),
 		};
 		try {
 			safeResourceWrite(liveRecordPath(meta.id), `${JSON.stringify(record)}\n`);
@@ -453,8 +585,17 @@ export function startSessionHeartbeat(input: { meta: PancodeSessionMeta; writer:
 		const current = readLiveRecord(meta.id);
 		return current !== null && !sameOwner(current, owner);
 	});
+	const updateActivity = (next: LiveSessionActivity, name?: string | null): void => {
+		activity = next;
+		if (name !== undefined) liveName = name ?? undefined;
+		if (stopped || ending || writer.fenced || stateRootRemoved()) return;
+		if (existsSync(fencePath)) return;
+		const current = readLiveRecord(meta.id);
+		if (current !== null && !sameOwner(current, owner)) return;
+		publish();
+	};
 	publish();
-	heldSessions.set(writer, meta.id);
+	heldSessions.set(writer, { id: meta.id, updateActivity });
 	const timer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
 	timer.unref();
 

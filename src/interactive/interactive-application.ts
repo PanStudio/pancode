@@ -4,6 +4,7 @@ import { installDiagnosticSink } from "../core/diagnostics.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { updateSessionLiveActivity } from "../lib/heartbeat/heartbeat.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../session-control/worker-run-results.js";
 import { createAppEditor } from "./application/editor.js";
@@ -142,16 +143,22 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				: null;
 		},
 	});
-	const sessionFile = deps.sessionFile
-		? createSessionFileRecorder({ path: deps.sessionFile, snapshot: () => exitSummary.snapshot(), cwd: process.cwd() })
-		: null;
-	const sessionFileCleanups: Array<() => void> = [];
-	if (sessionFile) {
-		// The live record follows the permission card the operator sees; chat events reach it through the ingress below.
-		sessionFileCleanups.push(
-			deps.bus.subscribe("approval.requested", (payload) => sessionFile.observeApprovalRequested(payload)),
-			deps.bus.subscribe("approval.resolved", () => sessionFile.observeApprovalResolved()),
-		);
+	const sessionFile = createSessionFileRecorder({
+		...(deps.sessionFile ? { path: deps.sessionFile } : {}),
+		snapshot: () => exitSummary.snapshot(),
+		cwd: process.cwd(),
+		onLiveChange: (sessionId, activity, sessionName) => {
+			if (sessionId !== null) updateSessionLiveActivity(sessionId, activity, sessionName);
+		},
+	});
+	// The live record follows the permission card and session switches for every live interactive session,
+	// writing `--session-file` when configured and updating `stateDir/live/<id>.json` for all open sessions.
+	const sessionFileCleanups: Array<() => void> = [
+		deps.bus.subscribe("approval.requested", (payload) => sessionFile.observeApprovalRequested(payload)),
+		deps.bus.subscribe("approval.resolved", (payload) => sessionFile.observeApprovalResolved(payload)),
+		deps.bus.subscribe("session.reattached", () => sessionFile.observeSessionChanged()),
+	];
+	if (deps.sessionFile) {
 		// A clean exit records first with what ended it; a signal records in the drain while the session is still
 		// readable; anything else that ends the process records at exit. /restart hands the record to its child.
 		const recordAt = (code: number): void => {
@@ -307,6 +314,10 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const { editorSubmit } = appEditor;
 	const appOverlays = createAppOverlays(scope);
 	const { startNewSession } = appOverlays;
+	sessionFileCleanups.push(
+		scope.overlayLifecycle.permissionCards().onCardShown((view) => sessionFile.observeApprovalCardShown(view)),
+	);
+	sessionFile.publishLive();
 	const appPanes = createAppPanes(scope);
 	const { showMachineTurn, detachedBatchWake, watchPane, interactiveSubscriptions } = appPanes;
 	const appInput = createAppInput(scope);

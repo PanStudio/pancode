@@ -71,6 +71,10 @@ export interface OverlayAskUserLifecycleDeps {
 		result: AskUserResult,
 		exposure: "local" | "outward",
 	): void;
+	/** An ask_user round (model or harness) became active on screen. */
+	onRoundOpened?(roundId: number, questions: ReadonlyArray<AskUserQuestion>, origin: "main" | "harness"): void;
+	/** The active ask_user round with `roundId` finished or closed. */
+	onRoundClosed?(roundId: number): void;
 }
 
 export interface OverlayAskUserLifecycle {
@@ -108,6 +112,8 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 	let closeRequested = false;
 	/** The card the operator was last told is waiting behind another overlay, so a retry loop notices once. */
 	let noticedFor: HarnessHold | object | null = null;
+	let nextRoundId = 0;
+	let activeModelRoundId: number | null = null;
 	const openSession = deps.openAskUserOverlay ?? openAskUserOverlay;
 
 	const refresh = (): void => {
@@ -275,12 +281,16 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		// and the card's owner releases the screen.
 		const onAbort = (): void => activeSession.cancel();
 		signal?.addEventListener("abort", onAbort, { once: true });
+		nextRoundId += 1;
+		const roundId = nextRoundId;
+		deps.onRoundOpened?.(roundId, questions, "harness");
 		try {
 			return await activeSession.ask(questions, invokeOptions?.decisionPresentation, {
 				inputGuardMs: HARNESS_INPUT_GUARD_MS,
 				...(invokeOptions?.harnessInterview === undefined ? {} : { harnessInterview: invokeOptions.harnessInterview }),
 			});
 		} finally {
+			deps.onRoundClosed?.(roundId);
 			signal?.removeEventListener("abort", onAbort);
 			if (hold === undefined) endHarness();
 		}
@@ -317,11 +327,26 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 			...(confirmation ? { confirmation } : {}),
 		};
 		clearDismissTimer();
-		const result = await activeSession.ask(
-			questions,
-			invokeOptions?.decisionPresentation,
-			Object.keys(round).length > 0 ? round : undefined,
-		);
+		let roundId: number | null = null;
+		if (activeModelRoundId === null) {
+			nextRoundId += 1;
+			roundId = nextRoundId;
+			activeModelRoundId = roundId;
+			deps.onRoundOpened?.(roundId, questions, "main");
+		}
+		let result: AskUserResult;
+		try {
+			result = await activeSession.ask(
+				questions,
+				invokeOptions?.decisionPresentation,
+				Object.keys(round).length > 0 ? round : undefined,
+			);
+		} finally {
+			if (roundId !== null) {
+				if (activeModelRoundId === roundId) activeModelRoundId = null;
+				deps.onRoundClosed?.(roundId);
+			}
+		}
 		if (result.timedOut !== undefined) {
 			const exposure = invokeOptions?.decisionPresentation?.tier === "outward" ? "outward" : "local";
 			deps.onRoundTimedOut?.(questions, result, exposure);

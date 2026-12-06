@@ -129,6 +129,9 @@ export function createAppOverlays(scope: ApplicationScope) {
 		},
 		suspendTerminalAsync,
 		onOperatorParked: () => desktopNotifications.approvalParked(),
+		onAskUserRoundOpened: (roundId, questions, origin) =>
+			scope.sessionFile.observeAskUserOpened(roundId, questions, origin),
+		onAskUserRoundClosed: (roundId) => scope.sessionFile.observeAskUserClosed(roundId),
 	});
 	const { closeOverlay, openResumeOverlayState, toggleDispatchBoardOverlay } = scope.overlayLifecycle;
 
@@ -175,6 +178,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 			const resetSessionUi = (): void => {
 				presentation.resetForNewSession();
 				exitSummary.sessionChanged();
+				scope.sessionFile.observeSessionChanged();
 				resetTranscript();
 				deps.chat.resetForSession(null);
 			};
