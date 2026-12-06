@@ -167,7 +167,7 @@ export interface ContextLedgerGroup {
 	category: ContextLedgerCategory;
 	label: string;
 	tokens: number;
-	/** Share of the context window (0..100); null when the window is unknown. */
+	/** Share of the context window as a percentage; may exceed 100 on overflow, null when the window is unknown. */
 	percent: number | null;
 }
 
@@ -306,7 +306,7 @@ function finiteNonNegative(value: number | null | undefined): number {
 
 function percentOf(tokens: number, window: number): number | null {
 	if (window <= 0) return null;
-	return Math.min(100, (tokens / window) * 100);
+	return (tokens / window) * 100;
 }
 
 /**

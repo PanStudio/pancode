@@ -170,10 +170,7 @@ export function renderContextMeterBar(
 	const reserveCells = reservePct > 0 ? Math.min(width, Math.max(0, Math.round((reservePct / 100) * width))) : 0;
 	const contentRoom = Math.max(0, width - reserveCells);
 	const weights = contentGroups.map((group) => Math.max(0, group.percent ?? 0));
-	const contentPct = Math.min(
-		100,
-		weights.reduce((sum, value) => sum + value, 0),
-	);
+	const contentPct = weights.reduce((sum, value) => sum + value, 0);
 	const totalEighths =
 		contentPct > 0 && contentRoom > 0
 			? Math.min(contentRoom * 8, Math.max(1, Math.round((contentPct / 100) * width * 8)))

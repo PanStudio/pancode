@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "225fd1b35eff8bbf0131b240d2b5c7c7197332b6581101ca190c1daed0980896",
+		"sha256": "8e6768809c1461ad0155e57ffc3e85ef148e1f4e44e4d7842652ac60a66d77d1",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -10,7 +10,7 @@
 			"kind": "extension",
 			"name": "arena",
 			"publisher": "pancode",
-			"version": "0.1.2",
+			"version": "0.1.3",
 			"description": "Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings.",
 			"category": null,
 			"tier": "core",
@@ -18,14 +18,14 @@
 			"source": {
 				"path": "hub/packs/extensions/arena"
 			},
-			"sha256": "d4c84d9fa06622d7ab25f61fc3ba1e23907404405808b6c4ba663ae09c4007db",
+			"sha256": "a8bcff5a6824ec3e0776cee50f27f50495abaa4846ccfed311060ce356fe68cd",
 			"install": "pancode hub install extension:arena"
 		},
 		{
 			"kind": "extension",
 			"name": "campaign",
 			"publisher": "pancode",
-			"version": "0.1.7",
+			"version": "0.1.8",
 			"description": "Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens.",
 			"category": null,
 			"tier": "core",
@@ -33,7 +33,7 @@
 			"source": {
 				"path": "hub/packs/extensions/campaign"
 			},
-			"sha256": "de8877efe9c31047a25a91cc858ff30449f210a254b09a5bb568b52aacbb3daf",
+			"sha256": "764b47ee7f641bdf1d6cfa1ceac7a51e656e79c92e11a3fed6023839c114a36f",
 			"install": "pancode hub install extension:campaign"
 		},
 		{
@@ -87,7 +87,7 @@
 			"kind": "extension",
 			"name": "research",
 			"publisher": "pancode",
-			"version": "0.1.9",
+			"version": "0.1.10",
 			"description": "Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement.",
 			"category": null,
 			"tier": "core",
@@ -95,7 +95,7 @@
 			"source": {
 				"path": "hub/packs/extensions/research"
 			},
-			"sha256": "97dc5e7c2c3d74e2abe7ba3d88b5eb4a526a59aa456430f99c66e56e629aa5bf",
+			"sha256": "171642ba86792ef64152d93eec32385af26180dd279cd2032a5e9a4b79f41595",
 			"install": "pancode hub install extension:research"
 		},
 		{
@@ -134,7 +134,7 @@
 			"kind": "plugin",
 			"name": "hpc",
 			"publisher": "pancode",
-			"version": "0.5.1",
+			"version": "0.5.2",
 			"description": "HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (node, module, Spack and Darshan tools), with the cluster's own tools as the fallback.",
 			"category": null,
 			"tier": "core",
@@ -142,7 +142,7 @@
 			"source": {
 				"path": "hub/packs/plugins/hpc"
 			},
-			"sha256": "6e9d328178c5b1d198e7e21ab034b0138006adc636cf0059cf21050930bfbe1f",
+			"sha256": "00b2c1f6b5ac1b56fb44cd20b4136dc9489880bd815100af374259619d9d9805",
 			"install": "pancode hub install plugin:hpc"
 		},
 		{
@@ -233,7 +233,7 @@
 			"kind": "plugin",
 			"name": "science-data",
 			"publisher": "pancode",
-			"version": "0.5.1",
+			"version": "0.5.2",
 			"description": "Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability first, and writes a read-only Python script through run_script only for analysis beyond it.",
 			"category": null,
 			"tier": "core",
@@ -241,7 +241,7 @@
 			"source": {
 				"path": "hub/packs/plugins/science-data"
 			},
-			"sha256": "e5f2edeb9921f1f77bc7d2744bf28a97b3bada4575b399b366a99e3b5350bfeb",
+			"sha256": "b69adb96e88a1c6e66ee1ea9bef59a4f63d395263225ffe5db530628109cb1cf",
 			"install": "pancode hub install plugin:science-data"
 		},
 		{
@@ -535,7 +535,7 @@
 			"kind": "skill",
 			"name": "pancode-test",
 			"publisher": "pancode",
-			"version": "0.6.1",
+			"version": "0.6.2",
 			"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
 			"category": "meta",
 			"tier": "core",
@@ -543,7 +543,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-test"
 			},
-			"sha256": "8e09c95348155131684a3916fb934cc8b3e755796b453bdbcd8f3ff7812a91cb",
+			"sha256": "b11cfa2590e76b5eff7ad3ea61e27a94301d2041b14c4f831968c8cf806f70f6",
 			"install": "pancode hub install skill:pancode-test"
 		},
 		{
