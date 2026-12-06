@@ -4,6 +4,7 @@
 /** Pure model-argument parsing; every returned DispatchRequest has a concrete agent id. */
 
 import { isSameOrDescendant } from "../core/path-containment.js";
+import { splitThinkingSuffix } from "../core/presets.js";
 import { cloneDispatchBudgetRequest } from "../core/run-budget-envelope.js";
 import { validateTagName } from "../core/store-paths.js";
 import { isRecord } from "../core/type-guards.js";
@@ -268,7 +269,9 @@ function dispatchRequestFromArgs(
 	}
 	const connection = stringArg(args, "connection");
 	if (connection) request.connection = connection;
-	const model = stringArg(args, "model");
+	const rawModel = stringArg(args, "model");
+	const splitModel = rawModel ? splitThinkingSuffix(rawModel) : undefined;
+	const model = splitModel?.base;
 	if (model) request.model = model;
 	const continueRun = stringArg(args, "continue_run");
 	if (continueRun) request.continueRunId = continueRun;
@@ -437,7 +440,15 @@ function dispatchRequestFromArgs(
 		if (!VALID_THINKING.has(thinkingLevel as ThinkingLevel)) {
 			return { ok: false, message: "thinking_level must be one of off|minimal|low|medium|high|xhigh|max" };
 		}
+		if (splitModel?.thinkingLevel !== undefined && splitModel.thinkingLevel !== thinkingLevel) {
+			return {
+				ok: false,
+				message: `model '${rawModel}' names thinking level '${splitModel.thinkingLevel}', which conflicts with thinking_level '${thinkingLevel}'`,
+			};
+		}
 		request.thinkingLevel = thinkingLevel as ThinkingLevel;
+	} else if (splitModel?.thinkingLevel !== undefined) {
+		request.thinkingLevel = splitModel.thinkingLevel;
 	}
 	if (args.budget !== undefined) {
 		try {

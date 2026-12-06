@@ -11,6 +11,7 @@
 import path from "node:path";
 import { THINKING_LEVELS, type ThinkingLevel } from "../../core/defaults.js";
 import { asDirectoryPathBoundary, resolvePathBoundary } from "../../core/path-boundary.js";
+import { splitThinkingSuffix } from "../../core/presets.js";
 import { cloneValidatedResponseSchema } from "../../core/response-schema.js";
 import { cloneDispatchBudgetRequest, type DispatchBudgetRequest } from "../../core/run-budget-envelope.js";
 import { validateTagName } from "../../core/store-paths.js";
@@ -327,9 +328,15 @@ export function validateJobSpec(spec: unknown): Validated {
 		}
 	}
 
+	let normalizedModel: string | undefined;
+	let modelThinkingLevel: ThinkingLevel | undefined;
 	if ("model" in spec && spec.model !== undefined) {
 		if (typeof spec.model !== "string" || spec.model.length === 0) {
 			errors.push("model must be a non-empty string");
+		} else {
+			const split = splitThinkingSuffix(spec.model);
+			normalizedModel = split.base;
+			modelThinkingLevel = split.thinkingLevel;
 		}
 	}
 
@@ -411,10 +418,22 @@ export function validateJobSpec(spec: unknown): Validated {
 		}
 	}
 
+	let normalizedThinkingLevel: ThinkingLevel | undefined;
 	if ("thinkingLevel" in spec && spec.thinkingLevel !== undefined) {
 		if (typeof spec.thinkingLevel !== "string" || !VALID_THINKING.has(spec.thinkingLevel)) {
 			errors.push("thinkingLevel must be one of: off|minimal|low|medium|high|xhigh");
+		} else {
+			normalizedThinkingLevel = spec.thinkingLevel as ThinkingLevel;
 		}
+	}
+	if (
+		modelThinkingLevel !== undefined &&
+		normalizedThinkingLevel !== undefined &&
+		modelThinkingLevel !== normalizedThinkingLevel
+	) {
+		errors.push(
+			`model '${String(spec.model)}' names thinking level '${modelThinkingLevel}', which conflicts with thinkingLevel '${normalizedThinkingLevel}'`,
+		);
 	}
 
 	if ("continueRunId" in spec && spec.continueRunId !== undefined) {
@@ -620,7 +639,7 @@ export function validateJobSpec(spec: unknown): Validated {
 	if (typeof spec.workerRuntime === "string") out.workerRuntime = spec.workerRuntime;
 	if (typeof spec.delegationAgentId === "string") out.delegationAgentId = spec.delegationAgentId;
 	if (typeof spec.connection === "string") out.connection = spec.connection;
-	if (typeof spec.model === "string") out.model = spec.model;
+	if (normalizedModel !== undefined) out.model = normalizedModel;
 	if (typeof spec.host === "string") out.host = spec.host.trim();
 	if (isRoutingIntent(spec.routingIntent)) out.routingIntent = structuredClone(spec.routingIntent);
 	if (typeof spec.failover === "string" && VALID_FAILOVER_MODES.has(spec.failover)) {
@@ -636,7 +655,8 @@ export function validateJobSpec(spec: unknown): Validated {
 	if (Array.isArray(spec.reroutes) && spec.reroutes.every((hop) => isValidReroute(hop))) {
 		out.reroutes = spec.reroutes.map((hop) => ({ ...hop }));
 	}
-	if (typeof spec.thinkingLevel === "string") out.thinkingLevel = spec.thinkingLevel as ThinkingLevel;
+	const effectiveThinkingLevel = normalizedThinkingLevel ?? modelThinkingLevel;
+	if (effectiveThinkingLevel !== undefined) out.thinkingLevel = effectiveThinkingLevel;
 	if (typeof spec.continueRunId === "string") out.continueRunId = spec.continueRunId.trim();
 	if (budget !== undefined) out.budget = budget;
 	if (Array.isArray(spec.requiredCapabilities)) {
