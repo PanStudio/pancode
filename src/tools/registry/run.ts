@@ -17,6 +17,7 @@ import {
 	mergeFlowRestrictions,
 } from "../../domains/safety/information-flow.js";
 import { PROJECT_SETTINGS_CONFIRM_RULE_ID } from "../../domains/safety/routing-settings.js";
+import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import { approvalGiver } from "../approval-note.js";
@@ -368,6 +369,8 @@ export function createRegistryRun(reg: RegistryScope) {
 					hookLanding: _callerHookLanding,
 					operatorYolo: _callerOperatorYolo,
 					shellSandbox: _callerShellSandbox,
+					effectShellSandboxes: _callerEffectShellSandboxes,
+					safetyJudgeAllowed: _callerSafetyJudgeAllowed,
 					...callerOptions
 				} = options ?? {};
 				const allowsObservationPath = deps.safety.policy?.allowsObservationPath;
@@ -383,6 +386,9 @@ export function createRegistryRun(reg: RegistryScope) {
 					landing = hookLanding(spec, call);
 				const executionOptions: ToolInvokeOptions = {
 					...callerOptions,
+					...(decision.policy?.reasonCode?.startsWith(SAFETY_JUDGE_ALLOW_REASON_CODE) === true
+						? { safetyJudgeAllowed: true as const }
+						: {}),
 					...(deps.readOnly === true && callerOptions.turnConstraints?.readOnly !== true
 						? { turnConstraints: { ...(callerOptions.turnConstraints ?? {}), readOnly: true } }
 						: {}),
@@ -405,8 +411,27 @@ export function createRegistryRun(reg: RegistryScope) {
 							}
 						: {}),
 				};
+				// A job admitted command by command runs each command as its direct call was admitted.
+				const plan = reg.jobEffectPlans.get(decision);
+				if (plan !== undefined) {
+					const effectShellSandboxes = plan.sandboxes.map((roots) =>
+						roots === null ? undefined : reg.shellSandboxPolicy(roots, options, call),
+					);
+					executionOptions.effectShellSandboxes = effectShellSandboxes;
+					if (plan.sandboxes.every((roots) => roots !== null) && executionOptions.shellSandbox === undefined) {
+						const head = effectShellSandboxes[0];
+						if (head !== undefined) executionOptions.shellSandbox = head;
+					}
+				}
 				// Fail closed: a job command admitted only contained never runs without its sandbox (XR-12).
-				if (refusesUncontainedLaunch(deps, spec, executionOptions, () => reg.jobNeedsContainment(spec, call))) {
+				if (
+					call.tool === ToolNames.Job && plan !== undefined
+						? plan.uncontainedAllowed.some(
+								(allowed, index) =>
+									!allowed && (executionOptions.effectShellSandboxes?.[index] ?? executionOptions.shellSandbox) === undefined,
+							)
+						: refusesUncontainedLaunch(deps, spec, executionOptions, () => reg.jobNeedsContainment(spec, call))
+				) {
 					const reason = `${spec.name} did not run: its command is admitted only in the sandbox, and the call reached execution without the sandbox policy.`;
 					const verdict = blockedVerdict(decision, `${call.tool} blocked: contained command without its sandbox`, reason, {
 						kind: "block",
@@ -537,6 +562,7 @@ export function createRegistryRun(reg: RegistryScope) {
 		if (outcome.kind === "execute") {
 			return runSpec(outcome.spec, admissionCall, outcome.decision, withEscapeScopeOffer(admissionCall, options));
 		}
+		if (outcome.kind === "judge_host_effects") return reg.judgeJobHostEffects(admissionCall, outcome, options);
 		if (deps.validateProjectMcpConfig !== undefined) {
 			const mcpTarget = projectMcpWriteTarget(admissionCall, outcome.decision);
 			if (mcpTarget !== null) {

@@ -25,6 +25,7 @@ import type {
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 import { attestJobCommand, jobCommandEffect } from "../tools/job-command.js";
+import type { HostEffectCall } from "../tools/registry/contract.js";
 
 export type JobNoticeHandoffResult = { handedOff: true; summary: string } | { handedOff: false; reason: string };
 
@@ -66,6 +67,16 @@ interface JobRuntimeDeps {
 	deliverNotice?(notice: JobNoticeDelivery, signal?: AbortSignal): Promise<JobNoticeHandoffResult>;
 	/** Reported when a command job hits unresolved subprocess cleanup and blocks further host command launches. */
 	onUnresolvedCommandCleanup?(): void;
+	/**
+	 * Whether a command job's effects would run as the direct bash calls they stand for, with the same containment
+	 * (the registry's `admitJobCommands`). Absent, the effects are evaluated bare, without the operator's scope.
+	 */
+	admitCommand?(
+		effects: ReadonlyArray<HostEffectCall>,
+		constraints?: TurnConstraints,
+	): { kind: "allow" } | { kind: "needs_judge"; reason: string } | { kind: "deny"; reason: string };
+	/** True only while running a registry invocation that the safety judge allowed. */
+	isRegistryJudged?(): boolean;
 	notice(text: string): void;
 }
 
@@ -104,6 +115,10 @@ function jobTurnConstraints(
 	const intersection = (left: readonly string[] | undefined, right: readonly string[] | undefined) =>
 		left === undefined ? right : right === undefined ? left : left.filter((name) => right.includes(name));
 	const allowedTools = intersection(stored.allowedTools, current.allowedTools);
+	const deniedTools =
+		stored.deniedTools === undefined && current.deniedTools === undefined
+			? undefined
+			: [...new Set([...(stored.deniedTools ?? []), ...(current.deniedTools ?? [])])];
 	const delegatedTools = intersection(
 		stored.delegatedTools ?? stored.allowedTools,
 		current.delegatedTools ?? current.allowedTools,
@@ -119,6 +134,8 @@ function jobTurnConstraints(
 					: {}),
 		...([stored.delegation, current.delegation].includes("forbidden") ? { delegation: "forbidden" as const } : {}),
 		...([stored.skills, current.skills].includes("disabled") ? { skills: "disabled" as const } : {}),
+		...(stored.readOnly === true || current.readOnly === true ? { readOnly: true as const } : {}),
+		...(deniedTools === undefined ? {} : { deniedTools }),
 		// Both scopes narrow the job, so both keep their sources for refusals.
 		...(allowedTools === undefined
 			? {}
@@ -136,11 +153,19 @@ function jobTurnConstraints(
 export function jobAuthorityRefusal(
 	deps: Pick<
 		JobRuntimeDeps,
-		"isCurrent" | "constraints" | "safety" | "autonomy" | "sessionCodeConsentPending" | "hostRefusal" | "trustRefusal"
+		| "isCurrent"
+		| "constraints"
+		| "safety"
+		| "autonomy"
+		| "sessionCodeConsentPending"
+		| "hostRefusal"
+		| "trustRefusal"
+		| "admitCommand"
 	>,
 	owner: JobOwner,
 	runner: JobRunner,
 	stored: TurnConstraints | null,
+	options?: { allowPendingJudge?: boolean },
 ): string | null {
 	const refusal = deps.hostRefusal() ?? deps.trustRefusal();
 	if (refusal !== null) return refusal;
@@ -153,6 +178,28 @@ export function jobAuthorityRefusal(
 		if (runner.kind === "command") attestJobCommand(runner);
 	} catch (error) {
 		return error instanceof Error ? error.message : String(error);
+	}
+	const refusalText = (reason: string): string =>
+		`${reason}. A recurring command would run with nobody to approve it. Run the command yourself, or loop a task with /loop <every> <task> so each command it runs meets the session's approval rules.`;
+	// Run a job if the same command would run directly: the registry admits each command as its direct bash call,
+	// with that call's containment. An ask only the safety judge may answer is judged by the registry's own invoke.
+	if (runner.kind === "command" && deps.admitCommand !== undefined) {
+		const jobCapability = evaluateAdmission({
+			principal: "main",
+			safety: deps.safety,
+			autonomy: deps.autonomy(),
+			capability: { tool: ToolNames.Job },
+			effects: [{ tool: ToolNames.Job }],
+			cwd: owner.cwd,
+			...(currentConstraints === undefined ? {} : { constraints: { turnConstraints: currentConstraints } }),
+			...(deps.sessionCodeConsentPending?.() === true ? { sessionCodeConsentPending: true } : {}),
+		});
+		if (jobCapability.kind === "deny") return refusalText(jobCapability.reason);
+		if (constraints?.readOnly === true) return refusalText("job denied: this run is read-only");
+		const admitted = deps.admitCommand(jobCommandEffect(runner, owner.cwd), constraints);
+		if (admitted.kind === "allow") return null;
+		if (admitted.kind === "needs_judge" && options?.allowPendingJudge === true) return null;
+		return refusalText(admitted.reason);
 	}
 	const effects =
 		runner.kind === "command"
@@ -171,9 +218,7 @@ export function jobAuthorityRefusal(
 		...(currentConstraints === undefined ? {} : { constraints: { turnConstraints: currentConstraints } }),
 		...(deps.sessionCodeConsentPending?.() === true ? { sessionCodeConsentPending: true } : {}),
 	});
-	return admission.kind === "allow"
-		? null
-		: `${admission.reason}. A recurring command would run with nobody to approve it. Run the command yourself, or loop a task with /loop <every> <task> so each command it runs meets the session's approval rules.`;
+	return admission.kind === "allow" ? null : refusalText(admission.reason);
 }
 
 export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
@@ -193,11 +238,19 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 			deps.permissionPending()
 		)
 			return { status: "wait", reason: "An operator permission/interview decision is pending." };
+		// Preflight may defer a run to the registry. At start only this invocation's actual judge allow counts.
+		const pendingJudge =
+			command &&
+			deps.admitCommand !== undefined &&
+			(starting
+				? deps.isRegistryJudged?.() === true
+				: phase === "run" || ((phase === "create" || phase === "resume") && deps.isRegistryJudged?.() === true));
 		const refusal = jobAuthorityRefusal(
 			deps,
 			job.owner,
 			command ? job.spec.runner : { kind: "main", prompt: "Job delivery" },
 			job.spec.constraints,
+			pendingJudge ? { allowPendingJudge: true } : undefined,
 		);
 		if (refusal !== null) return { status: "denied", reason: refusal };
 		if (command && unresolvedCommandCleanup)

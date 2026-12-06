@@ -6,14 +6,20 @@ import { PANES_KEYBOARD_FOCUS_RULE_ID } from "../../core/views/approval-words.js
 import type { MiddlewareEffect } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { mainCallExposure } from "../../domains/safety/call-consequence.js";
+import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { isSettingsConfirmationRule } from "../../domains/safety/routing-settings.js";
-import { OPERATOR_NAMED_RULE, SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
+import {
+	OPERATOR_NAMED_RULE,
+	SAFETY_JUDGE_ALLOW_REASON_CODE,
+	type SafetyJudgeOutcome,
+} from "../../domains/safety/safety-judge.js";
 import { withApprovalNote } from "../approval-note.js";
 import { approvalConsequencesOf, disposeAdmissionArgs } from "./call-prep.js";
 import type { PermissionRequiredMeta, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
 import type { AdmitOutcome, ParkedCall, RegistryScope } from "./scope.js";
 import {
 	blockDecision,
+	CONTAINED_YOLO_ALLOWED_BY,
 	CONTAINED_YOLO_ESCAPE_REASON,
 	CONTAINED_YOLO_REASON,
 	CONTAINED_YOLO_REASON_CODE,
@@ -27,6 +33,7 @@ import {
 	PARK_ABORT_REASON,
 	parkAnsweredBlockedVerdict,
 	SAFETY_JUDGE_REASON_PREFIX,
+	SAFETY_JUDGE_SKIP,
 	safetyJudgeAllowedDecision,
 } from "./verdicts.js";
 
@@ -260,5 +267,122 @@ export function createRegistryAsk(reg: RegistryScope) {
 			reg.notifyPermissionRequired(admissionCall, outcome.decision, meta);
 		});
 	};
-	return { routeAsk };
+	/**
+	 * A job whose commands' direct bash calls ask what only the safety judge may still answer: each ask is reviewed as
+	 * that direct call. The job runs when the judge allows every one, with each command contained as its direct call
+	 * would be; anything else refuses, because a command job never waits on an operator card.
+	 */
+	const judgeJobHostEffects = async (
+		admissionCall: ClassifierCall,
+		outcome: Extract<AdmitOutcome, { kind: "judge_host_effects" }>,
+		options: ToolInvokeOptions | undefined,
+	): Promise<RegistryVerdict> => {
+		const judge = deps.safetyJudge;
+		const unattended = deps.principal !== "worker" && deps.unattendedAsks?.() === true;
+		const uncontainedAllowed = [...outcome.uncontainedAllowed];
+		const cancelled = (): boolean => options?.signal?.aborted === true;
+		const abortReview = (): RegistryVerdict => {
+			disposeAdmissionArgs(outcome.spec, admissionCall.args ?? {});
+			return { kind: "blocked", reason: PARK_ABORT_REASON, decision: outcome.decision };
+		};
+		let lastAllowRule = "";
+		for (const ask of outcome.asks) {
+			if (cancelled()) return abortReview();
+			let judged: SafetyJudgeOutcome;
+			if (judge === undefined) judged = SAFETY_JUDGE_SKIP;
+			else {
+				try {
+					const pending = judge.review({
+						tool: ask.directCall.tool,
+						args: ask.directCall.args,
+						decision: ask.admission.decision,
+						...(ask.admission.source !== undefined ? { source: ask.admission.source } : {}),
+						approvalAuthority: ask.admission.approvalAuthority,
+						...(options?.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+						...(options?.turnId !== undefined ? { turnId: options.turnId } : {}),
+						...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
+						...(options?.signal !== undefined ? { signal: options.signal } : {}),
+					});
+					if (pending instanceof Promise) reg.notifyAdmissionReview(options, "judging");
+					judged = pending instanceof Promise ? await pending : pending;
+				} catch {
+					// The judge's own failure is no verdict, and a job without one does not run.
+					judged = SAFETY_JUDGE_SKIP;
+				}
+				if (cancelled()) return abortReview();
+				if (judged.kind !== "skip" && judged.latencyMs > 0) options?.onParked?.(judged.latencyMs);
+			}
+			const outwardUnnamed =
+				unattended &&
+				judged.kind === "allow" &&
+				judged.rule !== OPERATOR_NAMED_RULE &&
+				mainCallExposure(ask.directCall, ask.admission.decision) === "outward";
+			if (judged.kind === "allow" && !outwardUnnamed) {
+				if (outcome.sandboxes[ask.index] === null) uncontainedAllowed[ask.index] = true;
+				lastAllowRule = judged.rule;
+				continue;
+			}
+			disposeAdmissionArgs(outcome.spec, admissionCall.args ?? {});
+			if (judged.kind === "block") {
+				const reasonCode = `${SAFETY_JUDGE_REASON_PREFIX}${judged.rule}`;
+				const blocked = blockDecision(
+					outcome.decision,
+					{
+						short: `${admissionCall.tool} blocked by the safety judge (rule ${judged.rule}): ${ask.label}`,
+						detail: judged.refusal,
+						hints: [],
+					},
+					{ kind: "block", reasonCode },
+				);
+				reg.recordRegistryDisposition(admissionCall, blocked, "blocked", { reasonCode });
+				if (unattended) reg.observeUnattendedRefusal(ask.directCall, ask.admission.decision, "judge-block", judged.rule);
+				const verdict = reg.withDenial(
+					{ kind: "blocked", reason: judged.refusal, decision: blocked },
+					"pancode_policy",
+					judged.allowedBy,
+					reasonCode,
+				);
+				return reg.observeBlockedAttempt(admissionCall, verdict, options) ?? verdict;
+			}
+			const reasonCode = unattended ? CONTAINED_YOLO_REASON_CODE : "host_effect_not_admitted";
+			reg.recordRegistryDisposition(admissionCall, outcome.decision, "denied", { reasonCode });
+			if (unattended) {
+				if (outwardUnnamed && judged.kind === "allow")
+					reg.observeUnattendedRefusal(ask.directCall, ask.admission.decision, "outward-unnamed", judged.rule);
+				else if (judged.kind === "park")
+					reg.observeUnattendedRefusal(ask.directCall, ask.admission.decision, "no-verdict", judged.cause);
+				else reg.observeUnattendedRefusal(ask.directCall, ask.admission.decision, "operator-only");
+			}
+			const reason = `${admissionCall.tool} refused: ${ask.label} would not be admitted as a direct call (${ask.admission.reason}), and the safety judge did not admit it. A command job never waits for an approval; run the command yourself, where the session's approval rules apply.`;
+			const blocked = blockDecision(
+				outcome.decision,
+				{ short: reason, detail: reason, hints: ["Approving the job does not approve the command it runs."] },
+				{ reasonCode },
+			);
+			const verdict = reg.withDenial(
+				{ kind: "blocked", reason, decision: blocked },
+				"pancode_policy",
+				unattended
+					? CONTAINED_YOLO_ALLOWED_BY
+					: "running the command directly, where the operator can approve it; a job never parks for approval.",
+				reasonCode,
+			);
+			return reg.observeBlockedAttempt(admissionCall, verdict, options) ?? verdict;
+		}
+		const reasonCode = `${SAFETY_JUDGE_ALLOW_REASON_CODE}:${lastAllowRule}`;
+		const judgedDecision = safetyJudgeAllowedDecision(outcome.decision, reasonCode);
+		const head = outcome.sandboxes[0];
+		const allowedDecision: SafetyDecision =
+			head !== undefined &&
+			head !== null &&
+			judgedDecision.policy !== undefined &&
+			outcome.sandboxes.every((roots) => roots !== null)
+				? { ...judgedDecision, policy: { ...judgedDecision.policy, shellSandbox: head } }
+				: judgedDecision;
+		reg.jobEffectPlans.set(allowedDecision, { sandboxes: outcome.sandboxes, uncontainedAllowed });
+		reg.recordRegistryDisposition(admissionCall, allowedDecision, "allowed", { reasonCode });
+		reg.notifyAdmissionReview(options, "admitted");
+		return reg.runSpec(outcome.spec, admissionCall, allowedDecision, options);
+	};
+	return { routeAsk, judgeJobHostEffects };
 }

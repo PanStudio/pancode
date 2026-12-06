@@ -3,7 +3,7 @@
 import type { ToolName } from "../../core/tool-names.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
-import type { AdmissionAskSource, ApprovalAuthority } from "../../domains/safety/admission.js";
+import type { AdmissionAskSource, AdmissionDisposition, ApprovalAuthority } from "../../domains/safety/admission.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import type { GitHookDriftReport } from "../../domains/safety/hook-drift.js";
 import type { DispatchPlanView } from "../dispatch-plan.js";
@@ -55,9 +55,35 @@ export interface ParkedCall {
 
 export type ContainedRoots = NonNullable<NonNullable<SafetyDecision["policy"]>["shellSandbox"]>;
 
+/**
+ * How each command of an admitted job runs, by effect index: the sandbox its direct bash call was admitted in (null
+ * for none), and whether that command was admitted to run uncontained. Keyed by the admitted decision, registry-private.
+ */
+export interface JobEffectPlan {
+	sandboxes: ReadonlyArray<ContainedRoots | null>;
+	uncontainedAllowed: ReadonlyArray<boolean>;
+}
+
+/** One job command whose direct bash call asks, which only the safety judge may still admit. */
+export interface PendingJobEffectAsk {
+	index: number;
+	label: string;
+	/** The direct bash call the command stands for: its command and cwd, never `unsandboxed`. */
+	directCall: ClassifierCall;
+	admission: Extract<AdmissionDisposition, { kind: "ask" }>;
+}
+
 export type AdmitOutcome =
 	| { kind: "terminal"; verdict: RegistryVerdict }
 	| { kind: "execute"; spec: ToolSpec; decision: SafetyDecision }
+	| {
+			kind: "judge_host_effects";
+			spec: ToolSpec;
+			decision: SafetyDecision;
+			asks: ReadonlyArray<PendingJobEffectAsk>;
+			sandboxes: ReadonlyArray<ContainedRoots | null>;
+			uncontainedAllowed: ReadonlyArray<boolean>;
+	  }
 	| {
 			kind: "park";
 			decision: SafetyDecision;
@@ -84,6 +110,8 @@ export interface RegistryScope {
 	readonly deps: RegistryDeps;
 	readonly tools: Map<ToolName, ToolSpec>;
 	readonly hookSettled: WeakMap<ToolInvokeOptions, ReadonlyArray<MiddlewareEffect>>;
+	/** The per-command plan of a job decision admission or the safety judge admitted; nothing else can key it. */
+	readonly jobEffectPlans: WeakMap<SafetyDecision, JobEffectPlan>;
 	readonly parked: ParkedCall[];
 	readonly permissionListeners: Set<
 		(call: ClassifierCall, decision: SafetyDecision, meta: PermissionRequiredMeta) => void
@@ -99,7 +127,7 @@ export interface RegistryScope {
 	readonly withOperatorScope: ReturnType<typeof createOperatorScopes>["withOperatorScope"];
 	readonly hostEffectScope: ReturnType<typeof createOperatorScopes>["hostEffectScope"];
 	readonly admitHostEffect: ReturnType<typeof createOperatorScopes>["admitHostEffect"];
-	readonly containedEffectsSandbox: ReturnType<typeof createOperatorScopes>["containedEffectsSandbox"];
+	readonly evaluateJobCommands: ReturnType<typeof createOperatorScopes>["evaluateJobCommands"];
 	readonly jobNeedsContainment: ReturnType<typeof createOperatorScopes>["jobNeedsContainment"];
 	readonly shellSandboxPolicy: ReturnType<typeof createOperatorScopes>["shellSandboxPolicy"];
 	readonly trueYolo: ReturnType<typeof createOperatorScopes>["trueYolo"];
@@ -134,6 +162,7 @@ export interface RegistryScope {
 	readonly refreshHooksAfterGitControlWrite: ReturnType<typeof createRegistryPark>["refreshHooksAfterGitControlWrite"];
 	readonly judgeParkedCall: ReturnType<typeof createRegistryPark>["judgeParkedCall"];
 	readonly routeAsk: ReturnType<typeof createRegistryAsk>["routeAsk"];
+	readonly judgeJobHostEffects: ReturnType<typeof createRegistryAsk>["judgeJobHostEffects"];
 	readonly runSpec: ReturnType<typeof createRegistryRun>["runSpec"];
 	readonly invokeAdmitted: ReturnType<typeof createRegistryRun>["invokeAdmitted"];
 }
