@@ -20,9 +20,8 @@ import { loadUserHooks, type UserHookDeclarationBatch } from "../domains/middlew
 import { loadProjectSafetyPolicy } from "../domains/safety/project-policy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { credentialMissing } from "./default-connection.js";
+import { PROJECT_TRUST_CARD_SURFACES } from "./project-trust-precheck.js";
 import { canSelect, promptSelect, type SelectResult } from "./select.js";
-
-const CARD_SURFACES: ReadonlyArray<ProjectTrustSurface> = ["settings", "safety", "hooks", "extensions", "plugins"];
 
 export interface ProjectTrustCardSurface {
 	surface: ProjectTrustSurface;
@@ -212,7 +211,7 @@ export function untrustedProjectMcpServers(cwd: string): ProjectTrustCardMcpServ
 export function buildProjectTrustCard(cwd: string): ProjectTrustCardModel | null {
 	const surfaces: ProjectTrustCardSurface[] = [];
 	let workspaceRoot = cwd;
-	for (const surface of CARD_SURFACES) {
+	for (const surface of PROJECT_TRUST_CARD_SURFACES) {
 		const snapshot = captureProjectSurface(cwd, surface);
 		if (snapshot.verdict === "trusted") continue;
 		if (!snapshot.files.some((file) => file.text !== null || file.error !== undefined)) continue;
