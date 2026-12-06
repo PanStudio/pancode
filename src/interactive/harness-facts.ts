@@ -760,7 +760,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	};
 
 	const context = (): HarnessContextFacts => {
-		const settings = producers.getSettings?.();
 		const status = producers.getAgentStatus?.();
 		const usage = producers.getContextUsage?.();
 		const ledger = producers.getContextLedger?.() ?? null;
@@ -770,8 +769,8 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			...contextUsageFields(usage),
 			ledger,
 			railLedger: usage?.revision ? null : ledger,
-			compactionThreshold: settings?.context.compaction?.threshold ?? null,
-			compactionAuto: settings?.context.compaction?.auto ?? null,
+			compactionThreshold: ledger?.compactionThreshold ?? null,
+			compactionAuto: ledger?.compactionAuto ?? null,
 			compactionActive,
 			pancodeMdState: contextState?.pancodeMd ?? null,
 			memoryCount: contextState?.memoryCount ?? null,

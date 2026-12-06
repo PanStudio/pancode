@@ -343,7 +343,7 @@ export function contextUsageSnapshot(
 	const base =
 		tokens === null || tokens <= 0 || window <= 0
 			? { tokens, contextWindow: window, percent: null }
-			: { tokens, contextWindow: window, percent: Math.min(100, (tokens / window) * 100) };
+			: { tokens, contextWindow: window, percent: (tokens / window) * 100 };
 	return breakdown ? { ...base, breakdown } : base;
 }
 

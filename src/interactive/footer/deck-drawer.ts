@@ -163,15 +163,16 @@ function formatBudgetRow(
 		if (breakdown.messageTokens > 0) segParts.push(`hist ${formatCount(breakdown.messageTokens)}`);
 	}
 	const segText = segParts.length > 0 ? theme.fg("metadata", segParts.join(` ${GLYPH.sep} `)) : "";
-	const compactThreshold = state.context.compactionThreshold;
-	const compactPct =
-		typeof compactThreshold === "number" && Number.isFinite(compactThreshold) && compactThreshold > 0
-			? Math.round(compactThreshold <= 1 ? compactThreshold * 100 : compactThreshold)
-			: null;
-	const compactMeta =
-		compactPct !== null
-			? theme.fg("metadata", `${state.context.compactionAuto === false ? "compact" : "autocompact"} ${compactPct}%`)
-			: "";
+	const ledger = state.context.ledger;
+	const trigger =
+		ledger && ledger.contextWindow <= 0 && ledger.compactionCeilingTokens
+			? "at ceiling"
+			: ledger?.compactionThreshold != null
+				? `${Math.round(ledger.compactionThreshold * 100)}%`
+				: null;
+	const compactMeta = trigger
+		? theme.fg("metadata", `${ledger?.compactionAuto ? "autocompact" : "compact"} ${trigger}`)
+		: "";
 	const meterLead = reading ? `${bar}  ${reading}` : bar;
 	return {
 		body: joinParts(
