@@ -30,7 +30,7 @@ import type { HostEffectCall } from "../tools/registry/contract.js";
 export type JobNoticeHandoffResult = { handedOff: true; summary: string } | { handedOff: false; reason: string };
 
 export interface JobNoticeDelivery {
-	kind: "match" | "cleanup" | "transition";
+	kind: "match" | "cleanup" | "transition" | "event";
 	level: "info" | "warn";
 	/** Full local-surface prose (e.g. terminal transcript). */
 	text: string;

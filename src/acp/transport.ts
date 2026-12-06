@@ -1123,7 +1123,7 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 
 	onClose(handler: CloseHandler): () => void {
 		if (this.closed) {
-			queueMicrotask(handler);
+			queueMicrotask(() => this.runCloseHandler(handler));
 			return () => {};
 		}
 		this.closeHandlers.add(handler);
@@ -1533,6 +1533,18 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 		}
 	}
 
+	private runCloseHandler(handler: CloseHandler): void {
+		try {
+			handler();
+		} catch (err) {
+			try {
+				this.diagnostics?.(`close handler failed: ${errorMessage(err)}`);
+			} catch {
+				/* Diagnostic reporting must not block remaining close handlers or abort closure. */
+			}
+		}
+	}
+
 	private markClosed(reason: unknown): void {
 		if (this.isClosed) return;
 		this.isClosed = true;
@@ -1550,7 +1562,8 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 		} catch {
 			/* Close handlers still run even if removing the drain listener throws. */
 		}
-		for (const handler of this.closeHandlers) handler();
+		for (const handler of this.closeHandlers) this.runCloseHandler(handler);
+		this.closeHandlers.clear();
 	}
 
 	private failAll(reason: unknown): void {

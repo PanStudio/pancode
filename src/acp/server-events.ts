@@ -143,8 +143,9 @@ function safeAcpDiagnose(diagnostics: ((line: string) => void) | undefined, line
 function createAcpJobNotices(scope: AcpServerScope, currentSessionId: () => string | null) {
 	const { options } = scope;
 	let closed = false;
+	let bindingEpoch = 0;
 	let bindingAbort = new AbortController();
-	const canDeliver = (owner: { sessionId: string; cwd: string; generation: string }): boolean => {
+	const isBindingLive = (owner: { sessionId: string; cwd: string; generation: string }): boolean => {
 		if (
 			closed ||
 			options.transport.closed ||
@@ -155,34 +156,59 @@ function createAcpJobNotices(scope: AcpServerScope, currentSessionId: () => stri
 		}
 		const sessionId = currentSessionId();
 		if (sessionId === null || scope.closingSessions.has(sessionId)) return false;
-		if (owner.sessionId !== sessionId || owner.cwd !== scope.canonicalCwd) return false;
-		return options.commands?.isCurrentJobOwner?.(owner) === true;
+		return owner.sessionId === sessionId && owner.cwd === scope.canonicalCwd;
+	};
+	const canDeliver = (owner: { sessionId: string; cwd: string; generation: string }): boolean => {
+		if (!isBindingLive(owner)) return false;
+		const epoch = bindingEpoch;
+		let isOwner = false;
+		try {
+			isOwner = options.commands?.isCurrentJobOwner?.(owner) === true;
+		} catch (error: unknown) {
+			safeAcpDiagnose(options.diagnostics, `job owner check failed: ${safeAcpErrorText(error)}`);
+			return false;
+		}
+		if (!isOwner) return false;
+		// Recheck after the callback: a reentrant session/close, rebind or transport close
+		// replaces bindingAbort and marks the session closing while returning control here.
+		return bindingEpoch === epoch && isBindingLive(owner);
 	};
 	const deliver = async (notice: AcpJobNotice, signal?: AbortSignal): Promise<AcpJobNoticeHandoff> => {
-		const send = options.transport.sendNotification;
-		if (typeof send !== "function") {
+		if (typeof options.transport.sendNotification !== "function") {
 			return { handedOff: false, reason: "ACP transport does not confirm notification output handoff." };
 		}
-		if (!canDeliver(notice.owner)) {
+		const owner = notice.owner;
+		const epoch = bindingEpoch;
+		if (!canDeliver(owner) || bindingEpoch !== epoch) {
 			return { handedOff: false, reason: "No live ACP client session is bound to receive the job notice." };
 		}
 		const text = safeStoredString(notice.safeText, ACP_MAX_JOB_EVIDENCE_BYTES);
 		if (text.trim().length === 0) {
 			return { handedOff: false, reason: "Job notice text was empty after sanitization." };
 		}
+		const level = notice.level === "warn" ? "warning" : "info";
+		const key = notice.key;
+		const sessionId = owner.sessionId;
+		const send = options.transport.sendNotification;
+		if (typeof send !== "function") {
+			return { handedOff: false, reason: "ACP transport does not confirm notification output handoff." };
+		}
+		if (bindingEpoch !== epoch || !isBindingLive(owner) || owner.sessionId !== sessionId) {
+			return { handedOff: false, reason: "No live ACP client session is bound to receive the job notice." };
+		}
 		const effectiveSignal = signal === undefined ? bindingAbort.signal : AbortSignal.any([bindingAbort.signal, signal]);
 		const result = await send.call(
 			options.transport,
 			"session/update",
 			{
-				sessionId: notice.owner.sessionId,
+				sessionId,
 				update: {
 					sessionUpdate: "session_info_update",
 					_meta: {
 						[ACP_NOTICE_META_KEY]: {
-							level: notice.level === "warn" ? "warning" : "info",
+							level,
 							text,
-							key: notice.key,
+							key,
 						},
 					},
 				},
@@ -207,6 +233,7 @@ function createAcpJobNotices(scope: AcpServerScope, currentSessionId: () => stri
 	};
 	const cancelQueued = (): void => {
 		if (closed) return;
+		bindingEpoch += 1;
 		bindingAbort.abort(new Error("ACP session binding changed"));
 		bindingAbort = new AbortController();
 	};
@@ -219,7 +246,7 @@ function createAcpJobNotices(scope: AcpServerScope, currentSessionId: () => stri
 	) => {
 		if (closed) return;
 		if (notice.kind === undefined || notice.kind === "matched") return;
-		if (options.commands?.isCurrentJobOwner?.(job.owner) !== true) return;
+		if (!canDeliver(job.owner)) return;
 		if (
 			notice.kind === "ended" &&
 			job.reason === "condition" &&
@@ -264,6 +291,7 @@ function createAcpJobNotices(scope: AcpServerScope, currentSessionId: () => stri
 		unbind: () => {
 			if (closed) return;
 			closed = true;
+			bindingEpoch += 1;
 			bindingAbort.abort(new Error("ACP transport closed"));
 			detachSink?.();
 			transitions?.dispose();

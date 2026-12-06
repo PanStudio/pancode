@@ -8,7 +8,7 @@
  * buffer. Pause, stop, navigation and host close cancel the subscription.
  */
 
-import type { JobRecord, JobRunner } from "../core/job-types.js";
+import type { JobOwner, JobRecord, JobRunner } from "../core/job-types.js";
 import { neutralizeFraming, neutralizeFramingValue } from "../core/reminder-framing.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import {
@@ -28,6 +28,7 @@ import {
 	projectJobPredicate,
 } from "../domains/scheduling/index.js";
 import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
+import type { JobNoticeDelivery, JobNoticeHandoffResult } from "./job-runtime.js";
 
 type EventRunner = Extract<JobRunner, { kind: "mcp_event" }>;
 
@@ -76,6 +77,8 @@ interface JobEventHubDeps {
 	wake(id: string): void;
 	recordCursor(id: string, cursor: string): void;
 	notice(text: string): void;
+	/** Positive owner-bound surface handoff for job warnings; keeps ACP notices off an active prompt's reply stream. */
+	deliverNotice?(notice: JobNoticeDelivery, signal?: AbortSignal): Promise<JobNoticeHandoffResult>;
 	random?: () => number;
 }
 
@@ -88,6 +91,7 @@ interface JobEventHub {
 
 interface Subscription {
 	id: string;
+	owner: JobOwner;
 	runner: EventRunner;
 	generation: number;
 	abort: AbortController;
@@ -260,17 +264,52 @@ export function createJobEventHub(deps: JobEventHubDeps): JobEventHub {
 	const backoff = (attempt: number): number =>
 		jitter(Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** Math.max(0, attempt - 1)));
 	const live = (sub: Subscription): boolean => !closed && !sub.abort.signal.aborted && subscriptions.get(sub.id) === sub;
+	const emitWarning = (sub: Subscription, kind: string, text: string, safeText: string): void => {
+		if (!live(sub)) return;
+		if (deps.deliverNotice !== undefined) {
+			// Deliver through the owner-bound surface sink only; never route a job event warning
+			// through the ownerless watchdog transcript sink into an active prompt's agent_message_chunk.
+			try {
+				void Promise.resolve(
+					deps.deliverNotice({
+						kind: "event",
+						level: "warn",
+						text,
+						safeText,
+						key: `job:${kind}:${sub.id}`,
+						owner: sub.owner,
+					}),
+				).catch(() => {
+					/* A failed presentation must not disrupt the event subscription loop. */
+				});
+			} catch {
+				/* A failed presentation must not disrupt the event subscription loop. */
+			}
+			return;
+		}
+		deps.notice(text);
+	};
 	const wake = (sub: Subscription): void => {
 		if (!live(sub)) return;
 		try {
 			deps.wake(sub.id);
 		} catch (error) {
-			deps.notice(`job ${sub.id}: ${error instanceof Error ? error.message : String(error)}`);
+			emitWarning(
+				sub,
+				"event_error",
+				`job ${sub.id}: ${error instanceof Error ? error.message : String(error)}`,
+				`job ${sub.id}: MCP event subscription warning; /loop status ${sub.id} for details`,
+			);
 		}
 	};
 	const enqueue = (sub: Subscription, step: () => Promise<void> | void): void => {
 		sub.chain = sub.chain.then(step).catch((error: unknown) => {
-			deps.notice(`job ${sub.id}: ${error instanceof Error ? error.message : String(error)}`);
+			emitWarning(
+				sub,
+				"event_error",
+				`job ${sub.id}: ${error instanceof Error ? error.message : String(error)}`,
+				`job ${sub.id}: MCP event subscription warning; /loop status ${sub.id} for details`,
+			);
 		});
 	};
 	const setCursor = (sub: Subscription, cursor: string | null): void => {
@@ -282,15 +321,24 @@ export function createJobEventHub(deps: JobEventHubDeps): JobEventHub {
 		try {
 			deps.recordCursor(sub.id, cursor);
 		} catch (error) {
-			deps.notice(`job ${sub.id}: ${error instanceof Error ? error.message : String(error)}`);
+			emitWarning(
+				sub,
+				"event_error",
+				`job ${sub.id}: ${error instanceof Error ? error.message : String(error)}`,
+				`job ${sub.id}: MCP event subscription warning; /loop status ${sub.id} for details`,
+			);
 		}
 	};
 	const markGap = (sub: Subscription): void => {
-		if (!sub.gap)
-			deps.notice(
-				`job ${sub.id}: MCP server '${sub.runner.server}' reported a gap in event '${sub.runner.event}'; occurrences may have been missed.`,
-			);
+		const hadGap = sub.gap;
 		sub.gap = true;
+		if (!hadGap)
+			emitWarning(
+				sub,
+				"event_gap",
+				`job ${sub.id}: MCP server '${sub.runner.server}' reported a gap in event '${sub.runner.event}'; occurrences may have been missed.`,
+				`job ${sub.id}: MCP event stream reported a gap; /loop status ${sub.id} for details`,
+			);
 	};
 	const accept = async (
 		sub: Subscription,
@@ -378,8 +426,11 @@ export function createJobEventHub(deps: JobEventHubDeps): JobEventHub {
 				},
 				onError(error) {
 					// A transient error leaves the stream open; the server keeps delivering.
-					deps.notice(
+					emitWarning(
+						sub,
+						"event_error",
 						`job ${sub.id}: MCP server '${sub.runner.server}' reported a transient event error: ${neutralizeFraming(mcpEventErrorText(error))}`,
+						`job ${sub.id}: MCP event stream reported a transient error; /loop status ${sub.id} for details`,
 					);
 				},
 			},
@@ -501,6 +552,7 @@ export function createJobEventHub(deps: JobEventHubDeps): JobEventHub {
 			const seen = (job.eventIds ?? []).slice(-JOB_EVENT_IDS_LIMIT);
 			const sub: Subscription = {
 				id: job.id,
+				owner: job.owner,
 				runner,
 				generation: job.generation,
 				abort: new AbortController(),

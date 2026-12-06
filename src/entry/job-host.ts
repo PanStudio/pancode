@@ -184,12 +184,6 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		}
 	};
 	const mcpEvents = (): McpCapabilitySource | null => deps.mcpEvents?.() ?? null;
-	const events = createJobEventHub({
-		source: mcpEvents,
-		wake: (id) => controller.wake(id),
-		recordCursor: (id, cursor) => controller.recordEventCursor(id, cursor),
-		notice: deps.notice,
-	});
 	const canDeliverNotice = (jobOwner: JobOwner): boolean =>
 		!closed && isCurrent(jobOwner) && noticeSink?.canDeliver(jobOwner) === true;
 	const deliverNotice = async (notice: JobNoticeDelivery, signal?: AbortSignal): Promise<JobNoticeHandoffResult> => {
@@ -202,6 +196,13 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		const effectiveSignal = signal === undefined ? hostAbort.signal : AbortSignal.any([hostAbort.signal, signal]);
 		return await noticeSink.deliver(notice, effectiveSignal);
 	};
+	const events = createJobEventHub({
+		source: mcpEvents,
+		wake: (id) => controller.wake(id),
+		recordCursor: (id, cursor) => controller.recordEventCursor(id, cursor),
+		notice: deps.notice,
+		deliverNotice,
+	});
 	const runtimeDeps = {
 		chat: () => chat,
 		isCurrent,

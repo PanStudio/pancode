@@ -901,9 +901,21 @@ function endedNotice(job: JobRecord): LoopNotice {
  * for the first time is silent unless it arrives paused (a recovered job the
  * operator must resume): its creation was reported by whoever created it.
  */
-export function loopTransitionNotices(previous: ReportedJob | undefined, job: JobRecord): LoopNotice[] {
+export function loopTransitionNotices(
+	previous: ReportedJob | undefined,
+	job: JobRecord,
+	commandCleanupBlocked?: boolean,
+): LoopNotice[] {
 	const notices: LoopNotice[] = [];
-	const pausedText = `loop ${loopLabel(job)} is paused${job.pendingReason ? `: ${preview(job.pendingReason, SUMMARY_CHARS)}` : ""}. /loop resume ${job.id} restarts its schedule`;
+	const pauseScope = job.state === "paused" ? cleanupPauseScope(job, commandCleanupBlocked) : "none";
+	const pauseReason = job.pendingReason ? `: ${preview(job.pendingReason, SUMMARY_CHARS)}` : "";
+	const pauseAction =
+		pauseScope === "host"
+			? `Subprocess cleanup is unresolved and command launches are blocked in this host; /loop status ${job.id} for details`
+			: pauseScope === "foreign"
+				? `Subprocess cleanup is unresolved (resume blocked); /loop status ${job.id} for details`
+				: `/loop resume ${job.id} restarts its schedule`;
+	const pausedText = `loop ${loopLabel(job)} is paused${pauseReason}. ${pauseAction}`;
 	if (previous === undefined) {
 		if (job.state === "paused") notices.push({ level: "warn", text: pausedText, kind: "paused" });
 		return notices;
@@ -965,7 +977,7 @@ export function reportLoopChanges(
 		if (disposed) return;
 		// A view older than what was already reported is a late delivery, not a transition.
 		if (job.revision < (reported.get(job.id)?.revision ?? 0)) return;
-		for (const notice of loopTransitionNotices(reported.get(job.id), job)) {
+		for (const notice of loopTransitionNotices(reported.get(job.id), job, jobs.commandCleanupBlocked?.())) {
 			if (disposed) return;
 			emit(notice, job);
 		}

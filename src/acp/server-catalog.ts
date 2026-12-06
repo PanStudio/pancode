@@ -264,7 +264,8 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		// cancellation hooks so no hook can admit a fresh notice while close is in progress.
 		scope.closingSessions.set(id, close);
 		void (async (): Promise<Record<string, never>> => {
-			if (session.id === scope.boundSessionId) scope.events.cancelQueuedJobNotices();
+			if (session.id === scope.boundSessionId || session.id === scope.activeSessionId)
+				scope.events.cancelQueuedJobNotices();
 			const aside = scope.asideRound?.sessionId === session.id ? scope.asideRound : null;
 			aside?.abort.abort();
 			// The prompt writer must settle before the durable session is closed.
