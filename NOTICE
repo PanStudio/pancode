@@ -74,7 +74,7 @@ h5wasm 0.10.3 (https://github.com/usnistgov/h5wasm)
   HDF5 license carried in the same file.
   Used to read HDF5 and NetCDF-4 files.
 
-hyparquet 1.31.5 (https://github.com/hyparam/hyparquet)
+hyparquet 1.34.1 (https://github.com/hyparam/hyparquet)
   Copyright the hyparquet authors (Hyperparam).
   Licensed under the MIT License.
   Used to read Parquet files.
