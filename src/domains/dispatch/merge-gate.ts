@@ -127,6 +127,8 @@ interface MergeGateInput {
 	failedChecks?: ReadonlyArray<string>;
 	/** Checks whose latest verify receipt sealed could-not-run; the worker's own failure on one is not counted (L10). */
 	notRunChecks?: ReadonlySet<string>;
+	/** Final-tree observed check outcomes; a reported failure settled by an observed pass of the same check is cleared. */
+	checkOutcomes?: ReadonlyMap<string, boolean>;
 	/** True for an `expect: red` step whose red outcome is host-observed failing checks (K8). */
 	expectedRed?: boolean;
 }
@@ -142,8 +144,9 @@ export function compromisedCause(
 	output: string | null,
 	failedChecks: ReadonlyArray<string> = [],
 	notRunChecks?: ReadonlySet<string>,
+	checkOutcomes?: ReadonlyMap<string, boolean>,
 ): { cause: string; failedValidation?: string } {
-	const verdict = compromisedVerdict(contract, output, failedChecks, notRunChecks);
+	const verdict = compromisedVerdict(contract, output, failedChecks, notRunChecks, checkOutcomes);
 	return {
 		cause: verdict.reason,
 		...(verdict.failedValidation !== undefined ? { failedValidation: verdict.failedValidation } : {}),
@@ -155,12 +158,13 @@ function compromisedVerdict(
 	output: string | null,
 	failedChecks: ReadonlyArray<string>,
 	notRunChecks?: ReadonlySet<string>,
+	checkOutcomes?: ReadonlyMap<string, boolean>,
 ): MergeGateVerdict & { failedValidation?: string } {
 	const listed = (names: ReadonlyArray<string>): string => {
 		const named = names.slice(0, 3).map(boundedCheck).join("; ");
 		return `${named}${names.length > 3 ? `; and ${names.length - 3} more` : ""}`;
 	};
-	const failed = mutationReportFailures(contract, output, notRunChecks);
+	const failed = mutationReportFailures(contract, output, notRunChecks, checkOutcomes);
 	const already = "if that failure was already there";
 	if (failed.length > 0)
 		return {
@@ -324,6 +328,7 @@ export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null
 			input.output,
 			input.failedChecks ?? [],
 			input.notRunChecks,
+			input.checkOutcomes,
 		);
 		return { reason, appliesWhen };
 	}

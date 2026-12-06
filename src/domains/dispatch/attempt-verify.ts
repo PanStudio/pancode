@@ -350,7 +350,13 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const expectedRed = req.expect === "red" && assurance === "compromised" && failedChecks.length > 0;
 	const assuranceFact = {
 		value: assurance,
-		...compromisedCause(appliedResultContract, finalText, failedChecks, observedRunEffects.notRunChecks),
+		...compromisedCause(
+			appliedResultContract,
+			finalText,
+			failedChecks,
+			observedRunEffects.notRunChecks,
+			observedRunEffects.checkOutcomes,
+		),
 		...(expectedRed ? { expectedRed: true } : {}),
 	};
 	// A worker whose own report lists a failing check does not land on the
@@ -371,6 +377,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 					assurance,
 					failedChecks,
 					notRunChecks: observedRunEffects.notRunChecks,
+					checkOutcomes: observedRunEffects.checkOutcomes,
 					...(expectedRed ? { expectedRed: true } : {}),
 					contract: appliedResultContract,
 					output: finalText,

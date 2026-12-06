@@ -46,7 +46,7 @@ const COMPLETION_SCHEMA: Record<string, unknown> = {
  * report's shape: the instruction, the bound schema and every repair of a report that left it out.
  */
 export const MUTATION_FAILURE_RULE =
-	'Every passed:false entry must carry "baseline": true for a deliberate run before the change, such as a red test-first baseline, e.g. {"name":"npm test","passed":false,"evidence":"exit 1 before the fix","baseline":true}; false for a failure on the changed tree, e.g. {"name":"npm test","passed":false,"evidence":"exit 1","baseline":false}. Report the run after the change as its own entry.';
+	'List in validations only checks run against your final tree (plus optional baseline:true pre-change red runs); put fixed intermediate retries in observations or summary. Every passed:false entry must carry "baseline": true for a deliberate run before the change, such as a red test-first baseline, e.g. {"name":"npm test","passed":false,"evidence":"exit 1 before the fix","baseline":true}; false for a failure still standing on the final tree, e.g. {"name":"npm test","passed":false,"evidence":"exit 1","baseline":false}. Report the run after the change as its own entry.';
 const BASELINE_SCHEMA = { type: "boolean", description: MUTATION_FAILURE_RULE };
 
 /** Generation schemas guide serialization; the semantic validators below remain authoritative. */
