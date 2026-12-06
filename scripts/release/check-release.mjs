@@ -380,9 +380,11 @@ function checkShippedAdvisories() {
 	const auditRoot = mkdtempSync(join(tmpdir(), "pancode-release-audit-"));
 	try {
 		// pnpm 11+ puts its own pin in a leading document; the dependency graph is the last one.
-		const lockfile = parseAllDocuments(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"))
-			.at(-1)
-			?.toJS();
+		const documents = parseAllDocuments(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"));
+		for (const doc of documents) {
+			if (doc.errors.length > 0) throw doc.errors[0];
+		}
+		const lockfile = documents.at(-1)?.toJS();
 		if (!lockfile?.importers?.["."]) throw new Error("pnpm lockfile has no root importer");
 		const guiLockfiles = bundledGuiAuditLockfiles(
 			lockfile,
