@@ -73,6 +73,16 @@ function packBinaryTool(extensionId: string, binary: ExtensionBinaryDeclaration)
 	};
 }
 
+export type PackBinaryFailure =
+	| {
+			extension: string;
+			state: "installed_program_pending";
+			program: string;
+			retryCommand: string | null;
+			message: string;
+	  }
+	| { extension: string; state: "sync_failed"; message: string };
+
 export interface PackBinaryInstallOptions {
 	root?: string;
 	fetch?: ProgramFetcher;
@@ -107,13 +117,13 @@ export async function installPackBinaries(
  * Brings one extension's vendored binaries in line with its installed copies
  * once an install, update or removal has committed: the enabled copy's pins
  * are downloaded and verified, a superseded pin is pruned, and everything goes
- * once no copy declares a binary. Answers one line per failure.
+ * once no copy declares a binary. A failed download does not undo the committed pack.
  */
 export async function syncPackBinaries(
 	extensionId: string,
 	cwd: string,
 	options: PackBinaryInstallOptions = {},
-): Promise<string[]> {
+): Promise<PackBinaryFailure[]> {
 	const copies = listExtensionEntries(cwd, { all: true }).filter(
 		(entry) =>
 			entry.id === extensionId &&
@@ -123,7 +133,8 @@ export async function syncPackBinaries(
 			!entry.trustBlocked &&
 			(entry.runtimeV2?.binaries?.length ?? 0) > 0,
 	);
-	const binaries = (copies.find((entry) => entry.effective) ?? copies[0])?.runtimeV2?.binaries ?? [];
+	const copy = copies.find((entry) => entry.effective) ?? copies[0];
+	const binaries = copy?.runtimeV2?.binaries ?? [];
 	try {
 		if (binaries.length === 0) {
 			removePackBinaries(extensionId, options.root);
@@ -137,9 +148,29 @@ export async function syncPackBinaries(
 			}
 		}
 		const results = await installPackBinaries(extensionId, binaries, options);
-		return results.filter((result) => !result.ok).map((result) => `${extensionId}: ${result.message}`);
+		return results
+			.filter((result) => !result.ok)
+			.map((result) => {
+				const program = path.posix.basename(result.id);
+				// Enabling the existing copy resyncs its pins without reinstalling or overwriting the pack.
+				const retryCommand =
+					copy && copy.scope !== "dev" ? `pancode hub enable extension:${extensionId} --${copy.scope}` : null;
+				return {
+					extension: extensionId,
+					program,
+					state: "installed_program_pending",
+					retryCommand,
+					message: `extension:${extensionId} is installed; program ${program} is pending: ${result.message}${retryCommand ? `. Retry: ${retryCommand}` : ""}`,
+				};
+			});
 	} catch (error) {
-		return [`${extensionId}: ${error instanceof Error ? error.message : String(error)}`];
+		return [
+			{
+				extension: extensionId,
+				state: "sync_failed",
+				message: `${extensionId}: ${error instanceof Error ? error.message : String(error)}`,
+			},
+		];
 	}
 }
 

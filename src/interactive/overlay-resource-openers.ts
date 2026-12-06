@@ -125,9 +125,7 @@ export function createOverlayResourceOpeners(deps: OverlayResourceOpenersDeps): 
 			// plugin resources always, extensions when one changed. It is reported
 			// separately from the write and can be retried on its own, so a refresh
 			// failure never restates a successful install.
-			lifecycle: createHubActions(hubRefreshHost(sessionReload(ctx)), (failure) =>
-				ctx.notice("warn", `hub: a pinned program did not download: ${failure}`),
-			),
+			lifecycle: createHubActions(hubRefreshHost(sessionReload(ctx)), (failure) => ctx.notice("warn", `hub: ${failure}`)),
 			// A fleet's `use` is its approval preview, which is a surface of its own.
 			// The hub closes first so the preview owns the overlay slot, exactly
 			// as `/fleet run <playbook>` typed into the composer would.
