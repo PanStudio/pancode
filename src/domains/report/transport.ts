@@ -364,11 +364,6 @@ async function findFiled(
 	return match === null ? null : { url: issueUrl(Number(match[1])), number: Number(match[1]) };
 }
 
-/** The comment that asks the maintainers to delete a filed report's bundle: the report id and nothing else (R-20). */
-export function bundleDeletionComment(reportId: string): string {
-	return `Please delete the diagnostic bundle for report ${reportId}.`;
-}
-
 async function addToIssue(
 	id: string,
 	action: Exclude<ReportAction, { kind: "create" }>,

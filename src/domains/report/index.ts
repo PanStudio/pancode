@@ -36,15 +36,6 @@ export {
 	setReplyCheck,
 	takeFixedReportNotices,
 } from "./follow-up.js";
-export {
-	bundleDeletionRequest,
-	forgetIntakeBundle,
-	INTAKE_CLOSED_RETENTION_DAYS,
-	INTAKE_MAX_AGE_DAYS,
-	intakeReportBundle,
-	readIntakeIndex,
-	sweepIntakeStore,
-} from "./intake.js";
 export { observeSession, observeSessionAsync } from "./observe.js";
 export {
 	createOfferTriggers,
@@ -100,7 +91,6 @@ export {
 export { readReportDraft, reportDraftsDirectory, reportMarkdownPath, saveReportDraft } from "./store.js";
 export { createReportTextHost, formatReportPlanText } from "./text-flow.js";
 export {
-	bundleDeletionComment,
 	checkLastAttempt,
 	detectTransport,
 	ghEnvironment,

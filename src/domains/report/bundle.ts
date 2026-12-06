@@ -36,10 +36,10 @@ import { REPORT_AUTONOMY, REPORT_INSTALL_KINDS, REPORT_KINDS, REPORT_SURFACES, R
 const REPORT_BUNDLE_FORMAT = "pancode.report.bundle";
 const REPORT_TRANSCRIPT_FORMAT = "pancode.report.transcript";
 const CONSENT_SCOPES = ["debug", "dataset"] as const;
-export type ConsentScope = (typeof CONSENT_SCOPES)[number];
+type ConsentScope = (typeof CONSENT_SCOPES)[number];
 /** At least one scope: a bundle is never built without the reporter's restated consent. */
 export type ConsentScopes = readonly [ConsentScope, ...ConsentScope[]];
-export type BundleContent = "none" | "transcript";
+type BundleContent = "none" | "transcript";
 const CONSENT_TEXT_VERSION = 1;
 export const TRANSCRIPT_TURNS_DEFAULT = 3;
 export const TRANSCRIPT_TURNS_MAX = 10;
@@ -620,46 +620,6 @@ export function readReportBundle(stateDir: string, id: string): Buffer | null {
 	if (sha256Hex(bytes) !== recorded.sha256)
 		throw new Error(`the bundle for ${id} does not match the sha256 recorded in the outbox`);
 	return bytes;
-}
-
-/**
- * A bundle the maintainers received (R-20), checked from its own bytes before anything keeps it: both members present,
- * the envelope matches its schema, the telemetry and transcript match the hashes the envelope records, and the inner
- * telemetry archive verifies. Throws with the first problem; the reporter is asked to resend with that reason.
- */
-export function verifyReceivedBundle(bytes: Buffer): ReportBundleEnvelope {
-	let members: ReturnType<typeof unpackTelemetryArchive>;
-	try {
-		members = unpackTelemetryArchive(bytes);
-	} catch (error) {
-		throw new Error(`not a report bundle: ${error instanceof Error ? error.message : String(error)}`);
-	}
-	const member = (name: string) => members.find((entry) => entry.path === name)?.bytes ?? null;
-	const envelopeBytes = member(MEMBER_ENVELOPE);
-	const telemetry = member(MEMBER_TELEMETRY);
-	if (envelopeBytes === null || telemetry === null)
-		throw new Error(`not a report bundle: it needs ${MEMBER_ENVELOPE} and ${MEMBER_TELEMETRY}`);
-	let envelope: unknown;
-	try {
-		envelope = JSON.parse(envelopeBytes.toString("utf8"));
-	} catch {
-		throw new Error(`${MEMBER_ENVELOPE} is not JSON`);
-	}
-	const problem = envelopeProblem(envelope);
-	if (problem !== null) throw new Error(problem);
-	const valid = envelope as ReportBundleEnvelope;
-	if (sha256Hex(telemetry) !== valid.telemetrySha256)
-		throw new Error(`${MEMBER_TELEMETRY} does not match the sha256 its envelope records`);
-	const transcript = member(MEMBER_TRANSCRIPT);
-	if ((transcript === null) !== (valid.transcriptSha256 === null))
-		throw new Error(
-			`${MEMBER_TRANSCRIPT} is ${transcript === null ? "missing" : "present"} but its envelope says otherwise`,
-		);
-	if (transcript !== null && sha256Hex(transcript) !== valid.transcriptSha256)
-		throw new Error(`${MEMBER_TRANSCRIPT} does not match the sha256 its envelope records`);
-	const failure = verifyShareArchive(telemetry).failure;
-	if (failure !== null) throw new Error(`the telemetry does not verify: ${failure}`);
-	return valid;
 }
 
 /** Remove a report's bundle file and its outbox record. True when a file was removed. */
