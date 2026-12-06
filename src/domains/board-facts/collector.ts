@@ -146,8 +146,8 @@ function mcpDatasetFiles(input: MiddlewareHookInput, root: string): Array<{ path
  * The collector behind the board's Chart and Data views. It watches a main session's tool calls (files read and
  * written, commands and the scripts or notebooks they run, DuckDB queries) and, when a turn ends, starts one pass
  * the turn never waits for: a bounded walk for the images, notebooks and datasets written since the turn started,
- * the profile of each dataset it touched, and a merge into the session's store. It records every session that has a
- * session directory, whether or not its board has opened; the store file is created on the first fact.
+ * the profile of each dataset it touched, and a merge into the session's store. It records only a session whose
+ * board has opened, which creates the store; any other session pays for nothing but its turn count.
  */
 export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRegistration {
 	const now = deps.now ?? Date.now;
@@ -159,7 +159,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 
 	const turnCount = (sessionId: string | undefined): number => {
 		const file = sessionId === undefined ? null : storeFile(sessionId);
-		return file === null ? 0 : readBoardFactsStore(file).turns;
+		return file !== null && existsSync(file) ? readBoardFactsStore(file).turns : 0;
 	};
 
 	const startTurn = (input: MiddlewareHookInput, userTurnId: string | undefined): TurnFacts => {
@@ -196,11 +196,11 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		return current;
 	};
 
-	/** Whether this session can record board facts: it has a store path. The store file is created lazily on first fact. */
+	/** Whether this session records: its board store exists (created when a board view opens). Once on, a turn stays on. */
 	const recording = (turn: TurnFacts): boolean => {
 		if (turn.recording) return true;
 		const file = turn.sessionId === undefined ? null : storeFile(turn.sessionId);
-		turn.recording = file !== null;
+		turn.recording = file !== null && existsSync(file);
 		return turn.recording;
 	};
 
@@ -291,7 +291,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 	const collect = async (turn: TurnFacts): Promise<void> => {
 		if (turn.sessionId === undefined) return;
 		const file = storeFile(turn.sessionId);
-		if (file === null) return;
+		if (file === null || !existsSync(file)) return;
 		const root = resolve(deps.cwd());
 		const shown = (path: string): string => relativeWithin(path, root) ?? path;
 		const notebooks = new Map<string, NotebookCells | null>();
@@ -420,8 +420,6 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 				...(query !== undefined ? { lastQuery: query } : {}),
 			});
 		}
-		const storeExists = existsSync(file);
-		if (!storeExists && figures.length === 0 && datasets.length === 0 && turn.lastQuery === undefined) return;
 		const store = readBoardFactsStore(file);
 		if (figures.length === 0 && datasets.length === 0 && turn.lastQuery === undefined && store.turns >= turn.turn) return;
 		const lastQuery = turn.lastQuery ?? store.lastQuery;

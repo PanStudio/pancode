@@ -5,6 +5,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { type JsonEventSink, JsonStreamParser } from "@pancode/scidata";
 import { isRecord } from "../../core/type-guards.js";
+import { WORKSPACE_EXCLUDED_DIRS } from "../../core/workspace-files.js";
 
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp"]);
 /** Files the board lists as datasets. JSON is left out: most JSON files in a project are configuration. */
@@ -22,7 +23,7 @@ const WALK_MAX_ENTRIES = 20_000;
 const WALK_MAX_DEPTH = 8;
 const WALK_MAX_MS = 1500;
 /** Folders that hold installed packages, caches or build output rather than what an analysis wrote. */
-const SKIPPED_DIRS: ReadonlySet<string> = new Set(["node_modules", "__pycache__", "venv", "site-packages"]);
+const SKIPPED_DIRS: ReadonlySet<string> = new Set([...WORKSPACE_EXCLUDED_DIRS, "site-packages"]);
 const NOTEBOOK_MAX_BYTES = 32 * 1024 * 1024;
 const SCRIPT_MAX_BYTES = 1024 * 1024;
 const NOTEBOOK_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/svg+xml"] as const;
