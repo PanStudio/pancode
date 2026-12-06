@@ -17,24 +17,35 @@ import type { ChatLoopScope } from "./scope.js";
 export function createChatLoopSessionCommands(
 	loop: Pick<
 		ChatLoopScope,
-		"api" | "armSkillSurface" | "deps" | "disposed" | "operatorToolLimits" | "promptToolLimits" | "sessionToolLimits"
+		| "api"
+		| "armSkillSurface"
+		| "deps"
+		| "disposed"
+		| "emitNotice"
+		| "operatorToolLimits"
+		| "promptToolLimits"
+		| "sessionToolLimits"
 	>,
 	state: ChatLoopSessionCommandsState,
 ): Pick<
 	ChatLoop,
 	"resumeAutonomy" | "clearSkillSurface" | "captureWorkerContext" | "setToolCeiling" | "toolLimits" | "jobConstraints"
 > {
-	const { armSkillSurface, deps, operatorToolLimits } = loop;
+	const { armSkillSurface, deps, emitNotice, operatorToolLimits } = loop;
 	return {
 		resumeAutonomy: () => {
 			const autonomy = deps.autonomy;
 			if (autonomy === undefined || autonomy.halted() === null) return false;
 			if (loop.disposed || state.streaming || state.activeUserTurnId !== null) return false;
 			autonomy.operatorSpoke();
-			void loop.api.submit(
-				"[PanCode] The operator resumed yolo after it paused. Continue from where the previous turn stopped, and if the work is already finished, say so and stop.",
-				{ origin: "yolo resume", yoloContinuation: true },
-			);
+			void loop.api
+				.submit(
+					"[PanCode] The operator resumed yolo after it paused. Continue from where the previous turn stopped, and if the work is already finished, say so and stop.",
+					{ origin: "yolo resume", yoloContinuation: true },
+				)
+				.catch((error: unknown) => {
+					emitNotice(error instanceof Error ? error.message : String(error), "error");
+				});
 			return true;
 		},
 		clearSkillSurface: () => {
