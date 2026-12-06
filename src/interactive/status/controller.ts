@@ -245,11 +245,11 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			}),
 			deps.bus.subscribe("compaction.started", () => apply({ type: "overlay_push", overlay: "compacting" }, true)),
 			deps.bus.subscribe("compaction.ended", () => apply({ type: "overlay_pop", overlay: "compacting" }, true)),
-			deps.bus.subscribe("safety.judged", (payload) => {
-				if (payload.workerRunId) return;
+			deps.bus.subscribe("safety.judged", (payload, context) => {
+				if (payload.workerRunId || !context?.toolCallId || context.sessionId !== deps.chat.getSessionId()) return;
 				apply({
 					type: "tool_judged",
-					toolName: payload.tool,
+					toolCallId: context.toolCallId,
 					verdict: payload.verdict,
 					latencyMs: payload.latencyMs,
 				});

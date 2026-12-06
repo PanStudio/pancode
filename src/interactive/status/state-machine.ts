@@ -94,7 +94,7 @@ interface ToolJudgingStatusEvent {
 /** The safety judge settled a verdict for the active main-session tool call. */
 interface ToolJudgedStatusEvent {
 	type: "tool_judged";
-	toolName: string;
+	toolCallId: string;
 	verdict: "allow" | "block" | "none" | "escalated";
 	latencyMs: number;
 }
@@ -710,15 +710,9 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 		}
 		case "tool_judged": {
 			const admission = { verdict: event.verdict, latencyMs: event.latencyMs };
-			const tag = (tool: ToolOverlay): ToolOverlay => (tool.toolName === event.toolName ? { ...tool, admission } : tool);
-			const tool = prev.tool ? tag(prev.tool) : undefined;
-			const activeTools = prev.activeTools?.map(tag);
-			if (tool === prev.tool && activeTools === prev.activeTools) return prev;
-			return {
-				...prev,
-				...(tool !== undefined ? { tool } : {}),
-				...(activeTools !== undefined ? { activeTools } : {}),
-			};
+			return mapToolOverlays(prev, event.toolCallId, (tool) =>
+				tool.toolCallId === event.toolCallId ? { ...tool, admission } : tool,
+			);
 		}
 		case "tool_resumed": {
 			// The engine started this call before it parked on the card or the judge's review; that time is not time running.

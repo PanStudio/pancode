@@ -179,5 +179,8 @@ export function safetyJudgementContext(input: SafetyJudgementInput): TelemetryCo
 		turnId: input.turnId,
 		toolCallId: input.toolCallId,
 	});
-	return owner && asSideAgent(owner, "safety-judge");
+	if (!owner) return undefined;
+	// A surrounding tool's context is not evidence that it was the subject of this review.
+	const { toolCallId: _ambient, ...scope } = owner;
+	return asSideAgent(input.toolCallId ? { ...scope, toolCallId: input.toolCallId } : scope, "safety-judge");
 }
