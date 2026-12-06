@@ -393,14 +393,17 @@ export function createAgentEventHandler(
 				delta?: string;
 				partial?: AgentMessage;
 			};
-			if (
-				(assistantEvent.type === "text_delta" || assistantEvent.type === "thinking_delta") &&
-				state.repetitionAbortReason === null &&
-				state.activeInterruptReason === null
-			) {
-				const thinking = assistantEvent.type === "thinking_delta";
+			const isTextDelta = assistantEvent.type === "text_delta";
+			const isThinkingDelta = assistantEvent.type === "thinking_delta";
+			const extractedDelta = isTextDelta
+				? extractText(assistantEvent.partial)
+				: isThinkingDelta
+					? extractThinking(assistantEvent.partial)
+					: undefined;
+			if (extractedDelta !== undefined && state.repetitionAbortReason === null && state.activeInterruptReason === null) {
+				const thinking = isThinkingDelta;
 				const key = thinking ? "thinking" : "text";
-				const streamed = thinking ? extractThinking(assistantEvent.partial) : extractText(assistantEvent.partial);
+				const streamed = extractedDelta;
 				// A replacement-style diffusion frame can shorten the text; measure growth from what it now holds.
 				repetitionCheck[key] = Math.min(repetitionCheck[key], streamed.length);
 				if (shouldAssessRepetition(streamed.length, repetitionCheck[key])) {
@@ -441,8 +444,8 @@ export function createAgentEventHandler(
 					scope.localRuntime.agent.abort();
 				}
 			}
-			if (assistantEvent.type === "text_delta") {
-				const partialText = extractText(assistantEvent.partial);
+			if (isTextDelta) {
+				const partialText = extractedDelta ?? "";
 				const frame = readDiffusionFrame(assistantEvent);
 				if (frame) {
 					deps.emit({
@@ -482,12 +485,12 @@ export function createAgentEventHandler(
 					}
 				}
 			}
-			if (assistantEvent.type === "thinking_delta") {
+			if (isThinkingDelta) {
 				deps.emit({
 					type: "thinking_delta",
 					contentIndex: assistantEvent.contentIndex ?? 0,
 					delta: assistantEvent.delta ?? "",
-					partialThinking: extractThinking(assistantEvent.partial),
+					partialThinking: extractedDelta ?? "",
 				});
 			}
 		}

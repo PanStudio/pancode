@@ -473,17 +473,26 @@ function lastMatchIndex(pattern: RegExp, text: string): number {
 	return [...text.matchAll(pattern)].at(-1)?.index ?? -1;
 }
 
-/** Reads only the tail, so a long answer costs each delta nothing. A quoted opener makes this literally true too. */
-function callMarkupOpen(prev: boolean, partialText: string | undefined): boolean {
-	// An event without the accumulated text has nothing to read, so what was already open stays open.
-	if (partialText === undefined) return prev;
-	const tail = partialText.slice(-CALL_MARKUP_TAIL_CHARS);
+function scanCallMarkup(prev: boolean, window: string): boolean {
 	// Both opener and closer tags start with `<`; normal prose without one cannot change state.
-	if (!tail.includes("<")) return prev;
-	const open = lastMatchIndex(CALL_MARKUP_OPEN, tail);
-	const close = lastMatchIndex(CALL_MARKUP_CLOSE, tail);
+	if (!window.includes("<")) return prev;
+	const open = lastMatchIndex(CALL_MARKUP_OPEN, window);
+	const close = lastMatchIndex(CALL_MARKUP_CLOSE, window);
 	if (close > open) return false;
 	return open >= 0 || prev;
+}
+
+/** Advances call-markup tracking over a carried tail, avoiding O(N) ConsString flattening of partialText per delta. */
+function advanceCallMarkup(
+	prevOpen: boolean,
+	prevTail: string | undefined,
+	delta: string | undefined,
+): { open: boolean; tail: string } {
+	const carried = prevTail ?? "";
+	if (delta === undefined || delta.length === 0) return { open: prevOpen, tail: carried };
+	const window = carried + delta;
+	const tail = window.length > CALL_MARKUP_TAIL_CHARS ? window.slice(-CALL_MARKUP_TAIL_CHARS) : window;
+	return { open: scanCallMarkup(prevOpen, window), tail };
 }
 
 export function reduceStatus(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceContext): AgentStatus {
@@ -610,6 +619,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 				...refreshMeaningful(prev, ctx),
 				toolMarkupRepromptSince: event.message.role === "assistant" ? undefined : prev.toolMarkupRepromptSince,
 				writingCallAsText: undefined,
+				callMarkupTail: undefined,
 				runTally: foldMessageIntoRunTally(prev.runTally ?? emptyRunTally(), event.message),
 			};
 		case "tool_execution_end": {
@@ -661,19 +671,35 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 			return transitionToStreamPhase(next, base, "thinking");
 		}
 		// A diffusion frame is answer text arriving, whole rather than sliced.
-		case "text_frame":
-		case "text_delta": {
+		case "text_frame": {
 			const current = leaveRetryOnOutput(prev, ctx);
 			const base = activePhaseAfterStuck(current);
+			const tail = event.text.slice(-CALL_MARKUP_TAIL_CHARS);
 			const next = refreshMeaningful(
 				{
 					...current,
 					phase: base,
 					preparingToolCall: false,
-					writingCallAsText: callMarkupOpen(
-						current.writingCallAsText === true,
-						event.type === "text_frame" ? event.text : event.partialText,
-					),
+					writingCallAsText: scanCallMarkup(current.writingCallAsText === true, tail),
+					callMarkupTail: tail,
+				},
+				ctx,
+			);
+			// Streamed answer text while a tool still shows as running: same as
+			// above, the model is writing, so the running-tool spinner must clear.
+			return transitionToStreamPhase(next, base, "writing");
+		}
+		case "text_delta": {
+			const current = leaveRetryOnOutput(prev, ctx);
+			const base = activePhaseAfterStuck(current);
+			const markup = advanceCallMarkup(current.writingCallAsText === true, current.callMarkupTail, event.delta);
+			const next = refreshMeaningful(
+				{
+					...current,
+					phase: base,
+					preparingToolCall: false,
+					writingCallAsText: markup.open,
+					callMarkupTail: markup.tail,
 				},
 				ctx,
 			);
