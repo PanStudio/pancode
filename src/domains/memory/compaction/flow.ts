@@ -466,7 +466,8 @@ export async function runCompactionFlow(
 			result = await runOnRoute(activeRoute, !hasOverride, false);
 		} catch (error) {
 			// A summary too large for the `context.compaction.model` override's window, by the local fit check or the
-			// provider's own overflow, runs once more on the chat route when that route's window is larger.
+			// provider's own overflow, runs once more on the chat route unless both routes report known windows and the
+			// chat route's window is no larger than the override's (an unreported 0 window lets the server decide).
 			const isWindowFallbackCause =
 				compactionFailureOf(error, false).cause === "window" || isProviderOverflowFailure(error);
 			if (!hasOverride || budget?.signal?.aborted || !isWindowFallbackCause) throw error;

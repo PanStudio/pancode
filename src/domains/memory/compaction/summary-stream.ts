@@ -7,7 +7,12 @@ import { isCopilotRefusal } from "../../../core/copilot-refusal.js";
 import { rememberOAuthCallFailure, withOAuthRefresh } from "../../../core/oauth-retry.js";
 import type { SurfaceId } from "../../../core/side-surfaces.js";
 import { ceilChars, normalizeTokenUsage } from "../../../core/token-split.js";
-import { hasAssistantGenerationDelta, isEngineContextOverflow, streamSimple } from "../../../engine/ai.js";
+import {
+	hasAssistantGenerationDelta,
+	isEngineContextOverflow,
+	isProviderContentFilter,
+	streamSimple,
+} from "../../../engine/ai.js";
 import type { Usage } from "../../../engine/types.js";
 import {
 	type CompactionUsage,
@@ -94,10 +99,10 @@ function retainReportedUsage(previous: Record<string, unknown>, raw: unknown): R
 
 /**
  * The provider reported a context overflow. Read on the provider's own message, before any prefix, so anchored
- * exclusions still apply; a Copilot refusal is never an overflow and is never retried on another connection.
+ * exclusions still apply; Copilot refusals and content-filter refusals stay terminal and never retry across routes.
  */
 function isProviderOverflowMessage(rawMessage: string): boolean {
-	return !isCopilotRefusal(rawMessage) && isEngineContextOverflow(rawMessage);
+	return !isCopilotRefusal(rawMessage) && !isProviderContentFilter(rawMessage) && isEngineContextOverflow(rawMessage);
 }
 
 /** A strict host-delta live summary was cleanly refused before any RPC check or send; safe to fall back to portable. */

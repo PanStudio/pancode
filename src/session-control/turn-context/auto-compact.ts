@@ -541,6 +541,30 @@ export function createTurnContextAutoCompact(
 	return performAutoCompact;
 }
 
+/**
+ * T4: build the cached-prefix summary port for the in-flight chat runtime, or null when the chat connection
+ * switched mid-turn so the old runtime's cached prefix is never billed or admitted under the new connection.
+ */
+async function prepareChatRouteLivePrefix(
+	agentRuntime: AgentRuntime,
+	lastMainRequest: TurnContextScope["state"]["lastMainRequest"],
+	snapshotConnection: string | null | undefined,
+	liveConnection: string | null | undefined,
+	signal?: AbortSignal,
+) {
+	if (snapshotConnection !== agentRuntime.connectionId || liveConnection !== agentRuntime.connectionId) return null;
+	const prepared = await prepareInPrefixSummary(
+		agentRuntime.agent,
+		lastMainRequest?.runtime === agentRuntime ? lastMainRequest.record : undefined,
+		{ free: agentRuntime.runtimeResolution.pricedBy === "free" },
+		signal,
+	);
+	if (typeof prepared === "string") return null;
+	// The live request keeps the turn's thinking, so its output cap is sized for it (CTX-3).
+	const thinkingLevel = agentRuntime.runtimeResolution.effectiveThinkingLevel;
+	return thinkingLevel !== undefined ? { ...prepared, thinkingLevel } : prepared;
+}
+
 /** The summary phase of an automatic compaction: the paid summary call, its activity rail and how the pass settles. */
 export function createAutoCompactSummary(
 	shared: TurnContextScope,
@@ -774,19 +798,14 @@ export function createAutoCompactSummary(
 								}
 							: {}),
 						// T4: the summary may ride the cached prefix of the last request this runtime sent.
-						livePrefix: async (prefixSignal?: AbortSignal) => {
-							const last = state.lastMainRequest;
-							const prepared = await prepareInPrefixSummary(
-								agentRuntime.agent,
-								last?.runtime === agentRuntime ? last.record : undefined,
-								{ free: agentRuntime.runtimeResolution.pricedBy === "free" },
+						livePrefix: (prefixSignal?: AbortSignal) =>
+							prepareChatRouteLivePrefix(
+								agentRuntime,
+								state.lastMainRequest,
+								settings.chat.connection,
+								deps.getSettings().chat.connection,
 								prefixSignal,
-							);
-							if (typeof prepared === "string") return null;
-							// The live request keeps the turn's thinking, so its output cap is sized for it (CTX-3).
-							const thinkingLevel = agentRuntime.runtimeResolution.effectiveThinkingLevel;
-							return thinkingLevel !== undefined ? { ...prepared, thinkingLevel } : prepared;
-						},
+							),
 						...(summarySignal ? { signal: summarySignal } : {}),
 						onRouteFallback: ({ connectionId, modelId }) => {
 							activeSummaryRoute = `${connectionId}/${modelId}`;
