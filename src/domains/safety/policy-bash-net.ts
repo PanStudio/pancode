@@ -274,7 +274,10 @@ export function evaluateBashPolicy(
 	// runs in yolo, and is denied in a read-only run. The rule pack scanned
 	// the full string, so a destructive verb behind an operator was caught before
 	// this point.
-	if (hasSequencingOperators(command)) {
+	if (
+		hasSequencingOperators(command) ||
+		(recognitionCommand !== command && hasSequencingOperators(recognitionCommand))
+	) {
 		// Redirection syntax changes where output goes, not whether repository
 		// code executes. Keep script previews even though autonomy admits the call.
 		const scriptSegments = commandArgumentSegments(recognitionCommand)

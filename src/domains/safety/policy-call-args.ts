@@ -3,13 +3,23 @@
 import path from "node:path";
 import { canonicalizeExistingPath, canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { type ShellToken, scanShellLike } from "./shell-scan.js";
+
+function hasOperatorToken(token: ShellToken): boolean {
+	return token.operator || token.unterminated === true;
+}
+
+function hasSubstitutionToken(token: ShellToken): boolean {
+	return token.commandSubstitution === true || (token.substitutions?.length ?? 0) > 0;
+}
 
 /**
- * Sequencing and redirection operators. These defeat per-command allowlist
- * matching but hide nothing from the rule pack, which scans the full string.
+ * Sequencing and redirection operators from the shell scanner (including lone
+ * `&`, subshells, newlines, and unterminated quotes). These defeat per-command
+ * allowlist matching but hide nothing from the rule pack, which scans the full string.
  */
 export function hasSequencingOperators(command: string): boolean {
-	return /(\|\||&&|;|\||>>?|<|\n|\r)/.test(command);
+	return scanShellLike(command).some(hasOperatorToken);
 }
 
 /**
@@ -18,13 +28,12 @@ export function hasSequencingOperators(command: string): boolean {
  * can ask in default while yolo passes the ordinary confirmation.
  */
 export function hasCommandSubstitution(command: string): boolean {
-	// `<(...)` and `>(...)` run their script exactly as `$(...)` does.
-	return /(`|\$\(|[<>]\()/.test(command);
+	return scanShellLike(command).some(hasSubstitutionToken);
 }
 
-/** Any shell operator at all; project policy entries with `shellOperators: deny` reject both kinds. */
+/** Any shell operator or substitution; project policy entries with `shellOperators: deny` and lone-command checks reject both kinds. */
 export function hasShellOperators(command: string): boolean {
-	return hasSequencingOperators(command) || hasCommandSubstitution(command);
+	return scanShellLike(command).some((token) => hasOperatorToken(token) || hasSubstitutionToken(token));
 }
 
 /** A path that cannot be canonicalized is under nothing. */
