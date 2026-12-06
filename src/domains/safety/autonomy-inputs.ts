@@ -42,7 +42,7 @@ export function autonomyCallInputs(
 		exposure,
 		readOutsideWorkspace,
 		options: {
-			executeRecognized: decision.policy?.execRecognition !== "unrecognized",
+			executeRecognized: decision.policy?.execRecognition === "recognized",
 			...(readOutsideWorkspace ? { readOutsideWorkspace: true } : {}),
 			...(extra.dispatchPlanScale === true ? { dispatchPlanScale: true } : {}),
 			...(exposure === "outward" ? { exposure } : {}),

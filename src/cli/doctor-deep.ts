@@ -162,7 +162,7 @@ export function contractDryRunFindings(options: ContractDryRunOptions): DoctorFi
 				decision.reasonCode === SCRATCH_DISPOSABLE_REASON_CODE
 					? "allow"
 					: mapAutonomy(level, decision.actionClass, {
-							executeRecognized: decision.execRecognition !== "unrecognized",
+							executeRecognized: decision.execRecognition === "recognized",
 						});
 			runs = disposition === "allow";
 			// The mapping asks only at default, and it denies only the action

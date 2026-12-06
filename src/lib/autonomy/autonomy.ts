@@ -190,7 +190,7 @@ export function mapAutonomy(
 			if (options.dispatchPlanScale === true && level !== "yolo") return "ask";
 			return "allow";
 		case "execute": {
-			if (options.executeRecognized !== false) return "allow";
+			if (options.executeRecognized === true) return "allow";
 			return level === "yolo" ? "allow" : "ask";
 		}
 		case "unknown":
