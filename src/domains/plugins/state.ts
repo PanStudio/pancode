@@ -2,11 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import {
-	closeSync,
 	cpSync,
 	existsSync,
 	lstatSync,
-	openSync,
 	readdirSync,
 	realpathSync,
 	renameSync,
@@ -17,7 +15,6 @@ import {
 import path from "node:path";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
-import { makeDirectorySync } from "../../core/make-directory.js";
 import { derivedPublisher, publisherCollision, readPublisher } from "../../core/package-publisher.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
@@ -25,6 +22,7 @@ import { isPluginId } from "../../core/plugin-id.js";
 import { projectRootFromPackageBase, pruneGeneratedProjectDir } from "../../core/project-ignore-prune.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
+import { tryWithStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { projectPackageTrust } from "../../core/workspace-trust.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
@@ -175,25 +173,6 @@ export class PluginWriterRefusal extends Error {
 	}
 }
 
-function acquireScopeLock(scope: PluginScope, cwd: string): () => void {
-	assertManagedBase(PLUGIN_STATE, scope, cwd);
-	if (scope === "user") pancodeConfigDir();
-	makeDirectorySync(pluginBaseDir(scope, cwd));
-	const lock = path.join(pluginBaseDir(scope, cwd), ".mutation.lock");
-	let fd: number;
-	try {
-		fd = openSync(lock, "wx", 0o600);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "EEXIST")
-			throw new PluginWriterRefusal("locked", "another plugin operation holds the installation lock");
-		throw error;
-	}
-	return () => {
-		closeSync(fd);
-		rmSync(lock, { force: true });
-	};
-}
-
 /**
  * Hold one scope's cooperative `.mutation.lock` around `fn`. Non-blocking: a
  * held lock throws a `locked` refusal immediately, so two holders can never
@@ -201,12 +180,11 @@ function acquireScopeLock(scope: PluginScope, cwd: string): () => void {
  * and lets the writer take its own; the same scope must never be nested.
  */
 export function withPluginScopeLock<T>(scope: PluginScope, cwd: string, fn: () => T): T {
-	const release = acquireScopeLock(scope, cwd);
-	try {
-		return fn();
-	} finally {
-		release();
-	}
+	assertManagedBase(PLUGIN_STATE, scope, cwd);
+	if (scope === "user") pancodeConfigDir();
+	const attempt = tryWithStateFileLockSync(path.join(pluginBaseDir(scope, cwd), ".mutation"), fn);
+	if (!attempt.held) throw new PluginWriterRefusal("locked", "another plugin operation holds the installation lock");
+	return attempt.value;
 }
 
 function withMutation(scope: PluginScope, cwd: string, work: () => PluginMutationResult): PluginMutationResult {
