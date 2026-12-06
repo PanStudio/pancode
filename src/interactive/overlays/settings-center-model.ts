@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS, THINKING_LEVELS } from "../../core/defaults.js";
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
 import { SETTINGS_AREAS as SETTINGS_SECTIONS, settingsPlacementForRow } from "../../core/settings-areas.js";
+import { settingsChangeKind } from "../../core/settings-change-kind.js";
 /** The settings center's row, section and item types, its layout constants, and the per-setting scope and default reads. */
 import { settingsPathForRow } from "../../core/settings-controls.js";
 import { SETTINGS_LABELS_BY_ID } from "../../core/settings-copy.js";
@@ -74,14 +75,6 @@ export const SHIPPED_RESILIENCE_COOLDOWN_MS = DEFAULT_SETTINGS.fleet.retry.route
  * overlay only offers a global save that a restart picks up.
  */
 type SettingScope = "live" | "restart";
-const RESTART_REQUIRED_IDS = new Set<string>([
-	"fleet.concurrency",
-	"integrations.providerPackages",
-	"interface.mode",
-	"interface.fullscreenScrollbar",
-	// The consult tool is registered once, at startup, with the engine chosen then.
-	"systemOne.use",
-]);
 
 export const SETTINGS_SECTION_DESCRIPTIONS = Object.fromEntries(
 	SETTINGS_SECTIONS.map((section) => [section.id, section.description]),
@@ -221,7 +214,10 @@ export function cycleAffordance(): string {
 }
 
 export function scopeForId(id: EditableSettingId): SettingScope {
-	return RESTART_REQUIRED_IDS.has(id) ? "restart" : "live";
+	const path = settingsPathForRow(id);
+	// Read-only synthetic rows are not settings keys; keep them out of the restart-required fallback.
+	if (path === "safetyNet" || path.startsWith("fleet.endpoints.")) return "live";
+	return settingsChangeKind(path) === "restartRequired" ? "restart" : "live";
 }
 
 /** Shipped default as a display string, for the "default: X" hint and the modified marker. */
