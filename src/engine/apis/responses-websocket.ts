@@ -132,13 +132,18 @@ export function closeResponsesWebSockets(): void {
 	health.clear();
 }
 
-/** The fields whose change makes the provider read the request as another conversation state, in a stable form. */
+/**
+ * The fields whose change makes the provider read the request as another conversation state, in a stable form.
+ * `max_output_tokens` limits only the new response, and the provider applies a changed limit to a continued one, so
+ * the output budget shrinking as the context fills keeps the delta frame (Pi #12444).
+ */
 function comparisonKey(body: Payload): string {
 	const {
 		input: _input,
 		previous_response_id: _previous,
 		client_metadata: _metadata,
 		generate: _generate,
+		max_output_tokens: _maxOutput,
 		...rest
 	} = body;
 	if (isRecord(rest.prompt_cache_options)) {
