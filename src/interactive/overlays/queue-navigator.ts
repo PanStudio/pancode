@@ -10,6 +10,7 @@
  */
 
 import { type PickerDetail, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
+import { formatQueueAge } from "../../core/views/steering-format.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import type { QueuedChatMessage } from "../../session-control/chat-loop.js";
@@ -62,15 +63,6 @@ export interface QueueNavigatorDeps {
 	onClose(): void;
 	requestRender(): void;
 	now?: () => number;
-}
-
-/** `12s`, `4m`, `2h`: how long an entry has been waiting. */
-export function formatQueueAge(ms: number): string {
-	const seconds = Math.max(0, Math.floor(ms / 1000));
-	if (seconds < 60) return `${seconds}s`;
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return `${minutes}m`;
-	return `${Math.floor(minutes / 60)}h`;
 }
 
 /** The slot word a row shows for an entry: `steer` lands at the next slot, `later` at the end of the turn. */

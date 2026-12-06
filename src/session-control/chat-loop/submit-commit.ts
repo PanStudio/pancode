@@ -46,7 +46,7 @@ interface SubmitCommitInput {
 }
 
 /** The committed turn: its ledger identity, the prompt it runs and the policies its settlement restores. */
-interface SubmitCommit {
+export interface SubmitCommit {
 	userTurnId: string | null;
 	turnIndex: number;
 	runtimePromptText: string;
@@ -56,43 +56,86 @@ interface SubmitCommit {
 }
 
 /**
- * Commits one admitted turn: appends the user turn, stamps and persists its context snapshot, notes the cache
- * disturbances, marks the loop streaming and arms the turn's policies. Resolves null when the turn lost its
- * admission first; `submit` then returns.
+ * An admitted turn ready to commit. `commit` is synchronous when the session already exists, so the prompt run calls
+ * it with no yield between its admission check, the append, the transcript emit and `agent.prompt`: a turn whose
+ * admission is lost is never recorded nor shown. Only a submit that creates its session awaits its writer, after
+ * the append and before the rest of the commit (#434); such a first turn never carries a queued batch.
  */
-export async function commitSubmittedTurn(
+export interface SubmitCommitter {
+	commit(): SubmitCommit | Promise<SubmitCommit>;
+}
+
+/**
+ * The async half before the commit: the machine turn's start, then the turn's telemetry lease when the session
+ * already exists. Resolves null when the turn lost its admission first; `submit` then returns.
+ */
+export async function openSubmitCommit(
 	loop: ChatLoopScope,
 	state: ChatLoopSubmitState,
 	turn: SubmitTurn,
 	input: SubmitCommitInput,
-): Promise<SubmitCommit | null> {
-	const { context, deps, emit, middlewareToolChoice, operatorTurnIndex, outcomeCollector, persistence, retrySettings } =
-		loop;
-	const {
-		options,
-		admissionCurrent,
-		agentRuntime,
-		interrupted,
-		previousRunSnapshot,
-		previousThinkingLevel,
-		previousModel,
-		reservedUserTurnId,
-		operatorText,
-		referencedPaths,
-		turnControlRecord,
-		pendingSkillPolicy,
-		toolSignature,
-		askUserPolicy,
-		submittedText,
-		compiledPrompt,
-	} = input;
-	let { turnSnapshot } = input;
+): Promise<SubmitCommitter | null> {
+	const { deps } = loop;
+	const { options, admissionCurrent } = input;
 	if (!admissionCurrent()) return null;
 
 	if (options.machineTurn !== undefined) {
 		if (!options.machineTurn.onStarting() || !admissionCurrent() || state.streaming) return null;
 	}
 
+	// The writer opens before the append, so a submit that already has a session commits with no await after it
+	// (#434); a failed or refused acquisition is not retried after the append. The first submit creates its session
+	// in the append and opens its writer after it, in the commit.
+	const sessionBeforeAppend = deps.session?.current();
+	const leaseAttempted = sessionBeforeAppend !== undefined && sessionBeforeAppend !== null;
+	if (!turn.turnLease && sessionBeforeAppend && deps.telemetry?.acquireTelemetrySession) {
+		try {
+			turn.turnLease = await deps.telemetry.acquireTelemetrySession(
+				sessionBeforeAppend,
+				mainAgent(sessionBeforeAppend.id),
+			);
+		} catch {
+			// The writer reports its own failure; telemetry cannot abort a submitted turn (#434).
+		}
+	}
+	if (!admissionCurrent()) return null;
+	return { commit: () => commitSubmittedTurn(loop, state, turn, input, leaseAttempted) };
+}
+
+/** The synchronous commit; it awaits only the writer of a session its own append created. */
+function commitSubmittedTurn(
+	loop: ChatLoopScope,
+	state: ChatLoopSubmitState,
+	turn: SubmitTurn,
+	input: SubmitCommitInput,
+	leaseAttempted: boolean,
+): SubmitCommit | Promise<SubmitCommit> {
+	const { deps } = loop;
+	const appended = appendSubmittedTurn(loop, state, input);
+	// The first submit creates its session after capture; open its writer before session events land (#434).
+	const landedSession = leaseAttempted ? undefined : deps.session?.current();
+	const telemetry = deps.telemetry;
+	if (!turn.turnLease && landedSession && telemetry?.acquireTelemetrySession) {
+		return (async () => {
+			try {
+				turn.turnLease = await telemetry.acquireTelemetrySession?.(landedSession, mainAgent(landedSession.id));
+			} catch {
+				// The writer reports its own failure; telemetry cannot abort a submitted turn (#434).
+			}
+			return finishSubmittedTurn(loop, state, turn, input, appended);
+		})();
+	}
+	return finishSubmittedTurn(loop, state, turn, input, appended);
+}
+
+/** Appends the user turn and its host-skill rows, and draws a delivery no caller drew. */
+function appendSubmittedTurn(
+	loop: ChatLoopScope,
+	state: ChatLoopSubmitState,
+	input: SubmitCommitInput,
+): { userTurnId: string | null; turnIndex: number } {
+	const { context, deps, emit, middlewareToolChoice, operatorTurnIndex, persistence } = loop;
+	const { options, agentRuntime, interrupted, reservedUserTurnId, operatorText, referencedPaths, submittedText } = input;
 	// 5. Append the user turn, then stamp and persist the snapshot.
 	// PendingSkillRequest is intent only; SkillActivation ledger entries
 	// are recorded on skill-load success.
@@ -106,6 +149,7 @@ export async function commitSubmittedTurn(
 		reservedUserTurnId,
 		options.origin,
 		options.operatorAuthored === true,
+		options.queuedBatch?.members,
 	);
 	if (userTurnId !== null) {
 		for (const { activation, body } of input.hostSkills)
@@ -131,24 +175,58 @@ export async function commitSubmittedTurn(
 	// An interrupt was submitted while a run was active, so no caller drew
 	// it in the transcript; render it here, after the cancel notice and the
 	// cancelled run's leftovers, which is the order the ledger has. A queued
-	// entry sent from idle has no caller to draw it either.
-	if (interrupted || (options.steering === "interrupt" && options.queued !== undefined))
+	// entry sent from idle has no caller to draw it either. A framed batch is
+	// emitted here once, with its members, and never before.
+	const batch = options.queuedBatch;
+	if (batch !== undefined)
+		emit({
+			type: "queued_user_turn",
+			text: batch.renderedText,
+			kind: interrupted || options.steering === "interrupt" ? "interrupt" : batch.kind,
+			members: [...batch.members],
+			clientOwnedPrompt: false,
+		});
+	else if (
+		interrupted ||
+		(options.steering === "interrupt" && (options.queued !== undefined || options.continuesMessage !== undefined))
+	)
 		emit({
 			type: "queued_user_turn",
 			text: operatorText,
 			kind: "interrupt",
 			...(options.display ? { display: options.display } : {}),
 			...(options.origin !== undefined ? { origin: options.origin } : {}),
+			// A server-assembled replacement (a send-now or a triage interrupt continuing a queued message) is mail the
+			// client never held; only a prompt the client submitted itself is already on its side.
+			clientOwnedPrompt: options.queued === undefined && options.continuesMessage === undefined,
 		});
-	// The first submit creates its session after capture; open its writer before session events land (#434).
-	const landedSession = deps.session?.current();
-	if (!turn.turnLease && landedSession && deps.telemetry?.acquireTelemetrySession) {
-		try {
-			turn.turnLease = await deps.telemetry.acquireTelemetrySession(landedSession, mainAgent(landedSession.id));
-		} catch {
-			// The writer reports its own failure; telemetry cannot abort a submitted turn (#434).
-		}
-	}
+	return { userTurnId, turnIndex };
+}
+
+/** The rest of the commit: the turn's control row, cache notes, snapshot, streaming state and policies. */
+function finishSubmittedTurn(
+	loop: ChatLoopScope,
+	state: ChatLoopSubmitState,
+	turn: SubmitTurn,
+	input: SubmitCommitInput,
+	appended: { userTurnId: string | null; turnIndex: number },
+): SubmitCommit {
+	const { context, deps, outcomeCollector, retrySettings } = loop;
+	const {
+		options,
+		agentRuntime,
+		previousRunSnapshot,
+		previousThinkingLevel,
+		previousModel,
+		turnControlRecord,
+		pendingSkillPolicy,
+		toolSignature,
+		askUserPolicy,
+		submittedText,
+		compiledPrompt,
+	} = input;
+	const { userTurnId, turnIndex } = appended;
+	let { turnSnapshot } = input;
 	context.logPromptCompileIfPending();
 	if (turnControlRecord) {
 		outcomeCollector.recordControl(turnControlRecord);
@@ -237,11 +315,6 @@ export async function commitSubmittedTurn(
 		turn.releaseForeground();
 		turn.releaseForeground = foregroundOn(runtime);
 	};
-	try {
-		options.onAdmitted?.();
-	} catch {
-		// Admission observers are bookkeeping only and cannot affect the turn.
-	}
 	const runtimePromptText = submittedText;
 	if (options.requestContinuation !== true && deps.readSessionEntries) {
 		const prior = agentRuntime.agent.state.messages;

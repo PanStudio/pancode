@@ -14,6 +14,7 @@ import type { PackIdentity } from "../core/pack-identity.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { sumFactSums, sumFacts } from "../core/telemetry/pricing.js";
 import { asRecord } from "../core/type-guards.js";
+import type { QueuedMemberView } from "../core/views/steering-format.js";
 import type { MiddlewareToolChoiceControl } from "../domains/middleware/index.js";
 import { noteAnthropicStreamQuota, noteCodexStreamQuota } from "../domains/quota/index.js";
 import { endpointDigest } from "../domains/session/context-accounting.js";
@@ -54,6 +55,14 @@ import type { QueuedMessageKind } from "./turn-queues.js";
 import type { RetryStatusPayload } from "./turn-recovery.js";
 import type { AgentRuntime, ChatLoopConnection, TurnPersistenceState } from "./turn-state.js";
 
+/** What an injected message was in the queue: the lane it rode and, for a frame, its members' typed words. */
+interface QueuedInjection {
+	kind: QueuedMessageKind;
+	origin?: string;
+	displayText?: string;
+	queuedMembers?: ReadonlyArray<QueuedMemberView>;
+}
+
 interface TurnPersistenceDeps {
 	/** Runs before any turn is written, so a ledger fact can precede the text it describes. */
 	beforeTurnRecorded?: (session: SessionContract) => void;
@@ -68,8 +77,8 @@ interface TurnPersistenceDeps {
 	/** Consume a user text the loop already persisted itself (echo dedupe). */
 	consumePersistedEcho: (text: string) => boolean;
 	/** Remove a queued-mirror entry once the engine injects it. */
-	/** Returns the queue the entry rode and its machine origin, when the text was a queued entry. */
-	removeQueuedMirrorEntry: (text: string) => { kind: QueuedMessageKind; origin?: string } | undefined;
+	/** Returns the queue the delivery rode, its machine origin and a frame's members, when it was a queued delivery. */
+	removeQueuedMirrorEntry: (message: AgentMessage, text: string) => QueuedInjection | undefined;
 	/** Prompt-cache record for a persisted assistant call (T3.2 + cold stamp). */
 	promptCachePayloadForAssistant: (
 		usage: Usage,
@@ -142,6 +151,8 @@ export interface TurnPersistence {
 		origin?: string,
 		/** Persisted as `operatorAuthored` beside `origin` when the operator wrote the text. */
 		operatorAuthored?: boolean,
+		/** The framed batch's members, so a `/resume` draws each one as the live transcript did. */
+		queuedMembers?: ReadonlyArray<QueuedMemberView>,
 	): string | null;
 	appendBudgetBlock(block: BudgetBlockData): void;
 	appendInRunContinuation(): void;
@@ -364,7 +375,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 				return;
 			}
 			if (text.trim().length === 0) return;
-			const queued = deps.removeQueuedMirrorEntry(text);
+			const queued = deps.removeQueuedMirrorEntry(message, text);
 			const origin = queued?.origin;
 			// FX-40: the handed-over message starts its sender's turn, so a continuation or job run it lands in is attended
 			// from here when the operator sent it; a peer's message keeps its own origin.
@@ -396,6 +407,10 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 					text,
 					...(origin !== undefined ? { origin } : {}),
 					...(queued !== undefined ? { queued: queued.kind } : {}),
+					...(queued?.displayText !== undefined ? { displayText: queued.displayText } : {}),
+					...(queued?.queuedMembers !== undefined && queued.queuedMembers.length > 0
+						? { queuedMembers: queued.queuedMembers.map((member) => ({ ...member })) }
+						: {}),
 				},
 			});
 			state.lastTurnId = userTurn.id;
@@ -518,6 +533,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			id,
 			origin,
 			operatorAuthored,
+			queuedMembers,
 		): string | null {
 			if (!deps.session) return null;
 			if (!deps.session.current()) {
@@ -534,6 +550,10 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			const payload: Record<string, unknown> = images ? { content: [{ type: "text", text }, ...images] } : { text };
 			if (operatorText !== undefined && operatorText !== text) payload.operatorText = operatorText;
 			if (displayText !== undefined && displayText !== (operatorText ?? text)) payload.displayText = displayText;
+			// A fresh-prompt batch never sets `queued`: its row opens a new turn on replay.
+			if (queuedMembers !== undefined && queuedMembers.length > 0) {
+				payload.queuedMembers = queuedMembers.map((member) => ({ ...member }));
+			}
 			if (origin !== undefined) payload.origin = origin;
 			if (origin !== undefined && operatorAuthored === true) payload.operatorAuthored = true;
 			if (synthetic) {

@@ -24,6 +24,7 @@ export function createChatLoopCancel(
 		| "emitNotice"
 		| "guardStoppedOwner"
 		| "machineTurnRunning"
+		| "operatorStopSerial"
 		| "pendingCompactionPaint"
 		| "pendingMachineCancellation"
 		| "pendingPreTurnRead"
@@ -51,6 +52,8 @@ export function createChatLoopCancel(
 			}
 			// A stop now supersedes one still waiting for the tool boundary.
 			loop.boundaryStop = null;
+			// A submit admitted before this stop (an interrupt still waiting for the prior run) must not start after it.
+			if (!isRedirectReason(options?.reason)) loop.operatorStopSerial += 1;
 			const machineCancellation = loop.pendingMachineCancellation;
 			loop.pendingMachineCancellation = null;
 			const preserveQueue = machineCancellation !== null && machineCancellation === loop.machineTurnRunning;

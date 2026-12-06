@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
+import { formatQueueAge } from "../core/views/steering-format.js";
 import type { Component } from "../engine/tui.js";
 import { truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { QueuedChatMessage } from "../session-control/chat-loop.js";
-import { formatQueueAge, queueEntryMarks, queueSlotWord } from "./overlays/queue-navigator.js";
+import { queueEntryMarks, queueSlotWord } from "./overlays/queue-navigator.js";
 import { dotSep, GLYPH, type PancodeTheme, pancodeTheme, rule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 

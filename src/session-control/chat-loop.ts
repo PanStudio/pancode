@@ -38,6 +38,7 @@ import type { TurnAbortSource } from "../core/telemetry/live-events.js";
 import { snapshotTurnConstraints, type TurnConstraints } from "../core/turn-constraints.js";
 import type { TurnOrigin, TurnToolCall } from "../core/turn-origin.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
+import type { QueuedMemberView } from "../core/views/steering-format.js";
 import type { BudgetInspection } from "../domains/context/budget/inspection.js";
 import type { DispatchContract } from "../domains/dispatch/index.js";
 import type { PinnedContextBlock } from "../domains/extensions/pinned-context.js";
@@ -91,6 +92,8 @@ import type { LiveContextUsage, TurnContextDeps } from "./turn-context.js";
 import type { TurnOutcomeCollector } from "./turn-outcome-collector.js";
 import type { PrewarmOutcome } from "./turn-prewarm.js";
 import type {
+	PromptBatch,
+	QueueContinuation,
 	QueuedChatMessage,
 	QueuedMessageKind,
 	QueuedMessagesSnapshot,
@@ -107,7 +110,7 @@ import {
 	type TurnPreparationStep,
 } from "./turn-state.js";
 
-export type { QueuedChatMessage } from "./turn-queues.js";
+export type { PromptBatch, QueuedChatMessage } from "./turn-queues.js";
 export type { MovedRoute, RetryStatusPayload, RetryStatusPhase } from "./turn-recovery.js";
 export type { ChatLoopRunSnapshot } from "./turn-state.js";
 
@@ -130,6 +133,13 @@ interface QueuedUserTurnEvent {
 	text: string;
 	/** `interrupt` marks a message that cancelled the run and was submitted as a fresh prompt. */
 	kind: QueuedChatMessage["kind"] | "interrupt";
+	/** A framed batch's members, each drawn as its own user row with its `#n` badge. */
+	members?: ReadonlyArray<QueuedMemberView>;
+	/**
+	 * True when the submitting client already holds this text (its own opening prompt); false for mail PanCode
+	 * delivered (in-run injection, a fresh-prompt batch, a server-assembled replacement prompt).
+	 */
+	clientOwnedPrompt: boolean;
 }
 
 /**
@@ -293,6 +303,8 @@ export interface ChatSubmitOptions {
 	operatorAuthored?: boolean;
 	/** Rechecked after admission awaits; a retired peer inbox cannot start a turn. */
 	isAdmissionCurrent?: () => boolean;
+	/** Internal: the operator-stop serial when the public submit took its FIFO ticket; a stop since refuses admission. */
+	operatorStopSerialAtTicket?: number;
 	/** Host-owned run identity, scoped to this submit and its internal continuations. */
 	hostRun?: ToolInvokeOptions["hostRun"];
 	images?: ReadonlyArray<ImageContent>;
@@ -320,9 +332,9 @@ export interface ChatSubmitOptions {
 	/** This prompt is an entry taken off the queue: it returns to the head if the prompt never starts (#447). */
 	queued?: QueuedChatMessage;
 	/** This prompt is a message taken off the queue by a path that does not return it; its recorded path continues. */
-	continuesMessage?: Pick<QueuedChatMessage, "id" | "enqueuedAt">;
-	/** Carry the rest of the queue with this prompt's first model call, instead of at its first slot. */
-	flushQueue?: boolean;
+	continuesMessage?: QueueContinuation;
+	/** This prompt is a framed run of queued operator entries; they return to the head if it never starts. */
+	queuedBatch?: PromptBatch;
 	/**
 	 * While a run is active, queue a constrained submission to start as its own
 	 * turn when the run settles instead of refusing it. The interactive Enter
@@ -497,6 +509,11 @@ export interface ChatLoop {
 	moveQueuedEntry(id: string, delta: -1 | 1): boolean;
 	/** The operator's choice of slot for one entry; pins it against producers. */
 	setQueuedEntryKind(id: string, kind: QueuedMessageKind): boolean;
+	/**
+	 * Take the leading operator run as one framed batch for a fresh prompt; null when the head is not the operator's,
+	 * or, given `expectedHeadId`, when the head is no longer that entry.
+	 */
+	takeQueuedBatch?(expectedHeadId?: string): PromptBatch | null;
 	/**
 	 * Why an interrupt would be refused right now, or null when it would
 	 * cancel the run. An attached dispatch is refused because the parent's abort
@@ -1043,6 +1060,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		// The owner a loop guard stop aborted. The guard ended that run, not the operator's request, so yolo may still continue it (#450).
 		guardStoppedOwner: null,
 		submitGeneration: 0,
+		operatorStopSerial: 0,
 		disposed: false,
 		terminalTurnFailure: undefined,
 		turnRetryAttempts: 0,
@@ -1289,6 +1307,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 			queuedForTriage(queues.queueFollowUp(text, display, origin === undefined ? undefined : { origin })),
 		queueEntries: () => queues.entries(),
 		removeQueuedEntry: (id, reason) => queues.removeEntry(id, reason),
+		takeQueuedBatch: (expectedHeadId) => queues.takeLeadingBatch(expectedHeadId),
 		moveQueuedEntry: (id, delta) => queues.moveEntry(id, delta),
 		setQueuedEntryKind: (id, kind) => queues.setEntryKind(id, kind),
 		interruptRefusal: () => (state.streaming ? interruptRefusalReason() : null),

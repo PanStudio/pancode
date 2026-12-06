@@ -8,6 +8,7 @@
 
 import { assistantMessageNeverSent, assistantModelLabel } from "../../core/assistant-model.js";
 import { isNarrationSummary } from "../../core/narration-summary.js";
+import { queuedMemberBadge } from "../../core/views/steering-format.js";
 import { wrapTextWithAnsi } from "../../engine/tui.js";
 import { holdCutOffText, holdUnresolvedStrings, messageStopCompleted } from "../../lib/secrets/redaction.js";
 import { proseBeforeWrittenCalls } from "../../session-control/chat-loop/messages.js";
@@ -120,6 +121,29 @@ export function createChatEvents(scope: ChatPanelScope) {
 			// A queued steer or follow-up the engine just injected. Rendering it
 			// here, at injection time, keeps the transcript in the order the
 			// model saw: enqueue time shows the text only in the queue panel.
+			// A framed batch draws each member's typed words as its own row, with its
+			// `#n` badge under it; the frame itself is the model's, never the operator's row.
+			const members = event.members ?? [];
+			if (members.length > 0) {
+				for (const member of members) {
+					transcript.push({ role: "user", text: member.displayText, at: stamp(), queued: true });
+					const badge = queuedMemberBadge(member);
+					transcript.push({
+						role: "replayBlock",
+						renderBlock: (width) => wrapTextWithAnsi(`  ${badge}`, width),
+						at: stamp(),
+					});
+					const memberNote = member.displayNote;
+					if (memberNote !== undefined)
+						transcript.push({
+							role: "replayBlock",
+							renderBlock: (width) => wrapTextWithAnsi(`  ${memberNote}`, width),
+							at: stamp(),
+						});
+				}
+				markDirty();
+				return;
+			}
 			transcript.push({
 				role: "user",
 				text: event.display?.text ?? event.text,

@@ -1303,11 +1303,10 @@ export function handleChatEvent(
 		);
 		return;
 	}
-	// A steer or follow-up the engine drained into this prompt's run is the operator's own message, sent at its place
-	// in the turn as replay sends it. Before the run's first message ends the event is the prompt itself (a scheduled
-	// turn's opening), which the client already holds.
+	// Mail PanCode delivered (an in-run injection, or a server-assembled opening prompt) is sent once, live, as replay
+	// sends it; a prompt the client submitted itself (clientOwnedPrompt) is already held by the client.
 	if (event.type === "queued_user_turn") {
-		if ((event.kind === "steer" || event.kind === "follow-up") && active.sawTurnEnd && typeof event.text === "string")
+		if (event.clientOwnedPrompt === false && typeof event.text === "string")
 			sendSafeChunks(transport, sessionId, active, "user_message_chunk", event.text);
 		return;
 	}

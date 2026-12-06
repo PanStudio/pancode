@@ -321,7 +321,16 @@ export function createAcpServerControl(scope: AcpServerScope) {
 				// text at the head of the steering queue instead, with a notice.
 				const run = options.chat.submit(taken.text, {
 					steering: "interrupt",
-					continuesMessage: { id: taken.id, enqueuedAt: taken.enqueuedAt },
+					// The entry keeps its identity (`#n`, slot of origin, revision, pin) if the run refuses the interrupt.
+					continuesMessage: {
+						id: taken.id,
+						enqueuedAt: taken.enqueuedAt,
+						...(taken.shortId !== undefined ? { shortId: taken.shortId } : {}),
+						...(taken.originalKind !== undefined ? { originalKind: taken.originalKind } : {}),
+						...(taken.revision !== undefined ? { revision: taken.revision } : {}),
+						...(taken.pinned !== undefined ? { pinned: taken.pinned } : {}),
+					},
+					queued: taken,
 					...(taken.display !== undefined ? { display: taken.display } : {}),
 					...(taken.referencedPaths !== undefined && taken.referencedPaths.length > 0
 						? { workingContextPaths: [...taken.referencedPaths] }

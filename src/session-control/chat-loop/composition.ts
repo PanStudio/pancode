@@ -70,15 +70,18 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 				text: `[PanCode] the session changed; not sent: ${texts.join(" | ")}`,
 				queueDropped: { texts },
 			}),
-		emitQueuedUserTurn: (entry) =>
+		emitQueuedUserTurn: (delivery) =>
 			emit({
 				type: "queued_user_turn",
-				text: entry.text,
-				kind: entry.kind,
-				...(entry.display ? { display: entry.display } : {}),
-				...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+				text: delivery.text,
+				kind: delivery.kind,
+				clientOwnedPrompt: false,
+				...(delivery.display ? { display: delivery.display } : {}),
+				...(delivery.origin !== undefined ? { origin: delivery.origin } : {}),
+				...(delivery.members !== undefined && delivery.members.length > 0 ? { members: [...delivery.members] } : {}),
 			}),
 		emitNotice,
+		currentSessionId: () => deps.session?.current()?.id ?? null,
 		// The loop's own resubmits (stranded steers, continuation requests) run
 		// from submit's finally and bypass the admission gate: an interrupt that
 		// holds the gate while awaiting that same run would otherwise deadlock.
@@ -211,11 +214,15 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		getSettings: deps.getSettings,
 		middlewareToolChoice,
 		consumePersistedEcho: (text) => queues.consumePersistedEcho(text),
-		removeQueuedMirrorEntry: (text) => {
-			const entry = queues.acknowledgeInjected(text);
-			return entry === null
-				? undefined
-				: { kind: entry.kind, ...(entry.origin !== undefined ? { origin: entry.origin } : {}) };
+		removeQueuedMirrorEntry: (message, text) => {
+			const batch = queues.acknowledgeInjected(message, text);
+			if (batch === null) return undefined;
+			const origin = batch.peer ? batch.entries[0]?.origin : undefined;
+			return {
+				kind: batch.kind,
+				...(origin !== undefined ? { origin } : {}),
+				...(batch.peer ? {} : { displayText: batch.displayText, queuedMembers: batch.members }),
+			};
 		},
 		promptCachePayloadForAssistant: (...args) => context.promptCachePayloadForAssistant(...args),
 		emitNotice: (text, level, key) => emitNotice(text, level, key),

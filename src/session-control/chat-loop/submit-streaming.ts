@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ChatSubmitOptions } from "../chat-loop.js";
-import type { QueuedChatMessage } from "../turn-queues.js";
+import type { QueueContinuation } from "../turn-queues.js";
 import { DEFAULT_STEERING_MODE, type SteeringMode } from "../turn-queues.js";
 import type { ChatLoopSubmitState } from "../turn-state.js";
 import { isWorkerShareNote } from "../worker-share.js";
@@ -12,7 +12,8 @@ import { INTERRUPT_CANCEL_REASON, TRIAGE_INTERRUPT_REASON } from "./submit-turn.
 interface SubmitStreamingInput {
 	options: ChatSubmitOptions;
 	text: string;
-	continuedMessage: Pick<QueuedChatMessage, "id" | "enqueuedAt"> | undefined;
+	/** The queued identity a re-queued submission keeps: id, `#n`, slot of origin, revision and pin. */
+	continuedMessage: QueueContinuation | undefined;
 	admissionCurrent: () => boolean;
 	returnUnstarted: () => void;
 }
@@ -41,8 +42,14 @@ export async function submitWhileStreaming(
 	if (mode === "interrupt" && trimmed.length > 0) {
 		refusal = interruptRefusalReason();
 		if (refusal !== null) {
+			// A framed batch goes back to the queue whole (below); it is not re-queued as a next-slot steer.
 			if (!constrained)
-				emitNotice(`[PanCode] interrupt refused: ${refusal}. Queued for the next slot instead.`, "warning");
+				emitNotice(
+					options.queuedBatch !== undefined
+						? `[PanCode] interrupt refused: ${refusal}. Returned to the queue.`
+						: `[PanCode] interrupt refused: ${refusal}. Queued for the next slot instead.`,
+					"warning",
+				);
 			mode = "next-slot";
 			front = true;
 		} else {
@@ -61,6 +68,8 @@ export async function submitWhileStreaming(
 					: { reason: INTERRUPT_CANCEL_REASON, auditReason: "operator interrupted the run with a message" },
 			);
 			await prior;
+			// An operator stop that landed during the wait, before this submit owned the turn, is observed here too
+			// (`admissionCurrent` reads the stop serial): the replacement does not start, and a batch goes back held.
 			if (!admissionCurrent()) {
 				returnUnstarted();
 				return false;
@@ -77,6 +86,12 @@ export async function submitWhileStreaming(
 		}
 	}
 	if (!interrupted) {
+		// A framed batch reaching a live run goes back whole: re-queued as one steer it would be framed twice. Its members
+		// keep their identity and are re-framed at the next slot.
+		if (options.queuedBatch !== undefined) {
+			returnUnstarted();
+			return false;
+		}
 		if (constrained && options.queueConstrainedTurn === true && refusal === null && trimmed.length > 0) {
 			const referencedPaths = options.workingContextPaths ?? [];
 			if (referencedPaths.length > 0) {

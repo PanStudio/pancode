@@ -215,6 +215,10 @@ export interface AcpQueuedEntry {
 	/** Epoch milliseconds the message was queued. */
 	enqueuedAt: number;
 	pinned?: boolean;
+	/** Session-monotonic `#n`, the slot it was queued with and its edit revision; a send-now's re-queue keeps them. */
+	shortId?: number;
+	originalKind?: AcpQueuedEntryKind;
+	revision?: number;
 	display?: { text: string; note?: string };
 	referencedPaths?: ReadonlyArray<string>;
 }

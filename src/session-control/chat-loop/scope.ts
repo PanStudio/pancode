@@ -86,6 +86,8 @@ export interface ChatLoopScope {
 	submitOwner: AbortController | null;
 	guardStoppedOwner: AbortController | null;
 	submitGeneration: number;
+	/** Bumped by every stop that is not a redirect, so a submit that started before it knows it lost its admission. */
+	operatorStopSerial: number;
 	disposed: boolean;
 	terminalTurnFailure: TurnFailureRecord | undefined;
 	turnRetryAttempts: number;

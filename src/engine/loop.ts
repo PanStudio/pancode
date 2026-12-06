@@ -455,18 +455,26 @@ async function runTurns(
 					prepared = update.messages ?? [];
 					folded = update.folded === true;
 				}
-				// Preparing can take long (a compaction). Pick up steering queued meanwhile.
-				pending.push(...(await config.steering()));
+				if (signal.aborted) {
+					// An aborted run injects no drained mail; the request below still records the aborted call.
+					pending = [];
+					prepared = [];
+				} else {
+					// Preparing can take long (a compaction). Pick up steering queued meanwhile.
+					pending.push(...(await config.steering()));
+				}
 				await emit({ type: "turn_start" });
 			}
 			// Request-bound provenance: only context replaced at a tool-batch boundary with a previously accepted
 			// request and no pending operator input at the final poll opts a full Copilot reseed out of PRU billing.
 			const nonBillableReseed = fromToolBatch && folded && pending.length === 0 && prepared.length === 0;
-			for (const message of declareToolChanges(context, [...prepared, ...pending])) {
-				await emit({ type: "message_start", message });
-				await emit({ type: "message_end", message });
-				context.messages.push(message);
-				newMessages.push(message);
+			if (!signal.aborted) {
+				for (const message of declareToolChanges(context, [...prepared, ...pending])) {
+					await emit({ type: "message_start", message });
+					await emit({ type: "message_end", message });
+					context.messages.push(message);
+					newMessages.push(message);
+				}
 			}
 			pending = [];
 			const message = await streamAssistantResponse(context, config, signal, emit, stream, nonBillableReseed);

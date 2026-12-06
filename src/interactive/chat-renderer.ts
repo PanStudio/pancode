@@ -22,6 +22,7 @@ import type { PackActivity } from "../core/pack-activity.js";
 import { EXTENSION_ACTIVITY, PLUGIN_RESOURCE_USE, packageActivityText } from "../core/pack-activity.js";
 import { isPackIdentity } from "../core/pack-identity.js";
 import { isSkillSurfaceChange, SKILL_SURFACE_ENTRY } from "../core/skill-activation.js";
+import { parseQueuedMembers } from "../core/views/steering-format.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import type {
 	BashExecutionEntry,
@@ -938,12 +939,23 @@ function replayEntries(
 					}
 					const text = replayedUserText(entry);
 					const origin = payload?.origin;
-					if (text.length > 0) {
+					// A framed batch replays its members as the live view drew them, in-run or as a fresh prompt.
+					const members = parseQueuedMembers(payload?.queuedMembers);
+					if (members !== null && members.length > 0) {
+						chatPanel.applyEvent({
+							type: "queued_user_turn",
+							kind: inRunQueued ? queued : "interrupt",
+							text,
+							members,
+							clientOwnedPrompt: false,
+						});
+					} else if (text.length > 0) {
 						if (inRunQueued) {
 							chatPanel.applyEvent({
 								type: "queued_user_turn",
 								kind: queued,
 								text,
+								clientOwnedPrompt: false,
 								...(typeof origin === "string" ? { origin } : {}),
 							});
 						} else {

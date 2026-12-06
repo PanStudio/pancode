@@ -17,6 +17,7 @@ export function createChatLoopAdmission(
 		| "keepalive"
 		| "leavePreparation"
 		| "machinePreparation"
+		| "operatorStopSerial"
 		| "prewarm"
 		| "priorSubmit"
 		| "turnActive"
@@ -25,6 +26,8 @@ export function createChatLoopAdmission(
 ): { submitTracked: ChatLoop["submit"]; submit: ChatLoop["submit"] } {
 	const { enterPreparation, hostRunContext, keepalive, leavePreparation, prewarm } = loop;
 	const submitTracked: ChatLoop["submit"] = (text, options) => {
+		// A public submit carries the serial it read at its ticket; an internal one is current from here.
+		const operatorStopSerialAtTicket = options?.operatorStopSerialAtTicket ?? loop.operatorStopSerial;
 		loop.priorSubmit = loop.activeSubmit;
 		const preparationToken = options?.machineTurn?.preparationToken;
 		loop.machinePreparation = preparationToken === undefined ? null : { token: preparationToken, runtime: null };
@@ -32,7 +35,7 @@ export function createChatLoopAdmission(
 		// admission failure takes, so a refused turn does not leave the pre-warm
 		// believing a turn is still running.
 		loop.turnActive = true;
-		const run = submitInner(text, options).finally(() => {
+		const run = submitInner(text, { ...options, operatorStopSerialAtTicket }).finally(() => {
 			if (loop.machinePreparation?.token === preparationToken) loop.machinePreparation = null;
 			loop.turnActive = false;
 			keepalive.cancel();
@@ -56,6 +59,9 @@ export function createChatLoopAdmission(
 	// released at admission, not settlement, so steering stays immediate.
 	let admissionTail: Promise<void> | null = null;
 	const submit: ChatLoop["submit"] = (text, options = {}) => {
+		// Read at the ticket, before preparation or the gate can await: an Esc while this submit waits behind the gate
+		// refuses its admission, and a detached queued batch goes back held.
+		const stopSerialAtTicket = loop.operatorStopSerial;
 		const constraints = snapshotTurnConstraints(options.constraints);
 		options = { ...options, ...(constraints === undefined ? {} : { constraints }) };
 		// Capture before admission can await. Internal resubmits inherit the
@@ -98,7 +104,7 @@ export function createChatLoopAdmission(
 				// A presentation observer cannot refuse a turn after the editor has
 				// consumed it. The ordinary render path can recover on its next tick.
 			}
-			if (options.isAdmissionCurrent?.() === false) {
+			if (options.isAdmissionCurrent?.() === false && options.queuedBatch === undefined && options.queued === undefined) {
 				releaseTicket();
 				return;
 			}
@@ -106,6 +112,7 @@ export function createChatLoopAdmission(
 				.run(hostRun, () =>
 					submitTracked(text, {
 						...submitOptions,
+						operatorStopSerialAtTicket: stopSerialAtTicket,
 						onAdmitted: () => {
 							releaseTicket();
 							leaveOnce();

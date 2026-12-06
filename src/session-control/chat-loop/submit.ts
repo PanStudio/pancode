@@ -7,7 +7,7 @@ import type { ChatLoop, ChatSubmitOptions } from "../chat-loop.js";
 import type { ChatLoopSubmitState } from "../turn-state.js";
 import { isWorkerShareNote } from "../worker-share.js";
 import type { ChatLoopScope } from "./scope.js";
-import { commitSubmittedTurn } from "./submit-commit.js";
+import { openSubmitCommit, type SubmitCommit } from "./submit-commit.js";
 import { fitSubmittedTurn } from "./submit-fit.js";
 import { prepareSubmittedTurn } from "./submit-prepare.js";
 import { runSubmittedTurn } from "./submit-run.js";
@@ -19,20 +19,42 @@ import type { SubmitTurn } from "./submit-turn.js";
 export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitState): ChatLoop["submit"] {
 	const { deps, messagePath, middleware, operatorMemory, queues } = loop;
 	return async function submit(text: string, options: ChatSubmitOptions = {}): Promise<void> {
+		// An operator stop that lands while this submit waits (behind the public FIFO gate, or an interrupt awaiting the
+		// prior run) refuses it: the serial is the one read when the public submit took its ticket.
+		const stopSerialAtStart = options.operatorStopSerialAtTicket ?? loop.operatorStopSerial;
 		const pendingCreate = deps.session?.pendingCreate();
 		if (pendingCreate) await pendingCreate.catch(() => undefined);
 		let owner: AbortController | null = null;
 		// Until the prompt runs there is no foreground stream to release.
 		const turn: SubmitTurn = { promptStarted: false, releaseForeground: () => {}, turnLease: undefined };
 		const generation = loop.submitGeneration;
+		// A queued batch belongs to the session it was typed in: another session never admits its mail or its files.
+		// The generation alone cannot say so, since a same-session tree move bumps it too.
+		const batch = options.queuedBatch;
+		const batchSessionCurrent = (): boolean =>
+			batch === undefined || (deps.session?.current()?.id ?? null) === batch.originSessionId;
 		const admissionCurrent = (): boolean =>
 			!loop.disposed &&
 			generation === loop.submitGeneration &&
+			loop.operatorStopSerial === stopSerialAtStart &&
+			batchSessionCurrent() &&
 			!owner?.signal.aborted &&
 			options.isAdmissionCurrent?.() !== false;
+		// It runs at every early exit and again in the finally, so it returns a batch at most once.
+		let returned = false;
 		const returnUnstarted = (): void => {
-			if (options.queued === undefined || turn.promptStarted || loop.disposed) return;
-			if (generation === loop.submitGeneration) queues.requeueUnstarted(options.queued);
+			if (returned || turn.promptStarted || loop.disposed) return;
+			if (batch !== undefined) {
+				returned = true;
+				if (batchSessionCurrent())
+					queues.requeueUnstartedBatch(batch, { holdOperator: loop.operatorStopSerial !== stopSerialAtStart });
+				else queues.reportDropped(batch.entries);
+				return;
+			}
+			if (options.queued === undefined) return;
+			returned = true;
+			if (generation === loop.submitGeneration)
+				queues.requeueUnstarted(options.queued, { holdOperator: loop.operatorStopSerial !== stopSerialAtStart });
 			else queues.reportDropped([options.queued]);
 		};
 		if (!admissionCurrent()) {
@@ -51,6 +73,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			options.requestContinuation === true ||
 			options.yoloContinuation === true ||
 			continuedMessage !== undefined ||
+			options.queuedBatch !== undefined ||
 			isWorkerShareNote(text)
 				? null
 				: (options.display?.text ??
@@ -98,10 +121,12 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 		loop.submitOwner?.abort();
 		deps.loopGuard?.setOperatorRepeatTurn(null);
 		loop.submitOwner = owner;
-		if (options.flushQueue === true) queues.flushOnNextPrompt();
-		// A continuation or a machine turn is PanCode's own and no message anyone sent.
+		// A continuation or a machine turn is PanCode's own and no message anyone sent; a batch's members step one by one.
 		const pathMessage =
-			options.requestContinuation === true || options.yoloContinuation === true || options.machineTurn !== undefined
+			options.requestContinuation === true ||
+			options.yoloContinuation === true ||
+			options.machineTurn !== undefined ||
+			options.queuedBatch !== undefined
 				? null
 				: {
 						id: continuedMessage?.id ?? `prompt_${randomUUID().slice(0, 8)}`,
@@ -167,7 +192,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			submittedText = fitted.submittedText;
 			const { compiledPrompt, turnSnapshot } = fitted;
 
-			const committed = await commitSubmittedTurn(loop, state, turn, {
+			const committer = await openSubmitCommit(loop, state, turn, {
 				options,
 				admissionCurrent,
 				agentRuntime,
@@ -187,54 +212,65 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 				compiledPrompt,
 				turnSnapshot,
 			});
-			if (committed === null) return;
-			const { userTurnId, turnIndex, runtimePromptText, evidence, priorPendingSkillPolicy, priorAskUserPolicy } =
-				committed;
-			// Capture the turn id stamped onto parked calls when this run begins, before assistant entries advance state.lastTurnId.
-			const startTurnId = userTurnId ?? state.lastTurnId;
-			// Strip fenced examples and any framed <file>/<stdin> tail so piped or pasted payloads cannot arm the guard.
-			const operatorRepeatText =
-				typedWords === null || options.constraints?.mode === "answer"
-					? null
-					: requestProse(typedWords.split(/<file\b|<stdin>/iu)[0] ?? "");
-			const armOperatorRepeat =
-				admissionCurrent() &&
-				loop.submitOwner === owner &&
-				userTurnId !== null &&
-				operatorRepeatText !== null &&
-				operatorRequestsCommandRepeat(operatorRepeatText);
-			if (loop.submitOwner === owner) deps.loopGuard?.setOperatorRepeatTurn(armOperatorRepeat ? userTurnId : null);
+			if (committer === null) return;
+			// The commit runs inside the prompt run's echo callback, with no yield before `agent.prompt` (#434).
+			const landed: { commit: SubmitCommit | null; startTurnId: string | null } = { commit: null, startTurnId: null };
+			const recordCommit = (committed: SubmitCommit): SubmitCommit => {
+				landed.commit = committed;
+				// Capture the turn id stamped onto parked calls when this run begins, before assistant entries advance state.lastTurnId.
+				landed.startTurnId = committed.userTurnId ?? state.lastTurnId;
+				// Strip fenced examples and any framed <file>/<stdin> tail so piped or pasted payloads cannot arm the guard.
+				const operatorRepeatText =
+					typedWords === null || options.constraints?.mode === "answer"
+						? null
+						: requestProse(typedWords.split(/<file\b|<stdin>/iu)[0] ?? "");
+				const armOperatorRepeat =
+					admissionCurrent() &&
+					loop.submitOwner === owner &&
+					committed.userTurnId !== null &&
+					operatorRepeatText !== null &&
+					operatorRequestsCommandRepeat(operatorRepeatText);
+				if (loop.submitOwner === owner)
+					deps.loopGuard?.setOperatorRepeatTurn(armOperatorRepeat ? committed.userTurnId : null);
+				return committed;
+			};
 			try {
 				await runSubmittedTurn(loop, state, turn, {
 					options,
 					admissionCurrent,
 					pathMessage,
 					agentRuntime,
-					userTurnId,
-					runtimePromptText,
+					runtimePromptText: submittedText,
 					images,
+					commit: () => {
+						const committed = committer.commit();
+						return committed instanceof Promise ? committed.then(recordCommit) : recordCommit(committed);
+					},
 				});
 			} finally {
-				if (loop.submitOwner === owner) deps.loopGuard?.setOperatorRepeatTurn(null);
-				const superseded = await settleSubmittedTurn(loop, state, turn, {
-					options,
-					owner,
-					generation,
-					admissionCurrent,
-					submittedAt,
-					agentRuntime,
-					askUserPolicy,
-					userTurnId,
-					startTurnId,
-					turnIndex,
-					priorPendingSkillPolicy,
-					priorAskUserPolicy,
-					pendingSkillPolicy,
-					skillsLoadedBeforeTurn,
-					evidence,
-				});
-				// biome-ignore lint/correctness/noUnsafeFinally: a superseded submit must not settle into the new generation; its error belongs to a turn nobody owns now.
-				if (superseded) return;
+				const committed = landed.commit;
+				if (committed !== null) {
+					if (loop.submitOwner === owner) deps.loopGuard?.setOperatorRepeatTurn(null);
+					const superseded = await settleSubmittedTurn(loop, state, turn, {
+						options,
+						owner,
+						generation,
+						admissionCurrent,
+						submittedAt,
+						agentRuntime,
+						askUserPolicy,
+						userTurnId: committed.userTurnId,
+						startTurnId: landed.startTurnId,
+						turnIndex: committed.turnIndex,
+						priorPendingSkillPolicy: committed.priorPendingSkillPolicy,
+						priorAskUserPolicy: committed.priorAskUserPolicy,
+						pendingSkillPolicy,
+						skillsLoadedBeforeTurn,
+						evidence: committed.evidence,
+					});
+					// biome-ignore lint/correctness/noUnsafeFinally: a superseded submit must not settle into the new generation; its error belongs to a turn nobody owns now.
+					if (superseded) return;
+				}
 			}
 		} finally {
 			// Settlements land before the lease release flushes, and possibly seals, the session's journal.

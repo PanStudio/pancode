@@ -30,6 +30,7 @@ import {
 	triageUserText,
 } from "../steering-triage.js";
 import type { QueuedChatMessage } from "../turn-queues.js";
+import { queueContinuation } from "../turn-queues.js";
 import type { AgentRuntime, ChatLoopSteeringState } from "../turn-state.js";
 import type { ChatLoopScope } from "./scope.js";
 import { LOCAL_SIDE_QUESTION_API_KEY } from "./state-machine.js";
@@ -313,7 +314,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 					.submitTracked(taken.text, {
 						steering: "interrupt",
 						triageInterrupt: true,
-						continuesMessage: { id: taken.id, enqueuedAt: taken.enqueuedAt },
+						continuesMessage: queueContinuation(taken),
 						...(taken.display ? { display: taken.display } : {}),
 						...(taken.referencedPaths && taken.referencedPaths.length > 0
 							? { workingContextPaths: taken.referencedPaths }

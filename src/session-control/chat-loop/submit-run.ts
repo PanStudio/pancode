@@ -31,6 +31,7 @@ import {
 	THINKING_LENGTH_STOP_REASON,
 } from "./messages.js";
 import type { ChatLoopScope } from "./scope.js";
+import type { SubmitCommit } from "./submit-commit.js";
 import type { SubmitTurn } from "./submit-turn.js";
 
 const ENGINE_ACTIVE_PROMPT_ERROR =
@@ -43,15 +44,16 @@ function operatorFacingEngineError(message: string): string {
 	return message.includes(ENGINE_ACTIVE_PROMPT_ERROR) ? ACTIVE_PROMPT_NOTICE : message;
 }
 
-/** What `submit` hands its prompt run: the admitted turn's runtime and the prompt it sends. */
+/** What `submit` hands its prompt run: the admitted turn's runtime, the prompt it sends and the commit that records it. */
 interface SubmitRunInput {
 	options: ChatSubmitOptions;
 	admissionCurrent: () => boolean;
 	pathMessage: PathMessage | null;
 	agentRuntime: AgentRuntime;
-	userTurnId: string | null;
 	runtimePromptText: string;
 	images: ImageContent[] | undefined;
+	/** Appends and draws the turn; synchronous unless the append created the session (see `SubmitCommitter`). */
+	commit: () => SubmitCommit | Promise<SubmitCommit>;
 }
 
 /**
@@ -66,23 +68,50 @@ export async function runSubmittedTurn(
 	input: SubmitRunInput,
 ): Promise<void> {
 	const { context, emitNotice, messagePath, queues, recordRecovery, recovery } = loop;
-	const { options, admissionCurrent, pathMessage, agentRuntime, userTurnId, runtimePromptText, images } = input;
+	const { options, admissionCurrent, pathMessage, agentRuntime, runtimePromptText, images } = input;
+	// A failure before the turn is committed is the submit's own, not an engine failure for recovery to read.
+	let committed = false;
+	const startPrompt = (userTurnId: string | null): Promise<void> => {
+		// A held queue waits for the prompt's first slot; a framed batch is this prompt itself.
+		turn.promptStarted = true;
+		loop.queueSessionId = loop.api.getSessionId();
+		if (pathMessage) messagePath.prompted(pathMessage);
+		else if (options.queuedBatch !== undefined)
+			for (const entry of options.queuedBatch.entries)
+				messagePath.prompted({ id: entry.id, submittedAt: entry.enqueuedAt });
+		queues.handOverBeforePrompt(agentRuntime.agent, {
+			keepOperatorHold:
+				options.machineTurn !== undefined || options.origin !== undefined || options.requestContinuation === true,
+			// A separately submitted prompt takes the unheld steers along; queued mail sent as a prompt is its own batch.
+			deliverPendingSteers: options.queuedBatch === undefined && options.queued === undefined,
+		});
+		if (userTurnId) context.commitSessionPosture(agentRuntime, userTurnId);
+		try {
+			options.onAdmitted?.();
+		} catch {
+			// Admission observers are bookkeeping only and cannot affect the turn.
+		}
+		// `onAdmitted` runs synchronously and may itself cancel this turn (a machine turn's owner retiring it), so
+		// admission is read again before the prompt starts, still with no yield in between.
+		if (!admissionCurrent()) return Promise.resolve();
+		state.routeMoveSeat = true;
+		return agentRuntime.agent.prompt(runtimePromptText, images);
+	};
 	try {
 		if (!admissionCurrent()) return;
+		// The admission check, the append, the transcript emit, `promptStarted` and `agent.prompt` run with no yield
+		// between them, so a turn whose admission is lost (a stop, a session change) is never recorded nor shown.
 		await queues.markPersistedUserEcho(runtimePromptText, () => {
 			if (!admissionCurrent()) return Promise.resolve();
-			// A flushed queue rides Pi's opening poll, so it lands with this
-			// prompt's first model call; a held queue waits for the first slot.
-			turn.promptStarted = true;
-			loop.queueSessionId = loop.api.getSessionId();
-			if (pathMessage) messagePath.prompted(pathMessage);
-			queues.handOverBeforePrompt(agentRuntime.agent, {
-				keepOperatorHold:
-					options.machineTurn !== undefined || options.origin !== undefined || options.requestContinuation === true,
-			});
-			if (userTurnId) context.commitSessionPosture(agentRuntime, userTurnId);
-			state.routeMoveSeat = true;
-			return agentRuntime.agent.prompt(runtimePromptText, images);
+			const commit = input.commit();
+			if (commit instanceof Promise)
+				// Only a submit whose append created the session waits here, for that session's writer (#434).
+				return commit.then((landed) => {
+					committed = true;
+					return admissionCurrent() ? startPrompt(landed.userTurnId) : undefined;
+				});
+			committed = true;
+			return startPrompt(commit.userTurnId);
 		});
 		state.routeMoveSeat = false;
 		if (
@@ -229,6 +258,7 @@ export async function runSubmittedTurn(
 			}
 		}
 	} catch (err) {
+		if (!committed) throw err;
 		if (!admissionCurrent()) return;
 		// Genuine throws (network, abort, pre-stream bugs) still land
 		// here. The heuristic is the same so a thrown overflow still

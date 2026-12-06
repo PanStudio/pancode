@@ -8,21 +8,42 @@
  * queues receive a message only at a steering slot: the top of `finishTurn`
  * (after a tool batch, before the next model call), the end of
  * `prepareNextTurn` (so a message typed during compaction rides the loop's second
- * poll), or just before a fresh prompt when the queue is flushed. The loop drains
- * everything it was handed in one poll, so N messages
- * land as N user messages before one model call. The transcript renders a
- * message when the loop injects it (message_end), never at enqueue, so the chat
- * order matches what the model saw.
+ * poll). Each contiguous run of operator entries due at a slot goes over as one
+ * framed user message (`#n (+age · slot)` per entry, withdrawn and edited entries
+ * as tombstone lines); a peer's entry goes alone and unframed. A fresh prompt that
+ * carries queued entries (the stranded fallback, Alt+S on an empty draft) carries
+ * them as one framed batch of its own. The transcript renders a delivery when the
+ * loop injects it (message_end), or at the commit of the prompt it is, never at
+ * enqueue, so the chat order matches what the model saw.
  */
 
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { TurnConstraints } from "../core/turn-constraints.js";
+import type { QueuedMemberView } from "../core/views/steering-format.js";
 import type { HostInsertSource } from "../domains/session/entries.js";
 import type { createEngineAgent } from "../engine/agent.js";
 import type { AgentMessage } from "../engine/types.js";
 import type { LedgerDelivery } from "../lib/worker-wire/peer-data.js";
 import { createPeerDataInbox } from "../lib/worker-wire/peer-data.js";
+import {
+	buildOperatorBatch,
+	createHandedBatches,
+	createTombstoneShelf,
+	deliveryOf,
+	deliveryRuns,
+	dominantKind,
+	editRefusal,
+	isOperatorEntry,
+	leadingOperatorSegment,
+	peerBatch,
+	rewriteEntry,
+	singleResubmitOptions,
+	soloBatch,
+	strandedNotice,
+	unionReferencedPaths,
+	withdrawnView,
+} from "./turn-queues/batch.js";
 import type { TurnQueuesState } from "./turn-state.js";
 
 type EngineAgent = ReturnType<typeof createEngineAgent>["agent"];
@@ -40,6 +61,24 @@ export type QueuedMessageKind = "steer" | "follow-up";
 export type SteeringMode = "interrupt" | "next-slot" | "end-of-turn";
 
 export const DEFAULT_STEERING_MODE: SteeringMode = "next-slot";
+
+/** The triage verdict stored on an entry (Slice 3 writes it; the frame and badges only read it). */
+export interface StoredTriageVerdict {
+	askId: string;
+	source: "system-one" | "side-model";
+	build: string;
+	probabilities: boolean;
+	readout: string;
+	relation: string;
+	urgency: string;
+	relationMass?: number;
+	relationCertainty?: number;
+	urgencyMass?: number;
+	urgencyCertainty?: number;
+	supersedesEarlier?: boolean | number;
+	originalKind: QueuedMessageKind;
+	routedKind: QueuedMessageKind;
+}
 
 export interface QueuedChatMessage {
 	/** Session-local id; the navigator and the producers address an entry by it. */
@@ -75,6 +114,71 @@ export interface QueuedChatMessage {
 	 * where a driver's next keystrokes appended to it (WTF-P, 2026-11-15).
 	 */
 	constraints?: TurnConstraints;
+	/**
+	 * Session-monotonic `#n`, from 1; never reset mid-session (cancels, turns), only by a session reset. Every entry
+	 * the queue owns carries it ({@link OwnedQueuedMessage}); optional so a caller's own message stays valid.
+	 */
+	shortId?: number;
+	/** The slot it entered the queue with; immutable. Always set on an entry the queue owns. */
+	originalKind?: QueuedMessageKind;
+	/** Starts at 1; +1 on editEntry, setEntryKind, pinEntry. Always set on an entry the queue owns. */
+	revision?: number;
+	triage?: StoredTriageVerdict;
+}
+
+/** An entry the queue owns: its `#n`, slot of origin and revision are always present and preserved. */
+export type OwnedQueuedMessage = QueuedChatMessage & {
+	shortId: number;
+	originalKind: QueuedMessageKind;
+	revision: number;
+};
+
+/** A withdrawn or edited entry, standing in the next frame by its `#n`; it never carries the entry's words. */
+export type QueueTombstone =
+	| { shortId: number; enqueuedAt: number; status: "withdrawn" }
+	| { shortId: number; enqueuedAt: number; status: "replaced"; replacedByShortId: number };
+
+/** One message handed to the engine: a frame over a contiguous operator run, or one unframed peer entry. */
+export interface InFlightBatch {
+	/** `batch_${n}`, process-local. */
+	batchId: string;
+	/** The engine lane (in-run injection) or the dominant slot (fresh prompt: a steer if any member is one). */
+	kind: QueuedMessageKind;
+	/** True: exactly one origin or template entry, and `renderedText` is its text unframed. */
+	peer: boolean;
+	/** The bytes the model reads. */
+	renderedText: string;
+	/** The members' typed words joined by blank lines (a peer: its display text or text). */
+	displayText: string;
+	/** Empty for a peer. */
+	members: QueuedMemberView[];
+	entries: OwnedQueuedMessage[];
+	tombstones: QueueTombstone[];
+}
+
+export type OperatorBatch = InFlightBatch & { peer: false };
+
+/** A framed batch taken off the queue for a fresh prompt, stamped with the session it was queued in. */
+export type PromptBatch = OperatorBatch & { originSessionId: string | null };
+
+/** A re-expanded edit: the model text and what the editor showed. */
+export interface QueueEntryExpansion {
+	text: string;
+	display?: { text: string; note?: string };
+	referencedPaths?: ReadonlyArray<string>;
+}
+
+export type QueueEditResult =
+	| { ok: true; entry: QueuedChatMessage }
+	| { ok: false; reason: "not-found" | "peer" | "constrained" | "expanded-entry" | "empty" };
+
+/** What the transcript draws for one delivery. */
+export interface QueuedTurnDelivery {
+	text: string;
+	kind: QueuedMessageKind;
+	display?: { text: string; note?: string };
+	origin?: string;
+	members?: ReadonlyArray<QueuedMemberView>;
 }
 
 /** Why an entry left the queue without being delivered by the engine. */
@@ -92,6 +196,8 @@ export type QueueEvent =
 	| { type: "delivered"; entry: QueuedChatMessage; point: QueueDeliveryPoint; waitedMs: number }
 	| { type: "removed"; entry: QueuedChatMessage; reason: QueueRemovalReason; waitedMs: number }
 	| { type: "relabeled"; entry: QueuedChatMessage; by: "operator" | "producer" }
+	/** The operator rewrote it in place; it took a new `#n` and the old one stands as a tombstone. */
+	| { type: "edited"; entry: QueuedChatMessage; replacedShortId: number }
 	| { type: "held"; entry: QueuedChatMessage; why: QueueHoldReason }
 	| { type: "released"; entry: QueuedChatMessage }
 	/** Handed to the engine and never injected: it is back in PanCode's queue. */
@@ -104,13 +210,29 @@ type QueueHoldReason = "operator-stop" | "interrupt" | "prompt-not-started" | "s
 /** What brought an entry back after a hand-over. */
 type QueueReturnReason = "run-cancelled" | "prompt-not-started" | "session-move";
 
+/** The identity a message taken off the queue keeps when it is queued again: its id, `#n`, slot of origin, revision and pin. */
+export type QueueContinuation = Pick<QueuedChatMessage, "id" | "enqueuedAt"> &
+	Partial<Pick<QueuedChatMessage, "shortId" | "originalKind" | "revision" | "pinned">>;
+
+/** The continued identity of an entry taken off the queue, for a path that may queue it again. */
+export function queueContinuation(entry: QueuedChatMessage): QueueContinuation {
+	return {
+		id: entry.id,
+		enqueuedAt: entry.enqueuedAt,
+		...(entry.shortId !== undefined ? { shortId: entry.shortId } : {}),
+		...(entry.originalKind !== undefined ? { originalKind: entry.originalKind } : {}),
+		...(entry.revision !== undefined ? { revision: entry.revision } : {}),
+		...(entry.pinned !== undefined ? { pinned: entry.pinned } : {}),
+	};
+}
+
 interface QueueEnqueueOptions {
 	front?: boolean;
 	/** Machine provenance; see {@link QueuedChatMessage.origin}. */
 	origin?: string;
 	referencedPaths?: ReadonlyArray<string>;
 	/** This entry is a message already taken off the queue, such as a send-now the run refused: it keeps its identity. */
-	continues?: Pick<QueuedChatMessage, "id" | "enqueuedAt">;
+	continues?: QueueContinuation;
 	/** See {@link QueuedChatMessage.constraints}. */
 	constraints?: TurnConstraints;
 }
@@ -139,8 +261,10 @@ interface TurnQueuesDeps {
 	 * the user turn from this event; enqueue time shows the text only in the
 	 * queue panel, so the chat order matches what the model actually saw.
 	 */
-	emitQueuedUserTurn: (entry: QueuedChatMessage) => void;
+	emitQueuedUserTurn: (delivery: QueuedTurnDelivery) => void;
 	emitNotice: (text: string) => void;
+	/** The active session's id; a batch taken for a fresh prompt is stamped with it. */
+	currentSessionId?: () => string | null;
 	/** What became of an entry; recording only, never consulted. */
 	onEvent?: (event: QueueEvent) => void;
 	/** Late-bound `ChatLoop.submit`; wired by the loop after API construction. */
@@ -151,6 +275,7 @@ interface TurnQueuesDeps {
 			workingContextPaths?: ReadonlyArray<string>;
 			origin?: string;
 			queued?: QueuedChatMessage;
+			queuedBatch?: PromptBatch;
 			display?: NonNullable<QueuedChatMessage["display"]>;
 			constraints?: TurnConstraints;
 		},
@@ -163,6 +288,35 @@ interface QueuedHostMessage {
 	text: string;
 	source: HostInsertSource;
 	rule?: string;
+}
+
+/** User texts the loop persisted itself while their prompt runs, so the engine's echo of them is not a second row. */
+function createPersistedEchoes(): {
+	consume(text: string): boolean;
+	mark(text: string, prompt: () => Promise<void>): Promise<void>;
+	clear(): void;
+} {
+	const texts: string[] = [];
+	const drop = (text: string): boolean => {
+		const idx = texts.indexOf(text);
+		if (idx < 0) return false;
+		texts.splice(idx, 1);
+		return true;
+	};
+	return {
+		consume: drop,
+		async mark(text, prompt) {
+			texts.push(text);
+			try {
+				await prompt();
+			} finally {
+				drop(text);
+			}
+		},
+		clear: () => {
+			texts.length = 0;
+		},
+	};
 }
 
 interface TurnQueues {
@@ -203,6 +357,15 @@ interface TurnQueues {
 	/** A producer's advisory labels, and a new kind unless the operator pinned the entry. */
 	relabel(id: string, labels: Readonly<Record<string, string>>, kind?: QueuedMessageKind): boolean;
 	/**
+	 * Rewrite a queued operator entry in place. It keeps its durable id and position and takes a new `#n`; the old
+	 * one stands as a `replaced` tombstone in the next frame. An entry whose text was expanded (a display or inlined
+	 * paths) needs the re-expansion. Labelling newly referenced paths for information flow is the caller's job, as at
+	 * enqueue.
+	 */
+	editEntry(id: string, nextText: string, expansion?: QueueEntryExpansion): QueueEditResult;
+	/** The operator's pin against producers, without changing the slot; false for a machine or template entry. */
+	pinEntry(id: string, pinned: boolean): boolean;
+	/**
 	 * Drain PanCode's queue, the in-flight list and both engine queues. Returns the
 	 * operator's entries for the caller to restore; machine-origin entries are
 	 * retired with a notice and never returned.
@@ -222,14 +385,28 @@ interface TurnQueues {
 	/** Hand next-slot entries typed during a long preparation to the loop's second poll. */
 	handOverAfterPrepareNextTurn(): void;
 	/**
-	 * Just before `agent.prompt`: a flush hands everything over so it lands with
-	 * the first model call. `keepOperatorHold` is for a prompt the operator did
-	 * not type (a job, a peer, a continuation), which must not deliver what an
-	 * operator stop told them was held.
+	 * Just before `agent.prompt`: release a hold the new prompt answers. `keepOperatorHold` is for a prompt the operator
+	 * did not type (a job, a peer, a continuation), which must not deliver what an operator stop told them was held.
+	 * `deliverPendingSteers` is for a separately submitted fresh prompt (not itself queued mail): the unheld next-slot
+	 * entries go to the engine now, as one framed batch, so they accompany it at the opening poll.
 	 */
-	handOverBeforePrompt(agent: EngineAgent, options?: { keepOperatorHold?: boolean }): void;
-	/** Arm the next prompt to carry the whole queue (Alt+S with an empty draft; the stranded fallback). */
-	flushOnNextPrompt(): void;
+	handOverBeforePrompt(
+		agent: EngineAgent,
+		options?: { keepOperatorHold?: boolean; deliverPendingSteers?: boolean },
+	): void;
+	/**
+	 * Take the leading operator run as one framed batch for a fresh prompt (Alt+S with an empty draft). Null unless the
+	 * head of the queue is an operator entry, and, given `expectedHeadId`, unless it is still that entry.
+	 */
+	takeLeadingBatch(expectedHeadId?: string): PromptBatch | null;
+	/**
+	 * A prompt carrying this batch never started: its members and tombstones return to the head of the queue.
+	 * `holdOperator`: an operator stop arrived while the prompt waited, so the returned entries stay held for the
+	 * operator, even when an earlier settle already released an empty queue.
+	 */
+	requeueUnstartedBatch(batch: PromptBatch, options?: { holdOperator?: boolean }): void;
+	/** Bumped on every change to membership, order, text, kind or pin. */
+	generation(): number;
 	/**
 	 * The run was cancelled. Messages the engine was handed but never injected
 	 * come back to the head of the queue. An interrupt holds the queue for the
@@ -241,7 +418,7 @@ interface TurnQueues {
 	 */
 	onRunCancelled(options: { hold: boolean; preserve?: boolean; settle?: boolean }): void;
 	/** A prompt carrying this entry never started: the entry returns to the head of the queue. */
-	requeueUnstarted(entry: QueuedChatMessage): void;
+	requeueUnstarted(entry: QueuedChatMessage, options?: { holdOperator?: boolean }): void;
 	/** Say what a session change took unsent, for an entry no longer in the queue. */
 	reportDropped(entries: ReadonlyArray<QueuedChatMessage>): void;
 	/**
@@ -253,26 +430,91 @@ interface TurnQueues {
 	/** True (and consumed) when the loop already persisted this exact user text. */
 	consumePersistedEcho(text: string): boolean;
 	markPersistedUserEcho(text: string, prompt: () => Promise<void>): Promise<void>;
-	/** The engine injected this text: it leaves the queue panel and enters the transcript. Returns the entry it was. */
-	acknowledgeInjected(text: string): QueuedChatMessage | null;
-	/** Resubmit entries the run never took as a fresh prompt; true when one was sent. */
+	/** The engine injected this message: it leaves the queue panel and enters the transcript. Returns the batch it was. */
+	acknowledgeInjected(message: AgentMessage, text: string): InFlightBatch | null;
+	/**
+	 * Stranded fallback: resubmit entries the run never took as a fresh prompt; true when one was sent. Hand-over
+	 * happens at `finishTurn`, so a message can still be left behind only when it arrived after the run's final turn
+	 * settled or when that turn ended in an error or an abort, where nothing is handed over. The leading contiguous
+	 * operator run becomes one framed fresh prompt, which the commit emits once to the transcript; a peer or template
+	 * head goes alone and unframed, as before. A held queue (an interrupt is about to prompt, or the operator stopped
+	 * the run) waits instead, except for messages typed after that stop: they go out as the prompt they would have been
+	 * had the tool died sooner, and entries held before the stop are never members.
+	 */
 	resubmitStranded(): Promise<boolean>;
 	resubmitRequestContinuation(): Promise<void>;
 	/** `keepOperator`: the session did not change (a local shell line, a /tree move), so the operator's entries stay held. */
 	reset(options?: { keepOperator?: boolean }): void;
 }
 
+/** The queue's records: what became of each entry for `onEvent`, and the notices a retirement or a drop says. */
+function createQueueRecords(
+	deps: Pick<TurnQueuesDeps, "onEvent" | "emitNotice" | "emitQueueDropped">,
+	queuedAt: WeakMap<QueuedChatMessage, number>,
+) {
+	const report = (event: QueueEvent): void => {
+		try {
+			deps.onEvent?.(event);
+		} catch {
+			// Recording never costs the queue operation it describes.
+		}
+	};
+	const waited = (entry: QueuedChatMessage): number => performance.now() - (queuedAt.get(entry) as number);
+	const removed = (
+		entries: ReadonlyArray<QueuedChatMessage>,
+		reason: QueueRemovalReason,
+		redact = reason === "removed",
+	): void => {
+		// A withdrawal's words never leave the queue, not even in its own record.
+		for (const entry of entries)
+			report({
+				type: "removed",
+				entry: redact ? withdrawnView(entry) : { ...entry },
+				reason,
+				waitedMs: waited(entry),
+			});
+	};
+
+	/**
+	 * A machine-origin entry that leaves the queue unrun is retired, never
+	 * restored: its sender was told it was accepted, and its text is not the
+	 * operator's to find in the composer and send as their own. The transcript
+	 * says what was dropped and why, which is the only place the sender can
+	 * still read it. `redact`: the operator deleted it, so its record carries no words (the notice still names it).
+	 */
+	const retire = (entries: ReadonlyArray<QueuedChatMessage>, why: string, redact = false): void => {
+		removed(entries, "cancelled", redact);
+		for (const entry of entries) {
+			deps.emitNotice(`[PanCode] ${entry.origin} was accepted into the queue and dropped unrun: ${why}.`);
+		}
+	};
+	const reportDropped = (entries: ReadonlyArray<QueuedChatMessage>): void => {
+		if (entries.length === 0) return;
+		removed(entries, "cancelled");
+		const texts = entries.map((entry) => entry.text);
+		if (deps.emitQueueDropped) deps.emitQueueDropped(texts);
+		else deps.emitNotice(`[PanCode] the session changed; not sent: ${texts.join(" | ")}`);
+	};
+
+	const reportReturned = (entries: ReadonlyArray<QueuedChatMessage>, why: QueueReturnReason): void => {
+		for (const entry of entries) report({ type: "returned", entry: { ...entry }, why });
+	};
+	return { report, waited, removed, retire, reportDropped, reportReturned };
+}
+
 export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	const { state } = deps;
 	const now = deps.now ?? (() => Date.now());
+	const sessionOf = (): string | null => deps.currentSessionId?.() ?? null;
 	const queuedAt = new WeakMap<QueuedChatMessage, number>();
+	const { report, waited, removed, retire, reportDropped, reportReturned } = createQueueRecords(deps, queuedAt);
 	// Entries still in PanCode's hands, in delivery order.
-	const queue: QueuedChatMessage[] = [];
+	const queue: OwnedQueuedMessage[] = [];
 	// Entries handed to the engine and not yet injected. Pi polls right after
 	// each hand-over, so this is normally empty between slots; a cancel between
 	// the two puts them back.
-	const inFlight: QueuedChatMessage[] = [];
-	const persistedUserEchoes: string[] = [];
+	const inFlight: OwnedQueuedMessage[] = [];
+	const echoes = createPersistedEchoes();
 	let sequence = 0;
 	// The queue waits instead of being resubmitted by the cancelled run's settle:
 	// for the fresh prompt an interrupt is about to send, or for the operator to
@@ -284,7 +526,17 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	// Entries a hold was already reported for, so a second Esc reports nothing new and a release knows what it frees.
 	let reportedHeld = new WeakSet<QueuedChatMessage>();
 	let announcedHeld = 0;
-	let flushNext = false;
+	// `#n` is session-monotonic: a cancel or a new turn never reuses one.
+	let shortIdSeq = 0;
+	let queueGeneration = 0;
+	let batchSeq = 0;
+	// Withdrawn and edited entries waiting to stand in the next frame, sorted by `#n`.
+	const tombstones = createTombstoneShelf();
+	// Batches handed to the engine and not yet injected; `inFlight` holds their members flat.
+	const handed = createHandedBatches();
+	const takeTombstones = tombstones.take;
+	const restoreTombstones = tombstones.restore;
+	const nextBatchId = (): string => `batch_${++batchSeq}`;
 	// Host messages waiting for the next tool-batch boundary.
 	const hostQueue: QueuedHostMessage[] = [];
 	const peerData = createPeerDataInbox({ board: "read the rest with the ledger tool, action read" });
@@ -297,8 +549,8 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		deps.emitQueueUpdateEvent(queue.map((entry) => ({ ...entry })));
 	};
 
-	const toAgentMessage = (entry: QueuedChatMessage): AgentMessage =>
-		({ role: "user", content: entry.text, timestamp: now() }) as AgentMessage;
+	const toAgentMessage = (text: string): AgentMessage =>
+		({ role: "user", content: text, timestamp: now() }) as AgentMessage;
 
 	// Enqueue is silent in the transcript: the queue panel is the one signal
 	// that a message is pending, exactly as pi-coding-agent's pending container
@@ -319,11 +571,15 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		const paths = options?.referencedPaths ?? [];
 		// Unique across sessions: the id is the join key between the steer site's
 		// reading of this entry and the outcome rows written when it leaves.
-		const entry: QueuedChatMessage = {
+		const entry: OwnedQueuedMessage = {
 			id: options?.continues?.id ?? `steer_${randomUUID().slice(0, 8)}_${sequence}`,
 			text,
 			kind,
 			enqueuedAt: options?.continues?.enqueuedAt ?? now(),
+			shortId: options?.continues?.shortId ?? ++shortIdSeq,
+			originalKind: options?.continues?.originalKind ?? kind,
+			revision: options?.continues?.revision ?? 1,
+			...(options?.continues?.pinned !== undefined ? { pinned: options.continues.pinned } : {}),
 			...(display ? { display } : {}),
 			...(paths.length > 0 ? { referencedPaths: [...paths] } : {}),
 			...(options?.origin !== undefined ? { origin: options.origin, pinned: true } : {}),
@@ -333,45 +589,13 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		if (heldFor === "operator" && options?.origin === undefined) typedAfterStop.add(entry);
 		if (options?.front === true) queue.unshift(entry);
 		else queue.push(entry);
+		queueGeneration += 1;
 		emitQueueUpdate();
 		report({ type: "queued", entry: { ...entry } });
 		return { ...entry };
 	};
 
-	const report = (event: QueueEvent): void => {
-		try {
-			deps.onEvent?.(event);
-		} catch {
-			// Recording never costs the queue operation it describes.
-		}
-	};
-	const waited = (entry: QueuedChatMessage): number => performance.now() - (queuedAt.get(entry) as number);
-	const removed = (entries: ReadonlyArray<QueuedChatMessage>, reason: QueueRemovalReason): void => {
-		for (const entry of entries) report({ type: "removed", entry: { ...entry }, reason, waitedMs: waited(entry) });
-	};
-
-	/**
-	 * A machine-origin entry that leaves the queue unrun is retired, never
-	 * restored: its sender was told it was accepted, and its text is not the
-	 * operator's to find in the composer and send as their own. The transcript
-	 * says what was dropped and why, which is the only place the sender can
-	 * still read it.
-	 */
-	const retire = (entries: ReadonlyArray<QueuedChatMessage>, why: string): void => {
-		removed(entries, "cancelled");
-		for (const entry of entries) {
-			deps.emitNotice(`[PanCode] ${entry.origin} was accepted into the queue and dropped unrun: ${why}.`);
-		}
-	};
 	const fromMachine = (entry: QueuedChatMessage): boolean => entry.origin !== undefined;
-
-	const reportDropped = (entries: ReadonlyArray<QueuedChatMessage>): void => {
-		if (entries.length === 0) return;
-		removed(entries, "cancelled");
-		const texts = entries.map((entry) => entry.text);
-		if (deps.emitQueueDropped) deps.emitQueueDropped(texts);
-		else deps.emitNotice(`[PanCode] the session changed; not sent: ${texts.join(" | ")}`);
-	};
 
 	const reportHeld = (why: QueueHoldReason): void => {
 		for (const entry of queue) {
@@ -384,25 +608,66 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		for (const entry of queue) if (reportedHeld.has(entry)) report({ type: "released", entry: { ...entry } });
 		reportedHeld = new WeakSet();
 	};
-	const reportReturned = (entries: ReadonlyArray<QueuedChatMessage>, why: QueueReturnReason): void => {
-		for (const entry of entries) report({ type: "returned", entry: { ...entry }, why });
+	// A count already announced stays quiet: a second Esc or a job's settle adds nothing.
+	const announceHeld = (): void => {
+		if (heldFor !== "operator" || announcedHeld === queue.length) return;
+		announcedHeld = queue.length;
+		if (deps.emitQueueHeld) deps.emitQueueHeld(queue.length);
+		else deps.emitNotice(heldQueueNotice(queue.length));
 	};
 
 	const find = (id: string): number => queue.findIndex((entry) => entry.id === id);
+	/**
+	 * A message handed back from outside the queue, owned again in place (its identity keys the weak maps): a field it
+	 * lost is restored as enqueue would have set it.
+	 */
+	const owned = (entry: QueuedChatMessage): OwnedQueuedMessage => {
+		entry.shortId ??= ++shortIdSeq;
+		entry.originalKind ??= entry.kind;
+		entry.revision ??= 1;
+		if (!queuedAt.has(entry)) queuedAt.set(entry, performance.now());
+		return entry as OwnedQueuedMessage;
+	};
 
 	/** Hand every entry of `kind` to the engine; returns how many went. */
 	const handOver = (agent: EngineAgent, kind: QueuedMessageKind, point: QueueDeliveryPoint): number => {
 		const due = queue.filter((entry) => entry.kind === kind && entry.constraints === undefined);
 		if (due.length === 0) return 0;
-		for (const entry of due) {
-			queue.splice(queue.indexOf(entry), 1);
-			inFlight.push(entry);
-			if (kind === "steer") agent.steer(toAgentMessage(entry));
-			else agent.followUp(toAgentMessage(entry));
-			report({ type: "delivered", entry: { ...entry }, point, waitedMs: waited(entry) });
+		for (const entry of due) queue.splice(queue.indexOf(entry), 1);
+		// Each contiguous operator run is one framed message; pending tombstones ride the first frame only.
+		let framedOnce = false;
+		for (const run of deliveryRuns(due)) {
+			const head = run[0];
+			if (!head) continue;
+			const operator = isOperatorEntry(head);
+			const batch = operator
+				? buildOperatorBatch(run, framedOnce ? [] : takeTombstones(), now(), kind, nextBatchId())
+				: peerBatch(head, kind, nextBatchId());
+			if (operator) framedOnce = true;
+			const message = toAgentMessage(batch.renderedText);
+			handed.hand(message, batch);
+			inFlight.push(...run);
+			if (kind === "steer") agent.steer(message);
+			else agent.followUp(message);
+			for (const entry of run) report({ type: "delivered", entry: { ...entry }, point, waitedMs: waited(entry) });
 		}
+		queueGeneration += 1;
 		emitQueueUpdate();
 		return due.length;
+	};
+
+	// A peer or template head of a stranded queue goes alone and unframed; its echo is suppressed, so it is emitted here.
+	const resubmitSingle = async (first: OwnedQueuedMessage, at: number, afterStop: boolean): Promise<boolean> => {
+		queue.splice(at, 1);
+		tombstones.clear();
+		const riding = queue.filter((entry) => entry.constraints === undefined).length;
+		queueGeneration += 1;
+		emitQueueUpdate();
+		deps.emitNotice(strandedNotice(afterStop, riding, first));
+		deps.emitQueuedUserTurn(deliveryOf(peerBatch(first, first.kind, nextBatchId())));
+		removed([first], "resubmitted");
+		await deps.submit(first.text, singleResubmitOptions(first));
+		return true;
 	};
 
 	return {
@@ -440,8 +705,12 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			// operator's own submission; a machine prompt can only be deleted.
 			if (queue[idx]?.origin !== undefined && (reason === "to-editor" || reason === "sent-now")) return null;
 			const [entry] = queue.splice(idx, 1);
+			if (entry && reason === "removed" && !fromMachine(entry)) {
+				restoreTombstones([{ shortId: entry.shortId, enqueuedAt: entry.enqueuedAt, status: "withdrawn" }]);
+			}
+			queueGeneration += 1;
 			emitQueueUpdate();
-			if (entry && fromMachine(entry)) retire([entry], "the operator removed it");
+			if (entry && fromMachine(entry)) retire([entry], "the operator removed it", reason === "removed");
 			else if (entry) removed([entry], reason);
 			return entry ?? null;
 		},
@@ -452,6 +721,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			const [entry] = queue.splice(idx, 1);
 			if (!entry) return false;
 			queue.splice(target, 0, entry);
+			queueGeneration += 1;
 			emitQueueUpdate();
 			return true;
 		},
@@ -462,6 +732,8 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			if (!entry || fromMachine(entry) || entry.constraints !== undefined) return false;
 			entry.kind = kind;
 			entry.pinned = true;
+			entry.revision += 1;
+			queueGeneration += 1;
 			emitQueueUpdate();
 			report({ type: "relabeled", entry: { ...entry }, by: "operator" });
 			return true;
@@ -472,8 +744,34 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			// Replaced, not merged: a later label verdict must not inherit the confidence an earlier round recorded.
 			entry.labels = { ...labels };
 			if (kind !== undefined && entry.pinned !== true) entry.kind = kind;
+			queueGeneration += 1;
 			emitQueueUpdate();
 			report({ type: "relabeled", entry: { ...entry }, by: "producer" });
+			return true;
+		},
+		editEntry(id, nextText, expansion) {
+			const entry = queue[find(id)];
+			const refused = editRefusal(entry, nextText, expansion);
+			if (refused !== null || !entry) return { ok: false, reason: refused ?? "not-found" };
+			const oldShortId = entry.shortId;
+			entry.shortId = ++shortIdSeq;
+			restoreTombstones([
+				{ shortId: oldShortId, enqueuedAt: entry.enqueuedAt, status: "replaced", replacedByShortId: entry.shortId },
+			]);
+			rewriteEntry(entry, expansion?.text ?? nextText, nextText, expansion);
+			queueGeneration += 1;
+			emitQueueUpdate();
+			report({ type: "edited", entry: { ...entry }, replacedShortId: oldShortId });
+			return { ok: true, entry: { ...entry } };
+		},
+		pinEntry(id, pinned) {
+			const entry = queue[find(id)];
+			if (!entry || fromMachine(entry) || entry.constraints !== undefined) return false;
+			entry.pinned = pinned;
+			entry.revision += 1;
+			queueGeneration += 1;
+			emitQueueUpdate();
+			report({ type: "relabeled", entry: { ...entry }, by: "operator" });
 			return true;
 		},
 		clearQueuedMirror(): QueuedChatMessage[] {
@@ -481,7 +779,9 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			dropHost();
 			heldFor = null;
 			announcedHeld = 0;
-			flushNext = false;
+			handed.drain();
+			tombstones.clear();
+			queueGeneration += 1;
 			if (state.runtime) {
 				state.runtime.agent.clearAllQueues();
 			}
@@ -510,24 +810,51 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		handOverBeforePrompt(agent, options) {
 			// A host message belongs to the run that queued it; a new prompt starts past it.
 			dropHost();
+			const wasHeld = heldFor !== null;
 			if (heldFor !== "operator" || options?.keepOperatorHold !== true) {
 				if (heldFor !== null) reportReleased();
 				heldFor = null;
 				announcedHeld = 0;
 			}
-			if (!flushNext) return;
-			flushNext = false;
-			handOver(agent, "steer", "prompt");
-			handOver(agent, "follow-up", "prompt");
+			// Unheld steers ride with a separately typed prompt as one framed batch at its opening poll (DESIGN §3.3).
+			if (options?.deliverPendingSteers === true && !wasHeld && heldFor === null) handOver(agent, "steer", "prompt");
 		},
-		flushOnNextPrompt() {
-			flushNext = true;
+		takeLeadingBatch(expectedHeadId) {
+			// Strictly the head: a flush never skips a peer to send mail queued behind it.
+			const head = queue[0];
+			if (head === undefined || !isOperatorEntry(head)) return null;
+			if (expectedHeadId !== undefined && head.id !== expectedHeadId) return null;
+			const members = leadingOperatorSegment(queue, 0, () => true);
+			for (const entry of members) queue.splice(queue.indexOf(entry), 1);
+			const built = buildOperatorBatch(members, takeTombstones(), now(), dominantKind(members), nextBatchId());
+			const batch: PromptBatch = { ...built, originSessionId: sessionOf() };
+			queueGeneration += 1;
+			emitQueueUpdate();
+			removed(members, "sent-now");
+			return batch;
 		},
+		requeueUnstartedBatch(batch, options) {
+			queue.unshift(...batch.entries);
+			restoreTombstones(batch.tombstones);
+			queueGeneration += 1;
+			emitQueueUpdate();
+			reportReturned(batch.entries, "prompt-not-started");
+			if (options?.holdOperator !== true) return;
+			// An operator stop arrived while the prompt waited: an earlier settle may have released an empty queue, so the
+			// returned entries are held again until the operator acts, and no peer prompt carries them meanwhile.
+			heldFor = "operator";
+			typedAfterStop = new WeakSet();
+			reportHeld("operator-stop");
+			announceHeld();
+		},
+		generation: () => queueGeneration,
 		onRunCancelled({ hold, preserve = false, settle = false }) {
 			dropHost();
 			const changed = inFlight.length > 0 || queue.length > 0;
 			reportReturned(inFlight, "run-cancelled");
+			restoreTombstones(handed.drain());
 			queue.unshift(...inFlight.splice(0, inFlight.length));
+			queueGeneration += 1;
 			if (!hold && !preserve) {
 				const machine = queue.filter(fromMachine);
 				for (const entry of machine) queue.splice(queue.indexOf(entry), 1);
@@ -535,7 +862,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			}
 			// Preservation must not clear an interrupt or a stop that already owns the queue (#411).
 			if (hold) {
-				heldFor = queue.length > 0 ? "interrupt" : null;
+				heldFor = queue.length > 0 || state.streaming ? "interrupt" : null;
 				reportHeld("interrupt");
 			} else if (!preserve && !settle) {
 				// Armed even with an empty queue: what arrives while the run dies must not
@@ -547,14 +874,21 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			state.runtime?.agent.clearAllQueues();
 			if (changed) emitQueueUpdate();
 		},
-		requeueUnstarted(entry) {
-			queue.unshift(entry);
-			flushNext = false;
+		requeueUnstarted(entry, options) {
+			queue.unshift(owned(entry));
+			queueGeneration += 1;
 			emitQueueUpdate();
 			reportReturned([entry], "prompt-not-started");
+			if (options?.holdOperator !== true) return;
+			heldFor = "operator";
+			typedAfterStop = new WeakSet();
+			reportHeld("operator-stop");
+			announceHeld();
 		},
 		reportDropped,
 		settleSubmit(promptStarted) {
+			// Tombstones clear when a run settles, but survive a prompt that never started and requeued its batch.
+			if (promptStarted || queue.length === 0) tombstones.clear();
 			if (!promptStarted && queue.length > 0) {
 				heldFor = "operator";
 				// Whatever was said before, this attempt failed: say where the queue stands again.
@@ -562,101 +896,59 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 				reportHeld("prompt-not-started");
 			}
 			if (queue.length === 0) {
-				if (heldFor === "operator") heldFor = null;
+				if (heldFor === "operator" || !promptStarted) heldFor = null;
 				announcedHeld = 0;
 				return;
 			}
 			// A message typed behind a stop that stayed held was not in the queue when the stop was reported.
 			if (heldFor === "operator") reportHeld("operator-stop");
-			// A count already announced stays quiet: a second Esc or a job's settle adds nothing.
-			if (heldFor !== "operator" || announcedHeld === queue.length) return;
-			announcedHeld = queue.length;
-			if (deps.emitQueueHeld) deps.emitQueueHeld(queue.length);
-			else deps.emitNotice(heldQueueNotice(queue.length));
+			announceHeld();
 		},
-		consumePersistedEcho(text: string): boolean {
-			const idx = persistedUserEchoes.indexOf(text);
-			if (idx < 0) return false;
-			persistedUserEchoes.splice(idx, 1);
-			return true;
-		},
-		async markPersistedUserEcho(text: string, prompt: () => Promise<void>): Promise<void> {
-			persistedUserEchoes.push(text);
-			try {
-				await prompt();
-			} finally {
-				const idx = persistedUserEchoes.indexOf(text);
-				if (idx >= 0) persistedUserEchoes.splice(idx, 1);
-			}
-		},
-		acknowledgeInjected(text: string): QueuedChatMessage | null {
-			let idx = inFlight.findIndex((entry) => entry.text === text);
-			let entry: QueuedChatMessage | undefined;
-			if (idx >= 0) {
-				[entry] = inFlight.splice(idx, 1);
-			} else {
+		consumePersistedEcho: (text) => echoes.consume(text),
+		markPersistedUserEcho: (text, prompt) => echoes.mark(text, prompt),
+		acknowledgeInjected(message, text) {
+			let batch = handed.take(message, text, inFlight);
+			if (batch === undefined) {
 				// Defensive: a text the engine produced from the queue without a
 				// hand-over this module saw still leaves the panel.
-				idx = queue.findIndex((candidate) => candidate.text === text);
-				if (idx < 0) return null;
-				[entry] = queue.splice(idx, 1);
+				const idx = queue.findIndex((candidate) => candidate.text === text);
+				const entry = idx >= 0 ? queue.splice(idx, 1)[0] : undefined;
+				if (!entry) return null;
+				queueGeneration += 1;
 				emitQueueUpdate();
+				batch = soloBatch(entry, now(), nextBatchId());
 			}
 			// The engine just injected this message into the run: this is the
 			// moment it moves from the queue panel into the transcript.
-			if (entry) {
-				deps.emitQueuedUserTurn({ ...entry });
-				report({ type: "injected", entry: { ...entry } });
-			}
-			return entry ?? null;
+			deps.emitQueuedUserTurn(deliveryOf(batch));
+			for (const entry of batch.entries) report({ type: "injected", entry: { ...entry } });
+			return batch;
 		},
-		/**
-		 * Stranded fallback. Hand-over happens at `finishTurn`, so a message can
-		 * still be left behind only when it arrived after the run's final turn
-		 * settled or when that turn ended in an error or an abort, where nothing
-		 * is handed over. The entries become one fresh prompt: the first is the
-		 * prompt text, the rest are handed to the engine just before it starts,
-		 * so Pi's opening poll lands them with the same first model call, each as
-		 * its own user message. A held queue (an interrupt is about to prompt, or
-		 * the operator stopped the run) waits instead, except for a message typed
-		 * after that stop: it goes out as the prompt it would have been had the
-		 * tool died sooner, and the held entries take that prompt's first slot.
-		 */
 		async resubmitStranded(): Promise<boolean> {
-			const nextIndex = heldFor === null ? 0 : queue.findIndex((entry) => typedAfterStop.has(entry));
-			if (heldFor === "interrupt" || nextIndex < 0 || nextIndex >= queue.length) return false;
+			if (heldFor === "interrupt") return false;
 			const afterStop = heldFor === "operator";
-			const [first] = queue.splice(nextIndex, 1);
-			if (!first) return false;
+			const start = heldFor === null ? 0 : queue.findIndex((entry) => typedAfterStop.has(entry));
+			const head = start >= 0 ? queue[start] : undefined;
+			if (!head) return false;
 			state.continuation.dropRequest();
 			state.runtime?.agent.clearAllQueues();
-			// A queued template turn is never flushed into another prompt; it waits for its own settle.
+			if (!isOperatorEntry(head)) return resubmitSingle(head, start, afterStop);
+			const admit = afterStop ? (entry: QueuedChatMessage) => typedAfterStop.has(entry) : () => true;
+			const members = leadingOperatorSegment(queue, start, admit);
+			for (const entry of members) queue.splice(queue.indexOf(entry), 1);
+			const built = buildOperatorBatch(members, takeTombstones(), now(), dominantKind(members), nextBatchId());
+			const batch: PromptBatch = { ...built, originSessionId: sessionOf() };
+			// A queued template turn is never framed into another prompt; it waits for its own settle.
 			const riding = queue.filter((entry) => entry.constraints === undefined).length;
-			flushNext = !afterStop && riding > 0;
+			queueGeneration += 1;
 			emitQueueUpdate();
-			deps.emitNotice(
-				afterStop
-					? `[PanCode] the run has stopped; sending the message typed after the stop as a new prompt.${riding > 0 ? ` ${riding} held ${riding === 1 ? "message lands" : "messages land"} at its first slot.` : ""}`
-					: first.constraints !== undefined
-						? `[PanCode] the run ended; starting the queued ${first.display?.text.split(/\s+/u)[0] ?? "prompt template"} as its own turn.`
-						: "[PanCode] steering arrived as the run ended; resubmitting as a fresh prompt.",
-			);
-			// The resubmit's own user echo is suppressed (markPersistedUserEcho), so
-			// this is the only place the first text can enter the transcript; the
-			// rest arrive through message_end like any handed-over message.
-			deps.emitQueuedUserTurn({ ...first });
-			removed([first], "resubmitted");
-			await deps.submit(first.text, {
-				...(first.referencedPaths && first.referencedPaths.length > 0
-					? { workingContextPaths: first.referencedPaths }
-					: {}),
-				...(first.origin !== undefined ? { origin: first.origin } : {}),
-				// A template's turn starts as the operator typed it, so prompt_submit
-				// hooks read the invocation and its limits bound the turn.
-				...(first.constraints !== undefined
-					? { constraints: first.constraints, ...(first.display ? { display: first.display } : {}) }
-					: {}),
-				queued: first,
+			deps.emitNotice(strandedNotice(afterStop, riding, head));
+			removed(members, "resubmitted");
+			const paths = unionReferencedPaths(members);
+			await deps.submit(batch.renderedText, {
+				queuedBatch: batch,
+				display: { text: batch.displayText },
+				...(paths.length > 0 ? { workingContextPaths: paths } : {}),
 			});
 			return true;
 		},
@@ -676,8 +968,11 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 				);
 			queue.length = 0;
 			inFlight.length = 0;
+			handed.drain();
+			tombstones.clear();
+			if (options?.keepOperator !== true) shortIdSeq = 0;
 			dropHost();
-			persistedUserEchoes.length = 0;
+			echoes.clear();
 			heldFor = null;
 			if (options?.keepOperator === true && operator.length > 0) {
 				queue.push(...operator);
@@ -685,7 +980,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 				typedAfterStop = new WeakSet();
 				reportHeld("session-move");
 			} else announcedHeld = 0;
-			flushNext = false;
+			queueGeneration += 1;
 			emitQueueUpdate();
 		},
 	};

@@ -55,12 +55,12 @@ export function createEditorInterrupt(
 		const flushQueue = text.length === 0;
 		if (flushQueue) {
 			// An empty draft with a queue means "send the queue now", running or held
-			// after a stop (#447): the first entry becomes the fresh prompt and the
-			// rest ride the engine's opening poll, so all of them reach the first
-			// model call of the new run, each as its own user message.
-			// A peer's queued prompt is not the operator's to send as their own.
-			const first = deps.chat.queueEntries().find((queued) => queued.origin === undefined);
-			if (!first) return;
+			// after a stop (#447): the leading run of operator entries becomes one
+			// framed fresh prompt, so all of them reach the first model call together.
+			// Only the head is flushed, never mail queued behind it: a peer's prompt at the head is not the operator's
+			// to send as their own, so nothing is sent.
+			const first = deps.chat.queueEntries()[0];
+			if (!first || first.origin !== undefined) return;
 			const refusal = deps.chat.interruptRefusal();
 			if (refusal !== null) {
 				deps.notify("warning", `send now refused: ${refusal}`, "steer:refused");
@@ -153,7 +153,9 @@ export function createEditorInterrupt(
 					return;
 				}
 				if (choice === "wait") {
-					// The choice promises the head of the queue, whichever slot a queued entry was in.
+					// The choice promises the head of the queue, whichever slot a queued entry was in. An empty-draft flush sends
+					// only the head the operator confirmed: one that changed while the dialog was open leaves the queue as it is.
+					if (flushQueue && flushed && deps.chat.queueEntries()[0]?.id !== flushed.id) return;
 					const taken = flushed ? deps.chat.removeQueuedEntry(flushed.id, "sent-now") : null;
 					if (flushed && taken === null) return;
 					deps.beforeSemanticBoundary?.("send-now-wait");
@@ -174,15 +176,41 @@ export function createEditorInterrupt(
 			// Only images stay behind, rejected above, as they are for a follow-up.
 			// Taken only now: until here an entry the operator kept stays where it was,
 			// and from here the chat loop returns it if the prompt never starts (#447).
-			const taken = flushed ? deps.chat.removeQueuedEntry(flushed.id, "sent-now") : null;
-			if (flushed && taken === null) return;
+			// An empty-draft flush takes the leading operator run as one framed prompt.
+			// It must still be the head the operator confirmed: one that drained or changed while a dialog was open sends
+			// nothing, and the flushed entry is never pulled out from behind a peer that arrived ahead of it.
+			let batch: ReturnType<NonNullable<typeof deps.chat.takeQueuedBatch>> = null;
+			let taken: QueuedChatMessage | null = null;
+			if (flushQueue && flushed !== undefined) {
+				if (flushed.constraints === undefined) {
+					batch = deps.chat.takeQueuedBatch?.(flushed.id) ?? null;
+					if (batch === null) return;
+				} else {
+					if (deps.chat.queueEntries()[0]?.id !== flushed.id) return;
+					taken = deps.chat.removeQueuedEntry(flushed.id, "sent-now");
+				}
+			} else if (flushed) taken = deps.chat.removeQueuedEntry(flushed.id, "sent-now");
+			if (flushed && batch === null && taken === null) return;
 			deps.collapseLaunchpadBeforeSubmit?.();
 			deps.beforeSemanticBoundary?.("interrupt-submit");
-			await deps.chat.submit(submitted.text, {
-				steering: "interrupt",
-				...common,
-				...(taken ? { queued: taken, flushQueue } : {}),
-			});
+			if (batch !== null) {
+				const batchPaths = [...new Set(batch.entries.flatMap((queued) => queued.referencedPaths ?? []))];
+				await deps.chat.submit(batch.renderedText, {
+					steering: "interrupt",
+					queuedBatch: batch,
+					display: { text: batch.displayText },
+					...(batchPaths.length > 0 ? { workingContextPaths: batchPaths } : {}),
+					onRefused: () => {
+						refused = true;
+					},
+				});
+			} else {
+				await deps.chat.submit(submitted.text, {
+					steering: "interrupt",
+					...common,
+					...(taken ? { queued: taken } : {}),
+				});
+			}
 			if (refused) restoreDraft();
 			await deps.settleVisibleFrame?.("interrupt-submit-return");
 		})()

@@ -6,10 +6,9 @@ description: How to treat operator messages that arrive while a run is in progre
 
 # Steering while you work
 
-A user message between your tool results and your next step steers this run;
-it is not a new conversation. Read every queued one before acting; when a later
-one contradicts an earlier one, the later one wins. A correction or narrower
-scope applies at once, an unrelated request
-waits until the current task is done unless the operator says to switch
-(say so in one line), and a stop means stop and report where things stand.
-Never restart finished work because of one.
+Mid-run operator mail arrives as one framed user message (`[Operator messages queued while you worked: …]`) of
+`#id (+age · steer|later)` entries in delivery order (age from enqueue). Read all before acting: later overrides
+earlier, `withdrawn by operator` is void, `replaced by #k` defers to `#k`, and `triage:` tags are advisory
+only—operator words govern. Unframed mid-run user messages steer the same way. Corrections apply at once, unrelated
+asks wait unless told to switch (say so in one line), stop means stop and report state, and never restart finished
+work.
