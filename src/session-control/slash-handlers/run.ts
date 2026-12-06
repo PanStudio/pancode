@@ -34,6 +34,7 @@ import {
 import { formatOracleAnswer, ORACLE_AGENT_ID, ORACLE_TASK, packOracleDigest } from "../oracle.js";
 import { buildPollDispatchArgs, councilSkippedWords, formatPollTally, type PollCommandOptions } from "../poll.js";
 import type {
+	CouncilDispatchOutcome,
 	DispatchAdmission,
 	HandleRunDeps,
 	RunCommandOptions,
@@ -558,6 +559,28 @@ function councilRefusalWords(reason: string): string {
 	return `/council did not run: ${reason}`;
 }
 
+function reportCouncilSeats(
+	command: "/council" | "/poll",
+	outcome: Exclude<CouncilDispatchOutcome, { status: "blocked" }>,
+	ctx: SlashCommandContext,
+): void {
+	if (outcome.status === "error") {
+		// The combined message can start with a successful ballot. Use the seat outcomes for a partial round.
+		if (outcome.partial) {
+			const { answered, total, failed } = outcome.partial;
+			const skipped = outcome.skipped ? `; ${councilSkippedWords(outcome.skipped.labels)}` : "";
+			ctx.notice(
+				"warn",
+				`${command} partial: ${answered} of ${total} members answered; ${failed.join(", ")} failed${skipped}`,
+			);
+		} else if (command === "/poll") ctx.notice("warn", `/poll: ${councilFailureWords(outcome.message)}`);
+		else ctx.notice("error", `/council failed: ${councilFailureWords(outcome.message)}`);
+	} else if (outcome.skipped) {
+		const { answered, ran, labels } = outcome.skipped;
+		ctx.notice("info", `${command}: ${answered} of ${ran} members answered; ${councilSkippedWords(labels)}`);
+	}
+}
+
 export async function handleCouncil(
 	task: string,
 	options: CouncilCommandOptions,
@@ -590,22 +613,7 @@ export async function handleCouncil(
 			ctx.standingTurnConstraints?.(),
 		);
 		if (outcome.status === "blocked") ctx.notice("warn", councilRefusalWords(outcome.reason));
-		else if (outcome.status === "error" && outcome.partial !== undefined) {
-			// The card already reads partial; one answer stands, so this is not a failed council.
-			// Counts are of the seats that ran; a seat whose connection was down is named, not counted (FX-20).
-			const { answered, total, failed } = outcome.partial;
-			const skipped = outcome.skipped !== undefined ? `; ${councilSkippedWords(outcome.skipped.labels)}` : "";
-			ctx.notice(
-				"warn",
-				`/council partial: ${answered} of ${total} members answered; ${failed.join(", ")} failed${skipped}`,
-			);
-		} else if (outcome.status === "error")
-			ctx.notice("error", `/council failed: ${councilFailureWords(outcome.message)}`);
-		else if (outcome.status === "ok" && outcome.skipped !== undefined) {
-			// Every seat that ran answered, so the council is whole as admitted; the skipped seat is still named.
-			const { answered, ran, labels } = outcome.skipped;
-			ctx.notice("info", `/council: ${answered} of ${ran} members answered; ${councilSkippedWords(labels)}`);
-		}
+		else reportCouncilSeats("/council", outcome, ctx);
 	} catch (err) {
 		ctx.notice("error", `/council failed: ${councilFailureWords(err instanceof Error ? err.message : String(err))}`);
 	}
@@ -637,7 +645,7 @@ export async function handlePoll(options: PollCommandOptions, ctx: SlashCommandC
 			return;
 		}
 		if (outcome.tally !== undefined) ctx.notice("info", formatPollTally(outcome.tally, options.participants));
-		if (outcome.status === "error") ctx.notice("warn", `/poll: ${councilFailureWords(outcome.message)}`);
+		reportCouncilSeats("/poll", outcome, ctx);
 	} catch (err) {
 		ctx.notice("error", `/poll failed: ${councilFailureWords(err instanceof Error ? err.message : String(err))}`);
 	}
