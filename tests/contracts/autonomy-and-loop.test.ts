@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { parseExtensionRuntimeV2 } from "@pancode/sdk/pack";
 import { Type } from "typebox";
 import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
@@ -17,7 +18,7 @@ import { configureGuardrails, guardrailValuesFromSettings } from "../../src/core
 import { readLayeredSettings } from "../../src/core/settings-layers.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { journalDefinition, validPayload } from "../../src/core/telemetry/events.js";
-import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { createTelemetryHub, telemetryHub } from "../../src/core/telemetry/hub.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import type { ToolName } from "../../src/core/tool-names.js";
 import { ToolNames } from "../../src/core/tool-names.js";
@@ -35,6 +36,7 @@ import type {
 	AutonomousCaps,
 	AutonomyHalt,
 	AutonomyStatus,
+	AutonomyWindow,
 	AutonomyWindowDeps,
 } from "../../src/domains/safety/autonomy-window.js";
 import {
@@ -47,7 +49,7 @@ import {
 	OPEN_DECISION_LIMIT,
 } from "../../src/domains/safety/autonomy-window.js";
 import type { SafetyDecision } from "../../src/domains/safety/contract.js";
-import { BUDGET_ROLL_REASON, callChangesTree } from "../../src/domains/safety/index.js";
+import { AUTONOMOUS_CAP_REASON, BUDGET_ROLL_REASON, callChangesTree } from "../../src/domains/safety/index.js";
 import { hashToolCall } from "../../src/domains/safety/loop-detector.js";
 import type { SafetyJudgeNote } from "../../src/domains/safety/safety-judge.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
@@ -206,6 +208,30 @@ describe("autonomy window", () => {
 		minutes.window.toolCall();
 		strictEqual(minutes.halts[0]?.kind, "minutes");
 		ok((minutes.halts[0]?.usage.activeMs ?? 0) >= 61_000);
+	});
+
+	test("a finish settling after the autonomousMinutes boundary triggers the pause without counting toward toolCalls", () => {
+		const fx = windowFixture({ toolCalls: 1, minutes: 1 });
+		fx.window.turnStarted();
+		fx.advance(10_000);
+		// Under the minute boundary, finish (countTowardsCap: false) must neither count toward nor trip toolCalls.
+		fx.window.toolCall({ countTowardsCap: false });
+		strictEqual(fx.window.usage().toolCalls, 0);
+		strictEqual(fx.halts.length, 0);
+		strictEqual(fx.window.halted(), null);
+
+		// Once autonomousMinutes is crossed, finish settling still runs cap checks and latches the minute pause.
+		fx.advance(51_000);
+		fx.window.toolCall({ countTowardsCap: false });
+		strictEqual(fx.window.usage().toolCalls, 0);
+		strictEqual(fx.halts.length, 1);
+		strictEqual(fx.halts[0]?.kind, "minutes");
+		strictEqual(fx.window.halted()?.kind, "minutes");
+		ok((fx.halts[0]?.usage.activeMs ?? 0) >= 61_000);
+		fx.window.turnSettled();
+		const capEvent = fx.events.find((entry) => entry.name === "autonomy.cap_reached");
+		strictEqual(capEvent?.payload.kind, "minutes");
+		strictEqual(capEvent?.payload.toolCalls, 0);
 	});
 
 	test("below yolo nothing counts; at yolo with every cap off a judge escalation still halts", () => {
@@ -1019,6 +1045,8 @@ describe("autonomy cap tool boundary", () => {
 		throughToolRounds = false,
 		/** Compose the loop as `pancode run` does. */
 		headless = false,
+		/** Optional autonomy hook wired into the chat loop. */
+		autonomy?: CreateChatLoopDeps["autonomy"],
 	) {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.chat.prewarm = false;
@@ -1043,6 +1071,7 @@ describe("autonomy cap tool boundary", () => {
 		});
 		const loop: ChatLoop = createChatLoop({
 			...(headless ? { headless: true } : {}),
+			...(autonomy !== undefined ? { autonomy } : {}),
 			telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
 			getSettings: () => settings,
 			providers: context.getContract("providers") as ProvidersContract,
@@ -1240,6 +1269,332 @@ describe("autonomy cap tool boundary", () => {
 			await f.close();
 		}
 	});
+
+	function autonomyAdapter(window: AutonomyWindow): NonNullable<CreateChatLoopDeps["autonomy"]> {
+		return {
+			halted: () => window.halted(),
+			operatorSpoke: () => {
+				window.reopen();
+			},
+			turnStarted: () => window.turnStarted(),
+			turnSettled: () => window.turnSettled(),
+		};
+	}
+
+	for (const order of ["roll-then-cap", "cap-then-roll"] as const) {
+		it(`budgetRoll vs autonomousToolCalls (${order}): the cap stop wins and emits no redirect notice`, {
+			timeout: 15_000,
+		}, async () => {
+			let loopRef: ChatLoop | null = null;
+			const autonomy = createAutonomyWindow({
+				caps: () => ({ toolCalls: 1, minutes: 0, tokens: 0 }),
+				onHalt: (halt) => {
+					const prefix = autonomyHaltReason(halt);
+					loopRef?.cancel({
+						reason: `[PanCode] ${autonomyHaltNotice(halt, "headless")}`,
+						source: "autonomy",
+						auditReason: `${prefix}: ${halt.detail}`,
+						...(prefix === "judge-streak" ? {} : { atToolBoundary: true, abortReason: prefix }),
+					});
+				},
+			});
+			const f = fixture(
+				1,
+				async () => {
+					const emitRoll = () =>
+						f.bus.emit("safety.tool_budget_exceeded", {
+							tool: "read",
+							callsThisTurn: 9,
+							softBudget: 8,
+							hardCeiling: 23,
+							interrupted: false,
+							at: Date.now(),
+							rolled: true,
+						});
+					const emitCap = () => autonomy.toolCall();
+					if (order === "roll-then-cap") {
+						emitRoll();
+						emitCap();
+					} else {
+						emitCap();
+						emitRoll();
+					}
+				},
+				undefined,
+				false,
+				false,
+				autonomyAdapter(autonomy),
+			);
+			loopRef = f.loop;
+			f.settings.safety.autonomy = "yolo";
+			const events: ChatLoopEvent[] = [];
+			f.loop.onEvent((event) => {
+				events.push(event);
+			});
+			try {
+				await f.loop.submit("Read the files.");
+				await f.loop.whenSettled();
+				strictEqual(f.wire.calls(), 1, `${order}: cap must prevent budget-roll continuation`);
+				const end = events.find((event) => event.type === "agent_end") as { pancodeAbortReason?: string } | undefined;
+				strictEqual(end?.pancodeAbortReason, AUTONOMOUS_CAP_REASON, order);
+				const closing = events.find(
+					(event) =>
+						event.type === "notice" &&
+						(event as { key?: string; surface?: string }).key === "turn.interrupted" &&
+						(event as { surface?: string }).surface === "transcript",
+				) as { text?: string; redirect?: true } | undefined;
+				ok(closing?.text?.includes("1-call cap"), `${order}: ${JSON.stringify(closing)}`);
+				strictEqual(closing?.redirect, undefined, `${order}: cap stop must not emit redirect notice`);
+				strictEqual(
+					events.some((event) => event.type === "notice" && (event as { redirect?: boolean }).redirect === true),
+					false,
+					`${order}: no redirect notice may be emitted`,
+				);
+				strictEqual(
+					events.some(
+						(event) => event.type === "notice" && (event as { text?: string }).text?.includes("Turn budget rolled"),
+					),
+					false,
+					`${order}: cap stop must suppress budget-roll notice`,
+				);
+				const { turns } = await f.journal();
+				deepStrictEqual(
+					turns.map((turn) => [turn.stopReason, turn.terminal.cause, turn.terminal.stage]),
+					[["aborted", "autonomy_stop", null]],
+					order,
+				);
+			} finally {
+				await f.close();
+			}
+		});
+	}
+
+	const tokenCapErrorScenarios: ReadonlyArray<{
+		name: "rate-limit" | "auth-refresh" | "compact-on-overflow" | "terminal-400";
+		errorMessage: string;
+		oauth?: boolean;
+	}> = [
+		{ name: "rate-limit", errorMessage: "429 Too Many Requests: rate limit exceeded" },
+		{
+			name: "auth-refresh",
+			errorMessage: "Your authentication token has expired. Please try refreshing it.",
+			oauth: true,
+		},
+		{ name: "compact-on-overflow", errorMessage: "maximum context length exceeded" },
+		{ name: "terminal-400", errorMessage: "400 Bad Request: invalid parameter" },
+	];
+
+	for (const scenario of tokenCapErrorScenarios) {
+		it(`provider error crossing autonomousTokens (${scenario.name}): blocks automatic retry while terminal 400 keeps its own failure`, {
+			timeout: 15_000,
+		}, async () => {
+			const settings = structuredClone(DEFAULT_SETTINGS);
+			settings.chat.prewarm = false;
+			settings.chat.connection = connection.id;
+			settings.chat.model = model.id;
+			settings.chat.thinkingLevel = "off";
+			settings.chat.retry = { ...settings.chat.retry, enabled: true, maxRetries: 1, baseDelayMs: 1, maxDelayMs: 5 };
+			settings.safety.autonomy = "yolo";
+			settings.safety.limits.autonomousTokens = 500;
+			settings.connections = [{ ...connection, defaultModel: model.id }];
+			const runtime: RuntimeDescriptor = {
+				...litellm,
+				auth: scenario.oauth ? "oauth" : "none",
+				defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true, contextWindow: 131072, maxTokens: 4096 },
+				synthesizeModel: () => ({ ...model, input: ["text"], contextWindow: 131072, maxTokens: 4096 }),
+			};
+			const context = dispatchStubContext({ settings, runtime });
+			const baseProviders = context.getContract("providers") as ProvidersContract;
+			let authRefreshes = 0;
+			const providers: ProvidersContract = scenario.oauth
+				? {
+						...baseProviders,
+						auth: {
+							...baseProviders.auth,
+							resolveForConnection: async (_conn, _rt, options?: { rejectedApiKey?: string }) => {
+								if (options?.rejectedApiKey !== undefined) {
+									authRefreshes += 1;
+									return {
+										providerId: runtime.id,
+										available: true,
+										credentialType: "oauth",
+										source: "stored-oauth",
+										apiKey: "fresh",
+										detail: null,
+									};
+								}
+								return {
+									providerId: runtime.id,
+									available: true,
+									credentialType: "oauth",
+									source: "stored-oauth",
+									apiKey: "stale",
+									detail: null,
+								};
+							},
+						},
+					}
+				: baseProviders;
+			const session = createSessionBundle(context).contract;
+			const safety = context.getContract("safety");
+			ok(safety);
+			const registry = createRegistry({ safety, autonomy: () => "yolo" });
+			const journals = createSessionJournals(pancodeStateDir(), () => {
+				throw new Error("fixture journal unavailable");
+			});
+
+			let loopRef: ChatLoop | null = null;
+			const autonomy = createAutonomyWindow({
+				caps: () => ({ toolCalls: 0, minutes: 0, tokens: 500 }),
+				onHalt: (halt) => {
+					const prefix = autonomyHaltReason(halt);
+					loopRef?.cancel({
+						reason: `[PanCode] ${autonomyHaltNotice(halt, "headless")}`,
+						source: "autonomy",
+						auditReason: `${prefix}: ${halt.detail}`,
+						...(prefix === "judge-streak" ? {} : { atToolBoundary: true, abortReason: prefix }),
+					});
+				},
+			});
+			const unsubscribeCallSettled = telemetryHub().subscribe("call.settled", (payload, ctx) => {
+				if (ctx?.agent.role === "main") autonomy.tokens(payload.usage);
+			});
+
+			let modelCalls = 0;
+			let compactions = 0;
+			const loop: ChatLoop = createChatLoop({
+				autonomy: autonomyAdapter(autonomy),
+				telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
+				getSettings: () => settings,
+				providers,
+				knownConnections: () => new Set([connection.id]),
+				session,
+				readSessionEntries: () => session.readEntries(),
+				toolRegistry: registry,
+				bus: context.bus,
+				autoCompact: async () => {
+					compactions += 1;
+					return null;
+				},
+				createAgent: (options) =>
+					createEngineAgent({
+						...options,
+						streamFn: (requestModel) => {
+							modelCalls += 1;
+							const stream = createAssistantMessageEventStream();
+							queueMicrotask(() => {
+								if (modelCalls === 1) {
+									stream.push({
+										type: "error",
+										reason: "error",
+										error: {
+											role: "assistant",
+											content: [],
+											api: requestModel.api,
+											provider: requestModel.provider,
+											model: requestModel.id,
+											usage: {
+												input: 600,
+												output: 0,
+												cacheRead: 0,
+												cacheWrite: 0,
+												totalTokens: 600,
+												cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+											},
+											stopReason: "error",
+											errorMessage: scenario.errorMessage,
+											timestamp: Date.now(),
+										},
+									});
+								} else {
+									stream.push({
+										type: "done",
+										reason: "stop",
+										message: {
+											role: "assistant",
+											content: [{ type: "text", text: "unexpected retry answer" }],
+											api: requestModel.api,
+											provider: requestModel.provider,
+											model: requestModel.id,
+											usage: {
+												input: 10,
+												output: 5,
+												cacheRead: 0,
+												cacheWrite: 0,
+												totalTokens: 15,
+												cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+											},
+											stopReason: "stop",
+											timestamp: Date.now(),
+										},
+									});
+								}
+								stream.end();
+							});
+							return stream;
+						},
+					}),
+			});
+			loopRef = loop;
+			const events: ChatLoopEvent[] = [];
+			loop.onEvent((event) => {
+				events.push(event);
+			});
+
+			try {
+				await loop.submit(`Trigger ${scenario.name}`);
+				await loop.whenSettled();
+				strictEqual(autonomy.halted()?.kind, "tokens", scenario.name);
+				strictEqual(modelCalls, 1, `${scenario.name}: must send no automatic retry after autonomousTokens cap`);
+				strictEqual(authRefreshes, 0, `${scenario.name}: must not refresh OAuth after cap`);
+				strictEqual(compactions, 0, `${scenario.name}: must not compact-on-overflow after cap`);
+				const retryPhases = events
+					.filter((event) => event.type === "retry_status")
+					.map((event) => (event as { status: { phase: string } }).status.phase);
+				deepStrictEqual(retryPhases, [], `${scenario.name}: must emit no retry_status phases`);
+
+				const interruptedNotice = events.find(
+					(event) =>
+						event.type === "notice" &&
+						(event as { key?: string; surface?: string }).key === "turn.interrupted" &&
+						(event as { surface?: string }).surface === "transcript",
+				) as { text?: string } | undefined;
+				await journals.flush();
+				const sessionId = session.current()?.id;
+				ok(sessionId);
+				const read = await readCallJournal(telemetrySessionDirectory(pancodeStateDir(), sessionId));
+				const turns = read.records.flatMap(({ record }) =>
+					record.k === "turn.settled" ? [record.data as Extract<typeof record, { k: "turn.settled" }>["data"]] : [],
+				);
+
+				if (scenario.name === "terminal-400") {
+					strictEqual(interruptedNotice, undefined, "terminal-400 must not be replaced by a cap interrupt notice");
+					const terminalEnd = [...events]
+						.reverse()
+						.find((event) => event.type === "message_end" && (event.message as { role?: string }).role === "assistant") as
+						| { message?: { stopReason?: string; errorMessage?: string } }
+						| undefined;
+					strictEqual(terminalEnd?.message?.stopReason, "error");
+					ok(terminalEnd?.message?.errorMessage?.includes("400 Bad Request: invalid parameter"));
+					deepStrictEqual(
+						turns.map((turn) => [turn.stopReason, turn.terminal.cause]),
+						[["error", null]],
+						"terminal-400 keeps its own error turn settlement",
+					);
+				} else {
+					ok(
+						interruptedNotice?.text?.includes("500-token cap"),
+						`${scenario.name}: expected cap pause notice, got ${JSON.stringify(interruptedNotice)}`,
+					);
+				}
+			} finally {
+				unsubscribeCallSettled();
+				loop.dispose();
+				await loop.whenSettled();
+				await session.close();
+			}
+		});
+	}
 
 	it("a scheduled job's clock ending a turn mid-tool names job_clock as the stop, not an internal abort (SC-2)", {
 		timeout: 10_000,
