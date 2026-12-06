@@ -169,6 +169,10 @@ export class Step {
 	private answered = false;
 	/** Runs when the step stops taking events, before any settling; later usage then waits for the next step. */
 	onDetach: ((step: Step) => void) | null = null;
+	/** Runs when Copilot reports strictly growing streaming response bytes so stall watchdogs observe wire progress. */
+	onProgress: ((event: SessionEvent) => void) | null = null;
+	/** Highest `totalResponseSizeBytes` seen on `assistant.streaming_delta`; non-increasing counts never count as progress. */
+	private lastStreamingBytes = 0;
 	/** Whether this step's request continued a session holding the transcript (delta) or carried all of it (full). */
 	continuation: "delta" | "full" | null = null;
 	/** Which Copilot session this step's request went to: one it opened, a pooled spare, one it continued or resumed. */
@@ -458,6 +462,14 @@ export class Step {
 				this.answered = true;
 				this.toolCallDelta(event.data.toolCallId, event.data.toolName, event.data.inputDelta);
 				return;
+			case "assistant.streaming_delta": {
+				const bytes = event.data.totalResponseSizeBytes;
+				if (typeof bytes === "number" && Number.isFinite(bytes) && bytes > this.lastStreamingBytes) {
+					this.lastStreamingBytes = bytes;
+					this.onProgress?.(event);
+				}
+				return;
+			}
 			case "assistant.usage":
 				this.usage(event.data);
 				return;

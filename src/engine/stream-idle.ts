@@ -62,10 +62,32 @@ const systemClock: StreamIdleClock = {
 	clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
+/** Prefix shared by every PanCode stream-stall timeout message. */
+const STREAM_STALL_MESSAGE_PREFIX = "stream stalled:";
+
 /** The words every PanCode stall stop uses for a stream that went quiet, so one retry rule reads them all. */
 export function streamStallMessage(connectionId: string, idleMs: number, awaitingFirstToken: boolean): string {
 	const seconds = Math.round(idleMs / 1000);
-	return `stream stalled: no ${awaitingFirstToken ? "first token" : "output"} from ${connectionId} for ${seconds}s, aborting (stream timeout)`;
+	return `${STREAM_STALL_MESSAGE_PREFIX} no ${awaitingFirstToken ? "first token" : "output"} from ${connectionId} for ${seconds}s, aborting (stream timeout)`;
+}
+
+/** True when `errorMessage` came from PanCode's stream-stall watchdog rather than a provider error. */
+export function isStreamStallMessage(errorMessage: string | null | undefined): boolean {
+	return typeof errorMessage === "string" && errorMessage.startsWith(STREAM_STALL_MESSAGE_PREFIX);
+}
+
+/**
+ * True when a raw provider stream event proves new response bytes arrived on the wire (Copilot's
+ * `assistant.streaming_delta` with a positive byte count, forwarded only on strictly growing counts).
+ */
+export function isStreamProgressEvent(event: unknown): boolean {
+	if (typeof event !== "object" || event === null) return false;
+	const record = event as { type?: unknown; data?: unknown };
+	if (record.type !== "assistant.streaming_delta" || typeof record.data !== "object" || record.data === null) {
+		return false;
+	}
+	const bytes = (record.data as { totalResponseSizeBytes?: unknown }).totalResponseSizeBytes;
+	return typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0;
 }
 
 /** Run `invoke` under the caller's idle bound, if it asked for one; the bound option never reaches the provider. */

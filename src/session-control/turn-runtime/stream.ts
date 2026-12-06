@@ -6,6 +6,7 @@
  * through the attempt's receipt and send stages to the stream the engine reads, with its settlement on the way back.
  */
 
+import { performance } from "node:perf_hooks";
 import { trackCallFetch } from "../../core/call-failure.js";
 import { applyModelAdmission, type ModelAdmissionEvent } from "../../core/model-admission.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
@@ -26,6 +27,7 @@ import {
 	streamToolRound,
 	type ToolRound,
 } from "../../engine/provider-payload.js";
+import { isStreamProgressEvent } from "../../engine/stream-idle.js";
 import { terminalFailureFromAssistantMessage } from "../chat-loop/messages.js";
 import { prefixBlocksOf } from "../prefix-blocks.js";
 import type { ModelRequestFacts } from "../status-types.js";
@@ -176,6 +178,14 @@ export function createTranscriptStream(
 					onResponse: async (...args: Parameters<NonNullable<NonNullable<typeof request.options>["onResponse"]>>) => {
 						if (observeResponse(args[0].status)) await request.options?.onResponse?.(...args);
 					},
+					onProviderStreamEvent: async (
+						...args: Parameters<NonNullable<NonNullable<typeof request.options>["onProviderStreamEvent"]>>
+					) => {
+						if (serial > scope.retiredThrough && isStreamProgressEvent(args[0])) {
+							scope.lastActivityAt = performance.now();
+						}
+						await request.options?.onProviderStreamEvent?.(...args);
+					},
 				};
 				const sent = finalizeAttempt(request, state.synthesisToolLock, middlewareChoice);
 				if (attempt) {
@@ -223,6 +233,7 @@ export function createTranscriptStream(
 				const {
 					fetch: _tracked,
 					onResponse: _status,
+					onProviderStreamEvent: _progress,
 					[MODEL_ADMISSION]: _admission,
 					pancodeCopilotBillable: _billable,
 					...replayed
@@ -236,6 +247,9 @@ export function createTranscriptStream(
 							...replayed,
 							...(request.options?.fetch ? { fetch: request.options.fetch } : {}),
 							...(request.options?.onResponse ? { onResponse: request.options.onResponse } : {}),
+							...(request.options?.onProviderStreamEvent
+								? { onProviderStreamEvent: request.options.onProviderStreamEvent }
+								: {}),
 						},
 					},
 					stream,

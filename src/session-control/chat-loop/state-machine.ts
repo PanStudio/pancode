@@ -186,8 +186,8 @@ function createYoloContinuationDue(loop: ChatLoopScope, state: ChatLoopStateMach
 		// `finish` is turn-terminal (fleet design 4.3, FX-38): the host never continues a declared turn, whatever stopped it.
 		if (state.turnCompletion !== null) return null;
 		const failed = state.continuation.stop;
-		// Continuing would send this provider a request before the time it named.
-		if (failed?.cause === "wait_past_budget") return null;
+		// Continuing would send this provider a request before the time it named, or repeat a stalled request.
+		if (failed?.cause === "wait_past_budget" || failed?.cause === "stream_stall") return null;
 		// A step turn continues whether it ended on its own summary or on the second-call refusal, and each step
 		// continuation counts against the cap, so a step tool that never says its pipeline is done cannot loop (bt-6).
 		// A turn that did a step's work without the step call continues too while the pipeline is open (bt-15), and
