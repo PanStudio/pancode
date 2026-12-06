@@ -21,7 +21,7 @@ import { asciiOnly } from "../../core/terminal-preferences.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
-import { getKeybindings, truncateToWidth, visibleWidth } from "../../engine/tui.js";
+import { getKeybindings, stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { tokensPerSecondText } from "../../session-control/assistant-generation-timing.js";
@@ -35,6 +35,7 @@ import { continuousMotionAllowed, continuousStepMs, MOTION_FLOW_MS, MOTION_SHIMM
 import { routeWeeklyQuota } from "../quota-view.js";
 import type { AgentStatus } from "../status/index.js";
 import {
+	activityMark,
 	brandMark,
 	GLYPH,
 	hasTruecolorMotionPalette,
@@ -46,7 +47,6 @@ import {
 	pancodeTheme,
 } from "../theme/index.js";
 import { fitPathLabel } from "../theme/labels.js";
-import { activityMark } from "../theme/segments.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { type ContextOccupancyFacts, contextRailUnit, thinkingRailUnit } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
@@ -63,8 +63,6 @@ const FOOTER_W1_CELLS = 44;
 const FOOTER_NARROW_CELLS = 60;
 /** Below this width `default` autonomy drops from Row 1. */
 const AUTONOMY_DEFAULT_MIN_COLS = 96;
-/** Below this width, shell commands drop the `bash ` prefix so the command stays whole. */
-const COMMAND_SPACIOUS_COLS = 104;
 /** From this width, Row 1 keeps the `<connection> · ` prefix and elided `~/…/` or `<parent>/<dir>` cwd. */
 const ROUTE_CONNECTION_MIN_COLS = 112;
 /** Minimum alert text cells kept before right-aligned `+N` / dismiss keys ride along (copy.md §11). */
@@ -170,6 +168,56 @@ export function isMainBusy(status: AgentStatus): boolean {
 	return status.phase !== "idle" && status.phase !== "ended";
 }
 
+/** Concise activity-row verb phrases per tool kind; full commands stay in the transcript cell and /view. */
+const TOOL_ACTIVITY_PHRASES: Readonly<Record<string, readonly [full: string, short: string]>> = {
+	[ToolNames.Bash]: ["running shell", "shell"],
+	[ToolNames.RunScript]: ["running script", "script"],
+	[ToolNames.Verify]: ["running checks", "checks"],
+	[ToolNames.Git]: ["running git", "git"],
+	[ToolNames.Browser]: ["browsing", "browsing"],
+	[ToolNames.FleetTransfer]: ["transferring files", "transferring"],
+	[ToolNames.Read]: ["reading files", "reading"],
+	[ToolNames.Grep]: ["searching code", "searching"],
+	[ToolNames.Find]: ["finding files", "finding"],
+	[ToolNames.Ls]: ["listing files", "listing"],
+	[ToolNames.Count]: ["counting", "counting"],
+	[ToolNames.CodeNav]: ["navigating code", "navigating"],
+	[ToolNames.Context]: ["loading context", "context"],
+	[ToolNames.Data]: ["querying data", "querying"],
+	[ToolNames.Store]: ["reading store", "store"],
+	[ToolNames.Evidence]: ["checking evidence", "checking"],
+	[ToolNames.Detail]: ["checking evidence", "checking"],
+	[ToolNames.PancodeDocs]: ["reading docs", "docs"],
+	[ToolNames.PancodeHub]: ["checking hub", "hub"],
+	[ToolNames.MemoryRecall]: ["recalling memory", "recalling"],
+	[ToolNames.CredentialPresent]: ["checking credentials", "checking"],
+	[ToolNames.Vision]: ["inspecting image", "inspecting"],
+	[ToolNames.Edit]: ["editing file", "editing"],
+	[ToolNames.Write]: ["writing file", "writing"],
+	[ToolNames.WebRead]: ["fetching web", "fetching"],
+	[ToolNames.WebFetch]: ["fetching web", "fetching"],
+	[ToolNames.Monitor]: ["monitoring runs", "monitoring"],
+	[ToolNames.Steer]: ["steering worker", "steering"],
+	[ToolNames.Tasks]: ["updating tasks", "tasks"],
+	[ToolNames.Job]: ["managing jobs", "jobs"],
+	[ToolNames.Panes]: ["managing panes", "panes"],
+	[ToolNames.Decide]: ["recording decision", "deciding"],
+	[ToolNames.MemoryNote]: ["saving note", "saving"],
+	[ToolNames.Limitation]: ["noting limitation", "noting"],
+	[ToolNames.Finish]: ["finishing", "finishing"],
+	[ToolNames.Artifact]: ["writing artifact", "artifact"],
+	[ToolNames.SelfCompact]: ["compacting context", "compacting"],
+	[ToolNames.ConfigurePancode]: ["configuring", "configuring"],
+	[ToolNames.Report]: ["drafting report", "reporting"],
+	[ToolNames.Gateway]: ["running tool", "tool"],
+};
+
+function toolActivityPhrase(name: string): { full: string; short: string } {
+	const known = TOOL_ACTIVITY_PHRASES[name];
+	if (known !== undefined) return { full: known[0], short: known[1] };
+	return { full: `running ${name}`, short: name };
+}
+
 /** Provider waits count up separately and do not spend PanCode's retry limit. */
 function retryCountLabel(retry: RetryOverlay | undefined): string | null {
 	if (retry?.onProviderWait === true) {
@@ -246,12 +294,12 @@ export function renderPhaseSegment(
 		return `${theme.fg("success", GLYPH.ok)} ${theme.fg("success", "ready")}`;
 	}
 
-	const spin = activityMark(theme, state.tick);
 	const start =
 		(status.phase === "tool_running" ? status.toolStartedAt : undefined) ?? status.phaseSince ?? status.since;
 	const clock = formatWaitClock(start > 0 ? Math.max(0, now - start) : 0);
 	const shimmerAllowed = continuousMotionAllowed();
 	const shimmerPhase = (((now % MOTION_FLOW_MS) + MOTION_FLOW_MS) % MOTION_FLOW_MS) / MOTION_FLOW_MS;
+	const spin = activityMark(theme, shimmerPhase);
 	const withClock = (
 		lead: string,
 		subject: string,
@@ -263,7 +311,8 @@ export function renderPhaseSegment(
 		const overhead = visibleWidth(lead) + 1 + visibleWidth(tail);
 		const subjectRoom = Math.max(4, room - overhead);
 		const chosen = options?.shortSubject && visibleWidth(subject) > subjectRoom ? options.shortSubject : subject;
-		const fitted = truncateToWidth(chosen, subjectRoom, GLYPH.ellipsis, false);
+		// Strip SGR resets that `truncateToWidth` appends around ellipsis so downstream painters receive plain text.
+		const fitted = stripTerminalSequences(truncateToWidth(chosen, subjectRoom, GLYPH.ellipsis, false));
 		// Shimmer only the active phase phrase at constant weight; elapsed clock and cancel hints stay static.
 		const paintedSubject =
 			options?.shimmer !== false && shimmerAllowed
@@ -333,14 +382,9 @@ export function renderPhaseSegment(
 				return withClock(spin, word, { shortSubject: count });
 			}
 			if (tool?.judging === true) return withClock(spin, "checking permission", { shortSubject: "checking" });
-			const rawSubject = tool?.toolSubject ? clean(tool.toolSubject) : "";
-			if (rawSubject.length > 0) {
-				const dropBashPrefix = width < COMMAND_SPACIOUS_COLS && (name === ToolNames.Bash || name === "bash");
-				const phrase = dropBashPrefix ? `\`${rawSubject}\`` : `${name} \`${rawSubject}\``;
-				return withClock(spin, phrase, { compactClockSep: true });
-			}
-			return withClock(spin, width >= 96 ? `running ${name}` : name, {
-				shortSubject: name,
+			const phrase = toolActivityPhrase(clean(name));
+			return withClock(spin, phrase.full, {
+				shortSubject: phrase.short,
 				compactClockSep: true,
 			});
 		}

@@ -10,10 +10,10 @@
 import { performance } from "node:perf_hooks";
 import { motionEnabled } from "../core/terminal-preferences.js";
 
-/** Canonical PanCode motion timings (`site/design-system.json`). */
+/** Canonical PanCode motion timings (`site/design-system.json`; `MOTION_FLOW_MS` paces the TUI activity cycle). */
 export const MOTION_BASE_MS = 220;
 export const MOTION_ENTER_MS = 560;
-export const MOTION_FLOW_MS = 2_400;
+export const MOTION_FLOW_MS = 3_600;
 export const MOTION_SWEEP_MS = 260;
 export const MOTION_SHIMMER_STEP_MS = 50;
 export const MOTION_COUNTDOWN_STEP_MS = 200;

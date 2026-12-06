@@ -10,9 +10,18 @@
  * background is unknown.
  */
 
-import { type Color, colorToOklch, mixColors, oklchColor, rgbColor, styleText } from "../../engine/tui.js";
-import { easePancode, tuiMotionAllowed } from "../motion.js";
+import {
+	type Color,
+	colorToOklch,
+	mixColors,
+	oklchColor,
+	rgbColor,
+	stripTerminalSequences,
+	styleText,
+} from "../../engine/tui.js";
+import { continuousMotionAllowed, easePancode, tuiMotionAllowed } from "../motion.js";
 import { GLYPH } from "./glyphs.js";
+import { brandMark } from "./segments.js";
 import { type PaintMods, type PancodeTheme, type PancodeToken, roleRgb } from "./tokens.js";
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -35,11 +44,94 @@ function liftOklchLightness(color: Color, deltaL: number): Color {
 	return oklchColor(Math.min(0.96, Math.max(0.05, lch.l + deltaL)), lch.c * 0.85, lch.h);
 }
 
+function cosineEase(t: number): number {
+	return 0.5 * (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, t))));
+}
+
+/**
+ * Perceptual OKLab (Cartesian) interpolation between a neutral/base ink and a chromatic brand accent.
+ * Avoids the yellow-green hue detour that polar OKLCH takes when leaving a warm-ivory neutral (`#d6d2c7`).
+ */
+function mixOklab(from: Color, to: Color, t: number): Color {
+	const clamped = Math.max(0, Math.min(1, t));
+	if (clamped <= 0) return from;
+	if (clamped >= 1) return to;
+	const a = colorToOklch(from);
+	const b = colorToOklch(to);
+	const aRad = (a.h * Math.PI) / 180;
+	const bRad = (b.h * Math.PI) / 180;
+	const ma = a.c * Math.cos(aRad) * (1 - clamped) + b.c * Math.cos(bRad) * clamped;
+	const mb = a.c * Math.sin(aRad) * (1 - clamped) + b.c * Math.sin(bRad) * clamped;
+	return oklchColor(a.l + (b.l - a.l) * clamped, Math.hypot(ma, mb), (Math.atan2(mb, ma) * 180) / Math.PI);
+}
+
+/**
+ * Four-state animated PanCode activity mark synchronized to the same `0..1` phase as
+ * `paintBrandShimmer`:
+ *   0. `· ·`  dots only (waking up in emerald)
+ *   1. `·∀·`  dots + for-all sign (rising through emerald to teal)
+ *   2. `▐∀▌`  full tile with teal fill (peak across the emerald-to-azure bridge)
+ *   3. ` ∀ `  for-all sign only (releasing through azure back to base)
+ *
+ * Constant 3-cell width and constant font weight (no bold toggling). Falls back to
+ * semantic-token 4-state cycling below truecolor / on unknown background, and to the
+ * static `brandMark` when continuous motion, color, or Unicode is disabled.
+ */
+export function activityMark(theme: PancodeTheme, phase: number): string {
+	const [left, initial, right] = [...GLYPH.brand];
+	if (
+		!continuousMotionAllowed() ||
+		theme.depth === "none" ||
+		left !== "▐" ||
+		initial === undefined ||
+		right === undefined
+	) {
+		return brandMark(theme);
+	}
+	const normalized = ((phase % 1) + 1) % 1;
+	const state = Math.min(3, Math.floor(normalized * 4));
+	const base = roleColor(theme, "fieldValue");
+	const pan = roleColor(theme, "wordmark");
+	const code = roleColor(theme, "wordmarkCode");
+	const badge = roleColor(theme, "selectionBadge");
+	const onTile = roleColor(theme, "onSelection");
+	if (!theme.truecolor || base === null || pan === null || code === null || badge === null || onTile === null) {
+		if (state === 0) return theme.fg("wordmark", `${GLYPH.dot} ${GLYPH.dot}`);
+		if (state === 1) return theme.fg("wordmark", `${GLYPH.dot}${initial}${GLYPH.dot}`);
+		if (state === 2) return brandMark(theme);
+		return theme.fg("wordmark", ` ${initial} `);
+	}
+	const t = cosineEase(normalized * 4 - state);
+	if (state === 0) {
+		const dotColor = mixOklab(base, pan, 0.35 + 0.65 * t);
+		const dot = styleText(GLYPH.dot, { fg: dotColor }, "truecolor");
+		return `${dot} ${dot}`;
+	}
+	if (state === 1) {
+		const edgeColor = mixColors(pan, code, 0.25 * t, "oklch");
+		const symColor = mixOklab(base, edgeColor, 0.35 + 0.65 * t);
+		const dot = styleText(GLYPH.dot, { fg: edgeColor }, "truecolor");
+		return `${dot}${styleText(initial, { fg: symColor }, "truecolor")}${dot}`;
+	}
+	if (state === 2) {
+		const tileColor = mixColors(badge, code, 0.25 + 0.35 * t, "oklch");
+		return (
+			styleText(left, { fg: tileColor }, "truecolor") +
+			styleText(initial, { fg: onTile, bg: tileColor }, "truecolor") +
+			styleText(right, { fg: tileColor }, "truecolor")
+		);
+	}
+	const accent = mixColors(pan, code, 0.6 + 0.25 * t, "oklch");
+	const symColor = mixOklab(base, accent, 1 - 0.65 * t);
+	return ` ${styleText(initial, { fg: symColor }, "truecolor")} `;
+}
+
 /**
  * Three-facet cool PanCode brand-spectrum shimmer (Brand Emerald -> OKLCH Teal bridge -> Brand Azure)
  * sweeping at constant font weight across a short active status phrase.
  *
- * Never toggles bold per character and never adds warm amber to healthy working states.
+ * Strips any terminal sequences before grapheme segmentation so truncated inputs never leak raw
+ * SGR fragments. Never toggles bold per character and never adds warm amber to healthy working states.
  */
 export function paintBrandShimmer(
 	theme: PancodeTheme,
@@ -47,16 +139,17 @@ export function paintBrandShimmer(
 	phase: number,
 	baseRole: PancodeToken = "fieldValue",
 ): string {
-	if (text.length === 0) return "";
-	if (!tuiMotionAllowed() || !theme.truecolor || RTL_OR_ARABIC.test(text)) return theme.fg(baseRole, text);
+	const plain = stripTerminalSequences(text);
+	if (plain.length === 0) return "";
+	if (!tuiMotionAllowed() || !theme.truecolor || RTL_OR_ARABIC.test(plain)) return theme.fg(baseRole, plain);
 	const base = roleColor(theme, baseRole);
 	const pan = roleColor(theme, "wordmark");
 	const code = roleColor(theme, "wordmarkCode");
-	if (base === null || pan === null || code === null) return theme.fg(baseRole, text);
+	if (base === null || pan === null || code === null) return theme.fg(baseRole, plain);
 
-	const graphemes = Array.from(GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
-	const halfBand = 5.5;
-	const pad = 6;
+	const graphemes = Array.from(GRAPHEME_SEGMENTER.segment(plain), ({ segment }) => segment);
+	const halfBand = 7.5;
+	const pad = 7.5;
 	const normalized = ((phase % 1) + 1) % 1;
 	const head = normalized * (graphemes.length + pad * 2) - pad;
 	let out = "";
@@ -68,9 +161,9 @@ export function paintBrandShimmer(
 			continue;
 		}
 		const envelope = 0.5 * (1 + Math.cos((Math.PI * distance) / halfBand));
-		const spectrumPos = (index - head + halfBand) / (halfBand * 2);
+		const spectrumPos = (head - index + halfBand) / (halfBand * 2);
 		const accent = mixColors(pan, code, spectrumPos, "oklch");
-		const mixed = mixColors(base, accent, envelope, "oklch");
+		const mixed = mixOklab(base, accent, envelope);
 		out += styleText(grapheme, { fg: mixed }, "truecolor");
 	}
 	return out;
