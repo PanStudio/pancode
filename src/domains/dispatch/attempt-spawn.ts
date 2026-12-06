@@ -277,6 +277,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 					attempt.followerWorker = started;
 					attempt.onFollowerStarted?.(started);
 				},
+				placement?.host.kind === "ssh" ? { forwardDetached: true } : undefined,
 			);
 		} else {
 			const lane = await claimLane();

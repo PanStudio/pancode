@@ -143,6 +143,7 @@ export function startAfterPrefixHold(
 	clock: { now: () => number; monotonicNow: () => number },
 	heldPid: number | null = null,
 	onStarted?: (worker: SpawnedWorker) => void,
+	options?: { forwardDetached?: boolean },
 ): SpawnedWorker {
 	const local = new AbortController();
 	let real: SpawnedWorker | null = null;
@@ -181,6 +182,7 @@ export function startAfterPrefixHold(
 			real?.abort();
 		},
 		heartbeatAt,
+		...(options?.forwardDetached === true ? { isDetached: () => real?.isDetached?.() ?? false } : {}),
 		send: (value) => real?.send?.(value) ?? false,
 		lastChannelFailure: () => real?.lastChannelFailure?.() ?? null,
 		attestation: () => real?.attestation?.() ?? null,
