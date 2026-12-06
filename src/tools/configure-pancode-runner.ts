@@ -4,12 +4,13 @@ import { randomUUID } from "node:crypto";
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTwoFilesPatch } from "diff";
-import type { PancodeSettings } from "../core/config.js";
-import { readSettings, settingsValuesEqual, updateSettings } from "../core/config.js";
+import type { PancodeSettings, SettingsMutator } from "../core/config.js";
+import { settingsValuesEqual } from "../core/config.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { getAtPath, isRoutingPath, setAtPath } from "../core/session-routing.js";
 import { settingsChangeKind } from "../core/settings-change-kind.js";
 import { applyControlValue, formatControlValue, presetSlotOf, settingControl } from "../core/settings-controls.js";
+import { readStrictLayeredSettings, updateLayeredSettings } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { pancodeStateDir } from "../core/xdg.js";
@@ -74,6 +75,10 @@ export function configurePancodeRunner(
 ): ToolSpec {
 	const refusal = (readOnly: boolean): string | null =>
 		configurePancodeApplyRefusal({ autonomy: deps.getAutonomy?.(), interactive: deps.interactive, readOnly });
+	const readSaved = (): Readonly<PancodeSettings> =>
+		deps.getSavedSettings?.() ?? readStrictLayeredSettings(process.cwd()).settings;
+	const writeSaved = (mutate: SettingsMutator): Readonly<PancodeSettings> =>
+		deps.updateSavedSettings ? deps.updateSavedSettings(mutate) : updateLayeredSettings(process.cwd(), mutate);
 	return {
 		...surface,
 		async run(args, options) {
@@ -83,12 +88,12 @@ export function configurePancodeRunner(
 			}
 			const blocked = refusal(options?.turnConstraints?.readOnly === true);
 			if (args.action === "preview") {
-				return runPreview(args, state, blocked);
+				return runPreview(args, state, blocked, readSaved);
 			}
 			if (args.action === "rollback") {
-				return runRollback(args, state, blocked, options?.sessionId);
+				return runRollback(args, state, blocked, options?.sessionId, readSaved, writeSaved);
 			}
-			return runApply(args, state, blocked, options?.sessionId);
+			return runApply(args, state, blocked, options?.sessionId, readSaved, writeSaved);
 		},
 	};
 }
@@ -137,12 +142,17 @@ function parsePreviewRequests(
 	return { requests, batch: true };
 }
 
-function runPreview(args: Record<string, unknown>, state: ConfigurePancodeState, blocked: string | null): ToolResult {
+function runPreview(
+	args: Record<string, unknown>,
+	state: ConfigurePancodeState,
+	blocked: string | null,
+	readSaved: () => Readonly<PancodeSettings>,
+): ToolResult {
 	const parsed = parsePreviewRequests(args);
 	if ("error" in parsed) return { kind: "error", message: parsed.error };
 	try {
-		const saved = readSettings();
-		const candidate = structuredClone(saved);
+		const saved = readSaved();
+		const candidate = structuredClone(saved) as PancodeSettings;
 		const builtChanges: ConfigurePancodeChange[] = [];
 		for (const request of parsed.requests) {
 			const built = buildChange(candidate, request.path, request.value);
@@ -223,6 +233,8 @@ async function runApply(
 	state: ConfigurePancodeState,
 	blocked: string | null,
 	sessionId: string | undefined,
+	readSaved: () => Readonly<PancodeSettings>,
+	writeSaved: (mutate: SettingsMutator) => Readonly<PancodeSettings>,
 ): Promise<ToolResult> {
 	if (blocked !== null) {
 		state.pending = null;
@@ -245,10 +257,10 @@ async function runApply(
 		return { kind: "error", message: "settings proposal expired; preview it again" };
 	}
 	try {
-		if (snapshotKey(readSettings(), proposal.changes) !== proposal.beforeKey) {
+		if (snapshotKey(readSaved(), proposal.changes) !== proposal.beforeKey) {
 			return { kind: "error", message: "saved setting changed since preview; preview it again" };
 		}
-		updateSettings((current) => {
+		writeSaved((current) => {
 			if (snapshotKey(current, proposal.changes) !== proposal.beforeKey) {
 				throw new Error("saved setting changed during approval; preview it again");
 			}
@@ -348,6 +360,8 @@ async function runRollback(
 	state: ConfigurePancodeState,
 	blocked: string | null,
 	sessionId: string | undefined,
+	readSaved: () => Readonly<PancodeSettings>,
+	writeSaved: (mutate: SettingsMutator) => Readonly<PancodeSettings>,
 ): Promise<ToolResult> {
 	const pinnedId = state.pendingRollback?.args === args ? state.pendingRollback.id : undefined;
 	state.pendingRollback = null;
@@ -383,7 +397,7 @@ async function runRollback(
 			output: `Saved settings already match the before snapshot of ${entry.id}; nothing to restore.`,
 			details,
 		});
-		const beforeRollback = readSettings();
+		const beforeRollback = readSaved();
 		const touchedConnectionIds = new Set<string>();
 		const touchedControls = new Set<string>();
 		for (const key of [...Object.keys(entry.before), ...entry.absentBefore]) {
@@ -392,10 +406,10 @@ async function runRollback(
 				if (id) touchedConnectionIds.add(id);
 			} else touchedControls.add(key);
 		}
-		const previewCandidate = structuredClone(beforeRollback);
+		const previewCandidate = structuredClone(beforeRollback) as PancodeSettings;
 		applyRollbackSnapshot(previewCandidate, entry, touchedControls, touchedConnectionIds);
 		if (settingsValuesEqual(beforeRollback, previewCandidate)) return noop();
-		const afterRollback = updateSettings((current) => {
+		const afterRollback = writeSaved((current) => {
 			applyRollbackSnapshot(current, entry, touchedControls, touchedConnectionIds);
 			return current;
 		});

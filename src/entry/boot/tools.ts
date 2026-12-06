@@ -341,6 +341,15 @@ export function registerBootTools(input: BootToolsInput) {
 		},
 		...memoryOwner.noteTool(),
 		getSettings: () => getCurrentSettings(),
+		...(config ? { getSavedSettings: () => config.get() } : {}),
+		...(config?.update
+			? {
+					updateSavedSettings: (mutate) => {
+						persistSavedMutation(mutate, "settings-ui");
+						return config.get();
+					},
+				}
+			: {}),
 		getRouteProvenance: routeProvenance,
 		termination,
 		captureWorkerContext: () => cells.chat.captureWorkerContext?.() ?? null,

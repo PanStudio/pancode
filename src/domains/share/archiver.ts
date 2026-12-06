@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { SettingsMutator } from "../../core/config.js";
 import {
 	importShareArchive,
 	type PancodeShareArchive,
@@ -17,8 +18,16 @@ export interface ShareArchiver {
 	importArchive(filePath: string, options?: ShareImportOptions): ShareImportPlan;
 }
 
-export const shareArchiver: ShareArchiver = {
-	writeArchive: (outPath, options) => writeShareArchive(outPath, options),
-	planImport: (filePath, options) => planShareImport(filePath, options),
-	importArchive: (filePath, options) => importShareArchive(filePath, options),
-};
+export function createShareArchiver(defaults?: { writeSettings?: (mutate: SettingsMutator) => void }): ShareArchiver {
+	return {
+		writeArchive: (outPath, options) => writeShareArchive(outPath, options),
+		planImport: (filePath, options) => planShareImport(filePath, options),
+		importArchive: (filePath, options) =>
+			importShareArchive(filePath, {
+				...options,
+				...(options?.writeSettings === undefined && defaults?.writeSettings !== undefined
+					? { writeSettings: defaults.writeSettings }
+					: {}),
+			}),
+	};
+}

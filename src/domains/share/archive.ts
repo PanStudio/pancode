@@ -6,7 +6,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { canonicalJson } from "../../core/canonical-json.js";
-import { type PancodeSettings, readSettings, settingsPath, updateSettings } from "../../core/config.js";
+import {
+	type PancodeSettings,
+	readSettings,
+	type SettingsMutator,
+	settingsPath,
+	updateSettings,
+} from "../../core/config.js";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
@@ -90,6 +96,8 @@ export interface ShareImportOptions {
 	scope?: ShareScope;
 	dryRun?: boolean;
 	force?: boolean;
+	/** Persist settings fragment mutations through the session's config domain when running in-session. */
+	writeSettings?: (mutate: SettingsMutator) => void;
 }
 
 interface ShareImportAction {
@@ -859,13 +867,13 @@ export function planShareImport(filePath: string, options: ShareImportOptions = 
 	return publicImportPlan(prepareShareImport(filePath, options));
 }
 
-function mergeSettingsFragment(buffer: Buffer): string {
+function mergeSettingsFragment(buffer: Buffer, write: (mutate: SettingsMutator) => void = updateSettings): string {
 	const parsed = normalizedSettingsFragment(parseYaml(buffer.toString("utf8")) as unknown);
-	// Single-writer rule: the merge goes through updateSettings (lock + strict
-	// re-validation), so an invalid fragment throws here instead of landing on
+	// Single-writer rule: the merge goes through config.update (or updateSettings in CLI)
+	// with lock + strict re-validation, so an invalid fragment throws here instead of landing on
 	// disk. No backup sidecar: settings.yaml is machine-owned and versioned by
 	// the importer's own plan/diagnostics flow.
-	updateSettings((settings) => {
+	write((settings) => {
 		const next = settings as unknown as Record<string, unknown>;
 		for (const key of SETTINGS_FRAGMENT_ROOTS) {
 			if (key in parsed) next[key] = mergeFragmentValue(next[key], parsed[key]);
@@ -931,7 +939,7 @@ export function importShareArchive(filePath: string, options: ShareImportOptions
 			const moved = validateRealPathContainment(targetInfo.entry, targetInfo.target, targetInfo.containmentRoot);
 			if (moved) throw new Error(moved.message);
 			if (targetInfo.entry.type === "settings") {
-				const path = mergeSettingsFragment(targetInfo.buffer);
+				const path = mergeSettingsFragment(targetInfo.buffer, options.writeSettings);
 				if (!written.includes(path)) written.push(path);
 				recordLifecycleReceipt({
 					operation: "share-import",

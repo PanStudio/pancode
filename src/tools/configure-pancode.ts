@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
+import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { isReservedPresetName } from "../core/presets.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
@@ -19,6 +20,10 @@ export interface ConfigurePancodeDeps {
 	/** An operator is attached who can answer the approval card. False for headless runs. */
 	interactive: boolean;
 	getAutonomy?: () => AutonomyLevel;
+	/** Live saved effective settings (config.get()); absent outside a session. */
+	getSavedSettings?: () => Readonly<PancodeSettings>;
+	/** Persist through the config domain (config.update), checking project-layer precedence and updating the live snapshot. */
+	updateSavedSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
 }
 
 export type ConfigurePancodeChange =

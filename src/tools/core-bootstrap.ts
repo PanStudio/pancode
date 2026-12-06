@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { bashShellPath } from "../core/bash-shell.js";
-import type { PancodeSettings } from "../core/config.js";
+import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { semanticUsable } from "../core/config.js";
 import type { CatalogRanker } from "../core/precomputed-rank.js";
 import type { RouteProvenance } from "../core/route-provenance.js";
@@ -67,6 +67,10 @@ export interface CoreToolBootstrapDeps {
 	/** The caller's own economics view for context(scope=budget) (S16). */
 	getBudgetEconomics?: BudgetEconomicsPort;
 	getSettings?: () => Readonly<PancodeSettings>;
+	/** Saved effective settings without session-only overrides (config.get()), for saved-settings tools. */
+	getSavedSettings?: () => Readonly<PancodeSettings>;
+	/** Persist a saved settings mutation through the config domain (config.update). */
+	updateSavedSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
 	/** Live source of each active and saved route; absent where no saved layers exist. */
 	getRouteProvenance?: () => RouteProvenance;
 	workerRecall?: WorkerRecall;
@@ -327,7 +331,12 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		});
 		registry.register({
 			...builtin(
-				createConfigurePancodeTool({ interactive, ...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}) }),
+				createConfigurePancodeTool({
+					interactive,
+					...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
+					...(deps.getSavedSettings ? { getSavedSettings: deps.getSavedSettings } : {}),
+					...(deps.updateSavedSettings ? { updateSavedSettings: deps.updateSavedSettings } : {}),
+				}),
 				{
 					path: "src/tools/configure-pancode.ts",
 					scope: "core",

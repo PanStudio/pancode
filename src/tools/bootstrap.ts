@@ -168,7 +168,12 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 	if (!askUser)
 		registry.register(
 			builtin(
-				createConfigurePancodeTool({ interactive: false, ...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}) }),
+				createConfigurePancodeTool({
+					interactive: false,
+					...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
+					...(deps.getSavedSettings ? { getSavedSettings: deps.getSavedSettings } : {}),
+					...(deps.updateSavedSettings ? { updateSavedSettings: deps.updateSavedSettings } : {}),
+				}),
 				{ path: "src/tools/configure-pancode.ts", scope: "core" },
 			),
 		);
