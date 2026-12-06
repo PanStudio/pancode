@@ -302,15 +302,6 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		if (pendingCloses.size > 0) await Promise.all(pendingCloses);
 	}
 
-	async function flushIfCurrent(sessionId: string): Promise<void> {
-		if (state?.meta.id === sessionId) {
-			// tree.json lives on disk; the writer holds the canonical in-memory
-			// copy. Flush before a tree() read so the domain-level navigator
-			// observes every append since the last checkpoint.
-			await state.writer.persistTree();
-		}
-	}
-
 	function applyPendingName(): void {
 		if (pendingName === null) return;
 		const name = pendingName;
@@ -513,13 +504,8 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		tree(sessionId) {
 			const id = sessionId ?? state?.meta.id;
 			if (!id) throw new Error("session.tree: no sessionId provided and no current session");
-			// Current-session reads must see every append the in-memory writer
-			// has absorbed since the last checkpoint. persistTree runs
-			// atomicWrite synchronously in-body before yielding its Promise,
-			// so the file on disk is up to date by the time snapshotFor opens
-			// it below. The void-discarded Promise is settled on the next
-			// microtask and carries no return value we care about.
-			if (state?.meta.id === id) void flushIfCurrent(id);
+			// Appends are written synchronously to current.jsonl, so snapshotForSession
+			// derives the current turn tree directly without an extra fsync (TURN-2).
 			return snapshotForSession(id, state ? presented(state.meta) : null, currentTurnId);
 		},
 		leafId(sessionId) {
@@ -531,7 +517,6 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		switchBranch: (sessionId) => openExisting(sessionId, "switch_branch"),
 		switchTurn(turnId) {
 			if (!state) throw new Error("session.switchTurn: no current session");
-			void flushIfCurrent(state.meta.id);
 			const nodes = readTreeBundle(state.meta.id).nodes;
 			if (!nodes.some((node) => node.id === turnId)) {
 				throw new Error(`session.switchTurn: turn not found: ${turnId}`);

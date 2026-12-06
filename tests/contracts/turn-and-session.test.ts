@@ -2338,7 +2338,7 @@ describe("session durability boundary", () => {
 		strictEqual(meta.endedAt, persisted.endedAt);
 		strictEqual(meta.lastCheckpointAt, persisted.lastCheckpointAt);
 		strictEqual(meta.lastCheckpointReason, "shutdown");
-		const tree = JSON.parse(readFileSync(paths.tree, "utf8")) as Array<{ kind?: string }>;
+		const tree = openSession(meta.id).tree();
 		strictEqual(tree.length, 1);
 	});
 
@@ -2464,7 +2464,7 @@ describe("session durability boundary", () => {
 		}
 	});
 
-	it("refuses deletion during both close publications, then tombstones the finished ledger", async () => {
+	it("refuses deletion during close publication, then tombstones the finished ledger", async () => {
 		const session = sessionBundle().contract;
 		const parent = session.create({ cwd: scratch.dir });
 		const paths = sessionPaths(parent);
@@ -2472,7 +2472,7 @@ describe("session durability boundary", () => {
 		const refused: string[] = [];
 		const rename = fsPromises.rename;
 		fsPromises.rename = async (from, to) => {
-			if (to === paths.tree || to === paths.meta) {
+			if (to === paths.meta) {
 				throws(() => session.deleteSession(parent.id, { keepFiles: true }), /may still be open/);
 				refused.push(to);
 			}
@@ -2486,7 +2486,7 @@ describe("session durability boundary", () => {
 			fsPromises.rename = rename;
 			syncBuiltinESMExports();
 		}
-		deepStrictEqual(refused, [paths.tree, paths.meta]);
+		deepStrictEqual(refused, [paths.meta]);
 		session.deleteSession(parent.id, { keepFiles: true });
 		strictEqual(existsSync(paths.meta), false);
 		ok(existsSync(paths.current));
@@ -2929,7 +2929,7 @@ describe("session durability boundary", () => {
 		}
 		writer.replaceEntries(entries);
 		await writer.close();
-		const tree = JSON.parse(readFileSync(sessionPaths(meta).tree, "utf8")) as unknown[];
+		const tree = openSession(meta.id).tree();
 		strictEqual(tree.length, count);
 	});
 });
@@ -3328,10 +3328,10 @@ describe("session-integrity", () => {
 							expected,
 						);
 						ok(records.every((record) => record.payload.text === text));
-						const tree = JSON.parse(fs.readFileSync(paths.tree, "utf8")) as Array<{ id: string }>;
+						const tree = openSession(live.meta.id).tree();
 						deepStrictEqual(
 							tree.map((node) => node.id),
-							expected.filter((id) => operation !== "off-current" || id !== "attempt"),
+							expected,
 						);
 					} finally {
 						await live.writer.close();
@@ -3379,7 +3379,7 @@ describe("session-integrity", () => {
 					records.map((record) => record.turnId),
 					["original", "continued"],
 				);
-				const tree = JSON.parse(fs.readFileSync(paths.tree, "utf8")) as Array<{ id: string }>;
+				const tree = openSession(live.meta.id).tree();
 				deepStrictEqual(
 					tree.map((node) => node.id),
 					["original", "continued"],
@@ -3512,7 +3512,7 @@ describe("session-integrity", () => {
 			}
 		});
 
-		for (const boundary of ["flushAppends", "persistTree", "close"] as const) {
+		for (const boundary of ["flushAppends", "close"] as const) {
 			for (const failFlush of [false, true]) {
 				it(`retains pending durability after failed append through ${boundary}, flush failure ${failFlush}`, async () => {
 					const live = createSession({ cwd: scratch.dir });
@@ -3554,17 +3554,18 @@ describe("session-integrity", () => {
 							syncBuiltinESMExports();
 						}
 						const completion = live.writer[boundary]();
-						// Async close finishes fsync/tree/meta off the event loop; sync boundaries finish before settling.
+						// Async close finishes fsync/meta off the event loop; sync boundaries finish before settling.
 						if (boundary === "close") await completion;
 						ok(syncedPaths.includes(paths.current));
-						if (boundary === "persistTree" || boundary === "close") {
+						if (boundary === "close") {
 							deepStrictEqual(
-								JSON.parse(fs.readFileSync(paths.tree, "utf8")).map((node: { id: string }) => node.id),
+								openSession(live.meta.id)
+									.tree()
+									.map((node) => node.id),
 								["accepted"],
 							);
-						}
-						if (boundary === "close") ok(readSessionMeta(live.meta.id).endedAt);
-						else await completion;
+							ok(readSessionMeta(live.meta.id).endedAt);
+						} else await completion;
 						deepStrictEqual(fs.readFileSync(paths.current), before);
 					} finally {
 						fs.fsyncSync = fsync;

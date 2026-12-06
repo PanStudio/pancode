@@ -323,7 +323,6 @@ function startForkChild(
 		model: parentMeta.model,
 		connection: parentMeta.connection,
 		initialEntries: branch.entries,
-		initialTree: branch.tree,
 		parentSession: branch.parentCurrentPath,
 		parentTurnId,
 	});

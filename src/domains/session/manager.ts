@@ -62,7 +62,6 @@ interface StartSessionInput {
 	connection?: string | null;
 	workspace?: SessionMeta["workspace"];
 	initialEntries?: ReadonlyArray<unknown>;
-	initialTree?: ReadonlyArray<SessionTreeNode>;
 	parentSession?: string;
 	parentTurnId?: string;
 }
@@ -84,7 +83,6 @@ function engineCreateInput(input: StartSessionInput) {
 		connection: input.connection ?? null,
 		...(input.workspace !== undefined ? { metaExtras: { workspace: input.workspace } } : {}),
 		...(input.initialEntries !== undefined ? { initialEntries: input.initialEntries } : {}),
-		...(input.initialTree !== undefined ? { initialTree: input.initialTree } : {}),
 		...(input.parentSession !== undefined ? { parentSession: input.parentSession } : {}),
 		...(input.parentTurnId !== undefined ? { parentTurnId: input.parentTurnId } : {}),
 	};
@@ -172,12 +170,6 @@ export function appendTurn(state: SessionManagerState, input: TurnInput, onAppen
 		onAppend: (observation) => {
 			index.noteAppend(observation);
 			onAppend?.();
-		},
-		treeNode: {
-			id: record.id,
-			parentId: record.parentId,
-			at: record.at,
-			kind: record.kind,
 		},
 	});
 	index.refreshAfterWrite();
