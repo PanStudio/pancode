@@ -15,6 +15,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { YoloConfinement } from "../../lib/autonomy/autonomy.js";
+import { workerSecretPaths } from "../../lib/secrets/secret-paths.js";
 import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
 import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
@@ -52,8 +53,8 @@ import { withMountAliases } from "./mount-aliases.js";
 import { acquireOwnerHolds } from "./owner-holders.js";
 import { holdSandboxCacheLease, sandboxCacheDir } from "./sandbox-cache.js";
 import { missingBaselineLine } from "./seccomp.js";
-import { discoverSecretMasks, SECRET_SCAN_LIMITS } from "./secret-files.js";
-import { holdStartupMountPoints, startupPathProtection } from "./startup-paths.js";
+import { discoverSecretMasks, SECRET_SCAN_LIMITS, workspaceSecretScanGeneration } from "./secret-files.js";
+import { holdStartupMountPoints, type StartupPathProtection, startupPathProtection } from "./startup-paths.js";
 import {
 	type HomeReadList,
 	type SandboxAvailability,
@@ -470,7 +471,8 @@ function gitConfigPath(value: string, base: string): string {
 }
 
 /** Every core.hooksPath value in one config file and in the files it includes, conditionally or not. */
-function configHooksPaths(file: string, depth: number): string[] {
+function configHooksPaths(file: string, depth: number, watched?: Set<string>): string[] {
+	watched?.add(file);
 	let text: string;
 	try {
 		text = readFileSync(file, "utf8");
@@ -497,7 +499,7 @@ function configHooksPaths(file: string, depth: number): string[] {
 			(section === "include" || section.startsWith("includeif")) &&
 			depth < GIT_CONFIG_INCLUDE_DEPTH
 		) {
-			values.push(...configHooksPaths(gitConfigPath(value, path.dirname(file)), depth + 1));
+			values.push(...configHooksPaths(gitConfigPath(value, path.dirname(file)), depth + 1, watched));
 		}
 	}
 	return values;
@@ -530,22 +532,85 @@ export function gitConfigScopeFiles(commonDir: string | null, gitDir: string | n
  * the work tree, where git runs hooks. Husky 9 names `.husky/_`, whose stubs
  * run the scripts in `.husky` itself, so that parent counts too.
  */
-function configuredHooksDirs(top: string, commonDir: string, gitDir: string): string[] {
+function configuredHooksDirs(top: string, commonDir: string, gitDir: string, watched?: Set<string>): string[] {
 	const dirs = gitConfigScopeFiles(commonDir, gitDir)
-		.flatMap((file) => configHooksPaths(file, 0))
+		.flatMap((file) => configHooksPaths(file, 0, watched))
 		.map((value) => gitConfigPath(value, top));
 	return [...new Set(dirs.flatMap((dir) => (path.basename(dir) === "_" ? [dir, path.dirname(dir)] : [dir])))];
 }
 
 /** Impure: the directory holding the nearest `.git` at or above `workspace`, or null outside a repository. */
-function gitRepositoryTop(workspace: string): string | null {
+function gitRepositoryTop(workspace: string, watched?: Set<string>): string | null {
 	let top = path.resolve(workspace);
-	while (!pathExists(path.join(top, ".git"))) {
+	while (true) {
+		const candidate = path.join(top, ".git");
+		watched?.add(candidate);
+		if (pathExists(candidate)) return top;
 		const parent = path.dirname(top);
 		if (parent === top) return null;
 		top = parent;
 	}
-	return top;
+}
+
+/** Stat stamp for cache validation without following symlinks. */
+function lstatStamp(entry: string): string {
+	try {
+		const stat = lstatSync(entry, { bigint: true, throwIfNoEntry: false });
+		if (stat === undefined) return "absent";
+		return `${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+	} catch {
+		return "err";
+	}
+}
+
+interface WatchedStat {
+	path: string;
+	stamp: string;
+}
+
+function watchedStatsHold(watched: ReadonlyArray<WatchedStat>): boolean {
+	return watched.every((entry) => lstatStamp(entry.path) === entry.stamp);
+}
+
+interface CachedGitLayout {
+	layout: MainSandboxGitLayout;
+	watched: ReadonlyArray<WatchedStat>;
+}
+
+const MAX_GIT_LAYOUT_CACHE_ENTRIES = 32;
+const gitLayoutCache = new Map<string, CachedGitLayout>();
+
+function cloneGitLayout(layout: MainSandboxGitLayout): MainSandboxGitLayout {
+	return {
+		mountDirs: [...layout.mountDirs],
+		readOnlyPaths: [...layout.readOnlyPaths],
+		absentHooks: [...layout.absentHooks],
+		absentFiles: [...layout.absentFiles],
+		...(layout.hooksDirs !== undefined ? { hooksDirs: [...layout.hooksDirs] } : {}),
+		...(layout.configFiles !== undefined ? { configFiles: [...layout.configFiles] } : {}),
+	};
+}
+
+function gitLayoutCacheKey(root: string, scratchRoots: ReadonlyArray<string>): string {
+	return JSON.stringify([
+		root,
+		scratchRoots.map((entry) => path.resolve(entry)),
+		homedir(),
+		process.env.XDG_CONFIG_HOME ?? "",
+		process.env.GIT_CONFIG_SYSTEM ?? "",
+		process.env.GIT_CONFIG_GLOBAL ?? "",
+	]);
+}
+
+function storeGitLayoutCache(key: string, layout: MainSandboxGitLayout, watchedPaths: ReadonlySet<string>): void {
+	if (gitLayoutCache.has(key)) gitLayoutCache.delete(key);
+	else if (gitLayoutCache.size >= MAX_GIT_LAYOUT_CACHE_ENTRIES) {
+		const oldest = gitLayoutCache.keys().next().value;
+		if (oldest !== undefined) gitLayoutCache.delete(oldest);
+	}
+	const watched: WatchedStat[] = [];
+	for (const entry of watchedPaths) watched.push({ path: entry, stamp: lstatStamp(entry) });
+	gitLayoutCache.set(key, { layout: cloneGitLayout(layout), watched });
 }
 
 /** The checkout directory a linked worktree admin dir (`<common>/worktrees/<id>`) points at, or null. */
@@ -570,8 +635,18 @@ export function mainSandboxGitLayout(
 	scratchRoots: ReadonlyArray<string> = [],
 ): MainSandboxGitLayout | undefined {
 	const root = path.resolve(workspace);
-	const top = gitRepositoryTop(root);
-	if (top === null) return undefined;
+	const cacheKey = gitLayoutCacheKey(root, scratchRoots);
+	const cached = gitLayoutCache.get(cacheKey);
+	if (cached !== undefined && watchedStatsHold(cached.watched)) {
+		return cloneGitLayout(cached.layout);
+	}
+	const watched = new Set<string>();
+	for (const entry of scratchRoots) watched.add(path.resolve(entry));
+	const top = gitRepositoryTop(root, watched);
+	if (top === null) {
+		gitLayoutCache.delete(cacheKey);
+		return undefined;
+	}
 	const realTop = realDir(top) ?? top;
 	const realScratchRoots = scratchRoots.map((entry) => realDir(entry) ?? path.resolve(entry));
 	const mountDirs: string[] = [];
@@ -580,14 +655,21 @@ export function mainSandboxGitLayout(
 	const absentFiles: string[] = [];
 	const hooksDirs: string[] = [];
 	const dotGit = path.join(top, ".git");
+	watched.add(dotGit);
 	const gitDir = isDirectory(dotGit) ? realDir(dotGit) : gitFileTarget(dotGit);
-	if (gitDir === null) return undefined;
+	if (gitDir === null) {
+		gitLayoutCache.delete(cacheKey);
+		return undefined;
+	}
 	if (!isDirectory(dotGit)) readOnlyPaths.push(dotGit);
+	watched.add(gitDir);
 
 	const addGitDir = (dir: string): void => {
+		watched.add(dir);
 		mountDirs.push(dir);
 		for (const name of GIT_DIR_FILES) {
 			const file = path.join(dir, name);
+			watched.add(file);
 			const placeholderCandidate = (name === "config" || name === "config.worktree") && isGitConfigPlaceholder(file);
 			(pathExists(file) && !placeholderCandidate ? readOnlyPaths : absentFiles).push(file);
 		}
@@ -597,20 +679,30 @@ export function mainSandboxGitLayout(
 	// Keep the current workspace's own gitDir, any worktree carrying its own config, PanCode task worktrees
 	// under `.pancode/`, and sibling operator checkouts outside workspace/scratch protected.
 	const isRemovableWorktreeEntry = (entryDir: string): boolean => {
+		watched.add(entryDir);
 		if (realDir(entryDir) === gitDir) return false;
-		if (pathExists(path.join(entryDir, "config")) || pathExists(path.join(entryDir, "config.worktree"))) return false;
+		const cfg = path.join(entryDir, "config");
+		const cfgWt = path.join(entryDir, "config.worktree");
+		watched.add(cfg);
+		watched.add(cfgWt);
+		if (pathExists(cfg) || pathExists(cfgWt)) return false;
+		watched.add(path.join(entryDir, "gitdir"));
 		const checkout = worktreeCheckoutDir(entryDir);
-		if (checkout === null || !pathExists(checkout)) return true;
+		if (checkout === null) return true;
+		watched.add(checkout);
+		if (!pathExists(checkout)) return true;
 		const resolved = realDir(checkout) ?? checkout;
 		if (realScratchRoots.some((scratch) => isSameOrDescendant(resolved, scratch))) return true;
 		return isStrictDescendant(resolved, realTop) && !isSameOrDescendant(resolved, path.join(realTop, ".pancode"));
 	};
 	const addModules = (dir: string, depth: number): void => {
+		watched.add(dir);
 		if (depth > GIT_MODULES_DEPTH || !isDirectory(dir)) return;
 		mountDirs.push(dir);
 		for (const entry of readdirSync(dir, { withFileTypes: true })) {
 			if (!entry.isDirectory()) continue;
 			const child = path.join(dir, entry.name);
+			watched.add(child);
 			if (!pathExists(path.join(child, "HEAD"))) {
 				addModules(child, depth + 1);
 				continue;
@@ -619,11 +711,13 @@ export function mainSandboxGitLayout(
 			const checkout = moduleWorktree(child);
 			// A submodule's own core.hooksPath is read from its config, relative to its checkout.
 			if (checkout !== null) {
-				for (const value of configHooksPaths(path.join(child, "config"), 0)) {
+				for (const value of configHooksPaths(path.join(child, "config"), 0, watched)) {
 					hooksDirs.push(gitConfigPath(value, checkout));
 				}
 			}
-			if (checkout === null || !pathExists(path.join(checkout, ".git"))) continue;
+			if (checkout === null) continue;
+			watched.add(path.join(checkout, ".git"));
+			if (!pathExists(path.join(checkout, ".git"))) continue;
 			readOnlyPaths.push(path.join(checkout, ".git"));
 			// The checkout holds its `.git` file; inside the workspace it could otherwise be renamed aside.
 			if (isSameOrDescendant(checkout, root) && checkout !== root) mountDirs.push(checkout);
@@ -633,14 +727,17 @@ export function mainSandboxGitLayout(
 	const addRepository = (commonDir: string, depth: number): void => {
 		addGitDir(commonDir);
 		const hooks = path.join(commonDir, "hooks");
+		watched.add(hooks);
 		(pathExists(hooks) ? readOnlyPaths : absentHooks).push(hooks);
 		hooksDirs.push(hooks);
 		const worktrees = path.join(commonDir, "worktrees");
+		watched.add(worktrees);
 		if (isDirectory(worktrees)) {
 			mountDirs.push(worktrees);
 			for (const entry of readdirSync(worktrees, { withFileTypes: true })) {
 				if (!entry.isDirectory()) continue;
 				const child = path.join(worktrees, entry.name);
+				watched.add(child);
 				// Only the current workspace's own linked-worktree admin dir needs write access (HEAD/index).
 				// Sibling and `.pancode` worktrees stay read-only as whole directories so absent config.worktree
 				// or config files cannot be created inside them under bwrap.
@@ -652,10 +749,15 @@ export function mainSandboxGitLayout(
 	};
 
 	const commonFile = path.join(gitDir, "commondir");
+	watched.add(commonFile);
 	const commonDir = existsSync(commonFile)
 		? realDir(path.resolve(gitDir, readFileSync(commonFile, "utf8").trim()))
 		: gitDir;
-	if (commonDir === null) return undefined;
+	if (commonDir === null) {
+		gitLayoutCache.delete(cacheKey);
+		return undefined;
+	}
+	watched.add(commonDir);
 	addRepository(commonDir, 0);
 	// A linked worktree's own git dir lies under the common dir's worktrees and is already covered.
 	if (!mountDirs.includes(gitDir)) addGitDir(gitDir);
@@ -663,7 +765,8 @@ export function mainSandboxGitLayout(
 	// directory) out of the git dir, so the directory it names stays read-only
 	// too. One at or above the workspace is skipped: keeping it read-only would
 	// freeze the whole workspace.
-	for (const hooks of configuredHooksDirs(top, commonDir, gitDir)) {
+	for (const hooks of configuredHooksDirs(top, commonDir, gitDir, watched)) {
+		watched.add(hooks);
 		hooksDirs.push(hooks);
 		if (isSameOrDescendant(root, hooks)) continue;
 		// Only the workspace root is sure to be a writable mount, so only there
@@ -672,7 +775,7 @@ export function mainSandboxGitLayout(
 		(masked ? absentHooks : readOnlyPaths).push(hooks);
 	}
 	const unique = (entries: string[]): string[] => [...new Set(entries)];
-	return {
+	const layout: MainSandboxGitLayout = {
 		mountDirs: unique(mountDirs),
 		readOnlyPaths: unique(readOnlyPaths),
 		absentHooks: unique(absentHooks),
@@ -680,6 +783,8 @@ export function mainSandboxGitLayout(
 		hooksDirs: unique(hooksDirs),
 		configFiles: [...gitConfigScopeFiles(commonDir, gitDir), path.join(gitDir, "HEAD")],
 	};
+	storeGitLayoutCache(cacheKey, layout, watched);
+	return layout;
 }
 
 /**
@@ -1221,6 +1326,330 @@ type MainSandboxLaunch = MainSandboxSpawnPlan extends infer Plan
 		: never
 	: never;
 
+interface MainSandboxMaskBundle {
+	aliased: ReadonlyArray<SandboxMaskedPath>;
+	socketFields: ReturnType<typeof sandboxLaunchFilters>["fields"];
+	corepackHome: string | undefined;
+	npmUserConfig: string | undefined;
+	homeReads: HomeReadPlan | undefined;
+	startup: StartupPathProtection;
+	homeCacheMask: SandboxMaskedPath | null;
+}
+
+interface DirSignatureWatch {
+	path: string;
+	stamp: string;
+	names: string | null;
+}
+
+interface CachedMainSandboxMasks {
+	at: number;
+	bundle: MainSandboxMaskBundle;
+	watchedStats: ReadonlyArray<WatchedStat>;
+	watchedDirs: ReadonlyArray<DirSignatureWatch>;
+	tempRootStats: ReadonlyArray<WatchedStat>;
+	dynamicMasksKey: string;
+}
+
+const MAIN_SANDBOX_MASK_CACHE_TTL_MS = 10_000;
+const MAX_MAIN_SANDBOX_MASK_CACHE_ENTRIES = 16;
+const mainSandboxMaskCache = new Map<string, CachedMainSandboxMasks>();
+
+function topLevelDirNames(dir: string): string | null {
+	try {
+		return readdirSync(dir).sort().join("\0");
+	} catch {
+		return null;
+	}
+}
+
+function dirSignaturesHold(watched: ReadonlyArray<DirSignatureWatch>): boolean {
+	for (const entry of watched) {
+		const currentStamp = lstatStamp(entry.path);
+		if (currentStamp === entry.stamp) continue;
+		const currentNames = topLevelDirNames(entry.path);
+		if (currentNames === null || currentNames !== entry.names) return false;
+		// Startup mount-point churn changes only the directory mtime while leaving names identical.
+		entry.stamp = currentStamp;
+	}
+	return true;
+}
+
+function mainSandboxDynamicTempMasks(
+	policy: MainSandboxPolicy,
+	backend: SandboxBackend,
+	tmpBind: string | undefined,
+	tempRoots: ReadonlyArray<string>,
+	revealed: ReadonlySet<string>,
+): SandboxMaskedPath[] {
+	const tempEntries = new Map<string, ReadonlyArray<Dirent> | null>();
+	return [
+		...mainSandboxAgentMasks(process.env, tmpBind ?? "/tmp", tempEntries),
+		...mainSandboxKerberosMasks(process.env, tempRoots, process.getuid?.(), tempEntries),
+		...(backend === "bwrap" ? mainSandboxModuleCacheMasks(tempRoots, policy.writableRoots) : []),
+	].filter((mask) => !(mask.kind === "file" && revealed.has(mask.path)));
+}
+
+function mainSandboxMaskCacheKey(
+	policy: MainSandboxPolicy,
+	physicalPolicy: MainSandboxPolicy,
+	availability: SandboxAvailability,
+	cwd: string,
+	egress: "off" | "proxied" | "open",
+	tmpBind: string | undefined,
+): string {
+	return JSON.stringify([
+		availability.backend,
+		availability.executable ?? "",
+		availability.degraded ?? "",
+		policy.readOnly === true,
+		policy.unixSockets,
+		policy.env.maskSettings === true,
+		[...(policy.env.revealFiles ?? [])].sort(),
+		policy.privateHomeCache === true,
+		policy.secretRoots.workspace,
+		policy.secretRoots.sourceCheckout ?? "",
+		policy.secretRoots.scratchRoots,
+		physicalPolicy.writableRoots,
+		physicalPolicy.readOnlyPaths,
+		physicalPolicy.sandboxCache ?? "",
+		physicalPolicy.lateWritableRoots ?? [],
+		physicalPolicy.extraReadableRoots ?? [],
+		policy.absentGitHooks,
+		tmpBind ?? "",
+		physicalSandboxPath(cwd),
+		egress,
+		policy.homeReads ?? null,
+		workspaceSecretScanGeneration(),
+		homedir(),
+		process.env.SSH_AUTH_SOCK ?? "",
+		process.env.KRB5CCNAME ?? "",
+		process.env.PANCODE_CONFIG_DIR ?? "",
+		process.env.PANCODE_STATE_DIR ?? "",
+		process.env.PANCODE_DATA_DIR ?? "",
+		process.env.PANCODE_CACHE_DIR ?? "",
+		process.env.PANCODE_HOME ?? "",
+		process.env.XDG_CONFIG_HOME ?? "",
+		process.env.XDG_DATA_HOME ?? "",
+		process.env.XDG_STATE_HOME ?? "",
+		process.env.XDG_CACHE_HOME ?? "",
+		process.env.TMPDIR ?? "",
+		process.env.COPILOT_HOME ?? "",
+		process.env.CLAUDE_CONFIG_DIR ?? "",
+		process.env.CODEX_HOME ?? "",
+		process.env.AWS_SHARED_CREDENTIALS_FILE ?? "",
+		process.env.AWS_CONFIG_FILE ?? "",
+		process.env.GOOGLE_APPLICATION_CREDENTIALS ?? "",
+		process.env.NPM_CONFIG_USERCONFIG ?? "",
+		process.env.COREPACK_HOME ?? "",
+	]);
+}
+
+function resolveMainSandboxMaskBundle(
+	policy: MainSandboxPolicy,
+	physicalPolicy: MainSandboxPolicy,
+	availability: SandboxAvailability & { backend: SandboxBackend },
+	cwd: string,
+	egress: "off" | "proxied" | "open",
+	tmpBind: string | undefined,
+): MainSandboxMaskBundle | { refused: string } {
+	const revealed = revealedFiles(policy.env.revealFiles);
+	const tempRoots = ["/tmp", "/var/tmp", tmpdir(), ...policy.secretRoots.scratchRoots].filter(
+		(root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp",
+	);
+	const cacheKey = mainSandboxMaskCacheKey(policy, physicalPolicy, availability, cwd, egress, tmpBind);
+	const now = Date.now();
+	const cached = mainSandboxMaskCache.get(cacheKey);
+	let dynamicMasks: SandboxMaskedPath[] | undefined;
+	if (
+		cached !== undefined &&
+		now - cached.at < MAIN_SANDBOX_MASK_CACHE_TTL_MS &&
+		watchedStatsHold(cached.watchedStats) &&
+		dirSignaturesHold(cached.watchedDirs)
+	) {
+		if (watchedStatsHold(cached.tempRootStats)) return cached.bundle;
+		// Temp root mtime changed (often unrelated /tmp churn): re-scan only temp roots and reuse heavy masks if unchanged.
+		dynamicMasks = mainSandboxDynamicTempMasks(policy, availability.backend, tmpBind, tempRoots, revealed);
+		if (JSON.stringify(dynamicMasks) === cached.dynamicMasksKey) {
+			cached.tempRootStats = [...new Set(tempRoots)].map((entry) => ({ path: entry, stamp: lstatStamp(entry) }));
+			return cached.bundle;
+		}
+	}
+
+	const hookMasks: SandboxMaskedPath[] = policy.absentGitHooks
+		.filter((hooks) => !pathExists(hooks))
+		.map((hooks) => ({ path: hooks, kind: "directory", createIfAbsent: true }));
+	const configMask =
+		availability.backend === "bwrap"
+			? pancodeConfigDirMask(
+					[
+						policy.secretRoots.workspace,
+						...policy.secretRoots.scratchRoots,
+						...policy.writableRoots,
+						...lateWritablePaths(policy),
+					],
+					{ revealSettings: policy.env.maskSettings !== true },
+				)
+			: null;
+	dynamicMasks ??= mainSandboxDynamicTempMasks(policy, availability.backend, tmpBind, tempRoots, revealed);
+	const baseMasks = [
+		...workerSandboxMasks(),
+		...dynamicMasks,
+		...hookMasks,
+		...(configMask === null && policy.env.maskSettings === true ? settingsFileMasks() : []),
+	].filter((mask) => !(mask.kind === "file" && revealed.has(mask.path)));
+	// The config mask goes after the scan, which drops a find inside a masked directory, even a revealed one.
+	const secretMasks = [
+		...(configMask !== null ? [configMask] : []),
+		...discoverSecretMasks(
+			{
+				workspaceRoots: [
+					policy.secretRoots.workspace,
+					...(policy.secretRoots.sourceCheckout !== undefined ? [policy.secretRoots.sourceCheckout] : []),
+				],
+				scratchRoots: policy.secretRoots.scratchRoots,
+			},
+			baseMasks,
+		).masks,
+	];
+	// The command sees the host's network namespace, and outside a read-only
+	// run (or a TMPDIR bind onto /tmp) its /tmp, where a multiplexer, display
+	// or daemon socket runs code outside the sandbox.
+	const sockets = sandboxLaunchFilters(
+		policy.unixSockets,
+		availability,
+		{
+			workspaceRoots: [policy.secretRoots.workspace],
+			scratchRoots: policy.secretRoots.scratchRoots,
+			privateTmp: policy.readOnly === true || tmpBind !== undefined,
+		},
+		[...baseMasks, ...secretMasks],
+	);
+	const masks = [...baseMasks, ...secretMasks, ...sockets.masks];
+	const aliased =
+		availability.backend === "bwrap"
+			? withMountAliases(masks, undefined, [
+					physicalSandboxPath(cwd),
+					physicalSandboxPath(policy.secretRoots.workspace),
+					...policy.secretRoots.scratchRoots.map(physicalSandboxPath),
+					...(policy.secretRoots.sourceCheckout !== undefined
+						? [physicalSandboxPath(policy.secretRoots.sourceCheckout)]
+						: []),
+					...physicalPolicy.writableRoots,
+					...(physicalPolicy.lateWritableRoots ?? []),
+					...(physicalPolicy.extraReadableRoots ?? []),
+				])
+			: masks;
+	if (aliased instanceof Error) {
+		return {
+			refused: `sandbox: the main-session sandbox is unavailable (${aliased.message}); the command was not run`,
+		};
+	}
+	const corepackHome =
+		egress === "off"
+			? hostCorepackHome([...physicalPolicy.writableRoots, ...lateWritablePaths(physicalPolicy)], cwd)
+			: undefined;
+	const npmUserConfig =
+		policy.readOnly !== true && physicalPolicy.sandboxCache !== undefined
+			? mainSandboxNpmUserConfig(physicalPolicy.sandboxCache, aliased, homedir(), physicalPolicy)
+			: undefined;
+	const ownReadOnly = [npmUserConfig, corepackHome].filter((entry): entry is string => entry !== undefined);
+	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, ownReadOnly);
+	if (homeReads instanceof Error) return { refused: `sandbox: ${homeReads.message}` };
+	// Editor and agent startup files in the workspace and scratch roots stay read-only, present or not. A read-only
+	// run writes only its own fresh scratch directory, which no editor opens.
+	const startup =
+		policy.readOnly === true
+			? { readOnlyPaths: [], masks: [], mountPoints: [] }
+			: startupPathProtection(
+					[
+						policy.secretRoots.workspace,
+						...policy.secretRoots.scratchRoots.filter(
+							(root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp",
+						),
+					].map(physicalSandboxPath),
+					availability.backend,
+				);
+	const homeCacheMask =
+		policy.privateHomeCache === true && availability.backend === "bwrap"
+			? privateHomeCacheMask([policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots], cwd, {
+					homeHidden: homeReads !== undefined,
+					revealWritable: physicalPolicy.sandboxCache !== undefined ? [physicalPolicy.sandboxCache] : [],
+					revealReadOnly: ownReadOnly,
+				})
+			: null;
+	const bundle: MainSandboxMaskBundle = {
+		aliased,
+		socketFields: sockets.fields,
+		corepackHome,
+		npmUserConfig,
+		homeReads,
+		startup,
+		homeCacheMask,
+	};
+	const home = homedir();
+	const configDir = pancodeConfigPath();
+	const watchedStatPaths = new Set<string>([
+		home,
+		path.join(home, ".config"),
+		configDir,
+		path.join(configDir, "settings.yaml"),
+		path.join(configDir, "mcp.yaml"),
+		path.join(configDir, "credentials.yaml"),
+		pancodeStatePath(),
+		pancodeCachePath(),
+		...policy.absentGitHooks,
+		...startup.readOnlyPaths,
+		...startup.mountPoints,
+		...aliased.map((mask) => mask.path),
+		...(npmUserConfig !== undefined ? [npmUserConfig] : []),
+		...(sockets.fields.seccompFilter !== undefined ? [sockets.fields.seccompFilter] : []),
+		...(process.env.SSH_AUTH_SOCK ? [process.env.SSH_AUTH_SOCK.trim()] : []),
+	]);
+	const krb5Target = kerberosNamedTarget(process.env);
+	if (krb5Target !== undefined) {
+		watchedStatPaths.add(krb5Target);
+		watchedStatPaths.add(path.dirname(krb5Target));
+	}
+	for (const secretPath of workerSecretPaths()) watchedStatPaths.add(path.dirname(secretPath));
+	const scanRoots = [
+		policy.secretRoots.workspace,
+		...(policy.secretRoots.sourceCheckout !== undefined ? [policy.secretRoots.sourceCheckout] : []),
+		...policy.secretRoots.scratchRoots,
+	].map(physicalSandboxPath);
+	for (const mask of secretMasks) {
+		let cur = path.dirname(mask.path);
+		for (let depth = 0; depth < 32; depth += 1) {
+			if (!scanRoots.some((root) => isStrictDescendant(cur, root))) break;
+			if (watchedStatPaths.has(cur)) break;
+			watchedStatPaths.add(cur);
+			cur = path.dirname(cur);
+		}
+	}
+	const watchedDirPaths = new Set<string>([
+		policy.secretRoots.workspace,
+		...(policy.secretRoots.sourceCheckout !== undefined ? [policy.secretRoots.sourceCheckout] : []),
+	]);
+	if (mainSandboxMaskCache.has(cacheKey)) mainSandboxMaskCache.delete(cacheKey);
+	else if (mainSandboxMaskCache.size >= MAX_MAIN_SANDBOX_MASK_CACHE_ENTRIES) {
+		const oldest = mainSandboxMaskCache.keys().next().value;
+		if (oldest !== undefined) mainSandboxMaskCache.delete(oldest);
+	}
+	mainSandboxMaskCache.set(cacheKey, {
+		at: now,
+		bundle,
+		watchedStats: [...watchedStatPaths].map((entry) => ({ path: entry, stamp: lstatStamp(entry) })),
+		watchedDirs: [...watchedDirPaths].map((entry) => ({
+			path: entry,
+			stamp: lstatStamp(entry),
+			names: topLevelDirNames(entry),
+		})),
+		tempRootStats: [...new Set(tempRoots)].map((entry) => ({ path: entry, stamp: lstatStamp(entry) })),
+		dynamicMasksKey: JSON.stringify(dynamicMasks),
+	});
+	return bundle;
+}
+
 function planMainSandboxLaunch(
 	policy: MainSandboxPolicy,
 	command: SandboxCommand,
@@ -1293,116 +1722,17 @@ function planMainSandboxLaunch(
 			? { extraReadableRoots: policy.extraReadableRoots.map(physicalSandboxPath) }
 			: {}),
 	};
-	const hookMasks: SandboxMaskedPath[] = policy.absentGitHooks
-		.filter((hooks) => !pathExists(hooks))
-		.map((hooks) => ({ path: hooks, kind: "directory", createIfAbsent: true }));
-	const configMask =
-		availability.backend === "bwrap"
-			? pancodeConfigDirMask(
-					[
-						policy.secretRoots.workspace,
-						...policy.secretRoots.scratchRoots,
-						...policy.writableRoots,
-						...lateWritablePaths(policy),
-					],
-					{ revealSettings: policy.env.maskSettings !== true },
-				)
-			: null;
-	const revealed = revealedFiles(policy.env.revealFiles);
 	const tmpBind = availability.backend === "bwrap" ? mainSandboxTmpBind(physicalPolicy) : undefined;
-	const tempEntries = new Map<string, ReadonlyArray<Dirent> | null>();
-	const tempRoots = ["/tmp", "/var/tmp", tmpdir(), ...policy.secretRoots.scratchRoots].filter(
-		(root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp",
+	const resolvedMasks = resolveMainSandboxMaskBundle(
+		policy,
+		physicalPolicy,
+		{ ...availability, backend: availability.backend },
+		cwd,
+		egress,
+		tmpBind,
 	);
-	const baseMasks = [
-		...workerSandboxMasks(),
-		...mainSandboxAgentMasks(process.env, tmpBind ?? "/tmp", tempEntries),
-		...mainSandboxKerberosMasks(process.env, tempRoots, process.getuid?.(), tempEntries),
-		...(availability.backend === "bwrap" ? mainSandboxModuleCacheMasks(tempRoots, policy.writableRoots) : []),
-		...hookMasks,
-		...(configMask === null && policy.env.maskSettings === true ? settingsFileMasks() : []),
-	].filter((mask) => !(mask.kind === "file" && revealed.has(mask.path)));
-	// The config mask goes after the scan, which drops a find inside a masked directory, even a revealed one.
-	const secretMasks = [
-		...(configMask !== null ? [configMask] : []),
-		...discoverSecretMasks(
-			{
-				workspaceRoots: [
-					policy.secretRoots.workspace,
-					...(policy.secretRoots.sourceCheckout !== undefined ? [policy.secretRoots.sourceCheckout] : []),
-				],
-				scratchRoots: policy.secretRoots.scratchRoots,
-			},
-			baseMasks,
-		).masks,
-	];
-	// The command sees the host's network namespace, and outside a read-only
-	// run (or a TMPDIR bind onto /tmp) its /tmp, where a multiplexer, display
-	// or daemon socket runs code outside the sandbox.
-	const sockets = sandboxLaunchFilters(
-		policy.unixSockets,
-		availability,
-		{
-			workspaceRoots: [policy.secretRoots.workspace],
-			scratchRoots: policy.secretRoots.scratchRoots,
-			privateTmp: policy.readOnly === true || tmpBind !== undefined,
-		},
-		[...baseMasks, ...secretMasks],
-	);
-	const masks = [...baseMasks, ...secretMasks, ...sockets.masks];
-	const aliased =
-		availability.backend === "bwrap"
-			? withMountAliases(masks, undefined, [
-					physicalSandboxPath(cwd),
-					physicalSandboxPath(policy.secretRoots.workspace),
-					...policy.secretRoots.scratchRoots.map(physicalSandboxPath),
-					...(policy.secretRoots.sourceCheckout !== undefined
-						? [physicalSandboxPath(policy.secretRoots.sourceCheckout)]
-						: []),
-					...physicalPolicy.writableRoots,
-					...(physicalPolicy.lateWritableRoots ?? []),
-					...(physicalPolicy.extraReadableRoots ?? []),
-				])
-			: masks;
-	if (aliased instanceof Error) {
-		return {
-			kind: "refused",
-			message: `sandbox: the main-session sandbox is unavailable (${aliased.message}); the command was not run`,
-		};
-	}
-	const corepackHome =
-		egress === "off"
-			? hostCorepackHome([...physicalPolicy.writableRoots, ...lateWritablePaths(physicalPolicy)], cwd)
-			: undefined;
-	const npmUserConfig =
-		policy.readOnly !== true && physicalPolicy.sandboxCache !== undefined
-			? mainSandboxNpmUserConfig(physicalPolicy.sandboxCache, aliased, homedir(), physicalPolicy)
-			: undefined;
-	const ownReadOnly = [npmUserConfig, corepackHome].filter((entry): entry is string => entry !== undefined);
-	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, ownReadOnly);
-	if (homeReads instanceof Error) return { kind: "refused", message: `sandbox: ${homeReads.message}` };
-	// Editor and agent startup files in the workspace and scratch roots stay read-only, present or not. A read-only
-	// run writes only its own fresh scratch directory, which no editor opens.
-	const startup =
-		policy.readOnly === true
-			? { readOnlyPaths: [], masks: [], mountPoints: [] }
-			: startupPathProtection(
-					[
-						policy.secretRoots.workspace,
-						...policy.secretRoots.scratchRoots.filter(
-							(root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp",
-						),
-					].map(physicalSandboxPath),
-					availability.backend,
-				);
-	const homeCacheMask =
-		policy.privateHomeCache === true && availability.backend === "bwrap"
-			? privateHomeCacheMask([policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots], cwd, {
-					homeHidden: homeReads !== undefined,
-					revealWritable: physicalPolicy.sandboxCache !== undefined ? [physicalPolicy.sandboxCache] : [],
-					revealReadOnly: ownReadOnly,
-				})
-			: null;
+	if ("refused" in resolvedMasks) return { kind: "refused", message: resolvedMasks.refused };
+	const { aliased, socketFields, corepackHome, npmUserConfig, homeReads, startup, homeCacheMask } = resolvedMasks;
 	const base: SandboxInvocationSpec = {
 		...mainSandboxInvocationSpec(
 			{ ...physicalPolicy, readOnlyPaths: [...physicalPolicy.readOnlyPaths, ...startup.readOnlyPaths] },
@@ -1414,7 +1744,7 @@ function planMainSandboxLaunch(
 			tmpBind,
 			corepackHome,
 		),
-		...sockets.fields,
+		...socketFields,
 		...(homeReads !== undefined ? { readRestriction: homeReads.restriction } : {}),
 	};
 	const spec: SandboxInvocationSpec =
@@ -1426,30 +1756,23 @@ function planMainSandboxLaunch(
 				}
 			: base;
 	const invocation = buildSandboxInvocation(spec, availability.backend, availability.executable);
-	// Under bwrap, hold 0-byte 0444 placeholders for absent git config / config.worktree files before launch
+	// Under bwrap, hold 0-byte 0444 placeholders for absent git config / config.worktree files once per process
+	// (released at process exit; stale leftovers from a killed process are reaped/reclaimed on next start)
 	// so their existing `--ro-bind-try` mounts take effect and prevent creation inside the sandbox.
 	// `commondir` cannot be an empty file (git rejects empty commondir), so it stays swept on exit.
-	const releaseGitConfigPlaceholders =
-		availability.backend === "bwrap"
-			? holdAbsentGitConfigFiles(policy.absentGitFiles.map(physicalSandboxPath))
-			: () => {};
+	if (availability.backend === "bwrap") {
+		holdAbsentGitConfigFilesForProcess(policy.absentGitFiles.map(physicalSandboxPath));
+	}
 	// Snapshot remaining absent files after placeholder creation so held placeholders and concurrently
 	// created operator config files are never swept on exit.
 	const absentFiles = policy.absentGitFiles.filter((file) => !pathExists(file));
 	// Order: plan -> locked hold -> caller spawn -> afterExit release under the same lock.
-	let releaseStartup: () => void;
-	try {
-		releaseStartup = holdStartupMountPoints(startup.mountPoints);
-	} catch (error) {
-		releaseGitConfigPlaceholders();
-		throw error;
-	}
+	const releaseStartup = holdStartupMountPoints(startup.mountPoints);
 	return {
 		kind: "sandboxed",
 		file: invocation.file,
 		args: invocation.args,
 		afterExit: () => {
-			releaseGitConfigPlaceholders();
 			sweepMainSandboxGitFiles(absentFiles);
 			releaseStartup();
 		},
@@ -1570,6 +1893,24 @@ export function mainSandboxAgentMasks(
  * is masked as a directory, which holds for every ticket written into it later. `KEYRING:`, `KCM:` and
  * `MEMORY:` caches are not files and are not covered here.
  */
+function kerberosNamedTarget(env: NodeJS.ProcessEnv): string | undefined {
+	const named = env.KRB5CCNAME?.trim();
+	if (named === undefined || named === "") return undefined;
+	const typed = /^([A-Za-z]+):(.*)$/su.exec(named);
+	const type = typed?.[1]?.toUpperCase();
+	const rest = typed?.[2] ?? named;
+	// `DIR::<file>` names one cache of a collection; the collection is its directory.
+	const target =
+		type === undefined || type === "FILE"
+			? rest
+			: type === "DIR"
+				? rest.startsWith(":")
+					? path.dirname(rest.slice(1))
+					: rest
+				: undefined;
+	return target !== undefined && path.isAbsolute(target) ? target : undefined;
+}
+
 function mainSandboxKerberosMasks(
 	env: NodeJS.ProcessEnv,
 	tempRoots: ReadonlyArray<string>,
@@ -1603,29 +1944,15 @@ function mainSandboxKerberosMasks(
 		if (entries === null) continue;
 		for (const entry of entries) if (entry.name.startsWith("krb5cc")) add(path.join(root, entry.name));
 	}
-	const named = env.KRB5CCNAME?.trim();
-	if (named !== undefined && named !== "") {
-		const typed = /^([A-Za-z]+):(.*)$/su.exec(named);
-		const type = typed?.[1]?.toUpperCase();
-		const rest = typed?.[2] ?? named;
-		// `DIR::<file>` names one cache of a collection; the collection is its directory.
-		const target =
-			type === undefined || type === "FILE"
-				? rest
-				: type === "DIR"
-					? rest.startsWith(":")
-						? path.dirname(rest.slice(1))
-						: rest
-					: undefined;
-		if (target !== undefined && path.isAbsolute(target)) {
-			let real = target;
-			try {
-				real = realpathSync(target);
-			} catch {
-				// Gone: nothing to mask.
-			}
-			add(real);
+	const target = kerberosNamedTarget(env);
+	if (target !== undefined) {
+		let real = target;
+		try {
+			real = realpathSync(target);
+		} catch {
+			// Gone: nothing to mask.
 		}
+		add(real);
 	}
 	return masks;
 }
@@ -1719,26 +2046,74 @@ function createGitConfigPlaceholder(file: string): boolean {
 	}
 }
 
+interface ProcessGitConfigHoldBucket {
+	paths: Set<string>;
+	releases: Array<() => void>;
+}
+
+const processGitConfigHolds = new Map<string, ProcessGitConfigHoldBucket>();
+let processGitConfigExitHookInstalled = false;
+
+function releaseProcessGitConfigHolds(): void {
+	for (const bucket of processGitConfigHolds.values()) {
+		for (const release of bucket.releases) release();
+	}
+	processGitConfigHolds.clear();
+}
+
+function installProcessGitConfigExitHook(): void {
+	if (processGitConfigExitHookInstalled) return;
+	processGitConfigExitHookInstalled = true;
+	process.once("exit", releaseProcessGitConfigHolds);
+}
+
 /**
  * Hold 0-byte read-only (0444) placeholders for absent git config files (`config`, `config.worktree`)
- * before spawning bwrap so `--ro-bind-try` binds them read-only and a sandboxed command cannot create
- * them on the host. Ownership is tracked under `<state>/sandbox/git-config-placeholders.json` behind
- * the same state file lock as startup mount points so concurrent live holders keep a placeholder until
- * the last exits, and the next launch reaps stale 0-byte 0444 placeholders whose recorded owners are all gone.
+ * once per process, releasing them on process exit. Stale placeholders left by a killed process are
+ * reaped or reclaimed under `<state>/sandbox/git-config-placeholders.json`'s state file lock on the
+ * next launch (`reapStaleOnAcquire: true`).
  */
-function holdAbsentGitConfigFiles(candidates: ReadonlyArray<string>): () => void {
-	return acquireOwnerHolds({
-		recordPath: gitConfigPlaceholdersRecordPath(),
-		candidates: candidates.filter((file) => {
-			const name = path.basename(file);
-			return name === "config" || name === "config.worktree";
-		}),
+function holdAbsentGitConfigFilesForProcess(candidates: ReadonlyArray<string>): void {
+	const configCandidates = [
+		...new Set(
+			candidates.filter((file) => {
+				const name = path.basename(file);
+				return name === "config" || name === "config.worktree";
+			}),
+		),
+	];
+	const recordPath = gitConfigPlaceholdersRecordPath();
+	let bucket = processGitConfigHolds.get(recordPath);
+	const needed: string[] = [];
+	for (const file of configCandidates) {
+		if (bucket?.paths.has(file) === true) {
+			if (isGitConfigPlaceholder(file)) continue;
+			bucket.paths.delete(file);
+		}
+		needed.push(file);
+	}
+	// First launch for this state dir runs even with no candidates so stale dead-owner placeholders are reaped.
+	if (bucket !== undefined && needed.length === 0) return;
+	const release = acquireOwnerHolds({
+		recordPath,
+		candidates: needed,
 		exists: pathExists,
 		isManaged: isGitConfigPlaceholder,
 		create: createGitConfigPlaceholder,
 		remove: removeGitConfigPlaceholder,
 		reapStaleOnAcquire: true,
 	});
+	if (bucket === undefined) {
+		bucket = { paths: new Set(), releases: [] };
+		processGitConfigHolds.set(recordPath, bucket);
+	}
+	for (const file of needed) {
+		if (isGitConfigPlaceholder(file)) bucket.paths.add(file);
+	}
+	if (needed.length > 0) {
+		bucket.releases.push(release);
+		installProcessGitConfigExitHook();
+	}
 }
 
 /** Removes the git files in `absent` that exist now, and returns them. */
