@@ -10,7 +10,7 @@ import { shellExitSpeaksForCommand } from "../../tools/shell-exit-scope.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
 import { isVerifyListing } from "../../tools/verify/surface.js";
 import { pythonLauncher } from "../../tools/verify/toolchain.js";
-import { classify } from "./action-classifier.js";
+import { toolBaseActionClass } from "./action-classifier.js";
 import {
 	checkCommandShape,
 	checkFailureAttributable,
@@ -183,7 +183,7 @@ const ENUMERABLE_ACTION_CLASSES: ReadonlySet<string> = new Set(["read", "write"]
  * arguments this process has no schema for.
  */
 function toolWritesOpaquely(toolName: string): boolean {
-	return !ENUMERABLE_ACTION_CLASSES.has(classify({ tool: toolName }).actionClass);
+	return !ENUMERABLE_ACTION_CLASSES.has(toolBaseActionClass(toolName));
 }
 
 /**
@@ -336,7 +336,7 @@ function toolVerdict(toolName: string, args: Record<string, unknown> | undefined
 	if (typedValidationSummary(toolName, { args: args ?? {} }) !== null) return "check";
 	if (paths > 0) return "mutation";
 	if (!toolWritesOpaquely(toolName)) return "inspection";
-	return classify({ tool: toolName }).actionClass === "unknown" ? "unknown" : "mutation";
+	return toolBaseActionClass(toolName) === "unknown" ? "unknown" : "mutation";
 }
 
 /**

@@ -15,7 +15,7 @@ import { storeBookkeepingPaths, storeGrantProbes, storeWriteSet } from "../../co
 import { ToolNames } from "../../core/tool-names.js";
 import { expandPath } from "../../tools/path-utils.js";
 import type { Classification, ClassifierCall } from "./action-classifier.js";
-import { classify, STORE_UNGRANTED_ARG } from "./action-classifier.js";
+import { STORE_UNGRANTED_ARG, toolBaseActionClass } from "./action-classifier.js";
 import { GIT_CONTROL_FILE_RULE_ID, STARTUP_PATH_RULE_ID, startupPathReason } from "./containment.js";
 import { commandArg, isUnderOrSame, pathArg } from "./policy-call-args.js";
 import type { SafetyPolicyDecision } from "./policy-engine.js";
@@ -31,7 +31,7 @@ export const EXECUTION_TOOLS = new Set<string>([ToolNames.Bash, ToolNames.Verify
  * class of the call itself is checked again below.
  */
 export function toolEscapesWriteRoots(tool: string): boolean {
-	const action = classify({ tool }).actionClass;
+	const action = toolBaseActionClass(tool);
 	return action === "execute" || action === "dispatch";
 }
 

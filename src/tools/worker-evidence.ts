@@ -32,7 +32,7 @@ import {
 	normalizeTrustStatus,
 	type RunIntegrity,
 } from "../domains/evidence/trust-status.js";
-import { classify } from "../domains/safety/action-classifier.js";
+import { toolBaseActionClass } from "../domains/safety/action-classifier.js";
 import { telemetryObjectRef } from "../domains/telemetry/objects.js";
 import { readRunRecord } from "../domains/telemetry/run-record.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
@@ -292,7 +292,7 @@ function mutationLanded(run: FinishedRun, activity: NonNullable<FinishedRun["fac
 	if (!activity.mutatingSucceeded) return false;
 	const delta = run.delivered?.worktree?.changedPaths ?? run.delivered?.checkoutChanges?.changedPaths;
 	if (delta === undefined || delta.length > 0) return true;
-	return run.facts.tools.some((stat) => stat.ok > 0 && classify({ tool: stat.tool }).actionClass === "write");
+	return run.facts.tools.some((stat) => stat.ok > 0 && toolBaseActionClass(stat.tool) === "write");
 }
 
 /**
