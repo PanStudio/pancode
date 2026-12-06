@@ -66,7 +66,7 @@ export {
 } from "./project-rules.js";
 export { renderPromptContext } from "./prompt-context.js";
 export { runContextRefresh } from "./refresh.js";
-export { type CompiledScopedRules, compileScopedRules } from "./scoped-rule-reminder.js";
+export { type CompiledScopedRules, compileScopedRules, formatScopedRulePointer } from "./scoped-rule-reminder.js";
 export {
 	type BootstrapParserOutcome,
 	readPancodeState,

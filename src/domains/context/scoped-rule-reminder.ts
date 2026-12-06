@@ -63,14 +63,18 @@ export interface ScopedRuleReminderDeps {
 	getCwd?: () => string;
 }
 
-function compilePointerLine(rule: ScopedReminderRule): string {
-	if (rule.pointer !== undefined && rule.pointer.length > 0) return rule.pointer;
+export function formatScopedRulePointer(rule: Pick<ScopedReminderRule, "sourcePath" | "pathBase">): string {
 	const posixSource = rule.sourcePath.replace(/\\/g, "/");
 	const relToCwd =
 		rule.pathBase && rule.pathBase.length > 0
 			? posix.relative(posix.resolve("/", rule.pathBase), posix.resolve("/", posixSource))
 			: posixSource;
 	return `Read rule ${JSON.stringify(relToCwd)} (applies to this file).`;
+}
+
+function compilePointerLine(rule: ScopedReminderRule): string {
+	if (rule.pointer !== undefined && rule.pointer.length > 0) return rule.pointer;
+	return formatScopedRulePointer(rule);
 }
 
 /**

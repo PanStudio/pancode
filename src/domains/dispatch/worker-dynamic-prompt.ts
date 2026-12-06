@@ -7,7 +7,7 @@
  */
 
 import { type Dirent, readdirSync } from "node:fs";
-import { isAbsolute, posix, relative, resolve as resolvePath } from "node:path";
+import { isAbsolute, relative, resolve as resolvePath } from "node:path";
 import type { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
@@ -36,7 +36,7 @@ import {
 	selectWorkerHandbook,
 	workerHandbookAudience,
 } from "../context/handbook-units.js";
-import { type ProjectRule, selectProjectPreload } from "../context/index.js";
+import { formatScopedRulePointer, type ProjectRule, selectProjectPreload } from "../context/index.js";
 import { renderProjectContextFragment } from "../context/pancode-md.js";
 import type { SisterRepositoryRules } from "../context/sister-repository.js";
 import { WORKER_CONTEXT_PREAMBLE } from "../context/worker/select.js";
@@ -629,15 +629,6 @@ function handbookPointerLine(handbookPath: string, section: string, cwd: string)
 	return `Read ${JSON.stringify(relPath)} section ${JSON.stringify(section)} (applies to this file).`;
 }
 
-function projectRulePointerLine(rule: ProjectRule): string {
-	const posixSource = rule.sourcePath.replace(/\\/g, "/");
-	const relToCwd =
-		rule.pathBase && rule.pathBase.length > 0
-			? posix.relative(posix.resolve("/", rule.pathBase), posix.resolve("/", posixSource))
-			: posixSource;
-	return `Read rule ${JSON.stringify(relToCwd)} (applies to this file).`;
-}
-
 export function packWorkerScopedRules(input: {
 	cwd: string;
 	projectRules: ReadonlyArray<ProjectRule>;
@@ -654,7 +645,7 @@ export function packWorkerScopedRules(input: {
 		pathBase?: string;
 		paths: ReadonlyArray<string>;
 		body: string;
-		pointer: string;
+		formatPointer: () => string;
 		alwaysPointer: boolean;
 	}): void => {
 		if (packed.length >= WORKER_SCOPED_RULES_MAX_ITEMS) return;
@@ -668,11 +659,10 @@ export function packWorkerScopedRules(input: {
 			candidate.body.length <= WORKER_SCOPED_RULE_MAX_BODY_CHARS &&
 			totalBodyChars + candidate.body.length <= WORKER_SCOPED_RULES_MAX_TOTAL_BODY_CHARS;
 		const body = keepBody ? candidate.body : "";
+		const formattedPointer = candidate.alwaysPointer || !keepBody ? candidate.formatPointer() : undefined;
 		const pointer =
-			candidate.alwaysPointer || !keepBody
-				? candidate.pointer.length <= WORKER_SCOPED_RULE_MAX_POINTER_CHARS
-					? candidate.pointer
-					: undefined
+			formattedPointer !== undefined && formattedPointer.length <= WORKER_SCOPED_RULE_MAX_POINTER_CHARS
+				? formattedPointer
 				: undefined;
 		if (body.length === 0 && pointer === undefined) return;
 		seenIds.add(candidate.id);
@@ -696,7 +686,7 @@ export function packWorkerScopedRules(input: {
 			...(rule.pathBase !== undefined ? { pathBase: rule.pathBase } : {}),
 			paths: rule.paths,
 			body: rule.body,
-			pointer: projectRulePointerLine(rule),
+			formatPointer: () => formatScopedRulePointer(rule),
 			alwaysPointer: false,
 		});
 	}
@@ -706,7 +696,7 @@ export function packWorkerScopedRules(input: {
 			sourcePath: unit.handbookPath,
 			paths: unit.paths,
 			body: unit.text,
-			pointer: handbookPointerLine(unit.handbookPath, unit.section, input.cwd),
+			formatPointer: () => handbookPointerLine(unit.handbookPath, unit.section, input.cwd),
 			alwaysPointer: true,
 		});
 	}

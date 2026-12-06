@@ -447,8 +447,12 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				...dynamicContext,
 				...(peerHandbook !== undefined ? { peerHandbook } : {}),
 			});
+			const reachesWorkerGating =
+				connection.runtime.id !== "claude-sdk" &&
+				connection.runtime.kind !== "subprocess" &&
+				connection.runtime.kind !== "acp";
 			const scopedRules =
-				sister === null
+				sister === null && reachesWorkerGating
 					? packWorkerScopedRules({
 							cwd,
 							projectRules: compiledWorkerPrompt.omittedScopedRules ?? [],

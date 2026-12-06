@@ -650,10 +650,23 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	// per-tool calls can refuse a narrowing profile they would otherwise ignore.
 	if (input.admission.toolProfile !== undefined) spec.toolProfile = input.admission.toolProfile;
 	if (input.skipRepositoryInstructions === true) spec.skipRepositoryInstructions = true;
-	if (input.scopedRules !== undefined && input.scopedRules.length > 0) spec.scopedRules = input.scopedRules;
+	const reachesWorkerGating =
+		input.connection.runtime.id !== "claude-sdk" &&
+		input.connection.runtime.kind !== "subprocess" &&
+		input.connection.runtime.kind !== "acp";
+	if (reachesWorkerGating && input.scopedRules !== undefined && input.scopedRules.length > 0) {
+		spec.scopedRules = input.scopedRules;
+	}
 	if (input.req.contextSeed && input.connection.runtime.kind === "http")
 		spec.contextSeed = parseWorkerContextSeed(input.req.contextSeed);
-	if (Buffer.byteLength(JSON.stringify(spec), "utf8") + 1 > WORKER_STDIN_FRAME_MAX_BYTES)
-		throw new Error("worker context: complete WorkerSpec exceeds the stdin frame budget; use a smaller splice");
+	if (Buffer.byteLength(JSON.stringify(spec), "utf8") + 1 > WORKER_STDIN_FRAME_MAX_BYTES) {
+		if (spec.scopedRules === undefined) {
+			throw new Error("worker context: complete WorkerSpec exceeds the stdin frame budget; use a smaller splice");
+		}
+		delete spec.scopedRules;
+		if (Buffer.byteLength(JSON.stringify(spec), "utf8") + 1 > WORKER_STDIN_FRAME_MAX_BYTES) {
+			throw new Error("worker context: complete WorkerSpec exceeds the stdin frame budget; use a smaller splice");
+		}
+	}
 	return spec;
 }
