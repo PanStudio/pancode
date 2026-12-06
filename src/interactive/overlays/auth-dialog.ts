@@ -175,7 +175,9 @@ function createAuthDialogController(
 	controller: AuthDialogHandle["controller"];
 	getHint: (innerWidth: number) => string;
 } {
-	const input = new Input();
+	// Each prompt gets a fresh Input: Input.setValue records undo, so clearing a shared one would let undo in the
+	// next prompt restore the key or code just submitted.
+	let input = new Input();
 	let lines: string[] = [];
 	let promptLabel: string | null = null;
 	let deviceCodeAction: AuthDeviceCodeAction | null = null;
@@ -333,20 +335,24 @@ function createAuthDialogController(
 		},
 	});
 
-	input.onSubmit = () => {
-		if (!resolver) return;
-		const resolve = resolver;
-		resolver = undefined;
-		rejecter = undefined;
-		const value = input.getValue();
-		promptLabel = null;
-		input.setValue("");
-		rebuild();
-		resolve(value);
+	const resetInput = (): void => {
+		input = new Input();
+		input.onSubmit = () => {
+			if (!resolver) return;
+			const resolve = resolver;
+			resolver = undefined;
+			rejecter = undefined;
+			const value = input.getValue();
+			promptLabel = null;
+			resetInput();
+			rebuild();
+			resolve(value);
+		};
+		input.onEscape = () => {
+			cancel();
+		};
 	};
-	input.onEscape = () => {
-		cancel();
-	};
+	resetInput();
 	rebuild();
 
 	return {
@@ -395,7 +401,7 @@ function createAuthDialogController(
 		resolver = undefined;
 		rejecter = undefined;
 		promptLabel = null;
-		input.setValue("");
+		resetInput();
 		rebuild();
 		reject(new Error(message));
 	}
@@ -432,7 +438,7 @@ function createAuthDialogController(
 	function prompt(label: string): Promise<string> {
 		clearDeviceCodeAction();
 		promptLabel = label;
-		input.setValue("");
+		resetInput();
 		rebuild();
 		return new Promise((resolve, reject) => {
 			resolver = resolve;

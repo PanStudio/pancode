@@ -559,8 +559,6 @@ class DecisionsOverlayBody implements Component {
 		const rowKey = decisionRowKey(selected.interview.interviewId, selected.decision.key);
 		const input = new Input();
 		input.setValue(keptCorrections.get(rowKey) ?? "");
-		// End, so a resumed draft continues where it stopped.
-		input.handleInput("\x1b[F");
 		input.onSubmit = (value) => {
 			const correction = value.trim();
 			if (correction.length === 0) {

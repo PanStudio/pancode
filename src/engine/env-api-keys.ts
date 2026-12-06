@@ -66,12 +66,12 @@ function apiKeyEnvVars(provider: string): readonly string[] | undefined {
 }
 
 /**
- * Synchronous provider-key discovery. Pi 1.7.0 exports `findEnvKeys` and
+ * Synchronous provider-key discovery. Pi 1.8.0 exports `findEnvKeys` and
  * `getEnvApiKey` only from `pi-ai/compat`, an import that costs roughly 0.2 s
  * and tens of MB of RSS and would land on the synchronous pre-TUI preflight
  * (`bootAuthStatus`). Pi's own provider auth is async (`AuthContext.env`
  * returns a Promise), so this module loads no Pi code at runtime until the sync
- * callers can go async. The table holds Pi 1.7.0's env entries except `azure`
+ * callers can go async. The table holds Pi 1.8.0's env entries except `azure`
  * and `github-copilot`, which PanCode does not route, plus PanCode's
  * `inception` row.
  */

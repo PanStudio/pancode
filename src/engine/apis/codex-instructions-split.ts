@@ -16,7 +16,7 @@ function pinnedSplit(text: unknown, prefix: PinnedPromptPrefix): [string, string
 /**
  * Keep the install prefix reusable on the Codex backend when the rest of the system prompt changes. The backend reuses
  * its cache at input-item granularity and pays a changed item in full from its first byte, so the pinned part becomes
- * an item of its own and the rest follows it as a second developer item, ahead of the whole history. Pi 1.7.0 sends
+ * an item of its own and the rest follows it as a second developer item, ahead of the whole history. Pi 1.8.0 sends
  * the system prompt as the first `{ role: "developer", content: <string> }` input item (after the leading
  * `additional_tools` item, when there is one) and no top-level `instructions`.
  *

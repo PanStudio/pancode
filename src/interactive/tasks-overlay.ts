@@ -1069,7 +1069,6 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		this.insertAfter = row;
 		const input = new Input();
 		if (keptDraft && (row ? isSameSelection(keptDraft.row, row) : !keptDraft.row)) input.setValue(keptDraft.title);
-		input.handleInput("\x1b[F");
 		input.onSubmit = (value) => {
 			const title = value.trim();
 			if (title.length === 0) {

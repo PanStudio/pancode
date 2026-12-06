@@ -68,7 +68,7 @@ index 577a578..b000396 100644
      private layoutText;
      getText(): string;
 diff --git a/dist/components/editor.js b/dist/components/editor.js
-index 33970b5..597dfdc 100644
+index 536dfcc..0795766 100644
 --- a/dist/components/editor.js
 +++ b/dist/components/editor.js
 @@ -550,6 +550,18 @@ export class Editor {
@@ -91,24 +91,24 @@ index 33970b5..597dfdc 100644
          const kb = getKeybindings();
          // Handle character jump mode (awaiting next character to jump to)
 diff --git a/dist/components/input.d.ts b/dist/components/input.d.ts
-index 982a3d9..4df94e9 100644
+index 8a75e5b..ad50054 100644
 --- a/dist/components/input.d.ts
 +++ b/dist/components/input.d.ts
-@@ -26,6 +26,7 @@ export declare class Input implements Component, Focusable {
-     constructor(options?: InputOptions);
-     getValue(): string;
+@@ -30,6 +30,7 @@ export declare class Input implements Component, Focusable {
+      * The change is one undo step, and typing, kills and yank-pop after it do not continue edits from before it.
+      */
      setValue(value: string): void;
 +    applyEdit(operation: "undo" | "clear" | "deleteCharBackward" | "deleteCharForward" | "deleteWordBackward" | "deleteWordForward" | "deleteToLineStart" | "deleteToLineEnd"): void;
      handleInput(data: string): void;
      handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined;
      private insertCharacter;
 diff --git a/dist/components/input.js b/dist/components/input.js
-index a27023e..1c83411 100644
+index 755a3c7..acbfaf6 100644
 --- a/dist/components/input.js
 +++ b/dist/components/input.js
-@@ -40,6 +40,26 @@ export class Input {
+@@ -47,6 +47,26 @@ export class Input {
          this.value = value;
-         this.cursor = Math.min(this.cursor, value.length);
+         this.cursor = value.length;
      }
 +    /** Semantic edits bypass submit and all keybinding resolution. */
 +    applyEdit(operation) {

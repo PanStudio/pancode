@@ -85,7 +85,6 @@ export function keepDraftOnEscape(
 	const kept = keptSettingDrafts.get(key);
 	const restored = kept !== undefined && kept.base === currentValue && kept.text !== currentValue;
 	input.setValue(restored ? kept.text : currentValue);
-	input.handleInput("\x1b[F");
 	input.onEscape = () => {
 		const text = input.getValue();
 		if (text !== currentValue && text.trim().length > 0) keptSettingDrafts.set(key, { base: currentValue, text });

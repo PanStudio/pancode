@@ -657,8 +657,6 @@ class AskUserOverlayView implements Component {
 		} else {
 			const input = new Input();
 			input.setValue(initial);
-			// End, so a kept draft continues where it stopped.
-			input.handleInput("\x1b[F");
 			input.onSubmit = (value) => this.submitText(question, state, value);
 			this.text = new InputTextControl(input, caption);
 		}

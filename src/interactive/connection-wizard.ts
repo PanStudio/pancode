@@ -138,7 +138,8 @@ export class ConnectionWizardSurface implements Component, RowBudgetedBody, Conf
 	private readonly abort = new AbortController();
 	readonly signal = this.abort.signal;
 	private pending: PendingChoice | PendingText | null = null;
-	private readonly input = new Input();
+	/** Replaced per step: Input.setValue records undo, so a shared one would let undo restore an earlier step's answer. */
+	private input = new Input();
 	private messages: string[] = [];
 	/** Where the reports since the last answer start: the prompt on screen shows every one, because they say why it is there. */
 	private freshFrom = 0;
@@ -225,7 +226,7 @@ export class ConnectionWizardSurface implements Component, RowBudgetedBody, Conf
 
 	select<T>(options: SelectOptions<T>): Promise<SelectResult<T>> {
 		if (this.cancelled()) return Promise.resolve({ kind: "quit" });
-		this.input.setValue("");
+		this.input = new Input();
 		this.waitLabel = null;
 		return new Promise((resolve) => {
 			this.pending = {
@@ -242,8 +243,8 @@ export class ConnectionWizardSurface implements Component, RowBudgetedBody, Conf
 	text(options: TextPromptOptions): Promise<TextResult> {
 		if (this.cancelled()) return Promise.resolve({ kind: "quit" });
 		const kept = options.mask ? undefined : this.keptText.get(textStepKey(options));
+		this.input = new Input();
 		this.input.setValue(kept ?? options.initial ?? "");
-		this.input.handleInput("\x1b[F");
 		this.waitLabel = null;
 		return new Promise((resolve) => {
 			this.pending = { kind: "text", options, finish: resolve };

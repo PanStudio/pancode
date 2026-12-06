@@ -707,7 +707,6 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 			const node = this.currentRow()?.node;
 			this.labelBuffer = (node ? this.keptLabels.get(node.id) : undefined) ?? node?.label ?? "";
 			this.labelInput.setValue(this.labelBuffer);
-			this.labelInput.handleInput("\x1b[F");
 			this.setStatus("");
 			return;
 		}

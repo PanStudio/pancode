@@ -1883,7 +1883,7 @@ describe("responses pinned round tools", () => {
 	test("completions: a terminal handoff names its tool over the full list and narrows only after a rejection", async (t) => {
 		const env = await isolatePancodeEnv("pancode-completions-handoff-");
 		t.after(() => env.restore());
-		const model = catalog("openrouter", "google/gemini-2.5-flash");
+		const model = catalog("openrouter", "google/gemini-2.5-flash-lite");
 		const connectionId = "completions-handoff";
 		const handoff: ToolRound = { ...pinned, handoff: true };
 		const named = { type: "function", function: { name: "extension_desk__next_step" } };
@@ -1940,7 +1940,7 @@ describe("responses pinned round tools", () => {
 		const script = `
 		const { applyToolRounds } = await import(${JSON.stringify(new URL("../../src/engine/provider-payload.ts", import.meta.url).href)});
 		const { engineModels } = await import(${JSON.stringify(new URL("../../src/engine/models.ts", import.meta.url).href)});
-		const model = engineModels.getModel("openrouter", "google/gemini-2.5-flash");
+		const model = engineModels.getModel("openrouter", "google/gemini-2.5-flash-lite");
 		const context = { messages: [], tools: ["read", "extension_desk__next_step"].map((name) => ({ name, description: name, parameters: {} })) };
 		const controlled = applyToolRounds(model, context, {}, [${JSON.stringify(handoff)}], ${JSON.stringify(connectionId)});
 		process.stdout.write(JSON.stringify([controlled.options?.toolChoice, controlled.context.tools.map((entry) => entry.name), controlled.toolRounds[0].downgradeReason, controlled.fallback === undefined]));
@@ -1958,7 +1958,7 @@ describe("responses pinned round tools", () => {
 	test("completions: a pinned round refused in both the object and the required form still answers on auto", async (t) => {
 		const env = await isolatePancodeEnv("pancode-completions-double-refusal-");
 		t.after(() => env.restore());
-		const model = catalog("openrouter", "google/gemini-2.5-flash");
+		const model = catalog("openrouter", "google/gemini-2.5-flash-lite");
 		const connectionId = "completions-double-refusal";
 		const refusals = [
 			"400 Invalid tool_choice type: 'object'. Supported string values: none, auto",

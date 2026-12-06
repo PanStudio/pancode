@@ -51,7 +51,7 @@ export interface CacheKeepaliveReply {
 
 /**
  * OpenAI documents that a cached prefix stays active for 5 to 10 minutes of inactivity, and for 24 hours under
- * extended retention. Pi 1.7's catalog declares no lifetime (`promptCache`) for OpenAI or Codex models, so Pi's
+ * extended retention. Pi 1.8's catalog declares no lifetime (`promptCache`) for OpenAI or Codex models, so Pi's
  * `getPromptCacheTtlMs` has none for them and the keepalive assumes the floor.
  */
 const OPENAI_IN_MEMORY_CACHE_MS = 300_000;
