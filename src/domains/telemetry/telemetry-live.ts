@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { canonicalJson } from "../../core/canonical-json.js";
 import type { RunTelemetryV1, SessionTelemetryV1, TelemetryUpdateV1 } from "../../core/telemetry/dto.js";
 import {
 	parseFactRef,
@@ -7,6 +8,7 @@ import {
 	TELEMETRY_TOPICS,
 	type TelemetryTopic,
 } from "../../core/telemetry/dto-refs.js";
+import type { EconomyProjection } from "../../core/telemetry/economy.js";
 import type { ClockOrigin, SegmentHeader, TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { CallJournalRead, PersistedTelemetry } from "./call-journal.js";
 import {
@@ -128,6 +130,8 @@ export function telemetryView(
 	openRuns: Map<string, OpenRun> = new Map(),
 ): LocalView {
 	let session: SessionTelemetryV1 | undefined;
+	let unfilteredEconomy: EconomyProjection | undefined;
+	let filteredEconomy: Map<string, EconomyProjection> | undefined;
 	/** Open runs whose scope this view has read; every frame after the first reuses that read. */
 	const rechecked = new Set<string>();
 	return {
@@ -138,7 +142,20 @@ export function telemetryView(
 		calls: (filter, scope) => callsReport(source, filter, {}, scope),
 		callRecords: (filter) => callRecords(source, filter),
 		cost: (groupBy) => costReport(source, groupBy),
-		economy: (filter) => economyReport(source, {}, filter),
+		economy: (filter) => {
+			if (filter === undefined) {
+				if (unfilteredEconomy === undefined) unfilteredEconomy = economyReport(source, {}, undefined);
+				return unfilteredEconomy;
+			}
+			const key = canonicalJson(filter);
+			filteredEconomy ??= new Map();
+			let cached = filteredEconomy.get(key);
+			if (cached === undefined) {
+				cached = economyReport(source, {}, filter);
+				filteredEconomy.set(key, cached);
+			}
+			return cached;
+		},
 		cache: () => cacheReport(source),
 		timeline: (range) => timeline(source, range ?? null),
 		runs: () => runsReport(source),
