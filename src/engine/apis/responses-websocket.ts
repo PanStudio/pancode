@@ -5,6 +5,7 @@ import { zstdDecompressSync } from "node:zlib";
 import { registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import type { WebSocket as UndiciWebSocket } from "undici";
 import { sha256Hex } from "../../core/hash.js";
+import { loadUndici } from "../../core/proxy-env.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { CodexTransportCounters } from "../types.js";
 import { CODEX_TURN_STATE_HEADER } from "./codex-turn-state.js";
@@ -257,8 +258,8 @@ async function connect(
 ): Promise<UndiciWebSocket> {
 	signal?.throwIfAborted();
 	// undici's WebSocket, not the runtime's: it takes handshake headers and goes through the process's dispatcher,
-	// which carries the operator's proxy (src/core/proxy-env.ts).
-	const { WebSocket } = await import("undici");
+	// which carries the operator's proxy (src/core/proxy-env.ts) and stays on HTTP/1.1 through loadUndici.
+	const { WebSocket } = await loadUndici();
 	watchHandshakes();
 	return new Promise((resolve, reject) => {
 		let socket: UndiciWebSocket;

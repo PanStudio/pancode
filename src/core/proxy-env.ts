@@ -20,6 +20,21 @@ const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
 let active: ActiveProxy | null = null;
 
+type Undici = typeof import("undici");
+let undici: Promise<Undici> | null = null;
+
+/**
+ * Every undici load in this process. undici 8 negotiates HTTP/2 by default, so its own default dispatcher is replaced
+ * with an HTTP/1.1 agent on the first load, before any request, upgrade or WebSocket can use it.
+ */
+export function loadUndici(): Promise<Undici> {
+	undici ??= import("undici").then((loaded) => {
+		loaded.setGlobalDispatcher(new loaded.Agent({ allowH2: false }));
+		return loaded;
+	});
+	return undici;
+}
+
 /** An IPv4 literal as a 32-bit unsigned number, or null. */
 function ipv4ToNumber(host: string): number | null {
 	const parts = host.split(".");
@@ -127,15 +142,16 @@ export async function installProxyFromEnv(env: ProxyEnv = process.env): Promise<
 	const addressPatterns = userNoProxy.filter(isAddressPattern);
 	const noProxy = [...new Set([...userNoProxy, ...LOOPBACK_HOSTS])];
 	try {
-		const { Agent, Dispatcher, EnvHttpProxyAgent, setGlobalDispatcher } = await import("undici");
+		const { Agent, Dispatcher, EnvHttpProxyAgent, setGlobalDispatcher } = await loadUndici();
 		const proxied = new EnvHttpProxyAgent({
+			allowH2: false,
 			...(http !== null ? { httpProxy: http } : {}),
 			...(https !== null ? { httpsProxy: https } : {}),
 			noProxy: noProxy.filter((entry) => !isAddressPattern(entry)).join(","),
 		});
 		if (addressPatterns.length === 0) setGlobalDispatcher(proxied);
 		else {
-			const direct = new Agent();
+			const direct = new Agent({ allowH2: false });
 			class AddressBypassDispatcher extends Dispatcher {
 				override dispatch(
 					options: Parameters<InstanceType<typeof Dispatcher>["dispatch"]>[0],
@@ -184,17 +200,32 @@ export function proxyForUrl(url: string | undefined): string | null {
 	}
 	const proxy = target.protocol === "https:" ? active.https : target.protocol === "http:" ? active.http : null;
 	if (proxy === null) return null;
-	const host = target.host.replace(/:\d*$/, "").toLowerCase();
+	// As undici 8's EnvHttpProxyAgent matches: brackets and a trailing dot are dropped from the host.
+	let host = target.host
+		.replace(/:\d*$/u, "")
+		.replace(/^\[(.+)\]$/u, "$1")
+		.toLowerCase();
+	if (host.length > 1 && host.endsWith(".")) host = host.slice(0, -1);
 	const port = Number.parseInt(target.port, 10) || (target.protocol === "https:" ? 443 : 80);
 	for (const entry of active.noProxy) {
 		if (isAddressPattern(entry)) {
 			if (addressMatches(host, entry)) return null;
 			continue;
 		}
-		const parsed = entry.match(/^(.+):(\d+)$/);
-		if (parsed && Number.parseInt(parsed[2] ?? "", 10) !== port) continue;
-		const name = (parsed ? (parsed[1] ?? "") : entry).replace(/^\*?\./, "").toLowerCase();
-		if (host === name || host.endsWith(`.${name}`)) return null;
+		// `[v6]:port`, `host:port`, or a bare name or IPv6 literal (more than one colon means no port).
+		const bracketed = entry.match(/^\[(.+)\]:(\d+)$/u);
+		const bare = entry.replace(/^\[(.+)\]$/u, "$1");
+		const named = bracketed === null && bare.split(":").length === 2 ? bare.match(/^(.+):(\d+)$/u) : null;
+		const entryPort = Number.parseInt(bracketed?.[2] ?? named?.[2] ?? "0", 10);
+		if (entryPort !== 0 && entryPort !== port) continue;
+		const raw = bracketed?.[1] ?? named?.[1] ?? bare;
+		if (raw === "*") return null;
+		// `*.d` matches subdomains only; `d` and `.d` also match the apex.
+		const name = raw
+			.replace(/^\*?\./u, "")
+			.replace(/^(.+)\.$/u, "$1")
+			.toLowerCase();
+		if ((!entry.startsWith("*") && host === name) || host.endsWith(`.${name}`)) return null;
 	}
 	return proxy;
 }

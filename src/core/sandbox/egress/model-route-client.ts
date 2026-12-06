@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { request } from "node:http";
+import { loadUndici } from "../../proxy-env.js";
 
 /** Never relayed: the worker asks here, with its surrogate, for the credential the upstream rejected to be refreshed. */
 export const MODEL_ROUTE_REFRESH_PATH = "/.pancode/model-route/refresh";
@@ -42,10 +43,10 @@ export async function installModelRouteDispatcher(binding: ModelRouteBinding): P
 	const route = originOf(binding.route);
 	if (admitted === null || route === null || new URL(route).protocol !== "http:")
 		throw new Error(`model route: bad binding ${binding.origin} -> ${binding.route}`);
-	const { Agent, Dispatcher, getGlobalDispatcher, setGlobalDispatcher } = await import("undici");
+	const { Agent, Dispatcher, getGlobalDispatcher, setGlobalDispatcher } = await loadUndici();
 	const inner = getGlobalDispatcher();
 	// Long model streams and idle WebSockets are the worker's own timeouts' to end, as on a direct connection.
-	const routed = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+	const routed = new Agent({ allowH2: false, headersTimeout: 0, bodyTimeout: 0 });
 	class ModelRouteDispatcher extends Dispatcher {
 		override dispatch(
 			options: Parameters<InstanceType<typeof Dispatcher>["dispatch"]>[0],

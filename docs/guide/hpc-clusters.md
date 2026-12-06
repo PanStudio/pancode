@@ -132,8 +132,10 @@ and their lowercase forms apply to model requests, discovery probes, OAuth
 refreshes and web fetches, and `pancode doctor` shows the proxy in effect.
 `localhost`, `127.0.0.1` and `[::1]` always go direct. A `NO_PROXY` entry
 matches a host by exact name or as a domain suffix (`example.com`,
-`.example.com` and `*.example.com` all cover `api.example.com`), optionally
-with `:port`, and `NO_PROXY=*` turns the proxy off. A CIDR range such as
+`.example.com` and `*.example.com` all cover `api.example.com`; only
+`*.example.com` leaves `example.com` itself on the proxy), optionally with
+`:port`, and `NO_PROXY=*` turns the proxy off. A bare IPv6 address such as
+`::1` or `[2001:db8::1]:443` and a name with a trailing dot match as well. A CIDR range such as
 `192.168.0.0/16` or an IPv4 wildcard such as `192.168.*` sends requests to IP
 addresses inside it direct. Host names are not resolved to match a range, so a
 model server you reach by host name goes through the proxy

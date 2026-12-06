@@ -157,7 +157,7 @@
 		"grok-mermaid": "0.2.2",
 		"minimatch": "11.0.10",
 		"smol-toml": "1.9.0",
-		"undici": "7.30.2"
+		"undici": "8.14.1"
 	},
 	"devDependencies": {
 		"@anthropic-ai/claude-agent-sdk": "0.3.292",

@@ -1613,7 +1613,7 @@ describe("proxy env bypass", () => {
 			if (body === "proxied") proxyHits++;
 			res.end(body);
 		});
-		// undici tunnels through the proxy with CONNECT; the stub counts it and refuses.
+		// HTTPS tunnels with CONNECT; plain HTTP is forwarded. The stub counts a CONNECT and refuses it.
 		server.on("connect", (_req, socket) => {
 			proxyHits++;
 			socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");

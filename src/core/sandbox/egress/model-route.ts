@@ -5,6 +5,7 @@ import http from "node:http";
 import type net from "node:net";
 import type { Duplex } from "node:stream";
 import { codexAccountId } from "../../codex-account.js";
+import { loadUndici } from "../../proxy-env.js";
 import { MODEL_ROUTE_REFRESH_PATH, type ModelRouteRefreshOutcome } from "./model-route-client.js";
 
 /**
@@ -89,13 +90,6 @@ export interface ModelRoute {
 	/** Closes every listener and destroys every client and upstream connection. */
 	close(): void;
 }
-
-type Undici = typeof import("undici");
-let undici: Promise<Undici> | null = null;
-const loadUndici = (): Promise<Undici> => {
-	undici ??= import("undici");
-	return undici;
-};
 
 /** The surrogate a request carries, read from the first credential header that has one. */
 function presentedToken(headers: http.IncomingHttpHeaders): { header: string; token: string; bearer: boolean } | null {
