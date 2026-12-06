@@ -3,7 +3,7 @@
 /**
  * Lazy loader for the optional `@anthropic-ai/claude-agent-sdk` package.
  *
- * The SDK's platform package ships a 224MB proprietary binary, so it is provisioned
+ * The SDK's platform package ships a proprietary binary of about 410 MB, so it is provisioned
  * separately and is a development dependency for types only.
  * Nothing may import it at module scope: boot,
  * `doctor`, and every non-Claude runtime have to work on an install that never

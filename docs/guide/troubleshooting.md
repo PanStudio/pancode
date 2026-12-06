@@ -83,7 +83,7 @@ Run `pancode doctor` first ([doctor.md](doctor.md)): its `chat` row identifies m
 
 ## Claude Agent SDK
 
-- **`CLAUDE_AGENT_SDK_UNAVAILABLE`** (`The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@0.3.292. Run: pancode programs install claude-sdk.`): Install `@anthropic-ai/claude-agent-sdk@0.3.292` under `<dataDir>/components/claude-agent-sdk/0.3.292` via `pancode programs install claude-sdk` (uses paired `npm`, or `npm` on `PATH` for unmanaged Linux installs).
+- **`CLAUDE_AGENT_SDK_UNAVAILABLE`** (`The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@0.3.337. Run: pancode programs install claude-sdk.`): Install `@anthropic-ai/claude-agent-sdk@0.3.337` under `<dataDir>/components/claude-agent-sdk/0.3.337` via `pancode programs install claude-sdk` (uses paired `npm`, or `npm` on `PATH` for unmanaged Linux installs).
 - **`The Claude SDK runtime needs a separate component. Install it now?`**: Choosing **Not now** disables `claude-sdk` connections until restart; choose **Install now** or run `pancode programs install claude-sdk`.
 - **`No @anthropic-ai/claude-agent-sdk in prepared prefix <dir>.`**: `PANCODE_CLAUDE_SDK_DIR` lacks `node_modules/@anthropic-ai/claude-agent-sdk`. Populate that prefix or unset `PANCODE_CLAUDE_SDK_DIR` and run `pancode programs install claude-sdk`.
 

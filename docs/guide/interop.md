@@ -409,10 +409,10 @@ and it is separate from the `claude-code` runtime above, which spawns
 `claude -p`. Neither the `claude-code` runtime nor the ACP bridge loads the SDK
 package from PanCode's package root.
 
-The Claude Agent SDK package (`@anthropic-ai/claude-agent-sdk`, pinned 0.3.292,
-about 224 MB) is not a dependency of PanCode's package. Every install method
+The Claude Agent SDK package (`@anthropic-ai/claude-agent-sdk`, pinned 0.3.337,
+about 450 MB) is not a dependency of PanCode's package. Every install method
 provisions it as a separate per-user component in
-`<data>/components/claude-agent-sdk/0.3.292/`: the installers do it when
+`<data>/components/claude-agent-sdk/0.3.337/`: the installers do it when
 `--include-claude-sdk` (`-IncludeClaudeSdk` on Windows) is passed, an install or
 `pancode upgrade` restores it once a configured connection uses the `claude-sdk`
 runtime, and `pancode programs install claude-sdk` does it at any time. Boot, `doctor`, and

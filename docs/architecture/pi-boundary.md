@@ -270,7 +270,7 @@ would break `integrations.providerPackages`, so it stays.
 `@anthropic-ai/claude-agent-sdk` is a development dependency, not a Pi
 package, and `scripts/build/tsup.config.ts` lists it in `external` (with `node:sqlite` and `@github/copilot-sdk`).
 `tsup` externalizes `dependencies` by default but not development ones, so without
-the entry esbuild would bundle the 224 MB package into `dist/` and make it a hard
+the entry esbuild would bundle the 450 MB package into `dist/` and make it a hard
 requirement. The published package does not carry it. PanCode provisions it as
 a separate per-user component and resolves it through
 [claude-sdk-install.ts](../../src/domains/install/claude-sdk-install.ts). Staying

@@ -197,7 +197,7 @@ node ~/.local/share/pancode-install/versions/<current>/lib/node_modules/pancode/
 The install root sits beside the data root rather than inside it, so
 `pancode reset` and `uninstall --keep-config` never delete the Node that runs
 them. An installed version takes about 330 MB, and the optional Claude Agent SDK
-component adds about 224 MB under the data root when it is provisioned. The installer
+component adds about 450 MB under the data root when it is provisioned. The installer
 refuses to start with under 500000 KB (about 488 MB) free at the install root.
 
 Repository development uses pnpm 10.34.5 and `pnpm-lock.yaml`. Registry
@@ -221,7 +221,7 @@ lock, which exits 75. `--help` exits 0.
 | `--leave-prerelease` | none | With the `latest` channel, move from an active pre-release to the stable release even when stable is older. Without it a channel that resolves below the active version is refused. With any other channel or version the run stops with `--leave-prerelease only moves to the latest channel, not <name>`. `pancode upgrade --channel latest` passes it when you leave a pre-release. |
 | `--install-dir <dir>` | `PANCODE_INSTALL_DIR` | The install root. Defaults: `$XDG_DATA_HOME/pancode-install` on Linux, `~/Library/Application Support/pancode/install` on macOS, `$PANCODE_HOME/install` when `PANCODE_HOME` is set. |
 | `--bin-dir <dir>` | `PANCODE_BIN_DIR` | Where the `pancode` launcher goes. Default `~/.local/bin`. |
-| `--include-claude-sdk` | none | Provision the optional Claude Agent SDK component, about 224 MB, with `pancode programs install claude-sdk` after the bundle is unpacked. It installs from npm, so with `--bundle` the run stops before installing and names `pancode programs install claude-sdk` for when you are online. See [Lean install](#lean-install-the-claude-agent-sdk). |
+| `--include-claude-sdk` | none | Provision the optional Claude Agent SDK component, about 450 MB, with `pancode programs install claude-sdk` after the bundle is unpacked. It installs from npm, so with `--bundle` the run stops before installing and names `pancode programs install claude-sdk` for when you are online. See [Lean install](#lean-install-the-claude-agent-sdk). |
 | `--modify-path` | `PANCODE_MODIFY_PATH=1` | Append a `PATH` line for the bin dir to the shell startup file: `~/.zshrc` (or `$ZDOTDIR/.zshrc` when `ZDOTDIR` is absolute) for zsh, `~/.bashrc` for bash, `$XDG_CONFIG_HOME/fish/config.fish` (when `XDG_CONFIG_HOME` is absolute, else `~/.config/fish/config.fish`) with `fish_add_path` for fish, `~/.profile` otherwise. The line carries the marker `# added by pancode install.sh`, so a rerun does not add it twice. Default on interactive installs; opt-in on non-interactive installs (CI, background updates, or no terminal). |
 | `--no-modify-path` | `PANCODE_MODIFY_PATH=0` | Leave shell startup files unchanged and print the line to add instead. Default on non-interactive installs. |
 | `--auto-update` | `PANCODE_AUTO_UPDATE=1` | Turn background updates on. They apply to unpinned installs only. |
@@ -296,12 +296,12 @@ they run; see the [environment reference](environment-variables.md).
 
 ### Lean install: the Claude Agent SDK
 
-`@anthropic-ai/claude-agent-sdk`, pinned to `0.3.292`, is not a dependency of the
+`@anthropic-ai/claude-agent-sdk`, pinned to `0.3.337`, is not a dependency of the
 published package. The build keeps it as a development dependency for types, and
 `tsup` leaves it external. Its platform package carries a proprietary binary of
-about 224 MB, and only the `claude-sdk` runtime uses it, so PanCode provisions
+about 450 MB, and only the `claude-sdk` runtime uses it, so PanCode provisions
 it as a separate per-user component in
-`<data>/components/claude-agent-sdk/0.3.292/`, where `<data>` is the data root
+`<data>/components/claude-agent-sdk/0.3.337/`, where `<data>` is the data root
 `pancode paths` prints. Every install method works this way, and no
 package-manager flag changes it. The component sits outside every version's
 package root, so `upgrade` and background updates keep it. A PanCode version
@@ -333,7 +333,7 @@ When none resolves:
   `The Claude SDK runtime needs a separate component. Install it now?`
   An attended dispatch offers **Install now** and **Not now**, and the line prompt
   takes yes or no; those default to declining. Accepting runs the Node that runs PanCode
- with its paired npm, `npm install --prefix <staging> --save-exact --omit=dev --include=optional @anthropic-ai/claude-agent-sdk@0.3.292`,
+ with its paired npm, `npm install --prefix <staging> --save-exact --omit=dev --include=optional @anthropic-ai/claude-agent-sdk@0.3.337`,
   in a staging directory beside the component with a 10 minute limit. PanCode checks that
   the package exports `query` and renames the staging directory into place. The
   command inherits the environment, so `https_proxy`, `http_proxy`, `no_proxy`,
@@ -342,7 +342,7 @@ When none resolves:
   or a failure.
 - **Any other case.** A headless `pancode run --agent`, `pancode configure --runtime claude-sdk`
   with flags, and a declined offer have nobody to ask. The run or command fails with
-  `The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@0.3.292. Run: pancode programs install claude-sdk. This installs a separate component at <data>/components/claude-agent-sdk/0.3.292; it does not change PanCode's installation.`
+  `The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@0.3.337. Run: pancode programs install claude-sdk. This installs a separate component at <data>/components/claude-agent-sdk/0.3.337; it does not change PanCode's installation.`
   (error code `CLAUDE_AGENT_SDK_UNAVAILABLE`). When `PANCODE_CLAUDE_SDK_DIR` is set
   and holds no SDK, the message names that prefix instead.
 
