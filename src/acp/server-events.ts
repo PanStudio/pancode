@@ -149,9 +149,6 @@ function createAcpJobNotices(scope: AcpServerScope, currentSessionId: () => stri
 			closed ||
 			options.transport.closed ||
 			typeof options.transport.sendNotification !== "function" ||
-			options.transport.canSendNotification?.() !== true ||
-			closed ||
-			options.transport.closed ||
 			!scope.handshake.initialized
 		) {
 			return false;
