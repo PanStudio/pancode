@@ -767,6 +767,14 @@ index 0040e19..31f0c10 100644
              const oldLine = i < this.previousLines.length ? this.previousLines[i] : "";
              const newLine = i < newLines.length ? newLines[i] : "";
              if (oldLine !== newLine) {
+@@ -351,6 +480,7 @@ export class TuiMainScreen extends TuiBase {
+         // No changes - but still need to update hardware cursor position if it moved
+         if (firstChanged === -1) {
+             this.positionHardwareCursor(cursorPos, newLines.length);
++            if (newLines.length === this.previousLines.length) this.previousLines = newLines;
+             this.previousViewportTop = prevViewportTop;
+             this.previousHeight = height;
+             return;
 diff --git a/dist/tui.js b/dist/tui.js
 index e36f266..4573f68 100644
 --- a/dist/tui.js
