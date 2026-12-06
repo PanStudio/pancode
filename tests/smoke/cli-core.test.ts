@@ -205,7 +205,7 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 	});
 });
 
-it("CLI tasks prints lines for a person by default and JSON with --json (R2-F14)", async () => {
+it("CLI tasks prints lines for a person by default, hides done/dropped unless --all, and prints JSON with --json (R2-F14)", async () => {
 	const scratch = home("pancode-task-lines-");
 	try {
 		const options = { env: scratch.env, cwd: scratch.root };
@@ -214,8 +214,37 @@ it("CLI tasks prints lines for a person by default and JSON with --json (R2-F14)
 		strictEqual(empty.stdout, "no operator tasks in this project; add one: pancode tasks add <text>\n");
 		strictEqual((await runCli(["tasks", "list", "--json"], options)).stdout, "[]\n");
 		strictEqual((await runCli(["tasks", "add", "Inspect validation results"], options)).code, 0);
+		strictEqual((await runCli(["tasks", "add", "Dropped task"], options)).code, 0);
 		strictEqual((await runCli(["tasks", "done", "u1"], options)).stdout, "u1  done  Inspect validation results\n");
-		strictEqual((await runCli(["tasks"], options)).stdout, "u1  done  Inspect validation results\n");
+		strictEqual((await runCli(["tasks", "remove", "u2"], options)).stdout, "u2  dropped  Dropped task\n");
+		const hidden = await runCli(["tasks"], options);
+		strictEqual(hidden.code, 0, hidden.stderr);
+		strictEqual(hidden.stdout, "no active operator tasks (2 done/dropped hidden; pass --all to show them)\n");
+		strictEqual((await runCli(["tasks", "list", "--json"], options)).stdout, "[]\n");
+		strictEqual(
+			(await runCli(["tasks", "--all"], options)).stdout,
+			"u1  done  Inspect validation results\nu2  dropped  Dropped task\n",
+		);
+		deepStrictEqual(
+			(JSON.parse((await runCli(["tasks", "list", "--all", "--json"], options)).stdout) as Array<{ id: string }>).map(
+				(task) => task.id,
+			),
+			["u1", "u2"],
+		);
+		strictEqual((await runCli(["tasks", "add", "Active follow-up"], options)).code, 0);
+		strictEqual((await runCli(["tasks"], options)).stdout, "u3  open  Active follow-up\n");
+		deepStrictEqual(
+			(JSON.parse((await runCli(["tasks", "list", "--json"], options)).stdout) as Array<{ id: string }>).map(
+				(task) => task.id,
+			),
+			["u3"],
+		);
+		deepStrictEqual(
+			(JSON.parse((await runCli(["tasks", "--all", "--json"], options)).stdout) as Array<{ id: string }>).map(
+				(task) => task.id,
+			),
+			["u1", "u2", "u3"],
+		);
 	} finally {
 		scratch.cleanup();
 	}

@@ -331,7 +331,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	["tasks done", "", "tasks done|remove <uN> [--json]"],
 	["tasks remove", "", "tasks done|remove <uN> [--json]"],
 	["tasks hand", "", "tasks hand <uN> [--session <id>] [--json]"],
-	["tasks list", "", "tasks list [--json]"],
+	["tasks list", "", "tasks list [--all] [--json]"],
 	["telemetry cache", "", "telemetry cache <session> | --session <session> [--imported <install-id>] [--json]"],
 	[
 		"telemetry calls",
@@ -424,7 +424,7 @@ export const TOP_LEVEL_USAGE: Readonly<Record<string, string>> = {
 	reset: "reset --state|--data|--cache|--auth|--settings|--all [--dry-run] [--yes] [--json]",
 	run: 'run [flags] [--] "<task>"',
 	schema: "schema <name>",
-	tasks: "tasks [list] [--json]",
+	tasks: "tasks [list] [--all] [--json]",
 	uninstall:
 		"uninstall [--keep-binary] [--keep-package] [--keep-config] [--keep-data] [--inactive] [--dry-run] [--yes] [--json]",
 	upgrade: "upgrade [--dry-run] [--channel=<latest|beta>] [--post-install] [--rollback] [--restart] [--json]",

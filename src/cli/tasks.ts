@@ -14,7 +14,7 @@ import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
 const USAGE = `Usage:
-  pancode tasks [list] [--json]
+  pancode tasks [list] [--all] [--json]
   pancode tasks add [--note <text>] [--expect <path>] [--verify <checkId>[:<duration>]] [--json] <text>
   pancode tasks edit <uN> [--title <text>] [--note <text> | --clear-note] [--expect <path>] [--verify <checkId>[:<duration>]] [--clear-acceptance] [--json] [<text>]
   pancode tasks reorder <uN> (--before <uM> | --after <uM> | --top | --bottom) [--json]
@@ -23,6 +23,7 @@ const USAGE = `Usage:
 `;
 
 const HELP = `${USAGE}
+list hides done and dropped tasks by default; pass --all to include them.
 --expect and --verify are repeatable. Check ids must be declared in package.json or .pancode/verifiers.yaml.
 edit changes only what it names: text or --title retitles, --expect and --verify replace the whole acceptance,
 and --clear-note and --clear-acceptance remove them. Only open, handed or picked tasks can be edited.
@@ -133,6 +134,33 @@ function taskAcceptance(expected: string[], verify: string[]): ReturnType<typeof
 		if (error instanceof TaskAcceptanceError) throw new TasksUsageError(error.message);
 		throw error;
 	}
+}
+
+function isClosedTask(task: UserTask): boolean {
+	return task.status === "done" || task.status === "dropped";
+}
+
+function runList(store: UserTasksStore, rest: ReadonlyArray<string>, json: boolean): void {
+	if (rest.includes("--")) throw unexpected("--");
+	const leaf = parseLeaf(rest, { booleans: ["--all"] });
+	const [extra] = leaf.positionals;
+	if (extra !== undefined) throw unexpected(extra);
+	const all = leaf.booleans.has("--all");
+	const tasks = store.snapshot();
+	const visible = all ? tasks : tasks.filter((task) => !isClosedTask(task));
+	if (json) {
+		console.log(JSON.stringify(visible, null, 2));
+		return;
+	}
+	if (visible.length === 0) {
+		console.log(
+			tasks.length === 0
+				? "no operator tasks in this project; add one: pancode tasks add <text>"
+				: `no active operator tasks (${tasks.length} done/dropped hidden; pass --all to show them)`,
+		);
+		return;
+	}
+	for (const task of visible) console.log(taskLine(task));
 }
 
 function runAdd(store: UserTasksStore, rest: ReadonlyArray<string>, json: boolean): void {
@@ -280,22 +308,21 @@ export function runTasksCommand(argv: string[]): number {
 	let verbAt = 0;
 	while (argv[verbAt] === "--json") verbAt++;
 	const args = argv.slice(verbAt);
-	const path = ["tasks", ...(VERBS.has(args[0] ?? "list") ? [args[0] ?? "list"] : [])];
+	const implicitList = args.length === 0 || args[0] === "--all";
+	const action = implicitList ? "list" : (args[0] ?? "list");
+	const rest = implicitList ? args : args.slice(1);
+	const path = ["tasks", ...(VERBS.has(action) ? [action] : [])];
 	try {
 		if (options.includes("--help") || options.includes("-h")) {
 			console.log(HELP);
 			return 0;
 		}
 		const store = createUserTasksStore({ cwd: process.cwd() });
-		const [action = "list", ...rest] = args;
 		if (action === "add") runAdd(store, rest, json);
 		else if (action === "edit") runEdit(store, rest, json);
 		else if (action === "reorder") runReorder(store, rest, json);
-		else if (action === "list") {
-			const extra = rest.find((arg) => arg !== "--json");
-			if (extra !== undefined) throw unexpected(extra);
-			printTasks(store.snapshot(), json);
-		} else if (action === "hand" || action === "done" || action === "remove") runIdVerb(store, action, rest, json);
+		else if (action === "list") runList(store, rest, json);
+		else if (action === "hand" || action === "done" || action === "remove") runIdVerb(store, action, rest, json);
 		else
 			throw action.startsWith("-")
 				? new TasksUsageError(`unknown flag: ${action}`, "unknown_flag")
