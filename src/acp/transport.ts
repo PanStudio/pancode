@@ -413,8 +413,6 @@ export function boundAcpSessionUpdate(
 export interface StdioServerTransportOptions {
 	input?: Readable;
 	output?: Writable;
-	/** Legacy unconfirmed writer for ordinary replies; does not support per-frame notification handoff confirmation. */
-	write?: (chunk: string) => void;
 	/** Callback-capable writer (e.g. `writeRawStdout`) that reports backpressure and confirms per-frame completion. */
 	writeWithCallback?: (chunk: string, callback?: (error?: Error | null) => void) => boolean;
 	/**
@@ -944,7 +942,6 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 	private readonly closeHandlers = new Set<CloseHandler>();
 	private readonly input: Readable;
 	private readonly output: Writable;
-	private readonly writeOverride?: (chunk: string) => void;
 	private readonly writeCallbackOverride?: (chunk: string, callback?: (error?: Error | null) => void) => boolean;
 	private readonly diagnostics?: (line: string) => void;
 
@@ -952,7 +949,6 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 		this.input = options.input ?? process.stdin;
 		this.output = options.output ?? process.stdout;
 		if (options.writeWithCallback !== undefined) this.writeCallbackOverride = options.writeWithCallback;
-		else if (options.write !== undefined) this.writeOverride = options.write;
 		if (options.diagnostics !== undefined) this.diagnostics = options.diagnostics;
 		this.input.setEncoding("utf8");
 		this.input.on("data", (chunk: string) => this.consume(chunk));
@@ -1001,12 +997,8 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 		this.write({ jsonrpc: "2.0", method, params });
 	}
 
-	private supportsConfirmedWrite(): boolean {
-		return this.writeCallbackOverride !== undefined || this.writeOverride === undefined;
-	}
-
 	canSendNotification(): boolean {
-		if (this.closed || !this.supportsConfirmedWrite()) return false;
+		if (this.closed) return false;
 		try {
 			const writable = this.outputWritable();
 			return !this.closed && writable;
@@ -1016,12 +1008,6 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 	}
 
 	sendNotification(method: string, params?: unknown, signal?: AbortSignal): Promise<AcpNotificationHandoff> {
-		if (!this.supportsConfirmedWrite()) {
-			return Promise.resolve({
-				handedOff: false,
-				reason: "ACP transport write override does not support per-frame completion callbacks",
-			});
-		}
 		let writablePreflight = false;
 		try {
 			writablePreflight = !this.closed && this.outputWritable();
@@ -1251,7 +1237,7 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 						this.sinkOutputBytes = Math.min(this.sinkOutputBytes, preWritableLength * 3);
 						// Resolve the default writer before the final abort check so an accessor on
 						// `output.write` cannot abort after `entry.started` and still invoke the writer.
-						if (!this.writeCallbackOverride && !this.writeOverride) {
+						if (!this.writeCallbackOverride) {
 							defaultWrite = this.output.write as (chunk: string, callback?: (error?: Error | null) => void) => boolean;
 						}
 					}
@@ -1276,7 +1262,6 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 					continue;
 				}
 				let settled = false;
-				const trackCallback = this.supportsConfirmedWrite();
 				let sinkDone = false;
 				const failInFlight = (reason: string): void => {
 					if (settled) return;
@@ -1284,50 +1269,39 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 					this.inFlightWrites.delete(failInFlight);
 					entry.settle?.({ handedOff: false, reason });
 				};
-				const onSinkDone = !trackCallback
-					? undefined
-					: (err?: Error | null): void => {
-							if (sinkDone) return;
-							sinkDone = true;
-							this.pendingSinkWrites = Math.max(0, this.pendingSinkWrites - 1);
-							this.inFlightSinkBytes = Math.max(0, this.inFlightSinkBytes - entry.bytes);
-							releaseActiveWrite();
-							if (!settled) {
-								settled = true;
-								this.inFlightWrites.delete(failInFlight);
-								if (err) {
-									const reason = `ACP output write failed: ${errorMessage(err)}`;
-									entry.settle?.({ handedOff: false, reason });
-									this.markClosed(new AcpProcessError(reason));
-									return;
-								}
-								entry.settle?.({ handedOff: true });
-							}
-							if (!this.closed && !this.outputPaused && this.pendingSinkWrites === 0 && this.outputQueue.length > 0) {
-								this.flushOutput();
-							}
-						};
-				if (entry.settle !== undefined) this.inFlightWrites.add(failInFlight);
-				if (trackCallback) {
-					this.pendingSinkWrites += 1;
-					this.inFlightSinkBytes += entry.bytes;
-					// Transfer the charge cleanly from `activeWriteBytes` into `inFlightSinkBytes`.
+				const onSinkDone = (err?: Error | null): void => {
+					if (sinkDone) return;
+					sinkDone = true;
+					this.pendingSinkWrites = Math.max(0, this.pendingSinkWrites - 1);
+					this.inFlightSinkBytes = Math.max(0, this.inFlightSinkBytes - entry.bytes);
 					releaseActiveWrite();
-				}
+					if (!settled) {
+						settled = true;
+						this.inFlightWrites.delete(failInFlight);
+						if (err) {
+							const reason = `ACP output write failed: ${errorMessage(err)}`;
+							entry.settle?.({ handedOff: false, reason });
+							this.markClosed(new AcpProcessError(reason));
+							return;
+						}
+						entry.settle?.({ handedOff: true });
+					}
+					if (!this.closed && !this.outputPaused && this.pendingSinkWrites === 0 && this.outputQueue.length > 0) {
+						this.flushOutput();
+					}
+				};
+				if (entry.settle !== undefined) this.inFlightWrites.add(failInFlight);
+				this.pendingSinkWrites += 1;
+				this.inFlightSinkBytes += entry.bytes;
+				// Transfer the charge cleanly from `activeWriteBytes` into `inFlightSinkBytes`.
+				releaseActiveWrite();
 				entry.started = true;
 				try {
 					let ready: boolean;
 					if (this.writeCallbackOverride) {
 						ready = this.writeCallbackOverride(entry.line, onSinkDone);
-					} else if (this.writeOverride) {
-						this.writeOverride(entry.line);
-						// Legacy void writer writes to this sink but does not return write's boolean.
-						ready = !this.output.writableNeedDrain;
 					} else if (defaultWrite !== undefined) {
-						ready =
-							onSinkDone !== undefined
-								? defaultWrite.call(this.output, entry.line, onSinkDone)
-								: defaultWrite.call(this.output, entry.line);
+						ready = defaultWrite.call(this.output, entry.line, onSinkDone);
 					} else {
 						throw new Error("ACP output writer is unavailable");
 					}
@@ -1345,7 +1319,7 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 						this.output.once("drain", this.onOutputDrain);
 					}
 				} catch (err) {
-					if (trackCallback && !sinkDone) {
+					if (!sinkDone) {
 						sinkDone = true;
 						this.pendingSinkWrites = Math.max(0, this.pendingSinkWrites - 1);
 						this.inFlightSinkBytes = Math.max(0, this.inFlightSinkBytes - entry.bytes);

@@ -17,7 +17,7 @@ process.stdout._write = (chunk, _encoding, callback) => {
 };
 takeOverStdout();
 const input = new PassThrough();
-const transport = createStdioServerTransport({ input, write: writeRawStdout });
+const transport = createStdioServerTransport({ input, writeWithCallback: writeRawStdout });
 let closes = 0;
 transport.onClose(() => closes++);
 try {

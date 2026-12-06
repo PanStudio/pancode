@@ -174,7 +174,7 @@ export async function runAcpSurface(
 		seams.loadAcpServer(),
 	]);
 	try {
-		const transport = acp.transport ?? createStdioServerTransport(acp.transportOptions);
+		const transport = acp.transport ?? createStdioServerTransport();
 		const code = await servePancodeAcpAgent({
 			transport,
 			...(acp.handshake ? { handshake: acp.handshake } : {}),

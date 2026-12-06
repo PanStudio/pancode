@@ -3,7 +3,7 @@
 /** Type-only boot contract kept outside the heavyweight orchestrator graph. */
 
 import type { AcpHandshake } from "../acp/server-options.js";
-import type { AcpJsonRpcPeerTransport, StdioServerTransportOptions } from "../acp/transport.js";
+import type { AcpJsonRpcPeerTransport } from "../acp/transport.js";
 import type { HeadlessSamplingOverrides } from "../cli/modes/headless-run-types.js";
 import type { ScriptedAnswers } from "../cli/run-answers.js";
 import type { PancodeSettings } from "../core/config.js";
@@ -130,7 +130,6 @@ export interface BootOptions {
 		 * (src/acp/deferred-boot.ts).
 		 */
 		deferDispatchEngine?: boolean;
-		transportOptions?: StdioServerTransportOptions;
 		permissionTimeoutMs?: number;
 		/** `pancode acp --autonomy`: the most autonomy any hosted session runs at; it lowers settings, never raises them. */
 		autonomyCeiling?: "default" | "yolo";
