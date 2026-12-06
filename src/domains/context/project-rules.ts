@@ -163,7 +163,8 @@ function parseRule(filePath: string, root: string, issues: string[]): { rule?: P
  * Load every rule under `.pancode/rules`, deterministically ordered by id. Returns
  * the rules, the aggregated exclude set, and any per-file issues.
  */
-export function loadProjectRules(cwd: string): ProjectRulesLoad {
+export function loadProjectRules(cwd: string, options: { noContextFiles?: boolean } = {}): ProjectRulesLoad {
+	if (options.noContextFiles) return { rules: [], excludes: [], issues: [] };
 	const projectRoot = pancodeProjectRoot(cwd, "rules");
 	const root = join(projectRoot, ".pancode", "rules");
 	const pathBase = relative(projectRoot, resolve(cwd)).split(sep).join("/");

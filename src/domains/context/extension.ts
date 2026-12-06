@@ -202,8 +202,8 @@ function collectStartupHints(
 			text: `No PANCODE.md detected. Run ${initCommand} to explore the repo and bootstrap context.`,
 		});
 	}
-	if (!options.noContextFiles) {
-		for (const issue of loadProjectRules(cwd).issues) hints.push({ level: "warning", text: `Project rules: ${issue}` });
+	for (const issue of loadProjectRules(cwd, options).issues) {
+		hints.push({ level: "warning", text: `Project rules: ${issue}` });
 	}
 	for (const issue of pancode.errors) {
 		hints.push({ level: "warning", text: `malformed ${issue.path} ignored: ${issue.error}` });

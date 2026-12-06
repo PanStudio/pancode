@@ -68,6 +68,7 @@ function summary(label: string, before: Inventory, after: Inventory): string[] {
 }
 
 interface ReloadClassesDeps {
+	noContextFiles?: boolean;
 	config: ConfigContract | undefined;
 	bus: TelemetryHub;
 	cwd(): string;
@@ -319,7 +320,7 @@ export function createReloadClasses(deps: ReloadClassesDeps): ReloadClassesContr
 						// Validate first: a broken fragment fails here and the domains keep their tables.
 						const after = fragmentInventory(deps.fragmentsRoot);
 						const cwd = deps.cwd();
-						const ruleIssues = loadProjectRules(cwd).issues;
+						const ruleIssues = loadProjectRules(cwd, deps).issues;
 						const recipeFailures: string[] = [];
 						deps.bus.emit("prompts.reload_requested", { cwd, failures: recipeFailures });
 						reportedFragments = after;
