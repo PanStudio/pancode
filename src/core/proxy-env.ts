@@ -143,8 +143,10 @@ export async function installProxyFromEnv(env: ProxyEnv = process.env): Promise<
 	const noProxy = [...new Set([...userNoProxy, ...LOOPBACK_HOSTS])];
 	try {
 		const { Agent, Dispatcher, EnvHttpProxyAgent, setGlobalDispatcher } = await loadUndici();
+		// undici builds the TLS connection to an HTTPS proxy from proxyTls, so HTTP/2 is refused there as well.
 		const proxied = new EnvHttpProxyAgent({
 			allowH2: false,
+			proxyTls: { allowH2: false },
 			...(http !== null ? { httpProxy: http } : {}),
 			...(https !== null ? { httpsProxy: https } : {}),
 			noProxy: noProxy.filter((entry) => !isAddressPattern(entry)).join(","),
