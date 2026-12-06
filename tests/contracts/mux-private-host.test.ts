@@ -57,6 +57,7 @@ import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/in
 import { findPinnedProgram } from "../../src/lib/programs/registry.js";
 import { panesInactiveWords } from "../../src/session-control/slash-commands.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { makeShortSocketDir } from "../harness/short-socket-dir.js";
 
 let isolatedEnv: IsolatedPancodeEnv | null = null;
 
@@ -173,10 +174,12 @@ describe("private pane host layout (POSIX)", () => {
 	it("lays the socket out in TMPDIR when the runtime dir is too long for one", (t) => {
 		const scratch = scratchDir(t, "h");
 		const platform = linuxHost(scratch);
-		const tmp = tmpdir();
-		const candidates = posixRuntimeDirCandidates({ TMPDIR: tmp }, SESSION, "linux", process.getuid?.() ?? 0);
+		const uid = process.getuid?.() ?? 0;
+		const tmp = makeShortSocketDir("h-", Buffer.byteLength(`/pancode-${uid}/${SESSION}-client.sock`));
+		t.after(() => rmSync(tmp, { recursive: true, force: true }));
+		const candidates = posixRuntimeDirCandidates({ TMPDIR: tmp }, SESSION, "linux", uid);
 		// The harness tmp root may itself be too long for a socket; then only the fallback case applies.
-		if (candidates[0] !== join(tmp, `pancode-${process.getuid?.() ?? 0}`)) {
+		if (candidates[0] !== join(tmp, `pancode-${uid}`)) {
 			t.skip("tmp root too long for a socket path");
 			return;
 		}
@@ -194,8 +197,8 @@ describe("private pane host layout (POSIX)", () => {
 			t.skip("root ignores directory permissions");
 			return;
 		}
-		const scratch = mkdtempSync(join(tmpdir(), "h"));
 		const session = "pancode-c";
+		const scratch = makeShortSocketDir("h", Buffer.byteLength(`/s/mux/run/${session}-client.sock`));
 		const fenced = join(scratch, "run");
 		mkdirSync(join(fenced, "pancode"), { recursive: true, mode: 0o700 });
 		chmodSync(join(fenced, "pancode"), 0o500);
@@ -244,9 +247,10 @@ describe("private pane host layout (POSIX)", () => {
 
 	it("lays out a private root, socket and shim, and hands the operator's XDG roots to the shim", (t) => {
 		const scratch = scratchDir(t, "pancode-private-host-");
-		// A short fixture session keeps Unix sockets inside the harness root.
+		// A short fixture session and runtime dir keep Unix sockets inside the test's own directory.
 		const session = "pancode-a";
-		const runtime = tmpdir();
+		const runtime = makeShortSocketDir("m-", Buffer.byteLength(`/pancode/${session}-client.sock`));
+		t.after(() => rmSync(runtime, { recursive: true, force: true }));
 		const platform = linuxHost(scratch);
 		const layout = platform.hostLayout({
 			session,
@@ -273,17 +277,26 @@ describe("private pane host layout (POSIX)", () => {
 	it("keeps one socket per root while it is live, whatever runtime dir a later launch sees", async (t) => {
 		const scratch = mkdtempSync(join(tmpdir(), "pancode-private-host-"));
 		const session = "pancode-b";
-		const first = tmpdir();
-		const second = join(first, "r");
+		const sockRoot = makeShortSocketDir("m-", Buffer.byteLength(`/b/pancode/${session}-client.sock`));
+		const first = join(sockRoot, "a");
+		const second = join(sockRoot, "b");
+		mkdirSync(first);
 		mkdirSync(second);
 		const server = createServer();
-		t.after(() => {
-			server.close();
-			for (const dir of [scratch, second]) rmSync(dir, { recursive: true, force: true });
+		t.after(async () => {
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			for (const dir of [scratch, sockRoot]) rmSync(dir, { recursive: true, force: true });
 		});
 		const platform = linuxHost(scratch);
 		const live = platform.hostLayout({ session, env: { XDG_RUNTIME_DIR: first } }).socketPath;
-		await new Promise<void>((resolve) => server.listen(live, resolve));
+		equal(live, join(first, "pancode", `${session}.sock`));
+		await new Promise<void>((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(live, () => {
+				server.off("error", reject);
+				resolve();
+			});
+		});
 		equal(platform.hostLayout({ session, env: { XDG_RUNTIME_DIR: second } }).socketPath, live);
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 		equal(
@@ -330,8 +343,10 @@ describe("private pane host layout (POSIX)", () => {
 		);
 		writeFileSync(preload, 'console.log("pancode-runtime=" + (process.env.XDG_RUNTIME_DIR ?? "unset"));\n');
 		const platform = linuxHost(scratch);
-		for (const runtime of [tmpdir(), undefined]) {
-			const env: NodeJS.ProcessEnv = { HOME: scratch, PATH: "/usr/bin:/bin", SHELL: fake, TMPDIR: tmpdir() };
+		const runtimeDir = makeShortSocketDir("m-", Buffer.byteLength(`/pancode-${process.getuid?.() ?? 0}/r-client.sock`));
+		t.after(() => rmSync(runtimeDir, { recursive: true, force: true }));
+		for (const runtime of [runtimeDir, undefined]) {
+			const env: NodeJS.ProcessEnv = { HOME: scratch, PATH: "/usr/bin:/bin", SHELL: fake, TMPDIR: runtimeDir };
 			if (runtime !== undefined) env.XDG_RUNTIME_DIR = runtime;
 			const layout = platform.hostLayout({ session: "r", env });
 			ok(layout.shell.defaultShell);
@@ -456,8 +471,10 @@ describe("private pane host layout (POSIX)", () => {
 
 	it("replaces a changed shell shim without truncating an existing reader's inode", (t) => {
 		const scratch = scratchDir(t, "host-atomic-");
+		const runtime = makeShortSocketDir("m-", Buffer.byteLength("/pancode/pancode-atomic-client.sock"));
+		t.after(() => rmSync(runtime, { recursive: true, force: true }));
 		const platform = linuxHost(scratch);
-		const input = { session: "pancode-atomic", env: { XDG_RUNTIME_DIR: tmpdir() } };
+		const input = { session: "pancode-atomic", env: { XDG_RUNTIME_DIR: runtime } };
 		const layout = platform.hostLayout(input);
 		const shim = layout.shell.defaultShell;
 		ok(shim);
@@ -619,7 +636,8 @@ describe("private host startup cleanup", () => {
 		const binary = join(scratch, "host");
 		const pidFile = join(scratch, "server.pid");
 		const layoutRoot = join(scratch, "layout");
-		const socketPath = join(tmpdir(), "start.sock");
+		const sockDir = makeShortSocketDir("m-", Buffer.byteLength("/start.sock"));
+		const socketPath = join(sockDir, "start.sock");
 		writeNodeProgram(
 			binary,
 			`import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nwriteFileSync(${JSON.stringify(socketPath)}, "");\nprocess.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);\n`,
@@ -632,7 +650,7 @@ describe("private host startup cleanup", () => {
 				} catch {}
 			}
 			rmSync(scratch, { recursive: true, force: true });
-			rmSync(socketPath, { force: true });
+			rmSync(sockDir, { recursive: true, force: true });
 		});
 		const result = await launchWorkspace(
 			hostOptions(scratch, socketPath, binary, {
@@ -661,7 +679,8 @@ describe("private host second terminal", () => {
 		skip: process.platform === "win32",
 	}, async (t) => {
 		const scratch = mkdtempSync(join(tmpdir(), "host-second-"));
-		const socketPath = join(tmpdir(), `${SESSION}.sock`);
+		const sockDir = makeShortSocketDir("m-", Buffer.byteLength(`/${SESSION}.sock`));
+		const socketPath = join(sockDir, `${SESSION}.sock`);
 		const methods: string[] = [];
 		const holder = `${process.ppid}:${processBirthToken(process.ppid) ?? ""}`;
 		const server = createServer((socket) => {
@@ -680,10 +699,16 @@ describe("private host second terminal", () => {
 		});
 		t.after(async () => {
 			await new Promise<void>((resolve) => server.close(() => resolve()));
-			rmSync(socketPath, { force: true });
+			rmSync(sockDir, { recursive: true, force: true });
 			rmSync(scratch, { recursive: true, force: true });
 		});
-		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+		await new Promise<void>((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(socketPath, () => {
+				server.off("error", reject);
+				resolve();
+			});
+		});
 		const result = await launchWorkspace(hostOptions(scratch, socketPath, join(scratch, "never-run")));
 		equal(result.status, "fallback");
 		if (result.status === "fallback") match(result.reason, new RegExp(`another terminal, pid ${process.ppid}`));
@@ -705,7 +730,8 @@ describe("private host attached-client shutdown", () => {
 			skip: process.platform === "win32",
 		}, async (t) => {
 			const scratch = mkdtempSync(join(tmpdir(), "host-clients-"));
-			const socketPath = join(tmpdir(), `${SESSION}.sock`);
+			const sockDir = makeShortSocketDir("m-", Buffer.byteLength(`/${SESSION}.sock`));
+			const socketPath = join(sockDir, `${SESSION}.sock`);
 			const binary = join(scratch, "client");
 			writeNodeProgram(
 				binary,
@@ -756,6 +782,7 @@ describe("private host attached-client shutdown", () => {
 					for (const connection of attached) connection.end();
 				}
 			});
+			t.after(() => rmSync(sockDir, { recursive: true, force: true }));
 			await listen();
 			const sshHangup = scenario === "ssh terminal hangup";
 			const host = (delay: number) =>
@@ -814,7 +841,8 @@ describe("private host attached-client shutdown", () => {
 		skip: process.platform === "win32",
 	}, async (t) => {
 		const scratch = mkdtempSync(join(tmpdir(), "host-ssh-rejoin-"));
-		const socketPath = join(tmpdir(), `${SESSION}.sock`);
+		const sockDir = makeShortSocketDir("m-", Buffer.byteLength(`/${SESSION}.sock`));
+		const socketPath = join(sockDir, `${SESSION}.sock`);
 		const binary = join(scratch, "client");
 		writeNodeProgram(
 			binary,
@@ -862,11 +890,16 @@ describe("private host attached-client shutdown", () => {
 				} catch {}
 			}
 			if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
-			rmSync(socketPath, { force: true });
-			rmSync(`${workspacePidStem(socketPath)}w1_p1`, { force: true });
+			rmSync(sockDir, { recursive: true, force: true });
 			rmSync(scratch, { recursive: true, force: true });
 		});
-		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+		await new Promise<void>((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(socketPath, () => {
+				server.off("error", reject);
+				resolve();
+			});
+		});
 		const opts = (ssh = false) =>
 			hostOptions(scratch, socketPath, binary, { ssh, detach: (child) => child.kill("SIGHUP") });
 
@@ -935,7 +968,8 @@ describe("private host after the PanCode pane's shell exits", () => {
 		skip: process.platform === "win32",
 	}, async (t) => {
 		const scratch = mkdtempSync(join(tmpdir(), "host-replaced-"));
-		const socketPath = join(tmpdir(), `${SESSION}.sock`);
+		const sockDir = makeShortSocketDir("m-", Buffer.byteLength(`/${SESSION}.sock`));
+		const socketPath = join(sockDir, `${SESSION}.sock`);
 		const binary = join(scratch, "client");
 		writeNodeProgram(
 			binary,
@@ -967,6 +1001,7 @@ describe("private host after the PanCode pane's shell exits", () => {
 			reply(result);
 			if (request.method === "server.stop") host.server.close();
 		});
+		t.after(() => rmSync(sockDir, { recursive: true, force: true }));
 		await host.listen();
 		const launch = host.launch(
 			hostOptions(scratch, socketPath, binary, { line: null, detach: (child) => child.kill("SIGHUP") }),
