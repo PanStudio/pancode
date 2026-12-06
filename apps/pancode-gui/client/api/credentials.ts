@@ -61,31 +61,38 @@ function read(storage: () => Storage, key: string) {
 		return null;
 	}
 }
+/** Whether storage took the change; without storage a reload needs a fresh launch link. */
 function write(storage: () => Storage, key: string, value: string | null) {
 	try {
 		if (value === null) storage().removeItem(key);
 		else storage().setItem(key, value);
+		return true;
 	} catch {
-		/* Without storage a reload needs a fresh launch link. */
+		return false;
 	}
 }
 const session = () => sessionStorage;
 const local = () => localStorage;
-/** Another window's (or this browser's last) credential while it lives; it opens this window's own client. */
-function remembered() {
+type Remembered = { status: "live"; credential: string } | { status: "expired" } | { status: "none" };
+/** The remembered credential, told apart as live, expired, or absent (no storage, no entry, or a damaged one). */
+function readRemembered(): Remembered {
 	try {
 		const value = JSON.parse(read(local, rememberedCredentialKey) ?? "null") as {
 			credential?: unknown;
 			expiresAt?: unknown;
-		};
-		return typeof value?.credential === "string" &&
-			typeof value.expiresAt === "number" &&
-			value.expiresAt - Date.now() > 5_000
-			? value.credential
-			: null;
+		} | null;
+		if (typeof value?.credential !== "string" || typeof value.expiresAt !== "number") return { status: "none" };
+		return value.expiresAt - Date.now() > 5_000
+			? { status: "live", credential: value.credential }
+			: { status: "expired" };
 	} catch {
-		return null;
+		return { status: "none" };
 	}
+}
+/** Another window's (or this browser's last) credential while it lives; it opens this window's own client. */
+function remembered() {
+	const saved = readRemembered();
+	return saved.status === "live" ? saved.credential : null;
 }
 
 /**
@@ -106,6 +113,8 @@ export function createCredentials(
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let disposed = false;
 	let revoked = false;
+	/** Whether this holder knows the browser kept its credential, so its later absence means it was dropped. */
+	let savedInStorage = false;
 	const now = () => performance.now();
 
 	const handoff = read(session, handoffKey);
@@ -119,13 +128,15 @@ export function createCredentials(
 			};
 			const left = value.expiresAt - Date.now();
 			// A document opened from a fresh launch link exchanges that link, so a link that fails says so at once.
-			if (left > 30_000 && !ticket)
+			if (left > 30_000 && !ticket) {
 				held = {
 					clientId: value.clientId,
 					credential: value.credential,
 					rotateAt: now() + Math.min(left - 30_000, left / 2),
 					expiresAt: now() + left,
 				};
+				savedInStorage = read(local, rememberedCredentialKey) !== null;
+			}
 		} catch {
 			// A damaged handoff only costs one exchange.
 		}
@@ -171,11 +182,14 @@ export function createCredentials(
 			throw new CredentialProblem(unauthorizedProblem());
 		}
 		write(session, clientIdKey, value.clientId);
-		write(
-			local,
-			rememberedCredentialKey,
-			JSON.stringify({ credential: value.credential, expiresAt: Date.now() + value.expiresIn * 1000 }),
-		);
+		if (
+			write(
+				local,
+				rememberedCredentialKey,
+				JSON.stringify({ credential: value.credential, expiresAt: Date.now() + value.expiresIn * 1000 }),
+			)
+		)
+			savedInStorage = true;
 		held = {
 			clientId: value.clientId,
 			credential: value.credential,
@@ -202,8 +216,18 @@ export function createCredentials(
 		// The ticket is single use, so it is spent on the first exchange whatever the answer.
 		const spend = ticket;
 		ticket = undefined;
-		const bearer = spend ? null : remembered();
-		if ((!spend && !bearer) || tokenRejected()) throw new CredentialProblem(unauthorizedProblem());
+		// An earlier refusal keeps its reason, and a signed-out holder is not a rejected one.
+		if (tokenRejected() || revoked) throw new CredentialProblem(unauthorizedProblem());
+		const saved = spend ? null : readRemembered();
+		// The credential this browser kept has lapsed, or another window already dropped it: say so, as a refusal would.
+		if (!spend && (saved?.status === "expired" || (saved?.status === "none" && savedInStorage))) {
+			dropStoredToken("credential");
+			markTokenRejected();
+			throw new CredentialProblem(unauthorizedProblem());
+		}
+		const bearer = saved?.status === "live" ? saved.credential : null;
+		// Nothing was ever kept here, so this window simply needs its launch link.
+		if (!spend && !bearer) throw new CredentialProblem(unauthorizedProblem());
 		const resume = held?.clientId ?? read(session, clientIdKey) ?? undefined;
 		const response = await post(routes.authClients.path, bearer, {
 			label,
