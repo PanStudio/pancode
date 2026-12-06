@@ -16,7 +16,7 @@ import {
 import { pancodeStatePath } from "../../core/xdg.js";
 import { atomicWrite } from "../../engine/session.js";
 import { endpointLabel, foregroundStreamUsage, maxConcurrentRequestsRemedy } from "../providers/endpoint-capacity.js";
-import { AdmissionLockBusyError } from "./admission-error.js";
+import { AdmissionLockBusyError, CapacityReachedError } from "./admission-error.js";
 import { capacityStatePath } from "./admission-store-path.js";
 import { isLeaseInstant, LEASE_TTL_MS, leaseInstant, leaseLapsed, leaseRenewal } from "./lease-clock.js";
 import type { DispatchReservationRecord } from "./reservation-store.js";
@@ -932,7 +932,7 @@ function assertCapacity(
 	// waiting on is already running under its own detached assignments.
 	if (globalUsed >= limits.global) {
 		const ownsSlots = held.ownHeld || globalLeases.some((lease) => lease.ownerPid === process.pid);
-		throw new Error(
+		throw new CapacityReachedError(
 			`dispatch: admission denied: global capacity reached (${globalUsed}/${limits.global}).${ownsSlots ? " Collect the runs already in flight before dispatching more; re-dispatching with a different agent or options does not free a slot." : ""}`,
 		);
 	}
@@ -942,7 +942,7 @@ function assertCapacity(
 		const onHost = file.leases.filter((lease) => lease.hostId === hostId && countsOnThisHost(lease.host, lease.hostId));
 		const used = onHost.length + (held.hosts[hostId] ?? 0);
 		if (used >= hostLimit)
-			throw new Error(
+			throw new CapacityReachedError(
 				`dispatch: admission denied: host '${hostId}' capacity reached (${used}/${hostLimit})${foreignHoldersNote(onHost, held.foreignOwnersByHostId.get(hostId))}`,
 			);
 	}
@@ -959,7 +959,7 @@ function assertCapacity(
 			};
 			const used = holders.leases + holders.reservations + holders.foregroundStreams;
 			if (used >= endpointLimit)
-				throw new Error(
+				throw new CapacityReachedError(
 					`dispatch: admission denied: endpoint '${endpointLabel(endpointKey)}' capacity reached (${used}/${endpointLimit} slots): ${describeEndpointCapacityHolders(holders)}${foreignHoldersNote(onEndpoint, held.foreignEndpointHosts.get(endpointKey))}; ${endpointCapacityRemedy(endpointKey)}`,
 				);
 		}
