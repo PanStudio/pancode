@@ -127,7 +127,7 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 			} catch (error) {
 				const message = input.signal.aborted ? "canceled" : error instanceof Error ? error.message : String(error);
 				if (!input.signal.aborted) deps.emitNotice(`[Collected] unavailable: ${message}`);
-				return { block: input.signal.aborted ? null : elsewhere, runIds };
+				return { block: input.signal.aborted ? null : elsewhere, runIds: [] };
 			}
 		},
 	};
