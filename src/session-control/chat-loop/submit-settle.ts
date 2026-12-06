@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
+import { BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
 import { reduceTurnOutcome } from "../../lib/turn-control/index.js";
 import { finalizeAskUserInterviewForHost } from "../../tools/ask-user.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
@@ -203,7 +204,10 @@ export async function settleSubmittedTurn(
 				text: reason,
 				key: "turn.interrupted",
 				...(byOperator ? { operatorCancel: true as const } : {}),
-				...(isRedirectReason(reason) || (loop.budgetRoll !== null && !byOperator) ? { redirect: true as const } : {}),
+				...(isRedirectReason(reason) ||
+				(loop.budgetRoll !== null && state.activeInterruptAbortReason === BUDGET_ROLL_REASON && !byOperator)
+					? { redirect: true as const }
+					: {}),
 			});
 		}
 		state.interruptedAssistantMessage = null;

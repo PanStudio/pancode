@@ -117,6 +117,8 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 		const retryAuth = async (failure: TerminalAssistantFailure): Promise<boolean> => {
 			const rejected = agentRuntime.lastAuthResolution;
 			if (!deps.auth || rejected?.source !== "stored-oauth" || rejected.apiKey === undefined) return false;
+			ensureFailureVisibleAndPersisted(failure);
+			if (deps.blockRetryForCap?.() === true) return true;
 			scope.refreshingAuth = true;
 			const { connection, runtime } = agentRuntime.runtimeResolution;
 			const persistFailure = (errorMessage: string): void => {
@@ -140,7 +142,6 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				ensureFailureVisibleAndPersisted({ stopReason: "error", errorMessage, message });
 				recordRetryStatus({ phase: "exhausted", attempt: 1, maxAttempts: 1, errorMessage }, false);
 			};
-			ensureFailureVisibleAndPersisted(failure);
 			recordRetryStatus({
 				phase: "retrying",
 				attempt: 1,
@@ -169,7 +170,10 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				persistFailure(errorMessage);
 				return true;
 			}
-			if (cancelled()) return true;
+			if (cancelled() || deps.blockRetryForCap?.() === true) {
+				scope.refreshingAuth = false;
+				return true;
+			}
 			agentRuntime.agent.state.errorMessage = undefined;
 			try {
 				// Continue the failed round with its existing user and tool messages (#427).
@@ -249,7 +253,6 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 			mayAttempt(scope.chainOwnRetries + 1, failure.errorMessage, agentRuntime.runtimeId, failure.message)
 		) {
 			ensureFailureVisibleAndPersisted(failure);
-			pruneFailedAssistantFromContext(agentRuntime.agent);
 
 			let attempt = 0;
 			let maxAttempts = 0;
@@ -260,6 +263,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				const statedMs = statedRetryWaitMs(failure.message, failure.errorMessage, agentRuntime.runtimeId);
 				const pastWaitLimit = statedMs !== null && scope.chainProviderWaits >= PROVIDER_WAIT_LIMIT;
 				if (statedMs !== null && (pastWaitBudget(statedMs) || pastWaitLimit)) {
+					pruneFailedAssistantFromContext(agentRuntime.agent);
 					recordRetryStatus({
 						phase: "exhausted",
 						attempt: scope.chainAttempt,
@@ -279,6 +283,8 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 					});
 					return true;
 				}
+				if (deps.blockRetryForCap?.() === true) return true;
+				pruneFailedAssistantFromContext(agentRuntime.agent);
 				scope.chainAttempt += 1;
 				attempt = scope.chainAttempt;
 				// Every attempt in the chain grows the backoff, so short stated waits back off too.
@@ -327,6 +333,8 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 					pruneFailedAssistantFromContext(agentRuntime.agent);
 					return true;
 				}
+			} else {
+				pruneFailedAssistantFromContext(agentRuntime.agent);
 			}
 
 			const movingNow = moving();
@@ -355,6 +363,16 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 					});
 				}
 			} else {
+				if (deps.blockRetryForCap?.() === true) {
+					recordRetryStatus({
+						phase: "cancelled",
+						attempt,
+						maxAttempts,
+						...waitFacts(scope.chainProviderWaits, onWait),
+						errorMessage: failure.errorMessage,
+					});
+					return true;
+				}
 				recordRetryStatus(
 					{
 						phase: "retrying",

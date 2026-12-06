@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ownerTelemetryContext } from "../../core/telemetry/context.js";
-import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/autonomy-window.js";
+import { AUTONOMOUS_CAP_REASON, BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
 import type { ChatCancelOptions, ChatLoop } from "../chat-loop.js";
 import type { ChatLoopCancelState } from "../turn-state.js";
 import { isOperatorCancelReason, OPERATOR_CANCEL_REASON } from "./messages.js";
 import type { ChatLoopScope } from "./scope.js";
 import { isRedirectReason } from "./submit-turn.js";
+
+/**
+ * Precedence among stops deferred to the tool boundary: a rollover handoff
+ * cannot resume once an autonomous cap has latched, and hard boundary stops
+ * (permission fail, unscripted answer, exploration stall) outrank both.
+ */
+function boundaryStopRank(stop: ChatCancelOptions): number {
+	if (stop.abortReason === BUDGET_ROLL_REASON) return 0;
+	if (stop.abortReason === AUTONOMOUS_CAP_REASON) return 1;
+	return 2;
+}
 
 /**
  * The operator's, a guard's or a machine's stop of the running turn: at the tool boundary when asked, otherwise
@@ -45,7 +56,7 @@ export function createChatLoopCancel(
 				// Mid-run the stop waits for the round's tool batch; finishTurn lands it
 				// before the next model request. Between runs nothing is in flight.
 				if (state.streaming && state.runtime?.agent.signal?.aborted !== true) {
-					if (loop.boundaryStop === null || loop.boundaryStop.abortReason === AUTONOMOUS_CAP_REASON)
+					if (loop.boundaryStop === null || boundaryStopRank(stop) > boundaryStopRank(loop.boundaryStop))
 						loop.boundaryStop = stop;
 					return;
 				}

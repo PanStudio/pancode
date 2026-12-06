@@ -185,6 +185,8 @@ function createYoloContinuationDue(loop: ChatLoopScope, state: ChatLoopStateMach
 		if ((deps.getAutonomy?.() ?? deps.getSettings().safety.autonomy) !== "yolo") return null;
 		// `finish` is turn-terminal (fleet design 4.3, FX-38): the host never continues a declared turn, whatever stopped it.
 		if (state.turnCompletion !== null) return null;
+		// Once the autonomous window is halted, submit refuses every yolo continuation; do not emit or wait for one.
+		if ((deps.autonomy?.halted() ?? null) !== null) return null;
 		const failed = state.continuation.stop;
 		// Continuing would send this provider a request before the time it named, or repeat a stalled request.
 		if (failed?.cause === "wait_past_budget" || failed?.cause === "stream_stall") return null;
