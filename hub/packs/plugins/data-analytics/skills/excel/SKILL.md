@@ -31,7 +31,7 @@ Use when reading or writing `.xlsx` workbooks, translating spreadsheet formulas 
 | Inspect `.xlsx` structure/formulas (`describe_workbook`, `read_range`, `trace_formula`) or deliver a formatted `.xlsx` with live formulas, charts or PivotTables | **`excel` MCP** (`create_workbook`, `import_csv`, `write_range`, `create_pivot_table`) | Preserves Excel formulas, merged cells, formatting and PivotTables; `pd.read_excel` reads cached values only and drops formatting. |
 | Reproducible cleaning, transformations, charts, statistical models, ML, or bulk `.xlsx` processing | **pandas (`uv run python`)** with `openpyxl` | Versioned and re-runnable offline via `uv run`; also the fallback if `uvx` cannot reach PyPI on first MCP launch. |
 
-State the tool choice before running. When `duckdb` or `excel` MCP tools are not attached directly, locate them via `gateway(op="find", query="duckdb"|"excel")` and invoke via `gateway(op="call", ...)`. Both servers launch locally via `uvx` (`mcp-server-motherduck==1.1.1` in-memory `:memory:`, `excel-mcp-server==2.3.7` scoped to `${WORKSPACE_ROOT}`).
+State the tool choice before running. When `duckdb` or `excel` MCP tools are not attached directly, locate them via `gateway(op="find", query="duckdb"|"excel")` and invoke via `gateway(op="call", ...)`. Both servers launch locally via `uvx` (`mcp-server-motherduck==1.1.1` in-memory `:memory:`, `excel-mcp-server==2.3.9` scoped to `${WORKSPACE_ROOT}`).
 
 ## 2. Translate Excel formulas and views to pandas
 

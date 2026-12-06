@@ -272,12 +272,12 @@ entries:
       and Excel MCP servers, with four analytics agents and a skill that starts
       a pinned uv analysis project, checks its workspace and structures its
       notebook."
-    version: 0.2.1
+    version: 0.2.2
     sourceUrl: packs/plugins/data-analytics
-    sha256: f88071097f525effc540477ac13b4d6e6597e912451ca1cf7c80fe06fa748e4b
+    sha256: c6f0e8c94257ff45900122ee561e16db502bb0db4088760abb94580ec993d71b
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 599ca5ea3ee5dd3f14628a9002109baa397bbcbb2043aaa56858ef43d23048ef
+    mcpDigest: acd4d85a3950b7fa004d311aef8eca5f3d442870db3568840187d20fddec1048
     provides:
       - kind: agent
         name: dashboard-builder
