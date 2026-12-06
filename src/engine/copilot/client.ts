@@ -101,7 +101,10 @@ export class CopilotLoginRequiredError extends Error {
 /** The runtime's environment: no token that could stand in for a login, nothing pointing at a parent's Copilot CLI. */
 function runtimeEnvironment(): Record<string, string | undefined> {
 	const env: Record<string, string | undefined> = { ...process.env };
-	for (const name of [...TOKEN_ENV_VARS, ...HOST_RUNTIME_ENV_VARS]) delete env[name];
+	const dropped = new Set<string>([...TOKEN_ENV_VARS, ...HOST_RUNTIME_ENV_VARS]);
+	// Windows names are case-insensitive and the SDK upper-cases them for the runtime, so a `gh_token` signs in too.
+	const win32 = process.platform === "win32";
+	for (const name of Object.keys(env)) if (dropped.has(win32 ? name.toUpperCase() : name)) delete env[name];
 	return env;
 }
 
