@@ -16,6 +16,7 @@ import { createFleetBand } from "../footer/fleet-band.js";
 import type { Notification } from "../footer/notifications.js";
 import { routeAppliedNoticeKey } from "../footer/notifications.js";
 import { createHarnessFactsSource } from "../harness-facts.js";
+import { type ModalMarkerSink, setSessionTitle } from "../modal-marker.js";
 import type { PresentationScope } from "./scope.js";
 
 export function createPresentationFacts(scope: PresentationScope) {
@@ -96,6 +97,37 @@ export function createPresentationFacts(scope: PresentationScope) {
 			},
 		};
 	};
+	let latestSemanticTitle: { sessionId: string; title: string; state?: string } | null = null;
+	let lastSyncedOscTitle: string | null = null;
+	const titleSink = (): ModalMarkerSink | null => {
+		const terminal = deps.terminal as { setTitle?: unknown } | undefined;
+		return typeof terminal?.setTitle === "function" ? (terminal as ModalMarkerSink) : null;
+	};
+	const syncOscTitle = (title: string | null): void => {
+		if (title === lastSyncedOscTitle) return;
+		lastSyncedOscTitle = title;
+		setSessionTitle(title, titleSink());
+	};
+	const currentSemanticTitle = (): { readonly title: string; readonly state?: string } | null => {
+		const meta = deps.session?.current();
+		const sid = meta?.id ?? deps.chat.getSessionId();
+		if (sid === null) return null;
+		const metaName = meta?.name?.trim() ?? "";
+		if (latestSemanticTitle !== null && latestSemanticTitle.sessionId === sid) {
+			// Prefer an explicit operator `/rename` immediately over a cached auto-title.
+			const title = metaName.length > 0 && metaName !== latestSemanticTitle.title ? metaName : latestSemanticTitle.title;
+			syncOscTitle(title);
+			return {
+				title,
+				...(latestSemanticTitle.state !== undefined ? { state: latestSemanticTitle.state } : {}),
+			};
+		}
+		if (metaName.length > 0) {
+			syncOscTitle(metaName);
+			return { title: metaName };
+		}
+		return null;
+	};
 	const harnessFacts = createHarnessFactsSource({
 		providers: deps.providers,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
@@ -132,6 +164,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 				turns: deps.sessionTranscript.liveSessionTurns(),
 			};
 		},
+		getSemanticTitle: currentSemanticTitle,
 		getLastTurnSummary: () => scope.lastTurnSummary,
 		getLastShell: () => scope.lastShell,
 		getLastCompactionStop: () => scope.lastCompactionStop,
@@ -161,7 +194,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 	// updates only advance `lastMeaningfulAt` (read directly by `silenceRow`) and must not force
 	// `facts.snapshot()` / `#historyBudget` recomputation during streaming.
 	let lastBumpedStatus = statusController.current();
-	const unsubscribeStatusFacts = statusController.subscribe?.((next) => {
+	const unsubscribeStatus = statusController.subscribe?.((next) => {
 		const prev = lastBumpedStatus;
 		if (
 			prev.phase === next.phase &&
@@ -187,6 +220,37 @@ export function createPresentationFacts(scope: PresentationScope) {
 		lastBumpedStatus = next;
 		harnessFacts.bump();
 	});
+	const unsubscribeTitle = deps.bus.subscribe("session.title_changed", (payload) => {
+		latestSemanticTitle = {
+			sessionId: payload.sessionId,
+			title: payload.title,
+			...(payload.state !== undefined ? { state: payload.state } : {}),
+		};
+		if (deps.chat.getSessionId() === payload.sessionId) {
+			syncOscTitle(payload.title);
+		}
+		harnessFacts.bump();
+	});
+	const unsubscribeSessionSwitch = deps.bus.subscribe("session.reattached", () => {
+		const meta = deps.session?.current();
+		const nextTitle = meta?.name?.trim() ? meta.name.trim() : null;
+		if (latestSemanticTitle && latestSemanticTitle.sessionId !== meta?.id) {
+			latestSemanticTitle = null;
+		}
+		syncOscTitle(nextTitle);
+		harnessFacts.bump();
+	});
+	const unsubscribeSessionParked = deps.bus.subscribe("session.parked", () => {
+		latestSemanticTitle = null;
+		syncOscTitle(null);
+		harnessFacts.bump();
+	});
+	const unsubscribeStatusFacts = (): void => {
+		unsubscribeStatus?.();
+		unsubscribeTitle();
+		unsubscribeSessionSwitch();
+		unsubscribeSessionParked();
+	};
 	const fleetBand: FleetBand = createFleetBand({
 		facts: harnessFacts,
 		isDeckOpen: () => scope.footer?.isExpanded() === true,

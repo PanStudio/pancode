@@ -16,6 +16,7 @@ import { createMessagePath } from "../message-path.js";
 import { createOperatorMemory } from "../operator-memory.js";
 import { resolveFitOutputReserve } from "../output-reserve.js";
 import { repetitionRecoveryForecast, repetitionRecoveryStage } from "../repetition-detector.js";
+import { createSemanticSessionTitleController } from "../semantic-session-title.js";
 import { compactCommandHint } from "../surface-hints.js";
 import { createTurnMiddleware } from "../turn-middleware.js";
 import { createTurnOutcomeCollector } from "../turn-outcome-collector.js";
@@ -151,6 +152,12 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 				text: report.text,
 				...(report.chip ? { memory: report.chip } : {}),
 			}),
+	});
+	const semanticTitle = createSemanticSessionTitleController({
+		store: deps.operatorMemory,
+		session: deps.session,
+		bus: deps.bus,
+		headless: deps.headless === true,
 	});
 	const context = createChatLoopTurnContext(loop, state, { hostInserts, operatorMemory, middleware });
 
@@ -408,6 +415,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		requestBudgetRoll,
 		routeFit,
 		routeMoveWait,
+		semanticTitle,
 		turnRuntime,
 	};
 }

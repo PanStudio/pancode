@@ -204,6 +204,7 @@ export function projectFooterRenderState(
 		dispatchRows: work.dispatchRows,
 		settledWorkerRows: work.settledWorkerRows,
 		lastCleanTurnSettledAt: work.lastCleanTurnSettledAt,
+		semanticTitle: workspace.semanticTitle,
 		throughput: telemetry.throughput,
 		telemetry: spend,
 		tick: frame,

@@ -116,6 +116,7 @@ export interface ChatLoopScope {
 	readonly queues: ChatLoopComposition["queues"];
 	readonly middleware: ChatLoopComposition["middleware"];
 	readonly operatorMemory: ChatLoopComposition["operatorMemory"];
+	readonly semanticTitle: ChatLoopComposition["semanticTitle"];
 	readonly context: ChatLoopComposition["context"];
 	readonly persistence: ChatLoopComposition["persistence"];
 	readonly outcomeCollector: ChatLoopComposition["outcomeCollector"];
