@@ -1075,6 +1075,51 @@ describe("reload prompts", () => {
 		ok(!result.text.includes("recipes: rediscovered"));
 	});
 
+	test("/reload prompts lists a malformed project rule once and clears errors after repair", async (t) => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-reload-project-rules-"));
+		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const fragmentsRoot = join(root, "fragments");
+		const workspaceRoot = join(root, "workspace");
+		mkdirSync(join(fragmentsRoot, "identity"), { recursive: true });
+		writeFileSync(join(fragmentsRoot, "identity", "main.md"), fragment("identity.main", "One."));
+		const rulesDir = join(workspaceRoot, ".pancode", "rules");
+		mkdirSync(rulesDir, { recursive: true });
+		const rulePath = join(rulesDir, "broken-rule.md");
+		// Two invalid frontmatter fields in one file must still yield one diagnostic entry for that rule.
+		writeFileSync(rulePath, "---\npaths: not-an-array\nenabled: yes\n---\nRule body.\n");
+
+		const reloads = createReloadClasses({
+			config: undefined,
+			bus: createTelemetryHub(),
+			cwd: () => workspaceRoot,
+			hub: () => undefined,
+			reloadHub: () => {
+				throw new Error("unused");
+			},
+			extensions: () => [],
+			fragmentsRoot,
+		});
+		const operators = async () => ({ status: "ok", message: "", failures: [], nextSession: [] });
+
+		const malformed = await reloads.run("prompts", operators);
+		strictEqual(malformed.failed, true);
+		ok(!malformed.text.includes("failed: none"));
+		const ruleLines = malformed.text.split("\n").filter((line) => line.includes("Project rules"));
+		strictEqual(ruleLines.length, 1, malformed.text);
+		const ruleLine = ruleLines[0] ?? "";
+		match(ruleLine, /broken-rule\.md/u);
+		match(ruleLine, /frontmatter paths must be a non-empty string array/u);
+		match(ruleLine, /frontmatter enabled must be a boolean/u);
+		strictEqual(malformed.text.match(/broken-rule\.md/gu)?.length ?? 0, 1, malformed.text);
+
+		writeFileSync(rulePath, "---\npaths:\n  - src/**\nenabled: true\n---\nRule body.\n");
+		const repaired = await reloads.run("prompts", operators);
+		strictEqual(repaired.failed, false);
+		match(repaired.text, /failed: none/u);
+		ok(!repaired.text.includes("broken-rule.md"), repaired.text);
+		ok(!repaired.text.includes("Project rules"), repaired.text);
+	});
+
 	test("/reload hub does not claim every agent recipe reloaded", async () => {
 		const bus = createTelemetryHub();
 		const reloads = createReloadClasses({
