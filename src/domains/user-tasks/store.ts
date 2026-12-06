@@ -11,7 +11,7 @@ import { normalizeUserTaskAcceptance, type UserTaskAcceptance } from "./acceptan
 const USER_TASKS_FILE_VERSION = 1 as const;
 export const USER_TASKS_RELATIVE_PATH = `${PANCODE_PROJECT_DIR}/user-tasks.json`;
 
-export type UserTaskStatus = "open" | "handed" | "picked" | "done" | "dropped";
+export type UserTaskStatus = "open" | "handed" | "picked" | "blocked" | "done" | "dropped";
 
 export interface UserTask {
 	id: string;
@@ -19,6 +19,7 @@ export interface UserTask {
 	note?: string;
 	acceptance?: UserTaskAcceptance;
 	status: UserTaskStatus;
+	blockedReason?: string;
 	createdAt: string;
 	updatedAt: string;
 	handedSessionId?: string;
@@ -48,6 +49,8 @@ export interface UserTasksStore {
 	hand(id: string, sessionId?: string): UserTask;
 	edit(id: string, patch: UserTaskEdit): UserTask;
 	reorder(id: string, placement: UserTaskPlacement): ReadonlyArray<UserTask>;
+	block(id: string, reason: string): UserTask;
+	unblock(id: string): UserTask;
 	done(id: string): UserTask;
 	drop(id: string): UserTask;
 	recordPicked(id: string, sessionId: string, boardTaskId: string): UserTask;
@@ -59,6 +62,19 @@ export interface UserTasksStore {
 	 * `null` from `pickBoard` leaves the inbox unchanged and returns `null`.
 	 */
 	recordPicked(id: string, sessionId: string, pickBoard: (task: UserTask) => string | null): UserTask | null;
+	/**
+	 * Record this session's block of a linked board row. On the freshly loaded
+	 * file, under the same lock, it refuses a done or dropped task or one owned
+	 * by another session before `blockBoard` runs, and saves the task as blocked
+	 * with its reason only when `blockBoard` succeeds.
+	 */
+	recordBlocked(
+		id: string,
+		sessionId: string,
+		boardTaskId: string,
+		reason: string,
+		blockBoard?: () => boolean,
+	): UserTask;
 	/**
 	 * Record this session's completion of a linked board row. On the freshly
 	 * loaded file, under the same lock, it refuses a dropped task or one owned by
@@ -109,7 +125,7 @@ export class UserTasksStoreError extends Error {
 	}
 }
 
-const USER_TASK_STATUSES: ReadonlyArray<UserTaskStatus> = ["open", "handed", "picked", "done", "dropped"];
+const USER_TASK_STATUSES: ReadonlyArray<UserTaskStatus> = ["open", "handed", "picked", "blocked", "done", "dropped"];
 const FILE_KEYS = new Set(["version", "nextId", "tasks"]);
 const TASK_KEYS = new Set([
 	"id",
@@ -117,6 +133,7 @@ const TASK_KEYS = new Set([
 	"note",
 	"acceptance",
 	"status",
+	"blockedReason",
 	"createdAt",
 	"updatedAt",
 	"handedSessionId",
@@ -150,6 +167,7 @@ function isUserTask(value: unknown): value is UserTask {
 		typeof value.createdAt === "string" &&
 		typeof value.updatedAt === "string" &&
 		isOptionalString(value.note) &&
+		isOptionalString(value.blockedReason) &&
 		isOptionalString(value.handedSessionId) &&
 		isOptionalString(value.boardTaskId)
 	);
@@ -258,13 +276,14 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		}
 	};
 
-	const OPEN_STATUSES: ReadonlyArray<UserTaskStatus> = ["open", "handed", "picked"];
+	const OPEN_STATUSES: ReadonlyArray<UserTaskStatus> = ["open", "handed", "picked", "blocked"];
+	const PICKABLE_STATUSES: ReadonlyArray<UserTaskStatus> = ["open", "handed", "picked"];
 
 	const mutate = (
 		id: string,
 		allowed: ReadonlyArray<UserTaskStatus>,
 		status: UserTaskStatus,
-		patch?: { handedSessionId?: string; clearHandedSessionId?: true; boardTaskId?: string },
+		patch?: { handedSessionId?: string; clearHandedSessionId?: true; boardTaskId?: string; blockedReason?: string },
 		ownerSessionId?: string,
 	): UserTask => locked(() => mutateUnlocked(id, allowed, status, patch, ownerSessionId), notFound(id));
 
@@ -272,7 +291,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		id: string,
 		allowed: ReadonlyArray<UserTaskStatus>,
 		status: UserTaskStatus,
-		patch?: { handedSessionId?: string; clearHandedSessionId?: true; boardTaskId?: string },
+		patch?: { handedSessionId?: string; clearHandedSessionId?: true; boardTaskId?: string; blockedReason?: string },
 		ownerSessionId?: string,
 	): UserTask => {
 		const file = load();
@@ -299,8 +318,10 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			updatedAt: now(),
 			...(patch?.handedSessionId !== undefined ? { handedSessionId: patch.handedSessionId } : {}),
 			...(patch?.boardTaskId !== undefined ? { boardTaskId: patch.boardTaskId } : {}),
+			...(patch?.blockedReason !== undefined ? { blockedReason: patch.blockedReason } : {}),
 		};
 		if (patch?.clearHandedSessionId) delete updated.handedSessionId;
+		if (status !== "blocked") delete updated.blockedReason;
 		file.tasks[index] = updated;
 		save(file);
 		return copyTask(updated);
@@ -340,9 +361,71 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		}
 		if (close && !close()) return { task: copyTask(current), alreadyDone: false };
 		const updated: UserTask = { ...current, status: "done", updatedAt: now(), handedSessionId: sessionId, boardTaskId };
+		delete updated.blockedReason;
 		file.tasks[index] = updated;
 		save(file);
 		return { task: copyTask(updated), alreadyDone: false };
+	}
+
+	function recordBlockedUnlocked(
+		id: string,
+		sessionId: string,
+		boardTaskId: string,
+		normalizedReason: string,
+		blockBoard: (() => boolean) | undefined,
+	): UserTask {
+		const file = load();
+		const index = find(file, id);
+		const current = file.tasks[index] as UserTask;
+		if (current.status === "done" || current.status === "dropped") {
+			throw new UserTasksStoreError(
+				"invalid_state",
+				`operator task ${id} is ${current.status}; it cannot move to blocked`,
+				{ task: current },
+			);
+		}
+		if (addressedElsewhere(current, sessionId)) {
+			throw new UserTasksStoreError(
+				"invalid_state",
+				`operator task ${id} is ${current.status} for session ${current.handedSessionId}, not ${sessionId}`,
+				{ task: current },
+			);
+		}
+		if (blockBoard && !blockBoard()) return copyTask(current);
+		const updated: UserTask = {
+			...current,
+			status: "blocked",
+			blockedReason: normalizedReason,
+			updatedAt: now(),
+			handedSessionId: sessionId,
+			boardTaskId,
+		};
+		file.tasks[index] = updated;
+		save(file);
+		return copyTask(updated);
+	}
+
+	function unblockUnlocked(id: string): UserTask {
+		const file = load();
+		const index = find(file, id);
+		const current = file.tasks[index] as UserTask;
+		if (current.status !== "blocked") {
+			throw new UserTasksStoreError(
+				"invalid_state",
+				`operator task ${id} is ${current.status}; only blocked tasks can be unblocked`,
+			);
+		}
+		const status: UserTaskStatus =
+			current.handedSessionId !== undefined && current.boardTaskId !== undefined
+				? "picked"
+				: current.handedSessionId !== undefined
+					? "handed"
+					: "open";
+		const updated: UserTask = { ...current, status, updatedAt: now() };
+		delete updated.blockedReason;
+		file.tasks[index] = updated;
+		save(file);
+		return copyTask(updated);
 	}
 
 	function recordPickedUnlocked(
@@ -389,7 +472,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		board: string | ((task: UserTask) => string | null),
 	): UserTask | null {
 		if (typeof board === "string") {
-			return mutate(id, OPEN_STATUSES, "picked", { handedSessionId: sessionId, boardTaskId: board }, sessionId);
+			return mutate(id, PICKABLE_STATUSES, "picked", { handedSessionId: sessionId, boardTaskId: board }, sessionId);
 		}
 		return locked(() => recordPickedUnlocked(id, sessionId, board), notFound(id));
 	}
@@ -423,7 +506,7 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		if (!OPEN_STATUSES.includes(current.status)) {
 			throw new UserTasksStoreError(
 				"invalid_state",
-				`operator task ${id} is ${current.status}; only open, handed or picked tasks can be edited`,
+				`operator task ${id} is ${current.status}; only open, handed, picked or blocked tasks can be edited`,
 			);
 		}
 		const updated = applyEdit(current, patch);
@@ -468,13 +551,15 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 	function applyReconcile(file: UserTasksFile, links: ReadonlyArray<UserTaskBoardLink>, sessionId: string): boolean {
 		let changed = false;
 		for (const [index, current] of file.tasks.entries()) {
-			if (current.status === "done" || current.status === "dropped") continue;
+			if (current.status === "done" || current.status === "dropped" || current.status === "blocked") continue;
 			// A task re-handed to another session belongs to that session; a stale
 			// board row in this one must not take it back.
 			if (addressedElsewhere(current, sessionId)) continue;
 			const candidates = links.filter((link) => link.userTaskId === current.id);
 			const completed = candidates.find((link) => link.status === "completed");
-			const open = candidates.find((link) => link.status === "active" || link.status === "pending");
+			const open = candidates.find(
+				(link) => link.status === "active" || link.status === "pending" || link.status === "blocked",
+			);
 			const link = completed ?? open;
 			if (link) {
 				const status = completed ? "done" : "picked";
@@ -549,6 +634,14 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		reorder(id: string, placement: UserTaskPlacement): ReadonlyArray<UserTask> {
 			return locked(() => reorderUnlocked(id, placement), notFound(id));
 		},
+		block(id: string, reason: string): UserTask {
+			const normalized = reason.trim();
+			if (normalized.length === 0) throw new UserTasksStoreError("validation", "blocked reason cannot be empty");
+			return mutate(id, OPEN_STATUSES, "blocked", { blockedReason: normalized });
+		},
+		unblock(id: string): UserTask {
+			return locked(() => unblockUnlocked(id), notFound(id));
+		},
 		done(id: string): UserTask {
 			return mutate(id, OPEN_STATUSES, "done");
 		},
@@ -556,6 +649,17 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			return mutate(id, OPEN_STATUSES, "dropped");
 		},
 		recordPicked,
+		recordBlocked(
+			id: string,
+			sessionId: string,
+			boardTaskId: string,
+			reason: string,
+			blockBoard?: () => boolean,
+		): UserTask {
+			const normalized = reason.trim();
+			if (normalized.length === 0) throw new UserTasksStoreError("validation", "blocked reason cannot be empty");
+			return locked(() => recordBlockedUnlocked(id, sessionId, boardTaskId, normalized, blockBoard), notFound(id));
+		},
 		recordDone(id: string, sessionId: string, boardTaskId: string, close?: () => boolean): UserTaskCompletion {
 			return locked(() => recordDoneUnlocked(id, sessionId, boardTaskId, close), notFound(id));
 		},
@@ -577,10 +681,10 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 	};
 }
 
-/** A handed or picked task addressed to a session other than `sessionId`. */
+/** A handed, picked, or blocked task addressed to a session other than `sessionId`. */
 function addressedElsewhere(task: UserTask, sessionId: string): boolean {
 	return (
-		(task.status === "handed" || task.status === "picked") &&
+		(task.status === "handed" || task.status === "picked" || task.status === "blocked") &&
 		task.handedSessionId !== undefined &&
 		task.handedSessionId !== sessionId
 	);

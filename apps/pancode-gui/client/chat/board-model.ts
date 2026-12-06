@@ -14,6 +14,7 @@ export interface OperatorTaskRow {
 	title: string;
 	tone: StatusTone;
 	word: string;
+	blockedReason: string | null;
 	/** Expected outputs and declared checks, in words; empty when the task declared none. */
 	acceptance: string;
 	actions: OperatorTaskAction[];
@@ -59,6 +60,7 @@ const TASK_STATES: Record<SessionBoard["operatorTasks"][number]["status"], [Stat
 	open: ["neutral", "Open"],
 	handed: ["running", "Handed to PanCode"],
 	picked: ["running", "In PanCode's plan"],
+	blocked: ["warn", "Blocked"],
 	done: ["success", "Done"],
 	dropped: ["neutral", "Dropped"],
 };
@@ -118,6 +120,7 @@ export function boardView(board: SessionBoard): BoardView {
 				title: task.title,
 				tone,
 				word,
+				blockedReason: task.blockedReason ?? null,
 				acceptance: acceptance(task),
 				// Settled tasks take no action; a live one can be finished or dropped by its owner.
 				actions:

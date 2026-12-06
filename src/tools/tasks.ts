@@ -93,7 +93,8 @@ function renderTaskBoardText(
 		if (task.userTaskId) {
 			lines.push(
 				`  operator task ${task.userTaskId}: durable status=${operatorTask?.status ?? "unavailable"}; ` +
-					`session=${operatorTask?.handedSessionId ?? "unlinked"}; board task=${operatorTask?.boardTaskId ?? "unlinked"}`,
+					`session=${operatorTask?.handedSessionId ?? "unlinked"}; board task=${operatorTask?.boardTaskId ?? "unlinked"}` +
+					`${operatorTask?.status === "blocked" && operatorTask.blockedReason ? `; blocked reason=${operatorTask.blockedReason}` : ""}`,
 			);
 		}
 		const outputs = operatorTask?.acceptance?.expectedOutputs;
@@ -234,6 +235,76 @@ function completeLinkedRow(
 					kind: "error",
 					message: `tasks: ${row.id} completed durably, but operator task ${row.userTaskId} could not be updated: ${errorMessage(error)}`,
 					details: boardDetails("done", applied.result.board),
+				},
+			};
+		}
+		return {
+			error: {
+				kind: "error",
+				message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} could not be checked: ${errorMessage(error)}`,
+			},
+		};
+	}
+}
+
+type LinkedBlock = { result: BoardApplyResult; task?: UserTask } | { error: ToolResult };
+
+/**
+ * Block board row `row`, linked to an operator task. Runs under the same inbox
+ * lock and ownership checks as `completeLinkedRow`, recording the session's
+ * blocker on `.pancode/user-tasks.json` so CLI, `/tasks`, and ACP see it.
+ */
+function blockLinkedRow(
+	store: UserTasksStore,
+	row: { id: string; userTaskId: string },
+	sessionId: string | null | undefined,
+	reconciled: ReadonlyArray<UserTask>,
+	reason: string,
+	apply: () => BoardApplyResult,
+): LinkedBlock {
+	if (reason.trim().length === 0) return { result: apply() };
+	if (!sessionId) {
+		const durable = reconciled.find((task) => task.id === row.userTaskId);
+		if (durable?.status === "dropped") return droppedRowError(durable.id, row.id);
+		return { result: apply() };
+	}
+	const applied: { result?: BoardApplyResult } = {};
+	try {
+		const task = store.recordBlocked(row.userTaskId, sessionId, row.id, reason, () => {
+			applied.result = apply();
+			return applied.result.ok;
+		});
+		if (applied.result === undefined) {
+			return {
+				error: { kind: "error", message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} was not checked` },
+			};
+		}
+		return { result: applied.result, task };
+	} catch (error) {
+		const durable = error instanceof UserTasksStoreError ? error.task : undefined;
+		if (durable?.status === "dropped") return droppedRowError(durable.id, row.id);
+		if (durable?.status === "done") {
+			return {
+				error: {
+					kind: "error",
+					message: `tasks: the operator already marked ${durable.id} done; ${row.id} is unchanged. Close it with action="done" or drop it with action="drop" instead of blocking it`,
+				},
+			};
+		}
+		if (durable && durable.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
+			return {
+				error: {
+					kind: "error",
+					message: `tasks: the operator reassigned ${durable.id} to session ${durable.handedSessionId}; ${row.id} is unchanged and ${durable.id} stays with that session. Drop it with action="drop" id="${row.id}" instead of blocking it`,
+				},
+			};
+		}
+		if (applied.result?.ok) {
+			return {
+				error: {
+					kind: "error",
+					message: `tasks: ${row.id} blocked durably, but operator task ${row.userTaskId} could not be updated: ${errorMessage(error)}`,
+					details: boardDetails("block", applied.result.board),
 				},
 			};
 		}
@@ -556,9 +627,14 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 				typedAction === "done" && mutation.op === "done"
 					? before?.tasks.find((task) => task.id === mutation.id && task.userTaskId)
 					: undefined;
+			const blockedUserTask =
+				typedAction === "block" && mutation.op === "block"
+					? before?.tasks.find((task) => task.id === mutation.id && task.userTaskId)
+					: undefined;
 			let result: BoardApplyResult;
 			let operatorDone = false;
 			const linkedUserTaskId = completedUserTask?.userTaskId;
+			const linkedBlockedUserTaskId = blockedUserTask?.userTaskId;
 			if (completedUserTask && linkedUserTaskId && deps.userTasks) {
 				const row = { id: completedUserTask.id, userTaskId: linkedUserTaskId };
 				const completion = completeLinkedRow(deps.userTasks, row, deps.getSessionId?.(), userTasks, () =>
@@ -569,6 +645,16 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 				operatorDone = completion.operatorDone;
 				if (!result.ok) return { kind: "error", message: `tasks: ${result.message}` };
 				const recorded = completion.task;
+				if (recorded) userTasks = userTasks.map((task) => (task.id === recorded.id ? recorded : task));
+			} else if (blockedUserTask && linkedBlockedUserTaskId && deps.userTasks && mutation.op === "block") {
+				const row = { id: blockedUserTask.id, userTaskId: linkedBlockedUserTaskId };
+				const blocked = blockLinkedRow(deps.userTasks, row, deps.getSessionId?.(), userTasks, mutation.reason, () =>
+					deps.board.apply(mutation),
+				);
+				if ("error" in blocked) return blocked.error;
+				result = blocked.result;
+				if (!result.ok) return { kind: "error", message: `tasks: ${result.message}` };
+				const recorded = blocked.task;
 				if (recorded) userTasks = userTasks.map((task) => (task.id === recorded.id ? recorded : task));
 			} else {
 				result = deps.board.apply(mutation);

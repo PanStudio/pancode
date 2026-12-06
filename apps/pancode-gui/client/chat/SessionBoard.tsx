@@ -187,6 +187,7 @@ export const SessionBoardPanel = memo(function SessionBoardPanel({
 										<span className="drill__id">{task.id}</span>
 										<span className="drill__main">
 											<span>{task.title}</span>
+											{task.blockedReason ? <small>{task.blockedReason}</small> : null}
 											{task.acceptance ? <small>{task.acceptance}</small> : null}
 										</span>
 										<StatusMark tone={task.tone} label={task.word} />

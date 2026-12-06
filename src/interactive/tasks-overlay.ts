@@ -375,17 +375,20 @@ function sectionHeading(label: string, width: number, summary?: string): string 
 function userTasksSummary(tasks: ReadonlyArray<UserTask>): string {
 	let open = 0;
 	let active = 0;
+	let blocked = 0;
 	let done = 0;
 	let dropped = 0;
 	for (const task of tasks) {
 		if (task.status === "open") open += 1;
 		else if (task.status === "handed" || task.status === "picked") active += 1;
+		else if (task.status === "blocked") blocked += 1;
 		else if (task.status === "done") done += 1;
 		else if (task.status === "dropped") dropped += 1;
 	}
 	return [
 		open > 0 ? `${open} open` : null,
 		active > 0 ? `${active} active` : null,
+		blocked > 0 ? `${blocked} blocked` : null,
 		done > 0 ? `${done} done` : null,
 		dropped > 0 ? `${dropped} dropped` : null,
 	]
@@ -432,6 +435,7 @@ const USER_TASK_PRESENTATION: Record<UserTask["status"], { glyph: string; token:
 	open: { glyph: GLYPH.queued, token: "menuDescription" },
 	handed: { glyph: GLYPH.running, token: "activity" },
 	picked: { glyph: GLYPH.running, token: "activity" },
+	blocked: { glyph: GLYPH.warn, token: "warning" },
 	done: { glyph: GLYPH.ok, token: "success" },
 	dropped: { glyph: GLYPH.cancelled, token: "annotation" },
 };
@@ -584,6 +588,9 @@ function formatTaskSections(
 				width,
 				page,
 			),
+			...(task.status === "blocked" && task.blockedReason
+				? wrapTaskProse(`       ${dim("blocked")} `, theme.fg("warning", task.blockedReason), width)
+				: []),
 			...(task.note && (scope === "all" || (scope === "selected" && isSelected))
 				? wrapTaskProse(`       ${dim("note")} `, muted(task.note), width)
 				: []),

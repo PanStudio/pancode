@@ -110,6 +110,8 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 			hand: (id: string, sessionId?: string) => userTasks.hand(id, sessionId ?? chat.getSessionId() ?? undefined),
 			edit: (id: string, patch: UserTaskEdit) => userTasks.edit(id, patch),
 			reorder: (id: string, placement: UserTaskPlacement) => userTasks.reorder(id, placement),
+			block: (id: string, reason: string) => userTasks.block(id, reason),
+			unblock: (id: string) => userTasks.unblock(id),
 			done: (id: string) => userTasks.done(id),
 			drop: (id: string) => userTasks.drop(id),
 			currentSessionId: () => chat.getSessionId(),

@@ -175,6 +175,8 @@ type SlashCommandVariant =
 			clearAcceptance?: true;
 	  }
 	| { kind: "tasks-reorder"; id: string; placement: UserTaskPlacement }
+	| { kind: "tasks-block"; id: string; reason: string }
+	| { kind: "tasks-unblock"; id: string }
 	| { kind: "tasks-done"; id: string }
 	| { kind: "tasks-remove"; id: string }
 	| { kind: "memory" }
@@ -594,6 +596,8 @@ interface SessionCommandContext {
 		hand(id: string, sessionId?: string): UserTask;
 		edit(id: string, patch: UserTaskEdit): UserTask;
 		reorder(id: string, placement: UserTaskPlacement): ReadonlyArray<UserTask>;
+		block(id: string, reason: string): UserTask;
+		unblock(id: string): UserTask;
 		done(id: string): UserTask;
 		drop(id: string): UserTask;
 		currentSessionId(): string | null;

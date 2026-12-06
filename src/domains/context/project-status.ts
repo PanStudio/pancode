@@ -88,6 +88,7 @@ export async function readProjectStatus(
 					id: task.id,
 					title: task.title.slice(0, 240),
 					status: task.status,
+					...(task.status === "blocked" && task.blockedReason ? { blockedReason: task.blockedReason.slice(0, 400) } : {}),
 					updatedAt: task.updatedAt,
 					...(task.note ? { note: task.note.slice(0, 400) } : {}),
 					...(task.acceptance ? { acceptanceSource: `${USER_TASKS_RELATIVE_PATH}: task ${task.id} acceptance` } : {}),

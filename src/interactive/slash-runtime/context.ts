@@ -133,6 +133,8 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 						hand: (id: string, sessionId?: string) => userTasks.hand(id, sessionId ?? deps.chat.getSessionId() ?? undefined),
 						edit: (id: string, patch: UserTaskEdit) => userTasks.edit(id, patch),
 						reorder: (id: string, placement: UserTaskPlacement) => userTasks.reorder(id, placement),
+						block: (id: string, reason: string) => userTasks.block(id, reason),
+						unblock: (id: string) => userTasks.unblock(id),
 						done: (id: string) => userTasks.done(id),
 						drop: (id: string) => userTasks.drop(id),
 						currentSessionId: () => deps.chat.getSessionId(),

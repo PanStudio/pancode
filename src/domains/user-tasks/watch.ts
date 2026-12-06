@@ -47,6 +47,7 @@ function inboxKey(tasks: ReadonlyArray<UserTask>): string {
 			[
 				task.id,
 				task.status,
+				task.blockedReason ?? "",
 				task.updatedAt,
 				task.handedSessionId ?? "",
 				task.boardTaskId ?? "",

@@ -18245,11 +18245,26 @@
 															},
 															{
 																"type": "string",
+																"const": "blocked"
+															},
+															{
+																"type": "string",
 																"const": "done"
 															},
 															{
 																"type": "string",
 																"const": "dropped"
+															}
+														]
+													},
+													"blockedReason": {
+														"anyOf": [
+															{
+																"type": "string",
+																"maxLength": 1100
+															},
+															{
+																"type": "null"
 															}
 														]
 													},
