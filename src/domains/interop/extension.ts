@@ -10,8 +10,9 @@ import type { InteropReport } from "./types.js";
 
 const EMPTY_REPORT: InteropReport = { version: 1, detectedAt: new Date(0).toISOString(), agents: [] };
 
-export function createInteropBundle(_context: DomainContext): DomainBundle<InteropContract> {
+export function createInteropBundle(context: DomainContext): DomainBundle<InteropContract> {
 	let detected: InteropReport | null = null;
+	const config = () => context.getContract("config");
 	const extension: DomainExtension = {
 		start() {
 			return undefined;
@@ -40,7 +41,11 @@ export function createInteropBundle(_context: DomainContext): DomainBundle<Inter
 			return readSettings().integrations.externalAgents.entries;
 		},
 		accept(ids) {
-			const result = acceptInteropAgents(ids, detected ?? readInteropReport() ?? EMPTY_REPORT);
+			const cfg = config();
+			const result = acceptInteropAgents(ids, detected ?? readInteropReport() ?? EMPTY_REPORT, {
+				...(cfg ? { readSettings: () => cfg.get() } : {}),
+				...(cfg?.update ? { writeSettings: (mutate) => cfg.update?.(mutate, "settings-ui") } : {}),
+			});
 			detected = readInteropReport() ?? detected;
 			return result;
 		},

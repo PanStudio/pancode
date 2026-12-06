@@ -11,7 +11,7 @@ import { readTaskMemorySpendSummary, taskMemoryBankSize } from "../../domains/me
 import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/intervention/telemetry.js";
 import { projectTaskMemoryActivity } from "../../domains/memory/task-memory-status.js";
 import { pluginSnapshotFor } from "../../domains/plugins/index.js";
-import { shareArchiver } from "../../domains/share/index.js";
+import { createShareArchiver } from "../../domains/share/index.js";
 import { watchUserTasksInbox } from "../../domains/user-tasks/watch.js";
 import type { BootInteractivity } from "../../interactive/terminal-lease.js";
 import type { RunIo } from "../../session-control/slash-command-types.js";
@@ -180,7 +180,9 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		reloadClasses,
 		armRestartHandoff: () => armRestartHandoff(pancodeStateDir(), termination),
 		...(interop ? { interop } : {}),
-		share: shareArchiver,
+		share: createShareArchiver(
+			config?.update ? { writeSettings: (mutate) => config.update?.(mutate, "slash-command") } : undefined,
+		),
 		...(mux ? { mux } : {}),
 		...(panes ? { panes } : {}),
 		...(panes ? { attachYaziBridge: (bridge) => panes.attachYazi(bridge) } : {}),

@@ -7,7 +7,7 @@ import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js
 import { mcpPromptSlashRows } from "../../domains/hub/submit-expansion.js";
 import { lazyReportTextHost } from "../../domains/report/wiring.js";
 import { writePromptExport, writeTranscriptExport } from "../../domains/session/transcript-export.js";
-import { archiveCommandHost, shareArchiver } from "../../domains/share/index.js";
+import { archiveCommandHost, createShareArchiver } from "../../domains/share/index.js";
 import type { UserTaskAcceptance } from "../../domains/user-tasks/acceptance.js";
 import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
 import type { ReloadTarget } from "../../session-control/reload-report.js";
@@ -169,7 +169,9 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 					},
 				}
 			: {}),
-		...archiveCommandHost(shareArchiver),
+		...archiveCommandHost(
+			createShareArchiver(config?.update ? { writeSettings: (mutate) => config.update?.(mutate, "acp") } : undefined),
+		),
 		// `/report` previews as text and sends only on a second `/report send <id>`.
 		reportHost: lazyReportTextHost(reportSession),
 		getChatConnection: () => getCurrentSettings().chat.connection,

@@ -15,7 +15,7 @@
 import type { AcpSafeSettingsSnapshot } from "../acp/server-options.js";
 import type { AcpSafeSettingsPatch } from "../acp/types-settings.js";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
-import { readSettings, updateSettings } from "../core/config.js";
+import { readSettings } from "../core/config.js";
 import type { OutputStyle } from "../core/defaults.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../core/guardrails.js";
@@ -37,7 +37,12 @@ import {
 	type SessionRoutingState,
 	setAtPath,
 } from "../core/session-routing.js";
-import { type SettingsOrigin, settingsSourceFor, updateProjectLocalSettings } from "../core/settings-layers.js";
+import {
+	type SettingsOrigin,
+	settingsSourceFor,
+	updateLayeredSettings,
+	updateProjectLocalSettings,
+} from "../core/settings-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
 import type { ConfigContract } from "../domains/config/contract.js";
@@ -290,7 +295,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	 */
 	const persistSavedMutation = (mutator: SettingsMutator, source: ConfigChangeSource): void => {
 		if (config?.update) config.update(mutator, source);
-		else updateSettings(mutator);
+		else updateLayeredSettings(process.cwd(), mutator);
 		bumpSessionState();
 	};
 	const persistProjectMutation = (mutator: SettingsMutator, source: ConfigChangeSource): void => {

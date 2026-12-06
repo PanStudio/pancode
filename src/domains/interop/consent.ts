@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { stringify as stringifyYaml } from "yaml";
-import { type PancodeSettings, readSettings, updateSettings } from "../../core/config.js";
+import { type PancodeSettings, readSettings, type SettingsMutator, updateSettings } from "../../core/config.js";
 import type { DelegationAgentConfig } from "../../core/defaults.js";
 import { interopAgentKind } from "../../core/interop-agents.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
@@ -162,15 +162,24 @@ function recordDecisions(
  * inside the shared settings lock, which re-reads the file, so two processes
  * accepting different agents at once cannot drop each other's entry.
  */
-export function acceptInteropAgents(ids: ReadonlyArray<InteropAgentId>, report: InteropReport): InteropDecisionResult {
-	const proposals = interopProposals(report, readSettings()).filter((proposal) => ids.includes(proposal.kind));
+export function acceptInteropAgents(
+	ids: ReadonlyArray<InteropAgentId>,
+	report: InteropReport,
+	options?: {
+		readSettings?: () => Readonly<PancodeSettings>;
+		writeSettings?: (mutate: SettingsMutator) => void;
+	},
+): InteropDecisionResult {
+	const currentSettings = (options?.readSettings ?? readSettings)();
+	const proposals = interopProposals(report, currentSettings).filter((proposal) => ids.includes(proposal.kind));
 	const diagnostics: string[] = [];
 	for (const id of ids) {
 		if (!proposals.some((proposal) => proposal.kind === id)) diagnostics.push(`${id} is not a pending proposal`);
 	}
 	if (proposals.length === 0) return { decided: [], wired: [], diagnostics };
 	const wired: string[] = [];
-	updateSettings((settings) => {
+	const write = options?.writeSettings ?? updateSettings;
+	write((settings) => {
 		for (const proposal of proposals) {
 			if (settings.integrations.externalAgents.entries.some((agent) => agent.id === proposal.entry.id)) continue;
 			settings.integrations.externalAgents.entries.push({ ...proposal.entry, args: [...proposal.entry.args] });

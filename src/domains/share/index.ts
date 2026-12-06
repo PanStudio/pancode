@@ -12,4 +12,4 @@ export {
 	writeShareArchive,
 } from "./archive.js";
 export { archiveCommandHost } from "./archive-commands.js";
-export { type ShareArchiver, shareArchiver } from "./archiver.js";
+export { createShareArchiver, type ShareArchiver } from "./archiver.js";
