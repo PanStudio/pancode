@@ -311,9 +311,10 @@ async function writeWindowsIcon(iconDir: string, iconPath: string | undefined) {
 	// Content-hashed icon name busts Windows Start Menu and Explorer icon caches on icon updates.
 	const iconName = `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico`;
 	const icon = join(iconDir, iconName);
+	const created = (await bytes(icon)) === null;
 	await makeDirectory(iconDir);
 	await publish(icon, icoBytes);
-	return { icon, iconName };
+	return { icon, iconName, created };
 }
 
 async function recordOwnedFiles(paths: readonly string[], existing: Manifest | null): Promise<Owned[]> {
@@ -427,13 +428,28 @@ async function installNativeWindowsLauncher(
 		existing?.mode === "win32" && !folders?.[2]
 			? existing.appDirectory
 			: join(local, "pancode", "gui", sha256Hex(directory).slice(0, 16));
-	const { icon } = await writeWindowsIcon(appDirectory, launch.icon);
-	await runPs(nativeShortcutScript, {
-		PANCODE_WIN_MENU_PATH: menu,
-		PANCODE_WIN_TARGET: target,
-		PANCODE_WIN_MENU_ARGS: menuArgs,
-		PANCODE_WIN_ICON: `${icon},0`,
-	});
+	const { icon, created } = await writeWindowsIcon(appDirectory, launch.icon);
+	const ownsIcon = existing?.files.some((file) => file.path === icon) ?? false;
+	try {
+		await runPs(nativeShortcutScript, {
+			PANCODE_WIN_MENU_PATH: menu,
+			PANCODE_WIN_TARGET: target,
+			PANCODE_WIN_MENU_ARGS: menuArgs,
+			PANCODE_WIN_ICON: `${icon},0`,
+		});
+	} catch (error) {
+		if (created && !ownsIcon) {
+			await unlink(icon).catch(() => {
+				/* Best-effort cleanup; keep the original shortcut error. */
+			});
+			for (const folder of [appDirectory, dirname(appDirectory), dirname(dirname(appDirectory))]) {
+				await rmdir(folder).catch(() => {
+					/* Best-effort cleanup; non-empty and missing parent directories stay untouched. */
+				});
+			}
+		}
+		throw error;
+	}
 	const files = await recordOwnedFiles([menu, icon], existing);
 	const record: NativeManifest = {
 		v: 1,
