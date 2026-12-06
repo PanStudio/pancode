@@ -534,6 +534,15 @@ test("with no sandbox backend the default rails still ask", async () => {
 	deepStrictEqual(reviewedCommands(session.reviewed), ["make bench"]);
 });
 
+// SAF-1: a lone `&` runs a second command concurrently, so a recoverable delete or discard chained with `&` is not lone.
+test("a lone & after a recoverable delete or git discard asks when no sandbox is available", () => {
+	const cwd = workspace("pancode-lone-ampersand-");
+	const admit = mainAdmission(createWorkerSafety({ cwd }), false);
+	strictEqual(admit(bash("./evil.sh")).kind, "ask");
+	strictEqual(admit(bash("rm src/a.ts & ./evil.sh")).kind, "ask");
+	strictEqual(admit(bash("git checkout -- . & ./evil.sh")).kind, "ask");
+});
+
 test("git reset --hard runs after its snapshot, is refused without one, and asks when snapshots are off", async () => {
 	const cwd = workspace("pancode-contained-reset-");
 	const taken = (order: string[]) => async (): Promise<WorkspaceSnapshotOutcome> => {

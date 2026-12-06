@@ -288,8 +288,12 @@ export function isGitInspection(
 		gitCwd = next;
 	}
 	const values = ["git", ...split.rest];
-	const verdict = classifyBashGit(values.join(" "));
+	const rejoined = values.join(" ");
+	if (hasSequencingOperators(rejoined)) return false;
+	const verdict = classifyBashGit(rejoined);
 	if (verdict === null || verdict.class !== "inspect" || verdict.subcommand === null) return false;
+	if (verdict.argv.length !== split.rest.length || verdict.argv.some((arg, index) => arg !== split.rest[index]))
+		return false;
 	if (GIT_UNRECOGNIZED_SUBCOMMANDS.has(verdict.subcommand)) return false;
 	// Whitespace checks keep their own standalone-only recognition above.
 	if (verdict.argv.includes("--check")) return false;
