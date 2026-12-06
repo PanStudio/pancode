@@ -40,7 +40,6 @@ Default chat settings control interactive conversation routing, reasoning effort
 | Key | Default | Accepted values and meaning | Effect |
 | --- | --- | --- | --- |
 | `version` | `2` | Schema version. Any other value fails validation: move `settings.yaml` aside and the next `pancode` run writes a short version-2 file that sets no keys. | restart required |
-| `turnControl.hooks` | `["detached-collection"]` | Which turn-control hooks may run. `detached-collection` collects finished detached batches before an answer. | next turn |
 | `connections` | `[]` | List of connections (saved model endpoints) with unique ids. Fields are in [connection fields](configuration-and-connections.md#connection-fields). | next turn |
 | `funding` | `{}` | Map of funding pool id to the facts reports use: payer, native unit, fee, grant and energy. It prices, authorizes and caps nothing. User settings only; a project layer value is ignored. See [funding facts](configuration-and-connections.md#funding-facts). | next turn |
 | `chat.connection` | `null` | Connection id that answers chat. An id that is not in `connections` normalizes to `null`. | next turn |

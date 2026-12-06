@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { PancodeSettings } from "../core/config.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { isFleetRootId } from "../domains/dispatch/fleet-root-record.js";
@@ -8,14 +7,7 @@ import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js
 import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import { batchesCollectedElsewhere, collectedElsewhereLine } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
-import type { TurnControlRecord, TurnFacts } from "../lib/turn-control/index.js";
-import {
-	decide,
-	decisionHash,
-	factsDigest,
-	renderCollectedBlock,
-	renderCollectedElsewhereBlock,
-} from "../lib/turn-control/index.js";
+import { renderCollectedBlock, renderCollectedElsewhereBlock } from "../lib/turn-control/index.js";
 import { collectDetachedBatch } from "../tools/monitor-collect.js";
 import { monitorFleetRoot } from "../tools/monitor-fleet.js";
 import type { ToolInvokeOptions } from "../tools/registry/contract.js";
@@ -25,11 +17,14 @@ interface TurnControlInput {
 	userTurnId: string;
 	signal: AbortSignal;
 }
+export interface TurnControlResult {
+	block: string | null;
+	runIds: ReadonlyArray<string>;
+}
 export interface TurnControlRunner {
-	run(input: TurnControlInput): Promise<{ block: string | null; record: TurnControlRecord }>;
+	run(input: TurnControlInput): Promise<TurnControlResult>;
 }
 export interface TurnControlRunnerDeps {
-	getSettings(): Readonly<PancodeSettings>;
 	dispatch: DispatchContract | undefined;
 	getInvokeOptions?: () => ToolInvokeOptions;
 	getTurnConstraints(): TurnConstraints | undefined;
@@ -69,33 +64,20 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 		elsewhere === null ? block : block === null ? elsewhere : `${block}\n\n${elsewhere}`;
 	return {
 		async run(input) {
-			const started = performance.now();
-			const facts: TurnFacts = {
-				explicitConstraints: deps.getTurnConstraints() !== undefined,
-				finishedDetachedBatchIds: deps.finishedDetachedBatchIds(),
-			};
-			const decision = decide(facts, deps.getSettings().turnControl);
-			const record: TurnControlRecord = {
-				version: 1,
-				turnId: input.userTurnId,
-				factsDigest: factsDigest(facts),
-				decision,
-				decisionHash: decisionHash(decision),
-				executed: null,
-			};
-			if (input.signal.aborted) return { block: null, record: { ...record, executed: { refused: "canceled" } } };
+			if (input.signal.aborted) return { block: null, runIds: [] };
 			const elsewhere = await tellCollectedElsewhere();
-			if (decision.kind !== "collect") return { block: elsewhere, record };
+			const batchIds = deps.getTurnConstraints() === undefined ? deps.finishedDetachedBatchIds() : [];
+			if (batchIds.length === 0) return { block: elsewhere, runIds: [] };
+			const runIds: string[] = [];
 			try {
 				if (!deps.dispatch) throw new Error("detached collection is unavailable");
 				const monitorDeps = { dispatch: deps.dispatch };
 				const ownership = dispatchOwnership(dispatchOwnerOf(monitorDeps.dispatch, deps.getInvokeOptions?.().sessionId));
 				const rendered: string[] = [];
-				const runIds: string[] = [];
 				let resultBytes = 0;
 				const failures: string[] = [];
 				let failedCount = 0;
-				for (const batchId of decision.batchIds) {
+				for (const batchId of batchIds) {
 					if (input.signal.aborted) throw new Error("canceled");
 					// Collect marks a batch before returning. Admit the crossing batch whole (under two batch caps
 					// total, plus framing) and leave the rest unmarked for the next turn.
@@ -136,22 +118,16 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 				if (input.signal.aborted) throw new Error("canceled");
 				if (failedCount > failures.length) failures.push(`${failedCount - failures.length} more batch(es)`);
 				if (rendered.length === 0) throw new Error(failures.join("; "));
-				const left = decision.batchIds.length - rendered.length - failedCount;
+				const left = batchIds.length - rendered.length - failedCount;
 				deps.emitNotice(`[Collected] ${rendered.length} batch(es)`);
 				for (const failure of failures) rendered.push(`Collection unavailable for ${failure}`);
 				if (left > 0) rendered.push(`${left} more finished batch(es) follow at the next turn boundary.`);
 				const block = renderCollectedBlock(rendered.join("\n\n"));
-				return {
-					block: withElsewhere(block, elsewhere),
-					record: { ...record, executed: { runIds, blockChars: block.length, durationMs: performance.now() - started } },
-				};
+				return { block: withElsewhere(block, elsewhere), runIds };
 			} catch (error) {
 				const message = input.signal.aborted ? "canceled" : error instanceof Error ? error.message : String(error);
 				if (!input.signal.aborted) deps.emitNotice(`[Collected] unavailable: ${message}`);
-				return {
-					block: input.signal.aborted ? null : elsewhere,
-					record: { ...record, executed: { refused: message } },
-				};
+				return { block: input.signal.aborted ? null : elsewhere, runIds };
 			}
 		},
 	};

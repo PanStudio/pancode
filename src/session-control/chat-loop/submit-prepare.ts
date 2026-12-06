@@ -21,7 +21,6 @@ import { activePath, findLastEntry } from "../../domains/session/tree/active-pat
 import { countImageBlocks } from "../../engine/image-context.js";
 import type { ImageContent } from "../../engine/types.js";
 import { modelMayActivateSkills } from "../../lib/autonomy/autonomy.js";
-import type { TurnControlRecord } from "../../lib/turn-control/index.js";
 import { resolveSessionTools } from "../../tools/agent-tools.js";
 import { scopedCapabilityShapes, scopeShapesDelta } from "../../tools/gateway/scope-shapes.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
@@ -64,7 +63,7 @@ interface SubmitPrepared {
 	operatorText: string;
 	images: ImageContent[] | undefined;
 	referencedPaths: readonly string[];
-	turnControlRecord: TurnControlRecord | null;
+	turnControlRunIds: ReadonlyArray<string> | null;
 	pendingSkillPolicy: PendingSkillToolPolicy | undefined;
 	hostSkills: Array<{ activation: SkillActivation; body: string }>;
 	skillsLoadedBeforeTurn: Set<string>;
@@ -449,7 +448,7 @@ export async function prepareSubmittedTurn(
 	}
 
 	let turnControlBlock: string | null = null;
-	let turnControlRecord: TurnControlRecord | null = null;
+	let turnControlRunIds: ReadonlyArray<string> | null = null;
 	if (deps.turnControl) {
 		const controllerAbort = owner;
 		loop.pendingPreTurnRead = controllerAbort;
@@ -463,7 +462,7 @@ export async function prepareSubmittedTurn(
 			if (generation !== loop.submitGeneration || loop.disposed) return null;
 			if (!controllerAbort.signal.aborted) noteTurnControlCollection(result);
 			turnControlBlock = result.block;
-			turnControlRecord = result.record;
+			turnControlRunIds = result.runIds;
 		} finally {
 			if (loop.pendingPreTurnRead === controllerAbort) loop.pendingPreTurnRead = null;
 		}
@@ -472,7 +471,7 @@ export async function prepareSubmittedTurn(
 			await recordCanceledBeforeAdmission({
 				userTurnId: reservedUserTurnId,
 				continuation: options.requestContinuation === true,
-				control: turnControlRecord,
+				controlRunIds: turnControlRunIds,
 				submittedAt,
 			});
 			return null;
@@ -602,7 +601,7 @@ export async function prepareSubmittedTurn(
 		operatorText,
 		images,
 		referencedPaths,
-		turnControlRecord,
+		turnControlRunIds,
 		pendingSkillPolicy,
 		hostSkills,
 		skillsLoadedBeforeTurn,

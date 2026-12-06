@@ -987,7 +987,6 @@ describe("settings export", () => {
 			applyOverrides(DEFAULT_SETTINGS, new Map(Object.entries(overrides)));
 		const expectedPresets = {
 			minimal: fromDefaults({
-				"turnControl.hooks": [],
 				"chat.steering.triage.autoInterrupt": false,
 				"context.memory.enabled": false,
 				"context.memory.surfaces.delivery": "off",

@@ -207,7 +207,6 @@ This inventory lists compiled defaults and selected optional settings in the ver
 | Key | Default | When it applies |
 | --- | --- | --- |
 | `version` | `2` | restart |
-| `turnControl.hooks` | `["detached-collection"]` | next turn |
 | `connections` | `[]` | next turn for the catalog; next session for saved routing defaults |
 | `connections[].contextTier` | absent (`long_context` on `copilot-sdk`) | next turn |
 | `connections[].funding` | absent | next turn; optional user-only pool binding. A changed or unverified login invalidates detected evidence; declared facts do not authorize spending. |

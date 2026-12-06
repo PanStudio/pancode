@@ -959,9 +959,8 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 	const sideQuestionRound = deps.runSideQuestion ?? runSideQuestion;
 	const middlewareToolChoice = deps.middlewareToolChoice ?? createMiddlewareToolChoiceControl();
 	const state = createTurnState();
-	const noteTurnControlCollection = ({ block, record }: Awaited<ReturnType<TurnControlRunner["run"]>>): void => {
-		if (block !== null && record.decision.kind === "collect" && record.executed && "blockChars" in record.executed)
-			state.turnCollectedDetachedBatch = true;
+	const noteTurnControlCollection = ({ block, runIds }: Awaited<ReturnType<TurnControlRunner["run"]>>): void => {
+		if (block !== null && runIds.length > 0) state.turnCollectedDetachedBatch = true;
 	};
 	const operatorToolLimits = snapshotTurnConstraints(deps.sessionToolLimits);
 	let sessionToolLimits = operatorToolLimits;

@@ -22,7 +22,7 @@ import { sessionCeilingReached } from "../../domains/scheduling/budget.js";
 import type { SessionContract } from "../../domains/session/contract.js";
 import { turnSettlementFromCalls } from "../../domains/telemetry/call-facts.js";
 import type { AdmissionHold, CallJournalOptions } from "../../domains/telemetry/call-scope.js";
-import type { TurnControlRecord, TurnOutcomeRecord } from "../../lib/turn-control/index.js";
+import type { TurnOutcomeRecord } from "../../lib/turn-control/index.js";
 import { reduceTurnOutcome } from "../../lib/turn-control/index.js";
 import { resolveSessionTools } from "../../tools/agent-tools.js";
 import type { ChatSubmitOptions, CreateChatLoopDeps, StepPipelineEnd } from "../chat-loop.js";
@@ -619,12 +619,12 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 	const recordCanceledBeforeAdmission = async (input: {
 		userTurnId: string;
 		continuation: boolean;
-		control: TurnControlRecord | null;
+		controlRunIds: ReadonlyArray<string> | null;
 		submittedAt: number;
 	}): Promise<void> => {
 		if (!deps.session?.current()) return;
 		try {
-			if (input.control) outcomeCollector.recordControl(input.control);
+			if (input.controlRunIds !== null) outcomeCollector.recordControl(input.userTurnId, input.controlRunIds);
 			const collected = outcomeCollector.take(input.userTurnId);
 			const missingReceipts = await workerReceipts.awaitSeal(collected.harness.runIds);
 			const record = reduceTurnOutcome({

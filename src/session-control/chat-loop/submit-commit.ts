@@ -13,7 +13,6 @@ import type { ContextSnapshot } from "../../domains/session/context-accounting.j
 import { replaceEngineMessages } from "../../engine/agent.js";
 import { effortChangeKeepsCache } from "../../engine/apis/cache-family.js";
 import type { AnthropicMessagesCompat } from "../../engine/types.js";
-import type { TurnControlRecord } from "../../lib/turn-control/index.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
 import type { SubmitEvidence } from "../run-evidence.js";
@@ -35,7 +34,7 @@ interface SubmitCommitInput {
 	reservedUserTurnId: string;
 	operatorText: string;
 	referencedPaths: readonly string[];
-	turnControlRecord: TurnControlRecord | null;
+	turnControlRunIds: ReadonlyArray<string> | null;
 	pendingSkillPolicy: PendingSkillToolPolicy | undefined;
 	toolSignature: string;
 	askUserPolicy: AskUserToolPolicy | undefined;
@@ -218,7 +217,7 @@ function finishSubmittedTurn(
 		previousRunSnapshot,
 		previousThinkingLevel,
 		previousModel,
-		turnControlRecord,
+		turnControlRunIds,
 		pendingSkillPolicy,
 		toolSignature,
 		askUserPolicy,
@@ -228,22 +227,8 @@ function finishSubmittedTurn(
 	const { userTurnId, turnIndex } = appended;
 	let { turnSnapshot } = input;
 	context.logPromptCompileIfPending();
-	if (turnControlRecord) {
-		outcomeCollector.recordControl(turnControlRecord);
-		if (deps.session?.current()) {
-			try {
-				deps.session.appendEntry({
-					kind: "custom",
-					customType: "turnControl",
-					parentTurnId: state.lastTurnId,
-					display: false,
-					data: turnControlRecord,
-				});
-			} catch {
-				/* S6: ledger recording is best effort and never costs the admitted turn. */
-			}
-		}
-	}
+	if (turnControlRunIds !== null)
+		outcomeCollector.recordControl(userTurnId ?? input.reservedUserTurnId, turnControlRunIds);
 	// #423: Pi's native effort and tool updates preserve the cached prefix on capable models.
 	const cacheModel = agentRuntime.agent.state.model;
 	const cacheCompat =

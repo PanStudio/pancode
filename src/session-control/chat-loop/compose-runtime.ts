@@ -153,20 +153,7 @@ export function createChatLoopTurnRuntime(
 				const result = await deps.turnControl.run({ userTurnId, signal: controllerAbort.signal });
 				if (controllerAbort.signal.aborted || ownerSignal?.aborted || identity !== loop.submitGeneration) return null;
 				noteTurnControlCollection(result);
-				outcomeCollector.recordControl(result.record);
-				if (deps.session?.current()) {
-					try {
-						deps.session.appendEntry({
-							kind: "custom",
-							customType: "turnControl",
-							parentTurnId: state.lastTurnId,
-							display: false,
-							data: result.record,
-						});
-					} catch {
-						/* S6: ledger recording is best effort and never costs the continuation. */
-					}
-				}
+				outcomeCollector.recordControl(userTurnId, result.runIds);
 				return result.block;
 			} finally {
 				signal?.removeEventListener("abort", forward);

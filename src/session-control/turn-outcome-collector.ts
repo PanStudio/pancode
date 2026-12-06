@@ -20,12 +20,11 @@ import {
 import { FINISH_CONTRACT_REGISTRATION_ID } from "../domains/safety/finish-contract-registration.js";
 import { hashToolCall } from "../domains/safety/loop-detector.js";
 import { checkPassedForCall } from "../domains/safety/run-effects.js";
-import type { TurnControlRecord, TurnOutcomeRecord } from "../lib/turn-control/index.js";
+import type { TurnOutcomeRecord } from "../lib/turn-control/index.js";
 import { dispatchKeysFromArgs } from "../lib/turn-control/index.js";
 import { completionOfToolResult } from "../tools/finish.js";
 
 interface CollectedTurn {
-	readonly control: TurnOutcomeRecord["control"];
 	readonly toolNames: ReadonlyArray<string>;
 	readonly readOnlyCallsBeforeFirstDispatch: number;
 	readonly dispatches: TurnOutcomeRecord["coordinator"]["dispatches"];
@@ -51,7 +50,7 @@ export interface TurnOutcomeCollector extends MiddlewareHookRegistration, ReadSt
 	): void;
 	seedClarificationStreak(value: number): void;
 	clarificationStreak(): number;
-	recordControl(record: TurnControlRecord): void;
+	recordControl(turnId: string, runIds: ReadonlyArray<string>): void;
 	/**
 	 * Start the outcome ledger on `hub`: it reads the settling firings of the session `currentSession` names off their
 	 * `middleware.fired` rows, and the loop guard's escalations, and writes one `surface.settled` per firing. A firing
@@ -193,7 +192,6 @@ function claimsFact(surface: string, call: CallFact): boolean {
 
 function emptyTurn(previousClarificationStreak: number): CollectedTurn {
 	return {
-		control: null,
 		toolNames: [],
 		readOnlyCallsBeforeFirstDispatch: 0,
 		dispatches: [],
@@ -492,29 +490,17 @@ export function createTurnOutcomeCollector(options: { workspaceRoot?: () => stri
 			if (applied === null) settle(firing, "expired", { kind: "none" });
 			else settle(firing, "acted", { kind: "receipt", ref: applied });
 		},
-		recordControl(record) {
-			userTurnId = record.turnId;
-			// A refused act may still have started workers; those runs belong to the turn.
-			const runIds =
-				record.executed === null
-					? []
-					: "runIds" in record.executed
-						? record.executed.runIds
-						: (record.executed.startedRunIds ?? []);
+		recordControl(turnId, runIds) {
+			userTurnId = turnId;
 			active = {
 				...active,
-				control: {
-					decision: record.decision.kind,
-					decisionHash: record.decisionHash,
-					executed: record.executed !== null && "runIds" in record.executed,
-				},
 				harness: {
 					...active.harness,
-					reads: harnessReads.get(record.turnId) ?? active.harness.reads,
+					reads: harnessReads.get(turnId) ?? active.harness.reads,
 					runIds: [...active.harness.runIds, ...runIds],
 				},
 			};
-			harnessReads.delete(record.turnId);
+			harnessReads.delete(turnId);
 		},
 		observeReadStreak(step) {
 			if (step.kind === "fold") {

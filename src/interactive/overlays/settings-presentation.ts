@@ -106,8 +106,6 @@ export function formatSettingsValue(path: string, value: string): string {
 	if (value === "(built-in)") return "Built in";
 	if (value === "(defaults)") return "Default keys";
 	if (value === "(turn end only)") return "At turn end";
-	if (path === "turnControl.hooks" && !value.startsWith("["))
-		return `${value.split(",").filter((entry) => entry.trim().length > 0).length} enabled`;
 	if (path === "chat.maxOutputTokens" && value === "0") return "Model limit";
 	if (path === "context.workingSet.minEvictableTokens" && value === "0") return "Any size";
 	if ((path === "chat.retry.maxRetries" || path === "fleet.retry.maxRetries") && value === "0") return "No retries";
@@ -121,7 +119,6 @@ export function formatSettingsValue(path: string, value: string): string {
 				: collection !== null && typeof collection === "object"
 					? Object.keys(collection).length
 					: 0;
-			if (path === "turnControl.hooks") return `${count} enabled`;
 			if (path === "fleet.rosters") return count === 0 ? "No rosters" : `${count} rosters`;
 			if (path === "fleet.hosts") return count === 0 ? "No remote hosts" : `${count} remote hosts`;
 			if (path === "interface.keybindings")

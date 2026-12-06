@@ -7,7 +7,6 @@ import { requestFits } from "../../domains/context/budget/request-fit.js";
 import type { CompiledSessionPrompt } from "../../domains/prompts/compiler.js";
 import type { ContextSnapshot } from "../../domains/session/context-accounting.js";
 import type { ImageContent } from "../../engine/types.js";
-import type { TurnControlRecord } from "../../lib/turn-control/index.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
 import { withSettledHistory } from "../message-list-digest.js";
 import { resolveFitOutputReserve, turnAdmissionRemedy } from "../output-reserve.js";
@@ -48,7 +47,7 @@ interface SubmitFitInput {
 	agentRuntime: AgentRuntime;
 	reservedUserTurnId: string;
 	images: ImageContent[] | undefined;
-	turnControlRecord: TurnControlRecord | null;
+	turnControlRunIds: ReadonlyArray<string> | null;
 	pendingSkillPolicy: PendingSkillToolPolicy | undefined;
 	toolSignature: string;
 	composeSubmittedText: () => string;
@@ -88,7 +87,7 @@ export async function fitSubmittedTurn(loop: ChatLoopScope, input: SubmitFitInpu
 		agentRuntime,
 		reservedUserTurnId,
 		images,
-		turnControlRecord,
+		turnControlRunIds,
 		pendingSkillPolicy,
 		toolSignature,
 		composeSubmittedText,
@@ -142,7 +141,7 @@ export async function fitSubmittedTurn(loop: ChatLoopScope, input: SubmitFitInpu
 			await recordCanceledBeforeAdmission({
 				userTurnId: reservedUserTurnId,
 				continuation: options.requestContinuation === true,
-				control: turnControlRecord,
+				controlRunIds: turnControlRunIds,
 				submittedAt,
 			});
 			return null;
@@ -237,7 +236,7 @@ export async function fitSubmittedTurn(loop: ChatLoopScope, input: SubmitFitInpu
 			await recordCanceledBeforeAdmission({
 				userTurnId: reservedUserTurnId,
 				continuation: options.requestContinuation === true,
-				control: turnControlRecord,
+				controlRunIds: turnControlRunIds,
 				submittedAt,
 			});
 			return null;

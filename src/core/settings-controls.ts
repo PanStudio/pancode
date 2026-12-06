@@ -96,7 +96,6 @@ export interface SettingControl {
  */
 const MENU_ROWS = new Set([
 	"fleet.defaultHost",
-	"turnControl.hooks",
 	"chat.cacheKeepalive",
 	"chat.loopsUntilStopped",
 	"chat.replyLanguage",

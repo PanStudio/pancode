@@ -29,7 +29,6 @@ import {
 } from "../../domains/providers/index.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { Input } from "../../engine/tui.js";
-import { TURN_CONTROL_HOOKS } from "../../lib/turn-control/index.js";
 import {
 	cycleAffordance,
 	defaultValueFor,
@@ -44,13 +43,7 @@ import {
 	scopeForId,
 	sectionForSetting,
 } from "./settings-center-model.js";
-import {
-	DRAFT_EDITOR_KEYS,
-	editEnumListSubmenu,
-	joinNotes,
-	keepDraftOnEscape,
-	keptSettingDrafts,
-} from "./settings-editors.js";
+import { DRAFT_EDITOR_KEYS, joinNotes, keepDraftOnEscape, keptSettingDrafts } from "./settings-editors.js";
 import { formatSettingsValue } from "./settings-presentation.js";
 import { SubmenuWrapper } from "./settings-submenus.js";
 import { chooseOrCustomize } from "./settings-value-picker.js";
@@ -176,16 +169,6 @@ export function connectionUrlCta(): SettingsCenterItem {
 		valueSegments: [{ text: "Enter an endpoint URL", tone: "neutral" }],
 	};
 }
-
-const TURN_PREPARATION_LABELS: Readonly<Record<(typeof TURN_CONTROL_HOOKS)[number], string>> = {
-	"detached-collection": "Collect finished background runs",
-};
-
-const turnPreparationSubmenu = editEnumListSubmenu(
-	"Before PanCode answers",
-	TURN_CONTROL_HOOKS,
-	TURN_PREPARATION_LABELS,
-);
 
 export function thinkingChoices(
 	providers: ProvidersContract | undefined,
@@ -323,11 +306,9 @@ export function commonControlItem(
 		readOnly: control.readOnly,
 		presentationKind: "setting",
 		valueSegments: [],
-		...(control.path === "turnControl.hooks"
-			? { submenu: turnPreparationSubmenu }
-			: control.choices || control.kind === "boolean"
-				? { values: [...(control.choices ?? ["true", "false"])] }
-				: { submenu: controlValueSubmenu(control, live, steps) }),
+		...(control.choices || control.kind === "boolean"
+			? { values: [...(control.choices ?? ["true", "false"])] }
+			: { submenu: controlValueSubmenu(control, live, steps) }),
 	};
 }
 

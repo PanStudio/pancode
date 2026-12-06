@@ -12,7 +12,6 @@ import type { StoreTagClass } from "@pancode/store/backend";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProfileId } from "../domains/system-one/profiles.js";
 import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js";
-import type { TurnControlSettings } from "../lib/turn-control/index.js";
 import type { FundingDefinitions } from "./funding-config.js";
 import type { ModelTier } from "./model-tier.js";
 import type { PresetSettings } from "./presets.js";
@@ -1012,9 +1011,6 @@ interface IntegrationsSettings {
 
 export const DEFAULT_SETTINGS = {
 	version: 2 as const,
-	turnControl: {
-		hooks: ["detached-collection"],
-	} as TurnControlSettings,
 	connections: [] as ConnectionDescriptor[],
 	funding: {} as FundingDefinitions,
 	presets: { use: null } as PresetSettings,

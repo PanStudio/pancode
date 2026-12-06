@@ -59,7 +59,6 @@ const EXTRA_SECRET_PATTERNS: ReadonlyArray<RegExp> = [
  * closed enum array, BCP 47 language tag, or symbolic worktree mode (`disk`, `tmpfs`, `auto`).
  */
 const PORTABLE_LEAF_SPEC = `
-turnControl: hooks
 chat: thinkingLevel modelPicker.recentLimit maxOutputTokens prewarm cacheKeepalive loopsUntilStopped replyLanguage
 chat.retry: enabled maxRetries baseDelayMs maxDelayMs streamStallMs firstTokenStallMs
 chat.steering.triage: enabled thinkingLevel minQueued timeoutMs autoInterrupt

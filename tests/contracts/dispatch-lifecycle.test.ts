@@ -1067,7 +1067,6 @@ describe("dispatch session ownership across sessions", () => {
 				deepStrictEqual(openDetachedBatchViews(fork.contract), []);
 				// The parent's next turn is told once who collected its batch and how each run ended.
 				const parentTurns = createTurnControlRunner({
-					getSettings: () => DEFAULT_SETTINGS,
 					dispatch: parent.contract,
 					getTurnConstraints: () => undefined,
 					finishedDetachedBatchIds: () => finishedDetachedBatchIds(parent.contract),
@@ -1290,7 +1289,6 @@ describe("dispatch session ownership across sessions", () => {
 				await handle.finalPromise;
 				okResult(await fork.call(ToolNames.Monitor, { mode: "collect", batch_id: "batch-r" }));
 				const parentTurns = createTurnControlRunner({
-					getSettings: () => DEFAULT_SETTINGS,
 					dispatch: parent.contract,
 					getTurnConstraints: () => undefined,
 					finishedDetachedBatchIds: () => finishedDetachedBatchIds(parent.contract),

@@ -40,7 +40,7 @@ export interface ChatLoopScope {
 	readonly deps: CreateChatLoopDeps;
 	readonly createAgent: (options?: EngineAgentOptions) => EngineAgentHandle;
 	readonly middlewareToolChoice: MiddlewareToolChoiceControl;
-	readonly noteTurnControlCollection: ({ block, record }: Awaited<ReturnType<TurnControlRunner["run"]>>) => void;
+	readonly noteTurnControlCollection: (result: Awaited<ReturnType<TurnControlRunner["run"]>>) => void;
 	readonly toolStartTimes: Map<string, number>;
 	readonly setTurnPreparation: (phase: TurnPreparationPhase) => void;
 	readonly markPreparationStep: (step: TurnPreparationStep) => void;

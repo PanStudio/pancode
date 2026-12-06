@@ -239,18 +239,8 @@ describe("turn-outcome-settlement", () => {
 					...(continuation
 						? {
 								turnControl: {
-									async run(input) {
-										return {
-											block,
-											record: {
-												version: 1,
-												turnId: input.userTurnId,
-												factsDigest: "fixture",
-												decision: { kind: "collect", batchIds: ["finished"] },
-												decisionHash: "fixture",
-												executed: { runIds: ["run-finished"], blockChars: block.length, durationMs: 1 },
-											},
-										};
+									async run() {
+										return { block, runIds: ["run-finished"] };
 									},
 								} as NonNullable<CreateChatLoopDeps["turnControl"]>,
 							}
@@ -326,7 +316,7 @@ describe("turn-outcome-settlement", () => {
 						continuation ? entries.find((entry) => entry.kind === "message" && entry.role === "user")?.turnId : "turn-1",
 					);
 					strictEqual(outcome.turnIndex, 0);
-					strictEqual(row.parentTurnId, continuation ? "turn-3" : "turn-2");
+					strictEqual(row.parentTurnId, "turn-2");
 					strictEqual(row.display, false);
 					strictEqual(outcome.coordinator.toolCalls, 0);
 					const { coordinator } = outcome.tokens;
@@ -364,20 +354,9 @@ describe("turn-outcome-settlement", () => {
 			knownConnections: () => new Set([connection.id]),
 			middleware: createMiddlewareBundle({ registrations: [createUnbackedWorkerClaimRegistration()] }).contract,
 			turnControl: {
-				async run({ userTurnId }) {
+				async run() {
 					const block = source === "injected" ? "[Collected]\nThe scout found the fixture." : null;
-					return {
-						block,
-						record: {
-							version: 1,
-							turnId: userTurnId,
-							factsDigest: "fixture",
-							decision:
-								block === null ? { kind: "none", reason: "nothing-finished" } : { kind: "collect", batchIds: ["fixture"] },
-							decisionHash: "fixture",
-							executed: block === null ? null : { runIds: ["scout"], blockChars: block.length, durationMs: 1 },
-						},
-					};
+					return { block, runIds: block === null ? [] : ["scout"] };
 				},
 			},
 			createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
@@ -495,17 +474,7 @@ describe("turn-outcome-settlement", () => {
 					reservedId = input.userTurnId;
 					started();
 					await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
-					return {
-						block: null,
-						record: {
-							version: 1,
-							turnId: input.userTurnId,
-							factsDigest: "fixture",
-							decision: { kind: "none" },
-							decisionHash: "fixture",
-							executed: { refused: "canceled", startedRunIds: ["scout-1"] },
-						},
-					};
+					return { block: null, runIds: ["scout-1"] };
 				},
 			} as unknown as NonNullable<CreateChatLoopDeps["turnControl"]>,
 			createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({

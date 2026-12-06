@@ -4,7 +4,6 @@ import type { CallFailureRecord } from "../../core/call-failure.js";
 import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import { isRecord } from "../../core/type-guards.js";
-import type { WorkflowDecision } from "./decide.js";
 
 /** Budget admission can fail before a provider call exists (#430). */
 export interface TurnFailureRecord extends Omit<CallFailureRecord, "stage"> {
@@ -25,11 +24,6 @@ export interface TurnOutcomeRecord {
 	readonly turnIndex: number; // operator turns before this one in the session
 	/** True for the automatic follow-up a middleware nudge requested, which is not an operator turn. */
 	readonly continuation: boolean;
-	readonly control: {
-		decision: WorkflowDecision["kind"];
-		decisionHash: string | null;
-		executed: boolean;
-	} | null;
 	readonly coordinator: {
 		readonly toolCalls: number;
 		readonly byTool: Readonly<Record<string, number>>;
@@ -81,7 +75,6 @@ export interface TurnOutcomeRecord {
 }
 
 export interface TurnOutcomeInput {
-	readonly control?: TurnOutcomeRecord["control"];
 	readonly turnId: string;
 	readonly turnIndex: number;
 	readonly continuation: boolean;
@@ -171,7 +164,6 @@ export function reduceTurnOutcome(input: TurnOutcomeInput): TurnOutcomeRecord {
 		turnId: input.turnId,
 		turnIndex: input.turnIndex,
 		continuation: input.continuation,
-		control: input.control ?? null,
 		coordinator: {
 			toolCalls: input.toolNames.length,
 			byTool: { ...byTool },

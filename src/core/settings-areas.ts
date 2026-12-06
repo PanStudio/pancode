@@ -76,15 +76,7 @@ export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly stri
 		"Funding",
 	],
 	chat: ["Replies", "Alerts", "Recovery", "Transcript", "Keyboard", "Guidance", "Updates", "Graphical app"],
-	workers: [
-		"Default worker",
-		"Automatic routing",
-		"Hosts",
-		"Limits & retries",
-		"Run history",
-		"Loops",
-		"Before PanCode answers",
-	],
+	workers: ["Default worker", "Automatic routing", "Hosts", "Limits & retries", "Run history", "Loops"],
 	context: ["Compaction", "Context cleanup", "Proactive memory", "Semantic search"],
 	safety: ["Autonomy", "Safety judge", "Worker approvals", "Sandbox", "Review", "Spending & tool limits"],
 	workspace: ["Files pane", "Panes", "Git", "Task copies", "Store", "Hub", "External agents", "Plugins"],
@@ -273,7 +265,6 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 	if (under(path, "integrations.git")) return place("workspace", "Git");
 	if (under(path, "store")) return place("workspace", "Store");
 	if (under(path, "integrations.hub")) return place("workspace", "Hub");
-	if (under(path, "turnControl")) return place("workers", "Before PanCode answers");
 	if (under(path, "fleet.default")) return place("workers", "Default worker");
 	if (path === "fleet.defaultHost" || under(path, "fleet.hosts") || under(path, "fleet.endpoints"))
 		return place("workers", "Hosts");
