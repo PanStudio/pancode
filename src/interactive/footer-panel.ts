@@ -6,9 +6,7 @@ import type { JobRecord } from "../core/job-types.js";
 import { jobPollFailure } from "../core/job-types.js";
 import type { Text } from "../engine/tui.js";
 import { truncateToWidth, visibleWidth } from "../engine/tui.js";
-import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { isHelperRun } from "../session-control/worker-stream.js";
-import type { DispatchBoardRow, DispatchBoardStatus } from "./dispatch-row-model.js";
+import type { DispatchBoardStatus } from "./dispatch-row-model.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
 
 /** Shared footer projection of live and failed worker states. */
@@ -19,56 +17,6 @@ export const ACTIVE_DISPATCH_STATUSES: ReadonlySet<DispatchBoardStatus> = new Se
 	"retrying",
 	"stale",
 ]);
-const FAILED_DISPATCH_STATUSES: ReadonlySet<DispatchBoardStatus> = new Set(["failed", "aborted", "dead"]);
-
-/** Run counts only: tokens are the read model's to total, and the footer already shows the session's (#434 §11.3). */
-function dispatchStatusCounts(rows: ReadonlyArray<DispatchBoardRow>): {
-	active: number;
-	completed: number;
-	failed: number;
-} {
-	let active = 0;
-	let completed = 0;
-	let failed = 0;
-	for (const row of rows) {
-		if (ACTIVE_DISPATCH_STATUSES.has(row.status)) active += 1;
-		else if (row.status === "completed") completed += 1;
-		else if (FAILED_DISPATCH_STATUSES.has(row.status)) failed += 1;
-	}
-	return { active, completed, failed };
-}
-
-export function dispatchSegment(rows: ReadonlyArray<DispatchBoardRow> | null | undefined): string | null {
-	if (!rows || rows.length === 0) return null;
-	const groups = [
-		{ label: "helpers", rows: rows.filter(isHelperRun) },
-		{ label: "dispatch", rows: rows.filter((row) => !isHelperRun(row)) },
-	];
-	return groups
-		.filter((group) => group.rows.length > 0)
-		.map((group) => {
-			const counts = dispatchStatusCounts(group.rows);
-			const parts: string[] = [];
-			if (group.label === "helpers") {
-				const names = new Map<string, number>();
-				for (const row of group.rows) names.set(row.agentId, (names.get(row.agentId) ?? 0) + 1);
-				parts.push(
-					[...names]
-						.slice(0, 2)
-						.map(
-							([name, count]) => `${sanitizeCallTargetText(name).slice(0, 24)}${count > 1 ? ` ${GLYPH.times}${count}` : ""}`,
-						)
-						.join(", "),
-				);
-				if (names.size > 2) parts.push(`+${names.size - 2} kinds`);
-			}
-			if (counts.active > 0) parts.push(`${counts.active} active`);
-			if (counts.completed > 0) parts.push(`${counts.completed} done`);
-			if (counts.failed > 0) parts.push(`${counts.failed} failed`);
-			return `${group.label} ${parts.length > 0 ? parts.join(" ") : `${group.rows.length} runs`}`;
-		})
-		.join(` ${GLYPH.sep} `);
-}
 
 export interface FooterPanel {
 	view: Text;

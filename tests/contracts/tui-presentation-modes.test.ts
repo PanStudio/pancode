@@ -29,7 +29,7 @@ test("ASCII glyph selection is startup-wide and keeps decision marks, frames, an
 		import { renderEditorRail } from "./src/interactive/editor-rails.ts";
 		import { PancodeOverlayFrame } from "./src/interactive/overlay-frame.ts";
 		import { cardHead, cardRows } from "./src/interactive/card.ts";
-		import { renderCapabilityMap, selectWhisperCue } from "./src/interactive/footer/teaching.ts";
+		import { selectWhisperCue } from "./src/interactive/footer/teaching.ts";
 		import { DEFAULT_SETTINGS } from "./src/core/defaults.ts";
 		import { createBootWelcome } from "./src/interactive/welcome-dashboard.ts";
 		import { createMermaidMarkdownTransform } from "./src/interactive/renderers/mermaid.ts";
@@ -50,11 +50,10 @@ test("ASCII glyph selection is startup-wide and keeps decision marks, frames, an
 			status: { phase: "idle", since: 0, lastMeaningfulAt: 0, watchdogTier: 0, watchdogPeak: 0, localRuntime: false },
 		};
 		const tip = selectWhisperCue(teachingState, 96, 0) ?? "";
-		const capMap = renderCapabilityMap(teachingState, 96).lines;
 		const mermaid = createMermaidMarkdownTransform(theme)("\`\`\`mermaid\\ngraph TD\\nA[Start] --> B[End]\\n\`\`\`\\n", 80);
 		delete process.env.PANCODE_ASCII;
 		process.env.TERM = "xterm-256color";
-		console.log(JSON.stringify({ glyphs: GLYPH, lines, overlay, card, rail, welcome, tip, capMap, mermaid }));
+		console.log(JSON.stringify({ glyphs: GLYPH, lines, overlay, card, rail, welcome, tip, mermaid }));
 	`;
 	for (const fallback of [{ PANCODE_ASCII: "1", TERM: "xterm-256color" }, { TERM: "dumb" }, { TERM: "unknown" }]) {
 		const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probe], {
@@ -71,7 +70,6 @@ test("ASCII glyph selection is startup-wide and keeps decision marks, frames, an
 			rail: string;
 			welcome: string[];
 			tip: string;
-			capMap: string[];
 			mermaid: string;
 		};
 		ok(Object.values(output.glyphs).every((glyph) => /^[\x20-\x7e]*$/u.test(glyph)));
@@ -88,9 +86,6 @@ test("ASCII glyph selection is startup-wide and keeps decision marks, frames, an
 		strictEqual(output.welcome.length, 1);
 		match(stripTerminalSequences(output.welcome[0] ?? ""), /^\[V\] PanCode \d/u);
 		match(output.tip, /^Try \/run to dispatch parallel workers$/u);
-		ok(output.capMap.length === 5);
-		ok(output.capMap.map(stripTerminalSequences).every((line) => /^[\x20-\x7e]+$/u.test(line)));
-		match(stripTerminalSequences(output.capMap[1] ?? ""), /\/run, Alt\+W/u);
 		ok(/^[\x20-\x7e\n]+$/u.test(stripTerminalSequences(output.mermaid)), output.mermaid);
 		match(output.mermaid, /\+-+\+/u);
 		match(output.mermaid, /\bv\b/u);

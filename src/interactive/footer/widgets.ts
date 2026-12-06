@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { formatCount } from "../../core/format-time.js";
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import type { ContextActivityStatus, MemoryGuardianState } from "../../core/telemetry/session-vocabulary.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
@@ -100,8 +99,6 @@ export interface ContextEngineFacts {
 /** Dynamic agent work: the live action quadrant. */
 export interface AgentWorkFacts {
 	statusText: string | null;
-	dispatchSummary: string | null;
-	toolTally: string;
 	dispatchRows: ReadonlyArray<DispatchBoardRow>;
 	contextActivity?: {
 		message: string;
@@ -150,39 +147,6 @@ export function fitDashboardLine(line: string, width: number): string {
  */
 function cell(text: string, width: number): string {
 	return padAnsi(text, width, GLYPH.ellipsis);
-}
-
-/**
- * The tools row answers two different questions and used to answer only the
- * second: what the model can reach, and what it has called. `registered` is the
- * count of tool schemas sent to the provider this turn, so a session that has
- * only dispatched still reports the tools it holds instead of reading "none",
- * which said the model had no tools at all.
- */
-export function formatToolTally(snapshot: ToolTallySnapshot | null | undefined, registered?: number | null): string {
-	const available =
-		typeof registered === "number" && Number.isFinite(registered) && registered > 0
-			? `${Math.floor(registered)} available`
-			: null;
-	if (!snapshot) return available ?? "none";
-	const entries = Object.entries(snapshot.tools)
-		.filter(([name, count]) => count > 0 && name.toLowerCase() !== "dispatch")
-		.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-		.slice(0, 4)
-		.map(([name, count]) => `${name} ${formatCount(count)}`);
-	const called = entries.length > 0 ? entries.join(` ${GLYPH.sep} `) : available !== null ? null : "none";
-	const prefix = [available, called].filter((part): part is string => part !== null).join(` ${GLYPH.sep} `);
-	const active =
-		typeof snapshot.active === "number" && snapshot.active > 0
-			? ` ${GLYPH.sep} active ${formatCount(snapshot.active)}`
-			: "";
-	const truncated =
-		typeof snapshot.truncatedResults === "number" && snapshot.truncatedResults > 0
-			? ` ${GLYPH.sep} trunc ${formatCount(snapshot.truncatedResults)}`
-			: "";
-	// `1✗` read as a glyph puzzle; a count of failures says what it counts, and none is not worth a chip.
-	const failed = snapshot.errors > 0 ? ` ${GLYPH.sep} ${formatCount(snapshot.errors)} failed` : "";
-	return `${prefix}${active}${truncated}${failed}`;
 }
 
 /**

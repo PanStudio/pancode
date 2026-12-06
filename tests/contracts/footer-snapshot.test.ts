@@ -14,7 +14,6 @@ import type { Notification } from "../../src/interactive/footer/notifications.js
 import { formatNotificationPanel } from "../../src/interactive/footer/notifications.js";
 import { dashboardPageViewport, renderCompactDashboard } from "../../src/interactive/footer/pages.js";
 import { renderStatusLineParts } from "../../src/interactive/footer/status-line.js";
-import { dispatchSegment } from "../../src/interactive/footer-panel.js";
 import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
 import { GLYPH } from "../../src/interactive/theme/index.js";
 import { redactSecretString } from "../../src/lib/secrets/redaction.js";
@@ -212,7 +211,6 @@ test("retrying and cancelling workers count as active on every footer surface", 
 		{ ...base, runId: "cancel", status: "cancelling" },
 	];
 	state.agent.dispatchRows = state.dispatchRows;
-	match(dispatchSegment(state.dispatchRows) ?? "", /2 active/u);
 	const band = createFleetBand({ getRows: () => state.dispatchRows, now: () => state.now });
 	for (const width of [80, 120, 200]) {
 		const compact = renderCompactDashboard(state, width);

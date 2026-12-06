@@ -59,8 +59,6 @@ export function footerState(): FooterDashboardRenderState {
 		},
 		agent: {
 			statusText: "exploring",
-			dispatchSummary: "helpers scout 1 running",
-			toolTally: "19 available",
 			dispatchRows: [row],
 			lastTurn: null,
 		},

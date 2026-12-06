@@ -10,7 +10,6 @@
 
 import { copilotContextTierLabel } from "../../domains/providers/index.js";
 import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
-import { dispatchSegment } from "../footer-panel.js";
 import type {
 	HarnessFactsSnapshot,
 	HarnessFactsSource,
@@ -28,7 +27,6 @@ import type { ComposerKeyContext, KeyHintFacts } from "./key-hints.js";
 import { routeFirstOutput, silenceNoteForms } from "./silence-note.js";
 import { footerTelemetry } from "./spend.js";
 import type { WorkspaceFacts } from "./widgets.js";
-import { formatToolTally } from "./widgets.js";
 
 export interface FooterRenderUiContext {
 	readonly width: number;
@@ -182,8 +180,6 @@ export function projectFooterRenderState(
 		},
 		agent: {
 			statusText: null,
-			dispatchSummary: dispatchSegment(work.dispatchRows),
-			toolTally: formatToolTally(activity.toolCounts, context.ledger?.toolCount ?? null),
 			dispatchRows: work.dispatchRows,
 			contextActivity: activity.contextActivity,
 			lastTurn: activity.lastTurn,
