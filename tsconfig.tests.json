@@ -11,8 +11,7 @@
 		"hub/packs/plugins/*/src/**/*",
 		"packages/*/src/**/*",
 		"packages/*/tests/**/*",
-		"scripts/**/*.ts",
-		"tsup.config.ts"
+		"scripts/**/*.ts"
 	],
 	"exclude": ["node_modules", "dist", "tests/fixtures/typecheck-corpus"]
 }

@@ -48,6 +48,7 @@ use system `/tmp` or commit run output under `scripts/`.
 `build/` — Build and bundling:
 
 - `build/build.ts`: `pnpm run build`. Regenerates the runtime registration module, runs tsup for the CLI and worker bundles, then the three asset steps below in order; `--clean` empties `dist/` first and `--watch` rebuilds the bundles on change.
+- `build/tsup.config.ts`: tsup bundle entries, chunk merging, declaration emit, and post-build GUI/grammar/notice asset assembly imported by `build/build.ts`.
 - `build/build-runtime-registration.ts`: generates `src/domains/extensions/runtime-registration.mjs` from the SDK's registration rules; lint checks the committed module.
 - `build/build-output.ts`: shared stage timing, size and color output for the build steps.
 - `build/chunk-merge.ts`: tsup plugin that merges esbuild's split chunks into the few files each boot path loads.

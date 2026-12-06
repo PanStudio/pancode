@@ -10,7 +10,7 @@
  * scaffold templates (copied as a directory). Everything else packs. The
  * public extension types need no loose source: the scaffold's tsconfig paths
  * name the bundled declarations under dist/sdk/, which tsup builds
- * (tsup.config.ts `dts`).
+ * (scripts/build/tsup.config.ts `dts`).
  *
  * Shared by scripts/build/build-source-pack.ts, which writes the pack and the
  * .npmignore in each source root that keeps packed files out of the tarball, and by

@@ -31,7 +31,7 @@ tests/
 └── boundaries/      # check-boundaries.ts, the compile-time import rules
 ```
 
-`pnpm-workspace.yaml` lists the root package, `apps/*` and `packages/*`. The root build (`tsup.config.ts`) bundles the application's server and its two worker entries into `dist/gui/` and builds the browser client into `dist/gui/client`. `pancode gui` starts `dist/gui/server.js` ([gui.ts](../../src/cli/gui.ts)). [The graphical application boundary](#the-graphical-application-boundary) below describes how it reaches the root sources.
+`pnpm-workspace.yaml` lists the root package, `apps/*` and `packages/*`. The root build (`scripts/build/tsup.config.ts`) bundles the application's server and its two worker entries into `dist/gui/` and builds the browser client into `dist/gui/client`. `pancode gui` starts `dist/gui/server.js` ([gui.ts](../../src/cli/gui.ts)). [The graphical application boundary](#the-graphical-application-boundary) below describes how it reaches the root sources.
 
 ## Domains
 

@@ -95,7 +95,7 @@ interface RunningBuild {
 /**
  * A process running from a checkout's dist/ records its build there, so the
  * next build of that checkout keeps the chunks this process may still import
- * (tsup.config.ts prunes only chunks no live hold lists). Installed packages
+ * (scripts/build/tsup.config.ts prunes only chunks no live hold lists). Installed packages
  * are never rebuilt in place and get no hold.
  */
 function holdBuildFiles(record: RunningBuild): string | null {
