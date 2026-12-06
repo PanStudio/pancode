@@ -16,6 +16,7 @@ import {
 	createHypothesisCaptureRegistration,
 } from "../../domains/claims/index.js";
 import { PANCODE_KEYBINDINGS, type PancodeKeybinding } from "../../domains/config/keybindings.js";
+import { createScopedRuleReminderRegistration } from "../../domains/context/scoped-rule-reminder.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
 import type { FleetRunLauncher } from "../../domains/dispatch/fleet-run-launcher.js";
@@ -33,6 +34,7 @@ import { createGuidanceRegistration } from "../../domains/middleware/guidance.js
 import { type CompletionFact, createTurnPlanCueRegistration } from "../../domains/middleware/index.js";
 import { createTaskBoardDigestRegistration, createTaskNudgeRegistration } from "../../domains/middleware/task-nudge.js";
 import { createWatchdogRegistration } from "../../domains/middleware/watchdog.js";
+import type { PromptsContract } from "../../domains/prompts/index.js";
 import type { AutonomyWindow } from "../../domains/safety/autonomy-window.js";
 import { createCitationGroundingRegistration } from "../../domains/safety/citation-grounding.js";
 import type { SafetyContract } from "../../domains/safety/contract.js";
@@ -92,6 +94,7 @@ interface BootTurnHooksInput {
 	memoryWorkspaceRoot: () => string;
 	middlewareRegistrar: MiddlewareRegistrar;
 	options: BootOptions;
+	prompts: PromptsContract | undefined;
 	readRecentSessionEntriesForContract: {
 		(sessionId: string): SessionEntry[];
 		(sessionId: string | undefined): SessionEntry[] | null;
@@ -134,6 +137,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		memoryWorkspaceRoot,
 		middlewareRegistrar,
 		options,
+		prompts,
 		readRecentSessionEntriesForContract,
 		resolveEffectiveAutonomy,
 		restoreResumedRoute,
@@ -358,6 +362,15 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	// DF-1: a final answer that cites line numbers no tool printed gets one
 	// continuation to re-read with line_numbers. Every surface, headless included.
 	middlewareRegistrar.registerHook(createCitationGroundingRegistration());
+
+	if (prompts?.capturedProjectRules) {
+		middlewareRegistrar.registerHook(
+			createScopedRuleReminderRegistration({
+				getSnapshot: (sessionId, cwd) => prompts.capturedProjectRules?.(sessionId, cwd) ?? null,
+				getCwd: () => session?.current()?.cwd ?? process.cwd(),
+			}),
+		);
+	}
 
 	if (!options.headless && !options.acp) {
 		middlewareRegistrar.registerHook(
