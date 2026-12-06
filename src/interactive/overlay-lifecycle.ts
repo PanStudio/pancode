@@ -121,6 +121,7 @@ export interface OverlayLifecycleRuntimeDeps {
 	announceTaskMemorySeedOffer: () => void;
 	/** Rescopes the footer's last-turn line when a session overlay changes the branch. */
 	setLastTurnSummary?: (summary: import("./status/index.js").TurnSummary | null) => void;
+	seedToolCounts?: (snapshot: import("./footer/widgets.js").ToolTallySnapshot) => void;
 	keybindings: ReturnType<typeof import("./keybinding-manager.js").createKeybindingManager>;
 	editor: Pick<import("./pancode-editor.js").PancodeEditor, "getText" | "render" | "setText">;
 	/** Editor-side actions of the queue navigator; the queue itself comes from `app.chat`. */
@@ -305,6 +306,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		readStructuredEntries,
 		announceTaskMemorySeedOffer,
 		setLastTurnSummary,
+		seedToolCounts,
 		keybindings,
 		editor,
 		showOverlayFrame = showPancodeOverlayFrame,
@@ -482,6 +484,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		announceTaskMemorySeedOffer,
 		sessionUsage: deps.app.telemetry,
 		...(setLastTurnSummary ? { setLastTurnSummary } : {}),
+		...(seedToolCounts ? { seedToolCounts } : {}),
 		refreshFooter: () => footer.refresh(),
 		requestRender: () => tui.requestRender(),
 		stderr: (text) => io.stderr(text),

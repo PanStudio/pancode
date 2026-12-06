@@ -37,13 +37,14 @@ import type { SlashCommandContext } from "../session-control/slash-command-types
 import type { ChatPanel } from "./chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "./chat-renderer.js";
 import { emitCommandNotice } from "./command-fallbacks.js";
+import type { ToolTallySnapshot } from "./footer/widgets.js";
 import type { OverlayTransitions } from "./overlay-transitions.js";
 import { openCwdFallbackOverlay } from "./overlays/cwd-fallback.js";
 import { openHandoffReviewOverlay } from "./overlays/handoff-review.js";
 import { openMessagePickerOverlay } from "./overlays/message-picker.js";
 import { openSessionOverlay } from "./overlays/session-selector.js";
 import { openTreeOverlay } from "./overlays/tree-selector.js";
-import { lastTurnSummaryFromLedger } from "./session-last-turn.js";
+import { lastTurnSummaryFromLedger, toolCountsFromLedger } from "./session-last-turn.js";
 import { settleChatBeforeSessionSwitch } from "./session-switch-settlement.js";
 import type { TurnSummary } from "./status/index.js";
 
@@ -84,6 +85,8 @@ export interface OverlaySessionLifecycleDeps {
 	 * just left, beside a Σ total that had already moved.
 	 */
 	setLastTurnSummary?(summary: TurnSummary | null): void;
+	/** Whole-session tool/error counts rescoped alongside the branch totals (zero extra file read). */
+	seedToolCounts?(snapshot: ToolTallySnapshot): void;
 	refreshFooter(): void;
 	requestRender(): void;
 	/** Live terminal width, so the handoff review box tracks the window. */
@@ -175,6 +178,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		const defaults = sessionUsageDefaults(session);
 		deps.sessionUsage?.resetSession(defaults.sessionId);
 		deps.setLastTurnSummary?.(lastTurnSummaryFromLedger(turns, defaults, leafTurnId));
+		deps.seedToolCounts?.(toolCountsFromLedger(turns, leafTurnId));
 	}
 
 	const openResumeOverlay = deps.openSessionOverlay ?? openSessionOverlay;

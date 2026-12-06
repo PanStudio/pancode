@@ -89,6 +89,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 		readStructuredEntries,
 		announceTaskMemorySeedOffer,
 		setLastTurnSummary: (summary) => presentation.setLastTurnSummary(summary),
+		seedToolCounts: (counts) => presentation.seedToolCounts(counts),
 		keybindings,
 		editor,
 		queueNavigator: {
