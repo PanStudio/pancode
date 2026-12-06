@@ -13,6 +13,7 @@ import {
 	type LedgerWireEntry,
 	parseLedgerWireEntry,
 } from "./agentives.js";
+import { CONTROL_FRAME_PREFIX } from "./control-prefix.js";
 import type { LedgerDelivery } from "./peer-data.js";
 import { parseLedgerDeliveries } from "./peer-data.js";
 /**
@@ -64,8 +65,7 @@ export const INTERNAL_HELPER_RESULT_KINDS = [
  */
 export const WORKER_PROTOCOL_VERSION = 3;
 
-/** Marker that promotes one stderr line into the structured control lane. */
-export const CONTROL_FRAME_PREFIX = "@pancode-control/1 ";
+export { CONTROL_FRAME_PREFIX };
 
 /**
  * Lane bounds. Control frames are small and fixed shape, so their ceiling is
