@@ -78,8 +78,6 @@ export interface ToolOverlay {
 	startedAt?: number;
 	toolName: string;
 	toolPreview: string;
-	/** What the call acts on, in the operator's terms: its command, path or search. */
-	toolSubject?: string | undefined;
 	/** The operator started this process directly; no model asked for it. */
 	operatorShell?: boolean | undefined;
 	/** The safety judge holds the call before admission: started by the engine, not yet running. */

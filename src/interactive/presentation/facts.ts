@@ -93,7 +93,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 				toolPreview: "local shell",
 				startedAt: scope.localBashStartedAt,
 				operatorShell: true,
-				...(scope.localBashCommand === null ? {} : { toolSubject: scope.localBashCommand }),
 			},
 		};
 	};
@@ -170,7 +169,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 			prev.preparingToolCall === next.preparingToolCall &&
 			prev.writingCallAsText === next.writingCallAsText &&
 			prev.tool?.toolName === next.tool?.toolName &&
-			prev.tool?.toolSubject === next.tool?.toolSubject &&
 			prev.tool?.judging === next.tool?.judging &&
 			prev.tool?.operatorShell === next.tool?.operatorShell &&
 			prev.retry === next.retry &&

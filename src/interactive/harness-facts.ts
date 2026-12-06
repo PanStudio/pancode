@@ -407,7 +407,6 @@ function sameStatus(a: AgentStatus, b: AgentStatus): boolean {
 		a.preparingToolCall === b.preparingToolCall &&
 		a.writingCallAsText === b.writingCallAsText &&
 		a.tool?.toolName === b.tool?.toolName &&
-		a.tool?.toolSubject === b.tool?.toolSubject &&
 		a.tool?.judging === b.tool?.judging &&
 		a.tool?.operatorShell === b.tool?.operatorShell &&
 		a.retry === b.retry &&

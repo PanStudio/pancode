@@ -22,7 +22,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
 import { getKeybindings, stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
-import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
+import { callActionVerb, sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { tokensPerSecondText } from "../../session-control/assistant-generation-timing.js";
 import { ordinal } from "../../session-control/retry-status-text.js";
@@ -166,54 +166,17 @@ export function isMainBusy(status: AgentStatus): boolean {
 	return status.phase !== "idle" && status.phase !== "ended";
 }
 
-/** Concise activity-row verb phrases per tool kind; full commands stay in the transcript cell and /view. */
-const TOOL_ACTIVITY_PHRASES: Readonly<Record<string, readonly [full: string, short: string]>> = {
-	[ToolNames.Bash]: ["running shell", "shell"],
-	[ToolNames.RunScript]: ["running script", "script"],
-	[ToolNames.Verify]: ["running checks", "checks"],
-	[ToolNames.Git]: ["running git", "git"],
-	[ToolNames.Browser]: ["browsing", "browsing"],
-	[ToolNames.FleetTransfer]: ["transferring files", "transferring"],
-	[ToolNames.Read]: ["reading files", "reading"],
-	[ToolNames.Grep]: ["searching code", "searching"],
-	[ToolNames.Find]: ["finding files", "finding"],
-	[ToolNames.Ls]: ["listing files", "listing"],
-	[ToolNames.Count]: ["counting", "counting"],
-	[ToolNames.CodeNav]: ["navigating code", "navigating"],
-	[ToolNames.Context]: ["loading context", "context"],
-	[ToolNames.Data]: ["querying data", "querying"],
-	[ToolNames.Store]: ["reading store", "store"],
-	[ToolNames.Evidence]: ["checking evidence", "checking"],
-	[ToolNames.Detail]: ["checking evidence", "checking"],
-	[ToolNames.PancodeDocs]: ["reading docs", "docs"],
-	[ToolNames.PancodeHub]: ["checking hub", "hub"],
-	[ToolNames.MemoryRecall]: ["recalling memory", "recalling"],
-	[ToolNames.CredentialPresent]: ["checking credentials", "checking"],
-	[ToolNames.Vision]: ["inspecting image", "inspecting"],
-	[ToolNames.Edit]: ["editing file", "editing"],
-	[ToolNames.Write]: ["writing file", "writing"],
-	[ToolNames.WebRead]: ["fetching web", "fetching"],
-	[ToolNames.WebFetch]: ["fetching web", "fetching"],
-	[ToolNames.Monitor]: ["monitoring runs", "monitoring"],
-	[ToolNames.Steer]: ["steering worker", "steering"],
-	[ToolNames.Tasks]: ["updating tasks", "tasks"],
-	[ToolNames.Job]: ["managing jobs", "jobs"],
-	[ToolNames.Panes]: ["managing panes", "panes"],
-	[ToolNames.Decide]: ["recording decision", "deciding"],
-	[ToolNames.MemoryNote]: ["saving note", "saving"],
-	[ToolNames.Limitation]: ["noting limitation", "noting"],
-	[ToolNames.Finish]: ["finishing", "finishing"],
-	[ToolNames.Artifact]: ["writing artifact", "artifact"],
-	[ToolNames.SelfCompact]: ["compacting context", "compacting"],
-	[ToolNames.ConfigurePancode]: ["configuring", "configuring"],
-	[ToolNames.Report]: ["drafting report", "reporting"],
-	[ToolNames.Gateway]: ["running tool", "tool"],
-};
-
+/** Concise argument-free activity phrase per tool kind; full commands stay in the transcript cell and /view. */
 function toolActivityPhrase(name: string): { full: string; short: string } {
-	const known = TOOL_ACTIVITY_PHRASES[name];
-	if (known !== undefined) return { full: known[0], short: known[1] };
-	return { full: `running ${name}`, short: name };
+	if (name === ToolNames.Bash || name === "bash") return { full: "running shell", short: "shell" };
+	const verb = callActionVerb(name);
+	if (verb === null) return { full: `running ${name}`, short: name };
+	if (verb === "running") {
+		const target = name.replace(/^run_/u, "").replace(/_/gu, " ");
+		return { full: `running ${target}`, short: target };
+	}
+	if (verb === name || verb === "calling") return { full: `running ${name}`, short: name };
+	return { full: verb, short: verb };
 }
 
 /** Provider waits count up separately and do not spend PanCode's retry limit. */
@@ -309,13 +272,12 @@ export function renderPhaseSegment(
 		const overhead = visibleWidth(lead) + 1 + visibleWidth(tail);
 		const subjectRoom = Math.max(4, room - overhead);
 		const chosen = options?.shortSubject && visibleWidth(subject) > subjectRoom ? options.shortSubject : subject;
-		// Strip SGR resets that `truncateToWidth` appends around ellipsis so downstream painters receive plain text.
-		const fitted = stripTerminalSequences(truncateToWidth(chosen, subjectRoom, GLYPH.ellipsis, false));
+		const fitted = truncateToWidth(chosen, subjectRoom, GLYPH.ellipsis, false);
 		// Shimmer only the active phase phrase at constant weight; elapsed clock and cancel hints stay static.
 		const paintedSubject =
 			options?.shimmer !== false && shimmerAllowed
 				? paintBrandShimmer(theme, fitted, shimmerPhase, token)
-				: theme.fg(token, fitted);
+				: theme.fg(token, stripTerminalSequences(fitted));
 		return `${lead} ${paintedSubject}${tail}`;
 	};
 

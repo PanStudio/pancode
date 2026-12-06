@@ -44,7 +44,6 @@ export interface PresentationScope {
 	localBashStartedAt: number | null;
 	// The footer composes once before the editor exists; until then no list can be open.
 	composerEditor: PancodeEditor | null;
-	localBashCommand: string | null;
 	localBashCancelledAt: number | null;
 	/** The last direct shell line, until a model turn settles after it; idle leads with it while it is the newest event. */
 	lastShell: ShellSettlement | null;
