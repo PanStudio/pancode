@@ -31,36 +31,36 @@ import { fileURLToPath } from "node:url";
 
 const SEARCH_TOOL_PINS = {
 	rg: {
-		version: "14.1.1",
-		url: (target) => `https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-${target}.tar.gz`,
-		member: (target) => `ripgrep-14.1.1-${target}/rg`,
+		version: "16.0.0",
+		url: (target) => `https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-${target}.tar.gz`,
+		member: (target) => `ripgrep-16.0.0-${target}/rg`,
 		targets: {
 			"linux-x64": {
 				target: "x86_64-unknown-linux-musl",
-				archive: "4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e",
-				binary: "f401154e2393f9002ac77e419f9ee5521c18f4f8cd3e32293972f493ba06fce7",
+				archive: "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0",
+				binary: "a60f4ad2206cb0234c077d9789231fd8a0f9895ff2e2dbbb3d2c944dc14b2613",
 			},
 			"linux-arm64": {
 				target: "aarch64-unknown-linux-gnu",
-				archive: "c827481c4ff4ea10c9dc7a4022c8de5db34a5737cb74484d62eb94a95841ab2f",
-				binary: "e07d5c85fa9ca740ff4ab8bbac60a1e11c7a5ce242435f7820a03f7c20ef6276",
+				archive: "0b0bddcfaf42be1f3c56bf929d70defd1a2d96f2577aecbd7029a3734ddb4740",
+				binary: "f27e3e91d65cb9c31bbc607444a9d315ad5657ac4f2794991832d5d1f9e8b2f7",
 			},
 		},
 	},
 	fd: {
-		version: "10.3.0",
-		url: (target) => `https://github.com/sharkdp/fd/releases/download/v10.3.0/fd-v10.3.0-${target}.tar.gz`,
-		member: (target) => `fd-v10.3.0-${target}/fd`,
+		version: "10.5.2",
+		url: (target) => `https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-${target}.tar.gz`,
+		member: (target) => `fd-v10.5.2-${target}/fd`,
 		targets: {
 			"linux-x64": {
 				target: "x86_64-unknown-linux-musl",
-				archive: "2b6bfaae8c48f12050813c2ffe1884c61ea26e750d803df9c9114550a314cd14",
-				binary: "9f48273b6c780a5f4f084ef30bc67d98cbd7d10c55c4605cf3a6ee29b741af87",
+				archive: "7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694",
+				binary: "bd664fa3c5c4919234adf2b489c4b7ec47282e8e926c012e3f67112cf9f8c182",
 			},
 			"linux-arm64": {
 				target: "aarch64-unknown-linux-musl",
-				archive: "996b9b1366433b211cb3bbedba91c9dbce2431842144d925428ead0adf32020b",
-				binary: "d0fc407937b8a8aec44f3a80b4a08219ba61dde234590358abb168b44478d493",
+				archive: "63ea52cb31586e6d98efa2f06d73d542f16c7d0c4af0f07b579aaf9714cf907a",
+				binary: "3f27a82f32ccbaef516abca257bc026ea5011ff4f25e2c20a31318be5e0f0dd7",
 			},
 		},
 	},
