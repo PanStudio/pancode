@@ -139,7 +139,7 @@ function guiOrphanFindings(
 	} else if (platform === "win32" && !(hasBackground && existsSync(join(bgDir, "windows.json")))) {
 		const shortcut = join(
 			env.APPDATA || join(home, "AppData/Roaming"),
-			"Microsoft/Windows/Start Menu/Programs/PanCode.lnk",
+			"Microsoft/Windows/Start Menu/Programs/PanCode (Windows).lnk",
 		);
 		if (pathPresent(shortcut))
 			warn(

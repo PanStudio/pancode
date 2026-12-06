@@ -183,7 +183,7 @@ const guiSupported =
 
 const macApp = join(home, "Applications", "PanCode.app");
 const macAgent = (unit) => join(home, "Library", "LaunchAgents", `${unit}.plist`);
-const winShortcut = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "PanCode.lnk");
+const winShortcut = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "PanCode (Windows).lnk");
 const winLocalGui = join(env.LOCALAPPDATA, "pancode", "gui");
 const linuxDesktopFiles = ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.desktop.owner.json"].map((name) =>
 	join(home, ".local", "share", "applications", name),

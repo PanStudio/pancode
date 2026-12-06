@@ -181,7 +181,7 @@ test("native Windows launcher creates hash-verified Start Menu entry, rotates ic
 	await installWindowsLauncher(directory, { ...launch, icon: icon2 }, [programs, "", local], "win32", runPs);
 	await assert.rejects(readFile(firstIcon.path), { code: "ENOENT" });
 	// Modifying any owned file is detected strictly and blocks both refresh and uninstall.
-	const menuPath = join(programs, "PanCode.lnk");
+	const menuPath = join(programs, "PanCode (Windows).lnk");
 	const menuBytes = await readFile(menuPath);
 	await writeFile(menuPath, "edited by hand");
 	assert.equal(await windowsLauncherStatus(directory, "win32"), "modified");

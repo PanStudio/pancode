@@ -99,6 +99,38 @@ function Install-Pancode {
 		$ErrorActionPreference = "Continue"
 		try { & $Body } finally { $ErrorActionPreference = $saved }
 	}
+	# Run a native command directly via .NET Process so PowerShell 5.1 does not wrap stderr lines
+	# in formatted ErrorRecord blocks ("At line:... NativeCommandError") when capturing them.
+	function Invoke-NativeCapture([string]$FilePath, [string[]]$ArgumentList) {
+		$quote = {
+			param([string]$a)
+			if ($a -eq "") { return '""' }
+			if ($a -notmatch '[\s"]') { return $a }
+			'"' + (($a -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+		}
+		$p = New-Object System.Diagnostics.Process
+		try {
+			$p.StartInfo.FileName = $FilePath
+			$p.StartInfo.Arguments = (@($ArgumentList | ForEach-Object { & $quote $_ }) -join " ")
+			$p.StartInfo.UseShellExecute = $false
+			$p.StartInfo.CreateNoWindow = $true
+			$p.StartInfo.RedirectStandardOutput = $true
+			$p.StartInfo.RedirectStandardError = $true
+			$p.StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
+			$p.StartInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
+			[void]$p.Start()
+			$outTask = $p.StandardOutput.ReadToEndAsync()
+			$errTask = $p.StandardError.ReadToEndAsync()
+			$p.WaitForExit()
+			[pscustomobject]@{
+				ExitCode = $p.ExitCode
+				StdOut   = $outTask.GetAwaiter().GetResult()
+				StdErr   = $errTask.GetAwaiter().GetResult()
+			}
+		} finally {
+			$p.Dispose()
+		}
+	}
 	function Test-InteractiveTerminal {
 		if ($env:CI -or $env:PANCODE_BACKGROUND_UPDATE -eq "1" -or $env:PANCODE_UPGRADE_PARENT -eq "1" -or -not [Environment]::UserInteractive) { return $false }
 		if ([Environment]::GetCommandLineArgs() | Where-Object { $_ -ieq "-NonInteractive" -or $_ -ieq "-noni" }) { return $false }
@@ -497,19 +529,26 @@ function Install-Pancode {
 				} catch { $false }
 			})
 			if (-not $guiReady) {
-				$guiOut = Join-Path $work "gui.out"
-				$guiErr = Join-Path $work "gui.err"
-				Invoke-Soft { & $node $entry gui background install --json 1>$guiOut 2>$guiErr }
-				$guiExit = $LASTEXITCODE
-				$guiErrText = if (Test-Path -LiteralPath $guiErr) { [string](Get-Content -LiteralPath $guiErr -Raw -ErrorAction SilentlyContinue) } else { "" }
+				$guiResult = Invoke-NativeCapture $node @($entry, "gui", "background", "install", "--json")
+				$guiExit = $guiResult.ExitCode
+				$guiErrText = [string]$guiResult.StdErr
 				if ($guiExit -eq 0) {
 					$guiReady = $true
-					Ok "background service ready; open PanCode from the Start Menu, or run: pancode gui"
+					Ok "background service ready; open PanCode from the Start Menu (PanCode (Windows)), or run: pancode gui"
 					Say "the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 				} elseif ($guiErrText -match "belongs to another installation") {
 					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
+				} elseif ($guiErrText -match "A shortcut at .* already exists and cannot be verified as PanCode's") {
+					if ($guiErrText) {
+						[Console]::Error.Write($guiErrText)
+						if (-not $guiErrText.EndsWith("`n")) { [Console]::Error.WriteLine() }
+					}
+					Warn "the graphical background service was not set up because that shortcut could not be verified as PanCode's; move it aside, then run in PowerShell: $run gui background install"
 				} else {
-					if ($guiErrText) { [Console]::Error.Write($guiErrText) }
+					if ($guiErrText) {
+						[Console]::Error.Write($guiErrText)
+						if (-not $guiErrText.EndsWith("`n")) { [Console]::Error.WriteLine() }
+					}
 					Warn "the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
 				}
 			}
@@ -557,10 +596,10 @@ function Install-Pancode {
 		$choice = Read-Host "Choice [1]"
 		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
 		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[Gg]") {
-			Say "open PanCode any time from the Start Menu (PanCode)."
+			Say "open PanCode any time from the Start Menu (PanCode (Windows))."
 			Invoke-Soft { & $node $entry gui background open }
 			if ($LASTEXITCODE -ne 0) {
-				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode) or run: pancode gui"
+				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode (Windows)) or run: pancode gui"
 			}
 		} elseif ($choice -eq "2" -or $choice -match "^[Tt]") {
 			& $launcher

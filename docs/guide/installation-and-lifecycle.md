@@ -178,7 +178,7 @@ versions, the launcher's helper and every version
 named by a live session receipt, a running build record, the desktop app's
 background service or platform launchers (`<state>/gui/background/*.{json,service,plist}`,
 Linux systemd units and XDG desktop entries, macOS `~/Library/LaunchAgents/dev.pancode.gui.*.plist`
-and `~/Applications/PanCode.app/Contents/MacOS/PanCode`, and the Windows Start Menu `PanCode.lnk`),
+and `~/Applications/PanCode.app/Contents/MacOS/PanCode`, and the Windows Start Menu `PanCode (Windows).lnk`),
 or a process of the current user that runs from the root
 (`/proc` on Linux, `ps` on macOS, CIM on Windows). When that inventory is complete,
 everything else goes at once, including a same-version reinstall. When it is not,
@@ -383,7 +383,7 @@ After a successful install on Linux (WSL included), macOS or Windows, `install.s
 
 The installer runs `pancode gui background install --json` and never passes `--handover`: if the background app belongs to another installation, it is left in place and the installer warns `the desktop app runs from another installation and was left as it is; move it to this one with: <launcher> gui background install --handover`. Any other failure is a warning, not an installer failure: `the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)`.
 
-The installer does not echo the command's JSON report. After a successful setup it prints two lines: `background service ready; open PanCode from <location>, or run: pancode gui` (where `<location>` is `Finder > Applications > PanCode (~/Applications/PanCode.app)` on macOS, `your app launcher (PanCode)` on Linux, `the Windows Start Menu (PanCode) or your app launcher` under WSL only when the Windows shortcut succeeded, or `the Start Menu` on native Windows), followed by `the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>`. The `origin` in the report from `gui background install` names the port the app listens on, which is `7373` while another program holds `4343`.
+The installer does not echo the command's JSON report. After a successful setup it prints two lines: `background service ready; open PanCode from <location>, or run: pancode gui` (where `<location>` is `Finder > Applications > PanCode (~/Applications/PanCode.app)` on macOS, `your app launcher (PanCode)` on Linux, `the Windows Start Menu (PanCode) or your app launcher` under WSL only when the Windows shortcut succeeded, or `the Start Menu (PanCode (Windows))` on native Windows), followed by `the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>`. The `origin` in the report from `gui background install` names the port the app listens on, which is `7373` while another program holds `4343`.
 
 On Linux the background app starts at login and appears in the app menu; under WSL it also adds a Start Menu shortcut and a sign-in entry on Windows. On macOS it installs a LaunchAgent linked to `~/Applications/PanCode.app` (`AssociatedBundleIdentifiers`). On native Windows it installs a Task Scheduler logon task and a Start Menu shortcut. Elsewhere the default is quiet, and an explicit `--gui` (or `PANCODE_INSTALL_GUI=1`) warns `the graphical background service runs on Linux, macOS and Windows only; start it here with: pancode gui`.
 
@@ -1051,7 +1051,7 @@ the desktop app. It refuses with exit 1 while a process runs from the root, nami
 (`pid N (launched from it)`, or `pid N@host` for another host). It also refuses while the
 desktop app's `server.json`, a `pancode-gui-*.service` unit, a `dev.pancode.*.desktop` entry,
 a macOS `~/Library/LaunchAgents/dev.pancode.gui.*.plist`, `~/Applications/PanCode.app/Contents/MacOS/PanCode`,
-or a Windows Start Menu `PanCode.lnk`
+or a Windows Start Menu `PanCode (Windows).lnk`
 still starts from the root, names that file, and advises
 `pancode gui background install --handover`. It cannot combine with a `--keep-*` flag. For an installer install, uninstall also removes
 every installed version with the Node inside it: only what the installer created inside the install root
