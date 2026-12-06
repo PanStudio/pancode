@@ -530,6 +530,10 @@ export class ExtensionRuntimeProcessV2 {
 	get busy(): boolean {
 		return this.pending.size > 0;
 	}
+	/** Number of hooks actually registered and activated by this live process; 0 until ready or after exit/failure. */
+	get activeHookCount(): number {
+		return this.state === "ready" ? this.declaration.hooks.length : 0;
+	}
 	/** Resolves once every request currently in flight on this process has settled. */
 	drainInFlight(): Promise<void> {
 		if (this.pending.size === 0) return Promise.resolve();

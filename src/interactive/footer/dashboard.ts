@@ -47,12 +47,7 @@ import type { ComposerKeyContext, KeyHintFacts } from "./key-hints.js";
 import type { Notification } from "./notifications.js";
 import type { FooterTelemetry } from "./spend.js";
 import { renderStatusLineParts } from "./status-line.js";
-import {
-	COMPACT_KEYS_DOOR_LIFETIME,
-	renderCapabilityMap,
-	selectContextualMoment,
-	selectWhisperCue,
-} from "./teaching.js";
+import { COMPACT_KEYS_DOOR_LIFETIME, selectContextualMoment, selectWhisperCue } from "./teaching.js";
 import type { AgentWorkFacts, ContextEngineFacts, SessionFacts, ToolTallySnapshot, WorkspaceFacts } from "./widgets.js";
 import { fitDashboardLine } from "./widgets.js";
 
@@ -100,7 +95,7 @@ export interface FooterDashboardDeps {
 	getSessionInfo?: () => { id: string | null; name: string | null; turns: number | null };
 	getHistorySessionId?: () => string | null;
 	getLastTurnSummary?: () => TurnSummary | null;
-	getExtensionStats?: () => { active: number; installed: number };
+	getExtensionStats?: () => { active: number; installed: number; hooks?: number };
 	getContextState?: () => ContextState;
 	getNotifications?: () => ReadonlyArray<Notification>;
 	getEndedNotifications?: () => ReadonlyArray<Notification>;
@@ -188,6 +183,10 @@ export interface FooterDashboardRenderState {
 	whisper?: string | null;
 	/** Optional one-time contextual moment for Row 2 (takes precedence over whisper cue). */
 	contextualMoment?: string | null;
+	/** This session's settled worker runs for classifying unresolved vs. recovered failures. */
+	settledWorkerRows?: ReadonlyArray<DispatchBoardRow>;
+	/** Timestamp of the most recent parent turn that settled cleanly (`end_turn`). */
+	lastCleanTurnSettledAt?: number | null;
 }
 
 export interface FooterDashboardPanel extends FooterPanel {
@@ -495,13 +494,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		if (contextProgressRows.length > 0 && lastTimeKind !== "animate") {
 			lastTimeKind = "animate";
 		}
-		const capabilityMap = deckOpen ? renderCapabilityMap(current, width) : { lines: [], key: "" };
-		const panel = deckOpen
-			? renderDeckDrawer(current, width, rows, {
-					capabilityMapLines: capabilityMap.lines,
-					capabilityMapKey: capabilityMap.key,
-				})
-			: [];
+		const panel = deckOpen ? renderDeckDrawer(current, width, rows) : [];
 		const historyId = historySession();
 		const history =
 			historyId !== null && rows >= 20 && width >= 40 && baseState.approvalDocked !== true

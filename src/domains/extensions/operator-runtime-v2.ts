@@ -362,6 +362,16 @@ export class OperatorExtensionRuntimeV2 {
 	get busy(): boolean {
 		return this.reloading || this.operatorRequests.size > 0 || this.starting.size > 0;
 	}
+	/** Total hooks registered and activated across currently ready, non-failed extension processes. */
+	activeHookCount(): number {
+		if (this.closed) return 0;
+		let count = 0;
+		for (const [id, process] of this.processes) {
+			if (this.failures.has(id)) continue;
+			count += process.activeHookCount;
+		}
+		return count;
+	}
 	/** Eligible packages that start on their first command. */
 	get onDemandCount(): number {
 		return this.deferred.size;

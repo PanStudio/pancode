@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { CallRowV1 } from "../../core/telemetry/dto.js";
 import type { Quantity } from "../../core/telemetry/dto-quantities.js";
-import type { FactMetric } from "../../core/telemetry/dto-refs.js";
+import { type FactMetric, factRef } from "../../core/telemetry/dto-refs.js";
 import type { EconomyQuantities } from "../../core/telemetry/economy.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import { renderCompactCount, renderCount } from "../../core/telemetry/render.js";
@@ -48,8 +48,17 @@ interface FooterSpend {
 		 */
 		calls: number | null;
 	} | null;
-	/** The newest main call's prompt-cache split and verdict. */
-	promptCache: { read: string; write: string; uncached: string; verdict: string } | null;
+	/** The newest main call's prompt-cache split, canonical read-model share display, and verdict. */
+	promptCache: {
+		read: string;
+		write: string;
+		uncached: string;
+		verdict: string;
+		/** Telemetry read model's canonical cached share display (`94%`, `~94%`); null when unknown. */
+		share?: string | null;
+		/** True when the provider reported positive cache-read tokens on the newest main call. */
+		hasRead?: boolean;
+	} | null;
 	/** The newest main call's speed once it settles; the streaming turn's live rate is the footer's own. */
 	speed: FooterSpeed | null;
 	/** The session's economics total as the S10 projection folds it, which the receipt chips render; fees stay out. */
@@ -159,12 +168,30 @@ export function footerTelemetry(view: TelemetryView | null | undefined): FooterT
 							)?.calls ?? null,
 					},
 		promptCache: main?.usage
-			? {
-					read: renderCompactCount(main.usage.cacheRead.fact),
-					write: renderCompactCount(main.usage.cacheWrite.fact),
-					uncached: renderCompactCount(main.usage.input.fact),
-					verdict: main.cache.verdict,
-				}
+			? (() => {
+					const shareQty = view.quantity(
+						factRef({
+							scope: "session",
+							owner: session.sessionId,
+							attemptId: main.attemptId,
+							metric: "cacheShare",
+						}),
+					);
+					const shareKnown =
+						shareQty !== null &&
+						("kind" in shareQty.fact
+							? shareQty.fact.kind === "measured" || shareQty.fact.kind === "estimated"
+							: shareQty.fact.unknownCount === 0 && shareQty.fact.coverage.measured + shareQty.fact.coverage.estimated > 0);
+					const readKnown = factKnownValue(main.usage.cacheRead.fact);
+					return {
+						read: renderCompactCount(main.usage.cacheRead.fact),
+						write: renderCompactCount(main.usage.cacheWrite.fact),
+						uncached: renderCompactCount(main.usage.input.fact),
+						verdict: main.cache.verdict,
+						share: shareKnown ? shareQty.display : null,
+						hasRead: readKnown !== null && readKnown > 0,
+					};
+				})()
 			: null,
 		speed: main ? footerSpeed(main) : null,
 		economy: economy.total,

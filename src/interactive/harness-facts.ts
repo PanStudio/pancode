@@ -146,13 +146,14 @@ interface HarnessContextFacts {
 	readonly compactionActive: boolean;
 	readonly pancodeMdState: ContextState["pancodeMd"] | null;
 	readonly memoryCount: number | null;
-	readonly extensions: { readonly active: number; readonly installed: number } | null;
+	readonly extensions: { readonly active: number; readonly installed: number; readonly hooks?: number } | null;
 }
 
 interface HarnessWorkFacts {
 	readonly dispatchRows: ReadonlyArray<DispatchBoardRow>;
 	readonly liveRows: ReadonlyArray<DispatchBoardRow>;
 	readonly settledWorkerRows: ReadonlyArray<DispatchBoardRow>;
+	readonly lastCleanTurnSettledAt: number | null;
 	readonly loops: ReadonlyArray<JobRecord>;
 	readonly taskBoard: TaskBoardSnapshot | null;
 	readonly localCapacity: LocalCapacity | null;
@@ -288,7 +289,7 @@ export interface HarnessFactsProducers {
 	getLastTurnSummary?: () => TurnSummary | null;
 	getLastShell?: () => ShellSettlement | null;
 	getLastCompactionStop?: () => "cancelled" | "failed" | null;
-	getExtensionStats?: () => { active: number; installed: number };
+	getExtensionStats?: () => { active: number; installed: number; hooks?: number };
 	getLifecycleHint?: () => string | null;
 	getConnections?: () => { mcp: string[]; plugins: string[] };
 	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
@@ -551,9 +552,10 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		sameArray(prev.work.dispatchRows, next.work.dispatchRows) &&
 		sameArray(prev.work.liveRows, next.work.liveRows) &&
 		sameArray(prev.work.settledWorkerRows, next.work.settledWorkerRows) &&
+		prev.work.lastCleanTurnSettledAt === next.work.lastCleanTurnSettledAt &&
 		sameArray(prev.work.loops, next.work.loops) &&
 		prev.work.taskBoard === next.work.taskBoard &&
-		prev.work.localCapacity === next.work.localCapacity &&
+		sameRecord(prev.work.localCapacity, next.work.localCapacity) &&
 		prev.work.watchPaneVisible === next.work.watchPaneVisible &&
 		prev.telemetry.view === next.telemetry.view &&
 		sameRecord(prev.telemetry.throughput, next.telemetry.throughput) &&
@@ -777,12 +779,37 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		};
 	};
 
+	let observedSessionId: string | null = producers.getSessionInfo?.()?.id ?? null;
+	let observedCleanSummary: TurnSummary | null = null;
+	let lastCleanTurnSettledAt: number | null = null;
+	const syncCleanTurnSettledAt = (): number | null => {
+		const sid = producers.getSessionInfo?.()?.id ?? null;
+		if (sid !== observedSessionId) {
+			observedSessionId = sid;
+			observedCleanSummary = null;
+			lastCleanTurnSettledAt = null;
+		}
+		const st = producers.getAgentStatus?.();
+		if (
+			st?.phase === "ended" &&
+			st.summary?.stopReason === "stop" &&
+			st.summary !== observedCleanSummary &&
+			typeof st.settledAt === "number" &&
+			st.settledAt > 0
+		) {
+			observedCleanSummary = st.summary;
+			lastCleanTurnSettledAt = st.settledAt;
+		}
+		return lastCleanTurnSettledAt;
+	};
+
 	const work = (): HarnessWorkFacts => {
 		const dispatchRows = producers.getDispatchRows?.() ?? [];
 		return {
 			dispatchRows,
 			liveRows: producers.getLiveDispatchRows?.() ?? dispatchRows,
 			settledWorkerRows: producers.getSettledWorkerRows?.() ?? [],
+			lastCleanTurnSettledAt: syncCleanTurnSettledAt(),
 			loops: producers.getLoops?.() ?? [],
 			taskBoard: producers.getTaskBoard?.() ?? null,
 			localCapacity: dispatchRows.length > 0 ? (producers.getLocalCapacity?.() ?? null) : null,

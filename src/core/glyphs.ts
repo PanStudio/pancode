@@ -157,6 +157,11 @@ const UNICODE_GLYPHS = {
 	bullet: "•",
 	// A decrease beside its `+`: the minus sign, as wide as the plus.
 	minus: "−",
+	// Three-facet PanCode brand triad (`◥▼◤`) and vertical spectrum stripe (`┃`).
+	triadLeft: "◥",
+	triadCenter: "▼",
+	triadRight: "◤",
+	stripeBar: "┃",
 } as const;
 
 /**
@@ -252,6 +257,10 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	favorite: "*",
 	bullet: "*",
 	minus: "-",
+	triadLeft: "<",
+	triadCenter: "V",
+	triadRight: ">",
+	stripeBar: "|",
 };
 
 /** One glyph vocabulary for the process; cards never select their own fallback. */

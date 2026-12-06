@@ -496,6 +496,15 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		summary.lifecycle = reduceRunLifecycle(summary.lifecycle, { kind: "started", runId, outcome: null });
 		applyIdentity(summary, payload as Partial<DispatchRunIdentity>, context);
 		summary.status = summary.lifecycle.phase === "cancelling" ? "cancelling" : "running";
+		if (typeof payload.assignmentId === "string" && payload.assignmentId.length > 0) {
+			summary.assignmentId = payload.assignmentId;
+		}
+		if (payload.assignmentScope === "single" || payload.assignmentScope === "fleet") {
+			summary.assignmentScope = payload.assignmentScope;
+		}
+		if (typeof payload.attempt === "number" && Number.isFinite(payload.attempt)) {
+			summary.attempt = payload.attempt;
+		}
 		summary.startedAtMs = now;
 		delete summary.retry;
 		summary.finishedAtMs = null;
@@ -613,6 +622,16 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		applyTerminalTokens(summary, payload);
 		applyTerminalDetail(summary, payload);
 		summary.outcomeDetail = typeof payload.outcomeDetail === "string" ? payload.outcomeDetail : null;
+		const lineage = payload.lineage as { rootRunId?: unknown; attempt?: unknown } | undefined;
+		if (typeof lineage?.rootRunId === "string" && lineage.rootRunId.length > 0) {
+			summary.assignmentId ??= lineage.rootRunId;
+		}
+		if (payload.assignmentScope === "single" || payload.assignmentScope === "fleet") {
+			summary.assignmentScope = payload.assignmentScope;
+		}
+		if (typeof lineage?.attempt === "number" && Number.isFinite(lineage.attempt)) {
+			summary.attempt ??= lineage.attempt;
+		}
 		putRun(runId, summary);
 		markChanged();
 	}

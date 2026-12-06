@@ -668,9 +668,14 @@ describe("autonomy window", () => {
 		for (const width of [60, 74, 80, 86, 96, 104, 160]) {
 			const deck = footerAt({ ...status, osSandbox: false }, width, "deck").split("\n");
 			match(deck.join("\n"), /YOLO · no sandbox/u, `${width} columns`);
-			strictEqual(deck[1], footerAt(status, width, "deck").split("\n")[1], "disclosure never competes with the model row");
-			if (width === 74 || width === 80) match(deck[1] ?? "", /claude-sonnet-4\.6/u);
-			if (width === 96) match(deck[1] ?? "", /4\.6 · copilot/u);
+			strictEqual(
+				deck[2],
+				footerAt(status, width, "deck").split("\n")[2],
+				"disclosure never competes with telemetry rows",
+			);
+			const statusRow = footerAt(status, width, "standard");
+			if (width === 74 || width === 80) match(statusRow, /claude-sonnet-4\.6/u);
+			if (width === 96) match(statusRow, /4\.6/u);
 			ok(deck.every((row) => visibleWidth(row) === width));
 		}
 		const paused = footerAt(

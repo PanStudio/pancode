@@ -78,7 +78,12 @@ type EmitCompactionActivity = (
 	status: ContextActivityStatus,
 	message: string,
 	phase?: ContextActivityPhase,
-	measure?: { current?: number; total?: number; unit: "tokens" },
+	measure?: {
+		current?: number;
+		total?: number;
+		unit: "tokens";
+		compaction?: { readonly beforeTokens: number; readonly targetTokens?: number; readonly route?: string };
+	},
 ) => void;
 
 type CompactionRoute = ReturnType<TurnContextScope["routeCompaction"]>;
@@ -653,6 +658,7 @@ export function createAutoCompactSummary(
 			? resolveSummaryOutputCap(agentRuntime)
 			: undefined;
 		if (summaryCap !== undefined) budget.summaryOutputCap = summaryCap;
+		let fullContextTargetTokens: number | undefined;
 		if (useRequestBudget) {
 			const estimate = liveContextEstimate(agentRuntime, pendingUserText);
 			const output = resolveFitOutputReserve(agentRuntime, estimate.tokens);
@@ -681,6 +687,14 @@ export function createAutoCompactSummary(
 			const suffixShare = Math.min(0.3, Math.max(0.1, 0.6 - checkpointShare));
 			budget.keepRecentTokens = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyBudget * suffixShare)));
 			budget.retainedTargetTokens = Math.floor(historyBudget * 0.6);
+			// Compare full context before (`footerTokensBefore`) against full context after (`fixedTokens + retainedTargetTokens`),
+			// omitting `targetTokens` whenever there is no positive history budget or the projected target drops below `fixedTokens`.
+			if (historyBudget > 0 && budget.retainedTargetTokens > 0) {
+				const projectedFullTarget = fixedTokens + budget.retainedTargetTokens;
+				if (projectedFullTarget >= fixedTokens && projectedFullTarget < footerTokensBefore) {
+					fullContextTargetTokens = projectedFullTarget;
+				}
+			}
 			if (requiredFit) budget.requireFit = true;
 			if (activeAutoTurnId) budget.preserveUserTurnId = activeAutoTurnId;
 		}
@@ -820,8 +834,14 @@ export function createAutoCompactSummary(
 							// Nothing is measurable while the summarizer reads, so the rail
 							// stays indeterminate and says what it is waiting for.
 							summaryReportedAt = 0;
+							const compactionMeta = {
+								beforeTokens: footerTokensBefore,
+								...(fullContextTargetTokens !== undefined ? { targetTokens: fullContextTargetTokens } : {}),
+								...(settings.context.compaction.model ? { route: settings.context.compaction.model } : {}),
+							};
 							emitCompactionActivity("running", `reading ${formatCount(footerTokensBefore)} tokens of history`, "summarize", {
 								unit: "tokens",
+								compaction: compactionMeta,
 							});
 						},
 						// Once the summary streams, its written size is the scale: against
@@ -830,11 +850,21 @@ export function createAutoCompactSummary(
 							const now = Date.now();
 							if (now - summaryReportedAt < SUMMARY_PROGRESS_INTERVAL_MS) return;
 							summaryReportedAt = now;
+							const compactionMeta = {
+								beforeTokens: footerTokensBefore,
+								...(fullContextTargetTokens !== undefined ? { targetTokens: fullContextTargetTokens } : {}),
+								...(settings.context.compaction.model ? { route: settings.context.compaction.model } : {}),
+							};
 							emitCompactionActivity(
 								"running",
 								`summarizing ${formatCount(footerTokensBefore)} tokens of history`,
 								"summarize",
-								{ current: tokens, ...(limit !== undefined ? { total: limit } : {}), unit: "tokens" },
+								{
+									current: tokens,
+									...(limit !== undefined ? { total: limit } : {}),
+									unit: "tokens",
+									compaction: compactionMeta,
+								},
 							);
 						},
 					})) ?? null

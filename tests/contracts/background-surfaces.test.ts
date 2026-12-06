@@ -13,7 +13,7 @@ import { renderFleetPlanCard } from "../../src/interactive/dispatch-plan-card.js
 import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
 import { dockTop } from "../../src/interactive/dock.js";
 import type { FleetPlanRunView } from "../../src/interactive/fleet-plan-runs.js";
-import { createFleetBand } from "../../src/interactive/footer/fleet-band.js";
+import { classifySettledFailures, createFleetBand } from "../../src/interactive/footer/fleet-band.js";
 import { healthLines } from "../../src/interactive/health-overlay.js";
 import { renderDoctorReport } from "../../src/interactive/renderers/doctor-report.js";
 import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-entry.js";
@@ -137,6 +137,217 @@ test("fleet band follows live tiers, folds at compact, prioritizes approval wait
 	} finally {
 		setPresentationTier("standard");
 	}
+});
+
+test("classifySettledFailures drops superseded and parent-turn-recovered failures while keeping unresolved ones", () => {
+	const fixture = footerState().dispatchRows[0];
+	ok(fixture);
+	const failed: DispatchBoardRow = { ...fixture, status: "failed", outcomeDetail: "tool error" };
+
+	// Matching per-work-item identity (assignmentId + step) with strictly greater attempt recovers.
+	const recoveredByRetry = classifySettledFailures(
+		[],
+		[
+			{
+				...failed,
+				runId: "f-old",
+				assignmentId: "asgn-1",
+				assignmentScope: "fleet",
+				phase: { wave: 0, stepId: "s1" },
+				attempt: 0,
+				settledAtMs: 1_000,
+			},
+			{
+				...fixture,
+				runId: "f-ok",
+				assignmentId: "asgn-1",
+				assignmentScope: "fleet",
+				phase: { wave: 0, stepId: "s1" },
+				attempt: 1,
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(recoveredByRetry.unresolved.length, 0);
+	strictEqual(recoveredByRetry.recoveredCount, 1);
+
+	// Explicit plain single dispatch with bare assignmentId + strictly greater attempt recovers.
+	const recoveredSingle = classifySettledFailures(
+		[],
+		[
+			{ ...failed, runId: "s-old", assignmentId: "single-1", assignmentScope: "single", attempt: 0, settledAtMs: 1_000 },
+			{
+				...fixture,
+				runId: "s-ok",
+				assignmentId: "single-1",
+				assignmentScope: "single",
+				attempt: 1,
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(recoveredSingle.unresolved.length, 0);
+	strictEqual(recoveredSingle.recoveredCount, 1);
+
+	// Bare fleet root (no member/step) must STAY RED even with a strictly greater attempt.
+	const bareFleetRoot = classifySettledFailures(
+		[],
+		[
+			{
+				...failed,
+				runId: "f-compile",
+				assignmentId: "fleet-root",
+				assignmentScope: "fleet",
+				attempt: 0,
+				taskSummary: "compile sources",
+				settledAtMs: 1_000,
+			},
+			{
+				...fixture,
+				runId: "ok-docs",
+				assignmentId: "fleet-root",
+				assignmentScope: "fleet",
+				attempt: 1,
+				taskSummary: "publish docs",
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(bareFleetRoot.unresolved.length, 1);
+	strictEqual(bareFleetRoot.recoveredCount, 0);
+
+	// Unclassified bare root (no assignmentScope, no member/step) also stays red even with a greater attempt.
+	const unclassifiedBareRoot = classifySettledFailures(
+		[],
+		[
+			{
+				...failed,
+				runId: "f-bare0",
+				assignmentId: "fleet-root",
+				attempt: 0,
+				taskSummary: "compile sources",
+				settledAtMs: 1_000,
+			},
+			{
+				...fixture,
+				runId: "ok-bare1",
+				assignmentId: "fleet-root",
+				attempt: 1,
+				taskSummary: "publish docs",
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(unclassifiedBareRoot.unresolved.length, 1);
+	strictEqual(unclassifiedBareRoot.recoveredCount, 0);
+
+	// Same fleet assignmentId + SAME attempt must NOT recover (peer settling later).
+	const sameAttemptPeer = classifySettledFailures(
+		[],
+		[
+			{ ...failed, runId: "f-peer1", assignmentId: "fleet-root", attempt: 0, settledAtMs: 1_000 },
+			{ ...fixture, runId: "ok-peer2", assignmentId: "fleet-root", attempt: 0, status: "completed", settledAtMs: 2_000 },
+		],
+		null,
+	);
+	strictEqual(sameAttemptPeer.unresolved.length, 1);
+	strictEqual(sameAttemptPeer.recoveredCount, 0);
+
+	// Different fleet steps sharing fleet root must NOT recover each other even with higher attempt.
+	const differentFleetStep = classifySettledFailures(
+		[],
+		[
+			{
+				...failed,
+				runId: "f-s1",
+				assignmentId: "fleet-root",
+				phase: { wave: 0, stepId: "s1" },
+				attempt: 0,
+				settledAtMs: 1_000,
+			},
+			{
+				...fixture,
+				runId: "ok-s2",
+				assignmentId: "fleet-root",
+				phase: { wave: 0, stepId: "s2" },
+				attempt: 1,
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(differentFleetStep.unresolved.length, 1);
+	strictEqual(differentFleetStep.recoveredCount, 0);
+
+	// Unrelated later success on the same agentId must NOT clear the failure.
+	const unrelatedSuccess = classifySettledFailures(
+		[],
+		[
+			{
+				...failed,
+				runId: "f-export",
+				agentId: "coder",
+				assignmentId: "asgn-export",
+				attempt: 0,
+				taskSummary: "repair export",
+				settledAtMs: 1_000,
+			},
+			{
+				...fixture,
+				runId: "ok-glossary",
+				agentId: "coder",
+				assignmentId: "asgn-glossary",
+				attempt: 0,
+				taskSummary: "update glossary",
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(unrelatedSuccess.unresolved.length, 1);
+	strictEqual(unrelatedSuccess.recoveredCount, 0);
+
+	// Missing assignmentId with matching taskSummary alone must NOT recover (task summary never proves retry).
+	const summaryOnly = classifySettledFailures(
+		[],
+		[
+			{ ...failed, runId: "f-noid", taskSummary: "repair export", settledAtMs: 1_000 },
+			{ ...fixture, runId: "ok-noid", taskSummary: "repair export", status: "completed", settledAtMs: 2_000 },
+		],
+		null,
+	);
+	strictEqual(summaryOnly.unresolved.length, 1);
+	strictEqual(summaryOnly.recoveredCount, 0);
+
+	// Earlier success on the same assignment must NOT clear a later failure.
+	const earlierSuccess = classifySettledFailures(
+		[],
+		[
+			{ ...fixture, runId: "ok-early", assignmentId: "asgn-e", attempt: 0, status: "completed", settledAtMs: 1_000 },
+			{ ...failed, runId: "f-late", assignmentId: "asgn-e", attempt: 1, settledAtMs: 2_000 },
+		],
+		null,
+	);
+	strictEqual(earlierSuccess.unresolved.length, 1);
+	strictEqual(earlierSuccess.recoveredCount, 0);
+
+	const recoveredByTurn = classifySettledFailures([], [{ ...failed, runId: "f-turn", settledAtMs: 1_000 }], 2_500);
+	strictEqual(recoveredByTurn.unresolved.length, 0);
+	strictEqual(recoveredByTurn.recoveredCount, 1);
+
+	const stillUnresolved = classifySettledFailures([], [{ ...failed, runId: "f-live", settledAtMs: 3_000 }], 2_500);
+	strictEqual(stillUnresolved.unresolved.length, 1);
+	strictEqual(stillUnresolved.recoveredCount, 0);
 });
 
 test("a run waiting for the verification slot says so on its worker card and Fleet Runs row until its checks start", () => {

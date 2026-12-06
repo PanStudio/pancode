@@ -135,7 +135,11 @@ export function createPresentationFacts(scope: PresentationScope) {
 		getLastTurnSummary: () => scope.lastTurnSummary,
 		getLastShell: () => scope.lastShell,
 		getLastCompactionStop: () => scope.lastCompactionStop,
-		getExtensionStats,
+		getExtensionStats: () => {
+			const base = getExtensionStats();
+			const hooks = deps.getActiveExtensionHookCount?.();
+			return hooks !== undefined ? { ...base, hooks } : base;
+		},
 		...(deps.getLifecycleHint ? { getLifecycleHint: deps.getLifecycleHint } : {}),
 		...(deps.getConnections ? { getConnections: deps.getConnections } : {}),
 		...(deps.getTaskMemoryStatus ? { getTaskMemoryStatus: deps.getTaskMemoryStatus } : {}),
@@ -170,6 +174,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 			prev.writingCallAsText === next.writingCallAsText &&
 			prev.tool?.toolName === next.tool?.toolName &&
 			prev.tool?.judging === next.tool?.judging &&
+			prev.tool?.admission === next.tool?.admission &&
 			prev.tool?.operatorShell === next.tool?.operatorShell &&
 			prev.retry === next.retry &&
 			prev.summary === next.summary &&

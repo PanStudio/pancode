@@ -97,6 +97,8 @@ export interface InteractivePresentationDeps {
 	getProjectConfigReminder?: () => string | null;
 	getConnections?: () => { mcp: string[]; plugins: string[] };
 	extensionCommands?: import("./slash-autocomplete.js").SlashAutocompleteOptions["extensionCommands"];
+	/** Live count of hooks activated on ready, non-failed extension runtimes. */
+	getActiveExtensionHookCount?: () => number;
 	/** Session facts that dim or omit palette rows, such as `/panes` without a pane host. */
 	commandUnavailable?: (command: string) => string | undefined;
 	commandHidden?: (command: string) => boolean;

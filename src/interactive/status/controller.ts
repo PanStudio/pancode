@@ -245,6 +245,15 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			}),
 			deps.bus.subscribe("compaction.started", () => apply({ type: "overlay_push", overlay: "compacting" }, true)),
 			deps.bus.subscribe("compaction.ended", () => apply({ type: "overlay_pop", overlay: "compacting" }, true)),
+			deps.bus.subscribe("safety.judged", (payload) => {
+				if (payload.workerRunId) return;
+				apply({
+					type: "tool_judged",
+					toolName: payload.tool,
+					verdict: payload.verdict,
+					latencyMs: payload.latencyMs,
+				});
+			}),
 			deps.bus.subscribe("run.progressed", (payload) => {
 				if (!isWorkerStreamEvidence(payload)) return;
 				const at = now();

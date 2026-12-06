@@ -218,6 +218,10 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 					...fleetIdentity,
 					...routeMoveFields(req, lifecycle.connection.connection.id, lifecycle.connection.wireModelId),
 					assignmentId: startedLineage.rootRunId,
+					assignmentScope:
+						startedLineage.depth === 0 && req.reservation === undefined && req.council === undefined && req.gate === undefined
+							? "single"
+							: "fleet",
 					attempt: startedLineage.attempt,
 					...(req.parentToolCallId !== undefined ? { parentToolCallId: req.parentToolCallId } : {}),
 				},

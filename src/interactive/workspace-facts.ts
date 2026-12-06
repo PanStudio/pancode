@@ -147,7 +147,7 @@ export function createWorkspaceFacts(deps: WorkspaceFactsDeps): WorkspaceFacts {
 		const at = now();
 		if (cachedExtensionStats && at - cachedExtensionStats.at < EXTENSION_STATS_TTL_MS) return cachedExtensionStats.stats;
 		const items = deps.extensions?.list(deps.cwd, { all: true }) ?? [];
-		const stats = {
+		const stats: ExtensionStats = {
 			active: items.filter((entry) => entry.enabled && entry.effective).length,
 			installed: items.length,
 		};

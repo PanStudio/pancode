@@ -233,6 +233,12 @@ export interface ContextActivityPayload {
 	unit?: "tokens";
 	detail?: string;
 	stages?: ReadonlyArray<ContextActivityPhase>;
+	/** Live token-reclamation metadata emitted while compaction is running. */
+	compaction?: {
+		readonly beforeTokens: number;
+		readonly targetTokens?: number;
+		readonly route?: string;
+	};
 }
 
 /**
@@ -706,6 +712,8 @@ export interface DispatchStartedPayload extends DispatchEnqueuedPayload {
 	processCommand?: string | undefined;
 	/** Logical work item this attempt belongs to; retries and failovers share it. */
 	assignmentId: string;
+	/** Explicit scope of `assignmentId`: `"single"` identifies one work item alone; `"fleet"` shares a fleet root across steps. */
+	assignmentScope?: "single" | "fleet" | undefined;
 	/** 0 on the first attempt, incremented once per retry. */
 	attempt: number;
 	/** Set when routing moved this run off the route it would have used, so the operator can be told. */

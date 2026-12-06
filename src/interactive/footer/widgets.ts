@@ -91,7 +91,7 @@ export interface ContextEngineFacts {
 	compactionActive?: boolean;
 	pancodeMd: string | null;
 	memory: string | null;
-	extensions: { active: number; installed: number } | null;
+	extensions: { active: number; installed: number; hooks?: number } | null;
 	breakdown?: ContextUsageBreakdown | null;
 	/** Full categorized ledger; when present the quadrant renders the richer meter. */
 	ledger?: ContextLedger | null;
