@@ -67,7 +67,7 @@ import { canonicalMemoryRepositoryIdentity } from "./operations.js";
 import { memorySelectionFacts } from "./prompt-cache.js";
 import { memorySectionBlocks } from "./prompt-section.js";
 import { readDemotedMemoryIds } from "./recall-use.js";
-import { loadMemoryRecordsSync, memoryStorePath } from "./store.js";
+import { memoryStorePath, readMemoryStoreSnapshot } from "./store.js";
 import { TaskMemoryBank } from "./task-bank.js";
 import type { TaskMemoryModelClient, TaskMemoryStepUsage } from "./task-memory-policy.js";
 import {
@@ -463,23 +463,16 @@ export class MemoryRuntime implements MemoryObservationCommands {
 
 	/**
 	 * The repository's undecided, uncontradicted fix notes with their projections, read and projected again only when
-	 * the store file's identity changes, as `createKeptLessonSource` reads lessons: a failed call costs a stat.
+	 * the shared stat-stamped store snapshot changes: a failed call costs a stat.
 	 */
 	#fixNoteCandidates(
 		dataDir: string,
 		repository: MemoryRepositoryIdentity,
 	): ReadonlyArray<readonly [MemoryRecord, KeptLesson]> {
-		const path = memoryStorePath(dataDir);
-		let stamp = "missing";
-		try {
-			const info = statSync(path);
-			stamp = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
-		} catch {
-			/* A missing store has no notes; the stamp still keys the empty read. */
-		}
-		const key = JSON.stringify([path, stamp, repository.kind, repository.key]);
+		const snapshot = readMemoryStoreSnapshot(dataDir);
+		const key = JSON.stringify([memoryStorePath(dataDir), snapshot.revision, repository.kind, repository.key]);
 		if (this.#fixNoteCache?.key === key) return this.#fixNoteCache.pairs;
-		const pairs = loadMemoryRecordsSync(dataDir)
+		const pairs = snapshot.records
 			.filter(
 				(record) =>
 					!record.approved &&

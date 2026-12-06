@@ -12,7 +12,7 @@
  * resorting the whole store there was most of the work.
  */
 
-import { existsSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { MEMORY_DELIVERY_MODES, type MemoryDeliveryMode } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
@@ -127,7 +127,6 @@ interface KeptLessonSource {
  * unreadable store yields no lessons; the session continues without them.
  */
 export function createKeptLessonSource(dataDir: () => string): KeptLessonSource {
-	let file: { path: string; stamp: string; revision: string; records: readonly MemoryRecord[] } | null = null;
 	let projected: { key: string; pairs: ReadonlyArray<readonly [MemoryRecord, KeptLesson]> } | null = null;
 	const repositories = new Map<string, string | null>();
 	const repositoryKey = (root: string): string | null => {
@@ -140,29 +139,18 @@ export function createKeptLessonSource(dataDir: () => string): KeptLessonSource 
 	return {
 		lessons(workspaceRoot, admit) {
 			const root = dataDir();
-			const path = memoryStorePath(root);
-			let stamp = "missing";
+			let snapshot: ReturnType<typeof readMemoryStoreSnapshot>;
 			try {
-				const info = statSync(path);
-				stamp = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
+				snapshot = readMemoryStoreSnapshot(root);
 			} catch {
-				/* A missing store has no lessons; the stamp still keys the empty read. */
-			}
-			try {
-				if (file?.path !== path || file.stamp !== stamp) {
-					const snapshot = readMemoryStoreSnapshot(root);
-					file = { path, stamp, revision: snapshot.revision, records: snapshot.records };
-				}
-			} catch {
-				file = null;
 				projected = null;
 				return [];
 			}
 			const repository = repositoryKey(workspaceRoot);
 			if (repository === null) return [];
-			const key = JSON.stringify([path, file.revision, repository]);
+			const key = JSON.stringify([memoryStorePath(root), snapshot.revision, repository]);
 			if (projected?.key !== key) {
-				const eligible = eligibleMemoryRecords(file.records, {
+				const eligible = eligibleMemoryRecords(snapshot.records, {
 					scopes: ["repo"],
 					activeRepository: { kind: "canonical-path", key: repository },
 				});

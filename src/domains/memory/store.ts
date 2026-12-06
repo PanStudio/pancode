@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, openSync, readFileSync, readSync } from "node:fs";
+import { type BigIntStats, closeSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
@@ -42,8 +42,42 @@ export function takeMemoryStoreNotices(): string[] {
 }
 
 interface MemoryStoreSnapshot {
-	revision: string;
-	records: MemoryRecord[];
+	readonly revision: string;
+	readonly records: readonly MemoryRecord[];
+}
+
+interface CachedMemoryStoreSnapshot {
+	readonly stamp: string;
+	readonly snapshot: MemoryStoreSnapshot;
+}
+
+const SNAPSHOT_CACHE_MAX = 16;
+const snapshotCache = new Map<string, CachedMemoryStoreSnapshot>();
+const EMPTY_MEMORY_SNAPSHOT: MemoryStoreSnapshot = Object.freeze({
+	revision: "missing",
+	records: Object.freeze([]),
+});
+
+function statStamp(info: BigIntStats): string {
+	return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+}
+
+function memoryStoreStatStamp(path: string): string | null {
+	try {
+		return statStamp(statSync(path, { bigint: true }));
+	} catch (error) {
+		if (isErrorWithCode(error) && error.code === "ENOENT") return "missing";
+		return null;
+	}
+}
+
+function cacheMemoryStoreSnapshot(path: string, stamp: string, snapshot: MemoryStoreSnapshot): void {
+	snapshotCache.delete(path);
+	if (snapshotCache.size >= SNAPSHOT_CACHE_MAX) {
+		const oldest = snapshotCache.keys().next().value;
+		if (oldest !== undefined) snapshotCache.delete(oldest);
+	}
+	snapshotCache.set(path, { stamp, snapshot });
 }
 
 /** Background writes share their caller's deadline and recheck authority after acquiring the lock. */
@@ -53,19 +87,36 @@ export interface MemoryMutationOptions {
 	isCurrent?: () => boolean;
 }
 
-/** Hash the exact bounded bytes read, so same-size external replacements invalidate selection. */
+/**
+ * Bounded, stat-stamped snapshot of `records.json`, shared across in-process
+ * readers (prompt cache, kept-lesson projection, fix-note candidates, status
+ * checks). Re-reads and hashes the exact bounded bytes only when the file's
+ * `(dev, ino, size, mtimeNs, ctimeNs)` changes.
+ */
 export function readMemoryStoreSnapshot(dataDir: string): MemoryStoreSnapshot {
-	const path = memoryStorePath(dataDir);
+	const path = resolve(memoryStorePath(dataDir));
+	const stamp = memoryStoreStatStamp(path);
+	if (stamp !== null) {
+		const cached = snapshotCache.get(path);
+		if (cached?.stamp === stamp) return cached.snapshot;
+	}
 	let fd: number;
 	try {
 		fd = openSync(path, "r");
 	} catch (error) {
-		if (isErrorWithCode(error) && error.code === "ENOENT") return { revision: "missing", records: [] };
+		if (isErrorWithCode(error) && error.code === "ENOENT") {
+			cacheMemoryStoreSnapshot(path, "missing", EMPTY_MEMORY_SNAPSHOT);
+			return EMPTY_MEMORY_SNAPSHOT;
+		}
+		snapshotCache.delete(path);
 		throw error;
 	}
 	const chunks: Buffer[] = [];
 	let total = 0;
+	let beforeStamp: string;
+	let afterStamp: string;
 	try {
+		beforeStamp = statStamp(fstatSync(fd, { bigint: true }));
 		while (true) {
 			const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, MEMORY_PROMPT_STORE_MAX_BYTES + 1 - total));
 			const count = readSync(fd, chunk);
@@ -74,13 +125,28 @@ export function readMemoryStoreSnapshot(dataDir: string): MemoryStoreSnapshot {
 			if (total > MEMORY_PROMPT_STORE_MAX_BYTES) throw new Error("memory prompt store exceeds read ceiling");
 			chunks.push(chunk.subarray(0, count));
 		}
+		afterStamp = statStamp(fstatSync(fd, { bigint: true }));
+	} catch (error) {
+		snapshotCache.delete(path);
+		throw error;
 	} finally {
 		closeSync(fd);
 	}
-	const raw = Buffer.concat(chunks);
-	const { records } = parseAndValidate(raw.toString("utf8"), path);
-	if (records.length > MEMORY_STORE_MAX_RECORDS) throw new Error("memory prompt store exceeds record limit");
-	return { revision: sha256Hex(raw), records };
+	try {
+		const raw = Buffer.concat(chunks);
+		const { records } = parseAndValidate(raw.toString("utf8"), path);
+		if (records.length > MEMORY_STORE_MAX_RECORDS) throw new Error("memory prompt store exceeds record limit");
+		const snapshot: MemoryStoreSnapshot = Object.freeze({
+			revision: sha256Hex(raw),
+			records: Object.freeze(records),
+		});
+		if (beforeStamp === afterStamp) cacheMemoryStoreSnapshot(path, afterStamp, snapshot);
+		else snapshotCache.delete(path);
+		return snapshot;
+	} catch (error) {
+		snapshotCache.delete(path);
+		throw error;
+	}
 }
 
 export function memoryRoot(dataDir: string): string {
@@ -236,6 +302,7 @@ function writeMemoryRecordsUnlocked(
 	const store: MemoryStoreFile = { version: MEMORY_VERSION, records: sorted };
 	const path = memoryStorePath(dataDir);
 	safeResourceWrite(path, `${JSON.stringify(store, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+	snapshotCache.delete(resolve(path));
 	return path;
 }
 
