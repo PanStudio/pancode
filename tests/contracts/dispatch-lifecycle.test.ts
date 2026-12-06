@@ -25,6 +25,7 @@ import {
 	joinSeat,
 	openPeerCollective,
 	readAgentLedgerFiles,
+	readCollective,
 	releaseHostLedger,
 	workerPage,
 } from "../../src/domains/agentives/index.js";
@@ -82,6 +83,8 @@ import { createTurnControlRunner } from "../../src/session-control/turn-control-
 import { DispatchArtifactProvider } from "../../src/session-control/view-artifacts/dispatch-results.js";
 import { verifyRunRecordReport } from "../../src/session-control/view-artifacts/run-verification.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
+import type { RegisteredDispatchToolDeps } from "../../src/tools/dispatch-call.js";
+import { runWriterLimitedBatch } from "../../src/tools/dispatch-modes.js";
 import { describeDispatchPlan, RESOLVED_DISPATCH_PLAN_ARGUMENT } from "../../src/tools/dispatch-plan.js";
 import { loadVerifiedScoutSource } from "../../src/tools/dispatch-scout-admission.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
@@ -2238,6 +2241,106 @@ describe("detail ledger resume", () => {
 			loop.dispose();
 			await loop.whenSettled();
 			await session.close();
+		}
+	});
+});
+
+describe("runWriterLimitedBatch (DSP-3)", () => {
+	beforeEach(async () => isolateDispatchState());
+	afterEach(() => restoreDispatchState());
+
+	it("handles a reader rejecting while a writer runs without an unhandled rejection and closes the board after all settle", async () => {
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown): void => {
+			unhandled.push(reason);
+		};
+		process.on("unhandledRejection", onUnhandled);
+		let finishSlowReader!: (receipt: { runId: string }) => void;
+		let finishWriter!: (receipt: { runId: string }) => void;
+		let writerStarted!: () => void;
+		let slowReaderStarted!: () => void;
+		const writerRunning = new Promise<void>((resolve) => {
+			writerStarted = resolve;
+		});
+		const slowReaderRunning = new Promise<void>((resolve) => {
+			slowReaderStarted = resolve;
+		});
+		let boardRef: { id: string; collective: string } | undefined;
+		const deps = {
+			getAgentSpecs: () => [
+				{ id: "scout", capabilityClass: "read-only" },
+				{ id: "coder", capabilityClass: "workspace-edit" },
+			],
+			dispatch: {
+				dispatch: async (request: DispatchRequest) => {
+					if (request.ledger !== undefined) {
+						boardRef = { id: request.ledger.id, collective: request.ledger.collective };
+					}
+					if (request.task === "fail-reader") throw new Error("reader boom");
+					if (request.task === "slow-reader") {
+						slowReaderStarted();
+						return {
+							runId: "run-slow-reader",
+							events: (async function* () {})(),
+							promise: new Promise<{ runId: string }>((resolve) => {
+								finishSlowReader = resolve;
+							}),
+						};
+					}
+					writerStarted();
+					return {
+						runId: "run-writer",
+						events: (async function* () {})(),
+						promise: new Promise<{ runId: string }>((resolve) => {
+							finishWriter = resolve;
+						}),
+					};
+				},
+				getRun: () => undefined,
+				listRuns: () => [],
+				abort: () => {},
+			},
+			runEvents: {
+				registerSingle: (handle: { runId: string; promise: Promise<{ runId: string }> }) => ({
+					runId: handle.runId,
+					completion: handle.promise.then((receipt) => ({
+						receipt,
+						summary: { count: 0, types: [], lastAssistantText: "", terminalAttemptRunId: handle.runId },
+					})),
+				}),
+			},
+		} as unknown as RegisteredDispatchToolDeps;
+		const requests: DispatchRequest[] = [
+			{ agentId: "scout", executionRole: "explorer", task: "fail-reader" },
+			{ agentId: "scout", executionRole: "explorer", task: "slow-reader" },
+			{ agentId: "coder", executionRole: "builder", task: "run-writer" },
+		];
+		try {
+			const batchPromise = runWriterLimitedBatch(deps, requests, undefined, undefined, "sess-dsp3");
+			await Promise.all([writerRunning, slowReaderRunning]);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			strictEqual(unhandled.length, 0, "reader rejection while writer runs must not be unhandled");
+
+			finishWriter({ runId: "run-writer" });
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			ok(boardRef !== undefined, "writer-limited batch opens a peer ledger");
+			strictEqual(
+				readCollective(boardRef.id, boardRef.collective)?.close,
+				undefined,
+				"board stays open until remaining readers settle",
+			);
+
+			finishSlowReader({ runId: "run-slow-reader" });
+			await rejects(batchPromise, /reader boom/u);
+			strictEqual(unhandled.length, 0, "no unhandled rejections after batch settles");
+			ok(
+				readCollective(boardRef.id, boardRef.collective)?.close !== undefined,
+				"board closes after all readers and writers settle",
+			);
+		} finally {
+			finishWriter?.({ runId: "run-writer" });
+			finishSlowReader?.({ runId: "run-slow-reader" });
+			process.off("unhandledRejection", onUnhandled);
 		}
 	});
 });

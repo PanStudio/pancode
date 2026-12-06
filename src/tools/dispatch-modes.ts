@@ -673,18 +673,31 @@ export async function runWriterLimitedBatch(
 		const ledgered = seated.get(request) ?? request;
 		const handle = await deps.dispatch.dispatch(ledgered);
 		activeIds.add(handle.runId);
-		const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
-		const value = await registered.completion;
-		activeIds.delete(handle.runId);
-		const run = completeRun(deps, value.receipt, value.summary);
-		completed.set(request, run);
-		return run;
+		try {
+			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
+			const value = await registered.completion;
+			const run = completeRun(deps, value.receipt, value.summary);
+			completed.set(request, run);
+			return run;
+		} finally {
+			activeIds.delete(handle.runId);
+		}
 	};
 	const abortGuard = createDispatchAbortGuard(deps.dispatch, () => activeIds, timeoutMs, signal);
+	const readerSettled = Promise.allSettled(readers.map((request) => start(request)));
 	try {
-		const readerPromises = readers.map((request) => start(request));
-		for (const writer of writers) await start(writer);
-		await Promise.all(readerPromises);
+		let writerError: unknown;
+		let hasWriterError = false;
+		try {
+			for (const writer of writers) await start(writer);
+		} catch (error) {
+			writerError = error;
+			hasWriterError = true;
+		}
+		const readerResults = await readerSettled;
+		if (hasWriterError) throw writerError;
+		const rejectedReader = readerResults.find((result): result is PromiseRejectedResult => result.status === "rejected");
+		if (rejectedReader !== undefined) throw rejectedReader.reason;
 		const runs = requests
 			.map((request) => completed.get(request))
 			.filter((run): run is CompletedRun => run !== undefined);
@@ -696,6 +709,7 @@ export async function runWriterLimitedBatch(
 			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
 		};
 	} finally {
+		await readerSettled;
 		abortGuard.dispose();
 		await closeBatchCollective(board, signal?.aborted === true, envelope, startedAtMs, [...completed.values()]);
 	}
