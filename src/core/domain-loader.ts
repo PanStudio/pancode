@@ -168,6 +168,9 @@ export async function loadDomains<M extends object = DomainContractMap>(
 			failed.push({ name, error });
 			bus.emit("domain.failed", { name, error });
 			await stop();
+			// The startup caller reports fatal configuration errors with their file, key and line.
+			// Do not print the same diagnostic here before the terminal has been restored.
+			if (name === "config") throw new DomainLoadError(name, error);
 			const message = error instanceof Error ? error.message : String(error);
 			(options.diagnostic ?? ((text: string) => process.stderr.write(text)))(
 				`[pancode:domain] load failed: ${name}: ${message}\n`,
