@@ -156,6 +156,7 @@ function storedQuality(record: RunTelemetryV1 | null): RunEvidence["quality"] {
 	const contract = quality.resultContract;
 	const reported =
 		record?.result?.state === "resolved" ? record.result.value.output?.structured?.data.validations : null;
+	const contractFailed = contract === null || contract.quality === "fail";
 	const failedValidations: string[] = [];
 	const baselines: { name: string; passed: boolean }[] = [];
 	if (Array.isArray(reported))
@@ -165,7 +166,7 @@ function storedQuality(record: RunTelemetryV1 | null): RunEvidence["quality"] {
 			if (typeof name !== "string" || name.trim().length === 0 || typeof passed !== "boolean") continue;
 			const shown = sanitizeCallTargetText(name).slice(0, VALIDATION_NAME_MAX_CHARS);
 			if (isBaselineValidation(entry)) baselines.push({ name: shown, passed });
-			else if (!passed) failedValidations.push(shown);
+			else if (!passed && contractFailed) failedValidations.push(shown);
 		}
 	const verdict =
 		contract !== null

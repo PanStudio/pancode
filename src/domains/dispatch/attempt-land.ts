@@ -185,6 +185,7 @@ export async function landAttemptWorktree(
 								mergeGateInput?.contract ?? null,
 								mergeGateInput?.output ?? null,
 								mergeGateInput?.notRunChecks,
+								mergeGateInput?.checkOutcomes,
 							),
 							...(hostVerification !== undefined ? { hostVerification } : {}),
 							...(refusedPackageChecks.length > 0 ? { unrunPackageChecks: refusedPackageChecks } : {}),

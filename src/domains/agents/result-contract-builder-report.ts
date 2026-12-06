@@ -3,7 +3,7 @@
 import path from "node:path";
 import { stripAuthoredTrailers } from "../../core/commit-message.js";
 import { type CompletionDeclaration, parseCompletionDeclaration } from "../../core/completion.js";
-import { observedValidationCommand } from "../safety/protected-artifacts.js";
+import { checkIdentity, observedValidationCommand } from "../safety/protected-artifacts.js";
 import {
 	RESULT_COMMIT_MESSAGE_MAX_BYTES,
 	resultContractOutputBytes,
@@ -155,14 +155,141 @@ function reportedNotRun(name: string, notRunChecks: ReadonlySet<string> | undefi
 	return notRunChecks?.has(name.trim()) === true || notRunChecks?.has(observedValidationCommand(name)) === true;
 }
 
+/** Trailing run-phase suffix after a comma, e.g. `, first run`, `, intermediate runs`, `, before fix`. */
+const TRAILING_PHASE_SUFFIX =
+	/,\s*(?:(?:first|initial|earlier|prior|previous|intermediate)\b.*|(?:run|attempt|pass)\s*#?\d+\b.*|(?:before|after)\b.*)$/iu;
+/** Leading `verify <id>` with no narrowing arguments after the check id. */
+const BARE_VERIFY_CHECK = /^verify\s+([A-Za-z0-9][A-Za-z0-9._:-]*)$/u;
+
+/** Strip one trailing whitespace-preceded balanced parenthetical annotation, leaving shell `$(...)` intact. */
+function stripTrailingParenthetical(value: string): string {
+	if (!value.endsWith(")")) return value;
+	let depth = 0;
+	for (let index = value.length - 1; index >= 0; index -= 1) {
+		const ch = value[index];
+		if (ch === ")") depth += 1;
+		else if (ch === "(") {
+			depth -= 1;
+			if (depth === 0) {
+				if (index > 0 && /\s/u.test(value[index - 1] ?? "")) return value.slice(0, index).trimEnd();
+				return value;
+			}
+		}
+	}
+	return value;
+}
+
+function stripTrailingValidationProse(name: string): string {
+	let current = name.trim();
+	for (;;) {
+		const withoutPhase = current.replace(TRAILING_PHASE_SUFFIX, "").trim();
+		const next = stripTrailingParenthetical(withoutPhase).trim();
+		if (next === current) return current;
+		current = next;
+	}
+}
+
+/** Root package-script identity (`argv:["npm"|"pnpm"|"yarn","run","<script>",...args]`) with zero selectors. */
+function packageScriptIdentity(identity: string): { script: string; forwarded: ReadonlyArray<string> } | null {
+	if (!identity.startsWith("argv:")) return null;
+	try {
+		const argv = JSON.parse(identity.slice("argv:".length)) as unknown;
+		if (!Array.isArray(argv) || argv.length < 3) return null;
+		const [manager, verb, script, ...rest] = argv;
+		if (
+			(manager !== "npm" && manager !== "pnpm" && manager !== "yarn") ||
+			verb !== "run" ||
+			typeof script !== "string" ||
+			script.length === 0
+		)
+			return null;
+		// Normalize npm's `--` separator so `pnpm run test:file a.ts` and `npm run test:file -- a.ts` share one arg list.
+		const forwarded = rest[0] === "--" ? rest.slice(1) : rest;
+		return { script, forwarded: forwarded.filter((arg): arg is string => typeof arg === "string") };
+	} catch {
+		return null;
+	}
+}
+
+function sameStringArray(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+	return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+/**
+ * True when `outcomes` has a narrowed package-script execution (`forwarded.length > 0`) for `scriptId` and no
+ * unnarrowed execution of `scriptId`, so bare `outcomes.get(scriptId)` reflects only a narrowed `verify` call and
+ * must not clear a whole-check or differently-scoped failure.
+ */
+function hasOnlyNarrowedScriptOutcome(outcomes: ReadonlyMap<string, boolean>, scriptId: string): boolean {
+	let sawNarrowed = false;
+	for (const key of outcomes.keys()) {
+		if (key === scriptId) continue;
+		const pkg = packageScriptIdentity(checkIdentity(observedValidationCommand(key)));
+		if (pkg === null || pkg.script !== scriptId) continue;
+		if (pkg.forwarded.length === 0) return false;
+		sawNarrowed = true;
+	}
+	return sawNarrowed;
+}
+
+/**
+ * Whether final-tree observed check `outcomes` settle a reported failure of `name` with an observed pass of the same
+ * check. Matches exact observed command, bare `verify <id>` (without narrowing arguments, after stripping trailing
+ * prose) against `outcomes.get(id) === true` when not backed solely by a narrowed run, or `checkIdentity` (plus root
+ * `npm`/`pnpm`/`yarn run <script>` equivalence with identical forwarded arguments). Never clears when any matching
+ * key is `false`; distinct arguments and workspace selectors stay distinct.
+ */
+function settledByObservedPass(name: string, outcomes: ReadonlyMap<string, boolean> | undefined): boolean {
+	if (outcomes === undefined || outcomes.size === 0) return false;
+	const exact = observedValidationCommand(name);
+	if (exact.length === 0) return false;
+	const stripped = stripTrailingValidationProse(exact);
+	const strippedCmd = observedValidationCommand(stripped);
+	const verifyId = BARE_VERIFY_CHECK.exec(stripped)?.[1] ?? null;
+	const exactIdentity = checkIdentity(exact);
+	const strippedIdentity = strippedCmd.length > 0 ? checkIdentity(strippedCmd) : exactIdentity;
+	const candidatePkg = packageScriptIdentity(strippedIdentity);
+	const narrowOnlyId = verifyId !== null && hasOnlyNarrowedScriptOutcome(outcomes, verifyId);
+	const narrowOnlyScript =
+		candidatePkg !== null &&
+		candidatePkg.forwarded.length === 0 &&
+		hasOnlyNarrowedScriptOutcome(outcomes, candidatePkg.script);
+
+	let sawTrue = false;
+	for (const [key, passed] of outcomes) {
+		const keyCmd = observedValidationCommand(key);
+		const keyIdentity = checkIdentity(keyCmd);
+		const keyPkg = packageScriptIdentity(keyIdentity);
+		const matchesExact = key === exact || keyCmd === exact;
+		const matchesVerifyId =
+			verifyId !== null &&
+			((key === verifyId && !narrowOnlyId) ||
+				(keyPkg !== null && keyPkg.script === verifyId && keyPkg.forwarded.length === 0) ||
+				(!passed && keyPkg !== null && keyPkg.script === verifyId));
+		const matchesIdentity = keyIdentity === exactIdentity || keyIdentity === strippedIdentity;
+		const matchesPackageScript =
+			candidatePkg !== null &&
+			((keyPkg !== null &&
+				keyPkg.script === candidatePkg.script &&
+				sameStringArray(keyPkg.forwarded, candidatePkg.forwarded)) ||
+				(candidatePkg.forwarded.length === 0 && key === candidatePkg.script && !narrowOnlyScript));
+		if (!matchesExact && !matchesVerifyId && !matchesIdentity && !matchesPackageScript) continue;
+		if (!passed) return false;
+		sawTrue = true;
+	}
+	return sawTrue;
+}
+
 /**
  * Named failures in the worker's mutation report, without inferring unreported checks. A failure on a check the run's
- * own receipt sealed could-not-run is left out, so the worker's word cannot hold a merge on it alone (L10).
+ * own receipt sealed could-not-run (L10), or one settled by an observed final-tree pass of the same check, is left out
+ * so the worker's word cannot hold a merge on it alone.
  */
 export function mutationReportFailures(
 	contract: ResultContract | null,
 	output: string | null,
 	notRunChecks?: ReadonlySet<string>,
+	checkOutcomes?: ReadonlyMap<string, boolean>,
 ): string[] {
 	if (contract?.kind !== "mutation-report") return [];
 	const parsed = parseJson(output);
@@ -173,6 +300,7 @@ export function mutationReportFailures(
 		return check.passed === false &&
 			!isBaselineValidation(check) &&
 			string(check.name) &&
+			!settledByObservedPass(check.name as string, checkOutcomes) &&
 			!reportedNotRun(check.name as string, notRunChecks)
 			? [check.name as string]
 			: [];
@@ -398,8 +526,9 @@ export function validateMutation(
 	const reportedFailure =
 		validations.some((check) => {
 			if (check.passed) return false;
+			if (settledByObservedPass(check.name, outcomes)) return false;
 			const observed = outcomes?.get(observedValidationCommand(check.name));
-			return observed !== true && !(observed === undefined && reportedNotRun(check.name, effectsNotRun));
+			return !(observed === undefined && reportedNotRun(check.name, effectsNotRun));
 		}) || [...(outcomes ?? [])].some(([name, passed]) => !passed && !baselines.has(name));
 	const effects = input.observedRunEffects;
 	if (effects === undefined)
