@@ -284,9 +284,7 @@ function buildStandingSummary(
 		if (cap) parts.push(theme.fg(cap.tone === "warning" ? "warning" : "annotation", cap.text));
 	}
 	if (recoveredFailures > 0) {
-		parts.push(
-			theme.fg("metadata", `${recoveredFailures} recovered ${recoveredFailures === 1 ? "retry" : "retries"} (/fleet)`),
-		);
+		parts.push(theme.fg("metadata", `${recoveredFailures} recovered (/fleet)`));
 	}
 	if (parts.length === 0) {
 		parts.push(theme.fg("annotation", "ready for turns, workers, or background agents"));
@@ -503,7 +501,7 @@ export function renderDeckDrawer(
 		}
 	}
 
-	// 3. FLEET / WORKERS BAND (bounded by policy.dockRuns; includes live collective ledger count)
+	// 3. FLEET / WORKERS BAND (bounded by policy.dockRuns)
 	if (activeWorkers.length > 0 && policy.dockRuns > 0) {
 		const shown = activeWorkers.slice(0, Math.min(3, policy.dockRuns));
 		for (let i = 0; i < shown.length; i += 1) {
@@ -524,19 +522,6 @@ export function renderDeckDrawer(
 			const elapsed = theme.fg("counter", formatElapsed(worker.elapsedMs));
 			const body = `${theme.fg("wordmark", GLYPH.cursor)} ${role} ${theme.fg("fieldValue", action)}`;
 			rows.push(taggedRow(theme, i === 0 ? "FLEET" : "", "wordmark", body, `${elapsed}${sep}${model}`, innerW));
-		}
-		if ((state.agent.ledgerEntries ?? 0) > 0 && policy.evidence) {
-			const n = state.agent.ledgerEntries ?? 0;
-			rows.push(
-				taggedRow(
-					theme,
-					"LEDGER",
-					"wordmarkCode",
-					`${theme.fg("counter", `${n}`)} ${theme.fg("annotation", n === 1 ? "collective entry" : "collective entries")}`,
-					"",
-					innerW,
-				),
-			);
 		}
 	}
 

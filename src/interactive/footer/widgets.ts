@@ -114,8 +114,6 @@ export interface AgentWorkFacts {
 	taskBoard?: TaskBoardSnapshot | null;
 	/** Local host worker limit and what bound it; null when unknown. */
 	localCapacity?: LocalCapacity | null;
-	/** Count of collective agent-ledger entries observed this session via `ledger.appended`. */
-	ledgerEntries?: number;
 }
 
 /** What a running compaction reports about itself, read from the operation's own stage events. */

@@ -83,6 +83,10 @@ export class OperatorExtensions {
 	get busy(): boolean {
 		return this.v2.busy;
 	}
+	/** Total hooks registered and activated across ready, non-failed extension runtimes. */
+	activeHookCount(): number {
+		return this.disposed ? 0 : this.v2.activeHookCount();
+	}
 	/** Whether a reload would start now; when false it queues until the session and operator commands are idle. */
 	get canReloadNow(): boolean {
 		return !this.busy && this.options.isIdle();

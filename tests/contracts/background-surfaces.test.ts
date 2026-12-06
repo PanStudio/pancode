@@ -144,17 +144,71 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 	ok(fixture);
 	const failed: DispatchBoardRow = { ...fixture, status: "failed", outcomeDetail: "tool error" };
 
-	// Matching assignmentId + higher attempt recovers.
+	// Matching per-work-item identity (assignmentId + step) with strictly greater attempt recovers.
 	const recoveredByRetry = classifySettledFailures(
 		[],
 		[
-			{ ...failed, runId: "f-old", assignmentId: "asgn-1", attempt: 0, settledAtMs: 1_000 },
-			{ ...fixture, runId: "f-ok", assignmentId: "asgn-1", attempt: 1, status: "completed", settledAtMs: 2_000 },
+			{
+				...failed,
+				runId: "f-old",
+				assignmentId: "asgn-1",
+				phase: { wave: 0, stepId: "s1" },
+				attempt: 0,
+				settledAtMs: 1_000,
+			},
+			{
+				...fixture,
+				runId: "f-ok",
+				assignmentId: "asgn-1",
+				phase: { wave: 0, stepId: "s1" },
+				attempt: 1,
+				status: "completed",
+				settledAtMs: 2_000,
+			},
 		],
 		null,
 	);
 	strictEqual(recoveredByRetry.unresolved.length, 0);
 	strictEqual(recoveredByRetry.recoveredCount, 1);
+
+	// Same fleet assignmentId + SAME attempt must NOT recover (peer settling later).
+	const sameAttemptPeer = classifySettledFailures(
+		[],
+		[
+			{ ...failed, runId: "f-peer1", assignmentId: "fleet-root", attempt: 0, settledAtMs: 1_000 },
+			{ ...fixture, runId: "ok-peer2", assignmentId: "fleet-root", attempt: 0, status: "completed", settledAtMs: 2_000 },
+		],
+		null,
+	);
+	strictEqual(sameAttemptPeer.unresolved.length, 1);
+	strictEqual(sameAttemptPeer.recoveredCount, 0);
+
+	// Different fleet steps sharing fleet root must NOT recover each other even with higher attempt.
+	const differentFleetStep = classifySettledFailures(
+		[],
+		[
+			{
+				...failed,
+				runId: "f-s1",
+				assignmentId: "fleet-root",
+				phase: { wave: 0, stepId: "s1" },
+				attempt: 0,
+				settledAtMs: 1_000,
+			},
+			{
+				...fixture,
+				runId: "ok-s2",
+				assignmentId: "fleet-root",
+				phase: { wave: 0, stepId: "s2" },
+				attempt: 1,
+				status: "completed",
+				settledAtMs: 2_000,
+			},
+		],
+		null,
+	);
+	strictEqual(differentFleetStep.unresolved.length, 1);
+	strictEqual(differentFleetStep.recoveredCount, 0);
 
 	// Unrelated later success on the same agentId must NOT clear the failure.
 	const unrelatedSuccess = classifySettledFailures(
@@ -185,12 +239,24 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 	strictEqual(unrelatedSuccess.unresolved.length, 1);
 	strictEqual(unrelatedSuccess.recoveredCount, 0);
 
-	// Earlier success on the same task must NOT clear a later failure.
+	// Missing assignmentId with matching taskSummary alone must NOT recover (task summary never proves retry).
+	const summaryOnly = classifySettledFailures(
+		[],
+		[
+			{ ...failed, runId: "f-noid", taskSummary: "repair export", settledAtMs: 1_000 },
+			{ ...fixture, runId: "ok-noid", taskSummary: "repair export", status: "completed", settledAtMs: 2_000 },
+		],
+		null,
+	);
+	strictEqual(summaryOnly.unresolved.length, 1);
+	strictEqual(summaryOnly.recoveredCount, 0);
+
+	// Earlier success on the same assignment must NOT clear a later failure.
 	const earlierSuccess = classifySettledFailures(
 		[],
 		[
-			{ ...fixture, runId: "ok-early", taskSummary: "repair export", status: "completed", settledAtMs: 1_000 },
-			{ ...failed, runId: "f-late", taskSummary: "repair export", settledAtMs: 2_000 },
+			{ ...fixture, runId: "ok-early", assignmentId: "asgn-e", attempt: 0, status: "completed", settledAtMs: 1_000 },
+			{ ...failed, runId: "f-late", assignmentId: "asgn-e", attempt: 1, settledAtMs: 2_000 },
 		],
 		null,
 	);

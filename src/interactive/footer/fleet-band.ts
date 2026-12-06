@@ -105,39 +105,29 @@ function settledFailure(row: DispatchBoardRow): boolean {
 	);
 }
 
-function normalizedAssignmentKey(row: DispatchBoardRow): string | null {
-	if (row.plan?.rootId) return `plan:${row.plan.rootId}`;
-	const summary = row.taskSummary?.trim().toLowerCase().replace(/\s+/gu, " ");
-	return summary && summary.length > 0 ? `task:${summary}` : null;
+function workItemIdentity(row: DispatchBoardRow): string | null {
+	if (typeof row.assignmentId !== "string" || row.assignmentId.length === 0) return null;
+	if (row.phase?.stepId) return `${row.assignmentId}:step:${row.phase.stepId}`;
+	if (row.council) {
+		return `${row.assignmentId}:council:${row.council.group}:${row.council.label}:${row.council.round}`;
+	}
+	if (row.gate) return `${row.assignmentId}:gate:${row.gate.role}:${row.gate.cycle}`;
+	return row.assignmentId;
 }
 
-function sameAssignment(failed: DispatchBoardRow, candidate: DispatchBoardRow): boolean {
-	if (failed.assignmentId !== undefined && candidate.assignmentId !== undefined) {
-		return failed.assignmentId === candidate.assignmentId;
-	}
-	if (failed.agentId !== candidate.agentId) return false;
-	const failedKey = normalizedAssignmentKey(failed);
-	const candidateKey = normalizedAssignmentKey(candidate);
-	return failedKey !== null && candidateKey !== null && failedKey === candidateKey;
-}
-
-function isLaterAttempt(failed: DispatchBoardRow, candidate: DispatchBoardRow): boolean {
-	if (failed.attempt !== undefined && candidate.attempt !== undefined) {
-		if (candidate.attempt !== failed.attempt) return candidate.attempt > failed.attempt;
-	}
-	const failedAt = failed.settledAtMs ?? 0;
-	if (!isTerminal(candidate)) {
-		if (candidate.startedAtMs !== undefined && failedAt > 0) return candidate.startedAtMs >= failedAt;
-		return candidate.attempt !== undefined && failed.attempt !== undefined && candidate.attempt > failed.attempt;
-	}
-	const candidateAt = candidate.settledAtMs ?? 0;
-	return failedAt > 0 && candidateAt > failedAt;
+function isProvenRetry(failed: DispatchBoardRow, candidate: DispatchBoardRow): boolean {
+	const failedWork = workItemIdentity(failed);
+	if (failedWork === null || failedWork !== workItemIdentity(candidate)) return false;
+	return (
+		typeof failed.attempt === "number" && typeof candidate.attempt === "number" && candidate.attempt > failed.attempt
+	);
 }
 
 /**
  * Partition settled worker failures into unresolved failures that still need the operator (earn red)
- * vs. recovered/superseded failures that Panos already relaunched or settled a later clean turn past
- * (dropped from the red Fleet band and folded to a quiet count in the expanded deck).
+ * vs. failures proven recovered by a strictly later retry attempt on the same per-work-item identity
+ * or by a later clean parent turn stop (`lastCleanTurnSettledAt > settledAtMs`).
+ * Never infers recovery from equal attempts, shared fleet roots alone, or matching task summaries.
  */
 export function classifySettledFailures(
 	liveRows: ReadonlyArray<DispatchBoardRow>,
@@ -155,9 +145,7 @@ export function classifySettledFailures(
 
 	for (const row of failed) {
 		const failedAt = row.settledAtMs ?? 0;
-		const superseded = healthy.some(
-			(other) => other.runId !== row.runId && sameAssignment(row, other) && isLaterAttempt(row, other),
-		);
+		const superseded = healthy.some((other) => other.runId !== row.runId && isProvenRetry(row, other));
 		const parentRecovered = lastCleanTurnSettledAt !== null && failedAt > 0 && lastCleanTurnSettledAt > failedAt;
 		if (superseded || parentRecovered) {
 			recoveredCount += 1;

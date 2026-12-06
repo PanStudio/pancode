@@ -100,8 +100,6 @@ export interface DispatchBoardRow {
 	completion?: { toolCalls?: number; refusedCalls?: number; guardedCalls?: number; contract?: string };
 	/** Read back from the run ledger because it settled before this PanCode process started (J2-F16). */
 	earlier?: true;
-	/** Epoch ms when the run started; used for retry ordering alongside `settledAtMs`. */
-	startedAtMs?: number;
 	/** When the run settled, or started while it has not; what the board orders settled runs by, newest first. */
 	settledAtMs?: number;
 	/** Dead-host failover hops recorded on this run's chain. */

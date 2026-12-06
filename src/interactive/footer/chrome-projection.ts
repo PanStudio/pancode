@@ -189,7 +189,6 @@ export function projectFooterRenderState(
 			lastTurn: activity.lastTurn,
 			taskBoard: work.taskBoard,
 			localCapacity: work.localCapacity,
-			ledgerEntries: work.ledgerEntries,
 		},
 		silenceNotes,
 		...(ui.fleetDenied === true ? { fleetDenied: true } : {}),

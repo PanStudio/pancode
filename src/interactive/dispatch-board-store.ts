@@ -47,7 +47,6 @@ function toRow(
 		...(entry.budget !== undefined ? { budget: entry.budget } : {}),
 		status: entry.status,
 		elapsedMs: entry.durationMs ?? Math.max(0, (entry.finishedAtMs ?? now) - entry.startedAtMs),
-		startedAtMs: entry.startedAtMs,
 		settledAtMs: entry.finishedAtMs ?? entry.startedAtMs,
 		usage,
 		ttft,

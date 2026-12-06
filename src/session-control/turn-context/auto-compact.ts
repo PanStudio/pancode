@@ -658,6 +658,7 @@ export function createAutoCompactSummary(
 			? resolveSummaryOutputCap(agentRuntime)
 			: undefined;
 		if (summaryCap !== undefined) budget.summaryOutputCap = summaryCap;
+		let fullContextTargetTokens: number | undefined;
 		if (useRequestBudget) {
 			const estimate = liveContextEstimate(agentRuntime, pendingUserText);
 			const output = resolveFitOutputReserve(agentRuntime, estimate.tokens);
@@ -686,6 +687,10 @@ export function createAutoCompactSummary(
 			const suffixShare = Math.min(0.3, Math.max(0.1, 0.6 - checkpointShare));
 			budget.keepRecentTokens = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyBudget * suffixShare)));
 			budget.retainedTargetTokens = Math.floor(historyBudget * 0.6);
+			// Compare full context before (`footerTokensBefore`) against full context after (`fixedTokens + retainedTargetTokens`),
+			// so fixed prompt/tool/pending-input tokens never look reclaimable.
+			const projectedFullTarget = fixedTokens + budget.retainedTargetTokens;
+			if (projectedFullTarget < footerTokensBefore) fullContextTargetTokens = projectedFullTarget;
 			if (requiredFit) budget.requireFit = true;
 			if (activeAutoTurnId) budget.preserveUserTurnId = activeAutoTurnId;
 		}
@@ -827,7 +832,7 @@ export function createAutoCompactSummary(
 							summaryReportedAt = 0;
 							const compactionMeta = {
 								beforeTokens: footerTokensBefore,
-								...(budget.retainedTargetTokens !== undefined ? { targetTokens: budget.retainedTargetTokens } : {}),
+								...(fullContextTargetTokens !== undefined ? { targetTokens: fullContextTargetTokens } : {}),
 								...(settings.context.compaction.model ? { route: settings.context.compaction.model } : {}),
 							};
 							emitCompactionActivity("running", `reading ${formatCount(footerTokensBefore)} tokens of history`, "summarize", {
@@ -843,7 +848,7 @@ export function createAutoCompactSummary(
 							summaryReportedAt = now;
 							const compactionMeta = {
 								beforeTokens: footerTokensBefore,
-								...(budget.retainedTargetTokens !== undefined ? { targetTokens: budget.retainedTargetTokens } : {}),
+								...(fullContextTargetTokens !== undefined ? { targetTokens: fullContextTargetTokens } : {}),
 								...(settings.context.compaction.model ? { route: settings.context.compaction.model } : {}),
 							};
 							emitCompactionActivity(

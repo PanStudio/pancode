@@ -157,7 +157,6 @@ interface HarnessWorkFacts {
 	readonly loops: ReadonlyArray<JobRecord>;
 	readonly taskBoard: TaskBoardSnapshot | null;
 	readonly localCapacity: LocalCapacity | null;
-	readonly ledgerEntries: number;
 	/** True while the Herdr Watch pane is open and visible beside PanCode. */
 	readonly watchPaneVisible: boolean;
 }
@@ -279,7 +278,6 @@ export interface HarnessFactsProducers {
 	getLoops?: () => ReadonlyArray<JobRecord>;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
 	getLocalCapacity?: () => LocalCapacity | null;
-	getLedgerEntries?: () => number;
 	/** True while the Herdr Watch pane is open and visible beside PanCode. */
 	isWatchPaneVisible?: () => boolean;
 	getTelemetry?: () => TelemetryView | null;
@@ -558,7 +556,6 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		sameArray(prev.work.loops, next.work.loops) &&
 		prev.work.taskBoard === next.work.taskBoard &&
 		sameRecord(prev.work.localCapacity, next.work.localCapacity) &&
-		prev.work.ledgerEntries === next.work.ledgerEntries &&
 		prev.work.watchPaneVisible === next.work.watchPaneVisible &&
 		prev.telemetry.view === next.telemetry.view &&
 		sameRecord(prev.telemetry.throughput, next.telemetry.throughput) &&
@@ -816,7 +813,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			loops: producers.getLoops?.() ?? [],
 			taskBoard: producers.getTaskBoard?.() ?? null,
 			localCapacity: dispatchRows.length > 0 ? (producers.getLocalCapacity?.() ?? null) : null,
-			ledgerEntries: producers.getLedgerEntries?.() ?? 0,
 			watchPaneVisible: producers.isWatchPaneVisible?.() === true,
 		};
 	};
