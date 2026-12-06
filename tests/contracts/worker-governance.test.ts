@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, ok, strictEqual, throws } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
 	chmodSync,
@@ -17,11 +17,13 @@ import type { AddressInfo } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it, test } from "node:test";
+import type { DomainContext, DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { ForeignApprovalChangedPayload } from "../../src/core/telemetry/live-events.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { parseAgentRecipeSchema } from "../../src/domains/agents/recipe-schema.js";
+import type { ContextContract } from "../../src/domains/context/contract.js";
 import { createCrossProcessFleet } from "../../src/domains/dispatch/cross-process-fleet.js";
 import { drainDeferredWritesSync } from "../../src/domains/dispatch/deferred-writes.js";
 import { hostComponentRemedyEvent } from "../../src/domains/dispatch/failure-classification.js";
@@ -64,8 +66,10 @@ import {
 	parseControlFrame,
 	type WorkerGrantRequestFrame,
 } from "../../src/lib/worker-wire/protocol.js";
-import { WORKER_EXIT_PERMISSION_REQUIRED } from "../../src/lib/worker-wire/spec-contract.js";
+import { parseWorkerSpec, WORKER_EXIT_PERMISSION_REQUIRED } from "../../src/lib/worker-wire/spec-contract.js";
 import { taskWorktreeManifestsChanged } from "../../src/tools/task-worktree-dependencies.js";
+import { makeDispatchBundle } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
 import { fixtureEnvelope } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -1670,5 +1674,144 @@ describe("host tools remedy relay", () => {
 			deepStrictEqual(frame.detail.lines, [message]);
 			deepStrictEqual(relayed.count, 1);
 		});
+	});
+});
+
+describe("worker scoped rules delivery (S2)", () => {
+	type Body = { messages: Array<{ role: string; content?: unknown }> };
+
+	test("worker spec carries omitted scoped handbook unit and delivers it once at the next batch boundary", {
+		timeout: 15_000,
+	}, async () => {
+		const env = await isolatePancodeEnv("pancode-worker-scoped-rules-");
+		const project = join(env.dir, "project");
+		mkdirSync(join(project, "src", "core"), { recursive: true });
+		mkdirSync(join(project, ".pancode", "rules"), { recursive: true });
+		writeFileSync(join(project, "src", "core", "defaults.ts"), "export const x = 1;\n");
+		writeFileSync(join(project, "src", "other.ts"), "export const y = 2;\n");
+		const handbookSource = [
+			"# Fixture",
+			"",
+			"## Hard invariants",
+			"- Keep checks green.",
+			"",
+			"## Change recipes",
+			"- Settings key in `src/core/defaults.ts`: update defaults and validator together.",
+			"",
+		].join("\n");
+		const handbookPath = join(project, "PANCODE.md");
+		writeFileSync(handbookPath, handbookSource);
+		writeFileSync(
+			join(project, ".pancode", "rules", "defaults.md"),
+			["---", "paths:", "  - src/core/defaults.ts", "---", "Validate every new settings key in defaults.", ""].join("\n"),
+		);
+
+		const previousCwd = process.cwd();
+		const bodies: Body[] = [];
+		let worker: WorkerRunHandle | undefined;
+		let model: Awaited<ReturnType<typeof startScriptedModel>> | undefined;
+		try {
+			const base = dispatchStubContext();
+			const contextContract: Partial<ContextContract> = {
+				renderPromptContext: () => ({
+					text: handbookSource,
+					pancodeMd: null,
+					warnings: [],
+					handbookFiles: [handbookPath],
+					handbookSources: [{ path: handbookPath, source: handbookSource }],
+					supportFragments: [],
+				}),
+			};
+			const ctx: DomainContext = {
+				bus: base.bus,
+				getContract<N extends DomainName>(name: N): DomainContractMap[N] | undefined {
+					if (name === "context") return contextContract as DomainContractMap[N];
+					return base.getContract(name);
+				},
+			};
+			let observed: Record<string, unknown> | undefined;
+			const bundle = makeDispatchBundle(ctx, {
+				spawnWorker: (spec) => {
+					observed = JSON.parse(JSON.stringify(spec)) as Record<string, unknown>;
+					throw new Error("fixture launch reached");
+				},
+			});
+			await bundle.extension.start();
+			try {
+				await rejects(
+					bundle.contract.dispatch({
+						agentId: "coder",
+						task: "Inspect src/other.ts.",
+						executionRole: "builder",
+						requestOrigin: "internal",
+						cwd: project,
+					}),
+					/fixture launch/u,
+				);
+			} finally {
+				await bundle.extension.stop?.();
+			}
+			if (observed === undefined) throw new Error("no WorkerSpec reached launch");
+			const parsed = parseWorkerSpec(observed);
+			const scopedRules = parsed.scopedRules ?? [];
+			strictEqual(scopedRules.length, 2, JSON.stringify(scopedRules));
+			const handbookRule = scopedRules.find((rule) => rule.id.startsWith("handbook:"));
+			ok(handbookRule, JSON.stringify(scopedRules));
+			match(handbookRule.pointer ?? "", /"PANCODE\.md" section "Change recipes"/);
+			ok(!JSON.stringify(parsed.dynamicPromptMessages).includes("update defaults and validator together"));
+			throws(
+				() => parseWorkerSpec({ ...observed, scopedRules: [{ ...handbookRule, extra: true }] }),
+				/WorkerSpec\.scopedRules\[0\]/u,
+			);
+
+			const readOther = [{ name: "read", arguments: JSON.stringify({ path: "src/other.ts" }) }];
+			const readDefaults = [{ name: "read", arguments: JSON.stringify({ path: "src/core/defaults.ts" }) }];
+			process.chdir(project);
+			model = await startScriptedModel([readOther, readDefaults, readDefaults, { text: "done" }], (body) =>
+				bodies.push(body as Body),
+			);
+			worker = startWorkerRun(
+				{
+					...model.input,
+					agentId: "coder",
+					systemPrompt: "Inspect files.",
+					task: "Read the files.",
+					allowedTools: ["read"],
+					budget: { mode: "advisory", toolCalls: 10, synthesis: true, hardCap: 20 },
+					product: "orientation",
+					readOnly: true,
+					cwd: project,
+					scopedRules,
+				},
+				() => {},
+			);
+			const result = await worker.promise;
+			strictEqual(result.exitCode, 0);
+			strictEqual(bodies.length, 4);
+
+			const reminderMessages = (body: Body | undefined) =>
+				(body?.messages ?? []).filter(
+					(message) =>
+						message.role === "user" &&
+						JSON.stringify(message.content).includes("# Project rules for files in working context"),
+				);
+			// Non-matching read delivers nothing.
+			strictEqual(reminderMessages(bodies[1]).length, 0);
+			// First matching read delivers the omitted unit and rule once at the next batch boundary.
+			const delivered = reminderMessages(bodies[2]);
+			strictEqual(delivered.length, 1);
+			const deliveredText = JSON.stringify(delivered[0]?.content);
+			ok(deliveredText.includes("<system-reminder>"), deliveredText);
+			ok(deliveredText.includes("update defaults and validator together"), deliveredText);
+			ok(deliveredText.includes("Validate every new settings key in defaults."), deliveredText);
+			// Second matching read adds no duplicate reminder.
+			strictEqual(reminderMessages(bodies[3]).length, 1);
+		} finally {
+			worker?.abort();
+			await worker?.promise;
+			await model?.close();
+			process.chdir(previousCwd);
+			env.restore();
+		}
 	});
 });

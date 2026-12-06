@@ -443,10 +443,11 @@ export function createPromptsBundle(
 			}
 			const { cwd: inputCwd, workingContextPaths, projectCustomization, ...workerInputs } = input;
 			const cwd = inputCwd ?? process.cwd();
-			const customization = renderCustomizationFragments(
-				captureCustomizationSources(cwd, projectCustomization === "operator-only"),
-				cwd,
-				workingContextPaths ?? [],
+			const sources = captureCustomizationSources(cwd, projectCustomization === "operator-only");
+			const customization = renderCustomizationFragments(sources, cwd, workingContextPaths ?? []);
+			const activeRuleSet = new Set(customization.activeRuleIds);
+			const omittedScopedRules = sources.rules.filter(
+				(rule) => rule.enabled && rule.paths !== undefined && rule.paths.length > 0 && !activeRuleSet.has(rule.id),
 			);
 			const profile = config()?.get().prompts?.profile;
 			const compiled = compileWorker(table, {
@@ -458,6 +459,7 @@ export function createPromptsBundle(
 				...compiled,
 				rulesApplied: customization.activeRuleIds,
 				operatorProfileApplied: customization.operatorProfileApplied,
+				...(omittedScopedRules.length > 0 ? { omittedScopedRules } : {}),
 			};
 		},
 	};

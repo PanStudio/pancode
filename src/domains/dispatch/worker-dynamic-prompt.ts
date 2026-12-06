@@ -7,7 +7,7 @@
  */
 
 import { type Dirent, readdirSync } from "node:fs";
-import { relative, resolve as resolvePath } from "node:path";
+import { isAbsolute, posix, relative, resolve as resolvePath } from "node:path";
 import type { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
@@ -17,12 +17,26 @@ import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { turnScopeGuidance } from "../../core/turn-constraints.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { parseWorkerContextSeed } from "../../lib/worker-wire/context-seed.js";
-import type { WorkerPromptMessage } from "../../lib/worker-wire/spec-contract.js";
+import {
+	WORKER_SCOPED_RULE_MAX_BODY_CHARS,
+	WORKER_SCOPED_RULE_MAX_GLOB_CHARS,
+	WORKER_SCOPED_RULE_MAX_POINTER_CHARS,
+	WORKER_SCOPED_RULES_MAX_GLOBS,
+	WORKER_SCOPED_RULES_MAX_ITEMS,
+	WORKER_SCOPED_RULES_MAX_TOTAL_BODY_CHARS,
+	type WorkerPromptMessage,
+	type WorkerScopedRule,
+} from "../../lib/worker-wire/spec-contract.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { AgentCapabilityClass, AgentHandbookAudience, AgentProjectContextTier } from "../agents/spec.js";
 import type { ContextContract, ProjectPromptContext, ProjectStructuredContext } from "../context/contract.js";
-import { compileHandbook, selectWorkerHandbook, workerHandbookAudience } from "../context/handbook-units.js";
-import { selectProjectPreload } from "../context/index.js";
+import {
+	compileHandbook,
+	type OmittedHandbookUnit,
+	selectWorkerHandbook,
+	workerHandbookAudience,
+} from "../context/handbook-units.js";
+import { type ProjectRule, selectProjectPreload } from "../context/index.js";
 import { renderProjectContextFragment } from "../context/pancode-md.js";
 import type { SisterRepositoryRules } from "../context/sister-repository.js";
 import { WORKER_CONTEXT_PREAMBLE } from "../context/worker/select.js";
@@ -609,11 +623,109 @@ function workerProjectContextIncludesVerification(body: string): boolean {
 	return body.startsWith("# Project Context\n") && body.includes("\nVerification expectations:\n");
 }
 
+function handbookPointerLine(handbookPath: string, section: string, cwd: string): string {
+	const raw = isAbsolute(handbookPath) ? relative(cwd, handbookPath) : handbookPath;
+	const relPath = raw.length > 0 ? raw.replace(/\\/g, "/") : handbookPath.replace(/\\/g, "/");
+	return `Read ${JSON.stringify(relPath)} section ${JSON.stringify(section)} (applies to this file).`;
+}
+
+function projectRulePointerLine(rule: ProjectRule): string {
+	const posixSource = rule.sourcePath.replace(/\\/g, "/");
+	const relToCwd =
+		rule.pathBase && rule.pathBase.length > 0
+			? posix.relative(posix.resolve("/", rule.pathBase), posix.resolve("/", posixSource))
+			: posixSource;
+	return `Read rule ${JSON.stringify(relToCwd)} (applies to this file).`;
+}
+
+export function packWorkerScopedRules(input: {
+	cwd: string;
+	projectRules: ReadonlyArray<ProjectRule>;
+	handbookUnits: ReadonlyArray<OmittedHandbookUnit>;
+}): WorkerScopedRule[] {
+	const packed: WorkerScopedRule[] = [];
+	const seenIds = new Set<string>();
+	let totalGlobs = 0;
+	let totalBodyChars = 0;
+
+	const pushEntry = (candidate: {
+		id: string;
+		sourcePath: string;
+		pathBase?: string;
+		paths: ReadonlyArray<string>;
+		body: string;
+		pointer: string;
+		alwaysPointer: boolean;
+	}): void => {
+		if (packed.length >= WORKER_SCOPED_RULES_MAX_ITEMS) return;
+		if (seenIds.has(candidate.id) || candidate.paths.length === 0) return;
+		if (totalGlobs + candidate.paths.length > WORKER_SCOPED_RULES_MAX_GLOBS) return;
+		if (candidate.paths.some((pattern) => pattern.length === 0 || pattern.length > WORKER_SCOPED_RULE_MAX_GLOB_CHARS)) {
+			return;
+		}
+		const keepBody =
+			candidate.body.length > 0 &&
+			candidate.body.length <= WORKER_SCOPED_RULE_MAX_BODY_CHARS &&
+			totalBodyChars + candidate.body.length <= WORKER_SCOPED_RULES_MAX_TOTAL_BODY_CHARS;
+		const body = keepBody ? candidate.body : "";
+		const pointer =
+			candidate.alwaysPointer || !keepBody
+				? candidate.pointer.length <= WORKER_SCOPED_RULE_MAX_POINTER_CHARS
+					? candidate.pointer
+					: undefined
+				: undefined;
+		if (body.length === 0 && pointer === undefined) return;
+		seenIds.add(candidate.id);
+		totalGlobs += candidate.paths.length;
+		totalBodyChars += body.length;
+		packed.push({
+			id: candidate.id,
+			sourcePath: candidate.sourcePath,
+			...(candidate.pathBase !== undefined && candidate.pathBase.length > 0 ? { pathBase: candidate.pathBase } : {}),
+			paths: [...candidate.paths],
+			body,
+			...(pointer !== undefined ? { pointer } : {}),
+		});
+	};
+
+	for (const rule of input.projectRules) {
+		if (!rule.enabled || rule.paths === undefined || rule.paths.length === 0) continue;
+		pushEntry({
+			id: rule.id,
+			sourcePath: rule.sourcePath,
+			...(rule.pathBase !== undefined ? { pathBase: rule.pathBase } : {}),
+			paths: rule.paths,
+			body: rule.body,
+			pointer: projectRulePointerLine(rule),
+			alwaysPointer: false,
+		});
+	}
+	for (const unit of input.handbookUnits) {
+		pushEntry({
+			id: `handbook:${unit.id}`,
+			sourcePath: unit.handbookPath,
+			paths: unit.paths,
+			body: unit.text,
+			pointer: handbookPointerLine(unit.handbookPath, unit.section, input.cwd),
+			alwaysPointer: true,
+		});
+	}
+	return packed;
+}
+
 export function buildDynamicPromptMessages(
 	req: DispatchRequest,
 	dynamicContext: WorkerDynamicContext = {},
 ): WorkerPromptMessage[] {
+	return buildDynamicPromptWithHandbook(req, dynamicContext).messages;
+}
+
+export function buildDynamicPromptWithHandbook(
+	req: DispatchRequest,
+	dynamicContext: WorkerDynamicContext = {},
+): { messages: WorkerPromptMessage[]; omittedHandbookUnits: OmittedHandbookUnit[] } {
 	const messages: WorkerPromptMessage[] = [];
+	let omittedHandbookUnits: OmittedHandbookUnit[] = [];
 	if (req.contextSeed) {
 		const seed = parseWorkerContextSeed(req.contextSeed);
 		const body =
@@ -650,38 +762,38 @@ export function buildDynamicPromptMessages(
 		const handbooks = compiled.filter((handbook) => handbook !== null);
 		// A handbook with routable sections ships the rules this worker's role and
 		// paths need; prose with no sections keeps the verbatim bounded prefix.
-		const body =
-			dynamicContext.peerHandbook !== undefined
-				? dynamicContext.peerHandbook
-				: authored
-					? handbooks.length > 0 && handbooks.length === compiled.length
-						? selectWorkerHandbook(handbooks, {
-								audience: workerHandbookAudience(dynamicContext.handbook, dynamicContext.capabilityClass),
-								cwd: dynamicContext.cwd ?? req.cwd ?? process.cwd(),
-								workingPaths: dynamicContext.workingContextPaths ?? [],
-								maxChars: WORKER_HANDBOOK_MAX_CHARS,
-							}).text
-						: authored.handbookSources.length > 0
-							? selectProjectPreload(
-									{
-										...authored,
-										text: authored.handbookSources
-											.map(({ source, path }) => renderProjectContextFragment(source, path))
-											.join("\n\n"),
-										supportFragments: [],
-									},
-									dynamicContext.projectReadTools ?? null,
-									{
-										maxChars: WORKER_PROJECT_CONTEXT_MAX_CHARS,
-										externalReadTools: dynamicContext.projectExternalReadTools === true,
-									},
-								).text
-							: ""
-					: dynamicContext.project
-						? renderWorkerProjectContext(dynamicContext.project, {
-								includeVerification: dynamicContext.capabilityClass === "verification",
-							})
-						: "";
+		let body = "";
+		if (dynamicContext.peerHandbook !== undefined) {
+			body = dynamicContext.peerHandbook;
+		} else if (authored) {
+			if (handbooks.length > 0 && handbooks.length === compiled.length) {
+				const selection = selectWorkerHandbook(handbooks, {
+					audience: workerHandbookAudience(dynamicContext.handbook, dynamicContext.capabilityClass),
+					cwd: dynamicContext.cwd ?? req.cwd ?? process.cwd(),
+					workingPaths: dynamicContext.workingContextPaths ?? [],
+					maxChars: WORKER_HANDBOOK_MAX_CHARS,
+				});
+				body = selection.text;
+				omittedHandbookUnits = selection.omittedScopedUnits;
+			} else if (authored.handbookSources.length > 0) {
+				body = selectProjectPreload(
+					{
+						...authored,
+						text: authored.handbookSources.map(({ source, path }) => renderProjectContextFragment(source, path)).join("\n\n"),
+						supportFragments: [],
+					},
+					dynamicContext.projectReadTools ?? null,
+					{
+						maxChars: WORKER_PROJECT_CONTEXT_MAX_CHARS,
+						externalReadTools: dynamicContext.projectExternalReadTools === true,
+					},
+				).text;
+			}
+		} else if (dynamicContext.project) {
+			body = renderWorkerProjectContext(dynamicContext.project, {
+				includeVerification: dynamicContext.capabilityClass === "verification",
+			});
+		}
 		if (body.length > 0) {
 			messages.push({ id: "dispatch-project-context", body, contentHash: sha256Hex(body) });
 		}
@@ -786,7 +898,7 @@ export function buildDynamicPromptMessages(
 	if (req.pipelineInput) {
 		messages.push(renderPipelineInput(req.pipelineInput).message);
 	}
-	return messages;
+	return { messages, omittedHandbookUnits };
 }
 
 export function assertWorkerContextRequest(req: DispatchRequest, native: boolean): void {

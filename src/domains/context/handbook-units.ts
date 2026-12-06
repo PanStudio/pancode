@@ -270,6 +270,14 @@ export function workerHandbookAudience(
 	}
 }
 
+export interface OmittedHandbookUnit {
+	id: string;
+	handbookPath: string;
+	section: string;
+	paths: ReadonlyArray<string>;
+	text: string;
+}
+
 interface WorkerHandbookSelection {
 	text: string;
 	selected: number;
@@ -278,6 +286,8 @@ interface WorkerHandbookSelection {
 	unitIds: string[];
 	/** Ids of the units this worker's audience and paths call for that did not fit the budget. */
 	droppedIds: string[];
+	/** Audience-matched path-scoped units kept out by scope or the character budget, in document order. */
+	omittedScopedUnits: OmittedHandbookUnit[];
 }
 
 function asRule(unit: HandbookUnit, sourcePath: string): ProjectRule {
@@ -433,5 +443,19 @@ export function selectWorkerHandbook(
 		.flat()
 		.filter((unit) => !fits || !chosen.has(unit))
 		.map((unit) => unit.id);
-	return { text: fits ? text : "", selected: chosen.size, total, unitIds, droppedIds };
+	const omittedScopedUnits: OmittedHandbookUnit[] = [];
+	for (const handbook of handbooks) {
+		for (const unit of handbook.units) {
+			if (!serves(unit) || unit.paths === undefined || unit.paths.length === 0) continue;
+			if (fits && chosen.has(unit)) continue;
+			omittedScopedUnits.push({
+				id: unit.id,
+				handbookPath: handbook.path,
+				section: unit.section,
+				paths: unit.paths,
+				text: unit.text,
+			});
+		}
+	}
+	return { text: fits ? text : "", selected: chosen.size, total, unitIds, droppedIds, omittedScopedUnits };
 }

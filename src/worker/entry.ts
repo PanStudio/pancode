@@ -468,6 +468,9 @@ async function main(): Promise<number> {
 		...(spec.extensionHooks !== undefined && spec.extensionHooks.length > 0
 			? { extensionHookHost: { hooks: spec.extensionHooks, request: requestHook } }
 			: {}),
+		...(spec.scopedRules !== undefined && spec.scopedRules.length > 0
+			? { scopedRules: structuredClone(spec.scopedRules) }
+			: {}),
 		cwd: process.cwd(),
 	};
 	if (spec.modelCapabilities) input.modelCapabilities = spec.modelCapabilities;

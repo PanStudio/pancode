@@ -29,6 +29,7 @@ import type {
 	WorkerEscalationConfig,
 	WorkerPromptMessage,
 	WorkerProtectedArtifactState,
+	WorkerScopedRule,
 } from "../lib/worker-wire/spec-contract.js";
 import type { createMcpCapabilitySource } from "../tools/gateway/mcp-capabilities.js";
 import type { ToolProfileName } from "../tools/profiles.js";
@@ -122,6 +123,8 @@ export interface WorkerRunInput {
 	protectedArtifactState?: WorkerProtectedArtifactState;
 	/** The dispatching session's extension tool hooks and the round trip that runs them there. */
 	extensionHookHost?: { hooks: ReadonlyArray<WorkerExtensionHook>; request: WorkerHookTransport };
+	/** Omitted audience-matched scoped rules and handbook units delivered once on matching tool paths. */
+	scopedRules?: ReadonlyArray<WorkerScopedRule>;
 	signal?: AbortSignal;
 	noSkills?: boolean;
 	turnConstraints?: import("../core/turn-constraints.js").TurnConstraints;

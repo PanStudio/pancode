@@ -44,6 +44,7 @@ import {
 	type WorkerBudget,
 	type WorkerGrantBinding,
 	type WorkerPromptMessage,
+	type WorkerScopedRule,
 	workerSpecToolNames,
 	workerSpecVersionFor,
 } from "../../lib/worker-wire/spec-contract.js";
@@ -137,6 +138,8 @@ interface DispatchWorkerSpecInput {
 	mainAutonomy?: AutonomyLevel;
 	/** The session's extension tool hooks at spawn; only a native worker's own tool loop can hold a call for them. */
 	extensionHooks?: ReadonlyArray<WorkerExtensionHook>;
+	/** Omitted audience-matched scoped rules and handbook units for JIT worker delivery. */
+	scopedRules?: ReadonlyArray<WorkerScopedRule>;
 }
 
 export function workerToolCallHardCap(settings: EffectiveSettings): number {
@@ -647,6 +650,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	// per-tool calls can refuse a narrowing profile they would otherwise ignore.
 	if (input.admission.toolProfile !== undefined) spec.toolProfile = input.admission.toolProfile;
 	if (input.skipRepositoryInstructions === true) spec.skipRepositoryInstructions = true;
+	if (input.scopedRules !== undefined && input.scopedRules.length > 0) spec.scopedRules = input.scopedRules;
 	if (input.req.contextSeed && input.connection.runtime.kind === "http")
 		spec.contextSeed = parseWorkerContextSeed(input.req.contextSeed);
 	if (Buffer.byteLength(JSON.stringify(spec), "utf8") + 1 > WORKER_STDIN_FRAME_MAX_BYTES)

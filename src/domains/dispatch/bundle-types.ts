@@ -12,7 +12,7 @@ import type {
 	WorkerHookRequest,
 	WorkerHookRun,
 } from "../../lib/worker-wire/protocol.js";
-import type { WorkerBudget, WorkerPromptMessage } from "../../lib/worker-wire/spec-contract.js";
+import type { WorkerBudget, WorkerPromptMessage, WorkerScopedRule } from "../../lib/worker-wire/spec-contract.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import type { AgentRecipe } from "../agents/recipe.js";
@@ -298,7 +298,7 @@ export type NextRetryRoute = (
 
 export type PeerPromptComposition = Pick<
 	DispatchLifecycleStage,
-	"dynamicPromptMessages" | "projectContext" | "compiledPromptHash" | "promptSignature" | "dynamicHash"
+	"dynamicPromptMessages" | "projectContext" | "compiledPromptHash" | "promptSignature" | "dynamicHash" | "scopedRules"
 >;
 
 export interface DispatchLifecycleStage {
@@ -313,6 +313,8 @@ export interface DispatchLifecycleStage {
 	cwd: string;
 	systemPrompt: string;
 	dynamicPromptMessages: ReadonlyArray<WorkerPromptMessage>;
+	/** Omitted audience-matched scoped rules and handbook units for JIT worker delivery. */
+	scopedRules?: ReadonlyArray<WorkerScopedRule>;
 	compiledPromptHash: string | null;
 	staticCompositionHash: string | null;
 	sessionShellHash: string | null;

@@ -112,6 +112,9 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 					recipe: lifecycle.recipe,
 					systemPrompt: lifecycle.systemPrompt,
 					dynamicPromptMessages: lifecycle.dynamicPromptMessages,
+					...(lifecycle.scopedRules !== undefined && lifecycle.scopedRules.length > 0
+						? { scopedRules: lifecycle.scopedRules }
+						: {}),
 					promptSignature: lifecycle.promptSignature,
 					toolSignature: lifecycle.toolSignature,
 					dynamicHash: lifecycle.dynamicHash,

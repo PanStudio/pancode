@@ -71,10 +71,11 @@ import type { RunKind } from "./types.js";
 import {
 	assertWorkerContextRequest,
 	briefingProvenanceFor,
-	buildDynamicPromptMessages,
+	buildDynamicPromptWithHandbook,
 	canonicalContextAttached,
 	harnessLabel,
 	keepsPeerInstructionFiles,
+	packWorkerScopedRules,
 	pancodeOnlyNames,
 	personaOverrideFor,
 	pipelineProvenanceFor,
@@ -442,10 +443,18 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const composePrompt = (delivered: PeerInstructions | null): PeerPromptComposition => {
 			// An overlay reaches the harness through its own file, so the message does not carry the rules twice.
 			const peerHandbook = delivered?.overlay !== undefined ? "" : delivered?.text;
-			const messages = buildDynamicPromptMessages(req, {
+			const { messages, omittedHandbookUnits } = buildDynamicPromptWithHandbook(req, {
 				...dynamicContext,
 				...(peerHandbook !== undefined ? { peerHandbook } : {}),
 			});
+			const scopedRules =
+				sister === null
+					? packWorkerScopedRules({
+							cwd,
+							projectRules: compiledWorkerPrompt.omittedScopedRules ?? [],
+							handbookUnits: omittedHandbookUnits,
+						})
+					: [];
 			const text = messages.map((message) => message.body).join("\n\n");
 			const hash = promptCompositionHash([
 				systemPrompt,
@@ -454,6 +463,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			]);
 			return {
 				dynamicPromptMessages: messages,
+				...(scopedRules.length > 0 ? { scopedRules } : {}),
 				projectContext: projectContextProvenanceFor(tier, messages, delivered),
 				compiledPromptHash: hash,
 				promptSignature: hash,
@@ -505,6 +515,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			cwd,
 			systemPrompt,
 			dynamicPromptMessages,
+			...(composed.scopedRules !== undefined ? { scopedRules: composed.scopedRules } : {}),
 			compiledPromptHash,
 			staticCompositionHash,
 			sessionShellHash,

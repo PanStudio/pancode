@@ -8,6 +8,11 @@
  */
 
 import { ToolNames } from "../../core/tool-names.js";
+import {
+	compileScopedRules,
+	createScopedRuleReminderRegistration,
+	SCOPED_RULE_REMINDER_REGISTRATION_ID,
+} from "../../domains/context/scoped-rule-reminder.js";
 import { createWorkerObservationStore } from "../../domains/context/worker/recall.js";
 import { workerEconomicsView } from "../../domains/dispatch/economics-view.js";
 import { createReadStreakRegistration } from "../../domains/middleware/read-streak.js";
@@ -132,6 +137,17 @@ export function createWorkerGating(scope: WorkerRunScope) {
 			? { initialState: { artifacts: [...input.protectedArtifactState.artifacts] } }
 			: {}),
 	});
+	const compiledScopedRules =
+		input.scopedRules !== undefined && input.scopedRules.length > 0
+			? compileScopedRules(input.scopedRules.map((rule) => ({ ...rule, enabled: true })))
+			: null;
+	const scopedRuleRegistration =
+		compiledScopedRules !== null && !compiledScopedRules.skipped && compiledScopedRules.rules.length > 0
+			? createScopedRuleReminderRegistration({
+					getSnapshot: () => ({ compiled: compiledScopedRules }),
+					getCwd: () => input.cwd ?? process.cwd(),
+				})
+			: null;
 	// A checker (verifier, debugger) has no shell; the gate commands its task
 	// names are what it may run through verify (task-gates.ts). Every other role sees none.
 	if (contractDeclaresTaskGates(input.resultContract?.kind)) {
@@ -157,6 +173,7 @@ export function createWorkerGating(scope: WorkerRunScope) {
 		[
 			loopGuardRegistration,
 			...(readStreakRegistration !== null ? [readStreakRegistration] : []),
+			...(scopedRuleRegistration !== null ? [scopedRuleRegistration] : []),
 			protectedArtifacts,
 			// The dispatching session's extension gates, run there for each call they match.
 			...(input.extensionHookHost !== undefined
@@ -212,6 +229,19 @@ export function createWorkerGating(scope: WorkerRunScope) {
 		async () => workerEconomicsView(input.limits),
 	);
 
+	const pendingBoundaryReminders: string[] = [];
+	if (scopedRuleRegistration !== null) {
+		registry.onToolBoundaryReminders?.((reminders) => {
+			for (const reminder of reminders) {
+				if (reminder.ruleId === SCOPED_RULE_REMINDER_REGISTRATION_ID) {
+					pendingBoundaryReminders.push(reminder.message);
+				}
+			}
+		});
+	}
+	const takeBoundaryReminders = (): string[] =>
+		pendingBoundaryReminders.length === 0 ? [] : pendingBoundaryReminders.splice(0);
+
 	return {
 		workerBudget,
 		deliveryTools,
@@ -223,5 +253,6 @@ export function createWorkerGating(scope: WorkerRunScope) {
 		readStreakRegistration,
 		observations,
 		registry,
+		takeBoundaryReminders,
 	};
 }

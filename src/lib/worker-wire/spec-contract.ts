@@ -318,6 +318,28 @@ interface WorkerSpecFields {
 	 * a dropped SSH link after admission and can be reattached with `pancode worker --attach`.
 	 */
 	detach?: { runId: string; token: string };
+	/**
+	 * Audience-matched path-scoped rules and handbook units kept out of the initial
+	 * worker prompt, delivered once on matching `read`/`edit`/`write` calls.
+	 */
+	scopedRules?: ReadonlyArray<WorkerScopedRule>;
+}
+
+export const WORKER_SCOPED_RULES_MAX_ITEMS = 64;
+export const WORKER_SCOPED_RULES_MAX_GLOBS = 64;
+export const WORKER_SCOPED_RULE_MAX_GLOB_CHARS = 256;
+export const WORKER_SCOPED_RULE_MAX_BODY_CHARS = 2000;
+export const WORKER_SCOPED_RULES_MAX_TOTAL_BODY_CHARS = 16_000;
+export const WORKER_SCOPED_RULE_MAX_POINTER_CHARS = 512;
+
+export interface WorkerScopedRule {
+	id: string;
+	sourcePath: string;
+	pathBase?: string;
+	paths: ReadonlyArray<string>;
+	body: string;
+	/** Precomputed pointer line, e.g. for a handbook unit naming its handbook file and section. */
+	pointer?: string;
 }
 
 /** The host's task worktree identity, the same facts its ownership claim records. */
@@ -1608,7 +1630,53 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 		if (!DETACH_RUN_ID_RE.test(runId)) throw new Error("WorkerSpec.detach.runId is invalid");
 		if (!DETACH_TOKEN_RE.test(token)) throw new Error("WorkerSpec.detach.token must be a hex token");
 	}
+	if (spec.scopedRules !== undefined) validateWorkerScopedRules(spec.scopedRules);
 	return spec as unknown as WorkerSpec;
+}
+
+function validateWorkerScopedRules(value: unknown): void {
+	const source = "WorkerSpec.scopedRules";
+	if (!Array.isArray(value)) throw new Error(`${source} must be an array`);
+	if (value.length > WORKER_SCOPED_RULES_MAX_ITEMS) {
+		throw new Error(`${source} exceeds max item count (${WORKER_SCOPED_RULES_MAX_ITEMS})`);
+	}
+	let totalGlobs = 0;
+	let totalBodyChars = 0;
+	for (let index = 0; index < value.length; index += 1) {
+		const label = `${source}[${index}]`;
+		const entry = readRecord(value[index], label);
+		exactKeys(entry, ["id", "sourcePath", "pathBase", "paths", "body", "pointer"], label);
+		readString(entry.id, `${label}.id`);
+		readString(entry.sourcePath, `${label}.sourcePath`);
+		if (entry.pathBase !== undefined) readString(entry.pathBase, `${label}.pathBase`);
+		const paths = readStringArray(entry.paths, `${label}.paths`);
+		if (paths.length === 0) throw new Error(`${label}.paths must be non-empty`);
+		totalGlobs += paths.length;
+		if (totalGlobs > WORKER_SCOPED_RULES_MAX_GLOBS) {
+			throw new Error(`${source} exceeds max glob count (${WORKER_SCOPED_RULES_MAX_GLOBS})`);
+		}
+		for (const pattern of paths) {
+			if (pattern.length === 0 || pattern.length > WORKER_SCOPED_RULE_MAX_GLOB_CHARS) {
+				throw new Error(`${label}.paths entries must be 1..${WORKER_SCOPED_RULE_MAX_GLOB_CHARS} chars`);
+			}
+		}
+		if (typeof entry.body !== "string") throw new Error(`${label}.body must be a string`);
+		if (entry.body.length > WORKER_SCOPED_RULE_MAX_BODY_CHARS) {
+			throw new Error(`${label}.body exceeds max length (${WORKER_SCOPED_RULE_MAX_BODY_CHARS})`);
+		}
+		totalBodyChars += entry.body.length;
+		if (totalBodyChars > WORKER_SCOPED_RULES_MAX_TOTAL_BODY_CHARS) {
+			throw new Error(`${source} exceeds max total body chars (${WORKER_SCOPED_RULES_MAX_TOTAL_BODY_CHARS})`);
+		}
+		if (entry.pointer !== undefined) {
+			const pointer = readString(entry.pointer, `${label}.pointer`);
+			if (pointer.length > WORKER_SCOPED_RULE_MAX_POINTER_CHARS) {
+				throw new Error(`${label}.pointer exceeds max length (${WORKER_SCOPED_RULE_MAX_POINTER_CHARS})`);
+			}
+		} else if (entry.body.length === 0) {
+			throw new Error(`${label}.body must be non-empty when pointer is absent`);
+		}
+	}
 }
 
 /** The shared names of an SSH run's granted tags: every root a tag names is listed, and each path is relative. */

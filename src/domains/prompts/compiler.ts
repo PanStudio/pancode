@@ -23,7 +23,7 @@ import {
 	renderRowConditions,
 	type SessionFacts,
 } from "../../lib/fragments/preconditions.js";
-import type { ProjectPreloadClass } from "../context/index.js";
+import type { ProjectPreloadClass, ProjectRule } from "../context/index.js";
 import { askRouteForMode, type WorkerPermit, workerPermitPromptLine } from "../safety/worker-permit.js";
 import { ceilChars } from "../session/context-accounting.js";
 import { copilotRouteFragmentId, modelGuidanceFragmentId } from "./model-guidance.js";
@@ -276,6 +276,12 @@ export interface CompiledSessionPrompt {
 	 * compile. Set only by `compileWorkerPrompt`.
 	 */
 	operatorProfileApplied?: boolean;
+	/**
+	 * Enabled path-scoped `.pancode/rules/**` rules not selected into the
+	 * worker prompt. Set only by `compileWorkerPrompt`; absent for sister
+	 * dispatches (`projectCustomization: "operator-only"`).
+	 */
+	omittedScopedRules?: ProjectRule[];
 }
 
 /**

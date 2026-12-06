@@ -15,9 +15,19 @@ import { ToolNames } from "../../core/tool-names.js";
 import { compileGlobRegex, normalizeGlobInput } from "../../tools/ignore-policy.js";
 import { expandPath } from "../../tools/path-utils.js";
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareHookRegistration } from "../middleware/index.js";
-import type { ProjectRule } from "./project-rules.js";
 
 export const SCOPED_RULE_REMINDER_REGISTRATION_ID = "observer.scoped-rules";
+
+export interface ScopedReminderRule {
+	readonly id: string;
+	readonly sourcePath: string;
+	readonly pathBase?: string;
+	readonly paths?: ReadonlyArray<string>;
+	readonly enabled: boolean;
+	readonly body: string;
+	/** Optional precomputed pointer line (used when a handbook unit names its file and section). */
+	readonly pointer?: string;
+}
 
 const SCOPED_RULES_HEADER = "# Project rules for files in working context";
 const MAX_SCOPED_GLOBS = 64;
@@ -28,7 +38,7 @@ const MAX_REMINDER_CHARS = 1500;
 const NONE: ReadonlyArray<MiddlewareEffect> = [];
 
 interface CompiledScopedRule {
-	readonly rule: ProjectRule;
+	readonly rule: ScopedReminderRule;
 	readonly matchers: ReadonlyArray<RegExp>;
 	/** Escaped pointer line relative to the session cwd, computed once at compile time. */
 	readonly pointer: string;
@@ -53,7 +63,8 @@ export interface ScopedRuleReminderDeps {
 	getCwd?: () => string;
 }
 
-function compilePointerLine(rule: ProjectRule): string {
+function compilePointerLine(rule: ScopedReminderRule): string {
+	if (rule.pointer !== undefined && rule.pointer.length > 0) return rule.pointer;
 	const posixSource = rule.sourcePath.replace(/\\/g, "/");
 	const relToCwd =
 		rule.pathBase && rule.pathBase.length > 0
@@ -68,7 +79,7 @@ function compilePointerLine(rule: ProjectRule): string {
  * `paths:`, `pathBase`; `excludes:` is not a matcher) and skips JIT delivery if
  * the snapshot exceeds the glob count or pattern length ceilings.
  */
-export function compileScopedRules(rules: ReadonlyArray<ProjectRule>): CompiledScopedRules {
+export function compileScopedRules(rules: ReadonlyArray<ScopedReminderRule>): CompiledScopedRules {
 	let totalGlobs = 0;
 	const compiled: CompiledScopedRule[] = [];
 	for (const rule of rules) {
@@ -84,7 +95,7 @@ export function compileScopedRules(rules: ReadonlyArray<ProjectRule>): CompiledS
 				// Malformed glob patterns are skipped, matching `selectActiveRules`.
 			}
 		}
-		if (matchers.length > 0 && rule.body.length > 0) {
+		if (matchers.length > 0 && (rule.body.length > 0 || (rule.pointer !== undefined && rule.pointer.length > 0))) {
 			compiled.push({ rule, matchers, pointer: compilePointerLine(rule) });
 		}
 	}

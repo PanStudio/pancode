@@ -14,6 +14,7 @@
 
 import { randomUUID } from "node:crypto";
 import { snapshotModelInfo } from "../core/model-tier.js";
+import { systemReminderBlock } from "../core/reminder-framing.js";
 import { modelRouteGuarded } from "../core/response-model-id.js";
 import { observedToolCallOrigin, withTelemetryContext } from "../core/telemetry/context.js";
 import { resolveEffectivePricing } from "../domains/providers/catalog.js";
@@ -248,6 +249,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		readStreakRegistration,
 		observations,
 		registry,
+		takeBoundaryReminders,
 	} = createWorkerGating(scope);
 	const contractCwd = input.cwd ?? process.cwd();
 
@@ -327,7 +329,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		beforeStreamRequest,
 		beforeToolCall,
 		finishTurn,
-		prepareNextTurnWithContext: () => peerDataTurn(input, phase),
+		prepareNextTurnWithContext: () => nextWorkerBoundaryTurn(input, phase, takeBoundaryReminders),
 		// Each round sends through engineStreamSimple, whose guard sees the evicted request.
 		delegateGuardsToolArguments: true,
 		streamFn,
@@ -445,12 +447,20 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 }
 
 /**
- * Messages peers addressed to this run, at a boundary of the running loop only: the loop calls this between turns, never
- * after the loop ended, so peer data cannot wake an idle run. Only the work phase takes them; a handback or sealed
- * round is answering for the run, and what waits stays on the board.
+ * Host reminders and peer data addressed to this run, at a boundary of the running loop only: the loop calls this
+ * between turns, never after the loop ended, so queued inserts cannot wake an idle run. Only the work phase takes
+ * them; a handback or sealed round is answering for the run, and what waits stays queued.
  */
-function peerDataTurn(input: WorkerRunInput, phase: WorkerRunScope["phase"]): EnginePrepareNextTurnUpdate {
+function nextWorkerBoundaryTurn(
+	input: WorkerRunInput,
+	phase: WorkerRunScope["phase"],
+	takeBoundaryReminders: () => string[],
+): EnginePrepareNextTurnUpdate {
 	if (phase.toolsLocked || phase.sealedBy !== null || phase.lastRound !== null) return undefined;
+	const messages: ReturnType<typeof taskMessage>[] = [];
+	const reminders = takeBoundaryReminders();
+	if (reminders.length > 0) messages.push(taskMessage(systemReminderBlock(reminders)));
 	const block = input.peerData?.take() ?? null;
-	return block === null ? undefined : { messages: [taskMessage(block)] };
+	if (block !== null) messages.push(taskMessage(block));
+	return messages.length === 0 ? undefined : { messages };
 }
