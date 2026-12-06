@@ -2235,6 +2235,289 @@ describe("acp transport", () => {
 	});
 });
 
+describe("acp confirmed notification handoff", () => {
+	type Handoff = { handedOff: boolean; reason?: string };
+	type WriteCallback = (error?: Error | null) => void;
+
+	// A writer that records each frame and holds its completion callback until the test releases it.
+	const heldWriter = (ready: () => boolean = () => true) => {
+		const frames: string[] = [];
+		const callbacks: WriteCallback[] = [];
+		const output = new Writable({
+			write(_chunk, _encoding, callback) {
+				callback();
+			},
+		});
+		const input = new PassThrough();
+		const transport = createStdioServerTransport({
+			input,
+			output,
+			writeWithCallback: (chunk, callback) => {
+				frames.push((JSON.parse(chunk) as { method: string }).method);
+				if (callback) callbacks.push(callback);
+				return ready();
+			},
+		});
+		const results = new Map<string, Handoff>();
+		const settledOrder: string[] = [];
+		const send = (method: string, signal?: AbortSignal): Promise<Handoff> => {
+			assert.equal(typeof transport.sendNotification, "function", "the stdio server transport confirms handoff");
+			const receipt = transport.sendNotification?.(method, { method }, signal) ?? Promise.reject(new Error("absent"));
+			void receipt.then((result) => {
+				results.set(method, result);
+				settledOrder.push(method);
+			});
+			return receipt;
+		};
+		const release = (error?: Error) => {
+			const callback = callbacks.shift();
+			assert.ok(callback, "a write is in flight");
+			callback(error);
+		};
+		const dispose = () => {
+			transport.close();
+			input.destroy();
+			output.destroy();
+		};
+		return { frames, callbacks, output, transport, results, settledOrder, send, release, dispose };
+	};
+
+	test("a confirmed frame settles only on its write callback and the next waits behind the unfinished write", async () => {
+		const sink = heldWriter();
+		try {
+			const first = sink.send("first");
+			const second = sink.send("second");
+			await immediate();
+			// The writer accepted the first frame without backpressure, yet neither receipt is confirmed.
+			assert.deepEqual(sink.frames, ["first"]);
+			assert.equal(sink.results.size, 0);
+			assert.equal(sink.output.listenerCount("drain"), 0);
+			sink.release();
+			assert.deepEqual(await first, { handedOff: true });
+			assert.deepEqual(sink.frames, ["first", "second"]);
+			await immediate();
+			assert.equal(sink.results.has("second"), false);
+			sink.release();
+			assert.deepEqual(await second, { handedOff: true });
+			assert.deepEqual(sink.settledOrder, ["first", "second"]);
+			assert.equal(sink.transport.closed, false);
+		} finally {
+			sink.dispose();
+		}
+	});
+
+	test("a writer reporting backpressure queues confirmed frames until drain and delivers them in order", async () => {
+		const sink = heldWriter(() => false);
+		try {
+			const receipts = ["first", "second", "third"].map((method) => sink.send(method));
+			await immediate();
+			assert.deepEqual(sink.frames, ["first"]);
+			assert.equal(sink.output.listenerCount("drain"), 1);
+			sink.release();
+			assert.deepEqual(await receipts[0], { handedOff: true });
+			await immediate();
+			// The write completed but the writer said false: nothing more goes out before drain.
+			assert.deepEqual(sink.frames, ["first"]);
+			assert.equal(sink.results.size, 1);
+			sink.output.emit("drain");
+			assert.deepEqual(sink.frames, ["first", "second"]);
+			assert.equal(sink.output.listenerCount("drain"), 1);
+			sink.release();
+			sink.output.emit("drain");
+			assert.deepEqual(sink.frames, ["first", "second", "third"]);
+			sink.release();
+			assert.deepEqual(await Promise.all(receipts), [{ handedOff: true }, { handedOff: true }, { handedOff: true }]);
+			assert.deepEqual(sink.settledOrder, ["first", "second", "third"]);
+			sink.output.emit("drain");
+			assert.equal(sink.output.listenerCount("drain"), 0);
+			assert.equal(sink.transport.closed, false);
+		} finally {
+			sink.dispose();
+		}
+	});
+
+	test("an asynchronous EPIPE write callback fails the in-flight and queued receipts and closes the transport", async () => {
+		const sink = heldWriter();
+		let closes = 0;
+		sink.transport.onClose(() => closes++);
+		try {
+			const first = sink.send("first");
+			const second = sink.send("second");
+			await immediate();
+			sink.release(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+			const reason = "ACP output write failed: write EPIPE";
+			assert.deepEqual(await first, { handedOff: false, reason });
+			assert.deepEqual(await second, { handedOff: false, reason });
+			assert.deepEqual(sink.frames, ["first"]);
+			assert.equal(sink.transport.closed, true);
+			assert.equal(closes, 1);
+			assert.deepEqual(await sink.send("late"), { handedOff: false, reason: "ACP transport output is closed" });
+			assert.deepEqual(sink.frames, ["first"]);
+		} finally {
+			sink.dispose();
+		}
+	});
+
+	for (const ending of ["destroy", "close"] as const) {
+		test(`${ending} with one frame in flight and one queued fails both receipts; an aborted queued frame is never written`, async () => {
+			const sink = heldWriter();
+			try {
+				const controller = new AbortController();
+				const first = sink.send("first");
+				const second = sink.send("second");
+				const third = sink.send("third", controller.signal);
+				await immediate();
+				assert.deepEqual(sink.frames, ["first"]);
+				controller.abort();
+				assert.deepEqual(await third, { handedOff: false, reason: "ACP notification handoff aborted before write" });
+				assert.equal(sink.results.size, 1);
+				if (ending === "destroy") sink.output.destroy();
+				else sink.transport.close();
+				const reason = ending === "destroy" ? "ACP output closed" : "ACP transport closed";
+				assert.deepEqual(await second, { handedOff: false, reason });
+				assert.deepEqual(await first, { handedOff: false, reason });
+				// A late completion of the abandoned write cannot turn its receipt into a handoff.
+				sink.release();
+				await immediate();
+				assert.deepEqual(sink.results.get("first"), { handedOff: false, reason });
+				assert.deepEqual(sink.frames, ["first"]);
+				assert.equal(sink.transport.closed, true);
+			} finally {
+				sink.dispose();
+			}
+		});
+	}
+
+	// Runs in its own process: it replaces the real stdout's `_write` and takes over stdout through the guard,
+	// which the test runner's own stdout must never see across an await.
+	const guardedChild = `
+		import assert from "node:assert/strict";
+		import path from "node:path";
+		import { PassThrough, Writable } from "node:stream";
+		import { setImmediate as tick } from "node:timers/promises";
+		import { pathToFileURL } from "node:url";
+		const scenario = process.argv[1];
+		const load = (file) => import(pathToFileURL(path.resolve(file)).href);
+		const { createStdioServerTransport } = await load("src/acp/transport.ts");
+		const guard = await load("src/cli/output-guard.ts");
+		const written = [];
+		const callbacks = [];
+		process.stdout._write = (chunk, _encoding, callback) => {
+			written.push(JSON.parse(chunk.toString()).method);
+			callbacks.push(callback);
+		};
+		guard.takeOverStdout();
+		const input = new PassThrough();
+		const transport = createStdioServerTransport({ input, writeWithCallback: guard.writeRawStdout });
+		const results = {};
+		const send = (method, params, signal) => {
+			const receipt = transport.sendNotification(method, params, signal);
+			receipt.then((result) => {
+				results[method] = result;
+			});
+			return receipt;
+		};
+		const release = (error) => callbacks.shift()(error);
+		try {
+			if (scenario === "in-flight") {
+				const first = send("first");
+				const second = send("second");
+				await tick();
+				assert.deepEqual(written, ["first"]);
+				assert.deepEqual(results, {});
+				assert.equal(process.stdout.listenerCount("drain"), 0);
+				release();
+				assert.deepEqual(await first, { handedOff: true });
+				assert.deepEqual(written, ["first", "second"]);
+				await tick();
+				assert.equal(results.second, undefined);
+				release();
+				assert.deepEqual(await second, { handedOff: true });
+			} else if (scenario === "backpressure") {
+				const big = "x".repeat(process.stdout.writableHighWaterMark);
+				const receipts = [send("first", big), send("second"), send("third")];
+				await tick();
+				assert.deepEqual(written, ["first"]);
+				assert.equal(process.stdout.writableNeedDrain, true);
+				assert.equal(process.stdout.listenerCount("drain"), 1);
+				release();
+				assert.deepEqual(await receipts[0], { handedOff: true });
+				assert.deepEqual(written, ["first", "second"]);
+				release();
+				assert.deepEqual(await receipts[1], { handedOff: true });
+				assert.deepEqual(written, ["first", "second", "third"]);
+				release();
+				assert.deepEqual(await receipts[2], { handedOff: true });
+				assert.equal(process.stdout.listenerCount("drain"), 0);
+				assert.equal(transport.closed, false);
+			} else if (scenario === "epipe") {
+				const shutdowns = [];
+				guard.handleRunStdoutErrors((code) => shutdowns.push(code));
+				const first = send("first");
+				const second = send("second");
+				await tick();
+				release(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+				const reason = "ACP output write failed: write EPIPE";
+				assert.deepEqual(await first, { handedOff: false, reason });
+				assert.deepEqual(await second, { handedOff: false, reason });
+				assert.deepEqual(written, ["first"]);
+				assert.equal(transport.closed, true);
+				await tick();
+				assert.equal(guard.isStdoutDead(), true);
+				assert.deepEqual(shutdowns, [141]);
+				// Dead stdout fails a confirmed frame through its callback instead of reporting it written.
+				const output = new Writable({ write: (_chunk, _encoding, callback) => callback() });
+				const after = createStdioServerTransport({ input: new PassThrough(), output, writeWithCallback: guard.writeRawStdout });
+				assert.deepEqual(await after.sendNotification("after"), {
+					handedOff: false,
+					reason: "ACP output write failed: stdout is closed",
+				});
+				assert.equal(after.closed, true);
+				assert.deepEqual(written, ["first"]);
+			} else if (scenario === "destroy") {
+				const controller = new AbortController();
+				const first = send("first");
+				const second = send("second");
+				const third = send("third", undefined, controller.signal);
+				await tick();
+				assert.deepEqual(written, ["first"]);
+				controller.abort();
+				assert.deepEqual(await third, { handedOff: false, reason: "ACP notification handoff aborted before write" });
+				const closed = new Promise((resolve) => transport.onClose(resolve));
+				process.stdout.destroy();
+				await closed;
+				const reason = "ACP output closed";
+				assert.deepEqual(await second, { handedOff: false, reason });
+				assert.deepEqual(await first, { handedOff: false, reason });
+				assert.deepEqual(written, ["first"]);
+			} else {
+				throw new Error("unknown scenario " + scenario);
+			}
+		} finally {
+			transport.close();
+			input.destroy();
+			guard.restoreStdout();
+		}
+	`;
+
+	for (const scenario of ["in-flight", "backpressure", "epipe", "destroy"] as const) {
+		test(`guarded writeRawStdout carries confirmed ACP notification handoff: ${scenario}`, async () => {
+			const home = makeScratchHome("pancode-acp-handoff-");
+			try {
+				const env = { ...process.env, ...home.env };
+				delete env.NODE_TEST_CONTEXT;
+				await promisify(execFile)(
+					process.execPath,
+					["--import", "tsx", "--input-type=module", "-e", guardedChild, scenario],
+					{ env, timeout: 5_000 },
+				);
+			} finally {
+				home.cleanup();
+			}
+		});
+	}
+});
+
 describe("acp permission decision", () => {
 	type RequestHandler = (params: unknown) => Promise<unknown> | unknown;
 
