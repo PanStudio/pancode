@@ -169,7 +169,13 @@ export function createRegistryResume(reg: RegistryScope) {
 				// handed calls to the operator.
 				if (grant !== undefined && (grant.issuer ?? "operator") === "operator") deps.safetyJudge?.operatorApproved();
 				if (observed) grant?.onExecution?.({ phase: "start" });
-				const verdict = await reg.runSpec(outcome.spec, entry.call, outcome.decision, approvedOptions);
+				const verdict = await reg.runSpec(
+					outcome.spec,
+					entry.call,
+					outcome.decision,
+					approvedOptions,
+					entry.admittedLanding,
+				);
 				if (grant !== undefined && (grant.issuer ?? "operator") === "operator") {
 					reg.refreshHooksAfterGitControlWrite(entry.call, entry.decision, verdict);
 				}

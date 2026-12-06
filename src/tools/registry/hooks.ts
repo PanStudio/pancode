@@ -17,7 +17,7 @@ import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import type { ToolResultDigest } from "../result-disposition.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
-import { disposeAdmissionArgs, hookLanding, prepareAdmissionCall } from "./call-prep.js";
+import { admittedPathLanding, disposeAdmissionArgs, hookLanding, prepareAdmissionCall } from "./call-prep.js";
 import type { ApprovalCarry, ToolBoundaryReminder, ToolInvokeOptions } from "./contract.js";
 import { buildToolHookInput, firstBlockToolEffect, noteGuardRule } from "./hook-effects.js";
 import type { AdmitOutcome, RegistryScope } from "./scope.js";
@@ -157,7 +157,9 @@ export function createRegistryHooks(reg: RegistryScope) {
 		call: ClassifierCall,
 		rewrite: Extract<MiddlewareEffect, { kind: "rewrite_tool_input" }>,
 		options: ToolInvokeOptions | undefined,
-	): { admitted: ClassifierCall; decision: SafetyDecision; carriedApproval?: ApprovalCarry } | { refusal: string } => {
+	):
+		| { admitted: ClassifierCall; decision: SafetyDecision; landing?: ToolCallLanding; carriedApproval?: ApprovalCarry }
+		| { refusal: string } => {
 		if (!Value.Check(spec.parameters, rewrite.args))
 			return { refusal: `extension ${rewrite.source} rewrote ${spec.name} input that does not match its schema` };
 		const next: ClassifierCall = { ...call, args: rewrite.args };
@@ -175,17 +177,20 @@ export function createRegistryHooks(reg: RegistryScope) {
 					}
 				: undefined;
 		const outcome = reg.admit(admitted, carried, options);
-		if (outcome.kind === "execute")
+		if (outcome.kind === "execute") {
+			const landing = admittedPathLanding(spec, admitted) ?? undefined;
 			return carried === undefined
-				? { admitted, decision: outcome.decision }
+				? { admitted, decision: outcome.decision, ...(landing !== undefined ? { landing } : {}) }
 				: {
 						admitted,
 						decision: outcome.decision,
+						...(landing !== undefined ? { landing } : {}),
 						carriedApproval: {
 							extension: rewrite.source,
 							...approvedPlanHash(spec, call),
 						},
 					};
+		}
 		if (admitted.args !== next.args) disposeAdmissionArgs(spec, admitted.args ?? {});
 		const why =
 			outcome.kind === "park"
@@ -215,7 +220,7 @@ export function createRegistryHooks(reg: RegistryScope) {
 	const judgeRewrite = async (
 		spec: ToolSpec,
 		original: ClassifierCall,
-		rewritten: { admitted: ClassifierCall; decision: SafetyDecision },
+		rewritten: { admitted: ClassifierCall; decision: SafetyDecision; landing?: ToolCallLanding },
 		source: string,
 		options: ToolInvokeOptions | undefined,
 		priorEffects: ReadonlyArray<MiddlewareEffect>,
@@ -223,9 +228,9 @@ export function createRegistryHooks(reg: RegistryScope) {
 		if (isDeepStrictEqual(original.args ?? {}, rewritten.admitted.args ?? {})) return { block: null };
 		const sync = runToolHook("before_tool", spec, rewritten.admitted, rewritten.decision, options);
 		let block = firstBlockToolEffect(sync);
-		let landing: ToolCallLanding | null | undefined;
+		let landing: ToolCallLanding | null | undefined = rewritten.landing;
 		if (!block && deps.middleware?.hasAwaitedHook?.("before_tool", spec.name)) {
-			landing = hookLanding(spec, rewritten.admitted);
+			if (landing === undefined) landing = hookLanding(spec, rewritten.admitted);
 			const awaited = await runAwaitedToolHook(
 				"before_tool",
 				spec,

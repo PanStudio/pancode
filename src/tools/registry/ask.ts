@@ -3,7 +3,7 @@
 
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { PANES_KEYBOARD_FOCUS_RULE_ID } from "../../core/views/approval-words.js";
-import type { MiddlewareEffect } from "../../domains/middleware/types.js";
+import type { MiddlewareEffect, ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { mainCallExposure } from "../../domains/safety/call-consequence.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
@@ -56,6 +56,7 @@ export function createRegistryAsk(reg: RegistryScope) {
 		outcome: Extract<AdmitOutcome, { kind: "park" }>,
 		options: ToolInvokeOptions | undefined,
 		hookEffects?: ReadonlyArray<MiddlewareEffect>,
+		admittedLanding?: ToolCallLanding,
 	): Promise<RegistryVerdict> => {
 		// The hook stage already showed the loop guard this attempt; running it again would count it twice.
 		const rejected = (): string | null =>
@@ -67,7 +68,7 @@ export function createRegistryAsk(reg: RegistryScope) {
 		if (scopedSpec !== undefined) {
 			const allowed = escapeScopeAllowedDecision(outcome.decision);
 			reg.recordRegistryDisposition(admissionCall, allowed, "allowed", { reasonCode: ESCAPE_SCOPE_ALLOW_REASON_CODE });
-			const verdict = await reg.runSpec(scopedSpec, admissionCall, allowed, options);
+			const verdict = await reg.runSpec(scopedSpec, admissionCall, allowed, options, admittedLanding);
 			return verdict.kind === "ok"
 				? { ...verdict, result: withApprovalNote(verdict.result, { reusedEscapeScope: true }) }
 				: verdict;
@@ -114,7 +115,7 @@ export function createRegistryAsk(reg: RegistryScope) {
 			const allowed = safetyJudgeAllowedDecision(outcome.decision, reasonCode);
 			reg.recordRegistryDisposition(admissionCall, allowed, "allowed", { reasonCode });
 			reg.notifyAdmissionReview(options, "admitted");
-			const verdict = await reg.runSpec(judgedSpec, admissionCall, allowed, options);
+			const verdict = await reg.runSpec(judgedSpec, admissionCall, allowed, options, admittedLanding);
 			reg.refreshHooksAfterGitControlWrite(admissionCall, outcome.decision, verdict);
 			return verdict;
 		}
@@ -253,6 +254,7 @@ export function createRegistryAsk(reg: RegistryScope) {
 				closePark,
 				...(outcome.hookDrift !== undefined ? { hookDrift: outcome.hookDrift } : {}),
 				...(hookEffects !== undefined ? { settledHookEffects: hookEffects } : {}),
+				...(admittedLanding !== undefined ? { admittedLanding } : {}),
 			};
 			if (options !== undefined) parkedCall.options = options;
 			if (options?.signal) {

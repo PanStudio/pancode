@@ -27,6 +27,7 @@ import type { ToolResultDigest } from "../result-disposition.js";
 import { shapeToolResult, toolResultDigestFor } from "../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import {
+	admittedPathLanding,
 	disposeAdmissionArgs,
 	hookLanding,
 	prepareAdmissionCall,
@@ -203,6 +204,7 @@ export function createRegistryRun(reg: RegistryScope) {
 		call: ClassifierCall,
 		decision: SafetyDecision,
 		options?: ToolInvokeOptions,
+		admittedLanding?: ToolCallLanding,
 	): Promise<RegistryVerdict> => {
 		let resultDisposition = spec.metadata?.resultDisposition;
 		// Admission prepared these arguments; a rewrite never takes over their cleanup.
@@ -215,9 +217,10 @@ export function createRegistryRun(reg: RegistryScope) {
 		// Set when a hook's approval request handed the call to the ask route, which then owns its arguments.
 		let handedOff = false;
 		const bodyMs = (): number => (bodyStartedAt === undefined ? 0 : Math.round(performance.now() - bodyStartedAt));
-		// Resolved once per admitted call, so the before_tool hook, the body and
-		// the after_tool hook all mean the same landing (undefined: not yet resolved).
-		let landing: ToolCallLanding | null | undefined;
+		// Resolved at admission for every path tool so a link swapped before the
+		// body or publish cannot move the target past admission (SAF-3). Non-path
+		// tools resolve their hook landing only when an awaited hook matches.
+		let landing: ToolCallLanding | null | undefined = admittedLanding ?? admittedPathLanding(spec, call) ?? undefined;
 		// A flow refusal records the decision it re-shapes, then settles as blocked.
 		const flowBlocked = (reason: string): RegistryVerdict => {
 			reg.recordRegistryDisposition(call, decision, "blocked", { reasonCode: FLOW_BLOCK_REASON_CODE });
@@ -280,7 +283,7 @@ export function createRegistryRun(reg: RegistryScope) {
 			// Extension runtime hooks are awaited only when one matches this tool,
 			// so a call nothing gates takes no extra turn of the event loop.
 			if (settled === undefined && !block && deps.middleware?.hasAwaitedHook?.("before_tool", spec.name)) {
-				landing = hookLanding(spec, call);
+				if (landing === undefined) landing = hookLanding(spec, call);
 				const awaited = await reg.runAwaitedToolHook("before_tool", spec, call, decision, options, landing, beforeEffects);
 				beforeEffects = [...beforeEffects, ...awaited];
 				block = firstBlockToolEffect(awaited);
@@ -295,6 +298,7 @@ export function createRegistryRun(reg: RegistryScope) {
 						block = judged.block;
 						if (block === null) {
 							if (judged.landing !== undefined) landing = judged.landing;
+							else if (rewritten.landing !== undefined) landing = rewritten.landing;
 							// The prepared rewrite runs, so the body and after_tool see what the
 							// hooks judged and dispatch does not prepare it a second time.
 							call = rewritten.admitted;
@@ -340,6 +344,7 @@ export function createRegistryRun(reg: RegistryScope) {
 					reg.hookApprovalOutcome(call, decision, approvalAsk.reason),
 					parkOptions,
 					beforeEffects,
+					landing ?? undefined,
 				);
 			}
 			// Recoverability point: admission allowed the call and no hook blocked it,
@@ -560,7 +565,14 @@ export function createRegistryRun(reg: RegistryScope) {
 			return reg.observeBlockedAttempt(admissionCall, outcome.verdict, options) ?? outcome.verdict;
 		}
 		if (outcome.kind === "execute") {
-			return runSpec(outcome.spec, admissionCall, outcome.decision, withEscapeScopeOffer(admissionCall, options));
+			const admittedLanding = admittedPathLanding(outcome.spec, admissionCall) ?? undefined;
+			return runSpec(
+				outcome.spec,
+				admissionCall,
+				outcome.decision,
+				withEscapeScopeOffer(admissionCall, options),
+				admittedLanding,
+			);
 		}
 		if (outcome.kind === "judge_host_effects") return reg.judgeJobHostEffects(admissionCall, outcome, options);
 		if (deps.validateProjectMcpConfig !== undefined) {
@@ -587,7 +599,8 @@ export function createRegistryRun(reg: RegistryScope) {
 				}
 			}
 		}
-		return reg.routeAsk(admissionCall, factCall, outcome, options);
+		const admittedLanding = admittedPathLanding(factSpec, admissionCall) ?? undefined;
+		return reg.routeAsk(admissionCall, factCall, outcome, options, undefined, admittedLanding);
 	};
 	return { runSpec, invokeAdmitted };
 }
