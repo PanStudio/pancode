@@ -489,10 +489,17 @@ export type UserHookCommandRunner = (
 	},
 ) => UserHookCommandResult;
 
+export type UserHookAsyncCommandRunner = (
+	argv: string[],
+	options: Parameters<UserHookCommandRunner>[1],
+) => Promise<UserHookCommandResult>;
+
 interface UserHookRegistrationDeps {
 	recordReceipt: HookReceiptSink;
 	/** Synchronous command runner. Injected so tests need no real subprocess. */
 	runCommand: UserHookCommandRunner;
+	/** Asynchronous command runner used by awaited command hooks (`before_tool`, `turn_start`). Falls back to `runCommand`. */
+	runCommandAsync?: UserHookAsyncCommandRunner;
 	now?: () => number;
 	/** Published project hooks stop executing after their approved surface changes or is revoked. */
 	isTrusted?: () => boolean;
@@ -544,13 +551,42 @@ export function userHookToRegistration(
 		...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
 	});
 	const sessionsRun = new Set<string>();
-	const run = (input: MiddlewareHookInput): MiddlewareEffect[] => {
-		if (!hook.enabled) return [];
+	const shouldRun = (input: MiddlewareHookInput): boolean => {
+		if (!hook.enabled) return false;
 		if (hook.once === "session") {
 			const session = input.sessionId ?? "";
-			if (sessionsRun.has(session)) return [];
+			if (sessionsRun.has(session)) return false;
 			sessionsRun.add(session);
 		}
+		return true;
+	};
+	const recordAndHandleError = (input: MiddlewareHookInput, err: unknown): MiddlewareEffect[] => {
+		const block =
+			hook.spec.kind === "command" && hook.on === "before_tool"
+				? blockEffect(
+						hook.on,
+						`hook ${hook.id} failed to launch: ${err instanceof Error ? err.message : String(err)}`.slice(
+							0,
+							USER_HOOK_COMMAND_OUTPUT_MAX_CHARS,
+						),
+					)
+				: undefined;
+		try {
+			deps.recordReceipt({
+				...baseReceipt(input),
+				outcome: "failed",
+				...(block !== undefined ? { effectKinds: [block.kind] } : {}),
+			});
+		} catch {
+			// The receipt sink may be what threw; the runtime still reports or enforces the failure.
+		}
+		// User before_tool command hooks fail closed on launch/runner failure (SAF-13).
+		if (block !== undefined) return [block];
+		// The middleware runtime isolates the throw and reports its message as hook_failed, so the turn continues.
+		throw err;
+	};
+	const runSync = (input: MiddlewareHookInput): MiddlewareEffect[] => {
+		if (!shouldRun(input)) return [];
 		try {
 			if (deps.isTrusted?.() === false) {
 				deps.recordReceipt({ ...baseReceipt(input), outcome: "skipped" });
@@ -558,26 +594,33 @@ export function userHookToRegistration(
 			}
 			return evaluateHook(hook, deps, baseReceipt(input), input);
 		} catch (err) {
-			try {
-				deps.recordReceipt({ ...baseReceipt(input), outcome: "failed" });
-			} catch {
-				// The receipt sink may be what threw; the runtime still reports the error.
-			}
-			// The middleware runtime isolates the throw and reports its message as hook_failed, so the turn continues.
-			throw err;
+			return recordAndHandleError(input, err);
 		}
 	};
-	// A turn_start command can refuse its turn with exit 2, and only the awaited turn_start phase gates a turn
-	// (turn-middleware awaitTurnStart), so such a hook runs there and not in the synchronous phase.
-	const gatesTurn = hook.spec.kind === "command" && hook.on === "turn_start";
+	const runAsync = async (input: MiddlewareHookInput): Promise<MiddlewareEffect[]> => {
+		if (!shouldRun(input)) return [];
+		try {
+			if (deps.isTrusted?.() === false) {
+				deps.recordReceipt({ ...baseReceipt(input), outcome: "skipped" });
+				return [];
+			}
+			return await evaluateCommandHookAsync(hook, deps, baseReceipt(input), input);
+		} catch (err) {
+			return recordAndHandleError(input, err);
+		}
+	};
+	// Command hooks at turn_start and before_tool run in the awaited async phase:
+	// turn_start gates the turn through awaitTurnStart, and before_tool runs non-blocking
+	// and fails closed on timeout or launch failure (SAF-13).
+	const awaitedCommand = hook.spec.kind === "command" && (hook.on === "turn_start" || hook.on === "before_tool");
 	const registration: MiddlewareHookRegistration = {
 		id: hook.id,
 		description: `${hook.spec.kind} hook from ${hook.source.origin} (${hook.source.sourcePath})`,
 		hooks: [hook.on],
 		// The operator declared the trigger; the class names its kind, point and layer (#431).
 		evidence: `${hook.spec.kind}-hook:${hook.on}@${hook.source.origin.replace(".", "-")}`,
-		evaluate: (input) => (gatesTurn ? [] : run(input)),
-		...(gatesTurn ? { awaited: true as const, evaluateAsync: async (input: MiddlewareHookInput) => run(input) } : {}),
+		evaluate: (input) => (awaitedCommand ? [] : runSync(input)),
+		...(awaitedCommand ? { awaited: true as const, evaluateAsync: (input: MiddlewareHookInput) => runAsync(input) } : {}),
 	};
 	// A command's first run is its costly one (a cold spawn), not in-process warmup.
 	if (hook.spec.kind === "command") registration.spawnsProcess = true;
@@ -640,49 +683,81 @@ function blockEffect(on: MiddlewareHook, message: string): MiddlewareEffect | un
 	return undefined;
 }
 
-function evaluateHook(
+function isCommandLaunchFailure(result: UserHookCommandResult): boolean {
+	return result.launch?.outcome === "launch-failed" || result.launch?.outcome === "refused" || result.code === null;
+}
+
+function commandRunOptions(
 	hook: NormalizedUserHook,
+	spec: NormalizedCommandHook,
+	input: MiddlewareHookInput,
+): Parameters<UserHookCommandRunner>[1] {
+	return {
+		timeoutMs: spec.timeoutMs,
+		...(spec.cwd !== undefined ? { cwd: spec.cwd } : {}),
+		input: hookPayload(hook, spec, input),
+		origin: hook.source.origin,
+	};
+}
+
+function settleCommandResult(
+	hook: NormalizedUserHook,
+	spec: NormalizedCommandHook,
 	deps: UserHookRegistrationDeps,
 	base: Omit<HookReceipt, "outcome">,
-	input: MiddlewareHookInput,
+	result: UserHookCommandResult,
+	startedAt: number,
 ): MiddlewareEffect[] {
-	if (hook.spec.kind === "prompt") {
-		const effect = reminderEffect(hook.spec.message, hook.spec.severity);
-		deps.recordReceipt({ ...base, outcome: "emitted", effectKinds: ["inject_reminder"] });
-		return [effect];
-	}
-	if (hook.spec.kind === "effect") {
-		deps.recordReceipt({ ...base, outcome: "emitted", effectKinds: [hook.spec.effect.kind] });
-		return [hook.spec.effect];
-	}
-	const startedAt = performance.now();
-	const result = deps.runCommand(hook.spec.argv, {
-		timeoutMs: hook.spec.timeoutMs,
-		...(hook.spec.cwd !== undefined ? { cwd: hook.spec.cwd } : {}),
-		input: hookPayload(hook, hook.spec, input),
-		origin: hook.source.origin,
-	});
-	// The run blocks the event loop, and a before_tool or after_tool run is billed to the tool's own duration.
 	const run = {
 		durationMs: Math.round(performance.now() - startedAt),
-		timeoutMs: hook.spec.timeoutMs,
+		timeoutMs: spec.timeoutMs,
 		...(result.launch !== undefined ? { confinement: result.launch.confinement } : {}),
 	};
 	const output = (result.stdout || result.stderr || "").trim();
 	if (result.timedOut) {
+		const block =
+			hook.on === "before_tool"
+				? blockEffect(
+						hook.on,
+						`hook ${hook.id} timed out after ${spec.timeoutMs}ms${output.length > 0 ? `: ${output}` : ""}`.slice(
+							0,
+							USER_HOOK_COMMAND_OUTPUT_MAX_CHARS,
+						),
+					)
+				: undefined;
 		deps.recordReceipt({
 			...base,
 			outcome: "command-timeout",
 			exitCode: result.code ?? -1,
 			outputChars: output.length,
 			...run,
+			...(block !== undefined ? { effectKinds: [block.kind] } : {}),
 		});
-		return [];
+		return block !== undefined ? [block] : [];
+	}
+	if (hook.on === "before_tool" && isCommandLaunchFailure(result)) {
+		const detail = (result.stderr || result.stdout).trim();
+		const block = blockEffect(
+			hook.on,
+			(detail.length > 0 ? `hook ${hook.id} failed to launch: ${detail}` : `hook ${hook.id} failed to launch`).slice(
+				0,
+				USER_HOOK_COMMAND_OUTPUT_MAX_CHARS,
+			),
+		);
+		deps.recordReceipt({
+			...base,
+			outcome: "command-failed",
+			exitCode: result.code ?? -1,
+			outputChars: output.length,
+			...run,
+			...(block !== undefined ? { effectKinds: [block.kind] } : {}),
+		});
+		return block !== undefined ? [block] : [];
 	}
 	const outcome: UserHookOutcome = result.code === 0 ? "command-ok" : "command-failed";
 	// A dialect hook that exits 0 may answer in JSON on stdout, which decides as exit 2 does.
 	const decided =
-		result.code === 0 && hook.spec.dialect !== undefined
+		result.code === 0 && spec.dialect !== undefined
 			? dialectOutputEffects(hook.on, result.stdout, hook.id, USER_HOOK_COMMAND_OUTPUT_MAX_CHARS)
 			: null;
 	if (decided !== null) {
@@ -706,9 +781,9 @@ function evaluateHook(
 						USER_HOOK_COMMAND_OUTPUT_MAX_CHARS,
 					),
 				)
-			: output.length === 0 || hook.spec.as === "none"
+			: output.length === 0 || spec.as === "none"
 				? undefined
-				: commandEffect(hook.spec, output);
+				: commandEffect(spec, output);
 	deps.recordReceipt({
 		...base,
 		outcome,
@@ -718,4 +793,40 @@ function evaluateHook(
 		...(effect !== undefined ? { effectKinds: [effect.kind] } : {}),
 	});
 	return effect !== undefined ? [effect] : [];
+}
+
+function evaluateHook(
+	hook: NormalizedUserHook,
+	deps: UserHookRegistrationDeps,
+	base: Omit<HookReceipt, "outcome">,
+	input: MiddlewareHookInput,
+): MiddlewareEffect[] {
+	if (hook.spec.kind === "prompt") {
+		const effect = reminderEffect(hook.spec.message, hook.spec.severity);
+		deps.recordReceipt({ ...base, outcome: "emitted", effectKinds: ["inject_reminder"] });
+		return [effect];
+	}
+	if (hook.spec.kind === "effect") {
+		deps.recordReceipt({ ...base, outcome: "emitted", effectKinds: [hook.spec.effect.kind] });
+		return [hook.spec.effect];
+	}
+	const startedAt = performance.now();
+	const result = deps.runCommand(hook.spec.argv, commandRunOptions(hook, hook.spec, input));
+	return settleCommandResult(hook, hook.spec, deps, base, result, startedAt);
+}
+
+async function evaluateCommandHookAsync(
+	hook: NormalizedUserHook,
+	deps: UserHookRegistrationDeps,
+	base: Omit<HookReceipt, "outcome">,
+	input: MiddlewareHookInput,
+): Promise<MiddlewareEffect[]> {
+	if (hook.spec.kind !== "command") return evaluateHook(hook, deps, base, input);
+	const startedAt = performance.now();
+	const options = commandRunOptions(hook, hook.spec, input);
+	const result =
+		deps.runCommandAsync !== undefined
+			? await deps.runCommandAsync(hook.spec.argv, options)
+			: deps.runCommand(hook.spec.argv, options);
+	return settleCommandResult(hook, hook.spec, deps, base, result, startedAt);
 }
