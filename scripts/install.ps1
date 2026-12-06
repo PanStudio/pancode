@@ -94,11 +94,6 @@ function Install-Pancode {
 		return ([string]$e.Message).Trim()
 	}
 
-	function Invoke-Soft([scriptblock]$Body) {
-		$saved = $ErrorActionPreference
-		$ErrorActionPreference = "Continue"
-		try { & $Body } finally { $ErrorActionPreference = $saved }
-	}
 	# Run a native command directly via .NET Process so PowerShell 5.1 does not wrap stderr lines
 	# in formatted ErrorRecord blocks ("At line:... NativeCommandError") when capturing them.
 	function Invoke-NativeCapture([string]$FilePath, [string[]]$ArgumentList) {
@@ -113,6 +108,7 @@ function Install-Pancode {
 			$p.StartInfo.FileName = $FilePath
 			$p.StartInfo.Arguments = (@($ArgumentList | ForEach-Object { & $quote $_ }) -join " ")
 			$p.StartInfo.UseShellExecute = $false
+			$p.StartInfo.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
 			$p.StartInfo.CreateNoWindow = $true
 			$p.StartInfo.RedirectStandardOutput = $true
 			$p.StartInfo.RedirectStandardError = $true
@@ -472,7 +468,10 @@ function Install-Pancode {
 			}
 		}
 		try {
-			$panes = Invoke-Soft { try { (& $node $entry panes install --json 2>$null | Out-String) | ConvertFrom-Json } catch { $null } }
+			# A failed pane install can still return a JSON receipt with the reason.
+			$panes = (Invoke-NativeCapture $node @($entry, "panes", "install", "--json")).StdOut | ConvertFrom-Json
+		} catch {
+			$panes = $null
 		} finally {
 			if ($null -eq $savedPaneMirror) { Remove-Item Env:PANCODE_PROGRAMS_MIRROR -ErrorAction SilentlyContinue } else { $env:PANCODE_PROGRAMS_MIRROR = $savedPaneMirror }
 		}
@@ -517,10 +516,12 @@ function Install-Pancode {
 
 		$guiReady = $false
 		if ($installGui -ne "0" -and ($installGui -eq "1" -or (Test-DesktopSession))) {
-			$guiReady = $installGui -eq "ask" -and (Invoke-Soft {
+			$guiReady = $installGui -eq "ask" -and (& {
 				try {
-					$status = (& $node $entry gui background status 2>$null | Out-String) | ConvertFrom-Json
-					if ($LASTEXITCODE -ne 0 -or -not $status -or $status.status -ne "installed") { return $false }
+					$statusResult = Invoke-NativeCapture $node @($entry, "gui", "background", "status")
+					if ($statusResult.ExitCode -ne 0) { return $false }
+					$status = $statusResult.StdOut | ConvertFrom-Json
+					if (-not $status -or $status.status -ne "installed") { return $false }
 					if ($status.directory -and (Test-Path -LiteralPath (Join-Path $status.directory "server.json"))) {
 						$pkg = [string](Get-Content -LiteralPath (Join-Path $status.directory "server.json") -Raw | ConvertFrom-Json).packageRoot
 						return [bool]$pkg -and ([IO.Path]::GetFullPath($pkg)).StartsWith((Join-Path $installRoot "versions").TrimEnd("\") + "\", [StringComparison]::OrdinalIgnoreCase)
@@ -597,8 +598,13 @@ function Install-Pancode {
 		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
 		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[Gg]") {
 			Say "open PanCode any time from the Start Menu (PanCode (Windows))."
-			Invoke-Soft { & $node $entry gui background open }
-			if ($LASTEXITCODE -ne 0) {
+			$opened = try { Invoke-NativeCapture $node @($entry, "gui", "background", "open") } catch { $null }
+			if ($opened -and $opened.StdOut) { [Console]::Out.Write($opened.StdOut) }
+			if ($opened -and $opened.StdErr) {
+				[Console]::Error.Write($opened.StdErr)
+				if (-not $opened.StdErr.EndsWith("`n")) { [Console]::Error.WriteLine() }
+			}
+			if (-not $opened -or $opened.ExitCode -ne 0) {
 				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode (Windows)) or run: pancode gui"
 			}
 		} elseif ($choice -eq "2" -or $choice -match "^[Tt]") {
@@ -608,8 +614,10 @@ function Install-Pancode {
 		}
 	} elseif ($launchMode -eq "next") {
 		# The installed binary computes the next step for this home: found keys and servers, or the route in use.
-		$next = Invoke-Soft { try { $out = & $node $entry setup --next 2>$null; if ($LASTEXITCODE -eq 0) { $out } } catch { $null } }
-		if ($next) { $next | ForEach-Object { Write-Host $_ } } else { Write-Host "Run: $run" }
+		$next = try { Invoke-NativeCapture $node @($entry, "setup", "--next") } catch { $null }
+		if ($next -and $next.ExitCode -eq 0 -and $next.StdOut) {
+			Write-Host ($next.StdOut.TrimEnd([char[]]"`r`n"))
+		} else { Write-Host "Run: $run" }
 		if ($installGui -ne "0") { Write-Host "Desktop app: $run gui" }
 		# Last, so the command a user copies from the bottom is one that runs as printed.
 		if (-not $onCurrentPath) { Write-Host "$binDir is not on this terminal's PATH. Until it is, run: $run" }
