@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -260,4 +261,96 @@ test("managed Windows app uses its owned profile and shell identity and uninstal
 	await assert.rejects(readFile(join(windowsToWsl(manifest.appDirectory), "app-id")), { code: "ENOENT" });
 	const { stat } = await import("node:fs/promises");
 	await assert.rejects(stat(join(windowsToWsl(manifest.appDirectory), "browser")), { code: "ENOENT" });
+});
+
+async function nativeFailureFixture(t: { after: (fn: () => Promise<void>) => void }) {
+	const root = await mkdtemp(join(tmpdir(), "pancode-win-native-fail-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const directory = join(root, "background");
+	const programs = join(root, "Programs");
+	const local = join(root, "Local");
+	await mkdir(directory, { recursive: true });
+	const entry = join(root, "server.js");
+	await writeFile(entry, "");
+	const icon1 = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const icon2 = fileURLToPath(new URL("../client/public/favicon.png", import.meta.url));
+	const appDirectory = join(local, "pancode", "gui", createHash("sha256").update(directory).digest("hex").slice(0, 16));
+	const folders = [programs, "", local] as const;
+	const env = { SystemRoot: "C:\\Windows" };
+	const launch = { node: process.execPath, entry, icon: icon1 };
+	const writingPs = async (_script: string, values: Record<string, string> = {}) => {
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		return "";
+	};
+	const throwingPs = async () => {
+		throw new Error("powershell exploded");
+	};
+	const exists = (path: string) =>
+		stat(path).then(
+			() => true,
+			() => false,
+		);
+	return { directory, programs, local, appDirectory, folders, env, launch, icon1, icon2, writingPs, throwingPs, exists };
+}
+
+test("native Windows fresh install failure removes the new icon and empty pancode/gui folders", async (t) => {
+	const f = await nativeFailureFixture(t);
+	await assert.rejects(
+		installWindowsLauncher(f.directory, f.launch, f.folders, "win32", f.throwingPs, f.env),
+		/powershell exploded/,
+	);
+	assert.equal(await f.exists(f.appDirectory), false, "app directory must be removed");
+	assert.equal(await f.exists(join(f.local, "pancode", "gui")), false, "empty gui folder must be removed");
+	assert.equal(await f.exists(join(f.local, "pancode")), false, "empty pancode folder must be removed");
+	assert.equal(await f.exists(join(f.directory, "windows.json")), false, "no record may be written");
+	assert.equal(await f.exists(join(f.programs, "PanCode (Windows).lnk")), false);
+	assert.equal(await windowsLauncherStatus(f.directory, "win32"), "absent");
+});
+
+test("native Windows fresh install failure leaves a sibling WSL launcher folder untouched", async (t) => {
+	const f = await nativeFailureFixture(t);
+	const sibling = join(f.local, "pancode", "gui", "0123456789abcdef");
+	await mkdir(sibling, { recursive: true });
+	await writeFile(join(sibling, "open.ps1"), "wsl");
+	await assert.rejects(
+		installWindowsLauncher(f.directory, f.launch, f.folders, "win32", f.throwingPs, f.env),
+		/powershell exploded/,
+	);
+	assert.equal(await f.exists(f.appDirectory), false, "the native app directory must be removed");
+	assert.deepEqual(await readdir(join(f.local, "pancode", "gui")), ["0123456789abcdef"]);
+	assert.equal(await readFile(join(sibling, "open.ps1"), "utf8"), "wsl");
+});
+
+test("native Windows upgrade failure removes only the new icon and keeps the owned install", async (t) => {
+	const f = await nativeFailureFixture(t);
+	await installWindowsLauncher(f.directory, f.launch, f.folders, "win32", f.writingPs, f.env);
+	const record = await readFile(join(f.directory, "windows.json"), "utf8");
+	const [ownedIcon] = await readdir(f.appDirectory);
+	assert.ok(ownedIcon);
+	assert.match(ownedIcon, /^pancode-[0-9a-f]{8}\.ico$/);
+	const ownedBytes = await readFile(join(f.appDirectory, ownedIcon));
+	await assert.rejects(
+		installWindowsLauncher(f.directory, { ...f.launch, icon: f.icon2 }, f.folders, "win32", f.throwingPs, f.env),
+		/powershell exploded/,
+	);
+	assert.deepEqual(await readdir(f.appDirectory), [ownedIcon], "only the new icon is removed");
+	assert.deepEqual(await readFile(join(f.appDirectory, ownedIcon)), ownedBytes);
+	assert.equal(await readFile(join(f.directory, "windows.json"), "utf8"), record);
+	assert.equal(await windowsLauncherStatus(f.directory, "win32"), "installed");
+});
+
+test("native Windows refresh failure with the same icon preserves the owned icon", async (t) => {
+	const f = await nativeFailureFixture(t);
+	await installWindowsLauncher(f.directory, f.launch, f.folders, "win32", f.writingPs, f.env);
+	const [ownedIcon] = await readdir(f.appDirectory);
+	assert.ok(ownedIcon);
+	assert.match(ownedIcon, /^pancode-[0-9a-f]{8}\.ico$/);
+	const ownedBytes = await readFile(join(f.appDirectory, ownedIcon));
+	await assert.rejects(
+		installWindowsLauncher(f.directory, f.launch, f.folders, "win32", f.throwingPs, f.env),
+		/powershell exploded/,
+	);
+	assert.deepEqual(await readdir(f.appDirectory), [ownedIcon]);
+	assert.deepEqual(await readFile(join(f.appDirectory, ownedIcon)), ownedBytes);
+	assert.equal(await windowsLauncherStatus(f.directory, "win32"), "installed");
 });
