@@ -378,7 +378,7 @@ export async function assertWindowsLauncherInstallable(
 	const menu = join(programs, nativeMenuName);
 	if (existing) {
 		if (!existing.files.some((file) => file.path === menu) && (await bytes(menu)) !== null)
-			throw new Error(`A shortcut named ${nativeMenuName} already exists and is not PanCode's; it was left alone.`);
+			throw new Error(`A shortcut at ${menu} already exists and is not PanCode's; it was left alone.`);
 		return;
 	}
 	if (repairing) {
@@ -393,7 +393,7 @@ export async function assertWindowsLauncherInstallable(
 		return;
 	}
 	if ((await bytes(menu)) !== null)
-		throw new Error(`A shortcut named ${nativeMenuName} already exists and is not PanCode's; it was left alone.`);
+		throw new Error(`A shortcut at ${menu} already exists and is not PanCode's; it was left alone.`);
 }
 
 async function installNativeWindowsLauncher(
@@ -409,7 +409,7 @@ async function installNativeWindowsLauncher(
 	await makeDirectory(dirname(menu));
 	const ownsMenu = existing?.files.some((file) => file.path === menu) ?? false;
 	if (!ownsMenu && !repairing && (await bytes(menu)) !== null)
-		throw new Error(`A shortcut named ${nativeMenuName} already exists and is not PanCode's; it was left alone.`);
+		throw new Error(`A shortcut at ${menu} already exists and is not PanCode's; it was left alone.`);
 	const target = nativeWindowsHostTarget(env);
 	const launcher = await resolveStableLauncher(launch.entry);
 	const menuArgs = nativeWindowsLaunchArguments(launch, directory, launcher);
@@ -487,11 +487,12 @@ export async function installWindowsLauncher(
 	await makeDirectory(dirname(menu));
 	await makeDirectory(dirname(boot));
 	if (!existing && !repairing)
-		for (const path of [menu, boot])
-			if ((await bytes(path)) !== null)
-				throw new Error(
-					`A shortcut named ${path.split("/").pop()} already exists and is not PanCode's; it was left alone.`,
-				);
+		for (const [localPath, displayPath] of [
+			[menu, `${programs}\\${wslMenuName}`],
+			[boot, `${startup}\\${startupName}`],
+		] as const)
+			if ((await bytes(localPath)) !== null)
+				throw new Error(`A shortcut at ${displayPath} already exists and is not PanCode's; it was left alone.`);
 	if (repairing) {
 		const psTarget = target.toLowerCase();
 		const matchesPsShortcut =

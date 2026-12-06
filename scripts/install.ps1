@@ -538,6 +538,12 @@ function Install-Pancode {
 					Say "the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 				} elseif ($guiErrText -match "belongs to another installation") {
 					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
+				} elseif ($guiErrText -match "A shortcut .* already exists") {
+					if ($guiErrText) {
+						[Console]::Error.Write($guiErrText)
+						if (-not $guiErrText.EndsWith("`n")) { [Console]::Error.WriteLine() }
+					}
+					Warn "the graphical background service was not set up because that shortcut is not PanCode's; move or remove it, then run: $run gui background install"
 				} else {
 					if ($guiErrText) {
 						[Console]::Error.Write($guiErrText)
