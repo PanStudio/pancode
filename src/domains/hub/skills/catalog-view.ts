@@ -3,6 +3,7 @@
 import { type PrecomputedRanking, rankByPrecomputedScore } from "../../../core/precomputed-rank.js";
 import { neutralizeFraming } from "../../../core/reminder-framing.js";
 import { SKILL_SUGGESTION_ANCHOR } from "../../../core/skill-activation.js";
+import { byteLength } from "../../../tools/truncate-utf8.js";
 import { type LexicalMatchMode, lexicalMatches, normalize } from "./lexical-match.js";
 import type { Skill, SkillMcpOrigin } from "./loader.js";
 import type { MarketplaceSkill } from "./marketplace.js";
@@ -137,10 +138,6 @@ const MAX_QUERY_ECHO = 48;
 const MAX_NAME_ECHO = 64;
 /** Drifted skills named individually before the notice reports a remainder. */
 const MAX_DRIFT_NAMES = 6;
-
-function byteLength(text: string): number {
-	return Buffer.byteLength(text, "utf8");
-}
 
 /**
  * Clip by code point, not by UTF-16 unit, so a surrogate pair is never split
