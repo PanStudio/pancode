@@ -351,7 +351,7 @@ export async function conversationSteps(run: SmokeRun) {
 		}
 		// Changes has no drill-in before a file changes; the top bar's Review control opens the view itself.
 		await closePane();
-		const changesToggle = page.locator(".conversation .wb-bar").getByRole("button", { name: /^Review changes/ });
+		const changesToggle = page.locator(".conversation .wb-bar").getByRole("button", { name: /^Review/ });
 		await changesToggle.click();
 		await pane.locator(".pane-blank").getByText("No files changed yet.", { exact: true }).waitFor();
 		await assertConversationPreserved();

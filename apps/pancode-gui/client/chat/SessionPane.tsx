@@ -14,7 +14,7 @@ import { useShortcutLayer } from "../interaction/use-shortcut.js";
 import { countRender } from "../render/render-probe.js";
 import { ASIDE_DOCK_QUERY } from "../shell/aside-state.js";
 import { useShell } from "../shell/shell-context.js";
-import { changeCounts, NO_CHANGES, summarizeChanges } from "./changes-model.js";
+import { NO_CHANGES, summarizeChanges } from "./changes-model.js";
 import { BranchPanel, ExtensionsPanel, HandoffPanel } from "./on-demand-panels.js";
 import {
 	PANE_DESCRIPTIONS,
@@ -449,7 +449,6 @@ export const PaneToggles = memo(function PaneToggles({
 		() => (pane ? summarizeChanges(pane.tools, workspaceRoot) : NO_CHANGES),
 		[pane, workspaceRoot],
 	);
-	const stat = changeCounts(changes);
 	const trustAttention = needsTrustReview(pane?.telemetry?.trust);
 	return (
 		<>
@@ -458,7 +457,7 @@ export const PaneToggles = memo(function PaneToggles({
 				type="button"
 				className="wb-icon wb-icon--text"
 				aria-pressed={open && view === "changes"}
-				aria-label={stat ? `Review changes, ${stat}` : "Review changes"}
+				aria-label={changes.applied > 0 ? `Review +${changes.adds} −${changes.dels} changes` : "Review changes"}
 				title="Review changes"
 				onClick={() => onToggle("changes", ids.changes)}
 			>

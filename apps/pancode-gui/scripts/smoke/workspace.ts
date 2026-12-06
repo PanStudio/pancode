@@ -377,7 +377,7 @@ export async function workspaceSteps(run: SmokeRun) {
 		const offer = page.locator("main").getByRole("listitem", { name: "skill:map-codebase", exact: true });
 		await offer.waitFor();
 		await check("hub-catalog");
-		await offer.getByRole("button", { name: "Install skill:map-codebase for me", exact: true }).click();
+		await offer.getByRole("button", { name: "Install for me: skill:map-codebase", exact: true }).click();
 		const review = page.getByRole("dialog", { name: "Install skill:map-codebase", exact: true });
 		await review.getByText("This is exactly what will be applied. Nothing has been written yet.").waitFor();
 		await review.getByText("Staged and verified").waitFor();
@@ -393,9 +393,9 @@ export async function workspaceSteps(run: SmokeRun) {
 		await review.getByRole("button", { name: "Done", exact: true }).click();
 		await offer.locator(".status-mark", { hasText: "Active" }).waitFor();
 		// A second user install is no longer offered; the project scope still is.
-		if (await offer.getByRole("button", { name: "Install skill:map-codebase for me", exact: true }).count())
+		if (await offer.getByRole("button", { name: "Install for me: skill:map-codebase", exact: true }).count())
 			throw new Error("An installed user copy still offers a user install.");
-		await offer.getByRole("button", { name: "Install skill:map-codebase in this project", exact: true }).waitFor();
+		await offer.getByRole("button", { name: "Install in this project: skill:map-codebase", exact: true }).waitFor();
 		await page
 			.locator("main")
 			.getByRole("button", { name: /^Installed only · [1-9]/ })
