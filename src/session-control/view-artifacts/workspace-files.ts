@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { createReadStream, readFileSync, statSync } from "node:fs";
-import { realpath } from "node:fs/promises";
-import { basename, relative, resolve } from "node:path";
+import { constants, createReadStream, readFileSync, statSync } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import { basename, dirname, relative, resolve } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { unlinkedStateDirectory, withinStateRoot } from "../../core/state-boundary.js";
 import { displayImageMimeType, toolResultShotPaths } from "../../core/tool-result-images.js";
 import { expandChainMessages } from "../../core/tool-surface.js";
+import { isRecord } from "../../core/type-guards.js";
 import type { BashExecutionEntry, MessageEntry, SessionEntry } from "../../domains/session/entries.js";
 import { foldSessionArtifacts, resolveSessionArtifactPath } from "../../domains/session/session-artifacts.js";
 import { filterEntriesToActivePath } from "../../domains/session/tree/active-path.js";
 import { displayToolCall } from "../../tools/gateway-display.js";
+import { toolOffloadDir } from "../../tools/result-shaping.js";
 import type {
 	ArtifactProvider,
 	ArtifactProviderDeps,
@@ -41,11 +44,11 @@ function pushCapped(lines: string[], line: string, maxLines: number): boolean {
 async function readTextFileLinesCapped(
 	path: string,
 	maxLines = VIEW_ARTIFACT_LINE_CAP,
+	stream = createReadStream(path, { encoding: "utf8", highWaterMark: 64 * 1024 }),
 ): Promise<{ lines: string[]; truncated: boolean }> {
 	const lines: string[] = [];
 	let pending = "";
 	let truncated = false;
-	const stream = createReadStream(path, { encoding: "utf8", highWaterMark: 64 * 1024 });
 	outer: for await (const chunk of stream) {
 		pending += chunk;
 		for (;;) {
@@ -96,6 +99,39 @@ function pathFromToolResult(entry: SessionEntry): string | null {
 		if (typeof value === "string" && value.length > 0) return resolve(value);
 	}
 	return null;
+}
+
+/** Only host-shaped, hash-named files in this session's own scratch directory count as offloads. */
+function isSessionOutput(path: string, deps: ArtifactProviderDeps): boolean {
+	if (!deps.sessionMeta) return false;
+	const id = deps.sessionMeta.id;
+	const root = toolOffloadDir(id, deps.stateDir);
+	if (basename(root) !== id || dirname(root) !== resolve(deps.stateDir, "scratch")) return false;
+	if (dirname(path) !== root || !/^[0-9a-f]{64}\.txt$/u.test(basename(path))) return false;
+	return (
+		unlinkedStateDirectory(deps.stateDir, root) && withinStateRoot(root, path) && maybeSizeBytes(path) !== undefined
+	);
+}
+
+async function loadSessionOutput(deps: ArtifactProviderDeps, path: string): Promise<ViewArtifactLoadResult> {
+	const missing = { lines: ["Session output is no longer available."], format: "text" as const };
+	if (!isSessionOutput(path, deps)) return missing;
+	try {
+		const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK);
+		try {
+			const opened = await handle.stat();
+			const named = await lstat(path);
+			if (!opened.isFile() || named.dev !== opened.dev || named.ino !== opened.ino || !isSessionOutput(path, deps))
+				return missing;
+			const stream = handle.createReadStream({ encoding: "utf8", autoClose: false });
+			const { lines } = await readTextFileLinesCapped(path, VIEW_ARTIFACT_LINE_CAP, stream);
+			return { lines, format: "text" };
+		} finally {
+			await handle.close();
+		}
+	} catch {
+		return missing;
+	}
 }
 
 class WorkspaceArtifactContainmentError extends Error {}
@@ -207,10 +243,12 @@ export class ToolOutputArtifactProvider implements ArtifactProvider {
 			// aggregate result carries none of its own.
 			for (const [index, result] of expandChainMessages([entry]).entries()) {
 				if (result.kind !== "message" || result.role !== "tool_result") continue;
-				const path = pathFromToolResult(result);
-				if (!path || seen.has(path)) continue;
+				const summary = messagePayload(result)?.resultSummary;
+				const offload = isRecord(summary) ? readStringField(summary, "offloadPath") : null;
+				const path = offload ?? pathFromToolResult(result);
+				if (!path || seen.has(path) || (offload !== null && !isSessionOutput(path, this.deps))) continue;
 				seen.add(path);
-				out.push(this.toolResultArtifact(result, path, index > 0));
+				out.push(this.toolResultArtifact(result, path, index > 0, offload !== null));
 			}
 		}
 		return out;
@@ -231,7 +269,8 @@ export class ToolOutputArtifactProvider implements ArtifactProvider {
 		};
 	}
 
-	private toolResultArtifact(entry: MessageEntry, path: string, chainStep = false): ViewArtifact {
+	private toolResultArtifact(entry: MessageEntry, path: string, chainStep: boolean, offloaded: boolean): ViewArtifact {
+		const deps = this.deps;
 		const toolName = toolNameFor(entry);
 		const stepCallId = chainStep ? readStringField(messagePayload(entry) ?? {}, "toolCallId") : null;
 		const artifact: ViewArtifact = {
@@ -241,10 +280,12 @@ export class ToolOutputArtifactProvider implements ArtifactProvider {
 			title: safeTitle(`${toolName} · ${basename(path)}`, `${toolName} output`),
 			timestamp: parseTime(entry.timestamp),
 			sizeBytes: maybeSizeBytes(path),
-			path,
+			get path() {
+				return !offloaded || isSessionOutput(path, deps) ? path : undefined;
+			},
 			toolName,
 			searchText: [toolName, entry.turnId, path, basename(path)],
-			load: () => loadTextPath(path),
+			load: () => (offloaded ? loadSessionOutput(deps, path) : loadTextPath(path)),
 		};
 		const payload = messagePayload(entry);
 		const details = payload ? resultDetails(payload.result) : null;

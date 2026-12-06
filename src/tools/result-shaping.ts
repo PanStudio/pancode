@@ -232,8 +232,8 @@ export function startToolOffloadSweep(): () => void {
  * across runs. Pass `digest` when the caller already hashed the text.
  */
 /** The session's scratch directory, where offloads and MCP downloads live under the retention sweep. */
-export function toolOffloadDir(sessionId: string | undefined): string {
-	return join(pancodeStateDir(), "scratch", safePathSegment(sessionId ?? "no-session"));
+export function toolOffloadDir(sessionId: string | undefined, stateDir = pancodeStateDir()): string {
+	return join(stateDir, "scratch", safePathSegment(sessionId ?? "no-session"));
 }
 
 /** Files an MCP tool result offered for download (experimental files extension), inside {@link toolOffloadDir}. */
