@@ -11,12 +11,14 @@ import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
 import { renderFleetPlanCard } from "../../src/interactive/dispatch-plan-card.js";
 import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
+import { runTable } from "../../src/interactive/dispatch-run-table.js";
 import { dockTop } from "../../src/interactive/dock.js";
 import type { FleetPlanRunView } from "../../src/interactive/fleet-plan-runs.js";
 import { classifySettledFailures, createFleetBand } from "../../src/interactive/footer/fleet-band.js";
 import { healthLines } from "../../src/interactive/health-overlay.js";
 import { renderDoctorReport } from "../../src/interactive/renderers/doctor-report.js";
 import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-entry.js";
+import { GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import { openUsageOverlay } from "../../src/interactive/usage-overlay.js";
 import { footerState } from "../harness/footer-fixture.js";
@@ -348,6 +350,154 @@ test("classifySettledFailures drops superseded and parent-turn-recovered failure
 	const stillUnresolved = classifySettledFailures([], [{ ...failed, runId: "f-live", settledAtMs: 3_000 }], 2_500);
 	strictEqual(stillUnresolved.unresolved.length, 1);
 	strictEqual(stillUnresolved.recoveredCount, 0);
+});
+
+test("fleet run table mutes a failed row's status and detail only for a later successful retry of the same work item", () => {
+	const fixture = footerState().dispatchRows[0];
+	ok(fixture);
+	const theme = pancodeTheme();
+	const detail = "provider rate limit";
+	const mutedStatus = theme.fg("annotation", `${GLYPH.error} failed`);
+	const redStatus = `${theme.fg("error", GLYPH.error)} ${theme.fg("error", "failed")}`;
+	const mutedDetail = theme.fg("annotation", detail);
+	const redDetail = theme.fg("error", detail);
+	ok(mutedStatus !== redStatus, "muted and unresolved status tokens must be distinguishable");
+	ok(mutedDetail !== redDetail, "muted and unresolved detail tokens must be distinguishable");
+
+	const renderFailedRow = (rows: ReadonlyArray<DispatchBoardRow>): string => {
+		const table = runTable(
+			rows.map((row) => ({ kind: "run" as const, row })),
+			120,
+			{ now: 5_000 },
+		);
+		const rendered = table.rows[0];
+		ok(rendered !== undefined);
+		match(stripTerminalSequences(rendered), /\bfailed\b/u);
+		match(stripTerminalSequences(rendered), /provider rate limit/u);
+		return rendered;
+	};
+	const failedBase: DispatchBoardRow = {
+		...fixture,
+		runId: "f-0",
+		status: "failed",
+		outcomeDetail: detail,
+		settledAtMs: 1_000,
+	};
+	const succeededBase: DispatchBoardRow = {
+		...fixture,
+		runId: "ok-1",
+		status: "completed",
+		settledAtMs: 2_000,
+	};
+
+	const expectMuted = (rows: ReadonlyArray<DispatchBoardRow>, label: string) => {
+		const row = renderFailedRow(rows);
+		ok(row.includes(mutedStatus), `${label}: expected muted status\n${JSON.stringify(row)}`);
+		ok(!row.includes(redStatus), `${label}: unexpected red status\n${JSON.stringify(row)}`);
+		ok(row.includes(mutedDetail), `${label}: expected muted detail\n${JSON.stringify(row)}`);
+		ok(!row.includes(redDetail), `${label}: unexpected red detail\n${JSON.stringify(row)}`);
+	};
+	const expectRed = (rows: ReadonlyArray<DispatchBoardRow>, label: string) => {
+		const row = renderFailedRow(rows);
+		ok(row.includes(redStatus), `${label}: expected red status\n${JSON.stringify(row)}`);
+		ok(!row.includes(mutedStatus), `${label}: unexpected muted status\n${JSON.stringify(row)}`);
+		ok(row.includes(redDetail), `${label}: expected red detail\n${JSON.stringify(row)}`);
+		ok(!row.includes(mutedDetail), `${label}: unexpected muted detail\n${JSON.stringify(row)}`);
+	};
+
+	// Later successful retry of the same single work item mutes both status and detail.
+	expectMuted(
+		[
+			{ ...failedBase, assignmentId: "asgn-single", assignmentScope: "single", attempt: 0 },
+			{ ...succeededBase, assignmentId: "asgn-single", assignmentScope: "single", attempt: 1 },
+		],
+		"single-item later successful retry",
+	);
+
+	// Later successful retry of the same fleet step mutes both status and detail.
+	expectMuted(
+		[
+			{
+				...failedBase,
+				assignmentId: "asgn-fleet",
+				assignmentScope: "fleet",
+				phase: { wave: 0, stepId: "compile" },
+				attempt: 0,
+			},
+			{
+				...succeededBase,
+				assignmentId: "asgn-fleet",
+				assignmentScope: "fleet",
+				phase: { wave: 0, stepId: "compile" },
+				attempt: 1,
+			},
+		],
+		"fleet same-step later successful retry",
+	);
+
+	// In-flight retry does not mute /fleet until it actually succeeds.
+	expectRed(
+		[
+			{ ...failedBase, assignmentId: "asgn-live", assignmentScope: "single", attempt: 0 },
+			{ ...succeededBase, assignmentId: "asgn-live", assignmentScope: "single", attempt: 1, status: "running" },
+		],
+		"in-flight retry",
+	);
+
+	// Missing assignmentScope stays red even with matching assignmentId and higher attempt.
+	expectRed(
+		[
+			{ ...failedBase, assignmentId: "asgn-noscope", attempt: 0 },
+			{ ...succeededBase, assignmentId: "asgn-noscope", attempt: 1 },
+		],
+		"missing assignmentScope",
+	);
+
+	// Equal attempt stays red.
+	expectRed(
+		[
+			{
+				...failedBase,
+				assignmentId: "asgn-eq",
+				assignmentScope: "fleet",
+				phase: { wave: 0, stepId: "compile" },
+				attempt: 0,
+			},
+			{
+				...succeededBase,
+				assignmentId: "asgn-eq",
+				assignmentScope: "fleet",
+				phase: { wave: 0, stepId: "compile" },
+				attempt: 0,
+			},
+		],
+		"equal attempt",
+	);
+
+	// Different fleet step stays red even with a higher attempt.
+	expectRed(
+		[
+			{
+				...failedBase,
+				assignmentId: "asgn-step",
+				assignmentScope: "fleet",
+				phase: { wave: 0, stepId: "compile" },
+				attempt: 0,
+			},
+			{
+				...succeededBase,
+				assignmentId: "asgn-step",
+				assignmentScope: "fleet",
+				phase: { wave: 0, stepId: "publish" },
+				attempt: 1,
+			},
+		],
+		"different step",
+	);
+
+	// A clean parent stop alone (no retry) quiets the footer but leaves the /fleet table red.
+	strictEqual(classifySettledFailures([], [failedBase], 2_500).unresolved.length, 0);
+	expectRed([failedBase], "clean parent stop alone");
 });
 
 test("a run waiting for the verification slot says so on its worker card and Fleet Runs row until its checks start", () => {
