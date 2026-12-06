@@ -174,15 +174,12 @@ function neutralizeSeedFrames(text: string): string {
 }
 
 /**
- * A history record attribute value as one token: `%`, whitespace, brackets, `=`, `<` and `>` become `%XX` in a
- * single pass, so the value stays reversible and cannot end its record, forge another attribute or a record, or
- * break the line.
+ * A history record attribute value as one token: `%`, whitespace (including Unicode line separators), brackets,
+ * `=`, `<` and `>` become UTF-8 `%XX` sequences in a single pass, so the value stays reversible and cannot end
+ * its record, forge another attribute or a record, or break the line.
  */
 function historyAttribute(value: string): string {
-	return value.replace(
-		/[% \t\n\r\][=<>]/gu,
-		(char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
-	);
+	return value.replace(/[%\s\u0085\][=<>]/gu, (char) => encodeURIComponent(char));
 }
 
 /** The host-made header of one history record; an attribute whose value is null is left out. */
@@ -278,6 +275,6 @@ export function seedPrompt(messages: ReadonlyArray<CoreMessage>): { prompt: stri
 	const body = `<conversation-history>\n${SEED_INTRO}\n${renderTranscript(history, images)}\n</conversation-history>`;
 	images.push(...current.flatMap((message) => imagesOf(message.content)));
 	const lead = current.every((message) => fingerprint(message) === null) ? [SEED_CONTINUATION] : [];
-	const trailing = currentText.map((text) => neutralizeSeedFrames(text));
+	const trailing = currentText.length > 0 ? [neutralizeSeedFrames(currentText.join("\n\n"))] : [];
 	return { prompt: [body, ...lead, ...trailing].join("\n\n"), images };
 }
