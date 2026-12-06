@@ -331,6 +331,8 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		onCompactKeysDoorShown: () => editorChrome.onCompactKeysDoorShown?.(),
 		getSubmitKeyLabel: () => editorChrome.getSubmitKeyLabel?.() ?? "Enter",
 		getNewlineKeyLabel: () => editorChrome.getNewlineKeyLabel?.() ?? "Ctrl+J",
+		getLoops: () => editorChrome.getLoops?.() ?? [],
+		now: () => editorChrome.now?.() ?? Date.now(),
 	};
 	let undeliveredMessages: TerminalLeaseAdoption["undeliveredMessages"];
 	const shell =

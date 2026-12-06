@@ -120,6 +120,8 @@ const UNICODE_GLYPHS = {
 	// A turn that a schedule started, not the operator or the model.
 	scheduled: "◷",
 	phaseRetry: "↻",
+	// A scheduled loop on the composer's bottom rail and in the deck's LOOP row.
+	loop: "⟳",
 	phaseCompact: "≡",
 	phaseDispatch: "⇲",
 	// Marks a run that PanCode started for itself (a shadow worker or an internal
@@ -240,6 +242,7 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	phaseBlocked: "=",
 	scheduled: "t",
 	phaseRetry: "r",
+	loop: "o",
 	phaseCompact: "c",
 	phaseDispatch: "D",
 	subProcess: ">",

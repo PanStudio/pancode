@@ -6,6 +6,7 @@
  * `pancode-editor.ts` owns the keyboard, the dock and the painting.
  */
 
+import type { JobRecord } from "../core/job-types.js";
 import { renderFakeCursor, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { TurnPreparationPhase } from "../session-control/turn-state.js";
 import { fitHintEntries } from "./overlay-frame.js";
@@ -62,6 +63,10 @@ export interface EditorChrome {
 	getSubmitKeyLabel?: () => string;
 	/** Resolved multiline binding, formatted for display. */
 	getNewlineKeyLabel?: () => string;
+	/** This session's live loops, failed first, for the bottom rail's loop chip. */
+	getLoops?: () => readonly JobRecord[];
+	/** The presentation clock the loop chip reads; defaults to `Date.now`. */
+	now?: () => number;
 }
 
 export type ComposerMode = "MESSAGE" | "FOLLOW-UP" | "STEER" | "CONFIRM" | "PREPARING" | "COMPACTING";

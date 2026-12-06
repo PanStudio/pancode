@@ -59,6 +59,8 @@ export function createPresentationEditor(scope: PresentationScope) {
 		},
 		getSubmitKeyLabel: () => formatKeyLabel(keybindings.getKeys("tui.input.submit")[0], "Enter"),
 		getNewlineKeyLabel: () => formatKeyLabel(keybindings.getKeys("tui.input.newLine")[0], "Ctrl+J"),
+		getLoops: () => scope.loopSnapshot,
+		...(deps.now ? { now: deps.now } : {}),
 	};
 	const editor = deps.editor ?? factories.createEditor(deps.tui, editorChrome);
 	scope.composerEditor = editor;

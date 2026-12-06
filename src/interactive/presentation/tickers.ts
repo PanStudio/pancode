@@ -7,6 +7,7 @@ import { performance } from "node:perf_hooks";
 import { dockTop } from "../dock.js";
 import type { PresentationTickerHandle } from "../interactive-presentation.js";
 import { continuousMotionAllowed, continuousStepMs, MOTION_SHIMMER_STEP_MS, motionClockFor } from "../motion.js";
+import { loopRailTickerKey } from "../renderers/loop-rail.js";
 import { createSilenceTranscriptRow } from "../silence-row.js";
 import { ACTIVITY_STEP_MS } from "../theme/glyphs.js";
 import { hasTruecolorMotionPalette, pancodeTheme } from "../theme/index.js";
@@ -104,6 +105,8 @@ export function createPresentationTickers(
 		modelName: (status) => modelNickname(status.modelRequest?.modelId ?? deps.getSettings?.().chat?.model),
 	});
 	let lastActivitySecond = -1;
+	// The loop chip repaints when its painted form would change: a coarse wait moves in 20% steps, not every second.
+	let lastLoopTickKey = loopRailTickerKey(scope.loopSnapshot, deps.now?.() ?? Date.now());
 	const tickPresentation = (): void => {
 		if (scope.tickersStopped) return;
 		syncShimmer();
@@ -124,7 +127,11 @@ export function createPresentationTickers(
 				scope.localBashStartedAt !== null ||
 				backgroundCalls.active().length > 0 ||
 				dispatchBoardStore.rows().some((row) => row.status === "running");
-			if (deps.chat.isStreaming() || statusActive || scope.loopSnapshot.some((job) => job.nextDueAt !== null)) {
+			const nextLoopTickKey = loopRailTickerKey(scope.loopSnapshot, deps.now?.() ?? Date.now());
+			const loopChanged = nextLoopTickKey !== lastLoopTickKey;
+			lastLoopTickKey = nextLoopTickKey;
+			const loopNeedsRender = loopChanged || (scope.loopSnapshot.length > 0 && scope.footer?.isExpanded() === true);
+			if (deps.chat.isStreaming() || statusActive || loopNeedsRender) {
 				// FooterView's timeBucket advances on each second and recomposes with cachedSnapshot without re-reading history budget.
 				needsRender = true;
 			}

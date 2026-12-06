@@ -15,11 +15,11 @@
  */
 
 import { formatElapsed, formatWaitClock } from "../../core/format-time.js";
-import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, type TierPolicy, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { asciiOnly } from "../../core/terminal-preferences.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
+import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
 import { getKeybindings, stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { callActionVerb, sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -28,11 +28,12 @@ import { tokensPerSecondText } from "../../session-control/assistant-generation-
 import { ordinal } from "../../session-control/retry-status-text.js";
 import type { RetryOverlay } from "../../session-control/status-types.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
-import { ACTIVE_DISPATCH_STATUSES, loopSegment } from "../footer-panel.js";
+import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import type { HarnessLearnedFacts, HarnessRouteReadinessData } from "../harness-facts.js";
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
 import { continuousMotionAllowed, continuousStepMs, MOTION_FLOW_MS, MOTION_SHIMMER_STEP_MS } from "../motion.js";
 import { routeWeeklyQuota } from "../quota-view.js";
+import { displacedLoopAlertText } from "../renderers/loop-rail.js";
 import type { AgentStatus } from "../status/index.js";
 import {
 	activityMark,
@@ -205,6 +206,27 @@ function retryCountLabel(retry: RetryOverlay | undefined): string | null {
 	return `${(retry?.attempt ?? 0) - (retry?.providerWaits ?? 0)}/${retry?.maxAttempts ?? 0}`;
 }
 
+/** A yolo turn's per-turn tool budget is near: rides beside the busy phase only when it fits whole, never crowding the clock. */
+function appendBusyTurnHint(
+	theme: PancodeTheme,
+	state: FooterDashboardRenderState,
+	phaseText: string,
+	room: number,
+): string {
+	if (state.session.autonomy !== "yolo") return phaseText;
+	const window = state.session.autonomyWindow;
+	if (window === undefined || window === null || window.halted !== null) return phaseText;
+	const { caps } = window;
+	if (!(caps.toolCalls > 0 || caps.minutes > 0 || caps.tokens > 0)) return phaseText;
+	const turn = window.turn;
+	if (turn === undefined || !(turn.budget > 0) || turn.toolCalls / turn.budget < 0.8) return phaseText;
+	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
+	const full = `${phaseText}${sep}${theme.fg("warning", `turn ${turn.toolCalls}/${turn.budget} ${GLYPH.sep} rolls >${turn.budget}`)}`;
+	if (visibleWidth(full) <= room) return full;
+	const short = `${phaseText}${sep}${theme.fg("warning", `turn ${turn.toolCalls}/${turn.budget}`)}`;
+	return visibleWidth(short) <= room ? short : phaseText;
+}
+
 /** Concise phase/command phrase for Row 1 (and compact busy Row 1 / Work island). */
 function renderPhaseSegment(
 	theme: PancodeTheme,
@@ -212,6 +234,13 @@ function renderPhaseSegment(
 	width: number,
 	room: number,
 ): string {
+	const phase = renderPhaseText(theme, state, width, room);
+	if (!isMainBusy(state.status) || state.status.phase === "tool_blocked") return phase;
+	if (state.status.phase === "tool_running" && state.status.tool?.toolName?.trim() === ToolNames.AskUser) return phase;
+	return appendBusyTurnHint(theme, state, phase, room);
+}
+
+function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState, width: number, room: number): string {
 	const status = state.status;
 	const now = state.now;
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
@@ -268,8 +297,8 @@ function renderPhaseSegment(
 			if (visibleWidth(withReady) <= room) return withReady;
 			return fitRoom(countText, room);
 		}
-		if (docked) return "";
-		return `${theme.fg("success", GLYPH.ok)} ${theme.fg("success", "ready")}`;
+		// A healthy idle session says nothing: a bare `ready` beside the composer read as noise, not news.
+		return "";
 	}
 
 	const start =
@@ -753,20 +782,17 @@ function knowsBasicKeys(learned: HarnessLearnedFacts | undefined): boolean {
 	);
 }
 
-/** Compact busy Row 1 (plain ground above status bar): `<spinner> <phase/cmd> · <elapsed> · Esc stops` + workers/loop. */
+/** Compact busy Row 1 (plain ground above status bar): `<spinner> <phase/cmd> · <elapsed> · Esc stops` + workers. */
 function renderCompactBusyRow(theme: PancodeTheme, state: FooterDashboardRenderState, width: number): string {
 	const innerWidth = width >= 4 ? width - 2 : width;
 	const pad = width >= 4 ? " " : "";
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const workers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
-	const loops: readonly JobRecord[] = state.loops ?? [];
 	const rightParts: string[] = [];
 	if (workers > 0) {
 		const word = width < 80 ? `${workers}w` : `${workers} ${workers === 1 ? "worker" : "workers"}`;
 		rightParts.push(theme.fg("activity", `${GLYPH.workerAgent} ${word}`));
 	}
-	const loopText = loops.length > 0 ? loopSegment(loops, Math.max(12, Math.floor(innerWidth / 2)), state.now) : null;
-	if (loopText) rightParts.push(loopText);
 	const right = rightParts.join(sep);
 	const rightWidth = visibleWidth(right);
 
@@ -890,7 +916,6 @@ function renderKeyWhisperRow(
 		return composeAnchored(formatCalmFeedback(theme, feedback.text, fbRoom));
 	}
 
-	const loops: readonly JobRecord[] = state.loops ?? [];
 	const busy = isMainBusy(state.status);
 	const keyContext = state.keyContext ?? "idle";
 	const draftContext =
@@ -954,14 +979,8 @@ function renderKeyWhisperRow(
 			left = candidate;
 		}
 		const rightPrefixRoom = innerWidth - visibleWidth(left) - 2 - deckWidth - 3;
-		const bandOwnsLoop = state.fleetBandVisible === true && (workers === 0 || width >= 80);
 		let rightPrefix = "";
-		if (rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
-			rightPrefix =
-				(!bandOwnsLoop && loops.length > 0 ? loopSegment(loops, rightPrefixRoom, state.now) : null) ??
-				workBrief(theme, state, rightPrefixRoom) ??
-				"";
-		}
+		if (rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) rightPrefix = workBrief(theme, state, rightPrefixRoom) ?? "";
 		return composeAnchored(left, rightPrefix);
 	}
 
@@ -992,10 +1011,8 @@ function renderKeyWhisperRow(
 		left = openItems.join(sep);
 		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
 	} else if (state.semanticTitle?.title && width >= 80) {
-		const semState = state.semanticTitle.state
-			? `${sep}${theme.fg("wordmarkCode", clean(state.semanticTitle.state))}`
-			: "";
-		const titleText = `${paintFacetTriad(theme)} ${theme.fg("fieldValue", clean(state.semanticTitle.title))}${semState}`;
+		// The title's transient state (`drafting`, `reviewing`) stays in the Deck header; idle Row 2 keeps the title.
+		const titleText = `${paintFacetTriad(theme)} ${theme.fg("fieldValue", clean(state.semanticTitle.title))}`;
 		left = truncateToWidth(titleText, Math.max(16, leftBudget - inboxReserve), GLYPH.ellipsis, false);
 	} else if (knowsBasicKeys(state.learned)) {
 		const parts: string[] = [];
@@ -1020,13 +1037,9 @@ function renderKeyWhisperRow(
 
 	const rightPrefixRoom = (left ? innerWidth - visibleWidth(left) - 2 : innerWidth) - deckWidth - 3;
 	const idleWorkers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
-	const bandOwnsLoop = state.fleetBandVisible === true && (idleWorkers === 0 || width >= 80);
 	let rightPrefix = "";
 	if (state.workspaceLine?.trim() && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
 		rightPrefix = truncateToWidth(state.workspaceLine, rightPrefixRoom, GLYPH.ellipsis, false);
-	}
-	if (!rightPrefix && !bandOwnsLoop && loops.length > 0 && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
-		rightPrefix = loopSegment(loops, rightPrefixRoom, state.now) ?? "";
 	}
 	// A live extension fact outranks the onboarding whisper, so a pack's status and a long command's
 	// progress reach an operator who has not learned the whispers yet.
@@ -1094,7 +1107,16 @@ function renderKeyWhisperRow(
 	return composeAnchored(left, rightPrefix);
 }
 
-type FooterAlertKind = "urgent" | "feedback" | "error" | "window" | "weekly" | "silence" | "warning" | "info";
+type FooterAlertKind =
+	| "urgent"
+	| "feedback"
+	| "error"
+	| "window"
+	| "loop_error"
+	| "weekly"
+	| "silence"
+	| "warning"
+	| "info";
 
 export interface FooterAlert {
 	readonly kind: FooterAlertKind;
@@ -1126,6 +1148,12 @@ function isDroppedTuiInfoNotice(entry: Notification): boolean {
 	if (/^\s*tip:/iu.test(entry.text)) return true;
 	if (entry.key === "context.cache.cold" || entry.key === "context.cache.reuse-uncertain") return true;
 	return /^\s*next reply may be slower:/iu.test(entry.text);
+}
+
+/** The window without its settled per-turn meter; `turn` is omitted, never set to undefined. */
+function withoutSettledTurn(window: AutonomyStatus): AutonomyStatus {
+	const { turn: _settledTurn, ...idleWindow } = window;
+	return idleWindow;
 }
 
 /** Collect prioritized live alerts for the dedicated alert row. */
@@ -1161,12 +1189,17 @@ function collectFooterAlerts(
 	const silenceNote = silence?.find((form) => visibleWidth(form) + 2 <= width) ?? silence?.at(-1) ?? null;
 
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
-	const window = state.session.autonomy === "yolo" ? (state.session.autonomyWindow ?? null) : null;
+	const rawWindow = state.session.autonomy === "yolo" ? (state.session.autonomyWindow ?? null) : null;
+	// A settled turn's tool count is history once the turn ends: idle drops it from the alert, while an active turn near
+	// its per-turn budget still escalates. Only this display changes; safety and ACP accounting keep the full status.
+	const window = rawWindow === null || isMainBusy(state.status) ? rawWindow : withoutSettledTurn(rawWindow);
 	const readout =
 		window === null ? null : autonomyWindowReadout(window, { narrow, dot: GLYPH.sep, resumeHint: "Enter continues" });
 	const leftMs =
 		window !== null && window.caps.minutes > 0 ? window.caps.minutes * 60_000 - window.usage.activeMs : null;
 	const ending = readout !== null && (readout.tone === "warning" || (leftMs !== null && leftMs < WINDOW_ENDING_MS));
+	// A modal surface owns the bottom rail and hides the loop chip, so a failing loop speaks on the alert row instead.
+	const displacedLoop = options.surfaceOwnsKeys ? displacedLoopAlertText(state.loops ?? [], now) : null;
 
 	const plain = (kind: FooterAlertKind, text: string, tone: PancodeToken, glyph: string | null): FooterAlert => ({
 		kind,
@@ -1180,6 +1213,7 @@ function collectFooterAlerts(
 		...(urgent === null ? [] : [plain("urgent", urgent, "warning", null)]),
 		...newestFirst(live.filter((entry) => entry.level === "error")).map((entry) => noticeAlert(entry, "error")),
 		...(ending && readout ? [plain("window", readout.text, "warning", GLYPH.warn)] : []),
+		...(displacedLoop === null ? [] : [plain("loop_error", displacedLoop, "error", GLYPH.error)]),
 		...(weekly && weekly.severity === "critical" ? [plain("weekly", weekly.label, "error", GLYPH.warn)] : []),
 		...(silenceNote === null ? [] : [plain("silence", silenceNote, "warning", GLYPH.warn)]),
 		...newestFirst(live.filter((entry) => entry.level === "warning")).map((entry) => noticeAlert(entry, "warning")),
@@ -1265,9 +1299,8 @@ export function renderStatusLineParts(
 	const keyContext = state.keyContext ?? "idle";
 	const deckOpen = state.deckOpen === true;
 	const hasExpiringNotice = state.notices.some((notice) => notice.expiresAt !== null);
-	const hasLoops = (state.loops?.length ?? 0) > 0;
 	const animating = busy && state.status.phase !== "tool_blocked" && continuousMotionAllowed();
-	const timed = busy || hasLoops || (state.background?.length ?? 0) > 0 || hasExpiringNotice;
+	const timed = busy || (state.background?.length ?? 0) > 0 || hasExpiringNotice;
 	const activeTheme = themeOverride ?? pancodeTheme();
 	const shimmerTick =
 		animating && hasTruecolorMotionPalette(activeTheme)
@@ -1320,7 +1353,16 @@ export function renderStatusLineParts(
 		const collected = collectFooterAlerts(state, w, policy, { surfaceOwnsKeys });
 		feedback = collected.feedback;
 		const top = collected.alerts[0];
-		const shownAlert = top === undefined ? null : !reduced || top.kind === "urgent" || top.kind === "error" ? top : null;
+		// Under a modal key surface the window and a displaced failing loop still earn the row; the rail cannot show them.
+		const shownAlert =
+			top === undefined
+				? null
+				: !reduced ||
+						top.kind === "urgent" ||
+						top.kind === "error" ||
+						(surfaceOwnsKeys && (top.kind === "window" || top.kind === "loop_error"))
+					? top
+					: null;
 		const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
 		alertRows =
 			shownAlert !== null
@@ -1367,9 +1409,7 @@ export function renderStatusLineParts(
 	);
 	if (showRow2) {
 		cachedRow2 =
-			staticMemo !== null && !hasLoops && staticMemo.row2 !== null
-				? staticMemo.row2
-				: renderKeyWhisperRow(theme, state, w, feedback);
+			staticMemo !== null && staticMemo.row2 !== null ? staticMemo.row2 : renderKeyWhisperRow(theme, state, w, feedback);
 		bodyRows.push(cachedRow2);
 	} else if (!deckOpen && !policy.hintRow && !busy && !reduced && alertRows.length === 0 && feedback !== undefined) {
 		// Compact idle setting feedback renders below the status bar in calm body tone (never above, <= 2 rows).
