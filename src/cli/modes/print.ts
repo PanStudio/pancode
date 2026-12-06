@@ -397,6 +397,15 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 			}
 		}
 		result = resultFromEvent(event, result);
+		// A judge can interrupt a partial response immediately. Its footer notice is then the only interrupt notice:
+		// settlement keeps the aborted assistant instead of writing a synthetic transcript closure.
+		if (
+			event.type === "notice" &&
+			event.key === "turn.interrupted" &&
+			event.surface === "footer" &&
+			options.autonomyHalt?.()?.kind === "judge"
+		)
+			result.abortReason = redactUrlCredentials(event.text);
 	});
 
 	const unsubscribeScopeNotices = options.scopeNotices?.((payload) => {
@@ -456,11 +465,12 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 				if (schema === undefined) return;
 				// SPEC 6.8: the host judges only an answer the run would otherwise print; any other ending keeps its cause.
 				structuredVerdict = structuredAnswerReady() ? await validateStructuredAnswer(schema, structuredCandidate()) : null;
-				if (structuredVerdict === null || structuredVerdict.ok) return;
+				if (structuredVerdict === null || structuredVerdict.ok || (options.autonomyHalt?.() ?? null) !== null) return;
 				// One repair turn in the same run and session, under a tool ceiling of none; its requests count toward
 				// --max-requests and its spend toward --max-cost-usd like any other turn of the run.
 				await chat.submit(structuredRepairPrompt(structuredVerdict.errors), {
 					...submitOptions,
+					requestContinuation: true,
 					constraints: structuredRepairConstraints(options.constraints),
 				});
 				await chat.whenSettled();

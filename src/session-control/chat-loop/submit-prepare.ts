@@ -207,7 +207,9 @@ export async function prepareSubmittedTurn(
 	}
 	state.currentTurnConstraints =
 		options.requestContinuation === true
-			? state.currentTurnConstraints
+			? options.constraints === undefined
+				? state.currentTurnConstraints
+				: snapshotTurnConstraints(narrowTurnConstraints(state.currentTurnConstraints, options.constraints))
 			: snapshotTurnConstraints(narrowTurnConstraints(loop.promptToolLimits, options.constraints));
 	const previousRunSnapshot = state.lastRunSnapshot;
 	let previousThinkingLevel: string | undefined = previousRunSnapshot?.runtimeResolution?.effectiveThinkingLevel;

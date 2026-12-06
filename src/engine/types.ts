@@ -178,6 +178,8 @@ interface BeforeToolCallResult {
 export interface AgentTurnContext {
 	message: AssistantMessage;
 	toolResults: ToolResultMessage[];
+	/** True when every tool result terminated the batch, false when the batch continues, omitted when no tools ran. */
+	batchTerminated?: boolean;
 	/** The context after the turn's message and results were appended. */
 	context: AgentContext;
 	/** What the run returns if it ends here; a continuation leaves out the messages it started from. */

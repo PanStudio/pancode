@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createRunCapCounter } from "../../core/turn-constraints.js";
+import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/autonomy-window.js";
 import { cacheKeepalivePromptTokens } from "../../engine/cache-keepalive.js";
 import type { MainRequestRecord } from "../../engine/in-prefix-summary.js";
 import type { AgentEvent } from "../../engine/types.js";
@@ -94,9 +95,10 @@ export function createChatLoopTurnRuntime(
 		},
 		continuity,
 		hasQueuedSteering: () => queues.hasPendingSteer(),
-		stopAtToolBoundary: () => {
+		stopAtToolBoundary: (options) => {
 			const stop = loop.boundaryStop;
 			if (stop === null) return false;
+			if (options?.turnFinished === true && stop.abortReason === AUTONOMOUS_CAP_REASON) return false;
 			loop.boundaryStop = null;
 			loop.api.cancel(stop);
 			return true;
@@ -106,7 +108,12 @@ export function createChatLoopTurnRuntime(
 			admitToolCalls: (count) => runCapCounter.admitToolCalls(state.currentTurnConstraints?.runCaps, count),
 		},
 		queueHandOver: {
-			atFinishTurn: (final) => queues.handOverAtFinishTurn(final),
+			atFinishTurn: (final) => {
+				// Let settlement resubmit queued messages through normal admission: the operator reopens
+				// the window, whereas an autonomous follow-up must not ride past a finished turn's cap.
+				if (final && loop.boundaryStop?.abortReason === AUTONOMOUS_CAP_REASON) return;
+				queues.handOverAtFinishTurn(final);
+			},
 			afterPrepareNextTurn: () => queues.handOverAfterPrepareNextTurn(),
 			takeHostMessages: () => queues.takeHostMessages(),
 		},

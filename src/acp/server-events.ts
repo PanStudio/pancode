@@ -461,7 +461,8 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			}),
 			bus.subscribe("turn.aborted", (payload) => {
 				const active = scope.activePromptState;
-				if (active !== null && !active.cancelled && payload.source === "loop_guard") active.guardStopped = true;
+				if (active !== null && !active.cancelled && (payload.source === "loop_guard" || payload.source === "autonomy"))
+					active.guardStopped = true;
 			}),
 			bus.subscribe("safety.loop_blocked", (payload: LoopBlockedPayload) => {
 				// Loop blocks describe the turn that is running, so unlike a dispatch

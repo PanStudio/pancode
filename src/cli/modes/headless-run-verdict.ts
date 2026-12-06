@@ -441,8 +441,11 @@ export function resolveHeadlessTerminalVerdict(params: {
 			);
 		}
 	}
-	// A yolo pause ends the run on purpose, whatever the cancelled turn left behind; a signal still outranks it.
-	const halt = terminal.exitCode !== 0 && !termination.isShuttingDown() ? (options.autonomyHalt?.() ?? null) : null;
+	// A yolo pause explains a cancelled turn, not a post-turn failure of an already finished answer.
+	const halt =
+		result.abortReason !== null && terminal.exitCode !== 0 && !termination.isShuttingDown()
+			? (options.autonomyHalt?.() ?? null)
+			: null;
 	if (halt !== null) {
 		const failureMessage = `pancode run: ${headlessHaltNotice(halt, options.autonomy?.() ?? null)}`;
 		terminal = failed(

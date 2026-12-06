@@ -93,8 +93,9 @@ export interface TurnRuntimeDeps {
 	/**
 	 * A stop deferred to the tool boundary lands here, after the round's tool
 	 * batch settled and before the next model request: true ends the run (F-C16).
+	 * A finished turn may settle normally even when the autonomous window has capped.
 	 */
-	stopAtToolBoundary?: () => boolean;
+	stopAtToolBoundary?: (options?: { turnFinished?: boolean }) => boolean;
 	/**
 	 * Per-run main-loop caps (`run --max-requests`, `--max-tool-calls`): a refusal
 	 * reason ends the request or refuses the batch, undefined admits it.

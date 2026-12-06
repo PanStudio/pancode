@@ -586,6 +586,7 @@ async function runBootFoundation(
 	await bootPhaseBoundary?.();
 
 	const autonomy = buildBootAutonomy({
+		acpMode,
 		admitModelFlow: sessionStart.admitModelFlow,
 		bus,
 		capabilityGate,

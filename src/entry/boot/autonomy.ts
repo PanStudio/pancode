@@ -93,6 +93,7 @@ interface BootAutonomyCells {
 
 /** What buildBootAutonomy reads from the names bootOrchestrator built before it. */
 interface BootAutonomyInput {
+	acpMode?: boolean;
 	admitModelFlow: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	bus: TelemetryHub;
 	capabilityGate: CapabilityGate;
@@ -115,6 +116,7 @@ interface BootAutonomyInput {
  */
 export function buildBootAutonomy(input: BootAutonomyInput) {
 	const {
+		acpMode = false,
 		admitModelFlow,
 		bus,
 		capabilityGate,
@@ -308,8 +310,8 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 	}
 	const middlewareToolChoice = createMiddlewareToolChoiceControl();
 	// The autonomous window (ob-yolo D6): at yolo, how far PanCode runs on its own
-	// before it pauses for the operator. A halt cancels the turn and latches
-	// until the operator speaks; `chat` is built further down, and nothing
+	// before it pauses for the operator. A cap stops further requests, not a turn
+	// that has already finished, and latches until the operator speaks; `chat` is built further down, and nothing
 	// halts before the first turn runs.
 	let lastAutonomyHalt: AutonomyHalt | null = null;
 	const autonomyWindow = createAutonomyWindow({
@@ -324,7 +326,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 			cells.chat.cancel({
 				reason: `[PanCode] ${autonomyHaltNotice(
 					halt,
-					options.headless !== undefined ? "headless" : "interactive",
+					options.headless !== undefined ? "headless" : acpMode ? "acp" : "interactive",
 					autonomyWindow.openDecisions(true),
 				)}`,
 				source: "autonomy",
@@ -337,7 +339,8 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 	// After the drain hooks settled the chat, before persist closes the journal: the end carries the final usage.
 	bus.subscribe("shutdown.drained", () => autonomyWindow.end());
 	bus.subscribe("tool.settled", (payload, context) => {
-		if (context?.agent.role === "main" && payload.inner !== true) autonomyWindow.toolCall();
+		if (context?.agent.role === "main" && payload.inner !== true)
+			autonomyWindow.toolCall(payload.tool === ToolNames.Finish ? { countTowardsCap: false } : undefined);
 	});
 	bus.subscribe("call.settled", (payload, context) => {
 		if (context?.agent.role === "main") autonomyWindow.tokens(payload.usage);
