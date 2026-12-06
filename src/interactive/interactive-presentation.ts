@@ -221,7 +221,7 @@ export interface InteractivePresentation {
 	recordChatEvent(event: ChatLoopEvent): void;
 	recordToolStart(toolCallId: string, toolName: string): void;
 	recordToolEnd(result: PresentationToolEnd): void;
-	/** The same accumulated tool counts shown by the footer. */
+	/** Tools observed during this visit for the exit summary (excludes ledger-restored footer counts). */
 	toolCounts(): ReadonlyMap<string, number>;
 	/** Seed whole-session tool/error counts from an already-loaded resumed or switched branch ledger. */
 	seedToolCounts(snapshot: ToolTallySnapshot): void;
@@ -334,6 +334,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		followUpQueuePanel,
 		footerActiveTools,
 		footerToolCounts,
+		visitToolCounts,
 		keybindings,
 		quotaSummary,
 		recordChatEvent,
@@ -408,6 +409,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		recordToolStart: (toolCallId, toolName) => {
 			footerActiveTools.set(toolCallId, toolName);
 			footerToolCounts.set(toolName, (footerToolCounts.get(toolName) ?? 0) + 1);
+			visitToolCounts.set(toolName, (visitToolCounts.get(toolName) ?? 0) + 1);
 			scope.cachedToolCounts = null;
 			harnessFacts.bump();
 		},
@@ -416,16 +418,19 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			if (started === undefined) return;
 			footerActiveTools.delete(toolCallId);
 			if (settledAsSteps === true) {
-				const left = (footerToolCounts.get(started) ?? 1) - 1;
-				if (left > 0) footerToolCounts.set(started, left);
+				const footerLeft = (footerToolCounts.get(started) ?? 1) - 1;
+				if (footerLeft > 0) footerToolCounts.set(started, footerLeft);
 				else footerToolCounts.delete(started);
+				const visitLeft = (visitToolCounts.get(started) ?? 1) - 1;
+				if (visitLeft > 0) visitToolCounts.set(started, visitLeft);
+				else visitToolCounts.delete(started);
 			}
 			if (isError) scope.footerToolErrors += 1;
 			if (truncated) scope.footerToolTruncatedResults += 1;
 			scope.cachedToolCounts = null;
 			harnessFacts.bump();
 		},
-		toolCounts: () => footerToolCounts,
+		toolCounts: () => visitToolCounts,
 		seedToolCounts: (snapshot) => {
 			footerToolCounts.clear();
 			footerActiveTools.clear();
@@ -447,6 +452,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			resetLoopJobs();
 			banner.resetToLaunchpad();
 			footerToolCounts.clear();
+			visitToolCounts.clear();
 			footerActiveTools.clear();
 			scope.footerToolErrors = 0;
 			scope.footerToolTruncatedResults = 0;

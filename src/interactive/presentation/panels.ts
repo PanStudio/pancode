@@ -200,6 +200,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 	const contextActivityStore = factories.createContextActivityStore(deps.bus, () => deps.chat.getSessionId());
 
 	const footerToolCounts = new Map<string, number>();
+	const visitToolCounts = new Map<string, number>();
 	const footerActiveTools = new Map<string, string>();
 	const currentToolCounts = (): ToolTallySnapshot => {
 		if (scope.cachedToolCounts !== null) return scope.cachedToolCounts;
@@ -253,6 +254,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		followUpQueuePanel,
 		footerActiveTools,
 		footerToolCounts,
+		visitToolCounts,
 		getExtensionStats,
 		getLiveWorkspaceSnapshot,
 		keybindings,
