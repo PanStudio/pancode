@@ -17,6 +17,9 @@ import type { McpAttestedSkill } from "../domains/hub/skills/mcp-source.js";
  */
 
 import { sha256Hex } from "../core/hash.js";
+import { canonicalizePath } from "../core/path-canonical.js";
+import { isSameOrDescendant } from "../core/path-containment.js";
+import { writeBoundariesNameDist } from "../core/sandbox/worker-policy.js";
 import {
 	workerReadOnlyTargetViolation,
 	workerSandboxConfinesWrites,
@@ -38,7 +41,7 @@ import {
 	type LoopDetectorState,
 	observe as observeLoopState,
 } from "../domains/safety/loop-detector.js";
-import { flowSourceCallFor } from "../domains/safety/policy-bash-paths.js";
+import { flowSourceCallFor, pathPolicyTargets } from "../domains/safety/policy-bash-paths.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import {
 	type ProtectedArtifactState,
@@ -117,21 +120,54 @@ export function createWorkerSafety(options: WorkerSafetyOptions = {}): SafetyCon
 	const protectedArtifactState: ProtectedArtifactState = {
 		artifacts: structuredClone(options.protectedArtifactState?.artifacts ?? []),
 	};
+	const workerCwd = options.cwd ?? process.cwd();
+	const canonicalWriteRoots = (options.writeRoots ?? []).map((root) => {
+		const resolved = path.resolve(workerCwd, root);
+		const trimmed = resolved.length > 1 ? resolved.replace(/\/+$/u, "") : resolved;
+		return canonicalizePath(trimmed) ?? trimmed;
+	});
+	const distTargetViolation = (target: string): string | null => {
+		const base = canonicalizePath(workerCwd);
+		const candidate = canonicalizePath(path.resolve(workerCwd, target));
+		if (base === null || candidate === null) return null;
+		const distDir = path.join(base, "dist");
+		if (!isSameOrDescendant(candidate, distDir)) return null;
+		if (writeBoundariesNameDist(distDir, canonicalWriteRoots, base)) return null;
+		return `worker: '${target}' is inside dist/, which workers may not write unless write_roots names dist/ explicitly`;
+	};
 	const requiredArtifact =
-		options.requiredArtifactPath === undefined
-			? undefined
-			: { cwd: options.cwd ?? process.cwd(), path: options.requiredArtifactPath };
+		options.requiredArtifactPath === undefined ? undefined : { cwd: workerCwd, path: options.requiredArtifactPath };
 	return {
 		classify: (call) => classifyAction(call),
 		evaluate(call, posture, scope) {
 			const protectedReason = protectedArtifactMutationBlockReason(protectedArtifactState, call.tool, call.args);
-			const planReason = protectedReason ?? architectPlanPathRefusal(requiredArtifact, call.tool, call.args);
-			if (planReason !== null) {
-				const ruleId = protectedReason !== null ? "protected-artifact" : "architect-plan-path";
+			const planReason =
+				protectedReason === null ? architectPlanPathRefusal(requiredArtifact, call.tool, call.args) : null;
+			const distReason =
+				protectedReason === null && planReason === null
+					? (pathPolicyTargets(call, workerCwd)
+							.filter((target) => target.operation === "write" || target.operation === "delete")
+							.map((target) => distTargetViolation(target.path))
+							.find((reason) => reason !== null) ?? null)
+					: null;
+			const blockReason = protectedReason ?? planReason ?? distReason;
+			if (blockReason !== null) {
+				const ruleId =
+					protectedReason !== null
+						? "protected-artifact"
+						: planReason !== null
+							? "architect-plan-path"
+							: "worker-dist-readonly";
+				const short =
+					protectedReason !== null
+						? "protected artifact blocked"
+						: planReason !== null
+							? "plan path refused"
+							: "worker dist write refused";
 				const classification = classifyAction(call);
 				const rejection = {
-					short: protectedReason !== null ? "protected artifact blocked" : "plan path refused",
-					detail: planReason,
+					short,
+					detail: blockReason,
 					hints: [],
 				};
 				const metadata = policyEngine.metadata(posture);
@@ -140,7 +176,7 @@ export function createWorkerSafety(options: WorkerSafetyOptions = {}): SafetyCon
 					classification,
 					tool: call.tool,
 					actionClass: classification.actionClass,
-					reasons: [...classification.reasons, planReason],
+					reasons: [...classification.reasons, blockReason],
 					ruleId,
 					reasonCode: ruleId,
 					cwd: metadata.cwd,
@@ -169,11 +205,14 @@ export function createWorkerSafety(options: WorkerSafetyOptions = {}): SafetyCon
 					? null
 					: flowRestrictionsForCall(informationFlow, flowSourceCallFor(rawCall, options.cwd ?? process.cwd())),
 			metadata: (posture) => policyEngine.metadata(posture),
-			writeTargetViolation: (target) => workerReadOnlyTargetViolation(target) ?? policyEngine.writeTargetViolation(target),
+			writeTargetViolation: (target) =>
+				workerReadOnlyTargetViolation(target) ?? distTargetViolation(target) ?? policyEngine.writeTargetViolation(target),
 			...(requiredArtifact !== undefined
 				? {
 						artifactTargetViolation: (target: string) =>
-							workerReadOnlyTargetViolation(target, requiredArtifact) ?? policyEngine.writeTargetViolation(target),
+							workerReadOnlyTargetViolation(target, requiredArtifact) ??
+							distTargetViolation(target) ??
+							policyEngine.writeTargetViolation(target),
 					}
 				: {}),
 			allowsObservationPath: (path) => policyEngine.readablePath(path),
