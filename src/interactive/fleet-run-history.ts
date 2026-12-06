@@ -140,9 +140,10 @@ function* durableWorkerRunRows(
 		.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
 	for (const run of settled) {
 		if (rows.length >= DURABLE_RUN_LIMIT) break;
-		// Internal work is not the operator's fleet history. A shadow helper the model dispatched (a scout) is a worker the
-		// live board, /usage and the exit summary all list, so a resumed board keeps it too (tui-verify 18).
-		if (run.council === undefined && (run.requestOrigin === "internal" || run.agentAudience === "internal")) continue;
+		// A retry is scheduled internally but continues the original request. Filter on who asked for the work,
+		// as the row does, so a restarted board keeps the retry without listing internal helpers.
+		const origin = run.rootRequestOrigin ?? run.requestOrigin;
+		if (run.council === undefined && (origin === "internal" || run.agentAudience === "internal")) continue;
 		if (!ownership.inProject(run.cwd)) continue;
 		const status = SETTLED_STATUS[run.status];
 		if (status === undefined) continue;
