@@ -103,8 +103,10 @@ function formatOverflowLine(count: number, relPath: string, maxChars: number): s
 	return bare.length <= maxChars ? bare : null;
 }
 
-function inlineOneLineFits(body: string, maxChars: number): boolean {
-	return body.length > 0 && body.length <= maxChars && !body.includes("\n") && !body.includes("\r");
+function bodyLinesIfFits(body: string, maxLines: number, maxChars: number): string[] | null {
+	if (body.length === 0 || body.length > maxChars || body.includes("\r")) return null;
+	const split = body.split("\n");
+	return split.length <= maxLines ? split : null;
 }
 
 function formatScopedRuleReminder(
@@ -128,12 +130,19 @@ function formatScopedRuleReminder(
 			break;
 		}
 
-		const reserve = remainingAfter > 0 ? 1 + bareOverflow(remainingAfter).length : 0;
-		const available = MAX_REMINDER_CHARS - chars - 1 - reserve;
-		const line = inlineOneLineFits(entry.rule.body, available) ? entry.rule.body : entry.pointer;
-		if (line.length <= available) {
-			lines.push(line);
-			chars += 1 + line.length;
+		const reserveLines = remainingAfter > 0 ? 1 : 0;
+		const reserveChars = remainingAfter > 0 ? 1 + bareOverflow(remainingAfter).length : 0;
+		const available = MAX_REMINDER_CHARS - chars - 1 - reserveChars;
+		const inlined = bodyLinesIfFits(entry.rule.body, slotsLeft - reserveLines, available);
+		if (inlined !== null) {
+			lines.push(...inlined);
+			chars += 1 + entry.rule.body.length;
+			offeredIds.push(entry.rule.id);
+			continue;
+		}
+		if (entry.pointer.length <= available) {
+			lines.push(entry.pointer);
+			chars += 1 + entry.pointer.length;
 			offeredIds.push(entry.rule.id);
 			continue;
 		}

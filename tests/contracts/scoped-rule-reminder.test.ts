@@ -102,11 +102,8 @@ function makeRegistryHarness(options: {
 describe("observer.scoped-rules (S1)", () => {
 	test("matching read queues one host-framed batch message with the whole short body; next edit adds nothing", async () => {
 		await withTempWorkspace(async (root) => {
-			writeRuleFile(
-				root,
-				"short.md",
-				["---", "paths:", "  - src/core/**", "---", "Keep core modules pure and free of domain imports."].join("\n"),
-			);
+			const shortBody = "Keep core modules pure and free of domain imports.\nDo not add new top-level state files.";
+			writeRuleFile(root, "short.md", ["---", "paths:", "  - src/core/**", "---", shortBody].join("\n"));
 			const loaded = loadProjectRules(root);
 			strictEqual(loaded.issues.length, 0);
 			const compiled = compileScopedRules(loaded.rules);
@@ -136,8 +133,8 @@ describe("observer.scoped-rules (S1)", () => {
 			strictEqual(extracted.length, 1);
 			const body = extracted[0] ?? "";
 			ok(body.startsWith("# Project rules for files in working context\n"));
-			ok(body.includes(neutralizeFraming("Keep core modules pure and free of domain imports.")));
-			ok(body.split("\n").length <= 3);
+			ok(body.includes(neutralizeFraming(shortBody)));
+			strictEqual(body.split("\n").length, 3);
 			ok(body.length <= 1500);
 
 			// A subsequent edit of the same file in the same session emits nothing.
