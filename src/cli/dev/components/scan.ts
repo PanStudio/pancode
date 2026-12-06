@@ -102,7 +102,7 @@ const SESSION_SCHEMA_FILES: ReadonlyArray<string> = [
 
 const RUN_SCHEMA_FILES: ReadonlyArray<string> = ["src/domains/dispatch/types.ts", "src/domains/telemetry/seal.ts"];
 
-const CONTEXT_FILES: ReadonlyArray<string> = ["PANCODE.md", "CONTRIBUTING.md", "SECURITY.md"];
+const CONTEXT_FILES: ReadonlyArray<string> = ["PANCODE.md", "CONTRIBUTING.md"];
 
 interface RawSafetyPack {
 	id: string;
