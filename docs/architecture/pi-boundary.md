@@ -268,7 +268,7 @@ would break `integrations.providerPackages`, so it stays.
 ### Claude Agent SDK external
 
 `@anthropic-ai/claude-agent-sdk` is a development dependency, not a Pi
-package, and `scripts/build/tsup.config.ts` lists it in `external` (with `node:sqlite` and `@github/copilot-sdk`).
+package, and `scripts/build/tsup.config.ts` lists it in `external` (with `node:sqlite` and `@microsoft/copilot-sdk`).
 `tsup` externalizes `dependencies` by default but not development ones, so without
 the entry esbuild would bundle the 450 MB package into `dist/` and make it a hard
 requirement. The published package does not carry it. PanCode provisions it as
@@ -278,7 +278,7 @@ external keeps the lazy `await import()` in
 [sdk-module.ts](../../src/engine/claude/sdk-module.ts) a real runtime import; the
 install and first-use behavior are in
 [the interoperability guide](../guide/interop.md#claude-agent-sdk-runtime).
-`@github/copilot-sdk` is listed in `external` for the same reason. It is a
+`@microsoft/copilot-sdk` is listed in `external` for the same reason. It is a
 per-user component resolved through
 [copilot-sdk-install.ts](../../src/domains/install/copilot-sdk-install.ts) and
 imported lazily by [sdk-module.ts](../../src/engine/copilot/sdk-module.ts); the

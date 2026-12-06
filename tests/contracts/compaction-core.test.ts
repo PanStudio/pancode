@@ -1111,9 +1111,9 @@ class Session {
 		this.sessionId = config.sessionId;
 		this.config = config;
 		this.handlers = new Set();
-		this.tools = new Map((config.tools ?? []).map((tool) => [tool.name, tool]));
+		this.tools = new Map((config.tools?.definitions ?? []).map((tool) => [tool.name, tool]));
 		this.held = config.systemMessage?.content ?? "";
-		this.held += JSON.stringify((config.tools ?? []).map((tool) => [tool.name, tool.description, tool.parameters]));
+		this.held += JSON.stringify((config.tools?.definitions ?? []).map((tool) => [tool.name, tool.description, tool.parameters]));
 		this.rpc = { usage: { getMetrics: async () => ({ totalPremiumRequestCost: 0, totalNanoAiu: 0 }) } };
 	}
 	on(handler) { this.handlers.add(handler); return () => this.handlers.delete(handler); }
@@ -1178,15 +1178,15 @@ export class CopilotClient {
 			resolvePancodeDirs().data,
 			"components",
 			"copilot-sdk",
-			"1.0.34",
+			"2.0.8",
 			"node_modules",
-			"@github",
+			"@microsoft",
 			"copilot-sdk",
 		);
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(
 			path.join(dir, "package.json"),
-			JSON.stringify({ name: "@github/copilot-sdk", type: "module", exports: "./index.js" }),
+			JSON.stringify({ name: "@microsoft/copilot-sdk", type: "module", exports: "./index.js" }),
 		);
 		writeFileSync(path.join(dir, "index.js"), HELD_HISTORY_SDK);
 		const { files, reads, ask } = designNotes(M3A_SIZES.length, false);

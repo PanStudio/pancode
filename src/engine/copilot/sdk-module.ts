@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Lazy loader for the optional `@github/copilot-sdk` component. Nothing imports it at module scope:
+ * Lazy loader for the optional `@microsoft/copilot-sdk` component. Nothing imports it at module scope:
  * boot, `doctor` and every other runtime work on an install that never fetched it, and a missing package
  * surfaces as a typed error naming the install command.
  */
 import { pathToFileURL } from "node:url";
-import type { CopilotClient } from "@github/copilot-sdk";
+import type { CopilotClient } from "@microsoft/copilot-sdk";
 import { CopilotSdkUnavailableError, resolveCopilotSdkEntry } from "../../domains/install/copilot-sdk-install.js";
 
 /** The slice of the SDK surface the adapter calls. */

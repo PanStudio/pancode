@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Api, Model, SimpleStreamOptions, Tool } from "@earendil-works/pi-ai";
-import type { Tool as CopilotTool, SessionConfig } from "@github/copilot-sdk";
+import type { Tool as CopilotTool, CreateSessionOptions } from "@microsoft/copilot-sdk";
 import { sha256Hex } from "../../../core/hash.js";
 import type { PinnedPromptPrefix } from "../../apis/anthropic-system-split.js";
 import {
@@ -24,7 +24,7 @@ import { type CopilotConversationRecord, createCopilotSessionFs, removeCopilotSe
 import { type ContextTier, Conversation, settleMetrics } from "./conversation.js";
 import { hash, systemBlocksDigest, toolsSignature } from "./transcript.js";
 
-export type ReasoningEffort = NonNullable<SessionConfig["reasoningEffort"]>;
+export type ReasoningEffort = NonNullable<NonNullable<CreateSessionOptions["inference"]>["reasoningEffort"]>;
 
 /** The tier a copilot-sdk connection runs on, stamped on its synthesized model. */
 export function copilotContextTierFor(model: Model<Api>): ContextTier {
@@ -212,12 +212,11 @@ export function copilotSessionConfig(
 	},
 	tools: CopilotTool[],
 	feedback: string,
-): SessionConfig {
+): CreateSessionOptions {
 	return {
-		createSessionFsProvider: () => createCopilotSessionFs(sessionId),
 		model,
 		clientName: COPILOT_CLIENT_NAME,
-		streaming: true,
+		events: { streaming: true },
 		// Replace, not append: PanCode's compiled prompt carries its identity, safety rules and tool contract, and
 		// Copilot's default sections describe built-in tools that are excluded here.
 		systemMessage: {
@@ -225,25 +224,32 @@ export function copilotSessionConfig(
 			content: input.systemPrompt,
 			...(input.systemBlocks !== undefined ? { contentBlocks: input.systemBlocks } : {}),
 		},
-		tools,
-		availableTools: ["custom:*"],
-		infiniteSessions: { enabled: false },
-		// PanCode's registry already capped every result and offloaded the rest to a real path the model can read.
-		// The runtime's own spill (at 50 KB, under PanCode's 64 KB cap) names a sessionFs path that exists nowhere.
-		largeOutput: { enabled: false },
-		enableSessionStore: false,
-		enableSkills: false,
+		tools: {
+			definitions: tools,
+			availableTools: ["custom:*"],
+			// PanCode's registry already capped every result and offloaded the rest to a real path the model can read.
+			// The runtime's own spill (at 50 KB, under PanCode's 64 KB cap) names a sessionFs path that exists nowhere.
+			largeOutput: { enabled: false },
+		},
+		state: {
+			infiniteSessions: { enabled: false },
+			enableCrossSessionStore: false,
+			createSessionFsProvider: () => createCopilotSessionFs(sessionId),
+		},
+		skills: { enabled: false },
 		enableConfigDiscovery: false,
 		workingDirectory: process.cwd(),
-		...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort as ReasoningEffort } : {}),
-		// Request long_context when active; omitting it keeps the runtime's standard tier.
-		...(input.contextTier === "long_context" ? { contextTier: input.contextTier } : {}),
+		inference: {
+			...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort as ReasoningEffort } : {}),
+			// Request long_context when active; omitting it keeps the runtime's standard tier.
+			...(input.contextTier === "long_context" ? { contextTier: input.contextTier } : {}),
+		},
 		// No Copilot built-in runs, so any permission request is outside PanCode's surface and is refused.
-		onPermissionRequest: () => ({ kind: "reject", feedback }),
+		permissions: { onRequest: () => ({ kind: "reject", feedback }) },
 	};
 }
 
-/** One block of a replace-mode system message, in the runtime's experimental wire shape (SDK 1.0.34 rpc.d.ts). */
+/** One block of a replace-mode system message, in the runtime's experimental wire shape (SDK 2.0.8 rpc.d.ts). */
 export interface SystemBlock {
 	content: string;
 	isStatic?: boolean;

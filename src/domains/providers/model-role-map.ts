@@ -357,7 +357,7 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 		cliModelDiscovery: {
 			binary: "copilot",
 			nonInteractiveCommand: null,
-			protocol: "@github/copilot-sdk client.listModels() (models.list RPC) or copilot --acp session/new",
+			protocol: "@microsoft/copilot-sdk client.listModels() (models.list RPC) or copilot --acp session/new",
 			notes:
 				"The copilot CLI has no standalone list-models subcommand; the official Copilot SDK client.listModels() queries enabled account models through the user's copilot login without PanCode reading tokens.",
 		},

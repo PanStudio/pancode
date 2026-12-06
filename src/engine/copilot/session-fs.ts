@@ -50,7 +50,7 @@ import {
 } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink } from "node:fs/promises";
 import { join, relative, resolve as resolvePath, sep } from "node:path";
-import type { SessionFsConfig, SessionFsProvider } from "@github/copilot-sdk";
+import type { SessionFsConfig, SessionFsProvider } from "@microsoft/copilot-sdk";
 import { sha256Hex } from "../../core/hash.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -416,9 +416,25 @@ function validReasoningBlocks(rb: unknown, rText: string, opaque: unknown): bool
 	return opaque === undefined || (bs.length === 1 && (bs[0] as { signature?: unknown }).signature === opaque);
 }
 
+/** The 2.0.8 event types whose data still marks a sub-agent's event with `parentToolCallId` (session-events.d.ts). */
+const PARENT_MARKED = new Set([
+	"assistant.turn_start",
+	"assistant.turn_end",
+	"model.call_failure",
+	"hook.start",
+	"hook.end",
+]);
+
 function isSubagentEvent(ev: Record<string, unknown>, d: Record<string, unknown> | null): boolean {
 	if (typeof ev.type === "string" && ev.type.startsWith("subagent.")) return true;
-	if ([ev.agentId, d?.agentId, d?.parentToolCallId].some((v) => v !== undefined && v !== null)) return true;
+	if (ev.agentId !== undefined && ev.agentId !== null) return true;
+	if (
+		typeof ev.type === "string" &&
+		PARENT_MARKED.has(ev.type) &&
+		d?.parentToolCallId !== undefined &&
+		d.parentToolCallId !== null
+	)
+		return true;
 	if (
 		d?.parentAgentTaskId !== undefined &&
 		d.parentAgentTaskId !== null &&
@@ -632,6 +648,8 @@ export interface CopilotConversationRecord {
 	contextTier?: "default" | "long_context";
 	accountScope?: string;
 	sdkMetaDigest?: string;
+	/** The Copilot SDK component that wrote the session records; a conversation from another release starts fresh. */
+	sdkVersion?: string;
 	/** Fingerprints of the PanCode messages the conversation already holds, in order. */
 	synced: string[];
 	/** Host policy updates (#423) the conversation was already sent, by id. */
@@ -692,6 +710,7 @@ const RECORD_OPT_STRINGS = [
 	"reasoningEffort",
 	"accountScope",
 	"sdkMetaDigest",
+	"sdkVersion",
 ] as const;
 
 function parseRecord(text: string): CopilotConversationRecord | null {

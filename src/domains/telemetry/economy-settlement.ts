@@ -577,9 +577,7 @@ function seatTariffOf(model: string | null, connection: ConnectionDescriptor | u
 		prices: {
 			...(tier.inputPrice === undefined ? {} : { input: tier.inputPrice }),
 			...(tier.outputPrice === undefined ? {} : { output: tier.outputPrice }),
-			...((tier.cacheReadPrice ?? tier.cachePrice) === undefined
-				? {}
-				: { cacheRead: tier.cacheReadPrice ?? tier.cachePrice }),
+			...(tier.cacheReadPrice === undefined ? {} : { cacheRead: tier.cacheReadPrice }),
 			...(tier.cacheWritePrice === undefined ? {} : { cacheWrite: tier.cacheWritePrice }),
 			...(tier.cacheWrite1hPrice === undefined ? {} : { cacheWrite1h: tier.cacheWrite1hPrice }),
 		},

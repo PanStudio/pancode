@@ -6,7 +6,7 @@
  */
 
 import type { Tool } from "@earendil-works/pi-ai";
-import type { CopilotClient, CopilotSession, SessionEvent, ToolResultObject } from "@github/copilot-sdk";
+import type { CopilotClient, CopilotSession, SessionEvent, ToolResultObject } from "@microsoft/copilot-sdk";
 import { holdCopilotClient } from "../client.js";
 import { parseCopilotQuotaObservation } from "../quota.js";
 import { publishCopilotQuotaObservation } from "../quota-feed.js";
@@ -145,7 +145,7 @@ export class Conversation {
 			if (observation) publishCopilotQuotaObservation(observation);
 			return;
 		}
-		if (event.type === "assistant.usage" && !(event as { agentId?: string }).agentId && !event.data.parentToolCallId) {
+		if (event.type === "assistant.usage" && !event.agentId) {
 			const id = event.data.apiCallId;
 			if (id !== undefined && this.retiredCalls.has(id)) {
 				if (this.owedIds.delete(id)) this.payDebt();

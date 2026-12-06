@@ -101,7 +101,7 @@ function hostedPricing(model: Model<Api>, promptTokens: number): PrefixPricing |
 		if (resolved.kind === "indeterminate") return null;
 		if (resolved.kind === "ok") {
 			const input = resolved.tier.inputPrice;
-			const cacheRead = resolved.tier.cacheReadPrice ?? resolved.tier.cachePrice;
+			const cacheRead = resolved.tier.cacheReadPrice;
 			const cacheWrite = resolved.tier.cacheWritePrice;
 			if (
 				typeof input === "number" &&

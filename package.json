@@ -161,7 +161,7 @@
 	},
 	"devDependencies": {
 		"@anthropic-ai/claude-agent-sdk": "0.3.337",
-		"@github/copilot-sdk": "1.0.34",
+		"@microsoft/copilot-sdk": "2.0.8",
 		"@biomejs/biome": "2.5.1",
 		"@types/node": "24.12.2",
 		"@typescript/native": "npm:typescript@7.1.0-beta",

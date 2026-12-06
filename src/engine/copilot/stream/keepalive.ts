@@ -4,7 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Api, Model, Usage } from "@earendil-works/pi-ai";
-import type { CopilotSession, SessionEvent } from "@github/copilot-sdk";
+import type { CopilotSession, SessionEvent } from "@microsoft/copilot-sdk";
 import { writeDiagnostic } from "../../../core/diagnostics.js";
 import type { CopilotSessionOrigin } from "../../../core/telemetry/session-vocabulary.js";
 import type { CacheKeepaliveReply } from "../../cache-keepalive.js";
@@ -113,16 +113,17 @@ export async function replayCopilotCacheKeepalive(
 			return errorReply(`Copilot keepalive layout check failed: ${cloned.reason}`, true);
 		}
 
+		const config = copilotSessionConfig(
+			cloneId,
+			active.model,
+			active,
+			copilotTools(active.tools, () => Promise.reject(new Error("Keepalive replay does not execute tools"))),
+			"PanCode keepalive replay executes no Copilot tools.",
+		);
 		const opening = active.client.resumeSession(cloneId, {
-			...copilotSessionConfig(
-				cloneId,
-				active.model,
-				active,
-				copilotTools(active.tools, () => Promise.reject(new Error("Keepalive replay does not execute tools"))),
-				"PanCode keepalive replay executes no Copilot tools.",
-			),
+			...config,
 			allowTranscriptRecovery: false,
-			modelCapabilities: { limits: { max_output_tokens: outputTokens } },
+			inference: { ...config.inference, capabilities: { limits: { max_output_tokens: outputTokens } } },
 		});
 		clone = await completedWithin(opening, KEEPALIVE_RPC_TIMEOUT_MS, null);
 		if (!clone) {
@@ -157,8 +158,8 @@ export async function replayCopilotCacheKeepalive(
 		};
 		signal.addEventListener("abort", onAbort, { once: true });
 		const unsubscribe = clone.on((event: SessionEvent) => {
-			if ((event as { agentId?: string }).agentId) return;
-			if (event.type === "assistant.usage" && !event.data.parentToolCallId) {
+			if (event.agentId) return;
+			if (event.type === "assistant.usage") {
 				const inputTokens = nonNegativeFinite(event.data.inputTokens);
 				const outTokens = nonNegativeFinite(event.data.outputTokens);
 				const cacheRead = nonNegativeFinite(event.data.cacheReadTokens);

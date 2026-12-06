@@ -15,7 +15,7 @@ import {
 	type ToolCall,
 	ToolCallArgumentsStream,
 } from "@earendil-works/pi-ai";
-import type { SessionEvent } from "@github/copilot-sdk";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 import { COPILOT_REFUSAL_PREFIX } from "../../../core/copilot-refusal.js";
 import type { NarrationSummaryMark } from "../../../core/narration-summary.js";
 import type { CopilotSessionOrigin } from "../../../core/telemetry/session-vocabulary.js";
@@ -427,15 +427,9 @@ export class Step {
 	handle(event: SessionEvent): void {
 		if (this.finished) return;
 		// Sub-agent output never reaches PanCode's transcript; Copilot's task tool is excluded anyway.
-		if ((event as { agentId?: string }).agentId) return;
+		if (event.agentId) return;
 		switch (event.type) {
 			case "user.message": {
-				const ud = event.data as { agentId?: unknown; parentToolCallId?: unknown };
-				if (
-					(ud.agentId !== undefined && ud.agentId !== null) ||
-					(ud.parentToolCallId !== undefined && ud.parentToolCallId !== null)
-				)
-					return;
 				const tc = event.data.transformedContent;
 				this.sdkMeta.push(
 					event.data.source === undefined &&
@@ -450,10 +444,8 @@ export class Step {
 				this.start();
 				return;
 			case "assistant.message_delta":
-				if (!event.data.parentToolCallId) {
-					this.answered = true;
-					this.text(event.data.deltaContent);
-				}
+				this.answered = true;
+				this.text(event.data.deltaContent);
 				return;
 			case "assistant.reasoning_delta":
 				// Reasoning is model output too: a call that only reasoned still owes its usage report.
@@ -467,10 +459,9 @@ export class Step {
 				this.toolCallDelta(event.data.toolCallId, event.data.toolName, event.data.inputDelta);
 				return;
 			case "assistant.usage":
-				if (!event.data.parentToolCallId) this.usage(event.data);
+				this.usage(event.data);
 				return;
 			case "assistant.message": {
-				if (event.data.parentToolCallId) return;
 				this.answered = true;
 				const msgId = typeof event.data.messageId === "string" ? event.data.messageId : "";
 				this.sdkMeta.push(msgId ? ["a", msgId, event.data.reasoningBlocks ?? null] : null);
