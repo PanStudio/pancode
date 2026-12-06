@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 /**
  * The outward signal that a modal overlay owns the keyboard.
  *
@@ -43,10 +45,12 @@ export interface ModalMarkerSink {
 /** What the title reads when nothing modal owns the keyboard. */
 const MODAL_MARKER_BASE_TITLE = "pancode";
 
-/** Render the title for a modal stack, outermost first. */
-function formatModalMarkerTitle(stack: readonly string[]): string {
+/** Render the title for a modal stack, outermost first. When no modal is open, surfaces the semantic session title if set. */
+function formatModalMarkerTitle(stack: readonly string[], sessionTitle: string | null): string {
 	const top = stack.at(-1);
-	if (top === undefined) return MODAL_MARKER_BASE_TITLE;
+	if (top === undefined) {
+		return sessionTitle ? `${MODAL_MARKER_BASE_TITLE} - ${sessionTitle}` : MODAL_MARKER_BASE_TITLE;
+	}
 	const beneath = stack.length - 1;
 	return `${MODAL_MARKER_BASE_TITLE} [modal:${top}${beneath > 0 ? `+${beneath}` : ""}]`;
 }
@@ -74,6 +78,8 @@ interface ModalMarkerRegistry {
 	 * mechanism inert instead of throwing.
 	 */
 	enter(id: string, sink?: ModalMarkerSink | null): ModalMarkerHandle;
+	/** Publish a semantic session title when no modal owns the keyboard; preserves `[modal:...]` while open. */
+	setSessionTitle(title: string | null, sink?: ModalMarkerSink | null): void;
 	/** The ids that currently own keys, outermost first. */
 	stack(): readonly string[];
 }
@@ -87,6 +93,7 @@ function createModalMarkerRegistry(): ModalMarkerRegistry {
 	const entries: ModalMarkerEntry[] = [];
 	let sink: ModalMarkerSink | null = null;
 	let published: string | null = null;
+	let sessionTitle: string | null = null;
 
 	function activeIds(): string[] {
 		return entries.filter((entry) => entry.active).map((entry) => entry.id);
@@ -94,13 +101,29 @@ function createModalMarkerRegistry(): ModalMarkerRegistry {
 
 	function publish(): void {
 		if (sink === null) return;
-		const title = formatModalMarkerTitle(activeIds());
-		// Before the first marker there is no stale claim to clear, so the pane
-		// keeps whatever title the shell or the multiplexer gave it.
+		const title = formatModalMarkerTitle(activeIds(), sessionTitle);
+		// Before the first marker or session title there is no stale claim to clear,
+		// so the pane keeps whatever title the shell or multiplexer gave it.
 		if (published === null && title === MODAL_MARKER_BASE_TITLE) return;
 		if (title === published) return;
 		published = title;
 		sink.setTitle(title);
+	}
+
+	function setSessionTitle(title: string | null, nextSink?: ModalMarkerSink | null): void {
+		if (nextSink) sink = nextSink;
+		const cleaned =
+			title === null
+				? ""
+				: sanitizeCallTargetText(title)
+						.replace(/\[modal:[^\]]*\]/giu, " ")
+						.replace(/\p{Cc}+/gu, " ")
+						.replace(/\s+/gu, " ")
+						.trim();
+		const next = cleaned.length > 0 ? cleaned : null;
+		if (next === sessionTitle) return;
+		sessionTitle = next;
+		publish();
 	}
 
 	function enter(id: string, nextSink?: ModalMarkerSink | null): ModalMarkerHandle {
@@ -135,7 +158,7 @@ function createModalMarkerRegistry(): ModalMarkerRegistry {
 		};
 	}
 
-	return { enter, stack: (): readonly string[] => activeIds() };
+	return { enter, setSessionTitle, stack: (): readonly string[] => activeIds() };
 }
 
 const registry = createModalMarkerRegistry();
@@ -143,4 +166,9 @@ const registry = createModalMarkerRegistry();
 /** Push a modal onto the process-wide stack. See {@link ModalMarkerRegistry.enter}. */
 export function enterModal(id: string, sink?: ModalMarkerSink | null): ModalMarkerHandle {
 	return registry.enter(id, sink);
+}
+
+/** Update the pane's OSC 0 semantic session title while preserving `[modal:...]` markers when an overlay is open. */
+export function setSessionTitle(title: string | null, sink?: ModalMarkerSink | null): void {
+	registry.setSessionTitle(title, sink);
 }

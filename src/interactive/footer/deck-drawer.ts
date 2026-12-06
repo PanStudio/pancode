@@ -384,9 +384,14 @@ export function renderDeckDrawer(
 		state.status.phase === "compacting" ||
 		(ctxActivityRunning && ctxSnapshot.kind === "compaction");
 
-	// Row 0: Header (`◥▼◤ PanCode · <session or version> [· YOLO confinement]` | live status pills)
-	const sessionLabel = state.session.name?.trim()
-		? theme.style("fieldValue", clean(state.session.name.trim()), { bold: true })
+	// Row 0: Header (`◥▼◤ PanCode · <semantic title / session / version> [· YOLO confinement]` | live status pills)
+	const liveTitle = state.semanticTitle?.title?.trim() || state.session.name?.trim() || "";
+	const liveState =
+		policy.evidence && state.semanticTitle?.state?.trim()
+			? `${sep}${theme.fg("wordmarkCode", clean(state.semanticTitle.state.trim()))}`
+			: "";
+	const sessionLabel = liveTitle
+		? `${theme.style("fieldValue", clean(liveTitle), { bold: true })}${liveState}`
 		: theme.fg("metadata", `v${PACKAGE_VERSION}`);
 	const yoloBadge = formatYoloBadge(theme, state);
 	const headerLeft = [

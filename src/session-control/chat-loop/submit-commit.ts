@@ -118,7 +118,14 @@ export async function commitSubmittedTurn(
 	if (referencedPaths.length > 0) deps.labelReferencedPaths?.(referencedPaths);
 	const turnIndex = operatorTurnIndex(userTurnId ?? undefined);
 	// A continuation is a synthetic user turn, which the count skips.
-	if (options.requestContinuation !== true) loop.operatorTurnsBefore = turnIndex + 1;
+	if (options.requestContinuation !== true) {
+		loop.operatorTurnsBefore = turnIndex + 1;
+		try {
+			loop.semanticTitle.onOperatorTurn(operatorText);
+		} catch {
+			// Best-effort semantic titler never costs the submit.
+		}
+	}
 	context.installMemoryRestoration(agentRuntime, submittedText, userTurnId ?? undefined);
 	context.commitMemoryTurn(agentRuntime);
 	// An interrupt was submitted while a run was active, so no caller drew

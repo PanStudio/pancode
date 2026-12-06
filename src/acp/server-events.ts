@@ -215,6 +215,14 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			bus.subscribe("session.eggs_changed", (event) =>
 				sessionMeta(event.sessionId, { [ACP_EGGS_META_KEY]: event.active }),
 			),
+			bus.subscribe("session.title_changed", (event) => {
+				const sessionId = noticeSession();
+				if (sessionId === null || event.sessionId !== sessionId) return;
+				options.transport.notify("session/update", {
+					sessionId,
+					update: { sessionUpdate: "session_info_update", title: event.title },
+				});
+			}),
 			bus.subscribe("memory.guardian_changed", (event) =>
 				sessionMeta(event.sessionId, { [ACP_MEMORY_META_KEY]: { state: event.state } }),
 			),

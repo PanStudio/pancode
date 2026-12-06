@@ -6,6 +6,7 @@ import { followMainPeerData, normalizeLedgerId } from "../../domains/agentives/i
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { acceptsImageInput, runtimeConnectionSnapshot } from "../../domains/providers/index.js";
 import { BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
+import { foldTaskBoard } from "../../domains/session/index.js";
 import { countImageBlocks } from "../../engine/image-context.js";
 import type { AgentEvent, AgentMessage, EngineModel } from "../../engine/types.js";
 import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
@@ -16,6 +17,7 @@ import { createMessagePath } from "../message-path.js";
 import { createOperatorMemory } from "../operator-memory.js";
 import { resolveFitOutputReserve } from "../output-reserve.js";
 import { repetitionRecoveryForecast, repetitionRecoveryStage } from "../repetition-detector.js";
+import { createSemanticSessionTitleController } from "../semantic-session-title.js";
 import { compactCommandHint } from "../surface-hints.js";
 import { createTurnMiddleware } from "../turn-middleware.js";
 import { createTurnOutcomeCollector } from "../turn-outcome-collector.js";
@@ -151,6 +153,49 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 				text: report.text,
 				...(report.chip ? { memory: report.chip } : {}),
 			}),
+	});
+	const readTitleSnapshot = (): { activeTasks: readonly string[]; recentTools: readonly string[] } => {
+		try {
+			// Read the current session file directly (no reconciliation) once per title attempt,
+			// and scan backward over at most the last 80 entries for the newest taskLedger snapshot + 3 recent tools.
+			const entries = deps.session?.readEntries() ?? [];
+			const start = Math.max(0, entries.length - 80);
+			let activeTasks: readonly string[] = [];
+			let foundBoard = false;
+			const recentTools: string[] = [];
+			for (let index = entries.length - 1; index >= start; index -= 1) {
+				const entry = entries[index];
+				if (!entry) continue;
+				if (!foundBoard && entry.kind === "taskLedger") {
+					const board = foldTaskBoard([entry]);
+					if (board && board.tasks.length > 0) {
+						activeTasks = board.tasks
+							.filter((task) => task.status !== "completed")
+							.slice(0, 3)
+							.map((task) => task.title);
+					}
+					foundBoard = true;
+				} else if (recentTools.length < 3) {
+					if (entry.kind === "message" && entry.role === "tool_result") {
+						const name = (entry.payload as { toolName?: unknown } | null)?.toolName;
+						if (typeof name === "string" && name.length > 0) recentTools.push(name);
+					} else if (entry.kind === "bashExecution") {
+						recentTools.push("bash");
+					}
+				}
+				if (foundBoard && recentTools.length >= 3) break;
+			}
+			return { activeTasks, recentTools };
+		} catch {
+			return { activeTasks: [], recentTools: [] };
+		}
+	};
+	const semanticTitle = createSemanticSessionTitleController({
+		store: deps.operatorMemory,
+		session: deps.session,
+		bus: deps.bus,
+		headless: deps.headless === true,
+		getTitleSnapshot: readTitleSnapshot,
 	});
 	const context = createChatLoopTurnContext(loop, state, { hostInserts, operatorMemory, middleware });
 
@@ -408,6 +453,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		requestBudgetRoll,
 		routeFit,
 		routeMoveWait,
+		semanticTitle,
 		turnRuntime,
 	};
 }

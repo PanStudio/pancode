@@ -42,6 +42,7 @@ import {
 	type PancodeTheme,
 	type PancodeToken,
 	paintBrandShimmer,
+	paintFacetTriad,
 	paintRaisedSurfaceRow,
 	pancodeTheme,
 	wordmarkName,
@@ -963,6 +964,12 @@ function renderKeyWhisperRow(
 				: [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", "/usage")];
 		left = openItems.join(sep);
 		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
+	} else if (state.semanticTitle?.title && width >= 80) {
+		const semState = state.semanticTitle.state
+			? `${sep}${theme.fg("wordmarkCode", clean(state.semanticTitle.state))}`
+			: "";
+		const titleText = `${paintFacetTriad(theme)} ${theme.fg("fieldValue", clean(state.semanticTitle.title))}${semState}`;
+		left = truncateToWidth(titleText, Math.max(16, leftBudget), GLYPH.ellipsis, false);
 	} else if (knowsBasicKeys(state.learned)) {
 		const parts: string[] = [];
 		const last = state.agent.lastTurn;
@@ -1036,7 +1043,7 @@ function renderKeyWhisperRow(
 			rightPrefix = truncateToWidth(provParts.join(sep), rightPrefixRoom, GLYPH.ellipsis, false);
 		}
 	}
-	if (!rightPrefix && !draftContext && state.whisper && rightPrefixRoom >= 14) {
+	if (!rightPrefix && !draftContext && !state.semanticTitle?.title && state.whisper && rightPrefixRoom >= 14) {
 		rightPrefix = truncateToWidth(theme.fg("annotation", clean(state.whisper)), rightPrefixRoom, GLYPH.ellipsis, false);
 	}
 	if (!draftContext && width >= 80 && state.deckOpen !== true) {

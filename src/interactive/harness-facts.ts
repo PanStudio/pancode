@@ -172,6 +172,7 @@ interface HarnessWorkspaceFacts {
 	readonly snapshot: WorkspaceSnapshot | null;
 	readonly branchFallback: string | null;
 	readonly session: { readonly id: string | null; readonly name: string | null; readonly turns: number | null };
+	readonly semanticTitle: { readonly title: string; readonly state?: string } | null;
 	readonly activeSkills: ReadonlyArray<string>;
 	readonly duckBadge: boolean;
 	readonly memoryIntervention: NonNullable<SessionFacts["memoryIntervention"]> | null;
@@ -286,6 +287,7 @@ export interface HarnessFactsProducers {
 	getToolCounts?: () => ToolTallySnapshot;
 	getWorkspaceSnapshot?: () => WorkspaceSnapshot | null;
 	getSessionInfo?: () => { id: string | null; name: string | null; turns: number | null };
+	getSemanticTitle?: () => { readonly title: string; readonly state?: string } | null;
 	getLastTurnSummary?: () => TurnSummary | null;
 	getLastShell?: () => ShellSettlement | null;
 	getLastCompactionStop?: () => "cancelled" | "failed" | null;
@@ -564,6 +566,7 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		prev.workspace.snapshot === next.workspace.snapshot &&
 		prev.workspace.branchFallback === next.workspace.branchFallback &&
 		sameRecord(prev.workspace.session, next.workspace.session) &&
+		sameRecord(prev.workspace.semanticTitle, next.workspace.semanticTitle) &&
 		sameArray(prev.workspace.activeSkills, next.workspace.activeSkills) &&
 		prev.workspace.duckBadge === next.workspace.duckBadge &&
 		sameRecord(prev.workspace.memoryIntervention, next.workspace.memoryIntervention) &&
@@ -860,6 +863,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 				snapshot: producers.getWorkspaceSnapshot?.() ?? null,
 				branchFallback,
 				session: producers.getSessionInfo?.() ?? { id: null, name: null, turns: null },
+				semanticTitle: producers.getSemanticTitle?.() ?? null,
 				activeSkills: producers.getActiveSkillSurface?.() ?? [],
 				duckBadge: producers.getActiveEggs?.().includes("duck") ?? false,
 				memoryIntervention: taskMemory

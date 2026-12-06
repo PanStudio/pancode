@@ -54,6 +54,13 @@ export { type RecallUseEntry, readRecallUseLedger } from "./recall-use.js";
 export { markMemoryOffRecording } from "./recording-marker.js";
 export { MemoryRuntime } from "./runtime.js";
 export {
+	generateSemanticSessionTitle,
+	type PreparedSemanticTitleInput,
+	prepareSemanticTitleInput,
+	type SemanticSessionTitle,
+	type SemanticTitleInput,
+} from "./semantic-title.js";
+export {
 	inspectMemoryStoreRepair,
 	loadMemoryRecords,
 	loadMemoryRecordsSync,

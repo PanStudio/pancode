@@ -187,6 +187,8 @@ export interface FooterDashboardRenderState {
 	settledWorkerRows?: ReadonlyArray<DispatchBoardRow>;
 	/** Timestamp of the most recent parent turn that settled cleanly (`end_turn`). */
 	lastCleanTurnSettledAt?: number | null;
+	/** Live semantic session title produced asynchronously by the `memory` role route. */
+	semanticTitle?: { readonly title: string; readonly state?: string } | null;
 }
 
 export interface FooterDashboardPanel extends FooterPanel {

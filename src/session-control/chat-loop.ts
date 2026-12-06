@@ -1109,6 +1109,9 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		get operatorMemory() {
 			return operatorMemory;
 		},
+		get semanticTitle() {
+			return semanticTitle;
+		},
 		get context() {
 			return context;
 		},
@@ -1237,6 +1240,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		requestBudgetRoll,
 		routeFit,
 		routeMoveWait,
+		semanticTitle,
 		turnRuntime,
 	} = createChatLoopComposition(loop, state);
 
@@ -1387,6 +1391,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 			detachOutcomeLedger?.();
 			detachBoundaryReminders?.();
 			detachPeerData();
+			semanticTitle.dispose();
 			unsubscribePrewarmCompaction();
 			prewarm.dispose();
 			keepalive.dispose();

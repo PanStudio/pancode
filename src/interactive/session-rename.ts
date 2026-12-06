@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { GLYPH } from "../core/glyphs.js";
+import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NoticeLevel } from "../core/views/notice-words.js";
 import type { SessionContract, SessionEntry } from "../domains/session/index.js";
 import { suggestSessionName } from "../domains/session/names.js";
@@ -11,6 +12,7 @@ import type { AskUserHandler } from "../tools/ask-user.js";
 
 export interface SessionRenameDeps {
 	session: Pick<SessionContract, "current" | "setName">;
+	bus?: TelemetryHub;
 	entries(): ReadonlyArray<SessionEntry>;
 	leaf(): string | undefined;
 	confirm?: AskUserHandler;
@@ -57,6 +59,7 @@ export async function renameCurrentSession(deps: SessionRenameDeps, explicitName
 			name = suggestion;
 		}
 		deps.session.setName(name);
+		deps.bus?.emit("session.renamed", { sessionId: current.id, name });
 		deps.notice("success", `[/rename] session named ${sanitizeCallTargetText(name)}`);
 		deps.refresh();
 	} catch (error) {
