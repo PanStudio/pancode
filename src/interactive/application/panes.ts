@@ -18,6 +18,7 @@ import { type DockKeyOrigin, pressBoardKey } from "../interactive-dock-keys.js";
 import { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
 import { paneWatchDecision } from "../pane-policy.js";
 import { renderContextOperationResult } from "../renderers/context-operation.js";
+import { createUserTasksInbox } from "../user-tasks-inbox.js";
 import { workersDockHiddenNotice } from "../watch-pane.js";
 import { WORKER_SETTLED_ENTRY } from "../worker-replay.js";
 import type { ApplicationScope } from "./scope.js";
@@ -77,6 +78,21 @@ export function createAppPanes(scope: ApplicationScope) {
 					showTurn: showMachineTurn,
 				})
 			: null;
+	// An operator task another terminal hands to this session starts its turn here, with or without a pane host.
+	const userTasksInbox = deps.userTasksInbox
+		? createUserTasksInbox({
+				bus: deps.bus,
+				watcher: deps.userTasksInbox,
+				chat: deps.chat,
+				showTurn: showMachineTurn,
+				log: (text) => appendNotice("warn", text, busNoticeSink),
+				onChange: () => {
+					presentation.harnessFacts.bump();
+					footer.refresh();
+					tui.requestRender();
+				},
+			})
+		: null;
 	// A detached batch that settles, or stops on a decision for the main agent,
 	// after its turn ended starts a turn of its own once the operator is not
 	// mid-draft, so its results never wait for someone to type.
@@ -351,6 +367,7 @@ export function createAppPanes(scope: ApplicationScope) {
 		muxBridge,
 		showMachineTurn,
 		peerInbox,
+		userTasksInbox,
 		detachedBatchWake,
 		watchPane,
 		detachWatchPane,

@@ -14,6 +14,7 @@ import type { SessionMeta } from "../../domains/session/index.js";
 import type { SystemOne } from "../../domains/system-one/index.js";
 import type { TelemetryContract } from "../../domains/telemetry/index.js";
 import type { UserTasksStore } from "../../domains/user-tasks/store.js";
+import type { UserTasksInboxWatcher } from "../../domains/user-tasks/watch.js";
 import type { TUI } from "../../engine/tui.js";
 import type { ChatLoop, DraftOutcome, QueuedChatMessage } from "../../session-control/chat-loop.js";
 import type { OutOfTurnRoute } from "../../session-control/side-question.js";
@@ -66,6 +67,8 @@ export interface OverlayGeneralOpenersDeps {
 	getTaskBoard?: Parameters<typeof openTasksOverlay>[1];
 	editTaskBoard?: NonNullable<Parameters<typeof openTasksOverlay>[2]>["onEditBoard"];
 	userTasks?: UserTasksStore;
+	/** The live inbox an open /tasks overlay follows, so another terminal's edit shows without a key. */
+	userTasksInbox?: Pick<UserTasksInboxWatcher, "subscribe">;
 	getDecisionBoard?: Parameters<typeof openDecisionsOverlay>[1];
 	decisionHistory?: Parameters<typeof openDecisionsOverlay>[2]["history"];
 	sessionFlowRestricted?: (sessionId: string) => boolean;

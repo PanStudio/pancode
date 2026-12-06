@@ -724,6 +724,8 @@ export interface OpenTasksOverlayOptions {
 	onEditBoard?: (mutation: TaskBoardMutation) => TaskBoardMutationResult;
 	onOpenArtifact?: (path: string) => void;
 	requestRender?: () => void;
+	/** Follow the live inbox: another terminal's add, hand or edit reaches the open overlay without a key. */
+	subscribeUserTasks?: (listener: () => void) => () => void;
 	workspace?: string;
 }
 
@@ -985,6 +987,24 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		]);
 	}
 
+	/** The inbox changed under the open overlay: reread it, keep the selected row where it still exists, and repaint. */
+	reloadUserTasks(): void {
+		const before = selectableRows(this.state())[this.selectedIndex];
+		try {
+			this.userTasks = this.options.getUserTasks?.() ?? [];
+		} catch (error) {
+			this.status = error instanceof Error ? error.message : String(error);
+		}
+		const rows = selectableRows(this.state());
+		const kept = before ? rows.findIndex((row) => isSameSelection(before, row)) : -1;
+		this.selectedIndex = kept >= 0 ? kept : Math.max(0, Math.min(this.selectedIndex, rows.length - 1));
+		const armed = this.armedDrop;
+		if (armed && !rows.some((row) => isSameSelection(armed, row))) this.armedDrop = undefined;
+		this.capturedEpoch += 1;
+		this.followSelection = true;
+		this.requestRender();
+	}
+
 	private state(): CompositeTasksOverlayState {
 		return {
 			board: this.readBoard(),
@@ -1143,10 +1163,12 @@ export function openTasksOverlay(
 	// open overlay live without wiring a dedicated event channel.
 	const timer = setInterval(() => tui.requestRender(), REFRESH_MS);
 	timer.unref?.();
+	const unsubscribe = options.subscribeUserTasks?.(() => body.reloadUserTasks());
 	return {
 		...handle,
 		hide(): void {
 			clearInterval(timer);
+			unsubscribe?.();
 			handle.hide();
 		},
 	};

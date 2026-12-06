@@ -66,6 +66,7 @@ export function createAppInput(scope: ApplicationScope) {
 	const {
 		muxBridge,
 		peerInbox,
+		userTasksInbox,
 		detachedBatchWake,
 		watchPane,
 		detachWatchPane,
@@ -327,6 +328,7 @@ export function createAppInput(scope: ApplicationScope) {
 				boardDock?.dispose();
 				muxBridge?.dispose();
 				peerInbox?.dispose();
+				userTasksInbox?.dispose();
 				attachController.dispose();
 				detachedBatchWake.dispose();
 				interactiveSubscriptions.dispose();

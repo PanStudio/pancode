@@ -13,6 +13,7 @@ import { RESTORED_DRAFT_NOTICE } from "../editor-submit.js";
 import { createOverlayLifecycle } from "../overlay-lifecycle.js";
 import { openAskUserOverlay } from "../overlays/ask-user.js";
 import { settleChatBeforeSessionSwitch } from "../session-switch-settlement.js";
+import { markingHands } from "../user-tasks-inbox.js";
 import type { ApplicationScope } from "./scope.js";
 
 /** The report offer's notice key; dismissing it records a no (R-11). */
@@ -68,7 +69,16 @@ export function createAppOverlays(scope: ApplicationScope) {
 		onToolJudging: (toolCallId) => statusController.noteToolJudging(toolCallId),
 		onOverlayClosed: () => ambientSurfaces?.refresh(),
 		getDispatchRows: () => dispatchBoardStore.workerRows(),
-		app: { ...deps, ...settingActions },
+		// A hand from the overlay submits its own turn; the inbox is told first so it never delivers that hand again.
+		app: {
+			...deps,
+			...settingActions,
+			...(deps.userTasks
+				? {
+						userTasks: markingHands(deps.userTasks, (id, at, sid) => scope.appPanes.userTasksInbox?.markHandled(id, at, sid)),
+					}
+				: {}),
+		},
 		tui,
 		footer,
 		interactiveTickers,

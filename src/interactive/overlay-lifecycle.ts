@@ -41,6 +41,7 @@ export type OverlayLifecycleApplicationDeps = Pick<
 	| "getTaskBoard"
 	| "editTaskBoard"
 	| "userTasks"
+	| "userTasksInbox"
 	| "getDecisionBoard"
 	| "absorbFlow"
 	| "sessionFlowRestricted"
@@ -524,6 +525,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.getTaskBoard ? { getTaskBoard: deps.app.getTaskBoard } : {}),
 		...(deps.app.editTaskBoard ? { editTaskBoard: deps.app.editTaskBoard } : {}),
 		...(deps.app.userTasks ? { userTasks: deps.app.userTasks } : {}),
+		...(deps.app.userTasksInbox ? { userTasksInbox: deps.app.userTasksInbox } : {}),
 		...(deps.app.getDecisionBoard ? { getDecisionBoard: deps.app.getDecisionBoard } : {}),
 		...(deps.app.sessionFlowRestricted ? { sessionFlowRestricted: deps.app.sessionFlowRestricted } : {}),
 		...(footer.decisionHistory === undefined ? {} : { decisionHistory: footer.decisionHistory }),

@@ -7,6 +7,7 @@
  */
 
 import type { NotificationLevel } from "../../core/views/notice-words.js";
+import { waitingOperatorTasks } from "../../domains/user-tasks/watch.js";
 import { createBackgroundCallTracker } from "../background-calls.js";
 import { createContextProgressRail } from "../context-activity.js";
 import { admissionHint } from "../context-operation-view.js";
@@ -128,6 +129,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 		}
 		return null;
 	};
+	const userTasksInbox = deps.userTasksInbox;
 	const harnessFacts = createHarnessFactsSource({
 		providers: deps.providers,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
@@ -147,6 +149,11 @@ export function createPresentationFacts(scope: PresentationScope) {
 		getLoops: () => scope.loopSnapshot,
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
 		...(deps.getLocalCapacity ? { getLocalCapacity: deps.getLocalCapacity } : {}),
+		...(userTasksInbox
+			? {
+					getOperatorInboxWaiting: () => waitingOperatorTasks(userTasksInbox.current(), deps.chat.getSessionId()).length,
+				}
+			: {}),
 		...(deps.isWatchPaneVisible ? { isWatchPaneVisible: deps.isWatchPaneVisible } : {}),
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
 		getTokenThroughput: () => (scope.liveGeneration ? currentLiveThroughput() : null),

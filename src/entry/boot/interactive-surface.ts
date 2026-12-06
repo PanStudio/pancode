@@ -12,6 +12,7 @@ import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/interve
 import { projectTaskMemoryActivity } from "../../domains/memory/task-memory-status.js";
 import { pluginSnapshotFor } from "../../domains/plugins/index.js";
 import { shareArchiver } from "../../domains/share/index.js";
+import { watchUserTasksInbox } from "../../domains/user-tasks/watch.js";
 import type { BootInteractivity } from "../../interactive/terminal-lease.js";
 import type { RunIo } from "../../session-control/slash-command-types.js";
 import type { BootResult } from "../orchestrator.js";
@@ -102,6 +103,9 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		bus.emit("ledger.appended", { ledger, seq });
 	});
 	termination.onTerminate(() => unsubscribeInteractiveLedgerWake());
+	// One watcher per process: the footer, the /tasks overlay and the session-addressed handoff all read its cache.
+	const userTasksInbox = watchUserTasksInbox({ path: userTasks.path, read: () => userTasks.snapshot() });
+	termination.onTerminate(() => userTasksInbox.dispose());
 	const { startInteractive } = await seams.loadInteractiveIndex();
 	const outerHerdr = outerHerdrCoords();
 	const outerHerdrReporter =
@@ -212,6 +216,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		sessionFlowRestricted: (sessionId) => flowLedger.isRestricted(sessionId),
 		supersedeDecision: (interviewId, key, correction) => decisionBoard.supersede(interviewId, key, correction),
 		userTasks,
+		userTasksInbox,
 		getTaskMemoryStatus: () => {
 			const settings = getCurrentSettings();
 			const bank = memoryOwner.contract.taskSnapshot();
@@ -332,6 +337,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		},
 	}).finally(() => {
 		outerHerdrReporter?.dispose();
+		userTasksInbox.dispose();
 	});
 	return { exitCode: 0, bootTimeMs: timer.snapshot().totalMs };
 }

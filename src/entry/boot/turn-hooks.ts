@@ -239,7 +239,12 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	middlewareRegistrar.registerHook(createToolProseRegistration());
 	middlewareRegistrar.registerHook(createTaskNudgeRegistration({ getBoard: taskBoard.snapshot }));
 	middlewareRegistrar.registerHook(
-		createTaskBoardDigestRegistration({ getBoard: taskBoard.snapshot, takeOperatorEdits: taskBoard.takeOperatorEdits }),
+		createTaskBoardDigestRegistration({
+			getBoard: taskBoard.snapshot,
+			takeOperatorEdits: taskBoard.takeOperatorEdits,
+			getUserTasks: () => userTasks.snapshot(),
+			getSessionId: () => session?.current()?.id ?? null,
+		}),
 	);
 	const changesTree = sessionChangesTree(getCurrentSettings);
 	for (const registration of createExplorationNudgeRegistrations({

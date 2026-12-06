@@ -13,6 +13,7 @@ import { dispatchCouncilThroughRegistry } from "../council-dispatch.js";
 import { appendReloadReport, createInteractiveReload } from "../interactive-reload.js";
 import { createInteractiveSlashRuntime } from "../interactive-slash-runtime.js";
 import { ambientDrawingPlace, hasExtensionDrawing, opensOwnSurface } from "../surfaces/ambient.js";
+import { markingHands } from "../user-tasks-inbox.js";
 import type { ApplicationScope } from "./scope.js";
 
 export function createAppSlash(scope: ApplicationScope) {
@@ -123,7 +124,11 @@ export function createAppSlash(scope: ApplicationScope) {
 		...(interopSurface ? { interop: interopSurface } : {}),
 		...(deps.agents ? { agents: deps.agents } : {}),
 		...(deps.share ? { share: deps.share } : {}),
-		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
+		...(deps.userTasks
+			? {
+					userTasks: markingHands(deps.userTasks, (id, at, sid) => scope.appPanes.userTasksInbox?.markHandled(id, at, sid)),
+				}
+			: {}),
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		...settingActions,
 		...(deps.onCompact ? { onCompact: deps.onCompact } : {}),

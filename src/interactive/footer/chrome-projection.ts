@@ -185,6 +185,7 @@ export function projectFooterRenderState(
 			lastTurn: activity.lastTurn,
 			taskBoard: work.taskBoard,
 			localCapacity: work.localCapacity,
+			...(work.operatorInboxWaiting ? { operatorInboxWaiting: work.operatorInboxWaiting } : {}),
 		},
 		silenceNotes,
 		...(ui.fleetDenied === true ? { fleetDenied: true } : {}),

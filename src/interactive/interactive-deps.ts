@@ -29,6 +29,7 @@ import type { ShareArchiver } from "../domains/share/index.js";
 import type { SystemOne } from "../domains/system-one/index.js";
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
+import type { UserTasksInboxWatcher } from "../domains/user-tasks/watch.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 import type { ReloadClassesController } from "../session-control/reload-report.js";
 import type {
@@ -170,6 +171,8 @@ export interface InteractiveDeps {
 	supersedeDecision?: (interviewId: string, key: string, correction?: string) => unknown;
 	/** Project-scoped operator task inbox used by `/tasks` subcommands. */
 	userTasks?: UserTasksStore;
+	/** The live operator inbox: its cache feeds the footer count and the open /tasks overlay, its changes the handoff. */
+	userTasksInbox?: UserTasksInboxWatcher;
 	/** Live, read-only task-memory state for status surfaces and the /memory overlay. */
 	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
 	/** Newest structured handoff available for an opt-in seed, when enabled. */

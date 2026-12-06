@@ -3,6 +3,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { ToolNames } from "../../core/tool-names.js";
 import { type TaskBoardSnapshot, type TaskBoardTask, taskBoardCounts, taskRunsSummary } from "../session/task-board.js";
+import type { UserTask } from "../user-tasks/store.js";
 import type { MiddlewareHookRegistration } from "./runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "./types.js";
 
@@ -28,6 +29,10 @@ interface CreateTaskNudgeRegistrationOptions {
 	getBoard: () => TaskBoardSnapshot | null;
 	/** The operator's board edits not yet told to the model, drained by the digest rule. */
 	takeOperatorEdits?: () => string[];
+	/** The project's operator inbox; the digest states what waits for this session and what changed. */
+	getUserTasks?: () => ReadonlyArray<UserTask>;
+	/** The session the inbox is read for; a change reseeds the inbox digest. */
+	getSessionId?: () => string | null;
 }
 
 function openTasks(board: TaskBoardSnapshot): TaskBoardTask[] {
@@ -81,12 +86,143 @@ function taskBoardDigest(board: TaskBoardSnapshot): string {
 	).replace(/\s+/gu, " ");
 }
 
+/** Operator inbox rows the digest names before `+N more`. */
+const INBOX_NAMED = 3;
+
+/** Another session's handed or picked work is never this session's to see. */
+function inboxVisible(task: UserTask, sessionId: string | null): boolean {
+	if (task.status !== "handed" && task.status !== "picked") return true;
+	return task.handedSessionId === undefined || task.handedSessionId === sessionId;
+}
+
+/** The same predicate as `waitingOperatorTasks` in src/domains/user-tasks/watch.ts, which middleware reaches by type only. */
+function inboxWaiting(tasks: ReadonlyArray<UserTask>, sessionId: string | null): UserTask[] {
+	return tasks.filter(
+		(task) =>
+			task.status === "open" ||
+			(task.status === "handed" && (task.handedSessionId === undefined || task.handedSessionId === sessionId)),
+	);
+}
+
+function sameInboxText(left: UserTask, right: UserTask): boolean {
+	return left.title === right.title && left.note === right.note && isDeepStrictEqual(left.acceptance, right.acceptance);
+}
+
+/** A linked board row the agent completed: its own recordDone, not the operator's word. */
+function completedOnBoard(board: TaskBoardSnapshot | null, userTaskId: string): boolean {
+	return board?.tasks.some((row) => row.userTaskId === userTaskId && row.status === "completed") === true;
+}
+
+/** What the operator changed in the inbox since the last read; the agent's own picks and completions are not news. */
+function inboxChanges(
+	prev: ReadonlyArray<UserTask>,
+	next: ReadonlyArray<UserTask>,
+	sessionId: string | null,
+	board: TaskBoardSnapshot | null,
+): string[] {
+	const before = new Map(prev.map((task) => [task.id, task]));
+	const changes: string[] = [];
+	for (const task of next) {
+		const old = before.get(task.id);
+		const visible = inboxVisible(task, sessionId);
+		if (!old) {
+			if (visible && (task.status === "open" || task.status === "handed")) changes.push(`added ${task.id} ${task.title}`);
+		} else if (old.status === "open" && task.status === "handed") {
+			if (visible) changes.push(`handed ${task.id}${task.handedSessionId === sessionId ? " to this session" : ""}`);
+		} else if (old.status === task.status) {
+			if (visible && !sameInboxText(old, task)) changes.push(`edited ${task.id}`);
+		} else if (
+			(old.status === "open" || old.status === "handed") &&
+			(task.status === "done" || task.status === "dropped")
+		) {
+			// A waiting task closed is the operator's word unless a linked board row the agent completed recorded it as done;
+			// a drop is always the operator's word.
+			if (inboxVisible(old, sessionId) && (task.status === "dropped" || !completedOnBoard(board, task.id)))
+				changes.push(`operator marked ${task.id} ${task.status}`);
+		} else if (
+			old.status === "picked" &&
+			old.handedSessionId === sessionId &&
+			// A linked board row the agent completed is its own recordDone, not the operator's word; a drop always is.
+			(task.status === "dropped" || (task.status === "done" && !completedOnBoard(board, task.id)))
+		) {
+			changes.push(`operator marked ${task.id} ${task.status}`);
+		}
+	}
+	const present = new Set(next.map((task) => task.id));
+	for (const old of prev) {
+		if (!present.has(old.id) && (old.status === "open" || old.status === "handed") && inboxVisible(old, sessionId))
+			changes.push(`removed ${old.id}`);
+	}
+	const after = new Set(next.filter((task) => inboxVisible(task, sessionId)).map((task) => task.id));
+	const common = prev.filter((task) => inboxVisible(task, sessionId) && after.has(task.id)).map((task) => task.id);
+	const commonSet = new Set(common);
+	const reordered = next.filter((task) => commonSet.has(task.id)).map((task) => task.id);
+	if (reordered.some((id, index) => common[index] !== id)) changes.push("reordered the inbox");
+	return changes;
+}
+
+function inboxNote(waiting: ReadonlyArray<UserTask>, changes: ReadonlyArray<string>, sessionId: string | null): string {
+	const named = waiting
+		.slice(0, INBOX_NAMED)
+		.map(
+			(task) =>
+				`${task.id} ${task.title} (${task.status === "open" ? "open" : task.handedSessionId === sessionId ? "handed here" : "handed"})`,
+		);
+	const more = waiting.length > named.length ? `, +${waiting.length - named.length} more` : "";
+	const head = waiting.length > 0 ? `${waiting.length} waiting: ${named.join(", ")}${more}.` : "none waiting.";
+	const changed = changes.length > 0 ? ` Changed: ${changes.join("; ")}.` : "";
+	return `[Operator inbox] ${head}${changed} Pick an operator task only when an operator turn hands it to you.`.replace(
+		/\s+/gu,
+		" ",
+	);
+}
+
 /** Reminders ride the uncached tail; nested calls and harness observations have no model result of their own. */
 export function createTaskBoardDigestRegistration(
 	options: CreateTaskNudgeRegistrationOptions,
 ): MiddlewareHookRegistration {
 	let seen: TaskBoardSnapshot | null = null;
 	let calls = 0;
+	let inboxSeen: ReadonlyArray<UserTask> | null = null;
+	let inboxSid: string | null = null;
+
+	/** The board digest, with the same bookkeeping as before the inbox joined it. */
+	const boardMessage = (start: boolean, board: TaskBoardSnapshot | null): string | null => {
+		// The store returns the same immutable snapshot on reads; equal-content writes aren't progress either.
+		const changed = board !== seen && !isDeepStrictEqual(board, seen);
+		seen = board;
+		if (start || changed) calls = 0;
+		if (!board) return null;
+		const edits = options.takeOperatorEdits?.() ?? [];
+		if (!edits.length && !start && (changed || ++calls < STALE_BOARD_CALLS)) return null;
+		calls = 0;
+		if (!edits.length && !openTasks(board).length) return null;
+		let message = taskBoardDigest(board);
+		if (edits.length)
+			message += ` The operator edited the board: ${edits.join("; ").replace(/\s+/gu, " ")}. Work the board as it now stands.`;
+		else if (!start)
+			message += ` ${STALE_BOARD_CALLS} tool calls ran since the board last changed: close what its check has shown finished, add steps the work revealed and drop moot ones.`;
+		return message;
+	};
+
+	/** At turn start what waits and what changed; after a tool only what changed. */
+	const inboxMessage = (start: boolean, board: TaskBoardSnapshot | null): string | null => {
+		if (!options.getUserTasks) return null;
+		let tasks: ReadonlyArray<UserTask>;
+		try {
+			tasks = options.getUserTasks();
+		} catch {
+			return null;
+		}
+		const sessionId = options.getSessionId?.() ?? null;
+		const changes = inboxSeen === null || sessionId !== inboxSid ? [] : inboxChanges(inboxSeen, tasks, sessionId, board);
+		inboxSeen = tasks;
+		inboxSid = sessionId;
+		const waiting = inboxWaiting(tasks, sessionId);
+		if (changes.length === 0 && (!start || waiting.length === 0)) return null;
+		return inboxNote(waiting, changes, sessionId);
+	};
+
 	return {
 		id: "observer.task-board-digest",
 		description: "states the open task board at each turn start and after a run of tool calls that left it unchanged",
@@ -107,21 +243,11 @@ export function createTaskBoardDigestRegistration(
 			} catch {
 				return [];
 			}
-			// The store returns the same immutable snapshot on reads; equal-content writes aren't progress either.
-			const changed = board !== seen && !isDeepStrictEqual(board, seen);
-			seen = board;
-			if (start || changed) calls = 0;
-			if (!board) return [];
-			const edits = options.takeOperatorEdits?.() ?? [];
-			if (!edits.length && !start && (changed || ++calls < STALE_BOARD_CALLS)) return [];
-			calls = 0;
-			if (!edits.length && !openTasks(board).length) return [];
-			let message = taskBoardDigest(board);
-			if (edits.length)
-				message += ` The operator edited the board: ${edits.join("; ").replace(/\s+/gu, " ")}. Work the board as it now stands.`;
-			else if (!start)
-				message += ` ${STALE_BOARD_CALLS} tool calls ran since the board last changed: close what its check has shown finished, add steps the work revealed and drop moot ones.`;
-			return [{ kind: start ? "inject_reminder" : "annotate_tool_result", severity: "info", message }];
+			const parts = [boardMessage(start, board), inboxMessage(start, board)].filter(
+				(part): part is string => part !== null,
+			);
+			if (parts.length === 0) return [];
+			return [{ kind: start ? "inject_reminder" : "annotate_tool_result", severity: "info", message: parts.join(" ") }];
 		},
 	};
 }

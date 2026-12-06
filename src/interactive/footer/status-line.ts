@@ -802,6 +802,23 @@ function activeTaskBrief(theme: PancodeTheme, state: FooterDashboardRenderState,
 	return `${head}${sep}${theme.fg("annotation", title)}`;
 }
 
+/** `Inbox N`: operator tasks waiting for this session; null when none wait or it does not fit. */
+function operatorInboxBrief(theme: PancodeTheme, state: FooterDashboardRenderState, room: number): string | null {
+	const waiting = state.agent.operatorInboxWaiting ?? 0;
+	if (waiting <= 0) return null;
+	const brief = `${theme.fg("annotation", "Inbox")} ${theme.fg("counter", String(waiting))}`;
+	return visibleWidth(brief) <= room ? brief : null;
+}
+
+/** The task brief, then the operator inbox when both fit; otherwise whichever fits. */
+function workBrief(theme: PancodeTheme, state: FooterDashboardRenderState, room: number): string | null {
+	const inbox = operatorInboxBrief(theme, state, room);
+	if (inbox === null) return activeTaskBrief(theme, state, room);
+	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
+	const task = activeTaskBrief(theme, state, room - visibleWidth(inbox) - visibleWidth(sep));
+	return task === null ? (activeTaskBrief(theme, state, room) ?? inbox) : `${task}${sep}${inbox}`;
+}
+
 export function footerRateSpeed(state: FooterDashboardRenderState): string | null {
 	const newest = state.throughput ? null : state.telemetry.kind === "ready" ? state.telemetry.speed : null;
 	const settled =
@@ -885,14 +902,20 @@ function renderKeyWhisperRow(
 
 	// One-time contextual moment yields to alerts and setting feedback, takes precedence over whisper cues.
 	if (state.contextualMoment && !draftContext) {
-		const momentRoom = innerWidth >= deckWidth + 18 ? innerWidth - deckWidth - 2 : innerWidth;
+		const baseMomentRoom = innerWidth >= deckWidth + 18 ? innerWidth - deckWidth - 2 : innerWidth;
+		// Waiting operator tasks keep room on the right beside the hint; with none waiting the row is unchanged.
+		const momentInbox = operatorInboxBrief(theme, state, Number.POSITIVE_INFINITY);
+		const momentReserve = momentInbox === null ? 0 : visibleWidth(momentInbox) + 3;
+		const momentRoom =
+			momentReserve > 0 && baseMomentRoom - momentReserve >= 16 ? baseMomentRoom - momentReserve : baseMomentRoom;
 		const momentText = theme.fg("annotation", fitNoticeWords(clean(state.contextualMoment), momentRoom));
+		const momentRight = momentInbox ?? "";
 		if (busy) {
 			const esc = theme.style("keyboardHint", "Esc cancels", { bold: true });
 			const combinedLeft = `${esc}${sep}${momentText}`;
-			if (visibleWidth(combinedLeft) + 2 + deckWidth <= innerWidth) return composeAnchored(combinedLeft);
+			if (visibleWidth(combinedLeft) + 2 + deckWidth <= innerWidth) return composeAnchored(combinedLeft, momentRight);
 		}
-		return composeAnchored(momentText);
+		return composeAnchored(momentText, momentRight);
 	}
 
 	if (busy) {
@@ -936,7 +959,7 @@ function renderKeyWhisperRow(
 		if (rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
 			rightPrefix =
 				(!bandOwnsLoop && loops.length > 0 ? loopSegment(loops, rightPrefixRoom, state.now) : null) ??
-				activeTaskBrief(theme, state, rightPrefixRoom) ??
+				workBrief(theme, state, rightPrefixRoom) ??
 				"";
 		}
 		return composeAnchored(left, rightPrefix);
@@ -944,6 +967,10 @@ function renderKeyWhisperRow(
 
 	// Idle Row 2
 	const leftBudget = innerWidth >= deckWidth + 14 ? innerWidth - deckWidth - 2 : innerWidth;
+	// Waiting operator tasks keep room on the right beside a long title; with none waiting the budget is unchanged.
+	const waitingInbox = operatorInboxBrief(theme, state, Number.POSITIVE_INFINITY);
+	const inboxReserve = waitingInbox === null ? 0 : visibleWidth(waitingInbox) + 3;
+	let inboxInLeft = false;
 	let left = "";
 	if (draftContext) {
 		const hint = footerKeyHint(state.now, width <= FOOTER_NARROW_CELLS, leftBudget, keyContext, {
@@ -969,7 +996,7 @@ function renderKeyWhisperRow(
 			? `${sep}${theme.fg("wordmarkCode", clean(state.semanticTitle.state))}`
 			: "";
 		const titleText = `${paintFacetTriad(theme)} ${theme.fg("fieldValue", clean(state.semanticTitle.title))}${semState}`;
-		left = truncateToWidth(titleText, Math.max(16, leftBudget), GLYPH.ellipsis, false);
+		left = truncateToWidth(titleText, Math.max(16, leftBudget - inboxReserve), GLYPH.ellipsis, false);
 	} else if (knowsBasicKeys(state.learned)) {
 		const parts: string[] = [];
 		const last = state.agent.lastTurn;
@@ -979,8 +1006,11 @@ function renderKeyWhisperRow(
 		}
 		const speed = footerRateSpeed(state);
 		if (speed) parts.push(theme.fg("annotation", speed));
-		const task = activeTaskBrief(theme, state, Math.max(16, Math.floor(leftBudget / 2)));
-		if (task) parts.push(task);
+		const task = workBrief(theme, state, Math.max(16, Math.floor(leftBudget / 2)));
+		if (task) {
+			parts.push(task);
+			inboxInLeft = waitingInbox !== null && task.endsWith(waitingInbox);
+		}
 		left = parts.join(sep);
 	} else {
 		const leftItems = [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", "/ commands")];
@@ -1045,6 +1075,15 @@ function renderKeyWhisperRow(
 	}
 	if (!rightPrefix && !draftContext && !state.semanticTitle?.title && state.whisper && rightPrefixRoom >= 14) {
 		rightPrefix = truncateToWidth(theme.fg("annotation", clean(state.whisper)), rightPrefixRoom, GLYPH.ellipsis, false);
+	}
+	// Operator tasks waiting here lead the right side on every idle row, unless the left already names them.
+	if (waitingInbox !== null && !inboxInLeft && visibleWidth(waitingInbox) <= rightPrefixRoom) {
+		const restRoom = rightPrefixRoom - visibleWidth(waitingInbox) - visibleWidth(sep);
+		if (!rightPrefix) rightPrefix = waitingInbox;
+		else if (visibleWidth(rightPrefix) <= restRoom) rightPrefix = `${waitingInbox}${sep}${rightPrefix}`;
+		else if (restRoom >= 10)
+			rightPrefix = `${waitingInbox}${sep}${truncateToWidth(rightPrefix, restRoom, GLYPH.ellipsis, false)}`;
+		else rightPrefix = waitingInbox;
 	}
 	if (!draftContext && width >= 80 && state.deckOpen !== true) {
 		const brand = wordmarkName(theme, { bold: false });

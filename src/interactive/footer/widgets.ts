@@ -111,6 +111,8 @@ export interface AgentWorkFacts {
 	taskBoard?: TaskBoardSnapshot | null;
 	/** Local host worker limit and what bound it; null when unknown. */
 	localCapacity?: LocalCapacity | null;
+	/** Operator inbox tasks waiting for this session; absent or zero shows nothing. */
+	operatorInboxWaiting?: number;
 }
 
 /** What a running compaction reports about itself, read from the operation's own stage events. */

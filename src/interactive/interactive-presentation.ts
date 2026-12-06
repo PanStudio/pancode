@@ -16,6 +16,7 @@ import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
 import type { SessionContract, TaskBoardSnapshot } from "../domains/session/index.js";
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
+import type { UserTasksInboxWatcher } from "../domains/user-tasks/watch.js";
 import type { Component, TUI } from "../engine/tui.js";
 import type { ChatLoop, ChatLoopEvent } from "../session-control/chat-loop.js";
 import type { RunIo } from "../session-control/slash-command-types.js";
@@ -139,6 +140,8 @@ export interface InteractivePresentationDeps {
 	getTaskBoard?: () => TaskBoardSnapshot | null;
 	getLocalCapacity?: () => LocalCapacity | null;
 	userTasks?: Pick<UserTasksStore, "snapshot">;
+	/** The live operator inbox cache, counted for the footer. */
+	userTasksInbox?: Pick<UserTasksInboxWatcher, "current">;
 	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
 	getTaskMemorySeedOffer?: () => { source: string; count: number } | null;
 	getContextState?: (cwd?: string) => ContextState;

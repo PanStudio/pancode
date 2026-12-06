@@ -166,6 +166,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 	const openTasks = (): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "tasks";
+		const inbox = deps.userTasksInbox;
 		deps.transitions.handle = openTasksOverlayFactory(deps.tui, () => deps.getTaskBoard?.() ?? null, {
 			onClose: deps.closeOverlay,
 			getSessionSnapshot: () => {
@@ -190,6 +191,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 						onDropUserTask: (id: string) => void deps.userTasks?.drop(id),
 					}
 				: {}),
+			...(inbox ? { subscribeUserTasks: (listener: () => void) => inbox.subscribe(() => listener()) } : {}),
 			...(deps.editTaskBoard ? { onEditBoard: deps.editTaskBoard } : {}),
 			onOpenArtifact: (path: string) => openView(`workspace:${path}`),
 			requestRender: deps.requestRender,
