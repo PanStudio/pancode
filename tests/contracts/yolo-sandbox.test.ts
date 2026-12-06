@@ -147,6 +147,7 @@ import {
 	isolatePancodeEnvForTest,
 	scratchPancodeEnvVars,
 } from "../harness/scratch-env.js";
+import { makeShortSocketDir } from "../harness/short-socket-dir.js";
 
 const OPERATOR_YOLO: OperatorYoloScope = { scratchRoots: [] };
 
@@ -4446,18 +4447,25 @@ describe("yolo script sandbox", () => {
 			t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
 			return;
 		}
-		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pancode-yolo-agent-")));
-		t.after(() => rmSync(scratch, { recursive: true, force: true }));
+		const scratch = makeShortSocketDir("pc-agent-", Buffer.byteLength("/ssh-abc/agent.1"));
+		const servers: Array<ReturnType<typeof createServer>> = [];
+		t.after(async () => {
+			await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
+			rmSync(scratch, { recursive: true, force: true });
+		});
 		// Stands in for /tmp: OpenSSH's agent directory, and an agent socket elsewhere named by SSH_AUTH_SOCK.
 		mkdirSync(join(scratch, "ssh-abc"));
 		const listen = (socket: string) =>
-			new Promise<ReturnType<typeof createServer>>((resolve) => {
-				const server = createServer().listen(socket, () => resolve(server));
+			new Promise<ReturnType<typeof createServer>>((resolve, reject) => {
+				const server = createServer();
+				servers.push(server);
+				server.once("error", reject);
+				server.listen(socket, () => {
+					server.off("error", reject);
+					resolve(server);
+				});
 			});
-		const servers = await Promise.all([listen(join(scratch, "ssh-abc", "agent.1")), listen(join(scratch, "agent.sock"))]);
-		t.after(() => {
-			for (const server of servers) server.close();
-		});
+		await Promise.all([listen(join(scratch, "ssh-abc", "agent.1")), listen(join(scratch, "agent.sock"))]);
 		const masks = mainSandboxAgentMasks({ SSH_AUTH_SOCK: join(scratch, "agent.sock") }, scratch);
 		assert.deepEqual(masks, [
 			{ path: join(scratch, "ssh-abc"), kind: "directory" },

@@ -37,6 +37,7 @@ import { clearPluginSnapshots } from "../../src/domains/plugins/resources.js";
 import { PINNED_PROGRAMS } from "../../src/lib/programs/registry.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
 import { writeOfflineHubIndexSettings } from "../harness/scratch-env.js";
+import { makeShortSocketDir } from "../harness/short-socket-dir.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const TREE_SITTER_MARKER = "node_modules/@vscode/tree-sitter-wasm/wasm/tree-sitter.js";
@@ -552,7 +553,22 @@ async function assertInstalledWebApp(packageRoot: string, bin: string, prefix: s
 		);
 		ok(threads[0] !== threads[1], "reads and ops are distinct worker threads");
 
-		await checkInstalledBrowser(origin, await mintLaunchTicket(origin, credential));
+		const chromeSocketSuffixBytes = Buffer.byteLength("/com.google.Chrome.XXXXXX/SingletonSocket");
+		const browserTicket = await mintLaunchTicket(origin, credential);
+		if (process.platform === "win32" || Buffer.byteLength(tmpdir()) + chromeSocketSuffixBytes <= 100) {
+			await checkInstalledBrowser(origin, browserTicket);
+		} else {
+			const browserTmp = makeShortSocketDir("pc-c-", chromeSocketSuffixBytes);
+			const savedTmpdir = process.env.TMPDIR;
+			process.env.TMPDIR = browserTmp;
+			try {
+				await checkInstalledBrowser(origin, browserTicket);
+			} finally {
+				if (savedTmpdir === undefined) delete process.env.TMPDIR;
+				else process.env.TMPDIR = savedTmpdir;
+				rmSync(browserTmp, { recursive: true, force: true });
+			}
+		}
 
 		const tools = await request("/api/programs");
 		strictEqual(tools.status, 200);
