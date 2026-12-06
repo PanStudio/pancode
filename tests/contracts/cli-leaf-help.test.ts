@@ -247,7 +247,6 @@ describe("root help and unknown commands", { concurrency: 4 }, () => {
 			"pancode session compact",
 			"pancode help",
 			"pancode schema",
-			"pancode dev components",
 			"pancode systemone status",
 		]) {
 			ok(result.stdout.includes(path), path);

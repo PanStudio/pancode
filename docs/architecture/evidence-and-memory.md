@@ -4,7 +4,7 @@ The [proactive memory guide](../guide/proactive-memory.md) explains when memory 
 
 PanCode treats run claims and agent lessons as structured artifacts to support reproducibility and scientific provenance. A finished run's evidence is its sealed telemetry scope: when a dispatched run settles, the run's journal owner assesses it and journals an `evidence.assessed` record after `run.settled` and before `run.sealed`, so the seal covers the assessment. There is no evidence directory to build and no evidence index; every reader reads the read model's run DTO. Long-term memory records are local and evidence-linked, and only an approved record reaches prompt selection. Approval comes from the operator, either through `memory approve` or by stating the memory in their own words, or from the narrow repository-knowledge gate described below. Proactive task memory is a separate tier that runs by default on session task banks, and its model-tier reminders can propose durable records whose approval remains governed separately. Use the TUI [`/view`](observability.md#view) command for interactive inspection of runs, dispatch output, durable tool output, compaction summaries, and session accountability before citing evidence.
 
-Source of truth: `src/domains/evidence/`, `src/domains/memory/`, `src/cli/dev/evolution/`, `src/domains/claims/`, [evidence.ts](../../src/cli/evidence.ts), [memory.ts](../../src/cli/memory.ts), [claims.ts](../../src/cli/claims.ts), and [evolve.ts](../../src/cli/evolve.ts). The journal, seal and bundle format are specified in [Telemetry](telemetry.md#evidence).
+Source of truth: `src/domains/evidence/`, `src/domains/memory/`, `src/domains/claims/`, [evidence.ts](../../src/cli/evidence.ts), [memory.ts](../../src/cli/memory.ts), and [claims.ts](../../src/cli/claims.ts). The journal, seal and bundle format are specified in [Telemetry](telemetry.md#evidence).
 
 ---
 
@@ -336,34 +336,6 @@ A `mutation-report` result lists `mutatedPaths` and `validations`. The validator
 - `pass` requires at least one reported validation that is not a baseline, every path observed, and at least one validation command the run executed to a clean exit after its last edit.
 
 The source is `validateMutation` in `src/domains/agents/result-contract-builder-report.ts`. `pancode run --agent` exits 1 when the sealed result-contract quality is `fail`, while the run's outcome stays `succeeded`.
-
----
-
-## Change manifests and `pancode dev evolve`
-
-A change manifest is a typed JSON record of one proposed change to PanCode itself, linked to the evidence that justifies it (`src/cli/dev/evolution/`).
-
-```bash
-pancode dev evolve manifest init
-pancode dev evolve manifest validate <path>
-pancode dev evolve manifest summarize <path>
-```
-
-`init` prints a template (`version: 1`, `iterationId: exploratory-1`, one change) to stdout and exits 0. `validate` and `summarize` load the JSON, resolve every non-empty `evidenceRef` against the run scopes on this host, and exit 1 on an invalid manifest, an unreadable file or invalid JSON. `summarize` prints the iteration, base SHA, change count, authority levels, components, files changed, predicted regressions and validation-step count. A usage error exits 2. When the run scopes cannot be listed, every non-empty ref fails as not found.
-
-| Field | Rule |
-| --- | --- |
-| `version` | Must equal `1` (`CHANGE_MANIFEST_VERSION`). |
-| `iterationId`, `baseGitSha`, `createdAt` | Non-empty strings. |
-| `changes[].id`, `rootCause`, `targetedFix`, `rollbackPlan` | Non-empty strings. |
-| `changes[].componentIds`, `filesChanged` | String arrays; at least one of the two must be non-empty. |
-| `changes[].authorityLevel` | One of `prompt`, `tool-description`, `tool-implementation`, `middleware`, `memory`, `runtime`, `safety`, `schema`, `cli`. |
-| `changes[].predictedRegressions` | Must hold an entry when the authority level is high: `tool-implementation`, `middleware`, `runtime`, `safety`, `schema` or `cli`. |
-| `changes[].evidenceRefs` | Empty only for the iteration `exploratory-1`. Each ref must be a run id whose scope exists under `<stateDir>/telemetry/runs/`. |
-| `changes[].predictedFixes`, `validationPlan` | String arrays. |
-| `changes[].expectedBudgetImpact` | Optional; `risk` is `lower`, `same` or `higher`, with optional finite `tokenDelta` and `wallTimeDeltaMs`. |
-
-Nothing enforces a manifest at edit time.
 
 ---
 

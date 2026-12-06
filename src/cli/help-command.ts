@@ -26,7 +26,7 @@ pancode help --json [<command> [<subcommand>...]]
 pancode help run --topics
 
 Print a command's help, as pancode <command> --help does. With no command, the root help;
---all adds every command path, including those under 'pancode dev'.
+--all adds every command path.
 
 --json prints the command manifest as one JSON document (version 1, schema: pancode schema help):
 every canonical leaf path with its aliases, summary, positionals, stdin use, flags (value type,

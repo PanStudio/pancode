@@ -7,9 +7,8 @@
  * stubs per CLI lane L0; each stub passes to the lane that owns its command).
  *
  * The keys are the `COMMAND_HANDLERS` keys in `src/cli/index.ts`; a command
- * added there gets its stub and row here. The stubs were
- * generated from the 0.8.5 root help, the `dev` listing and the handler
- * comments, so `hidden` marks exactly what the default root help leaves out.
+ * added there gets its stub and row here. `hidden` marks what the default root
+ * help leaves out.
  */
 import type { CommandSpec } from "../lib/help.js";
 
@@ -34,7 +33,6 @@ export const COMMAND_SPECS = {
 	report: () => import("./report.js"),
 	session: () => import("./session.js"),
 	systemone: () => import("./systemone.js"),
-	dev: () => import("./dev.js"),
 	extensions: () => import("./extensions.js"),
 	fleet: () => import("./fleet.js"),
 	playbook: () => import("./playbook.js"),

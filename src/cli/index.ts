@@ -121,31 +121,6 @@ Interactive options:
 Run 'pancode <command> --help' for one command, 'pancode --help --all' for every command path.
 `;
 
-/** Commands that answer a question about PanCode itself rather than about the user's own work; only `dev` reaches them. */
-const DEV_COMMANDS: ReadonlyArray<{ name: string; summary: string; run: (subArgs: string[]) => Promise<number> }> = [
-	{
-		name: "components",
-		summary: "list, snapshot, or diff PanCode components",
-		run: async (subArgs) => (await import("./components.js")).runComponentsCommand(subArgs),
-	},
-	{
-		name: "evolve",
-		summary: "create, validate, or summarize change manifests",
-		run: async (subArgs) => (await import("./evolve.js")).runEvolveCommand(subArgs),
-	},
-	{
-		name: "flywheel",
-		summary: "sweep or forget bundles in the maintainers' local intake store",
-		run: async (subArgs) => (await import("./flywheel.js")).runFlywheelCommand(subArgs),
-	},
-];
-
-const DEV_HELP = `PanCode developer commands: its own components, change manifests and intake store
-
-Usage:
-${DEV_COMMANDS.map((entry) => `  pancode dev ${entry.name.padEnd(20)}${entry.summary}`).join("\n")}
-`;
-
 /**
  * `--help --all`: the root help, then every non-hidden command path, read from the light specs and the manifest
  * alone so it loads no command implementation.
@@ -246,7 +221,7 @@ function formatUnhonoredBootFlag(command: string, bootFlags: ReadonlyArray<strin
 
 /** The refusal for the first boot flag `command` cannot honor, or null when it honors them all. */
 function unhonoredBootFlag(command: string | undefined, bootFlags: ReadonlyArray<string>): string | null {
-	if (command === undefined || !COMMAND_HANDLERS.has(command) || command === "dev") return null;
+	if (command === undefined || !COMMAND_HANDLERS.has(command)) return null;
 	return formatUnhonoredBootFlag(command, bootFlags);
 }
 
@@ -402,9 +377,7 @@ async function main(argv: string[]): Promise<number> {
 			return 2;
 		}
 	}
-	// A `dev` command is judged by the command it names, which is the one that
-	// would have received and dropped the options.
-	const refusal = unhonoredBootFlag(subcommand === "dev" ? subArgs[0] : subcommand, bootFlags);
+	const refusal = unhonoredBootFlag(subcommand, bootFlags);
 	if (refusal !== null) {
 		printError(refusal);
 		return 2;
@@ -472,26 +445,6 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	["report", async (subArgs) => (await import("./report.js")).runReport(subArgs)],
 	["session", async (subArgs) => (await import("./session.js")).runSessionCommand(subArgs)],
 	["systemone", async (subArgs) => (await import("./system-one.js")).runSystemOneCommand(subArgs)],
-	[
-		"dev",
-		async (subArgs) => {
-			const devSubcommand = subArgs[0];
-			// `pancode dev` is what `--help --all` tells the user to run for this
-			// listing, so printing the listing is the command succeeding, not a
-			// usage error.
-			if (devSubcommand === undefined || devSubcommand === "--help" || devSubcommand === "-h") {
-				process.stdout.write(DEV_HELP);
-				return 0;
-			}
-			const command = DEV_COMMANDS.find((entry) => entry.name === devSubcommand);
-			if (command === undefined) {
-				printError(`unknown dev command: ${devSubcommand}`);
-				process.stdout.write(DEV_HELP);
-				return 2;
-			}
-			return command.run(subArgs.slice(1));
-		},
-	],
 	["extensions", async (subArgs) => (await import("./extensions.js")).runExtensionsCommand(subArgs)],
 	[
 		"fleet",

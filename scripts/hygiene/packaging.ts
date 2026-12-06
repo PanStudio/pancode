@@ -51,7 +51,6 @@ function shipsUnder(packageFiles: string[], dir: string): boolean {
 const NPM_IMPLICIT_FILES = new Set(["package.json"]);
 const ROOT_ONLY_RESOLVERS = new Set([
 	"src/core/running-build.ts",
-	"src/cli/components.ts",
 	"src/domains/install/install-method.ts",
 	"src/core/source-pack.ts",
 	"src/core/sandbox/home-reads.ts",

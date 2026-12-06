@@ -9,7 +9,7 @@ PanCode is a coding harness for terminal and browser sessions, with provider run
 ```text
 src/
 ├── acp/             # ACP server, wire types, stdio transport, delegation client for ACP peers
-├── cli/             # pancode subcommands, argument parsing, headless run modes, developer tools under cli/dev
+├── cli/             # pancode subcommands, argument parsing, headless run modes
 ├── core/            # config/state paths, event bus, defaults, domain loader, shared primitives
 ├── domains/         # 32 feature-domain directories, loaded through manifests or imported as libraries
 ├── engine/          # agent loop, runtime adapters, worker runtime, pi-ai/pi-tui library boundary
@@ -39,7 +39,7 @@ tests/
 
 System One is not a loaded domain. The boot pipeline builds it with `createSystemOne` in `buildBootSystemOne` ([system-one.ts](../../src/entry/boot/system-one.ts)) and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop's steering triage. The remaining directories, which are agentives, attach, board-facts, claims, evidence, install, mcp, quota, report, semantic, share, store, system-one, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, attach and user-tasks have no domain-level `index.ts`, so callers import their files.
 
-Developer and library surfaces outside `src/domains/`: the component snapshot and self-edit change-manifest commands live under `src/cli/dev/components/` and `src/cli/dev/evolution/`, the pinned external-program registry is [src/lib/programs](../../src/lib/programs/registry.ts), and pure turn facts live in [src/lib/turn-control](../../src/lib/turn-control/index.ts). Research campaigns are the bundled hub pack `hub/packs/extensions/research`, installable on request, which provides the `pancode research` verb.
+Library surfaces outside `src/domains/`: the pinned external-program registry is [src/lib/programs](../../src/lib/programs/registry.ts), and pure turn facts live in [src/lib/turn-control](../../src/lib/turn-control/index.ts). Research campaigns are the bundled hub pack `hub/packs/extensions/research`, installable on request, which provides the `pancode research` verb.
 
 | Domain | Primary source | Public surface |
 | --- | --- | --- |
