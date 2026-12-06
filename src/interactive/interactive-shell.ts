@@ -3,7 +3,12 @@
 import { join } from "node:path";
 import { detectEditorTerminal } from "../core/editor-terminal.js";
 import { makeDirectorySync } from "../core/make-directory.js";
-import { terminalSupportsSixel } from "../core/terminal-background.js";
+import {
+	herdrOuterTerminalSupportsKitty,
+	isInsideHerdr,
+	recognizedImageProtocolOverride,
+	terminalSupportsSixel,
+} from "../core/terminal-background.js";
 import { setShutdownTextWrapper } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
@@ -228,18 +233,30 @@ export function applyEscapeTimeoutDefault(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
- * Promote pi-tui image capabilities to iTerm2 IIP inside VS Code's integrated terminal
- * when the startup DA1 probe observed parameter `4` (`@xterm/addon-image` active,
- * meaning `terminal.integrated.enableImages` and WebGL are both on). Must run before
- * `TUI.start()` so pi-tui queries cell pixel dimensions with `CSI 16 t`.
+ * Reconcile pi-tui's environment-detected image capabilities with what actually reaches
+ * the screen before `TUI.start()` queries cell pixel dimensions with `CSI 16 t`:
+ *   - A `PI_IMAGE_PROTOCOL` value pi-tui recognizes always wins.
+ *   - Inside herdr, pi-tui unconditionally reports `"kitty"` because herdr's embedded
+ *     `libghostty` answers Kitty queries itself, even when the outer terminal (such as
+ *     Windows Terminal on WSL2) cannot render Kitty placements and leaves blank rows.
+ *     Demote to `null` unless the outer terminal advertises a Kitty-capable host.
+ *   - Inside VS Code's integrated terminal (outside herdr), promote to `"iterm2"` when
+ *     the startup DA1 probe observed Sixel parameter `4` (`@xterm/addon-image` active,
+ *     meaning `terminal.integrated.enableImages` and WebGL are both on).
  */
 function applyTerminalImagePolicy(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 	sixelSupported: boolean | null = terminalSupportsSixel(),
 ): void {
-	if (env.PI_IMAGE_PROTOCOL !== undefined && env.PI_IMAGE_PROTOCOL.trim().length > 0) return;
-	if (detectEditorTerminal(env)?.id !== "vscode" || sixelSupported !== true) return;
+	if (recognizedImageProtocolOverride(env) !== null) return;
 	const current = getCapabilities();
+	if (isInsideHerdr(env)) {
+		if (current.images !== null && !herdrOuterTerminalSupportsKitty(env)) {
+			setCapabilities({ ...current, images: null });
+		}
+		return;
+	}
+	if (detectEditorTerminal(env)?.id !== "vscode" || sixelSupported !== true) return;
 	if (current.images === null) setCapabilities({ ...current, images: "iterm2" });
 }
 

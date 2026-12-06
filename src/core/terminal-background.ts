@@ -214,6 +214,68 @@ export function terminalSupportsSixel(): boolean | null {
 	return reportedSixel;
 }
 
+function hasEnvValue(value: string | undefined): boolean {
+	return typeof value === "string" && value.trim().length > 0;
+}
+
+/**
+ * The image protocol `PI_IMAGE_PROTOCOL` forces, read exactly as pi-tui's `terminal-image.js` reads it
+ * (lowercased, not trimmed): `"kitty"` or `"iterm2"`, `"none"` for `none` or `0`, else null when pi-tui
+ * ignores the value and keeps its environment detection.
+ */
+export function recognizedImageProtocolOverride(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): "kitty" | "iterm2" | "none" | null {
+	const value = (env.PI_IMAGE_PROTOCOL ?? "").toLowerCase();
+	if (value === "kitty" || value === "iterm2") return value;
+	if (value === "none" || value === "0") return "none";
+	return null;
+}
+
+/** Whether `env` runs inside a herdr pane (`TERM_PROGRAM=herdr` or truthy `HERDR_ENV`). */
+export function isInsideHerdr(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+	if ((env.TERM_PROGRAM ?? "").trim().toLowerCase() === "herdr") return true;
+	const herdrEnv = (env.HERDR_ENV ?? "").trim().toLowerCase();
+	return herdrEnv.length > 0 && herdrEnv !== "0" && herdrEnv !== "false";
+}
+
+/**
+ * Whether the outer terminal hosting herdr is known to display Kitty graphics forwarded
+ * from a pane. herdr's embedded `libghostty` answers Kitty queries itself, while herdr
+ * only forwards placements to outer terminals that speak Kitty; Windows Terminal, VS Code,
+ * SSH sessions, and unknown terminals leave reserved rows blank.
+ *
+ * herdr strips `KITTY_WINDOW_ID`, `WEZTERM_PANE`, and `WT_SESSION` when spawning panes,
+ * so sibling signals that survive pane spawn are checked too while explicit non-Kitty
+ * hosts (`WT_SESSION`, `WT_PROFILE_ID`, editor terminals) and remote sessions are rejected.
+ */
+export function herdrOuterTerminalSupportsKitty(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+	// The SSH check `open-browser.ts` `isSshSession` makes, inlined: this module runs before the first frame and
+	// stays off that module's process-spawning import closure.
+	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return false;
+	if (detectEditorTerminal(env) !== null) return false;
+	if (
+		hasEnvValue(env.VSCODE_INJECTION) ||
+		hasEnvValue(env.VSCODE_IPC_HOOK_CLI) ||
+		hasEnvValue(env.WT_SESSION) ||
+		hasEnvValue(env.WT_PROFILE_ID)
+	) {
+		return false;
+	}
+	return (
+		hasEnvValue(env.KITTY_WINDOW_ID) ||
+		hasEnvValue(env.KITTY_INSTALLATION_DIR) ||
+		hasEnvValue(env.KITTY_PID) ||
+		hasEnvValue(env.GHOSTTY_RESOURCES_DIR) ||
+		hasEnvValue(env.WEZTERM_PANE) ||
+		hasEnvValue(env.WEZTERM_EXECUTABLE) ||
+		hasEnvValue(env.WARP_SESSION_ID) ||
+		hasEnvValue(env.WARP_TERMINAL_SESSION_UUID)
+	);
+}
+
 /**
  * Ask the terminal for its background before anything else owns stdin. The
  * OSC 11 query is followed by DA1, which every terminal answers, so a terminal

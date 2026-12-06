@@ -9,7 +9,12 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { terminalBackgroundColor } from "../core/terminal-background.js";
+import {
+	herdrOuterTerminalSupportsKitty,
+	isInsideHerdr,
+	recognizedImageProtocolOverride,
+	terminalBackgroundColor,
+} from "../core/terminal-background.js";
 import type { ColorDepth } from "../core/terminal-preferences.js";
 import { displayImageMimeType } from "../core/tool-result-images.js";
 import type { BoardRow } from "../core/views/board-layout.js";
@@ -28,11 +33,14 @@ export type BoardPaneRow = BoardRow | { painted: string; spans?: undefined; open
 /**
  * Whether Kitty images reach the screen: pi-tui says the terminal speaks Kitty, and inside herdr the terminal around
  * herdr is one that draws them, since herdr answers Kitty itself and forwards the picture only to such a terminal.
+ * A `PI_IMAGE_PROTOCOL` value pi-tui recognizes decides on its own.
  */
 function kittyReachesScreen(env: NodeJS.ProcessEnv = process.env): boolean {
 	if (getCapabilities().images !== "kitty") return false;
-	if (env.TERM_PROGRAM !== "herdr") return true;
-	return Boolean(env.KITTY_WINDOW_ID || env.GHOSTTY_RESOURCES_DIR);
+	const override = recognizedImageProtocolOverride(env);
+	if (override !== null) return override === "kitty";
+	if (!isInsideHerdr(env)) return true;
+	return herdrOuterTerminalSupportsKitty(env);
 }
 
 interface ImageSource {

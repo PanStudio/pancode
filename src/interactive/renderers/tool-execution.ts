@@ -181,7 +181,7 @@ export function renderToolExecution(
 		...renderOutputMeta(finished, width, finished.isError, finished.outcome === "blocked" ? "decision" : "output"),
 	);
 	out.push(...renderResultBlock(finished.result, finished.isError, width, opts));
-	out.push(...renderToolResultImages(finished.result, width, opts));
+	out.push(...renderToolResultImages(finished.result, width, toolImageOptions(finished.args, opts)));
 	out.push(...renderOutputFooter(finished, width, finished.isError));
 	return out;
 }
@@ -651,9 +651,17 @@ export function renderToolPreview(
 			);
 		}
 	}
-	// A settled call's screenshots draw under its body where the terminal draws images (S5).
-	if (finished !== undefined && !failure) rows.push(...renderToolResultImages(finished.result, width, options));
+	// A settled call's screenshots draw under its body where the terminal draws images (S5), or a single-line
+	// text fallback when the terminal cannot draw them inline. Compact cards (no evidence) stay one row.
+	if (finished !== undefined && !failure && detail.evidence) {
+		rows.push(...renderToolResultImages(finished.result, width, toolImageOptions(finished.args, options)));
+	}
 	return rows;
+}
+
+/** Render options carrying the call's `path` argument, so an image fallback row can name the file it read. */
+function toolImageOptions(args: unknown, opts: ToolBodyRenderOptions): ToolBodyRenderOptions & { path?: string } {
+	return isRecord(args) && typeof args.path === "string" ? { ...opts, path: args.path } : opts;
 }
 
 /** The head of the judge's refusal (`safety-judge.ts` `safetyJudgeRefusal`); the row's tail already names the rule. */
