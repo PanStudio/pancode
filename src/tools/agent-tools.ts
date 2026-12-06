@@ -630,15 +630,25 @@ function errorMessage(err: unknown): string {
  * it as plain JSON Schema. Exported for the gateway's describe, which hands a
  * capability's schema to the model through a result the same way.
  */
+const wireParameterSchemaCache = new WeakMap<object, unknown>();
+
 export function wireParameterSchema<T>(schema: T): T {
-	if (Array.isArray(schema)) return schema.map((entry) => wireParameterSchema(entry)) as T;
 	if (typeof schema !== "object" || schema === null) return schema;
-	const source = schema as Record<string, unknown>;
-	const out: Record<string, unknown> = {};
-	for (const key of Object.keys(source)) {
-		if (key.startsWith("~")) continue;
-		out[key] = wireParameterSchema(source[key]);
+	const cached = wireParameterSchemaCache.get(schema as object);
+	if (cached !== undefined) return cached as T;
+	let out: unknown;
+	if (Array.isArray(schema)) {
+		out = schema.map((entry) => wireParameterSchema(entry));
+	} else {
+		const source = schema as Record<string, unknown>;
+		const stripped: Record<string, unknown> = {};
+		for (const key of Object.keys(source)) {
+			if (key.startsWith("~")) continue;
+			stripped[key] = wireParameterSchema(source[key]);
+		}
+		out = stripped;
 	}
+	wireParameterSchemaCache.set(schema as object, out);
 	return out as T;
 }
 
