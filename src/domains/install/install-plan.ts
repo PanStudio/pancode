@@ -234,7 +234,7 @@ const NATIVE_PACKAGE = join("lib", "node_modules", "pancode");
  * the package root itself for every other method.
  */
 export function installIdentity(packageRoot: string): string {
-	const root = resolve(packageRoot);
+	const root = realPathOf(packageRoot);
 	if (!root.endsWith(`${sep}${NATIVE_PACKAGE}`)) return root;
 	const versions = dirname(root.slice(0, -(NATIVE_PACKAGE.length + 1)));
 	return basename(versions) === "versions" ? dirname(versions) : root;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { lstat, mkdtemp, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -11,13 +12,16 @@ import { findLocalServer, type LocalServerMeta, launchTicket, showPage, waitForL
 import {
 	getVersionInfo,
 	makeDirectory,
+	pendingInstalledVersion,
 	readInstallerRecord,
+	resolvePackageRoot,
 	resolvePancodeDirs,
+	runningBuildId,
 	StateFileLockTimeoutError,
 	withStateFileLock,
 	xdgBaseDir,
 } from "../pancode/http-shims.js";
-import { controlService, isSshSession, openApp } from "../process-policy.js";
+import { controlService, isSshSession, openApp, spawnBackgroundRestart } from "../process-policy.js";
 import type { WindowAnswer } from "../relaunch-model.js";
 import {
 	type BackgroundConfig,
@@ -65,7 +69,24 @@ const serverReport = (meta: unknown) => ({
 		meta && typeof meta === "object" && Number.isInteger((meta as LocalServerMeta).port)
 			? (meta as LocalServerMeta).port
 			: undefined,
+	build:
+		meta && typeof meta === "object" && typeof (meta as LocalServerMeta).build === "string"
+			? ((meta as LocalServerMeta).build as string)
+			: null,
 });
+/**
+ * Whether a running app loaded another version, or another build of this version, than the package this
+ * process runs from. A report without a build id is judged by its version alone.
+ */
+function isStaleServer(
+	report: { running: string | null; build: string | null },
+	version: string = getVersionInfo().pancode,
+): boolean {
+	return (
+		(report.running !== null && report.running !== version) ||
+		(runningBuildId !== null && report.build !== null && report.build !== runningBuildId)
+	);
+}
 const sameLaunch = (left: BackgroundConfig["launch"], right: BackgroundConfig["launch"]) =>
 	left.node === right.node && left.loader === right.loader && left.entry === right.entry && left.icon === right.icon;
 
@@ -360,8 +381,9 @@ export async function backgroundStatus(
 	if (state.status === "absent") return { status: "absent", directory };
 	const service = await serviceState(state.files, control);
 	const found = await ready(state.config.port, state.config.token);
+	const report = serverReport(found);
 	// The app may be listening on its documented fallback port; the address a person should use is the live one.
-	const port = serverReport(found).port ?? state.config.port;
+	const port = report.port ?? state.config.port;
 	const windows = await windowsLauncherStatus(directory, platform);
 	const desktop =
 		platform === "linux"
@@ -384,8 +406,10 @@ export async function backgroundStatus(
 		enabled: service.UnitFileState ?? "unknown",
 		pid: Number(service.MainPID) || null,
 		ready: !!found,
-		running: serverReport(found).running,
-		idle: serverReport(found).idle,
+		running: report.running,
+		idle: report.idle,
+		installed: getVersionInfo().pancode,
+		stale: isStaleServer(report),
 		desktop,
 		windows,
 	};
@@ -412,7 +436,7 @@ export async function inspectBackground(
 		status = await backgroundStatus(directory, undefined, undefined, platform);
 	}
 	const latest = getVersionInfo().pancode;
-	const pending = status.running && status.running !== latest;
+	const pending = Boolean(status.running && (status.running !== latest || status.stale));
 	return [
 		...(pending
 			? [
@@ -566,11 +590,14 @@ export async function preferBackground(
 			reason: "The background app belongs to another PanCode installation, so this one will not take it over.",
 		};
 	try {
-		if (launch)
+		if (launch) {
+			const current = await startCurrentBackground(directory, launch, control, ready, platform);
 			return {
 				kind: "open",
-				...publicStart(await startCurrentBackground(directory, launch, control, ready, platform)),
+				...publicStart(current),
+				...(current.restartedFrom ? { restartedFrom: current.restartedFrom } : {}),
 			};
+		}
 		const started = await startOwned(state, control, ready);
 		if (version && started.running && started.running !== version && started.idle === true) {
 			const restarted = await startOwned(state, control, ready, "restart");
@@ -597,6 +624,8 @@ export async function restartBackgroundIfIdle(
 	if (report.running === null) {
 		// A service whose app cannot answer this launcher's proof is never stopped unproven.
 		const active = (await serviceState(state.files, control)).ActiveState === "active";
+		// A stopped service starts the upgraded version at its next start, so its launch paths move now.
+		if (!active && launch) await pinCurrentLaunch(state, directory, launch, control, platform, runPs, windowsFolders);
 		return { status: "left" as const, reason: active ? ("unproven" as const) : ("stopped" as const), running: null };
 	}
 	if (report.idle !== true)
@@ -616,6 +645,7 @@ export async function tryStartBackground(
 	packageRoot: string,
 	control: Control = controlService,
 	ready: Ready = waitForLocalServer,
+	launch?: LaunchPaths,
 ) {
 	const state = await owned(directory);
 	if (state.status === "absent") return undefined;
@@ -623,6 +653,7 @@ export async function tryStartBackground(
 		throw new Error(
 			"Background setup belongs to another installation. Use that installation or run pancode gui without --reuse-background.",
 		);
+	if (launch) return (await startCurrentBackground(directory, launch, control, ready)).url;
 	return startBackground(directory, control, ready);
 }
 export async function stopBackground(
@@ -687,18 +718,101 @@ export async function startCurrentBackground(
 	control: Control = controlService,
 	ready: Ready = waitForLocalServer,
 	platform: NodeJS.Platform = process.platform,
-) {
+): Promise<Awaited<ReturnType<typeof startOwned>> & { restartedFrom?: string }> {
 	let state = await owned(directory, true, platform);
 	if (state.status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
-	const moved = !sameLaunch(state.config.launch, launch);
 	let started = await startOwned(state, control, ready);
 	// Keep the old target while busy, so a later open still notices same-version rebuilds.
 	if (started.idle !== true) return started;
+	const previous = state;
 	state = await pinCurrentLaunch(state, directory, launch, control, platform);
-	if (moved || (started.running && started.running !== getVersionInfo().pancode))
+	const moved = state !== previous;
+	if (moved || isStaleServer(started)) {
+		const restartedFrom = started.running ?? undefined;
 		started = await startOwned(state, control, ready, "restart");
+		return { ...started, ...(restartedFrom && restartedFrom !== started.running ? { restartedFrom } : {}) };
+	}
 	return started;
+}
+
+/** How an idle background app moves to the package now installed: a detached restart, or exiting for launchd. */
+type RestartTarget = { mode: "spawn"; node: string; entry: string } | { mode: "exit-restart" };
+
+/**
+ * The restart that moves this background app to a newer installed PanCode, or null when nothing newer is
+ * installed or it cannot be reached. Inside a macOS LaunchAgent a native install leaves the restart to the
+ * next launch, since `launchctl bootout` would end the job that asks for it; an in-place install exits and
+ * launchd's KeepAlive starts the same plist again.
+ */
+function pendingRestartCommand(
+	root: string = resolvePackageRoot(),
+	platform: NodeJS.Platform = process.platform,
+): RestartTarget | null {
+	if (pendingInstalledVersion(root) === null) return null;
+	const installRoot = nativeInstallRoot(root);
+	if (installRoot !== null) {
+		if (platform === "darwin") return null;
+		const record = readInstallerRecord(installRoot);
+		if (record === null) return null;
+		const entry = join(record.current, NATIVE_PACKAGE_SUFFIX, "dist", "cli", "index.js");
+		return existsSync(record.node) && existsSync(entry) ? { mode: "spawn", node: record.node, entry } : null;
+	}
+	const entry = join(root, "dist", "cli", "index.js");
+	if (!existsSync(entry)) return null;
+	return platform === "darwin" ? { mode: "exit-restart" } : { mode: "spawn", node: process.execPath, entry };
+}
+
+/**
+ * Polls for a newer installed PanCode while this background app runs, and once the app is idle moves it
+ * there. A restart that did not take effect is retried only after `backoffMs`. Returns the stop function.
+ */
+export function watchInstalledUpgrade(options: {
+	directory: string;
+	isIdle: () => boolean;
+	onInPlaceRestart: () => void;
+	intervalMs?: number;
+	backoffMs?: number;
+	platform?: NodeJS.Platform;
+}): () => void {
+	const backoffMs = options.backoffMs ?? 5 * 60_000;
+	let stopped = false;
+	let inFlight = false;
+	let lastAttempt = Number.NEGATIVE_INFINITY;
+	const tick = () => {
+		if (stopped || inFlight || Date.now() - lastAttempt < backoffMs || !options.isIdle()) return;
+		let target: RestartTarget | null;
+		try {
+			target = pendingRestartCommand(undefined, options.platform ?? process.platform);
+		} catch {
+			return;
+		}
+		if (target === null) return;
+		lastAttempt = Date.now();
+		if (target.mode === "exit-restart") {
+			stopped = true;
+			globalThis.clearInterval(timer);
+			options.onInPlaceRestart();
+			return;
+		}
+		inFlight = true;
+		try {
+			const child = spawnBackgroundRestart(target.node, target.entry, options.directory);
+			const settle = () => {
+				inFlight = false;
+			};
+			child.once("error", settle);
+			child.once("close", settle);
+		} catch {
+			inFlight = false;
+		}
+	};
+	const timer = globalThis.setInterval(tick, options.intervalMs ?? 30_000);
+	timer.unref();
+	return () => {
+		stopped = true;
+		globalThis.clearInterval(timer);
+	};
 }
 
 /**

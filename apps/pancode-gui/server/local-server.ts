@@ -13,6 +13,8 @@ import type { WindowAnswer } from "./relaunch-model.js";
 export interface LocalServerMeta {
 	pancode: string;
 	idle?: boolean;
+	/** The build id its process loaded, when it reports one; one version string can name two builds. */
+	build?: string | null;
 	/** The port that answered, which is the fallback port when the configured one was busy. */
 	port?: number;
 }
@@ -245,6 +247,7 @@ async function localServerMeta(port: number, token: string): Promise<LocalServer
 		? {
 				pancode: typeof value.pancode === "string" ? value.pancode.slice(0, 64) : "unknown",
 				...(typeof value.idle === "boolean" ? { idle: value.idle } : {}),
+				...(typeof value.build === "string" ? { build: value.build.slice(0, 128) } : {}),
 				port,
 			}
 		: null;

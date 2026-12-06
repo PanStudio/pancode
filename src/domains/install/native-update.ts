@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { dirname, join } from "node:path";
+import { resolvePancodeDirs } from "../../core/xdg.js";
 import type { Installation } from "./install-method.js";
 import { readInstallerRecord } from "./install-method.js";
 
@@ -46,17 +47,50 @@ interface NativeUpdateResult {
 
 /**
  * Runs the installer and leaves its outcome where the next probe merges it. Plain JavaScript passed to
- * `node -e`, so it imports nothing from the prefix the installer is about to replace.
+ * `node -e`, so it imports nothing from the prefix the installer is about to replace. A successful run then
+ * asks the newly activated version to restart an idle background app that runs from this install, since the
+ * installer ran without its post-install step.
  */
 const WRAPPER = String.raw`
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const [file, args, out, from, to, attempt] = JSON.parse(process.argv[1]);
+const path = require("node:path");
+const [file, args, out, from, to, attempt, installRoot, stateDir, restartBackground] = JSON.parse(process.argv[1]);
 const r = spawnSync(file, args, { stdio: ["ignore", "ignore", "pipe"], timeout: ${NATIVE_UPDATE_TIMEOUT_MS}, killSignal: "SIGTERM", windowsHide: true, maxBuffer: 1 << 20 });
 const last = String(r.stderr || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop();
 const detail = r.status === 0 ? "" : r.error && r.error.code === "ETIMEDOUT" ? "timed out after 10 minutes" : last || (r.signal ? "killed by " + r.signal : "exit " + r.status);
 fs.writeFileSync(out + ".tmp", JSON.stringify({ at: Date.now(), from, to, ok: r.status === 0, exitCode: r.status, detail: detail.slice(0, 160), pid: process.pid, attempt }));
 fs.renameSync(out + ".tmp", out);
+if (r.status === 0 && restartBackground) {
+	try {
+		const canonical = (p) => {
+			let v;
+			try { v = fs.realpathSync(p); } catch { v = path.resolve(p); }
+			return process.platform === "win32" ? v.toLowerCase() : v;
+		};
+		const versions = canonical(path.join(installRoot, "versions")) + path.sep;
+		const background = path.join(stateDir, "gui", "background");
+		if (fs.existsSync(path.join(background, "owner.json"))) {
+			const server = JSON.parse(fs.readFileSync(path.join(background, "server.json"), "utf8"));
+			const manifest = JSON.parse(fs.readFileSync(path.join(installRoot, "install.json"), "utf8"));
+			if (
+				typeof server.packageRoot === "string" &&
+				canonical(server.packageRoot).startsWith(versions) &&
+				manifest.kind === "pancode-installer" &&
+				typeof manifest.node === "string" &&
+				typeof manifest.current === "string" &&
+				canonical(manifest.current).startsWith(versions)
+			) {
+				const entry = path.join(manifest.current, "lib", "node_modules", "pancode", "dist", "cli", "index.js");
+				if (fs.existsSync(entry) && fs.existsSync(manifest.node)) {
+					const cleanEnv = Object.assign({}, process.env);
+					delete cleanEnv.PANCODE_PACKAGE_ROOT;
+					spawnSync(manifest.node, [entry, "gui", "background", "restart", "--if-idle"], { stdio: "ignore", timeout: 60000, windowsHide: true, env: cleanEnv });
+				}
+			}
+		}
+	} catch {}
+}
 `;
 
 /**
@@ -117,12 +151,26 @@ export async function runNativeBackgroundUpdate(
 	env.PANCODE_BACKGROUND_CURRENT = record.current;
 	delete env.PANCODE_BUNDLE;
 	delete env.PANCODE_VERSION;
+	// A GUI server pins its own package root; the installer and the restarted app must not inherit it.
+	delete env.PANCODE_PACKAGE_ROOT;
+	// Inside the macOS LaunchAgent a restart would boot out the very job that runs this wrapper.
+	const restartBackground = !(process.platform === "darwin" && process.argv.includes("--persistent"));
 	signal.throwIfAborted();
 	const { spawn } = await import("node:child_process");
 	// A session that quit while the module loaded starts no wrapper; its caller releases the lease.
 	signal.throwIfAborted();
 	try {
-		const payload = [windows ? "powershell.exe" : "sh", args, outcome.resultPath, outcome.from, version, outcome.attempt];
+		const payload = [
+			windows ? "powershell.exe" : "sh",
+			args,
+			outcome.resultPath,
+			outcome.from,
+			version,
+			outcome.attempt,
+			record.root,
+			resolvePancodeDirs().state,
+			restartBackground,
+		];
 		const child = spawn(process.execPath, ["-e", WRAPPER, JSON.stringify(payload)], {
 			detached: true,
 			stdio: "ignore",

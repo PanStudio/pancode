@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { runningBuildId } from "./build-info.js";
 import { makeDirectorySync } from "./make-directory.js";
-import { PACKAGE_NAME, resolvePackageRoot } from "./package-root.js";
+import { PACKAGE_NAME, readPancodeVersion, resolvePackageRoot } from "./package-root.js";
 import { processAlive, processBirthToken, processStartedAtMs } from "./process-identity.js";
 import { safeResourceWriteAsync } from "./safe-resource-write.js";
 import { resolvePancodeDirs, xdgBaseDir } from "./xdg.js";
@@ -64,16 +64,45 @@ function activatedPackageRoot(root: string): string {
 	return root;
 }
 
-/** Read on every status request, so an already running GUI sees upgrade and rollback activation. */
+/** Two spellings of one directory, through symlinks, and case-insensitively on Windows. */
+function sameDirectory(left: string, right: string): boolean {
+	const canonical = (path: string): string => {
+		let value: string;
+		try {
+			value = realpathSync(path);
+		} catch {
+			value = resolve(path);
+		}
+		return process.platform === "win32" ? value.toLowerCase() : value;
+	};
+	return canonical(left) === canonical(right);
+}
+
+/**
+ * Read on every status request, so an already running GUI sees upgrade and rollback activation: a native
+ * install that activated another version prefix, or an in-place install or checkout whose package.json
+ * or build on disk is no longer the one this process started from.
+ */
 export function pendingInstalledVersion(root = resolvePackageRoot()): string | null {
 	const current = activatedPackageRoot(root);
-	if (current === root) return null;
 	try {
-		const pkg = JSON.parse(readFileSync(join(current, "package.json"), "utf8"));
-		return typeof pkg.version === "string" ? pkg.version : null;
+		if (!sameDirectory(current, root)) {
+			const pkg = JSON.parse(readFileSync(join(current, "package.json"), "utf8"));
+			return typeof pkg.version === "string" ? pkg.version : null;
+		}
+		if (sameDirectory(root, resolvePackageRoot())) {
+			const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+			if (
+				pkg.name === PACKAGE_NAME &&
+				typeof pkg.version === "string" &&
+				(pkg.version !== readPancodeVersion() || runningBuildIsStale(root).stale)
+			)
+				return pkg.version;
+		}
 	} catch {
 		return null;
 	}
+	return null;
 }
 
 /** An interrupted clean build either loses its completion record or one of the recorded outputs. */
@@ -122,6 +151,12 @@ function settleQuietly(write: Promise<unknown>): void {
  * each reader already skips a record that is missing or names a dead process.
  */
 export function registerRunningBuild(surface: "gui" | "tui" | "acp" | "run"): void {
+	// The startup version is cached before an in-place upgrade can overwrite package.json.
+	try {
+		readPancodeVersion();
+	} catch {
+		/* An unreadable package.json leaves the version to its first reader. */
+	}
 	if (!runningBuildId) return;
 	const directory = join(resolvePancodeDirs().state, "running-builds");
 	const file = join(directory, `${process.pid}.json`);
