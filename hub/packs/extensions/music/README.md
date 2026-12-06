@@ -18,13 +18,15 @@ The manifest is the consent. Installing the pack approves this envelope, and an 
 
 | Capability | Why |
 | --- | --- |
-| `binaries: cliamp 1.63.2` | The player. The host downloads the release for this platform at install, checks its SHA-256 against the manifest, and keeps it in `<data>/tools/ext/music/`. Only that copy runs; a `cliamp` on `PATH` is never used. The upstream license is fetched beside it. |
+| `binaries: cliamp 2.5.0` | The player. The host downloads the release for this platform at install, checks its SHA-256 against the manifest, and keeps it in `<data>/tools/ext/music/`. Only that copy runs; a `cliamp` on `PATH` is never used. The upstream license is fetched beside it. |
 | `services.pane` | One terminal pane in the dock below PanCode running cliamp. It shares the slot with the View dock and every other extension's pane, so opening one closes the others. |
 | `keys: alt+a` | Show or hide the pane from anywhere in the session, and `Ctrl+G` then `a` from the leader menu. Refused, with the reason in `/extensions`, when another binding holds the key. |
 | `commands: music` with `alias: music` | `/music`, also reachable as `/ext:music:music`. |
 | `tools: music` (execute) | The model's control, refused until `/music agent on`. As an execute tool it goes through the session's approval and autonomy rules. |
 | `permissions.net` | The Radio Browser station lookup. Streams are played by cliamp, which runs outside the runtime's sandbox. |
 | `permissions.fs: store` | The player's private home and the store keys below. |
+
+The cliamp download is about 75 MB on Linux x64, up from about 34 MB for the 1.63.2 release this pack pinned before. 2.5.0 is pinned because it follows redirects for playlist entries, and the default station's `http://` address now redirects to `https://`; it also carries upstream security fixes, including Go module updates that clear govulncheck findings and plugin-sandbox fixes. The update changes the approved `binaries` entry, so its envelope review lists `program cliamp changed` as growth and asks again.
 
 ## The pane
 
@@ -100,7 +102,7 @@ When PanCode plays music is your call, written in the project's instructions, fo
 | Situation | Reply |
 | --- | --- |
 | No pane host | `music is unavailable: this session has no pane host; start PanCode in a terminal to open its pane host` |
-| cliamp was not downloaded | `cliamp 1.63.2 is not installed; reinstall the extension (pancode hub install extension:music)` |
+| cliamp was not downloaded | `cliamp 2.5.0 is not installed; reinstall the extension (pancode hub install extension:music)` |
 | The window is too small for 18 rows | The pane service's reason, prefixed `the music pane:`. |
 | Profile files cannot be written | `could not write the player profile: <error>` |
 | cliamp is still starting or not answering | `cliamp is not answering; the pane may still be starting` |
