@@ -13,6 +13,23 @@ export function tagCompactionFailure<T>(error: T, cause: CompactionFailureCause,
 	return error;
 }
 
+/**
+ * Errors the provider reported as a context overflow. They keep their `provider` cause, so a session without
+ * `context.compaction.model` behaves as before; the flow reads the mark to fall back from an override to the chat route.
+ */
+const providerOverflowFailures = new WeakSet<object>();
+
+/** Mark a provider-reported context overflow without changing its compaction failure cause. Returns the error. */
+export function markProviderOverflowFailure<T>(error: T): T {
+	if (typeof error === "object" && error !== null) providerOverflowFailures.add(error);
+	return error;
+}
+
+/** Whether the provider reported this compaction failure as a context overflow. */
+export function isProviderOverflowFailure(error: unknown): boolean {
+	return typeof error === "object" && error !== null && providerOverflowFailures.has(error);
+}
+
 /** The cause a failed `compaction.settled` journals; a stop wins, and an unmarked error is `internal`. */
 export function compactionFailureOf(error: unknown, aborted: boolean): CompactionFailure {
 	if (aborted || (error instanceof Error && error.name === "AbortError")) return { cause: "aborted" };

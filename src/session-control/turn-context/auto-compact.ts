@@ -640,7 +640,7 @@ export function createAutoCompactSummary(
 			| "retainedTargetTokens"
 			| "requireFit"
 			| "preserveUserTurnId"
-		> = {};
+		> & { chatRouteSummaryOutputCap?: number } = {};
 		if (skillContextState !== undefined) budget.skillContextState = skillContextState;
 		if (pendingUserText !== undefined && state.activeUserTurnId === null && pendingUserIsOperator)
 			budget.pendingOperatorTurn = true;
@@ -653,11 +653,14 @@ export function createAutoCompactSummary(
 				? findLastEntry(activeEntries(), (entry) => entry.kind === "message" && entry.role === "user")?.turnId
 				: undefined);
 		if (chargeTurnId !== undefined) budget.chargeTurnId = chargeTurnId;
-		// A summary written on this route shares its small window with the history it reads (bt-18).
-		const summaryCap = summaryOnChatRoute(agentRuntime, settings.context.compaction.model)
-			? resolveSummaryOutputCap(agentRuntime)
-			: undefined;
+		// A summary written on this route shares its small window with the history it reads (bt-18). An override route
+		// carries the chat cap only for its fallback to the chat route.
+		const chatSummaryCap = resolveSummaryOutputCap(agentRuntime);
+		const summaryCap = summaryOnChatRoute(agentRuntime, settings.context.compaction.model) ? chatSummaryCap : undefined;
 		if (summaryCap !== undefined) budget.summaryOutputCap = summaryCap;
+		else if (chatSummaryCap !== undefined) budget.chatRouteSummaryOutputCap = chatSummaryCap;
+		// The route the rail names; a fallback to the chat route replaces it before its attempt.
+		let activeSummaryRoute: string | undefined = settings.context.compaction.model ?? undefined;
 		let fullContextTargetTokens: number | undefined;
 		if (useRequestBudget) {
 			const estimate = liveContextEstimate(agentRuntime, pendingUserText);
@@ -785,6 +788,9 @@ export function createAutoCompactSummary(
 							return thinkingLevel !== undefined ? { ...prepared, thinkingLevel } : prepared;
 						},
 						...(summarySignal ? { signal: summarySignal } : {}),
+						onRouteFallback: ({ connectionId, modelId }) => {
+							activeSummaryRoute = `${connectionId}/${modelId}`;
+						},
 						...(automaticSummary && shared.noGainSummaryDigest !== null
 							? { skipSummaryDigest: shared.noGainSummaryDigest }
 							: {}),
@@ -837,7 +843,7 @@ export function createAutoCompactSummary(
 							const compactionMeta = {
 								beforeTokens: footerTokensBefore,
 								...(fullContextTargetTokens !== undefined ? { targetTokens: fullContextTargetTokens } : {}),
-								...(settings.context.compaction.model ? { route: settings.context.compaction.model } : {}),
+								...(activeSummaryRoute ? { route: activeSummaryRoute } : {}),
 							};
 							emitCompactionActivity("running", `reading ${formatCount(footerTokensBefore)} tokens of history`, "summarize", {
 								unit: "tokens",
@@ -853,7 +859,7 @@ export function createAutoCompactSummary(
 							const compactionMeta = {
 								beforeTokens: footerTokensBefore,
 								...(fullContextTargetTokens !== undefined ? { targetTokens: fullContextTargetTokens } : {}),
-								...(settings.context.compaction.model ? { route: settings.context.compaction.model } : {}),
+								...(activeSummaryRoute ? { route: activeSummaryRoute } : {}),
 							};
 							emitCompactionActivity(
 								"running",

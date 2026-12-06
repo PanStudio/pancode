@@ -141,7 +141,12 @@ export interface TurnContextDeps {
 					| "checkpointForSummary"
 					| "checkpointTokenFigures"
 					| "skipSummaryDigest"
-				>,
+				> & {
+					/** The small-window output cap the summary takes if a compaction model override falls back to chat. */
+					chatRouteSummaryOutputCap?: number;
+					/** Told before the chat-route fallback attempt, so the live rail names the route it runs on. */
+					onRouteFallback?: (route: { connectionId: string; modelId: string }) => void;
+				},
 		  ) => Promise<CompactResult | null>)
 		| undefined;
 	/** Test seam for the eviction planner; production uses `planEviction` from the working-set engine. */

@@ -52,10 +52,10 @@ import {
 import type { AdmissionHold } from "../../telemetry/call-scope.js";
 import type { TelemetryContract } from "../../telemetry/index.js";
 import type { MemoryRuntime } from "../runtime.js";
-import { compactionFailureOf, tagCompactionFailure } from "./checkpoint-validation.js";
+import { compactionFailureOf, isProviderOverflowFailure, tagCompactionFailure } from "./checkpoint-validation.js";
 import { compact } from "./compact.js";
 import { checkpointContinuityCarry } from "./ledger-extract.js";
-import type { CompactInput, CompactionCallObservation, CompactResult } from "./types.js";
+import type { CompactInput, CompactResult } from "./types.js";
 
 /** The live budget a caller threads into one compaction. */
 export type CompactionFlowBudget = Pick<
@@ -78,7 +78,12 @@ export type CompactionFlowBudget = Pick<
 	| "checkpointForSummary"
 	| "checkpointTokenFigures"
 	| "skipSummaryDigest"
->;
+> & {
+	/** The small-window output cap the summary takes if a `context.compaction.model` override falls back to chat. */
+	chatRouteSummaryOutputCap?: number;
+	/** Told before the chat-route fallback attempt, so the live rail names the route the summary now runs on. */
+	onRouteFallback?: (route: { connectionId: string; modelId: string }) => void;
+};
 
 /** How the summarizer request is admitted and what memory it may offer. */
 export interface CompactionFlowAdmission {
@@ -124,8 +129,9 @@ async function resolveCompactionModel(
 	settings: PancodeSettings,
 	providers: ProvidersContract,
 	signal?: AbortSignal,
+	ignoreOverride = false,
 ): Promise<CompactionResolution | null> {
-	const override = settings.context.compaction.model;
+	const override = ignoreOverride ? undefined : settings.context.compaction.model;
 	let connectionId = settings.chat.connection;
 	let wireModelId = settings.chat.model;
 	if (override !== undefined && override !== null) {
@@ -306,25 +312,17 @@ export async function runCompactionFlow(
 		// branch filter at all), which was a second, independent instance of this
 		// same bug. See the taskBoard wiring below for the fix.
 		if (!isOriginCurrent()) throw new Error("compaction session or branch changed before summarization");
-		const calls: CompactionCallObservation[] = [];
-		// A compaction summary is a full streamed request against its resolved connection.
-		// The whole transcript goes to it, so the session's restrictions decide first.
-		const flowViolation = admission?.admitFlow?.({
-			connectionId: resolved.connectionId,
-			runtimeId: resolved.runtimeId,
-			wireModelId: resolved.wireModelId,
-		});
-
-		// Hold the same canonical endpoint slot as an ordinary turn, /btw round, or
-		// pre-warm so dispatch admission and background memory see its real usage.
-		const releaseEndpointSlot = resolved.endpointKey === null ? () => {} : registerForegroundStream(resolved.endpointKey);
-		const { providerCompaction, ...compactionBudget } = budget ?? {};
-		const nativeEnabled =
-			settings.context.compaction.provider === "native" &&
-			!settings.context.compaction.model &&
-			resolved.runtimeId === "openai-codex";
-		let nativeAdmission: Promise<void> | undefined;
-		let nativeAdmissionShared = false;
+		// The summary calls of the current route attempt; `callIds` stays operation-wide across attempts.
+		let attemptCalls = 0;
+		const {
+			providerCompaction,
+			livePrefix,
+			summaryOutputCap,
+			chatRouteSummaryOutputCap,
+			onRouteFallback,
+			...compactionBudget
+		} = budget ?? {};
+		const hasOverride = settings.context.compaction.model !== undefined && settings.context.compaction.model !== null;
 		// A call's own signal wakes it when parked in admission, a split fold's sibling failure included (MD10).
 		const admitSummary = async (hold: AdmissionHold, signal?: AbortSignal): Promise<void> => {
 			if (admission?.summaryAdmitted) return;
@@ -339,90 +337,166 @@ export async function runCompactionFlow(
 			return (admission.getCeilingUsd?.() ?? scheduling.ceilingUsd()) > 0 || (scheduling.runCostCap?.() ?? null) !== null;
 		};
 
+		// One summary attempt on one route; every route-dependent setting comes from `route`.
+		const runOnRoute = async (
+			route: CompactionResolution,
+			allowNative: boolean,
+			isFallback: boolean,
+		): Promise<CompactResult> => {
+			attemptCalls = 0;
+			// A compaction summary is a full streamed request against its resolved connection.
+			// The whole transcript goes to it, so the session's restrictions decide first.
+			const flowViolation = admission?.admitFlow?.({
+				connectionId: route.connectionId,
+				runtimeId: route.runtimeId,
+				wireModelId: route.wireModelId,
+			});
+			const nativeEnabled =
+				allowNative &&
+				settings.context.compaction.provider === "native" &&
+				!settings.context.compaction.model &&
+				route.runtimeId === "openai-codex";
+			let nativeAdmission: Promise<void> | undefined;
+			let nativeAdmissionShared = false;
+			// The live prefix is the chat route's cached request; another connection never rides it.
+			const onChatRoute =
+				!hasOverride ||
+				isFallback ||
+				(route.connectionId === settings.chat.connection && route.wireModelId === settings.chat.model);
+			// A summary that fell back to the chat route shares its small window with the history it reads (bt-18).
+			const routeSummaryOutputCap = isFallback ? (summaryOutputCap ?? chatRouteSummaryOutputCap) : summaryOutputCap;
+			// Hold the same canonical endpoint slot as an ordinary turn, /btw round, or
+			// pre-warm so dispatch admission and background memory see its real usage.
+			const releaseEndpointSlot = route.endpointKey === null ? () => {} : registerForegroundStream(route.endpointKey);
+			try {
+				return await compact({
+					...(telemetry?.acquireTelemetrySession
+						? {
+								telemetry: {
+									origin: meta,
+									acquire: telemetry.acquireTelemetrySession,
+									role: "compaction",
+									...(budget?.chargeTurnId !== undefined ? { turnId: budget.chargeTurnId } : {}),
+									connectionId: route.connectionId,
+									runtimeId: route.runtimeId,
+									...pricingBasisFields(route),
+									...(route.rates !== undefined ? { rates: route.rates } : {}),
+									onSettled: (facts) => {
+										callIds.add(facts.callId);
+									},
+								},
+							}
+						: {}),
+					entries,
+					cwd: meta.cwd,
+					offerMemory: (slice, ordinary, serializeRefs) => {
+						const scope = admission?.memory?.observationStatus().scope;
+						if (!scope) return null;
+						// Units come from the raw ledger slice, the material the batches were
+						// prepared from; an uncovered unit is serialized from the projected
+						// entries under the ordinary text's caps, so it costs and carries what
+						// the ordinary summary would have.
+						return (
+							admission?.memory?.offerCompaction({
+								source: { ...scope, checkpoint: observationCheckpoint(entries), units: observationSourceUnits(slice) },
+								ordinary,
+								serialize: serializeRefs,
+							}) ?? null
+						);
+					},
+					continuityNote,
+					// MD10: a split fold's second summary runs beside the first only on a route nothing bounds and with no cost
+					// ceiling. A bounded route stays serial: the turn's own slot, background holds, other models on the gateway
+					// and other processes' worker leases all compete for it, and this hook cannot count them exactly.
+					holdSecondSummarySlot: () => {
+						if (route.endpointLimit !== null || costCeilingActive()) return null;
+						return route.endpointKey === null ? () => {} : registerForegroundStream(route.endpointKey);
+					},
+					// The summary's output cap reserves reasoning room only when its request still thinks (CTX-3).
+					summaryThinkingLevel: route.effectiveThinkingLevel,
+					...compactionBudget,
+					...(onChatRoute && livePrefix ? { livePrefix } : {}),
+					...(routeSummaryOutputCap !== undefined ? { summaryOutputCap: routeSummaryOutputCap } : {}),
+					...(nativeEnabled && providerCompaction ? { providerCompaction } : {}),
+					...(nativeEnabled
+						? { providerCheckpointSource: { sessionId: meta.id, archive: sessionPaths(meta).current } }
+						: {}),
+					...(trigger === "auto" ? { automatic: true } : {}),
+					...(settings.context.compaction.provider === "native" && !nativeEnabled
+						? { providerFallbackReason: "non-codex-or-compaction-override" }
+						: {}),
+					// Native rejection and its first portable retry share one transaction admission (#423); a split fold's second
+					// portable summary is a new request and is admitted on its own.
+					beforeSummaryCall: (hold, signal) => {
+						if (flowViolation !== undefined && flowViolation !== null)
+							throw tagCompactionFailure(new Error(`compaction refused: ${flowViolation}`), "refused");
+						if (!nativeEnabled || !providerCompaction) return admitSummary(hold, signal);
+						if (nativeAdmission === undefined) {
+							nativeAdmission = admitSummary(hold, signal);
+							return nativeAdmission;
+						}
+						if (nativeAdmissionShared) return admitSummary(hold, signal);
+						nativeAdmissionShared = true;
+						return nativeAdmission;
+					},
+					...(summarize ? { summarize } : {}),
+					onCall: () => {
+						attemptCalls += 1;
+					},
+					// The main turn's stall rule, on the summarizer's own route (CLI-P9).
+					summaryStall: {
+						streamMs: settings.chat.retry.streamStallMs,
+						firstTokenMs: firstTokenStallLimitMs(settings.chat.retry, route.runtimeTier),
+					},
+					model: route.model,
+					...(systemPrompt !== undefined ? { systemPrompt } : {}),
+					...(route.headers !== undefined ? { headers: route.headers } : {}),
+					...(route.apiKey !== undefined ? { apiKey: route.apiKey } : {}),
+					...(route.refreshApiKey ? { refreshApiKey: route.refreshApiKey } : {}),
+					...(instructions !== undefined ? { instructions } : {}),
+				});
+			} finally {
+				releaseEndpointSlot();
+			}
+		};
+
+		let activeRoute = resolved;
 		let result: CompactResult;
 		try {
-			result = await compact({
-				...(telemetry?.acquireTelemetrySession
-					? {
-							telemetry: {
-								origin: meta,
-								acquire: telemetry.acquireTelemetrySession,
-								role: "compaction",
-								...(budget?.chargeTurnId !== undefined ? { turnId: budget.chargeTurnId } : {}),
-								connectionId: resolved.connectionId,
-								runtimeId: resolved.runtimeId,
-								...pricingBasisFields(resolved),
-								...(resolved.rates !== undefined ? { rates: resolved.rates } : {}),
-								onSettled: (facts) => {
-									callIds.add(facts.callId);
-								},
-							},
-						}
-					: {}),
-				entries,
-				cwd: meta.cwd,
-				offerMemory: (slice, ordinary, serializeRefs) => {
-					const scope = admission?.memory?.observationStatus().scope;
-					if (!scope) return null;
-					// Units come from the raw ledger slice, the material the batches were
-					// prepared from; an uncovered unit is serialized from the projected
-					// entries under the ordinary text's caps, so it costs and carries what
-					// the ordinary summary would have.
-					return (
-						admission?.memory?.offerCompaction({
-							source: { ...scope, checkpoint: observationCheckpoint(entries), units: observationSourceUnits(slice) },
-							ordinary,
-							serialize: serializeRefs,
-						}) ?? null
-					);
-				},
-				continuityNote,
-				// MD10: a split fold's second summary runs beside the first only on a route nothing bounds and with no cost
-				// ceiling. A bounded route stays serial: the turn's own slot, background holds, other models on the gateway
-				// and other processes' worker leases all compete for it, and this hook cannot count them exactly.
-				holdSecondSummarySlot: () => {
-					if (resolved.endpointLimit !== null || costCeilingActive()) return null;
-					return resolved.endpointKey === null ? () => {} : registerForegroundStream(resolved.endpointKey);
-				},
-				// The summary's output cap reserves reasoning room only when its request still thinks (CTX-3).
-				summaryThinkingLevel: resolved.effectiveThinkingLevel,
-				...compactionBudget,
-				...(nativeEnabled && providerCompaction ? { providerCompaction } : {}),
-				...(nativeEnabled ? { providerCheckpointSource: { sessionId: meta.id, archive: sessionPaths(meta).current } } : {}),
-				...(trigger === "auto" ? { automatic: true } : {}),
-				...(settings.context.compaction.provider === "native" && !nativeEnabled
-					? { providerFallbackReason: "non-codex-or-compaction-override" }
-					: {}),
-				// Native rejection and its first portable retry share one transaction admission (#423); a split fold's second
-				// portable summary is a new request and is admitted on its own.
-				beforeSummaryCall: (hold, signal) => {
-					if (flowViolation !== undefined && flowViolation !== null)
-						throw tagCompactionFailure(new Error(`compaction refused: ${flowViolation}`), "refused");
-					if (!nativeEnabled || !providerCompaction) return admitSummary(hold, signal);
-					if (nativeAdmission === undefined) {
-						nativeAdmission = admitSummary(hold, signal);
-						return nativeAdmission;
-					}
-					if (nativeAdmissionShared) return admitSummary(hold, signal);
-					nativeAdmissionShared = true;
-					return nativeAdmission;
-				},
-				...(summarize ? { summarize } : {}),
-				onCall: (call) => calls.push(call),
-				// The main turn's stall rule, on the summarizer's own route (CLI-P9).
-				summaryStall: {
-					streamMs: settings.chat.retry.streamStallMs,
-					firstTokenMs: firstTokenStallLimitMs(settings.chat.retry, resolved.runtimeTier),
-				},
-				model: resolved.model,
-				...(systemPrompt !== undefined ? { systemPrompt } : {}),
-				...(resolved.headers !== undefined ? { headers: resolved.headers } : {}),
-				...(resolved.apiKey !== undefined ? { apiKey: resolved.apiKey } : {}),
-				...(resolved.refreshApiKey ? { refreshApiKey: resolved.refreshApiKey } : {}),
-				...(instructions !== undefined ? { instructions } : {}),
-			});
-		} finally {
-			releaseEndpointSlot();
+			result = await runOnRoute(activeRoute, !hasOverride, false);
+		} catch (error) {
+			// A summary too large for the `context.compaction.model` override's window, by the local fit check or the
+			// provider's own overflow, runs once more on the chat route when that route's window is larger.
+			const isWindowFallbackCause =
+				compactionFailureOf(error, false).cause === "window" || isProviderOverflowFailure(error);
+			if (!hasOverride || budget?.signal?.aborted || !isWindowFallbackCause) throw error;
+			let fallback: CompactionResolution | null;
+			try {
+				fallback = await resolveCompactionModel(settings, providers, budget?.signal, true);
+			} catch {
+				// An unresolvable chat route leaves the override's own failure to report.
+				budget?.signal?.throwIfAborted();
+				throw error;
+			}
+			budget?.signal?.throwIfAborted();
+			if (!isOriginCurrent()) {
+				throw tagCompactionFailure(
+					new Error("compaction session or branch changed; summary discarded and originating usage retained"),
+					"superseded",
+				);
+			}
+			const sameRoute =
+				fallback === null ||
+				(fallback.connectionId === activeRoute.connectionId && fallback.wireModelId === activeRoute.wireModelId);
+			const smallerOrEqualWindow =
+				fallback !== null &&
+				fallback.model.contextWindow > 0 &&
+				activeRoute.model.contextWindow > 0 &&
+				fallback.model.contextWindow <= activeRoute.model.contextWindow;
+			if (sameRoute || smallerOrEqualWindow || fallback === null) throw error;
+			onRouteFallback?.({ connectionId: fallback.connectionId, modelId: fallback.wireModelId });
+			activeRoute = fallback;
+			result = await runOnRoute(activeRoute, false, true);
 		}
 		// What the summary request was sent with, journaled whatever the outcome (CTX-2).
 		if (result.summaryMaxTokens !== undefined) closure.summaryOutputCap = Math.round(result.summaryMaxTokens);
@@ -438,14 +512,14 @@ export async function runCompactionFlow(
 		}
 		if (result.messagesSummarized === 0 || result.summary.length === 0) {
 			closure.outcome = "discarded";
-			if (calls.length > 0)
+			if (attemptCalls > 0)
 				throw new Error("compaction returned no summary; reported usage retained without a checkpoint");
 			// The empty result carries why nothing was summarized, which the
 			// operation's conclusion names (#422).
 			return result;
 		}
 		if (result.usage) {
-			result.usage = { ...result.usage, connectionId: resolved.connectionId, modelId: resolved.wireModelId };
+			result.usage = { ...result.usage, connectionId: activeRoute.connectionId, modelId: activeRoute.wireModelId };
 		}
 
 		// Refold before publishing the carry. The projection above was resolved
@@ -464,15 +538,9 @@ export async function runCompactionFlow(
 				: {}),
 		});
 
-		if (result.usage)
-			result.usage = {
-				...result.usage,
-				connectionId: resolved.connectionId,
-				modelId: resolved.wireModelId,
-			};
 		const entry: Omit<CompactionSummaryEntry, "timestamp"> = {
 			kind: "compactionSummary",
-			...(result.callIds === undefined ? {} : { callIds: result.callIds }),
+			...(callIds.size > 0 ? { callIds: [...callIds] } : result.callIds === undefined ? {} : { callIds: result.callIds }),
 			turnId: randomUUID(),
 			// A checkpoint hangs from the path's newest message, as native and step checkpoints do, so /tree shows it
 			// after the suffix it kept rather than as a sibling branch of that suffix (CTX-12). Which path replays it
