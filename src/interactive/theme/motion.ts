@@ -11,9 +11,11 @@
  */
 
 import { terminalBackgroundColor } from "../../core/terminal-background.js";
+import { contrastRatio, type Rgb, relativeLuminance } from "../../core/theme-token-hex.js";
 import type { Color } from "../../engine/tui.js";
 import {
 	colorToOklch,
+	colorToRgb,
 	mixColors,
 	oklchColor,
 	rgbColor,
@@ -68,19 +70,45 @@ function mixOklab(from: Color, to: Color, t: number): Color {
 	return oklchColor(a.l + (b.l - a.l) * clamped, Math.hypot(ma, mb), (Math.atan2(mb, ma) * 180) / Math.PI);
 }
 
-function groundColor(theme: PancodeTheme, base: Color): Color | null {
-	if (!theme.truecolor) return null;
-	const found = /48;2;(\d+);(\d+);(\d+)/u.exec(theme.sgr({ bg: "raisedSurface" }).open);
-	if (!found) return null;
-	const surface = rgbColor(Number(found[1]), Number(found[2]), Number(found[3]));
+const MIN_TILE_CONTRAST = 4.5;
+
+function toRgbTuple(color: Color): Rgb {
+	const { r, g, b } = colorToRgb(color);
+	return [Math.round(r), Math.round(g), Math.round(b)];
+}
+
+/** Exact reported terminal ground RGB when known and matching the theme's scheme; null for scheme-only hints (e.g. COLORFGBG). */
+function reportedGroundRgb(baseRgb: Rgb): Rgb | null {
 	const reported = terminalBackgroundColor();
-	if (reported !== null) {
-		const reportedColor = rgbColor(reported[0], reported[1], reported[2]);
-		const baseIsLight = colorToOklch(base).l > 0.5;
-		const reportedIsDark = colorToOklch(reportedColor).l < 0.5;
-		if (baseIsLight === reportedIsDark) return reportedColor;
+	if (reported === null) return null;
+	const reportedIsDark = relativeLuminance(reported) <= 0.18;
+	const baseIsLight = relativeLuminance(baseRgb) > 0.18;
+	return reportedIsDark === baseIsLight ? reported : null;
+}
+
+/** Largest fill weight in `[0, maxStrength]` that keeps `centerInkRgb` at or above `minContrast` against `mixOklab(ground, accent, s)`. */
+function contrastBoundedStrength(
+	ground: Color,
+	accent: Color,
+	centerInkRgb: Rgb,
+	maxStrength: number,
+	minContrast: number,
+): number {
+	if (maxStrength <= 0) return 0;
+	if (contrastRatio(centerInkRgb, toRgbTuple(mixOklab(ground, accent, maxStrength))) >= minContrast) {
+		return maxStrength;
 	}
-	return surface;
+	let low = 0;
+	let high = maxStrength;
+	for (let step = 0; step < 8; step += 1) {
+		const mid = (low + high) * 0.5;
+		if (contrastRatio(centerInkRgb, toRgbTuple(mixOklab(ground, accent, mid))) >= minContrast) {
+			low = mid;
+		} else {
+			high = mid;
+		}
+	}
+	return low;
 }
 
 /**
@@ -88,11 +116,11 @@ function groundColor(theme: PancodeTheme, base: Color): Color | null {
  * `paintBrandShimmer`:
  *   0. `· ·`  dots only (waking up in emerald)
  *   1. `·∀·`  dots + for-all sign (rising through emerald to teal)
- *   2. `▐∀▌`  full tile with continuous teal fill breathing from ground to peak and back to ground
+ *   2. `▐∀▌`  full tile with contrast-bounded teal fill on known ground RGB, or host-ground center with pulsing edges when ground RGB is unknown
  *   3. ` ∀ `  for-all sign only (releasing through azure back to base)
  *
  * Constant 3-cell width, constant font weight (no bold toggling), and continuous center ink and
- * background across the `.50` and `.75` tile boundaries in both dark and light themes.
+ * background across the `.50` and `.75` tile boundaries across dark, light, mid-gray, and scheme-only themes.
  * Returns static `brandMark` below truecolor, on unknown background, or whenever motion/color/Unicode is off.
  */
 export function activityMark(theme: PancodeTheme, phase: number): string {
@@ -100,14 +128,14 @@ export function activityMark(theme: PancodeTheme, phase: number): string {
 	if (!continuousMotionAllowed() || !theme.truecolor || left !== "▐" || initial === undefined || right === undefined) {
 		return brandMark(theme);
 	}
-	const base = roleColor(theme, "fieldValue");
+	const baseRgb = roleRgb(theme, "fieldValue");
 	const pan = roleColor(theme, "wordmark");
 	const code = roleColor(theme, "wordmarkCode");
 	const badge = roleColor(theme, "selectionBadge");
-	const ground = base === null ? null : groundColor(theme, base);
-	if (base === null || pan === null || code === null || badge === null || ground === null) {
+	if (baseRgb === null || pan === null || code === null || badge === null) {
 		return brandMark(theme);
 	}
+	const base = rgbColor(baseRgb[0], baseRgb[1], baseRgb[2]);
 	const normalized = ((phase % 1) + 1) % 1;
 	const state = Math.min(3, Math.floor(normalized * 4));
 	const u = normalized * 4 - state;
@@ -127,14 +155,28 @@ export function activityMark(theme: PancodeTheme, phase: number): string {
 		const tileAccent = mixColors(badge, code, 0.25 + 0.35 * t, "oklch");
 		// Symmetric bell envelope (0 at .50 and .75, 1 at .625) keeps center ink and fill continuous across tile boundaries.
 		const fill = 0.5 * (1 - Math.cos(2 * Math.PI * u));
-		const isDark = colorToOklch(ground).l < 0.5;
-		const peakFill = mixOklab(ground, tileAccent, isDark ? 0.56 : 0.42);
-		const tileFill = mixOklab(ground, peakFill, fill);
+		const groundRgb = reportedGroundRgb(baseRgb);
+		if (groundRgb === null) {
+			// Ground RGB is unknown (e.g. COLORFGBG scheme-only): keep ∀ on host ground so .50/.75 never pop an explicit bg.
+			const edgeColor = mixOklab(base, tileAccent, 0.35 + 0.65 * fill);
+			return (
+				styleText(left, { fg: edgeColor }, "truecolor") +
+				styleText(initial, { fg: tileAccent }, "truecolor") +
+				styleText(right, { fg: edgeColor }, "truecolor")
+			);
+		}
+		const ground = rgbColor(groundRgb[0], groundRgb[1], groundRgb[2]);
+		const isDark = relativeLuminance(groundRgb) <= 0.18;
 		const accentLch = colorToOklch(tileAccent);
 		const peakInk = isDark
-			? oklchColor(0.97, accentLch.c * 0.25, accentLch.h)
-			: oklchColor(0.18, accentLch.c * 0.85, accentLch.h);
+			? oklchColor(Math.max(accentLch.l, 0.97), accentLch.c * 0.25, accentLch.h)
+			: oklchColor(Math.min(accentLch.l, 0.18), accentLch.c * 0.85, accentLch.h);
 		const centerInk = mixOklab(tileAccent, peakInk, fill);
+		const centerInkRgb = toRgbTuple(centerInk);
+		const desiredStrength = (isDark ? 0.56 : 0.42) * fill;
+		const minContrast = Math.min(MIN_TILE_CONTRAST, contrastRatio(centerInkRgb, groundRgb));
+		const safeStrength = contrastBoundedStrength(ground, tileAccent, centerInkRgb, desiredStrength, minContrast);
+		const tileFill = mixOklab(ground, tileAccent, safeStrength);
 		return (
 			styleText(left, { fg: tileFill }, "truecolor") +
 			styleText(initial, { fg: centerInk, bg: tileFill }, "truecolor") +
