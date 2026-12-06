@@ -37,6 +37,7 @@ import type { Missing, SetupConnectionFacts } from "../../src/domains/install/se
 import { describeMissing, missingFromFailedCall, setupStatus } from "../../src/domains/install/setup-status.js";
 import { getRuntimeRegistry } from "../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/builtins.js";
+import { AUTONOMOUS_CAP_EXIT_CODE, AUTONOMOUS_CAP_REASON } from "../../src/domains/safety/autonomy-window.js";
 import { createDecisionBoardStore } from "../../src/domains/session/decision-board.js";
 import { isDecisionRecord } from "../../src/domains/session/entries.js";
 import { openStoreBackend } from "../../src/domains/store/index.js";
@@ -988,4 +989,76 @@ test("a project-chosen address never gets a well-known key variable suggested fo
 		`gateway points at ${url}, an address this project chose, so PanCode sends it none of your keys. To use it, define gateway in your user settings with its own key variable (auth.apiKeyEnvVar).`,
 	);
 	assert.equal(readSetupStatus().message, sentence, "the desktop app says the terminal's sentence");
+});
+
+test("a headless YOLO cap fails a stopped turn but not a finished answer", async (t) => {
+	const { chatHarness, startCaptureServer } = await import("../harness/context-capture.js");
+	const { createLifecycleHome, runInHome } = await import("../harness/lifecycle-home.js");
+	const home = createLifecycleHome("headless-autonomous-cap-", { populate: false });
+	t.after(home.cleanup);
+	const errors: string[] = [];
+	t.mock.method(process.stderr, "write", (chunk: string | Uint8Array) => {
+		errors.push(String(chunk));
+		return true;
+	});
+	const autonomyHalt = () => ({
+		kind: "calls" as const,
+		limit: 4,
+		detail: "4-call cap",
+		usage: { toolCalls: 4, activeMs: 1000, tokens: 100 },
+	});
+	for (const outcome of ["stopped", "finished", "schema_mismatch"]) {
+		errors.length = 0;
+		const stopped = outcome === "stopped";
+		const expected = stopped ? AUTONOMOUS_CAP_EXIT_CODE : outcome === "schema_mismatch" ? 1 : 0;
+		const server = await startCaptureServer((_request, index) =>
+			stopped && index === 0
+				? { calls: [{ id: "read-1", name: "read", arguments: { path: "example" } }] }
+				: { text: "Done." },
+		);
+		t.after(() => server.close());
+		const { code, stdout } = await runInHome(home, async () => {
+			const { loop, close } = chatHarness({ server });
+			try {
+				// Latch before finishTurn, whether this round needs another request or has already answered.
+				loop.onEvent((event) => {
+					if (event.type === "message_end" && event.message.role === "assistant")
+						loop.cancel({
+							source: "autonomy",
+							reason: "YOLO paused",
+							abortReason: AUTONOMOUS_CAP_REASON,
+							atToolBoundary: true,
+						});
+				});
+				return await withRunResultV2({ format: "json", mode: "main", verify: [] }, async () => {
+					const result = await runHeadlessMainAgent(loop, {
+						prompt: "Summarize.",
+						mode: "json",
+						autonomyHalt,
+						...(outcome === "schema_mismatch" ? { outputSchema: { type: "object" } } : {}),
+						shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
+					});
+					strictEqual(result, expected);
+					return result;
+				});
+			} finally {
+				await close();
+			}
+		});
+		strictEqual(server.requests.length, 1);
+		strictEqual(code, expected);
+		const envelope = JSON.parse(stdout);
+		strictEqual(envelope.type, "run_end");
+		strictEqual(envelope.exitCode, expected);
+		if (stopped) {
+			strictEqual(envelope.causes[0]?.code, "autonomous_cap");
+			match(errors.join(""), /autonomous-cap: YOLO paused at the 4-call cap/u);
+		} else if (outcome === "schema_mismatch") {
+			strictEqual(envelope.causes[0]?.code, "schema_mismatch");
+		} else {
+			strictEqual(envelope.result.text, "Done.");
+			deepStrictEqual(envelope.causes, []);
+			assert.doesNotMatch(errors.join(""), /autonomous-cap:/u);
+		}
+	}
 });

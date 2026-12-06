@@ -99,7 +99,7 @@ export interface ActivePrompt {
 	permissionExpired: boolean;
 	/** The ACP presentation ceiling won before a 129th tool call reached the wire. */
 	toolCallLimitReached: boolean;
-	/** The loop guard stopped a run of this prompt: an engine abort after it is the guard's, not the client's. */
+	/** A loop guard or autonomy limit stopped this run, not the client. */
 	guardStopped?: boolean;
 	errored: boolean;
 	errorMessage?: string;
@@ -747,7 +747,10 @@ function applyStopReason(active: ActivePrompt, message: unknown): void {
 	delete active.failure;
 	delete active.modelRouteRefusal;
 	// ACP has no stop reason for a harness limit other than max_turn_requests; cancelled is the client's.
-	active.stopReason = mapped === "cancelled" && active.guardStopped === true ? "max_turn_requests" : mapped;
+	active.stopReason =
+		active.guardStopped === true && (mapped === "cancelled" || mapped === "end_turn" || mapped === "max_tokens")
+			? "max_turn_requests"
+			: mapped;
 }
 
 export function outputText(value: unknown): string {
@@ -1371,6 +1374,10 @@ export function handleChatEvent(
 		return;
 	}
 	if (event.type === "agent_start" || event.type === "agent_end") {
+		if (event.type === "agent_start") {
+			if (active.guardStopped === true && active.stopReason === "max_turn_requests") active.stopReason = "end_turn";
+			active.guardStopped = false;
+		}
 		// A run names the operator turn its calls journal under at both ends; a steer may move it in between (#434 §11.3).
 		const turnId = eventString(event, "turnId");
 		if (turnId) active.turn.turnIds.add(turnId);
@@ -1381,6 +1388,11 @@ export function handleChatEvent(
 		for (const message of messages) noteSettledCalls(active.turn, message);
 		const last = [...messages].reverse().find((message) => isRecord(message) && message.role === "assistant");
 		if (last !== undefined) applyStopReason(active, last);
+		// A guard that stopped a required reprompt is the cause, not the empty reply that prompted it.
+		if (active.guardStopped === true && active.stopReason === "max_turn_requests") {
+			delete active.noAnswer;
+			return;
+		}
 		// ACP has no failed stopReason: return refusal so third-party clients do not treat a no-answer turn as complete,
 		// and carry the typed cause in turn _meta so PanCode clients tell it apart from a provider refusal and render failed.
 		const ending = classifyTurnEnding(messages as ReadonlyArray<AgentMessage>);

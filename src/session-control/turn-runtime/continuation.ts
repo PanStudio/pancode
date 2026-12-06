@@ -108,20 +108,18 @@ export function createContinuation(scope: AgentBuildScope) {
 	// only for a final message this hook never saw: an engine that does not
 	// call finishTurn, or its thrown-failure path.
 	const finishTurn: AgentHook<"finishTurn"> = async (turn) => {
-		// The tool batch has settled and no request has left for the next round.
-		if (scope.currentRun() && deps.stopAtToolBoundary?.() === true) return { action: "end" };
-		// A tool batch that did not terminate, or an operator message already
-		// queued, carries the run on: this is not its final turn.
-		const final = !hasStructuredToolCall(turn.message) || scope.pendingTerminalToolResult !== null;
+		const final =
+			!hasStructuredToolCall(turn.message) || (turn.batchTerminated ?? scope.pendingTerminalToolResult !== null);
+		const abortedOrErrored = turn.message.stopReason === "error" || turn.message.stopReason === "aborted";
+		const stopAtBoundary = (turnFinished: boolean) =>
+			scope.currentRun() && deps.stopAtToolBoundary?.({ turnFinished }) === true;
+		// The batch has settled. A cap can still stop a host-requested continuation below, but not a finished answer.
+		if (!abortedOrErrored && stopAtBoundary(final)) return { action: "end" };
 		// Operator messages waiting in PanCode's queue reach the engine here, after
 		// the tool batch and before Pi's steering poll, so the check below sees
 		// them and the run carries on with them instead of ending around them.
 		// An errored or aborted turn hands nothing over; the settle path decides.
-		if (
-			turn.message.stopReason !== "error" &&
-			turn.message.stopReason !== "aborted" &&
-			state.activeInterruptReason === null
-		) {
+		if (!abortedOrErrored && state.activeInterruptReason === null) {
 			deps.queueHandOver?.atFinishTurn(final);
 		}
 		// A declared turn still settles before a queued message carries the run on: its terminal row, turn_end and seal
@@ -132,6 +130,7 @@ export function createContinuation(scope: AgentBuildScope) {
 		// asks for nothing more.
 		if (state.turnCompletion !== null) scope.requiredToolReminder = null;
 		if (scope.requiredToolReminder !== null && scope.currentRun() && state.activeInterruptReason === null) {
+			if (stopAtBoundary(false)) return { action: "end" };
 			return { action: "continue" };
 		}
 		// A call the model only wrote out never ran, and an empty reply answered nothing. One more round through normal
@@ -152,6 +151,7 @@ export function createContinuation(scope: AgentBuildScope) {
 				? claimToolMarkupReprompt(state.toolMarkupReprompt, state.activeUserTurnId, state.turnToolCalls)
 				: null;
 		if (repromptBudget !== null && reprompt !== null) {
+			if (stopAtBoundary(false)) return { action: "end" };
 			state.toolMarkupReprompt = repromptBudget;
 			scope.requiredToolReminder = reprompt.reminder;
 			deps.emitNotice(reprompt.notice, "warning", reprompt.noticeKey);
@@ -189,16 +189,18 @@ export function createContinuation(scope: AgentBuildScope) {
 			scope.lastActivityAt = performance.now();
 		}
 		if (!scope.currentRun() || state.activeInterruptReason !== null) return undefined;
-		if (turn.message.stopReason === "error" || turn.message.stopReason === "aborted") return undefined;
+		if (abortedOrErrored) return undefined;
 		// `finish` is turn-terminal (fleet design 4.3): a declared turn takes no further round, whatever asked.
 		if (state.turnCompletion !== null) return undefined;
 		if (!state.continuation.requested) {
 			if (!finishRoundFor(state.turnCalledWork || stalledYield)) return undefined;
+			if (stopAtBoundary(false)) return { action: "end" };
 			state.finishRoundSpent = true;
 			middlewareToolChoice.apply([{ kind: "require_tool", toolName: ToolNames.Finish }]);
 			scope.requiredToolReminder = FINISH_DECLARATION_REMINDER;
 			return { action: "continue" };
 		}
+		if (stopAtBoundary(false)) return { action: "end" };
 		state.continuation.carryIntoRun();
 		return { action: "continue" };
 	};

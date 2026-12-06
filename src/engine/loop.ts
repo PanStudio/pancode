@@ -502,7 +502,13 @@ async function runTurns(
 					newMessages.push(result);
 				}
 			}
-			lastTurn = { message, toolResults, context, newMessages };
+			lastTurn = {
+				message,
+				toolResults,
+				context,
+				newMessages,
+				...(toolCalls.length > 0 ? { batchTerminated: !moreToolCalls } : {}),
+			};
 			const decision = await config.finishTurn?.(lastTurn, signal);
 			await emit({ type: "turn_end", message, toolResults });
 			if (decision?.action === "end") {

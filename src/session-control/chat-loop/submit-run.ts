@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { toContextOverflowError } from "../../domains/providers/errors.js";
+import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/autonomy-window.js";
 import {
 	classifyRecoveryFailure,
 	isRetryableRecoveryFailure,
@@ -67,8 +68,18 @@ export async function runSubmittedTurn(
 	turn: SubmitTurn,
 	input: SubmitRunInput,
 ): Promise<void> {
-	const { context, emitNotice, messagePath, queues, recordRecovery, recovery } = loop;
+	const { context, deps, emitNotice, messagePath, queues, recordRecovery, recovery } = loop;
 	const { options, admissionCurrent, pathMessage, agentRuntime, runtimePromptText, images } = input;
+	// A recovery sends another request without passing through submit's autonomy admission.
+	const capBlocksRecovery = (): boolean => {
+		const stop = loop.boundaryStop;
+		if (stop?.abortReason === AUTONOMOUS_CAP_REASON) {
+			loop.boundaryStop = null;
+			loop.api.cancel(stop);
+			return true;
+		}
+		return (deps.autonomy?.halted() ?? null) !== null;
+	};
 	// A failure before the turn is committed is the submit's own, not an engine failure for recovery to read.
 	let committed = false;
 	const startPrompt = (userTurnId: string | null): Promise<void> => {
@@ -118,7 +129,8 @@ export async function runSubmittedTurn(
 			admissionCurrent() &&
 			state.synthesisToolLock &&
 			state.activeInterruptReason === null &&
-			isLockedSynthesisFallbackOnly(agentRuntime.agent.state.messages.at(-1))
+			isLockedSynthesisFallbackOnly(agentRuntime.agent.state.messages.at(-1)) &&
+			!capBlocksRecovery()
 		) {
 			// Deliver the pair atomically. The normal follow-up queue drains one
 			// message at a time; queuing these separately creates an extra round
@@ -148,7 +160,7 @@ export async function runSubmittedTurn(
 		) {
 			const turnId = state.activeUserTurnId;
 			const stoppedFor = state.repetitionAbortReason;
-			if (turnId === null || stoppedFor === null) break;
+			if (turnId === null || stoppedFor === null || capBlocksRecovery()) break;
 			state.repetitionRepromptStages = stage;
 			state.repetitionRepromptTurnId = turnId;
 			state.repetitionAbortReason = null;
@@ -196,6 +208,7 @@ export async function runSubmittedTurn(
 		) {
 			const turnId = state.activeUserTurnId;
 			if (turnId !== null && state.thinkingLengthRecoveryTurnId !== turnId) {
+				if (capBlocksRecovery()) return;
 				state.thinkingLengthRecoveryTurnId = turnId;
 				// The cut-off reply is in the ledger; replaying it would resend the deliberation.
 				const stopped = agentRuntime.agent.state.messages.at(-1);

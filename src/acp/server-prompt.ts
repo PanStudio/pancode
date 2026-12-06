@@ -399,6 +399,11 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 				...(component !== null ? { reason: "component-missing", component } : (preModel ?? {})),
 			});
 		}
+		if (
+			active.guardStopped === true &&
+			(active.stopReason === "end_turn" || active.stopReason === "cancelled" || active.stopReason === "max_tokens")
+		)
+			return respond("max_turn_requests");
 		return respond(active.stopReason);
 	});
 }

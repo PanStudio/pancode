@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ownerTelemetryContext } from "../../core/telemetry/context.js";
+import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/autonomy-window.js";
 import type { ChatCancelOptions, ChatLoop } from "../chat-loop.js";
 import type { ChatLoopCancelState } from "../turn-state.js";
 import { isOperatorCancelReason, OPERATOR_CANCEL_REASON } from "./messages.js";
@@ -44,9 +45,12 @@ export function createChatLoopCancel(
 				// Mid-run the stop waits for the round's tool batch; finishTurn lands it
 				// before the next model request. Between runs nothing is in flight.
 				if (state.streaming && state.runtime?.agent.signal?.aborted !== true) {
-					loop.boundaryStop ??= stop;
+					if (loop.boundaryStop === null || loop.boundaryStop.abortReason === AUTONOMOUS_CAP_REASON)
+						loop.boundaryStop = stop;
 					return;
 				}
+				// The window stays latched for the next autonomous run; there is no turn left to cancel.
+				if (!state.streaming && stop.abortReason === AUTONOMOUS_CAP_REASON) return;
 				loop.api.cancel(stop);
 				return;
 			}

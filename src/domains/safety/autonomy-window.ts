@@ -115,8 +115,8 @@ export interface AutonomyStatus {
 }
 
 export interface AutonomyWindow {
-	/** One settled main-session tool call. */
-	toolCall(): void;
+	/** One settled main-session tool call. A call excluded from the cap still counts toward this turn's meter. */
+	toolCall(options?: { countTowardsCap?: boolean }): void;
 	/** Settled main-session tool calls since the turn started, counted at yolo only. */
 	turnToolCalls(): number;
 	/** Usage one settled main-session model call reported (`call.settled` payload.usage). */
@@ -275,13 +275,13 @@ export function createAutonomyWindow(deps: AutonomyWindowDeps): AutonomyWindow {
 	};
 
 	return {
-		toolCall() {
+		toolCall({ countTowardsCap = true } = {}) {
 			const caps = counting();
 			if (caps === null) return;
-			toolCalls += 1;
 			turnToolCalls += 1;
+			if (countTowardsCap) toolCalls += 1;
 			flushJudge();
-			check(caps);
+			if (countTowardsCap) check(caps);
 		},
 		turnToolCalls: () => turnToolCalls,
 		tokens(callUsage) {
@@ -488,12 +488,12 @@ function openDecisionsClause(open: ReadonlyArray<OpenDecision>, list: boolean): 
 }
 
 /**
- * The pause notice: the interactive one names the keys, the headless one the command that resumes. A judge-streak
+ * The pause notice names the way to resume on the operator's surface. A judge-streak
  * end lists the open decisions it leaves (ob-yolo D4); a cap counts them.
  */
 export function autonomyHaltNotice(
 	halt: AutonomyHalt,
-	surface: "interactive" | "headless" = "interactive",
+	surface: "interactive" | "headless" | "acp" = "interactive",
 	open: ReadonlyArray<OpenDecision> = [],
 ): string {
 	const left = openDecisionsClause(open, halt.kind === "judge");
@@ -509,9 +509,13 @@ export function autonomyHaltNotice(
 		return `${what} after ${spent}; review it, then \`pancode run --continue "<prompt>"\` resumes with a fresh window${left === "" ? "" : `.${left}`}`;
 	}
 	if (halt.kind === "judge") {
+		if (surface === "acp")
+			return `YOLO paused: the safety judge blocked too many calls (${halt.detail}). A new message continues and turns review back on.${left}`;
 		return `YOLO paused: the safety judge blocked too many calls (${halt.detail}). Enter on an empty prompt continues and turns review back on; a new message also continues.${left}`;
 	}
 	if (halt.kind === "exploration") {
+		if (surface === "acp")
+			return `YOLO paused: ${halt.detail} (${spent}). Send the decision or the next step; a new message continues with a fresh streak.${left}`;
 		return `YOLO paused: ${halt.detail} (${spent}). Send the decision or the next step; Enter on an empty prompt continues with a fresh streak.${left}`;
 	}
 	const again =
@@ -520,6 +524,7 @@ export function autonomyHaltNotice(
 			: halt.kind === "tokens"
 				? `another ${formatCount(halt.limit ?? 0)} cap tokens`
 				: `another ${halt.limit} minutes`;
+	if (surface === "acp") return `YOLO paused: ${halt.detail} (${spent}). A new message continues for ${again}.${left}`;
 	return `YOLO paused: ${halt.detail} (${spent}). Enter on an empty prompt continues for ${again}; a new message also continues.${left}`;
 }
 
