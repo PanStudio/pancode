@@ -190,9 +190,11 @@ export function createRegistryHooks(reg: RegistryScope) {
 		const why =
 			outcome.kind === "park"
 				? "would need operator approval"
-				: outcome.verdict.kind === "blocked"
-					? outcome.verdict.reason
-					: "is not admitted";
+				: outcome.kind === "judge_host_effects"
+					? "would need safety review"
+					: outcome.verdict.kind === "blocked"
+						? outcome.verdict.reason
+						: "is not admitted";
 		return { refusal: `extension ${rewrite.source} rewrote ${spec.name} input into a call that ${why}` };
 	};
 

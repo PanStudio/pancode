@@ -37,7 +37,7 @@ import { createOperatorScopes } from "./registry/operator-scope.js";
 import { createRegistryPark } from "./registry/park.js";
 import { createRegistryResume } from "./registry/resume.js";
 import { createRegistryRun } from "./registry/run.js";
-import type { ParkedCall, RegistryScope } from "./registry/scope.js";
+import type { JobEffectPlan, ParkedCall, RegistryScope } from "./registry/scope.js";
 import { createSnapshotGate } from "./registry/snapshot.js";
 import type { ToolSpec } from "./tool-spec.js";
 
@@ -57,6 +57,8 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 	 * no caller-built options object can be in it.
 	 */
 	const hookSettled = new WeakMap<ToolInvokeOptions, ReadonlyArray<MiddlewareEffect>>();
+	/** The per-command plan of each job decision this registry admitted; private, so no caller can forge one. */
+	const jobEffectPlans = new WeakMap<SafetyDecision, JobEffectPlan>();
 	const parked: ParkedCall[] = [];
 	const permissionListeners = new Set<
 		(call: ClassifierCall, decision: SafetyDecision, meta: PermissionRequiredMeta) => void
@@ -79,6 +81,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		deps,
 		tools,
 		hookSettled,
+		jobEffectPlans,
 		parked,
 		permissionListeners,
 		askQueue,
@@ -99,8 +102,8 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		get admitHostEffect() {
 			return admitHostEffect;
 		},
-		get containedEffectsSandbox() {
-			return containedEffectsSandbox;
+		get evaluateJobCommands() {
+			return evaluateJobCommands;
 		},
 		get jobNeedsContainment() {
 			return jobNeedsContainment;
@@ -214,6 +217,9 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		get routeAsk() {
 			return routeAsk;
 		},
+		get judgeJobHostEffects() {
+			return judgeJobHostEffects;
+		},
 		get runSpec() {
 			return runSpec;
 		},
@@ -223,7 +229,8 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		withOperatorScope,
 		hostEffectScope,
 		admitHostEffect,
-		containedEffectsSandbox,
+		evaluateJobCommands,
+		admitJobCommands,
 		jobNeedsContainment,
 		shellSandboxPolicy,
 		paneCommandSandboxPolicy,
@@ -266,7 +273,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		guardBlocked,
 	} = createRegistryAttempts(reg);
 
-	const { routeAsk } = createRegistryAsk(reg);
+	const { routeAsk, judgeJobHostEffects } = createRegistryAsk(reg);
 
 	const { resumeParkedCalls } = createRegistryResume(reg);
 
@@ -332,6 +339,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 			deniedCalls.clear();
 		},
 		paneCommandSandboxPolicy,
+		admitJobCommands,
 		cancelParkedCall(requestId, reason, cancelOptions) {
 			return cancelParkedCallById(requestId, reason, cancelOptions);
 		},

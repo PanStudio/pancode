@@ -116,24 +116,26 @@ function jobCommands(runner: Extract<JobRunner, { kind: "command" }>): ReadonlyA
 	return [runner, ...(runner.also ?? [])];
 }
 
+function attestSingleCommand(command: { readonly argv: readonly string[]; readonly executableSha256?: string }): void {
+	const file = command.argv[0];
+	if (
+		!file ||
+		!isAbsolute(file) ||
+		realpathSync(file) !== file ||
+		!command.executableSha256 ||
+		executableHash(file) !== command.executableSha256
+	)
+		throw new Error(
+			"Job executable identity changed or is unavailable; create a newly admitted job for the current executable.",
+		);
+}
+
 export function attestJobCommand(runner: Extract<JobRunner, { kind: "command" }>): void {
-	for (const command of jobCommands(runner)) {
-		const file = command.argv[0];
-		if (
-			!file ||
-			!isAbsolute(file) ||
-			realpathSync(file) !== file ||
-			!command.executableSha256 ||
-			executableHash(file) !== command.executableSha256
-		)
-			throw new Error(
-				"Job executable identity changed or is unavailable; create a newly admitted job for the current executable.",
-			);
-	}
+	for (const command of jobCommands(runner)) attestSingleCommand(command);
 }
 
 /** Where one job occurrence's commands run (P8): their label, and the policy that holds them when one does. */
-interface JobLaunch {
+export interface JobLaunch {
 	label: HostLaunchLabel;
 	policy?: MainSandboxPolicy;
 }
@@ -174,13 +176,24 @@ export function jobLaunch(
  */
 export function jobCommandEffect(runner: JobRunner, cwd: string): readonly HostEffectCall[] {
 	if (runner.kind !== "command") return [];
-	return jobCommands(runner).map((command, index) => ({
-		label: index === 0 ? "scheduled command" : `scheduled condition ${index + 1} command`,
-		call: {
-			tool: ToolNames.Bash,
-			args: { command: command.argv.map(shellQuote).join(" "), cwd, unsandboxed: true },
-		},
-	}));
+	let canonicalCwd: string;
+	try {
+		canonicalCwd = realpathSync(cwd);
+	} catch {
+		canonicalCwd = cwd;
+	}
+	return jobCommands(runner).map((command, index) => {
+		let argv = command.argv;
+		const head = argv[0];
+		if (head !== undefined && isAbsolute(head)) {
+			const rel = relative(canonicalCwd, head);
+			if (rel !== "" && !relativePathEscapes(rel)) argv = [`./${rel.replace(/\\/gu, "/")}`, ...argv.slice(1)];
+		}
+		return {
+			label: index === 0 ? "scheduled command" : `scheduled condition ${index + 1} command`,
+			call: { tool: ToolNames.Bash, args: { command: argv.map(shellQuote).join(" "), cwd, unsandboxed: true } },
+		};
+	});
 }
 
 /** At yolo nobody is there to log a CLI in, so the code host tokens pass despite the credential scrub (#445). */
@@ -271,6 +284,11 @@ async function pollCommand(
 	};
 }
 
+/** Whether a job's launch is one per command rather than one for all. */
+function isJobLaunchList(launch: JobLaunch | ReadonlyArray<JobLaunch>): launch is ReadonlyArray<JobLaunch> {
+	return Array.isArray(launch);
+}
+
 /**
  * The command gets the environment bash gets, credentials scrubbed, so cluster tools it calls work. A job with
  * further conditions polls every one of their commands too and records what each predicate reads, so the controller
@@ -280,15 +298,18 @@ export async function executeJobCommand(
 	context: JobExecutionContext,
 	autonomy?: AutonomyLevel,
 	envPolicy: SandboxEnvPolicy = { passEnv: [], secretNames: [] },
-	launch?: JobLaunch,
+	launch?: JobLaunch | ReadonlyArray<JobLaunch>,
 ): Promise<JobRunResult> {
 	const runner = context.job.spec.runner;
 	if (runner.kind !== "command") throw new Error("Command job runner received a main occurrence.");
 	attestJobCommand(runner);
 	if (!context.start()) return { outcome: "deferred", summary: "Job execution is no longer admitted." };
+	// Each command runs as its direct call was admitted: one launch for all, or one per command by index.
+	const launchOf = (index: number): JobLaunch | undefined =>
+		launch === undefined || !isJobLaunchList(launch) ? launch : launch[index];
 	const also = runner.also;
 	if (also === undefined) {
-		const poll = await pollCommand(runner.argv, context, autonomy, envPolicy, launch);
+		const poll = await pollCommand(runner.argv, context, autonomy, envPolicy, launchOf(0));
 		return {
 			outcome: poll.failed ? "failed" : "succeeded",
 			summary: JSON.stringify(poll.report),
@@ -302,13 +323,14 @@ export async function executeJobCommand(
 	}
 	const until = context.job.spec.until;
 	if (until === null) throw new Error("Command job conditions require the job's own until.");
-	const conditions = [{ argv: runner.argv, until }, ...also];
+	const conditions = [{ ...runner, until }, ...also];
 	const polls: Array<{ condition: number; poll: CommandPoll }> = [];
 	for (const [index, condition] of conditions.entries()) {
 		if (context.signal.aborted) break;
+		attestSingleCommand(condition);
 		polls.push({
 			condition: index + 1,
-			poll: await pollCommand(condition.argv, context, autonomy, envPolicy, launch),
+			poll: await pollCommand(condition.argv, context, autonomy, envPolicy, launchOf(index)),
 		});
 		if (polls.at(-1)?.poll.cleanupUnresolved === true) break;
 	}

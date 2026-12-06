@@ -355,6 +355,14 @@ export interface ToolInvokeOptions {
 	 * from a caller.
 	 */
 	shellSandbox?: MainSandboxPolicy;
+	/**
+	 * Set by the main session's registry on a command job whose effects admission decided one by one: the sandbox
+	 * policy each command runs in, by effect index, or undefined for a command admitted to run uncontained. Never
+	 * taken from a caller.
+	 */
+	effectShellSandboxes?: ReadonlyArray<MainSandboxPolicy | undefined>;
+	/** Registry-owned: the safety judge allowed this invocation. Never taken from a caller. */
+	safetyJudgeAllowed?: true;
 	/** Trusted resolved model capability; never read from tool arguments. */
 	supportsImages?: boolean;
 	/** Trusted effective context window in tokens; sizes the per-turn observation pool. */
@@ -767,6 +775,14 @@ export interface ToolRegistry {
 	forgetRefusals(): void;
 	/** Resolve the main-session OS sandbox policy for a detached command pane, or refuse when unavailable. */
 	paneCommandSandboxPolicy(cwd: string, options?: { readOnly?: boolean }): MainSandboxPolicy | { refused: string };
+	/**
+	 * Host-only: whether a command job's effects would run as the direct bash calls they stand for, with the same
+	 * containment. `needs_judge` names an ask only the safety judge may still admit, at the registry's own invoke.
+	 */
+	admitJobCommands?(
+		effects: ReadonlyArray<HostEffectCall>,
+		constraints?: TurnConstraints,
+	): { kind: "allow" } | { kind: "needs_judge"; reason: string } | { kind: "deny"; reason: string };
 	/**
 	 * Resolve one parked call with a `blocked` verdict carrying `reason`.
 	 * Returns true when the request was found. `denied` marks an answer that

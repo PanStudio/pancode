@@ -16,6 +16,7 @@ import { layeredConfineList } from "../core/settings-layers.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import {
+	narrowTurnConstraints,
 	snapshotTurnConstraints,
 	toolSurfaceSources,
 	turnAllowsTool,
@@ -29,6 +30,7 @@ import {
 	attestJobCommand,
 	canonicalJobCwd,
 	executeJobCommand,
+	type JobLaunch,
 	jobCommandEffect,
 	jobLaunch,
 	prepareJobCommand,
@@ -52,6 +54,8 @@ export interface JobToolDeps {
 	constraints(): ToolInvokeOptions["turnConstraints"];
 	hostRefusal(): string | null;
 	admissionRefusal?(runner: JobRunner, owner: JobOwner, constraints: TurnConstraints | null): string | null;
+	/** Carries the registry's judge verdict into the controller's final authority check. */
+	withRegistryJudged?<T>(judged: boolean, fn: () => Promise<T>): Promise<T>;
 }
 
 function predicateSchema(description: string) {
@@ -95,6 +99,7 @@ export function createJobTool(deps: JobToolDeps): {
 	runCommand(context: JobExecutionContext): Promise<JobRunResult>;
 } {
 	const prepared = new WeakMap<Record<string, unknown>, PreparedJob>();
+	const withRegistryJudged = deps.withRegistryJudged ?? (<T>(_judged: boolean, fn: () => Promise<T>) => fn());
 	const fields = new Set([
 		"action",
 		"job_id",
@@ -396,10 +401,30 @@ export function createJobTool(deps: JobToolDeps): {
 			try {
 				if (artifact.kind === "execution") {
 					const cwd = artifact.context.job.owner.cwd;
-					const launch = jobLaunch(options?.shellSandbox, (deps.confine ?? (() => layeredConfineList(cwd)))(), cwd);
-					if ("refused" in launch) return { kind: "error", message: `job: ${launch.refused}` };
+					const confine = (deps.confine ?? (() => layeredConfineList(cwd)))();
+					const runner = artifact.context.job.spec.runner;
+					const effectSandboxes = options?.effectShellSandboxes;
+					let launch: JobLaunch | JobLaunch[];
+					if (effectSandboxes !== undefined && runner.kind === "command") {
+						// Each command runs in the sandbox its own direct call was admitted in.
+						const launches: JobLaunch[] = [];
+						const commands = 1 + (runner.also?.length ?? 0);
+						for (let index = 0; index < commands; index += 1) {
+							const decided = jobLaunch(effectSandboxes[index], confine, cwd);
+							if ("refused" in decided) return { kind: "error", message: `job: ${decided.refused}` };
+							launches.push(decided);
+						}
+						launch = launches;
+					} else {
+						const decided = jobLaunch(options?.shellSandbox, confine, cwd);
+						if ("refused" in decided) return { kind: "error", message: `job: ${decided.refused}` };
+						launch = decided;
+					}
+					if (options?.signal?.aborted === true) return { kind: "error", message: "job: cancelled before execution." };
 					const { value: result, launches } = await collectHostLaunches(() =>
-						executeJobCommand(artifact.context, deps.autonomy?.(), deps.sandboxEnv?.(), launch),
+						withRegistryJudged(options?.safetyJudgeAllowed === true, () =>
+							executeJobCommand(artifact.context, deps.autonomy?.(), deps.sandboxEnv?.(), launch),
+						),
 					);
 					const record = launches.at(-1);
 					return {
@@ -419,18 +444,26 @@ export function createJobTool(deps: JobToolDeps): {
 					throw new Error(
 						"job: creator session/generation changed during admission; submit the command in the current conversation.",
 					);
+				if ((artifact.kind === "create" || artifact.action === "resume") && options?.signal?.aborted === true)
+					return { kind: "error", message: "job: cancelled before execution." };
 				const job =
 					artifact.kind === "create"
-						? await deps.controller.create(
-								{ ...artifact.input, ...(options?.turnId === undefined ? {} : { originTurnId: options.turnId }) },
-								artifact.owner,
+						? await withRegistryJudged(options?.safetyJudgeAllowed === true, () =>
+								deps.controller.create(
+									{ ...artifact.input, ...(options?.turnId === undefined ? {} : { originTurnId: options.turnId }) },
+									artifact.owner,
+								),
 							)
-						: await deps.controller.control(
-								artifact.id,
-								artifact.action,
-								artifact.owner,
-								artifact.now ? { now: true } : undefined,
-							);
+						: artifact.action === "resume"
+							? await withRegistryJudged(options?.safetyJudgeAllowed === true, () =>
+									deps.controller.control(artifact.id, "resume", artifact.owner),
+								)
+							: await deps.controller.control(
+									artifact.id,
+									artifact.action,
+									artifact.owner,
+									artifact.now ? { now: true } : undefined,
+								);
 				return jobToolResult(job);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
@@ -475,6 +508,7 @@ export function createJobTool(deps: JobToolDeps): {
 		async runCommand(context) {
 			const args = { action: "execute_occurrence", job_id: context.job.id, execution_id: context.executionId };
 			prepared.set(args, { kind: "execution", context });
+			const effectiveConstraints = narrowTurnConstraints(context.job.spec.constraints ?? undefined, deps.constraints());
 			const verdict = await deps.registry.invoke(
 				{ tool: ToolNames.Job, args },
 				{
@@ -482,7 +516,7 @@ export function createJobTool(deps: JobToolDeps): {
 					signal: context.signal,
 					origin: "harness",
 					nested: true,
-					...(context.job.spec.constraints === null ? {} : { turnConstraints: context.job.spec.constraints }),
+					...(effectiveConstraints === undefined ? {} : { turnConstraints: effectiveConstraints }),
 				},
 			);
 			if (verdict.kind !== "ok") return { outcome: "failed", summary: verdict.reason, errorClass: "permission" };

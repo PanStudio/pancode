@@ -18,8 +18,8 @@ import { type AutonomyLevel, DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/a
 import { type DispatchPlanView, describeDispatchPlan } from "../dispatch-plan.js";
 import type { ToolSpec } from "../tool-spec.js";
 import { applyRegisteredToolClassification } from "./call-prep.js";
-import type { OneShotGrant, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
-import type { AdmitOutcome, ContainedRoots, RegistryScope, SessionConsentObstacle } from "./scope.js";
+import type { HostEffectCall, OneShotGrant, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
+import type { AdmitOutcome, ContainedRoots, JobEffectPlan, RegistryScope, SessionConsentObstacle } from "./scope.js";
 import {
 	blockDecision,
 	blockedVerdict,
@@ -29,6 +29,24 @@ import {
 	skillSurfaceBlockedVerdict,
 	toDispatchPlanAskDecision,
 } from "./verdicts.js";
+
+/** What a call's host effects leave for admit to do. */
+interface HostEffectsOutcome {
+	obstacle: Extract<AdmitOutcome, { kind: "terminal" }> | SessionConsentObstacle | null;
+	/** The sandbox the call's commands must run in, when every one is admitted contained. */
+	contained: ContainedRoots | null;
+	/** How each command of an admitted job runs. */
+	plan: JobEffectPlan | null;
+	/** Job commands only the safety judge may still admit. */
+	judge: Extract<AdmitOutcome, { kind: "judge_host_effects" }> | null;
+}
+
+const NO_HOST_EFFECT_OBSTACLE: HostEffectsOutcome = { obstacle: null, contained: null, plan: null, judge: null };
+
+/** The session's test-runner consent, the only obstacle among a call's host effects. */
+function consentObstacle(label: string, decision: SafetyDecision): SessionConsentObstacle {
+	return { kind: "session-consent", label, decision };
+}
 
 /**
  * An escape the operator would decide on must say why, so the card has something to weigh (D9): the refusal of
@@ -180,9 +198,10 @@ export function createRegistryAdmission(reg: RegistryScope) {
 				verdict: reg.withDenial(unstated, "pancode_policy", allowedBy, UNSANDBOXED_REASON_REQUIRED_CODE),
 			};
 		}
-		const hostEffects = admitHostEffects(call, spec, admission, level);
+		const hostEffects = admitHostEffects(call, spec, admission, level, options, grant);
 		const effectOutcome = hostEffects.obstacle;
 		if (effectOutcome?.kind === "terminal") return effectOutcome;
+		if (hostEffects.judge !== null) return hostEffects.judge;
 		// Commands admitted only contained carry their sandbox on the decision of the call that runs them (XR-12).
 		const contained = hostEffects.contained;
 		const contain = (decision: SafetyDecision): SafetyDecision =>
@@ -204,6 +223,8 @@ export function createRegistryAdmission(reg: RegistryScope) {
 			}
 			const allowed = contain(admission.decision);
 			reg.recordRegistryDisposition(call, allowed, "allowed");
+			// Each command runs as its direct call was admitted: in its sandbox, or uncontained where that was admitted.
+			if (hostEffects.plan !== null) reg.jobEffectPlans.set(allowed, hostEffects.plan);
 			return { kind: "execute", spec, decision: allowed };
 		}
 		const askDecision = contain(
@@ -351,14 +372,13 @@ export function createRegistryAdmission(reg: RegistryScope) {
 		spec: ToolSpec,
 		callAdmission: AdmissionDisposition,
 		level: AutonomyLevel,
-	): {
-		obstacle: Extract<AdmitOutcome, { kind: "terminal" }> | SessionConsentObstacle | null;
-		/** The sandbox the call's commands must run in, when they are admitted only contained. */
-		contained: ContainedRoots | null;
-	} => {
+		options: ToolInvokeOptions | undefined,
+		grant: OneShotGrant | undefined,
+	): HostEffectsOutcome => {
 		const decision = callAdmission.decision;
 		const effects = spec.hostEffectCalls?.(call.args ?? {}) ?? [];
-		if (effects.length === 0) return { obstacle: null, contained: null };
+		if (effects.length === 0) return NO_HOST_EFFECT_OBSTACLE;
+		if (call.tool === ToolNames.Job) return admitJobEffects(call, spec, callAdmission, effects, level, options, grant);
 		let hard: { label: string; cause: string } | null = null;
 		let soft: { label: string; cause: string } | null = null;
 		let consent: { label: string; cause: string; decision: SafetyDecision } | null = null;
@@ -376,35 +396,103 @@ export function createRegistryAdmission(reg: RegistryScope) {
 				if (consent === null) consent = { label: effect.label, cause: admission.reason, decision: admission.decision };
 			} else if (soft === null) soft = { label: effect.label, cause: admission.reason };
 		}
-		// A scheduled command whose uncontained call would ask runs contained when
-		// bash would run that same command contained unasked: the job meets the
-		// sandbox rule its equivalent bash call meets, so a refused job never
-		// pushes the model into a shell wait loop (XR-12). The sandbox rides on
-		// the decision, so a decision without a policy to carry it keeps the refusal.
-		let contained: ContainedRoots | null = null;
-		if (call.tool === ToolNames.Job && decision.policy !== undefined && hard === null && soft !== null) {
-			contained = reg.containedEffectsSandbox(effects, level);
-			if (contained !== null) soft = null;
-		}
-		const consentParks =
-			callAdmission.kind === "allow" ||
-			(callAdmission.kind === "ask" &&
-				callAdmission.source === "autonomy" &&
-				callAdmission.approvalAuthority === "operator");
-		if (hard === null && soft === null && consentParks && consent !== null && consent.decision.kind === "ask") {
-			return { obstacle: { kind: "session-consent", label: consent.label, decision: consent.decision }, contained };
-		}
+		if (
+			hard === null &&
+			soft === null &&
+			consentParksFor(callAdmission) &&
+			consent !== null &&
+			consent.decision.kind === "ask"
+		)
+			return { ...NO_HOST_EFFECT_OBSTACLE, obstacle: consentObstacle(consent.label, consent.decision) };
 		const refused = hard ?? soft ?? consent;
-		if (refused === null) return { obstacle: null, contained };
+		if (refused === null) return NO_HOST_EFFECT_OBSTACLE;
+		return { ...NO_HOST_EFFECT_OBSTACLE, obstacle: refuseHostEffect(call, decision, refused, hard !== null) };
+	};
+	/** Whether a call's own admission lets a session-consent ask among its effects park with it. */
+	const consentParksFor = (callAdmission: AdmissionDisposition): boolean =>
+		callAdmission.kind === "allow" ||
+		(callAdmission.kind === "ask" &&
+			callAdmission.source === "autonomy" &&
+			callAdmission.approvalAuthority === "operator");
+	/**
+	 * A job's commands, each admitted as the direct bash call it stands for, with that call's containment: run a job
+	 * if the same command would run directly, rechecked at each occurrence. A command bash runs contained runs in that
+	 * sandbox and one bash runs uncontained runs uncontained; an ask the safety judge may answer goes to the judge before
+	 * the job runs; any other ask refuses, because a command job never parks for an operator card.
+	 */
+	const admitJobEffects = (
+		call: ClassifierCall,
+		spec: ToolSpec,
+		callAdmission: AdmissionDisposition,
+		effects: ReadonlyArray<HostEffectCall>,
+		level: AutonomyLevel,
+		options: ToolInvokeOptions | undefined,
+		grant: OneShotGrant | undefined,
+	): HostEffectsOutcome => {
+		if (callAdmission.kind === "deny") return NO_HOST_EFFECT_OBSTACLE;
+		const decision = callAdmission.decision;
+		const { hard, soft, consent, judgeableAsks, sandboxes, uncontainedAllowed } = reg.evaluateJobCommands(
+			effects,
+			level,
+			options?.turnConstraints,
+		);
+		const refuse = (refused: { label: string; cause: string }, blocked: boolean): HostEffectsOutcome => ({
+			...NO_HOST_EFFECT_OBSTACLE,
+			obstacle: refuseHostEffect(call, decision, refused, blocked),
+		});
+		if (hard !== null) return refuse(hard, true);
+		if (soft !== null) return refuse(soft, false);
+		if (consent !== null) {
+			const unattended = deps.principal !== "worker" && deps.unattendedAsks?.() === true;
+			const occurrence = call.args?.action === "execute_occurrence";
+			if (
+				!unattended &&
+				!occurrence &&
+				judgeableAsks.length === 0 &&
+				consentParksFor(callAdmission) &&
+				consent.decision.kind === "ask"
+			)
+				return { ...NO_HOST_EFFECT_OBSTACLE, obstacle: consentObstacle(consent.label, consent.decision) };
+			return refuse(consent, false);
+		}
+		const pending = judgeableAsks[0];
+		if (pending !== undefined) {
+			// Only a call admitted on its own reaches the judge; a replayed approval never runs a command nobody judged.
+			if (callAdmission.kind !== "allow" || options?.signal?.aborted === true || grant !== undefined)
+				return refuse({ label: pending.label, cause: pending.admission.reason }, false);
+			return {
+				...NO_HOST_EFFECT_OBSTACLE,
+				judge: {
+					kind: "judge_host_effects",
+					spec,
+					decision: callAdmission.decision,
+					asks: judgeableAsks,
+					sandboxes,
+					uncontainedAllowed,
+				},
+			};
+		}
+		// The sandbox rides on the decision when every command runs contained, as a single command's always did (XR-12).
+		const head = sandboxes[0];
+		const contained = head !== undefined && head !== null && sandboxes.every((roots) => roots !== null) ? head : null;
+		return { ...NO_HOST_EFFECT_OBSTACLE, contained, plan: { sandboxes, uncontainedAllowed } };
+	};
+	/** The refusal of a call whose host effect would not be admitted as its direct call. */
+	const refuseHostEffect = (
+		call: ClassifierCall,
+		decision: SafetyDecision,
+		refused: { label: string; cause: string },
+		hard: boolean,
+	): Extract<AdmitOutcome, { kind: "terminal" }> => {
 		const reason = `${call.tool} refused: ${refused.label} would not be admitted as a direct call (${refused.cause})`;
 		const scheduled = call.tool === ToolNames.Job;
-		const reasonCode = hard !== null ? "host_effect_blocked" : "host_effect_not_admitted";
+		const reasonCode = hard ? "host_effect_blocked" : "host_effect_not_admitted";
 		const blocked = blockDecision(
 			decision,
 			{
 				short: reason,
 				detail: scheduled
-					? `${reason}. A scheduled job runs its command as this session, outside any sandbox, so the command must pass the admission its direct uncontained call would.`
+					? `${reason}. A scheduled job runs its command as this session, so the command must pass the admission its direct bash call would, with the same containment, and a job never waits for an approval.`
 					: `${reason}. Host verification runs each declared check as the dispatching agent, so each check must pass the admission its direct call would.`,
 				hints: scheduled
 					? [
@@ -419,7 +507,7 @@ export function createRegistryAdmission(reg: RegistryScope) {
 			{ reasonCode },
 		);
 		reg.recordRegistryDisposition(call, blocked, "blocked", { reasonCode });
-		return { obstacle: { kind: "terminal", verdict: { kind: "blocked", reason, decision: blocked } }, contained: null };
+		return { kind: "terminal", verdict: { kind: "blocked", reason, decision: blocked } };
 	};
 	return { evaluateCallAdmission, admit, deniedVerdict };
 }

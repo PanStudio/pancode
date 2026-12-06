@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { type JobOwner, type JobRecord, TURN_CONTINUATION_CAP } from "../core/job-types.js";
@@ -158,6 +159,19 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		return current;
 	};
 	const admissionAutonomy = deps.admissionAutonomy ?? deps.autonomy;
+	// A command job runs when its commands would run directly, with the same containment (u8).
+	const admitJobCommands = deps.registry.admitJobCommands?.bind(deps.registry);
+	// Overlapping command slots cannot borrow another invoke's judge allow; a timer cannot outlive it either.
+	const registryJudgeScope = new AsyncLocalStorage<{ registryJudgedDepth: number }>();
+	const withRegistryJudged = async <T>(judged: boolean, fn: () => Promise<T>): Promise<T> => {
+		if (!judged) return registryJudgeScope.exit(fn);
+		const scope = { registryJudgedDepth: 1 };
+		try {
+			return await registryJudgeScope.run(scope, fn);
+		} finally {
+			scope.registryJudgedDepth -= 1;
+		}
+	};
 	const mcpEvents = (): McpCapabilitySource | null => deps.mcpEvents?.() ?? null;
 	const events = createJobEventHub({
 		source: mcpEvents,
@@ -209,6 +223,8 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		onUnresolvedCommandCleanup: () => {
 			unresolvedCommandCleanup = true;
 		},
+		...(admitJobCommands !== undefined ? { admitCommand: admitJobCommands } : {}),
+		isRegistryJudged: () => (registryJudgeScope.getStore()?.registryJudgedDepth ?? 0) > 0,
 		notice: deps.notice,
 	};
 	const controller = createJobController({
@@ -252,7 +268,10 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		autonomy: admissionAutonomy,
 		...(deps.sandboxEnv !== undefined ? { sandboxEnv: deps.sandboxEnv } : {}),
 		...(deps.confine !== undefined ? { confine: deps.confine } : {}),
-		admissionRefusal: (runner, creator, constraints) => jobAuthorityRefusal(runtimeDeps, creator, runner, constraints),
+		admissionRefusal: (runner, creator, constraints) =>
+			// The registry's invoke right after this check runs the safety judge on any ask it may still answer.
+			jobAuthorityRefusal(runtimeDeps, creator, runner, constraints, { allowPendingJudge: true }),
+		withRegistryJudged,
 	});
 	const subscriptions = [
 		deps.bus.subscribe("session.parked", ({ sessionId, reason }) => {
