@@ -5,6 +5,7 @@
 
 import type { JobRecord } from "../../core/job-types.js";
 import { jobIsComplete } from "../../domains/scheduling/job-model.js";
+import { compareLoopPriority } from "../renderers/loop-rail.js";
 import type { PresentationScope } from "./scope.js";
 
 export function createPresentationLoops(
@@ -14,15 +15,9 @@ export function createPresentationLoops(
 	let loopSessionId = sessionId();
 	const loopJobs = new Map<string, JobRecord>();
 	const updateLoopSnapshot = (): void => {
-		scope.loopSnapshot = [...loopJobs.values()].sort((left, right) => {
-			const priority = (job: JobRecord): number =>
-				job.cancelRequested || job.active !== null || job.delivery?.state === "running"
-					? 0
-					: job.state === "paused"
-						? 2
-						: 1;
-			return priority(left) - priority(right) || (left.nextDueAt ?? Infinity) - (right.nextDueAt ?? Infinity);
-		});
+		// Failed first, then firing, waiting and paused; the bottom rail and the deck read the same order.
+		const now = Date.now();
+		scope.loopSnapshot = [...loopJobs.values()].sort((left, right) => compareLoopPriority(left, right, now));
 	};
 	const resetLoopJobs = (): void => {
 		loopSessionId = sessionId();

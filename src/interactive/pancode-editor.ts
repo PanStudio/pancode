@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
+import type { JobRecord } from "../core/job-types.js";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import {
 	Editor,
@@ -51,6 +52,7 @@ import {
 	SHELL_RAIL_FORMS,
 	SHELL_RAIL_LEARNED_FORMS,
 } from "./pancode-editor-model.js";
+import { loopFireBoundaryToken, loopRailCacheKey, renderLoopRailChip } from "./renderers/loop-rail.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
 import { editorTheme, GLYPH, hasTruecolorMotionPalette, padAnsi, pancodeTheme, rule } from "./theme/index.js";
@@ -224,6 +226,10 @@ export class PancodeEditor extends Editor {
 	private lastRailTone: PancodeToken | null = null;
 	private lastWaitingEntry: DockEntry | null = null;
 	private composerRailMotion: EditorRailMotion | undefined = undefined;
+	/** The primary loop's last start or due crossing, so the bottom rail sweeps once per fire and never on first paint. */
+	private lastLoopFireToken: string | null = null;
+	private loopFireInitialized = false;
+	private loopSweepMotion: { startedAt: number; tone: PancodeToken } | null = null;
 
 	constructor(
 		tui: TUI,
@@ -285,6 +291,55 @@ export class PancodeEditor extends Editor {
 			toneProgress: Math.min(1, elapsed / MOTION_BASE_MS),
 			sweepPhase: active.sweep ? Math.min(1, elapsed / MOTION_SWEEP_MS) : null,
 		};
+	}
+
+	/**
+	 * One light pass along the bottom rail when the primary loop fires (starts a run or crosses its due time). Only the
+	 * fire boundary starts it; a token seen on the first paint or under a modal key surface is recorded without a sweep.
+	 */
+	private resolveLoopSweepMotion(
+		loops: readonly JobRecord[],
+		now: number,
+		allowSweep: boolean,
+	): EditorRailMotion | undefined {
+		const fireToken = loopFireBoundaryToken(loops, now);
+		if (
+			this.loopFireInitialized &&
+			allowSweep &&
+			fireToken !== null &&
+			fireToken !== this.lastLoopFireToken &&
+			process.stdout.isTTY === true &&
+			tuiMotionAllowed() &&
+			hasTruecolorMotionPalette(pancodeTheme())
+		) {
+			const startedAt = performance.now();
+			this.loopSweepMotion = { startedAt, tone: "composerRail" };
+			motionClockFor(this.dockHost).start("editor-loop-rail-sweep", {
+				intervalMs: MOTION_FRAME_MS,
+				kind: "oneshot",
+				onTick: (tickAt) => {
+					if (this.loopSweepMotion === null || this.loopSweepMotion.startedAt !== startedAt) return false;
+					if (tickAt - startedAt >= MOTION_SWEEP_MS) {
+						this.loopSweepMotion = null;
+						return false;
+					}
+					return true;
+				},
+				onFinish: () => {
+					if (this.loopSweepMotion?.startedAt === startedAt) this.loopSweepMotion = null;
+				},
+			});
+		}
+		this.lastLoopFireToken = fireToken;
+		this.loopFireInitialized = true;
+		const active = this.loopSweepMotion;
+		if (active === null) return undefined;
+		const elapsed = Math.max(0, performance.now() - active.startedAt);
+		if (elapsed >= MOTION_SWEEP_MS) {
+			this.loopSweepMotion = null;
+			return undefined;
+		}
+		return { fromTone: active.tone, toneProgress: 1, sweepPhase: Math.min(1, elapsed / MOTION_SWEEP_MS) };
 	}
 
 	private railMotionKey(motion: EditorRailMotion | undefined): string {
@@ -604,15 +659,23 @@ export class PancodeEditor extends Editor {
 		const terms = mode === "CONFIRM" ? (this.chrome.getPermissionTerms?.() ?? "closed") : "closed";
 		const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
 		const railMotion = this.composerRailMotion;
+		// Modal keys own the rail's right end in this order: permission keys, steer keys, the completion list's keys.
+		// Only a rail none of them claims carries the loop chip.
+		const loopEligible = mode !== "CONFIRM" && !steer && !showingAutocomplete;
+		const loops: readonly JobRecord[] = loopEligible ? (this.chrome.getLoops?.() ?? []) : [];
+		const loopNow = loopEligible ? (this.chrome.now?.() ?? Date.now()) : 0;
+		const loopSweep = loopEligible ? this.resolveLoopSweepMotion(loops, loopNow, true) : undefined;
+		const loopKey = loopEligible ? loopRailCacheKey(loops, loopNow, width, tuiMotionAllowed()) : "";
+		const bottomMotion = railMotion ?? loopSweep;
 		const cacheKey = showingAutocomplete
 			? null
-			: `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${mode === "CONFIRM" ? `${text.length > 0 ? 1 : 0}|${inspection}|${terms}` : ""}|${steerKey}|${leadShellKind}|${leadShellLearned ? 1 : 0}|${leadLineCount}${this.railMotionKey(railMotion)}`;
+			: `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${mode === "CONFIRM" ? `${text.length > 0 ? 1 : 0}|${inspection}|${terms}` : ""}|${steerKey}|${leadShellKind}|${leadShellLearned ? 1 : 0}|${leadLineCount}|${loopKey}${this.railMotionKey(railMotion)}${this.railMotionKey(loopSweep)}`;
 		if (cacheKey !== null && this.bottomBorderCache?.key === cacheKey) {
 			this.renderedBottomRail = this.bottomBorderCache.line;
 			return this.renderedBottomRail;
 		}
 		const theme = pancodeTheme();
-		const rail = this.railState(mode, railMotion);
+		const rail = this.railState(mode, bottomMotion);
 		const scroll = hiddenLineCount > 0 ? `${GLYPH.down}${hiddenLineCount}` : "";
 		const room = this.approvalLabelRoom(width);
 		const hint =
@@ -655,7 +718,19 @@ export class PancodeEditor extends Editor {
 								Math.max(1, room - (scroll ? visibleWidth(scroll) + 3 : 0)),
 							)
 						: "";
-		const right = [scroll ? theme.fg("positionCount", scroll) : "", theme.base("keyboardHint", hint)]
+		const scrollCells = scroll ? visibleWidth(scroll) + 3 : 0;
+		// A shell or line-count lead keeps half the rail; otherwise the chip may take the rail's whole right end.
+		const loopRoom = Math.max(
+			0,
+			(leadShellKind !== "" || leadLineCount > 0
+				? Math.floor((width - OVERLAY_RULE_CHROME) / 2)
+				: width - OVERLAY_RULE_BARE) - scrollCells,
+		);
+		const loopChip = hint === "" ? renderLoopRailChip(loops, width, loopRoom, loopNow, { theme }) : null;
+		const right = [
+			scroll ? theme.fg("positionCount", scroll) : "",
+			loopChip !== null ? loopChip.text : theme.base("keyboardHint", hint),
+		]
 			.filter(Boolean)
 			.join(theme.fg("separator", ` ${GLYPH.sep} `));
 		const shellForms = leadShellLearned ? SHELL_RAIL_LEARNED_FORMS : SHELL_RAIL_FORMS;
@@ -1158,20 +1233,32 @@ export class PancodeEditor extends Editor {
 			docked === null || docked.keepComposer
 				? this.resolveRailMotion(mode === "CONFIRM" ? "attentionRail" : "composerRail", null)
 				: undefined;
+		// A loop fire starts its rail sweep here too, so a warm surface cache cannot swallow the boundary.
+		const loops = this.chrome.getLoops?.() ?? [];
+		const loopNow = this.chrome.now?.() ?? Date.now();
+		const loopSteer = mode === "CONFIRM" ? null : this.steerTarget(text);
+		this.resolveLoopSweepMotion(
+			loops,
+			loopNow,
+			docked === null && !this.isShowingAutocomplete() && mode !== "CONFIRM" && loopSteer === null,
+		);
 		let surfaceKey: string | null = null;
 		if (
 			docked === null &&
 			!this.isShowingAutocomplete() &&
 			this.composerRailMotion === undefined &&
 			this.railMotion === null &&
+			this.loopSweepMotion === null &&
 			!this.canvasSpring.isAnimating()
 		) {
 			const cursor = this.getCursor();
 			const yolo = this.chrome.getAutonomy?.() === "yolo";
 			const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
 			const queueKey = queuedCount > 0 ? (this.chrome.getQueueReviewKeyLabel?.() ?? "") : "";
-			const steer = mode === "CONFIRM" ? null : this.steerTarget(text);
+			const steer = loopSteer;
 			const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
+			const loopKey =
+				mode !== "CONFIRM" && steer === null ? loopRailCacheKey(loops, loopNow, safeWidth, tuiMotionAllowed()) : "";
 			const noteKey =
 				this.parkedDraft !== null ? "P" : this.restoredDraft ? (this.chrome.isStreaming?.() === true ? "RS" : "RI") : "";
 			const compactDoor =
@@ -1187,7 +1274,7 @@ export class PancodeEditor extends Editor {
 					: "";
 			const shellLearned = trimmedStart.startsWith("!") && this.chrome.isShellDraftLearned?.() === true ? 1 : 0;
 			const terminalRows = this.dockHost.terminal?.rows ?? 0;
-			surfaceKey = `${safeWidth}|${terminalRows}|${skinEpoch()}|${tierRevision()}|${this.revision}|${this.focused ? 1 : 0}|${cursor.line}:${cursor.col}|${mode}|${yolo ? 1 : 0}|${queuedCount}|${queueKey}|${steerKey}|${noteKey}|${compactDoor ? 1 : 0}|${confirmKey}|${draftOpKey}|${shellLearned}|${text}`;
+			surfaceKey = `${safeWidth}|${terminalRows}|${skinEpoch()}|${tierRevision()}|${this.revision}|${this.focused ? 1 : 0}|${cursor.line}:${cursor.col}|${mode}|${yolo ? 1 : 0}|${queuedCount}|${queueKey}|${steerKey}|${noteKey}|${compactDoor ? 1 : 0}|${confirmKey}|${draftOpKey}|${shellLearned}|${loopKey}|${text}`;
 			const cached = this.surfaceCache;
 			if (cached !== null && cached.key === surfaceKey) {
 				this.renderedTopHidden = cached.topHidden;

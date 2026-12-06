@@ -683,8 +683,16 @@ describe("autonomy window", () => {
 		strictEqual(tightened.review.enabled, true);
 	});
 
-	function footerAt(status: AutonomyStatus, width: number, tier: "compact" | "standard" | "deck" = "standard"): string {
+	function footerAt(
+		status: AutonomyStatus,
+		width: number,
+		tier: "compact" | "standard" | "deck" = "standard",
+		busy = false,
+	): string {
 		const state = footerState();
+		if (busy) {
+			state.status = { ...state.status, phase: "thinking", since: state.now - 1_000, phaseSince: state.now - 1_000 };
+		}
 		state.outputStyle = tier === "deck" ? "standard" : tier;
 		state.session.connectionId = "copilot";
 		state.session.modelId = "claude-sonnet-4.6";
@@ -737,13 +745,17 @@ describe("autonomy window", () => {
 		);
 		match(paused, /YOLO paused · Enter continues/u);
 
-		// At 70/73 the turn's budget is nearly spent, so the window escalates to the alert row, narrow form when narrow.
+		// At 70/73 an active turn's budget is nearly spent, so the window escalates to the alert row, narrow form when narrow.
 		const turn = { ...status, turn: { toolCalls: 70, budget: 73 } };
-		match(footerAt(turn, 160), /turn 70\/73 · 412\/600 calls · 38\/120 min/u);
-		match(footerAt(turn, 50), /turn 70\/73/u);
-		ok(!footerAt(turn, 50).includes("412/600"));
-		const off = footerAt({ ...turn, caps: { toolCalls: 0, minutes: 0, tokens: 0 } }, 160);
+		match(footerAt(turn, 160, "standard", true), /turn 70\/73 · 412\/600 calls · 38\/120 min/u);
+		match(footerAt(turn, 50, "standard", true), /turn 70\/73/u);
+		ok(!footerAt(turn, 50, "standard", true).includes("412/600"));
+		const off = footerAt({ ...turn, caps: { toolCalls: 0, minutes: 0, tokens: 0 } }, 160, "standard", true);
 		ok(!off.includes("turn 70/73"));
+		// A settled turn's count is history at idle, while a genuine window cap still warns.
+		ok(!footerAt(turn, 160).includes("turn 70/73"));
+		ok(!footerAt(turn, 50).includes("turn 70/73"));
+		match(footerAt({ ...status, usage: { ...status.usage, toolCalls: 520 } }, 160), /520\/600 calls/u);
 	});
 
 	test("the autonomous window counts the running turn's tool calls from its start", () => {

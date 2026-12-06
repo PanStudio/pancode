@@ -20,6 +20,7 @@
 import { readPancodeVersionLabel } from "../../core/build-info.js";
 import { formatCount, formatElapsed } from "../../core/format-time.js";
 import type { JobRecord } from "../../core/job-types.js";
+import { jobPollFailure } from "../../core/job-types.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import { COST_NOT_MEASURED, renderUsdLimit } from "../../core/telemetry/render.js";
@@ -33,6 +34,7 @@ import { buildSegmentedContextBar } from "../context-bar.js";
 import { contextPercentRole, renderContextMeterBar } from "../context-meter.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
+import { formatLoopCount, isLoopFailing, selectPrimaryLoop, shortLoopId } from "../renderers/loop-rail.js";
 import {
 	GLYPH,
 	onRaisedTheme,
@@ -222,7 +224,6 @@ function formatCompactionStepper(theme: PancodeTheme, activity: ContextActivityS
 function buildStandingSummary(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
-	loops: readonly JobRecord[],
 	quietedFailures: { readonly succeededRetryCount: number; readonly earlierFailureCount: number },
 ): { boardSummary: string | null; activeTaskLine: string | null; standingLine: string } {
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
@@ -270,20 +271,6 @@ function buildStandingSummary(
 			`${theme.fg("fieldName", "hooks")} ${theme.fg("counter", `${ext.hooks}`)} ${theme.fg("annotation", "active")}`,
 		);
 	}
-	const activeLoops = loops.filter((job) => job.state !== "terminal");
-	if (activeLoops.length > 0) {
-		parts.push(
-			`${theme.fg("fieldName", "loops")} ${theme.fg("counter", `${activeLoops.length}`)} ${theme.fg("annotation", "armed")}`,
-		);
-	}
-	if (state.session.autonomy === "yolo" && state.session.autonomyWindow) {
-		const cap = autonomyWindowReadout(state.session.autonomyWindow, {
-			narrow: true,
-			dot: GLYPH.sep,
-			resumeHint: "Enter continues",
-		});
-		if (cap) parts.push(theme.fg(cap.tone === "warning" ? "warning" : "annotation", cap.text));
-	}
 	if (quietedFailures.succeededRetryCount > 0) {
 		parts.push(theme.fg("metadata", `${quietedFailures.succeededRetryCount} recovered (/fleet)`));
 	}
@@ -295,6 +282,93 @@ function buildStandingSummary(
 		parts.push(theme.fg("annotation", "ready for turns, workers, or background agents"));
 	}
 	return { boardSummary, activeTaskLine, standingLine: parts.join(sep) };
+}
+
+/** The deck's LOOP row: the same primary loop the bottom rail shows, with its cadence and next fire spelled out. */
+function formatLoopRow(
+	theme: PancodeTheme,
+	loops: readonly JobRecord[],
+	now: number,
+): { body: string; right: string; tone: PancodeToken } {
+	const selected = selectPrimaryLoop(loops, now);
+	if (selected === null) return { body: "", right: "", tone: "sectionHeading" };
+	const { primary, othersCount, otherFailingCount } = selected;
+	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
+	const failure = primary.state === "active" ? jobPollFailure(primary) : null;
+	const running = primary.active !== null || primary.delivery?.state === "running";
+	const stateWord =
+		primary.persistenceError !== null
+			? "not saved"
+			: failure !== null
+				? "failing"
+				: primary.cancelRequested
+					? "stopping"
+					: primary.state === "paused"
+						? "paused"
+						: running
+							? "running"
+							: "waiting";
+	const warn = isLoopFailing(primary) || primary.cancelRequested || primary.state === "paused";
+	const parts = [
+		`${theme.fg(warn ? "warning" : "fieldValue", shortLoopId(primary.id))} ${theme.fg(warn ? "warning" : "annotation", stateWord)}`,
+		theme.fg("counter", formatLoopCount(primary)),
+		`${theme.fg("fieldName", "every")} ${theme.fg("counter", formatElapsed(primary.spec.intervalMs))}`,
+	];
+	if (failure !== null) {
+		const exit = failure.exitCode === null ? "poll failed" : `exit ${failure.exitCode}`;
+		const stderr = failure.stderr?.split("\n")[0]?.trim() ?? "";
+		parts.push(theme.fg("warning", stderr ? `${exit}: ${clean(stderr)}` : exit));
+	} else if (!running && primary.state === "active" && primary.nextDueAt !== null) {
+		const remaining = primary.nextDueAt - now;
+		parts.push(theme.fg("counter", remaining <= 0 ? "due now" : `next in ${formatElapsed(remaining)}`));
+	}
+	const right =
+		othersCount > 0
+			? theme.fg(
+					otherFailingCount > 0 ? "warning" : "annotation",
+					`+${othersCount} ${othersCount === 1 ? "loop" : "loops"}${otherFailingCount > 0 ? ` (${otherFailingCount} failing)` : ""}`,
+				)
+			: "";
+	return { body: parts.join(sep), right, tone: warn ? "warning" : "sectionHeading" };
+}
+
+/** The deck's YOLO row: the session window's caps, how near the nearest one is, and the sandbox posture. */
+function formatYoloWindowRow(
+	theme: PancodeTheme,
+	state: FooterDashboardRenderState,
+	busy: boolean,
+): { body: string; right: string } {
+	const window = state.session.autonomyWindow;
+	if (window === undefined) return { body: "", right: "" };
+	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
+	// The running turn's budget belongs to the turn; at rest the row shows the session window alone.
+	const { turn, ...sessionWindow } = window;
+	const readout = autonomyWindowReadout(busy && turn !== undefined ? window : sessionWindow, {
+		narrow: false,
+		dot: GLYPH.sep,
+		resumeHint: "Enter continues",
+	});
+	const ratios = [
+		window.caps.toolCalls > 0 ? window.usage.toolCalls / window.caps.toolCalls : null,
+		window.caps.minutes > 0 ? window.usage.activeMs / 60_000 / window.caps.minutes : null,
+		window.caps.tokens > 0 ? window.usage.tokens / window.caps.tokens : null,
+	].filter((ratio): ratio is number => ratio !== null);
+	const peak = ratios.length > 0 ? Math.round(Math.max(...ratios) * 100) : null;
+	const parts = [
+		readout === null
+			? theme.fg("annotation", "no window caps")
+			: theme.fg(readout.tone === "warning" ? "warning" : "annotation", readout.text),
+		...(readout?.halted !== true && peak !== null
+			? [`${theme.fg("fieldName", "peak")} ${theme.fg(peak >= 80 ? "warning" : "counter", `${peak}%`)}`]
+			: []),
+	];
+	const posture =
+		state.session.yoloConfinement === "unconfined"
+			? theme.fg("error", "unconfined")
+			: window.osSandbox
+				? theme.fg("annotation", "os sandbox")
+				: theme.fg("warning", "no sandbox");
+	return { body: parts.join(sep), right: posture };
 }
 
 function buildToolTallyLine(theme: PancodeTheme, state: FooterDashboardRenderState): string | null {
@@ -639,7 +713,19 @@ export function renderDeckDrawer(
 	const workerExpansion = activeWorkers.length > 0 && policy.dockRuns > 0 ? Math.min(2, activeWorkers.length) : 0;
 	const maxRows = Math.max(2, policy.dashboardRows + workerExpansion);
 	const preTraceLimit = policy.provenance ? Math.max(2, maxRows - 1) : maxRows;
-	const { activeTaskLine, standingLine } = buildStandingSummary(theme, state, loops, {
+
+	// 7b. LOOP and YOLO rows follow BUDGET, so the row under the header never moves with them.
+	const activeLoops = loops.filter((job) => job.state !== "terminal");
+	if (activeLoops.length > 0 && rows.length < preTraceLimit) {
+		const loopRow = formatLoopRow(theme, activeLoops, state.now);
+		rows.push(taggedRow(theme, "LOOP", loopRow.tone, loopRow.body, loopRow.right, innerW));
+	}
+	if (state.session.autonomy === "yolo" && state.session.autonomyWindow && rows.length < preTraceLimit) {
+		const yoloRow = formatYoloWindowRow(theme, state, busy);
+		rows.push(taggedRow(theme, "YOLO", "yoloLabel", yoloRow.body, yoloRow.right, innerW));
+	}
+
+	const { activeTaskLine, standingLine } = buildStandingSummary(theme, state, {
 		succeededRetryCount,
 		earlierFailureCount,
 	});

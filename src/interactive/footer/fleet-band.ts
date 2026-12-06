@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Hybrid B->A transient Fleet & Loop band mounted in the footer stack above the deck/status line.
+ * Hybrid B->A transient Fleet band mounted in the footer stack above the deck/status line. Loops are not
+ * listed here: their one live home is the composer's bottom rail (`renderers/loop-rail.ts`).
  *
- * Auto-folds to 0 rows when idle, when `/fleet` overlay is open, at compact tier (which keeps
- * worker/loop counts on its 2-row ceiling), or under H1 (< 20 terminal rows). Collapses to a
+ * Auto-folds to 0 rows when no run is live, when `/fleet` overlay is open, at compact tier (which keeps
+ * worker counts on its 2-row ceiling), or under H1 (< 20 terminal rows). Collapses to a
  * single quiet summary rule when the Herdr Watch pane is visible.
  */
 
 import { formatCount, formatElapsed } from "../../core/format-time.js";
 import type { JobRecord } from "../../core/job-types.js";
-import { jobPollFailure } from "../../core/job-types.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import {
 	compareRuns,
@@ -59,7 +59,7 @@ export interface FleetBandDeps {
 	/** Settled runs this session; unacknowledged failures stay visible until `/fleet` or the workers dock shows them. */
 	getSettledRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getLoops?: () => ReadonlyArray<JobRecord>;
-	/** True while the Alt+U deck drawer is open (detailed deck's Work island owns Loop). */
+	/** True while the Alt+U deck drawer is open. Kept for callers; loops no longer ride the band. */
 	isDeckOpen?: () => boolean;
 	/** True while any modal overlay or dock owns the surface; band folds to 0 rows. */
 	isDockOpen?: () => boolean;
@@ -309,89 +309,8 @@ function fleetKeyLabel(): string {
 	return actionKeyLabel(FLEET_KEY_ACTION) ?? "Alt+W";
 }
 
-function loopStateSummary(job: JobRecord, now: number) {
-	const delivery = job.delivery?.state;
-	const pollFailure = job.state === "active" ? jobPollFailure(job) : null;
-	const running = job.active !== null || delivery === "running";
-	const state =
-		job.persistenceError !== null
-			? "not saved"
-			: job.cancelRequested
-				? "stopping"
-				: delivery === "running" || delivery === "pending"
-					? `${job.delivery?.kind === "main_turn" ? "analysis" : "notice"} ${delivery === "running" ? "running" : "waiting"}`
-					: job.state === "paused"
-						? "paused"
-						: pollFailure !== null
-							? "failing"
-							: running
-								? "running"
-								: job.state === "terminal"
-									? "settling"
-									: "waiting";
-	const warn = job.cancelRequested || job.state === "paused" || job.persistenceError !== null || pollFailure !== null;
-	const counter = job.spec.count === null ? `${job.settled}` : `${job.settled}/${job.spec.count}`;
-	const dueAt = (state === "waiting" || state === "failing") && !running ? job.nextDueAt : null;
-	const filled =
-		dueAt !== null ? Math.min(6, Math.max(0, Math.floor((1 - (dueAt - now) / job.spec.intervalMs) * 6))) : 0;
-	const countdown = dueAt === null ? null : dueAt <= now ? "now" : formatElapsed(dueAt - now);
-	return { state, warn, counter, dueAt, filled, countdown };
-}
-
-function loopMeter(filled: number): string {
-	const theme = pancodeTheme();
-	return (
-		theme.fg("meterFill", GLYPH.meterFull.repeat(filled)) + theme.fg("meterFree", GLYPH.meterEmpty.repeat(6 - filled))
-	);
-}
-
-/** Inline Loop segment for the Fleet header rule (`>= 80` cols, omitted when detailed deck owns Loop). */
-function headerLoopSegment(loops: readonly JobRecord[], width: number, now: number): string | null {
-	const job = loops[0];
-	if (!job || width < 80) return null;
-	const theme = pancodeTheme();
-	const summary = loopStateSummary(job, now);
-	const tone = summary.warn ? "warning" : "annotation";
-	const parts = [`Loop ${summary.counter}`];
-	if (width >= 96 && summary.dueAt !== null) parts.push(loopMeter(summary.filled));
-	if (summary.countdown !== null) parts.push(theme.fg("counter", summary.countdown));
-	else parts.push(theme.fg(tone, summary.state));
-	return theme.base(tone, parts.join(" "));
-}
-
-/** Standalone Loop-only row when 0 workers are live and >= 1 loop is active (copy.md section 8). */
-function renderLoopOnlyRow(loops: readonly JobRecord[], width: number, now: number): string {
-	const job = loops[0];
-	if (!job) return "";
-	const theme = pancodeTheme();
-	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
-	const summary = loopStateSummary(job, now);
-	const tone = summary.warn ? "warning" : "annotation";
-	const lead =
-		width >= 80 && summary.dueAt !== null
-			? `${theme.fg(tone, `Loop ${summary.state}`)} ${loopMeter(summary.filled)}`
-			: theme.fg(tone, `Loop ${summary.state}`);
-	const parts = [lead, theme.fg("counter", summary.counter)];
-	if (summary.countdown !== null) {
-		const when =
-			summary.countdown === "now" ? "due now" : width >= 96 ? `next in ${summary.countdown}` : summary.countdown;
-		parts.push(theme.fg("counter", when));
-	}
-	if (loops.length > 1)
-		parts.push(theme.fg("metadata", `+${loops.length - 1} ${loops.length === 2 ? "loop" : "loops"}`));
-	// The status line and key row under it start one cell in; flush left, the row read as stray output.
-	const pad = width >= 4 ? " " : "";
-	return `${pad}${truncateToWidth(parts.join(sep), Math.max(1, width - pad.length), GLYPH.ellipsis, false)}`;
-}
-
-/** `Fleet ─── ● 2 running [· Loop 3/10 ▰▰▰▱▱▱ 42s] · Alt+W detail ─` (no keycap brackets). */
-function renderHeaderRule(
-	facts: readonly RunFacts[],
-	loops: readonly JobRecord[],
-	width: number,
-	now: number,
-	options: { watchPaneVisible: boolean; hideLoop: boolean },
-): string {
+/** `Fleet ─── ● 2 running · Alt+W detail ─` (no keycap brackets); loops live on the composer's bottom rail. */
+function renderHeaderRule(facts: readonly RunFacts[], width: number, options: { watchPaneVisible: boolean }): string {
 	const theme = pancodeTheme();
 	const title = `${theme.style("activity", "Fleet", { bold: true })} `;
 	const tail = ` ${theme.fg("divider", GLYPH.rule)}`;
@@ -401,11 +320,9 @@ function renderHeaderRule(
 	const actionWord = options.watchPaneVisible ? "hide dock" : "detail";
 	const actionFull = theme.fg("keyboardHint", `${key} ${actionWord}`);
 	const actionShort = theme.fg("keyboardHint", key);
-	const loopText = options.hideLoop ? null : headerLoopSegment(loops, width, now);
 
-	const tryBuild = (action: string, includeLoop: boolean): string | null => {
-		const rightParts = [...(includeLoop && loopText ? [loopText] : []), action];
-		const rightText = rightParts.join(sep);
+	const tryBuild = (action: string): string | null => {
+		const rightText = action;
 		const roomForCounts =
 			width - visibleWidth(title) - RULE_MIN_FILL - 1 - visibleWidth(rightText) - 3 - visibleWidth(tail);
 		const counts = roomForCounts > 0 ? runCountRow(runCountBuckets(facts), roomForCounts) : [];
@@ -416,9 +333,8 @@ function renderHeaderRule(
 	};
 
 	return (
-		tryBuild(actionFull, true) ??
-		tryBuild(actionFull, false) ??
-		tryBuild(actionShort, false) ??
+		tryBuild(actionFull) ??
+		tryBuild(actionShort) ??
 		truncateToWidth(
 			`${title}${paintRunCells(runCountRow(runCountBuckets(facts), width))} ${actionShort}`,
 			width,
@@ -550,7 +466,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 			: deps.facts?.work().watchPaneVisible === true;
 
 	/** The band's runs; recovered/superseded failures leave automatically, and `/fleet` acknowledges unresolved ones. */
-	const currentFeed = (shown: boolean): { runs: DispatchBoardRow[]; loops: ReadonlyArray<JobRecord> } => {
+	const currentFeed = (shown: boolean): { runs: DispatchBoardRow[] } => {
 		const work = deps.facts?.work();
 		const live = deps.getRows?.() ?? work?.liveRows ?? [];
 		const allSettled = deps.getSettledRows?.() ?? work?.settledWorkerRows ?? [];
@@ -558,9 +474,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		if (shown) for (const row of unresolved) acknowledged.add(row.runId);
 		const listed = new Set(live.map((row) => row.runId));
 		const kept = unresolved.filter((row) => !acknowledged.has(row.runId) && !listed.has(row.runId));
-		const runs = bandRuns(kept.length === 0 ? live : [...live, ...kept]);
-		const loops = deps.getLoops?.() ?? work?.loops ?? [];
-		return { runs, loops };
+		return { runs: bandRuns(kept.length === 0 ? live : [...live, ...kept]) };
 	};
 
 	const isVisible = (): boolean => {
@@ -569,10 +483,8 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		const terminalRows = deps.getTerminalRows?.() ?? 40;
 		if (terminalRows < BAND_MIN_TERMINAL_ROWS) return false;
 		if (deps.isDockOpen?.() === true || deps.isFleetBoardOpen?.() === true) return false;
-		const { runs, loops } = currentFeed(watchPaneVisible());
-		if (runs.length > 0) return true;
-		const deckOpen = deps.isDeckOpen?.() === true;
-		return loops.length > 0 && !(deckOpen && policy.provenance);
+		// Loops live on the composer's bottom rail; the band is for runs only.
+		return currentFeed(watchPaneVisible()).runs.length > 0;
 	};
 
 	return {
@@ -588,9 +500,8 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 				return EMPTY_BAND_LINES;
 			}
 			const watchPaneShown = watchPaneVisible();
-			const { runs, loops } = currentFeed(watchPaneShown);
-			const deckOpen = deps.isDeckOpen?.() === true;
-			if (runs.length === 0 && (loops.length === 0 || (deckOpen && policy.provenance))) {
+			const { runs } = currentFeed(watchPaneShown);
+			if (runs.length === 0) {
 				memo = null;
 				return EMPTY_BAND_LINES;
 			}
@@ -611,36 +522,28 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 							factsRev,
 							secondBucket,
 							watchPaneShown ? 1 : 0,
-							deckOpen ? 1 : 0,
 						].join("|")
 					: null;
 			if (memoKey !== null && memo !== null && memo.key === memoKey) return memo.lines;
 
 			let lines: string[];
-			if (runs.length === 0) {
-				lines = [renderLoopOnlyRow(loops, safeWidth, now)];
+			// Live workers hold the listed rows; a settled failure waiting for `/fleet` follows them (fleet finding 14).
+			const ordered = runs
+				.map((row) => ({ row, fact: runFactsOf(row, now) }))
+				.sort((a, b) => Number(isTerminal(a.row)) - Number(isTerminal(b.row)) || compareRuns(a.fact, b.fact));
+			const facts = ordered.map((entry) => entry.fact);
+			const header = renderHeaderRule(facts, safeWidth, { watchPaneVisible: watchPaneShown });
+			if (watchPaneShown) {
+				lines = [header];
 			} else {
-				// Live workers hold the listed rows; a settled failure waiting for `/fleet` follows them (fleet finding 14).
-				const ordered = runs
-					.map((row) => ({ row, fact: runFactsOf(row, now) }))
-					.sort((a, b) => Number(isTerminal(a.row)) - Number(isTerminal(b.row)) || compareRuns(a.fact, b.fact));
-				const facts = ordered.map((entry) => entry.fact);
-				const header = renderHeaderRule(facts, loops, safeWidth, now, {
-					watchPaneVisible: watchPaneShown,
-					hideLoop: watchPaneShown || (deckOpen && policy.provenance),
-				});
-				if (watchPaneShown) {
-					lines = [header];
-				} else {
-					const showTelemetry = policy.provenance || safeWidth >= TELEMETRY_WIDE_COLS;
-					const listed = ordered.slice(0, MAX_LISTED_WORKERS);
-					const hidden = ordered.slice(MAX_LISTED_WORKERS);
-					lines = [
-						header,
-						...listed.map((entry) => renderWorkerRow(entry.row, entry.fact, safeWidth, showTelemetry)),
-						...(hidden.length > 0 ? [renderOverflowRow(hidden, safeWidth)] : []),
-					];
-				}
+				const showTelemetry = policy.provenance || safeWidth >= TELEMETRY_WIDE_COLS;
+				const listed = ordered.slice(0, MAX_LISTED_WORKERS);
+				const hidden = ordered.slice(MAX_LISTED_WORKERS);
+				lines = [
+					header,
+					...listed.map((entry) => renderWorkerRow(entry.row, entry.fact, safeWidth, showTelemetry)),
+					...(hidden.length > 0 ? [renderOverflowRow(hidden, safeWidth)] : []),
+				];
 			}
 
 			if (memoKey !== null) memo = { key: memoKey, lines };
