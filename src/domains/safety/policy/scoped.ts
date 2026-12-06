@@ -250,7 +250,10 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		const execRecognition =
 			current.execRecognition === "unrecognized" || through.execRecognition === "unrecognized"
 				? ("unrecognized" as const)
-				: own.execRecognition;
+				: own.execRecognition === "recognized" &&
+						(other.actionClass !== "execute" || other.execRecognition === "recognized")
+					? ("recognized" as const)
+					: undefined;
 		return {
 			...rest,
 			...(shellSandbox !== undefined ? { shellSandbox } : {}),
