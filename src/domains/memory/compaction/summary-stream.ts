@@ -3,10 +3,16 @@
 import { performance } from "node:perf_hooks";
 import type { CallFailureRecord } from "../../../core/call-failure.js";
 import { trackCallFetch } from "../../../core/call-failure.js";
+import { isCopilotRefusal } from "../../../core/copilot-refusal.js";
 import { rememberOAuthCallFailure, withOAuthRefresh } from "../../../core/oauth-retry.js";
 import type { SurfaceId } from "../../../core/side-surfaces.js";
 import { ceilChars, normalizeTokenUsage } from "../../../core/token-split.js";
-import { hasAssistantGenerationDelta, streamSimple } from "../../../engine/ai.js";
+import {
+	hasAssistantGenerationDelta,
+	isEngineContextOverflow,
+	isProviderContentFilter,
+	streamSimple,
+} from "../../../engine/ai.js";
 import type { Usage } from "../../../engine/types.js";
 import {
 	type CompactionUsage,
@@ -18,7 +24,7 @@ import {
 import type { CallScope } from "../../telemetry/call-scope.js";
 import { openCallScope } from "../../telemetry/index.js";
 import { observationTracing, traceObservation } from "../observation-events.js";
-import { tagCompactionFailure } from "./checkpoint-validation.js";
+import { markProviderOverflowFailure, tagCompactionFailure } from "./checkpoint-validation.js";
 import type { CompactInput, CompactionCallObservation, LivePrefixSummary, SummaryStallWindow } from "./types.js";
 
 export function buildUserMessage(text: string): {
@@ -89,6 +95,14 @@ function retainReportedUsage(previous: Record<string, unknown>, raw: unknown): R
 		if (cost > 0) known.cost = { total: cost };
 	}
 	return known;
+}
+
+/**
+ * The provider reported a context overflow. Read on the provider's own message, before any prefix, so anchored
+ * exclusions still apply; Copilot refusals and content-filter refusals stay terminal and never retry across routes.
+ */
+function isProviderOverflowMessage(rawMessage: string): boolean {
+	return !isCopilotRefusal(rawMessage) && !isProviderContentFilter(rawMessage) && isEngineContextOverflow(rawMessage);
 }
 
 /** A strict host-delta live summary was cleanly refused before any RPC check or send; safe to fall back to portable. */
@@ -276,6 +290,8 @@ async function runSummaryRequest(
 	let failure: CallFailureRecord | undefined;
 	const tracking = trackCallFetch();
 	options.fetch = tracking.fetch;
+	// A terminal error this request classified itself; the catch below leaves its overflow mark alone.
+	let terminalErrorClassified = false;
 	try {
 		input.signal?.throwIfAborted();
 		tracking.start(input.summarize ? undefined : input.model.api);
@@ -343,6 +359,7 @@ async function runSummaryRequest(
 				reported = retainReportedUsage(reported, usage);
 				input.signal?.throwIfAborted();
 				if (event.reason === "length" || event.message.stopReason === "length") {
+					terminalErrorClassified = true;
 					throw tagCompactionFailure(
 						new Error("compaction summary reached the model output limit; incomplete checkpoint was not saved"),
 						"output_cap",
@@ -350,6 +367,7 @@ async function runSummaryRequest(
 				}
 				// The live prefix keeps the turn's tools declared; a model that calls one wrote no checkpoint.
 				if (prefix && event.message.content.some((block) => block.type === "toolCall")) {
+					terminalErrorClassified = true;
 					throw tagCompactionFailure(
 						new Error("compaction summarizer called a tool instead of writing the checkpoint"),
 						"checkpoint_format",
@@ -364,18 +382,36 @@ async function runSummaryRequest(
 				usage = event.error.usage ?? usage;
 				reported = retainReportedUsage(reported, usage);
 				outcome = event.error.stopReason === "aborted" ? "aborted" : "error";
-				const message = `compaction stream failed: ${event.error.errorMessage ?? "unknown error"}`;
+				const rawMessage = event.error.errorMessage ?? "unknown error";
+				const message = `compaction stream failed: ${rawMessage}`;
 				if ((event.error as { copilotHostDeltaPreSendRefused?: boolean }).copilotHostDeltaPreSendRefused === true) {
+					terminalErrorClassified = true;
 					throw new LivePrefixPreSendRefusalError(message);
 				}
-				throw new Error(message);
+				const streamError = new Error(message);
+				terminalErrorClassified = true;
+				if (event.error.stopReason === "aborted") throw tagCompactionFailure(streamError, "aborted");
+				// Judged on the provider's own message, before the prefix above, so anchored exclusions hold.
+				if (isProviderOverflowMessage(rawMessage)) markProviderOverflowFailure(streamError);
+				throw tagCompactionFailure(streamError, "provider");
 			}
 		}
 		throw new Error("compaction stream ended without a terminal response");
 	} catch (error) {
+		const aborted = input.signal?.aborted === true || outcome === "aborted";
+		// A transport that throws instead of yielding an error event may still report an overflow.
+		if (
+			!terminalErrorClassified &&
+			!aborted &&
+			!(error instanceof LivePrefixPreSendRefusalError) &&
+			!(error instanceof SummaryStallError)
+		) {
+			const rawMessage = error instanceof Error ? error.message : String(error);
+			if (isProviderOverflowMessage(rawMessage)) markProviderOverflowFailure(error);
+		}
 		// Whatever the request did not mark itself failed on the provider's side: the stream, its end, or the summarizer.
-		tagCompactionFailure(error, "provider");
-		failure = tracking.failure(error, input.signal?.aborted || outcome === "aborted", Object.keys(reported).length > 0);
+		tagCompactionFailure(error, aborted ? "aborted" : "provider");
+		failure = tracking.failure(error, aborted, Object.keys(reported).length > 0);
 		// The watchdog's stop is PanCode's own, named by where the stream went silent (CLI-P9).
 		if (error instanceof SummaryStallError)
 			failure = {

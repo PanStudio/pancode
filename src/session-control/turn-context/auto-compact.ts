@@ -541,6 +541,30 @@ export function createTurnContextAutoCompact(
 	return performAutoCompact;
 }
 
+/**
+ * T4: build the cached-prefix summary port for the in-flight chat runtime, or null when the chat connection
+ * switched mid-turn so the old runtime's cached prefix is never billed or admitted under the new connection.
+ */
+async function prepareChatRouteLivePrefix(
+	agentRuntime: AgentRuntime,
+	lastMainRequest: TurnContextScope["state"]["lastMainRequest"],
+	snapshotConnection: string | null | undefined,
+	liveConnection: string | null | undefined,
+	signal?: AbortSignal,
+) {
+	if (snapshotConnection !== agentRuntime.connectionId || liveConnection !== agentRuntime.connectionId) return null;
+	const prepared = await prepareInPrefixSummary(
+		agentRuntime.agent,
+		lastMainRequest?.runtime === agentRuntime ? lastMainRequest.record : undefined,
+		{ free: agentRuntime.runtimeResolution.pricedBy === "free" },
+		signal,
+	);
+	if (typeof prepared === "string") return null;
+	// The live request keeps the turn's thinking, so its output cap is sized for it (CTX-3).
+	const thinkingLevel = agentRuntime.runtimeResolution.effectiveThinkingLevel;
+	return thinkingLevel !== undefined ? { ...prepared, thinkingLevel } : prepared;
+}
+
 /** The summary phase of an automatic compaction: the paid summary call, its activity rail and how the pass settles. */
 export function createAutoCompactSummary(
 	shared: TurnContextScope,
@@ -640,7 +664,7 @@ export function createAutoCompactSummary(
 			| "retainedTargetTokens"
 			| "requireFit"
 			| "preserveUserTurnId"
-		> = {};
+		> & { chatRouteSummaryOutputCap?: number } = {};
 		if (skillContextState !== undefined) budget.skillContextState = skillContextState;
 		if (pendingUserText !== undefined && state.activeUserTurnId === null && pendingUserIsOperator)
 			budget.pendingOperatorTurn = true;
@@ -653,11 +677,14 @@ export function createAutoCompactSummary(
 				? findLastEntry(activeEntries(), (entry) => entry.kind === "message" && entry.role === "user")?.turnId
 				: undefined);
 		if (chargeTurnId !== undefined) budget.chargeTurnId = chargeTurnId;
-		// A summary written on this route shares its small window with the history it reads (bt-18).
-		const summaryCap = summaryOnChatRoute(agentRuntime, settings.context.compaction.model)
-			? resolveSummaryOutputCap(agentRuntime)
-			: undefined;
+		// A summary written on this route shares its small window with the history it reads (bt-18). An override route
+		// carries the chat cap only for its fallback to the chat route.
+		const chatSummaryCap = resolveSummaryOutputCap(agentRuntime);
+		const summaryCap = summaryOnChatRoute(agentRuntime, settings.context.compaction.model) ? chatSummaryCap : undefined;
 		if (summaryCap !== undefined) budget.summaryOutputCap = summaryCap;
+		else if (chatSummaryCap !== undefined) budget.chatRouteSummaryOutputCap = chatSummaryCap;
+		// The route the rail names; a fallback to the chat route replaces it before its attempt.
+		let activeSummaryRoute: string | undefined = settings.context.compaction.model ?? undefined;
 		let fullContextTargetTokens: number | undefined;
 		if (useRequestBudget) {
 			const estimate = liveContextEstimate(agentRuntime, pendingUserText);
@@ -771,20 +798,18 @@ export function createAutoCompactSummary(
 								}
 							: {}),
 						// T4: the summary may ride the cached prefix of the last request this runtime sent.
-						livePrefix: async (prefixSignal?: AbortSignal) => {
-							const last = state.lastMainRequest;
-							const prepared = await prepareInPrefixSummary(
-								agentRuntime.agent,
-								last?.runtime === agentRuntime ? last.record : undefined,
-								{ free: agentRuntime.runtimeResolution.pricedBy === "free" },
+						livePrefix: (prefixSignal?: AbortSignal) =>
+							prepareChatRouteLivePrefix(
+								agentRuntime,
+								state.lastMainRequest,
+								settings.chat.connection,
+								deps.getSettings().chat.connection,
 								prefixSignal,
-							);
-							if (typeof prepared === "string") return null;
-							// The live request keeps the turn's thinking, so its output cap is sized for it (CTX-3).
-							const thinkingLevel = agentRuntime.runtimeResolution.effectiveThinkingLevel;
-							return thinkingLevel !== undefined ? { ...prepared, thinkingLevel } : prepared;
-						},
+							),
 						...(summarySignal ? { signal: summarySignal } : {}),
+						onRouteFallback: ({ connectionId, modelId }) => {
+							activeSummaryRoute = `${connectionId}/${modelId}`;
+						},
 						...(automaticSummary && shared.noGainSummaryDigest !== null
 							? { skipSummaryDigest: shared.noGainSummaryDigest }
 							: {}),
@@ -837,7 +862,7 @@ export function createAutoCompactSummary(
 							const compactionMeta = {
 								beforeTokens: footerTokensBefore,
 								...(fullContextTargetTokens !== undefined ? { targetTokens: fullContextTargetTokens } : {}),
-								...(settings.context.compaction.model ? { route: settings.context.compaction.model } : {}),
+								...(activeSummaryRoute ? { route: activeSummaryRoute } : {}),
 							};
 							emitCompactionActivity("running", `reading ${formatCount(footerTokensBefore)} tokens of history`, "summarize", {
 								unit: "tokens",
@@ -853,7 +878,7 @@ export function createAutoCompactSummary(
 							const compactionMeta = {
 								beforeTokens: footerTokensBefore,
 								...(fullContextTargetTokens !== undefined ? { targetTokens: fullContextTargetTokens } : {}),
-								...(settings.context.compaction.model ? { route: settings.context.compaction.model } : {}),
+								...(activeSummaryRoute ? { route: activeSummaryRoute } : {}),
 							};
 							emitCompactionActivity(
 								"running",
