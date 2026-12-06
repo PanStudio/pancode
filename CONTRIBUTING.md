@@ -4,7 +4,7 @@ PanCode is systems software for coding agents, maintained by Anthony Kougkas ([@
 
 ## Contributing and validation
 
-Requires Node.js 22.19 or later (CI tests Node 22 and 24), pnpm 10.34.5 (`corepack enable pnpm`), `git`, `rg` and `fd` on `PATH`.
+Requires Node.js 22.19 or later (CI tests Node 22 and 24), pnpm 12.26.0 (`corepack enable pnpm`), `git`, `rg` and `fd` on `PATH`.
 
 ```bash
 git clone https://github.com/PanStudio/pancode.git

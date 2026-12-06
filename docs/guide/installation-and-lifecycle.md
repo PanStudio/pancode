@@ -200,7 +200,7 @@ them. An installed version takes about 330 MB, and the optional Claude Agent SDK
 component adds about 450 MB under the data root when it is provisioned. The installer
 refuses to start with under 500000 KB (about 488 MB) free at the install root.
 
-Repository development uses pnpm 10.34.5 and `pnpm-lock.yaml`. Registry
+Repository development uses pnpm 12.26.0 and `pnpm-lock.yaml`. Registry
 consumers install the built package and do not need the repository toolchain.
 This guide describes the default directories, file purposes, permissions, and
 lifecycle operations.

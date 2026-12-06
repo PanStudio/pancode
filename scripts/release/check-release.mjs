@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { parseAllDocuments, parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { packedLicenseProblems } from "../build/packed-license.mjs";
 import { planSourcePack, readSourcePackMembers } from "../build/source-pack-plan.mjs";
 import { pnpmArgv } from "../ci/pnpm.mjs";
@@ -379,7 +379,10 @@ for (const name of readdirSync(recipeDir)
 function checkShippedAdvisories() {
 	const auditRoot = mkdtempSync(join(tmpdir(), "pancode-release-audit-"));
 	try {
-		const lockfile = parseYaml(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"));
+		// pnpm 11+ puts its own pin in a leading document; the dependency graph is the last one.
+		const lockfile = parseAllDocuments(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"))
+			.at(-1)
+			?.toJS();
 		if (!lockfile?.importers?.["."]) throw new Error("pnpm lockfile has no root importer");
 		const guiLockfiles = bundledGuiAuditLockfiles(
 			lockfile,

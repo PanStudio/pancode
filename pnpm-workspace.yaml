@@ -4,17 +4,15 @@ packages:
   - "packages/*"
 
 # Native binaries and existing dependency setup hooks used by this repository.
-onlyBuiltDependencies:
-  - "@google/genai"
-  - esbuild
-  - fsevents
-  - node-pty
-  - protobufjs
-
 # koffi (via the @microsoft/copilot-sdk devDependency) ships prebuilt binaries and loads without its
-# install hook, so skip the hook explicitly instead of leaving pnpm's ignored-build warning.
-ignoredBuiltDependencies:
-  - koffi
+# install hook, so skip the hook explicitly instead of failing pnpm's strict build check.
+allowBuilds:
+  "@google/genai": true
+  esbuild: true
+  fsevents: true
+  node-pty: true
+  protobufjs: true
+  koffi: false
 
 # Keep dependency overrides effective across every workspace importer.
 overrides:
