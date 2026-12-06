@@ -54,7 +54,12 @@ export function createPresentationTickers(
 		deps.isAwaitingApproval?.() === true || dockTop(deps.tui)?.frame.dockAwaitingInput?.() === true;
 	const workIsMoving = (): boolean => {
 		if (awaitingOperator()) return false;
-		if (deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle" || scope.localBashStartedAt !== null)
+		if (
+			deps.chat.isStreaming() ||
+			deps.chat.turnPreparation().phase !== "idle" ||
+			scope.localBashStartedAt !== null ||
+			contextActivityStore.active()
+		)
 			return true;
 		const phase = statusController.current().phase;
 		return phase !== "idle" && phase !== "ended" && phase !== "tool_blocked";
@@ -174,5 +179,6 @@ export function createPresentationTickers(
 		disposeBeforeStatus,
 		disposeStatus,
 		stopTickers,
+		syncMotion: syncShimmer,
 	};
 }

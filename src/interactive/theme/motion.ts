@@ -128,12 +128,13 @@ export function activityMark(theme: PancodeTheme, phase: number): string {
 		// Symmetric bell envelope (0 at .50 and .75, 1 at .625) keeps center ink and fill continuous across tile boundaries.
 		const fill = 0.5 * (1 - Math.cos(2 * Math.PI * u));
 		const isDark = colorToOklch(ground).l < 0.5;
-		const peakFill = mixOklab(ground, tileAccent, isDark ? 0.42 : 0.34);
+		const peakFill = mixOklab(ground, tileAccent, isDark ? 0.56 : 0.42);
 		const tileFill = mixOklab(ground, peakFill, fill);
 		const accentLch = colorToOklch(tileAccent);
-		const centerInk = isDark
-			? oklchColor(Math.min(0.96, accentLch.l + 0.14 * fill), accentLch.c * (1 - 0.18 * fill), accentLch.h)
-			: oklchColor(Math.max(0.18, accentLch.l - 0.18 * fill), accentLch.c, accentLch.h);
+		const peakInk = isDark
+			? oklchColor(0.97, accentLch.c * 0.25, accentLch.h)
+			: oklchColor(0.18, accentLch.c * 0.85, accentLch.h);
+		const centerInk = mixOklab(tileAccent, peakInk, fill);
 		return (
 			styleText(left, { fg: tileFill }, "truecolor") +
 			styleText(initial, { fg: centerInk, bg: tileFill }, "truecolor") +
@@ -339,11 +340,20 @@ export function paintWelcomeSweep(
 			const envelope = 0.5 * (1 + Math.cos((Math.PI * distance) / 6));
 			const isForAllBar = !horizontal && rowIdx === 1 && col >= 6 && col <= Math.min(14, Math.floor(chars.length * 0.65));
 			const lit =
-				isForAllBar && spark !== null
-					? mixColors(base, spark, envelope * 0.7, "oklch")
-					: liftOklchLightness(base, envelope * deltaL);
+				isForAllBar && spark !== null ? mixOklab(base, spark, envelope * 0.7) : liftOklchLightness(base, envelope * deltaL);
 			out += styleText(glyph, { fg: lit }, "truecolor");
 		}
 		return out;
 	});
+}
+
+/**
+ * Static OKLCH brand ramp (Brand Emerald -> Teal bridge -> Brand Azure) for the block PAN/CODE
+ * wordmark so settling from `paintWelcomeSweep` at `progress >= 1` has zero color jump.
+ */
+export function paintBrandRamp(theme: PancodeTheme, text: string, position: number): string {
+	const pan = roleColor(theme, "wordmark");
+	const code = roleColor(theme, "wordmarkCode");
+	if (pan === null || code === null) return theme.fg(position < 0.5 ? "wordmark" : "wordmarkCode", text);
+	return styleText(text, { fg: mixColors(pan, code, Math.max(0, Math.min(1, position)), "oklch") }, "truecolor");
 }

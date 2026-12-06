@@ -344,7 +344,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 	const { announceSettingChanges, editor, editorChrome, readSettingState } = editorStage;
 	const autocompleteStage = createPresentationAutocomplete(scope);
 	const { chatRenderer, dispatchBoard, io, root } = createPresentationLayout(scope);
-	const { disposeBeforeStatus, disposeStatus, stopTickers } = createPresentationTickers(scope);
+	const { disposeBeforeStatus, disposeStatus, stopTickers, syncMotion } = createPresentationTickers(scope);
 	return {
 		keybindings,
 		banner,
@@ -374,6 +374,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			scope.lastCompactionStop = null;
 			scope.localBashStartedAt = running ? Date.now() : null;
 			scope.localBashCancelledAt = null;
+			syncMotion();
 			harnessFacts.bump();
 			footer.refresh();
 			requestRender();
