@@ -20,6 +20,7 @@ import {
 	WORKER_TOOL_NAME_LIMIT,
 } from "../../src/domains/telemetry/worker-progress.js";
 import {
+	type ApplicationInputTui,
 	getCapabilities,
 	getKeybindings,
 	InstrumentedTuiAltScreen,
@@ -44,7 +45,7 @@ import { openContextOverlay } from "../../src/interactive/context-overlay.js";
 import { dockTop } from "../../src/interactive/dock.js";
 import { createEditorSubmitController, type EditorSubmitDeps } from "../../src/interactive/editor-submit.js";
 import { healthData, healthLines } from "../../src/interactive/health-overlay.js";
-import { fullscreenTuiOptions } from "../../src/interactive/interactive-shell.js";
+import { createProcessInteractiveShell, fullscreenTuiOptions } from "../../src/interactive/interactive-shell.js";
 import {
 	createInteractiveSlashRuntime,
 	type InteractiveSlashRuntimeDeps,
@@ -62,6 +63,7 @@ import {
 	renderToolExecution,
 	renderToolPreview,
 } from "../../src/interactive/renderers/tool-execution.js";
+import { VSCODE_IMAGES_OFF_HINT } from "../../src/interactive/renderers/tool-images.js";
 import { renderToolSubline } from "../../src/interactive/renderers/tool-subline.js";
 import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-entry.js";
 import { createStreamPacer, type StreamPacerSlice } from "../../src/interactive/stream-pacer.js";
@@ -1094,6 +1096,219 @@ describe("Pi TUI compatibility", () => {
 			setCapabilities(previous);
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	it("demotes herdr's Kitty images unless the outer terminal draws them, and shows an undrawable image as one text line", () => {
+		const envKeys = [
+			"TERM_PROGRAM",
+			"TERM_PROGRAM_VERSION",
+			"TERMINAL_EMULATOR",
+			"HERDR_ENV",
+			"PI_IMAGE_PROTOCOL",
+			"PI_TUI_ESC_TIMEOUT",
+			"PI_PROGRAM_STATUS",
+			"PANCODE_PROGRAM_STATUS",
+			"PANCODE_RENDER_TRACE",
+			"WT_SESSION",
+			"WT_PROFILE_ID",
+			"SSH_CONNECTION",
+			"SSH_TTY",
+			"SSH_CLIENT",
+			"VSCODE_INJECTION",
+			"VSCODE_IPC_HOOK_CLI",
+			"ZED_TERM",
+			"KITTY_WINDOW_ID",
+			"KITTY_INSTALLATION_DIR",
+			"KITTY_PID",
+			"GHOSTTY_RESOURCES_DIR",
+			"WEZTERM_PANE",
+			"WEZTERM_EXECUTABLE",
+			"WARP_SESSION_ID",
+			"WARP_TERMINAL_SESSION_UUID",
+			"WSL_DISTRO_NAME",
+			"WSL_INTEROP",
+			"TMUX",
+			"STY",
+			"ZELLIJ",
+		] as const;
+		const previous = getCapabilities();
+		// Every case runs against only the variables it names, and restores the host's afterwards.
+		const withEnv = <T>(overrides: Partial<Record<(typeof envKeys)[number], string>>, run: () => T): T => {
+			const saved = new Map(envKeys.map((key) => [key, process.env[key]] as const));
+			try {
+				for (const key of envKeys) Reflect.deleteProperty(process.env, key);
+				Object.assign(process.env, overrides);
+				return run();
+			} finally {
+				for (const [key, value] of saved) {
+					if (value === undefined) Reflect.deleteProperty(process.env, key);
+					else process.env[key] = value;
+				}
+				setCapabilities(previous);
+			}
+		};
+		// pi-tui reports Kitty inside herdr; the shell's terminal decides what survives before the first frame.
+		const shellImages = (overrides: Partial<Record<(typeof envKeys)[number], string>>) =>
+			withEnv(overrides, () => {
+				setCapabilities({ ...previous, images: "kitty" });
+				const shell = createProcessInteractiveShell({
+					testing: {
+						createTui: () =>
+							({ addChild() {}, setFocus() {}, start() {}, stop() {}, requestRender() {} }) as unknown as ApplicationInputTui,
+					},
+				});
+				shell.stop();
+				return getCapabilities().images;
+			});
+		const ssh = "1.2.3.4 22 5.6.7.8 54321";
+		for (const env of [
+			{ TERM_PROGRAM: "herdr" },
+			{ TERM_PROGRAM: "herdr", WT_SESSION: "wt-1" },
+			{ HERDR_ENV: "1", WT_PROFILE_ID: "prof-1" },
+			{ TERM_PROGRAM: "herdr", SSH_CONNECTION: ssh, GHOSTTY_RESOURCES_DIR: "/usr/share/ghostty" },
+			{ TERM_PROGRAM: "herdr", VSCODE_INJECTION: "1", KITTY_WINDOW_ID: "1" },
+		]) {
+			strictEqual(shellImages(env), null, `herdr leaves blank image rows under ${JSON.stringify(env)}`);
+		}
+		for (const env of [
+			{ TERM_PROGRAM: "herdr", GHOSTTY_RESOURCES_DIR: "/usr/share/ghostty" },
+			{ TERM_PROGRAM: "herdr", KITTY_WINDOW_ID: "1" },
+			{ TERM_PROGRAM: "herdr", WEZTERM_PANE: "0" },
+			{ TERM_PROGRAM: "herdr", WARP_SESSION_ID: "warp-1" },
+			{ TERM_PROGRAM: "herdr", WT_SESSION: "wt-1", PI_IMAGE_PROTOCOL: "kitty" },
+		]) {
+			strictEqual(shellImages(env), "kitty", `a Kitty-capable outer terminal keeps images under ${JSON.stringify(env)}`);
+		}
+
+		const u32be = (n: number) => {
+			const bytes = Buffer.alloc(4);
+			bytes.writeUInt32BE(n);
+			return bytes;
+		};
+		const u32le = (n: number) => {
+			const bytes = Buffer.alloc(4);
+			bytes.writeUInt32LE(n);
+			return bytes;
+		};
+		const u16le = (n: number) => {
+			const bytes = Buffer.alloc(2);
+			bytes.writeUInt16LE(n);
+			return bytes;
+		};
+		const u24le = (n: number) => Buffer.from([n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff]);
+		const pngData = Buffer.concat([
+			Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+			u32be(13),
+			Buffer.from("IHDR", "ascii"),
+			u32be(640),
+			u32be(480),
+			Buffer.from([8, 2, 0, 0, 0]),
+		]).toString("base64");
+		const jpegData = Buffer.from([
+			0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0xc8, 0x01, 0x40, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9,
+		]).toString("base64");
+		const gifData = Buffer.concat([Buffer.from("GIF89a", "ascii"), u16le(160), u16le(90)]).toString("base64");
+		const webpData = Buffer.concat([
+			Buffer.from("RIFF", "ascii"),
+			u32le(22),
+			Buffer.from("WEBP", "ascii"),
+			Buffer.from("VP8X", "ascii"),
+			u32le(10),
+			Buffer.alloc(4),
+			u24le(799),
+			u24le(599),
+		]).toString("base64");
+		const readCall = (
+			id: string,
+			mimeType: string,
+			data: string,
+			path: string | undefined,
+			details: Record<string, unknown> = {},
+		): ToolExecutionFinished => ({
+			toolName: "read",
+			toolCallId: id,
+			args: path === undefined ? {} : { path },
+			result: {
+				content: [
+					{ type: "text", text: `Read image file [${mimeType}]` },
+					{ type: "image", mimeType, data },
+				],
+				details,
+			},
+			isError: false,
+		});
+		const pngCall = readCall("img-png", "image/png", pngData, "docs/diagram.png", { file: { bytes: 2048 } });
+		const jpegCall = readCall("img-jpeg", "image/jpeg", jpegData, "photo.jpg");
+		const graphics = (rows: readonly string[]) =>
+			rows.filter((row) => row.includes("\u001b_G") || row.includes("\u001b]1337;")).length;
+		// A fallback line names the image, or at a narrow width in VS Code is the whole setting hint alone.
+		const fallbackLines = (rows: readonly string[]) =>
+			rows.filter((row) => {
+				const text = stripTerminalSequences(row);
+				return text.includes("[image] ") || text.includes(VSCODE_IMAGES_OFF_HINT);
+			});
+		// The image draws as no escapes and no reserved rows: exactly one fallback line that fits the card.
+		const onlyFallback = (rows: readonly string[], width: number): string => {
+			strictEqual(graphics(rows), 0, "no graphics escapes where the terminal cannot draw them");
+			const lines = fallbackLines(rows);
+			strictEqual(lines.length, 1, `one fallback line, got ${JSON.stringify(rows.map(stripTerminalSequences))}`);
+			const line = lines[0] ?? "";
+			ok(visibleWidth(line) <= width, "the fallback line fits the card");
+			return stripTerminalSequences(line);
+		};
+		const includesAll = (line: string, parts: readonly string[]) => {
+			for (const part of parts) ok(line.includes(part), `${JSON.stringify(line)} names ${part}`);
+		};
+		const underImages = <T>(
+			images: "kitty" | null,
+			overrides: Partial<Record<(typeof envKeys)[number], string>>,
+			run: () => T,
+		): T =>
+			withEnv(overrides, () => {
+				setCapabilities({ ...previous, images });
+				return run();
+			});
+
+		includesAll(
+			underImages(null, { WSL_DISTRO_NAME: "Ubuntu" }, () => onlyFallback(renderToolExecution(pngCall, 120), 120)),
+			["docs/diagram.png", "640x480", "2.0KB", "no inline images; open with wslview or explorer.exe"],
+		);
+		includesAll(
+			underImages(null, { SSH_CONNECTION: ssh }, () => onlyFallback(renderToolExecution(pngCall, 120), 120)),
+			["docs/diagram.png", "no inline images over SSH; open locally"],
+		);
+		for (const { call, parts } of [
+			{ call: jpegCall, parts: ["photo.jpg", "320x200", "17B"] },
+			{ call: readCall("img-gif", "image/gif", gifData, "anim.gif"), parts: ["anim.gif", "160x90", "10B"] },
+			{ call: readCall("img-webp", "image/webp", webpData, "hero.webp"), parts: ["hero.webp", "800x600", "30B"] },
+		]) {
+			const line = underImages(null, {}, () => onlyFallback(renderToolExecution(call, 120), 120));
+			includesAll(line, parts);
+			match(line, /no inline images; open with (?:xdg-open|macOS open|start)/u);
+		}
+		const pathless = readCall("img-pathless", "image/png", pngData, undefined, { file: { bytes: 2048 } });
+		includesAll(
+			underImages(null, {}, () => onlyFallback(renderToolExecution(pathless, 120), 120)),
+			["image/png", "640x480", "no inline images in this terminal"],
+		);
+		includesAll(
+			underImages(null, { TERM_PROGRAM: "vscode" }, () => onlyFallback(renderToolExecution(pngCall, 140), 140)),
+			["/view (o)", VSCODE_IMAGES_OFF_HINT],
+		);
+		includesAll(
+			underImages(null, { TERM_PROGRAM: "vscode" }, () => onlyFallback(renderToolExecution(pngCall, 80), 80)),
+			[VSCODE_IMAGES_OFF_HINT],
+		);
+		underImages(null, {}, () => {
+			strictEqual(fallbackLines(renderToolPreview(pngCall, 120, transcriptDetail("standard"))).length, 1);
+			strictEqual(fallbackLines(renderToolPreview(pngCall, 120, transcriptDetail("compact"))).length, 0);
+			strictEqual(fallbackLines(renderToolExecution(pngCall, 120, { unbounded: true })).length, 0, "an export adds none");
+		});
+		// Kitty cannot encode a JPEG: the card says so on one line instead of reserving blank rows.
+		includesAll(
+			underImages("kitty", {}, () => onlyFallback(renderToolExecution(jpegCall, 120), 120)),
+			["photo.jpg", "320x200", "17B", "format not drawn inline"],
+		);
 	});
 	const contextTui = () => ({ showOverlay: () => ({ hide() {} }), requestRender() {} }) as unknown as TUI;
 	const contextRows = (tui: TUI, width: number) => dockTop(tui)?.frame.renderDockBody(width, 60) ?? [];
