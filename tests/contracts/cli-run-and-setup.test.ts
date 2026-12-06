@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert, { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path, { join } from "node:path";
 import { describe, it, test } from "node:test";
 import type { Interview, InterviewAnswer } from "@pancode/sdk/extension";
@@ -582,6 +585,102 @@ test("headless run plans and preflights a trusted project's chat route, not the 
 	});
 	assert.equal(run.code, 0, run.stderr);
 	assert.equal(JSON.parse(run.stdout).route?.connection, "project-route");
+});
+
+test("headless run prints one stderr diagnostic line for a multi-line provider error and for SIGINT", async (t) => {
+	let mode: "error" | "hold" = "error";
+	let signalInFlight!: () => void;
+	const inFlight = new Promise<void>((resolve) => {
+		signalInFlight = resolve;
+	});
+	const server = createServer((req, res) => {
+		if (req.url === "/v1/models") {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ object: "list", data: [{ id: "mock-model" }] }));
+			return;
+		}
+		if (req.method === "POST" && req.url === "/v1/chat/completions") {
+			if (mode === "error") {
+				// Physical newlines in the HTTP 400 body reproduce real multi-line provider errors.
+				res.writeHead(400, { "content-type": "text/plain" });
+				res.end("provider rejected request\nline two detail\n\tline three detail");
+				return;
+			}
+			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+			res.write(
+				`data: ${JSON.stringify({
+					id: "chatcmpl-hold",
+					object: "chat.completion.chunk",
+					choices: [{ index: 0, delta: { role: "assistant", content: "working" }, finish_reason: null }],
+				})}\n\n`,
+			);
+			signalInFlight();
+			req.on("close", () => res.end());
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+	const port = (server.address() as AddressInfo).port;
+	const url = `http://127.0.0.1:${port}/v1`;
+
+	const home = await isolatePancodeEnv("pancode-run-stderr-lines-");
+	t.after(async () => {
+		home.restore();
+		await closeServer(server);
+	});
+	initializePancodeHome();
+	const repo = join(home.dir, "repo");
+	mkdirSync(repo, { recursive: true });
+	writeFileSync(
+		settingsPath(),
+		[
+			"version: 2",
+			"connections:",
+			`  - { id: test-route, runtime: openai-compat, url: '${url}', defaultModel: mock-model, auth: { apiKeyEnvVar: PANCODE_TEST_OPENAI_KEY } }`,
+			"chat: { connection: test-route, model: mock-model, thinkingLevel: off }",
+			"",
+		].join("\n"),
+	);
+	const env = { ...process.env, NODE_ENV: "test", NO_COLOR: "1", PANCODE_TEST_OPENAI_KEY: "fixture-key" };
+	const cli = ["--no-context-files", "--no-skills", "run", "--output-format", "json", "--no-delegate"];
+
+	// 1. Multi-line provider HTTP 400 collapses to one stderr line without dropping detail.
+	await t.test("multi-line provider error collapses to one stderr line", async () => {
+		mode = "error";
+		const errRun = await runCli([...cli, "trigger provider error"], { env, cwd: repo });
+		assert.equal(errRun.code, 1, `expected exit 1, stderr=${errRun.stderr}`);
+		const errLines = errRun.stderr
+			.split(/\r?\n/u)
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0);
+		assert.equal(errLines.length, 1, `expected one stderr line for provider error, got:\n${errRun.stderr}`);
+		assert.match(errLines[0] ?? "", /provider rejected request line two detail line three detail/u);
+	});
+
+	// 2. SIGINT during an active turn exits 130 with one stderr diagnostic line (no duplicate cause line).
+	await t.test("SIGINT emits one stderr diagnostic line", async () => {
+		mode = "hold";
+		let spawned: ChildProcess | undefined;
+		const sigintRunPromise = runCli([...cli, "wait for interrupt"], {
+			env,
+			cwd: repo,
+			onSpawn: (child) => {
+				spawned = child;
+			},
+		});
+		await inFlight;
+		assert.ok(spawned !== undefined, "expected spawned child process");
+		spawned.kill("SIGINT");
+		const sigintRun = await sigintRunPromise;
+		assert.equal(sigintRun.code, 130, `expected exit 130, stderr=${sigintRun.stderr}`);
+		const sigintLines = sigintRun.stderr
+			.split(/\r?\n/u)
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0);
+		assert.equal(sigintLines.length, 1, `expected one stderr line for SIGINT, got:\n${sigintRun.stderr}`);
+	});
 });
 
 const BLOB_BYTES = "HDF\nrun042\n";

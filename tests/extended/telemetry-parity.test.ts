@@ -24,6 +24,7 @@ import type { TelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { renderCompactCount } from "../../src/core/telemetry/render.js";
 import { usageFigure, usageLineFigure } from "../../src/core/views/usage-words.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import { contextUsageSnapshot } from "../../src/domains/session/context-accounting.js";
 import { buildContextLedger } from "../../src/domains/session/context-ledger.js";
 import type { TelemetryView } from "../../src/domains/telemetry/contract.js";
 import type { TelemetryContract } from "../../src/domains/telemetry/index.js";
@@ -33,7 +34,8 @@ import type { LiveTelemetryModel } from "../../src/domains/telemetry/telemetry-l
 import { createLiveTelemetryModel } from "../../src/domains/telemetry/telemetry-live.js";
 import { loadRepoTelemetrySources } from "../../src/domains/telemetry/telemetry-source.js";
 import type { TUI } from "../../src/engine/tui.js";
-import { stripTerminalSequences } from "../../src/engine/tui.js";
+import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
+import { renderContextMeterBar } from "../../src/interactive/context-meter.js";
 import { openContextOverlay } from "../../src/interactive/context-overlay.js";
 import { dispatchRunUsage } from "../../src/interactive/dispatch-board-store.js";
 import { dockTop } from "../../src/interactive/dock.js";
@@ -185,6 +187,51 @@ test("/usage shows the session's tokens and cost, and /context the newest main c
 	} finally {
 		context.hide();
 		setPresentationTier("standard");
+	}
+});
+
+test("over-window context ledger and usage snapshot report uncapped percent while keeping the meter bar bounded", () => {
+	const ledger = buildContextLedger({
+		provider: "fixture",
+		model: "fixture",
+		contextWindow: 100_000,
+		systemPromptTokens: 10_000,
+		toolSchemaTokens: 15_000,
+		messageTokens: 125_000,
+		compactionThreshold: 0.8,
+		compactionAuto: true,
+	});
+	strictEqual(ledger.percent, 150);
+	const messagesGroup = ledger.meter.find((group) => group.category === "messages");
+	strictEqual(messagesGroup?.percent, 125);
+
+	// The visual meter bar stays bounded to its requested cell width even past 100%.
+	for (const cells of [12, 20, 40]) {
+		strictEqual(visibleWidth(renderContextMeterBar(ledger, cells)), cells);
+	}
+
+	// contextUsageSnapshot reports the real occupancy above 100% and null when the window is unknown.
+	strictEqual(contextUsageSnapshot(125_000, 100_000).percent, 125);
+	strictEqual(contextUsageSnapshot(125_000, 0).percent, null);
+
+	// /context renders the real 150% overrun while keeping every row within its column budget.
+	const tui = {
+		terminal: { rows: 40 },
+		requestRender() {},
+		showOverlay() {
+			return { hide() {} };
+		},
+	} as unknown as TUI;
+	const overlay = openContextOverlay(tui, () => ledger);
+	try {
+		const rows = dockTop(tui)?.frame.renderDockBody(100, 40) ?? [];
+		ok(rows.length > 0);
+		for (const row of rows) ok(visibleWidth(row) <= 100, stripTerminalSequences(row));
+		const text = rows.map(stripTerminalSequences).join("\n");
+		ok(text.includes("150.0%"), text);
+		ok(text.includes("125.0%"), text);
+	} finally {
+		overlay.hide();
 	}
 });
 

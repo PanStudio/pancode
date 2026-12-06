@@ -540,6 +540,59 @@ describe("autonomy window", () => {
 		collector.dispose();
 	});
 
+	test("the exit summary folds a durable run.settled cancellation before post-seal events while keeping an unsettled worker running", () => {
+		const bus = createTelemetryHub();
+		const collector = createExitSummaryCollector({
+			bus,
+			telemetry: { subscribe: () => () => {} } as unknown as TelemetryContract,
+			dispatch: {},
+			session: { current: () => ({ id: "session-1", hasModelTurn: true }) } as unknown as Pick<SessionContract, "current">,
+			getTurns: () => 1,
+			getToolCounts: () => new Map(),
+			getModel: () => null,
+		});
+		const start = (runId: string, agentId: string) =>
+			bus.emit("run.started", {
+				runId,
+				agentId,
+				task: `${agentId} task`,
+				connectionId: "local",
+				wireModelId: "model-a",
+				runtimeId: "openai",
+				runtimeKind: "http",
+				sessionId: "session-1",
+				pid: 1234,
+				assignmentId: runId,
+				attempt: 0,
+				requestOrigin: "user",
+			});
+		start("run-canceled", "coder");
+		start("run-running", "scout");
+		// Durable cancellation settled in the run journal before post-seal run.failed/run.completed fires.
+		bus.publish("run.settled", { outcome: "canceled" } as never, {
+			agent: { role: "worker", id: "coder" },
+			sessionId: "session-1",
+			runId: "run-canceled",
+		});
+
+		const snap = collector.snapshot();
+		ok(snap !== null);
+		deepStrictEqual(
+			snap.workers.map((worker) => ({ runId: worker.runId, outcome: worker.outcome })),
+			[
+				{ runId: "run-canceled", outcome: "canceled" },
+				{ runId: "run-running", outcome: "running" },
+			],
+		);
+		const standard = renderExitSummary(snap, "on", 200, false, "standard").join("\n");
+		match(standard, /\b1 cancelled\b/u);
+		match(standard, /\b1 stopped by quitting\b/u);
+		const detailed = renderExitSummary(snap, "on", 200, false, "detailed").join("\n");
+		match(detailed, /coder run-canceled cancelled/u);
+		match(detailed, /scout run-running stopped by quitting/u);
+		collector.dispose();
+	});
+
 	async function trustedSettingsFixture(t: TestContext, prefix: string) {
 		const home = await isolatePancodeEnvForTest(t, prefix);
 		const workspace = join(home.dir, "workspace");
