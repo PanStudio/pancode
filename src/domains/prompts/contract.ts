@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { CompiledScopedRules } from "../context/index.js";
 import type { CompiledSessionPrompt, SessionPromptInputs, WorkerPromptInputs } from "./compiler.js";
 
 export interface CompileSessionPromptInput {
@@ -61,6 +62,18 @@ export interface PromptsContract {
 	compileSessionPrompt(input: CompileSessionPromptInput): Promise<CompiledSessionPrompt>;
 	/** Use the session compiler's loaded fragment table for host policy changes (#423). */
 	renderSessionPostureUpdate?(level: string, inputs: SessionPromptInputs): string;
+
+	/**
+	 * Precompiled path-scoped project rules and turn-tail-rendered rule ids from
+	 * the session's frozen source snapshot; zero disk I/O.
+	 */
+	capturedProjectRules?(
+		sessionId: string,
+		cwd: string,
+	): {
+		readonly compiled: CompiledScopedRules;
+		readonly renderedRuleIds: ReadonlySet<string>;
+	} | null;
 
 	/**
 	 * Compile the canonical stable harness for one mediated fleet worker. The

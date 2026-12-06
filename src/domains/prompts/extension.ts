@@ -20,11 +20,14 @@ import { listPlaybooks } from "../agents/playbook.js";
 import { type AgentSpec, isUserVisibleAgent, SHADOW_AGENT_OPERATOR_STAND_IN } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
 import {
+	type CompiledScopedRules,
+	compileScopedRules,
 	type LoadedOperatorProfile,
 	loadOperatorProfile,
 	loadProjectRules,
 	type ProjectPreloadClass,
 	type ProjectPromptContext,
+	type ProjectRule,
 	type ProjectRulesLoad,
 	renderOperatorProfile,
 	selectActiveRules,
@@ -85,6 +88,9 @@ interface SessionPromptSourceSnapshot {
 	capturedAt: number;
 	projectContext: ProjectPromptContext | null;
 	customization: CustomizationSourceSnapshot;
+	compiledScopedRules: CompiledScopedRules;
+	/** Rule ids already rendered into a turn tail for this snapshot, seeded off-hook for JIT delivery. */
+	renderedScopedRuleIds: Set<string>;
 	workspaceRoot: RenderedPromptFragment[];
 	/** The `<session-context>` block for the session's first user message (S-85). */
 	sessionContext: string;
@@ -258,11 +264,14 @@ export function createPromptsBundle(
 		} catch {
 			// Git facts are orientation, not authority; a failed probe renders none.
 		}
+		const customization = captureCustomizationSources(cwd);
 		return {
 			cwd,
 			capturedAt,
 			projectContext,
-			customization: captureCustomizationSources(cwd),
+			customization,
+			compiledScopedRules: compileScopedRules(customization.rules),
+			renderedScopedRuleIds: new Set(),
 			workspaceRoot: workspaceRootFragment(cwd),
 			sessionContext: renderSessionContext(
 				sessionStartFacts(cwd, sessionId, orientationCutoff, workspace),
@@ -353,6 +362,17 @@ export function createPromptsBundle(
 			if (!table) throw new Error("prompts domain not started");
 			return renderSessionPostureUpdate(table, level, inputs);
 		},
+		capturedProjectRules(sessionId: string, cwd: string) {
+			const resolvedCwd = resolve(cwd);
+			const snapshot =
+				sessionSourceSnapshots.get(sessionSourceKey(sessionId, resolvedCwd)) ??
+				(sessionId.length > 0 ? sessionSourceSnapshots.get(sessionSourceKey("", resolvedCwd)) : undefined);
+			if (!snapshot) return null;
+			return {
+				compiled: snapshot.compiledScopedRules,
+				renderedRuleIds: snapshot.renderedScopedRuleIds,
+			};
+		},
 		async compileSessionPrompt(input: CompileSessionPromptInput) {
 			if (!table) throw new Error("prompts domain not started");
 			if (table.byId.size === 0) {
@@ -404,13 +424,15 @@ export function createPromptsBundle(
 					...renderCustomizationFragments(sources.customization, cwd, []).fragments,
 				],
 			});
+			const activeScoped = activeScopedRules(sources.customization, cwd, input.workingContextPaths ?? []);
+			for (const rule of activeScoped) sources.renderedScopedRuleIds.add(rule.id);
 			return {
 				...compiled,
 				projectPreload,
 				projectHandbookFiles,
 				priorSessionFact: compiledPriorSessionFact(sources.sessionContext),
 				sessionContext: sources.sessionContext,
-				scopedRules: scopedRuleBodies(sources.customization, cwd, input.workingContextPaths ?? []),
+				scopedRules: activeScoped.map((rule) => rule.body),
 				explicitSkillsCatalog: explicitSkillsTailCatalog(sources.catalogs.explicitSkills, sessionInputs),
 			};
 		},
@@ -557,15 +579,15 @@ function renderCustomizationFragments(
 }
 
 /** The path-scoped rules the working context activates; the session prompt leaves them to the turn reminder. */
-function scopedRuleBodies(
+function activeScopedRules(
 	sources: CustomizationSourceSnapshot,
 	cwd: string,
 	workingContextPaths: ReadonlyArray<string>,
-): string[] {
+): ProjectRule[] {
 	if (workingContextPaths.length === 0) return [];
 	try {
 		const scoped = sources.rules.filter((rule) => rule.paths !== undefined);
-		return selectActiveRules(scoped, normalizeWorkingContextPaths(cwd, workingContextPaths)).map((rule) => rule.body);
+		return selectActiveRules(scoped, normalizeWorkingContextPaths(cwd, workingContextPaths));
 	} catch {
 		// Project rules are best-effort; a load failure must not block compilation.
 		return [];

@@ -859,6 +859,7 @@ async function runBootRuntime(
 		memoryWorkspaceRoot: memory.memoryWorkspaceRoot,
 		middlewareRegistrar,
 		options,
+		prompts: sessionStart.prompts,
 		readRecentSessionEntriesForContract: seams.readRecentSessionEntriesForContract,
 		resolveEffectiveAutonomy: autonomy.resolveEffectiveAutonomy,
 		restoreResumedRoute: settings.restoreResumedRoute,
