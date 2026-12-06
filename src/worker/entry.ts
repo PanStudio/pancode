@@ -10,7 +10,7 @@
  * is in place.
  */
 
-import { guardControlLane } from "./control-lane.js";
+import { guardControlLane } from "./control-lane-guard.js";
 
 // First statement, so no stderr write in this process (a fatal message carrying
 // spec or model text included) reaches the orchestrator as a control frame.
