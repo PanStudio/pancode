@@ -37,13 +37,17 @@ import {
 	proposeFromSeat,
 	seatAttempt,
 } from "../../src/domains/dispatch/attempt-ledger.js";
+import { dispatchCouncilThroughRegistry } from "../../src/interactive/council-dispatch.js";
 import { pancodeControlPaths } from "../../src/lib/secrets/secret-paths.js";
 import type { CollectiveOpenBody, HostBody, LedgerProposal } from "../../src/lib/worker-wire/agentives.js";
 import type { LedgerDelivery } from "../../src/lib/worker-wire/peer-data.js";
+import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";
+import { handlePoll } from "../../src/session-control/slash-handlers/run.js";
 import { competeResult } from "../../src/tools/dispatch-compete.js";
 import { councilResult, runCouncil } from "../../src/tools/dispatch-council.js";
 import { reviewGateResult } from "../../src/tools/dispatch-review.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const DIGEST_A = "a".repeat(64);
@@ -929,6 +933,113 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 		} finally {
 			if (prevState === undefined) delete process.env.PANCODE_STATE_DIR;
 			else process.env.PANCODE_STATE_DIR = prevState;
+		}
+	});
+
+	it("names the failed seat in a partial /poll warning instead of quoting p1's ballot", async () => {
+		const env = await isolatePancodeEnv("pancode-poll-partial-");
+		try {
+			let runSeq = 0;
+			const ballot = JSON.stringify({ verdict: "alpha", text: "p1 unique ballot rationale" });
+			const deps = {
+				dispatch: {
+					dispatch: async (req: {
+						council?: { label: string; round?: number };
+						connection?: string;
+						model?: string;
+						task?: string;
+					}) => {
+						const runId = `poll-run-${++runSeq}`;
+						const okSeat = req.council?.label === "p1";
+						const base = fixtureReceiptDraft(fixtureEnvelope(runId));
+						return {
+							runId,
+							events: (async function* () {
+								if (okSeat) {
+									yield {
+										type: "message_end",
+										message: { role: "assistant", content: [{ type: "text", text: ballot }] },
+									};
+								}
+							})(),
+							finalPromise: Promise.resolve({
+								...base,
+								agentId: "scout",
+								executionRole: "seat",
+								task: req.task ?? base.task,
+								connectionId: req.connection ?? "openai-codex",
+								wireModelId: req.model ?? "gpt-6-luna",
+								outcome: okSeat ? "succeeded" : "failed",
+								exitCode: okSeat ? 0 : 1,
+								outcomeDetail: okSeat ? null : "provider 400",
+								output: {
+									state: "final",
+									text: okSeat ? ballot : "",
+									bytes: okSeat ? Buffer.byteLength(ballot) : 0,
+									truncated: false,
+								},
+								council: req.council,
+								host: { id: "local", kind: "local" },
+								safety: { sandbox: { mode: "off", backend: null, available: null } },
+							}),
+						};
+					},
+					abort: () => {},
+					getRun: () => null,
+					listRuns: () => [],
+				},
+				getAgentSpecs: () => [],
+				getSandboxIsolation: () => "unenforced",
+				runEvents: { recordEvent: () => {} },
+			} as unknown as Parameters<typeof runCouncil>[0];
+
+			const notices: Array<{ level: string; text: string }> = [];
+			const ctx = {
+				notice: (level: string, text: string) => {
+					notices.push({ level, text });
+				},
+				getChatConnection: () => "openai-codex",
+				getChatModel: () => "gpt-6-luna",
+				runCouncilDispatch: (args: Readonly<Record<string, unknown>>) =>
+					dispatchCouncilThroughRegistry(
+						{
+							invoke: async () => {
+								const members = args.members as Array<{ label: string; connection?: string; model?: string }>;
+								const outcome = await runCouncil(
+									deps,
+									{ agentId: "scout", executionRole: "seat", task: String(args.task) },
+									{ members, rounds: 1, synthesis: "vote" },
+									undefined,
+									undefined,
+									undefined,
+									`poll-partial-${Date.now()}`,
+								);
+								return { kind: "ok", result: councilResult(deps, outcome), elapsedMs: 1 };
+							},
+						} as unknown as Parameters<typeof dispatchCouncilThroughRegistry>[0],
+						args,
+					),
+			} as unknown as SlashCommandContext;
+
+			await handlePoll(
+				{
+					participants: 2,
+					question: "Pick one",
+					options: ["alpha", "beta"],
+					models: ["openai-codex/gpt-6-luna", "openai-codex/missing-model"],
+				},
+				ctx,
+			);
+
+			const info = notices.find((entry) => entry.level === "info");
+			const warn = notices.find((entry) => entry.level === "warn");
+			assert.ok(info !== undefined, `expected poll tally info notice, got ${JSON.stringify(notices)}`);
+			assert.match(info.text, /poll: 1 of 2 voted; majority: alpha/u);
+			assert.ok(warn !== undefined, `expected partial /poll warn notice, got ${JSON.stringify(notices)}`);
+			assert.equal(warn.text, "/poll partial: 1 of 2 members answered; p2 failed");
+			assert.doesNotMatch(warn.text, /\[p1\]|p1 unique ballot rationale/u);
+		} finally {
+			env.restore();
 		}
 	});
 });
