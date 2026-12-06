@@ -554,13 +554,20 @@ function stripsThinking(resolved: ResolvedModelRuntimeCapabilities): boolean {
 	return reasoningClassForMechanism(resolved.thinking.mechanism) === "never";
 }
 
-function stripThinkingFromMessage(message: AssistantMessage): AssistantMessage {
+function hasReasoningToolMarkup(message: AssistantMessage): boolean {
+	let thinking = "";
+	for (const block of message.content) {
+		if (block.type === "thinking") thinking += block.thinking;
+	}
+	return thinking.length > 0 && stripDeadToolCallMarkup(thinking) !== thinking;
+}
+
+function stripThinkingFromMessage(message: AssistantMessage, includeToolMarkupFlag = true): AssistantMessage {
 	const content = message.content.filter((block) => block.type !== "thinking");
 	const usage = { ...message.usage } as UsageWithReasoningAliases;
 	delete usage.reasoning;
 	delete usage.reasoningTokens;
 	delete usage.reasoning_tokens;
-	const thinking = message.content.flatMap((block) => (block.type === "thinking" ? [block.thinking] : [])).join("");
 	// The text leaves but the fact stays: a resumed transcript can then say reasoning happened and was not kept, and the
 	// settlement can still tell a call the model only wrote out from a reply with nothing in it.
 	return {
@@ -568,7 +575,7 @@ function stripThinkingFromMessage(message: AssistantMessage): AssistantMessage {
 		content,
 		usage,
 		...(content.length < message.content.length ? { pancodeReasoningNotRetained: true } : {}),
-		...(stripDeadToolCallMarkup(thinking) !== thinking ? { pancodeReasoningToolMarkup: true } : {}),
+		...(includeToolMarkupFlag && hasReasoningToolMarkup(message) ? { pancodeReasoningToolMarkup: true } : {}),
 	};
 }
 
@@ -689,7 +696,7 @@ function qwopusToolTurnsWithoutReasoning(context: Context, resolved: ResolvedMod
 
 function withStrippedPartial<TEvent extends AssistantMessageEvent>(event: TEvent): TEvent {
 	if (!("partial" in event)) return event;
-	return { ...event, partial: stripThinkingFromMessage(event.partial as AssistantMessage) };
+	return { ...event, partial: stripThinkingFromMessage(event.partial as AssistantMessage, false) };
 }
 
 function isLmStudioModel(model: Model<Api>): boolean {
