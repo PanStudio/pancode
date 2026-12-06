@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { parentPort, workerData } from "node:worker_threads";
 import { gunzip } from "node:zlib";
-import { codewikiArtifactSummary, parseCodewikiRaw, readCodewiki } from "./artifact.js";
+import { buildProjectOrientation } from "../orientation.js";
+import { codemapPath, codewikiArtifactSummary, parseCodewikiRaw, readCodewiki, writeCodewiki } from "./artifact.js";
 import { executeCodewikiBuildOutcome } from "./build-operation.js";
 import type {
 	CodewikiBuildWorkerData,
@@ -48,8 +49,26 @@ function errorFields(error: unknown): { ok: false; error: string; stack?: string
 	return { ok: false, error: message, ...(error instanceof Error && error.stack ? { stack: error.stack } : {}) };
 }
 
+async function codewikiDiskIdentity(cwd: string): Promise<string | null> {
+	try {
+		const stats = await stat(codemapPath(cwd), { bigint: true });
+		if (!stats.isFile()) return null;
+		return `${stats.dev}:${stats.ino}:${stats.mtimeNs}:${stats.size}`;
+	} catch {
+		return null;
+	}
+}
+
 if ("resident" in data) {
 	const navCache = new Map<string, { codewiki: Codewiki; diskIdentity: string | null }>();
+	const cacheCodewiki = (cwd: string, codewiki: Codewiki, diskIdentity: string | null): void => {
+		navCache.delete(cwd);
+		navCache.set(cwd, { codewiki, diskIdentity });
+		while (navCache.size > NAV_CACHE_LIMIT) {
+			const oldest = navCache.keys().next().value;
+			if (oldest !== undefined) navCache.delete(oldest);
+		}
+	};
 	const handle = async (request: NavWorkerRequest): Promise<{ result: NavWorkerOutcome; transfer?: [ArrayBuffer] }> => {
 		if (request.kind === "pancode") {
 			const parsed = parseCodewikiRaw(await readPancodeCodewikiText(request.packageRoot));
@@ -59,6 +78,60 @@ if ("resident" in data) {
 				files: parsed.files.map((file) => ({ ...file, path: packageRootResolvedPath(request.packageRoot, file.path) })),
 			});
 			return { result: { navIndex }, transfer: [navIndex.buffer] };
+		}
+		if (request.kind === "commit-incremental" || request.kind === "commit-ensure") {
+			const diskIdentity = await codewikiDiskIdentity(request.cwd);
+			const cached = navCache.get(request.cwd);
+			const base =
+				diskIdentity !== null && cached && cached.diskIdentity === diskIdentity
+					? cached.codewiki
+					: diskIdentity !== null
+						? readCodewiki(request.cwd)
+						: null;
+			if (request.kind === "commit-incremental" && base === null) {
+				return { result: { navIndex: null, commit: null } };
+			}
+			const outcome = await executeCodewikiBuildOutcome(
+				request.kind === "commit-incremental"
+					? {
+							kind: "incremental",
+							cwd: request.cwd,
+							current: base as Codewiki,
+							paths: request.paths,
+							previous: request.previous,
+						}
+					: {
+							kind: "ensure",
+							cwd: request.cwd,
+							...(request.language ? { language: request.language } : {}),
+							current: base,
+							previous: request.previous,
+						},
+			);
+			const codewiki = outcome.codewiki ?? base;
+			if (!codewiki) throw new Error("codewiki reconciliation returned no artifact");
+			const wrote = outcome.changed || diskIdentity === null;
+			let finalDiskIdentity = diskIdentity;
+			if (wrote) {
+				writeCodewiki(request.cwd, codewiki);
+				finalDiskIdentity = await codewikiDiskIdentity(request.cwd);
+			}
+			cacheCodewiki(request.cwd, codewiki, finalDiskIdentity);
+			return {
+				result: {
+					navIndex: null,
+					commit: {
+						changed: outcome.changed,
+						wrote,
+						fingerprint: outcome.fingerprint,
+						codewikiVersion: codewiki.version,
+						language: codewiki.language,
+						...(outcome.changed || wrote || request.kind === "commit-ensure"
+							? { orientation: buildProjectOrientation(request.cwd, codewiki, outcome.fingerprint) }
+							: {}),
+					},
+				},
+			};
 		}
 		if (request.cachedArtifact !== null) {
 			const check = await executeCodewikiBuildOutcome({
@@ -91,12 +164,7 @@ if ("resident" in data) {
 		});
 		const codewiki = outcome.codewiki ?? base;
 		if (!codewiki) throw new Error("codewiki nav reconciliation returned no artifact");
-		navCache.delete(request.cwd);
-		navCache.set(request.cwd, { codewiki, diskIdentity: request.diskIdentity });
-		while (navCache.size > NAV_CACHE_LIMIT) {
-			const oldest = navCache.keys().next().value;
-			if (oldest !== undefined) navCache.delete(oldest);
-		}
+		cacheCodewiki(request.cwd, codewiki, request.diskIdentity);
 		const navIndex = packNavIndex(codewiki);
 		return {
 			result: {

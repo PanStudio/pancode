@@ -15,6 +15,7 @@ import type {
 	CodewikiBuildWorkerOutcome,
 	CodewikiBuildWorkerRequest,
 	CodewikiBuildWorkerResult,
+	CodewikiCommitSummary,
 	NavWorkerArtifactSummary,
 	NavWorkerCall,
 	NavWorkerOutcome,
@@ -355,6 +356,17 @@ function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
 						const oldest = navWorkerDiskBacked.keys().next().value;
 						if (oldest !== undefined) navWorkerDiskBacked.delete(oldest);
 					}
+				} else if (
+					(request.kind === "commit-incremental" || request.kind === "commit-ensure") &&
+					outcome.commit !== null &&
+					outcome.commit !== undefined
+				) {
+					navWorkerDiskBacked.delete(request.cwd);
+					navWorkerDiskBacked.set(request.cwd, true);
+					if (navWorkerDiskBacked.size > NAV_CACHE_LIMIT) {
+						const oldest = navWorkerDiskBacked.keys().next().value;
+						if (oldest !== undefined) navWorkerDiskBacked.delete(oldest);
+					}
 				}
 				return outcome;
 			} finally {
@@ -412,6 +424,64 @@ export async function loadPancodeNavIndex(packageRoot: string): Promise<NavIndex
 	const outcome = await runInNavWorker({ kind: "pancode", packageRoot });
 	if (!outcome.navIndex) throw new Error("bundled codewiki load returned no index");
 	return unpackNavIndex(outcome.navIndex);
+}
+
+type CodewikiWorkerCommitRequest =
+	| { kind: "commit-incremental"; paths: string[]; previous: Fingerprint | null }
+	| { kind: "commit-ensure"; language?: Codewiki["language"]; previous: Fingerprint | null };
+
+interface CodewikiWorkerCommitOptions {
+	signal?: AbortSignal;
+	/** Never create an artifact merely because a background session happened to start. */
+	requireExisting?: boolean;
+	afterCommit?: (result: CodewikiCommitSummary, workspace: string) => void | Promise<void>;
+}
+
+/**
+ * Commit an incremental or session-start codewiki update inside the resident
+ * build worker under the same workspace queue and file lease as
+ * `coordinateCodewikiWrite`. Keeps artifact parsing, validation, serialization
+ * and disk writes off the main thread and returns only the small commit summary.
+ */
+export function coordinateCodewikiWorkerCommit(
+	cwd: string,
+	select: (workspace: string) => CodewikiWorkerCommitRequest | null | Promise<CodewikiWorkerCommitRequest | null>,
+	options: CodewikiWorkerCommitOptions = {},
+): Promise<CodewikiCommitSummary | null> {
+	const workspace = resolve(cwd);
+	options.signal?.throwIfAborted();
+	return enqueueWorkspace(
+		workspace,
+		() => {
+			if (options.requireExisting && !existsSync(codemapPath(workspace))) return Promise.resolve(null);
+			return withStateFileLock(
+				codemapPath(workspace),
+				async () => {
+					if (options.requireExisting && !existsSync(codemapPath(workspace))) return null;
+					options.signal?.throwIfAborted();
+					const selected = await select(workspace);
+					if (!selected) return null;
+					const request: NavWorkerRequest =
+						selected.kind === "commit-incremental"
+							? { kind: "commit-incremental", cwd: workspace, paths: selected.paths, previous: selected.previous }
+							: {
+									kind: "commit-ensure",
+									cwd: workspace,
+									...(selected.language ? { language: selected.language } : {}),
+									previous: selected.previous,
+								};
+					const outcome = await runInNavWorker(request);
+					options.signal?.throwIfAborted();
+					const commit = outcome.commit ?? null;
+					if (!commit) return null;
+					await options.afterCommit?.(commit, workspace);
+					return commit;
+				},
+				{ foreignExpiresMs: CODEWIKI_FOREIGN_LEASE_MS, ...(options.signal ? { signal: options.signal } : {}) },
+			);
+		},
+		options.signal,
+	);
 }
 
 /**
