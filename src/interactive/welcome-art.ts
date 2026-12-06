@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GLYPH } from "./theme/glyphs.js";
-import { paintWelcomeSweep } from "./theme/motion.js";
+import { hasTruecolorMotionPalette, paintBrandRamp, paintWelcomeSweep } from "./theme/motion.js";
 import type { PancodeTheme } from "./theme/tokens.js";
-import { paintHex, roleRgb } from "./theme/tokens.js";
 
 /** A font written with `#` for a filled cell, drawn in the mode's full block. */
 function inked(font: Record<string, readonly string[]>): Record<string, readonly string[]> {
@@ -57,19 +56,6 @@ const WELCOME_WORDMARK_ROW: readonly string[] = Array.from({ length: 5 }, (_, ro
 	["PAN", "CODE"].map((text) => [...text].map((letter) => LETTERS[letter]?.[row] ?? "").join(" ")).join(BAND_GAP),
 );
 
-type Rgb = readonly [number, number, number];
-
-/** The brand green at 0 and the secondary azure at 1, mixed in RGB so the bridge between them stays a clean teal. */
-function rampHex(start: Rgb, end: Rgb, t: number): string {
-	return `#${start
-		.map((value, channel) =>
-			Math.round(value + ((end[channel] ?? value) - value) * t)
-				.toString(16)
-				.padStart(2, "0"),
-		)
-		.join("")}`;
-}
-
 /** The one-band mark runs from green PAN at left to azure CODE at right; below truecolor the two words are two flat tones. */
 export function paintWelcomeRowWordmark(theme: PancodeTheme, sweepProgress?: number): string[] {
 	if (theme.depth === "none") return [...WELCOME_WORDMARK_ROW];
@@ -77,9 +63,7 @@ export function paintWelcomeRowWordmark(theme: PancodeTheme, sweepProgress?: num
 		const swept = paintWelcomeSweep(theme, WELCOME_WORDMARK_ROW, sweepProgress, true);
 		if (swept !== null) return swept;
 	}
-	const start = roleRgb(theme, "wordmark");
-	const end = roleRgb(theme, "wordmarkCode");
-	if (!theme.truecolor || start === null || end === null)
+	if (!hasTruecolorMotionPalette(theme))
 		return WELCOME_WORDMARK_ROW.map(
 			(line) =>
 				`${theme.fg("wordmark", line.slice(0, BAND_PAN_WIDTH))}${BAND_GAP}${theme.fg("wordmarkCode", line.slice(BAND_PAN_WIDTH + BAND_GAP.length))}`,
@@ -87,9 +71,7 @@ export function paintWelcomeRowWordmark(theme: PancodeTheme, sweepProgress?: num
 	return WELCOME_WORDMARK_ROW.map((line) =>
 		[...line]
 			.map((glyph, column) =>
-				glyph === " "
-					? glyph
-					: paintHex(glyph, rampHex(start, end, column / Math.max(1, line.length - 1)), { truecolor: true }),
+				glyph === " " ? glyph : paintBrandRamp(theme, glyph, column / Math.max(1, line.length - 1)),
 			)
 			.join(""),
 	);
@@ -103,12 +85,10 @@ export function paintWelcomeWordmark(lines: readonly string[], theme: PancodeThe
 		const swept = paintWelcomeSweep(theme, lines, sweepProgress, false);
 		if (swept !== null) return swept;
 	}
-	const start = roleRgb(theme, "wordmark");
-	const end = roleRgb(theme, "wordmarkCode");
+	const truecolorRamp = hasTruecolorMotionPalette(theme);
 	return lines.map((line, row) => {
 		if (line.trim() === "") return line;
-		if (!theme.truecolor || start === null || end === null)
-			return theme.fg(row < STACKED_PAN_ROWS ? "wordmark" : "wordmarkCode", line);
-		return paintHex(line, rampHex(start, end, row / Math.max(1, lines.length - 1)), { truecolor: true });
+		if (!truecolorRamp) return theme.fg(row < STACKED_PAN_ROWS ? "wordmark" : "wordmarkCode", line);
+		return paintBrandRamp(theme, line, row / Math.max(1, lines.length - 1));
 	});
 }

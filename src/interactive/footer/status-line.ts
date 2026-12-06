@@ -21,8 +21,8 @@ import { asciiOnly } from "../../core/terminal-preferences.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
-import { getKeybindings, truncateToWidth, visibleWidth } from "../../engine/tui.js";
-import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
+import { getKeybindings, stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
+import { callActionVerb, sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { tokensPerSecondText } from "../../session-control/assistant-generation-timing.js";
 import { ordinal } from "../../session-control/retry-status-text.js";
@@ -35,7 +35,7 @@ import { continuousMotionAllowed, continuousStepMs, MOTION_FLOW_MS, MOTION_SHIMM
 import { routeWeeklyQuota } from "../quota-view.js";
 import type { AgentStatus } from "../status/index.js";
 import {
-	brandMark,
+	activityMark,
 	GLYPH,
 	hasTruecolorMotionPalette,
 	onRaisedTheme,
@@ -44,9 +44,9 @@ import {
 	paintBrandShimmer,
 	paintRaisedSurfaceRow,
 	pancodeTheme,
+	wordmarkName,
 } from "../theme/index.js";
 import { fitPathLabel } from "../theme/labels.js";
-import { activityMark } from "../theme/segments.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { type ContextOccupancyFacts, contextRailUnit, thinkingRailUnit } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
@@ -63,8 +63,6 @@ const FOOTER_W1_CELLS = 44;
 const FOOTER_NARROW_CELLS = 60;
 /** Below this width `default` autonomy drops from Row 1. */
 const AUTONOMY_DEFAULT_MIN_COLS = 96;
-/** Below this width, shell commands drop the `bash ` prefix so the command stays whole. */
-const COMMAND_SPACIOUS_COLS = 104;
 /** From this width, Row 1 keeps the `<connection> · ` prefix and elided `~/…/` or `<parent>/<dir>` cwd. */
 const ROUTE_CONNECTION_MIN_COLS = 112;
 /** Minimum alert text cells kept before right-aligned `+N` / dismiss keys ride along (copy.md §11). */
@@ -93,14 +91,12 @@ function paintRaisedRow(theme: PancodeTheme, inner: string, width: number): stri
 }
 
 /** Format left identity for Unicode (`default · dir · branch*`) vs ASCII (`default  dir (branch*)`). */
-function formatIdentity(mark: string, autonomyText: string, cwdText: string, branchText: string, sep: string): string {
+function formatIdentity(autonomyText: string, cwdText: string, branchText: string, sep: string): string {
 	if (asciiOnly()) {
 		const loc = cwdText && branchText ? `${cwdText} (${branchText})` : cwdText || (branchText ? `(${branchText})` : "");
-		const parts = [autonomyText, loc].filter(Boolean);
-		return parts.length > 0 ? `${mark} ${parts.join("  ")}` : mark;
+		return [autonomyText, loc].filter(Boolean).join("  ");
 	}
-	const parts = [autonomyText, cwdText, branchText].filter(Boolean);
-	return parts.length > 0 ? `${mark} ${parts.join(sep)}` : mark;
+	return [autonomyText, cwdText, branchText].filter(Boolean).join(sep);
 }
 
 /** Word-boundary truncation for alerts and feedback lines. */
@@ -168,6 +164,29 @@ function activeWorkerCount(rows: ReadonlyArray<DispatchBoardRow>): number {
 
 export function isMainBusy(status: AgentStatus): boolean {
 	return status.phase !== "idle" && status.phase !== "ended";
+}
+
+function humanizeToolName(name: string): string {
+	const cleaned = name
+		.replace(/^mcp_[^_]+__/u, "")
+		.replace(/^run_/u, "")
+		.replace(/_+/gu, " ")
+		.trim();
+	return cleaned.length > 0 ? cleaned : "tool";
+}
+
+/** Concise argument-free activity phrase per tool kind; full commands stay in the transcript cell and /view. */
+function toolActivityPhrase(name: string): { full: string; short: string } {
+	if (name === ToolNames.Bash || name === "bash") return { full: "running shell", short: "shell" };
+	const verb = callActionVerb(name);
+	if (verb === "calling") return { full: "running tool", short: "tool" };
+	if (verb === "running") {
+		const target = humanizeToolName(name);
+		return { full: `running ${target}`, short: target };
+	}
+	if (verb !== null && verb !== name) return { full: verb, short: verb };
+	const target = humanizeToolName(name);
+	return { full: `using ${target}`, short: target };
 }
 
 /** Provider waits count up separately and do not spend PanCode's retry limit. */
@@ -246,12 +265,12 @@ export function renderPhaseSegment(
 		return `${theme.fg("success", GLYPH.ok)} ${theme.fg("success", "ready")}`;
 	}
 
-	const spin = activityMark(theme, state.tick);
 	const start =
 		(status.phase === "tool_running" ? status.toolStartedAt : undefined) ?? status.phaseSince ?? status.since;
 	const clock = formatWaitClock(start > 0 ? Math.max(0, now - start) : 0);
 	const shimmerAllowed = continuousMotionAllowed();
 	const shimmerPhase = (((now % MOTION_FLOW_MS) + MOTION_FLOW_MS) % MOTION_FLOW_MS) / MOTION_FLOW_MS;
+	const spin = activityMark(theme, shimmerPhase);
 	const withClock = (
 		lead: string,
 		subject: string,
@@ -268,7 +287,7 @@ export function renderPhaseSegment(
 		const paintedSubject =
 			options?.shimmer !== false && shimmerAllowed
 				? paintBrandShimmer(theme, fitted, shimmerPhase, token)
-				: theme.fg(token, fitted);
+				: theme.fg(token, stripTerminalSequences(fitted));
 		return `${lead} ${paintedSubject}${tail}`;
 	};
 
@@ -333,14 +352,9 @@ export function renderPhaseSegment(
 				return withClock(spin, word, { shortSubject: count });
 			}
 			if (tool?.judging === true) return withClock(spin, "checking permission", { shortSubject: "checking" });
-			const rawSubject = tool?.toolSubject ? clean(tool.toolSubject) : "";
-			if (rawSubject.length > 0) {
-				const dropBashPrefix = width < COMMAND_SPACIOUS_COLS && (name === ToolNames.Bash || name === "bash");
-				const phrase = dropBashPrefix ? `\`${rawSubject}\`` : `${name} \`${rawSubject}\``;
-				return withClock(spin, phrase, { compactClockSep: true });
-			}
-			return withClock(spin, width >= 96 ? `running ${name}` : name, {
-				shortSubject: name,
+			const phrase = toolActivityPhrase(clean(name));
+			return withClock(spin, phrase.full, {
+				shortSubject: phrase.short,
 				compactClockSep: true,
 			});
 		}
@@ -422,7 +436,6 @@ function renderStatusBar(
 	const railSep = theme.fg("separator", ` ${GLYPH.rail} `);
 	const isCompact = !policy.hintRow;
 	const busy = isMainBusy(state.status);
-	const mark = brandMark(theme);
 	const survival = width < FOOTER_W1_CELLS;
 
 	// Build right side candidates matching copy.md §3 step-downs:
@@ -533,7 +546,7 @@ function renderStatusBar(
 		const chosenCwd = cfg.cwdIndex >= 0 ? cwdList[Math.min(cfg.cwdIndex, cwdList.length - 1)] : undefined;
 		const cwdText = chosenCwd ? theme.fg("workspacePath", chosenCwd) : "";
 		const branchText = cfg.branch ? branch : "";
-		return formatIdentity(mark, autoText, cwdText, branchText, sep);
+		return formatIdentity(autoText, cwdText, branchText, sep);
 	};
 
 	const includeConnection = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;
@@ -551,7 +564,7 @@ function renderStatusBar(
 	const firstCwd = dropCwdFirst ? -1 : 0;
 	const elidedCwd = dropCwdFirst ? -1 : Math.min(1, Math.max(0, cwdList.length - 1));
 	const lastCwd = dropCwdFirst ? -1 : Math.max(0, cwdList.length - 1);
-	const markOnlyModelMax = Math.max(MODEL_ID_MIN_CELLS, innerWidth - visibleWidth(mark) - 2 - visibleWidth(doorSuffix));
+	const markOnlyModelMax = Math.max(MODEL_ID_MIN_CELLS, innerWidth - visibleWidth(doorSuffix));
 	const inlineText = feedbackText ?? compactWorkspace;
 	const fbFull = inlineText ? Math.min(40, visibleWidth(inlineText)) : 0;
 	const fbShort = inlineText ? Math.min(24, visibleWidth(inlineText)) : 0;
@@ -704,21 +717,22 @@ function renderStatusBar(
 		const right = buildRight(plan);
 		const rightWidth = visibleWidth(right);
 		const left = buildLeft(plan);
-		if (visibleWidth(left) + 2 + rightWidth <= innerWidth) {
+		if (visibleWidth(left) + (left ? 2 : 0) + rightWidth <= innerWidth) {
 			chosenLeft = left;
 			chosenRight = right;
 			break;
 		}
 	}
 	if (!chosenLeft && !chosenRight) {
-		chosenLeft = mark;
 		chosenRight = buildRight({ ctx: "none", think: "none", connection: false, modelMax: MODEL_ID_MIN_CELLS });
 	}
-	const gap = Math.max(1, innerWidth - visibleWidth(chosenLeft) - visibleWidth(chosenRight));
-	const inner =
-		visibleWidth(chosenLeft) + 1 + visibleWidth(chosenRight) <= innerWidth
-			? `${chosenLeft}${" ".repeat(gap)}${chosenRight}`
-			: truncateToWidth(`${chosenLeft} ${chosenRight}`, innerWidth, GLYPH.ellipsis, false);
+	const inner = chosenLeft
+		? visibleWidth(chosenLeft) + 1 + visibleWidth(chosenRight) <= innerWidth
+			? `${chosenLeft}${" ".repeat(Math.max(1, innerWidth - visibleWidth(chosenLeft) - visibleWidth(chosenRight)))}${chosenRight}`
+			: truncateToWidth(`${chosenLeft} ${chosenRight}`, innerWidth, GLYPH.ellipsis, false)
+		: visibleWidth(chosenRight) <= innerWidth
+			? `${" ".repeat(innerWidth - visibleWidth(chosenRight))}${chosenRight}`
+			: truncateToWidth(chosenRight, innerWidth, GLYPH.ellipsis, false);
 	return paintRaisedRow(baseTheme, inner, width);
 }
 
@@ -744,7 +758,7 @@ function renderSlimAnchorBar(
 	const innerWidth = width >= 4 ? width - 2 : width;
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const railSep = theme.fg("separator", ` ${GLYPH.rail} `);
-	const mark = brandMark(theme);
+	const brand = wordmarkName(theme);
 	const cwdList = pathForms(clean(state.workspace.cwd), width >= ROUTE_CONNECTION_MIN_COLS ? "full" : "base");
 	const branch = renderBranchSegment(theme, state);
 	const deckKey = actionKeyLabel("pancode.status.toggle") ?? "Alt+U";
@@ -781,12 +795,12 @@ function renderSlimAnchorBar(
 		fold,
 	];
 
-	// Route island owns the autonomy / YOLO badge while the deck is open, so the slimmed anchor bar omits it.
+	// Route island owns the autonomy / YOLO badge while the deck is open, so the slimmed anchor bar leads with PanCode.
 	const leftCandidates: string[] = [
-		formatIdentity(mark, "", cwdList[0] ? theme.fg("workspacePath", cwdList[0]) : "", branch, sep),
-		formatIdentity(mark, "", cwdList.at(-1) ? theme.fg("workspacePath", cwdList.at(-1) as string) : "", branch, sep),
-		formatIdentity(mark, "", cwdList.at(-1) ? theme.fg("workspacePath", cwdList.at(-1) as string) : "", "", sep),
-		mark,
+		formatIdentity(brand, cwdList[0] ? theme.fg("workspacePath", cwdList[0]) : "", branch, sep),
+		formatIdentity(brand, cwdList.at(-1) ? theme.fg("workspacePath", cwdList.at(-1) as string) : "", branch, sep),
+		formatIdentity(brand, cwdList.at(-1) ? theme.fg("workspacePath", cwdList.at(-1) as string) : "", "", sep),
+		brand,
 	];
 
 	for (const left of leftCandidates) {
@@ -797,7 +811,7 @@ function renderSlimAnchorBar(
 			}
 		}
 	}
-	return paintRaisedRow(baseTheme, truncateToWidth(`${mark} ${fold}`, innerWidth, GLYPH.ellipsis, false), width);
+	return paintRaisedRow(baseTheme, truncateToWidth(`${brand} ${fold}`, innerWidth, GLYPH.ellipsis, false), width);
 }
 
 /** Compact busy Row 1 (plain ground above status bar): `<spinner> <phase/cmd> · <elapsed> · Esc stops` + workers/loop. */
@@ -1040,6 +1054,11 @@ function renderKeyWhisperRow(
 	}
 	if (!rightPrefix && !draftContext && state.whisper && rightPrefixRoom >= 14) {
 		rightPrefix = truncateToWidth(theme.fg("annotation", clean(state.whisper)), rightPrefixRoom, GLYPH.ellipsis, false);
+	}
+	if (!draftContext && width >= 80) {
+		const brand = wordmarkName(theme, { bold: false });
+		const combined = rightPrefix ? `${rightPrefix}${railSep}${brand}` : brand;
+		if (visibleWidth(combined) <= rightPrefixRoom) rightPrefix = combined;
 	}
 
 	return composeAnchored(left, rightPrefix);

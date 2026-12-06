@@ -278,7 +278,6 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		liveGeneration: false,
 		localBashStartedAt: null,
 		composerEditor: null,
-		localBashCommand: null,
 		localBashCancelledAt: null,
 		lastShell: null,
 		lastCompactionStop: null,
@@ -345,7 +344,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 	const { announceSettingChanges, editor, editorChrome, readSettingState } = editorStage;
 	const autocompleteStage = createPresentationAutocomplete(scope);
 	const { chatRenderer, dispatchBoard, io, root } = createPresentationLayout(scope);
-	const { disposeBeforeStatus, disposeStatus, stopTickers } = createPresentationTickers(scope);
+	const { disposeBeforeStatus, disposeStatus, stopTickers, syncMotion } = createPresentationTickers(scope);
 	return {
 		keybindings,
 		banner,
@@ -370,12 +369,12 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		chatRenderer,
 		io,
 		root,
-		setLocalBashRunning(running, command, settled) {
+		setLocalBashRunning(running, _command, settled) {
 			scope.lastShell = running ? null : (settled ?? null);
 			scope.lastCompactionStop = null;
 			scope.localBashStartedAt = running ? Date.now() : null;
-			scope.localBashCommand = running ? (command ?? null) : null;
 			scope.localBashCancelledAt = null;
+			syncMotion();
 			harnessFacts.bump();
 			footer.refresh();
 			requestRender();

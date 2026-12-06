@@ -19,7 +19,6 @@ import {
 	type TurnStopReason,
 	type TurnSummary,
 } from "../../session-control/status-types.js";
-import { commandPlacement, workspaceRelative } from "../../tools/presentation.js";
 import { buildSummary, emptyRunTally, foldMessageIntoRunTally, summaryFromRunTally } from "./summary.js";
 import { computeWatchdogTier } from "./watchdog.js";
 
@@ -149,24 +148,6 @@ function compactPreview(value: unknown): string {
 	} catch {
 		return String(value).slice(0, 60);
 	}
-}
-
-/** The one argument that says what a call is doing, flattened for a single rail row. */
-const PATH_SUBJECT_KEYS = new Set(["path", "file_path"]);
-
-function toolSubject(args: unknown): string | undefined {
-	const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
-	for (const key of ["command", "path", "file_path", "pattern", "query", "url", "symbol", "name"]) {
-		// The row drops a `cd` into the workspace; the rail spent its room on `cd /home/…` and cut the command away.
-		const value = key === "command" ? commandPlacement(record, { cwd: process.cwd() }).command : record[key];
-		if (typeof value !== "string" || value.trim().length === 0) continue;
-		const text = value.replace(/\s+/gu, " ").trim();
-		if (!PATH_SUBJECT_KEYS.has(key)) return text;
-		// The rail spent its room on `/home/…/scratch/…` and cut the file away; inside the project the path is relative (B03).
-		const relative = workspaceRelative(text, process.cwd());
-		return relative === null ? text : relative.length === 0 ? "." : relative;
-	}
-	return undefined;
 }
 
 function overlayFrame(status: AgentStatus): OverlayFrame {
@@ -700,7 +681,6 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 				startedAt: ctx.now,
 				toolName: call.toolName,
 				toolPreview: compactPreview(call.viaGateway ? call.args : event.args),
-				toolSubject: toolSubject(call.viaGateway ? call.args : event.args),
 			};
 			// Stamp this call's own start so the footer's running-tool timer counts
 			// from here, not from turn start.

@@ -79,7 +79,14 @@ export function createAgentProgress(terminal: AgentProgressSink): {
 // marked parser and LaTeX tables would otherwise be evaluated before the instant shell's first frame. The renderer
 // lives in ./tui-markdown.ts for the surfaces that draw Markdown.
 export { CombinedAutocompleteProvider } from "@earendil-works/pi-tui/dist/autocomplete.js";
-export { colorToOklch, mixColors, oklchColor, rgbColor, styleText } from "@earendil-works/pi-tui/dist/colors.js";
+export {
+	colorToOklch,
+	colorToRgb,
+	mixColors,
+	oklchColor,
+	rgbColor,
+	styleText,
+} from "@earendil-works/pi-tui/dist/colors.js";
 export { Box } from "@earendil-works/pi-tui/dist/components/box.js";
 export { Editor } from "@earendil-works/pi-tui/dist/components/editor.js";
 export { Image } from "@earendil-works/pi-tui/dist/components/image.js";
