@@ -8,7 +8,7 @@ import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { agentRoute, presetNames, presetRoute, WORKER_SLOTS } from "../core/presets.js";
+import { agentRoute, presetRoute, WORKER_SLOTS } from "../core/presets.js";
 import { keepConnectionOrigins } from "../core/project-connection-urls.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
@@ -38,6 +38,7 @@ import { writeFrame } from "./modes/jsonl.js";
 import type { RunJsonAdmissionRefusedFrame, RunJsonAgentFrame } from "./modes/run-json-schema.js";
 import { RUN_JSON_SCHEMA_VERSION } from "./modes/run-json-schema.js";
 import { flushRawStdout, handleRunStdoutErrors, restoreStdout, takeOverStdout } from "./output-guard.js";
+import { explicitConnectionMissing, unknownPresetError } from "./route-validators.js";
 import { loadScriptedAnswers } from "./run-answers.js";
 import {
 	completionExitCode,
@@ -114,37 +115,6 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
 		},
 		remainingMs: () => Math.max(0, endsAt - performance.now()),
 	};
-}
-
-/**
- * True when an explicit --connection override names a connection that is not in
- * effective settings.connections. Include project overlays just as the runtime
- * resolver does (providers.getConnection), so this mirrors its `connection-not-found`
- * verdict without booting the providers domain. Unreadable/invalid settings
- * fall through (returns false) so the normal boot path surfaces that error
- * instead of a misleading "connection not found".
- */
-export function explicitConnectionMissing(connectionId: string): boolean {
-	try {
-		return !readStrictLayeredSettings(process.cwd()).settings.connections.some(
-			(connection) => connection.id === connectionId,
-		);
-	} catch {
-		return false;
-	}
-}
-
-/** Why `--preset <name>` cannot apply, or null when the layered settings define it. */
-export function unknownPresetError(name: string): string | null {
-	let names: string[];
-	try {
-		names = presetNames(readStrictLayeredSettings(process.cwd()).settings);
-	} catch {
-		// Unreadable settings keep the boot path's own diagnostic.
-		return null;
-	}
-	if (names.includes(name)) return null;
-	return `preset '${name}' is not defined; ${names.length > 0 ? `defined: ${names.join(", ")}` : "settings define no presets"}`;
 }
 
 /**
