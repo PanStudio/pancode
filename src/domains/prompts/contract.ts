@@ -62,6 +62,12 @@ export interface PromptsContract {
 	compileSessionPrompt(input: CompileSessionPromptInput): Promise<CompiledSessionPrompt>;
 	/** Use the session compiler's loaded fragment table for host policy changes (#423). */
 	renderSessionPostureUpdate?(level: string, inputs: SessionPromptInputs): string;
+	/**
+	 * Live fleet host readiness, preflight observations and session placement for
+	 * the turn reminder, kept out of the cached system prompt so a preflight or
+	 * offline flip never recompiles mid-session.
+	 */
+	renderFleetObservations?(cwd: string, sessionId: string, toolNames?: ReadonlyArray<string>): string;
 
 	/**
 	 * Precompiled path-scoped project rules and turn-tail-rendered rule ids from

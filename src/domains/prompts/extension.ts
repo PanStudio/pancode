@@ -54,10 +54,15 @@ import {
 import type { CompileSessionPromptInput, CompileWorkerPromptInput, PromptsContract } from "./contract.js";
 
 /**
- * Renders the worker fleet observations the prompt carries when fleet hosts are configured. The dispatch domain owns
- * the fleet preflight records the observations read, so the composition root supplies it.
+ * Renders the static worker fleet configuration the system prompt carries when fleet hosts are configured.
  */
-export type FleetInventoryRenderer = (
+export type FleetInventoryRenderer = (settings: Readonly<PancodeSettings> | undefined) => string;
+
+/**
+ * Renders live worker fleet readiness, preflight observations and session placement for the turn reminder. The
+ * dispatch domain owns the fleet preflight records the observations read, so the composition root supplies it.
+ */
+export type FleetObservationsRenderer = (
 	settings: Readonly<PancodeSettings> | undefined,
 	scheduling: SchedulingContract | undefined,
 	cwd: string,
@@ -66,6 +71,7 @@ export type FleetInventoryRenderer = (
 
 export interface PromptsBundleOptions {
 	fleetInventory: FleetInventoryRenderer;
+	fleetObservations?: FleetObservationsRenderer;
 	/** Omit project context files, including both unconditional and path-scoped rules. */
 	noContextFiles?: boolean;
 	/** Discovery policy for the session; explicitly supplied skills remain usable. */
@@ -346,21 +352,20 @@ export function createPromptsBundle(
 
 	const contract: PromptsContract = {
 		inputEpoch() {
-			const session = context.getContract("session")?.current();
 			const settings = config()?.get();
-			const inventory = settings?.fleet.hosts.length
-				? options.fleetInventory(
-						settings,
-						context.getContract("scheduling"),
-						session?.cwd ?? process.cwd(),
-						session?.id ?? "",
-					)
-				: "";
+			const inventory = settings?.fleet.hosts.length ? options.fleetInventory(settings) : "";
 			return `${fragmentEpoch}:${agentsDomain()?.revision() ?? 0}:${sessionSourceEpoch}:${sha256Hex(inventory)}`;
 		},
 		renderSessionPostureUpdate(level, inputs) {
 			if (!table) throw new Error("prompts domain not started");
 			return renderSessionPostureUpdate(table, level, inputs);
+		},
+		renderFleetObservations(cwd: string, sessionId: string, toolNames?: ReadonlyArray<string>) {
+			if (!options.fleetObservations) return "";
+			const settings = config()?.get();
+			if (!settings?.fleet.hosts.length) return "";
+			if (toolNames !== undefined && !toolNames.includes("dispatch")) return "";
+			return options.fleetObservations(settings, context.getContract("scheduling"), resolve(cwd), sessionId);
 		},
 		capturedProjectRules(sessionId: string, cwd: string) {
 			const resolvedCwd = resolve(cwd);
@@ -410,13 +415,7 @@ export function createPromptsBundle(
 				additionalFragments: [
 					...sources.workspaceRoot,
 					...(sessionInputs.hasFleetHosts && sessionInputs.toolNames?.includes("dispatch")
-						? [
-								inlineFragment(
-									"context.fleet",
-									"inline/fleet",
-									options.fleetInventory(settings, context.getContract("scheduling"), cwd, input.sessionId),
-								),
-							]
+						? [inlineFragment("context.fleet", "inline/fleet", options.fleetInventory(settings))]
 						: []),
 					...sources.pancodeRepoAwareness,
 					...catalogFragments(sources.catalogs, sessionInputs, safety),

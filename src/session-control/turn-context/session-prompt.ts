@@ -70,16 +70,110 @@ function collectBuiltinPromptCapabilities(toolRegistry: TurnContextScope["deps"]
 
 const EXPLICIT_SKILLS_HEADER = "[Explicit skills]";
 const EXPLICIT_SKILLS_CLEAR = `${EXPLICIT_SKILLS_HEADER}\nNo explicit --skill paths are supplied for this invocation; any earlier [Explicit skills] entries are no longer available.`;
+const FLEET_OBSERVATIONS_HEADER = "# Worker fleet observations";
 
-function latestExplicitSkillsBlock(framed: ReadonlyArray<string>): string | undefined {
+function latestBlockWithHeader(framed: ReadonlyArray<string>, header: string): string | undefined {
 	let latest: string | undefined;
 	for (const text of framed) {
 		for (const paragraph of text.split("\n\n")) {
 			const trimmed = paragraph.trim();
-			if (trimmed === EXPLICIT_SKILLS_HEADER || trimmed.startsWith(`${EXPLICIT_SKILLS_HEADER}\n`)) latest = trimmed;
+			if (trimmed === header || trimmed.startsWith(`${header}\n`)) latest = trimmed;
 		}
 	}
 	return latest;
+}
+
+function latestHeaderBlockDelta(
+	framed: ReadonlyArray<string>,
+	header: string,
+	current: string,
+	clear?: string,
+): string {
+	const latest = latestBlockWithHeader(framed, header);
+	if (current.length > 0) return latest === neutralizeFraming(current) ? "" : current;
+	if (clear === undefined || latest === undefined || latest === neutralizeFraming(clear)) return "";
+	return clear;
+}
+
+interface PromptDeltaInputs {
+	messages: Parameters<typeof hostFramedTexts>[0];
+	compiled: CompiledSessionPrompt | null;
+	compiledMemory: string;
+	liveMemorySection: string;
+	memoryOn: boolean;
+	beforeSend: boolean;
+	memoryTurn: TurnContextScope["memoryTurn"];
+	deps: TurnContextScope["deps"];
+	fleetObservations: string;
+	contextOperationUpdate: string;
+	replyLanguage: string | null | undefined;
+}
+
+function buildPromptDelta(input: PromptDeltaInputs): string {
+	const framed = hostFramedTexts(input.messages);
+	// S-85: per-session facts ride in the first user message, not the system
+	// prompt; they go again only once no message in context carries them,
+	// as after a compaction that summarized the first turn away.
+	const undelivered = (block: string): string => {
+		if (block.length === 0) return "";
+		const framedBlock = neutralizeFraming(block);
+		return framed.some((text) => text.includes(framedBlock)) ? "" : block;
+	};
+	// Resuming without `--skill` after a turn that advertised explicit skills emits an explicit clear
+	// without rewriting historical turns, and does not repeat once cleared.
+	const explicitSkills = latestHeaderBlockDelta(
+		framed,
+		EXPLICIT_SKILLS_HEADER,
+		input.compiled?.explicitSkillsCatalog ?? "",
+		EXPLICIT_SKILLS_CLEAR,
+	);
+	const fleetObservations = latestHeaderBlockDelta(framed, FLEET_OBSERVATIONS_HEADER, input.fleetObservations);
+	// bt-10: a rule a referenced file activates rides the tail once, like the session facts above.
+	const scopedBodies = (input.compiled?.scopedRules ?? []).filter((body) => undelivered(body).length > 0);
+	const scopedRules =
+		scopedBodies.length === 0 ? "" : ["# Project rules for files in working context", ...scopedBodies].join("\n\n");
+	let memory = "";
+	if (input.memoryOn) {
+		const ids = [
+			...new Set(
+				[input.compiledMemory, ...framed.filter((text) => text.includes("# Memory update"))].flatMap((section) =>
+					memorySectionBlocks(section).map((block) => block.id),
+				),
+			),
+		];
+		// Live records are asked about too: one no operator stands behind waits for the next session (DESIGN 4.4).
+		const liveIds = memorySectionBlocks(input.liveMemorySection)
+			.map((block) => block.id)
+			.filter((id) => !ids.includes(id));
+		const asked = [...ids, ...liveIds];
+		const statuses = asked.length > 0 ? input.deps.getMemoryRecordStatuses?.(asked) : undefined;
+		const delta = memorySectionDelta(input.compiledMemory, input.liveMemorySection, framed, statuses);
+		// Only here is the frozen section known, so a record it already carries
+		// is never repeated. A prewarm compile has no turn to answer.
+		const lessons =
+			input.beforeSend && input.memoryTurn !== null
+				? input.deps.memoryCommitBridge?.offerLessonsForTask(
+						input.memoryTurn.taskText,
+						// The update this turn adds counts as carried: a reminder never repeats it on its first turn.
+						memoryCarried(input.compiledMemory, framed, delta),
+					)
+				: "";
+		memory = [delta, lessons ?? ""].filter((part) => part.length > 0).join("\n");
+	}
+	const replyLanguageReminder = input.replyLanguage
+		? `[Reply language] Write prose replies in ${formatReplyLanguage(input.replyLanguage)}, even when the user writes in another language; keep code, commands, file names, column names, identifiers, and quoted output literal.`
+		: "";
+	return [
+		undelivered(input.compiled?.sessionContext ?? ""),
+		explicitSkills,
+		fleetObservations,
+		scopedRules,
+		undelivered(input.contextOperationUpdate),
+		memory,
+		replyLanguageReminder,
+	]
+		.filter((part) => part.length > 0)
+		.join("\n\n");
 }
 
 /**
@@ -354,71 +448,20 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 				sessionInputs: inputs,
 				attachedToolSchemas,
 			});
-		// S-85: per-session facts ride in the first user message, not the system
-		// prompt; they go again only once no message in context carries them,
-		// as after a compaction that summarized the first turn away.
-		const undelivered = (block: string): string => {
-			if (block.length === 0) return "";
-			const framedBlock = neutralizeFraming(block);
-			return hostFramedTexts(agentRuntime.agent.state.messages).some((text) => text.includes(framedBlock)) ? "" : block;
-		};
-		const explicitSkillsDelta = (compiled: CompiledSessionPrompt | null): string => {
-			const current = compiled?.explicitSkillsCatalog ?? "";
-			const latest = latestExplicitSkillsBlock(hostFramedTexts(agentRuntime.agent.state.messages));
-			if (current.length > 0) return latest === neutralizeFraming(current) ? "" : current;
-			// Resuming without `--skill` after a turn that advertised explicit skills emits an explicit clear
-			// without rewriting historical turns, and does not repeat once cleared.
-			if (latest === undefined || latest === neutralizeFraming(EXPLICIT_SKILLS_CLEAR)) return "";
-			return EXPLICIT_SKILLS_CLEAR;
-		};
-		// bt-10: a rule a referenced file activates rides the tail once, like the session facts above.
-		const scopedRulesDelta = (compiled: CompiledSessionPrompt | null): string => {
-			const bodies = (compiled?.scopedRules ?? []).filter((body) => undelivered(body).length > 0);
-			return bodies.length === 0 ? "" : ["# Project rules for files in working context", ...bodies].join("\n\n");
-		};
-		const replyLanguageReminder = settings.chat.replyLanguage
-			? `[Reply language] Write prose replies in ${formatReplyLanguage(settings.chat.replyLanguage)}, even when the user writes in another language; keep code, commands, file names, column names, identifiers, and quoted output literal.`
-			: "";
 		const promptDelta = (compiled: CompiledSessionPrompt | null, memory: string): string =>
-			[
-				undelivered(compiled?.sessionContext ?? ""),
-				explicitSkillsDelta(compiled),
-				scopedRulesDelta(compiled),
-				undelivered(contextOperationUpdate),
-				memoryDelta(memory),
-				replyLanguageReminder,
-			]
-				.filter((part) => part.length > 0)
-				.join("\n\n");
-		const memoryDelta = (compiled: string): string => {
-			if (!memoryOn) return "";
-			const framed = hostFramedTexts(agentRuntime.agent.state.messages);
-			const ids = [
-				...new Set(
-					[compiled, ...framed.filter((text) => text.includes("# Memory update"))].flatMap((section) =>
-						memorySectionBlocks(section).map((block) => block.id),
-					),
-				),
-			];
-			// Live records are asked about too: one no operator stands behind waits for the next session (DESIGN 4.4).
-			const liveIds = memorySectionBlocks(liveMemorySection)
-				.map((block) => block.id)
-				.filter((id) => !ids.includes(id));
-			const asked = [...ids, ...liveIds];
-			const statuses = asked.length > 0 ? deps.getMemoryRecordStatuses?.(asked) : undefined;
-			const delta = memorySectionDelta(compiled, liveMemorySection, framed, statuses);
-			// Only here is the frozen section known, so a record it already carries
-			// is never repeated. A prewarm compile has no turn to answer.
-			const lessons =
-				beforeSend && shared.memoryTurn !== null
-					? deps.memoryCommitBridge?.offerLessonsForTask(
-							shared.memoryTurn.taskText,
-							// The update this turn adds counts as carried: a reminder never repeats it on its first turn.
-							memoryCarried(compiled, framed, delta),
-						)
-					: "";
-			return [delta, lessons ?? ""].filter((part) => part.length > 0).join("\n");
-		};
+			buildPromptDelta({
+				messages: agentRuntime.agent.state.messages,
+				compiled,
+				compiledMemory: memory,
+				liveMemorySection,
+				memoryOn,
+				beforeSend,
+				memoryTurn: shared.memoryTurn,
+				deps,
+				fleetObservations: prompts.renderFleetObservations?.(cwd, sessionId, toolNames) ?? "",
+				contextOperationUpdate,
+				replyLanguage: settings.chat.replyLanguage,
+			});
 		const frozenInputs = withMemory(frozenMemory);
 		const key = promptKey(frozenInputs);
 		// #423: compare the already-resolved key before compiling; this query makes no provider call.
