@@ -2,11 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { existsSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { readSettings } from "../../core/config.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
 import type { DispatchBundleOptions } from "./bundle-types.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import { gateDecisionsDirectory } from "./gate-decisions.js";
 import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.js";
 import { isOpenRunRow, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
@@ -105,6 +107,31 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 				await runLedger.persist();
 				if (process.env.PANCODE_INTERACTIVE !== "1") {
 					process.stderr.write(`[dispatch] ledger recovery: sealed=${recovery.sealed} abandoned=${recovery.abandoned}\n`);
+				}
+			}
+			// Recover pending gate decisions once at startup (best-effort): one bad record must not
+			// fail boot or block non-gate modes. Compete, review, and apply-winner still fail closed lazily.
+			if (existsSync(gateDecisionsDirectory())) {
+				try {
+					await Promise.all(sealing);
+					const { recoverPendingGateEvidence } = await import("../../tools/dispatch-gate-runs.js");
+					const sessionId = options?.getSessionId?.() ?? null;
+					const parentSessionId = options?.getSessionParentId?.() ?? null;
+					const worktreeRoot = options?.getSettings?.()?.fleet?.worktrees?.root;
+					await recoverPendingGateEvidence({
+						dispatch: {
+							getRun: (runId) => runLedger.get(runId),
+							owner: () => ({
+								sessionId,
+								cwd: process.cwd(),
+								...(worktreeRoot !== undefined && isAbsolute(worktreeRoot) ? { worktreeRoot } : {}),
+								...(parentSessionId !== null ? { ancestorSessionIds: [parentSessionId] } : {}),
+							}),
+							protectedArtifactState: () => options?.getProtectedArtifactState?.() ?? { artifacts: [] },
+						},
+					});
+				} catch (error) {
+					reportDispatchDiagnostic("pending gate evidence recovery", error);
 				}
 			}
 		} catch (error) {
