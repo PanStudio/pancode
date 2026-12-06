@@ -126,6 +126,7 @@ interface ResponseModelIdCapture {
 	reportedModelId: string | null;
 	observed: boolean;
 	modelIdDone: boolean;
+	promptTokensObserved: boolean;
 	cacheReadField: CacheReadField;
 	cacheWriteField: CacheWriteField;
 	backendTimings: BackendCompletionTimings | null;
@@ -186,6 +187,35 @@ function backendTimingsSourceForModel(model: Model<Api>): BackendTimingsSource |
 }
 
 /**
+ * Direct local runtimes with automatic prefix caching and no separately accounted
+ * cache-write bucket. Gateways (`litellm`, `openrouter`, `openai-compat`) are
+ * excluded because their served upstream can differ and carry chargeable writes.
+ */
+const NO_CACHE_WRITE_RUNTIMES: ReadonlySet<string> = new Set([
+	"llamacpp",
+	"lmstudio",
+	"ollama",
+	"vllm",
+	"sglang",
+	"lemonade",
+]);
+
+function isNoCacheWriteRuntime(model: Model<Api>): boolean {
+	const metadata = runtimeMetadata(model);
+	return (
+		metadata?.modelRouter !== true && metadata?.runtimeId !== undefined && NO_CACHE_WRITE_RUNTIMES.has(metadata.runtimeId)
+	);
+}
+
+function settledCacheWriteField(model: Model<Api>, capture: ResponseModelIdCapture): CacheWriteField {
+	if (capture.cacheWriteField === "sent") return "sent";
+	if (isNoCacheWriteRuntime(model) && capture.promptTokensObserved && capture.cacheReadField === "sent") {
+		return "not-applicable";
+	}
+	return "omitted";
+}
+
+/**
  * Read one parsed completion chunk. Pi hands each chunk to
  * `onProviderStreamEvent` before it normalizes it, so these facts need no
  * second decode of the transport bytes.
@@ -199,6 +229,7 @@ function observeProviderChunk(payload: unknown, capture: ResponseModelIdCapture)
 	if (capture.diffusionFrames !== null) observeDiffusionFrameChunk(payload, capture.diffusionFrames);
 	const usage = isRecord(payload.usage) ? payload.usage : {};
 	const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {};
+	if (nonnegativeFiniteNumber(usage.prompt_tokens) !== null) capture.promptTokensObserved = true;
 	// The aliases mirror Pi's parseChunkUsage (pi-ai 1.5.2) and move with a Pi
 	// upgrade: a count Pi reads is "sent", and a field it ignores is not.
 	if (
@@ -380,6 +411,7 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 		reportedModelId: null,
 		observed: false,
 		modelIdDone: false,
+		promptTokensObserved: false,
 		cacheReadField: "omitted",
 		cacheWriteField: "omitted",
 		backendTimings: null,
@@ -415,7 +447,7 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 					: { state: "not-observed" };
 				if (event.type === "done") {
 					event.message.usage.cacheReadField = capture.cacheReadField;
-					event.message.usage.cacheWriteField = capture.cacheWriteField;
+					event.message.usage.cacheWriteField = settledCacheWriteField(model, capture);
 					event.message.responseModelIdObservation = observation;
 					if (capture.gatewayRouting !== null) event.message.gatewayRouting = capture.gatewayRouting;
 					if (capture.backendTimings !== null) event.message.backendTimings = capture.backendTimings;
@@ -448,7 +480,7 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 						event.error.errorMessage = providerContentFilterMessage(event.error.errorMessage ?? "");
 					}
 					event.error.usage.cacheReadField = capture.cacheReadField;
-					event.error.usage.cacheWriteField = capture.cacheWriteField;
+					event.error.usage.cacheWriteField = settledCacheWriteField(model, capture);
 					event.error.responseModelIdObservation = observation;
 					if (capture.gatewayRouting !== null) event.error.gatewayRouting = capture.gatewayRouting;
 					if (capture.backendTimings !== null) event.error.backendTimings = capture.backendTimings;

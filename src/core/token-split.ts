@@ -73,10 +73,12 @@ export type NormalizedTokenUsage = ReturnType<typeof normalizeTokenUsage>;
 export type CacheReadField = "sent" | "omitted";
 
 /**
- * Whether a provider's response sent a cache-write count or omitted it. An adapter whose prompt count includes the
- * writes sets it, so an omitted write count leaves both the writes and the fresh input it was subtracted from unknown.
+ * Whether a provider's response sent a cache-write count, omitted it, or came from a direct local runtime with no
+ * separately accounted cache-write bucket. An adapter whose prompt count includes the writes sets it, so `"omitted"`
+ * leaves both the writes and the fresh input it was subtracted from unknown, while `"not-applicable"` certifies the
+ * proven zero without marking it wire-sent.
  */
-export type CacheWriteField = "sent" | "omitted";
+export type CacheWriteField = "sent" | "omitted" | "not-applicable";
 
 /** Per-call usage; `cacheReadField` is absent when the adapter does not check the field. */
 export type CallUsage = NormalizedTokenUsage & { cacheReadField?: CacheReadField };
