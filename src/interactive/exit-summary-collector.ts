@@ -703,6 +703,14 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			permissions.blocked += 1;
 			highlight(`Safety refusal: ${event.tool}`);
 		}),
+		// The outcome is durable before the feed and journal finish closing. A visit can end in that gap;
+		// fold the outcome now, leaving the post-seal callbacks to account for writes and timeline highlights.
+		deps.bus.subscribe("run.settled", ({ outcome }, context) => {
+			const runId = context?.runId;
+			if (!runId) return;
+			const worker = workers.get(runId);
+			if (worker) workers.set(runId, { ...worker, outcome });
+		}),
 		deps.bus.subscribe("run.completed", settled),
 		deps.bus.subscribe("run.failed", settled),
 	];
