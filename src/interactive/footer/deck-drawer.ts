@@ -628,13 +628,14 @@ export function renderDeckDrawer(
 	const budgetRow = formatBudgetRow(theme, state, ctxFacts, cacheText, perfText, innerW - TAG_COL_WIDTH);
 	rows.push(taggedRow(theme, "BUDGET", "metricValue", budgetRow.body, budgetRow.right, innerW));
 
-	// 8. STANDING / BOARD / RECENT / TRACE ROWS — strictly bounded by TierPolicy
+	// 8. STANDING / BOARD / LAST TURN / SESSION / TRACE ROWS — strictly bounded by TierPolicy (one labeled period per row)
 	const workerExpansion = activeWorkers.length > 0 && policy.dockRuns > 0 ? Math.min(2, activeWorkers.length) : 0;
 	const maxRows = Math.max(2, policy.dashboardRows + workerExpansion);
+	const preTraceLimit = policy.provenance ? Math.max(2, maxRows - 1) : maxRows;
 	const { activeTaskLine, standingLine } = buildStandingSummary(theme, state, loops, recoveredCount);
 	const toolsLine = buildToolTallyLine(theme, state);
 
-	if (policy.evidence && rows.length < maxRows) {
+	if (policy.evidence && rows.length < preTraceLimit) {
 		if (busy && activeTaskLine && activeWorkers.length === 0) {
 			rows.push(taggedRow(theme, "BOARD", "sectionHeading", activeTaskLine, "", innerW));
 		} else if (!busy && !compacting) {
@@ -642,36 +643,45 @@ export function renderDeckDrawer(
 		}
 	}
 
-	if (
-		policy.evidence &&
-		!busy &&
-		!compacting &&
-		rows.length < maxRows &&
-		bgCalls.length === 0 &&
-		activeWorkers.length === 0
-	) {
-		const lastTurn = state.agent.lastTurn;
-		const lastNote =
-			lastTurn !== null
-				? theme.fg("annotation", `last ${formatElapsed(Math.max(0, lastTurn.elapsedMs - (lastTurn.humanWaitMs ?? 0)))}`)
-				: "";
-		const turn = telemetry.kind === "ready" ? telemetry.turn : null;
-		const turnMetrics = [
-			...(turn?.prompt ? [`${theme.fg("fieldName", "in")} ${theme.fg("counter", turn.prompt)}`] : []),
-			...(turn?.output ? [`${theme.fg("fieldName", "out")} ${theme.fg("counter", turn.output)}`] : []),
-			...(turn?.cacheRead ? [`${theme.fg("fieldName", "cached")} ${theme.fg("wordmark", turn.cacheRead)}`] : []),
-		].join(sep);
-		const recentBody = joinParts(
-			theme,
-			[...(toolsLine ? [toolsLine] : []), ...(turnMetrics ? [turnMetrics] : [])],
-			innerW - TAG_COL_WIDTH - visibleWidth(lastNote) - 2,
-		);
-		if (recentBody) {
-			rows.push(taggedRow(theme, "RECENT", "sectionHeading", recentBody, lastNote, innerW));
+	if (policy.evidence && !busy && !compacting && bgCalls.length === 0 && activeWorkers.length === 0) {
+		const pushLastTurnRow = (): void => {
+			if (rows.length >= preTraceLimit) return;
+			const lastTurn = state.agent.lastTurn;
+			const lastElapsed =
+				lastTurn !== null ? formatElapsed(Math.max(0, lastTurn.elapsedMs - (lastTurn.humanWaitMs ?? 0))) : "";
+			const turn = telemetry.kind === "ready" ? telemetry.turn : null;
+			const turnMetrics = [
+				...(turn?.prompt ? [`${theme.fg("fieldName", "in")} ${theme.fg("counter", turn.prompt)}`] : []),
+				...(turn?.output ? [`${theme.fg("fieldName", "out")} ${theme.fg("counter", turn.output)}`] : []),
+				...(turn?.cacheRead ? [`${theme.fg("fieldName", "cached")} ${theme.fg("wordmark", turn.cacheRead)}`] : []),
+			].join(sep);
+			const lastNote = lastElapsed ? theme.fg("annotation", lastElapsed) : "";
+			const turnBody = turnMetrics || (lastElapsed ? theme.fg("annotation", `completed in ${lastElapsed}`) : "");
+			if (turnBody) {
+				const turnTag = innerW < 68 ? "TURN" : "LAST TURN";
+				rows.push(taggedRow(theme, turnTag, "sectionHeading", turnBody, turnMetrics ? lastNote : "", innerW));
+			}
+		};
+
+		const pushSessionRow = (): void => {
+			if (!toolsLine || rows.length >= preTraceLimit) return;
+			const sessionTag = innerW < 68 ? "SESS" : "SESSION";
+			rows.push(taggedRow(theme, sessionTag, "sectionHeading", toolsLine, theme.fg("metadata", "session"), innerW));
+		};
+
+		if (policy.provenance) {
+			// Detailed (`dashboardRows: 6`): show both single-period rows (`LAST TURN` + `SESSION`) above `TRACE`.
+			pushLastTurnRow();
+			pushSessionRow();
+		} else {
+			// Standard (`dashboardRows: 4`): prioritize `SESSION` tool/error counts (not on the transcript receipt),
+			// falling back to `LAST TURN` on tool-free turns.
+			pushSessionRow();
+			pushLastTurnRow();
 		}
 	}
 
-	// 9. TRACE ROW (Detailed tier: `policy.provenance === true` — preserves full session telemetry #434 invariants)
+	// 9. TRACE ROW (Detailed tier: `policy.provenance === true` — strictly whole-session provenance & #434 invariants)
 	if (policy.provenance && rows.length < maxRows) {
 		const traceParts: string[] = [];
 		if (telemetry.kind === "ready") {
@@ -700,11 +710,6 @@ export function renderDeckDrawer(
 				traceParts.push(theme.fg("metadata", "unpriced"));
 			}
 			if (neverSent) traceParts.push(theme.fg("warning", neverSent));
-			const turn = telemetry.turn;
-			if (turn?.prompt) traceParts.push(`${theme.fg("fieldName", "in")} ${theme.fg("counter", turn.prompt)}`);
-			if (turn?.output) traceParts.push(`${theme.fg("fieldName", "out")} ${theme.fg("counter", turn.output)}`);
-			if (turn?.cacheRead) traceParts.push(`${theme.fg("fieldName", "cache")} ${theme.fg("wordmark", turn.cacheRead)}`);
-			if (ttft) traceParts.push(`${theme.fg("fieldName", "ttft")} ${theme.fg("counter", ttft)}`);
 		} else if (telemetry.kind === "reading") {
 			traceParts.push(theme.fg("metadata", "telemetry reading"));
 		} else {
