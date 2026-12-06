@@ -100,8 +100,10 @@ async function startOAuthCallback(options: {
 			fail(new Error("OAuth callback server closed"));
 			for (const server of servers) {
 				server.close();
-				// A browser keep-alive socket would otherwise hold a one-shot CLI login open.
-				server.closeIdleConnections();
+				// A browser preconnect or spare keep-alive socket has sent no request, so Node does not count it as
+				// idle; left attached, it would take the next login's callback on this port and fail it with
+				// "State mismatch.". The callback page has been sent by now, so every socket goes.
+				server.closeAllConnections();
 			}
 		},
 	};
