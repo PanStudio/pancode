@@ -19,7 +19,8 @@ import { windowsAppScript, windowsIdentitySource } from "./windows-app.js";
  * and only files whose recorded hash still matches are ever removed.
  */
 const owner = "pancode-gui-windows";
-const menuName = "PanCode.lnk";
+const wslMenuName = "PanCode.lnk";
+const nativeMenuName = "PanCode (Windows).lnk";
 const startupName = "PanCode (background).lnk";
 const manifestName = "windows.json";
 
@@ -373,9 +374,13 @@ export async function assertWindowsLauncherInstallable(
 	runPs: RunWindowsPowerShell = runWindowsPowerShell,
 ) {
 	const { manifest: existing, repairing } = await loadInstallManifest(directory);
-	if (existing) return;
-	const { programs } = nativeWindowsFolders(folders, null, env);
-	const menu = join(programs, menuName);
+	const { programs } = nativeWindowsFolders(folders, existing, env);
+	const menu = join(programs, nativeMenuName);
+	if (existing) {
+		if (!existing.files.some((file) => file.path === menu) && (await bytes(menu)) !== null)
+			throw new Error(`A shortcut named ${nativeMenuName} already exists and is not PanCode's; it was left alone.`);
+		return;
+	}
 	if (repairing) {
 		const target = nativeWindowsHostTarget(env).toLowerCase();
 		const tail = nativeBackgroundOpenTail(directory);
@@ -388,7 +393,7 @@ export async function assertWindowsLauncherInstallable(
 		return;
 	}
 	if ((await bytes(menu)) !== null)
-		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
+		throw new Error(`A shortcut named ${nativeMenuName} already exists and is not PanCode's; it was left alone.`);
 }
 
 async function installNativeWindowsLauncher(
@@ -400,10 +405,11 @@ async function installNativeWindowsLauncher(
 ) {
 	const { manifest: existing, repairing } = await loadInstallManifest(directory);
 	const { programs, local } = nativeWindowsFolders(folders, existing, env);
-	const menu = join(programs, menuName);
+	const menu = join(programs, nativeMenuName);
 	await makeDirectory(dirname(menu));
-	if (!existing && !repairing && (await bytes(menu)) !== null)
-		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
+	const ownsMenu = existing?.files.some((file) => file.path === menu) ?? false;
+	if (!ownsMenu && !repairing && (await bytes(menu)) !== null)
+		throw new Error(`A shortcut named ${nativeMenuName} already exists and is not PanCode's; it was left alone.`);
 	const target = nativeWindowsHostTarget(env);
 	const launcher = await resolveStableLauncher(launch.entry);
 	const menuArgs = nativeWindowsLaunchArguments(launch, directory, launcher);
@@ -476,7 +482,7 @@ export async function installWindowsLauncher(
 		startupArgs = visibleWslArguments(`${windowsDirectory}\\start.ps1`);
 	const target = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
 	const launchKey = sha256Hex(`${target}\n${menuArgs}\n${startupArgs}`);
-	const menu = join(windowsToWsl(programs), menuName),
+	const menu = join(windowsToWsl(programs), wslMenuName),
 		boot = join(windowsToWsl(startup), startupName);
 	await makeDirectory(dirname(menu));
 	await makeDirectory(dirname(boot));
@@ -492,7 +498,7 @@ export async function installWindowsLauncher(
 			(psArgs: string): RepairShortcutMatcher =>
 			(actual) =>
 				actual.target.toLowerCase() === psTarget && actual.args === psArgs;
-		await assertRepairableShortcut(menu, `${programs}\\${menuName}`, matchesPsShortcut(menuArgs), runPs);
+		await assertRepairableShortcut(menu, `${programs}\\${wslMenuName}`, matchesPsShortcut(menuArgs), runPs);
 		await assertRepairableShortcut(boot, `${startup}\\${startupName}`, matchesPsShortcut(startupArgs), runPs);
 	}
 	const { icon, iconName } = await writeWindowsIcon(windowsToWsl(windowsDirectory), launch.icon);
@@ -508,7 +514,7 @@ export async function installWindowsLauncher(
 	await publish(appScript, `\uFEFF${windowsAppScript}`);
 	await publish(identityFile, appId);
 	await runPs(shortcutScript, {
-		PANCODE_WIN_MENU_PATH: `${programs}\\${menuName}`,
+		PANCODE_WIN_MENU_PATH: `${programs}\\${wslMenuName}`,
 		PANCODE_WIN_STARTUP_PATH: `${startup}\\${startupName}`,
 		PANCODE_WIN_TARGET: target,
 		PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,

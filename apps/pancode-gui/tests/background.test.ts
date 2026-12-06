@@ -675,7 +675,7 @@ test("Windows background lifecycle creates Start Menu entry and scheduled task, 
 	t.after(() => rm(root, { recursive: true, force: true }));
 	const directory = join(root, "background"),
 		programs = join(root, "Programs"),
-		shortcut = join(programs, "PanCode.lnk");
+		shortcut = join(programs, "PanCode (Windows).lnk");
 	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
 	const files = backgroundPaths(directory, "win32");
 	const config = await newBackgroundConfig(4317, { node: process.execPath, entry: launch.entry, icon }, programs, {

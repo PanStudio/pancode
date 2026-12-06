@@ -821,7 +821,9 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		if (!values.open) {
 			console.log(
 				windows.status === "installed"
-					? "Open it any time from the Windows Start Menu (PanCode) or with: pancode gui"
+					? hostPlatform === "win32"
+						? "Open it any time from the Windows Start Menu (PanCode (Windows)) or with: pancode gui"
+						: "Open it any time from the Windows Start Menu (PanCode) or with: pancode gui"
 					: macos?.status === "installed"
 						? `Open it any time from ${macos.appPath} or with: pancode gui`
 						: "Open it any time with: pancode gui",

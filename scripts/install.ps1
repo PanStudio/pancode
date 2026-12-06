@@ -504,7 +504,7 @@ function Install-Pancode {
 				$guiErrText = if (Test-Path -LiteralPath $guiErr) { [string](Get-Content -LiteralPath $guiErr -Raw -ErrorAction SilentlyContinue) } else { "" }
 				if ($guiExit -eq 0) {
 					$guiReady = $true
-					Ok "background service ready; open PanCode from the Start Menu, or run: pancode gui"
+					Ok "background service ready; open PanCode from the Start Menu (PanCode (Windows)), or run: pancode gui"
 					Say "the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 				} elseif ($guiErrText -match "belongs to another installation") {
 					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
@@ -557,10 +557,10 @@ function Install-Pancode {
 		$choice = Read-Host "Choice [1]"
 		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
 		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[Gg]") {
-			Say "open PanCode any time from the Start Menu (PanCode)."
+			Say "open PanCode any time from the Start Menu (PanCode (Windows))."
 			Invoke-Soft { & $node $entry gui background open }
 			if ($LASTEXITCODE -ne 0) {
-				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode) or run: pancode gui"
+				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode (Windows)) or run: pancode gui"
 			}
 		} elseif ($choice -eq "2" -or $choice -match "^[Tt]") {
 			& $launcher
