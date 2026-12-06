@@ -1061,8 +1061,8 @@ describe("toolchain checks", () => {
 					name: "demo",
 					devDependencies: { "@biomejs/biome": "^2.0.0" },
 					scripts: {
-						lint: "missing-biome-xyz check . && node scripts/ci/check.mjs",
-						check: "node scripts/ci/check.mjs",
+						lint: "missing-biome-xyz check . && node scripts/check.mjs",
+						check: "node scripts/check.mjs",
 						"check:direct": "node scripts/direct.cjs",
 						"test:src-import": "node scripts/run-src.cjs",
 						"test:dash-entry": "node -- -launch.cjs src/importer.cjs",
@@ -1074,7 +1074,7 @@ describe("toolchain checks", () => {
 						"test:notfound1": "node -e \"console.error('sh: 1: missing-biome-xyz: not found'); process.exit(1)\"",
 					},
 				}),
-				"scripts/ci/check.mjs":
+				"scripts/check.mjs":
 					'import { createRequire } from "node:module"; createRequire(new URL("../package.json", import.meta.url)).resolve("@biomejs/biome/package.json");\n',
 				"scripts/direct.cjs": 'require("@biomejs/biome/package.json");\n',
 				"scripts/run-src.cjs": 'require("../src/importer.cjs");\n',
