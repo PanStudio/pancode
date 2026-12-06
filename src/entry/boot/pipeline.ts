@@ -260,15 +260,17 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 		options.acp === undefined &&
 		process.env.PANCODE_INTERACTIVE === "1";
 	const heldTrustNotices: string[] = [...(options.trustCardNotices ?? [])];
-	for (const surface of ["safety", "settings", "extensions", "plugins"] as const) {
-		const snapshot = captureProjectSurface(process.cwd(), surface);
-		if (snapshot.verdict === "trusted" || options.trustCardNotices !== undefined) continue;
-		for (const file of snapshot.files) {
-			if (file.text !== null || file.error !== undefined) {
-				const notice = projectSurfaceTrustNotice(snapshot, file.path);
-				// The tag tells a stderr reader which program spoke; a notice inside PanCode needs no tag and showed it raw.
-				if (holdTrustNotices) heldTrustNotices.push(notice);
-				else bootStderr(`[pancode:trust] ${notice}\n`);
+	if (options.trustCardNotices === undefined) {
+		for (const surface of ["safety", "settings", "extensions", "plugins"] as const) {
+			const snapshot = captureProjectSurface(process.cwd(), surface);
+			if (snapshot.verdict === "trusted") continue;
+			for (const file of snapshot.files) {
+				if (file.text !== null || file.error !== undefined) {
+					const notice = projectSurfaceTrustNotice(snapshot, file.path);
+					// The tag tells a stderr reader which program spoke; a notice inside PanCode needs no tag and showed it raw.
+					if (holdTrustNotices) heldTrustNotices.push(notice);
+					else bootStderr(`[pancode:trust] ${notice}\n`);
+				}
 			}
 		}
 	}

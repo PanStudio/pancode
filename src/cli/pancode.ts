@@ -12,7 +12,7 @@ import { isRestartHandoff } from "../core/restart-status.js";
 import { withRunOverrides } from "../core/run-overrides.js";
 import { presetLeaves } from "../core/session-routing.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
-import { readLayeredSettings, readStrictLayeredSettings } from "../core/settings-layers.js";
+import { readLayeredSettings, readStrictLayeredSettings, type SettingsOrigin } from "../core/settings-layers.js";
 import type { BootOptions } from "../entry/boot-options.js";
 import { applyRouteOverlay } from "../entry/route-overlay.js";
 import {
@@ -172,15 +172,19 @@ export async function runPancodeCommand(
 		if (!(await confirmStartupWorkspace())) return 1;
 	}
 	let startupSettings: PancodeSettings | undefined;
+	let startupSettingsSources: Record<string, SettingsOrigin> | undefined;
 	// The project-layer notice already printed, so the trusted rereads below print only a new one.
 	let projectWarning: string | null = null;
+	let hasStartupProjectWarning = false;
 	let setupRan = false;
 	const readStartupSettings = (): PancodeSettings => {
 		const layered = readStrictLayeredSettings(process.cwd());
 		const warning = formatSettingsLayerWarning(layered);
 		if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
 		projectWarning = warning;
+		hasStartupProjectWarning = true;
 		startupSettings = layered.settings;
+		startupSettingsSources = layered.sources;
 		return layered.settings;
 	};
 	if (terminalLeaseEligible(options)) {
@@ -250,6 +254,7 @@ export async function runPancodeCommand(
 			);
 			if (adopted) {
 				startupSettings = adopted.settings;
+				startupSettingsSources = undefined;
 				detected = true;
 				process.stdout.write(wrapToTerminal(`${describeAdoptedRoute(adopted)} Change it with /config.`));
 			}
@@ -376,6 +381,8 @@ export async function runPancodeCommand(
 				deps.bootOrchestrator({
 					...options,
 					...(startupSettings ? { startupSettings } : {}),
+					...(startupSettingsSources !== undefined ? { startupSettingsSources } : {}),
+					...(hasStartupProjectWarning ? { startupProjectWarning: projectWarning } : {}),
 					...(trustCardNotices !== undefined ? { trustCardNotices } : {}),
 					...(terminalLease ? { terminalLease } : {}),
 				}),

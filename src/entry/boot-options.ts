@@ -7,6 +7,7 @@ import type { AcpJsonRpcPeerTransport } from "../acp/transport.js";
 import type { HeadlessSamplingOverrides } from "../cli/modes/headless-run-types.js";
 import type { ScriptedAnswers } from "../cli/run-answers.js";
 import type { PancodeSettings } from "../core/config.js";
+import type { SettingsOrigin } from "../core/settings-layers.js";
 import type { SessionToolLimits } from "../core/tool-limit-flags.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ThinkingLevel } from "../domains/providers/index.js";
@@ -50,6 +51,12 @@ export interface BootOptions {
 	terminalLease?: TerminalLease;
 	/** Strict effective settings snapshot shared by preflight, Stage 0, and hydration. */
 	startupSettings?: Readonly<PancodeSettings>;
+	/** Per-leaf layer origins matching `startupSettings`, handed straight to the config domain. */
+	startupSettingsSources?: Record<string, SettingsOrigin>;
+	/** Precomputed project-layer warning for `startupSettings`; `null` means none. */
+	startupProjectWarning?: string | null;
+	/** Emit `startupProjectWarning` during config domain start when preflight did not already print it. */
+	emitStartupProjectWarning?: boolean;
 	/** Set when the launch trust card ran: these notices replace the per-file trust notices (S-76). */
 	trustCardNotices?: ReadonlyArray<string>;
 	/** Global `--autonomy <level>`: a one-session override for the interactive app; settings.yaml is untouched. */
