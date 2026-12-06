@@ -126,6 +126,7 @@ interface ResponseModelIdCapture {
 	reportedModelId: string | null;
 	observed: boolean;
 	modelIdDone: boolean;
+	promptTokensObserved: boolean;
 	cacheReadField: CacheReadField;
 	cacheWriteField: CacheWriteField;
 	backendTimings: BackendCompletionTimings | null;
@@ -186,6 +187,35 @@ function backendTimingsSourceForModel(model: Model<Api>): BackendTimingsSource |
 }
 
 /**
+ * Direct local runtimes with automatic prefix caching and no separately accounted
+ * cache-write bucket. Gateways (`litellm`, `openrouter`, `openai-compat`) are
+ * excluded because their served upstream can differ and carry chargeable writes.
+ */
+const NO_CACHE_WRITE_RUNTIMES: ReadonlySet<string> = new Set([
+	"llamacpp",
+	"lmstudio",
+	"ollama",
+	"vllm",
+	"sglang",
+	"lemonade",
+]);
+
+function isNoCacheWriteRuntime(model: Model<Api>): boolean {
+	const metadata = runtimeMetadata(model);
+	return (
+		metadata?.modelRouter !== true && metadata?.runtimeId !== undefined && NO_CACHE_WRITE_RUNTIMES.has(metadata.runtimeId)
+	);
+}
+
+function settledCacheWriteField(model: Model<Api>, capture: ResponseModelIdCapture): CacheWriteField {
+	if (capture.cacheWriteField === "sent") return "sent";
+	if (isNoCacheWriteRuntime(model) && capture.promptTokensObserved && capture.cacheReadField === "sent") {
+		return "not-applicable";
+	}
+	return "omitted";
+}
+
+/**
  * Read one parsed completion chunk. Pi hands each chunk to
  * `onProviderStreamEvent` before it normalizes it, so these facts need no
  * second decode of the transport bytes.
@@ -197,18 +227,27 @@ function observeProviderChunk(payload: unknown, capture: ResponseModelIdCapture)
 		capture.finishReasonObserved = true;
 	}
 	if (capture.diffusionFrames !== null) observeDiffusionFrameChunk(payload, capture.diffusionFrames);
-	const usage = isRecord(payload.usage) ? payload.usage : {};
-	const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {};
-	// The aliases mirror Pi's parseChunkUsage (pi-ai 1.5.2) and move with a Pi
-	// upgrade: a count Pi reads is "sent", and a field it ignores is not.
-	if (
-		nonnegativeFiniteNumber(details.cached_tokens) !== null ||
-		nonnegativeFiniteNumber(usage.prompt_cache_hit_tokens) !== null ||
-		nonnegativeFiniteNumber(usage.cached_tokens) !== null
-	) {
-		capture.cacheReadField = "sent";
+	// Match Pi's replacement precedence (chunk.usage over choice.usage): replace
+	// all three presence flags atomically whenever a chunk carries usage, and
+	// leave them untouched on chunks without usage.
+	const usage = isRecord(payload.usage)
+		? payload.usage
+		: isRecord(choice) && isRecord(choice.usage)
+			? choice.usage
+			: null;
+	if (usage !== null) {
+		const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {};
+		capture.promptTokensObserved = nonnegativeFiniteNumber(usage.prompt_tokens) !== null;
+		// The aliases mirror Pi's parseChunkUsage (pi-ai 1.5.2) and move with a Pi
+		// upgrade: a count Pi reads is "sent", and a field it ignores is not.
+		capture.cacheReadField =
+			nonnegativeFiniteNumber(details.cached_tokens) !== null ||
+			nonnegativeFiniteNumber(usage.prompt_cache_hit_tokens) !== null ||
+			nonnegativeFiniteNumber(usage.cached_tokens) !== null
+				? "sent"
+				: "omitted";
+		capture.cacheWriteField = nonnegativeFiniteNumber(details.cache_write_tokens) !== null ? "sent" : "omitted";
 	}
-	if (nonnegativeFiniteNumber(details.cache_write_tokens) !== null) capture.cacheWriteField = "sent";
 	if (!capture.modelIdDone) {
 		const model = payload.model;
 		if (typeof model === "string" && model.trim().length > 0) {
@@ -380,6 +419,7 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 		reportedModelId: null,
 		observed: false,
 		modelIdDone: false,
+		promptTokensObserved: false,
 		cacheReadField: "omitted",
 		cacheWriteField: "omitted",
 		backendTimings: null,
@@ -433,6 +473,9 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 							"Provider stream ended before a finish reason was received; the response is incomplete.";
 						annotated.push({ type: "error", reason: "error", error: event.message });
 						continue;
+					}
+					if (event.message.stopReason !== "error" && event.message.stopReason !== "aborted") {
+						event.message.usage.cacheWriteField = settledCacheWriteField(model, capture);
 					}
 				} else if (event.type === "error") {
 					if (capture.nonStreamBody !== null && event.error.stopReason === "error") {

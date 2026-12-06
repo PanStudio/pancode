@@ -80,6 +80,7 @@ import { createQuotaService } from "../../src/domains/quota/service.js";
 import { createQuotaSummaryFeed } from "../../src/domains/quota/summary-feed.js";
 import type { QuotaProvider, UsageSnapshot } from "../../src/domains/quota/types.js";
 import type { CustomEntry } from "../../src/domains/session/entries.js";
+import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import type { TelemetryContract, TelemetrySnapshot } from "../../src/domains/telemetry/index.js";
 import { telemetryProcessId } from "../../src/domains/telemetry/process-journal.js";
@@ -1306,18 +1307,20 @@ describe("provider transport", () => {
 		});
 
 		it("reports the response model id, cache-read count and llama.cpp timings only when the stream carried them", async () => {
-			const done = async (chunks: ReadonlyArray<Record<string, unknown>>) => {
-				const model = synthesizeOpenAICompatModel({
-					connection: { id: "local", runtime: "llamacpp", url: "http://llama.invalid:8080", lifecycle: "user-managed" },
-					wireModelId: "wire-model",
-					kb: null,
-					defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true },
-					provider: "llamacpp",
-				}) as Model<"openai-completions">;
+			const done = async (chunks: ReadonlyArray<Record<string, unknown>>, model?: Model<"openai-completions">) => {
+				const target =
+					model ??
+					(synthesizeOpenAICompatModel({
+						connection: { id: "local", runtime: "llamacpp", url: "http://llama.invalid:8080", lifecycle: "user-managed" },
+						wireModelId: "wire-model",
+						kb: null,
+						defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true },
+						provider: "llamacpp",
+					}) as Model<"openai-completions">);
 				const context = { messages: [{ role: "user", content: "hello", timestamp: 0 }] } as unknown as Context;
 				const body = [...chunks.map((chunk) => `data: ${JSON.stringify(chunk)}`), "data: [DONE]", ""].join("\n\n");
 				const result = await openAICompletionsApiProvider
-					.streamSimple(model, context, {
+					.streamSimple(target, context, {
 						apiKey: "test-key",
 						fetch: async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
 					})
@@ -1325,7 +1328,7 @@ describe("provider transport", () => {
 				strictEqual(result.stopReason, "stop", result.errorMessage);
 				return result;
 			};
-			const reported = await done([
+			const reportedChunks = [
 				{ model: "served-model", choices: [{ index: 0, delta: { content: "ok" } }] },
 				{
 					model: "served-model",
@@ -1338,9 +1341,11 @@ describe("provider transport", () => {
 					},
 					timings: { prompt_n: 20, prompt_ms: 40, predicted_n: 5, predicted_ms: 100, cache_n: 80 },
 				},
-			]);
+			];
+			const reported = await done(reportedChunks);
 			deepStrictEqual(reported.responseModelIdObservation, { state: "reported", reportedModelId: "served-model" });
 			strictEqual(reported.usage.cacheReadField, "sent");
+			strictEqual(reported.usage.cacheWriteField, "not-applicable");
 			deepStrictEqual(reported.backendTimings, {
 				promptTokens: 100,
 				cachedTokens: 80,
@@ -1358,6 +1363,7 @@ describe("provider transport", () => {
 			]);
 			deepStrictEqual(silent.responseModelIdObservation, { state: "not-reported" });
 			strictEqual(silent.usage.cacheReadField, "omitted");
+			strictEqual(silent.usage.cacheWriteField, "omitted");
 			strictEqual(silent.backendTimings, undefined);
 			// Astra r1-6: Pi normalizes DeepSeek's prompt_cache_hit_tokens, so presence must count it too.
 			const deepseek = await done([
@@ -1367,6 +1373,47 @@ describe("provider transport", () => {
 				},
 			]);
 			deepStrictEqual([deepseek.usage.cacheRead, deepseek.usage.cacheReadField], [8192, "sent"]);
+			// Direct no-write local runtimes settle an omitted cache_write_tokens as a proven zero (never wire-sent);
+			// gateways stay unknown on omission with the provider total retained.
+			const localSettled = callSettlementFromMessage(reported, "none");
+			deepStrictEqual(
+				[
+					localSettled.usage?.input,
+					localSettled.usage?.cacheRead,
+					localSettled.usage?.cacheWrite,
+					localSettled.cache.verdict,
+				],
+				[
+					{ kind: "measured", value: 20, source: "provider" },
+					{ kind: "measured", value: 80, source: "provider" },
+					{ kind: "measured", value: 0, source: "provider" },
+					"hot",
+				],
+			);
+			const gatewayModel = litellmRuntime.synthesizeModel(
+				{ id: "blade", runtime: "litellm", url: "http://blade.example:4000" },
+				"mini/qwen4-35b-a3b",
+				null,
+			) as Model<"openai-completions">;
+			const gatewayOmitted = await done(reportedChunks, gatewayModel);
+			strictEqual(gatewayOmitted.usage.cacheWriteField, "omitted");
+			const gatewaySettled = callSettlementFromMessage(gatewayOmitted, "none");
+			deepStrictEqual(
+				[
+					gatewaySettled.usage?.input,
+					gatewaySettled.usage?.cacheRead,
+					gatewaySettled.usage?.cacheWrite,
+					gatewaySettled.usage?.total,
+					gatewaySettled.cache.verdict,
+				],
+				[
+					{ kind: "unknown", reason: "provider-omitted" },
+					{ kind: "measured", value: 80, source: "provider" },
+					{ kind: "unknown", reason: "provider-omitted" },
+					{ kind: "measured", value: 105, source: "provider" },
+					"unknown",
+				],
+			);
 		});
 
 		it("applies LiteLLM request controls and records its physical route", async () => {
