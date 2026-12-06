@@ -65,7 +65,7 @@ clears the registry's minimum version.
 | Program | Role | Pinned | Minimum on `PATH` |
 | --- | --- | --- | --- |
 | herdr | Pane host. PanCode hosts itself only on its own pinned copy; a herdr on `PATH` is never used for that. | 0.9.5 | not used for hosting |
-| yazi | Files pane engine; the install also provides its `ya` helper. | 26.8.15 | 26.8.15 |
+| yazi | Files pane engine; the install also provides its `ya` helper. | 26.9.1 | 26.9.1 |
 
 The registry is `src/lib/programs/registry.ts`. herdr has pinned assets for Linux and macOS on x64 and arm64 and for Windows on x64. The Windows asset is a zip holding `herdr.exe` and the ConPTY runtime it loads from `conpty/`. On Windows the pane client talks to herdr over its named pipe, and PanCode's private host runs as a herdr `--session` named `pancode-<12 hex>`, so its socket and logs live under herdr's own config directory (`%APPDATA%\herdr\sessions\`, or `$XDG_CONFIG_HOME\herdr\sessions\` when that is set) while its managed config stays in the state directory. PanCode opened from PowerShell or Windows Terminal gets the same host, docks and keys as on Linux and macOS. New panes start herdr's PowerShell, and a shell, logs or files pane receives its command through the `PANCODE_PANE_RUN` variable, so the line PowerShell records in its history is the same inert runner each time. In the files pane, Yazi runs its keymap commands through `cmd.exe`, and the managed profile writes the Ctrl+Y and Alt+E bindings in that form. Windows on ARM has no herdr asset, so PanCode runs in the plain terminal there.
 
@@ -179,7 +179,7 @@ an outdated files engine, the diagnostics include:
 
 ```text
 OK   external tool herdr    pane host 0.9.5 (PanCode's pinned copy) at /home/you/.local/share/pancode/tools/herdr/0.9.5/herdr
-WARN external tool yazi     PATH copy /home/you/.local/bin/yazi is 26.1.22, below the 26.8.15 floor, and nothing is vendored (install with `pancode programs install yazi`)
+WARN external tool yazi     PATH copy /home/you/.local/bin/yazi is 26.1.22, below the 26.9.1 floor, and nothing is vendored (install with `pancode programs install yazi`)
 INFO files pane profile     /home/you/.cache/pancode/yazi/profile (missing); user config /home/you/.config/yazi is separate and untouched
 OK   panes mode             PanCode's private pane host opens with bare `pancode`; this command is not running inside one
 OK   panes layout           off
@@ -202,8 +202,8 @@ The `panes journal dir` row reads `has no run journal yet` when `<state>/telemet
 The `files pane profile` row is `missing` (INFO) until the first open generates it, then
 `current`. `stale` (WARN) means one of the engine version, PanCode's version, the `ya` path, the
 vendored profile assets, or the theme changed since, and the next open regenerates it.
-With the files pane enabled and usable `yazi` and `ya` binaries, `doctor --fix` regenerates a missing or stale profile and validates it with
-yazi before installing it. A failed generation leaves a failure marker in PanCode's cache. Later doctor runs keep reporting WARN `generation failed` until
+With the files pane enabled and usable `yazi` and `ya` binaries, `doctor --fix` regenerates a missing or stale profile and checks that each
+generated TOML file parses before installing it. A failed generation leaves a failure marker in PanCode's cache. Later doctor runs keep reporting WARN `generation failed` until
 regeneration succeeds or the operator resets the profile.
 
 ## Commands and keys

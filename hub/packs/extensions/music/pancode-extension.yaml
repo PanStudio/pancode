@@ -1,7 +1,7 @@
 id: music
 name: Music
-version: 0.1.2
-description: Focus radio in a dock pane below PanCode, played by cliamp.
+version: 0.1.3
+description: Focus radio in a dock pane below PanCode, played by cliamp 2.5.0, about a 75 MB download on Linux x64 (34 MB before) for playlist redirects and upstream fixes.
 license: LicenseRef-PanCode-1.0
 runtime:
   api: 2
@@ -35,33 +35,33 @@ runtime:
       description: The stream URL or station name /music on plays until /music station picks another.
   binaries:
     - name: cliamp
-      version: 1.63.2
+      version: 2.5.0
       license: MIT
       homepage: https://cliamp.stream
       env: [CLIAMP_CONFIG_DIR]
       downloads:
         linux-x64:
-          url: https://github.com/bjarneo/cliamp/releases/download/v1.63.2/cliamp-linux-amd64
-          sha256: b066832c84cb9dffcb126252dedb55a0ebcd13cbac95bbff103b111b88ce17c9
+          url: https://github.com/bjarneo/cliamp/releases/download/v2.5.0/cliamp-linux-amd64
+          sha256: 81e08ccc2b48f4ba5a4b293283a01448c945bc3dff6012b6dedf6be8ef6bc8c2
           archive: raw
         linux-arm64:
-          url: https://github.com/bjarneo/cliamp/releases/download/v1.63.2/cliamp-linux-arm64
-          sha256: 3be4ebe8806d2432b58afedd0fbdcb9522266b0204ab6cddb7f519f6ee33a8aa
+          url: https://github.com/bjarneo/cliamp/releases/download/v2.5.0/cliamp-linux-arm64
+          sha256: e470739537ae06b3055db2ad94335f88a617dca14e2865e613cd225f55157daf
           archive: raw
         darwin-x64:
-          url: https://github.com/bjarneo/cliamp/releases/download/v1.63.2/cliamp-darwin-amd64
-          sha256: e8595ba960be284cf6ab21a3dd34537a8ddca4fca4fd253f057e02379f608276
+          url: https://github.com/bjarneo/cliamp/releases/download/v2.5.0/cliamp-darwin-amd64
+          sha256: 9cbf86f5bf90fabe87135fdd0f5c2e055bda8ad77b78295814336297e0b15207
           archive: raw
         darwin-arm64:
-          url: https://github.com/bjarneo/cliamp/releases/download/v1.63.2/cliamp-darwin-arm64
-          sha256: e9786bcedb5c284a6c15b8d472b846e67e321ab9e95b688ef999de24baec6074
+          url: https://github.com/bjarneo/cliamp/releases/download/v2.5.0/cliamp-darwin-arm64
+          sha256: de8c93d1286bf557aa36b23d77441caacd1d164d7101506c9db75bb46361d66c
           archive: raw
         win32-x64:
-          url: https://github.com/bjarneo/cliamp/releases/download/v1.63.2/cliamp-windows-amd64.exe
-          sha256: bc72bb495fcf21e2d61b434a5fcd7c6c2848f09fd4f78cb4b6952a6d970f43a2
+          url: https://github.com/bjarneo/cliamp/releases/download/v2.5.0/cliamp-windows-amd64.exe
+          sha256: 137d2350ccbdae14fea2e8d1a90c068b8407f90f715498901ae5d9d6bc6802d4
           archive: raw
       documents:
         - name: LICENSE
-          url: https://raw.githubusercontent.com/bjarneo/cliamp/v1.63.2/LICENSE
+          url: https://raw.githubusercontent.com/bjarneo/cliamp/v2.5.0/LICENSE
           sha256: 57764ebae827c1c96dc5c1b74e2579ff34d3abcaabb54f5e5498fb2f612330cc
   permissions: { fs: { read: [store], write: [store] }, exec: false, net: true }

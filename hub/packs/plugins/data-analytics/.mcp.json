@@ -6,7 +6,7 @@
 		},
 		"excel": {
 			"command": "uvx",
-			"args": ["excel-mcp-server==2.3.7", "stdio", "--allow-dir", "."]
+			"args": ["excel-mcp-server==2.3.9", "stdio", "--allow-dir", "."]
 		}
 	}
 }

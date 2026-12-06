@@ -70,7 +70,7 @@ const FETCHED_READERS = [
 	},
 	{
 		name: "hyparquet",
-		version: "1.31.5",
+		version: "1.34.1",
 		license: "MIT",
 		source: "https://github.com/hyparam/hyparquet",
 		document: "LICENSE",

@@ -15,7 +15,7 @@
 		"excel": {
 			"type": "stdio",
 			"command": "uvx",
-			"args": ["excel-mcp-server==2.3.7", "stdio", "--allow-dir", "${WORKSPACE_ROOT}"],
+			"args": ["excel-mcp-server==2.3.9", "stdio", "--allow-dir", "${WORKSPACE_ROOT}"],
 			"cwd": "${WORKSPACE_ROOT}",
 			"toolActionClasses": {
 				"add_conditional_format": "execute",

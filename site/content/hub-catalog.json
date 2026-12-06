@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "8e6768809c1461ad0155e57ffc3e85ef148e1f4e44e4d7842652ac60a66d77d1",
+		"sha256": "a55dcecda5f786a553f7a0c9863fc01d016d0d603d6b957bae1bfff9330156f5",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -55,15 +55,15 @@
 			"kind": "extension",
 			"name": "music",
 			"publisher": "pancode",
-			"version": "0.1.2",
-			"description": "Focus radio in a dock pane below PanCode, played by cliamp.",
+			"version": "0.1.3",
+			"description": "Focus radio in a dock pane below PanCode, played by cliamp 2.5.0, about a 75 MB download on Linux x64 (34 MB before) for playlist redirects and upstream fixes.",
 			"category": null,
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/extensions/music"
 			},
-			"sha256": "d13e3b4c38f6434fc4b596a27421c17402aec9689c02c888b7fa6264ef632a23",
+			"sha256": "26e3b6d7ad00d77241ba00891c8c3cb9f759efe8f086dc52d121e2480db8d2fa",
 			"install": "pancode hub install extension:music"
 		},
 		{
@@ -119,7 +119,7 @@
 			"kind": "plugin",
 			"name": "data-analytics",
 			"publisher": "pancode",
-			"version": "0.2.1",
+			"version": "0.2.2",
 			"description": "General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook.",
 			"category": null,
 			"tier": "core",
@@ -127,7 +127,7 @@
 			"source": {
 				"path": "hub/packs/plugins/data-analytics"
 			},
-			"sha256": "f88071097f525effc540477ac13b4d6e6597e912451ca1cf7c80fe06fa748e4b",
+			"sha256": "c6f0e8c94257ff45900122ee561e16db502bb0db4088760abb94580ec993d71b",
 			"install": "pancode hub install plugin:data-analytics"
 		},
 		{

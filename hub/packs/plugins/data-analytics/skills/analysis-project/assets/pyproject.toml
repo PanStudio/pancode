@@ -10,15 +10,15 @@ dependencies = [
     "numpy>=2.1",
     "openpyxl>=3.1",
     "pandas>=2.2",
-    "plotly>=7.1.0,<7.2",
+    "plotly>=7.2.0,<7.3",
     "scikit-learn>=1.5",
     "statsmodels>=0.14.4",
-    "streamlit>=1.67.0,<1.68",
+    "streamlit>=1.68.0,<1.69",
 ]
 
 [project.optional-dependencies]
 export = [
-    "kaleido>=1.5.1,<1.5.2",
+    "kaleido>=1.5.2,<1.5.3",
 ]
 
 [tool.uv]

@@ -11,10 +11,9 @@ import { type ThemeBackground, tokenHex } from "../../../core/theme-token-hex.js
  * read when the managed profile is generated, which happens on the open that
  * finds no current profile. The profile stamp carries this file's output hash,
  * so a palette change regenerates the profile on the next open rather than
- * leaving a pane in last release's colors. Only keys Yazi 26.8 documents are
- * set; the rest of the preset stays, because a wrong key here is rejected by
- * the validation open in `profile.ts` and would leave the operator with no
- * files pane at all.
+ * leaving a pane in last release's colors. Only keys Yazi documents are set;
+ * the rest of the preset stays. Yazi ignores a key it does not know, so a
+ * wrong key here fails silently and the preset value shows instead.
  *
  * The tokens sit in the middle luminance band so they read on dark and light
  * terminals, which also means two of them never make a readable pair. A badge

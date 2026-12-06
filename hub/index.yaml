@@ -272,12 +272,12 @@ entries:
       and Excel MCP servers, with four analytics agents and a skill that starts
       a pinned uv analysis project, checks its workspace and structures its
       notebook."
-    version: 0.2.1
+    version: 0.2.2
     sourceUrl: packs/plugins/data-analytics
-    sha256: f88071097f525effc540477ac13b4d6e6597e912451ca1cf7c80fe06fa748e4b
+    sha256: c6f0e8c94257ff45900122ee561e16db502bb0db4088760abb94580ec993d71b
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 599ca5ea3ee5dd3f14628a9002109baa397bbcbb2043aaa56858ef43d23048ef
+    mcpDigest: acd4d85a3950b7fa004d311aef8eca5f3d442870db3568840187d20fddec1048
     provides:
       - kind: agent
         name: dashboard-builder
@@ -640,13 +640,15 @@ entries:
   - kind: extension
     publisher: pancode
     name: music
-    description: Focus radio in a dock pane below PanCode, played by cliamp.
-    version: 0.1.2
+    description: Focus radio in a dock pane below PanCode, played by cliamp 2.5.0,
+      about a 75 MB download on Linux x64 (34 MB before) for playlist redirects
+      and upstream fixes.
+    version: 0.1.3
     sourceUrl: packs/extensions/music
-    sha256: d13e3b4c38f6434fc4b596a27421c17402aec9689c02c888b7fa6264ef632a23
+    sha256: 26e3b6d7ad00d77241ba00891c8c3cb9f759efe8f086dc52d121e2480db8d2fa
     license: LicenseRef-PanCode-1.0
     tier: core
-    envelopeDigest: 702a742056b471cfe660da7ecb98e6813ec5ca54e7f429f9a40bcac51c4797d3
+    envelopeDigest: 069fb31177cb2f8ccc02313e5ed5f3a3ea9c77a40b27122a4fd05e5fcc847aff
     provides:
       - kind: extension
         name: music

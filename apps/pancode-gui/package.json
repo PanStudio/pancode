@@ -26,29 +26,29 @@
 	},
 	"dependencies": {
 		"@hono/node-server": "2.1.11",
-		"@tanstack/react-query": "5.102.8",
+		"@tanstack/react-query": "5.108.4",
 		"dompurify": "3.5.1",
-		"hono": "4.13.18",
-		"katex": "0.18.2",
+		"hono": "4.13.23",
+		"katex": "0.19.1",
 		"marked": "18.4.0",
 		"mermaid": "11.17.2",
 		"prismjs": "1.30.0",
-		"react": "19.3.0",
-		"react-dom": "19.3.0",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
 		"react-router": "8.5.3",
-		"typebox": "1.3.0"
+		"typebox": "1.4.8"
 	},
 	"devDependencies": {
-		"@apidevtools/swagger-parser": "13.0.0",
+		"@apidevtools/swagger-parser": "13.1.0",
 		"@axe-core/playwright": "4.13.0",
 		"@types/node": "24.12.2",
-		"@types/react": "19.3.0",
+		"@types/react": "19.3.3",
 		"@types/react-dom": "19.3.0",
 		"@typescript/native": "npm:typescript@7.1.0-beta",
-		"@vitejs/plugin-react": "6.1.1",
+		"@vitejs/plugin-react": "6.3.1",
 		"playwright-core": "1.62.1",
 		"tsx": "4.23.15",
 		"typescript": "npm:@typescript/typescript6@6.0.2",
-		"vite": "8.3.3"
+		"vite": "8.4.1"
 	}
 }

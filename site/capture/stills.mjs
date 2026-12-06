@@ -80,7 +80,7 @@ body{margin:0;background:${spec.theme.bg}}
 			}
 			const [from, to] = still.crop;
 			// Measured per row: the player's line boxes, not the terminal height divided evenly.
-			const lines = await page.$$eval(".ap-term .ap-line", (els) =>
+			const lines = await page.$$eval(".ap-term .ap-row", (els) =>
 				els.map((el) => {
 					const rect = el.getBoundingClientRect();
 					return [rect.top, rect.bottom];
@@ -107,7 +107,7 @@ body{margin:0;background:${spec.theme.bg}}
 			]);
 		} else await (await page.$("#host")).screenshot({ path });
 		// The terminal's text at this frame, for a transcript of a recording that no harness session drove.
-		const text = await page.$$eval(".ap-term .ap-line", (els) => els.map((el) => el.textContent.trimEnd()));
+		const text = await page.$$eval(".ap-term .ap-row", (els) => els.map((el) => el.textContent.trimEnd()));
 		results.push({ ...still, path, text });
 	}
 	await browser.close();

@@ -365,7 +365,6 @@ export default defineConfig({
 		const oldClient = `${client}.old`;
 		await buildClient({
 			configFile: "apps/pancode-gui/vite.config.ts",
-			configLoader: "runner",
 			logLevel: buildVerbose() ? "info" : "warn",
 			build: { outDir: nextClient, emptyOutDir: true },
 		});

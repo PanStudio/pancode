@@ -80,8 +80,8 @@ export const SCIENTIFIC_READERS = {
 		formats: "Parquet",
 		main: {
 			name: "hyparquet",
-			version: "1.31.5",
-			sha256: "5fb6b118fcbc4575771204acd0aa5cab532f40be92339094b7cc756d79830ab5",
+			version: "1.34.1",
+			sha256: "8050b6ce8be0103c9495539334dad851fe68bbed815ad8cdf8da7d34965c47d9",
 		},
 		entry: "src/node.js",
 		deps: [],

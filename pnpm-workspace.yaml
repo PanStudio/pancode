@@ -38,8 +38,8 @@ overrides:
   fast-uri@<3.1.9: "3.1.9"
   # GHSA-rxp7-6hxx-x8q5 (moderate): reached through the MCP SDK's proxy support.
   ip-address@<10.7.4: "10.7.4"
-  # GHSA-238p-pmpm-9mq7: force 0.18.2 outside Mermaid 11.17.2's declared ^0.16.47.
-  "katex@<0.18.2": "0.18.2"
+  # GHSA-238p-pmpm-9mq7 floor, and one copy: Mermaid 11.17.2 declares ^0.16.47, so its lazy KaTeX follows the GUI's.
+  katex: "0.19.1"
   marked: "18.4.0"
   # GHSA-mrhx-c7xc-m3w5 (high): the zod the Anthropic, OpenAI and MCP SDKs resolve.
   "zod@<4.6.6": "4.6.6"
