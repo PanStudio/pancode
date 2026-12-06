@@ -170,7 +170,7 @@
 		"diff": "9.0.0",
 		"esbuild": "0.28.1",
 		"node-pty": "1.1.0",
-		"ollama": "0.6.3",
+		"ollama": "0.6.4",
 		"rollup": "4.63.6",
 		"tree-sitter-wasms": "0.1.13",
 		"tsrs": "0.24.0-ts7.1.0-beta",
