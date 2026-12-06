@@ -982,15 +982,15 @@ Cost reads `$0.00 local` when every call was priced free on a local-native runti
 While a run is active, a message you submit waits in PanCode's own steering
 queue, shown in the Steering Queue panel above the composer, until the engine
 reaches a slot. Every queued message bound for that slot is handed over
-together, in the order you typed them, and lands before one model call as
-separate user messages. There are three modes, chosen per message; the default
-is next slot.
+together, in delivery order; contiguous operator entries land before one model
+call as one framed user message, while a peer entry stays separate. There are
+three modes, chosen per message; the default is next slot.
 
 | Mode | Key | Delivery |
 | --- | --- | --- |
-| Next slot | `Enter` | Between tool batches, mid-run. The agent keeps going and reads every queued message before its next model call. A message typed during the run's final model call is handed over at the end of that call, so the run carries on with it instead of ending. |
+| Next slot | `Enter` | Between tool batches, mid-run. The agent keeps going and reads every queued message before its next model call. While a pure wait (`monitor` wait/collect or a detachable attached `dispatch`) is running, a pending next-slot message wakes it cleanly without cancelling background workers. A message typed during the run's final model call is handed over at the end of that call, so the run carries on with it instead of ending. |
 | End of turn | `t` on the entry in the queue navigator, or ACP mode `end-of-turn` | When the whole run settles and PanCode would hand control back. A turn is the whole run, not one model round. |
-| Send now | `Alt+S` or `Ctrl+G` `s` | Cancels the in-flight work the way `Esc` does (generation aborts; a running bash child gets SIGTERM, then SIGKILL), waits for the cancelled run to seal its tool results in ledger order, then submits the draft as a fresh prompt. Anything already queued stays queued and lands at the new run's first slot. With an empty draft, Alt+S flushes the queue, running or held: the first entry is the prompt and the rest land with its first model call. While a tool call is running, Alt+S asks whether to stop it or to send after it finishes; waiting queues the message ahead of everything else. |
+| Send now | `Alt+S` or `Ctrl+G` `s` | Cancels the in-flight work the way `Esc` does (generation aborts; a running bash child gets SIGTERM, then SIGKILL), waits for the cancelled run to seal its tool results in ledger order, then submits the draft as a fresh prompt. Anything already queued stays queued and lands at the new run's first slot. With an empty draft, Alt+S flushes the queue, running or held: the leading contiguous operator entries go out together as one framed prompt (a peer or constrained template entry stays separate). While a tool call is running, Alt+S asks whether to stop it or to send after it finishes; waiting queues the message ahead of everything else. |
 
 A prompt template that sets `allowed-tools`, typed with `Enter` while a run is active, is never handed into the running turn, because its tool limits would not apply there. It is queued as a follow-up that keeps its typed line and its limits, and when the run settles it starts as its own turn, ahead of any yolo continuation. Clearing it, or moving it back to the editor, returns the typed line. ACP and headless runs still refuse such a template while a turn runs. Send now refuses a `/name` that expands to no template, as `Enter` does, instead of sending the literal line to the model.
 
@@ -1000,8 +1000,9 @@ An operator stop (`Esc` or `Ctrl+C` on a running turn, or `Alt+X`) ends the run 
 At a permission card, `Esc` denies only the one parked call, so the run and its queue go on. A loop-guard stop and a cancelled job keep their own settlement.
 After an operator stop, queued messages stay in the panel as separate entries, in order, and a notice
 says how many wait and which keys act on them. `Alt+S` with an empty composer
-sends them in order, each as its own user message. A new prompt takes them at
-its first slot. `Alt+Q` then `a` restores them to the composer. A peer's or other
+sends the leading contiguous operator entries in delivery order as one framed
+user message (a constrained template stays separate as its own turn). A new
+prompt takes them at its first slot. `Alt+Q` then `a` restores them to the composer. A peer's or other
 machine-origin entry is dropped with a notice instead of being held.
 
 A message you submit after the stop, while a slow tool is still dying, is the

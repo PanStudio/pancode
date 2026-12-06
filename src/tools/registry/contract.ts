@@ -276,6 +276,22 @@ export interface ApprovalCarry {
 /** What a headless run's observation pool did with one call (CLI-P42); see `observationPoolEvent`. */
 export type ObservationPoolEvent = "refused" | "drained" | "delivered";
 
+/** Text returned when a supported waiting tool yields early so the model can read pending operator mail. */
+export const OPERATOR_MAIL_YIELD_TEXT =
+	"Operator message pending; wait yielded early so you can read it. Background runs continue independently.";
+
+/**
+ * Cooperative wait-yield channel for pending unheld operator `steer` mail.
+ * Only pure waiting tools (`monitor` wait/collect and detachable attached `dispatch`) consult it;
+ * `follow-up` entries, held queues, and mutating tools never yield.
+ */
+export interface OperatorMailChannel {
+	/** True while an unheld next-slot (`steer`) operator message is queued or in flight. */
+	hasPendingSteer(): boolean;
+	/** Subscribe to wake notifications when unheld steer mail becomes ready to yield a wait. */
+	subscribe(onWake: () => void): () => void;
+}
+
 export interface ToolInvokeOptions {
 	/**
 	 * Host-owned, ask_user only: the session-scope option the registry offers for the escape contained yolo just
@@ -310,6 +326,8 @@ export interface ToolInvokeOptions {
 	finishReplied?: boolean;
 	/** Why the host ended this run, read once `signal` has fired; the engine's abort carries no reason (#445). */
 	abortCause?: () => string | null;
+	/** Main session only: cooperative wait-yield channel for pending unheld operator `steer` mail. */
+	operatorMail?: OperatorMailChannel;
 	/** Main session: `safety.limits.bashIdleSeconds` in ms. A foreground bash call idle this long ends as timed out. */
 	bashIdleMs?: number;
 	/** Main session: `safety.resources.main` ceilings for each command bash, run_script and verify start. */

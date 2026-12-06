@@ -14,6 +14,7 @@ import { resolveSideCallAuth } from "../../domains/providers/side-call-auth.js";
 import type { AgentMessage, EngineModel } from "../../engine/types.js";
 import { runOutOfTurnRound, type SideQuestionResult } from "../side-question.js";
 import {
+	hasBoundSystemOneEngine,
 	parseTriageAnswer,
 	runTriageRound,
 	TRIAGE_RESPONSE_SCHEMA,
@@ -74,23 +75,40 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 	// confident stop may interrupt the run when the operator allowed it. The
 	// round never holds the engine; a verdict that lands after the queue changed
 	// is dropped, and the operator's own toggles pin an entry against it.
-	const TRIAGE_DEBOUNCE_MS = 1200;
+	const TRIAGE_DEBOUNCE_LLM_MS = 1200;
+	const TRIAGE_DEBOUNCE_SYSTEM_ONE_MS = 400;
 	let triageTimer: ReturnType<typeof setTimeout> | null = null;
 	let triageInFlight = false;
+	let triagePendingRerun = false;
 
 	const cancelTriage = (): void => {
 		if (triageTimer !== null) clearTimeout(triageTimer);
 		triageTimer = null;
+		triagePendingRerun = false;
 	};
 
 	const scheduleTriage = (): void => {
 		const triage = deps.getSettings().chat.steering.triage;
 		if (!triage.enabled || queues.entries().length < triageFloor(triage, deps.systemOne)) return;
+		if (triageInFlight) {
+			triagePendingRerun = true;
+			return;
+		}
 		cancelTriage();
+		const boundSystemOne = hasBoundSystemOneEngine(triage, deps.systemOne);
+		const delayMs = boundSystemOne
+			? queues.hasActiveWaiter()
+				? 0
+				: TRIAGE_DEBOUNCE_SYSTEM_ONE_MS
+			: TRIAGE_DEBOUNCE_LLM_MS;
+		if (delayMs === 0) {
+			void runTriage();
+			return;
+		}
 		triageTimer = setTimeout(() => {
 			triageTimer = null;
 			void runTriage();
-		}, TRIAGE_DEBOUNCE_MS);
+		}, delayMs);
 		triageTimer.unref?.();
 	};
 
@@ -207,7 +225,10 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		if (triageInFlight || !state.streaming || !state.runtime) return;
 		const triage = deps.getSettings().chat.steering.triage;
 		const asked: TriageEntry[] = queues.entries().map((entry) => ({ id: entry.id, text: entry.text, kind: entry.kind }));
-		if (asked.length < triageFloor(triage, deps.systemOne)) return;
+		if (asked.length < triageFloor(triage, deps.systemOne)) {
+			queues.notifyTriageSettled();
+			return;
+		}
 		triageInFlight = true;
 		const sessionId = deps.session?.current()?.id;
 		try {
@@ -227,6 +248,13 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 			// A failed round leaves the queue exactly as the operator left it.
 		} finally {
 			triageInFlight = false;
+			if (triagePendingRerun) {
+				triagePendingRerun = false;
+				if (state.streaming && state.runtime) scheduleTriage();
+				else queues.notifyTriageSettled();
+			} else {
+				queues.notifyTriageSettled();
+			}
 		}
 	};
 

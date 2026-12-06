@@ -18,6 +18,7 @@ import { createOperatorMemory } from "../operator-memory.js";
 import { resolveFitOutputReserve } from "../output-reserve.js";
 import { repetitionRecoveryForecast, repetitionRecoveryStage } from "../repetition-detector.js";
 import { createSemanticSessionTitleController } from "../semantic-session-title.js";
+import { hasBoundSystemOneEngine } from "../steering-triage.js";
 import { compactCommandHint } from "../surface-hints.js";
 import { createTurnMiddleware } from "../turn-middleware.js";
 import { createTurnOutcomeCollector } from "../turn-outcome-collector.js";
@@ -82,6 +83,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			}),
 		emitNotice,
 		currentSessionId: () => deps.session?.current()?.id ?? null,
+		shouldDelayMailWake: () => hasBoundSystemOneEngine(deps.getSettings().chat.steering.triage, deps.systemOne),
 		// The loop's own resubmits (stranded steers, continuation requests) run
 		// from submit's finally and bypass the admission gate: an interrupt that
 		// holds the gate while awaiting that same run would otherwise deadlock.

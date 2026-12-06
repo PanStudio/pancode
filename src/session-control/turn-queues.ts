@@ -26,6 +26,7 @@ import type { createEngineAgent } from "../engine/agent.js";
 import type { AgentMessage } from "../engine/types.js";
 import type { LedgerDelivery } from "../lib/worker-wire/peer-data.js";
 import { createPeerDataInbox } from "../lib/worker-wire/peer-data.js";
+import type { OperatorMailChannel } from "../tools/registry/contract.js";
 import {
 	buildOperatorBatch,
 	createHandedBatches,
@@ -267,6 +268,13 @@ interface TurnQueuesDeps {
 	currentSessionId?: () => string | null;
 	/** What became of an entry; recording only, never consulted. */
 	onEvent?: (event: QueueEvent) => void;
+	/**
+	 * True when steering triage is enabled with a bound typed (`kind === "systemone"`) engine, so a newly arriving
+	 * unpinned steer during an active wait gets one bounded non-resetting grace window for 0ms triage before waking.
+	 */
+	shouldDelayMailWake?: () => boolean;
+	/** Override for the non-resetting System One triage grace cap (default 400ms). */
+	mailWakeGraceMs?: number;
 	/** Late-bound `ChatLoop.submit`; wired by the loop after API construction. */
 	submit: (
 		text: string,
@@ -349,6 +357,12 @@ interface TurnQueues {
 	entries(): QueuedChatMessage[];
 	/** True while a next-slot message is queued or handed over but not yet injected. */
 	hasPendingSteer(): boolean;
+	/** Cooperative wait-yield channel for pure waiting tools; driven strictly by unheld `steer` entries. */
+	readonly operatorMail: OperatorMailChannel;
+	/** True while at least one supported waiting tool is subscribed to `operatorMail`. */
+	hasActiveWaiter(): boolean;
+	/** Called when a triage round settles: wakes waiting tools at once if an unheld steer remains, else drops grace. */
+	notifyTriageSettled(): void;
 	removeEntry(id: string, reason?: QueueRemovalReason): QueuedChatMessage | null;
 	/** Move one entry up (-1) or down (+1); false when it cannot move. */
 	moveEntry(id: string, delta: -1 | 1): boolean;
@@ -502,6 +516,105 @@ function createQueueRecords(
 	return { report, waited, removed, retire, reportDropped, reportReturned };
 }
 
+const MAIL_WAKE_GRACE_MS = 400;
+
+/**
+ * Cooperative wait-yield controller for pending unheld operator `steer` mail.
+ * Wakes waiters immediately (0ms) unless triage is enabled on a bound typed (`kind === "systemone"`) engine
+ * and a new unpinned steer arrives during an active wait, in which case one independent non-resetting 400ms
+ * grace cap bounds the wait while 0ms-triggered triage decides whether to demote or keep it.
+ */
+function createOperatorMailController(deps: {
+	hasPendingSteer: () => boolean;
+	shouldDelayWake?: () => boolean;
+	graceMs?: number;
+}) {
+	const waiters = new Set<() => void>();
+	let graceTimer: ReturnType<typeof setTimeout> | null = null;
+	const clearGrace = (): void => {
+		if (graceTimer !== null) {
+			clearTimeout(graceTimer);
+			graceTimer = null;
+		}
+	};
+	const wakeNow = (): void => {
+		clearGrace();
+		if (!deps.hasPendingSteer() || waiters.size === 0) return;
+		for (const notify of [...waiters]) {
+			try {
+				notify();
+			} catch {
+				// One waiter failing never blocks other waiting tools from waking.
+			}
+		}
+	};
+	const startGrace = (): void => {
+		if (waiters.size === 0 || graceTimer !== null) return;
+		graceTimer = setTimeout(() => {
+			graceTimer = null;
+			wakeNow();
+		}, deps.graceMs ?? MAIL_WAKE_GRACE_MS);
+		graceTimer.unref?.();
+	};
+	const channel: OperatorMailChannel = {
+		hasPendingSteer: deps.hasPendingSteer,
+		subscribe(onWake) {
+			waiters.add(onWake);
+			return () => {
+				waiters.delete(onWake);
+				if (waiters.size === 0) clearGrace();
+			};
+		},
+	};
+	return {
+		channel,
+		hasActiveWaiter: () => waiters.size > 0,
+		clearGrace,
+		syncGrace: () => {
+			if (!deps.hasPendingSteer()) clearGrace();
+		},
+		wakeNow,
+		onSteerArrival: (pinned: boolean) => {
+			if (waiters.size === 0) return;
+			if (pinned || deps.shouldDelayWake?.() !== true) wakeNow();
+			else startGrace();
+		},
+		onTriageSettled: () => {
+			if (graceTimer === null) return;
+			clearGrace();
+			if (deps.hasPendingSteer()) wakeNow();
+		},
+	};
+}
+
+/** Host messages and peer-data blocks waiting for the next tool-batch boundary; never part of the operator queue. */
+function createHostLane(state: TurnQueuesState) {
+	const hostQueue: QueuedHostMessage[] = [];
+	const peerData = createPeerDataInbox({ board: "read the rest with the ledger tool, action read" });
+	return {
+		drop(): void {
+			hostQueue.length = 0;
+			peerData.clear();
+		},
+		queueHostMessage(text: string, source: HostInsertSource, rule?: string): boolean {
+			if (text.trim().length === 0 || !state.streaming || !state.runtime) return false;
+			if (hostQueue.some((entry) => entry.text === text)) return false;
+			hostQueue.push({ text, source, ...(rule !== undefined ? { rule } : {}) });
+			return true;
+		},
+		queuePeerData(deliveries: readonly LedgerDelivery[]): number {
+			if (deliveries.length === 0 || !state.streaming || !state.runtime) return 0;
+			peerData.push(deliveries);
+			return deliveries.length;
+		},
+		takeHostMessages(): QueuedHostMessage[] {
+			const block = peerData.take();
+			if (block !== null) hostQueue.push({ text: block, source: "peer-data" });
+			return hostQueue.splice(0, hostQueue.length);
+		},
+	};
+}
+
 export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	const { state } = deps;
 	const now = deps.now ?? (() => Date.now());
@@ -538,11 +651,18 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	const restoreTombstones = tombstones.restore;
 	const nextBatchId = (): string => `batch_${++batchSeq}`;
 	// Host messages waiting for the next tool-batch boundary.
-	const hostQueue: QueuedHostMessage[] = [];
-	const peerData = createPeerDataInbox({ board: "read the rest with the ledger tool, action read" });
-	const dropHost = (): void => {
-		hostQueue.length = 0;
-		peerData.clear();
+	const host = createHostLane(state);
+	const dropHost = host.drop;
+	const isUnheldOperatorSteer = (entry: QueuedChatMessage): boolean =>
+		entry.kind === "steer" && entry.constraints === undefined && entry.origin === undefined;
+	const mail = createOperatorMailController({
+		hasPendingSteer: () =>
+			heldFor === null && (queue.some(isUnheldOperatorSteer) || inFlight.some(isUnheldOperatorSteer)),
+		...(deps.shouldDelayMailWake !== undefined ? { shouldDelayWake: deps.shouldDelayMailWake } : {}),
+		...(deps.mailWakeGraceMs !== undefined ? { graceMs: deps.mailWakeGraceMs } : {}),
+	});
+	const notifySteerArrival = (entry: OwnedQueuedMessage): void => {
+		if (heldFor === null && isUnheldOperatorSteer(entry)) mail.onSteerArrival(entry.pinned === true);
 	};
 
 	const emitQueueUpdate = (): void => {
@@ -592,6 +712,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		queueGeneration += 1;
 		emitQueueUpdate();
 		report({ type: "queued", entry: { ...entry } });
+		notifySteerArrival(entry);
 		return { ...entry };
 	};
 
@@ -652,6 +773,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			for (const entry of run) report({ type: "delivered", entry: { ...entry }, point, waitedMs: waited(entry) });
 		}
 		queueGeneration += 1;
+		mail.syncGrace();
 		emitQueueUpdate();
 		return due.length;
 	};
@@ -673,22 +795,9 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	return {
 		steer: (text, display, options) => enqueue(text, "steer", display, options),
 		queueFollowUp: (text, display, options) => enqueue(text, "follow-up", display, options),
-		queueHostMessage(text, source, rule) {
-			if (text.trim().length === 0 || !state.streaming || !state.runtime) return false;
-			if (hostQueue.some((entry) => entry.text === text)) return false;
-			hostQueue.push({ text, source, ...(rule !== undefined ? { rule } : {}) });
-			return true;
-		},
-		queuePeerData(deliveries) {
-			if (deliveries.length === 0 || !state.streaming || !state.runtime) return 0;
-			peerData.push(deliveries);
-			return deliveries.length;
-		},
-		takeHostMessages: () => {
-			const block = peerData.take();
-			if (block !== null) hostQueue.push({ text: block, source: "peer-data" });
-			return hostQueue.splice(0, hostQueue.length);
-		},
+		queueHostMessage: host.queueHostMessage,
+		queuePeerData: host.queuePeerData,
+		takeHostMessages: host.takeHostMessages,
 		queuedMessages(): QueuedMessagesSnapshot {
 			return {
 				steer: queue.filter((entry) => entry.kind === "steer").map((entry) => entry.text),
@@ -698,6 +807,9 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		entries: () => queue.map((entry) => ({ ...entry })),
 		hasPendingSteer: () =>
 			queue.some((entry) => entry.kind === "steer") || inFlight.some((entry) => entry.kind === "steer"),
+		operatorMail: mail.channel,
+		hasActiveWaiter: mail.hasActiveWaiter,
+		notifyTriageSettled: mail.onTriageSettled,
 		removeEntry(id, reason = "removed") {
 			const idx = find(id);
 			if (idx < 0) return null;
@@ -709,6 +821,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 				restoreTombstones([{ shortId: entry.shortId, enqueuedAt: entry.enqueuedAt, status: "withdrawn" }]);
 			}
 			queueGeneration += 1;
+			mail.syncGrace();
 			emitQueueUpdate();
 			if (entry && fromMachine(entry)) retire([entry], "the operator removed it", reason === "removed");
 			else if (entry) removed([entry], reason);
@@ -736,17 +849,22 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			queueGeneration += 1;
 			emitQueueUpdate();
 			report({ type: "relabeled", entry: { ...entry }, by: "operator" });
+			if (kind === "steer") mail.wakeNow();
+			else mail.syncGrace();
 			return true;
 		},
 		relabel(id, labels, kind) {
 			const entry = queue[find(id)];
 			if (!entry) return false;
+			const previousKind = entry.kind;
 			// Replaced, not merged: a later label verdict must not inherit the confidence an earlier round recorded.
 			entry.labels = { ...labels };
 			if (kind !== undefined && entry.pinned !== true) entry.kind = kind;
 			queueGeneration += 1;
 			emitQueueUpdate();
 			report({ type: "relabeled", entry: { ...entry }, by: "producer" });
+			if (entry.kind === "steer" && previousKind !== "steer") mail.wakeNow();
+			else mail.syncGrace();
 			return true;
 		},
 		editEntry(id, nextText, expansion) {
@@ -762,6 +880,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			queueGeneration += 1;
 			emitQueueUpdate();
 			report({ type: "edited", entry: { ...entry }, replacedShortId: oldShortId });
+			notifySteerArrival(entry);
 			return { ok: true, entry: { ...entry } };
 		},
 		pinEntry(id, pinned) {
@@ -772,11 +891,13 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			queueGeneration += 1;
 			emitQueueUpdate();
 			report({ type: "relabeled", entry: { ...entry }, by: "operator" });
+			if (pinned && entry.kind === "steer") mail.wakeNow();
 			return true;
 		},
 		clearQueuedMirror(): QueuedChatMessage[] {
 			const drained = [...inFlight.splice(0, inFlight.length), ...queue.splice(0, queue.length)];
 			dropHost();
+			mail.clearGrace();
 			heldFor = null;
 			announcedHeld = 0;
 			handed.drain();
@@ -829,6 +950,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			const built = buildOperatorBatch(members, takeTombstones(), now(), dominantKind(members), nextBatchId());
 			const batch: PromptBatch = { ...built, originSessionId: sessionOf() };
 			queueGeneration += 1;
+			mail.syncGrace();
 			emitQueueUpdate();
 			removed(members, "sent-now");
 			return batch;
@@ -850,6 +972,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		generation: () => queueGeneration,
 		onRunCancelled({ hold, preserve = false, settle = false }) {
 			dropHost();
+			mail.clearGrace();
 			const changed = inFlight.length > 0 || queue.length > 0;
 			reportReturned(inFlight, "run-cancelled");
 			restoreTombstones(handed.drain());
@@ -972,6 +1095,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			tombstones.clear();
 			if (options?.keepOperator !== true) shortIdSeq = 0;
 			dropHost();
+			mail.clearGrace();
 			echoes.clear();
 			heldFor = null;
 			if (options?.keepOperator === true && operator.length > 0) {

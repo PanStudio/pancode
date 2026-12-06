@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { setTimeout as sleep } from "node:timers/promises";
 import { pancodeStateDir } from "../core/xdg.js";
 import { fleetEndLines, fleetEndStepRuns } from "../domains/dispatch/fleet-end-document.js";
 import {
@@ -16,6 +15,7 @@ import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
 import { readFleetRun } from "../domains/dispatch/state.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
+import { OPERATOR_MAIL_YIELD_TEXT, type OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 import { fitsUtf8Bytes, truncateUtf8 } from "./truncate-utf8.js";
 
@@ -140,27 +140,66 @@ async function waitForSeal(
 	mode: "wait" | "collect",
 	timeoutMs: number,
 	signal: AbortSignal | undefined,
+	operatorMail?: OperatorMailChannel,
 ): Promise<ToolResult> {
 	const startedAt = performance.now();
 	let current = view;
-	while (current.state === "running") {
-		const elapsed = Math.round(performance.now() - startedAt);
-		if (elapsed >= timeoutMs) {
-			return {
-				kind: "ok",
-				output: [
-					...runningLines(current),
-					`${mode} waited ${elapsed}ms: fleet root ${rootId} keeps running normally. Wait again or collect later.`,
-				].join("\n"),
-				details: { ...viewDetails(current), mode, timedOut: true, complete: false, waitedMs: elapsed },
-			};
+	let mailWoken = false;
+	let wakeSleep: (() => void) | null = null;
+	const onMail = (): void => {
+		mailWoken = true;
+		wakeSleep?.();
+	};
+	const unsubscribeMail = operatorMail?.subscribe(onMail);
+	if (operatorMail?.hasPendingSteer() === true) mailWoken = true;
+	const mailPending = (): boolean => mailWoken && (operatorMail?.hasPendingSteer() ?? true);
+	try {
+		while (current.state === "running") {
+			if (signal?.aborted) return { kind: "error", message: `monitor: ${mode} aborted` };
+			const elapsed = Math.round(performance.now() - startedAt);
+			if (mailPending()) {
+				return {
+					kind: "ok",
+					output: [...runningLines(current), OPERATOR_MAIL_YIELD_TEXT].join("\n"),
+					details: {
+						...viewDetails(current),
+						mode,
+						complete: false,
+						timedOut: false,
+						operatorMailPending: true,
+						waitedMs: elapsed,
+					},
+				};
+			}
+			if (elapsed >= timeoutMs) {
+				return {
+					kind: "ok",
+					output: [
+						...runningLines(current),
+						`${mode} waited ${elapsed}ms: fleet root ${rootId} keeps running normally. Wait again or collect later.`,
+					].join("\n"),
+					details: { ...viewDetails(current), mode, timedOut: true, complete: false, waitedMs: elapsed },
+				};
+			}
+			const aborted = await new Promise<boolean>((resolve) => {
+				const finish = (wasAborted: boolean): void => {
+					clearTimeout(timer);
+					signal?.removeEventListener("abort", onAbort);
+					wakeSleep = null;
+					resolve(wasAborted);
+				};
+				const onAbort = (): void => finish(true);
+				const timer = setTimeout(() => finish(false), Math.min(POLL_MS, timeoutMs - elapsed));
+				wakeSleep = () => finish(false);
+				signal?.addEventListener("abort", onAbort, { once: true });
+				if (signal?.aborted) finish(true);
+				else if (mailPending()) finish(false);
+			});
+			if (aborted) return { kind: "error", message: `monitor: ${mode} aborted` };
+			current = readView(rootId) ?? current;
 		}
-		try {
-			await sleep(Math.min(POLL_MS, timeoutMs - elapsed), undefined, signal ? { signal } : undefined);
-		} catch {
-			return { kind: "error", message: `monitor: ${mode} aborted` };
-		}
-		current = readView(rootId) ?? current;
+	} finally {
+		unsubscribeMail?.();
 	}
 	const waitedMs = Math.round(performance.now() - startedAt);
 	if (current.state === "result_not_saved") {
@@ -193,6 +232,8 @@ export async function monitorFleetRoot(input: {
 	ownership: DispatchOwnership;
 	/** A wait or collect returned the sealed result, so the root no longer waits to be collected. */
 	onCollected?: (rootId: string) => void;
+	/** Cooperative wait-yield channel for pending unheld operator `steer` mail. */
+	operatorMail?: OperatorMailChannel;
 }): Promise<ToolResult> {
 	const { rootId, mode } = input;
 	const view = readView(rootId);
@@ -210,7 +251,7 @@ export async function monitorFleetRoot(input: {
 		};
 	}
 	if (mode === "wait" || mode === "collect") {
-		const result = await waitForSeal(rootId, view, mode, input.timeoutMs, input.signal);
+		const result = await waitForSeal(rootId, view, mode, input.timeoutMs, input.signal, input.operatorMail);
 		if (
 			(result.kind === "ok" && result.details?.complete === true && result.details.fleetEnd !== undefined) ||
 			result.details?.state === "result_not_saved"

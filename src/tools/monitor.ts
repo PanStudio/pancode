@@ -32,7 +32,7 @@ import { collectDetachedBatch, collectRuns, durableRunEvidence } from "./monitor
 import { monitorFleetRoot } from "./monitor-fleet.js";
 import { listJobMonitor, runJobMonitor } from "./monitor-jobs.js";
 import { monitorToolSurface } from "./monitor-surface.js";
-import type { ToolInvokeOptions } from "./registry/contract.js";
+import { OPERATOR_MAIL_YIELD_TEXT, type OperatorMailChannel, type ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 import type { FinishedRun } from "./worker-evidence.js";
@@ -86,27 +86,41 @@ export interface MonitorToolDeps {
 }
 
 /** A revision fence retains changes that land while a durable snapshot is being read. */
-function observeDispatchChanges(dispatch: DispatchContract): {
+function observeDispatchChanges(
+	dispatch: DispatchContract,
+	operatorMail?: OperatorMailChannel,
+): {
 	revision(): number;
+	mailPending(): boolean;
 	wait(revision: number, timeoutMs: number, signal: AbortSignal | undefined): Promise<void>;
 	dispose(): void;
 } {
 	let revision = 0;
 	let wake: (() => void) | null = null;
+	let mailWoken = false;
 	const changed = (): void => {
 		revision += 1;
 		wake?.();
+	};
+	const onMail = (): void => {
+		mailWoken = true;
+		changed();
 	};
 	const unsubscribes: Array<() => void> = [];
 	try {
 		if (dispatch.subscribeChanges) unsubscribes.push(dispatch.subscribeChanges(changed));
 		if (dispatch.grants) unsubscribes.push(dispatch.grants.onPending(changed));
+		if (operatorMail) {
+			unsubscribes.push(operatorMail.subscribe(onMail));
+			if (operatorMail.hasPendingSteer()) mailWoken = true;
+		}
 	} catch (error) {
 		for (const unsubscribe of unsubscribes) unsubscribe();
 		throw error;
 	}
 	return {
 		revision: () => revision,
+		mailPending: () => mailWoken && (operatorMail?.hasPendingSteer() ?? true),
 		wait(observed, timeoutMs, signal) {
 			if (observed !== revision || signal?.aborted) return Promise.resolve();
 			return new Promise<void>((resolve) => {
@@ -574,8 +588,9 @@ async function runWait(
 	timeoutMs: number,
 	signal: AbortSignal | undefined,
 	ownership: DispatchOwnership,
+	operatorMail?: OperatorMailChannel,
 ): Promise<ToolResult> {
-	const changes = observeDispatchChanges(deps.dispatch);
+	const changes = observeDispatchChanges(deps.dispatch, operatorMail);
 	try {
 		const startedAt = performance.now();
 		let revision = changes.revision();
@@ -606,6 +621,21 @@ async function runWait(
 						state: assignment?.status ?? run.status,
 						waitedMs: elapsed,
 						pendingPermissions: awaiting.map((view) => ({ ...view })),
+					},
+				};
+			}
+			if (changes.mailPending()) {
+				return {
+					kind: "ok",
+					output: OPERATOR_MAIL_YIELD_TEXT,
+					details: {
+						mode: "wait",
+						runId,
+						complete: false,
+						timedOut: false,
+						operatorMailPending: true,
+						state: assignment?.status ?? run.status,
+						waitedMs: elapsed,
 					},
 				};
 			}
@@ -656,8 +686,9 @@ async function runCollect(
 	timeoutMs: number,
 	signal: AbortSignal | undefined,
 	ownership: DispatchOwnership,
+	operatorMail?: OperatorMailChannel,
 ): Promise<ToolResult> {
-	const changes = observeDispatchChanges(deps.dispatch);
+	const changes = observeDispatchChanges(deps.dispatch, operatorMail);
 	try {
 		const startedAt = performance.now();
 		const collectOnce = () =>
@@ -705,6 +736,19 @@ async function runCollect(
 						...result.details,
 						timedOut: false,
 						proposalPending: true,
+						waitedMs: elapsed,
+					},
+				};
+			}
+			if (changes.mailPending()) {
+				return {
+					...result,
+					output: `${result.output}\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
+					details: {
+						...result.details,
+						complete: false,
+						timedOut: false,
+						operatorMailPending: true,
 						waitedMs: elapsed,
 					},
 				};
@@ -769,6 +813,7 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolSpec {
 					signal: options?.signal,
 					ownership: ownershipFor(deps, options),
 					...(deps.fleetRuns !== undefined ? { onCollected: deps.fleetRuns.markCollected } : {}),
+					...(options?.operatorMail !== undefined ? { operatorMail: options.operatorMail } : {}),
 				});
 			}
 			if (mode === "list") {
@@ -794,6 +839,7 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolSpec {
 					boundedTimeout(args.timeout_ms, COLLECT_DEFAULT_TIMEOUT_MS),
 					options?.signal,
 					ownershipFor(deps, options),
+					options?.operatorMail,
 				);
 			}
 			if (runId.length === 0) {
@@ -816,6 +862,7 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolSpec {
 					boundedTimeout(args.timeout_ms, WAIT_DEFAULT_TIMEOUT_MS),
 					options?.signal,
 					ownershipFor(deps, options),
+					options?.operatorMail,
 				);
 			}
 			const ownership = ownershipFor(deps, options);

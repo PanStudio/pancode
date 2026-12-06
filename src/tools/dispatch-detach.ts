@@ -21,6 +21,7 @@ import {
 import type { CompletedRun } from "./dispatch-output.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
 import { grantRequestLines } from "./grant-request-text.js";
+import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 
 /**
@@ -84,6 +85,39 @@ export function watchGrantYield(dispatch: DispatchContract, runIds: () => Readon
 	// A request parked before the watch started is found by this first check.
 	settle();
 	return { requested, dispose: unsubscribe };
+}
+
+/**
+ * Resolves when pending unheld operator `steer` mail wakes a detachable attached dispatch
+ * so the model can read the message while live workers keep running untouched.
+ */
+interface MailYieldWatch {
+	requested: Promise<{ kind: "mail" }>;
+	dispose(): void;
+}
+
+export function watchOperatorMailYield(operatorMail: OperatorMailChannel | undefined): MailYieldWatch {
+	if (operatorMail === undefined) return { requested: new Promise(() => {}), dispose: () => {} };
+	let settled = false;
+	let resolveMail: (value: { kind: "mail" }) => void = () => {};
+	const requested = new Promise<{ kind: "mail" }>((resolve) => {
+		resolveMail = resolve;
+	});
+	const wake = (): void => {
+		if (settled) return;
+		if (!operatorMail.hasPendingSteer()) return;
+		settled = true;
+		resolveMail({ kind: "mail" });
+	};
+	const unsubscribe = operatorMail.subscribe(wake);
+	if (operatorMail.hasPendingSteer()) wake();
+	return {
+		requested,
+		dispose: () => {
+			settled = true;
+			unsubscribe();
+		},
+	};
 }
 
 interface RunDetachedOptions {
@@ -504,9 +538,15 @@ export class DispatchBackgroundedError extends Error {
 		readonly yielded: ReadonlyArray<WorkerGrantView> = [],
 		/** The collective (`peers` or `serialized`) the live runs already sit on. */
 		readonly collective: LedgerBoardRef | null = board,
+		/** Set when the call yielded cleanly for pending unheld operator `steer` mail. */
+		readonly operatorMailPending: boolean = false,
 	) {
 		super(
-			yielded.length > 0 ? "dispatch: yielded for a worker permission request" : "dispatch: backgrounded by operator",
+			yielded.length > 0
+				? "dispatch: yielded for a worker permission request"
+				: operatorMailPending
+					? "dispatch: yielded for pending operator message"
+					: "dispatch: backgrounded by operator",
 		);
 		this.name = "DispatchBackgroundedError";
 	}
@@ -562,10 +602,15 @@ export async function backgroundedDispatchResult(
 					"",
 					...yielded.flatMap((view) => grantRequestLines(view)),
 				]
-			: [
-					`dispatch (${mode}) was moved to the background by the operator: batch=${converted.batchId} holds ${converted.live.length} still-running assignment(s)`,
-					...converted.live.map((run) => `- ${run.assignmentId} agent=${run.agentId}`),
-				];
+			: converted.operatorMailPending
+				? [
+						`dispatch (${mode}) yielded early because an operator message is pending; background runs continue independently. batch=${converted.batchId} holds ${converted.live.length} still-running assignment(s)`,
+						...converted.live.map((run) => `- ${run.assignmentId} agent=${run.agentId}`),
+					]
+				: [
+						`dispatch (${mode}) was moved to the background by the operator: batch=${converted.batchId} holds ${converted.live.length} still-running assignment(s)`,
+						...converted.live.map((run) => `- ${run.assignmentId} agent=${run.agentId}`),
+					];
 	if (converted.settled.length > 0) {
 		lines.push(
 			`${converted.settled.length} earlier ${mode} step(s) had already finished and are not in this batch: ${converted.settled.map((run) => run.receipt.runId).join(", ")}. Read them with monitor(mode="record", run_id=<id>).`,
@@ -582,8 +627,10 @@ export async function backgroundedDispatchResult(
 		output: lines.join("\n"),
 		details: {
 			mode: "detached",
-			conversion: yielded.length > 0 ? "permission-yield" : "operator-backgrounded",
+			conversion:
+				yielded.length > 0 ? "permission-yield" : converted.operatorMailPending ? "operator-mail" : "operator-backgrounded",
 			...(yielded.length > 0 ? { pendingPermissions: yielded.map((view) => ({ ...view })) } : {}),
+			...(converted.operatorMailPending ? { operatorMailPending: true } : {}),
 			batchId: converted.batchId,
 			assignmentIds: liveIds,
 			runs: converted.live.map((run) => ({ runId: run.runId, assignmentId: run.assignmentId, agentId: run.agentId })),

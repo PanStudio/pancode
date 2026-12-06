@@ -107,7 +107,7 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 export function toolInvokeOptions(
 	loop: Pick<
 		ChatLoopScope,
-		"deps" | "requestBudgetRoll" | "hostRunContext" | "headlessObservation" | "machineTurnRunning"
+		"deps" | "requestBudgetRoll" | "hostRunContext" | "headlessObservation" | "machineTurnRunning" | "queues"
 	>,
 	state: ChatLoopToolOptionsState,
 	toolCallId?: string,
@@ -118,6 +118,7 @@ export function toolInvokeOptions(
 	const options: Partial<ToolInvokeOptions> = {
 		toolResultMaxBytes: deps.getSettings().context.toolResultMaxBytes,
 		abortCause: () => state.activeInterruptReason ?? state.toolProseAbortReason,
+		operatorMail: loop.queues.operatorMail,
 		...(callMatch?.toolCall.name === ToolNames.Finish
 			? { finishReplied: state.turnReplied || replySegment(callMatch.message) !== null }
 			: {}),

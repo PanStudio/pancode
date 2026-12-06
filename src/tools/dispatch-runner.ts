@@ -822,6 +822,7 @@ export async function runDispatchTool(
 			let board: string | null = null;
 			let envelopeSummary: DispatchEnvelopeSummary | undefined;
 			const { envelope, select } = snapshot;
+			const yieldMail = grantRouteRefusal === null ? options?.operatorMail : undefined;
 			if (mode === "pipeline" && requests.length > 1) {
 				runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId, {
 					explicitPreserve: args.apply === "preserve",
@@ -829,7 +830,7 @@ export async function runDispatchTool(
 			} else if (mode === "sequential" || mode === "pipeline" || (requests.length === 1 && !envelope && !select)) {
 				// A single-task pipeline has nothing to thread, so it degrades to
 				// plain sequential and no pipeline-input message is sent.
-				runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background, sessionId);
+				runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background, sessionId, yieldMail);
 			} else {
 				const batch =
 					snapshot.writers === 1
@@ -853,6 +854,7 @@ export async function runDispatchTool(
 								envelope,
 								select,
 								deadlineAt,
+								yieldMail,
 							);
 				({ runs, board, envelope: envelopeSummary } = batch);
 			}

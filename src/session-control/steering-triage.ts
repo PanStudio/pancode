@@ -28,7 +28,7 @@ import { budgetsResponsesOutput, reasoningRoomTokens } from "../engine/apis/outp
 import type { QueuedChatMessage, QueuedMessageKind } from "./turn-queues.js";
 
 /** What a round reads of System One. */
-export type TriageSystemOne = Pick<SystemOne, "bound" | "ask">;
+export type TriageSystemOne = Pick<SystemOne, "bound" | "ask"> & Partial<Pick<SystemOne, "routes">>;
 
 export const TRIAGE_SCHEMA_NAME = "pancode_steering_triage";
 /** Output tokens the verdict JSON itself needs. */
@@ -229,6 +229,16 @@ function typedTriageRoute(
 	systemOne: TriageSystemOne | undefined,
 ): TriageSystemOne | null {
 	return !triage.connection && systemOne?.bound() === true ? systemOne : null;
+}
+
+/** True when triage is enabled and runs on a bound typed (`kind === "systemone"`) engine rather than a chat LLM. */
+export function hasBoundSystemOneEngine(
+	triage: Pick<SteeringTriageSettings, "enabled" | "connection">,
+	systemOne: TriageSystemOne | undefined,
+): boolean {
+	if (!triage.enabled || typedTriageRoute(triage, systemOne) === null) return false;
+	if (typeof systemOne?.routes !== "function") return true;
+	return systemOne.routes().some((route) => route.problem === undefined && route.kind === "systemone");
 }
 
 /** Queue length that starts a round: one when a route answers, so a lone "stop" is read; the side model keeps its setting. */
