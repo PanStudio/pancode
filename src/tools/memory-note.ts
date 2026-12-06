@@ -27,7 +27,7 @@ export function createMemoryNoteTool(deps: MemoryNoteDeps): ToolSpec {
 	return {
 		name: ToolNames.MemoryNote,
 		description:
-			"Keep a note for later sessions in this repository. Give command when the note is about a command that succeeded in this session, or path for a file read in this session, and PanCode binds it as evidence. A note is unverified until other sessions confirm it or the operator approves it; memory_recall finds it meanwhile.",
+			"Keep a note for later sessions in this repository. Give command when the note is about a command that succeeded in this session, or path for a file read in this session and quote in backticks, inside the note, the text from that read the note relies on; PanCode binds it as evidence. A note is unverified until other sessions confirm it or the operator approves it; memory_recall finds it meanwhile.",
 		parameters: Type.Object({
 			note: Type.String({
 				minLength: 1,
@@ -37,7 +37,12 @@ export function createMemoryNoteTool(deps: MemoryNoteDeps): ToolSpec {
 			command: Type.Optional(
 				Type.String({ minLength: 1, description: "A command that succeeded from the workspace root in this session." }),
 			),
-			path: Type.Optional(Type.String({ minLength: 1, description: "A repository file read in this session." })),
+			path: Type.Optional(
+				Type.String({
+					minLength: 1,
+					description: "A repository file read in this session; the note must quote in backticks text that read showed.",
+				}),
+			),
 			applies_when: Type.Optional(Type.String({ minLength: 1, description: "The condition the note holds under." })),
 		}),
 		baseActionClass: "read",

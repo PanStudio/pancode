@@ -19,7 +19,8 @@ If the entry is absent, report that limit; never invent entries, provenance, or
 a memory tool. {memory_recall} `memory_recall` only reads: it searches task-bank
 knowledge and procedural entries, and the lessons and unverified notes that apply
 here, each labelled. {memory_note} `memory_note` writes one unverified note: a command it names must
-have succeeded in this session and a path must have been read here, and a note with
+have succeeded in this session, and a path must have been read here with the note quoting
+in backticks the text that read showed. A note with
 neither is found only by recall and never promoted without the operator. Promotion persists an unapproved proposal. The operator
 reviews its lesson, citations and scope with `pancode memory list`, then
 separately runs `pancode memory approve <memoryId>`, or selects it under
