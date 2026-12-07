@@ -21,7 +21,7 @@ import type {
 	ApplicationIntervalHandle,
 	ApplicationSignalCoordinator,
 } from "./application-controller.js";
-import { createApplicationController, SURFACE_ACTION_ORDER } from "./application-controller.js";
+import { createApplicationController, PANEL_ACTION_ORDER, SURFACE_ACTION_ORDER } from "./application-controller.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import type { KeyBindingDeps } from "./interactive-key-actions.js";
@@ -34,6 +34,7 @@ import { createLeaderMenu, leaderMenuRows } from "./leader-menu.js";
 import { motionClockFor } from "./motion.js";
 import type { OverlayState } from "./overlay-lifecycle.js";
 import { routeOverlayKey } from "./overlay-lifecycle.js";
+import type { PanelId } from "./panel-router.js";
 import { permissionEscapeLayers } from "./permission-hint.js";
 import { createQuickHelp } from "./quick-help.js";
 import type { RenderInputAction } from "./render-trace.js";
@@ -94,6 +95,10 @@ export interface InteractiveInputRuntimeDeps {
 		toggleBoard?(): void;
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
+		/** Jump directly to a top-bar panel (Chat | Agents | Tasks | Board | Views). */
+		selectPanel?(panel: PanelId): boolean;
+		/** True while top-bar panel switches are allowed from the current screen. */
+		canSwitchPanel?(): boolean;
 	};
 	overlay: {
 		getState(): OverlayState;
@@ -338,6 +343,40 @@ function buildOverlayKeyDeps(
 	};
 }
 
+const SGR_POINTER = new RegExp(`^${String.fromCharCode(27)}\\[<(\\d+);(\\d+);(\\d+)([Mm])$`);
+
+/** Allow left-button clicks on the fullscreen top panel bar (`row === 1`) through panel overlays while keeping drag-selection intact. */
+function createHeaderPointerGate(
+	tui: ApplicationInputTui | undefined,
+	canSwitchPanel: () => boolean,
+): { track(data: string): void; allowOverlay(data: string): boolean } {
+	let active = false;
+	return {
+		track(data: string): void {
+			if (!(tui instanceof TuiAltScreen)) return;
+			const match = SGR_POINTER.exec(data);
+			if (!match) return;
+			const button = Number(match[1]);
+			if ((button & 64) !== 0 || match[4] === "m" || (button & 32) !== 0) return;
+			const visible = tui.terminal.rows >= 20 && tui.terminal.columns >= 44;
+			active = visible && Number(match[3]) === 1 && (button & 3) === 0 && canSwitchPanel();
+		},
+		allowOverlay(data: string): boolean {
+			if (!(tui instanceof TuiAltScreen)) return false;
+			const match = SGR_POINTER.exec(data);
+			if (!match) return false;
+			const button = Number(match[1]);
+			if ((button & 64) !== 0) return false;
+			if (match[4] === "m") {
+				if (!active) return false;
+				active = false;
+				return true;
+			}
+			return active;
+		},
+	};
+}
+
 /** Compose the main-editor input boundary without booting a terminal or provider. */
 export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps): ApplicationController {
 	let controller: ApplicationController;
@@ -412,6 +451,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		interruptWithMessage: deps.editorSubmit.interruptFromEditor,
 		restoreQueuedFollowUps: deps.editorSubmit.restoreQueuedFollowUpsToEditor,
 		openQueueNavigator: deps.actions.openQueueNavigator,
+		...(deps.actions.selectPanel ? { selectPanel: deps.actions.selectPanel } : {}),
 	});
 	const focused = () => (deps.tui ? focusedComponent(deps.tui) : null);
 	const search = () => (deps.tui instanceof TuiAltScreen && deps.tui.isSearchFocused ? deps.tui : null);
@@ -431,6 +471,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 	/** Runs from every scope, as its direct key does (FX-13). */
 	const surfaceAction = (id: Keybinding | undefined): boolean =>
 		(SURFACE_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "");
+	const panelAction = (id: Keybinding | undefined): boolean =>
+		(PANEL_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "");
+	const canSwitchPanel = (): boolean => deps.actions.canSwitchPanel?.() === true;
 	const targets = (): ReadonlyArray<LeaderTarget> => {
 		// Viewport actions work only in the fullscreen layout, so the default layout does not list them.
 		const all = deps.keybindings
@@ -443,6 +486,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				: all.filter(
 						({ id }) =>
 							surfaceAction(id) ||
+							(canSwitchPanel() && panelAction(id)) ||
 							(id === ownerAction() && canToggleOwner()) ||
 							(id === "tui.editor.undo" &&
 								(owner().keyboardScope === "edit" || deps.overlay.getState() === "permission-confirm")),
@@ -544,6 +588,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			return true;
 		}
 		if (surfaceAction(id)) return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
+		if (panelAction(id) && canSwitchPanel()) return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
 		if (deps.overlay.getState() !== "closed") {
 			if (id === ownerAction() && canToggleOwner()) deps.overlay.closeOverlay();
 			return true;
@@ -564,9 +609,15 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		},
 	});
 
+	const headerPointer = createHeaderPointerGate(
+		deps.tui,
+		() => !search() && !leaderKeys.isPending() && canSwitchPanel(),
+	);
 	const removeReload = deps.keybindings.onReload?.(() => leaderKeys.reset());
 	controller = createApplicationController({
 		...(deps.extensionKey ? { extensionKey: deps.extensionKey } : {}),
+		canSwitchPanel,
+		allowOverlayPointer: headerPointer.allowOverlay,
 		routeComposerKey: (data) => {
 			if (deps.keybindings.matches(data, "tui.altScreen.search") && !(deps.tui instanceof TuiAltScreen)) {
 				deps.explainSearchUnavailable?.();
@@ -799,6 +850,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			if (deps.tui) motionClockFor(deps.tui).setFocused(focus);
 			if (focus) deps.onFocusIn?.();
 		}
+		headerPointer.track(data);
 		deps.onInputIngress?.(classifyInputAction(data, deps), data);
 		if (data.length > 0 && !isKeyRelease(data)) deps.overlay.noteOperatorPresence?.();
 		// Enter arriving before the parked card mounts must neither submit a

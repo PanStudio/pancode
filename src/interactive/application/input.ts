@@ -35,6 +35,7 @@ export function createAppInput(scope: ApplicationScope) {
 	const { updateAbort, extensionPane, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
 		scope.appExtensions;
 	const {
+		panelRouter,
 		presentation,
 		keybindings,
 		footer,
@@ -228,6 +229,8 @@ export function createAppInput(scope: ApplicationScope) {
 			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
 			toggleWorkersDock: () => pressWorkersKey("composer"),
 			toggleBoard: () => pressBoardKey(deps, notify, dockKeys, "composer"),
+			selectPanel: (panel) => panelRouter.select(panel),
+			canSwitchPanel: () => panelRouter.canSwitch(),
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),

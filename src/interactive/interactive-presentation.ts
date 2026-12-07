@@ -44,6 +44,7 @@ import { createKeybindingManager } from "./keybinding-manager.js";
 import { buildLayout, preserveTranscriptScroll } from "./layout.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
+import type { PanelId } from "./panel-router.js";
 import { createPresentationAutocomplete } from "./presentation/autocomplete.js";
 import { createPresentationEditor } from "./presentation/editor.js";
 import { createPresentationFacts } from "./presentation/facts.js";
@@ -157,6 +158,12 @@ export interface InteractivePresentationDeps {
 	getApprovalSteerTarget?: () => { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
 	/** The overlay holding the keyboard, so a dock can stop naming composer keys while it does. */
 	getOverlayState?: () => string;
+	/** Active internal panel highlighted in the top panel bar (`headerStrip`). */
+	getActivePanel?: () => PanelId;
+	/** Switch directly to a top-bar panel (e.g. from a mouse click on `headerStrip`). */
+	onSelectPanel?: (panel: PanelId) => void;
+	/** True while clicking a top-bar tab is allowed (never over blocking modals). */
+	canSelectPanel?: () => boolean;
 	/** True while the Herdr Watch pane is visible; collapses the transient Fleet band to one summary rule. */
 	isWatchPaneVisible?: () => boolean;
 	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */

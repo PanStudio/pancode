@@ -19,6 +19,7 @@ import { appendNotice, TURN_TIMING_ENTRY } from "../command-output.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
 import { pressFilesKey } from "../interactive-dock-keys.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
+import { createPanelRouter } from "../panel-router.js";
 import { createProgramStatusReport } from "../program-status.js";
 import { createProjectTrustSession } from "../project-trust-session.js";
 import { hydrateResumedSessionPresentation } from "../resumed-session-presentation.js";
@@ -70,6 +71,16 @@ export function createAppPresentation(scope: ApplicationScope) {
 		},
 		onChange: () => tui.requestRender(),
 	});
+	// Top-bar panel router: mounts today's overlay bodies behind Chat | Agents | Tasks | Board | Views.
+	const panelRouter = createPanelRouter({
+		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
+		closeOverlay: () => scope.overlayLifecycle?.closeOverlay(),
+		openAgents: () => scope.overlayLifecycle?.toggleDispatchBoardOverlay(),
+		openTasks: () => scope.overlayLifecycle?.openTasksOverlayState(),
+		openBoard: () => scope.overlayLifecycle?.openViewOverlayState("board"),
+		openViews: () => scope.overlayLifecycle?.openViewOverlayState(),
+		onPanelChanged: () => tui.requestRender(),
+	});
 	const presentation = createInteractivePresentation({
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getLastCommand: () => scope.lastSlashCommand,
@@ -112,6 +123,11 @@ export function createAppPresentation(scope: ApplicationScope) {
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
+		getActivePanel: () => panelRouter.activePanel(),
+		onSelectPanel: (panel) => {
+			panelRouter.select(panel);
+		},
+		canSelectPanel: () => !scope.leaderArmed && scope.arcade === null && panelRouter.canSwitch(),
 		isWatchPaneVisible: () => scope.watchPaneRef?.visibility() === "visible",
 		getPermissionInspection: () => {
 			if (scope.overlayLifecycle === undefined || scope.overlayLifecycle === null) return "none";
@@ -359,6 +375,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 
 	return {
 		projectTrust,
+		panelRouter,
 		presentation,
 		keybindings,
 		chatPanel,

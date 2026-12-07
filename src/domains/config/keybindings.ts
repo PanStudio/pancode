@@ -43,6 +43,11 @@ export interface PancodeAppKeybindings {
 	"pancode.message.dequeue": true;
 	"pancode.queue.open": true;
 	"pancode.notifications.dismiss": true;
+	"pancode.panel.chat": true;
+	"pancode.panel.agents": true;
+	"pancode.panel.tasks": true;
+	"pancode.panel.board": true;
+	"pancode.panel.views": true;
 	"pancode.leader": true;
 }
 
@@ -220,6 +225,55 @@ export const PANCODE_APP_KEYBINDINGS = {
 		kind: "toggle",
 		repeat: false,
 		leader: "y",
+	},
+	"pancode.panel.chat": {
+		defaultKeys: "alt+1",
+		label: "Chat panel",
+		description: "Switch to the Chat panel",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "1",
+	},
+	"pancode.panel.agents": {
+		defaultKeys: "alt+2",
+		label: "Agents panel",
+		description: "Switch to the Agents panel",
+		command: "/fleet",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "2",
+	},
+	"pancode.panel.tasks": {
+		defaultKeys: "alt+3",
+		label: "Tasks panel",
+		description: "Switch to the Tasks panel",
+		command: "/tasks",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "3",
+	},
+	"pancode.panel.board": {
+		defaultKeys: "alt+4",
+		label: "Board panel",
+		description: "Switch to the Board panel",
+		command: "/board",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "4",
+	},
+	"pancode.panel.views": {
+		defaultKeys: "alt+5",
+		label: "Views panel",
+		description: "Switch to the Views panel",
+		command: "/view",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "5",
 	},
 	"pancode.leader": {
 		defaultKeys: "ctrl+g",

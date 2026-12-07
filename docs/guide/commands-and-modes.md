@@ -814,6 +814,11 @@ Three rules cover every key:
 | — | `d` | Move the newest attached dispatch to the background | |
 | — | `x` | Dismiss one notification | |
 | — | `y` | Toggle default and yolo autonomy for this session (the first switch to yolo shows its acceptance card) | |
+| `Alt+1` | `1` | Switch to the Chat panel | |
+| `Alt+2` | `2` | Switch to the Agents panel | `/fleet` |
+| `Alt+3` | `3` | Switch to the Tasks panel | `/tasks` |
+| `Alt+4` | `4` | Switch to the Board panel | `/board` |
+| `Alt+5` | `5` | Switch to the Views panel | `/view` |
 <!-- keyboard-model:end -->
 
 `Alt+E` drives a Herdr dock that hides instead of closing; [Panes and the Files Pane](panes-and-files.md#showing-hiding-and-closing-docks) specifies the shared tap model. `Alt+W` is the workers dock key in a pane-host session and is covered in [Fleet Dispatch](fleet-dispatch.md). When the dock cannot open or show, because the pane is too narrow or the host refuses the split, `Alt+W` from the composer opens the Fleet Runs board instead and the notice gives the reason.

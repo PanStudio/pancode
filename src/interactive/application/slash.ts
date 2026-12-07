@@ -226,7 +226,10 @@ export function createAppSlash(scope: ApplicationScope) {
 		openDecisions: () => scope.overlayLifecycle.openDecisionsOverlayState(),
 		openMemory: () => scope.overlayLifecycle.openMemoryOverlayState(),
 		...(deps.seedTaskMemory ? { seedTaskMemory: deps.seedTaskMemory } : {}),
-		openView: (filter) => scope.overlayLifecycle.openViewOverlayState(filter),
+		openView: (filter) => {
+			scope.appPresentation.panelRouter.noteViewOpened(filter);
+			scope.overlayLifecycle.openViewOverlayState(filter);
+		},
 		...(deps.panes ? { panes: deps.panes } : {}),
 		attach: attachController,
 		...(loopJobs ? { jobs: loopJobs.jobs } : {}),

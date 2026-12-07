@@ -91,6 +91,7 @@ export { Box } from "@earendil-works/pi-tui/dist/components/box.js";
 export { Editor } from "@earendil-works/pi-tui/dist/components/editor.js";
 export { Image } from "@earendil-works/pi-tui/dist/components/image.js";
 export { Input } from "@earendil-works/pi-tui/dist/components/input.js";
+export { MouseRegion } from "@earendil-works/pi-tui/dist/components/mouse-region.js";
 export { ScrollView } from "@earendil-works/pi-tui/dist/components/scroll-view.js";
 export { SelectList } from "@earendil-works/pi-tui/dist/components/select-list.js";
 export { Text } from "@earendil-works/pi-tui/dist/components/text.js";

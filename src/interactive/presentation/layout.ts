@@ -8,6 +8,7 @@
 
 import type { Component } from "../../engine/tui.js";
 import { dockTop } from "../dock.js";
+import { createPanelBar } from "../panel-bar.js";
 import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
 import { animationStep } from "../theme/index.js";
 import type { PresentationScope } from "./scope.js";
@@ -17,6 +18,7 @@ export function createPresentationLayout(
 		PresentationScope,
 		| "deps"
 		| "factories"
+		| "getCwd"
 		| "requestRender"
 		| "panelsStage"
 		| "factsStage"
@@ -82,10 +84,45 @@ export function createPresentationLayout(
 				},
 			}
 		: followUpQueuePanel;
+	const readPanelBadges = (): { agentsRunning: number; agentsNeedsInput: number; tasksOpen: number } => {
+		const liveRows = harnessFacts.liveDispatchRows();
+		let agentsRunning = 0;
+		let agentsNeedsInput = 0;
+		for (const row of liveRows) {
+			if (row.progress?.phase === "waiting") agentsNeedsInput += 1;
+			else agentsRunning += 1;
+		}
+		const board = harnessFacts.taskBoard();
+		let tasksOpen = 0;
+		if (board) {
+			for (const task of board.tasks) {
+				if (task.status === "pending" || task.status === "active" || task.status === "blocked") tasksOpen += 1;
+			}
+		}
+		tasksOpen += harnessFacts.snapshot().work.operatorInboxWaiting ?? 0;
+		return { agentsRunning, agentsNeedsInput, tasksOpen };
+	};
+	const headerStrip = createPanelBar({
+		snapshot: () => {
+			const badges = readPanelBadges();
+			const workspace = deps.workspaceFacts.getLiveWorkspaceSnapshot();
+			return {
+				active: deps.getActivePanel?.() ?? "chat",
+				agentsRunning: badges.agentsRunning,
+				agentsNeedsInput: badges.agentsNeedsInput,
+				tasksOpen: badges.tasksOpen,
+				cwd: scope.getCwd(),
+				branch: workspace.branch,
+			};
+		},
+		...(deps.onSelectPanel ? { onSelect: deps.onSelectPanel } : {}),
+		...(deps.canSelectPanel ? { canSelect: deps.canSelectPanel } : {}),
+	});
 	const root = factories.buildLayout(
 		{
 			banner: deps.workspaceSurfaces ? deps.workspaceSurfaces.banner(banner) : banner,
 			chat: chatPanel,
+			headerStrip,
 			...(deps.workspaceSurfaces ? { workspace: deps.workspaceSurfaces.board } : {}),
 			pending,
 			activity: scope.footer.activity,
@@ -101,7 +138,9 @@ export function createPresentationLayout(
 				const ctx = contextActivityStore.current();
 				const liveCtxTick = ctx !== null && ctx.completedAtMs === null ? animationStep(Date.now()) : 0;
 				const dockFlag = dockTop(deps.tui) !== null ? 1 : 0;
-				return `${scope.footer.isExpanded() ? 1 : 0}|${dockFlag}|${deps.getOverlayState?.() ?? "closed"}|${deps.chat.isStreaming() ? 1 : 0}|${liveCtxTick}`;
+				const badges = readPanelBadges();
+				const branch = deps.workspaceFacts.getLiveWorkspaceSnapshot().branch ?? "";
+				return `${scope.footer.isExpanded() ? 1 : 0}|${dockFlag}|${deps.getOverlayState?.() ?? "closed"}|${deps.getActivePanel?.() ?? "chat"}|${badges.agentsRunning}:${badges.agentsNeedsInput}:${badges.tasksOpen}|${branch}|${deps.chat.isStreaming() ? 1 : 0}|${liveCtxTick}`;
 			},
 			onTranscript: (view) => {
 				scope.transcriptView = view;
