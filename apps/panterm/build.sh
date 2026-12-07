@@ -303,8 +303,8 @@ else
 	die "rustup not found on PATH or in ~/.cargo/bin/rustup"
 fi
 
-# 1. Verify committed brand icons match assets/pancode-app-icon-512.png.
-log "verifying brand icons against assets/pancode-app-icon-512.png"
+# 1. Verify committed brand icons match site/assets/brand/pancode-mark.png.
+log "verifying brand icons against site/assets/brand/pancode-mark.png"
 python3 -S "$SCRIPT_DIR/scripts/generate-icons.py" --check
 
 # 2. Clone pinned upstream Rio and verify the exact full commit SHA.

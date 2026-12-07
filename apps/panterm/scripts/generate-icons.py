@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-PanCode-1.0
 # SPDX-FileCopyrightText: 2026 Anthony Kougkas
-"""Generate PanTerm brand icon files deterministically from assets/pancode-app-icon-512.png.
+"""Generate PanTerm brand icon files deterministically from site/assets/brand/pancode-mark.png.
+
+Uses the canonical PanCode mark on a transparent ground (matching the favicon
+and Q3 desktop-icon decision, avoiding an opaque black square on taskbars).
 
 Pure Python standard library implementation (zero third-party dependencies):
 decodes PNG (8-bit non-interlaced grayscale/RGB/palette/GA/RGBA), resamples
@@ -428,12 +431,17 @@ def encode_dib_frame(size: int, rgba: bytes | bytearray) -> bytes:
             si = src_row + x * 4
             r, g, b, a = rgba[si], rgba[si + 1], rgba[si + 2], rgba[si + 3]
             di = dst_xor_row + x * 4
-            xor_rows[di] = b
-            xor_rows[di + 1] = g
-            xor_rows[di + 2] = r
-            xor_rows[di + 3] = a
             if a == 0:
+                xor_rows[di] = 0
+                xor_rows[di + 1] = 0
+                xor_rows[di + 2] = 0
+                xor_rows[di + 3] = 0
                 and_rows[dst_and_row + (x >> 3)] |= 0x80 >> (x & 7)
+            else:
+                xor_rows[di] = b
+                xor_rows[di + 1] = g
+                xor_rows[di + 2] = r
+                xor_rows[di + 3] = a
 
     image_size = len(xor_rows) + len(and_rows)
     header = struct.pack(
@@ -493,8 +501,8 @@ def main() -> int:
     parser.add_argument(
         "--source",
         type=Path,
-        default=repo_root / "assets" / "pancode-app-icon-512.png",
-        help="Source PNG icon (default: assets/pancode-app-icon-512.png)",
+        default=repo_root / "site" / "assets" / "brand" / "pancode-mark.png",
+        help="Source PNG icon (default: site/assets/brand/pancode-mark.png)",
     )
     parser.add_argument(
         "--out-dir",
