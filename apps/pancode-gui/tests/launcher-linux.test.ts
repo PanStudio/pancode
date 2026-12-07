@@ -9,7 +9,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { desktopArgument, desktopEntry, launcherId } from "../server/launcher/desktop-entry.js";
 import { installLauncher, launcherStatus, uninstallLauncher } from "../server/launcher/install.js";
+import { findMacosPanterm } from "../server/launcher/macos-app.js";
 import { linuxPantermLauncherScript } from "../server/launcher/panterm.js";
+import { pantermConfigDir } from "../server/pancode/http-shims.js";
 
 test("Linux launcher installs absolute checkout paths, verifies ownership, and leaves changed or unrelated files alone", async (t) => {
 	const prefix = await mkdtemp(join(tmpdir(), "pancode web launcher-"));
@@ -58,7 +60,7 @@ test("Linux launcher installs absolute checkout paths, verifies ownership, and l
 	await assert.rejects(launcherStatus("relative"), /absolute/);
 });
 
-test("macOS launcher creates a hash-verified PanCode.app bundle and execs the installer's stable launcher", async (t) => {
+test("macOS launcher creates a hash-verified PanCode.app bundle and falls back to Terminal.app with the stable launcher when PanTerm.app is absent", async (t) => {
 	const root = await mkdtemp(join(tmpdir(), "pancode-macos-launcher-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
 	const appsDir = join(root, "Applications");
@@ -101,8 +103,10 @@ test("macOS launcher creates a hash-verified PanCode.app bundle and execs the in
 	assert.equal(icns.subarray(0, 4).toString("ascii"), "icns");
 	assert.equal(icns.readUInt32BE(4), icns.length);
 	const executable = await readFile(join(installed.entry, "Contents/MacOS/PanCode"), "utf8");
-	assert.ok(executable.includes(`exec '${stableBin}' 'gui' 'background' 'open' '--directory' '${stateDir}'`));
-	assert.ok(!executable.includes(versionDir), "installer-managed app execs stable launcher, never a versioned path");
+	assert.ok(executable.includes("PanTerm.app/Contents/MacOS/panterm"));
+	assert.ok(executable.includes(`exec '${stableBin}'`));
+	assert.ok(executable.includes('-a Terminal "$cmd_file"'));
+	assert.ok(!executable.includes(versionDir), "installer-managed app runs stable launcher, never a versioned path");
 	// Tampering is detected and stops both reinstall and uninstall without deleting anything.
 	await writeFile(join(installed.entry, "Contents/MacOS/PanCode"), `${executable}# user edit\n`);
 	assert.equal((await launcherStatus(appsDir, "darwin", stateDir)).status, "conflict");
@@ -117,6 +121,85 @@ test("macOS launcher creates a hash-verified PanCode.app bundle and execs the in
 	assert.equal((await uninstallLauncher(appsDir, "darwin", stateDir)).status, "absent");
 	await mkdir(installed.entry, { recursive: true });
 	await assert.rejects(uninstallLauncher(appsDir, "darwin", stateDir), /ownership/);
+});
+
+test("macOS launcher discovers PanTerm.app, writes PanTerm config, opens PanTerm, and falls back to Terminal.app if PanTerm.app is removed", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-macos-panterm-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const appsDir = join(root, "Applications");
+	const stateDir = join(root, "background");
+	const fakeHome = join(root, "home");
+	const fakeBin = join(root, "fake-bin");
+	const installRoot = join(root, "install");
+	const versionDir = join(installRoot, "versions/0.9.9");
+	const serverEntry = join(versionDir, "lib/node_modules/pancode/dist/gui/server.js");
+	const versionNode = join(versionDir, "bin/node");
+	const stableBin = join(root, "bin/pancode");
+	const pantermApp = join(appsDir, "PanTerm.app");
+	const pantermBin = join(pantermApp, "Contents/MacOS/panterm");
+	const pantermLog = join(root, "panterm.log");
+	const terminalLog = join(root, "terminal.log");
+	const openLog = join(root, "open.log");
+	await mkdir(join(versionDir, "lib/node_modules/pancode/dist/gui"), { recursive: true });
+	await mkdir(join(versionDir, "bin"), { recursive: true });
+	await mkdir(join(root, "bin"), { recursive: true });
+	await mkdir(join(pantermApp, "Contents/MacOS"), { recursive: true });
+	await mkdir(fakeHome, { recursive: true });
+	await mkdir(fakeBin, { recursive: true });
+	await mkdir(stateDir, { recursive: true, mode: 0o700 });
+	await writeFile(serverEntry, "export {};\n");
+	await writeFile(versionNode, "#!/bin/sh\n");
+	await writeFile(stableBin, `#!/bin/sh\nprintf 'CWD=%s ARGS=%s\\n' "$PWD" "$*" > '${terminalLog}'\n`, { mode: 0o755 });
+	await writeFile(pantermBin, `#!/bin/sh\nprintf 'CWD=%s ARGS=%s\\n' "$PWD" "$*" > '${pantermLog}'\n`, { mode: 0o755 });
+	await writeFile(
+		join(fakeBin, "open"),
+		`#!/bin/sh\nprintf '%s\\n' "$*" > '${openLog}'\n# Simulate Terminal.app executing the .command file\nexec "$3"\n`,
+		{ mode: 0o755 },
+	);
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({
+			schema: 3,
+			kind: "pancode-installer",
+			current: versionDir,
+			node: versionNode,
+			launcher: stableBin,
+		}),
+	);
+
+	assert.equal(await findMacosPanterm(appsDir, { HOME: fakeHome }), pantermBin);
+
+	// Omit panterm/pantermConfig to exercise the default discovery + pantermConfigDir() path used by gui background install.
+	const defaultConfigDir = pantermConfigDir();
+	const paths = { node: versionNode, entry: serverEntry, background: stateDir };
+	const installed = await installLauncher(appsDir, paths, "darwin", stateDir);
+	assert.equal(installed.status, "installed");
+
+	// PanCode's PanTerm config and adaptive themes were written with the stable launcher as shell.
+	const configToml = await readFile(join(defaultConfigDir, "config.toml"), "utf8");
+	assert.ok(configToml.includes(stableBin), configToml);
+	assert.ok(await readFile(join(defaultConfigDir, "themes/pancode-dark.toml"), "utf8"));
+	assert.ok(await readFile(join(defaultConfigDir, "themes/pancode-light.toml"), "utf8"));
+
+	const appExec = join(installed.entry, "Contents/MacOS/PanCode");
+	const env = { HOME: fakeHome, TMPDIR: `${root}/`, PATH: `${fakeBin}:/usr/bin:/bin` };
+
+	// With PanTerm.app present, launching PanCode.app (even from / with Finder -psn arg) runs PanTerm --config-dir.
+	const runPanterm = spawnSync(appExec, ["-psn_0_12345"], { cwd: "/", env, encoding: "utf8" });
+	assert.equal(runPanterm.status, 0, runPanterm.stderr);
+	const ptOut = await readFile(pantermLog, "utf8");
+	assert.ok(ptOut.includes(`CWD=${fakeHome}`), ptOut);
+	assert.ok(ptOut.includes(`ARGS=--config-dir ${defaultConfigDir}`), ptOut);
+
+	// Remove PanTerm.app without rerunning install: PanCode.app falls back to Terminal.app running pancode.
+	await rm(pantermApp, { recursive: true, force: true });
+	assert.equal(await findMacosPanterm(appsDir, { HOME: fakeHome }), null);
+	const runFallback = spawnSync(appExec, ["-psn_0_12345"], { cwd: "/", env, encoding: "utf8" });
+	assert.equal(runFallback.status, 0, runFallback.stderr);
+	const openArgs = await readFile(openLog, "utf8");
+	assert.match(openArgs, /^-a Terminal .+PanCode\.command\n$/);
+	const termOut = await readFile(terminalLog, "utf8");
+	assert.equal(termOut, `CWD=${fakeHome} ARGS=\n`);
 });
 
 test("a symlink at the desktop entry is named with its next step and neither followed nor removed", async (t) => {

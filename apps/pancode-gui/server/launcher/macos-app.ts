@@ -18,11 +18,20 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeDirectory, readInstallerRecord, resolvePackageRoot } from "../pancode/http-shims.js";
+import {
+	findPanterm,
+	makeDirectory,
+	pantermConfigDir,
+	pantermShell,
+	readInstallerRecord,
+	resolvePackageRoot,
+	writePantermConfig,
+} from "../pancode/http-shims.js";
 import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 
 export const MACOS_APP_NAME = "PanCode.app";
+const MACOS_PANTERM_EXEC_REL = join("PanTerm.app", "Contents", "MacOS", "panterm");
 const MACOS_APP_MANIFEST = "macos-app.json";
 const MACOS_APP_OWNER = "pancode-gui-macos";
 const MACOS_SUBDIRS = ["Contents", "Contents/MacOS", "Contents/Resources"] as const;
@@ -79,6 +88,49 @@ export function defaultMacosApplicationsDir(env: NodeJS.ProcessEnv = process.env
 	return join(env.HOME || homedir(), "Applications");
 }
 
+async function isExecutableFile(filePath: string): Promise<boolean> {
+	try {
+		const info = await stat(filePath);
+		return info.isFile() && (info.mode & 0o111) !== 0;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Locate PanTerm's executable on macOS: checks `<applicationsDir>/PanTerm.app` (the `~/Applications/PanTerm.app`
+ * install-location contract), then `~/Applications/PanTerm.app` when installing to another prefix, then
+ * `/Applications/PanTerm.app` for the default Applications directory, then PATH/vendored via `findPanterm()`.
+ */
+export async function findMacosPanterm(
+	applicationsDir: string = defaultMacosApplicationsDir(),
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<string | null> {
+	const defaultApps = defaultMacosApplicationsDir(env);
+	const candidates = [
+		join(applicationsDir, MACOS_PANTERM_EXEC_REL),
+		...(applicationsDir !== defaultApps ? [join(defaultApps, MACOS_PANTERM_EXEC_REL)] : []),
+		...(applicationsDir === defaultApps ? [join("/Applications", MACOS_PANTERM_EXEC_REL)] : []),
+	];
+	for (const candidate of candidates) {
+		if (await isExecutableFile(candidate)) return candidate;
+	}
+	return process.platform === "darwin" ? findPanterm() : null;
+}
+
+async function resolveMacosTerminalCommand(
+	launch: LaunchPaths,
+	stableLauncher: string | null,
+): Promise<string[] | null> {
+	if (stableLauncher !== null) return [stableLauncher];
+	const cli = join(resolvePackageRoot(), "dist/cli/index.js");
+	const built = await stat(cli).then(
+		(info) => info.isFile(),
+		() => false,
+	);
+	return built ? [launch.node, cli] : null;
+}
+
 /** Single-quoted POSIX shell word; control characters are refused rather than interpolated. */
 function posixShellQuote(value: string): string {
 	if ([...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
@@ -107,10 +159,78 @@ export async function resolveStableLauncher(entry: string): Promise<string | nul
 /**
  * Thin launcher executable inside PanCode.app. Does not forward "$@" because macOS passes a
  * -psn_* argument when launched from Finder.
+ *
+ * Opens PanTerm.app running PanCode when PanTerm and its configuration are present; otherwise opens
+ * Terminal.app running PanCode (or execs PanCode directly when already attached to a TTY), so removing
+ * PanTerm.app later never leaves a broken Finder/Spotlight entry.
  */
-function macosLauncherScript(launch: LaunchPaths, stableLauncher: string | null): string {
+function macosLauncherScript(
+	launch: LaunchPaths,
+	stableLauncher: string | null,
+	options: {
+		applicationsDir: string;
+		terminalCommand: string[] | null;
+		pantermConfig: string;
+		includeSystemApplications: boolean;
+	},
+): string {
 	if (!Object.values(launch).every(isAbsolute)) throw new Error("Launcher paths must be absolute.");
 	if (stableLauncher !== null && !isAbsolute(stableLauncher)) throw new Error("Stable launcher path must be absolute.");
+	if (!isAbsolute(options.applicationsDir)) throw new Error("Applications directory must be absolute.");
+	if (!isAbsolute(options.pantermConfig)) throw new Error("PanTerm config directory must be absolute.");
+	if (options.terminalCommand !== null && options.terminalCommand.length > 0) {
+		const [program] = options.terminalCommand;
+		if (!program || !isAbsolute(program)) throw new Error("Terminal command must start with an absolute path.");
+		const appPanterm = join(options.applicationsDir, MACOS_PANTERM_EXEC_REL);
+		const staticCandidates = [...new Set([...(launch.panterm ? [launch.panterm] : []), appPanterm])];
+		const candidateWords = [
+			...staticCandidates.map(posixShellQuote),
+			`\${HOME:+"$HOME/Applications/PanTerm.app/Contents/MacOS/panterm"}`,
+			...(options.includeSystemApplications ? [posixShellQuote(join("/Applications", MACOS_PANTERM_EXEC_REL))] : []),
+		];
+		const configDirQuoted = posixShellQuote(options.pantermConfig);
+		const configFileQuoted = posixShellQuote(join(options.pantermConfig, "config.toml"));
+		const terminalExec = options.terminalCommand.map(posixShellQuote).join(" ");
+		return [
+			"#!/bin/sh",
+			`cd "\${HOME:-/}" 2>/dev/null || true`,
+			'panterm=""',
+			`for candidate in ${candidateWords.join(" ")}; do`,
+			'\tif [ -n "$candidate" ] && [ -x "$candidate" ] && [ ! -d "$candidate" ]; then',
+			'\t\tpanterm="$candidate"',
+			"\t\tbreak",
+			"\tfi",
+			"done",
+			'if [ -z "$panterm" ]; then',
+			'\tpanterm="$(command -v panterm 2>/dev/null || true)"',
+			'\t[ -n "$panterm" ] && [ -x "$panterm" ] && [ ! -d "$panterm" ] || panterm=""',
+			"fi",
+			`if [ -n "$panterm" ] && [ -f ${configFileQuoted} ]; then`,
+			`\texec "$panterm" '--config-dir' ${configDirQuoted}`,
+			"fi",
+			"if [ -t 0 ] && [ -t 1 ]; then",
+			`\texec ${terminalExec}`,
+			"fi",
+			`tmp_root="\${TMPDIR:-/tmp}"`,
+			`tmp_root="\${tmp_root%/}"`,
+			`tmp_dir="$(mktemp -d "\${tmp_root:-/tmp}/pancode-terminal.XXXXXX")" || exit 1`,
+			'cmd_file="$tmp_dir/PanCode.command"',
+			"cat >\"$cmd_file\" <<'PANCODE_TERMINAL_EOF'",
+			"#!/bin/sh",
+			'rm -f "$0"',
+			'rmdir "$(dirname "$0")" 2>/dev/null || true',
+			`cd "\${HOME:-/}" 2>/dev/null || true`,
+			`exec ${terminalExec}`,
+			"PANCODE_TERMINAL_EOF",
+			'chmod 700 "$cmd_file" || { rm -rf "$tmp_dir"; exit 1; }',
+			"open_bin=\"$(command -v open 2>/dev/null || printf '%s' /usr/bin/open)\"",
+			'if ! "$open_bin" -a Terminal "$cmd_file"; then',
+			'\trm -rf "$tmp_dir"',
+			"\texit 1",
+			"fi",
+			"",
+		].join("\n");
+	}
 	const argv =
 		launch.panterm !== undefined && launch.pantermConfig !== undefined
 			? [launch.panterm, "--config-dir", launch.pantermConfig]
@@ -302,21 +422,37 @@ export async function installMacosApp(
 	if (platform !== "darwin") return { status: "unsupported", appPath, manifest: manifestPath };
 	if (!isAbsolute(manifestDir)) throw new Error("The background directory must be absolute.");
 	await assertApplicationsDir(applicationsDir);
+	const discoveredPanterm = paths.panterm !== undefined ? paths.panterm : await findMacosPanterm(applicationsDir);
+	const resolvedPanterm = discoveredPanterm ? await realpath(discoveredPanterm) : undefined;
+	const pantermConfig = paths.pantermConfig ?? pantermConfigDir();
 	const resolved: LaunchPaths = {
 		node: await realpath(paths.node),
 		...(paths.loader ? { loader: await realpath(paths.loader) } : {}),
 		...(paths.icon ? { icon: await realpath(paths.icon) } : {}),
 		entry: await realpath(paths.entry),
 		...(paths.background ? { background: await realpath(paths.background) } : {}),
-		...(paths.panterm && paths.pantermConfig
-			? { panterm: await realpath(paths.panterm), pantermConfig: paths.pantermConfig }
-			: {}),
+		...(resolvedPanterm !== undefined ? { panterm: resolvedPanterm, pantermConfig } : {}),
 	};
+	const stableLauncher = await resolveStableLauncher(resolved.entry);
+	const terminalCommand = await resolveMacosTerminalCommand(resolved, stableLauncher);
+	const publish =
+		publishTargets ??
+		(resolvedPanterm !== undefined && terminalCommand !== null
+			? () => writePantermConfig(pantermConfig, pantermShell({ kind: "host", command: terminalCommand }))
+			: undefined);
 	const desired: Record<MacosOwnedPath, { data: Buffer; mode: number }> = {
 		"Contents/Info.plist": { data: MACOS_INFO_PLIST, mode: 0o644 },
 		"Contents/Resources/PanCode.icns": { data: await buildMacosAppIcon(resolved.icon), mode: 0o644 },
 		"Contents/MacOS/PanCode": {
-			data: Buffer.from(macosLauncherScript(resolved, await resolveStableLauncher(resolved.entry)), "utf8"),
+			data: Buffer.from(
+				macosLauncherScript(resolved, stableLauncher, {
+					applicationsDir,
+					terminalCommand,
+					pantermConfig,
+					includeSystemApplications: applicationsDir === defaultMacosApplicationsDir(),
+				}),
+				"utf8",
+			),
 			mode: 0o755,
 		},
 	};
@@ -334,7 +470,7 @@ export async function installMacosApp(
 				throw new Error(
 					`PanCode.app is already installed at ${existing.appPath}. Uninstall it before moving it to ${appPath}.`,
 				);
-			publishTargets?.();
+			publish?.();
 			const prevHashes = new Map(existing.files.map((item) => [item.path, item.sha256]));
 			if (existing.entry === record.entry && files.every((file) => prevHashes.get(file.path) === file.sha256))
 				return { status: "installed", appPath, manifest: manifestPath, entry: record.entry };
@@ -349,7 +485,7 @@ export async function installMacosApp(
 			`An application at ${appPath} already exists and is not verified as PanCode's, so it was left in place. Move it aside, then run this command again.`,
 		);
 	}
-	publishTargets?.();
+	publish?.();
 	await makeDirectory(applicationsDir);
 	await makeDirectory(manifestDir, 0o700);
 	const staging = await mkdtemp(join(applicationsDir, ".PanCode.app-"));

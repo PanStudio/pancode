@@ -20,6 +20,7 @@ import argparse
 import gzip
 import hashlib
 import os
+import posixpath
 import stat
 import struct
 import sys
@@ -66,6 +67,17 @@ def _resolve_mtime(explicit: int | None) -> int:
             raise ValueError(f"SOURCE_DATE_EPOCH must be non-negative, got {val}")
         return val
     return DEFAULT_MTIME
+
+
+def _validate_symlink_target(arcname: str, linkname: str) -> None:
+    if not linkname:
+        raise ValueError(f"empty symlink target on {arcname}")
+    if linkname.startswith("/") or linkname.startswith("\\"):
+        raise ValueError(f"absolute symlink target refused on {arcname}: {linkname!r}")
+    parent = posixpath.dirname(arcname)
+    resolved = posixpath.normpath(posixpath.join(parent, linkname))
+    if not (resolved == "PanTerm.app" or resolved.startswith("PanTerm.app/")):
+        raise ValueError(f"escaping symlink target refused on {arcname}: {linkname!r} -> {resolved!r}")
 
 
 def _collect_entries(app_dir: Path) -> list[tuple[str, Path]]:
@@ -117,8 +129,10 @@ def pack_app(app_dir: Path, output_path: Path, mtime: int) -> None:
                         ti.gname = ""
                         ti.mtime = mtime
                         if stat.S_ISLNK(st.st_mode):
+                            linkname = os.readlink(host_path)
+                            _validate_symlink_target(arcname, linkname)
                             ti.type = tarfile.SYMTYPE
-                            ti.linkname = os.readlink(host_path)
+                            ti.linkname = linkname
                             ti.mode = 0o777
                             ti.size = 0
                             tf.addfile(ti)
@@ -176,6 +190,10 @@ def verify_archive(archive_path: Path, source_app: Path, expected_mtime: int) ->
                 raise ValueError(f"{archive_path}: mtime mismatch on {m.name}: {m.mtime} != {expected_mtime}")
             if m.pax_headers:
                 raise ValueError(f"{archive_path}: unexpected PAX headers on {m.name}: {m.pax_headers}")
+            if m.islnk():
+                raise ValueError(f"{archive_path}: unexpected hard link in archive: {m.name} -> {m.linkname!r}")
+            if m.issym():
+                _validate_symlink_target(m.name, m.linkname)
             if m.isdir() and m.mode != 0o755:
                 raise ValueError(f"{archive_path}: unexpected dir mode {oct(m.mode)} on {m.name}")
             if m.isfile() and m.mode not in (0o644, 0o755):

@@ -706,7 +706,8 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 		(await readFile(join(appPath, "Contents/Resources/PanCode.icns"))).subarray(0, 4).toString("ascii"),
 		"icns",
 	);
-	assert.ok((await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8")).includes("background"));
+	const macExec = await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8");
+	assert.ok(macExec.includes("PanTerm.app/Contents/MacOS/panterm") || macExec.includes("background"), macExec);
 	assert.ok(await readFile(join(directory, "macos-app.json"), "utf8"));
 	const status = await backgroundStatus(directory, svc.control, ready, "darwin");
 	assert.equal(status.status, "installed");
@@ -740,7 +741,8 @@ test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes 
 		"restarted",
 	);
 	assert.ok((await readFile(files.unitFile, "utf8")).includes(upgradedEntry));
-	assert.ok((await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8")).includes(upgradedEntry));
+	const upgradedManifest = JSON.parse(await readFile(join(directory, "macos-app.json"), "utf8")) as { entry: string };
+	assert.equal(upgradedManifest.entry, upgradedEntry);
 	assert.equal((await uninstallBackground(directory, svc.control, "darwin")).status, "absent");
 	assert.ok(svc.calls.includes("disable"));
 	await assert.rejects(stat(appPath), { code: "ENOENT" });
