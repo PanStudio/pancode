@@ -265,6 +265,15 @@ export interface DeferredRemovalScriptOptions {
  * while any process whose executable lives under those directories is still running,
  * then prunes empty ancestors non-recursively.
  */
+/**
+ * Quote a PowerShell single-quoted string literal. PowerShell terminates
+ * single-quoted strings at ASCII apostrophe (U+0027) AND typographic single
+ * quotes (U+2018..U+201B), so every one must be doubled.
+ */
+function psSingleQuoted(value: string): string {
+	return `'${value.replace(/['\u2018-\u201b]/gu, "$&$&")}'`;
+}
+
 export function buildDeferredRemovalScript(
 	installPaths: ReadonlyArray<string>,
 	emptyRoot: string | null,
@@ -272,7 +281,7 @@ export function buildDeferredRemovalScript(
 	ownerPid: number = process.pid,
 	options: DeferredRemovalScriptOptions = {},
 ): string {
-	const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
+	const literal = psSingleQuoted;
 	const extraPaths = (dataCleanup?.versionDirs ?? []).map((dir) => dir.replace(/[\\/]+$/u, "") || dir);
 	const pruneData = dataCleanup?.pruneEmptyDataRoot === true && extraPaths.length > 0;
 	const holderWaitSeconds = Math.max(1, Math.floor(options.holderWaitSeconds ?? 3600));
@@ -502,10 +511,14 @@ export function buildDeferredRemovalScript(
 	return `${lines.join("\r\n")}\r\n`;
 }
 
+const DEFERRED_SCRIPT_NAME_RE = /^\.uninstall-deferred-.*\.ps1$/iu;
+
 /**
  * Write the deferred cleanup PowerShell script to a `.ps1` file under `emptyRoot`
  * (or a private scratch directory under `tmpdir()` when `emptyRoot` is null) so
  * execution uses `-File` and never hits cmd.exe's 8191-character command line limit.
+ * Removes any stale `.uninstall-deferred-*.ps1` regular files left inside `emptyRoot`
+ * by a prior run that never started so they cannot block pruning `emptyRoot`.
  */
 export function writeDeferredRemovalScriptFile(
 	paths: ReadonlyArray<string>,
@@ -518,6 +531,20 @@ export function writeDeferredRemovalScriptFile(
 	let selfTempDir: string | null = null;
 	if (emptyRoot !== null) {
 		scriptDir = emptyRoot;
+		try {
+			for (const entry of readdirSync(emptyRoot)) {
+				if (!DEFERRED_SCRIPT_NAME_RE.test(entry)) continue;
+				const stalePath = join(emptyRoot, entry);
+				try {
+					const st = lstatSync(stalePath);
+					if (st.isFile() && !st.isSymbolicLink()) unlinkSync(stalePath);
+				} catch {
+					// Stale script vanished or cannot be unlinked; proceed to write the fresh script.
+				}
+			}
+		} catch {
+			// Install root unreadable; writeFileSync below will surface any write error.
+		}
 	} else {
 		selfTempDir = mkdtempSync(join(tmpdir(), "pancode-uninstall-"));
 		scriptDir = selfTempDir;
@@ -534,6 +561,40 @@ export function writeDeferredRemovalScriptFile(
 }
 
 /**
+ * Build the detached `cmd.exe` spawn specification for running the deferred PowerShell
+ * cleanup `.ps1` file. Passing `scriptPath` through a child-only environment variable
+ * prevents `cmd.exe` from expanding `%NAME%` sequences inside the path (cmd expands
+ * `%VAR%` once on the command line, never recursively inside an env var's value), and
+ * `/d /v:off /s /c` disables AutoRun and delayed `!var!` expansion.
+ */
+export function buildDeferredRemovalCmdSpawn(
+	scriptPath: string,
+	baseEnv: NodeJS.ProcessEnv = process.env,
+): {
+	file: "cmd.exe";
+	args: readonly ["/d", "/v:off", "/s", "/c", string];
+	envKey: string;
+	env: NodeJS.ProcessEnv;
+} {
+	const envKey = "PANCODE_DEFERRED_SCRIPT";
+	return {
+		file: "cmd.exe",
+		args: [
+			"/d",
+			"/v:off",
+			"/s",
+			"/c",
+			`"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%${envKey}%""`,
+		],
+		envKey,
+		env: {
+			...baseEnv,
+			[envKey]: scriptPath,
+		},
+	};
+}
+
+/**
  * Delete `paths` (and any locked `dataCleanup` version dirs), then `emptyRoot` if
  * nothing else is left in it, from a detached cmd.exe once this process and its
  * launcher have exited. cmd gives PowerShell the console it needs to wait on the
@@ -546,17 +607,14 @@ function scheduleRemovalAfterExit(
 	dataCleanup: DeferredDataCleanup | null = null,
 ): void {
 	const { scriptPath } = writeDeferredRemovalScriptFile(paths, emptyRoot, dataCleanup);
-	const escapedScript = scriptPath.replaceAll('"', '""');
-	spawn(
-		"cmd.exe",
-		["/d", "/s", "/c", `"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${escapedScript}""`],
-		{
-			detached: true,
-			stdio: "ignore",
-			windowsHide: true,
-			windowsVerbatimArguments: true,
-		},
-	).unref();
+	const cmd = buildDeferredRemovalCmdSpawn(scriptPath);
+	spawn(cmd.file, [...cmd.args], {
+		detached: true,
+		stdio: "ignore",
+		windowsHide: true,
+		windowsVerbatimArguments: true,
+		env: cmd.env,
+	}).unref();
 }
 
 const WINDOWS_RETRY_LOCK_CODES = new Set(["EPERM", "EACCES"]);
@@ -2030,7 +2088,7 @@ export async function runUninstallCommand(
 				stayed.add(`User PATH|${windowsPathEntry}`);
 				kept.push(`User PATH: ${shortenPath(windowsPathEntry)} (${sharedBinReason(linkPath)})`);
 			} else if (keptToRerun.length === 0 && failures.length === 0) {
-				const script = `$ErrorActionPreference='Stop'; $target='${windowsPathEntry.replaceAll("'", "''")}'.Trim().TrimEnd('\\'); $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true); if ($key -and ($key.GetValueNames() -contains 'Path')) { try { $raw=[string]$key.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $kind=$key.GetValueKind('Path'); $parts=@($raw -split ';' | Where-Object { $_.Trim().TrimEnd('\\') -ine $target }); $next=$parts -join ';'; if ($next -cne $raw) { $key.SetValue('Path',$next,$kind); [Environment]::SetEnvironmentVariable('PANCODE_PATH_REFRESH',$null,'User') } } finally { $key.Dispose() } }`;
+				const script = `$ErrorActionPreference='Stop'; $target=${psSingleQuoted(windowsPathEntry)}.Trim().TrimEnd('\\'); $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true); if ($key -and ($key.GetValueNames() -contains 'Path')) { try { $raw=[string]$key.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $kind=$key.GetValueKind('Path'); $parts=@($raw -split ';' | Where-Object { $_.Trim().TrimEnd('\\') -ine $target }); $next=$parts -join ';'; if ($next -cne $raw) { $key.SetValue('Path',$next,$kind); [Environment]::SetEnvironmentVariable('PANCODE_PATH_REFRESH',$null,'User') } } finally { $key.Dispose() } }`;
 				const result = await runCommandVector(
 					"powershell.exe",
 					[

@@ -25,6 +25,7 @@ import { buildIdPlugin, currentBuildId, filesToPrune } from "../../scripts/build
 import { shippedAdvisoryFindings } from "../../scripts/release/release-audit.mjs";
 import { readmeInstallVersion, releaseVersionErrors } from "../../scripts/release/release-version-policy.mjs";
 import {
+	buildDeferredRemovalCmdSpawn,
 	buildDeferredRemovalScript,
 	type DeferredDataCleanup,
 	runUninstallCommand,
@@ -1567,41 +1568,113 @@ if (action === "activate") {
 		}
 
 		// 5. buildDeferredRemovalScript never uses Remove-Item -Recurse, handles ReparsePoint non-recursively,
-		// avoids case-insensitive PowerShell variable collisions, waits on processes running from the locked version
-		// dir with a long bound, and writeDeferredRemovalScriptFile writes UTF-8-BOM .ps1 files for -File execution.
+		// escapes ASCII + typographic single quotes (U+2018..U+201B), preserves % in paths, keeps all variable names
+		// case-insensitively consistent without clobbering top-level/automatic vars, waits on processes running from
+		// the locked version dir with a long bound, cleans stale .ps1 files, and passes the .ps1 via env var to cmd.exe.
+		const trickyUser = "O'A O\u2018B O\u2019Brien O\u201aC O\u201bD %TEMP% !VAR!";
 		const combinedPs = buildDeferredRemovalScript(
 			[
-				"C:\\Users\\a'b.longusername\\AppData\\Local\\pancode\\bin\\pancode.exe",
-				"C:\\Users\\a'b.longusername\\AppData\\Local\\pancode\\bin\\pancode.launch",
-				"C:\\Users\\a'b.longusername\\AppData\\Local\\pancode\\bin\\pancode.cmd",
-				"C:\\Users\\a'b.longusername\\AppData\\Local\\pancode\\install\\versions",
-				"C:\\Users\\a'b.longusername\\AppData\\Local\\pancode\\install\\launchers",
-				"C:\\Users\\a'b.longusername\\AppData\\Local\\pancode\\install\\.installer-owner",
-				"C:\\Users\\a'b.longusername\\AppData\\Local\\pancode\\install\\install.json",
+				`C:\\Users\\${trickyUser}\\AppData\\Local\\pancode\\bin\\pancode.exe`,
+				`C:\\Users\\${trickyUser}\\AppData\\Local\\pancode\\bin\\pancode.launch`,
+				`C:\\Users\\${trickyUser}\\AppData\\Local\\pancode\\bin\\pancode.cmd`,
+				`C:\\Users\\${trickyUser}\\AppData\\Local\\pancode\\install\\versions`,
+				`C:\\Users\\${trickyUser}\\AppData\\Local\\pancode\\install\\launchers`,
+				`C:\\Users\\${trickyUser}\\AppData\\Local\\pancode\\install\\.installer-owner`,
+				`C:\\Users\\${trickyUser}\\AppData\\Local\\pancode\\install\\install.json`,
 			],
-			"C:\\Users\\a'b.longusername\\AppData\\Local\\pancode\\install",
+			`C:\\Users\\${trickyUser}\\AppData\\Local\\pancode\\install`,
 			{
-				versionDirs: ["C:\\Users\\a'b.longusername\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0.5.32-1"],
+				versionDirs: [`C:\\Users\\${trickyUser}\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0.5.32-1`],
 				pruneEmptyDataRoot: true,
 			},
 			4242,
 		);
+		const expectedEscapedUser = "O''A O\u2018\u2018B O\u2019\u2019Brien O\u201a\u201aC O\u201b\u201bD %TEMP% !VAR!";
 		strictEqual(/Remove-Item\b[^\n]*-Recurse/iu.test(combinedPs), false, "must never call Remove-Item -Recurse");
 		match(combinedPs, /\$fileAttrs::ReparsePoint/u);
 		match(combinedPs, /\$dirApi::Delete\(\$entryPath, \$false\)/u);
 		match(combinedPs, /\$ownerPid = 4242/u);
 		match(combinedPs, /\$holderWaitSeconds = 3600/u);
 		match(combinedPs, /Win32_Process/u);
-		match(
-			combinedPs,
-			/\$extraTargets = @\('C:\\Users\\a''b\.longusername\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0\.5\.32-1'\)/u,
+		ok(
+			combinedPs.includes(
+				`$extraTargets = @('C:\\Users\\${expectedEscapedUser}\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0.5.32-1')`,
+			),
+			"ASCII + U+2018..U+201B quotes must all be doubled and %TEMP% preserved",
 		);
-		match(combinedPs, /C:\\Users\\a''b\.longusername\\AppData\\Local\\pancode\\install\\\.install-lock/u);
-		// Guard against PowerShell case-insensitive variable clobbering of type aliases ($dirApi/$fileApi/$fileAttrs/$pathApi).
-		for (const alias of ["fileAttrs", "dirApi", "fileApi", "pathApi"]) {
-			const assigns = combinedPs.match(new RegExp(`\\$${alias}\\s*=`, "giu")) ?? [];
-			strictEqual(assigns.length, 1, `$${alias} must be assigned exactly once case-insensitively`);
+		ok(
+			combinedPs.includes(
+				`$lockPath = 'C:\\Users\\${expectedEscapedUser}\\AppData\\Local\\pancode\\install\\.install-lock'`,
+			),
+			"lockPath must escape ASCII + typographic quotes",
+		);
+
+		// Case-insensitive uniqueness check over EVERY variable in the script (ignoring single-quoted literals):
+		// no variable may appear under two different casings (catching $d vs $D bugs), and no helper function
+		// may assign to any top-level script variable or PowerShell automatic variable.
+		const withoutSingleQuoted = combinedPs.replace(/'(?:''|[^'])*'/gu, "''");
+		const varsByLower = new Map<string, Set<string>>();
+		for (const m of withoutSingleQuoted.matchAll(/\$([A-Za-z_][A-Za-z0-9_]*)/gu)) {
+			const raw = m[1];
+			if (!raw) continue;
+			const lower = raw.toLowerCase();
+			let set = varsByLower.get(lower);
+			if (!set) {
+				set = new Set();
+				varsByLower.set(lower, set);
+			}
+			set.add(raw);
 		}
+		for (const [lower, spellings] of varsByLower) {
+			strictEqual(
+				spellings.size,
+				1,
+				`PowerShell variable $${lower} has conflicting casings: ${[...spellings].join(", ")}`,
+			);
+		}
+		const protectedVars = new Set([
+			"fileattrs",
+			"dirapi",
+			"fileapi",
+			"pathapi",
+			"ownerpid",
+			"installtargets",
+			"extratargets",
+			"emptyrootpath",
+			"lockpath",
+			"selftempdir",
+			"prunedata",
+			"holderwaitseconds",
+			"rootdone",
+			"datadone",
+			"erroractionpreference",
+			"pscommandpath",
+			"psscriptroot",
+			"null",
+			"true",
+			"false",
+			"args",
+			"error",
+			"pid",
+			"home",
+			"host",
+			"input",
+			"matches",
+			"profile",
+			"pwd",
+			"_",
+		]);
+		const funcBlocks = withoutSingleQuoted.matchAll(/^function\s+[A-Za-z0-9_-]+\([^)]*\)\s*\{([\s\S]*?)^\}/gmu);
+		let funcCount = 0;
+		for (const block of funcBlocks) {
+			funcCount += 1;
+			const body = block[1] ?? "";
+			for (const assign of body.matchAll(/\$([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)/gu)) {
+				const assigned = (assign[1] ?? "").toLowerCase();
+				strictEqual(protectedVars.has(assigned), false, `helper function must not assign protected variable $${assign[1]}`);
+			}
+		}
+		ok(funcCount >= 5, `expected helper functions to be audited (found ${funcCount})`);
 
 		const dataOnlyPs = buildDeferredRemovalScript(
 			[],
@@ -1621,7 +1694,17 @@ if (action === "activate") {
 
 		{
 			const scriptScope = mkdtempSync(join(tmpdir(), "pancode-ps1-file-"));
+			const outsideScope = mkdtempSync(join(tmpdir(), "pancode-ps1-outside-"));
 			try {
+				const staleScript = join(scriptScope, ".uninstall-deferred-111-stale.ps1");
+				const unrelatedScript = join(scriptScope, "keep-user.ps1");
+				const outsideFile = join(outsideScope, "precious.ps1");
+				const symlinkedStale = join(scriptScope, ".uninstall-deferred-222-link.ps1");
+				writeFileSync(staleScript, "# stale\n");
+				writeFileSync(unrelatedScript, "# keep\n");
+				writeFileSync(outsideFile, "# outside\n");
+				symlinkSync(outsideFile, symlinkedStale);
+
 				const withRoot = writeDeferredRemovalScriptFile(
 					[join(scriptScope, "versions")],
 					scriptScope,
@@ -1631,8 +1714,30 @@ if (action === "activate") {
 				strictEqual(dirname(withRoot.scriptPath), scriptScope, "script written under install root");
 				strictEqual(withRoot.selfTempDir, null);
 				ok(withRoot.scriptPath.endsWith(".ps1"));
+				strictEqual(existsSync(staleScript), false, "stale .uninstall-deferred-*.ps1 removed before writing fresh one");
+				ok(existsSync(unrelatedScript), "unrelated .ps1 file preserved");
+				ok(existsSync(outsideFile), "symlinked stale script never touches outside target");
 				const bytes = readFileSync(withRoot.scriptPath);
 				deepStrictEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], "UTF-8 BOM written for PowerShell 5.1");
+
+				const cmdPath = `C:\\Users\\${trickyUser}\\install\\.uninstall-deferred-4242.ps1`;
+				const cmdSpec = buildDeferredRemovalCmdSpawn(cmdPath, { EXISTING: "1" });
+				strictEqual(cmdSpec.file, "cmd.exe");
+				strictEqual(cmdSpec.envKey, "PANCODE_DEFERRED_SCRIPT");
+				deepStrictEqual(cmdSpec.args, [
+					"/d",
+					"/v:off",
+					"/s",
+					"/c",
+					`"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%${cmdSpec.envKey}%""`,
+				]);
+				strictEqual(cmdSpec.env[cmdSpec.envKey], cmdPath);
+				strictEqual(cmdSpec.env.EXISTING, "1");
+				strictEqual(
+					cmdSpec.args.some((arg) => arg.includes("%TEMP%") || arg.includes("O\u2019Brien")),
+					false,
+					"script path must pass via env var and never be interpolated into cmd.exe args",
+				);
 
 				const withoutRoot = writeDeferredRemovalScriptFile(
 					[],
@@ -1644,6 +1749,7 @@ if (action === "activate") {
 				rmSync(withoutRoot.selfTempDir, { recursive: true, force: true });
 			} finally {
 				rmSync(scriptScope, { recursive: true, force: true });
+				rmSync(outsideScope, { recursive: true, force: true });
 			}
 		}
 
