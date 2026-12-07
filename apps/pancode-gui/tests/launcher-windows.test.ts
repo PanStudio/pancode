@@ -618,20 +618,51 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 	assert.equal(migratePins[0]?.PANCODE_WIN_PREVIOUS_TARGET, contractPanterm);
 	assert.equal(migratePins[0]?.PANCODE_WIN_PREVIOUS_ARGS, legacyPtArgs);
 
-	// A native refresh that fails on pin update (after rewriting panterm/config.toml, launch.ps1, icon and PanCode.lnk)
-	// rolls every PanCode-written file back so windows.json stays valid instead of flagging the install as modified.
-	const priorNativeCfg = await readFile(join(legacyPtAppDir, "panterm", "config.toml"), "utf8");
+	// A native refresh that fails on pin update (after rewriting panterm/config.toml, launch.ps1, icon, PanCode.lnk and
+	// a taskbar pin) rolls every changed file and owned taskbar pin back (preserving original file modes) without
+	// rewriting untouched themes or overwriting/recreating unrelated pins Explorer edited or removed during the run.
+	const ownedPin = join(legacyPtPin, "PanCode.lnk");
+	const otherPin = join(legacyPtPin, "Other.lnk");
+	const otherRemovedPin = join(legacyPtPin, "Removed.lnk");
+	const priorOwnedPin = Buffer.from("owned-pin-before");
+	const priorOtherPin = Buffer.from("other-pin-before");
+	const explorerEditedOtherPin = Buffer.from("other-pin-edited-by-explorer");
+	await writeFile(ownedPin, priorOwnedPin);
+	await writeFile(otherPin, priorOtherPin);
+	await writeFile(otherRemovedPin, "removed-pin-before");
+	const nativeCfgPath = join(legacyPtAppDir, "panterm", "config.toml");
+	if (process.platform !== "win32") {
+		await chmod(nativeCfgPath, 0o640);
+		await chmod(ownedPin, 0o640);
+	}
+	const oldStamp = new Date(Date.now() - 60_000);
+	const darkThemePath = join(legacyPtAppDir, "panterm", "themes", "pancode-dark.toml");
+	await utimes(darkThemePath, oldStamp, oldStamp);
+	const darkThemeMtime = (await stat(darkThemePath)).mtimeMs;
+	const priorNativeCfg = await readFile(nativeCfgPath, "utf8");
 	const priorNativeLaunch = await readFile(join(legacyPtAppDir, "launch.ps1"), "utf8");
 	const priorNativeMenu = await readFile(legacyPtMenu);
 	const priorNativeOwner = await readFile(join(local, "pancode", "gui", "menu-owner.json"));
 	const priorNativeEntries = (await readdir(legacyPtAppDir)).sort();
+	const currentNativeTarget = "C:\\Windows\\System32\\conhost.exe";
+	const currentNativeArgs = headlessPowerShellArguments(join(legacyPtAppDir, "launch.ps1"), env);
 	const altIcon = fileURLToPath(new URL("../client/public/favicon.png", import.meta.url));
 	const failingNativePinPs = async (script: string, values: Record<string, string> = {}) => {
 		if (script.includes("--list --verbose"))
 			return JSON.stringify({ distro: "Ubuntu-24.04", user: "dev", command: "/home/dev/.local/bin/pancode" });
+		if (values.PANCODE_WIN_PIN_INSPECT_FOLDER) {
+			return JSON.stringify([
+				{ name: "PanCode.lnk", target: currentNativeTarget, args: currentNativeArgs },
+				{ name: "Other.lnk", target: "C:\\Windows\\notepad.exe", args: "" },
+				{ name: "Removed.lnk", target: "C:\\Windows\\calc.exe", args: "" },
+			]);
+		}
 		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
 		else if (values.PANCODE_WIN_PIN_FOLDER) {
-			assert.notEqual(await readFile(join(legacyPtAppDir, "panterm", "config.toml"), "utf8"), priorNativeCfg);
+			assert.notEqual(await readFile(nativeCfgPath, "utf8"), priorNativeCfg);
+			await writeFile(ownedPin, "owned-pin-mutated-before-failure");
+			await writeFile(otherPin, explorerEditedOtherPin);
+			await rm(otherRemovedPin);
 			throw new Error("native pin update exploded");
 		}
 		return "";
@@ -647,12 +678,98 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 		),
 		/native pin update exploded/,
 	);
-	assert.equal(await readFile(join(legacyPtAppDir, "panterm", "config.toml"), "utf8"), priorNativeCfg);
+	assert.equal(await readFile(nativeCfgPath, "utf8"), priorNativeCfg);
 	assert.equal(await readFile(join(legacyPtAppDir, "launch.ps1"), "utf8"), priorNativeLaunch);
 	assert.deepEqual(await readFile(legacyPtMenu), priorNativeMenu);
 	assert.deepEqual(await readFile(join(local, "pancode", "gui", "menu-owner.json")), priorNativeOwner);
+	assert.deepEqual(await readFile(ownedPin), priorOwnedPin, "modified owned taskbar pin must roll back");
+	assert.deepEqual(
+		await readFile(otherPin),
+		explorerEditedOtherPin,
+		"unrelated taskbar pin edited during the run must stay untouched by rollback",
+	);
+	await assert.rejects(
+		stat(otherRemovedPin),
+		{ code: "ENOENT" },
+		"unrelated taskbar pin removed during the run must not be recreated by rollback",
+	);
+	if (process.platform !== "win32") {
+		assert.equal((await stat(nativeCfgPath)).mode & 0o777, 0o640, "rolled-back config must restore its original mode");
+		assert.equal((await stat(ownedPin)).mode & 0o777, 0o640, "rolled-back pin must restore its original mode");
+		await chmod(nativeCfgPath, 0o644);
+		await chmod(ownedPin, 0o644);
+	}
+	assert.equal((await stat(darkThemePath)).mtimeMs, darkThemeMtime, "unchanged theme file must not be rewritten");
 	assert.deepEqual((await readdir(legacyPtAppDir)).sort(), priorNativeEntries);
 	assert.equal(await windowsLauncherStatus(legacyPtDir, "win32"), "installed");
+
+	// Pre-existing empty terminal directories are preserved when a fresh install fails before creating them.
+	const preDir = join(root, "bg-pre-existing-dirs");
+	const prePrograms = join(root, "Programs-pre");
+	await mkdir(preDir, { recursive: true });
+	await mkdir(prePrograms, { recursive: true });
+	const preAppDir = join(local, "pancode", "gui", createHash("sha256").update(preDir).digest("hex").slice(0, 16));
+	const preThemesDir = join(preAppDir, "panterm", "themes");
+	await mkdir(preThemesDir, { recursive: true });
+	await assert.rejects(
+		installWindowsLauncher(
+			preDir,
+			launch,
+			[prePrograms, "", local],
+			"win32",
+			async (script) => {
+				if (script.includes("--list --verbose")) return "";
+				throw new Error("early shortcut boom");
+			},
+			env,
+		),
+		/early shortcut boom/,
+	);
+	assert.ok((await stat(preThemesDir)).isDirectory(), "pre-existing empty themes dir must not be removed");
+	assert.ok(
+		(await stat(join(preAppDir, "panterm"))).isDirectory(),
+		"pre-existing empty panterm dir must not be removed",
+	);
+
+	// When rollback itself fails to restore a modified file, the rollback error is surfaced alongside the install error.
+	if (process.platform !== "win32" && process.getuid?.() !== 0) {
+		const pantermDir = join(legacyPtAppDir, "panterm");
+		const failingRollbackPs = async (script: string, values: Record<string, string> = {}) => {
+			if (script.includes("--list --verbose"))
+				return JSON.stringify({ distro: "Ubuntu-24.04", user: "dev", command: "/home/dev/.local/bin/pancode" });
+			if (values.PANCODE_WIN_MENU_PATH) {
+				await chmod(pantermDir, 0o500);
+				throw new Error("shortcut write boom");
+			}
+			return "";
+		};
+		try {
+			await assert.rejects(
+				installWindowsLauncher(
+					legacyPtDir,
+					{ ...launch, icon: altIcon },
+					[legacyPtPrograms, "", local, legacyPtPin],
+					"win32",
+					failingRollbackPs,
+					env,
+				),
+				(err: unknown) => {
+					assert.ok(err instanceof Error);
+					assert.match(err.message, /shortcut write boom.*rollback also failed.*terminal settings/);
+					assert.doesNotMatch(err.message, /panterm/i, "user-facing rollback error must not expose internal terminal name");
+					assert.ok(err.cause instanceof AggregateError);
+					const rollbackCause = err.cause.errors.find((entry) => entry instanceof Error && entry.cause instanceof Error) as
+						| Error
+						| undefined;
+					assert.ok(rollbackCause?.cause instanceof Error);
+					assert.match(rollbackCause.cause.message, /config\.toml/);
+					return true;
+				},
+			);
+		} finally {
+			await chmod(pantermDir, 0o700);
+		}
+	}
 });
 
 test("WSL launcher with Windows PanTerm points PanCode.lnk at stable launch.ps1 with native console fallback", async (t) => {
@@ -722,6 +839,8 @@ test("WSL launcher with Windows PanTerm points PanCode.lnk at stable launch.ps1 
 	const manifest = JSON.parse(await readFile(join(bgDir, "windows.json"), "utf8")) as {
 		appDirectory: string;
 		appLocalDirectory: string;
+		target: string;
+		menuArgs: string;
 		files: Array<{ path: string }>;
 	};
 	assert.equal(shortcut.PANCODE_WIN_TARGET, "C:\\Windows\\System32\\conhost.exe");
@@ -745,7 +864,13 @@ test("WSL launcher with Windows PanTerm points PanCode.lnk at stable launch.ps1 
 	assert.equal(await windowsLauncherStatus(bgDir, "linux"), "installed");
 
 	// A WSL refresh that fails after writing panterm/config.toml and scripts (either at shortcut staging or pin update)
-	// restores every PanCode-written file so windowsLauncherStatus stays installed instead of modified.
+	// restores every changed PanCode-written file and owned taskbar pin without overwriting unrelated pins.
+	const wslOwnedPin = join(pinLocal, "PanCode.lnk");
+	const wslOtherPin = join(pinLocal, "Other.lnk");
+	const priorWslPin = Buffer.from("wsl-pin-before");
+	const explorerWslOtherPin = Buffer.from("wsl-other-pin-edited-by-explorer");
+	await writeFile(wslOwnedPin, priorWslPin);
+	await writeFile(wslOtherPin, "wsl-other-pin-before");
 	const priorWslCfg = await readFile(join(manifest.appLocalDirectory, "panterm", "config.toml"), "utf8");
 	const priorWslLaunch = await readFile(join(manifest.appLocalDirectory, "launch.ps1"), "utf8");
 	const priorWslMenu = await readFile(join(programsLocal, "PanCode.lnk"));
@@ -763,11 +888,42 @@ test("WSL launcher with Windows PanTerm points PanCode.lnk at stable launch.ps1 
 			launcher: stableLauncher2,
 		}),
 	);
+	const bootPath = join(startupLocal, "PanCode (background).lnk");
+	const bootOldStamp = new Date(Date.now() - 60_000);
+	await utimes(bootPath, bootOldStamp, bootOldStamp);
+	const bootMtimeBefore = (await stat(bootPath)).mtimeMs;
+	await assert.rejects(
+		installWindowsLauncher(
+			bgDir,
+			{ node: process.execPath, entry: serverEntry, icon },
+			folders,
+			"linux",
+			async () => {
+				throw new Error("wsl shortcut staging boom");
+			},
+			{ WSL_DISTRO_NAME: "Ubuntu-24.04", PATH: "" },
+			{ mountRoot, wsl: true },
+		),
+		/wsl shortcut staging boom/,
+	);
+	assert.equal(
+		(await stat(bootPath)).mtimeMs,
+		bootMtimeBefore,
+		"untouched Startup shortcut must not be rewritten on early failure",
+	);
 	const failingWslPinPs = async (_script: string, values: Record<string, string> = {}) => {
+		if (values.PANCODE_WIN_PIN_INSPECT_FOLDER) {
+			return JSON.stringify([
+				{ name: "PanCode.lnk", target: manifest.target, args: manifest.menuArgs },
+				{ name: "Other.lnk", target: "C:\\Windows\\notepad.exe", args: "" },
+			]);
+		}
 		if (values.PANCODE_WIN_MENU_PATH) await writeFile(resolvePath(values.PANCODE_WIN_MENU_PATH), JSON.stringify(values));
 		if (values.PANCODE_WIN_STARTUP_PATH) await writeFile(resolvePath(values.PANCODE_WIN_STARTUP_PATH), "startup-v2");
 		if (values.PANCODE_WIN_PIN_FOLDER) {
 			assert.notEqual(await readFile(join(manifest.appLocalDirectory, "panterm", "config.toml"), "utf8"), priorWslCfg);
+			await writeFile(wslOwnedPin, "wsl-pin-mutated");
+			await writeFile(wslOtherPin, explorerWslOtherPin);
 			throw new Error("wsl pin update exploded");
 		}
 		return "";
@@ -789,6 +945,12 @@ test("WSL launcher with Windows PanTerm points PanCode.lnk at stable launch.ps1 
 	assert.deepEqual(await readFile(join(programsLocal, "PanCode.lnk")), priorWslMenu);
 	assert.deepEqual(await readFile(join(startupLocal, "PanCode (background).lnk")), priorWslBoot);
 	assert.deepEqual(await readFile(join(localLocal, "pancode", "gui", "menu-owner.json")), priorWslOwner);
+	assert.deepEqual(await readFile(wslOwnedPin), priorWslPin, "modified WSL taskbar pin must roll back");
+	assert.deepEqual(
+		await readFile(wslOtherPin),
+		explorerWslOtherPin,
+		"unrelated WSL taskbar pin edited during the run must stay untouched by rollback",
+	);
 	assert.equal(await windowsLauncherStatus(bgDir, "linux"), "installed");
 
 	// Removing Windows PanTerm leaves the WSL Start Menu launcher intact (it falls back to conhost without rerun).
