@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-PanCode-1.0
+# SPDX-FileCopyrightText: 2026 Anthony Kougkas
 """Derive PanCode's non-ASCII glyph repertoire from source and verify embedded font coverage.
 
 Scans every TypeScript string literal (single, double, and template literal text segments;
@@ -31,7 +33,11 @@ REGEX_PRECEDING_KEYWORDS = frozenset({
     "new", "instanceof", "yield", "await", "else", "do",
 })
 
-REGEX_PRECEDING_CHARS = frozenset("([{:;,=!?&|+-*%^~<>")
+# Keywords whose immediately following `(...)` header can precede a regex literal
+# (e.g. `if (cond) /re/.test(x)`).
+CONTROL_PAREN_KEYWORDS = frozenset({"if", "while", "for", "with"})
+
+REGEX_PRECEDING_CHARS = frozenset("([{:;,=?&|+-*%^~<>")
 
 
 def decode_js_escapes(raw: str) -> str:
@@ -95,12 +101,18 @@ def extract_ts_string_literals(src: str) -> list[str]:
     i = 0
     # Track whether a `/` at the current position starts a regex literal.
     expect_regex = True
+    # Track property access (`.` / `?.`) so `obj.in / 2` does not treat `in` as a keyword.
+    after_dot = False
+    # Track last identifier to detect control-flow `if (...)` / `while (...)` headers.
+    last_keyword = ""
+    # Stack of booleans for open `(`: True when the matching `)` closes a control header.
+    paren_is_control_stack: list[bool] = []
     # Stack of brace depths for nested `${ ... }` inside template literals.
     template_brace_stack: list[int] = []
     brace_depth = 0
 
     def scan_template_from(pos: int) -> int:
-        nonlocal brace_depth, expect_regex
+        nonlocal brace_depth, expect_regex, after_dot, last_keyword
         start = pos
         while pos < n:
             c = src[pos]
@@ -110,12 +122,16 @@ def extract_ts_string_literals(src: str) -> list[str]:
             if c == "`":
                 results.append(decode_js_escapes(src[start:pos]))
                 expect_regex = False
+                after_dot = False
+                last_keyword = ""
                 return pos + 1
             if c == "$" and pos + 1 < n and src[pos + 1] == "{":
                 results.append(decode_js_escapes(src[start:pos]))
                 template_brace_stack.append(brace_depth)
                 brace_depth += 1
                 expect_regex = True
+                after_dot = False
+                last_keyword = ""
                 return pos + 2
             pos += 1
         return pos
@@ -162,6 +178,8 @@ def extract_ts_string_literals(src: str) -> list[str]:
                     break
                 i += 1
             expect_regex = False
+            after_dot = False
+            last_keyword = ""
             continue
 
         # Single or double quoted string
@@ -180,6 +198,8 @@ def extract_ts_string_literals(src: str) -> list[str]:
             if i < n and src[i] == quote:
                 i += 1
             expect_regex = False
+            after_dot = False
+            last_keyword = ""
             continue
 
         # Template literal start
@@ -191,6 +211,8 @@ def extract_ts_string_literals(src: str) -> list[str]:
         if c == "{":
             brace_depth += 1
             expect_regex = True
+            after_dot = False
+            last_keyword = ""
             i += 1
             continue
         if c == "}":
@@ -200,6 +222,8 @@ def extract_ts_string_literals(src: str) -> list[str]:
                 i = scan_template_from(i + 1)
                 continue
             expect_regex = True
+            after_dot = False
+            last_keyword = ""
             i += 1
             continue
 
@@ -210,7 +234,13 @@ def extract_ts_string_literals(src: str) -> list[str]:
             while i < n and (src[i].isalnum() or src[i] in ("_", "$")):
                 i += 1
             ident = src[start:i]
-            expect_regex = ident in REGEX_PRECEDING_KEYWORDS
+            if after_dot:
+                expect_regex = False
+                last_keyword = ""
+            else:
+                expect_regex = ident in REGEX_PRECEDING_KEYWORDS
+                last_keyword = ident
+            after_dot = False
             continue
 
         # Numbers
@@ -219,12 +249,82 @@ def extract_ts_string_literals(src: str) -> list[str]:
             while i < n and (src[i].isalnum() or src[i] in (".", "_")):
                 i += 1
             expect_regex = False
+            after_dot = False
+            last_keyword = ""
             continue
 
-        # Punctuation
-        if c in (")", "]"):
+        # Parentheses (distinguish `if (cond) /re/` from `(a + b) / 2`)
+        if c == "(":
+            paren_is_control_stack.append(last_keyword in CONTROL_PAREN_KEYWORDS)
+            expect_regex = True
+            after_dot = False
+            last_keyword = ""
+            i += 1
+            continue
+        if c == ")":
+            is_control = paren_is_control_stack.pop() if paren_is_control_stack else False
+            expect_regex = is_control
+            after_dot = False
+            last_keyword = ""
+            i += 1
+            continue
+
+        # Update operators `++` and `--`:
+        #   - Postfix (`x++ / 2`, `a[0]-- / 2`): expect_regex was False -> stays False (`/` is division).
+        #   - Prefix (`++x`, `--x`): expect_regex was True -> stays True.
+        if c in ("+", "-") and i + 1 < n and src[i + 1] == c:
+            after_dot = False
+            last_keyword = ""
+            i += 2
+            continue
+
+        # Inequality (`!=`, `!==`) expects an expression; standalone `!` preserves expect_regex
+        # so prefix `!flag` / `!/re/` keeps True while TS postfix non-null `x! / 2` keeps False.
+        if c == "!":
+            after_dot = False
+            last_keyword = ""
+            if i + 1 < n and src[i + 1] == "=":
+                expect_regex = True
+                i += 3 if (i + 2 < n and src[i + 2] == "=") else 2
+            else:
+                i += 1
+            continue
+
+        # Optional chaining `?.` (unless followed by a digit, e.g. `a ? .5 : 1`)
+        if c == "?" and i + 1 < n and src[i + 1] == "." and not (i + 2 < n and src[i + 2].isdigit()):
             expect_regex = False
-        elif c in REGEX_PRECEDING_CHARS:
+            after_dot = True
+            last_keyword = ""
+            i += 2
+            continue
+
+        # Dot / spread (`...` sets expect_regex = True; `.` sets after_dot = True)
+        if c == ".":
+            last_keyword = ""
+            if i + 2 < n and src[i + 1] == "." and src[i + 2] == ".":
+                expect_regex = True
+                after_dot = False
+                i += 3
+            else:
+                expect_regex = False
+                after_dot = True
+                i += 1
+            continue
+
+        # Arrow `=>`
+        if c == "=" and i + 1 < n and src[i + 1] == ">":
+            expect_regex = True
+            after_dot = False
+            last_keyword = ""
+            i += 2
+            continue
+
+        # Remaining single-character punctuation (including `/` division when expect_regex is False)
+        after_dot = False
+        last_keyword = ""
+        if c == "]":
+            expect_regex = False
+        elif c == "/" or c in REGEX_PRECEDING_CHARS:
             expect_regex = True
         else:
             expect_regex = False

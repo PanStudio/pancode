@@ -32,6 +32,24 @@ version = "16.7.0"
 url = "https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-linux-x86_64-release.tar.gz"
 sha256 = "d0b5b4e5c49555481787cbe609dc1852e5b3c2c077d2ff2c1c1286f2d8697b9c"
 
+[tools.cargo_zigbuild]
+# Targets the declared [linux].glibc_floor without needing a container runtime or host glibc downgrade.
+version = "0.24.1"
+url = "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.24.1/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz"
+sha256 = "f09b180a517af0e4dd4bffc921bb88e5ab705452a9dd948c61e489b3020c68c2"
+
+[tools.zig]
+# Supplies glibc 2.28 link stubs and static libc++/libc++abi/libunwind for C++ dependencies.
+version = "0.17.1"
+url = "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz"
+sha256 = "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+
+[linux]
+# Declared Linux x64 glibc floor (RHEL 8, Ubuntu 20.04, Debian 11 and newer).
+# Passed as `--target x86_64-unknown-linux-gnu.<glibc_floor>` to cargo-zigbuild
+# and enforced post-build against `objdump -T` and `readelf -V`.
+glibc_floor = "2.28"
+
 [tools.xwin]
 # Visual Studio major version, Windows 11 SDK version, and MSVC CRT manifest version
 # passed to cargo-xwin via XWIN_VERSION, XWIN_SDK_VERSION, XWIN_CRT_VERSION.

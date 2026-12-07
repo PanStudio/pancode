@@ -4,7 +4,7 @@ PanTerm is PanCode's single-purpose desktop window, maintained as a small ordere
 
 ## Layout
 
-- `upstream.lock` — Single tracked source of truth for PanTerm's identity and version (`[panterm]`), the pinned upstream Rio tag and full commit SHA (`[upstream]`), pinned build tools (`cargo-xwin`, LLVM, xwin CRT/SDK, Khronos `glslang`), ConPTY package and member hashes, and embedded fallback fonts. The Rust toolchain channel is read directly from upstream's `rust-toolchain.toml` and never duplicated here.
+- `upstream.lock` — Single tracked source of truth for PanTerm's identity and version (`[panterm]`), the pinned upstream Rio tag and full commit SHA (`[upstream]`), pinned build tools (`cargo-xwin`, LLVM, xwin CRT/SDK, Khronos `glslang`, `cargo-zigbuild`, Zig), declared Linux glibc floor (`[linux].glibc_floor`), ConPTY package and member hashes, and embedded fallback fonts. The Rust toolchain channel is read directly from upstream's `rust-toolchain.toml` and never duplicated here.
 - `patches/` — Ordered patch queue (`0001-identity.patch` through `0004-backend.patch`), applied with `git apply`. New logic lives in new files to minimize upstream merge conflicts when bumping the pin.
 - `brand/` — Generated PanCode app icons (`panterm.ico`, `panterm-512.png`), macOS bundle template (`Info.plist`), embedded font licences (`brand/fonts/`), and `config.toml` (the one configuration template).
 - `scripts/generate-icons.py` — Generates and verifies `brand/panterm.ico` (8 32-bit DIB frames, 16–256 px) and `brand/panterm-512.png` from `assets/pancode-app-icon-512.png`.
@@ -55,7 +55,7 @@ apps/panterm/build.sh \
 - The binary links the MSVC CRT statically (`+crt-static`) while preserving upstream's `--cfg windows_slim_errors`. `build.sh` fails if `llvm-readobj --coff-imports` finds any `MSVCP*`, `VCRUNTIME*`, or `CONCRT*` import, or if `llvm-readobj --coff-resources` does not confirm 8 `ICON`, 1 `GROUP_ICON`, and 1 `VERSIONINFO` resource with PanTerm's identity strings.
 - Output lands in `<out-dir>/panterm-x86_64-pc-windows-msvc/` containing `panterm.exe`, pinned `conpty.dll`, `x64/OpenConsole.exe`, and licence files (`LICENSE`, `LICENSE-ConPTY.txt`, `LICENSE-DejaVu.txt`, `LICENSE-NerdFonts.txt`). `.pdb` debug symbols remain in `--work-dir/target` and are never copied into the artifact.
 
-### Linux x64 (native)
+### Linux x64 (glibc 2.28 floor via `cargo-zigbuild` + Zig)
 
 ```bash
 apps/panterm/build.sh \
@@ -64,7 +64,11 @@ apps/panterm/build.sh \
   --out-dir /path/outside/repo/out
 ```
 
-Output lands in `<out-dir>/panterm-x86_64-unknown-linux-gnu/` containing `panterm` and the licence files.
+- `build.sh` reads `[linux].glibc_floor` (`2.28`, covering RHEL 8, Ubuntu 20.04, Debian 11, and newer) from `upstream.lock` and builds `--target x86_64-unknown-linux-gnu.2.28` with pinned `cargo-zigbuild` and `zig` (no container daemon or host glibc downgrade required).
+- Compiling C++ dependencies (`glslang-sys`, `spirv-cross-sys`, `simdutf`) through `zig c++` links Zig's bundled `libc++`/`libc++abi`/`libunwind` statically, avoiding any `libstdc++.so.6` (`GLIBCXX_*`) host dependency.
+- `build.sh` verifies post-build with `objdump -T` and `readelf -V` that no `GLIBC_*` version exceeds `2.28` and that no `GLIBCXX_*`/`CXXABI_*`/`libstdc++` dependency is present.
+- Runtime libraries linked dynamically are `libfreetype.so.6` and `libfontconfig.so.1` (only unversioned core FreeType <= 2.6 / Fontconfig <= 2.10 symbols), plus `libvulkan.so.1`, `libwayland-client.so.0` / `libX11.so.6`, and `libxkbcommon.so.0` loaded via `dlopen` at runtime. Installers must check for `glibc >= 2.28` before installing PanTerm on Linux x64.
+- Output lands in `<out-dir>/panterm-x86_64-unknown-linux-gnu/` containing `panterm` and the licence files.
 
 Other targets (`aarch64-pc-windows-msvc`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`) are intentionally refused until their inputs are pinned and built in CI.
 

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: LicenseRef-PanCode-1.0
+# SPDX-FileCopyrightText: 2026 Anthony Kougkas
 # Build PanTerm from pinned upstream Rio sources and the apps/panterm patch queue.
 #
 # All clones, toolchains, caches, and intermediate build artifacts stay inside
@@ -156,6 +158,13 @@ pairs = {
     "GLSLANG_VERSION": lock["tools"]["glslang"]["version"],
     "GLSLANG_URL": lock["tools"]["glslang"]["url"],
     "GLSLANG_SHA256": lock["tools"]["glslang"]["sha256"],
+    "CARGO_ZIGBUILD_VERSION": lock["tools"]["cargo_zigbuild"]["version"],
+    "CARGO_ZIGBUILD_URL": lock["tools"]["cargo_zigbuild"]["url"],
+    "CARGO_ZIGBUILD_SHA256": lock["tools"]["cargo_zigbuild"]["sha256"],
+    "ZIG_VERSION": lock["tools"]["zig"]["version"],
+    "ZIG_URL": lock["tools"]["zig"]["url"],
+    "ZIG_SHA256": lock["tools"]["zig"]["sha256"],
+    "LINUX_GLIBC_FLOOR": lock["linux"]["glibc_floor"],
     "LOCK_XWIN_VERSION": lock["tools"]["xwin"]["version"],
     "LOCK_XWIN_SDK_VERSION": lock["tools"]["xwin"]["sdk_version"],
     "LOCK_XWIN_CRT_VERSION": lock["tools"]["xwin"]["crt_version"],
@@ -474,7 +483,11 @@ PY
 	log "Windows artifact ready: $ARTIFACT_DIR"
 	sha256sum "$ARTIFACT_DIR/panterm.exe" "$ARTIFACT_DIR/conpty.dll" "$ARTIFACT_DIR/x64/OpenConsole.exe"
 else
-	# x86_64-unknown-linux-gnu native build
+	# x86_64-unknown-linux-gnu build targeting the declared glibc floor via cargo-zigbuild + zig
+	for cmd in objdump readelf; do
+		command -v "$cmd" >/dev/null 2>&1 || die "required Linux ELF inspection tool not found on PATH: $cmd"
+	done
+
 	GLSLANG_ARCHIVE="$DL_DIR/glslang-${GLSLANG_VERSION}-linux-x86_64-release.tar.gz"
 	GLSLANG_DIR="$TOOLS_DIR/glslang"
 	fetch_verified "$GLSLANG_URL" "$GLSLANG_ARCHIVE" "$GLSLANG_SHA256"
@@ -485,23 +498,94 @@ else
 		tar -xzf "$GLSLANG_ARCHIVE" -C "$GLSLANG_DIR" bin/glslang bin/glslangValidator
 	fi
 
-	export PATH="$TOOLCHAIN_BIN:$PATH"
+	ZIGBUILD_ARCHIVE="$DL_DIR/cargo-zigbuild-${CARGO_ZIGBUILD_VERSION}-x86_64-unknown-linux-musl.tar.xz"
+	ZIGBUILD_DIR="$TOOLS_DIR/zigbuild"
+	fetch_verified "$CARGO_ZIGBUILD_URL" "$ZIGBUILD_ARCHIVE" "$CARGO_ZIGBUILD_SHA256"
+	if [[ ! -x "$ZIGBUILD_DIR/cargo-zigbuild" ]]; then
+		log "extracting pinned cargo-zigbuild ${CARGO_ZIGBUILD_VERSION}"
+		rm -rf "$ZIGBUILD_DIR"
+		mkdir -p "$ZIGBUILD_DIR"
+		tar -xJf "$ZIGBUILD_ARCHIVE" -C "$ZIGBUILD_DIR" --strip-components=1
+		chmod +x "$ZIGBUILD_DIR/cargo-zigbuild"
+	fi
+
+	ZIG_ARCHIVE="$DL_DIR/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+	ZIG_DIR="$TOOLS_DIR/zig"
+	fetch_verified "$ZIG_URL" "$ZIG_ARCHIVE" "$ZIG_SHA256"
+	if [[ ! -x "$ZIG_DIR/zig" ]]; then
+		log "extracting pinned zig ${ZIG_VERSION} (glibc ${LINUX_GLIBC_FLOOR} sysroot + static libc++)"
+		rm -rf "$ZIG_DIR"
+		mkdir -p "$ZIG_DIR"
+		tar -xJf "$ZIG_ARCHIVE" -C "$ZIG_DIR" --strip-components=1
+	fi
+
+	export ZIG_GLOBAL_CACHE_DIR="$WORK_DIR/zig-cache/global"
+	export ZIG_LOCAL_CACHE_DIR="$WORK_DIR/zig-cache/local"
+	export CARGO_ZIGBUILD_CACHE_DIR="$WORK_DIR/zig-cache/cargo-zigbuild"
+	mkdir -p "$ZIG_GLOBAL_CACHE_DIR" "$ZIG_LOCAL_CACHE_DIR" "$CARGO_ZIGBUILD_CACHE_DIR"
+
+	export PATH="$ZIGBUILD_DIR:$ZIG_DIR:$TOOLCHAIN_BIN:$PATH"
 	export CARGO="$TOOLCHAIN_BIN/cargo"
 	export RUSTC="$TOOLCHAIN_BIN/rustc"
 	export RUSTUP_TOOLCHAIN="$RUST_CHANNEL"
 	export GLSLANG_VALIDATOR="$GLSLANG_DIR/bin/glslangValidator"
 
-	log "building $TARGET (Rust $RUST_CHANNEL)"
+	ZIG_TARGET="${TARGET}.${LINUX_GLIBC_FLOOR}"
+	log "building ${ZIG_TARGET} (Rust ${RUST_CHANNEL}, cargo-zigbuild ${CARGO_ZIGBUILD_VERSION}, zig ${ZIG_VERSION})"
 	BUILD_START="$(date +%s)"
 	(
 		cd "$SRC_DIR"
-		cargo build --release -p rioterm --features wgpu --locked --target "$TARGET"
+		"$ZIGBUILD_DIR/cargo-zigbuild" build --release -p rioterm --features wgpu --locked --target "$ZIG_TARGET"
 	)
 	BUILD_END="$(date +%s)"
-	log "cargo build completed in $((BUILD_END - BUILD_START))s"
+	log "cargo-zigbuild build completed in $((BUILD_END - BUILD_START))s"
 
 	BIN="$CARGO_TARGET_DIR/$TARGET/release/panterm"
 	[[ -f "$BIN" ]] || die "expected binary missing: $BIN"
+
+	# Enforce declared glibc floor and static C++ runtime (no GLIBCXX_*/CXXABI_*/libstdc++.so).
+	log "verifying Linux ELF symbol floor (GLIBC <= ${LINUX_GLIBC_FLOOR}, zero GLIBCXX/CXXABI)"
+	python3 - "$BIN" "$LINUX_GLIBC_FLOOR" <<'PY'
+import re, subprocess, sys
+
+bin_path, floor_str = sys.argv[1:3]
+floor = tuple(int(x) for x in floor_str.split("."))
+
+def parse_ver(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in v.split("."))
+
+dynsym = subprocess.check_output(["objdump", "-T", bin_path], text=True)
+verinfo = subprocess.check_output(["readelf", "-V", bin_path], text=True)
+dyn = subprocess.check_output(["readelf", "-d", bin_path], text=True)
+
+glibc_vers = sorted(
+    set(re.findall(r"GLIBC_([0-9]+(?:\.[0-9]+)+)", dynsym + "\n" + verinfo)),
+    key=parse_ver,
+)
+if not glibc_vers:
+    sys.exit("failed to parse any GLIBC_ version entries from binary")
+
+above = [v for v in glibc_vers if parse_ver(v) > floor]
+if above:
+    offending = [
+        line.strip()
+        for line in dynsym.splitlines()
+        if any(f"GLIBC_{v}" in line for v in above)
+    ]
+    sys.exit(
+        f"glibc floor check failed: found GLIBC versions above {floor_str}: {above}\n"
+        + "\n".join(offending[:30])
+    )
+
+cxx_vers = sorted(set(re.findall(r"(?:GLIBCXX|CXXABI)_[0-9.]+", dynsym + "\n" + verinfo)))
+needed = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn)
+if cxx_vers or any("libstdc++" in lib for lib in needed):
+    sys.exit(
+        f"static C++ runtime check failed: found GLIBCXX/CXXABI={cxx_vers} or libstdc++ in DT_NEEDED={needed}"
+    )
+
+print(f"Linux ELF floor OK: max GLIBC_{glibc_vers[-1]} (floor {floor_str}), zero GLIBCXX/CXXABI, DT_NEEDED={needed}")
+PY
 
 	rm -rf "$ARTIFACT_DIR"
 	mkdir -p "$ARTIFACT_DIR"
@@ -513,10 +597,6 @@ else
 
 	check_no_rio_filenames "$ARTIFACT_DIR"
 
-	if command -v objdump >/dev/null 2>&1; then
-		HIGHEST_GLIBC="$(objdump -T "$ARTIFACT_DIR/panterm" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -Vu | tail -n 1 || true)"
-		log "Linux highest GLIBC symbol requirement: ${HIGHEST_GLIBC:-none}"
-	fi
 	if command -v ldd >/dev/null 2>&1; then
 		log "Linux shared library dependencies (ldd):"
 		ldd "$ARTIFACT_DIR/panterm" | sed 's/^/  /'
