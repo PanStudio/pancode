@@ -403,10 +403,13 @@ function workerFact(worker: ExitSummarySnapshot["workers"][number]): string {
 	return `${glyph} ${worker.agent} ${worker.runId} ${word}`;
 }
 
-/** A timeline event's offset into the visit, `M:SS`. */
+/** A timeline event's offset into the visit, `M:SS` under an hour and `H:MM:SS` at or past one. */
 function clock(ms: number): string {
 	const seconds = Math.floor(Math.max(0, ms) / 1000);
-	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+	const hours = Math.floor(seconds / 3600);
+	const minutes = Math.floor((seconds % 3600) / 60);
+	const secs = String(seconds % 60).padStart(2, "0");
+	return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
 }
 
 interface Section {

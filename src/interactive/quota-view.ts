@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { operatorTimeZone, wallClockLocal } from "../core/format-time.js";
 import { tierPolicy } from "../core/presentation-tier.js";
 import type { QuotaStateV1, RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { factKnownValue } from "../core/telemetry/known.js";
@@ -63,11 +64,7 @@ function quotaResetDuration(reset: string | null, now = Date.now()): string | nu
 			: `${minutes}m`;
 }
 
-function quotaResetLabel(
-	reset: string | null,
-	now = Date.now(),
-	timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
-): string {
+function quotaResetLabel(reset: string | null, now = Date.now(), timeZone = operatorTimeZone()): string {
 	const timestamp = reset === null ? NaN : Date.parse(reset);
 	if (!Number.isFinite(timestamp)) return "Reset time not reported";
 	const absolute = new Intl.DateTimeFormat("en-US", {
@@ -128,7 +125,10 @@ export function quotaAccountRows(
 		const title = compact ? name : clean(`${name}${account.plan ? ` ${GLYPH.sep} ${account.plan}` : ""}`);
 		const stale = account.stale ? `${theme.fg("warning", "STALE")} ${theme.fg("divider", GLYPH.sep)} ` : "";
 		if (!compact) {
-			const seen = account.observedAt ? `observed ${account.observedAt.slice(11, 16)}` : "";
+			const seen =
+				account.observedAt && Number.isFinite(Date.parse(account.observedAt))
+					? `observed ${wallClockLocal(account.observedAt, now)}`
+					: "";
 			entries.push({
 				kind: "head",
 				text: `${stale}${theme.style("sectionHeading", title, { bold: true })}`,

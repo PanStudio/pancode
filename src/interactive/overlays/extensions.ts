@@ -17,6 +17,7 @@ import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { displaySafe } from "../display-safe.js";
+import { stampLocal, wallClockLocal } from "../format-time.js";
 import type { PancodeKeybindingManager } from "../keybinding-manager.js";
 import { settleExtensionKeys } from "../surfaces/extension-pane-keys.js";
 import {
@@ -151,10 +152,7 @@ function manageLabel(ext: InstalledExtension): string {
 
 /** A local date and time for a receipt, which is stored as ISO. */
 function receiptTime(at: string): string {
-	const date = new Date(at);
-	return Number.isNaN(date.getTime())
-		? at
-		: date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+	return Number.isFinite(Date.parse(at)) ? wallClockLocal(at) : at;
 }
 
 /** Global key rows for one extension in `/extensions`: bound keys and why any declared key was refused. */
@@ -365,7 +363,11 @@ export function openExtensionsOverlay(
 							tone: "muted",
 						});
 					for (const row of provenance ? displaySafe(recentPackActivity(ext.id)) : [])
-						facts.push({ label: "Activity", value: `${row.at} ${packageActivityText(row)}`, tone: "muted" });
+						facts.push({
+							label: "Activity",
+							value: `${Number.isFinite(Date.parse(row.at)) ? stampLocal(row.at) : row.at} ${packageActivityText(row)}`,
+							tone: "muted",
+						});
 					const hint = next();
 					// The title and the state chips stay pinned while the rest scrolls;
 					// the description keeps its Markdown structure under them.

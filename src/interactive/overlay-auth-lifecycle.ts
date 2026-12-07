@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
+import { formatElapsed } from "../core/format-time.js";
 import { openBrowser } from "../core/open-browser.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import {
@@ -140,7 +141,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				const detail =
 					status.reason ||
 					status.health.lastError ||
-					(status.health.latencyMs !== null ? `${status.health.latencyMs}ms` : "no details");
+					(status.health.latencyMs !== null ? formatElapsed(status.health.latencyMs) : "no details");
 				// Configured is not reachable: `connected offline-audit (down)` claimed a connection the probe had just
 				// failed to make, so a route that does not answer reads as not answering, with the reason.
 				const answers = status.available && health !== "down";

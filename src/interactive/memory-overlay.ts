@@ -17,7 +17,7 @@ import {
 	type TaskMemoryTelemetryDecision,
 } from "../domains/memory/index.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
-import { clockLocal, stampLocal } from "./format-time.js";
+import { clockLocal, formatElapsed, stampLocal } from "./format-time.js";
 import {
 	memoryBankEntries,
 	memoryDeliveryWithheld,
@@ -128,14 +128,14 @@ function activityItems(events: ReadonlyArray<TaskMemoryActivityEvent>, group: st
 			decisionToken(event.decision),
 			describeTaskMemoryActivity(event),
 		)}`,
-		meta: theme.fg("annotation", `${event.tier} ${Math.round(event.latencyMs)}ms`),
+		meta: theme.fg("annotation", `${event.tier} ${formatElapsed(event.latencyMs)}`),
 		group,
 		detail: () => [
 			`# ${stampLocal(event.at)}`,
 			`**Decision:** ${event.decision} (${event.reason})`,
 			`**Triggers:** ${event.triggerReasons.join(", ")}`,
 			`**Tier:** ${event.tier}`,
-			`**Latency:** ${Math.round(event.latencyMs)}ms`,
+			`**Latency:** ${formatElapsed(event.latencyMs)}`,
 			`**Bank writes:** ${event.bankWrites}`,
 			`**Cited entries:** ${event.citedEntries}`,
 			...(event.resumeAt === undefined ? [] : [`**Resumes:** ${stampLocal(event.resumeAt)}`]),
