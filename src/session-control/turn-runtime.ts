@@ -42,14 +42,14 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 	/** Each started call's label until it settles; a call that ran without error joins `turnCallsDone`. */
 	const startedCallLabels = new Map<string, string>();
 	const toolTelemetry: ToolTelemetry = {
-		onFinish(event) {
+		onFinish(event, overhead) {
 			if (event.toolCallId === undefined) return;
 			toolOutcomes.set(event.toolCallId, {
 				outcome: event.outcome,
 				...(event.reason === undefined ? {} : { reason: event.reason }),
 				durationMs: event.durationMs,
-				...(event.parkedMs !== undefined && event.parkedMs > 0 ? { parkedMs: event.parkedMs } : {}),
-				...(event.hookMs !== undefined && event.hookMs > 0 ? { hookMs: event.hookMs } : {}),
+				...(overhead?.parkedMs !== undefined && overhead.parkedMs > 0 ? { parkedMs: overhead.parkedMs } : {}),
+				...(overhead?.hookMs !== undefined && overhead.hookMs > 0 ? { hookMs: overhead.hookMs } : {}),
 				...(event.actionClass === undefined ? {} : { actionClass: event.actionClass }),
 				...(event.decision === undefined ? {} : { decision: event.decision }),
 				...(event.deniedPark === true ? { deniedPark: true } : {}),

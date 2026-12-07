@@ -32,8 +32,6 @@ export type SettledToolOutcome = Pick<
 	| "outcome"
 	| "reason"
 	| "durationMs"
-	| "parkedMs"
-	| "hookMs"
 	| "actionClass"
 	| "decision"
 	| "deniedPark"
@@ -44,7 +42,10 @@ export type SettledToolOutcome = Pick<
 	| "autoApproved"
 	| "denial"
 	| "unresolved"
->;
+> & {
+	parkedMs?: number;
+	hookMs?: number;
+};
 
 export interface TurnRuntimeScope {
 	readonly deps: TurnRuntimeDeps;
