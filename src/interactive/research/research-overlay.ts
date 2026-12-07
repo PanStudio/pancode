@@ -122,8 +122,28 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 		this.applyInitialRequest(deps.initialRequest);
 	}
 
+	private activeTextInput(): Input | null {
+		if (this.screen !== "new") return null;
+		if (this.activeField === "metric") return this.metricInput;
+		if (this.activeField === "scope") return this.scopeInput;
+		if (this.activeField === "goal") return this.goalInput;
+		return null;
+	}
+
+	get keyboardScope(): "edit" | "browse" {
+		return this.activeTextInput() !== null ? "edit" : "browse";
+	}
+
+	undoInput(): boolean {
+		const input = this.activeTextInput();
+		if (input === null) return false;
+		input.applyEdit("undo");
+		this.deps.requestRender();
+		return true;
+	}
+
 	setBodyRows(rows: number): void {
-		this.rows = Math.max(10, rows);
+		if (rows > 0) this.rows = Math.max(1, Math.floor(rows));
 	}
 
 	invalidate(): void {
@@ -717,7 +737,7 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 	}
 
 	render(width: number): string[] {
-		const safeW = Math.max(24, width);
+		const safeW = Math.max(1, Math.floor(width));
 		if (this.screen === "list") return this.renderList(safeW);
 		if (this.screen === "new") return this.renderNew(safeW);
 		return this.renderResearch(safeW);
@@ -731,7 +751,7 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 			lines.push("");
 		}
 		const rows = renderResearchListLines(this.campaigns, this.listSelected, width, this.tick);
-		const budget = Math.max(3, this.rows - lines.length);
+		const budget = Math.max(1, this.rows - lines.length);
 		const [start, end] = centeredWindow(rows.length, this.listSelected, budget);
 		lines.push(...rows.slice(start, end));
 		return fitRows(lines, width, this.rows);
@@ -773,7 +793,7 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 		const renderTextField = (field: "metric" | "scope" | "goal", input: Input, placeholder: string): string => {
 			input.focused = this.activeField === field;
 			if (this.activeField === field) {
-				return input.render(Math.max(12, width - 18))[0] ?? "";
+				return input.render(Math.max(1, width - 18))[0] ?? "";
 			}
 			const val = input.getValue();
 			return val.length > 0 ? val : theme.fg("annotation", placeholder);
@@ -781,31 +801,48 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 
 		lines.push(theme.style("accent", "Configure Hill-Climb Campaign", { bold: true }));
 		lines.push(rule(theme, width));
-		lines.push(row("check", "Check", checkVal));
-		lines.push(
+		const fieldOrder: NewField[] = [
+			"check",
+			"metric",
+			"direction",
+			"iterations",
+			"trials",
+			"gates",
+			"scope",
+			"autonomy",
+			"goal",
+		];
+		const fieldRows = [
+			row("check", "Check", checkVal),
 			row("metric", "Metric key", renderTextField("metric", this.metricInput, "(JSON key printed by check, e.g. score)")),
-		);
-		lines.push(row("direction", "Direction", `${this.direction} ${theme.fg("annotation", "(Space toggles min/max)")}`));
-		lines.push(row("iterations", "Iterations", `${this.maxIterations} ${theme.fg("annotation", "(- / +)")}`));
-		lines.push(row("trials", "Trials", `${this.trials} interleaved pairs ${theme.fg("annotation", "(- / +)")}`));
-		lines.push(row("gates", "Gates", gatesVal));
-		lines.push(
+			row("direction", "Direction", `${this.direction} ${theme.fg("annotation", "(Space toggles min/max)")}`),
+			row("iterations", "Iterations", `${this.maxIterations} ${theme.fg("annotation", "(- / +)")}`),
+			row("trials", "Trials", `${this.trials} interleaved pairs ${theme.fg("annotation", "(- / +)")}`),
+			row("gates", "Gates", gatesVal),
 			row("scope", "Scope globs", renderTextField("scope", this.scopeInput, "(all unprotected; space/comma globs)")),
-		);
-		lines.push(row("autonomy", "Autonomy", `${this.autonomy} ${theme.fg("annotation", "(contained yolo)")}`));
-		lines.push(row("goal", "Goal", renderTextField("goal", this.goalInput, "(optional agent objective)")));
-		lines.push("");
-		lines.push(
-			truncateToWidth(
-				theme.fg(
-					"annotation",
-					"Press Ctrl+S to launch via `pancode research start`; kept commits land on pancode/research/<id>.",
+			row("autonomy", "Autonomy", `${this.autonomy} ${theme.fg("annotation", "(contained yolo)")}`),
+			row("goal", "Goal", renderTextField("goal", this.goalInput, "(optional agent objective)")),
+		];
+		const remaining = Math.max(0, this.rows - lines.length);
+		if (fieldRows.length + 2 <= remaining) {
+			lines.push(...fieldRows);
+			lines.push("");
+			lines.push(
+				truncateToWidth(
+					theme.fg(
+						"annotation",
+						"Press Ctrl+S to launch via `pancode research start`; kept commits land on pancode/research/<id>.",
+					),
+					width,
+					GLYPH.ellipsis,
+					true,
 				),
-				width,
-				GLYPH.ellipsis,
-				true,
-			),
-		);
+			);
+		} else if (remaining > 0) {
+			const activeIdx = Math.max(0, fieldOrder.indexOf(this.activeField));
+			const [start, end] = centeredWindow(fieldRows.length, activeIdx, remaining);
+			lines.push(...fieldRows.slice(start, end));
+		}
 		return fitRows(lines, width, this.rows);
 	}
 
@@ -822,7 +859,7 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 					lines.push(truncateToWidth(theme.fg("error", proc.error), width, GLYPH.ellipsis, true));
 				}
 				lines.push(rule(theme, width));
-				for (const line of proc.tail.slice(-Math.max(4, this.rows - lines.length))) {
+				for (const line of proc.tail.slice(-Math.max(1, this.rows - lines.length))) {
 					lines.push(truncateToWidth(line, width, GLYPH.ellipsis, true));
 				}
 			} else {
@@ -846,8 +883,9 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 		const rows = researchTimelineRows(view);
 		const currentRow = rows[this.selectedRow] ?? null;
 
-		// Hill-climb trajectory plot header (compact when terminal is short)
-		const chartRows = this.rows >= 26 ? 6 : this.rows >= 20 ? 4 : 0;
+		// Hill-climb trajectory plot header (sized against remaining rows so panes never starve)
+		const remainingBeforeChart = Math.max(0, this.rows - lines.length);
+		const chartRows = remainingBeforeChart >= 20 ? 6 : remainingBeforeChart >= 14 ? 4 : 0;
 		if (chartRows > 0) {
 			lines.push(
 				...renderHillClimbChart({
@@ -860,7 +898,7 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 			lines.push(rule(theme, width));
 		}
 
-		const bodyH = Math.max(6, this.rows - lines.length);
+		const bodyH = Math.max(1, this.rows - lines.length);
 		const samplesPath = currentRow?.kind === "aa" ? (view.aa?.samples ?? null) : (currentRow?.iteration?.samples ?? null);
 		const samples = samplesPath ? readResearchSamples(this.deps.runner.dataDir, view.campaign.id, samplesPath) : null;
 		const layout = researchSplitLayout(width, this.zoomed);
@@ -889,33 +927,52 @@ class ResearchOverlayView implements Component, RowBudgetedBody {
 			});
 			this.detailScroll = Math.min(this.detailScroll, right.maxScroll);
 			lines.push(...zipResearchColumns(left, right.lines, layout.leftWidth, layout.rightWidth));
-		} else if (this.focusPane === "timeline") {
-			lines.push(
-				...renderResearchTimelinePane({
+		} else {
+			const showSwitcher = bodyH >= 4;
+			const paneH = showSwitcher ? bodyH - 1 : bodyH;
+			if (showSwitcher) {
+				const tab = (active: boolean, label: string): string =>
+					active
+						? theme.style("selectedOption", `[${label}]`, { bold: true, bg: "selectionBackground" })
+						: theme.fg("annotation", label);
+				const modeTag = this.zoomed ? "zoomed, z unzooms" : "narrow, Tab switches";
+				lines.push(
+					truncateToWidth(
+						`${tab(this.focusPane === "timeline", "Timeline")}  ${tab(this.focusPane === "detail", "Detail")}  ${theme.fg("annotation", `(${modeTag})`)}`,
+						width,
+						GLYPH.ellipsis,
+						true,
+					),
+				);
+			}
+			if (this.focusPane === "timeline") {
+				lines.push(
+					...renderResearchTimelinePane({
+						view,
+						rows,
+						selectedIndex: this.selectedRow,
+						focused: true,
+						width: layout.width,
+						height: paneH,
+						tick: this.tick,
+					}),
+				);
+			} else {
+				const detail = renderResearchDetailPane({
 					view,
-					rows,
-					selectedIndex: this.selectedRow,
+					row: currentRow,
+					samples,
+					regrade: this.regrade,
+					tab: this.detailTab,
+					scrollOffset: this.detailScroll,
 					focused: true,
 					width: layout.width,
-					height: bodyH,
-					tick: this.tick,
-				}),
-			);
-		} else {
-			const detail = renderResearchDetailPane({
-				view,
-				row: currentRow,
-				samples,
-				regrade: this.regrade,
-				tab: this.detailTab,
-				scrollOffset: this.detailScroll,
-				focused: true,
-				width: layout.width,
-				height: bodyH,
-				...(proc ? { runnerStep: proc.step, runnerTail: proc.tail } : {}),
-			});
-			this.detailScroll = Math.min(this.detailScroll, detail.maxScroll);
-			lines.push(...detail.lines);
+					height: paneH,
+					...(proc ? { runnerStep: proc.step, runnerTail: proc.tail } : {}),
+				});
+				this.detailScroll = Math.min(this.detailScroll, detail.maxScroll);
+				lines.push(...detail.lines);
+			}
 		}
 
 		return fitRows(lines, width, this.rows);
