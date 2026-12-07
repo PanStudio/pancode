@@ -274,6 +274,7 @@ function windowsLauncherDoctorFindings(
 		appDirectory?: unknown;
 		appLocalDirectory?: unknown;
 		folders?: unknown;
+		jumpList?: unknown;
 	};
 	try {
 		parsed = JSON.parse(raw) as typeof parsed;
@@ -318,6 +319,24 @@ function windowsLauncherDoctorFindings(
 			? resolveWindowsPantermLocation(env, localAppData, mountRoot)
 			: resolvePantermLocation({ platform: "win32", env, ...(localAppData ? { localAppData } : {}) });
 	const terminalSource = foundPanterm === null ? "not installed" : foundPanterm.source;
+	const jumpList =
+		parsed.jumpList !== null &&
+		typeof parsed.jumpList === "object" &&
+		typeof (parsed.jumpList as { appId?: unknown }).appId === "string"
+			? (parsed.jumpList as { appId: string; taskCount?: unknown; recentCount?: unknown })
+			: null;
+	const jumpListMissing =
+		jumpList !== null &&
+		localAppDir !== null &&
+		(!existsSync(join(localAppDir, "jump-list.json")) || !existsSync(join(localAppDir, "identity.cs")));
+	const jumpListSummary =
+		jumpList !== null
+			? (() => {
+					const tasks = typeof jumpList.taskCount === "number" ? jumpList.taskCount : 2;
+					const recent = typeof jumpList.recentCount === "number" ? jumpList.recentCount : 0;
+					return `jump list: ${tasks} tasks${recent > 0 ? `, ${recent} recent` : ""}`;
+				})()
+			: null;
 	const launchScriptMissing =
 		targetIsEmbeddedLauncher && localAppDir !== null && !existsSync(join(localAppDir, "launch.ps1"));
 	const configMissing =
@@ -325,8 +344,8 @@ function windowsLauncherDoctorFindings(
 	const targetCheckPath = mode === "wsl" ? windowsDriveToWsl(target, mountRoot) : platform === "win32" ? target : null;
 	const targetMissing = targetCheckPath !== null && !existsSync(targetCheckPath);
 	const metaParts = (terminalPart: string) =>
-		ownerSummary === null ? terminalPart : `${ownerSummary}; ${terminalPart}`;
-	if (targetMissing || launchScriptMissing || configMissing) {
+		[ownerSummary, terminalPart, jumpListSummary].filter((part): part is string => part !== null).join("; ");
+	if (targetMissing || launchScriptMissing || configMissing || jumpListMissing) {
 		const problem = targetMissing
 			? `PanCode.lnk recorded target (${chosenTarget}) no longer exists`
 			: `PanCode.lnk launcher files (${chosenTarget}) are incomplete`;

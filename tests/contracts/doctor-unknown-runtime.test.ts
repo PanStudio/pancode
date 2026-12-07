@@ -338,6 +338,8 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	writeFileSync(wslPanterm, "pe-contract");
 	writeFileSync(wslConhost, "conhost-exe");
 	writeFileSync(join(wslAppLocal, "launch.ps1"), "# launcher\n");
+	writeFileSync(join(wslAppLocal, "identity.cs"), "// identity\n");
+	writeFileSync(join(wslAppLocal, "jump-list.json"), '{"v":1,"tasks":[],"recent":[]}\n');
 	writeFileSync(
 		join(wslAppLocal, "panterm", "config.toml"),
 		'[shell]\nprogram = "wsl.exe"\nargs = ["-d", "Debian", "-u", "dev", "--cd", "~", "--exec", "env", "TERM_PROGRAM=PanTerm", "/home/dev/.local/bin/pancode"]\n',
@@ -372,6 +374,12 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 			appLocalDirectory: wslAppLocal,
 			appId: "dev.pancode.PanCode.fedcba9876543210",
 			folders: ["C:\\Users\\dev\\Programs", "C:\\Users\\dev\\Startup", wslLocalWin, ""],
+			jumpList: {
+				appId: "dev.pancode.PanCode",
+				file: join(wslAppLocal, "jump-list.json"),
+				taskCount: 2,
+				recentCount: 2,
+			},
 		}),
 	);
 	const findLinuxRow = async () => (await installationFindings(false)).find((row) => row.name === "Start Menu launcher");
@@ -381,7 +389,18 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	match(wslRow.detail, /WSL2 \(Debian\)/u);
 	match(wslRow.detail, /owner: WSL/u);
 	match(wslRow.detail, /embedded terminal: contract/u);
+	match(wslRow.detail, /jump list: 2 tasks, 2 recent/u);
 	ok(!/panterm|herdr|\brio\b/iu.test(wslRow.detail), wslRow.detail);
+
+	// Missing jump-list.json flags incomplete launcher files and advises doctor --fix.
+	rmSync(join(wslAppLocal, "jump-list.json"));
+	const missingJumpRow = await findLinuxRow();
+	ok(missingJumpRow);
+	strictEqual(missingJumpRow.level, "warn");
+	match(missingJumpRow.detail, /launcher files .* are incomplete/u);
+	match(missingJumpRow.detail, /pancode doctor --fix/u);
+	ok(!/panterm|herdr|\brio\b/iu.test(missingJumpRow.detail), missingJumpRow.detail);
+	writeFileSync(join(wslAppLocal, "jump-list.json"), '{"v":1,"tasks":[],"recent":[]}\n');
 
 	// When a sibling launcher owns PanCode.lnk, doctor names that owner clearly.
 	writeFileSync(

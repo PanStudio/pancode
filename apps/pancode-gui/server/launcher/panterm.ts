@@ -14,6 +14,7 @@ import {
 import type { LaunchPaths } from "./desktop-entry.js";
 import { missing } from "./fs-util.js";
 import { resolveStableLauncher } from "./macos-app.js";
+import { recentProjectFolders } from "./recent-folders.js";
 
 /**
  * The command PanTerm runs for PanCode's terminal app: an installer-managed PanCode's launcher, which follows upgrades,
@@ -138,6 +139,48 @@ export function linuxPantermLauncherScript(
 		"  esac",
 		"}",
 		`cfg_dir=${quotedConfig}`,
+		'target_dir=""',
+		"pick_folder=0",
+		`case "\${1:-}" in`,
+		'  ""|--new-window)',
+		"    ;;",
+		"  --pick-folder)",
+		"    pick_folder=1",
+		"    ;;",
+		"  --dir)",
+		`    if [ "$#" -lt 2 ] || [ -z "\${2:-}" ]; then`,
+		"      printf '%s\\n' 'Missing folder path for --dir.' >&2",
+		"      exit 2",
+		"    fi",
+		'    target_dir="$2"',
+		"    ;;",
+		"  *)",
+		"    printf '%s\\n' \"Unsupported launcher option: $1\" >&2",
+		"    exit 2",
+		"    ;;",
+		"esac",
+		'if [ "$pick_folder" -eq 1 ]; then',
+		'  picked=""',
+		"  if command -v zenity >/dev/null 2>&1; then",
+		`    picked=$(zenity --file-selection --directory --title='Open a folder in PanCode' --filename="\${HOME:-/}/" 2>/dev/null) || exit 0`,
+		"  elif command -v kdialog >/dev/null 2>&1; then",
+		`    picked=$(kdialog --title 'Open a folder in PanCode' --getexistingdirectory "\${HOME:-/}" 2>/dev/null) || exit 0`,
+		"  else",
+		"    msg='Install zenity or kdialog to choose a folder for PanCode.'",
+		"    printf '%s\\n' \"$msg\" >&2",
+		"    if command -v notify-send >/dev/null 2>&1; then",
+		"      notify-send 'PanCode' \"$msg\" 2>/dev/null || true",
+		"    fi",
+		"    exit 1",
+		"  fi",
+		'  [ -n "$picked" ] || exit 0',
+		'  target_dir="$picked"',
+		"fi",
+		'if [ -n "$target_dir" ] && [ -d "$target_dir" ]; then',
+		'  cd "$target_dir"',
+		"else",
+		'  target_dir=""',
+		"fi",
 		'pt=""',
 		`if [ -n "\${PANCODE_PROGRAMS_DIR:-}" ]; then`,
 		'  pt=$(find_in_root "$PANCODE_PROGRAMS_DIR" || true)',
@@ -155,6 +198,9 @@ export function linuxPantermLauncherScript(
 		`  pt=$(find_in_root ${quotedTools} || true)`,
 		"fi",
 		'if [ -n "$pt" ] && [ -f "$cfg_dir/config.toml" ]; then',
+		'  if [ -n "$target_dir" ]; then',
+		'    exec "$pt" --config-dir "$cfg_dir" --working-dir "$target_dir"',
+		"  fi",
 		'  exec "$pt" --config-dir "$cfg_dir"',
 		"fi",
 		`set -- ${quotedCommand}`,
@@ -209,14 +255,18 @@ async function writeLinuxPantermLauncher(
  */
 export async function linuxDesktopEntryConfig(
 	paths: LaunchPaths,
-): Promise<{ paths: LaunchPaths; publish?: () => Promise<void> }> {
+	options: { recentFolders?: readonly string[]; stateDir?: string } = {},
+): Promise<{ paths: LaunchPaths; recentFolders?: readonly string[]; publish?: () => Promise<void> }> {
 	const command = await terminalCommand(paths);
 	if (command === null) return { paths };
 	const configDir = await canonicalizePrefix(pantermConfigDir());
 	const dataToolsDir = await canonicalizePrefix(join(resolvePancodeDirs().data, "tools"));
 	const launcherScript = join(configDir, "launch.sh");
+	const recentFolders =
+		options.recentFolders ?? (await recentProjectFolders(options.stateDir ? { stateDir: options.stateDir } : undefined));
 	return {
 		paths: { ...paths, pantermLauncher: launcherScript },
+		...(recentFolders.length > 0 ? { recentFolders } : {}),
 		publish: async () => {
 			writePantermConfig(configDir, pantermShell({ kind: "host", command }));
 			await writeLinuxPantermLauncher(launcherScript, configDir, command, dataToolsDir);

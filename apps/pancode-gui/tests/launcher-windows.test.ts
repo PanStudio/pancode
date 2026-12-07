@@ -19,7 +19,10 @@ import {
 	WSL_PANCODE_PROBE_SH,
 	WSL_PROBE_OUTER_TIMEOUT_MS,
 	windowsArgument,
+	windowsDeleteJumpListScript,
 	windowsEmbeddedLaunchScript,
+	windowsJumpListScript,
+	type windowsJumpListSpec,
 	windowsLauncherStatus,
 	windowsToWsl,
 	wslLaunchArguments,
@@ -1324,4 +1327,212 @@ test("menu-owner lock defers to a live same-hostname lock from the other environ
 	await installWindowsLauncher(bgDir, launch, [programs, "", local], "win32", runPs, env);
 	assert.equal(psCalls, 2);
 	await assert.rejects(stat(lockPath), { code: "ENOENT" });
+});
+
+test("Windows Jump List registers New PanCode window, Open a folder…, and recent folders for native and WSL launchers with hash verification, rollback, and sibling-safe uninstall", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-win-jumplist-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const mountRoot = join(root, "mnt");
+	const programsLocal = join(mountRoot, "c", "Users", "dev", "Programs");
+	const startupLocal = join(mountRoot, "c", "Users", "dev", "Startup");
+	const localLocal = join(mountRoot, "c", "Users", "dev", "AppData", "Local");
+	const pinLocal = join(mountRoot, "c", "Users", "dev", "TaskBar");
+	const contractPanterm = join(localLocal, "PanCode", "PanTerm", "panterm.exe");
+	const installRoot = join(root, "install");
+	const versionDir = join(installRoot, "versions", "0.9.9");
+	const serverEntry = join(versionDir, "lib", "node_modules", "pancode", "dist", "gui", "server.js");
+	const versionNode = join(versionDir, "bin", "node");
+	const stableLauncher = join(root, "bin", "pancode");
+	const icon = fileURLToPath(new URL("../client/public/favicon.png", import.meta.url));
+	await mkdir(programsLocal, { recursive: true });
+	await mkdir(startupLocal, { recursive: true });
+	await mkdir(pinLocal, { recursive: true });
+	await mkdir(join(contractPanterm, ".."), { recursive: true });
+	await mkdir(join(versionDir, "lib", "node_modules", "pancode", "dist", "gui"), { recursive: true });
+	await mkdir(join(versionDir, "bin"), { recursive: true });
+	await mkdir(join(root, "bin"), { recursive: true });
+	await writeFile(contractPanterm, "MZ-panterm");
+	await writeFile(serverEntry, "export {};\n");
+	await writeFile(versionNode, "#!/bin/sh\n");
+	await writeFile(stableLauncher, "#!/bin/sh\n");
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({
+			schema: 3,
+			kind: "pancode-installer",
+			current: versionDir,
+			node: versionNode,
+			launcher: stableLauncher,
+		}),
+	);
+
+	const programsWin = "C:\\Users\\dev\\Programs";
+	const startupWin = "C:\\Users\\dev\\Startup";
+	const localWin = "C:\\Users\\dev\\AppData\\Local";
+	const pinWin = "C:\\Users\\dev\\TaskBar";
+	const resolvePath = (value: string) => (/^[A-Za-z]:\\/.test(value) ? windowsToWsl(value, mountRoot) : value);
+
+	const jumpListSets: Array<Record<string, string>> = [];
+	const jumpListDeletes: Array<Record<string, string>> = [];
+	const makePs =
+		(opts: { failAfterJumpList?: boolean } = {}) =>
+		async (script: string, values: Record<string, string> = {}) => {
+			if (script.includes("--list --verbose")) return "";
+			if (script === windowsJumpListScript) {
+				jumpListSets.push(values);
+				return "";
+			}
+			if (script === windowsDeleteJumpListScript) {
+				jumpListDeletes.push(values);
+				return "";
+			}
+			if (values.PANCODE_WIN_SHORTCUT_PATH) {
+				const raw = await readFile(resolvePath(values.PANCODE_WIN_SHORTCUT_PATH), "utf8");
+				const parsed = JSON.parse(raw) as Record<string, string>;
+				return JSON.stringify({ target: parsed.PANCODE_WIN_TARGET ?? "", args: parsed.PANCODE_WIN_MENU_ARGS ?? "" });
+			}
+			if (values.PANCODE_WIN_MENU_PATH) {
+				await writeFile(resolvePath(values.PANCODE_WIN_MENU_PATH), JSON.stringify(values));
+			}
+			if (values.PANCODE_WIN_STARTUP_PATH) {
+				await writeFile(resolvePath(values.PANCODE_WIN_STARTUP_PATH), "startup-lnk");
+			}
+			if (opts.failAfterJumpList && values.PANCODE_WIN_PIN_FOLDER) {
+				throw new Error("pin fail");
+			}
+			return "";
+		};
+
+	const launch = { node: versionNode, entry: serverEntry, icon };
+	const wslDir = join(root, "bg-wsl");
+	const winDir = join(root, "bg-win");
+	await mkdir(wslDir, { recursive: true });
+	await mkdir(winDir, { recursive: true });
+	const wslRecent = ["/home/dev/work/api", "/home/dev/personal/api", "/home/dev/my project"];
+	const runPs = makePs();
+
+	// 1. WSL install writes hash-verified jump-list.json, registers Jump List on dev.pancode.PanCode, and enforces user-clean labels.
+	await installWindowsLauncher(
+		wslDir,
+		launch,
+		[programsWin, startupWin, localWin, pinWin],
+		"linux",
+		runPs,
+		{ WSL_DISTRO_NAME: "Ubuntu-24.04", PATH: "" },
+		{ mountRoot, wsl: true, recentFolders: wslRecent },
+	);
+	assert.equal(jumpListSets.length, 1);
+	const wslManifest = JSON.parse(await readFile(join(wslDir, "windows.json"), "utf8")) as {
+		appDirectory: string;
+		appLocalDirectory: string;
+		files: Array<{ path: string; sha256: string }>;
+		jumpList?: { appId: string; file: string; taskCount: number; recentCount: number };
+	};
+	assert.deepEqual(wslManifest.jumpList, {
+		appId: "dev.pancode.PanCode",
+		file: join(wslManifest.appLocalDirectory, "jump-list.json"),
+		taskCount: 2,
+		recentCount: 3,
+	});
+	assert.equal(jumpListSets[0]?.PANCODE_WIN_IDENTITY_SOURCE, `${wslManifest.appDirectory}\\identity.cs`);
+	assert.equal(jumpListSets[0]?.PANCODE_WIN_JUMP_LIST_PATH, `${wslManifest.appDirectory}\\jump-list.json`);
+	const jumpJsonPath = join(wslManifest.appLocalDirectory, "jump-list.json");
+	assert.ok(wslManifest.files.some((file) => file.path === jumpJsonPath));
+	const jumpPayload = JSON.parse(await readFile(jumpJsonPath, "utf8")) as ReturnType<typeof windowsJumpListSpec>;
+	assert.equal(jumpPayload.appId, "dev.pancode.PanCode");
+	assert.deepEqual(
+		jumpPayload.tasks.map((item) => item.title),
+		["New PanCode window", "Open a folder\u2026"],
+	);
+	assert.match(jumpPayload.tasks[0]?.args ?? "", /-NewWindow\b/);
+	assert.match(jumpPayload.tasks[1]?.args ?? "", /-STA\b.*-PickFolder\b/);
+	assert.deepEqual(
+		jumpPayload.recent.map((item) => item.title),
+		["api (work)", "api (personal)", "my project"],
+	);
+	assert.match(jumpPayload.recent[2]?.args ?? "", /-Directory "\/home\/dev\/my project"/);
+	for (const item of [...jumpPayload.tasks, ...jumpPayload.recent]) {
+		assert.doesNotMatch(item.title, /panterm|herdr|\brio\b/iu);
+		assert.doesNotMatch(item.description, /panterm|herdr|\brio\b/iu);
+	}
+
+	// 2. Tampering jump-list.json is caught as modified and refuses uninstall; deleting it reports missing.
+	const savedJumpBytes = await readFile(jumpJsonPath);
+	await writeFile(jumpJsonPath, `${savedJumpBytes.toString("utf8")}// tampered\n`);
+	assert.equal(await windowsLauncherStatus(wslDir, "linux", true), "modified");
+	await assert.rejects(uninstallWindowsLauncher(wslDir, runPs), /changed/);
+	await rm(jumpJsonPath);
+	assert.equal(await windowsLauncherStatus(wslDir, "linux", true), "missing");
+	await writeFile(jumpJsonPath, savedJumpBytes);
+	assert.equal(await windowsLauncherStatus(wslDir, "linux", true), "installed");
+
+	// 3. Native Windows install adopts PanCode.lnk and registers its own Jump List; uninstalling WSL sibling skips DeleteJumpList,
+	//    while uninstalling the owning native launcher deletes the Jump List for dev.pancode.PanCode.
+	const winRecent = ["C:\\Users\\dev\\work\\app", "C:\\Users\\dev\\personal\\app"];
+	await installWindowsLauncher(
+		winDir,
+		launch,
+		[programsLocal, "", localLocal, pinLocal],
+		"win32",
+		runPs,
+		{ SystemRoot: "C:\\Windows", PATH: "" },
+		{ recentFolders: winRecent },
+	);
+	assert.equal(jumpListSets.length, 2);
+	const winManifest = JSON.parse(await readFile(join(winDir, "windows.json"), "utf8")) as {
+		appDirectory: string;
+		jumpList?: { appId: string; file: string; taskCount: number; recentCount: number };
+	};
+	assert.equal(winManifest.jumpList?.appId, "dev.pancode.PanCode");
+	assert.equal(winManifest.jumpList?.recentCount, 2);
+	const winJump = JSON.parse(await readFile(join(winManifest.appDirectory, "jump-list.json"), "utf8")) as ReturnType<
+		typeof windowsJumpListSpec
+	>;
+	assert.deepEqual(
+		winJump.recent.map((item) => item.title),
+		["app (work)", "app (personal)"],
+	);
+
+	// WSL uninstall sees live native sibling owns PanCode.lnk -> must NOT delete shared Jump List.
+	assert.equal(await uninstallWindowsLauncher(wslDir, runPs), "absent");
+	assert.equal(jumpListDeletes.length, 0, "sibling uninstall must preserve shared Jump List");
+
+	// Native uninstall owns PanCode.lnk -> MUST delete Jump List for dev.pancode.PanCode.
+	assert.equal(await uninstallWindowsLauncher(winDir, runPs), "absent");
+	assert.equal(jumpListDeletes.length, 1);
+	assert.equal(jumpListDeletes[0]?.PANCODE_WIN_APP_ID, "dev.pancode.PanCode");
+	await assert.rejects(stat(join(winManifest.appDirectory, "jump-list.json")), { code: "ENOENT" });
+
+	// 4. Fresh install failure AFTER Jump List registration deletes the Jump List during rollback.
+	const failDir = join(root, "bg-fail-after-jl");
+	await mkdir(failDir, { recursive: true });
+	const savedDeletes = jumpListDeletes.length;
+	const failPs = async (script: string, values: Record<string, string> = {}) => {
+		if (script.includes("--list --verbose")) return "";
+		if (script === windowsJumpListScript) {
+			jumpListSets.push(values);
+			// Delete PanCode.lnk right after Jump List registration so recordOwnedFiles fails before manifest publish.
+			await rm(join(programsLocal, "PanCode.lnk"));
+			return "";
+		}
+		if (script === windowsDeleteJumpListScript) {
+			jumpListDeletes.push(values);
+			return "";
+		}
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		return "";
+	};
+	await assert.rejects(
+		installWindowsLauncher(
+			failDir,
+			launch,
+			[programsLocal, "", localLocal, pinLocal],
+			"win32",
+			failPs,
+			{ SystemRoot: "C:\\Windows", PATH: "" },
+			{ recentFolders: winRecent },
+		),
+		/did not create the launcher shortcut/,
+	);
+	assert.equal(jumpListDeletes.length, savedDeletes + 1, "rollback must delete newly registered Jump List");
 });

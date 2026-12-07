@@ -387,8 +387,12 @@ export async function installBackground(
 			background: await realpath(directory),
 			...(linuxDesktop.paths.pantermLauncher ? { pantermLauncher: linuxDesktop.paths.pantermLauncher } : {}),
 		};
+		const desiredEntry = desktopEntry(
+			desiredLaunch,
+			linuxDesktop.recentFolders?.length ? { recentFolders: linuxDesktop.recentFolders } : undefined,
+		);
 		replaceLinuxDesktop =
-			currentDesktop.status !== "installed" || (await contents(currentDesktop.entry)) !== desktopEntry(desiredLaunch);
+			currentDesktop.status !== "installed" || (await contents(currentDesktop.entry)) !== desiredEntry;
 	}
 	if (replaceLinuxDesktop) await uninstallLauncher(config.desktopPrefix, "linux");
 	if (state.status === "absent") await publishOwned(directory, config, files, false, true, platform);
@@ -401,7 +405,14 @@ export async function installBackground(
 	// The app falls back to its second port while another program holds the first; report where it listens.
 	const port = serverReport(await ready(config.port, config.token, currentToken(files))).port ?? config.port;
 	if (platform === "linux" && linuxDesktop !== null)
-		await installLauncher(config.desktopPrefix, linuxDesktop.paths, "linux", undefined, linuxDesktop.publish);
+		await installLauncher(
+			config.desktopPrefix,
+			linuxDesktop.paths,
+			"linux",
+			undefined,
+			linuxDesktop.publish,
+			linuxDesktop.recentFolders,
+		);
 	else if (platform === "darwin")
 		await installMacosApp(directory, config.desktopPrefix, { ...config.launch, background: directory }, "darwin");
 	else if (platform === "win32" && options.windowsLauncher !== false)
@@ -597,7 +608,14 @@ async function pinCurrentLaunch(
 	await control("reload", state.files.unit, state.files.unitFile);
 	if (platform === "linux") {
 		const linuxDesktop = await linuxDesktopEntryConfig({ ...config.launch, background: directory });
-		await installLauncher(config.desktopPrefix, linuxDesktop.paths, "linux", undefined, linuxDesktop.publish);
+		await installLauncher(
+			config.desktopPrefix,
+			linuxDesktop.paths,
+			"linux",
+			undefined,
+			linuxDesktop.publish,
+			linuxDesktop.recentFolders,
+		);
 	} else if (platform === "darwin") {
 		if ((await macosAppStatus(directory, config.desktopPrefix, "darwin")).status === "installed")
 			await installMacosApp(directory, config.desktopPrefix, { ...config.launch, background: directory }, "darwin");
