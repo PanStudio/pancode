@@ -18,6 +18,7 @@ export type OverlayState =
 	| "permission-confirm"
 	| "dispatch-board"
 	| "collectives"
+	| "arena"
 	| "auth"
 	| "usage"
 	| "context-view"
@@ -444,7 +445,8 @@ export function routeOverlayKey(
 		overlayState === "interop" ||
 		overlayState === "project-trust" ||
 		overlayState === "skills-hub" ||
-		overlayState === "collectives"
+		overlayState === "collectives" ||
+		overlayState === "arena"
 	) {
 		return false;
 	}

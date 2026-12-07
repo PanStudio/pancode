@@ -213,6 +213,7 @@ export function createAppSlash(scope: ApplicationScope) {
 		startFleetRun: (name, vars, options) => scope.overlayLifecycle.startFleetRunState(name, vars, options),
 		openFleetRuns: () => scope.overlayLifecycle.toggleDispatchBoardOverlay(),
 		openCollectives: () => scope.overlayLifecycle.openCollectivesOverlayState(),
+		openArena: (request) => scope.overlayLifecycle.openArenaOverlayState(request),
 		...(toolRegistry
 			? {
 					runCouncilDispatch: (args, turnConstraints) => dispatchCouncilThroughRegistry(toolRegistry, args, turnConstraints),

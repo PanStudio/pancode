@@ -34,6 +34,7 @@ import type { ShareImportPlan } from "../domains/share/index.js";
 import type { UserTaskAcceptance } from "../domains/user-tasks/acceptance.js";
 import type { UserTask, UserTaskEdit, UserTaskPlacement } from "../domains/user-tasks/store.js";
 import type { ExtensionReloadOutcome } from "../entry/extension-reload.js";
+import type { ArenaOpenRequest } from "../lib/arena/types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolProfileName } from "../tools/profiles.js";
@@ -155,6 +156,8 @@ type SlashCommandVariant =
 	| { kind: "fleet" }
 	/** `/fleet collectives`: the session's collectives beside Fleet Runs, read only. */
 	| { kind: "fleet-collectives" }
+	/** `/arena`: live side-by-side blind model comparison, voting, and Elo standings. */
+	| { kind: "arena"; request: ArenaOpenRequest }
 	/** `/loop`: a bounded recurring job, or one of its control verbs. The words are parsed by loop-command.ts. */
 	| { kind: "loop"; command: LoopCommand }
 	| { kind: "agents"; connect?: boolean }
@@ -663,6 +666,7 @@ interface SessionCommandContext {
 	openSettings?: (area?: SettingsAreaId) => void;
 	openFleetRuns?: () => void;
 	openCollectives?: () => void;
+	openArena?: (request?: ArenaOpenRequest) => void;
 	/** Resume `target` (an id, unique id prefix or exact name) directly, or open the picker. */
 	openResume?: (target?: string) => void;
 	renameSession?: (name?: string) => void;
