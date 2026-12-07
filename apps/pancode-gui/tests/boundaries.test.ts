@@ -52,6 +52,8 @@ const httpModules = new Map([
 	],
 	// The background setup's publish lock is the engine's one advisory file lock.
 	["src/core/state-file-lock.ts", new Set(["StateFileLockTimeoutError", "withStateFileLock"])],
+	// PowerShell single-quoted string literals share one escaping rule (ASCII and typographic single quotes).
+	["src/core/shell-quote.ts", new Set(["psSingleQuoted"])],
 	// App state directories are made with the engine's bounded mkdir, so a removed home cannot hold shutdown.
 	["src/core/make-directory.ts", new Set(["makeDirectory"])],
 	// The GUI opens links with the CLI's opener choice and SSH rule; its loopback check, spawn and reaping stay its own.

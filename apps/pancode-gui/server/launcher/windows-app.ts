@@ -15,10 +15,15 @@ public static class PancodeIdentity {
             format=new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
             id=n;
         }
+        public Key(Guid fmt,uint n) {
+            format=fmt;
+            id=n;
+        }
     }
     [StructLayout(LayoutKind.Explicit, Size=24)] public struct Variant {
         [FieldOffset(0)] public ushort type;
         [FieldOffset(8)] public IntPtr value;
+        [FieldOffset(8)] public short boolVal;
     }
     [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface Store {
         [PreserveSig] int GetCount(out uint count);
@@ -26,6 +31,49 @@ public static class PancodeIdentity {
         [PreserveSig] int GetValue(ref Key key, out Variant value);
         [PreserveSig] int SetValue(ref Key key, ref Variant value);
         [PreserveSig] int Commit();
+    }
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IShellLinkW {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, uint fFlags);
+        void GetIDList(out IntPtr ppidl);
+        void SetIDList(IntPtr pidl);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+        void GetHotkey(out short pwHotkey);
+        void SetHotkey(short wHotkey);
+        void GetShowCmd(out int piShowCmd);
+        void SetShowCmd(int iShowCmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+        void Resolve(IntPtr hwnd, uint fFlags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+    }
+    [ComImport, Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IObjectArray {
+        void GetCount(out uint pcObjects);
+        void GetAt(uint uiIndex, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object ppv);
+    }
+    [ComImport, Guid("5632B1A4-E38A-400A-928A-D4CD63230295"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IObjectCollection {
+        void GetCount(out uint pcObjects);
+        void GetAt(uint uiIndex, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object ppv);
+        void AddObject([MarshalAs(UnmanagedType.IUnknown)] object punk);
+        void AddFromArray(IObjectArray poaSource);
+        void RemoveObjectAt(uint uiIndex);
+        void Clear();
+    }
+    [ComImport, Guid("6332DEBF-87B5-4670-90C0-5E57B408A49E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface ICustomDestinationList {
+        void SetAppID([MarshalAs(UnmanagedType.LPWStr)] string pszAppID);
+        void BeginList(out uint pcMinSlots, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object ppv);
+        void AppendCategory([MarshalAs(UnmanagedType.LPWStr)] string pszCategory, IObjectArray poa);
+        void AppendKnownCategory(int category);
+        void AddUserTasks(IObjectArray poaItems);
+        void CommitList();
+        void GetRemovedDestinations(ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object ppv);
+        void DeleteList([MarshalAs(UnmanagedType.LPWStr)] string pszAppID);
+        void AbortList();
     }
     [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=false)] static extern void SHGetPropertyStoreFromParsingName(string path, IntPtr context, uint flags, ref Guid iid, out Store store);
     [DllImport("shell32.dll", PreserveSig=false)] static extern void SHGetPropertyStoreForWindow(IntPtr window, ref Guid iid, out Store store);
@@ -95,19 +143,27 @@ public static class PancodeIdentity {
         ,IntPtr.Zero);
         return result.ToArray();
     }
-    static void Set(Store store,uint id,string text) {
-        var key=new Key(id);
+    static void SetKey(Store store,Key key,string text) {
         var value=new Variant {
             type=31,value=Marshal.StringToCoTaskMemUni(text)
-        }
-        ;
+        };
         try {
             int result=store.SetValue(ref key,ref value);
-            if(result<0) throw new Exception("Windows shell property "+id+" failed ("+text.Length+" characters): "+Marshal.GetExceptionForHR(result).Message);
+            if(result<0) throw new Exception("Windows shell property "+key.id+" failed ("+text.Length+" characters): "+Marshal.GetExceptionForHR(result).Message);
         }
         finally {
             PropVariantClear(ref value);
         }
+    }
+    static void SetBoolKey(Store store,Key key,bool flag) {
+        var value=new Variant {
+            type=11,boolVal=(short)(flag ? -1 : 0)
+        };
+        int result=store.SetValue(ref key,ref value);
+        if(result<0) Marshal.ThrowExceptionForHR(result);
+    }
+    static void Set(Store store,uint id,string text) {
+        SetKey(store,new Key(id),text);
     }
     static string Get(Store store,uint id) {
         var key=new Key(id);
@@ -155,6 +211,92 @@ public static class PancodeIdentity {
         }
         finally {
             Marshal.ReleaseComObject(store);
+        }
+    }
+    static IShellLinkW MakeJumpLink(string title,string target,string args,string description,string iconPath) {
+        var link=(IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+        link.SetPath(target);
+        link.SetArguments(args ?? "");
+        link.SetDescription(description ?? title);
+        link.SetShowCmd(7);
+        if(!String.IsNullOrEmpty(iconPath)) link.SetIconLocation(iconPath,0);
+        var store=(Store)link;
+        SetKey(store,new Key(new Guid("F29F85E0-4FF9-1068-AB91-08002B27B3D9"),2),title);
+        Marshal.ThrowExceptionForHR(store.Commit());
+        return link;
+    }
+    static IShellLinkW MakeJumpSeparator() {
+        var link=(IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+        var store=(Store)link;
+        SetBoolKey(store,new Key(6),true);
+        Marshal.ThrowExceptionForHR(store.Commit());
+        return link;
+    }
+    public static void SetJumpList(
+        string appId,
+        string[] taskTitles,string[] taskTargets,string[] taskArgs,string[] taskDescs,string[] taskIcons,
+        string[] recentTitles,string[] recentTargets,string[] recentArgs,string[] recentDescs,string[] recentIcons
+    ) {
+        var list=(ICustomDestinationList)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("77F10CF0-3DB5-4966-B520-B7C54FD35ED6")));
+        IObjectCollection tasks=null;
+        object removed=null;
+        bool begun=false;
+        try {
+            list.SetAppID(appId);
+            uint minSlots;
+            var iid=typeof(IObjectArray).GUID;
+            list.BeginList(out minSlots,ref iid,out removed);
+            begun=true;
+            int taskCount=taskTitles==null ? 0 : taskTitles.Length;
+            int recentCount=recentTitles==null ? 0 : recentTitles.Length;
+            if(taskCount>0 && (taskTargets==null || taskArgs==null || taskDescs==null || taskIcons==null ||
+                taskTargets.Length!=taskCount || taskArgs.Length!=taskCount || taskDescs.Length!=taskCount || taskIcons.Length!=taskCount))
+                throw new ArgumentException("Jump list task arrays must have matching lengths.");
+            if(recentCount>0 && (recentTargets==null || recentArgs==null || recentDescs==null || recentIcons==null ||
+                recentTargets.Length!=recentCount || recentArgs.Length!=recentCount || recentDescs.Length!=recentCount || recentIcons.Length!=recentCount))
+                throw new ArgumentException("Jump list recent arrays must have matching lengths.");
+            if(taskCount>0 || recentCount>0) {
+                tasks=(IObjectCollection)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("2D3468C1-36A7-43B6-AC24-D3F02FD9607A")));
+                for(int i=0;i<taskCount;i++) {
+                    var link=MakeJumpLink(taskTitles[i],taskTargets[i],taskArgs[i],taskDescs[i],taskIcons[i]);
+                    tasks.AddObject(link);
+                    Marshal.ReleaseComObject(link);
+                }
+                int maxRecent=Math.Min(recentCount,5);
+                if(maxRecent>0) {
+                    if(taskCount>0) {
+                        var sep=MakeJumpSeparator();
+                        tasks.AddObject(sep);
+                        Marshal.ReleaseComObject(sep);
+                    }
+                    for(int i=0;i<maxRecent;i++) {
+                        var link=MakeJumpLink(recentTitles[i],recentTargets[i],recentArgs[i],recentDescs[i],recentIcons[i]);
+                        tasks.AddObject(link);
+                        Marshal.ReleaseComObject(link);
+                    }
+                }
+                list.AddUserTasks((IObjectArray)tasks);
+            }
+            list.CommitList();
+            begun=false;
+        }
+        catch {
+            if(begun) { try { list.AbortList(); } catch {} }
+            throw;
+        }
+        finally {
+            if(tasks!=null) Marshal.ReleaseComObject(tasks);
+            if(removed!=null) Marshal.ReleaseComObject(removed);
+            Marshal.ReleaseComObject(list);
+        }
+    }
+    public static void DeleteJumpList(string appId) {
+        var list=(ICustomDestinationList)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("77F10CF0-3DB5-4966-B520-B7C54FD35ED6")));
+        try {
+            list.DeleteList(appId);
+        }
+        finally {
+            Marshal.ReleaseComObject(list);
         }
     }
 }

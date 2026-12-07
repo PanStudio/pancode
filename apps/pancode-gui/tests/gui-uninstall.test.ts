@@ -4,13 +4,16 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { installBackground } from "../server/launcher/background.js";
 import { backgroundPaths, newBackgroundConfig } from "../server/launcher/background-config.js";
 import { installLauncher, launcherStatus } from "../server/launcher/install.js";
 import { prepareGuiUninstall } from "../server/launcher/uninstall.js";
 import { installWindowsLauncher, windowsToWsl } from "../server/launcher/windows.js";
+import { isolatePancodeEnvForTest } from "./harness/scratch-home.js";
+
+beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-gui-uninstall-"));
 
 const launch = {
 	node: process.execPath,

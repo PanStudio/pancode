@@ -5,12 +5,26 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { desktopArgument, desktopEntry, launcherId } from "../server/launcher/desktop-entry.js";
 import { installLauncher, launcherStatus, uninstallLauncher } from "../server/launcher/install.js";
-import { linuxPantermLauncherScript } from "../server/launcher/panterm.js";
+import { linuxDesktopEntryConfig, linuxPantermLauncherScript } from "../server/launcher/panterm.js";
+import { formatFolderActionLabel, recentProjectFolders } from "../server/launcher/recent-folders.js";
 import { findPanterm, pantermConfigDir, resolvePancodeDirs } from "../server/pancode/http-shims.js";
+import { isolatePancodeEnv } from "./harness/scratch-home.js";
+
+let envIsolated = false;
+beforeEach(async (t) => {
+	// Nested t.test() subtests inherit the enclosing test's isolated env instead of re-entering the env lock.
+	if (envIsolated || !("after" in t)) return;
+	const isolated = await isolatePancodeEnv("pancode-gui-launcher-linux-");
+	envIsolated = true;
+	t.after(() => {
+		envIsolated = false;
+		isolated.restore();
+	});
+});
 
 test("Linux launcher installs absolute checkout paths, verifies ownership, and leaves changed or unrelated files alone", async (t) => {
 	const prefix = await mkdtemp(join(tmpdir(), "pancode web launcher-"));
@@ -497,4 +511,237 @@ test("Linux stable launcher runs embedded terminal across version bumps and fall
 		() => desktopEntry({ node: "/usr/bin/node", entry: "/srv/main.js", panterm: "/usr/bin/panterm" }),
 		(error: Error) => !/panterm|herdr|\brio\b/iu.test(error.message),
 	);
+});
+
+test("Linux Desktop Actions register New PanCode window, Open a folder…, and recent folders with validator pass, launcher options, hash ownership, and uninstall", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-linux-actions-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const stateDir = join(root, "state");
+	const workApi = join(root, "work", "api");
+	const personalApi = join(root, "personal", "api");
+	const spacedProj = join(root, "my 'cool' project");
+	const deletedProj = join(root, "deleted-proj");
+	await mkdir(workApi, { recursive: true });
+	await mkdir(personalApi, { recursive: true });
+	await mkdir(spacedProj, { recursive: true });
+	await mkdir(join(stateDir, "gui"), { recursive: true });
+
+	// Seed gui/workspaces.json + session ledger with overlapping, deleted, and hash-mismatched entries.
+	const { createHash } = await import("node:crypto");
+	const bucketFor = (dir: string) => createHash("sha256").update(dir).digest("hex").slice(0, 16);
+	// A symlink whose resolved target contains a control character must be skipped without failing install.
+	const ctrlTarget = join(root, "bad\x1ftarget");
+	const ctrlSymlink = join(root, "innocent-link");
+	await mkdir(ctrlTarget, { recursive: true });
+	await symlink(ctrlTarget, ctrlSymlink);
+	await writeFile(
+		join(stateDir, "gui", "workspaces.json"),
+		JSON.stringify([
+			{ id: "1", path: workApi, name: "api", openedAt: "2026-12-07T10:00:00.000Z" },
+			{ id: "2", path: deletedProj, name: "deleted", openedAt: "2026-12-07T12:00:00.000Z" },
+			{ id: "3", path: "/bad\ncontrol", name: "bad", openedAt: "2026-12-07T13:00:00.000Z" },
+			{ id: "4", path: ctrlSymlink, name: "symlink-to-ctrl", openedAt: "2026-12-07T15:00:00.000Z" },
+		]),
+	);
+	const sess1 = join(stateDir, "sessions", bucketFor(spacedProj), "s1");
+	const sess2 = join(stateDir, "sessions", bucketFor(personalApi), "s2");
+	const badBucket = join(stateDir, "sessions", "0123456789abcdef", "s3");
+	await mkdir(sess1, { recursive: true });
+	await mkdir(sess2, { recursive: true });
+	await mkdir(badBucket, { recursive: true });
+	await writeFile(
+		join(sess1, "meta.json"),
+		JSON.stringify({ id: "s1", cwd: spacedProj, createdAt: "2026-12-07T11:00:00.000Z", endedAt: null }),
+	);
+	await writeFile(
+		join(sess2, "meta.json"),
+		JSON.stringify({ id: "s2", cwd: personalApi, createdAt: "2026-12-07T09:00:00.000Z", endedAt: null }),
+	);
+	await writeFile(
+		join(badBucket, "meta.json"),
+		JSON.stringify({ id: "s3", cwd: root, createdAt: "2026-12-07T14:00:00.000Z", endedAt: null }),
+	);
+
+	const recent = await recentProjectFolders({ stateDir });
+	assert.deepEqual(recent, [spacedProj, workApi, personalApi]);
+	assert.equal(formatFolderActionLabel(workApi, recent), "api (work)");
+	assert.equal(formatFolderActionLabel(personalApi, recent), "api (personal)");
+	assert.equal(formatFolderActionLabel(spacedProj, recent), "my 'cool' project");
+
+	// Install Linux desktop entry with Desktop Actions through linuxDesktopEntryConfig + installLauncher.
+	const prefix = join(root, "share");
+	const installRoot = join(root, "install");
+	const versionDir = join(installRoot, "versions/0.9.9");
+	const serverEntry = join(versionDir, "lib/node_modules/pancode/dist/gui/server.js");
+	const versionNode = join(versionDir, "bin/node");
+	const stableBin = join(root, "bin/pancode");
+	await mkdir(join(versionDir, "lib/node_modules/pancode/dist/gui"), { recursive: true });
+	await mkdir(join(versionDir, "bin"), { recursive: true });
+	await mkdir(join(root, "bin"), { recursive: true });
+	await writeFile(serverEntry, "export {};\n");
+	await writeFile(versionNode, "#!/bin/sh\n", { mode: 0o755 });
+	await chmod(versionNode, 0o755);
+	await writeFile(stableBin, "#!/bin/sh\n", { mode: 0o755 });
+	await chmod(stableBin, 0o755);
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({ schema: 3, kind: "pancode-installer", current: versionDir, node: versionNode, launcher: stableBin }),
+	);
+
+	const desktopCfg = await linuxDesktopEntryConfig({ node: versionNode, entry: serverEntry }, { stateDir });
+	assert.deepEqual(desktopCfg.recentFolders, [spacedProj, workApi, personalApi]);
+	const installed = await installLauncher(
+		prefix,
+		desktopCfg.paths,
+		"linux",
+		undefined,
+		desktopCfg.publish,
+		desktopCfg.recentFolders,
+	);
+	assert.equal(installed.status, "installed");
+	const desktopText = await readFile(installed.entry, "utf8");
+	assert.match(desktopText, /^Actions=new-window;open-folder;recent-0;recent-1;recent-2;$/mu);
+	assert.match(desktopText, /\[Desktop Action new-window\]\nName=New PanCode window\nExec=.* "--new-window"/u);
+	assert.match(desktopText, /\[Desktop Action open-folder\]\nName=Open a folder\u2026\nExec=.* "--pick-folder"/u);
+	assert.match(desktopText, /\[Desktop Action recent-0\]\nName=my 'cool' project\nExec=.* "--dir" /u);
+	assert.match(desktopText, /\[Desktop Action recent-1\]\nName=api \(work\)\nExec=.* "--dir" /u);
+	assert.match(desktopText, /\[Desktop Action recent-2\]\nName=api \(personal\)\nExec=.* "--dir" /u);
+	for (const line of desktopText.split("\n").filter((entry) => entry.startsWith("Name="))) {
+		assert.doesNotMatch(line, /panterm|herdr|\brio\b/iu, `visible label must never leak terminal name: ${line}`);
+	}
+
+	const validation = spawnSync("desktop-file-validate", [installed.entry], { encoding: "utf8" });
+	if ((validation.error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+		if (validation.error) throw validation.error;
+		assert.equal(validation.status, 0, validation.stderr);
+	}
+
+	// Verify launch.sh --new-window, --dir (with spaces/apostrophe + missing dir fallback), and --pick-folder (zenity/kdialog/cancel/missing).
+	const cfgDir = join(root, "pt-cfg");
+	const toolsDir = join(root, "pt-tools");
+	const binDir = join(root, "fake-bin");
+	const logFile = join(root, "action.log");
+	await mkdir(join(toolsDir, "panterm", "0.5.32"), { recursive: true });
+	await mkdir(cfgDir, { recursive: true });
+	await mkdir(binDir, { recursive: true });
+	await writeFile(join(cfgDir, "config.toml"), 'theme = "pancode-dark"\n');
+	await writeFile(
+		join(toolsDir, "panterm", "0.5.32", "panterm"),
+		`#!/bin/sh\nprintf 'PWD=%s|ARGS=%s\\n' "$PWD" "$*" > "$LAUNCH_LOG"\n`,
+		{ mode: 0o755 },
+	);
+	await chmod(join(toolsDir, "panterm", "0.5.32", "panterm"), 0o755);
+	const launchSh = join(cfgDir, "launch.sh");
+	await writeFile(launchSh, linuxPantermLauncherScript(cfgDir, [stableBin], toolsDir), { mode: 0o755 });
+	await chmod(launchSh, 0o755);
+
+	let res = spawnSync("/bin/sh", [launchSh, "--new-window"], {
+		env: { PATH: `${binDir}:/usr/bin:/bin`, LAUNCH_LOG: logFile },
+		encoding: "utf8",
+	});
+	assert.equal(res.status, 0, res.stderr);
+	assert.match(await readFile(logFile, "utf8"), new RegExp(`ARGS=--config-dir ${cfgDir}$`, "m"));
+
+	res = spawnSync("/bin/sh", [launchSh, "--dir", spacedProj], {
+		env: { PATH: `${binDir}:/usr/bin:/bin`, LAUNCH_LOG: logFile },
+		encoding: "utf8",
+	});
+	assert.equal(res.status, 0, res.stderr);
+	assert.equal(
+		(await readFile(logFile, "utf8")).trim(),
+		`PWD=${spacedProj}|ARGS=--config-dir ${cfgDir} --working-dir ${spacedProj}`,
+	);
+
+	// Missing directory emits a one-line notice and falls back without --working-dir instead of failing.
+	res = spawnSync("/bin/sh", [launchSh, "--dir", deletedProj], {
+		env: { PATH: `${binDir}:/usr/bin:/bin`, LAUNCH_LOG: logFile },
+		encoding: "utf8",
+	});
+	assert.equal(res.status, 0, res.stderr);
+	assert.match(res.stderr, /Folder no longer exists:/u);
+	assert.doesNotMatch(res.stderr, /panterm|herdr|\brio\b/iu);
+	assert.doesNotMatch(await readFile(logFile, "utf8"), /--working-dir/);
+
+	// --pick-folder with zenity returning a folder, then cancelling.
+	const zenityStub = join(binDir, "zenity");
+	await writeFile(zenityStub, `#!/bin/sh\nprintf '%s\\n' "$PICK_RESULT"\nexit "\${PICK_CODE:-0}"\n`, { mode: 0o755 });
+	await chmod(zenityStub, 0o755);
+	res = spawnSync("/bin/sh", [launchSh, "--pick-folder"], {
+		env: { PATH: `${binDir}:/usr/bin:/bin`, LAUNCH_LOG: logFile, PICK_RESULT: workApi, PICK_CODE: "0" },
+		encoding: "utf8",
+	});
+	assert.equal(res.status, 0, res.stderr);
+	assert.equal(
+		(await readFile(logFile, "utf8")).trim(),
+		`PWD=${workApi}|ARGS=--config-dir ${cfgDir} --working-dir ${workApi}`,
+	);
+	await rm(logFile);
+	res = spawnSync("/bin/sh", [launchSh, "--pick-folder"], {
+		env: { PATH: `${binDir}:/usr/bin:/bin`, LAUNCH_LOG: logFile, PICK_RESULT: "", PICK_CODE: "1" },
+		encoding: "utf8",
+	});
+	assert.equal(res.status, 0);
+	await assert.rejects(readFile(logFile), { code: "ENOENT" });
+
+	// Without zenity or kdialog, --pick-folder notifies cleanly without PanTerm wording.
+	const emptyBin = join(root, "empty-bin");
+	await mkdir(emptyBin, { recursive: true });
+	await writeFile(join(emptyBin, "notify-send"), `#!/bin/sh\nprintf '%s|%s\\n' "$1" "$2" > "$LAUNCH_LOG"\n`, {
+		mode: 0o755,
+	});
+	await chmod(join(emptyBin, "notify-send"), 0o755);
+	res = spawnSync("/bin/sh", [launchSh, "--pick-folder"], {
+		env: { PATH: emptyBin, LAUNCH_LOG: logFile },
+		encoding: "utf8",
+	});
+	assert.equal(res.status, 1);
+	const pickNotify = (await readFile(logFile, "utf8")).trim();
+	assert.match(pickNotify, /^PanCode\|Install zenity or kdialog/u);
+	assert.doesNotMatch(pickNotify, /panterm|herdr|\brio\b/iu);
+
+	// Hash-verified ownership on Desktop Actions: tampering blocks reinstall/uninstall; restoring allows refresh + clean uninstall.
+	await writeFile(installed.entry, desktopText.replace("New PanCode window", "Tampered"));
+	assert.equal((await launcherStatus(prefix, "linux")).status, "conflict");
+	await assert.rejects(uninstallLauncher(prefix, "linux"), /ownership/i);
+	await assert.rejects(installLauncher(prefix, desktopCfg.paths, "linux", undefined, undefined, [workApi]));
+	await writeFile(installed.entry, desktopText);
+	// Passing a symlink to a control-character folder directly into installLauncher skips it instead of failing.
+	const refreshed = await installLauncher(prefix, desktopCfg.paths, "linux", undefined, undefined, [
+		ctrlSymlink,
+		workApi,
+	]);
+	assert.equal(refreshed.status, "installed");
+	assert.match(await readFile(installed.entry, "utf8"), /^Actions=new-window;open-folder;recent-0;$/mu);
+
+	// An untouched pre-actions entry from an earlier PanCode build stays owned ("installed") and upgrades in place.
+	const manifestObj = JSON.parse(await readFile(installed.manifest, "utf8")) as {
+		version: number;
+		owner: string;
+		sha256: string;
+		pantermLauncherSha256?: string;
+		launch: Parameters<typeof desktopEntry>[0];
+	};
+	const legacyEntry = desktopEntry(manifestObj.launch, { includeActions: false });
+	assert.ok(!legacyEntry.includes("Actions="));
+	await writeFile(installed.entry, legacyEntry);
+	await writeFile(
+		installed.manifest,
+		`${JSON.stringify({
+			version: 1,
+			owner: manifestObj.owner,
+			sha256: createHash("sha256").update(legacyEntry).digest("hex"),
+			...(manifestObj.pantermLauncherSha256 ? { pantermLauncherSha256: manifestObj.pantermLauncherSha256 } : {}),
+			launch: manifestObj.launch,
+		})}\n`,
+	);
+	assert.equal((await launcherStatus(prefix, "linux")).status, "installed");
+	const upgraded = await installLauncher(prefix, desktopCfg.paths, "linux", undefined, undefined, [workApi]);
+	assert.equal(upgraded.status, "installed");
+	assert.match(await readFile(installed.entry, "utf8"), /^Actions=new-window;open-folder;recent-0;$/mu);
+
+	assert.equal((await uninstallLauncher(prefix, "linux")).status, "absent");
+	await assert.rejects(readFile(installed.entry), { code: "ENOENT" });
+	await assert.rejects(readFile(installed.manifest), { code: "ENOENT" });
+	if (desktopCfg.paths.pantermLauncher)
+		await assert.rejects(readFile(desktopCfg.paths.pantermLauncher), { code: "ENOENT" });
 });

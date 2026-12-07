@@ -706,7 +706,9 @@ export async function runWindowsPowerShell(script: string, values: Record<string
 				...values,
 				WSLENV: [...(process.env.WSLENV ? [process.env.WSLENV] : []), ...Object.keys(values)].join(":"),
 			};
-	const child = spawn(file, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
+	// Force BOM-less UTF-8 stdout so PowerShell JSON/path output matches Node's UTF-8 decoding across all Windows locales.
+	const utf8Script = `[Console]::OutputEncoding=(New-Object Text.UTF8Encoding($false)); ${script}`;
+	const child = spawn(file, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", utf8Script], {
 		...(nativeWin ? { windowsHide: true } : { cwd: "/mnt/c/Windows" }),
 		env,
 		shell: false,

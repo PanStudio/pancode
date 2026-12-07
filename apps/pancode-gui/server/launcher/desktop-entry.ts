@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isAbsolute } from "node:path";
+import { formatFolderActionLabel, RECENT_LAUNCHER_LIMIT } from "./recent-folders.js";
 
 export const launcherId = "dev.pancode.PanCode";
 export const launcherUnsupported =
@@ -24,7 +25,13 @@ export type LaunchPaths = {
 	panterm?: string;
 	pantermConfig?: string;
 };
-export function desktopEntry(paths: LaunchPaths) {
+export interface DesktopEntryOptions {
+	/** Recent project folders surfaced as right-click Desktop Actions when `pantermLauncher` is used. */
+	recentFolders?: readonly string[];
+	/** Emit right-click Desktop Actions (default true; pass false only when verifying a pre-actions owned entry). */
+	includeActions?: boolean;
+}
+export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) {
 	if (!Object.values(paths).every((value) => value === undefined || isAbsolute(value)))
 		throw new Error("Launcher paths must be absolute.");
 	if (paths.background !== undefined && !isAbsolute(paths.background))
@@ -32,6 +39,16 @@ export function desktopEntry(paths: LaunchPaths) {
 	if ((paths.panterm === undefined) !== (paths.pantermConfig === undefined))
 		throw new Error("The embedded terminal entry needs both its executable and its configuration directory.");
 	if (paths.icon) desktopArgument(paths.icon);
+	const includeActions = options?.includeActions ?? true;
+	const recentFolders: string[] = [];
+	if (includeActions && options?.recentFolders !== undefined) {
+		if (!Array.isArray(options.recentFolders)) throw new Error("Recent folder paths must be absolute.");
+		for (const folder of options.recentFolders.slice(0, RECENT_LAUNCHER_LIMIT)) {
+			if (typeof folder !== "string" || !isAbsolute(folder)) throw new Error("Recent folder paths must be absolute.");
+			desktopArgument(folder);
+			if (!recentFolders.includes(folder)) recentFolders.push(folder);
+		}
+	}
 	const argv =
 		paths.pantermLauncher !== undefined
 			? [paths.pantermLauncher]
@@ -45,12 +62,40 @@ export function desktopEntry(paths: LaunchPaths) {
 							? ["background", "open", "--directory", paths.background]
 							: ["--open", "--idle-exit", "60000"]),
 					];
+	const execLine = argv.map(desktopArgument).join(" ");
+	const actions = !includeActions
+		? []
+		: paths.pantermLauncher !== undefined
+			? [
+					{
+						id: "new-window",
+						name: "New PanCode window",
+						exec: `${desktopArgument(paths.pantermLauncher)} ${desktopArgument("--new-window")}`,
+					},
+					{
+						id: "open-folder",
+						name: "Open a folder\u2026",
+						exec: `${desktopArgument(paths.pantermLauncher)} ${desktopArgument("--pick-folder")}`,
+					},
+					...recentFolders.map((folder, index) => ({
+						id: `recent-${index}`,
+						name: formatFolderActionLabel(folder, recentFolders),
+						exec: `${desktopArgument(paths.pantermLauncher as string)} ${desktopArgument("--dir")} ${desktopArgument(folder)}`,
+					})),
+				]
+			: [
+					{
+						id: "new-window",
+						name: "New PanCode window",
+						exec: execLine,
+					},
+				];
 	return [
 		"[Desktop Entry]",
 		"Type=Application",
 		"Name=PanCode",
 		"Comment=Build and explore with PanCode",
-		`Exec=${argv.map(desktopArgument).join(" ")}`,
+		`Exec=${execLine}`,
 		`Icon=${paths.icon ? paths.icon.replace(/\\/g, "\\\\") : "applications-development"}`,
 		"Terminal=false",
 		"Categories=Development;",
@@ -58,6 +103,13 @@ export function desktopEntry(paths: LaunchPaths) {
 		"StartupNotify=false",
 		// The embedded terminal's windows carry the launcher id as their app id and class, so the dock groups them under this entry.
 		...(paths.pantermLauncher !== undefined || paths.panterm !== undefined ? [`StartupWMClass=${launcherId}`] : []),
+		...(actions.length > 0 ? [`Actions=${actions.map((action) => action.id).join(";")};`] : []),
+		...actions.flatMap((action) => [
+			"",
+			`[Desktop Action ${action.id}]`,
+			`Name=${action.name.replace(/\\/g, "\\\\")}`,
+			`Exec=${action.exec}`,
+		]),
 		"",
 	].join("\n");
 }

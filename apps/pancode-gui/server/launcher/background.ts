@@ -387,8 +387,28 @@ export async function installBackground(
 			background: await realpath(directory),
 			...(linuxDesktop.paths.pantermLauncher ? { pantermLauncher: linuxDesktop.paths.pantermLauncher } : {}),
 		};
-		replaceLinuxDesktop =
-			currentDesktop.status !== "installed" || (await contents(currentDesktop.entry)) !== desktopEntry(desiredLaunch);
+		let sameRecordedLaunch = false;
+		if (currentDesktop.status === "installed") {
+			try {
+				const recorded = (
+					JSON.parse((await contents(currentDesktop.manifest)) ?? "null") as { launch?: LaunchPaths } | null
+				)?.launch;
+				sameRecordedLaunch =
+					recorded !== undefined &&
+					recorded.node === desiredLaunch.node &&
+					recorded.entry === desiredLaunch.entry &&
+					recorded.loader === desiredLaunch.loader &&
+					recorded.icon === desiredLaunch.icon &&
+					recorded.background === desiredLaunch.background &&
+					recorded.pantermLauncher === desiredLaunch.pantermLauncher &&
+					recorded.panterm === desiredLaunch.panterm &&
+					recorded.pantermConfig === desiredLaunch.pantermConfig;
+			} catch {
+				sameRecordedLaunch = false;
+			}
+		}
+		// A recents-only or actions-only refresh keeps the same launch paths and updates atomically in place.
+		replaceLinuxDesktop = currentDesktop.status !== "installed" || !sameRecordedLaunch;
 	}
 	if (replaceLinuxDesktop) await uninstallLauncher(config.desktopPrefix, "linux");
 	if (state.status === "absent") await publishOwned(directory, config, files, false, true, platform);
@@ -400,19 +420,35 @@ export async function installBackground(
 	if (launchMoved) await control("restart", files.unit, files.unitFile);
 	// The app falls back to its second port while another program holds the first; report where it listens.
 	const port = serverReport(await ready(config.port, config.token, currentToken(files))).port ?? config.port;
+	let warning: string | undefined;
 	if (platform === "linux" && linuxDesktop !== null)
-		await installLauncher(config.desktopPrefix, linuxDesktop.paths, "linux", undefined, linuxDesktop.publish);
+		await installLauncher(
+			config.desktopPrefix,
+			linuxDesktop.paths,
+			"linux",
+			undefined,
+			linuxDesktop.publish,
+			linuxDesktop.recentFolders,
+		);
 	else if (platform === "darwin")
 		await installMacosApp(directory, config.desktopPrefix, { ...config.launch, background: directory }, "darwin");
-	else if (platform === "win32" && options.windowsLauncher !== false)
-		await installWindowsLauncher(
+	else if (platform === "win32" && options.windowsLauncher !== false) {
+		const winResult = await installWindowsLauncher(
 			directory,
 			{ ...config.launch, background: directory },
 			winFolders,
 			"win32",
 			options.runWindowsPowerShell,
 		);
-	return { status: "installed", unit: files.unit, origin: `http://127.0.0.1:${port}`, directory };
+		if ("warning" in winResult && winResult.warning) warning = winResult.warning;
+	}
+	return {
+		status: "installed",
+		unit: files.unit,
+		origin: `http://127.0.0.1:${port}`,
+		directory,
+		...(warning ? { warning } : {}),
+	};
 }
 export async function backgroundStatus(
 	directory: string,
@@ -597,7 +633,14 @@ async function pinCurrentLaunch(
 	await control("reload", state.files.unit, state.files.unitFile);
 	if (platform === "linux") {
 		const linuxDesktop = await linuxDesktopEntryConfig({ ...config.launch, background: directory });
-		await installLauncher(config.desktopPrefix, linuxDesktop.paths, "linux", undefined, linuxDesktop.publish);
+		await installLauncher(
+			config.desktopPrefix,
+			linuxDesktop.paths,
+			"linux",
+			undefined,
+			linuxDesktop.publish,
+			linuxDesktop.recentFolders,
+		);
 	} else if (platform === "darwin") {
 		if ((await macosAppStatus(directory, config.desktopPrefix, "darwin")).status === "installed")
 			await installMacosApp(directory, config.desktopPrefix, { ...config.launch, background: directory }, "darwin");
@@ -795,13 +838,19 @@ export async function uninstallBackground(
 	await control("disable", state.files.unit, state.files.unitFile);
 	if (desktop) await uninstallLauncher(state.config.desktopPrefix, "linux");
 	if (platform === "darwin") await uninstallMacosApp(directory);
-	await uninstallWindowsLauncher(directory, runPs);
+	let warning: string | undefined;
+	await uninstallWindowsLauncher(directory, runPs, {
+		onWarning: (message) => {
+			warning = message;
+			console.warn(`Warning: ${message}`);
+		},
+	});
 	for (const file of [state.files.manifest, state.files.unitFile, state.files.config]) await unlink(file);
 	await control("reload", state.files.unit, state.files.unitFile);
 	await rmdir(directory).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "ENOTEMPTY") throw error;
 	});
-	return { status: "absent", directory };
+	return { status: "absent", directory, ...(warning ? { warning } : {}) };
 }
 
 /** Verify before root uninstall removes the state needed to stop this service. */
@@ -1044,11 +1093,16 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 						reason: error instanceof Error ? error.message : String(error),
 					}))
 				: hostPlatform === "win32"
-					? { status: await windowsLauncherStatus(directory, "win32") }
+					? {
+							status: await windowsLauncherStatus(directory, "win32"),
+							...(result.warning ? { warning: result.warning } : {}),
+						}
 					: { status: "unsupported" as const };
 		const macos = hostPlatform === "darwin" ? await macosAppStatus(directory, config.desktopPrefix, "darwin") : undefined;
 		console.log(JSON.stringify({ ...result, windows, ...(macos ? { macos } : {}) }, null, 2));
 		if (values.json && !values.open) return;
+		const launcherWarning = "warning" in windows && windows.warning ? windows.warning : result.warning;
+		if (launcherWarning) console.warn(`Warning: ${launcherWarning}`);
 		console.log(
 			"Background sessions use PanCode's saved credentials. If a connection key exists only in your terminal environment, save it with pancode auth login <connection> before starting a conversation.",
 		);

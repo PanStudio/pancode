@@ -33,6 +33,7 @@ export {
 } from "../../../../src/core/process-identity.js";
 export { pendingInstalledVersion, registerRunningBuild } from "../../../../src/core/running-build.js";
 export { isSecretPath } from "../../../../src/core/sandbox/secret-files.js";
+export { psSingleQuoted } from "../../../../src/core/shell-quote.js";
 export { StateFileLockTimeoutError, withStateFileLock } from "../../../../src/core/state-file-lock.js";
 export {
 	renderCompactCount,

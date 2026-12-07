@@ -19,6 +19,7 @@ import { desktopEntry, type LaunchPaths, launcherId, launcherUnsupported } from 
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 import { defaultMacosApplicationsDir, installMacosApp, macosAppStatus, uninstallMacosApp } from "./macos-app.js";
 import { linuxDesktopEntryConfig, terminalCommand } from "./panterm.js";
+import { RECENT_LAUNCHER_LIMIT } from "./recent-folders.js";
 
 const names = { entry: `${launcherId}.desktop`, manifest: `${launcherId}.desktop.owner.json` };
 const defaultMacosManifestDir = () => join(resolvePancodeDirs().state, "gui/background");
@@ -84,12 +85,21 @@ export async function launcherStatus(
 		available = false;
 	try {
 		const value = JSON.parse(manifest ?? "null");
+		const matchesCurrent =
+			desktopEntry(
+				value.launch,
+				value.recentFolders !== undefined ? { recentFolders: value.recentFolders } : undefined,
+			) === entry;
+		const matchesPreActions =
+			!matchesCurrent &&
+			value.recentFolders === undefined &&
+			desktopEntry(value.launch, { includeActions: false }) === entry;
 		owned =
 			entry !== null &&
 			value?.version === 1 &&
 			value?.owner === launcherId &&
 			value?.sha256 === sha256Hex(entry) &&
-			desktopEntry(value.launch) === entry;
+			(matchesCurrent || matchesPreActions);
 		if (owned && typeof value.launch?.pantermLauncher === "string" && typeof value.pantermLauncherSha256 === "string") {
 			const launcherText = await read(value.launch.pantermLauncher);
 			if (launcherText !== null && sha256Hex(launcherText) !== value.pantermLauncherSha256) owned = false;
@@ -152,13 +162,26 @@ export async function installLauncher(
 	manifestDir?: string,
 	/** Writes files the entry names (PanCode's PanTerm configuration and launcher) once no other entry is in the way. */
 	publishTargets?: () => void | Promise<void>,
+	recentFoldersOption?: readonly string[],
 ) {
 	if (platform === "darwin") {
 		const dir = manifestDir ?? paths.background ?? defaultMacosManifestDir();
 		await installMacosApp(dir, prefix, paths, platform, publishTargets ? () => void publishTargets() : undefined);
 		return launcherStatus(prefix, platform, dir);
 	}
-	const launch = {
+	const resolvedRecent: string[] = [];
+	if (recentFoldersOption?.length) {
+		for (const folder of recentFoldersOption) {
+			if (resolvedRecent.length >= RECENT_LAUNCHER_LIMIT) break;
+			if (typeof folder !== "string" || !folder) continue;
+			const canonical = await realpath(folder).catch(() => folder);
+			if (!isAbsolute(canonical) || [...canonical].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+				continue;
+			if (!resolvedRecent.includes(canonical)) resolvedRecent.push(canonical);
+		}
+	}
+	const recentFolders = resolvedRecent.length > 0 ? resolvedRecent : undefined;
+	const launch: LaunchPaths = {
 		node: await realpath(paths.node),
 		...(paths.loader ? { loader: await realpath(paths.loader) } : {}),
 		...(paths.icon ? { icon: await realpath(paths.icon) } : {}),
@@ -169,10 +192,29 @@ export async function installLauncher(
 			? { panterm: await realpath(paths.panterm), pantermConfig: paths.pantermConfig }
 			: {}),
 	};
-	const entry = desktopEntry(launch);
+	const entry = desktopEntry(launch, recentFolders ? { recentFolders } : undefined);
 	const state = await launcherStatus(prefix, platform);
-	const current = state.status === "installed" && (await contents(state.entry)) === entry;
-	if (!current && state.status !== "absent") throw new Error(await launcherClash(state, prefix));
+	const existingEntry = state.status === "installed" ? await contents(state.entry) : null;
+	const current = state.status === "installed" && existingEntry === entry;
+	let refreshSameInstall = false;
+	if (!current && state.status === "installed") {
+		try {
+			const recorded = (JSON.parse((await contents(state.manifest)) ?? "null") as { launch?: LaunchPaths } | null)?.launch;
+			refreshSameInstall =
+				recorded !== undefined &&
+				recorded.node === launch.node &&
+				recorded.entry === launch.entry &&
+				recorded.loader === launch.loader &&
+				recorded.icon === launch.icon &&
+				recorded.background === launch.background &&
+				recorded.pantermLauncher === launch.pantermLauncher &&
+				recorded.panterm === launch.panterm &&
+				recorded.pantermConfig === launch.pantermConfig;
+		} catch {
+			refreshSameInstall = false;
+		}
+	}
+	if (!current && !refreshSameInstall && state.status !== "absent") throw new Error(await launcherClash(state, prefix));
 	await publishTargets?.();
 	const launcherContent = launch.pantermLauncher ? await contents(launch.pantermLauncher) : null;
 	const pantermLauncherSha256 = launcherContent !== null ? sha256Hex(launcherContent) : undefined;
@@ -181,17 +223,46 @@ export async function installLauncher(
 		owner: launcherId,
 		sha256: sha256Hex(entry),
 		...(pantermLauncherSha256 !== undefined ? { pantermLauncherSha256 } : {}),
+		...(recentFolders && recentFolders.length > 0 ? { recentFolders } : {}),
 		launch,
 	})}\n`;
-	if (current) {
+	if (current || refreshSameInstall) {
+		const replaceAtomic = async (target: string, payload: string, mode: number) => {
+			const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+			let renamed = false;
+			try {
+				await writeFile(temp, payload, { flag: "wx", mode });
+				await rename(temp, target);
+				renamed = true;
+			} catch (error) {
+				if (!renamed) {
+					try {
+						await rm(temp, { force: true });
+					} catch (cleanupError) {
+						throw new Error("Desktop entry write failed (rollback also failed: could not remove temporary file)", {
+							cause: new AggregateError([error, cleanupError], "Write and temporary file cleanup failed"),
+						});
+					}
+				}
+				throw error;
+			}
+		};
+		if (refreshSameInstall) await replaceAtomic(state.entry, entry, 0o644);
 		const existingManifest = await contents(state.manifest);
 		if (existingManifest !== manifestPayload) {
-			const temp = join(dirname(state.manifest), `.${basename(state.manifest)}.${randomUUID()}.tmp`);
 			try {
-				await writeFile(temp, manifestPayload, { flag: "wx", mode: 0o600 });
-				await rename(temp, state.manifest);
-			} finally {
-				await rm(temp, { force: true });
+				await replaceAtomic(state.manifest, manifestPayload, 0o600);
+			} catch (error) {
+				if (refreshSameInstall && existingEntry !== null) {
+					try {
+						await replaceAtomic(state.entry, existingEntry, 0o644);
+					} catch (restoreError) {
+						throw new Error("Desktop entry update failed (rollback also failed: could not restore desktop entry)", {
+							cause: new AggregateError([error, restoreError], "Update and rollback failed"),
+						});
+					}
+				}
+				throw error;
 			}
 		}
 		return launcherStatus(prefix, platform);
@@ -266,7 +337,7 @@ export async function uninstallLauncher(
 async function pantermEntry(
 	paths: LaunchPaths,
 	platform: NodeJS.Platform,
-): Promise<{ paths: LaunchPaths; publish?: () => void | Promise<void> } | null> {
+): Promise<{ paths: LaunchPaths; recentFolders?: readonly string[]; publish?: () => void | Promise<void> } | null> {
 	if (platform === "linux") {
 		const resolved = await linuxDesktopEntryConfig(paths);
 		return resolved.paths.pantermLauncher ? resolved : null;
@@ -300,7 +371,14 @@ export async function launcher(args: string[], paths: LaunchPaths, platform: Nod
 		command === "install" && (platform === "linux" || platform === "darwin") ? await pantermEntry(paths, platform) : null;
 	const result =
 		command === "install"
-			? await installLauncher(prefix, panterm?.paths ?? paths, platform, undefined, panterm?.publish)
+			? await installLauncher(
+					prefix,
+					panterm?.paths ?? paths,
+					platform,
+					undefined,
+					panterm?.publish,
+					panterm?.recentFolders,
+				)
 			: command === "uninstall"
 				? await uninstallLauncher(prefix, platform)
 				: await launcherStatus(prefix, platform);

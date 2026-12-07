@@ -4,7 +4,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export { type IsolatedPancodeEnv, isolatePancodeEnv } from "../../../../tests/harness/scratch-env.js";
+export {
+	type IsolatedPancodeEnv,
+	isolatePancodeEnv,
+	isolatePancodeEnvForTest,
+} from "../../../../tests/harness/scratch-env.js";
 
 export async function scratchHome() {
 	const path = await mkdtemp(join(tmpdir(), "pancode-gui-test-"));
