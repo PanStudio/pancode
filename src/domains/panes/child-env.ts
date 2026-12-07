@@ -19,11 +19,19 @@
  * child report and listen as its parent.
  */
 
+import { APPROVED_WORKSPACE_ENV } from "../../core/pane-host-socket.js";
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
+import { TERMINAL_HANDOVER_VARS } from "../../core/terminal-background.js";
 
 const BASE_DIRECTORY_VARS = ["TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
 /** Marks a child PanCode pane opened by PanCode so its terminal notifications stay muted (D2). */
 const MANAGED_PANE_ENV = "PANCODE_MANAGED_PANE";
+/** One-shot launcher handover keys that never propagate to sibling panes. */
+const NEVER_FORWARD_PANCODE_ENV = new Set<string>([
+	MANAGED_PANE_ENV,
+	APPROVED_WORKSPACE_ENV,
+	...TERMINAL_HANDOVER_VARS,
+]);
 
 export function pancodePaneEnv(
 	env: NodeJS.ProcessEnv,
@@ -42,7 +50,7 @@ export function pancodePaneEnv(
 	}
 	const out: Record<string, string> = {};
 	for (const name of names) {
-		if (name === MANAGED_PANE_ENV) continue;
+		if (NEVER_FORWARD_PANCODE_ENV.has(name)) continue;
 		const value = env[name];
 		if (typeof value === "string" && value.length > 0 && !name.startsWith("HERDR_")) out[name] = value;
 	}

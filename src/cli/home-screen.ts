@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Pre-boot home screen for new PanCode windows and launches started in the home or a system folder.
+ *
+ * Runs in the outer CLI process before the private pane host starts (because the pane host is keyed by `process.cwd()`).
+ * Uses `promptSelect` and `promptText` from `./select.js` and colors from the core palette (`theme-token-hex.ts`),
+ * never importing `src/interactive/**` so Stage 0 boundaries stay intact.
+ */
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import chalk from "chalk";
+import { relative } from "../core/format-time.js";
+import { GLYPH } from "../core/glyphs.js";
+import { makeDirectorySync } from "../core/make-directory.js";
+import { isLauncherWindow } from "../core/terminal-host.js";
+import { colorDepth } from "../core/terminal-preferences.js";
+import { type PaletteColor, paletteProjection } from "../core/theme-token-hex.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { buildHomeEntries, type HomeEntriesInput, type HomeEntry, type HomeSection } from "./home-entries.js";
+import { promptSelect, promptText, type SelectChoice } from "./select.js";
+import { terminalColumns, truncate } from "./text-layout.js";
+import { expandFolderInput, validateFolderPath, workspaceConcern } from "./workspace-check.js";
+
+const ESC = "\u001B";
+const BEL = "\u0007";
+
+export type HomeScreenResult =
+	| { kind: "open"; dir: string }
+	| { kind: "resume"; dir: string; id: string }
+	| { kind: "start-here"; dir: string }
+	| { kind: "exit" }
+	| { kind: "cancel" };
+
+export interface RunHomeScreenOptions {
+	cwd?: string;
+	home?: string;
+	env?: Readonly<Record<string, string | undefined>>;
+	sources?: HomeEntriesInput["sources"];
+	select?: typeof promptSelect;
+	text?: typeof promptText;
+	chdir?: (dir: string) => void;
+	output?: Pick<NodeJS.WriteStream, "write" | "columns" | "rows" | "isTTY">;
+	now?: number;
+}
+
+function displayPath(dir: string, home: string): string {
+	const rel = path.relative(home, dir);
+	if (rel.length === 0) return "~";
+	return !rel.startsWith("..") && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join("/")}` : dir;
+}
+
+function createHomePalette(env: Readonly<Record<string, string | undefined>>) {
+	const depth = colorDepth(env as NodeJS.ProcessEnv);
+	const paint = (color: PaletteColor, text: string, bold = false): string => {
+		if (depth === "none") return bold ? chalk.bold(text) : text;
+		const [hex, index] = paletteProjection(color, null);
+		if (depth === "truecolor") {
+			const styled = chalk.hex(hex);
+			return bold ? styled.bold(text) : styled(text);
+		}
+		if (depth === "256") {
+			const styled = chalk.ansi256(index);
+			return bold ? styled.bold(text) : styled(text);
+		}
+		const fallback =
+			color === "error"
+				? chalk.red
+				: color === "orangeFocal"
+					? chalk.blue
+					: color === "cyanFocal" || color === "cyanReading"
+						? chalk.green
+						: chalk.white;
+		return bold ? fallback.bold(text) : fallback(text);
+	};
+	return {
+		wordmark: (): string => `${paint("cyanFocal", "Pan", true)}${paint("orangeFocal", "Code", true)}`,
+		section: (title: string): string => paint("cyanReading", title, true),
+		selected: (label: string): string => paint("cyanFocal", label, true),
+		marker: (active: boolean): string => `${active ? paint("cyanFocal", GLYPH.cursor) : " "} `,
+		dim: (text: string): string => (depth === "none" ? text : chalk.dim(text)),
+		error: (text: string): string => paint("error", text),
+	};
+}
+
+function formatEntryHint(entry: HomeEntry, narrow: boolean, now: number): string | undefined {
+	if (entry.kind === "project") {
+		const display = sanitizeCallTargetText(entry.display);
+		if (narrow) return display;
+		if (entry.sessions !== null) {
+			const count = `${entry.sessions} ${entry.sessions === 1 ? "session" : "sessions"}`;
+			const age = entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null;
+			const meta = age !== null && age !== "—" ? `${age} ${GLYPH.sep} ${count}` : count;
+			return `${display}  ${meta}`;
+		}
+		return entry.hint ? `${display}  ${sanitizeCallTargetText(entry.hint)}` : display;
+	}
+	if (entry.kind === "resume") {
+		const project = sanitizeCallTargetText(entry.project);
+		if (narrow) return project;
+		const age = entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null;
+		return age !== null && age !== "—" ? `${project}  ${age}` : project;
+	}
+	return sanitizeCallTargetText(entry.hint);
+}
+
+function buildSelectChoices(
+	sections: ReadonlyArray<HomeSection>,
+	narrow: boolean,
+	now: number,
+): SelectChoice<HomeEntry>[] {
+	const choices: SelectChoice<HomeEntry>[] = [];
+	for (const section of sections) {
+		for (const entry of section.entries) {
+			const hint = formatEntryHint(entry, narrow, now);
+			choices.push({
+				value: entry,
+				label: sanitizeCallTargetText(entry.label),
+				...(hint !== undefined ? { hint } : {}),
+				...(narrow ? {} : { section: section.title }),
+			});
+		}
+	}
+	return choices;
+}
+
+function titleRow(
+	canonical: string,
+	canonicalHome: string,
+	columns: number,
+	palette: ReturnType<typeof createHomePalette>,
+): string {
+	const wordmark = palette.wordmark();
+	if (columns < 50) return wordmark;
+	const location =
+		canonical === canonicalHome ? "~/ (home)" : sanitizeCallTargetText(displayPath(canonical, canonicalHome));
+	const maxRowWidth = Math.min(columns - 2, 78);
+	const wordmarkWidth = "PanCode".length;
+	const availableLocation = Math.max(8, maxRowWidth - wordmarkWidth - 2);
+	const trimmedLocation = truncate(location, availableLocation);
+	const gap = Math.max(2, maxRowWidth - wordmarkWidth - trimmedLocation.length);
+	return `${wordmark}${" ".repeat(gap)}${palette.dim(trimmedLocation)}`;
+}
+
+/**
+ * Show the pre-boot home screen and apply the operator's pick (`chdir`, folder creation for New project, and one
+ * handover line before the pane host or session takes the terminal). Escape or `q` exits cleanly with `{ kind: "exit" }`.
+ */
+export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise<HomeScreenResult> {
+	const canonical = realpathSync(options.cwd ?? process.cwd());
+	const canonicalHome = realpathSync(options.home ?? homedir());
+	const env = options.env ?? process.env;
+	const select = options.select ?? promptSelect;
+	const text = options.text ?? promptText;
+	const chdir = options.chdir ?? ((dir: string) => process.chdir(dir));
+	const output = options.output ?? process.stdout;
+	const now = options.now ?? Date.now();
+	const palette = createHomePalette(env);
+	const launcher = isLauncherWindow(env);
+	const startConcern = workspaceConcern(canonical, canonicalHome);
+
+	if (output.isTTY) output.write(`${ESC}]0;PanCode${BEL}`);
+
+	const sections = buildHomeEntries({
+		cwd: canonical,
+		home: canonicalHome,
+		...(options.sources !== undefined ? { sources: options.sources } : {}),
+	});
+	const columns = terminalColumns(output, env);
+	const rows = typeof output.rows === "number" && output.rows > 0 ? output.rows : 24;
+	const narrow = columns < 60 || rows < 16;
+	const choices = buildSelectChoices(sections, narrow, now);
+	const baseHeading = ["", titleRow(canonical, canonicalHome, columns, palette)];
+
+	let lastError: string | null = null;
+	const announceOpening = (dir: string): void => {
+		const target = sanitizeCallTargetText(displayPath(dir, canonicalHome));
+		output.write(`${palette.dim(`Opening ${target}${GLYPH.ellipsis}`)}\n`);
+	};
+	const tryEnter = (target: string, create: boolean): string | null => {
+		try {
+			if (create) makeDirectorySync(target);
+			const real = realpathSync(target);
+			chdir(real);
+			return real;
+		} catch (err) {
+			lastError = `Could not open ${sanitizeCallTargetText(target)}: ${sanitizeCallTargetText(err instanceof Error ? err.message : String(err))}`;
+			return null;
+		}
+	};
+
+	for (;;) {
+		const heading = lastError ? [...baseHeading, "", palette.error(lastError)] : baseHeading;
+		lastError = null;
+		const result = await select<HomeEntry>({
+			heading,
+			choices,
+			initialIndex: 0,
+			backLabel: launcher ? "close window" : "exit",
+			clearOnExit: true,
+			formatSection: palette.section,
+			formatSelected: palette.selected,
+			formatMarker: palette.marker,
+		});
+		if (result.kind === "quit" && result.cancelled === true) return { kind: "cancel" };
+		if (result.kind !== "selected") return { kind: "exit" };
+		const picked = result.value;
+		if (picked.kind === "start-here") {
+			if (startConcern !== null) {
+				const safePath = sanitizeCallTargetText(canonical);
+				const safeShort = sanitizeCallTargetText(displayPath(canonical, canonicalHome));
+				const liveColumns = terminalColumns(output, env);
+				const liveRows = typeof output.rows === "number" && output.rows > 0 ? output.rows : 24;
+				const compactConfirm = liveColumns < 60 || liveRows < 16;
+				const confirmHeading = compactConfirm
+					? [
+							`Open ${safeShort}? (${startConcern === "home" ? "home folder" : "system folder"})`,
+							"PanCode can read/edit files and run commands here.",
+						]
+					: [
+							"",
+							"Open this folder?",
+							"",
+							`  ${safePath}`,
+							"",
+							startConcern === "home"
+								? "This is your home folder. It includes personal files and application settings."
+								: "This is a system or shared folder. Changes here can affect more than one project.",
+							"PanCode can read files and, depending on permissions, edit files and run commands.",
+							"Open a project folder instead if you did not intend this scope.",
+						];
+				const confirm = await select<boolean>({
+					heading: confirmHeading,
+					choices: [
+						{ value: false, label: "No, go back" },
+						{ value: true, label: "Yes, open this folder" },
+					],
+					initialIndex: 0,
+					backLabel: "back",
+					clearOnExit: true,
+					formatSelected: palette.selected,
+					formatMarker: palette.marker,
+				});
+				if (confirm.kind === "quit") return confirm.cancelled === true ? { kind: "cancel" } : { kind: "exit" };
+				if (confirm.kind !== "selected" || !confirm.value) continue;
+			}
+			announceOpening(canonical);
+			return { kind: "start-here", dir: canonical };
+		}
+		if (picked.kind === "project") {
+			const real = tryEnter(picked.dir, false);
+			if (real !== null) {
+				announceOpening(real);
+				return { kind: "open", dir: real };
+			}
+			continue;
+		}
+		if (picked.kind === "resume") {
+			const real = tryEnter(picked.dir, false);
+			if (real !== null) {
+				announceOpening(real);
+				return { kind: "resume", dir: real, id: picked.id };
+			}
+			continue;
+		}
+		const creating = picked.kind === "new-project";
+		const answer = await text({
+			heading: ["", creating ? "New project folder" : "Open a folder"],
+			placeholder: "~/projects/my-project",
+			hint: creating
+				? "creates the folder if it does not exist and opens PanCode there"
+				: "path to an existing project folder (~/... or absolute)",
+			backLabel: "back",
+			clearOnExit: true,
+			validate: (value) => validateFolderPath(value, canonical, canonicalHome, !creating),
+		});
+		if (answer.kind === "quit") return { kind: "cancel" };
+		if (answer.kind === "back") continue;
+		const real = tryEnter(expandFolderInput(answer.value, canonical, canonicalHome), creating);
+		if (real !== null) {
+			announceOpening(real);
+			return { kind: "open", dir: real };
+		}
+	}
+}

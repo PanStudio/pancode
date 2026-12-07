@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -138,6 +138,36 @@ export function listSessionsForCwd(cwd: string): SessionMeta[] {
 }
 
 /**
+ * Walks `pancodeStateDir()/sessions/<cwdHash>/` and returns every readable session's
+ * metadata for `cwd`, newest activity first, reading `meta.json` only (one read per
+ * directory; ENOENT/unreadable skipped; never opening or statting `current.jsonl`).
+ */
+export function listSessionMetasForCwd(cwd: string): SessionMeta[] {
+	const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd));
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(dir, { withFileTypes: true });
+	} catch {
+		return [];
+	}
+	const sessions: SessionMeta[] = [];
+	for (const entry of entries) {
+		if (!entry.isDirectory()) continue;
+		const read = readSessionMetaFile(join(dir, entry.name, "meta.json"), entry.name);
+		if (!read.ok) continue;
+		const meta = read.meta as SessionMeta;
+		meta.lastActivityAt = meta.endedAt ?? meta.createdAt;
+		sessions.push(meta);
+	}
+	sessions.sort((a, b) => {
+		const aKey = a.lastActivityAt ?? a.createdAt ?? "";
+		const bKey = b.lastActivityAt ?? b.createdAt ?? "";
+		return aKey === bKey ? 0 : aKey > bKey ? -1 : 1;
+	});
+	return sessions;
+}
+
+/**
  * Lightweight session selectors for `cwd`, read from `meta.json` and directory names only
  * (never opening or parsing `current.jsonl`). Includes unreadable sessions so `session remove`
  * can target and delete them without parsing their ledger.
@@ -224,6 +254,25 @@ export function sessionWithMissingCwd(id: string): SessionMeta | null {
 }
 
 /**
+ * The session whose exact id is `id`, when its recorded directory still exists and resolves via `realpathSync` to the
+ * same canonical folder as `cwd` (for example recorded under a symlink alias and resumed from the canonical path).
+ */
+export function sessionForRealCwd(id: string, cwd: string): SessionMeta | null {
+	let meta: SessionMeta;
+	try {
+		meta = readSessionMeta(id) as SessionMeta;
+	} catch {
+		return null;
+	}
+	if (meta.id !== id) return null;
+	try {
+		return realpathSync(meta.cwd) === realpathSync(cwd) ? meta : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
  * Sessions in `cwd` held open by a process other than this one (#420). Reads only
  * each meta.json, never a ledger, because the interactive boot notice runs this on
  * the event loop right after first paint.
@@ -297,6 +346,103 @@ export function listSessionWorkspaces(): SessionWorkspace[] {
 				// Malformed metadata cannot name a workspace; try the next record in this bucket.
 			}
 		}
+	}
+	return found.sort((a, b) =>
+		a.lastActivityAt === b.lastActivityAt ? 0 : a.lastActivityAt > b.lastActivityAt ? -1 : 1,
+	);
+}
+
+interface RecentSessionWorkspace extends SessionWorkspace {
+	/** Up to `sessionsPerWorkspace` newest readable sessions already read in this pass. */
+	recentSessions: SessionMeta[];
+}
+
+interface RecentSessionWorkspacesOptions {
+	/** Distinct accepted workspace keys to collect before stopping past the mtime tie window. */
+	limit: number;
+	/**
+	 * Checked on a bucket's first readable `meta.json` before scanning the remaining sessions in that bucket.
+	 * Returning a non-null key accepts the bucket and counts aliases with the same key once toward `limit`;
+	 * returning `null` skips the rest of the bucket immediately.
+	 */
+	accept?: (cwd: string) => string | null;
+	/** Newest session metas to retain per accepted bucket (0 retains none). */
+	sessionsPerWorkspace?: number;
+}
+
+/**
+ * Recent workspaces for the pre-boot home screen, capped early by bucket directory mtime and read in one pass over
+ * `meta.json` only (zero per-session `statSync` calls and zero `current.jsonl` reads). Rejected buckets (home, system,
+ * deleted folders) stop after their first readable `meta.json`.
+ */
+export function listRecentSessionWorkspaces(options: RecentSessionWorkspacesOptions): RecentSessionWorkspace[] {
+	const root = join(pancodeStateDir(), "sessions");
+	let bucketEntries: Dirent[];
+	try {
+		bucketEntries = readdirSync(root, { withFileTypes: true });
+	} catch {
+		return [];
+	}
+	const buckets: Array<{ name: string; dir: string; mtimeMs: number }> = [];
+	for (const bucket of bucketEntries) {
+		if (!bucket.isDirectory()) continue;
+		const bucketDir = join(root, bucket.name);
+		try {
+			buckets.push({ name: bucket.name, dir: bucketDir, mtimeMs: statSync(bucketDir).mtimeMs });
+		} catch {
+			// Skip buckets removed between readdir and stat.
+		}
+	}
+	buckets.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	const found: RecentSessionWorkspace[] = [];
+	const acceptedKeys = new Set<string>();
+	const sessionsCap = options.sessionsPerWorkspace ?? 0;
+	let cutoffMtimeMs: number | null = null;
+	for (const bucket of buckets) {
+		// Once `limit` distinct workspaces are found, finish only buckets within the same 1 s mtime window.
+		if (cutoffMtimeMs !== null && bucket.mtimeMs < cutoffMtimeMs - 1_000) break;
+		let sessionEntries: Dirent[];
+		try {
+			sessionEntries = readdirSync(bucket.dir, { withFileTypes: true });
+		} catch {
+			continue;
+		}
+		let bucketCwd: string | null = null;
+		let bucketKey: string | null = null;
+		let rejected = false;
+		const metas: SessionMeta[] = [];
+		for (const session of sessionEntries) {
+			if (!session.isDirectory()) continue;
+			const read = readSessionMetaFile(join(bucket.dir, session.name, "meta.json"), session.name);
+			if (!read.ok) continue;
+			const meta = read.meta as SessionMeta;
+			if (cwdHash(meta.cwd) !== bucket.name) continue;
+			if (bucketCwd === null) {
+				bucketCwd = meta.cwd;
+				bucketKey = options.accept ? options.accept(meta.cwd) : meta.cwd;
+				if (bucketKey === null) {
+					rejected = true;
+					break;
+				}
+			}
+			meta.lastActivityAt = meta.endedAt ?? meta.createdAt;
+			metas.push(meta);
+		}
+		if (rejected || bucketCwd === null || bucketKey === null || metas.length === 0) continue;
+		metas.sort((a, b) => {
+			const aKey = a.lastActivityAt ?? a.createdAt ?? "";
+			const bKey = b.lastActivityAt ?? b.createdAt ?? "";
+			return aKey === bKey ? 0 : aKey > bKey ? -1 : 1;
+		});
+		const newest = metas[0] as SessionMeta;
+		found.push({
+			cwd: bucketCwd,
+			sessions: metas.length,
+			lastActivityAt: newest.lastActivityAt ?? newest.createdAt,
+			recentSessions: sessionsCap > 0 ? metas.slice(0, sessionsCap) : [],
+		});
+		acceptedKeys.add(bucketKey);
+		if (cutoffMtimeMs === null && acceptedKeys.size >= options.limit) cutoffMtimeMs = bucket.mtimeMs;
 	}
 	return found.sort((a, b) =>
 		a.lastActivityAt === b.lastActivityAt ? 0 : a.lastActivityAt > b.lastActivityAt ? -1 : 1,

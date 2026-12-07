@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { resolve } from "node:path";
 import { formatBootTrace } from "../core/boot-trace.js";
 import type { PancodeSettings } from "../core/config.js";
 import { validateSettingsFile } from "../core/config.js";
 import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { initializePancodeHome } from "../core/init.js";
-import { isInsidePancodePaneHost } from "../core/pane-host-socket.js";
+import { consumeApprovedWorkspaceToken, isInsidePancodePaneHost } from "../core/pane-host-socket.js";
 import { presetRoute } from "../core/presets.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { withRunOverrides } from "../core/run-overrides.js";
@@ -44,6 +45,15 @@ function chatRouteChosen(preset: string | undefined): boolean {
 	const { settings, issues } = validateSettingsFile();
 	const presets = { ...settings.presets, use: preset ?? settings.presets.use };
 	return issues.length > 0 || Boolean(settings.chat.connection) || presetRoute({ presets }, "chat") !== null;
+}
+
+/** Whether effective settings turn the home screen off, read without creating or migrating the home. */
+function homeSettingOff(): boolean {
+	try {
+		return readLayeredSettings(process.cwd()).settings.interface.home === "off";
+	} catch {
+		return validateSettingsFile().settings.interface.home === "off";
+	}
 }
 
 /**
@@ -92,26 +102,153 @@ function missingComponentExitMessage(verdict: ReturnType<typeof classifyDefaultC
 	return `${describeVerdict(verdict)}\nYour saved chat route is kept and no other connection is used. Or run \`pancode configure\` to choose another route.\n`;
 }
 
+interface RouteGateState {
+	startupSettings: PancodeSettings | undefined;
+	startupSettingsSources: Record<string, SettingsOrigin> | undefined;
+	setupRan: boolean;
+	lastKeptRouteNotice: string | null;
+}
+
+/**
+ * Validate and, when appropriate, adopt or configure the effective chat route for the current working directory.
+ * Runs for the launch directory before the home screen and again whenever the home screen or workspace picker
+ * switches into a different project folder.
+ */
+async function evaluateInteractiveRouteGate(
+	options: BootOptions,
+	deps: PancodeCommandDependencies,
+	existingHome: boolean,
+	install: typeof import("../domains/install/index.js"),
+	readStartupSettings: () => PancodeSettings,
+	state: RouteGateState,
+): Promise<number | null> {
+	const settings = state.startupSettings ?? readStartupSettings();
+	const routed = applyRouteOverlay(settings, options.route);
+	let verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
+	// The first boot after an upgrade installs a component the new version needs instead of stopping on it,
+	// once per upgrade, unless updates are opted out or the install came from a bundle file.
+	if (
+		verdict.kind === "missing-component" &&
+		install.claimComponentRestore(install.inspectInstallation().installer?.pinSource === "bundle-file")
+	) {
+		const { restoreConfiguredRuntimeComponents } = await import("../domains/install/runtime-components.js");
+		const say = (text: string): void => void process.stderr.write(`PanCode: ${text}\n`);
+		await restoreConfiguredRuntimeComponents(
+			{ completedStep: say, note: say, warn: say, commandAdvice: () => undefined },
+			{ settings: routed },
+		);
+		verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
+	}
+	let detected = false;
+	// A saved chat route stays the user's choice when it cannot be used: no
+	// other connection is borrowed for the session. One that only lacks its
+	// credential still opens, unavailable; one that cannot drive a session at
+	// all (or lacks its runtime SDK component) stops here with the reason and
+	// command. An unset route keeps discovery below.
+	const keptRoute =
+		(existingHome || verdict.kind === "missing-component") &&
+		verdict.kind !== "usable" &&
+		verdict.kind !== "no-connection";
+	if (keptRoute) {
+		if (verdict.kind === "missing-component") {
+			process.stderr.write(missingComponentExitMessage(verdict));
+			return 2;
+		}
+		if (verdict.kind !== "missing-credential") {
+			process.stderr.write(
+				`${describeVerdict(verdict)} Your saved chat route is kept and no other connection is used. Run \`pancode configure\` to fix it.\n`,
+			);
+			return 2;
+		}
+		const notice = wrapToTerminal(describeKeptChatRoute(routed, verdict));
+		if (notice !== state.lastKeptRouteNotice) {
+			process.stdout.write(notice);
+			state.lastKeptRouteNotice = notice;
+		}
+	} else if (existingHome && verdict.kind !== "usable") {
+		const { adoptDetectedChatRoute, describeAdoptedRoute } = await import("./detect-chat-routes.js");
+		const adopted = await adoptDetectedChatRoute(
+			settings,
+			async (question, defaultYes) => {
+				const { createInterface } = await import("node:readline/promises");
+				const { askYesNo } = await import("./ask.js");
+				const rl = createInterface({ input: process.stdin, output: process.stdout });
+				try {
+					return await askYesNo(rl, wrapToTerminal(question).trimEnd(), defaultYes);
+				} finally {
+					rl.close();
+				}
+			},
+			options.route?.preset,
+		);
+		if (adopted) {
+			state.startupSettings = adopted.settings;
+			state.startupSettingsSources = undefined;
+			detected = true;
+			process.stdout.write(wrapToTerminal(`${describeAdoptedRoute(adopted)} Change it with /config.`));
+		}
+	}
+	if (!detected && !keptRoute && verdict.kind !== "usable") {
+		// The one next action, and that nothing else can run until it is done (HI02).
+		process.stdout.write(
+			wrapToTerminal(
+				`${describeVerdict(verdict)} PanCode needs a model before it can do anything else, so setup starts now.`,
+			),
+		);
+		const { runConfigureCommand } = await import("./configure.js");
+		const configured = await runConfigureCommand([], process.stdin, process.stdout, true);
+		if (configured !== 0) return configured;
+		state.setupRan = true;
+		state.startupSettings = readStartupSettings();
+		const configuredVerdict = classifyDefaultConnection(
+			presetLeaves(state.startupSettings),
+			deps.inspectRuntimeComponent,
+		);
+		if (configuredVerdict.kind !== "usable" && configuredVerdict.kind !== "missing-credential") {
+			process.stderr.write(`${describeVerdict(configuredVerdict)} Configuration did not complete; startup canceled.\n`);
+			return 2;
+		}
+	}
+	return null;
+}
+
 export async function runPancodeCommand(
 	requested: BootOptions = {},
 	dependencies: Partial<PancodeCommandDependencies> = {},
 ): Promise<number> {
 	const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
+	const launchCwd = process.cwd();
 	let options = requested;
+	if (options.sessionFile !== undefined || (options.skillPaths !== undefined && options.skillPaths.length > 0)) {
+		// Resolve relative CLI path flags against the original launch directory before any home-screen or picker chdir.
+		options = {
+			...options,
+			...(options.sessionFile !== undefined ? { sessionFile: resolve(launchCwd, options.sessionFile) } : {}),
+			...(options.skillPaths !== undefined && options.skillPaths.length > 0
+				? { skillPaths: options.skillPaths.map((entry) => resolve(launchCwd, entry)) }
+				: {}),
+		};
+	}
 	// `--resume <id|prefix>` resolves with `/resume`'s own resolver before any prompt or the shell takes the terminal,
 	// so a miss or an ambiguous prefix ends the launch with exit 2; the orchestrator then receives the full id.
 	if (options.resume?.kind === "id" && !options.headless && !options.acp) {
 		const requestedId = options.resume.id;
-		const [{ resolveSessionTarget }, { listSessionListing, sessionWithMissingCwd }, { formatUnreadableSessionMessage }] =
-			await Promise.all([
-				import("../domains/session/names.js"),
-				import("../domains/session/history.js"),
-				import("../engine/session.js"),
-			]);
+		const [
+			{ resolveSessionTarget },
+			{ listSessionListing, sessionForRealCwd, sessionWithMissingCwd },
+			{ formatUnreadableSessionMessage },
+		] = await Promise.all([
+			import("../domains/session/names.js"),
+			import("../domains/session/history.js"),
+			import("../engine/session.js"),
+		]);
 		const listing = listSessionListing(process.cwd());
 		const match = resolveSessionTarget(listing.sessions, requestedId);
-		// A session whose directory is gone is listed in no workspace; its exact id still resumes it (C199).
-		const id = "id" in match ? match.id : sessionWithMissingCwd(requestedId)?.id;
+		// A session recorded under a symlink alias resolves by canonical cwd; one whose directory is gone still resumes by exact id (C199).
+		const id =
+			"id" in match
+				? match.id
+				: (sessionForRealCwd(requestedId, process.cwd())?.id ?? sessionWithMissingCwd(requestedId)?.id);
 		if (id === undefined) {
 			const unreadable = listing.unreadable.find((entry) => entry.id === requestedId);
 			if (unreadable) {
@@ -144,7 +281,8 @@ export async function runPancodeCommand(
 		process.stderr.write("pancode: a task on stdin needs a subcommand; use: pancode run -\n");
 		return 2;
 	}
-	if (terminalLeaseEligible(options) && isInsidePancodePaneHost()) {
+	const insidePaneHost = isInsidePancodePaneHost();
+	if (terminalLeaseEligible(options) && insidePaneHost) {
 		// Every completed hosted process releases its workspace, including a
 		// crash or signal exit, so its utility processes and sockets cannot linger. Interactive
 		// shutdown ends the process itself, so the exit event is the one place
@@ -162,121 +300,90 @@ export async function runPancodeCommand(
 	}
 	// ACP (and the GUI's sessions over it) and the interactive TUI have an operator to answer a keychain
 	// prompt; headless runs and the non-interactive boot keep the Copilot runtime's keychain closed.
-	if (options.acp || terminalLeaseEligible(options)) allowCopilotKeychain();
-	// A home with no chat route chosen sets up a model first: a new user's first `pancode` is usually typed in
-	// their home folder, and the folder question would otherwise end the launch before setup.
-	const deferWorkspaceCheck =
-		terminalLeaseEligible(options) && options.route?.connection === undefined && !chatRouteChosen(options.route?.preset);
-	if (!options.headless && !options.acp && !deferWorkspaceCheck) {
-		const { confirmStartupWorkspace } = await import("./workspace-check.js");
-		if (!(await confirmStartupWorkspace())) return 1;
+	const interactive = terminalLeaseEligible(options);
+	if (options.acp || interactive) allowCopilotKeychain();
+	let canonicalCwd: string | undefined;
+	let canonicalHome: string | undefined;
+	let concern: "home" | "system" | null = null;
+	let workspaceApprovedByLauncher = false;
+	let approvedBroadWorkspace: string | undefined;
+	let deferWorkspaceCheck = false;
+	let deferHomeCheck = false;
+	if (!options.headless && !options.acp) {
+		const [{ realpathSync }, { homedir }, { workspaceConcern }] = await Promise.all([
+			import("node:fs"),
+			import("node:os"),
+			import("./workspace-check.js"),
+		]);
+		canonicalCwd = realpathSync(launchCwd);
+		canonicalHome = realpathSync(homedir());
+		concern = workspaceConcern(canonicalCwd, canonicalHome);
+		// Consume and delete the one-shot workspace approval token unconditionally so neither child tools
+		// nor later commands inside the pane can inherit or replay it.
+		workspaceApprovedByLauncher = consumeApprovedWorkspaceToken(canonicalCwd, {
+			insidePaneHost,
+			terminalLease: interactive,
+		});
+		if (workspaceApprovedByLauncher && concern !== null) approvedBroadWorkspace = canonicalCwd;
+		// Plain project folders (`concern === null`) skip pre-setup settings reads and workspace confirmation altogether.
+		// Broad folders (`home`/`system`) only defer when either the home screen or first-run setup will handle them.
+		if (concern !== null && !workspaceApprovedByLauncher) {
+			const mayOpenHome =
+				interactive && !insidePaneHost && options.resume === undefined && (await import("./select.js")).canSelect();
+			deferHomeCheck = mayOpenHome && !homeSettingOff();
+			deferWorkspaceCheck =
+				!deferHomeCheck &&
+				interactive &&
+				options.route?.connection === undefined &&
+				!chatRouteChosen(options.route?.preset);
+			if (!deferWorkspaceCheck && !deferHomeCheck) {
+				const { confirmStartupWorkspace } = await import("./workspace-check.js");
+				if (!(await confirmStartupWorkspace(canonicalCwd))) return 1;
+				approvedBroadWorkspace = canonicalCwd;
+			}
+		}
+	} else {
+		// Always clear any inherited one-shot approval token on headless/ACP boots too.
+		consumeApprovedWorkspaceToken(null, { insidePaneHost, terminalLease: false });
 	}
-	let startupSettings: PancodeSettings | undefined;
-	let startupSettingsSources: Record<string, SettingsOrigin> | undefined;
+	const routeState: RouteGateState = {
+		startupSettings: undefined,
+		startupSettingsSources: undefined,
+		setupRan: false,
+		lastKeptRouteNotice: null,
+	};
 	// The project-layer notice already printed, so the trusted rereads below print only a new one.
 	let projectWarning: string | null = null;
 	let hasStartupProjectWarning = false;
-	let setupRan = false;
+	let installModule: typeof import("../domains/install/index.js") | undefined;
 	const readStartupSettings = (): PancodeSettings => {
 		const layered = readStrictLayeredSettings(process.cwd());
 		const warning = formatSettingsLayerWarning(layered);
 		if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
 		projectWarning = warning;
 		hasStartupProjectWarning = true;
-		startupSettings = layered.settings;
-		startupSettingsSources = layered.sources;
+		routeState.startupSettings = layered.settings;
+		routeState.startupSettingsSources = layered.sources;
 		return layered.settings;
 	};
-	if (terminalLeaseEligible(options)) {
+	if (interactive) {
 		const existingHome = homeIsReturning();
 		initializePancodeHome();
-		const install = await import("../domains/install/index.js");
-		install.repairSettingsAfterUpgrade();
+		installModule = await import("../domains/install/index.js");
+		installModule.repairSettingsAfterUpgrade();
 		// The user file remains a strict gate. Project layers retain their
 		// established best-effort diagnostics, but every subsequent boot phase
 		// consumes this same effective snapshot.
-		startupSettings = readStartupSettings();
-		const routed = applyRouteOverlay(startupSettings, options.route);
-		let verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
-		// The first boot after an upgrade installs a component the new version needs instead of stopping on it,
-		// once per upgrade, unless updates are opted out or the install came from a bundle file.
-		if (
-			verdict.kind === "missing-component" &&
-			install.claimComponentRestore(install.inspectInstallation().installer?.pinSource === "bundle-file")
-		) {
-			const { restoreConfiguredRuntimeComponents } = await import("../domains/install/runtime-components.js");
-			const say = (text: string): void => void process.stderr.write(`PanCode: ${text}\n`);
-			await restoreConfiguredRuntimeComponents(
-				{ completedStep: say, note: say, warn: say, commandAdvice: () => undefined },
-				{ settings: routed },
-			);
-			verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
-		}
-		let detected = false;
-		// A saved chat route stays the user's choice when it cannot be used: no
-		// other connection is borrowed for the session. One that only lacks its
-		// credential still opens, unavailable; one that cannot drive a session at
-		// all (or lacks its runtime SDK component) stops here with the reason and
-		// command. An unset route keeps discovery below.
-		const keptRoute =
-			(existingHome || verdict.kind === "missing-component") &&
-			verdict.kind !== "usable" &&
-			verdict.kind !== "no-connection";
-		if (keptRoute) {
-			if (verdict.kind === "missing-component") {
-				process.stderr.write(missingComponentExitMessage(verdict));
-				return 2;
-			}
-			if (verdict.kind !== "missing-credential") {
-				process.stderr.write(
-					`${describeVerdict(verdict)} Your saved chat route is kept and no other connection is used. Run \`pancode configure\` to fix it.\n`,
-				);
-				return 2;
-			}
-			process.stdout.write(
-				wrapToTerminal(describeKeptChatRoute(applyRouteOverlay(startupSettings, options.route), verdict)),
-			);
-		} else if (existingHome && verdict.kind !== "usable") {
-			const { adoptDetectedChatRoute, describeAdoptedRoute } = await import("./detect-chat-routes.js");
-			const adopted = await adoptDetectedChatRoute(
-				startupSettings,
-				async (question, defaultYes) => {
-					const { createInterface } = await import("node:readline/promises");
-					const { askYesNo } = await import("./ask.js");
-					const rl = createInterface({ input: process.stdin, output: process.stdout });
-					try {
-						return await askYesNo(rl, wrapToTerminal(question).trimEnd(), defaultYes);
-					} finally {
-						rl.close();
-					}
-				},
-				options.route?.preset,
-			);
-			if (adopted) {
-				startupSettings = adopted.settings;
-				startupSettingsSources = undefined;
-				detected = true;
-				process.stdout.write(wrapToTerminal(`${describeAdoptedRoute(adopted)} Change it with /config.`));
-			}
-		}
-		if (!detected && !keptRoute && verdict.kind !== "usable") {
-			// The one next action, and that nothing else can run until it is done (HI02).
-			process.stdout.write(
-				wrapToTerminal(
-					`${describeVerdict(verdict)} PanCode needs a model before it can do anything else, so setup starts now.`,
-				),
-			);
-			const { runConfigureCommand } = await import("./configure.js");
-			const configured = await runConfigureCommand([], process.stdin, process.stdout, true);
-			if (configured !== 0) return configured;
-			setupRan = true;
-			startupSettings = readStartupSettings();
-			const configuredVerdict = classifyDefaultConnection(presetLeaves(startupSettings), deps.inspectRuntimeComponent);
-			if (configuredVerdict.kind !== "usable" && configuredVerdict.kind !== "missing-credential") {
-				process.stderr.write(`${describeVerdict(configuredVerdict)} Configuration did not complete; startup canceled.\n`);
-				return 2;
-			}
-		}
+		routeState.startupSettings = readStartupSettings();
+		const gateExit = await evaluateInteractiveRouteGate(
+			options,
+			deps,
+			existingHome,
+			installModule,
+			readStartupSettings,
+			routeState,
+		);
+		if (gateExit !== null) return gateExit;
 	} else if (!options.headless && !options.acp) {
 		try {
 			const effective = readLayeredSettings(process.cwd()).settings;
@@ -288,31 +395,121 @@ export async function runPancodeCommand(
 			// Unreadable settings surface through the normal boot path.
 		}
 	}
-	if (deferWorkspaceCheck) {
+	let homeHandled = false;
+	const homeSetting = routeState.startupSettings?.interface.home ?? "auto";
+	if (
+		interactive &&
+		!insidePaneHost &&
+		options.resume === undefined &&
+		homeSetting !== "off" &&
+		canonicalCwd !== undefined &&
+		canonicalHome !== undefined
+	) {
+		const { isLauncherWindow } = await import("../core/terminal-host.js");
+		// Decide from cheap inputs first: plain project launches skip select.js, home-entries.js, and home-screen.js.
+		if (isLauncherWindow(process.env) || concern !== null) {
+			const { canSelect } = await import("./select.js");
+			if (canSelect()) {
+				const [{ homeScreenEligible }, { runHomeScreen }] = await Promise.all([
+					import("./home-entries.js"),
+					import("./home-screen.js"),
+				]);
+				if (
+					homeScreenEligible({
+						headless: Boolean(options.headless),
+						acp: Boolean(options.acp),
+						terminalLease: true,
+						canSelect: true,
+						resume: false,
+						setting: homeSetting,
+						env: process.env,
+						cwd: canonicalCwd,
+						home: canonicalHome,
+					})
+				) {
+					const beforeHome = process.cwd();
+					const outcome = await runHomeScreen({ cwd: canonicalCwd, home: canonicalHome });
+					if (outcome.kind === "exit") return 0;
+					if (outcome.kind === "cancel") return 1;
+					homeHandled = true;
+					if (outcome.kind === "start-here" && concern !== null) approvedBroadWorkspace = canonicalCwd;
+					if (process.cwd() !== beforeHome) {
+						const [{ realpathSync }, { workspaceConcern }] = await Promise.all([
+							import("node:fs"),
+							import("./workspace-check.js"),
+						]);
+						canonicalCwd = realpathSync(process.cwd());
+						concern = workspaceConcern(canonicalCwd, canonicalHome);
+						approvedBroadWorkspace = concern !== null ? canonicalCwd : undefined;
+						projectWarning = null;
+						routeState.startupSettings = readStartupSettings();
+						if (installModule !== undefined) {
+							const gateExit = await evaluateInteractiveRouteGate(
+								options,
+								deps,
+								true,
+								installModule,
+								readStartupSettings,
+								routeState,
+							);
+							if (gateExit !== null) return gateExit;
+						}
+					}
+					if (outcome.kind === "resume") {
+						options = { ...options, resume: { kind: "id", id: outcome.id } };
+					}
+				}
+			}
+		}
+	}
+	if (!homeHandled && concern !== null && !workspaceApprovedByLauncher && (deferWorkspaceCheck || deferHomeCheck)) {
 		const beforeWorkspaceCheck = process.cwd();
-		const { confirmStartupWorkspace } = await import("./workspace-check.js");
-		if (!(await confirmStartupWorkspace(beforeWorkspaceCheck, { afterSetup: setupRan }))) {
-			if (!setupRan) return 1;
+		const { confirmStartupWorkspace, workspaceConcern } = await import("./workspace-check.js");
+		if (!(await confirmStartupWorkspace(beforeWorkspaceCheck, { afterSetup: routeState.setupRan }))) {
+			if (!routeState.setupRan) return 1;
 			process.stdout.write(wrapToTerminal("Your model is set up. cd into a project folder and run pancode there."));
 			return 0;
 		}
 		if (process.cwd() !== beforeWorkspaceCheck) {
-			// The picker chdir'd into a project; reload settings for the chosen workspace so an already-trusted
-			// `.pancode/settings.yaml` takes effect even when the trust card returns "none".
+			const { realpathSync } = await import("node:fs");
+			canonicalCwd = realpathSync(process.cwd());
+			concern = canonicalHome !== undefined ? workspaceConcern(canonicalCwd, canonicalHome) : null;
+			approvedBroadWorkspace = concern !== null ? canonicalCwd : undefined;
+			// The picker chdir'd into a project; reload settings and re-run the route gate for the chosen workspace.
 			projectWarning = null;
-			startupSettings = readStartupSettings();
+			routeState.startupSettings = readStartupSettings();
+			if (installModule !== undefined) {
+				const gateExit = await evaluateInteractiveRouteGate(
+					options,
+					deps,
+					true,
+					installModule,
+					readStartupSettings,
+					routeState,
+				);
+				if (gateExit !== null) return gateExit;
+			}
+		} else if (canonicalCwd !== undefined) {
+			approvedBroadWorkspace = canonicalCwd;
 		}
 	}
+	const startupSettings = routeState.startupSettings;
 	if (startupSettings) {
 		// The workspace launcher runs after the configuration gate, so a first
 		// run answers its questions in the plain terminal, and before the lease,
 		// so nothing has claimed the terminal the pane host is about to take.
-		const { maybeLaunchWorkspace } = await import("./workspace-launch.js");
-		const launched = await maybeLaunchWorkspace(options, startupSettings);
+		const { maybeLaunchWorkspace, withWorkspaceHandover } = await import("./workspace-launch.js");
+		const launched = await withWorkspaceHandover(
+			{
+				launchCwd,
+				...(approvedBroadWorkspace !== undefined ? { approvedWorkspace: approvedBroadWorkspace } : {}),
+			},
+			() => maybeLaunchWorkspace(options, startupSettings),
+		);
 		if (launched !== null) return launched;
 	}
 	let trustCardNotices: string[] | undefined;
-	if (terminalLeaseEligible(options)) {
+	if (interactive) {
 		// One card for the repository's own configuration, before anything reads it into the session (S-76).
 		// It runs after the workspace relaunch so only the process that hosts the session asks.
 		const trustCheck = precheckProjectTrust(process.cwd());
@@ -335,15 +532,15 @@ export async function runPancodeCommand(
 			}
 			// The per-file notices are held after the card: a skipped card is answered by the header's `/trust`
 			// reminder, and a trusted project names what its connections still need, also after `/trust`'s restart.
-			trustCardNotices = launchTrustNotices(outcome, process.cwd(), startupSettings);
-		} else if (trustCheck.hasTrustedProjectConnections && startupSettings !== undefined) {
+			trustCardNotices = launchTrustNotices(outcome, process.cwd(), routeState.startupSettings);
+		} else if (trustCheck.hasTrustedProjectConnections && routeState.startupSettings !== undefined) {
 			const { launchTrustNotices } = await import("./project-trust-card.js");
-			trustCardNotices = launchTrustNotices("none", process.cwd(), startupSettings);
+			trustCardNotices = launchTrustNotices("none", process.cwd(), routeState.startupSettings);
 		}
 	}
 	let terminalLease: import("../interactive/terminal-lease.js").TerminalLease | undefined;
 	try {
-		if (terminalLeaseEligible(options)) {
+		if (interactive) {
 			// Ask for the background before the lease owns stdin and before the
 			// theme is created, so the palette matches a dark or light terminal.
 			const { awaitHandedTerminalSize, probeTerminalBackground } = await import("../core/terminal-background.js");
@@ -354,10 +551,10 @@ export async function runPancodeCommand(
 			if (instantShellEnabled()) {
 				let stage0FrameId: number | null = null;
 				const { withHostInterface } = await import("../core/terminal-host.js");
-				const shellSources = startupSettingsSources ?? readLayeredSettings(process.cwd()).sources;
+				const shellSources = routeState.startupSettingsSources ?? readLayeredSettings(process.cwd()).sources;
 				// The probe above has named the terminal, so PanTerm's interface values apply from the first frame.
 				const shellSettings = withHostInterface(
-					startupSettings ?? readLayeredSettings(process.cwd()).settings,
+					routeState.startupSettings ?? readLayeredSettings(process.cwd()).settings,
 					(path) => shellSources[path] !== undefined,
 				);
 				terminalLease = createProcessTerminalLease({
@@ -386,8 +583,10 @@ export async function runPancodeCommand(
 			() =>
 				deps.bootOrchestrator({
 					...options,
-					...(startupSettings ? { startupSettings } : {}),
-					...(startupSettingsSources !== undefined ? { startupSettingsSources } : {}),
+					...(routeState.startupSettings ? { startupSettings: routeState.startupSettings } : {}),
+					...(routeState.startupSettingsSources !== undefined
+						? { startupSettingsSources: routeState.startupSettingsSources }
+						: {}),
 					...(hasStartupProjectWarning ? { startupProjectWarning: projectWarning } : {}),
 					...(trustCardNotices !== undefined ? { trustCardNotices } : {}),
 					...(terminalLease ? { terminalLease } : {}),
