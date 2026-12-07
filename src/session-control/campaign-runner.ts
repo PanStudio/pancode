@@ -60,6 +60,8 @@ import {
 	writeCampaignManifest,
 } from "../lib/campaign/store.js";
 import {
+	CAMPAIGN_MAX_ENTRIES,
+	CAMPAIGN_MAX_REPEAT,
 	CAMPAIGN_SCHEMA_VERSION,
 	type CampaignEntryCompletion,
 	type CampaignEntryResult,
@@ -405,7 +407,13 @@ async function followRun(
 export function createCampaignRunner(workspace: string, options?: CampaignRunnerOptions): CampaignRunner {
 	const listeners = new Set<() => void>();
 	const notify = (): void => {
-		for (const listener of listeners) listener();
+		for (const listener of listeners) {
+			try {
+				listener();
+			} catch {
+				// Listener errors never break a running campaign.
+			}
+		}
 	};
 
 	let current: {
@@ -419,8 +427,13 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 	const validateRequest = (request: CampaignRunRequest): { fixture: string; out: string; id: string } => {
 		if (request.prompt.trim().length === 0) throw new Error("campaign needs a non-empty prompt");
 		if (request.roster.length === 0) throw new Error("campaign needs at least one roster entry");
-		if (!Number.isInteger(request.repeat) || request.repeat < 1) {
-			throw new Error("repeat must be a positive integer");
+		if (!Number.isInteger(request.repeat) || request.repeat < 1 || request.repeat > CAMPAIGN_MAX_REPEAT) {
+			throw new Error(`repeat must be a whole number from 1 to ${CAMPAIGN_MAX_REPEAT}`);
+		}
+		if (request.repeat * request.roster.length > CAMPAIGN_MAX_ENTRIES) {
+			throw new Error(
+				`campaign has ${request.repeat * request.roster.length} entries (${request.roster.length} roster x ${request.repeat} repeat), exceeding the limit of ${CAMPAIGN_MAX_ENTRIES}`,
+			);
 		}
 		if (
 			!Number.isInteger(request.timeoutSeconds) ||
@@ -504,6 +517,20 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 		const answersText = request.answers.trim().length > 0 ? request.answers : "answers: []\n";
 		const graderDir = request.grader !== null ? resolve(workspace, request.grader) : null;
 
+		let fatalError: string | null = null;
+		const persistEntryAndManifest = (entry: CampaignEntryResult): void => {
+			try {
+				writeCampaignEntry(entry.dir, entry);
+			} catch (error) {
+				entry.error = entry.error ?? `write entry: ${errorText(error)}`;
+			}
+			try {
+				writeCampaignManifest(out, record);
+			} catch (error) {
+				fatalError = fatalError ?? `write manifest: ${errorText(error)}`;
+			}
+		};
+
 		try {
 			let slot = 0;
 			for (let repetition = 0; repetition < request.repeat; repetition++) {
@@ -516,22 +543,21 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 					if (signal.aborted) {
 						entry.status = "canceled";
 						entry.error = "canceled before it started";
-						writeCampaignEntry(entry.dir, entry);
-						writeCampaignManifest(out, record);
+						persistEntryAndManifest(entry);
 						notify();
 						continue;
 					}
 					entry.status = "running";
 					entry.startedAt = new Date().toISOString();
 					if (current) current.progress = `${lead}: running`;
-					makeDirectorySync(entry.dir);
-					writeCampaignEntry(entry.dir, entry);
-					writeCampaignManifest(out, record);
-					notify();
-
-					const project = join(entry.dir, "project");
-					const home = join(entry.dir, "home");
 					try {
+						makeDirectorySync(entry.dir);
+						writeCampaignEntry(entry.dir, entry);
+						writeCampaignManifest(out, record);
+						notify();
+
+						const project = join(entry.dir, "project");
+						const home = join(entry.dir, "home");
 						copyFixture(fixture, project, out);
 						mkdirSync(home, { mode: 0o700 });
 						const started = performance.now();
@@ -601,18 +627,23 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 						entry.error = errorText(error);
 					}
 					if (current) current.progress = `${lead}: ${entry.status}`;
-					writeCampaignEntry(entry.dir, entry);
-					writeCampaignManifest(out, record);
+					persistEntryAndManifest(entry);
 					notify();
 				}
 			}
+		} catch (error) {
+			fatalError = errorText(error);
 		} finally {
 			record.canceled = signal.aborted;
 			record.completedAt = new Date().toISOString();
-			writeCampaignManifest(out, record);
+			try {
+				writeCampaignManifest(out, record);
+			} catch (error) {
+				fatalError = fatalError ?? `write manifest: ${errorText(error)}`;
+			}
 			if (current && current.record.id === record.id) {
 				current.running = false;
-				current.progress = signal.aborted ? "canceled" : "complete";
+				current.progress = fatalError !== null ? `error: ${fatalError}` : signal.aborted ? "canceled" : "complete";
 			}
 			await runs.dispose().catch(() => undefined);
 			notify();
@@ -759,7 +790,13 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 			current = { record, progress: "starting", running: true, controller, runs };
 			notify();
 
-			void executeCampaign(request, fixture, out, record, runs, verify, controller);
+			void executeCampaign(request, fixture, out, record, runs, verify, controller).catch((error) => {
+				if (current && current.record.id === record.id) {
+					current.running = false;
+					current.progress = `error: ${errorText(error)}`;
+				}
+				notify();
+			});
 			return summarizeCampaign(record);
 		},
 		cancel: () => {

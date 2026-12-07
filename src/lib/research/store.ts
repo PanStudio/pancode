@@ -11,6 +11,8 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { canonicalizeExistingPath } from "../../core/path-canonical.js";
+import { repositoryRoot } from "../../core/project-root.js";
 import {
 	RESEARCH_CAMPAIGN_VERSION,
 	type ResearchCampaign,
@@ -49,7 +51,9 @@ const JOURNAL_TYPES = new Set<ResearchJournalEvent["type"]>([
 ]);
 
 export function researchDataDir(workspace: string): string {
-	return join(workspace, RESEARCH_DATA_REL);
+	const home = canonicalizeExistingPath(workspace);
+	const root = repositoryRoot(home) ?? home;
+	return join(root, RESEARCH_DATA_REL);
 }
 
 export function isResearchCampaignId(id: string): boolean {
