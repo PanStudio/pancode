@@ -240,17 +240,22 @@ export class HostAttachments implements HostAttachmentsApi {
 		this.publish(entry);
 	}
 
-	route(id: string, expected: string | null = null): HostRoute | null {
+	/** Inspection alone exposes state, never a forward or its identity. */
+	route(id: string): Pick<HostRoute, "kind"> | null;
+	route(id: string, expected: string | null): HostRoute | null;
+	route(id: string, expected?: string | null): HostRoute | Pick<HostRoute, "kind"> | null {
 		const entry = this.entries.get(id);
 		if (!entry || this.stopped) return null;
-		if (expected !== null && entry.attachment.endpointKey !== expected)
+		if (expected !== undefined && entry.attachment.endpointKey !== expected)
 			throw new AppProblem("conflict", "The registered destination changed. Select the host again before continuing.");
 		const state = entry.attachment.state;
 		if (state !== "ready") return { kind: "pending", state };
 		const live = entry.live;
 		if (live?.localPort && live.remotePort && live.forward && live.command) {
-			if (running(live.forward.child) && running(live.command.child))
+			if (running(live.forward.child) && running(live.command.child)) {
+				if (expected === undefined) return { kind: "ready" };
 				return { kind: "ready", port: live.localPort, remotePort: live.remotePort, token: live.identity };
+			}
 		}
 		return { kind: "pending", state: "connecting" };
 	}

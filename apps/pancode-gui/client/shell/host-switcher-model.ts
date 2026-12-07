@@ -72,8 +72,8 @@ export function attachmentStatus(state: HostAttachmentState | "local"): { label:
 }
 
 /** Where the app for a machine opens: the root for this machine, the host prefix for a registered host. */
-export function hostDestination(id: string | null): string {
-	return id === null || id === "local" ? "/" : `/m/${encodeURIComponent(id)}/`;
+export function hostDestination(target: { id: string; endpointKey: string } | null): string {
+	return target ? `/m/${encodeURIComponent(target.id)}/@${target.endpointKey}/` : "/";
 }
 
 /** The PanCode that serves this browser's address, by the machine name its server reports. */
@@ -113,8 +113,7 @@ export function pendingOutcome(
 	if (pending === null) return { kind: "stop" };
 	const row = attachments.find((attachment) => attachment.id === pending.id);
 	if (!row || row.endpointKey !== pending.endpointKey) return { kind: "stop" };
-	if (row.state === "ready")
-		return { kind: "go", destination: `${hostDestination(pending.id)}#endpoint=${row.endpointKey}` };
+	if (row.state === "ready") return { kind: "go", destination: hostDestination(pending) };
 	if (row.state === "failed" || row.state === "version-mismatch" || row.state === "detached") return { kind: "stop" };
 	return { kind: "wait" };
 }
