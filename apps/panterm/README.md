@@ -86,6 +86,10 @@ apps/panterm/build.sh \
 - Runtime libraries linked dynamically are `libfreetype.so.6` and `libfontconfig.so.1` (only unversioned core FreeType <= 2.6 / Fontconfig <= 2.10 symbols), plus `libvulkan.so.1`, `libwayland-client.so.0` / `libX11.so.6`, and `libxkbcommon.so.0` loaded via `dlopen` at runtime. Installers must check for `glibc >= 2.28` before installing PanTerm on Linux x64.
 - Output lands in `<out-dir>/panterm-x86_64-unknown-linux-gnu/` containing `panterm` and the licence/notice files (`LICENSE`, `LICENSE-JetBrainsMono.txt`, `LICENSE-DejaVu.txt`, `LICENSE-NerdFonts.txt`, `NOTICE-NerdFonts-Components.txt`).
 
+### macOS (Apple Silicon and Intel x64 via GitHub macOS runners)
+
+`apps/panterm/macos/build.sh` builds `panterm-<version>-darwin-arm64.tar.gz` (`MACOSX_DEPLOYMENT_TARGET=11.0`) and `panterm-<version>-darwin-x64.tar.gz` (`MACOSX_DEPLOYMENT_TARGET=10.15`) on a macOS host from the same `upstream.lock` pin, embedded fonts, and patch queue, packing each `PanTerm.app` deterministically with `apps/panterm/macos/pack-app.py`. The bundled `PanTerm.app` is ad-hoc signed (`codesign --force --deep --sign -`), not Apple Developer ID signed or notarized: PanCode's installer (`scripts/install.sh`) downloads the release archive with `curl`, so macOS does not attach a `com.apple.quarantine` extended attribute and `PanTerm.app` opens directly, whereas a copy downloaded manually through a web browser carries `com.apple.quarantine` and requires `xattr -dr com.apple.quarantine ~/Applications/PanTerm.app` before first launch.
+
 ### Unsupported / deferred targets
 
 Other targets are intentionally refused by `build.sh`:
