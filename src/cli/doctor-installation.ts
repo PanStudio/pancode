@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
+import { readBoundedFileSync } from "../core/bounded-file.js";
 import { missingBuildFiles, staleRunningBuilds } from "../core/running-build.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { packageManagerLaunch } from "../core/self-update.js";
@@ -23,12 +24,23 @@ function pathPresent(path: string): boolean {
 	}
 }
 
-function readText(path: string): string | null {
+const MAX_INSTALLATION_FILE_BYTES = 1_048_576;
+
+function readBytes(path: string): Buffer | null {
 	try {
-		return readFileSync(path, "utf8");
+		return readBoundedFileSync(
+			path,
+			MAX_INSTALLATION_FILE_BYTES,
+			() => true,
+			() => new Error("Installation file is not a small regular file."),
+		);
 	} catch {
 		return null;
 	}
+}
+
+function readText(path: string): string | null {
+	return readBytes(path)?.toString("utf8") ?? null;
 }
 
 function listMatching(dir: string, match: (name: string) => boolean): string[] {
@@ -216,12 +228,8 @@ function readMenuOwnerSummary(localAppDir: string | null, menuPath: unknown): st
 		const selfId = basename(localAppDir);
 		let verified = typeof menuPath !== "string";
 		if (typeof menuPath === "string" && existsSync(menuPath)) {
-			try {
-				const actualSha = createHash("sha256").update(readFileSync(menuPath)).digest("hex");
-				verified = actualSha === parsed.menuSha256;
-			} catch {
-				verified = false;
-			}
+			const menuBytes = readBytes(menuPath);
+			verified = menuBytes !== null && createHash("sha256").update(menuBytes).digest("hex") === parsed.menuSha256;
 		}
 		if (!verified) return `owner: ${ownerMode} (unverified)`;
 		return parsed.id === selfId ? `owner: ${ownerMode}` : `owner: ${ownerMode} (other launcher)`;

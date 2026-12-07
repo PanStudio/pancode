@@ -232,6 +232,59 @@ export function recognizedImageProtocolOverride(
 	return null;
 }
 
+async function probeUntilDa1(
+	stdin: NodeJS.ReadStream,
+	stdout: NodeJS.WriteStream,
+	query: string,
+	timeoutMs: number,
+	cleanupWrite?: string,
+): Promise<string> {
+	const wasRaw = stdin.isRaw;
+	let buffer = "";
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let onData: ((chunk: Buffer | string) => void) | undefined;
+	let enteredRaw = false;
+	let wroteQuery = false;
+	try {
+		return await new Promise<string>((resolve) => {
+			const finish = (): void => {
+				if (timer !== undefined) {
+					clearTimeout(timer);
+					timer = undefined;
+				}
+				if (onData !== undefined) {
+					stdin.off("data", onData);
+					onData = undefined;
+				}
+				resolve(buffer);
+			};
+			onData = (chunk: Buffer | string): void => {
+				// Replies are ASCII. A one-byte view keeps a multibyte key split across reads intact for handback.
+				buffer += (typeof chunk === "string" ? Buffer.from(chunk) : chunk).toString("latin1");
+				DA1_REPLY.lastIndex = 0;
+				if (DA1_REPLY.test(buffer)) finish();
+				DA1_REPLY.lastIndex = 0;
+			};
+			stdin.setRawMode(true);
+			enteredRaw = true;
+			stdin.on("data", onData);
+			stdin.resume();
+			timer = setTimeout(finish, timeoutMs);
+			stdout.write(query);
+			wroteQuery = true;
+		});
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+		if (onData !== undefined) stdin.off("data", onData);
+		try {
+			if (wroteQuery && cleanupWrite !== undefined) stdout.write(cleanupWrite);
+		} finally {
+			stdin.pause();
+			if (enteredRaw) stdin.setRawMode(wasRaw);
+		}
+	}
+}
+
 async function probeTerminalRefreshRate(
 	options: { stdin?: NodeJS.ReadStream; stdout?: NodeJS.WriteStream; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
 ): Promise<number | null> {
@@ -241,35 +294,15 @@ async function probeTerminalRefreshRate(
 	if (!stdin.isTTY || !stdout.isTTY) return null;
 	const host = terminalHost(env);
 	if (host.panterm === null || host.herdr !== null) return null;
-	const wasRaw = stdin.isRaw;
-	let buffer = "";
-	let reply = "";
-	try {
-		reply = await new Promise<string>((resolve) => {
-			const finish = (): void => {
-				clearTimeout(timer);
-				stdin.off("data", onData);
-				resolve(buffer);
-			};
-			const onData = (chunk: Buffer | string): void => {
-				buffer += (typeof chunk === "string" ? Buffer.from(chunk) : chunk).toString("latin1");
-				DA1_REPLY.lastIndex = 0;
-				if (DA1_REPLY.test(buffer)) finish();
-				DA1_REPLY.lastIndex = 0;
-			};
-			const timer = setTimeout(finish, options.timeoutMs ?? 200);
-			stdin.setRawMode(true);
-			stdin.on("data", onData);
-			stdin.resume();
-			// Follow CSI ? 7701 h with DA1, which every terminal answers, so a PanTerm build or SSH hop
-			// that ignores 7701 costs one round trip instead of waiting for the timeout.
-			stdout.write(`\u001b[?${PANTERM_REFRESH_MODE}h\u001b[c`);
-		});
-	} finally {
-		stdout.write(`\u001b[?${PANTERM_REFRESH_MODE}l`);
-		stdin.pause();
-		stdin.setRawMode(wasRaw);
-	}
+	// Follow CSI ? 7701 h with DA1, which every terminal answers, so a PanTerm build or SSH hop
+	// that ignores 7701 costs one round trip instead of waiting for the timeout.
+	const reply = await probeUntilDa1(
+		stdin,
+		stdout,
+		`\u001b[?${PANTERM_REFRESH_MODE}h\u001b[c`,
+		options.timeoutMs ?? 200,
+		`\u001b[?${PANTERM_REFRESH_MODE}l`,
+	);
 	REFRESH_REPORT_REPLY.lastIndex = 0;
 	let lastMilliHertz: number | null = null;
 	for (const [, raw = ""] of reply.matchAll(REFRESH_REPORT_REPLY)) {
@@ -298,32 +331,7 @@ export async function probeTerminalHost(
 	const initial = terminalHost(env);
 	if (initial.herdr !== null) return;
 	if (initial.panterm === null) {
-		const wasRaw = stdin.isRaw;
-		let buffer = "";
-		let reply = "";
-		try {
-			reply = await new Promise<string>((resolve) => {
-				const finish = (): void => {
-					clearTimeout(timer);
-					stdin.off("data", onData);
-					resolve(buffer);
-				};
-				const onData = (chunk: Buffer | string): void => {
-					buffer += (typeof chunk === "string" ? Buffer.from(chunk) : chunk).toString("latin1");
-					DA1_REPLY.lastIndex = 0;
-					if (DA1_REPLY.test(buffer)) finish();
-					DA1_REPLY.lastIndex = 0;
-				};
-				const timer = setTimeout(finish, options.timeoutMs ?? 200);
-				stdin.setRawMode(true);
-				stdin.on("data", onData);
-				stdin.resume();
-				stdout.write("\u001b[>0q\u001b[c");
-			});
-		} finally {
-			stdin.pause();
-			stdin.setRawMode(wasRaw);
-		}
+		const reply = await probeUntilDa1(stdin, stdout, "\u001b[>0q\u001b[c", options.timeoutMs ?? 200);
 		for (const [, version = ""] of reply.matchAll(XTVERSION_REPLY)) reportTerminalVersion(version);
 		const rest = reply.replace(XTVERSION_REPLY, "").replace(DA1_REPLY, "");
 		if (rest.length > 0) stdin.unshift(Buffer.from(rest, "latin1"));
@@ -364,34 +372,13 @@ export async function probeTerminalBackground(
 		}
 		return terminalBackground(env);
 	}
-	const wasRaw = stdin.isRaw;
-	let buffer = "";
-	let reply = "";
-	try {
-		reply = await new Promise<string>((resolve) => {
-			const finish = (): void => {
-				clearTimeout(timer);
-				stdin.off("data", onData);
-				resolve(buffer);
-			};
-			const onData = (chunk: Buffer | string): void => {
-				// Replies are ASCII. A one-byte view keeps a multibyte key split across reads intact for handback.
-				buffer += (typeof chunk === "string" ? Buffer.from(chunk) : chunk).toString("latin1");
-				DA1_REPLY.lastIndex = 0;
-				if (DA1_REPLY.test(buffer)) finish();
-				DA1_REPLY.lastIndex = 0;
-			};
-			const timer = setTimeout(finish, options.timeoutMs ?? 200);
-			stdin.setRawMode(true);
-			stdin.on("data", onData);
-			stdin.resume();
-			// With a forced theme, skip OSC 11 and ask XTVERSION and DA1 alone for PanTerm identity (and VS Code image support).
-			stdout.write(themeForced ? "\u001b[>0q\u001b[c" : "\u001b]11;?\u0007\u001b[>0q\u001b[c");
-		});
-	} finally {
-		stdin.pause();
-		stdin.setRawMode(wasRaw);
-	}
+	// With a forced theme, skip OSC 11 and ask XTVERSION and DA1 alone for PanTerm identity (and VS Code image support).
+	const reply = await probeUntilDa1(
+		stdin,
+		stdout,
+		themeForced ? "\u001b[>0q\u001b[c" : "\u001b]11;?\u0007\u001b[>0q\u001b[c",
+		options.timeoutMs ?? 200,
+	);
 	if (!themeForced || vscode) {
 		const sixel = da1SupportsSixel(reply);
 		if (sixel !== null) reportedSixel = sixel;
