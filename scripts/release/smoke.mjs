@@ -245,12 +245,16 @@ function assertBrandClean(output, label) {
 function resolveEmbeddedTerminalSpec() {
 	// Match the exact platform, arch, glibc and placement gates install.sh / install.ps1 apply.
 	if (linux && isWslHost && process.arch === "x64" && target === "linux-x64") {
+		const localAppData = typeof env.LOCALAPPDATA === "string" ? env.LOCALAPPDATA.trim() : "";
+		if (!localAppData) {
+			return { spec: null, skipReason: "WSL LOCALAPPDATA unset" };
+		}
 		return {
 			spec: {
 				suffix: "-win-x64.zip",
 				expectedTarget: "win-x64",
 				bin: "panterm.exe",
-				dir: () => join(env.LOCALAPPDATA, "PanCode", "PanTerm"),
+				dir: () => join(localAppData, "PanCode", "PanTerm"),
 			},
 			skipReason: null,
 		};
@@ -330,6 +334,18 @@ function verifyEmbeddedTerminalInstalled() {
 	const binSha = createHash("sha256").update(readFileSync(binPath)).digest("hex");
 	if (receipt.archiveSha256 !== archiveSha || receipt.binarySha256 !== binSha)
 		throw new Error(`embedded terminal receipt digest mismatch at ${receiptPath}`);
+}
+
+function verifyEmbeddedTerminalRemoved() {
+	const { spec } = resolveEmbeddedTerminalSpec();
+	if (spec === null) return;
+	const asset = pantermFiles.find((name) => name.endsWith(spec.suffix));
+	if (!asset) return;
+	const ptVersion = asset.slice("panterm-".length, -spec.suffix.length);
+	const ptDir = spec.dir(ptVersion);
+	if (existsSync(ptDir)) {
+		throw new Error(`uninstall left embedded terminal directory at ${ptDir}`);
+	}
 }
 
 function installBundle(modifyPath) {
@@ -513,6 +529,7 @@ try {
 		const output = runWithOutput(command("pancode"), ["uninstall", "--yes"], guiEnv);
 		assertBrandClean(output, "uninstall");
 		waitRemoved();
+		verifyEmbeddedTerminalRemoved();
 		if (!windows) {
 			const text = existsSync(rcFile) ? readFileSync(rcFile, "utf8") : "";
 			if (text.includes(pathMark) || text.includes(bin))
@@ -536,6 +553,7 @@ try {
 			const output = runWithOutput(command("pancode"), ["uninstall", "--yes"], guiEnv);
 			assertBrandClean(output, "final uninstall");
 			waitRemoved();
+			verifyEmbeddedTerminalRemoved();
 			verifyZeroGuiResidue(activeGuiUnit);
 			activeGuiUnit = null;
 		});
