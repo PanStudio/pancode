@@ -13,7 +13,7 @@ import {
 	releaseVersionUrl,
 } from "../core/release-version.js";
 import { runCommandVector } from "../core/safe-exec.js";
-import { shellQuote } from "../core/shell-quote.js";
+import { psSingleQuoted, shellQuote } from "../core/shell-quote.js";
 import { pancodeDirLayoutProblems, resolvePancodeDirs } from "../core/xdg.js";
 import { createUpdateLog, deferredUpdateTarget, installHold } from "../domains/install/deferred-update.js";
 import { runDoctor } from "../domains/install/doctor.js";
@@ -460,7 +460,7 @@ function handoverCommand(installation: Installation): string {
 	const command = (windows ? /^[A-Za-z0-9_.\\/:@=+-]+$/u : /^[A-Za-z0-9_./:@=+-]+$/u).test(launcher)
 		? launcher
 		: windows
-			? `& '${launcher.replaceAll("'", "''")}'`
+			? `& ${psSingleQuoted(launcher)}`
 			: shellQuote(launcher);
 	return `${command} gui background install --handover`;
 }
