@@ -13,7 +13,7 @@
   <key>CFBundleIdentifier</key>
   <string>dev.pancode.PanCode</string>
   <key>CFBundleGetInfoString</key>
-  <string>PanCode terminal window (PanTerm)</string>
+  <string>PanCode</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -51,6 +51,6 @@
   <key>TICapsLockLanguageSwitchCapable</key>
   <true/>
   <key>NSHumanReadableCopyright</key>
-  <string>PanCode. Built on Rio (MIT, Copyright (c) Raphael Amorim).</string>
+  <string>PanCode</string>
 </dict>
 </plist>

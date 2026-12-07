@@ -299,7 +299,7 @@ index 5226015..328bb71 100644
  
  #[derive(Serialize, Deserialize, Args, Default, Debug, Clone, PartialEq, Eq)]
  pub struct TerminalOptions {
-+    /// Configuration directory containing config.toml (the only config source PanTerm reads).
++    /// Configuration directory containing config.toml (the only config source PanCode reads).
 +    #[clap(long, value_name = "DIR", value_hint = ValueHint::DirPath)]
 +    pub config_dir: Option<PathBuf>,
 +
@@ -344,7 +344,7 @@ index da4a544..ecea42f 100644
              ),
          };
 +        if shell_program.map_or(true, |p| p.trim().is_empty()) {
-+            return Err("PanTerm refuses to spawn a default shell without [shell].program or -e".into());
++            return Err("PanCode refuses to spawn a default shell without [shell].program or -e".into());
 +        }
  
          let pty;
@@ -432,7 +432,7 @@ index d24e910..8d0702d 100644
 -        return Ok(());
 +    let Some(config_dir) = args.window_options.terminal_options.config_dir.clone() else {
 +        panterm_policy::fatal_startup_error(
-+            "--config-dir <DIR> is required (PanTerm reads configuration only from --config-dir and does not start a default shell)",
++            "--config-dir <DIR> is required (PanCode's terminal window reads configuration only from --config-dir and does not start a default shell)",
 +            console_attached,
 +        );
 +    };
@@ -602,7 +602,7 @@ index 0000000..898edfb
 +/// Report a fatal startup error the way Rio reports fatal errors on each
 +/// platform, and exit non-zero without launching a shell.
 +pub fn fatal_startup_error(reason: &str, console_attached: bool) -> ! {
-+    eprintln!("panterm: {reason}");
++    eprintln!("PanCode: {reason}");
 +
 +    #[cfg(windows)]
 +    {
@@ -621,7 +621,7 @@ index 0000000..898edfb
 +                MessageBoxW(
 +                    std::ptr::null_mut(),
 +                    crate::panic::win32_string(reason).as_ptr(),
-+                    crate::panic::win32_string("PanTerm: Startup Error").as_ptr(),
++                    crate::panic::win32_string("PanCode: Startup Error").as_ptr(),
 +                    MB_ICONERROR | MB_OK | MB_SETFOREGROUND | MB_TASKMODAL,
 +                );
 +            }
@@ -753,7 +753,7 @@ index e790a80..0c20365 100644
 +    CONFIG_DIR
 +        .get()
 +        .cloned()
-+        .expect("PanTerm requires --config-dir to be set before reading configuration")
++        .expect("PanCode requires --config-dir to be set before reading configuration")
  }
  
  #[inline]

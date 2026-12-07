@@ -764,7 +764,7 @@ PY
 
 	# Verify PE icon + VERSIONINFO resources and check identity strings.
 	log "verifying Windows PE resources (ICON, GROUP_ICON, VERSIONINFO)"
-	python3 - "$LLVM_DIR/bin/llvm-readobj" "$EXE" "$PANTERM_PRODUCT_NAME" "$PANTERM_VERSION" "$PANTERM_COMPANY_NAME" <<'PY'
+	python3 - "$LLVM_DIR/bin/llvm-readobj" "$EXE" "$PANTERM_WINDOW_TITLE" "$PANTERM_VERSION" "$PANTERM_COMPANY_NAME" <<'PY'
 import re, struct, subprocess, sys
 
 readobj, exe_path, product, version, company = sys.argv[1:6]
@@ -812,6 +812,11 @@ for expected in (product, version, company, "panterm.exe"):
 rio_hits = [s for s in u16_strings if re.search(r"rio", s, re.I)]
 if rio_hits:
     sys.exit(f"PE VERSIONINFO contains forbidden 'rio' string(s): {rio_hits}")
+panterm_hits = [s for s in u16_strings if "PanTerm" in s]
+if panterm_hits:
+    sys.exit(f"PE VERSIONINFO contains forbidden 'PanTerm' string(s): {panterm_hits}")
+if "ProductName" not in u16_strings or u16_strings[u16_strings.index("ProductName") + 1] != product:
+    sys.exit(f"PE VERSIONINFO ProductName mismatch (expected {product!r}): {u16_strings}")
 print(f"PE resources OK: ICON={icons} GROUP_ICON={group_icons} VERSIONINFO={versions}, strings verified")
 PY
 
