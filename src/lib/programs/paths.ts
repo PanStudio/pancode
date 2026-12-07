@@ -50,12 +50,6 @@ export function programRoots(): string[] {
 	return borrowed === null || borrowed === own ? [own] : [own, borrowed];
 }
 
-/** Every place a vendored binary at this pin may already be: this process's own `<data>/tools`, then the operator's. */
-export function vendoredBinaryCandidates(id: string, version: string, binary: string): string[] {
-	const file = process.platform === "win32" ? `${binary}.exe` : binary;
-	return programRoots().map((root) => join(root, id, version, file));
-}
-
 /** `<data>/tools`, creating the data root the way every other writer does. */
 export function ensureProgramsRoot(): string {
 	return join(pancodeDataDir(), "tools");

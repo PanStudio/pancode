@@ -278,6 +278,12 @@ function parse(argv: ReadonlyArray<string>): Parsed {
 	return out;
 }
 
+function programLabel(id: string): string {
+	if (id === "herdr") return "Panes";
+	if (id === "yazi") return "Files";
+	return id;
+}
+
 function listTools(json: boolean): number {
 	const statuses = programStatuses();
 	const components = COMPONENTS.map(componentStatus);
@@ -286,7 +292,7 @@ function listTools(json: boolean): number {
 		return 0;
 	}
 	const rows = statuses.map((status) => [
-		status.id,
+		programLabel(status.id),
 		status.version,
 		status.license,
 		status.resolution.source,
@@ -352,7 +358,7 @@ function statusTool(id: string | undefined, json: boolean): number {
 				: installRemedy(entry.id)
 			: null;
 	const lines = [
-		`${entry.id} ${entry.version} (${entry.license})`,
+		`${programLabel(entry.id)} ${entry.version} (${entry.license})`,
 		`  ${entry.summary}`,
 		`  homepage    ${entry.homepage}`,
 		`  binaries    ${entry.binaries.join(", ")}`,

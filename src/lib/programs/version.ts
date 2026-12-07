@@ -82,6 +82,26 @@ export function probeBinaryVersion(binaryPath: string, args: ReadonlyArray<strin
 	return version;
 }
 
+/**
+ * Verify that `binaryPath` can actually be executed with `args` (exits 0 with no spawn error).
+ * Uncached so install/repair verification always observes the bytes currently on disk.
+ */
+export function probeBinaryRunnable(binaryPath: string, args: ReadonlyArray<string>): boolean {
+	if (args.length === 0) return true;
+	try {
+		const options: SpawnSyncOptionsWithStringEncoding = {
+			timeout: PROBE_TIMEOUT_MS,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
+		};
+		const result = spawnSync(binaryPath, [...args], Object.assign(options, { detached: process.platform !== "win32" }));
+		return result.error === undefined && result.status === 0;
+	} catch {
+		return false;
+	}
+}
+
 const probeCache = new Map<string, string | null>();
 
 function numericParts(value: string): number[] {

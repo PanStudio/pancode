@@ -613,7 +613,6 @@ finish_install() {
 # upstream and a URL mirror are swapped for an empty local directory and a missing pin fails at once.
 provision_workspace() {
 	# Same command as install.ps1, so both installers provision the pane host and files pane identically.
-	pane_rc=0
 	pane_mirror="${PANCODE_PROGRAMS_MIRROR:-}"
 	pane_offline=0
 	if [ -n "$bundle_arg" ]; then
@@ -627,7 +626,7 @@ provision_workspace() {
 				;;
 		esac
 	fi
-	PANCODE_PROGRAMS_MIRROR="$pane_mirror" "$node_bin" "$entry" panes install --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err" || pane_rc=$?
+	PANCODE_PROGRAMS_MIRROR="$pane_mirror" "$node_bin" "$entry" panes install --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err" || true
 	# One document reports the pane host (top level) and the files pane (`filesPane`) separately.
 	pane_status="$("$node_bin" -e 'try { const d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); const f = d?.filesPane; const tok = (v) => (typeof v === "string" && v && !/\s/.test(v) ? v : "-"); const bool = (v) => (typeof v === "boolean" ? String(v) : "-"); const cnt = (v) => (Array.isArray(v) ? String(v.length) : "0"); process.stdout.write([bool(d?.ok), tok(d?.failureKind), cnt(d?.pruneFailed), bool(f?.ok), tok(f?.failureKind), cnt(f?.pruneFailed)].join(" ")); } catch {}' "$work/workspace.out")" || pane_status=""
 	pane_ok="-"
@@ -643,13 +642,13 @@ EOF
 	fi
 	pane_message="$("$node_bin" -e 'try { const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).message; if (typeof m === "string") process.stdout.write(m); } catch {}' "$work/workspace.out")" || pane_message=""
 	files_message="$("$node_bin" -e 'try { const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).filesPane?.message; if (typeof m === "string") process.stdout.write(m); } catch {}' "$work/workspace.out")" || files_message=""
-	if [ "$pane_ok" = true ] || { [ "$pane_rc" -eq 0 ] && [ "$pane_ok" = - ]; }; then
+	if [ "$pane_ok" = true ]; then
 		if [ "$pane_prune_failed" != 0 ]; then
 			warn "${pane_message:-terminal panes ready}"
 		else
 			ok "${pane_message:-terminal panes ready}"
 		fi
-	elif [ "$pane_offline" = 1 ] && { [ "$pane_kind" = offline ] || [ "$pane_kind" = - ]; }; then
+	elif [ "$pane_offline" = 1 ] && [ "$pane_kind" = offline ]; then
 		warn "terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online. PanCode runs in the plain terminal until then"
 	elif [ "$pane_kind" = unsupported ]; then
 		warn "${pane_message:-terminal panes are not available on this platform}. PanCode runs in the plain terminal on this platform"
@@ -662,7 +661,7 @@ EOF
 		else
 			ok "${files_message:-files pane ready}"
 		fi
-	elif [ "$pane_offline" = 1 ] && { [ "$files_kind" = offline ] || [ "$files_kind" = - ]; }; then
+	elif [ "$pane_offline" = 1 ] && [ "$files_kind" = offline ]; then
 		warn "the files pane was not set up because a bundle install makes no network call; run 'pancode panes install' when online"
 	elif [ "$files_kind" = unsupported ]; then
 		warn "${files_message:-the files pane is not available on this platform}"

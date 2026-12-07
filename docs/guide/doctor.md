@@ -75,9 +75,9 @@ Conditional rows:
 
 ## External tools, PDFs, and panes
 
-Tool rows cover `terminal panes` (`herdr`), `files pane` (`yazi`), and `external tool <id>` (`asciinema`), never `error` ([doctor-programs.ts](../../src/cli/doctor-programs.ts), [resolve.ts](../../src/lib/programs/resolve.ts)):
-- `terminal panes` (`herdr`) uses PanCode's pinned copy only: ``pane host <pin> (PanCode's pinned copy) at <path>`` (`OK`), ``pane host <pin> is not installed; run `pancode panes install` `` (`WARN`), or `no pinned pane host for this platform; PanCode runs without panes` (`INFO`).
-- `files pane` (`yazi` + `ya`) uses PanCode's pinned copy only and ignores any copy on `PATH`: ``files pane <pin> (PanCode's pinned copy) at <path>`` (`OK`), `disabled by settings` (`OK` when `interface.panes.files.enabled` is `false`), ``files pane <pin> is not installed; run `pancode panes install` `` / ``files pane <pin> is incomplete (missing ya); run `pancode panes install --force` `` / ``files pane <old> is superseded by <pin>; run `pancode panes install` `` (`WARN`), or `the files pane is not available on this platform (<platform>)` (`INFO`).
+Tool rows cover `terminal panes`, `files pane`, and `external tool <id>` (`asciinema`), never `error` ([doctor-programs.ts](../../src/cli/doctor-programs.ts), [resolve.ts](../../src/lib/programs/resolve.ts)):
+- `terminal panes` (PanCode's pane host) uses PanCode's pinned copy only: ``pane host <pin> (PanCode's pinned copy) at <path>`` (`OK`), ``pane host <pin> is not installed; run `pancode panes install` `` (`WARN`), or `no pinned pane host for this platform; PanCode runs without panes` (`INFO`).
+- `files pane` (PanCode's files engine) uses PanCode's pinned copy only and ignores any copy on `PATH`: ``files pane <pin> (PanCode's pinned copy) at <path>`` (`OK`), `disabled by settings` (`OK` when `interface.panes.files.enabled` is `false`), ``files pane <pin> is not installed; run `pancode panes install` `` / ``files pane <pin> is incomplete (missing ya); run `pancode panes install --force` `` / ``files pane <old> is superseded by <pin>; run `pancode panes install` `` (`WARN`), or `the files pane is not available on this platform (<platform>)` (`INFO`).
 - `external tool <id>` (other tools such as `asciinema`) prefers `PATH` when version `>= minimumVersion`, else vendored copy (`INFO` when missing):
 
 | Detail | Meaning |

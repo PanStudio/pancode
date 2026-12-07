@@ -4,6 +4,7 @@
 import { strict as assert } from "node:assert";
 import { deepStrictEqual, equal, match, notEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	appendFileSync,
 	chmodSync,
@@ -805,9 +806,19 @@ describe("extension pane service", () => {
 		process.env.PANCODE_DATA_DIR = path.join(root, "data");
 		for (const id of ["music", "other"]) {
 			const dir = path.join(root, "data", "tools", "ext", id, BINARY, "1.0.0");
+			const bytes = "#!/bin/sh\n";
+			const execName = process.platform === "win32" ? `${BINARY}.exe` : BINARY;
 			mkdirSync(dir, { recursive: true });
-			writeFileSync(path.join(dir, BINARY), "#!/bin/sh\n");
-			chmodSync(path.join(dir, BINARY), 0o755);
+			writeFileSync(path.join(dir, execName), bytes);
+			chmodSync(path.join(dir, execName), 0o755);
+			writeFileSync(
+				path.join(dir, "pancode-install.json"),
+				JSON.stringify({
+					id: path.posix.join("ext", id, BINARY),
+					version: "1.0.0",
+					binarySha256: { [execName]: createHash("sha256").update(bytes).digest("hex") },
+				}),
+			);
 			mkdirSync(path.join(root, "store", id), { recursive: true });
 		}
 	});
@@ -3065,9 +3076,27 @@ describe("a run home's digest", () => {
 		const operatorTools = join(env.dir, "operator-data", "tools");
 		const herdr = findPinnedProgram("herdr");
 		assert.ok(herdr !== null);
-		const herdrBinary = join(operatorTools, herdr.id, herdr.version, herdr.primaryBinary);
-		mkdirSync(join(herdrBinary, ".."), { recursive: true });
-		writeFileSync(herdrBinary, "#!/bin/sh\n");
+		const platform = currentProgramPlatform();
+		assert.ok(platform !== null);
+		const herdrDownload = herdr.downloads[platform];
+		assert.ok(herdrDownload !== undefined);
+		const execName = process.platform === "win32" ? `${herdr.primaryBinary}.exe` : herdr.primaryBinary;
+		const herdrDir = join(operatorTools, herdr.id, herdr.version);
+		const herdrBinary = join(herdrDir, execName);
+		const herdrBytes = `#!/bin/sh\nprintf 'herdr ${herdr.version}\\n'\n`;
+		mkdirSync(herdrDir, { recursive: true });
+		writeFileSync(herdrBinary, herdrBytes, { mode: 0o755 });
+		chmodSync(herdrBinary, 0o755);
+		writeFileSync(
+			join(herdrDir, "pancode-install.json"),
+			JSON.stringify({
+				id: herdr.id,
+				version: herdr.version,
+				platform,
+				sha256: herdrDownload.sha256,
+				binarySha256: { [execName]: createHash("sha256").update(herdrBytes).digest("hex") },
+			}),
+		);
 		const config = process.env.PANCODE_CONFIG_DIR;
 		const home = join(env.dir, "out", "01-luna", "home");
 		Object.assign(process.env, (await runHomes()).env(home));

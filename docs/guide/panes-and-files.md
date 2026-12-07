@@ -63,16 +63,16 @@ provision the pinned pane host and the pinned files-pane engine together
 (reporting each outcome separately), and `pancode upgrade` refreshes both after
 an npm, pnpm, or Bun upgrade when panes were already installed. Bare launch
 never downloads the files-pane engine (and only updates an already-installed
-pane host when its pin moved). PanCode runs only its own pinned yazi and `ya`; a
-copy on `PATH` is never used. For other programs, a copy already on `PATH` wins
-over a vendored one when it clears the registry's minimum version.
+pane host when its pin moved). PanCode runs only its own pinned files-pane
+binaries; a copy on `PATH` is never used. For other programs, a copy already on
+`PATH` wins over a vendored one when it clears the registry's minimum version.
 
-| Program | Role | Pinned | Minimum on `PATH` |
+| Component | Role | Pinned | Minimum on `PATH` |
 | --- | --- | --- | --- |
-| herdr | Pane host. PanCode hosts itself only on its own pinned copy; a herdr on `PATH` is never used for that. | 0.9.5 | not used for hosting |
-| yazi | Files pane engine; the install also provides its `ya` helper. A yazi or `ya` on `PATH` is never used. | 26.9.1 | not used |
+| Panes | Pane host. PanCode hosts itself only on its own pinned copy; a copy on `PATH` is never used for hosting. | 0.9.5 | not used for hosting |
+| Files | Files pane engine (and its helper binary). A copy on `PATH` is never used. | 26.9.1 | not used |
 
-The registry is `src/lib/programs/registry.ts`. herdr has pinned assets for Linux and macOS on x64 and arm64 and for Windows on x64. The Windows asset is a zip holding `herdr.exe` and the ConPTY runtime it loads from `conpty/`. On Windows the pane client talks to herdr over its named pipe, and PanCode's private host runs as a herdr `--session` named `pancode-<12 hex>`, so its socket and logs live under herdr's own config directory (`%APPDATA%\herdr\sessions\`, or `$XDG_CONFIG_HOME\herdr\sessions\` when that is set) while its managed config stays in the state directory. PanCode opened from PowerShell or Windows Terminal gets the same host, docks and keys as on Linux and macOS. New panes start herdr's PowerShell, and a shell, logs or files pane receives its command through the `PANCODE_PANE_RUN` variable, so the line PowerShell records in its history is the same inert runner each time. In the files pane, Yazi runs its keymap commands through `cmd.exe`, and the managed profile writes the Ctrl+Y and Alt+E bindings in that form. Windows on ARM has no herdr asset, so PanCode runs in the plain terminal there.
+The registry is `src/lib/programs/registry.ts`. The pane host has pinned assets for Linux and macOS on x64 and arm64 and for Windows on x64. The Windows asset is a zip holding `herdr.exe` and the ConPTY runtime it loads from `conpty/`. On Windows the pane client talks to herdr over its named pipe, and PanCode's private host runs as a herdr `--session` named `pancode-<12 hex>`, so its socket and logs live under herdr's own config directory (`%APPDATA%\herdr\sessions\`, or `$XDG_CONFIG_HOME\herdr\sessions\` when that is set) while its managed config stays in the state directory. PanCode opened from PowerShell or Windows Terminal gets the same host, docks and keys as on Linux and macOS. New panes start herdr's PowerShell, and a shell, logs or files pane receives its command through the `PANCODE_PANE_RUN` variable, so the line PowerShell records in its history is the same inert runner each time. In the files pane, Yazi runs its keymap commands through `cmd.exe`, and the managed profile writes the Ctrl+Y and Alt+E bindings in that form. Windows on ARM has no herdr asset, so PanCode runs in the plain terminal there.
 
 The first `/files` invocation reports any missing dependency and names its
 install command (`pancode panes install`), and `doctor` reports the same

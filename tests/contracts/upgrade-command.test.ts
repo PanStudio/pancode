@@ -664,10 +664,20 @@ test("npm post-install refreshes panes when a prior panes install exists and ski
 		JSON.stringify(malformedDoc),
 	);
 
-	// Receipt/checksum verification catches a tampered yazi pin even when both binary files exist on disk.
+	// Receipt/checksum verification catches a tampered herdr or yazi pin even when binary files exist on disk,
+	// and never prunes older versions before the replacement verifies.
 	const { findPinnedProgram } = await import("../../src/lib/programs/index.js");
+	const herdrPin = findPinnedProgram("herdr");
 	const yaziPin = findPinnedProgram("yazi");
-	assert.ok(yaziPin);
+	assert.ok(herdrPin && yaziPin);
+	writeFileSync(join(oldHerdr, "pancode-install.json"), JSON.stringify({ id: "herdr", version: "0.9.0" }));
+	const tamperedHerdr = join(f.home.dir, "data", "tools", "herdr", herdrPin.version);
+	mkdirSync(tamperedHerdr, { recursive: true });
+	writeFileSync(join(tamperedHerdr, "herdr"), "tampered");
+	writeFileSync(
+		join(tamperedHerdr, "pancode-install.json"),
+		JSON.stringify({ id: "herdr", version: herdrPin.version, platform: "linux-x64", sha256: "0".repeat(64) }),
+	);
 	const tamperedYazi = join(f.home.dir, "data", "tools", "yazi", yaziPin.version);
 	mkdirSync(tamperedYazi, { recursive: true });
 	writeFileSync(join(tamperedYazi, "yazi"), "tampered");
@@ -684,9 +694,14 @@ test("npm post-install refreshes panes when a prior panes install exists and ski
 	assert.equal(tampered.status, 0, tampered.stderr);
 	const tamperedDoc = JSON.parse(tampered.stdout) as { warnings: string[] };
 	assert.ok(
+		tamperedDoc.warnings.some((w) => /Terminal pane host could not be updated/u.test(w)),
+		JSON.stringify(tamperedDoc),
+	);
+	assert.ok(
 		tamperedDoc.warnings.some((w) => /Files pane could not be updated/u.test(w)),
 		JSON.stringify(tamperedDoc),
 	);
+	assert.equal(existsSync(oldHerdr), true, "older pane host version must not be pruned when new pin is unverified");
 
 	// Source and WinGet upgrades never run refreshPanesAfterUpgrade.
 	const isolated = await isolatePancodeEnv("pancode-upgrade-scope-");

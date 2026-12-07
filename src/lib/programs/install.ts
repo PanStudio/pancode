@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import {
-	closeSync,
-	constants,
-	fstatSync,
-	lstatSync,
-	openSync,
-	readFileSync,
-	realpathSync,
-	rmdirSync,
-	type Stats,
-} from "node:fs";
-import { access, chmod, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstatSync, realpathSync, rmdirSync, type Stats } from "node:fs";
+import { chmod, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../../core/hash.js";
@@ -28,35 +18,32 @@ import {
 	removeVersions,
 	resolveTrustedChildDir,
 	resolveTrustedToolDir,
+	verifyDirectoryInstall,
 } from "./remove.js";
 import type { PinnedProgram, PinnedProgramDownload, ProgramPlatform } from "./types.js";
+import { probeBinaryRunnable } from "./version.js";
 
 /**
  * Install a pinned tool into the vendor root.
  *
- * Three rules shape this file. Nothing downloads unless an operator or the
- * installer asked for this tool by name; the one startup path that reaches it is
- * the launcher re-provisioning herdr, which PanCode requires to host its own panes
- * (src/cli/workspace-launch.ts). Nothing is written
- * until the asset's checksum matches the pin, and a mismatch leaves the disk
- * exactly as it was. And the version directory appears atomically, built in a
- * sibling staging directory and renamed into place, so a killed install leaves
- * a `.incomplete-` directory rather than a half-populated version that the
- * resolution ladder would happily run.
+ * Three rules shape this file. Nothing downloads unless an operator, the
+ * installer, or post-install upgrade asked for it; the one startup path that
+ * reaches it is the launcher re-provisioning an already-installed pane host on
+ * a pin bump (src/cli/workspace-launch.ts). Nothing is written until the
+ * asset's checksum matches the pin, and a mismatch leaves the disk unchanged.
+ * Every version directory is staged, verified (receipt, binary/runtime sha256,
+ * execute permissions, and runnable probe on the host platform) BEFORE touching
+ * any existing live install, then swapped atomically with guaranteed rollback
+ * if post-swap verification fails.
  *
- * A successful install then prunes, so a tool holds exactly the pinned version
- * and nothing else. Only the ladder's own version is ever resolved, so a
- * superseded directory is dead weight an operator would have to find and delete
- * by hand. Pruning runs on the already-installed path too, which is what
- * repairs a machine that bumped pins before this behavior existed.
+ * A successful install then prunes only PanCode-owned superseded versions (real
+ * directories carrying PanCode's receipt, quarantined and re-verified) after
+ * confirming the kept pin verifies.
  *
  * `PANCODE_PROGRAMS_MIRROR` points every download at a mirror instead of
  * upstream, for airgapped and proxied machines: a base URL or a local directory
- * that holds the upstream assets under `<tool id>/<version>/<upstream name>`
- * (the upstream name is the last path segment of each pinned URL, e.g.
- * `herdr/0.9.5/LICENSE`). The mirror is trusted for nothing: every byte it
- * serves is checked against the same pinned sha256 as upstream's, and a
- * checksum mismatch fails without writing.
+ * that holds the upstream assets under `<tool id>/<version>/<upstream name>`.
+ * Every byte it serves is checked against the same pinned sha256 as upstream's.
  */
 
 /** How a URL becomes bytes. Injectable so the contract tests never touch the network. */
@@ -133,16 +120,6 @@ function classifyDiskError(error: unknown): ProgramInstallFailureKind {
 
 /** How long one asset download may take. */
 const DOWNLOAD_TIMEOUT_MS = 300_000;
-const SHA256_HEX = /^[0-9a-f]{64}$/u;
-
-async function pathExists(target: string): Promise<boolean> {
-	try {
-		await access(target);
-		return true;
-	} catch {
-		return false;
-	}
-}
 
 function lstatOrNull(target: string): Stats | null {
 	try {
@@ -152,101 +129,48 @@ function lstatOrNull(target: string): Stats | null {
 	}
 }
 
-/**
- * Verify that `relPath` under `realVersionDir` traverses only real directories, resolves to a regular
- * non-symlink file opened with O_NOFOLLOW, and hashes to `expectedSha256`.
- */
-function verifyFileSha256NoFollow(realVersionDir: string, relPath: string, expectedSha256: string): boolean {
-	if (!SHA256_HEX.test(expectedSha256)) return false;
-	const clean = normalize(relPath);
-	if (relativePathEscapes(clean)) return false;
-	const segments = clean.split(/[\\/]/u).filter((seg) => seg.length > 0 && seg !== ".");
-	if (segments.length === 0 || segments.some((seg) => seg === "..")) return false;
-
-	let current = realVersionDir;
-	for (let i = 0; i < segments.length - 1; i += 1) {
-		const next = join(current, segments[i] as string);
-		try {
-			if (!lstatSync(next).isDirectory()) return false;
-			if (realpathSync(next) !== next) return false;
-		} catch {
-			return false;
-		}
-		current = next;
+function verifyInstalledBinariesRunnable(
+	realDir: string,
+	entry: PinnedProgram,
+	platform: ProgramPlatform,
+	download: PinnedProgramDownload,
+): boolean {
+	if (platform !== currentProgramPlatform() || entry.versionArgs.length === 0) return true;
+	for (const name of Object.keys(download.binaryMembers)) {
+		const binaryPath = join(realDir, executableName(name, platform));
+		if (!probeBinaryRunnable(binaryPath, entry.versionArgs)) return false;
 	}
-
-	const filePath = join(current, segments[segments.length - 1] as string);
-	let fd: number | null = null;
-	try {
-		if (!lstatSync(filePath).isFile()) return false;
-		if (realpathSync(filePath) !== filePath) return false;
-		fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-		if (!fstatSync(fd).isFile()) return false;
-		return sha256Hex(readFileSync(fd)) === expectedSha256;
-	} catch {
-		return false;
-	} finally {
-		if (fd !== null) {
-			try {
-				closeSync(fd);
-			} catch {
-				// Best-effort close on an already-read descriptor.
-			}
-		}
-	}
-}
-
-function stringMap(value: unknown): Record<string, string> | null {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-	const out: Record<string, string> = {};
-	for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-		if (typeof v !== "string") return null;
-		out[k] = v;
-	}
-	return out;
+	return true;
 }
 
 /**
  * Whether `<root>/<id>/<version>` is a complete, PanCode-owned install of the current pin: real
- * directories under PanCode's real data root (or explicit test root), regular receipt matching
- * id/version/platform/sha256, and every pinned executable and runtime file verified by sha256 without
- * following symlinks.
+ * directories under PanCode's real data root (or explicit root), regular receipt matching
+ * id/version/platform/sha256, every binary executable and sha256-verified without following symlinks,
+ * and (when `probeRunnable` is true on the host platform) runnable via `entry.versionArgs`.
  */
 function isVerifiedPinInstall(
 	rootOpt: { root?: string },
 	entry: PinnedProgram,
 	platform: ProgramPlatform,
 	download: PinnedProgramDownload,
+	options: { probeRunnable?: boolean } = {},
 ): boolean {
 	const trusted = resolveTrustedToolDir(entry.id, rootOpt);
 	if (trusted.kind !== "ok") return false;
 	const realVersionDir = resolveTrustedChildDir(trusted.realToolDir, entry.version);
 	if (realVersionDir === null) return false;
-	const receipt = readOwnedReceiptInDir(realVersionDir, entry.id, entry.version);
-	if (receipt === null) return false;
-	if (receipt.sha256 !== download.sha256 || receipt.platform !== platform) return false;
-	const binaryHashes = stringMap(receipt.binarySha256);
-	if (binaryHashes === null) return false;
-	for (const name of Object.keys(download.binaryMembers)) {
-		const execName = executableName(name, platform);
-		const expected = binaryHashes[execName];
-		if (expected === undefined || !verifyFileSha256NoFollow(realVersionDir, execName, expected)) return false;
-	}
-	const runtimeMembers = download.runtimeMembers ?? [];
-	if (runtimeMembers.length > 0) {
-		const runtimeHashes = stringMap(receipt.runtimeSha256);
-		if (runtimeHashes === null) return false;
-		for (const memberPath of runtimeMembers) {
-			const expected = runtimeHashes[memberPath];
-			if (expected === undefined || !verifyFileSha256NoFollow(realVersionDir, memberPath, expected)) return false;
-		}
+	if (!verifyDirectoryInstall(realVersionDir, entry, platform, download)) return false;
+	if (options.probeRunnable !== false && !verifyInstalledBinariesRunnable(realVersionDir, entry, platform, download)) {
+		return false;
 	}
 	return true;
 }
 
 /**
- * Whether `id` currently has a complete, PanCode-owned install of its pinned version on disk whose
- * receipt, archive digest, platform, and binary/runtime sha256 digests all verify without following symlinks.
+ * Whether `id` currently has a complete, PanCode-owned, runnable install of its pinned version on disk
+ * whose receipt, archive digest, platform, execute permissions, and binary/runtime sha256 digests all
+ * verify without following symlinks.
  */
 export function isVerifiedProgramPin(id: string, options: { root?: string; platform?: ProgramPlatform } = {}): boolean {
 	const entry = findPinnedProgram(id);
@@ -255,7 +179,7 @@ export function isVerifiedProgramPin(id: string, options: { root?: string; platf
 	const download = entry.downloads[platform];
 	if (download === undefined) return false;
 	const rootOpt = options.root !== undefined ? { root: options.root } : {};
-	return isVerifiedPinInstall(rootOpt, entry, platform, download);
+	return isVerifiedPinInstall(rootOpt, entry, platform, download, { probeRunnable: true });
 }
 
 /** Install by registry id. */
@@ -272,7 +196,6 @@ export async function installPinnedProgram(
 	entry: PinnedProgram,
 	options: ProgramInstallOptions = {},
 ): Promise<ProgramInstallResult> {
-	const pinnedOnly = entry.pinnedOnly === true;
 	const explicitRootOpt = options.root !== undefined ? { root: options.root } : {};
 	let root: string;
 	try {
@@ -306,41 +229,17 @@ export async function installPinnedProgram(
 
 	const installedBinaries = Object.keys(download.binaryMembers).map((name) => join(dir, executableName(name, platform)));
 
-	if (pinnedOnly) {
-		const trusted = resolveTrustedToolDir(entry.id, explicitRootOpt);
-		if (trusted.kind === "untrusted") {
-			return failure(entry.id, entry.version, dir, `refusing to install into untrusted root: ${trusted.error}`, "disk");
-		}
-		if (!options.force && isVerifiedPinInstall(explicitRootOpt, entry, platform, download)) {
-			const swept = prune(explicitRootOpt, entry, platform, download, []);
-			return {
-				ok: true,
-				id: entry.id,
-				version: entry.version,
-				dir,
-				binaries: installedBinaries,
-				documents: [],
-				skipped: true,
-				pruned: swept.pruned,
-				pruneFailed: swept.pruneFailed,
-				message: `${entry.id} ${entry.version} is already installed at ${dir}${swept.note}`,
-			};
-		}
-		// Preserve an existing unowned, malformed or symlinked entry at the target pin unless --force is passed.
-		if (
-			!options.force &&
-			lstatOrNull(dir) !== null &&
-			readOwnedProgramReceipt(entry.id, entry.version, explicitRootOpt) === null
-		) {
-			return failure(
-				entry.id,
-				entry.version,
-				dir,
-				`${dir} already exists without a valid PanCode install receipt; move it aside or rerun with --force`,
-				"disk",
-			);
-		}
-	} else if (!options.force && (await Promise.all(installedBinaries.map(pathExists))).every(Boolean)) {
+	const initialTrust = resolveTrustedToolDir(entry.id, explicitRootOpt);
+	if (initialTrust.kind === "untrusted") {
+		return failure(
+			entry.id,
+			entry.version,
+			dir,
+			`refusing to install into untrusted root: ${initialTrust.error}`,
+			"disk",
+		);
+	}
+	if (!options.force && isVerifiedPinInstall(explicitRootOpt, entry, platform, download, { probeRunnable: true })) {
 		const swept = prune(explicitRootOpt, entry, platform, download, []);
 		return {
 			ok: true,
@@ -354,6 +253,22 @@ export async function installPinnedProgram(
 			pruneFailed: swept.pruneFailed,
 			message: `${entry.id} ${entry.version} is already installed at ${dir}${swept.note}`,
 		};
+	}
+	// Preserve an existing unowned, malformed or symlinked entry at the target pin unless --force is passed.
+	// A PanCode-owned dir that failed verification (stale/corrupt receipt, tampered/missing/non-exec/unrunnable
+	// binary) falls through and repairs without --force.
+	if (
+		!options.force &&
+		lstatOrNull(dir) !== null &&
+		readOwnedProgramReceipt(entry.id, entry.version, explicitRootOpt) === null
+	) {
+		return failure(
+			entry.id,
+			entry.version,
+			dir,
+			`${dir} already exists without a valid PanCode install receipt; move it aside or rerun with --force`,
+			"disk",
+		);
 	}
 
 	const mirror = options.mirror === undefined ? toolchainMirror() : options.mirror;
@@ -416,20 +331,34 @@ export async function installPinnedProgram(
 	}
 
 	const staging = join(root, entry.id, `.${entry.version}.incomplete-${process.pid}-${Date.now().toString(36)}`);
-	let retired = join(root, entry.id, `.${entry.version}.replaced-${process.pid}-${Date.now().toString(36)}`);
+	let retired = "";
 	let quarantineDir: string | null = null;
+	let realTarget: string | null = null;
 	let retiredOld = false;
+	let swappedIn = false;
 	const binaries: string[] = [];
 	const documents: string[] = [];
 	const binarySha256: Record<string, string> = {};
 	const runtimeSha256: Record<string, string> = {};
 	try {
 		await makeDirectory(staging);
+		const trusted = resolveTrustedToolDir(entry.id, explicitRootOpt);
+		if (trusted.kind !== "ok") {
+			throw new Error(
+				trusted.kind === "untrusted"
+					? `refusing to install into untrusted root: ${trusted.error}`
+					: "tool directory vanished before install staging",
+			);
+		}
+		const realStaging = resolveTrustedChildDir(trusted.realToolDir, basename(staging));
+		if (realStaging === null) {
+			throw new Error("staging directory failed containment check");
+		}
 		for (const [name, memberPath] of Object.entries(download.binaryMembers)) {
 			const member = members.get(memberPath);
 			if (member === undefined) continue;
 			const execName = executableName(name, platform);
-			const target = join(staging, execName);
+			const target = join(realStaging, execName);
 			await writeFile(target, member.data);
 			await chmod(target, 0o755);
 			binarySha256[execName] = sha256Hex(member.data);
@@ -438,28 +367,28 @@ export async function installPinnedProgram(
 		for (const memberPath of download.documentMembers) {
 			const member = members.get(memberPath);
 			if (member === undefined) continue;
-			const target = join(staging, basename(memberPath));
+			const target = join(realStaging, basename(memberPath));
 			await writeFile(target, member.data, { mode: 0o644 });
 			documents.push(join(dir, basename(memberPath)));
 		}
 		for (const memberPath of download.runtimeMembers ?? []) {
 			const member = members.get(memberPath);
 			if (member === undefined) continue;
-			const target = join(staging, memberPath);
+			const target = join(realStaging, memberPath);
 			await makeDirectory(dirname(target));
 			await writeFile(target, member.data, { mode: 0o755 });
 			runtimeSha256[memberPath] = sha256Hex(member.data);
 		}
 		for (const [name, bytes] of documentBytes) {
-			await writeFile(join(staging, name), bytes, { mode: 0o644 });
+			await writeFile(join(realStaging, name), bytes, { mode: 0o644 });
 			documents.push(join(dir, name));
 		}
 		if (entry.notice !== undefined) {
-			safeResourceWrite(join(staging, "NOTICE"), `${entry.notice}\n`, { mode: 0o644 });
+			safeResourceWrite(join(realStaging, "NOTICE"), `${entry.notice}\n`, { mode: 0o644 });
 			documents.push(join(dir, "NOTICE"));
 		}
 		await writeFile(
-			join(staging, "pancode-install.json"),
+			join(realStaging, "pancode-install.json"),
 			`${JSON.stringify(
 				{
 					id: entry.id,
@@ -479,52 +408,67 @@ export async function installPinnedProgram(
 			{ mode: 0o644 },
 		);
 
-		if (pinnedOnly) {
-			const trusted = resolveTrustedToolDir(entry.id, explicitRootOpt);
-			if (trusted.kind !== "ok") {
-				throw new Error(
-					trusted.kind === "untrusted"
-						? `refusing to install into untrusted root: ${trusted.error}`
-						: "tool directory vanished before install swap",
-				);
+		// Verify staged files, digests, execute permissions, and runnable probe BEFORE touching any live install.
+		if (
+			!verifyDirectoryInstall(realStaging, entry, platform, download) ||
+			!verifyInstalledBinariesRunnable(realStaging, entry, platform, download)
+		) {
+			throw new Error("staged version failed executable verification before install");
+		}
+
+		realTarget = join(trusted.realToolDir, entry.version);
+		if (lstatOrNull(realTarget) !== null) {
+			if (!options.force && readOwnedProgramReceipt(entry.id, entry.version, explicitRootOpt) === null) {
+				throw new Error(`${dir} already exists without a valid PanCode install receipt`);
 			}
-			const realTarget = join(trusted.realToolDir, entry.version);
-			if (lstatOrNull(realTarget) !== null) {
-				if (!options.force && readOwnedProgramReceipt(entry.id, entry.version, explicitRootOpt) === null) {
-					throw new Error(`${dir} already exists without a valid PanCode install receipt`);
-				}
-				quarantineDir = createPruneQuarantineDir(trusted.realToolDir);
-				retired = join(quarantineDir, entry.version);
-				await rename(realTarget, retired);
-				retiredOld = true;
-			}
-			await rename(staging, realTarget);
-			// Verify the newly placed pin BEFORE deleting any retired copy.
-			if (!isVerifiedPinInstall(explicitRootOpt, entry, platform, download)) {
-				await rm(realTarget, { recursive: true, force: true }).catch(() => undefined);
-				throw new Error("installed version failed post-install verification");
-			}
-		} else {
-			if (options.force && (await pathExists(dir))) {
-				await rename(dir, retired);
-				retiredOld = true;
-			}
-			await rename(staging, dir);
+			quarantineDir = createPruneQuarantineDir(trusted.realToolDir);
+			retired = join(quarantineDir, entry.version);
+			await rename(realTarget, retired);
+			retiredOld = true;
+		}
+		await rename(realStaging, realTarget);
+		swappedIn = true;
+		// Verify the newly placed pin BEFORE deleting any retired copy or pruning older versions.
+		if (!isVerifiedPinInstall(explicitRootOpt, entry, platform, download, { probeRunnable: true })) {
+			throw new Error("installed version failed post-install verification");
 		}
 	} catch (error) {
 		// A read-only or inaccessible root can also refuse cleanup. Report the original install failure.
 		await rm(staging, { recursive: true, force: true }).catch(() => undefined);
-		// The new version never landed, so put the copy the operator had back.
-		const targetAbsent = pinnedOnly ? lstatOrNull(dir) === null : !(await pathExists(dir));
-		if (retiredOld && targetAbsent && (await pathExists(retired))) {
-			try {
-				await rename(retired, dir);
-				retiredOld = false;
-			} catch {
-				// Leave the retired directory in place: it is the only surviving copy.
+		// Guarantee rollback of the previous working copy if a swap was attempted: move any failed
+		// replacement aside by rename first (succeeds even when files inside resist recursive rm),
+		// then restore the retired copy to the exact realTarget path.
+		let rollbackError: string | null = null;
+		if (retiredOld && realTarget !== null && lstatOrNull(retired) !== null) {
+			let failedCopy: string | null = null;
+			if (swappedIn && lstatOrNull(realTarget) !== null) {
+				if (quarantineDir !== null) {
+					const aside = join(quarantineDir, `.failed-${process.pid}-${Date.now().toString(36)}`);
+					try {
+						await rename(realTarget, aside);
+						failedCopy = aside;
+					} catch {
+						await rm(realTarget, { recursive: true, force: true }).catch(() => undefined);
+					}
+				} else {
+					await rm(realTarget, { recursive: true, force: true }).catch(() => undefined);
+				}
+			}
+			if (lstatOrNull(realTarget) === null) {
+				try {
+					await rename(retired, realTarget);
+					retiredOld = false;
+				} catch (restoreError) {
+					rollbackError = `could not restore previous copy from ${retired}: ${messageOf(restoreError)}`;
+				}
+			} else {
+				rollbackError = `could not vacate ${realTarget} to restore previous copy from ${retired}`;
+			}
+			if (failedCopy !== null) {
+				await rm(failedCopy, { recursive: true, force: true }).catch(() => undefined);
 			}
 		}
-		if (quarantineDir !== null) {
+		if (quarantineDir !== null && !retiredOld) {
 			try {
 				rmdirSync(quarantineDir);
 			} catch {
@@ -532,12 +476,38 @@ export async function installPinnedProgram(
 			}
 		}
 		// A rename losing to a concurrent installer is not a failure: the version
-		// directory the caller asked for exists and holds the same pinned bytes.
-		const concurrentOk = pinnedOnly
-			? !options.force && isVerifiedPinInstall(explicitRootOpt, entry, platform, download)
-			: !options.force && (await Promise.all(installedBinaries.map(pathExists))).every(Boolean);
-		if (concurrentOk) {
-			const swept = prune(explicitRootOpt, entry, platform, download, []);
+		// directory the caller asked for exists and passes full verification.
+		if (!options.force && isVerifiedPinInstall(explicitRootOpt, entry, platform, download, { probeRunnable: true })) {
+			const concurrentRetireFailed: Array<{ version: string; error: string }> = [];
+			if (retiredOld) {
+				if (
+					readOwnedReceiptInDir(retired, entry.id, entry.version) !== null &&
+					lstatOrNull(retired)?.isDirectory() === true &&
+					realpathOrNull(retired) === retired
+				) {
+					try {
+						await rm(retired, { recursive: true, force: true });
+					} catch (retireError) {
+						concurrentRetireFailed.push({
+							version: `${entry.version} (previous copy)`,
+							error: messageOf(retireError),
+						});
+					}
+				} else {
+					concurrentRetireFailed.push({
+						version: `${entry.version} (previous copy)`,
+						error: "retired directory failed ownership re-check in quarantine",
+					});
+				}
+				if (quarantineDir !== null) {
+					try {
+						rmdirSync(quarantineDir);
+					} catch {
+						// Best-effort removal of empty quarantine directory.
+					}
+				}
+			}
+			const swept = prune(explicitRootOpt, entry, platform, download, concurrentRetireFailed);
 			return {
 				ok: true,
 				id: entry.id,
@@ -551,14 +521,24 @@ export async function installPinnedProgram(
 				message: `${entry.id} ${entry.version} was installed concurrently at ${dir}${swept.note}`,
 			};
 		}
-		return failure(entry.id, entry.version, dir, `install failed: ${messageOf(error)}`, classifyDiskError(error));
+		const rollbackNote = rollbackError === null ? "" : `; ${rollbackError}`;
+		return failure(
+			entry.id,
+			entry.version,
+			dir,
+			`install failed: ${messageOf(error)}${rollbackNote}`,
+			classifyDiskError(error),
+		);
 	}
 
 	// Delete the retired previous copy LAST (after the replacement is in place and verified).
 	// A failed cleanup never fails the install and is never dropped: it reports in pruneFailed.
 	const retireFailed: Array<{ version: string; error: string }> = [];
 	if (retiredOld) {
-		const safeToDelete = !pinnedOnly || options.force || readOwnedReceiptInDir(retired, entry.id, entry.version) !== null;
+		const safeToDelete =
+			(options.force || readOwnedReceiptInDir(retired, entry.id, entry.version) !== null) &&
+			lstatOrNull(retired)?.isDirectory() === true &&
+			realpathOrNull(retired) === retired;
 		if (!safeToDelete) {
 			retireFailed.push({
 				version: `${entry.version} (previous copy)`,
@@ -595,20 +575,25 @@ export async function installPinnedProgram(
 	};
 }
 
+function realpathOrNull(target: string): string | null {
+	try {
+		return realpathSync(target);
+	} catch {
+		return null;
+	}
+}
+
 /**
- * Delete the versions this pin supersedes, and say what happened.
+ * Delete the PanCode-owned versions this pin supersedes, and say what happened.
  *
  * A prune that cannot delete something never fails the install: the version the
- * operator asked for is in place and runnable, and a directory that resisted
- * `rm` is a disk problem to report, not a reason to claim the install did not
- * happen. It is returned in `pruneFailed` and named in the message so callers
- * and operators can see it.
+ * operator asked for is in place and verified, and a directory that resisted
+ * `rm` is reported in `pruneFailed` and named in the message.
  *
- * A `pinnedOnly` row prunes only once the kept pin is verified (and re-verified
- * immediately before sweeping each candidate): its directory holds PanCode's
- * receipt for this version with the pinned archive and binary checksums. Only
- * directories with PanCode's own receipt are deleted after quarantine re-check,
- * so an unowned, malformed or symlinked entry survives and is named in the note.
+ * Pruning runs only once the kept pin passes full verification (receipt, archive
+ * and binary/runtime sha256, execute bits, and runnable probe), and re-checks the
+ * kept pin immediately before sweeping each candidate. Only directories carrying
+ * PanCode's own receipt are deleted after quarantine re-check.
  */
 function prune(
 	rootOpt: { root?: string },
@@ -617,19 +602,17 @@ function prune(
 	download: PinnedProgramDownload,
 	extraFailed: ReadonlyArray<{ version: string; error: string }>,
 ): { pruned: string[]; pruneFailed: ReadonlyArray<{ version: string; error: string }>; note: string } {
-	const pinnedOnly = entry.pinnedOnly === true;
-	const verifyKeep = pinnedOnly ? () => isVerifiedPinInstall(rootOpt, entry, platform, download) : undefined;
-	if (verifyKeep && !verifyKeep()) {
+	if (!isVerifiedPinInstall(rootOpt, entry, platform, download, { probeRunnable: true })) {
 		const parts = ["kept older versions because the installed pin is not verified"];
 		if (extraFailed.length > 0) {
 			parts.push(`could not prune ${extraFailed.map((item) => `${item.version} (${item.error})`).join(", ")}`);
 		}
 		return { pruned: [], pruneFailed: [...extraFailed], note: `; ${parts.join("; ")}` };
 	}
+	const verifyKeep = () => isVerifiedPinInstall(rootOpt, entry, platform, download, { probeRunnable: false });
 	const outcome = removeVersions(entry.id, entry.version, {
 		...rootOpt,
-		ownedOnly: pinnedOnly,
-		...(verifyKeep ? { verifyKeep } : {}),
+		verifyKeep,
 	});
 	const allFailed = [...extraFailed, ...outcome.failed];
 	const parts: string[] = [];

@@ -41,7 +41,7 @@ import { processBirthToken } from "../../src/core/process-identity.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { pancodePaneEnv } from "../../src/domains/panes/child-env.js";
-import { createMuxRuntime } from "../../src/domains/panes/contract.js";
+import { createMuxRuntime, type MuxContract } from "../../src/domains/panes/contract.js";
 import { loadOuterHerdrReporter } from "../../src/domains/panes/index.js";
 import type { MuxClient } from "../../src/domains/panes/socket-client.js";
 import type { MuxPane, MuxTab } from "../../src/domains/panes/types.js";
@@ -68,7 +68,7 @@ import {
 	renderPosixShellShim,
 } from "../../src/domains/panes/workspace/platform-posix.js";
 import { inspectCurrentYaziProfile } from "../../src/domains/panes/yazi/profile.js";
-import { resolveYaziBinaries } from "../../src/domains/panes/yazi/session.js";
+import { createYaziSession, resolveYaziBinaries } from "../../src/domains/panes/yazi/session.js";
 import { expandHomeDir } from "../../src/interactive/panes-runtime/peers.js";
 import { createPanesRuntime } from "../../src/interactive/panes-runtime.js";
 import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/install.js";
@@ -1383,9 +1383,28 @@ describe("doctor's panes binary row", () => {
 		equal(missing?.level, "warn");
 		match(missing?.detail ?? "", /pane host \S+ is not installed; run `pancode panes install`/);
 
-		const vendored = join(scratch, "data", "tools", "herdr", pin.version, "herdr");
-		mkdirSync(join(vendored, ".."), { recursive: true });
-		writeFileSync(vendored, "");
+		const pinPlatform = currentProgramPlatform();
+		ok(pinPlatform);
+		const pinDownload = pin.downloads[pinPlatform];
+		ok(pinDownload);
+		const vendoredDir = join(scratch, "data", "tools", "herdr", pin.version);
+		const vendored = join(vendoredDir, "herdr");
+		const herdrBytes = `#!/bin/sh\nprintf 'herdr ${pin.version}\\n'\n`;
+		mkdirSync(vendoredDir, { recursive: true });
+		writeFileSync(vendored, herdrBytes);
+		// Without a valid PanCode receipt and execute permission, launch/doctor must not accept the binary.
+		equal((await row())?.level, "warn");
+		chmodSync(vendored, 0o755);
+		writeFileSync(
+			join(vendoredDir, "pancode-install.json"),
+			JSON.stringify({
+				id: "herdr",
+				version: pin.version,
+				platform: pinPlatform,
+				sha256: pinDownload.sha256,
+				binarySha256: { herdr: sha256Hex(herdrBytes) },
+			}),
+		);
 		const present = await row();
 		equal(present?.level, "ok");
 		equal(present?.detail, `pane host ${pin.version} (PanCode's pinned copy) at ${vendored}`);
@@ -1393,7 +1412,7 @@ describe("doctor's panes binary row", () => {
 
 	it("resolves yazi and ya only from PanCode's vendored pin, ignoring PATH and Windows case variants, and flags incomplete installs", {
 		skip: process.platform === "win32",
-	}, (t) => {
+	}, async (t) => {
 		const scratch = mkdtempSync(join(tmpdir(), "pancode-yazi-pinned-only-"));
 		const saved = {
 			PATH: process.env.PATH,
@@ -1431,9 +1450,11 @@ describe("doctor's panes binary row", () => {
 			equal(res.source, "none", `${lookup} must not resolve from PATH`);
 			equal(res.pathCandidate, null, `${lookup} must not probe PATH`);
 		}
-		// Non-pinnedOnly rows keep case-sensitive lookups on POSIX hosts (no accidental registry match).
+		// Non-files rows keep exact lookups (no case-folding or .exe aliasing for unrelated programs).
 		equal(resolveProgramBinary("ASCIINEMA").entry, null);
 		equal(resolveProgramBinary("HERDR").entry, null);
+		equal(resolveProgramBinary("ASCIINEMA.EXE").entry, null);
+		equal(resolveProgramBinary("HERDR.EXE").entry, null);
 		const missingStatus = programStatus(pin);
 		equal(missingStatus.installed, false);
 		equal(missingStatus.resolution.source, "none");
@@ -1457,12 +1478,34 @@ describe("doctor's panes binary row", () => {
 			`the files pane is not available on this platform (${process.platform}-${process.arch})`,
 		);
 
-		// Partial vendored pin (yazi present, ya missing) must read unhealthy across status and doctor,
-		// while still letting the user-profile chooser resolve pinned yazi (ya is checked by managed mode).
+		// Receiptless or non-executable files at the pinned path are never accepted for launch or status.
+		const pinPlatform = currentProgramPlatform();
+		ok(pinPlatform);
+		const pinDownload = pin.downloads[pinPlatform];
+		ok(pinDownload);
 		const vendoredDir = join(scratch, "data", "tools", "yazi", pin.version);
 		mkdirSync(vendoredDir, { recursive: true });
 		const vendoredYazi = join(vendoredDir, "yazi");
-		writeFileSync(vendoredYazi, "");
+		const vendoredYa = join(vendoredDir, "ya");
+		const yaziBytes = `#!/bin/sh\nprintf 'Yazi ${pin.version}\\n'\n`;
+		const yaBytes = `#!/bin/sh\nprintf 'Ya ${pin.version}\\n'\n`;
+		writeFileSync(vendoredYazi, yaziBytes);
+		chmodSync(vendoredYazi, 0o755);
+		equal(resolveProgramBinary("yazi").source, "none");
+		equal(resolveYaziBinaries().yaziPath, null);
+
+		// Partial vendored pin (receipt-verified yazi present, ya missing) must read unhealthy across status
+		// and doctor, while still letting the user-profile chooser resolve pinned yazi (ya is checked by managed mode).
+		writeFileSync(
+			join(vendoredDir, "pancode-install.json"),
+			JSON.stringify({
+				id: "yazi",
+				version: pin.version,
+				platform: pinPlatform,
+				sha256: pinDownload.sha256,
+				binarySha256: { yazi: sha256Hex(yaziBytes), ya: sha256Hex(yaBytes) },
+			}),
+		);
 		const partialStatus = programStatus(pin);
 		equal(partialStatus.installed, false);
 		equal(partialStatus.resolution.source, "none");
@@ -1474,9 +1517,10 @@ describe("doctor's panes binary row", () => {
 		equal(doctorPartial?.level, "warn");
 		match(doctorPartial?.detail ?? "", /incomplete \(missing ya\)/u);
 
-		// Once both vendored binaries exist, pane, doctor, profile and Windows case lookups all resolve the pin.
-		const vendoredYa = join(vendoredDir, "ya");
-		writeFileSync(vendoredYa, "");
+		// Once both vendored binaries exist with execute bits and matching digests, pane, doctor, profile and
+		// Windows case lookups all resolve the pin.
+		writeFileSync(vendoredYa, yaBytes);
+		chmodSync(vendoredYa, 0o755);
 
 		equal(resolveProgramBinary("yazi").source, "vendored");
 		equal(resolveProgramBinary("yazi").binaryPath, vendoredYazi);
@@ -1494,6 +1538,53 @@ describe("doctor's panes binary row", () => {
 		const doctorPresent = programFindings({ filesEnabled: true }).find((f) => f.name === "files pane");
 		equal(doctorPresent?.level, "ok");
 		equal(doctorPresent?.detail, `files pane ${pin.version} (PanCode's pinned copy) at ${vendoredYazi}`);
+
+		// Tampering with the vendored binary invalidates launch resolution immediately.
+		writeFileSync(vendoredYazi, "tampered");
+		chmodSync(vendoredYazi, 0o755);
+		equal(resolveProgramBinary("yazi").source, "none");
+		equal(resolveYaziBinaries().yaziPath, null);
+
+		// A files-pane transport directory failure or pane-host throw returns structured `unavailable` instead of rejecting.
+		writeFileSync(vendoredYazi, yaziBytes);
+		chmodSync(vendoredYazi, 0o755);
+		const blockedCache = join(scratch, "blocked-cache-file");
+		writeFileSync(blockedCache, "not a directory");
+		const transportFail = await createYaziSession({
+			mux: {
+				available: () => true,
+				detection: () => ({ backend: "herdr", socketPath: null, paneId: null, reason: "test" }),
+				list: () => [],
+				openUtilityPane: async () => null,
+			} as unknown as MuxContract,
+			mode: "companion",
+			profileMode: "user",
+			cwd: scratch,
+			cacheDir: blockedCache,
+			onEvent: () => undefined,
+			onChooser: () => undefined,
+		});
+		equal(transportFail.status, "unavailable");
+		match(transportFail.reason, /transport directory/u);
+
+		const openThrow = await createYaziSession({
+			mux: {
+				available: () => true,
+				detection: () => ({ backend: "herdr", socketPath: null, paneId: null, reason: "test" }),
+				list: () => [],
+				openUtilityPane: async () => {
+					throw new Error("socket closed");
+				},
+			} as unknown as MuxContract,
+			mode: "chooser",
+			profileMode: "user",
+			cwd: scratch,
+			cacheDir: join(scratch, "ok-cache"),
+			onEvent: () => undefined,
+			onChooser: () => undefined,
+		});
+		equal(openThrow.status, "unavailable");
+		match(openThrow.reason, /socket closed/u);
 	});
 });
 
@@ -1517,8 +1608,8 @@ describe("toolchain mirror", () => {
 
 	it("installs tools whose same-named LICENSE files differ from one mirror and never reads a flat mirror", async (t) => {
 		const scratch = scratchDir(t, "pancode-toolchain-mirror-");
-		const fixture = (id: string, version: string) => {
-			const program = `${id} program`;
+		const fixture = (id: string, version: string, body?: string) => {
+			const program = body ?? `#!/bin/sh\nprintf '${id} ${version}\\n'\n`;
 			const license = `${id} license text`;
 			return {
 				program,
@@ -1656,12 +1747,66 @@ describe("toolchain mirror", () => {
 		equal(repairedTampered.skipped, false);
 		equal(readFileSync(join(toolDir, "1.0.0", "alpha"), "utf8"), alpha.program);
 
+		// Removing execute bits invalidates verification: install repairs instead of skipping.
+		if (process.platform !== "win32") {
+			chmodSync(join(toolDir, "1.0.0", "alpha"), 0o644);
+			const repairedNonExec = await install(pinnedAlpha, namespaced, ownedRoot);
+			equal(repairedNonExec.ok, true, repairedNonExec.message);
+			equal(repairedNonExec.skipped, false);
+			equal((statSync(join(toolDir, "1.0.0", "alpha")).mode & 0o111) !== 0, true);
+		}
+
 		// A pin dir whose binaries are gone while its PanCode receipt remains repairs without --force (A-r2 #1).
 		rmSync(join(toolDir, "1.0.0", "alpha"));
 		const repairedReceiptOnly = await install(pinnedAlpha, namespaced, ownedRoot);
 		equal(repairedReceiptOnly.ok, true, repairedReceiptOnly.message);
 		equal(repairedReceiptOnly.skipped, false);
 		equal(readFileSync(join(toolDir, "1.0.0", "alpha"), "utf8"), alpha.program);
+
+		// A non-runnable replacement fails verification BEFORE touching the live install or pruning older versions
+		// (same-pin --force keeps the working copy intact and leaves no quarantine dirs behind).
+		if (process.platform !== "win32") {
+			const brokenAlpha = fixture("alpha", "1.0.0", "#!/bin/sh\nexit 1\n");
+			const brokenMirror = join(scratch, "broken-mirror");
+			mkdirSync(join(brokenMirror, "alpha", "1.0.0"), { recursive: true });
+			writeFileSync(join(brokenMirror, "alpha", "1.0.0", "alpha-linux"), brokenAlpha.program);
+			writeFileSync(join(brokenMirror, "alpha", "1.0.0", "LICENSE"), brokenAlpha.license);
+			seed(join(toolDir, "0.8.5"), JSON.stringify({ id: "alpha", version: "0.8.5" }));
+			const failedForce = await install({ ...brokenAlpha.entry, pinnedOnly: true }, brokenMirror, ownedRoot, true);
+			equal(failedForce.ok, false);
+			match(failedForce.message, /failed executable verification/);
+			equal(readFileSync(join(toolDir, "1.0.0", "alpha"), "utf8"), alpha.program, "working pin preserved");
+			equal(existsSync(join(toolDir, "0.8.5")), true, "older version not pruned when replacement failed");
+			equal(
+				readdirSync(toolDir).some((name) => name.startsWith(".pancode-quarantine-")),
+				false,
+				"no quarantine dir left behind",
+			);
+
+			// Post-swap rollback: a replacement that passes staged verification (1st run) and fails post-swap
+			// verification (2nd run) restores the retired working copy cleanly and preserves older versions.
+			const markerFile = join(scratch, "post-swap-once.marker");
+			const flakyAlpha = fixture(
+				"alpha",
+				"1.0.0",
+				`#!/bin/sh\nif [ -f "${markerFile}" ]; then exit 1; fi\n: > "${markerFile}"\nprintf 'alpha 1.0.0\\n'\n`,
+			);
+			const flakyMirror = join(scratch, "flaky-mirror");
+			mkdirSync(join(flakyMirror, "alpha", "1.0.0"), { recursive: true });
+			writeFileSync(join(flakyMirror, "alpha", "1.0.0", "alpha-linux"), flakyAlpha.program);
+			writeFileSync(join(flakyMirror, "alpha", "1.0.0", "LICENSE"), flakyAlpha.license);
+			const failedPostSwap = await install({ ...flakyAlpha.entry, pinnedOnly: true }, flakyMirror, ownedRoot, true);
+			equal(failedPostSwap.ok, false);
+			match(failedPostSwap.message, /post-install verification/);
+			equal(readFileSync(join(toolDir, "1.0.0", "alpha"), "utf8"), alpha.program, "working pin restored after swap");
+			equal(existsSync(join(toolDir, "0.8.5")), true, "older version preserved after rollback");
+			equal(
+				readdirSync(toolDir).some((name) => name.startsWith(".pancode-quarantine-")),
+				false,
+				"no quarantine dir left behind after rollback",
+			);
+			rmSync(join(toolDir, "0.8.5"), { recursive: true, force: true });
+		}
 
 		// A symlink at the programs root or at <data>/tools is refused without touching its target.
 		const outsideTarget = join(scratch, "outside-tools");
@@ -1696,21 +1841,16 @@ describe("toolchain mirror", () => {
 			}
 		}
 
-		// Non-pinnedOnly rows (herdr, asciinema, extension binaries) keep offline receiptless skip behaviour.
-		const legacyRoot = join(scratch, "tools-legacy");
-		mkdirSync(join(legacyRoot, "alpha", "1.0.0"), { recursive: true });
-		writeFileSync(join(legacyRoot, "alpha", "1.0.0", "alpha"), "offline receiptless binary");
-		const legacySkipped = await install(alpha.entry, flat, legacyRoot);
-		equal(legacySkipped.ok, true, legacySkipped.message);
-		equal(legacySkipped.skipped, true);
-
-		// Explicit `programs remove` still removes receiptless entries under PanCode's real tool root.
+		// Explicit `programs remove` deletes only PanCode-owned version dirs and preserves unowned entries.
 		const explicitRoot = join(scratch, "tools-explicit-remove");
+		seed(join(explicitRoot, "yazi", "26.8.15"), JSON.stringify({ id: "yazi", version: "26.8.15" }));
 		seed(join(explicitRoot, "yazi", "custom"));
 		const explicitRemoved = removeProgram("yazi", { root: explicitRoot });
 		equal(explicitRemoved.ok, true, explicitRemoved.message);
-		deepStrictEqual(explicitRemoved.removed, ["custom"]);
-		equal(existsSync(join(explicitRoot, "yazi")), false);
+		deepStrictEqual(explicitRemoved.removed, ["26.8.15"]);
+		deepStrictEqual(explicitRemoved.preserved, ["custom"]);
+		equal(existsSync(join(explicitRoot, "yazi", "26.8.15")), false);
+		equal(existsSync(join(explicitRoot, "yazi", "custom")), true);
 
 		// Binary presence alone without a valid pin receipt never short-circuits and never prunes older versions.
 		const unverifiedRoot = join(scratch, "tools-unverified");
@@ -1770,7 +1910,7 @@ describe("toolchain mirror", () => {
 					// Already restored or cleaned up.
 				}
 			});
-			const unreadableOutcome = removeVersions("alpha", "1.0.0", { root: unreadableRoot, ownedOnly: true });
+			const unreadableOutcome = removeVersions("alpha", "1.0.0", { root: unreadableRoot });
 			chmodSync(unreadableTool, 0o755);
 			equal(unreadableOutcome.ok, false);
 			equal(unreadableOutcome.failed.length, 1);
@@ -1823,11 +1963,13 @@ describe("toolchain mirror", () => {
 		equal(malformedMirror.doc.ok, false);
 		equal((malformedMirror.doc.filesPane as Record<string, unknown>).ok, false);
 
-		// Pre-seed a pane host install; files pane is missing and mirror is empty.
-		// Exit code preserves the host-only contract (0 when host is ok) while filesPane reports failure separately.
+		// Pre-seed a verified runnable pane host install; files pane is missing and mirror is empty.
+		// Explicit `panes install` exits non-zero when either component fails while reporting both outcomes.
 		const herdrDir = join(dataDir, "tools", "herdr", herdrPin.version);
+		const herdrBytes = `#!/bin/sh\nprintf 'herdr ${herdrPin.version}\\n'\n`;
 		mkdirSync(herdrDir, { recursive: true });
-		writeFileSync(join(herdrDir, "herdr"), "herdr");
+		writeFileSync(join(herdrDir, "herdr"), herdrBytes);
+		chmodSync(join(herdrDir, "herdr"), 0o755);
 		writeFileSync(
 			join(herdrDir, "pancode-install.json"),
 			JSON.stringify({
@@ -1835,12 +1977,12 @@ describe("toolchain mirror", () => {
 				version: herdrPin.version,
 				platform,
 				sha256: herdrDownload.sha256,
-				binarySha256: { herdr: sha256Hex(Buffer.from("herdr")) },
+				binarySha256: { herdr: sha256Hex(herdrBytes) },
 			}),
 		);
 
 		const hostReadyFilesMissing = await runJson();
-		equal(hostReadyFilesMissing.code, 0);
+		equal(hostReadyFilesMissing.code, 1);
 		equal(hostReadyFilesMissing.doc.ok, true);
 		equal(hostReadyFilesMissing.doc.skipped, true);
 		deepStrictEqual(hostReadyFilesMissing.doc.pruneFailed, []);
@@ -1851,11 +1993,15 @@ describe("toolchain mirror", () => {
 		equal(/herdr|yazi|panterm|\brio\b/iu.test(String(hostReadyFilesMissing.doc.message)), false);
 		equal(/herdr|yazi|panterm|\brio\b/iu.test(String(filesMissing.message)), false);
 
-		// Seed verified files pane + one owned superseded version + one unowned dir; confirm prune + preserve.
+		// Seed verified runnable files pane + one owned superseded version + one unowned dir; confirm prune + preserve.
 		const yaziDir = join(dataDir, "tools", "yazi", yaziPin.version);
+		const yaziBytes = `#!/bin/sh\nprintf 'Yazi ${yaziPin.version}\\n'\n`;
+		const yaBytes = `#!/bin/sh\nprintf 'Ya ${yaziPin.version}\\n'\n`;
 		mkdirSync(yaziDir, { recursive: true });
-		writeFileSync(join(yaziDir, "yazi"), "yazi");
-		writeFileSync(join(yaziDir, "ya"), "ya");
+		writeFileSync(join(yaziDir, "yazi"), yaziBytes);
+		writeFileSync(join(yaziDir, "ya"), yaBytes);
+		chmodSync(join(yaziDir, "yazi"), 0o755);
+		chmodSync(join(yaziDir, "ya"), 0o755);
 		writeFileSync(
 			join(yaziDir, "pancode-install.json"),
 			JSON.stringify({
@@ -1864,8 +2010,8 @@ describe("toolchain mirror", () => {
 				platform,
 				sha256: yaziDownload.sha256,
 				binarySha256: {
-					yazi: sha256Hex(Buffer.from("yazi")),
-					ya: sha256Hex(Buffer.from("ya")),
+					yazi: sha256Hex(yaziBytes),
+					ya: sha256Hex(yaBytes),
 				},
 			}),
 		);

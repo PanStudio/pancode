@@ -148,25 +148,42 @@ async function runYaziTerminalChooser(options: YaziTerminalChooserOptions): Prom
 		};
 	}
 
-	const cacheDir = options.cacheDir ?? pancodeCacheDir();
-	const sessionsDir = join(cacheDir, "yazi", "sessions");
-	makeDirectorySync(sessionsDir);
+	let cacheDir: string;
+	let sessionsDir: string;
 	const sessionId = options.sessionId ?? randomUUID();
+	let profile: ReturnType<typeof ensureYaziProfile> = null;
+	try {
+		cacheDir = options.cacheDir ?? pancodeCacheDir();
+		sessionsDir = join(cacheDir, "yazi", "sessions");
+		makeDirectorySync(sessionsDir);
+		profile =
+			options.profileMode === "managed"
+				? (options.ensureProfile ?? ensureYaziProfile)({
+						yaPath: binaries.yaPath as string,
+						profileDir: yaziProfileDir(cacheDir),
+					})
+				: null;
+	} catch (error) {
+		return {
+			status: "unavailable",
+			reason: `files pane could not prepare its chooser directory: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
 	const chooserPath = join(sessionsDir, `${sessionId}.chooser`);
 	const cwdPath = join(sessionsDir, `${sessionId}.cwd`);
-	const profile =
-		options.profileMode === "managed"
-			? (options.ensureProfile ?? ensureYaziProfile)({
-					yaPath: binaries.yaPath as string,
-					profileDir: yaziProfileDir(cacheDir),
-				})
-			: null;
 	if (options.profileMode === "managed" && !profile) {
-		return { status: "profile-error", reason: "PanCode could not generate a valid managed Yazi profile" };
+		return { status: "profile-error", reason: "PanCode could not generate a valid files pane profile" };
 	}
 	try {
-		writeFileSync(chooserPath, "");
-		writeFileSync(cwdPath, "");
+		try {
+			writeFileSync(chooserPath, "");
+			writeFileSync(cwdPath, "");
+		} catch (error) {
+			return {
+				status: "unavailable",
+				reason: `files pane could not prepare its chooser files: ${error instanceof Error ? error.message : String(error)}`,
+			};
+		}
 		const args = [options.cwd, "--chooser-file", chooserPath, "--cwd-file", cwdPath] as const;
 		const env = { ...process.env, ...(profile ? { YAZI_CONFIG_HOME: profile.dir } : {}) };
 		let processError: Error | undefined;
@@ -461,7 +478,12 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 				}
 				deps.notice("warning", "the files pane did not report back in time; reopening it in pick mode");
 				void stale.close().finally(() => {
-					if (!disposed && ownGeneration === generation) void start("chooser", profileMode, dockShare);
+					if (!disposed && ownGeneration === generation) {
+						void start("chooser", profileMode, dockShare).catch((error: unknown) => {
+							const reason = error instanceof Error ? error.message : String(error);
+							deps.notice("warning", `files pane could not reopen in pick mode: ${reason}`);
+						});
+					}
 				});
 			}, deps.livenessMs ?? YAZI_LIVENESS_MS);
 			livenessTimer.unref();

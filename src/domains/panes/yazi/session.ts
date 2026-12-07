@@ -184,20 +184,30 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 		};
 	}
 
-	const cacheDir = options.cacheDir ?? pancodeCacheDir();
+	let cacheDir: string;
+	let sessionsDir: string;
 	const sessionId = options.sessionId ?? randomUUID();
-	const sessionsDir = join(cacheDir, "yazi", "sessions");
-	makeDirectorySync(sessionsDir);
-	sweepStaleTransportFiles(sessionsDir);
-	const managedProfile =
-		options.profileMode === "managed"
-			? (options.ensureProfile ?? ensureYaziProfile)({
-					yaPath: binaries.yaPath as string,
-					profileDir: yaziProfileDir(cacheDir),
-				})
-			: null;
+	let managedProfile: ReturnType<typeof ensureYaziProfile> = null;
+	try {
+		cacheDir = options.cacheDir ?? pancodeCacheDir();
+		sessionsDir = join(cacheDir, "yazi", "sessions");
+		makeDirectorySync(sessionsDir);
+		sweepStaleTransportFiles(sessionsDir);
+		managedProfile =
+			options.profileMode === "managed"
+				? (options.ensureProfile ?? ensureYaziProfile)({
+						yaPath: binaries.yaPath as string,
+						profileDir: yaziProfileDir(cacheDir),
+					})
+				: null;
+	} catch (error) {
+		return {
+			status: "unavailable",
+			reason: `files pane could not prepare its transport directory: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
 	if (options.profileMode === "managed" && !managedProfile) {
-		return { status: "profile-error", reason: "PanCode could not generate a valid managed Yazi profile" };
+		return { status: "profile-error", reason: "PanCode could not generate a valid files pane profile" };
 	}
 
 	const streamPath = join(sessionsDir, `${sessionId}.stream`);
@@ -221,20 +231,34 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 	};
 	let argv: ReadonlyArray<string>;
 	let stdoutPath: string | undefined;
-	if (options.mode === "companion") {
-		writeFileSync(streamPath, "");
-		argv = [
-			binaries.yaziPath,
-			"--local-events",
-			`cd,${YAZI_PICK_EVENT},${YAZI_DOCK_EVENT}`,
-			"--remote-events",
-			`${YAZI_PICK_EVENT},${YAZI_DOCK_EVENT}`,
-		];
-		stdoutPath = streamPath;
-	} else {
-		writeFileSync(chooserPath, "");
-		writeFileSync(cwdPath, "");
-		argv = [binaries.yaziPath, options.cwd, "--chooser-file", chooserPath, "--cwd-file", cwdPath];
+	try {
+		if (options.mode === "companion") {
+			writeFileSync(streamPath, "");
+			argv = [
+				binaries.yaziPath,
+				"--local-events",
+				`cd,${YAZI_PICK_EVENT},${YAZI_DOCK_EVENT}`,
+				"--remote-events",
+				`${YAZI_PICK_EVENT},${YAZI_DOCK_EVENT}`,
+			];
+			stdoutPath = streamPath;
+		} else {
+			writeFileSync(chooserPath, "");
+			writeFileSync(cwdPath, "");
+			argv = [binaries.yaziPath, options.cwd, "--chooser-file", chooserPath, "--cwd-file", cwdPath];
+		}
+	} catch (error) {
+		for (const path of [streamPath, chooserPath, cwdPath]) {
+			try {
+				rmSync(path, { force: true });
+			} catch {
+				// Best-effort cleanup of partially written transport files.
+			}
+		}
+		return {
+			status: "unavailable",
+			reason: `files pane could not prepare its transport files: ${error instanceof Error ? error.message : String(error)}`,
+		};
 	}
 
 	// Transport files are per session and worthless once it ends: a pick has
@@ -291,7 +315,10 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 		});
 	} catch (error) {
 		removeTransportFiles();
-		throw error;
+		return {
+			status: "unavailable",
+			reason: `files pane could not open: ${error instanceof Error ? error.message : String(error)}`,
+		};
 	}
 	if (!pane) {
 		removeTransportFiles();

@@ -627,7 +627,8 @@ function Install-Pancode {
 		} finally {
 			if ($null -eq $savedPaneMirror) { Remove-Item Env:PANCODE_PROGRAMS_MIRROR -ErrorAction SilentlyContinue } else { $env:PANCODE_PROGRAMS_MIRROR = $savedPaneMirror }
 		}
-		$paneOk = [bool](Get-JsonProp $panes "ok")
+		$rawPaneOk = Get-JsonProp $panes "ok"
+		$paneOk = ($rawPaneOk -is [bool]) -and $rawPaneOk
 		$paneFailureKind = [string](Get-JsonProp $panes "failureKind")
 		$paneMessage = [string](Get-JsonProp $panes "message")
 		$panePruneRaw = Get-JsonProp $panes "pruneFailed"
@@ -635,7 +636,7 @@ function Install-Pancode {
 		if ($panes -and $paneOk) {
 			$paneMsg = if ($paneMessage) { $paneMessage } else { "terminal panes ready" }
 			if ($panePruneFailed -gt 0) { WarnOptional $paneMsg } else { Ok $paneMsg }
-		} elseif ($paneOffline -and (-not $panes -or -not $paneFailureKind -or $paneFailureKind -eq "offline")) {
+		} elseif ($paneOffline -and $panes -and $paneFailureKind -eq "offline") {
 			WarnOptional "terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online. PanCode runs in the plain terminal until then"
 		} elseif ($panes -and $paneFailureKind -eq "unsupported" -and $paneMessage) {
 			WarnOptional "$paneMessage. PanCode runs in the plain terminal on this platform"
@@ -644,9 +645,10 @@ function Install-Pancode {
 		} else {
 			WarnOptional "terminal panes are not set up yet. PanCode runs in the plain terminal until you run: pancode panes install"
 		}
-		# The same document reports the files pane separately under filesPane (older host-only receipts omit it).
+		# The same document reports the files pane separately under filesPane.
 		$filesPane = Get-JsonProp $panes "filesPane"
-		$filesOk = [bool](Get-JsonProp $filesPane "ok")
+		$rawFilesOk = Get-JsonProp $filesPane "ok"
+		$filesOk = ($rawFilesOk -is [bool]) -and $rawFilesOk
 		$filesFailureKind = [string](Get-JsonProp $filesPane "failureKind")
 		$filesMessage = [string](Get-JsonProp $filesPane "message")
 		$filesPruneRaw = Get-JsonProp $filesPane "pruneFailed"
@@ -654,7 +656,7 @@ function Install-Pancode {
 		if ($filesPane -and $filesOk) {
 			$filesMsg = if ($filesMessage) { $filesMessage } else { "files pane ready" }
 			if ($filesPruneFailed -gt 0) { WarnOptional $filesMsg } else { Ok $filesMsg }
-		} elseif ($paneOffline -and (-not $filesPane -or -not $filesFailureKind -or $filesFailureKind -eq "offline")) {
+		} elseif ($paneOffline -and $filesPane -and $filesFailureKind -eq "offline") {
 			WarnOptional "the files pane was not set up because a bundle install makes no network call; run 'pancode panes install' when online"
 		} elseif ($filesPane -and $filesFailureKind -eq "unsupported" -and $filesMessage) {
 			WarnOptional $filesMessage
