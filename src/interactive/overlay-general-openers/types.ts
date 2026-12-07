@@ -20,6 +20,7 @@ import type { UserTasksInboxWatcher } from "../../domains/user-tasks/watch.js";
 import type { ApplicationInputTui } from "../../engine/tui.js";
 import type { ArenaOpenRequest } from "../../lib/arena/types.js";
 import type { CampaignOpenRequest } from "../../lib/campaign/types.js";
+import type { ResearchOpenRequest } from "../../lib/research/types.js";
 import type { ChatLoop, DraftOutcome, QueuedChatMessage } from "../../session-control/chat-loop.js";
 import type { OutOfTurnRoute } from "../../session-control/side-question.js";
 import type {
@@ -46,6 +47,7 @@ import type { openFleetRunApprovalOverlay } from "../overlays/fleet-run-approval
 import type { openQueueNavigatorOverlay } from "../overlays/queue-navigator.js";
 import type { openSideQuestionOverlay } from "../overlays/side-question.js";
 import type { ThinkingLevelChoice } from "../overlays/thinking-level.js";
+import type { openResearchOverlay } from "../research/research-overlay.js";
 import type { openTasksOverlay } from "../tasks-overlay.js";
 import type { openUsageOverlay } from "../usage-overlay.js";
 import type { openViewOverlay } from "../view/view-overlay.js";
@@ -116,6 +118,7 @@ export interface OverlayGeneralOpenersDeps {
 	openCollectivesOverlay?: typeof openCollectivesOverlay;
 	openArenaOverlay?: typeof openArenaOverlay;
 	openCampaignOverlay?: typeof openCampaignOverlay;
+	openResearchOverlay?: typeof openResearchOverlay;
 	providers?: ProvidersContract;
 	mux?: MuxContract | null;
 	/**
@@ -214,6 +217,8 @@ export interface OverlayGeneralOpeners {
 	openArena(request?: ArenaOpenRequest): void;
 	/** `/campaign`: roster comparison matrix, side-by-side deltas, gates/context/grader inspector. */
 	openCampaign(request?: CampaignOpenRequest): void;
+	/** `/research`: hill-climb trajectory chart, iteration timeline, bootstrap audit, and launcher. */
+	openResearch(request?: ResearchOpenRequest): void;
 	/** The steering queue as a list the operator can reorder, relabel, edit, remove or send now. */
 	openQueueNavigator(): void;
 	openSideQuestion(question: string): void;

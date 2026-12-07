@@ -215,6 +215,7 @@ export function createAppSlash(scope: ApplicationScope) {
 		openCollectives: () => scope.overlayLifecycle.openCollectivesOverlayState(),
 		openArena: (request) => scope.overlayLifecycle.openArenaOverlayState(request),
 		openCampaign: (request) => scope.overlayLifecycle.openCampaignOverlayState(request),
+		openResearch: (request) => scope.overlayLifecycle.openResearchOverlayState(request),
 		...(toolRegistry
 			? {
 					runCouncilDispatch: (args, turnConstraints) => dispatchCouncilThroughRegistry(toolRegistry, args, turnConstraints),

@@ -12,10 +12,12 @@ import { probeGitChangesAsync } from "../domains/session/workspace/git-probe.js"
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";
 import type { ArenaOpenRequest } from "../lib/arena/types.js";
 import type { CampaignOpenRequest } from "../lib/campaign/types.js";
+import type { ResearchOpenRequest } from "../lib/research/types.js";
 import { type ArenaRunner, createArenaRunner } from "../session-control/arena-runner.js";
 import { boardArtifactProvider, boardViewSources } from "../session-control/board-views.js";
 import { type CampaignRunner, createCampaignRunner } from "../session-control/campaign-runner.js";
 import { createCollectivesViewService, resolveSessionCollectivesScope } from "../session-control/collectives-view.js";
+import { createResearchRunner, type ResearchRunner } from "../session-control/research-runner.js";
 import type { UsageTab } from "../session-control/slash-command-types.js";
 import { createDefaultArtifactProviders } from "../session-control/view-artifacts/default-providers.js";
 import { openArenaOverlay } from "./arena/arena-overlay.js";
@@ -36,6 +38,7 @@ import { contextResetOptions, openContextResetOverlay } from "./overlays/context
 import { formatDecisionCorrectionTurn, openDecisionsOverlay } from "./overlays/decisions.js";
 import { openQueueNavigatorOverlay } from "./overlays/queue-navigator.js";
 import { openThinkingLevelOverlay } from "./overlays/thinking-level.js";
+import { openResearchOverlay } from "./research/research-overlay.js";
 import { openTasksOverlay } from "./tasks-overlay.js";
 import { abbreviateModelId } from "./theme/labels.js";
 import { openUsageOverlay } from "./usage-overlay.js";
@@ -355,6 +358,23 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		});
 		deps.requestRender();
 	};
+	const openResearchFactory = deps.openResearchOverlay ?? openResearchOverlay;
+	let researchRunner: ResearchRunner | null = null;
+	const openResearch = (request?: ResearchOpenRequest): void => {
+		if (deps.transitions.state !== "closed") return;
+		const workspace = deps.getSessionMeta()?.cwd ?? process.cwd();
+		researchRunner ??= createResearchRunner(workspace);
+		deps.transitions.state = "research";
+		deps.transitions.handle = openResearchFactory(deps.tui, {
+			runner: researchRunner,
+			workspace,
+			...(request !== undefined ? { initialRequest: request } : {}),
+			width: Math.max(40, deps.terminal.columns - 4),
+			notify: deps.notify,
+			onClose: deps.closeOverlay,
+		});
+		deps.requestRender();
+	};
 	// `c` is offered once the session has a collective to show. One seen stays, so while there is none the ledger is
 	// read at most once a poll, not on every board frame.
 	let collectivesSeen: { sessionId: string; at: number; found: boolean } | null = null;
@@ -426,6 +446,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openCollectives,
 		openArena,
 		openCampaign,
+		openResearch,
 		openQueueNavigator,
 		openSideQuestion,
 		openDraft,
@@ -436,6 +457,8 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			arenaRunner = null;
 			void campaignRunner?.dispose();
 			campaignRunner = null;
+			researchRunner?.dispose();
+			researchRunner = null;
 		},
 	};
 }

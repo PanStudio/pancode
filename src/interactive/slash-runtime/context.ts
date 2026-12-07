@@ -122,6 +122,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		...(deps.openCollectives ? { openCollectives: deps.openCollectives } : {}),
 		...(deps.openArena ? { openArena: deps.openArena } : {}),
 		...(deps.openCampaign ? { openCampaign: deps.openCampaign } : {}),
+		...(deps.openResearch ? { openResearch: deps.openResearch } : {}),
 		...(deps.getSettings ? { getWorkerRosters: () => deps.getSettings?.().fleet.rosters ?? {} } : {}),
 		...(deps.runCouncilDispatch ? { runCouncilDispatch: deps.runCouncilDispatch } : {}),
 		openContextView: deps.openContextView,

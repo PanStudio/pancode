@@ -224,6 +224,7 @@ export interface OverlayLifecycleController {
 	openCollectivesOverlayState(): void;
 	openArenaOverlayState(request?: import("../lib/arena/types.js").ArenaOpenRequest): void;
 	openCampaignOverlayState(request?: import("../lib/campaign/types.js").CampaignOpenRequest): void;
+	openResearchOverlayState(request?: import("../lib/research/types.js").ResearchOpenRequest): void;
 	openQueueNavigatorState(): void;
 	confirmPermission(): void;
 	/** The live card offers its sandbox escape's session option (M-7), and choosing it. */
@@ -654,6 +655,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openCollectivesOverlayState: overlayGeneralOpeners.openCollectives,
 		openArenaOverlayState: overlayGeneralOpeners.openArena,
 		openCampaignOverlayState: overlayGeneralOpeners.openCampaign,
+		openResearchOverlayState: overlayGeneralOpeners.openResearch,
 		openQueueNavigatorState: overlayGeneralOpeners.openQueueNavigator,
 		// The router and the leader menu's session-allow item hold Enter and the session grant while the card settles and
 		// while its choices are scrolled out of view (7.4, 225); the card's own dimmed-allow row reads only the settle window.
