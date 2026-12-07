@@ -7,8 +7,11 @@ Substitutes {{PANTERM_VERSION}} from apps/panterm/upstream.lock, assigns
 PanTerm.app its distinct bundle identity (dev.pancode.PanTerm / PanTerm) so it
 never collides in LaunchServices or Spotlight with ~/Applications/PanCode.app
 (dev.pancode.PanCode / PanCode), keeps CFBundleName as PanCode for the running
-macOS menu bar, sets LSMinimumSystemVersion for the target architecture, and
-parses the result with plistlib to guarantee well-formed Apple PropertyList XML.
+macOS menu bar, writes Apple-compliant CFBundleShortVersionString (e.g. 0.5.32)
+and CFBundleVersion (e.g. 0.5.32.1), drops LSRequiresNativeExecution so the x64
+bundle remains runnable under Rosetta, sets LSMinimumSystemVersion for the
+target architecture, and parses the result with plistlib to guarantee
+well-formed Apple PropertyList XML.
 
 Usage:
   render-plist.py --template PATH --lock PATH --min-os VERSION --output PATH
@@ -27,6 +30,20 @@ PANTERM_BUNDLE_ID = "dev.pancode.PanTerm"
 PANTERM_DISPLAY_NAME = "PanTerm"
 
 
+def split_bundle_versions(panterm_version: str) -> tuple[str, str]:
+    """Convert `<major>.<minor>.<patch>[-<rev>]` to Apple plist (short, bundle) versions."""
+    m = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:-([0-9]+))?", panterm_version)
+    if m is None:
+        raise ValueError(
+            f"unsupported [panterm].version format for macOS plist: {panterm_version!r} "
+            "(expected <major>.<minor>.<patch> or <major>.<minor>.<patch>-<rev>)"
+        )
+    short_version = m.group(1)
+    rev = m.group(2)
+    bundle_version = f"{short_version}.{rev}" if rev is not None else short_version
+    return short_version, bundle_version
+
+
 def render_plist(template_path: Path, lock_path: Path, min_os: str) -> bytes:
     with lock_path.open("rb") as f:
         lock = tomllib.load(f)
@@ -39,6 +56,7 @@ def render_plist(template_path: Path, lock_path: Path, min_os: str) -> bytes:
         raise ValueError(f"missing [panterm].window_title in {lock_path}")
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", min_os):
         raise ValueError(f"invalid --min-os value: {min_os!r}")
+    short_version, bundle_version = split_bundle_versions(version)
 
     raw_text = template_path.read_text(encoding="utf-8")
     rendered_text = raw_text.replace("{{PANTERM_VERSION}}", version)
@@ -55,14 +73,22 @@ def render_plist(template_path: Path, lock_path: Path, min_os: str) -> bytes:
     plist["CFBundleName"] = window_title
     plist["CFBundleExecutable"] = "panterm"
     plist["CFBundleIconFile"] = "panterm"
-    plist["CFBundleShortVersionString"] = version
-    plist["CFBundleVersion"] = version
+    plist["CFBundleShortVersionString"] = short_version
+    plist["CFBundleVersion"] = bundle_version
     plist["LSMinimumSystemVersion"] = min_os
+    # Drop LSRequiresNativeExecution so the darwin-x64 bundle can run under Rosetta 2 on Apple Silicon.
+    plist.pop("LSRequiresNativeExecution", None)
 
     out_bytes = plistlib.dumps(plist, fmt=plistlib.FMT_XML, sort_keys=False)
 
     # Round-trip validation and identity invariants.
     parsed = plistlib.loads(out_bytes)
+    if "LSRequiresNativeExecution" in parsed:
+        raise ValueError("rendered Info.plist must not contain LSRequiresNativeExecution")
+    if parsed.get("CFBundleShortVersionString") != short_version:
+        raise ValueError(f"unexpected CFBundleShortVersionString: {parsed.get('CFBundleShortVersionString')!r}")
+    if parsed.get("CFBundleVersion") != bundle_version:
+        raise ValueError(f"unexpected CFBundleVersion: {parsed.get('CFBundleVersion')!r}")
     for key in (
         "CFBundleIdentifier",
         "CFBundleDisplayName",

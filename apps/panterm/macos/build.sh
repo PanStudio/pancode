@@ -132,7 +132,7 @@ for candidate in \
 	"/opt/homebrew/bin/python3" \
 	"/usr/local/bin/python3"; do
 	[[ -n "$candidate" && -x "$candidate" ]] || continue
-	if "$candidate" -S -c 'import sys, tomllib; assert sys.version_info >= (3, 11)' >/dev/null 2>&1; then
+	if "$candidate" -BS -c 'import sys, tomllib; assert sys.version_info >= (3, 11)' >/dev/null 2>&1; then
 		PYTHON="$candidate"
 		break
 	fi
@@ -142,7 +142,7 @@ log "using Python: $PYTHON ($("$PYTHON" --version 2>&1))"
 
 # Canonicalize paths BEFORE mkdir so rejected paths never create directories.
 resolve_path_strict() {
-	"$PYTHON" -S - "$1" <<'PY'
+	"$PYTHON" -BS - "$1" <<'PY'
 import os, sys
 print(os.path.realpath(os.path.abspath(sys.argv[1])))
 PY
@@ -194,7 +194,7 @@ OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 validate_isolated_paths "$WORK_DIR" "$OUT_DIR"
 
 # Parse upstream.lock into shell variables with zero hardcoded pins.
-eval "$("$PYTHON" -S - "$LOCK_FILE" <<'PY'
+eval "$("$PYTHON" -BS - "$LOCK_FILE" <<'PY'
 import shlex, sys, tomllib
 
 with open(sys.argv[1], "rb") as f:
@@ -287,7 +287,7 @@ extract_tar_member() {
 	local member="$2"
 	local dest="$3"
 	local expected_sha="$4"
-	"$PYTHON" -S - "$archive" "$member" "$dest" "$expected_sha" <<'PY'
+	"$PYTHON" -BS - "$archive" "$member" "$dest" "$expected_sha" <<'PY'
 import hashlib, os, sys, tarfile
 
 archive, member, dest, expected = sys.argv[1:5]
@@ -324,7 +324,7 @@ fi
 
 # 1. Verify committed brand icons match site/assets/brand/pancode-mark.png.
 log "verifying brand icons against site/assets/brand/pancode-mark.png"
-"$PYTHON" -S "$PANTERM_DIR/scripts/generate-icons.py" --check
+"$PYTHON" -BS "$PANTERM_DIR/scripts/generate-icons.py" --check
 
 # 2. Clone pinned upstream Rio and verify the exact full commit SHA.
 log "cloning $UPSTREAM_REPO @ $UPSTREAM_TAG"
@@ -373,7 +373,7 @@ extract_tar_member "$DEJAVU_ARCHIVE" "$DEJAVU_SANS_MEMBER" "$FONT_STAGE/DejaVuSa
 
 # 5. Enforce zero gaps against PanCode's derived glyph repertoire.
 log "checking embedded font coverage against PanCode glyph repertoire"
-"$PYTHON" -S "$PANTERM_DIR/scripts/check-glyphs.py" \
+"$PYTHON" -BS "$PANTERM_DIR/scripts/check-glyphs.py" \
 	--repo "$REPO_ROOT" \
 	--font "$FONT_STAGE/JetBrainsMonoNerdFontMono-Regular.ttf" \
 	--font "$FONT_STAGE/DejaVuSansMono.ttf" \
@@ -381,7 +381,7 @@ log "checking embedded font coverage against PanCode glyph repertoire"
 
 # 6. Install the exact Rust toolchain declared by upstream's rust-toolchain.toml
 # from the SHA-256-pinned Rust dist manifest into a manifest-keyed RUSTUP_HOME.
-RUST_CHANNEL="$("$PYTHON" -S - "$SRC_DIR/rust-toolchain.toml" <<'PY'
+RUST_CHANNEL="$("$PYTHON" -BS - "$SRC_DIR/rust-toolchain.toml" <<'PY'
 import sys, tomllib
 with open(sys.argv[1], "rb") as f:
     print(tomllib.load(f)["toolchain"]["channel"])
@@ -420,7 +420,7 @@ if [[ "$NEED_HOST_TOOLCHAIN" -eq 1 || ${#NEED_TARGET_STDS[@]} -gt 0 ]]; then
 		> "$LOCAL_RUST_DIST/dist/channel-rust-${RUST_CHANNEL}.toml.sha256"
 
 	COMPONENTS_TSV="$LOCAL_RUST_DIST/components.tsv"
-	"$PYTHON" -S - "$RUST_MANIFEST_FILE" "$RUST_DIST_SERVER" "$HOST_TRIPLE" "$NEED_HOST_TOOLCHAIN" ${NEED_TARGET_STDS[@]+"${NEED_TARGET_STDS[@]}"} <<'PY' > "$COMPONENTS_TSV"
+	"$PYTHON" -BS - "$RUST_MANIFEST_FILE" "$RUST_DIST_SERVER" "$HOST_TRIPLE" "$NEED_HOST_TOOLCHAIN" ${NEED_TARGET_STDS[@]+"${NEED_TARGET_STDS[@]}"} <<'PY' > "$COMPONENTS_TSV"
 import re, sys, tomllib
 from urllib.parse import urlparse
 
@@ -512,13 +512,13 @@ export RUSTUP_TOOLCHAIN="$RUST_CHANNEL"
 # Generate PanTerm's multi-size .icns icon once from the verified 512px PNG.
 ICNS_PATH="$WORK_DIR/panterm.icns"
 log "generating PanTerm macOS .icns icon"
-"$PYTHON" -S "$SCRIPT_DIR/make-icns.py" \
+"$PYTHON" -BS "$SCRIPT_DIR/make-icns.py" \
 	--source "$PANTERM_DIR/brand/panterm-512.png" \
 	--output "$ICNS_PATH"
 
 verify_bundle_tree() {
 	local app_dir="$1"
-	"$PYTHON" -S - "$app_dir" <<'PY'
+	"$PYTHON" -BS - "$app_dir" <<'PY'
 import os, sys
 
 app_dir = sys.argv[1]
@@ -547,7 +547,7 @@ verify_macho_deps() {
 	if [[ "$actual_archs" != "$expected_arch" ]]; then
 		die "Mach-O arch mismatch for $bin: expected '$expected_arch', got '$actual_archs'"
 	fi
-	"$PYTHON" -S - "$bin" <<'PY'
+	"$PYTHON" -BS - "$bin" <<'PY'
 import subprocess, sys
 
 bin_path = sys.argv[1]
@@ -568,41 +568,6 @@ print(f"Mach-O dylibs OK ({len(deps)} system libraries, zero Homebrew/local link
 PY
 }
 
-verify_archive_members() {
-	local archive="$1"
-	"$PYTHON" -S - "$archive" <<'PY'
-import sys, tarfile
-
-archive = sys.argv[1]
-with tarfile.open(archive, "r:gz") as tf:
-    members = tf.getmembers()
-names = [m.name for m in members]
-if not names:
-    sys.exit(f"archive {archive} is empty")
-bad = [n for n in names if not (n == "PanTerm.app" or n.startswith("PanTerm.app/"))]
-if bad:
-    sys.exit(f"archive {archive} contains entries outside PanTerm.app/: {bad[:10]}")
-junk = [n for n in names if "/._" in n or n.startswith("._") or n.endswith(".DS_Store")]
-if junk:
-    sys.exit(f"archive {archive} contains macOS metadata junk: {junk[:10]}")
-required = {
-    "PanTerm.app/Contents/Info.plist",
-    "PanTerm.app/Contents/PkgInfo",
-    "PanTerm.app/Contents/MacOS/panterm",
-    "PanTerm.app/Contents/Resources/panterm.icns",
-    "PanTerm.app/Contents/_CodeSignature/CodeResources",
-}
-missing = sorted(required - set(names))
-if missing:
-    sys.exit(f"archive {archive} missing required bundle member(s): {missing}")
-by_name = {m.name: m for m in members}
-exe = by_name["PanTerm.app/Contents/MacOS/panterm"]
-if not exe.isfile() or (exe.mode & 0o111) == 0:
-    sys.exit(f"archive {archive}: PanTerm.app/Contents/MacOS/panterm is not an executable file (mode={oct(exe.mode)})")
-print(f"archive layout OK ({len(names)} entries under PanTerm.app/)")
-PY
-}
-
 smoke_panterm_binary() {
 	local bin="$1"
 	local label="$2"
@@ -620,15 +585,6 @@ smoke_panterm_binary() {
 	fi
 	log "smoke OK ($label): $actual"
 }
-
-TAR_CLEAN_FLAGS=()
-TAR_HELP="$(tar --help 2>&1 || true)"
-case "$TAR_HELP" in
-	*--no-xattrs*) TAR_CLEAN_FLAGS+=("--no-xattrs") ;;
-esac
-case "$TAR_HELP" in
-	*--no-mac-metadata*) TAR_CLEAN_FLAGS+=("--no-mac-metadata") ;;
-esac
 
 PRODUCED_ARCHIVES=()
 
@@ -676,7 +632,7 @@ for triple in "${BUILD_TARGETS[@]}"; do
 	cp "$BIN" "$APP_DIR/Contents/MacOS/panterm"
 	chmod 0755 "$APP_DIR/Contents/MacOS/panterm"
 
-	"$PYTHON" -S "$SCRIPT_DIR/render-plist.py" \
+	"$PYTHON" -BS "$SCRIPT_DIR/render-plist.py" \
 		--template "$PANTERM_DIR/brand/Info.plist" \
 		--lock "$LOCK_FILE" \
 		--min-os "$min_os_version" \
@@ -705,14 +661,10 @@ for triple in "${BUILD_TARGETS[@]}"; do
 	codesign --force --deep --sign - "$APP_DIR"
 	codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 
-	# Package PanTerm.app as panterm-<version>-darwin-<arch>.tar.gz without macOS AppleDouble junk.
+	# Pack PanTerm.app into a deterministic USTAR .tar.gz with zero macOS metadata/xattrs.
 	ARCHIVE_NAME="panterm-${PANTERM_VERSION}-${arch_label}.tar.gz"
-	ARCHIVE_TMP="$OUT_DIR/.${ARCHIVE_NAME}.tmp.$$"
 	ARCHIVE_OUT="$OUT_DIR/${ARCHIVE_NAME}"
-	rm -f "$ARCHIVE_TMP"
-	COPYFILE_DISABLE=1 tar ${TAR_CLEAN_FLAGS[@]+"${TAR_CLEAN_FLAGS[@]}"} -czf "$ARCHIVE_TMP" -C "$STAGE_DIR" PanTerm.app
-	verify_archive_members "$ARCHIVE_TMP"
-	mv -f "$ARCHIVE_TMP" "$ARCHIVE_OUT"
+	"$PYTHON" -BS "$SCRIPT_DIR/pack-app.py" --app "$APP_DIR" --output "$ARCHIVE_OUT"
 
 	# Round-trip unpack verification: prove the shipped tarball preserves codesign and runs.
 	VERIFY_DIR="$WORK_DIR/verify-$arch_label"
