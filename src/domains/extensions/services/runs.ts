@@ -27,6 +27,8 @@ import {
 	MAX_EXTENSION_RUN_DEPTH,
 	parseExtensionRunDepth,
 } from "../../../core/tool-env-controls.js";
+import { toolLimitListMatches } from "../../../core/tool-limit-flags.js";
+import { type TurnConstraints, workerTurnConstraints } from "../../../core/turn-constraints.js";
 import { withContainedYoloPin } from "../../../lib/autonomy/autonomy.js";
 import { type PancodeLaunch, type RunEnvPolicy, runEnv } from "./run-env.js";
 import type { ExtensionRequestScope } from "./scope.js";
@@ -67,6 +69,8 @@ export interface ExtensionRunServiceDeps {
 	/** Where answer files live while their run does. */
 	tempRoot: string;
 	readOnly?: () => boolean;
+	/** Standing session tool ceiling (`--allow-tools`/`--delegate-tools`/`--deny-tools`/`--read-only`) forwarded to child runs. */
+	toolConstraints?: () => TurnConstraints | undefined;
 	spawn?: typeof runCommandVector;
 	/** Absent where no write root can be granted: a `home` is refused there. */
 	homes?: ExtensionRunHomes;
@@ -140,6 +144,49 @@ interface RunRecord {
 	waiters: Set<() => void>;
 	/** The run's home and directory, for `digest`; null without a home. */
 	home: { dir: string; cwd: string } | null;
+}
+
+function hasRestrictiveToolConstraints(constraints: TurnConstraints | undefined): boolean {
+	if (constraints === undefined) return false;
+	return (
+		constraints.delegation === "forbidden" ||
+		constraints.allowedTools !== undefined ||
+		constraints.delegatedTools !== undefined ||
+		(constraints.deniedTools?.length ?? 0) > 0 ||
+		constraints.skills === "disabled"
+	);
+}
+
+function toolConstraintRunArgs(
+	constraints: TurnConstraints | undefined,
+	alreadyReadOnly: boolean,
+	alreadyNoDelegate: boolean,
+): string[] {
+	if (constraints === undefined) return [];
+	const child = workerTurnConstraints(constraints);
+	const args: string[] = [];
+	const denied = child.deniedTools !== undefined && child.deniedTools.length > 0 ? [...child.deniedTools] : [];
+	if (child.allowedTools !== undefined) {
+		const effectiveAllowed =
+			denied.length === 0
+				? [...child.allowedTools]
+				: child.allowedTools.filter((name) => !toolLimitListMatches(denied, name));
+		if (effectiveAllowed.length === 0) {
+			args.push("--allow-tools", "none");
+		} else {
+			args.push("--allow-tools", effectiveAllowed.join(","));
+			if (denied.length > 0) args.push("--deny-tools", denied.join(","));
+		}
+		if (denied.length === 0) {
+			args.push("--delegate-tools", effectiveAllowed.length === 0 ? "none" : effectiveAllowed.join(","));
+		}
+	} else if (denied.length > 0) {
+		args.push("--deny-tools", denied.join(","));
+	}
+	if (child.readOnly === true && !alreadyReadOnly) args.push("--read-only");
+	if (child.delegation === "forbidden" && !alreadyNoDelegate) args.push("--no-delegate");
+	if (child.skills === "disabled") args.push("--no-skills");
+	return args;
 }
 
 function routeWord(field: string, value: unknown): string {
@@ -331,7 +378,10 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 			return `runs.start: invalid ${EXTENSION_RUN_DEPTH_ENV}; runs nest at most ${MAX_EXTENSION_RUN_DEPTH} deep`;
 		if (depth >= MAX_EXTENSION_RUN_DEPTH)
 			return `runs.start: this process is already ${depth} extension runs deep; runs nest at most ${MAX_EXTENSION_RUN_DEPTH} deep`;
-		if (deps.readOnly?.() === true && (!run.readOnly || run.autonomy === "yolo"))
+		if (
+			(deps.readOnly?.() === true || deps.toolConstraints?.()?.readOnly === true) &&
+			(!run.readOnly || run.autonomy === "yolo")
+		)
 			return "runs.start: writable or yolo runs are refused in a read-only session";
 		return null;
 	};
@@ -389,6 +439,7 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 				...(run.maxCostUsd !== null ? ["--max-cost-usd", String(run.maxCostUsd)] : []),
 				...(run.readOnly ? ["--read-only"] : []),
 				...(run.autonomy === "yolo" ? ["--autonomy", "yolo"] : []),
+				...toolConstraintRunArgs(deps.toolConstraints?.(), run.readOnly, !run.delegate),
 				"--output-format",
 				"stream-json",
 				"--",
@@ -522,6 +573,11 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 			// It runs another extension's code with this process's authority, so it is held to a writable run's limits.
 			const standing = standingRefusal({ autonomy: "default", readOnly: false });
 			if (standing !== null) throw new ExtensionRunError("refused", standing.replace(/^runs\.start:/u, "runs.command:"));
+			if (hasRestrictiveToolConstraints(deps.toolConstraints?.()))
+				throw new ExtensionRunError(
+					"refused",
+					"runs.command: cannot enforce this session's tool constraints in an extension command",
+				);
 			const place = await deps.resolvePlace(request.cwd ?? "workspace");
 			if (active >= deps.ceilings.maxConcurrent)
 				throw new ExtensionRunError("busy", `runs.command: ${deps.ceilings.maxConcurrent} runs are already running`);

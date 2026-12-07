@@ -31,6 +31,7 @@ import { resolvePackageRoot } from "../core/package-root.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
 import { presetLeaves } from "../core/session-routing.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
+import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
 import { pancodeConfigDir } from "../core/xdg.js";
 import { type PancodeLaunch, type RunEnvPolicy, selfPancodeLaunch } from "../domains/extensions/services/run-env.js";
 import { createExtensionRunService, type ExtensionRunService } from "../domains/extensions/services/runs.js";
@@ -93,6 +94,10 @@ export interface CampaignRunner {
 	start(request: CampaignRunRequest): Promise<CampaignSummary>;
 	cancel(): void;
 	dispose(): Promise<void>;
+}
+
+export interface CampaignRunnerOptions {
+	standingTurnConstraints?: () => TurnConstraints | undefined;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -341,7 +346,7 @@ async function followRun(
 	return runs.wait(id);
 }
 
-export function createCampaignRunner(workspace: string): CampaignRunner {
+export function createCampaignRunner(workspace: string, options?: CampaignRunnerOptions): CampaignRunner {
 	const listeners = new Set<() => void>();
 	const notify = (): void => {
 		for (const listener of listeners) listener();
@@ -387,6 +392,24 @@ export function createCampaignRunner(workspace: string): CampaignRunner {
 		if (request.autonomy === "yolo") {
 			const refusal = containedYoloRefusal("campaign entries");
 			if (refusal !== null) throw new Error(refusal);
+		}
+		const standing = options?.standingTurnConstraints?.();
+		if (standing?.readOnly === true) {
+			throw new Error("campaign: writable runs are refused in a read-only session");
+		}
+		if (request.grader !== null && standing !== undefined && !turnDelegatesTool(standing, "verify")) {
+			throw new Error("campaign: grader verification is outside this session's delegated tool scope");
+		}
+		if (
+			request.probe !== null &&
+			standing !== undefined &&
+			(standing.delegation === "forbidden" ||
+				standing.allowedTools !== undefined ||
+				standing.delegatedTools !== undefined ||
+				(standing.deniedTools?.length ?? 0) > 0 ||
+				standing.skills === "disabled")
+		) {
+			throw new Error("campaign: --probe extension command cannot enforce this session's tool constraints");
 		}
 		const id = newCampaignId();
 		const out = request.out !== null ? resolve(workspace, request.out) : join(campaignDataDir(workspace), id);
@@ -574,6 +597,8 @@ export function createCampaignRunner(workspace: string): CampaignRunner {
 				yoloRefusal: () => containedYoloRefusal("campaign entries"),
 				resolvePlace: resolveRunPlace,
 				tempRoot: join(os.tmpdir(), "pancode-tui-campaign"),
+				readOnly: () => options?.standingTurnConstraints?.()?.readOnly === true,
+				...(options?.standingTurnConstraints !== undefined ? { toolConstraints: options.standingTurnConstraints } : {}),
 				homes: {
 					writeRoots: [outCanonical],
 					env: (home) => ({

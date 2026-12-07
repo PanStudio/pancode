@@ -18,6 +18,7 @@ import type { ExtensionRunEnd, ExtensionWorkPlace } from "@pancode/sdk/extension
 import { resolvePackageRoot } from "../core/package-root.js";
 import { presetLeaves } from "../core/session-routing.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
+import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
 import { type PancodeLaunch, type RunEnvPolicy, selfPancodeLaunch } from "../domains/extensions/services/run-env.js";
 import { createExtensionRunService, type ExtensionRunService } from "../domains/extensions/services/runs.js";
 import {
@@ -80,6 +81,10 @@ export interface ArenaRunner {
 	dispose(): Promise<void>;
 }
 
+export interface ArenaRunnerOptions {
+	standingTurnConstraints?: () => TurnConstraints | undefined;
+}
+
 interface Place {
 	worktree: string | null;
 	inputsHead: string | null;
@@ -107,7 +112,7 @@ function ownLaunch(): PancodeLaunch {
 	return selfPancodeLaunch(entry);
 }
 
-function createServices(workspace: string): RunnerServices {
+function createServices(workspace: string, options?: ArenaRunnerOptions): RunnerServices {
 	const settings = () => readLayeredSettings(workspace).settings;
 	const envPolicy = (): RunEnvPolicy => {
 		const current = settings();
@@ -119,7 +124,8 @@ function createServices(workspace: string): RunnerServices {
 	};
 	const launch = ownLaunch();
 	const sourceEnv = processEnv();
-	const worktrees = createExtensionWorktreeService({ extensionId: "arena", workspace });
+	const readOnly = (): boolean => options?.standingTurnConstraints?.()?.readOnly === true;
+	const worktrees = createExtensionWorktreeService({ extensionId: "arena", workspace, readOnly });
 	const resolvePlace = async (place: ExtensionWorkPlace): Promise<{ cwd: string; root: string }> => {
 		if (place === "workspace") return { cwd: workspace, root: workspace };
 		if (typeof place === "object" && place !== null && "worktree" in place) return worktrees.resolvePlace(place);
@@ -143,6 +149,8 @@ function createServices(workspace: string): RunnerServices {
 			return { cwd, workspaceRoot: root };
 		},
 		tempRoot: os.tmpdir(),
+		readOnly,
+		...(options?.standingTurnConstraints !== undefined ? { toolConstraints: options.standingTurnConstraints } : {}),
 	});
 	const receipts = createExtensionCheckReceipts(64);
 	const verify = createExtensionVerifyService({
@@ -248,7 +256,7 @@ function validateRequest(request: ArenaRunRequest): void {
 	}
 }
 
-export function createArenaRunner(workspace: string): ArenaRunner {
+export function createArenaRunner(workspace: string, options?: ArenaRunnerOptions): ArenaRunner {
 	const dataDir = arenaDataDir(workspace);
 	const listeners = new Set<() => void>();
 	let currentMatch: ArenaMatch | null = null;
@@ -383,7 +391,11 @@ export function createArenaRunner(workspace: string): ArenaRunner {
 
 	const executeMatch = async (request: ArenaRunRequest, abort: AbortController): Promise<ArenaMatch> => {
 		validateRequest(request);
-		const services = createServices(workspace);
+		const standing = options?.standingTurnConstraints?.();
+		if (request.check !== null && standing !== undefined && !turnDelegatesTool(standing, "verify")) {
+			throw new Error("arena: check verification is outside this session's delegated tool scope");
+		}
+		const services = createServices(workspace, options);
 		let inputs: ReadonlyArray<string> = [];
 		try {
 			if (request.check !== null) {
