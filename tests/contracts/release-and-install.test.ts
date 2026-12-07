@@ -1028,4 +1028,67 @@ if (action === "activate") {
 			/disagree on version/u,
 		);
 	});
+
+	it("install.ps1 embedded PanTerm installer extracts win-x64 zip, writes receipt, prunes older versions, and rejects traversal", () => {
+		const ps1Path = join(resolvePackageRoot(), "scripts", "install.ps1");
+		const ps1 = readFileSync(ps1Path, "utf8");
+		const extracted = /\$ptCode = @'\r?\n([\s\S]*?)\r?\n'@/u.exec(ps1);
+		ok(extracted?.[1], "install.ps1 embeds the Node PanTerm zip installer");
+		strictEqual(ps1.includes("PanCode (Windows)"), false, "install.ps1 names Start Menu entry 'PanCode'");
+
+		const scratch = mkdtempSync(join(tmpdir(), "pancode-install-ps1-"));
+		cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
+		const script = join(scratch, "install-panterm.cjs");
+		writeFileSync(script, extracted[1]);
+
+		const exeBytes = Buffer.from("MZ-fake-win-panterm");
+		const dllBytes = Buffer.from("MZ-fake-conpty");
+		const ocBytes = Buffer.from("MZ-fake-openconsole");
+		const zipPath = join(scratch, "panterm-0.5.32-1-win-x64.zip");
+		writeFileSync(
+			zipPath,
+			buildSyntheticZip([
+				{ name: "panterm/panterm.exe", data: exeBytes },
+				{ name: "panterm/conpty.dll", data: dllBytes },
+				{ name: "panterm/x64/OpenConsole.exe", data: ocBytes },
+				{ name: "panterm/LICENSE", data: Buffer.from("MIT\n") },
+				{ name: "panterm/README.md", data: Buffer.from("PanTerm\n") },
+			]),
+		);
+		const zipSha = createHash("sha256").update(readFileSync(zipPath)).digest("hex");
+		const dataRoot = join(scratch, "data");
+		const oldVer = join(dataRoot, "tools", "panterm", "0.5.31-1");
+		mkdirSync(oldVer, { recursive: true });
+		writeFileSync(join(oldVer, "panterm.exe"), "old");
+		const destDir = join(dataRoot, "tools", "panterm", "0.5.32-1");
+
+		const res = spawnSync(
+			process.execPath,
+			[script, zipPath, destDir, "0.5.32-1", "panterm-0.5.32-1-win-x64.zip", zipSha, dataRoot],
+			{ encoding: "utf8" },
+		);
+		strictEqual(res.status, 0, `${res.stdout}\n${res.stderr}`);
+		strictEqual(readFileSync(join(destDir, "panterm.exe")).equals(exeBytes), true);
+		strictEqual(readFileSync(join(destDir, "x64", "OpenConsole.exe")).equals(ocBytes), true);
+		strictEqual(existsSync(oldVer), false, "older PanTerm version pruned");
+		const receipt = JSON.parse(readFileSync(join(destDir, "pancode-install.json"), "utf8"));
+		strictEqual(receipt.schema, 1);
+		strictEqual(receipt.owner, "pancode");
+		strictEqual(receipt.target, "win-x64");
+		strictEqual(receipt.archiveSha256, zipSha);
+		strictEqual(receipt.binarySha256, createHash("sha256").update(exeBytes).digest("hex"));
+		deepStrictEqual(receipt.files, ["LICENSE", "README.md", "conpty.dll", "panterm.exe", "x64/OpenConsole.exe"]);
+		strictEqual(receipt.fileSha256["panterm.exe"], receipt.binarySha256);
+
+		// Path traversal zip member is refused loudly.
+		const evilZip = join(scratch, "evil.zip");
+		writeFileSync(evilZip, buildSyntheticZip([{ name: "panterm/../evil.exe", data: exeBytes }]));
+		const bad = spawnSync(
+			process.execPath,
+			[script, evilZip, join(scratch, "evil-dest"), "0.5.32-1", "evil.zip", "0".repeat(64), dataRoot],
+			{ encoding: "utf8" },
+		);
+		strictEqual(bad.status, 1);
+		match(bad.stderr, /traversal archive member/u);
+	});
 });
