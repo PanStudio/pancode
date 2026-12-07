@@ -7,6 +7,7 @@ import type { FlowRestrictionSet } from "../core/flow-restrictions.js";
 import type { SettingsOrigin } from "../core/settings-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
+import type { HostSettingOrigin } from "../core/terminal-host.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import type { ContextState } from "../domains/context/index.js";
 import type { DispatchContract, RouteBreakerView } from "../domains/dispatch/contract.js";
@@ -254,7 +255,7 @@ export interface InteractiveDeps {
 		source?: ConfigChangeSource,
 	) => unknown;
 	/** Which layer set a setting's effective value; /settings shows it beside the value. */
-	settingOrigin?: (path: string) => SettingsOrigin | "session";
+	settingOrigin?: (path: string) => SettingsOrigin | "session" | HostSettingOrigin;
 	/** Resume a past session id. Called from the /resume overlay. */
 	onResumeSession?: (sessionId: string) => void;
 	/** Start a fresh session synchronously (used by handoff commit). */

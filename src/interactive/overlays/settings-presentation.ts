@@ -7,6 +7,7 @@ import { settingsChangeKind } from "../../core/settings-change-kind.js";
 import { settingControl } from "../../core/settings-controls.js";
 import type { SettingsOrigin } from "../../core/settings-layers.js";
 import { renderUsdLimit } from "../../core/telemetry/render.js";
+import type { HostSettingOrigin } from "../../core/terminal-host.js";
 import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { fitRows } from "../overlay-frame.js";
 import {
@@ -34,8 +35,11 @@ import type { SettingsCenterItem, SettingsValueSegment } from "./settings-center
  * state and composes these into its lanes, and nothing here reads settings.
  */
 
-/** Where the effective value of a row came from; `session` is an override held in process memory. */
-export type SettingValueOrigin = SettingsOrigin | "session";
+/**
+ * Where the effective value of a row came from; `session` is an override held in process memory, and a host origin is
+ * a value the terminal host supplies for a key no file sets.
+ */
+export type SettingValueOrigin = SettingsOrigin | "session" | HostSettingOrigin;
 
 const SETTINGS_CHOICE_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
 	"safety.autonomy": { default: "Ask when needed", yolo: "YOLO (no approval prompts)" },
@@ -211,6 +215,8 @@ function originChip(origin: SettingValueOrigin | null | undefined): string | nul
 			return "user";
 		case "cli":
 			return "cli";
+		case "panterm":
+			return "PanTerm";
 		default:
 			return null;
 	}
@@ -231,6 +237,8 @@ function originPhrase(origin: SettingValueOrigin | null | undefined): string | n
 			return "a command-line flag";
 		case "built-in":
 			return `default ${GLYPH.sep} not set in any file`;
+		case "panterm":
+			return `PanTerm ${GLYPH.sep} not set in any file`;
 		default:
 			return null;
 	}
@@ -240,7 +248,8 @@ function originPhrase(origin: SettingValueOrigin | null | undefined): string | n
 function originFact(origin: SettingValueOrigin | null | undefined): string | null {
 	const phrase = originPhrase(origin);
 	if (phrase === null) return null;
-	return origin === "session" ? `set ${phrase}` : origin === "built-in" ? phrase : `from ${phrase}`;
+	if (origin === "session") return `set ${phrase}`;
+	return origin === "built-in" || origin === "panterm" ? phrase : `from ${phrase}`;
 }
 
 export function isModified(item: SettingsCenterItem): boolean {

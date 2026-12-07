@@ -50,6 +50,7 @@ export function createAppInput(scope: ApplicationScope) {
 		agentProgress,
 		programStatus,
 		terminalColors,
+		terminalRefresh,
 		loopJobs,
 		attachController,
 		stopLivePromptsCache,
@@ -323,6 +324,7 @@ export function createAppInput(scope: ApplicationScope) {
 				stopLivePromptsCache();
 				programStatus.dispose();
 				terminalColors.dispose();
+				terminalRefresh.dispose();
 				detachYaziBridge?.();
 				yaziBridge?.dispose();
 				detachWorkersDockKey?.();

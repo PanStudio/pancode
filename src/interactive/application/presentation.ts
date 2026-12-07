@@ -24,6 +24,7 @@ import { createProjectTrustSession } from "../project-trust-session.js";
 import { hydrateResumedSessionPresentation } from "../resumed-session-presentation.js";
 import { createStaleBuildNotice } from "../stale-build.js";
 import { followTerminalColors } from "../terminal-color-follow.js";
+import { followTerminalRefresh } from "../terminal-refresh-follow.js";
 import { createYoloActivation } from "../yolo-activation.js";
 import type { ApplicationScope } from "./scope.js";
 
@@ -283,6 +284,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		sessionName: () => deps.session?.current()?.name,
 	});
 	const terminalColors = followTerminalColors(tui);
+	const terminalRefresh = followTerminalRefresh(tui);
 	// Only the interactive surface asks a diffusion provider for whole-response
 	// frames; it is the one consumer that can show noise settling into text.
 	setDiffusionFramesEnabled(process.stdout.isTTY === true);
@@ -381,6 +383,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		agentProgress,
 		programStatus,
 		terminalColors,
+		terminalRefresh,
 		staleBuildNotice,
 		desktopNotifications,
 		busNoticeSink,

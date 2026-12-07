@@ -17,6 +17,7 @@ import {
 	updateProjectLocalSettings,
 } from "../../core/settings-layers.js";
 import type { ConfigChangePayload, ConfigChangeScope, ConfigChangeSource } from "../../core/telemetry/live-events.js";
+import { onHostInterfaceChange, withHostInterface } from "../../core/terminal-host.js";
 import { assertAgentIdNamespace } from "./agent-namespace.js";
 import { diffSettings } from "./classify.js";
 import type { ConfigContract } from "./contract.js";
@@ -46,6 +47,7 @@ export function createConfigBundle(
 	options: ConfigBundleOptions = {},
 ): DomainBundle<ConfigContract> {
 	let watcher: ConfigWatcher | null = null;
+	let stopHostFollow: (() => void) | null = null;
 	let snapshot: PancodeSettings | null = null;
 	let reloadFailure: string | null = null;
 	let projectWarning: string | null = null;
@@ -60,6 +62,15 @@ export function createConfigBundle(
 		return pinRunSettings(settings);
 	}
 	let sourcesFor: { snapshot: PancodeSettings; sources: Record<string, SettingsOrigin> } | null = null;
+	/**
+	 * The snapshot a layered read becomes: session connections kept, run pins and the terminal host's interface values
+	 * for keys no layer sets (terminal-host.ts), with the sources that decided which keys those are.
+	 */
+	function settle(settings: PancodeSettings, sources: Record<string, SettingsOrigin>): PancodeSettings {
+		const settled = withHostInterface(retainSessionConnections(settings), (path) => sources[path] !== undefined);
+		sourcesFor = { snapshot: settled, sources };
+		return settled;
+	}
 	const listeners = new Map<ChangeKind, Set<ChangeListener>>([
 		["hotReload", new Set()],
 		["nextTurn", new Set()],
@@ -150,8 +161,7 @@ export function createConfigBundle(
 			return;
 		}
 		publishReloadFailure(null);
-		snapshot = retainSessionConnections(next);
-		sourcesFor = { snapshot, sources: nextSources };
+		snapshot = settle(next, nextSources);
 		configureGitCommitAttribution(next.integrations.git);
 		if (!prev) return;
 		dispatchChange(prev, snapshot, "file");
@@ -162,34 +172,35 @@ export function createConfigBundle(
 			if (initialSettings) {
 				const owned = structuredClone(initialSettings) as PancodeSettings;
 				keepConnectionOrigins(initialSettings.connections, owned.connections);
-				snapshot = pinRunSettings(owned);
-				if (options.initialSources !== undefined) {
-					sourcesFor = { snapshot, sources: { ...options.initialSources } };
-				}
+				let sources = options.initialSources !== undefined ? { ...options.initialSources } : undefined;
 				if (options.initialProjectWarning !== undefined) {
 					projectWarning = options.initialProjectWarning;
 					if (options.emitInitialProjectWarning === true && projectWarning !== null) writeDiagnostic(projectWarning);
 				} else {
 					const layered = readLayeredSettings(process.cwd());
 					projectWarning = formatSettingsLayerWarning(layered);
-					if (sourcesFor === null) sourcesFor = { snapshot, sources: layered.sources };
+					sources ??= layered.sources;
 				}
+				snapshot = settle(owned, sources ?? readLayeredSettings(process.cwd()).sources);
 			} else {
 				const layered = readStrictLayeredSettings(process.cwd());
 				projectWarning = formatSettingsLayerWarning(layered);
 				if (projectWarning !== null) writeDiagnostic(projectWarning);
-				snapshot = pinRunSettings(layered.settings);
-				sourcesFor = { snapshot, sources: layered.sources };
+				snapshot = settle(layered.settings, layered.sources);
 			}
 			configureGitCommitAttribution(snapshot.integrations.git);
 			// A command that loads domains without the session composition root (fleet, init, the context wiki)
 			// still honors the operator's limits; a session's effective view replaces this projection.
 			configureGuardrails(guardrailValuesFromSettings(snapshot));
 			watcher = startConfigWatcher(() => onWatcherFire());
+			// A host value that moves (PanTerm reporting a new monitor refresh) re-settles like a file change.
+			stopHostFollow = onHostInterfaceChange(() => onWatcherFire());
 		},
 		async stop() {
 			watcher?.stop();
 			watcher = null;
+			stopHostFollow?.();
+			stopHostFollow = null;
 		},
 	};
 
@@ -221,9 +232,9 @@ export function createConfigBundle(
 				assertAgentNamespace(next);
 				return next;
 			});
-			snapshot = retainSessionConnections(normalized);
+			snapshot = settle(normalized, readLayeredSettings(process.cwd()).sources);
 			configureGitCommitAttribution(normalized.integrations.git);
-			dispatchChange(previous, normalized, source, "user");
+			dispatchChange(previous, snapshot, source, "user");
 		},
 		updateProject(mutate, source) {
 			if (!snapshot) throw new Error("config domain not started");
@@ -233,9 +244,9 @@ export function createConfigBundle(
 				assertAgentNamespace(next);
 				return next;
 			});
-			snapshot = retainSessionConnections(normalized);
+			snapshot = settle(normalized, readLayeredSettings(process.cwd()).sources);
 			configureGitCommitAttribution(normalized.integrations.git);
-			dispatchChange(previous, normalized, source, "project");
+			dispatchChange(previous, snapshot, source, "project");
 		},
 		onChange(kind, listener) {
 			listeners.get(kind)?.add(listener);
