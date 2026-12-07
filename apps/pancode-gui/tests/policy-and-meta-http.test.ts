@@ -18,9 +18,12 @@ import { Meta } from "../contracts/meta.js";
 import { Accepted, Operation } from "../contracts/operations.js";
 import { Programs } from "../contracts/programs.js";
 import { routes } from "../contracts/routes.js";
+import { auth, networkHosts } from "../server/http/auth.js";
 import { problemResponse } from "../server/http/problem.js";
 import { staticClient } from "../server/http/static.js";
 import { restrictNetwork } from "../server/network-policy.js";
+import { listenAddress } from "../server/options.js";
+import { ClientRegistry } from "../server/services/clients.js";
 import { fixtureOptions, PINNED_PROGRAMS } from "./fixtures/programs.js";
 import { pinnedFetcher } from "./harness/adapter.js";
 import { harness, json, terminal } from "./harness/app.js";
@@ -167,6 +170,36 @@ describe("process policy", () => {
 });
 
 describe("HTTP meta", () => {
+	test("a --listen server answers to that address and its own name, and to nothing else", async () => {
+		const answers = async (network: string[], headers: Record<string, string>) => {
+			const app = new Hono().onError(problemResponse);
+			app.use(
+				"*",
+				auth(
+					() => "http://127.0.0.1:4343",
+					new ClientRegistry(),
+					() => network,
+				),
+			);
+			app.get("/", (context) => context.text("page"));
+			return (await app.request("http://unused.invalid/", { headers })).status;
+		};
+		const hosts = networkHosts("100.64.0.7", 4343, "Dragon");
+		assert.deepEqual(hosts, ["100.64.0.7:4343", "dragon:4343"]);
+		assert.deepEqual(networkHosts("fd7a:115c:a1e0::7", 4343, "a/b"), ["[fd7a:115c:a1e0::7]:4343"]);
+		for (const host of ["127.0.0.1:4343", ...hosts]) assert.equal(await answers(hosts, { Host: host }), 200, host);
+		// A rebinding name, the right address on another port, and any network address on a loopback-only server.
+		for (const host of ["dragon.evil.example:4343", "100.64.0.7:9999", "100.64.0.9:4343"])
+			assert.equal(await answers(hosts, { Host: host }), 421, host);
+		assert.equal(await answers([], { Host: "100.64.0.7:4343" }), 421);
+		// A page calls the address it was loaded from; another origin's page is refused on every address.
+		assert.equal(await answers(hosts, { Host: "dragon:4343", Origin: "http://dragon:4343" }), 200);
+		assert.equal(await answers(hosts, { Host: "dragon:4343", Origin: "http://127.0.0.1:4343" }), 401);
+		assert.equal(await answers(hosts, { Host: "127.0.0.1:4343", Origin: "http://dragon:4343" }), 401);
+		assert.equal(listenAddress("100.64.0.7"), "100.64.0.7");
+		for (const refused of ["dragon", "127.0.0.1", "0.0.0.0", "::", "::1", "fe80::1%eth0"])
+			assert.throws(() => listenAddress(refused), /--listen takes one IP address/);
+	});
 	test("meta authentication, Host, Origin, version, snapshots, and exhaustive route registration", async (t) => {
 		const h = await harness();
 		t.after(h.close);

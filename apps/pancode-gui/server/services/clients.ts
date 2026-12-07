@@ -6,11 +6,14 @@ import { sha256Hex } from "../launcher/fs-util.js";
 
 /**
  * Credentials live only in this process, so a restart or a stop revokes every one of them. A window
- * rotates its credential at half-life; one that slept past expiry exchanges the launch token again and
- * asks to resume its old id, which it gets back because no live credential holds it.
+ * rotates its credential every few minutes, and the one it replaced stops working a minute later. The
+ * lifetime bounds how long a window may stay silent and still come back signed in: a laptop that slept
+ * overnight or a phone locked over a weekend (#2) cannot rotate, and on another machine a fresh launch
+ * link means a shell on the server. One that slept past it signs in again and asks to resume its old id,
+ * which it gets back because no live credential holds it.
  */
-export const CREDENTIAL_TTL_MS = 15 * 60_000;
-const ROTATE_AFTER_MS = CREDENTIAL_TTL_MS / 2;
+export const CREDENTIAL_TTL_MS = 7 * 24 * 60 * 60_000;
+const ROTATE_AFTER_MS = 7.5 * 60_000;
 /** A request already in flight with the old credential when the window rotated still lands. */
 export const ROTATION_GRACE_MS = 60_000;
 export const TICKET_TTL_MS = 30_000;

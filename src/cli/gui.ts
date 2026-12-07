@@ -18,8 +18,8 @@ const HELP = `PanCode graphical application
 
 Usage:
   pancode gui [--path </app/path>] [--open | --no-open] [--foreground | --reuse-background]
-              [--port <0-65535>] [--idle-exit <duration>] [--log-file <file>] [--token-stdin]
-  pancode gui background install [--handover] [--open] [--port <1-65535>] [--directory <dir>] [--prefix <dir>] [--json]
+              [--port <0-65535>] [--listen <ip>] [--idle-exit <duration>] [--log-file <file>] [--token-stdin]
+  pancode gui background install [--handover] [--open] [--port <1-65535>] [--listen <ip>] [--directory <dir>] [--prefix <dir>] [--json]
   pancode gui background status|start|open|restart [--if-idle]|stop|uninstall [--directory <dir>]
   pancode gui launcher install|status|uninstall [--prefix <dir>]
 
@@ -31,11 +31,16 @@ prints its launch link and opens it; press Ctrl+C to stop it.
 A browser or desktop app window opens by itself only from a local interactive
 terminal on a desktop; over SSH PanCode never opens a browser and prints the
 URL instead. --open opens on local desktops, --no-open never does. --foreground
-always starts a private server, and so does any of --port, --idle-exit <duration>
-or --log-file. --path opens a particular page. --reuse-background fails instead
+always starts a private server, and so does any of --port, --listen,
+--idle-exit <duration> or --log-file. --path opens a particular page. --reuse-background fails instead
 of starting a private server when the background app cannot be used.
 --token-stdin takes the launch token from the first line of stdin; the app on
 another machine starts this one that way to drive it over SSH.
+
+--listen <ip> also serves the app on that address of this machine, such as its
+tailnet address, so a browser on another machine of your tailnet, homelab or
+cluster can open it. PanCode then prints a second launch link for that address.
+The link is plain HTTP: use it only on a network you trust end to end.
 
 On Linux with a systemd user session, on macOS through a launchd agent and on
 native Windows through a logon task, background install keeps the app at a

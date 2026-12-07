@@ -125,6 +125,7 @@ export function createCredentials(
 				clientId: string;
 				credential: string;
 				expiresAt: number;
+				rotateAt?: number;
 			};
 			const left = value.expiresAt - Date.now();
 			// A document opened from a fresh launch link exchanges that link, so a link that fails says so at once.
@@ -132,7 +133,8 @@ export function createCredentials(
 				held = {
 					clientId: value.clientId,
 					credential: value.credential,
-					rotateAt: now() + Math.min(left - 30_000, left / 2),
+					// The rotation the old page had scheduled, which is minutes away while the credential lives for days.
+					rotateAt: now() + Math.min(left - 30_000, Math.max(0, (value.rotateAt ?? 0) - Date.now())),
 					expiresAt: now() + left,
 				};
 				savedInStorage = read(local, rememberedCredentialKey) !== null;
@@ -150,6 +152,7 @@ export function createCredentials(
 					clientId: held.clientId,
 					credential: held.credential,
 					expiresAt: Date.now() + (held.expiresAt - now()),
+					rotateAt: Date.now() + (held.rotateAt - now()),
 				}),
 			);
 	};

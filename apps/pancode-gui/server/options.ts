@@ -1,16 +1,31 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isIP } from "node:net";
 import { parseArgs } from "node:util";
 import { MAX_TIMER_DELAY_MS, parseDuration } from "./pancode/http-shims.js";
 
 export type OpenMode = "always" | "never" | "auto";
 export type ReuseMode = "required" | "preferred" | "never";
 
+/**
+ * The one address besides loopback a server listens on, so a browser on another machine of a tailnet, a LAN or
+ * a cluster reaches it. An IP literal of this machine and never a name: a server's own name commonly resolves
+ * to loopback on the server itself (`127.0.1.1` on Debian), and a guessed interface is exposure nobody chose.
+ */
+export function listenAddress(value: string): string {
+	if (!isIP(value) || value.includes("%") || /^(127\.|0\.0\.0\.0$|::1?$)/.test(value))
+		throw new Error(
+			"--listen takes one IP address of this machine other than loopback, such as its tailnet address (tailscale ip -4).",
+		);
+	return value;
+}
+
 export function serverOptions(args: string[]) {
 	const { values } = parseArgs({
 		args,
 		options: {
 			port: { type: "string" },
+			listen: { type: "string" },
 			fixture: { type: "boolean", default: false },
 			open: { type: "boolean", default: false },
 			"no-open": { type: "boolean", default: false },
@@ -51,32 +66,26 @@ export function serverOptions(args: string[]) {
 	// Any flag that configures this process's own listener asks for a private foreground server.
 	const configuresForeground =
 		values.port !== undefined ||
+		values.listen !== undefined ||
 		values["token-stdin"] ||
 		values.fixture ||
 		values.persistent !== undefined ||
 		values["idle-exit"] !== undefined ||
 		values["log-file"] !== undefined;
-	if (
-		values["reuse-background"] &&
-		(values.port !== undefined ||
-			values["token-stdin"] ||
-			values.fixture ||
-			values.persistent !== undefined ||
-			values["idle-exit"] !== undefined ||
-			values["log-file"] !== undefined)
-	)
+	if (values["reuse-background"] && configuresForeground)
 		throw new Error("--reuse-background cannot be combined with foreground server configuration flags.");
 	if (
 		values.persistent !== undefined &&
 		(!values.persistent ||
 			values.port !== undefined ||
+			values.listen !== undefined ||
 			values["token-stdin"] ||
 			values["idle-exit"] !== undefined ||
 			values.fixture ||
 			values.open)
 	)
 		throw new Error(
-			"--persistent requires a configuration file and cannot be combined with --port, --token-stdin, --idle-exit, --fixture or --open.",
+			"--persistent requires a configuration file and cannot be combined with --port, --listen, --token-stdin, --idle-exit, --fixture or --open.",
 		);
 	let idleMs: number | undefined;
 	let idleLabel: string | undefined;
@@ -91,6 +100,8 @@ export function serverOptions(args: string[]) {
 	}
 	return {
 		port: integer("port", values.port ?? "0", 0, 65535),
+		/** Undefined for the loopback-only server every launch without `--listen` is. */
+		listen: values.listen === undefined ? undefined : listenAddress(values.listen),
 		idleMs,
 		idleLabel,
 		fixture: values.fixture,

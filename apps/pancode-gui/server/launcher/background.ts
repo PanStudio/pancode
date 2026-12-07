@@ -9,6 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { backgroundCapability } from "../../contracts/launch-capability.js";
 import { findLocalServer, type LocalServerMeta, launchTicket, showPage, waitForLocalServer } from "../local-server.js";
+import { listenAddress } from "../options.js";
 import {
 	getVersionInfo,
 	makeDirectory,
@@ -324,9 +325,13 @@ export async function installBackground(
 	let config = proposed;
 	let launchMoved = false;
 	if (state.status === "installed") {
-		if (state.config.port !== proposed.port || state.config.desktopPrefix !== proposed.desktopPrefix)
+		if (
+			state.config.port !== proposed.port ||
+			state.config.listen !== proposed.listen ||
+			state.config.desktopPrefix !== proposed.desktopPrefix
+		)
 			throw new Error(
-				"Background setup already has a stable port and desktop location. Uninstall it before changing them.",
+				"Background setup already has a stable port, listen address and desktop location. Uninstall it before changing them.",
 			);
 		const foreign = !(await sameInstallation(state.config.packageRoot, proposed.packageRoot));
 		if (foreign && !options.handover)
@@ -484,6 +489,8 @@ export async function backgroundStatus(
 		port,
 		configuredPort: state.config.port,
 		origin: `http://127.0.0.1:${port}`,
+		/** Where browsers on other machines reach it; null for a loopback-only app. */
+		network: state.config.listen ? networkOrigin(state.config.listen, port) : null,
 		active: service.ActiveState ?? "unknown",
 		enabled: service.UnitFileState ?? "unknown",
 		pid: Number(service.MainPID) || null,
@@ -520,7 +527,13 @@ export async function inspectBackground(
 	const control = options.control ?? controlService;
 	const ready = options.ready ?? findLocalServer;
 	const waitReady = options.waitReady ?? waitForLocalServer;
-	const config = await newBackgroundConfig(state.config.port, launch, state.config.desktopPrefix);
+	const config = await newBackgroundConfig(
+		state.config.port,
+		launch,
+		state.config.desktopPrefix,
+		undefined,
+		state.config.listen,
+	);
 	const foreign = !(await sameInstallation(state.config.packageRoot, config.packageRoot));
 	const moved = !sameLaunch(state.config.launch, config.launch);
 	let status = await backgroundStatus(directory, control, ready, platform, options.wslOptions?.wsl);
@@ -619,7 +632,13 @@ async function pinCurrentLaunch(
 	runPs?: RunWindowsPowerShell,
 	windowsFolders?: WindowsFolders,
 ): Promise<Installed> {
-	const proposed = await newBackgroundConfig(state.config.port, launch, state.config.desktopPrefix);
+	const proposed = await newBackgroundConfig(
+		state.config.port,
+		launch,
+		state.config.desktopPrefix,
+		undefined,
+		state.config.listen,
+	);
 	if (!(await sameInstallation(state.config.packageRoot, proposed.packageRoot)))
 		throw new Error(
 			"Background setup belongs to another installation and its launch paths were left unchanged. Finish active work, then run: pancode gui background install --handover",
@@ -673,6 +692,18 @@ export async function ticketUrl(
 	const ticket = state.status === "installed" ? await mint(Number(next.port), state.config.token) : null;
 	if (ticket) next.hash = `ticket=${ticket}`;
 	return next.href;
+}
+const networkOrigin = (listen: string, port: number | string) =>
+	`http://${listen.includes(":") ? `[${listen}]` : listen}:${port}`;
+/**
+ * The launch link for a browser on another machine, with a ticket of its own, when the app was installed with
+ * `--listen`; null for a loopback-only app. `url` is the loopback link, whose port and page it keeps.
+ */
+export async function networkTicketUrl(directory: string, url: string, platform: NodeJS.Platform = process.platform) {
+	const state = await owned(directory, true, platform);
+	if (state.status !== "installed" || !state.config.listen) return null;
+	const local = new URL(url);
+	return ticketUrl(directory, `${networkOrigin(state.config.listen, local.port)}${local.pathname}`, undefined, platform);
 }
 /** Ask the background app whether a window is live and, with `path`, to show that page in it. */
 export async function showBackgroundPage(
@@ -1014,6 +1045,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 			directory: { type: "string" },
 			prefix: { type: "string" },
 			port: { type: "string" },
+			listen: { type: "string" },
 			open: { type: "boolean" },
 			"if-idle": { type: "boolean" },
 			handover: { type: "boolean" },
@@ -1022,7 +1054,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		},
 	});
 	const usage =
-		"Usage: pancode gui background install|status|start|open|restart [--if-idle]|stop|uninstall [--directory <absolute private directory>] [install: --port <port> --prefix <XDG data directory> --open --handover]";
+		"Usage: pancode gui background install|status|start|open|restart [--if-idle]|stop|uninstall [--directory <absolute private directory>] [install: --port <port> --listen <ip address> --prefix <XDG data directory> --open --handover]";
 	// The installer's launcher hands `gui background` straight to the desktop manager, past the CLI's own --help.
 	if (values.help) {
 		process.stdout.write(`${usage}\n`);
@@ -1034,8 +1066,11 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		!["install", "status", "start", "open", "restart", "stop", "uninstall"].includes(command ?? "")
 	)
 		throw new Error(usage);
-	if (command !== "install" && (values.prefix !== undefined || values.port !== undefined || values.open !== undefined))
-		throw new Error("--port, --prefix and --open apply to background install only.");
+	if (
+		command !== "install" &&
+		(values.prefix !== undefined || values.port !== undefined || values.listen !== undefined || values.open !== undefined)
+	)
+		throw new Error("--port, --listen, --prefix and --open apply to background install only.");
 	if (command !== "restart" && values["if-idle"] !== undefined)
 		throw new Error("--if-idle applies to background restart only.");
 	if (command !== "install" && values.handover !== undefined)
@@ -1080,7 +1115,13 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		const prefix =
 			values.prefix ??
 			(installed.status === "installed" ? installed.config.desktopPrefix : defaultDesktopPrefix(hostPlatform));
-		const config = await newBackgroundConfig(port, launch, prefix);
+		const listen =
+			values.listen !== undefined
+				? listenAddress(values.listen)
+				: installed.status === "installed"
+					? installed.config.listen
+					: undefined;
+		const config = await newBackgroundConfig(port, launch, prefix, undefined, listen);
 		const result = await installBackground(directory, config, undefined, undefined, {
 			handover: values.handover === true,
 			platform: hostPlatform,
@@ -1147,6 +1188,8 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 	const url = await ticketUrl(directory, origin, undefined, hostPlatform);
 	if (isSshSession(process.env)) {
 		console.log(`[pancode:gui] ${url}`);
+		const away = await networkTicketUrl(directory, url, hostPlatform);
+		if (away) console.log(`[pancode:gui] From another machine: ${away}`);
 		return;
 	}
 	// Print a manual fallback, and fail so the Windows host can display the captured error.

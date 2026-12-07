@@ -38,19 +38,20 @@ export function useTokenRejected() {
 
 /** The single-use launch ticket inside a pasted link `pancode gui` printed, or null. */
 export function ticketFromLaunchInput(text: string): string | null {
-	const input = text.trim();
-	if (/https?:\/\//i.test(input) && !originFromLaunchInput(input)) return null;
-	return /[#&]ticket=([\w-]{43})(?:$|[&#\s])/.exec(`${input} `)?.[1] ?? null;
+	return /[#&]ticket=([\w-]{43})(?:$|[&#\s])/.exec(`${text.trim()} `)?.[1] ?? null;
 }
 
-/** A pasted local launch link also carries the current port; never attach its ticket to the old origin. */
-export function originFromLaunchInput(text: string): string | null {
+const loopback = (hostname: string | undefined) => ["127.0.0.1", "localhost", "[::1]"].includes(hostname ?? "");
+/**
+ * A pasted loopback link also carries the current port, so a page on loopback follows it there instead of
+ * attaching its ticket to the old origin. Any other pairing names this same server by an address this page is
+ * not using (the loopback link pasted on another machine, the IP link in a page opened by name), so null: the
+ * ticket is spent where the page already is.
+ */
+export function originFromLaunchInput(text: string, page = globalThis.location?.hostname): string | null {
 	try {
 		const url = new URL(text.match(/https?:\/\/[^\s]+/i)?.[0] ?? text.trim());
-		return url.protocol === "http:" &&
-			["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
-			!url.username &&
-			!url.password
+		return url.protocol === "http:" && loopback(url.hostname) && loopback(page) && !url.username && !url.password
 			? url.origin
 			: null;
 	} catch {

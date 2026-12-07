@@ -4,13 +4,14 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createAdaptorServer } from "@hono/node-server";
 import { backgroundCapability } from "../contracts/launch-capability.js";
 import { Supervisor } from "./acp/supervisor.js";
 import { createApp } from "./app.js";
+import { networkHosts } from "./http/auth.js";
 import { backgroundEnvironment } from "./launcher/background-config.js";
 import { listenPorts } from "./launcher/ports.js";
 import { restrictNetwork } from "./network-policy.js";
@@ -147,6 +148,8 @@ export async function main(args = process.argv.slice(2)) {
 			const url = new URL(await background.ticketUrl(directory, reused.url));
 			url.pathname = values.path;
 			console.log(`[pancode:gui] ${url.href}`);
+			const away = await background.networkTicketUrl(directory, url.href);
+			if (away) console.log(`[pancode:gui] From another machine: ${away}`);
 			if ("restartedFrom" in reused)
 				console.error(
 					`[pancode:gui] Restarted the idle background app from PanCode ${reused.restartedFrom} to ${reused.running ?? version}.`,
@@ -187,6 +190,7 @@ export async function main(args = process.argv.slice(2)) {
 		: undefined;
 	if (persistent) Object.assign(process.env, backgroundEnvironment(persistent));
 	const port = persistent?.port ?? values.port;
+	const address = persistent?.listen ?? values.listen;
 	// Read before anything starts, so a parent that sends nothing costs no workers or children.
 	const stdinToken = values.tokenStdin ? await readStdinToken(process.stdin) : undefined;
 	const releaseFetch = restrictNetwork();
@@ -254,6 +258,8 @@ export async function main(args = process.argv.slice(2)) {
 		throw error;
 	}
 	let origin = `http://127.0.0.1:${port}`;
+	/** What the `--listen` listener answers to once it is bound; a loopback-only server keeps none. */
+	let network: string[] = [];
 	const attachments = new HostAttachments({
 		// The registry is user-level; the state directory is a canonical cwd the CLI runner accepts.
 		endpoints: async () => reads.call("hosts.endpoints", { cwd: await realpath(stateRoot) }, { deadlineMs: 65_000 }),
@@ -268,6 +274,7 @@ export async function main(args = process.argv.slice(2)) {
 		token,
 		clients,
 		origin: () => origin,
+		network: () => network,
 		hub,
 		operations,
 		toolchain: new ProgramsService(reads, ops, operations, hub),
@@ -307,6 +314,9 @@ export async function main(args = process.argv.slice(2)) {
 	// because its caller named the port or asked for any free one.
 	const candidates = persistent ? listenPorts(port) : [port];
 	const server = createAdaptorServer({ fetch: app.fetch, hostname: "127.0.0.1" });
+	// Loopback stays the address launchers, the background app's own tools and fleet attach dial; the address
+	// `--listen` names is a second listener on the same port for browsers on other machines.
+	const remote = address ? createAdaptorServer({ fetch: app.fetch, hostname: address }) : undefined;
 	// One listener for the whole sequence: a failed attempt leaves its own callback registered.
 	server.once("listening", () => {
 		const info = server.address() as AddressInfo;
@@ -333,6 +343,36 @@ export async function main(args = process.argv.slice(2)) {
 				hint(
 					"For a stable address that survives this terminal and installs as an app: pancode gui background install --open",
 				);
+		}
+		if (remote && address) {
+			remote.once("listening", () => {
+				network = networkHosts(address, info.port, hostname());
+				const reached = `http://${network[0]}`;
+				// Its own ticket: the loopback link above and this one each open one browser.
+				console.log(
+					persistent
+						? `[pancode:gui] Also listening at ${reached}.`
+						: `[pancode:gui] From another machine: ${reached}${values.path}${values.tokenStdin ? "" : `#ticket=${clients.launchTicket().ticket}`}`,
+				);
+				void log.write(`Listening at ${reached}.`).catch(failLog);
+			});
+			remote.on("error", (error: NodeJS.ErrnoException) => {
+				// The background app can start before its network does; it serves loopback meanwhile and keeps asking.
+				if (persistent && !remote.listening) {
+					void log.write(`Cannot listen on ${address} yet (${error.code ?? error.message}); retrying.`).catch(failLog);
+					setTimeout(() => remote.listen(info.port, address), 5_000).unref();
+					return;
+				}
+				const own = Object.values(networkInterfaces())
+					.flat()
+					.filter((entry) => entry && !entry.internal && !entry.address.startsWith("fe80:"))
+					.map((entry) => entry?.address);
+				console.error(
+					`[pancode:gui] Cannot listen on ${address}: ${error.message}. This machine's addresses: ${own.join(", ") || "none"}.`,
+				);
+				fail(`listen error: ${errorMessage(error)}`);
+			});
+			remote.listen(info.port, address);
 		}
 		if (open)
 			void openApp(launchUrl()).catch(() => {
@@ -363,10 +403,11 @@ export async function main(args = process.argv.slice(2)) {
 						void close(`idle exit after ${values.idleLabel}`).catch(failClose);
 					},
 				);
-	server.prependListener("request", (_request, response) => {
-		const release = idle?.hold();
-		if (release) response.once("close", release);
-	});
+	for (const listener of remote ? [server, remote] : [server])
+		listener.prependListener("request", (_request, response) => {
+			const release = idle?.hold();
+			if (release) response.once("close", release);
+		});
 	let closing = false;
 	let stopUpgradeWatch: (() => void) | undefined;
 	const close = async (reason: string) => {
@@ -387,8 +428,10 @@ export async function main(args = process.argv.slice(2)) {
 		await log.write(`Stopping (${reason}).`).catch(() => {
 			// A broken log must not block server, worker or child shutdown; the final log write still reports it.
 		});
-		server.close();
-		if ("closeAllConnections" in server) server.closeAllConnections();
+		for (const listener of remote ? [server, remote] : [server]) {
+			listener.close();
+			if ("closeAllConnections" in listener) listener.closeAllConnections();
+		}
 		sessions.board.close();
 		await Promise.all([
 			supervisor.shutdown(),

@@ -523,10 +523,13 @@ describe("auth recovery", () => {
 		assert.equal(told, 2);
 	});
 
-	test("recovery retains the new local origin and refuses remote launch links", () => {
-		assert.equal(originFromLaunchInput(`[pancode:gui] http://127.0.0.1:4343/#ticket=${ticket}`), "http://127.0.0.1:4343");
-		assert.equal(originFromLaunchInput(`http://127.0.0.1:7373/#ticket=${ticket}`), "http://127.0.0.1:7373");
-		assert.equal(ticketFromLaunchInput(`http://example.com/#ticket=${ticket}`), null);
-		assert.equal(ticketFromLaunchInput(`http://127.0.0.1@evil.example/#ticket=${ticket}`), null);
+	test("a loopback page follows a loopback link to its port; any other link is spent where the page is", () => {
+		const local = `http://127.0.0.1:7373/#ticket=${ticket}`;
+		assert.equal(originFromLaunchInput(`[pancode:gui] ${local}`, "127.0.0.1"), "http://127.0.0.1:7373");
+		// The loopback link pasted in a browser on another machine names that machine, not the server.
+		assert.equal(originFromLaunchInput(local, "100.64.0.7"), null);
+		assert.equal(originFromLaunchInput(`http://100.64.0.7:4343/#ticket=${ticket}`, "127.0.0.1"), null);
+		assert.equal(originFromLaunchInput(`http://127.0.0.1@evil.example/#ticket=${ticket}`, "127.0.0.1"), null);
+		assert.equal(ticketFromLaunchInput(`http://100.64.0.7:4343/#ticket=${ticket}`), ticket);
 	});
 });

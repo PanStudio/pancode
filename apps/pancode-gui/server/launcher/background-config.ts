@@ -15,6 +15,8 @@ const BackgroundConfig = Type.Object(
 	{
 		v: Type.Literal(1),
 		port: Type.Integer({ minimum: 1, maximum: 65535 }),
+		/** The address `install --listen` named, where browsers on other machines reach the app. */
+		listen: Type.Optional(Type.String({ minLength: 2, maxLength: 45 })),
 		token: Token,
 		roots: Type.Object({ config: path, data: path, state: path, cache: path }, { additionalProperties: false }),
 		packageRoot: path,
@@ -66,10 +68,12 @@ export async function newBackgroundConfig(
 	launch: BackgroundConfig["launch"],
 	desktopPrefix: string,
 	env = process.env,
+	listen?: string,
 ): Promise<BackgroundConfig> {
 	const config = {
 		v: 1 as const,
 		port,
+		...(listen !== undefined ? { listen } : {}),
 		token: randomBytes(32).toString("base64url"),
 		roots: resolvePancodeDirs(),
 		packageRoot: resolvePackageRoot(),

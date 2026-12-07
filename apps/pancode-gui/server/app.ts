@@ -67,6 +67,8 @@ export function createApp(options: {
 	/** Process-local, so a restart or a stop revokes every credential it issued. */
 	clients?: ClientRegistry;
 	origin: () => string;
+	/** Hosts a `--listen` listener also answers to; absent for a loopback-only server. */
+	network?: () => readonly string[];
 	hub: EventHub;
 	operations: OperationRegistry;
 	toolchain: ProgramsService;
@@ -106,7 +108,7 @@ export function createApp(options: {
 	const clients = options.clients ?? new ClientRegistry();
 	app.onError(problemResponse);
 	const controls = new SessionControls(clients, hub);
-	app.use("*", auth(options.origin, clients));
+	app.use("*", auth(options.origin, clients, options.network));
 	app.use("/api/sessions/*", controlGuard(controls));
 	if (process.env.NODE_ENV === "test" && options.runtime) {
 		const inspect = options.runtime;
