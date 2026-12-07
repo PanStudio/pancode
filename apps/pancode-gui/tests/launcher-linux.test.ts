@@ -414,21 +414,25 @@ test("Linux stable launcher runs embedded terminal across version bumps and fall
 		await writeFile(file, `#!/bin/sh\nprintf '%s|%s\\n' '${label}' "$*" > "$LAUNCH_LOG"\n`, { mode: 0o755 });
 		await chmod(file, 0o755);
 	};
-	const v1 = join(toolsDir, "panterm", "0.5.32-1", "panterm");
-	await writeStub(v1, "panterm-v1");
+	const v1 = join(toolsDir, "panterm", "0.5.9", "panterm");
+	const v2 = join(toolsDir, "panterm", "0.5.32", "panterm");
+	await writeStub(v1, "panterm-0.5.9");
+	await writeStub(v2, "panterm-0.5.32");
 	const fakeTerm = join(binDir, "xdg-terminal-exec");
 	await writeStub(fakeTerm, "xdg-term");
 	const env = { PATH: `${binDir}:/usr/bin:/bin`, LAUNCH_LOG: logFile };
 
-	// 1. Vendored embedded terminal runs when installed.
+	// 1. Portable numeric version sort picks 0.5.32 over coexisting 0.5.9 (no sort -V / lexicographic regression).
 	let run = spawnSync("/bin/sh", [scriptPath], { env, encoding: "utf8" });
 	assert.equal(run.status, 0, run.stderr);
-	assert.equal((await readFile(logFile, "utf8")).trim(), `panterm-v1|--config-dir ${cfgDir}`);
+	assert.equal((await readFile(logFile, "utf8")).trim(), `panterm-0.5.32|--config-dir ${cfgDir}`);
 
-	// 2. Version bump + prune of old version works without reinstalling the launcher.
-	const v2 = join(toolsDir, "panterm", "0.5.32-10", "panterm");
-	await writeStub(v2, "panterm-v10");
-	await rm(join(toolsDir, "panterm", "0.5.32-1"), { recursive: true, force: true });
+	// 2. Version bump with hyphen revision (0.5.32-10 over coexisting 0.5.32-2) + prune works without reinstalling.
+	const v2rev2 = join(toolsDir, "panterm", "0.5.32-2", "panterm");
+	const v2rev10 = join(toolsDir, "panterm", "0.5.32-10", "panterm");
+	await writeStub(v2rev2, "panterm-v2");
+	await writeStub(v2rev10, "panterm-v10");
+	await rm(join(toolsDir, "panterm", "0.5.9"), { recursive: true, force: true });
 	run = spawnSync("/bin/sh", [scriptPath], { env, encoding: "utf8" });
 	assert.equal(run.status, 0, run.stderr);
 	assert.equal((await readFile(logFile, "utf8")).trim(), `panterm-v10|--config-dir ${cfgDir}`);
@@ -439,7 +443,56 @@ test("Linux stable launcher runs embedded terminal across version bumps and fall
 	assert.equal(run.status, 0, run.stderr);
 	assert.equal((await readFile(logFile, "utf8")).trim(), `xdg-term|-- ${pancodeCmd[0]}`);
 
-	// 4. User-clean error wording when only one embedded terminal field is supplied (04:1x invisible-PanTerm rule).
+	// 4. tilix uses -x, lxterminal receives one shell-quoted string, and no-terminal notifies before exit 127.
+	const tilixBin = join(root, "tilix-bin");
+	await writeStub(join(tilixBin, "tilix"), "tilix");
+	run = spawnSync("/bin/sh", [scriptPath], {
+		env: { PATH: tilixBin, LAUNCH_LOG: logFile },
+		encoding: "utf8",
+	});
+	assert.equal(run.status, 0, run.stderr);
+	assert.equal((await readFile(logFile, "utf8")).trim(), `tilix|-x ${pancodeCmd[0]}`);
+
+	const lxBin = join(root, "lx-bin");
+	await mkdir(lxBin, { recursive: true });
+	await writeFile(join(lxBin, "lxterminal"), `#!/bin/sh\nprintf '%d|%s|%s\\n' "$#" "$1" "$2" > "$LAUNCH_LOG"\n`, {
+		mode: 0o755,
+	});
+	await chmod(join(lxBin, "lxterminal"), 0o755);
+	const spacedScript = join(cfgDir, "launch-spaced.sh");
+	const spacedCmd = [join(root, "my dir", "it's", "pancode"), "--flag"];
+	await writeFile(spacedScript, linuxPantermLauncherScript(cfgDir, spacedCmd, toolsDir), { mode: 0o755 });
+	await chmod(spacedScript, 0o755);
+	run = spawnSync("/bin/sh", [spacedScript], {
+		env: { PATH: lxBin, LAUNCH_LOG: logFile },
+		encoding: "utf8",
+	});
+	assert.equal(run.status, 0, run.stderr);
+	assert.equal((await readFile(logFile, "utf8")).trim(), `2|-e|'${join(root, "my dir", "it")}'\\''s/pancode' '--flag'`);
+
+	const notifyBin = join(root, "notify-bin");
+	await writeStub(join(notifyBin, "notify-send"), "notify");
+	run = spawnSync("/bin/sh", [scriptPath], {
+		env: { PATH: notifyBin, LAUNCH_LOG: logFile },
+		encoding: "utf8",
+	});
+	assert.equal(run.status, 127);
+	const notifyLine = (await readFile(logFile, "utf8")).trim();
+	assert.match(notifyLine, /^notify\|PanCode PanCode could not find a terminal emulator to open\.$/u);
+	assert.doesNotMatch(notifyLine, /panterm|herdr|\brio\b/iu);
+
+	// 5. installLauncher hash-records launch.sh; tampering it flags conflict and prevents unlink on uninstall.
+	const prefix = join(root, "share");
+	const dummyEntry = join(root, "server.js");
+	await writeFile(dummyEntry, "export {};\n");
+	await installLauncher(prefix, { node: process.execPath, entry: dummyEntry, pantermLauncher: scriptPath }, "linux");
+	assert.equal((await launcherStatus(prefix, "linux")).status, "installed");
+	await writeFile(scriptPath, "#!/bin/sh\necho tampered\n", { mode: 0o755 });
+	assert.equal((await launcherStatus(prefix, "linux")).status, "conflict");
+	await assert.rejects(uninstallLauncher(prefix, "linux"), /ownership could not be verified/i);
+	assert.equal((await readFile(scriptPath, "utf8")).trim(), "#!/bin/sh\necho tampered");
+
+	// 6. User-clean error wording when only one embedded terminal field is supplied (04:1x invisible-PanTerm rule).
 	assert.throws(
 		() => desktopEntry({ node: "/usr/bin/node", entry: "/srv/main.js", panterm: "/usr/bin/panterm" }),
 		(error: Error) => !/panterm|herdr|\brio\b/iu.test(error.message),
