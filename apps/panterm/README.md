@@ -1,6 +1,6 @@
 # PanTerm (`apps/panterm/`)
 
-PanTerm is PanCode's single-purpose desktop window, maintained as an ordered patch queue (`0001-identity.patch` through `0008-window-geometry.patch`) over a pinned upstream [Rio](https://github.com/raphamorim/rio) release (`v0.5.32`, commit `54f7f9257ba84af84cccfc087fe4be50da6f1ded`). Rust never enters PanCode's own TypeScript build. In PanCode 0.9.9 PanTerm is built locally via `apps/panterm/build.sh`; automated multi-platform CI release assets follow in 0.9.10.
+PanTerm is PanCode's single-purpose desktop window, maintained as an ordered patch queue (`0001-identity.patch` through `0008-window-geometry.patch`) over a pinned upstream [Rio](https://github.com/raphamorim/rio) release (`v0.5.32`, commit `54f7f9257ba84af84cccfc087fe4be50da6f1ded`). Rust never enters PanCode's own TypeScript build. Linux x64 and Windows x64 binaries are built via `apps/panterm/build.sh` and packaged as deterministic release archives via `apps/panterm/scripts/pack-archive.py`.
 
 ## Layout
 
@@ -9,6 +9,7 @@ PanTerm is PanCode's single-purpose desktop window, maintained as an ordered pat
 - `brand/` — Generated transparent-ground PanCode app icons (`panterm.ico`, `panterm-512.png`), macOS bundle template (`Info.plist`), embedded font licences (`brand/fonts/`), and `config.toml` (the single configuration template).
 - `scripts/generate-icons.py` — Pure-stdlib Python generator and verifier for `brand/panterm.ico` (8 32-bit BGRA DIB frames, 16–256 px, transparent ground) and `brand/panterm-512.png` (512×512 RGBA8) from `site/assets/brand/pancode-mark.png`.
 - `scripts/check-glyphs.py` — Derives PanCode's visible non-ASCII glyph repertoire from the TypeScript AST (`src/interactive`, `src/engine`, `src/core/glyphs.ts`, `src/core/brand*`, `src/core/theme*`) and fails the build if any code point lacks an embedded glyph across `JetBrainsMonoNerdFontMono-Regular.ttf`, `DejaVuSansMono.ttf`, and `DejaVuSans.ttf`.
+- `scripts/pack-archive.py` — Pure-stdlib Python packager that turns verified `build.sh` output directories into deterministic release archives (`panterm-<version>-linux-x64.tar.gz` and `panterm-<version>-win-x64.zip`, each with a `panterm/` root layout containing the binaries, licences, and `README.md`), checks binary ELF/PE headers and re-reads the staged `.part` archive to verify inner binary SHA-256s before publishing it with a `<archive>.sha256` sidecar and an optional separate `SHA256SUMS` file (`--write-sums`, listing only archives verified in that run).
 - `build.sh` — Reproducible, isolated builder. Verifies committed brand icons, clones the pin, verifies the full commit SHA, applies `0001`..`0008`, stages `panterm.lock`, `panterm.ico`, and pinned fonts, checks glyph coverage, installs the pinned Rust toolchain from its verified release manifest, builds the requested target, runs post-build binary verification (Windows PE resources and static CRT, or Linux ELF glibc floor and static C++ runtime), and assembles the artifact.
 
 ## What each patch gives PanCode
@@ -90,19 +91,41 @@ apps/panterm/build.sh \
 
 `apps/panterm/macos/build.sh` builds `panterm-<version>-darwin-arm64.tar.gz` (`MACOSX_DEPLOYMENT_TARGET=11.0`) and `panterm-<version>-darwin-x64.tar.gz` (`MACOSX_DEPLOYMENT_TARGET=10.15`) on a macOS host from the same `upstream.lock` pin, embedded fonts, and patch queue, packing each `PanTerm.app` deterministically with `apps/panterm/macos/pack-app.py`. The bundled `PanTerm.app` is ad-hoc signed (`codesign --force --deep --sign -`), not Apple Developer ID signed or notarized: PanCode's installer (`scripts/install.sh`) downloads the release archive with `curl`, so macOS does not attach a `com.apple.quarantine` extended attribute and `PanTerm.app` opens directly, whereas a copy downloaded manually through a web browser carries `com.apple.quarantine` and requires `xattr -dr com.apple.quarantine ~/Applications/PanTerm.app` before first launch.
 
-### Unsupported / deferred targets
+### Unsupported targets (in `build.sh`)
 
 Other targets are intentionally refused by `build.sh`:
 
 - `x86_64-unknown-linux-musl` and older glibc floors such as glibc 2.17 are not supported (Linux x64 targets glibc 2.28).
-- `aarch64-pc-windows-msvc`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, and `x86_64-apple-darwin` (no macOS cross-build from Linux) stay refused until their inputs are pinned and built in CI (0.9.10).
+- `aarch64-pc-windows-msvc` and `aarch64-unknown-linux-gnu` stay refused until their inputs are pinned.
+- `aarch64-apple-darwin` and `x86_64-apple-darwin` are not cross-built from Linux; macOS builds run on native macOS runners.
 
-## Verified `0.5.32-1` local builds (`0001`..`0008`)
+## Release archives
 
-Built with `apps/panterm/build.sh` over `0001-identity.patch`..`0008-window-geometry.patch`, embedded JetBrainsMono Nerd Font Mono + DejaVu fonts, and transparent-ground brand icons:
+Verified `build.sh` output directories are packaged into deterministic release archives outside the repository with `scripts/pack-archive.py` (pass repeatable `--target` / `--input-dir` pairs to write one combined `SHA256SUMS` covering only the archives verified in that run):
+
+```bash
+python3 -S apps/panterm/scripts/pack-archive.py \
+  --target x86_64-unknown-linux-gnu \
+  --input-dir /path/outside/repo/out/panterm-x86_64-unknown-linux-gnu \
+  --target x86_64-pc-windows-msvc \
+  --input-dir /path/outside/repo/out/panterm-x86_64-pc-windows-msvc \
+  --out-dir /path/outside/repo/out/release \
+  --write-sums
+```
+
+- **Linux x64**: `panterm-<version>-linux-x64.tar.gz` (USTAR `.tar.gz`, normalized `0/0` ownership and fixed mtime), containing `panterm/panterm` (`0755`), `panterm/LICENSE`, `panterm/LICENSE-PanCode.txt`, embedded font licences/notices, and `panterm/README.md`.
+- **Windows x64**: `panterm-<version>-win-x64.zip` (standard DEFLATE `.zip`, normalized permissions and fixed mtime), containing `panterm/panterm.exe` (`0755`), `panterm/conpty.dll`, `panterm/x64/OpenConsole.exe` (`0755`), `panterm/LICENSE`, `panterm/LICENSE-PanCode.txt`, `panterm/LICENSE-ConPTY.txt`, embedded font licences/notices, and `panterm/README.md`.
+- Each published archive is accompanied by a `<archive>.sha256` sidecar; `--write-sums` also writes an optional separate `SHA256SUMS` listing only the archives verified in that invocation.
+- Both archives carry zero `rio`-named members and zero `.pdb` files. `pack-archive.py` checks ELF/PE x86_64 binary headers upfront and verifies each staged `.part` archive byte-for-byte against the source binary SHA-256s before publishing it or writing checksums.
+
+## Verified `0.5.32-1` local builds and release archives (`0001`..`0008`)
+
+Built with `apps/panterm/build.sh` over `0001-identity.patch`..`0008-window-geometry.patch`, embedded JetBrainsMono Nerd Font Mono + DejaVu fonts, and transparent-ground brand icons, and packed unchanged with `scripts/pack-archive.py`:
 
 | Target / asset | Artifact | Size | SHA-256 | Verified checks |
 | --- | --- | --- | --- | --- |
+| `linux-x64` archive | `panterm-0.5.32-1-linux-x64.tar.gz` | 16,362,786 B | `812bacf7ab8ec6a547f488ad5b538538c44367e577479e3af6dda49d0909e9a1` | Deterministic (`cmp` byte-identical across packs), `tar -xzf`, `readTarGzEntries`, inner `panterm/panterm` matches unchanged binary below |
+| `win-x64` archive | `panterm-0.5.32-1-win-x64.zip` | 15,426,685 B | `d1eba43d6ec69459d26d7f5f7a439f26738b83c78e026c74294a8d8325fee9ef` | Deterministic (`cmp` byte-identical across packs), `unzip -t`, `readZipEntries`, inner `panterm/panterm.exe` + ConPTY match unchanged binaries below |
 | `x86_64-unknown-linux-gnu` | `panterm` | 36,213,408 B | `5960f45e9d97146abf8503f942790d6a9cb196174f4c821ee0b5881efa524aa4` | `GLIBC <= 2.28`, zero `GLIBCXX`/`CXXABI`/`libstdc++`, 122/122 glyphs, `panterm --version` = `panterm 0.5.32-1`, live WSLg smoke (icon decode, XTVERSION `PanTerm 0.5.32-1`, `CSI ?7701` `0n -> 60000n`) |
 | `x86_64-pc-windows-msvc` | `panterm.exe` | 32,211,968 B | `0cdb79da7b82d78eee1272c1bba667b48a49f271017a5955228b249403dcd0a7` | `ICON=8` (transparent DIBs) / `GROUP_ICON=1` / `VERSIONINFO=1`, static CRT (17 OS DLLs, zero `MSVCP`/`VCRUNTIME`/`CONCRT`), 122/122 glyphs, `--version` = `panterm 0.5.32-1` |
 | `x86_64-pc-windows-msvc` | `conpty.dll` | 119,608 B | `e971856f89748dc3b458125e9afdd79b5e9574a7c937676116d3cbbd3b71f492` | Pinned ConPTY `1.25.261109001` member hash |
