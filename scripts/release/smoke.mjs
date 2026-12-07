@@ -45,7 +45,7 @@ function step(label, action) {
 	return value;
 }
 
-function run(command, args, env) {
+function runWithOutput(command, args, env) {
 	const options = { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], cwd: env.HOME };
 	// Node refuses to start a .cmd file without a shell, and a shell takes one command line, not an argument list.
 	const result = command.endsWith(".cmd")
@@ -54,11 +54,15 @@ function run(command, args, env) {
 	if (result.error) throw new Error(`could not start ${command}: ${result.error.message}`);
 	if (result.status !== 0)
 		throw new Error(`${[command, ...args].join(" ")} exited ${result.status}\n${result.stdout}${result.stderr}`);
-	return result.stdout;
+	return { stdout: result.stdout, stderr: result.stderr };
+}
+
+function run(command, args, env) {
+	return runWithOutput(command, args, env).stdout;
 }
 
 /** A release directory holding this bundle as the next patch version, with its checksum list. */
-function nextRelease(bundle, version, target, scratch, mirror) {
+function nextRelease(bundle, version, target, scratch, mirror, assets, pantermFiles) {
 	const [major, minor, patch] = version.split("-")[0].split(".").map(Number);
 	const next = `${major}.${minor}.${patch + 1}`;
 	const tree = join(scratch, "next");
@@ -76,7 +80,14 @@ function nextRelease(bundle, version, target, scratch, mirror) {
 	const sha256 = createHash("sha256")
 		.update(readFileSync(join(directory, name)))
 		.digest("hex");
-	writeFileSync(join(directory, "SHA256SUMS"), `${sha256}  ${name}\n`);
+	const sums = [`${sha256}  ${name}`];
+	for (const ptFile of pantermFiles) {
+		const dest = join(directory, ptFile);
+		cpSync(join(assets, ptFile), dest);
+		const ptSha = createHash("sha256").update(readFileSync(dest)).digest("hex");
+		sums.push(`${ptSha}  ${ptFile}`);
+	}
+	writeFileSync(join(directory, "SHA256SUMS"), `${sums.join("\n")}\n`);
 	return next;
 }
 
@@ -127,11 +138,13 @@ const mirror = join(scratch, "mirror");
 mkdirSync(join(mirror, "channel"), { recursive: true });
 mkdirSync(home);
 mkdirSync(join(mirror, `v${version}`));
-const pantermFiles = readdirSync(assets).filter((name) => name.startsWith("panterm-"));
+const pantermFiles = readdirSync(assets)
+	.filter((name) => name.startsWith("panterm-") && (name.endsWith(".tar.gz") || name.endsWith(".zip")))
+	.sort();
 for (const name of [bundleFile, ...pantermFiles, "SHA256SUMS"])
 	cpSync(join(assets, name), join(mirror, `v${version}`, name));
 writeFileSync(join(mirror, "channel", "latest"), `${version}\n`);
-const next = nextRelease(join(assets, bundleFile), version, target, scratch, mirror);
+const next = nextRelease(join(assets, bundleFile), version, target, scratch, mirror, assets, pantermFiles);
 const server = await serve(mirror);
 
 const bin = join(home, "bin");
@@ -195,9 +208,68 @@ const linuxDesktopFiles = ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.d
 	join(home, ".local", "share", "applications", name),
 );
 
+const isWslHost = linux && Boolean(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP);
+const INTERNAL_BRAND_RE = /panterm|herdr|\brio\b/iu;
+
+function assertBrandClean(output, label) {
+	const combined = `${output.stdout}\n${output.stderr}`;
+	if (INTERNAL_BRAND_RE.test(combined)) throw new Error(`${label} leaked internal terminal branding:\n${combined}`);
+}
+
+function verifyEmbeddedTerminalInstalled() {
+	// Match the exact asset and placement install.sh / install.ps1 use for this host.
+	const spec =
+		linux && isWslHost && target === "linux-x64"
+			? {
+					suffix: "-win-x64.zip",
+					expectedTarget: "win-x64",
+					bin: "panterm.exe",
+					dir: () => join(env.LOCALAPPDATA, "PanCode", "PanTerm"),
+				}
+			: linux && !isWslHost && target === "linux-x64"
+				? {
+						suffix: "-linux-x64.tar.gz",
+						expectedTarget: "linux-x64",
+						bin: "panterm",
+						dir: (ptVersion) => join(env.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+					}
+				: windows && target === "win-x64"
+					? {
+							suffix: "-win-x64.zip",
+							expectedTarget: "win-x64",
+							bin: "panterm.exe",
+							dir: (ptVersion) => join(env.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+						}
+					: null;
+	if (spec === null) return;
+	const asset = pantermFiles.find((name) => name.endsWith(spec.suffix));
+	if (!asset) return;
+	const ptVersion = asset.slice("panterm-".length, -spec.suffix.length);
+	const ptDir = spec.dir(ptVersion);
+	const receiptPath = join(ptDir, "pancode-install.json");
+	if (!existsSync(receiptPath)) throw new Error(`missing embedded terminal receipt at ${receiptPath}`);
+	const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+	if (receipt.owner !== "pancode" || receipt.id !== "panterm" || receipt.target !== spec.expectedTarget)
+		throw new Error(`unexpected embedded terminal receipt at ${receiptPath}: ${JSON.stringify(receipt)}`);
+	if (receipt.version !== ptVersion)
+		throw new Error(`embedded terminal receipt version ${receipt.version} != ${ptVersion}`);
+	const binPath = join(ptDir, spec.bin);
+	if (!existsSync(binPath)) throw new Error(`missing embedded terminal binary at ${binPath}`);
+	const binStat = statSync(binPath);
+	if (binStat.size <= 0) throw new Error(`empty embedded terminal binary at ${binPath}`);
+	if (spec.expectedTarget === "linux-x64" && (binStat.mode & 0o111) === 0)
+		throw new Error(`embedded terminal binary is not executable: ${binPath}`);
+	const archiveSha = createHash("sha256")
+		.update(readFileSync(join(assets, asset)))
+		.digest("hex");
+	const binSha = createHash("sha256").update(readFileSync(binPath)).digest("hex");
+	if (receipt.archiveSha256 !== archiveSha || receipt.binarySha256 !== binSha)
+		throw new Error(`embedded terminal receipt digest mismatch at ${receiptPath}`);
+}
+
 function installBundle(modifyPath) {
 	if (windows)
-		run(
+		return runWithOutput(
 			"powershell.exe",
 			[
 				"-NoProfile",
@@ -213,12 +285,11 @@ function installBundle(modifyPath) {
 			],
 			installEnv,
 		);
-	else
-		run(
-			"sh",
-			[join(assets, "install.sh"), "--install-dir", root, "--bin-dir", bin, ...(modifyPath ? ["--modify-path"] : [])],
-			installEnv,
-		);
+	return runWithOutput(
+		"sh",
+		[join(assets, "install.sh"), "--install-dir", root, "--bin-dir", bin, ...(modifyPath ? ["--modify-path"] : [])],
+		installEnv,
+	);
 }
 
 function waitRemoved() {
@@ -326,8 +397,10 @@ let activeGuiUnit = null;
 let failed = false;
 try {
 	step(`install ${version} (${target})`, () => {
-		installBundle(true);
+		const output = installBundle(true);
+		assertBrandClean(output, "install");
 		expectVersion(version);
+		verifyEmbeddedTerminalInstalled();
 		if (!windows) {
 			if (!existsSync(rcFile)) throw new Error(`--modify-path did not write ${rcFile}`);
 			const text = readFileSync(rcFile, "utf8");
@@ -348,8 +421,10 @@ try {
 	else console.log("skip gui background lifecycle (no systemd user session in this environment)");
 	step(`upgrade to ${next}`, () => {
 		writeFileSync(join(mirror, "channel", "latest"), `${next}\n`);
-		run(command("pancode"), ["upgrade"], guiEnv);
+		const output = runWithOutput(command("pancode"), ["upgrade"], guiEnv);
+		assertBrandClean(output, "upgrade");
 		expectVersion(next);
+		verifyEmbeddedTerminalInstalled();
 		if (guiSupported && activeGuiUnit) verifyGuiArtifacts(activeGuiUnit);
 	});
 	step(`rollback to ${version}`, () => {
@@ -372,8 +447,10 @@ try {
 	if (guiSupported) {
 		step("reinstall after uninstall", () => {
 			writeFileSync(join(mirror, "channel", "latest"), `${version}\n`);
-			installBundle(false);
+			const output = installBundle(false);
+			assertBrandClean(output, "reinstall");
 			expectVersion(version);
+			verifyEmbeddedTerminalInstalled();
 			installGuiBackground();
 		});
 		step("final uninstall after reinstall", () => {
