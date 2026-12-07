@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { chmodSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type PancodeSettings, savedYoloConfinementUnnamed, settingsPath } from "../../core/config.js";
 import { initializePancodeHome } from "../../core/init.js";
@@ -143,6 +143,19 @@ export function repairSettingsAfterUpgrade(): void {
 export function claimComponentRestore(bundleInstall: boolean): boolean {
 	if (process.env.PANCODE_AUTO_UPDATE === "0" || bundleInstall || pendingUpgrade() === null) return false;
 	return claimUpgradeStep("componentsRestoredFor") !== null;
+}
+
+/**
+ * The same once-per-upgrade repair for a boot with no banner to show it (headless `run`, ACP), before that
+ * boot's strict settings read. It stamps the running version first, as the interactive boot's
+ * initializePancodeHome does before its repair, so the transition is on record, and returns the repair's
+ * note for the caller's own channel. A home with no record yet has had no upgrade and is left as it is.
+ */
+export function repairSettingsAfterUpgradeUnattended(): string | null {
+	if (!existsSync(join(pancodeStatePath(), "home.json"))) return null;
+	initializePancodeHome();
+	repairSettingsAfterUpgrade();
+	return takeSettingsRepairNote();
 }
 
 /** The banner line for the repair this boot made, once. */

@@ -24,7 +24,8 @@ import { processBirthToken } from "../../src/core/process-identity.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { inspectInstallation, installationCommand, npmInstallArgs } from "../../src/domains/install/install-method.js";
 import { describeUpgradeNotice } from "../../src/domains/install/upgrade-notice.js";
-import { isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
+import { runSourceCli } from "../harness/headless-run.js";
+import { dropGeneratedToolEnv, isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
 
 const ARGV_MODULE = new URL("../../src/cli/argv.ts", import.meta.url).href;
 const TSX_IMPORT = `--import=${import.meta.resolve("tsx")}`;
@@ -458,6 +459,37 @@ test("init closes private state directories found group or world readable", {
 	}
 	initializePancodeHome();
 	for (const dir of open) assert.equal(statSync(dir).mode & 0o777, 0o700, dir);
+});
+
+test("the first headless run after an upgrade drops a settings key the new version removed, with a backup", async (t) => {
+	const home = makeScratchHome("pancode-upgrade-headless-", { writeSettings: false });
+	t.after(home.cleanup);
+	mkdirSync(join(home.dir, "state"), { recursive: true });
+	mkdirSync(join(home.dir, "config"), { recursive: true });
+	// The record an upgrade from 0.9.8 leaves; the running version is already stamped, as after any first boot.
+	writeFileSync(
+		join(home.dir, "state", "home.json"),
+		`${JSON.stringify({
+			version: readPancodeVersion(),
+			installedAt: "2026-01-01T00:00:00.000Z",
+			upgradedAt: "2026-02-01T00:00:00.000Z",
+			upgradedFrom: "0.9.8",
+			platform: process.platform,
+			nodeVersion: process.version,
+		})}\n`,
+		{ mode: 0o600 },
+	);
+	const settings = join(home.dir, "config", "settings.yaml");
+	const original = 'version: 2\nintegrations:\n  hub:\n    index: ""\nturnControl:\n  hooks: []\n';
+	writeFileSync(settings, original);
+	const env = dropGeneratedToolEnv({ ...process.env, NODE_ENV: "test", NO_COLOR: "1", ...home.env });
+	const result = await runSourceCli(["run", "--dry-run", "hello"], { env, cwd: home.dir });
+	const output = result.stdout + result.stderr;
+	assert.doesNotMatch(result.stderr, /unknown key/, output);
+	assert.equal(result.code, 0, output);
+	assert.match(result.stderr, /removed turnControl/, output);
+	assert.doesNotMatch(readFileSync(settings, "utf8"), /turnControl/);
+	assert.equal(readFileSync(`${settings}.0.9.8.bak`, "utf8"), original);
 });
 
 test("post-install integrity rejects malformed settings with useful details", async (t) => {

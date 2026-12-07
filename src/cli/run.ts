@@ -601,6 +601,12 @@ async function executeRunCommand(
 					noteStructuredV2({ enforcedBy: "host" });
 				}
 
+				// The first boot after an upgrade drops the settings keys the new version removed before any strict
+				// read, as the interactive boot does; with no banner here, its one note goes to stderr.
+				const { repairSettingsAfterUpgradeUnattended } = await import("../domains/install/index.js");
+				const repaired = repairSettingsAfterUpgradeUnattended();
+				if (repaired !== null) process.stderr.write(`pancode run: ${repaired}\n`);
+
 				const assembled = await assemblePrompt(parsed);
 				if (typeof assembled === "number") return assembled;
 				const presetError = parsed.preset === undefined ? null : unknownPresetError(parsed.preset);

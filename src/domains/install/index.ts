@@ -6,6 +6,7 @@ export {
 	claimComponentRestore,
 	ensurePancodeState,
 	repairSettingsAfterUpgrade,
+	repairSettingsAfterUpgradeUnattended,
 	takeContainedYoloNotice,
 	takeSettingsRepairNote,
 	takeUpgradeNotice,
