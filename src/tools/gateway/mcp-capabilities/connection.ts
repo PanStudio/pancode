@@ -125,12 +125,12 @@ export function listSkillsFor(
 		try {
 			const listing = await listMcpSkills(transport, signal);
 			if (scope.isClosed() || state.client !== client) return;
-			state.skills = { listing, listedAtMs: Date.now() };
+			state.skills = { listing, listedAtMs: performance.now() };
 			if (state.declaration.scope !== "client" && scope.options.persistCatalog !== false) {
 				writeMcpSkillCatalog(scope.catalogIdentity(state.declaration), listing);
 			}
 		} catch (error) {
-			if (state.client === client) state.skills = { failure: errorMessage(error), listedAtMs: Date.now() };
+			if (state.client === client) state.skills = { failure: errorMessage(error), listedAtMs: performance.now() };
 		}
 	})().finally(() => {
 		delete state.skillsListing;

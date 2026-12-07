@@ -499,7 +499,7 @@ async function closeBatchCollective(
 	board: { ledger: string; collective: string },
 	canceled: boolean,
 	envelope: DispatchEnvelopeSettings | undefined,
-	startedAtMs: number,
+	startedMono: number,
 	runs: ReadonlyArray<CompletedRun>,
 ): Promise<DispatchEnvelopeSummary | undefined> {
 	if (envelope === undefined) {
@@ -508,7 +508,7 @@ async function closeBatchCollective(
 	}
 	const view = readCollective(board.ledger, board.collective);
 	if (view === undefined || view.close !== undefined) return undefined;
-	const elapsedMs = Math.max(0, Math.round(Date.now() - startedAtMs));
+	const elapsedMs = Math.max(0, Math.round(performance.now() - startedMono));
 	const receiptsByRun = new Map(runs.map((run) => [run.receipt.runId, run.receipt]));
 	const runIds = new Set<string>(receiptsByRun.keys());
 	for (const attempt of view.attempts) if (attempt.run !== undefined) runIds.add(attempt.run);
@@ -559,6 +559,7 @@ export async function runBatch(
 	// other. The ledger opens before admission and every request carries it, so
 	// no worker spawns into a dispatch whose board it cannot reach.
 	const startedAtMs = Date.now();
+	const startedMono = performance.now();
 	const collective = await openPeerLedger(
 		sessionLedgerId(deps.dispatch, sessionId),
 		requests,
@@ -628,7 +629,7 @@ export async function runBatch(
 			),
 		);
 		await recordBatchWorktreeSubmissions(board, runs, select, signal, deadlineAt);
-		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
+		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedMono, runs);
 		// Closing flushes the ledger before the final snapshot is rendered.
 		return {
 			runs,
@@ -637,7 +638,7 @@ export async function runBatch(
 		};
 	} finally {
 		abortGuard?.dispose();
-		if (!backgrounded) await closeBatchCollective(board, signal?.aborted === true, envelope, startedAtMs, []);
+		if (!backgrounded) await closeBatchCollective(board, signal?.aborted === true, envelope, startedMono, []);
 	}
 }
 
@@ -657,6 +658,7 @@ export async function runWriterLimitedBatch(
 	const writers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass !== "read-only");
 	const ordered = [...readers, ...writers];
 	const startedAtMs = Date.now();
+	const startedMono = performance.now();
 	const collective = await openPeerLedger(
 		sessionLedgerId(deps.dispatch, sessionId),
 		ordered,
@@ -702,7 +704,7 @@ export async function runWriterLimitedBatch(
 			.map((request) => completed.get(request))
 			.filter((run): run is CompletedRun => run !== undefined);
 		await recordBatchWorktreeSubmissions(board, runs, select, signal, deadlineAt);
-		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
+		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedMono, runs);
 		return {
 			runs,
 			board: renderAgentLedgerSection(board, answeredOnBoard(deps, board)),
@@ -711,6 +713,6 @@ export async function runWriterLimitedBatch(
 	} finally {
 		await readerSettled;
 		abortGuard.dispose();
-		await closeBatchCollective(board, signal?.aborted === true, envelope, startedAtMs, [...completed.values()]);
+		await closeBatchCollective(board, signal?.aborted === true, envelope, startedMono, [...completed.values()]);
 	}
 }

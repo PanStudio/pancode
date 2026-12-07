@@ -517,7 +517,7 @@ export interface ServerState {
 	events?: McpEventListing;
 	/** Why the last events/list failed; the server's tools still serve. */
 	eventsFailure?: string;
-	/** This session's skills listing of a server that serves the skills extension; absent until listed. */
+	/** This session's skills listing of a server that serves the skills extension; absent until listed. `listedAtMs` is monotonic (`performance.now()`) for TTL checks. */
 	skills?: { listing: McpSkillListing; listedAtMs: number } | { failure: string; listedAtMs: number };
 	/** The skills listing in flight, shared by everyone waiting on it. */
 	skillsListing?: Promise<void>;

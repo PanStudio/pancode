@@ -406,7 +406,7 @@ export interface RunScriptScheduler {
 }
 
 const SYSTEM_SCHEDULER: RunScriptScheduler = {
-	now: Date.now,
+	now: () => performance.now(),
 	setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
 	clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 };
@@ -559,6 +559,7 @@ function runnerFailureResult(
 	args: string[],
 	cwd: string,
 	startedAt: Date,
+	startedMono: number,
 	written: { stdout: number; stderr: number },
 	aborted: boolean,
 ): SafeCommandResult {
@@ -573,7 +574,7 @@ function runnerFailureResult(
 		aborted,
 		timedOut: false,
 		outputCapped: false,
-		durationMs: Math.max(0, Date.now() - startedAt.getTime()),
+		durationMs: Math.max(0, Math.round(performance.now() - startedMono)),
 		startedAt: startedAt.getTime(),
 		stdoutBytes: written.stdout,
 		stderrBytes: written.stderr,
@@ -872,6 +873,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 			const vector = [...request.interpreterArgs, request.scriptRealPath, ...scriptArgs];
 			const written = { stdout: 0, stderr: 0 };
 			const startedAt = now();
+			const startedMono = performance.now();
 			let result: SafeCommandResult;
 			let failure: string | null = null;
 			// A run the runner stopped, or one that never resolved, may end inside a credential.
@@ -916,6 +918,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 					vector,
 					request.cwdExecution,
 					startedAt,
+					startedMono,
 					written,
 					signal?.aborted === true,
 				);
