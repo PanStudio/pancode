@@ -491,6 +491,7 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 	assert.doesNotMatch(launchPs1.split("MessageBox")[1] ?? "", /panterm|herdr|\brio\b/iu);
 	const cfg1 = await readFile(join(manifest1.appDirectory, "panterm", "config.toml"), "utf8");
 	assert.ok(cfg1.includes(stableLauncher.replaceAll("\\", "\\\\")), "native fallback runs native PanCode");
+	assert.match(cfg1, /^\[navigation\]\r?\nhide-if-single = true$/mu, "hides single-tab title strip off macOS");
 
 	// Assert the WSL2 probe uses `wsl.exe -d <distro> --exec /bin/sh -s` with probe script on stdin (never `-- /bin/sh -c`),
 	// passes a valid `PANCODE_WIN_*` var, gives the default distro a 25 s cold-boot budget, and sizes outer timeout above it.

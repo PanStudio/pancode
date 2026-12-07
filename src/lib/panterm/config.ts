@@ -4,9 +4,10 @@
  * The configuration PanCode owns for PanTerm, written into the directory PanTerm is started with (`--config-dir`).
  *
  * PanTerm compiles its own defaults in; the files here carry only what PanCode decides (contract agreed with the
- * PanTerm lane, 2026-12-06): the `[shell]` that runs PanCode, and PanCode's light and dark themes (the brand ground and
- * ink, the palette's ANSI 16) that PanTerm switches between with the system appearance (`[adaptive-theme]`, resolved
- * as `themes/<name>.toml`). Window geometry and fonts are PanTerm's.
+ * PanTerm lane, 2026-12-06): the `[shell]` that runs PanCode, `[navigation]` `hide-if-single = true` (so a single-tab
+ * window on Linux/Windows keeps full vertical space without duplicating the title bar while multi-tab stays on), and
+ * PanCode's light and dark themes (the brand ground and ink, the palette's ANSI 16) that PanTerm switches between with
+ * the system appearance (`[adaptive-theme]`, resolved as `themes/<name>.toml`). Window geometry and fonts are PanTerm's.
  */
 
 import { lstatSync, readdirSync } from "node:fs";
@@ -98,6 +99,7 @@ export function pantermConfigFiles(shell: PantermShell): Record<string, string> 
 			theme: THEME_NAMES.dark,
 			title: { content: "{{ TITLE }}", placeholder: "PanCode" },
 			shell: { program: shell.program, args: shell.args },
+			navigation: { "hide-if-single": true },
 			"adaptive-theme": { light: THEME_NAMES.light, dark: THEME_NAMES.dark },
 		}),
 		[join("themes", `${THEME_NAMES.dark}.toml`)]: stringifyTomlDocument({ colors: themeColors("dark") }),
