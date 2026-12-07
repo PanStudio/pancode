@@ -3,6 +3,7 @@
 
 /** The worker card body: progress, answer, trust and evidence lines for one selected run. */
 import type { OutputStyle } from "../core/defaults.js";
+import { formatElapsed } from "../core/format-time.js";
 import { tierPolicy } from "../core/presentation-tier.js";
 import { budgetLimitWords } from "../core/run-budget-envelope.js";
 import {
@@ -481,6 +482,19 @@ export function dispatchCardBody(
 	}
 	if (detail !== null)
 		bodyLines.push(...cardWrappedValueLines(theme, "detail", theme.fg("annotation", detail), contentWidth));
+	const phase = row.telemetry?.settled?.phaseTiming;
+	const routeDecisionMs = row.telemetry?.settled?.routeDecision?.durationMs;
+	const timingUnits = [
+		...(phase?.queueWaitMs != null && (phase.queueWaitMs >= 1000 || (options.expanded === true && phase.queueWaitMs > 0))
+			? [theme.fg("body", `queued ${formatElapsed(phase.queueWaitMs)}`)]
+			: []),
+		...(options.expanded === true && phase?.totalEndToEndMs != null && phase.totalEndToEndMs > 0
+			? [theme.fg("body", `end-to-end ${formatElapsed(phase.totalEndToEndMs)}`)]
+			: []),
+		...(options.expanded === true && routeDecisionMs !== undefined && routeDecisionMs > 0
+			? [theme.fg("annotation", `route ${formatElapsed(routeDecisionMs)}`)]
+			: []),
+	];
 	bodyLines.push(
 		...taskLines,
 		...(!minimal
@@ -499,6 +513,7 @@ export function dispatchCardBody(
 						],
 						contentWidth,
 					),
+					...(timingUnits.length > 0 ? [cardUnitsLine(theme, "timing", timingUnits, contentWidth)] : []),
 				]
 			: []),
 		...trustCardLines(theme, row, contentWidth, options.expanded === true),

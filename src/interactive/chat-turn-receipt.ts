@@ -187,6 +187,9 @@ export function renderTurnUsageLine(
 	// between facts, so no row ends inside one.
 	if (usage.promptRecall === true) facts.push(PROMPT_RECALL_FACT);
 	if (spend) {
+		if (spend.firstToken !== undefined) facts.push(`first token ${spend.firstToken}`);
+		if (spend.toolTime !== undefined) facts.push(`tools ${spend.toolTime}`);
+		if (spend.admissionWait !== undefined) facts.push(`admission wait ${spend.admissionWait}`);
 		if (spend.calls !== null && spend.calls > 1) facts.push(`${spend.calls} calls`);
 		facts.push(`${spend.cacheRead === null ? "in" : "new in"} ${spend.input}`, `out ${spend.output}`);
 		if (spend.cacheRead !== null) facts.push(`cached ${spend.cacheRead}`);

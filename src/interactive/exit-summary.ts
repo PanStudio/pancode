@@ -587,6 +587,11 @@ export function renderExitSummary(
 								? [`${spend.callTime} in model calls`]
 								: []),
 					...(spend.kind === "ready" && spend.callTimeCoverage !== null ? [spend.callTimeCoverage] : []),
+					...(spend.kind === "ready" && spend.toolTime !== undefined ? [`${spend.toolTime} in tools`] : []),
+					...(spend.kind === "ready" && tierPolicy(tier).provenance && spend.harnessTime !== undefined
+						? [`${spend.harnessTime} harness`]
+						: []),
+					...(spend.kind === "ready" && spend.admissionWait !== undefined ? [`${spend.admissionWait} admission wait`] : []),
 				]),
 			],
 		});

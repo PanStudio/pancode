@@ -5,6 +5,7 @@ import type { Quantity } from "../core/telemetry/dto-quantities.js";
 import { type FactMetric, type FactScope, factRef } from "../core/telemetry/dto-refs.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { COST_NOT_MEASURED } from "../core/telemetry/render.js";
+import { usageLineFigure, usageSaysNothing } from "../core/views/usage-words.js";
 import { usageCoverageLabel } from "../domains/session/usage.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import { type ReasoningUsageView, reasoningFromQuantity } from "./status/reasoning.js";
@@ -50,6 +51,12 @@ export interface TurnSpend {
 	answer?: { tokens: string | null; cached: string | null; cacheWritten?: string };
 	/** The worker runs of a turn that ended with some still running, stated apart from its own spend and read live. */
 	workers?: TurnWorkerSpend;
+	/** Time to the turn's first generated token from the read model; absent when unmeasured. */
+	firstToken?: string;
+	/** Cumulative tool execution time for the turn from the read model; absent when zero or unmeasured. */
+	toolTime?: string;
+	/** Cumulative admission hold time for the turn from the read model; absent when zero or unmeasured. */
+	admissionWait?: string;
 }
 
 /** What the worker runs of a turn that left some running spent so far, as the read model folds them. */
@@ -284,6 +291,15 @@ export function turnQuantityReader(
  * `detachedRunIds` names the worker runs still going when the turn ended. Their turn reads its own calls, tokens and cost
  * with every worker run's spend in `workers`; without the runs in view, the count alone leaves their calls out.
  */
+/** A positive known duration from a read-model quantity; undefined when absent, unknown-only, or zero. */
+function positiveDuration(quantity: Quantity | null | undefined): string | undefined {
+	if (!quantity || !contributed(quantity)) return undefined;
+	const knownVal = known(quantity);
+	if (!Number.isFinite(knownVal) || knownVal <= 0) return undefined;
+	const figure = usageLineFigure(quantity);
+	return usageSaysNothing(figure) ? undefined : figure;
+}
+
 export function turnSpend(
 	view: TelemetryView,
 	turnId: string,
@@ -305,6 +321,9 @@ export function turnSpend(
 	const total = read("total");
 	const neverSent = read("neverSent");
 	if (!calls || !input || !output || !cacheRead || !cacheWrite || !usd || !total || !neverSent) return null;
+	const firstToken = positiveDuration(read("firstToken"));
+	const toolTime = positiveDuration(read("toolTime"));
+	const admissionWait = positiveDuration(read("admissionWait"));
 	const unknownCalls = "kind" in total.fact ? (total.fact.kind === "unknown" ? 1 : 0) : total.fact.unknownCount;
 	const skipped = known(neverSent);
 	const tokens = measuredTokens(input, output, cacheRead);
@@ -334,6 +353,9 @@ export function turnSpend(
 		...measuredCacheWrite(cacheWrite),
 		...(answeringCallId === undefined ? {} : { answer: answerSpend(view, turnId, answeringCallId) }),
 		...(workers === null ? {} : { workers }),
+		...(firstToken !== undefined ? { firstToken } : {}),
+		...(toolTime !== undefined ? { toolTime } : {}),
+		...(admissionWait !== undefined ? { admissionWait } : {}),
 	};
 }
 
