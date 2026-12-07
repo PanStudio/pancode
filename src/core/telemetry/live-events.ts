@@ -841,6 +841,8 @@ export interface CompactionPayload {
 	trigger: string;
 	at: number;
 	outcome?: "completed" | "unchanged" | "failed" | "cancelled";
+	/** Monotonic duration in milliseconds, carried on `compaction.ended`. */
+	durationMs?: number;
 }
 
 // ---------------------------------------------------------------------------

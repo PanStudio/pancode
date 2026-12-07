@@ -142,7 +142,14 @@ export const SkillOfferSchema = Type.Object(
 	},
 	closed,
 );
-export const ProcessExitedSchema = Type.Object({ exitCode: Type.Integer() }, closed);
+export const ProcessExitedSchema = Type.Object(
+	{
+		exitCode: Type.Integer(),
+		/** Monotonic process uptime at exit in milliseconds. */
+		uptimeMs: Type.Optional(duration),
+	},
+	closed,
+);
 /** A live event the hub delivered, journaled only under research mode's bus-trace flag: its name, never its payload (#434). */
 export const BusTracedSchema = Type.Object({ event: Type.String({ minLength: 1, maxLength: 128 }) }, closed);
 /**

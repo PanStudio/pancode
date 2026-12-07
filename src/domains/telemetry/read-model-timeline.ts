@@ -156,7 +156,8 @@ export function timeline(
 				});
 				break;
 			}
-			case "turn.settled":
+			case "turn.settled": {
+				const fact = record.data.durationMs === undefined ? null : localClock(record.data.durationMs);
 				entries.push({
 					kind: "turn",
 					at,
@@ -167,19 +168,24 @@ export function timeline(
 					retries: record.data.terminal.retries,
 					retriesShown: shownCount(record.data.terminal.retries),
 					callIds: record.data.terminal.callIds as CallRowV1["callId"][],
+					...(fact === null ? {} : { duration: { fact, display: renderFact(fact, "duration") } }),
 				});
 				break;
+			}
 			case "run.linked":
 				entries.push({ kind: "run", at, runId: record.data.runId, event: "referenced", terminalReason: null });
 				break;
-			case "compaction.settled":
+			case "compaction.settled": {
+				const fact = record.data.durationMs === undefined ? null : localClock(record.data.durationMs);
 				entries.push({
 					kind: "compaction",
 					at,
 					callIds: record.data.callIds as CallRowV1["callId"][],
 					outcome: record.data.outcome,
+					...(fact === null ? {} : { duration: { fact, display: renderFact(fact, "duration") } }),
 				});
 				break;
+			}
 			case "session.opened":
 			case "session.resumed":
 				entries.push({ kind: "session", at, event: record.k === "session.opened" ? "opened" : "resumed", detail: null });
@@ -453,9 +459,17 @@ export function runTimeline(runId: string, source: JournalSource, options: ReadO
 			case "process.started":
 				entries.push({ kind: "process", at, event: "started", exitCode: null });
 				break;
-			case "process.exited":
-				entries.push({ kind: "process", at, event: "exited", exitCode: record.data.exitCode });
+			case "process.exited": {
+				const fact = record.data.uptimeMs === undefined ? null : localClock(record.data.uptimeMs);
+				entries.push({
+					kind: "process",
+					at,
+					event: "exited",
+					exitCode: record.data.exitCode,
+					...(fact === null ? {} : { uptime: { fact, display: renderFact(fact, "duration") } }),
+				});
 				break;
+			}
 			case "journal.gap":
 				entries.push(gapEntry(record));
 				break;

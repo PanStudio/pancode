@@ -488,11 +488,11 @@ function printTimeline(dto: TimelineV1): string {
 			case "call":
 				return `${entry.at}  call     ${entry.agent.role} ${entry.disposition}${entry.failure ? ` (${entry.failure})` : ""} · ${show(entry.tokens)} tokens · ${show(entry.usd)} · cache ${entry.cacheVerdict}`;
 			case "turn":
-				return `${entry.at}  turn     ${entry.stopReason}${entry.cause ? ` on ${entry.cause}` : ""}${entry.stage ? ` at ${entry.stage}` : ""} · ${entry.callIds.length} call(s), ${entry.retries} retries`;
+				return `${entry.at}  turn     ${entry.stopReason}${entry.cause ? ` on ${entry.cause}` : ""}${entry.stage ? ` at ${entry.stage}` : ""} · ${entry.callIds.length} call(s), ${entry.retries} retries${entry.duration ? ` · ${entry.duration.display}` : ""}`;
 			case "run":
 				return `${entry.at}  run      ${entry.runId} ${entry.event}${entry.terminalReason ? ` (${entry.terminalReason})` : ""}`;
 			case "compaction":
-				return `${entry.at}  compact  ${entry.outcome} · ${entry.callIds.length} call(s)`;
+				return `${entry.at}  compact  ${entry.outcome} · ${entry.callIds.length} call(s)${entry.duration ? ` · ${entry.duration.display}` : ""}`;
 			case "session":
 				return `${entry.at}  session  ${entry.event}${entry.detail ? ` ${entry.detail}` : ""}`;
 			case "gap":

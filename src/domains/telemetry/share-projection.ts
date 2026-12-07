@@ -153,6 +153,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 			"summaryRoomTokens",
 			"failureCause",
 			"checkpointDefect",
+			"durationMs",
 		),
 		callIds: "id",
 		checkpointTurnId: "id",
@@ -163,7 +164,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 	"session.forked": { parentSessionId: "id", parentCwdHash: "id", parentTurnId: "id", parentTurnAt: "id" },
 	"session.closed": keep("reason"),
 	"journal.segment_closed": keep("reason"),
-	"turn.settled": keep("stopReason", "terminal", "bareFinishRefusals"),
+	"turn.settled": keep("stopReason", "terminal", "bareFinishRefusals", "durationMs"),
 	"step_pipeline.settled": STEP_PIPELINE,
 	"run.settled": {
 		...keep(
@@ -349,7 +350,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 	},
 	"process.started": {},
 	"host.state_changed": { hostId: "host", state: "keep", reason: "withhold" },
-	"process.exited": keep("exitCode"),
+	"process.exited": keep("exitCode", "uptimeMs"),
 	// Trust axes, finding tags and verdicts are vocabularies and ids; the finding prose is the referenced object (#434).
 	"evidence.assessed": {
 		...keep("version", "attempt", "firstPassSuccess", "failureCause", "findings", "text"),

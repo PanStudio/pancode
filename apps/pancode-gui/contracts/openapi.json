@@ -42260,6 +42260,9 @@
 													"type": "null"
 												}
 											]
+										},
+										"uptime": {
+											"$ref": "#/components/schemas/Object_display_fact_b09e4df7"
 										}
 									},
 									"additionalProperties": false
@@ -46717,6 +46720,9 @@
 										},
 										"callIds": {
 											"$ref": "#/components/schemas/Array_972d2468"
+										},
+										"duration": {
+											"$ref": "#/components/schemas/Object_display_fact_b09e4df7"
 										}
 									},
 									"additionalProperties": false
@@ -46741,6 +46747,9 @@
 										},
 										"outcome": {
 											"enum": ["committed", "discarded", "failed", "unresolved"]
+										},
+										"duration": {
+											"$ref": "#/components/schemas/Object_display_fact_b09e4df7"
 										}
 									},
 									"additionalProperties": false

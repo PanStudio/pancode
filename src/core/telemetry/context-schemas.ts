@@ -182,6 +182,8 @@ export const CompactionSettledSchema = Type.Object(
 		failureCause: Type.Optional(CompactionFailureCause),
 		/** What the validator refused, when `failureCause` is `checkpoint_format`. */
 		checkpointDefect: Type.Optional(CheckpointDefect),
+		/** Monotonic duration of the compaction flow in milliseconds. */
+		durationMs: Type.Optional(duration),
 	},
 	closed,
 );

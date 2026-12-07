@@ -141,7 +141,9 @@ export function createProcessJournal(
 				// The opening transfer can fill the queue; drain it so the terminal record always has room.
 				await journal.flush();
 				const persisted = journal.health().persisted;
-				const queued = journal.enqueue(stamp("process.exited", { exitCode }));
+				const queued = journal.enqueue(
+					stamp("process.exited", { exitCode, uptimeMs: Math.max(0, Math.round(process.uptime() * 1000)) }),
+				);
 				await journal.flush();
 				const health = journal.health();
 				// The seal must cover a durable process.exited; without one the exit status is lost, so nothing seals.
