@@ -33,8 +33,9 @@ A browser or desktop app window opens by itself only from a local interactive
 terminal on a desktop; over SSH PanCode never opens a browser and prints the
 URL instead. --open opens on local desktops, --no-open never does. --foreground
 always starts a private server, and so does any of --port, --listen,
---idle-exit <duration> or --log-file. --path opens a particular page. --reuse-background fails instead
-of starting a private server when the background app cannot be used.
+--idle-exit <duration> or --log-file. --path opens a particular page.
+--reuse-background fails instead of starting a private server when the
+background app cannot be used.
 --token-stdin takes the launch token from the first line of stdin; the app on
 another machine starts this one that way to drive it over SSH.
 
