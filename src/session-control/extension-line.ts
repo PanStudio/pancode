@@ -2,9 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { isExtensionCommandToken, type PromptRef, promptRefs } from "../domains/extensions/operator-commands.js";
+import {
+	extensionInvocation,
+	isExtensionCommandToken,
+	type PromptRef,
+	promptRefs,
+} from "../domains/extensions/operator-commands.js";
 import type { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
 import { extensionOwnerLabel } from "../domains/extensions/owner-label.js";
+import type { SlashCommandContext } from "./slash-command-types.js";
 
 /**
  * What a typed `/token` line is to the extension runtimes: a command to run
@@ -53,6 +59,57 @@ export function resolveExtensionLine(
 	if (!row?.available)
 		return { kind: "refuse", settling: false, message: row?.reason ?? `/${token} is not an available extension command` };
 	return { kind: "run", token, args, extensionId: row.extensionId, takeover: false };
+}
+
+/**
+ * Invoke one installed extension's canonical command (`ext:<id>:<cmd>`) from a built-in slash handler
+ * when the operator passed an extension-only subcommand or `--json` flag.
+ */
+export function invokeExtensionCommand(
+	extensionId: string,
+	commandName: string,
+	args: string,
+	ctx: Pick<
+		SlashCommandContext,
+		| "operatorExtensions"
+		| "listPromptsForDisplay"
+		| "listPrompts"
+		| "runLocalOperation"
+		| "showExtensionOutput"
+		| "io"
+		| "notice"
+		| "render"
+	>,
+): void {
+	const runtime = ctx.operatorExtensions;
+	const token = extensionInvocation(extensionId, commandName);
+	const prompts = promptRefs((ctx.listPromptsForDisplay ?? ctx.listPrompts)?.().items ?? []);
+	const row = runtime?.commands(prompts).find((candidate) => candidate.invocation === token);
+	if (!runtime || !row) {
+		ctx.notice(
+			"error",
+			`/${commandName} ${args.trim()}`.trim() +
+				` requires extension:${extensionId} (install with /hub or \`pancode hub install extension:${extensionId} --user\`)`,
+		);
+		ctx.render?.();
+		return;
+	}
+	if (!row.available) {
+		ctx.notice(row.transient === true ? "warn" : "error", row.reason ?? `/${token} is not available`);
+		ctx.render?.();
+		return;
+	}
+	const detached = (operation: () => Promise<void>) => void operation();
+	const runLocal = row.long === true ? detached : (ctx.runLocalOperation ?? detached);
+	runLocal(async () => {
+		try {
+			const output = await runtime.invoke(token, args, promptRefs(ctx.listPrompts?.().items ?? []));
+			if (ctx.showExtensionOutput) ctx.showExtensionOutput(token, output, row.extensionId);
+			else ctx.io.stdout(`${output.text}\n`);
+		} catch (error) {
+			ctx.notice("error", extensionFailureMessage(token, row.extensionId, error, runtime));
+		}
+	});
 }
 
 /** The operator's words for a command that threw: what failed, whether the extension survived it, and the next step. */

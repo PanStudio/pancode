@@ -28,6 +28,7 @@ import type {
 	ResearchOpenRequest,
 	ResearchStartRequest,
 } from "../../lib/research/types.js";
+import { invokeExtensionCommand } from "../extension-line.js";
 import type { BuiltinSlashCommand, SlashCommand, SlashCommandContext } from "../slash-command-types.js";
 import type { ParsedArgs } from "../slash-spec.js";
 import { shareWorkerRun } from "./run.js";
@@ -232,6 +233,7 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		subcommandDescriptions: {
 			new: "Configure and launch a new research hill-climb campaign",
 			start: "Start a hill-climb campaign live in the TUI",
+			status: "Show research campaign status via extension:research",
 			show: "Open a research campaign by id",
 			report: "Open a campaign and run a deterministic bootstrap regrade audit",
 			resume: "Resume a stopped or interrupted research campaign",
@@ -240,10 +242,20 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		args: {
 			subcommands: {
 				new: {},
-				list: {},
+				list: { flags: [{ name: "--json" }] },
+				status: {
+					flags: [{ name: "--json" }],
+					positionals: [{ name: "id", required: false }],
+				},
 				show: { positionals: [{ name: "id", required: true }] },
-				report: { positionals: [{ name: "id", required: true }] },
-				resume: { positionals: [{ name: "id", required: true }] },
+				report: {
+					flags: [{ name: "--json" }],
+					positionals: [{ name: "id", required: true }],
+				},
+				resume: {
+					flags: [{ name: "--json" }],
+					positionals: [{ name: "id", required: true }],
+				},
 				start: {
 					flags: [
 						{ name: "--check", takesValue: true, valueName: "verifier-id" },
@@ -263,6 +275,7 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						{ name: "--connection", takesValue: true, valueName: "id" },
 						{ name: "--model", takesValue: true, valueName: "id" },
 						{ name: "--goal", takesValue: true, valueName: "text" },
+						{ name: "--json" },
 					],
 				},
 			},
@@ -271,6 +284,10 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		fromArgs: researchFromArgs,
 		handle(command, ctx) {
 			if (command.kind !== "research") return;
+			if (command.extensionArgs !== undefined) {
+				invokeExtensionCommand("research", "research", command.extensionArgs, ctx);
+				return;
+			}
 			if (ctx.openResearch) ctx.openResearch(command.request);
 			else ctx.notice("error", "/research is available only in the interactive terminal");
 		},
@@ -598,8 +615,9 @@ function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
 	return { kind: "campaign", request };
 }
 
-function researchFromArgs(parsed: ParsedArgs): SlashCommand {
+function researchFromArgs(parsed: ParsedArgs, trimmed: string): SlashCommand {
 	if (parsed.error) return usageError("research", parsed.error, parsed.subcommand);
+	const rawArgs = trimmed.slice("/research".length).trim();
 	const sub = parsed.subcommand;
 	if (sub === undefined) {
 		const id = parsed.positionals[0]?.trim();
@@ -609,14 +627,29 @@ function researchFromArgs(parsed: ParsedArgs): SlashCommand {
 		}
 		return { kind: "research", request: { mode: "home" } };
 	}
-	if (sub === "list" || sub === "new") return { kind: "research", request: { mode: sub } };
+	if (sub === "status") {
+		const id = parsed.positionals[0]?.trim();
+		if (id !== undefined && id.length > 0 && !isResearchCampaignId(id)) {
+			return usageError("research", `'${id}' is not a research campaign id`, sub);
+		}
+		return { kind: "research", extensionArgs: rawArgs };
+	}
+	if (sub === "list") {
+		if (parsed.flags.has("--json")) return { kind: "research", extensionArgs: rawArgs };
+		return { kind: "research", request: { mode: "list" } };
+	}
+	if (sub === "new") return { kind: "research", request: { mode: "new" } };
 	if (sub === "show" || sub === "report" || sub === "resume") {
 		const id = parsed.positionals[0]?.trim() ?? "";
 		if (!isResearchCampaignId(id)) return usageError("research", `'${id}' is not a research campaign id`, sub);
+		if (parsed.flags.has("--json") && (sub === "report" || sub === "resume")) {
+			return { kind: "research", extensionArgs: rawArgs };
+		}
 		if (sub === "resume") return { kind: "research", request: { mode: "resume", id } };
 		return { kind: "research", request: { mode: "show", id, ...(sub === "report" ? { regrade: true } : {}) } };
 	}
 	if (sub !== "start") return usageError("research", `Unknown subcommand: ${sub}`);
+	if (parsed.flags.has("--json")) return { kind: "research", extensionArgs: rawArgs };
 
 	const check = parsed.flagValues.get("--check")?.[0]?.trim() ?? "";
 	const metric = parsed.flagValues.get("--metric")?.[0]?.trim() ?? "";

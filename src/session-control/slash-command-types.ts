@@ -163,7 +163,8 @@ type SlashCommandVariant =
 	/** `/campaign`: roster matrix, side-by-side comparison, gates/context/grader inspector, and launcher. */
 	| { kind: "campaign"; request: CampaignOpenRequest }
 	/** `/research`: hill-climb trajectory chart, iteration timeline, sample audit, and launcher. */
-	| { kind: "research"; request: ResearchOpenRequest }
+	| { kind: "research"; request: ResearchOpenRequest; extensionArgs?: undefined }
+	| { kind: "research"; extensionArgs: string; request?: undefined }
 	/** `/loop`: a bounded recurring job, or one of its control verbs. The words are parsed by loop-command.ts. */
 	| { kind: "loop"; command: LoopCommand }
 	| { kind: "agents"; connect?: boolean }
