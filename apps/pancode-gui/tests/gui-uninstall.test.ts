@@ -175,7 +175,7 @@ test("Windows uninstall removes Task Scheduler task and hash-verified Start Menu
 	const stateDir = join(root, "state"),
 		programs = join(root, "Programs"),
 		directory = join(stateDir, "gui/background"),
-		shortcut = join(programs, "PanCode (Windows).lnk");
+		shortcut = join(programs, "PanCode.lnk");
 	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
 	const config = await newBackgroundConfig(4317, { node: process.execPath, entry: launch.entry, icon }, programs);
 	const files = backgroundPaths(directory, "win32");

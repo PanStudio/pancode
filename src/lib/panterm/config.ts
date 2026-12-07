@@ -19,6 +19,7 @@ import {
 } from "../../core/theme-token-hex.js";
 import { stringifyTomlDocument } from "../../core/toml.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
+import { statOrNull } from "../programs/paths.js";
 import { findExecutableOnPath, resolveProgramBinary } from "../programs/resolve.js";
 
 /** The program PanTerm starts in each window or tab, and its arguments. */
@@ -116,17 +117,71 @@ export function pantermConfigDir(): string {
 	return join(resolvePancodeDirs().state, "panterm");
 }
 
-/** The PanTerm executable PanCode's desktop entry starts, through the programs ladder; null when none is installed. */
-export function findPanterm(): string | null {
+function isRegularNonEmptyFile(filePath: string): boolean {
+	const info = statOrNull(filePath);
+	if (info === null) return false;
+	return info.isFile() && info.size > 0;
+}
+
+function parseWindowsDrivePath(value: string): { drive: string; rest: string } | null {
+	const match = /^([A-Za-z]):[\\/](.*)$/u.exec(value.trim());
+	if (!match?.[1]) return null;
+	const rest = (match[2] ?? "").replaceAll("/", "\\").replace(/\\+$/u, "");
+	return { drive: match[1].toUpperCase(), rest };
+}
+
+/**
+ * The PanTerm executable PanCode's desktop entry starts; null when none is installed.
+ *
+ * On Windows, checks the install-location contract first (`<data>/tools/panterm/<version>/panterm.exe` via the
+ * programs ladder, then `%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe`), with PATH as fallback. On Linux and macOS,
+ * resolves through the programs ladder (`resolveProgramBinary("panterm")`).
+ */
+export function findPanterm(options?: {
+	platform?: NodeJS.Platform;
+	env?: NodeJS.ProcessEnv;
+	localAppData?: string;
+}): string | null {
+	const platform = options?.platform ?? process.platform;
+	const env = options?.env ?? process.env;
+	if (platform === "win32") {
+		const useProcessLadder = process.platform === "win32" && (options?.env === undefined || options.env === process.env);
+		const ladder = useProcessLadder ? resolveProgramBinary("panterm") : null;
+		if (ladder?.source === "vendored" && ladder.binaryPath !== null) return ladder.binaryPath;
+		const local = (options?.localAppData ?? env.LOCALAPPDATA)?.trim();
+		if (local) {
+			const contract = join(local, "PanCode", "PanTerm", "panterm.exe");
+			if (isRegularNonEmptyFile(contract)) return contract;
+		}
+		if (ladder !== null) return ladder.binaryPath;
+		return findExecutableOnPath("panterm", { platform: "win32", env });
+	}
 	return resolveProgramBinary("panterm").binaryPath;
 }
 
 /**
- * Under WSL, the Windows PanTerm on the Windows PATH that WSL appends to its own, as a Windows path; null when there is
- * none or it lies outside a drive WSL mounts under /mnt.
+ * Under WSL, the Windows PanTerm as a Windows path: checks the install-location contract
+ * (`%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe`) first via WSL's drive mount, then falls back to `panterm.exe` on the
+ * Windows PATH that WSL appends to its own. Null when none is installed or it lies outside a drive WSL mounts.
  */
-export function findWindowsPanterm(env: NodeJS.ProcessEnv = process.env): string | null {
+export function findWindowsPanterm(
+	env: NodeJS.ProcessEnv = process.env,
+	localAppData?: string,
+	mountRoot = "/mnt",
+): string | null {
+	const root = mountRoot.replace(/\/+$/u, "");
+	const local = (localAppData ?? env.LOCALAPPDATA)?.trim();
+	if (local) {
+		const parsed = parseWindowsDrivePath(local);
+		if (parsed !== null) {
+			const rel =
+				parsed.rest.length > 0 ? `${parsed.rest}\\PanCode\\PanTerm\\panterm.exe` : "PanCode\\PanTerm\\panterm.exe";
+			const wslPath = `${root}/${parsed.drive.toLowerCase()}/${rel.replaceAll("\\", "/")}`;
+			if (isRegularNonEmptyFile(wslPath)) return `${parsed.drive}:\\${rel}`;
+		}
+	}
 	const found = findExecutableOnPath("panterm.exe", { platform: "linux", env });
-	const mounted = found === null ? null : /^\/mnt\/([a-z])\/(.+)$/u.exec(found);
+	if (found === null || !found.startsWith(`${root}/`)) return null;
+	const mounted = /^([a-zA-Z])\/(.+)$/u.exec(found.slice(root.length + 1));
 	return mounted?.[1] && mounted[2] ? `${mounted[1].toUpperCase()}:\\${mounted[2].replaceAll("/", "\\")}` : null;
 }

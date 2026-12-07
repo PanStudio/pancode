@@ -164,15 +164,17 @@ function guiOrphanFindings(
 				);
 		}
 	} else if (platform === "win32" && !(hasBackground && existsSync(join(bgDir, "windows.json")))) {
-		const shortcut = join(
-			env.APPDATA || join(home, "AppData/Roaming"),
-			"Microsoft/Windows/Start Menu/Programs/PanCode (Windows).lnk",
-		);
-		if (pathPresent(shortcut))
-			warn(
-				`orphaned Start Menu shortcut ${shortcut} has no matching background setup; remove it or reinstall with \`pancode gui background install\``,
-			);
 		const localGuiDir = join(env.LOCALAPPDATA || join(home, "AppData/Local"), "pancode/gui");
+		const hasLiveWslLauncher = listMatching(localGuiDir, (entry) => isWslGuiLauncherDir(localGuiDir, entry)).length > 0;
+		const programsDir = join(env.APPDATA || join(home, "AppData/Roaming"), "Microsoft/Windows/Start Menu/Programs");
+		const shortcuts = [...(hasLiveWslLauncher ? [] : ["PanCode.lnk"]), "PanCode (Windows).lnk"];
+		for (const name of shortcuts) {
+			const shortcut = join(programsDir, name);
+			if (pathPresent(shortcut))
+				warn(
+					`orphaned Start Menu shortcut ${shortcut} has no matching background setup; remove it or reinstall with \`pancode gui background install\``,
+				);
+		}
 		const orphanedEntries = listMatching(localGuiDir, (entry) => !isWslGuiLauncherDir(localGuiDir, entry));
 		if (orphanedEntries.length > 0)
 			warn(

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -19,6 +19,7 @@ import {
 	wslLaunchArguments,
 } from "../server/launcher/windows.js";
 import { windowsAppScript } from "../server/launcher/windows-app.js";
+import { findWindowsPanterm } from "../server/pancode/http-shims.js";
 import { isWsl, runWindowsPowerShell } from "../server/process-policy.js";
 
 test("Windows launch wrapper retains literal WSL arguments and reports exit failures with a timeout", () => {
@@ -182,7 +183,7 @@ test("native Windows launcher creates hash-verified Start Menu entry, rotates ic
 	await installWindowsLauncher(directory, { ...launch, icon: icon2 }, [programs, "", local], "win32", runPs);
 	await assert.rejects(readFile(firstIcon.path), { code: "ENOENT" });
 	// Modifying any owned file is detected strictly and blocks both refresh and uninstall.
-	const menuPath = join(programs, "PanCode (Windows).lnk");
+	const menuPath = join(programs, "PanCode.lnk");
 	const menuBytes = await readFile(menuPath);
 	await writeFile(menuPath, "edited by hand");
 	assert.equal(await windowsLauncherStatus(directory, "win32"), "modified");
@@ -303,7 +304,7 @@ test("native Windows fresh install failure removes the new icon and empty pancod
 	assert.equal(await f.exists(join(f.local, "pancode", "gui")), false, "empty gui folder must be removed");
 	assert.equal(await f.exists(join(f.local, "pancode")), false, "empty pancode folder must be removed");
 	assert.equal(await f.exists(join(f.directory, "windows.json")), false, "no record may be written");
-	assert.equal(await f.exists(join(f.programs, "PanCode (Windows).lnk")), false);
+	assert.equal(await f.exists(join(f.programs, "PanCode.lnk")), false);
 	assert.equal(await windowsLauncherStatus(f.directory, "win32"), "absent");
 });
 
@@ -353,4 +354,111 @@ test("native Windows refresh failure with the same icon preserves the owned icon
 	assert.deepEqual(await readdir(f.appDirectory), [ownedIcon]);
 	assert.deepEqual(await readFile(join(f.appDirectory, ownedIcon)), ownedBytes);
 	assert.equal(await windowsLauncherStatus(f.directory, "win32"), "installed");
+});
+
+test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else native), resolves contract before PATH, and migrates 0.9.8 PanCode (Windows).lnk + pins", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-win-panterm-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const directory = join(root, "background");
+	const programs = join(root, "Programs");
+	const local = join(root, "Local");
+	const pinFolder = join(root, "TaskBar");
+	const pathBin = join(root, "PathBin");
+	const installRoot = join(root, "install");
+	const versionDir = join(installRoot, "versions/0.9.9");
+	const serverEntry = join(versionDir, "lib/node_modules/pancode/dist/gui/server.js");
+	const versionNode = join(versionDir, "node.exe");
+	const stableLauncher = join(root, "bin/pancode.exe");
+	await mkdir(directory, { recursive: true });
+	await mkdir(programs, { recursive: true });
+	await mkdir(pinFolder, { recursive: true });
+	await mkdir(pathBin, { recursive: true });
+	await mkdir(join(versionDir, "lib/node_modules/pancode/dist/gui"), { recursive: true });
+	await mkdir(join(root, "bin"), { recursive: true });
+	await writeFile(serverEntry, "");
+	await writeFile(versionNode, "");
+	await writeFile(stableLauncher, "exe");
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({
+			schema: 3,
+			kind: "pancode-installer",
+			current: versionDir,
+			node: versionNode,
+			launcher: stableLauncher,
+		}),
+	);
+	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const launch = { node: versionNode, entry: serverEntry, icon };
+	const folders = [programs, "", local, pinFolder] as const;
+
+	// Seed a 0.9.8 native shortcut ("PanCode (Windows).lnk") with an invalid manifest to exercise repair + migration.
+	const legacyMenu = join(programs, "PanCode (Windows).lnk");
+	const legacyTarget = "C:\\Windows\\System32\\conhost.exe";
+	const legacyArgs = nativeWindowsLaunchArguments(launch, directory, stableLauncher);
+	await writeFile(legacyMenu, "legacy-lnk");
+	await writeFile(join(directory, "windows.json"), "corrupt-098-manifest");
+
+	// PATH PanTerm is used as fallback when the contract binary is absent; WSL2 distro probe returns null -> native PanCode.
+	const pathPanterm = join(pathBin, "panterm.exe");
+	await writeFile(pathPanterm, "pe-path");
+	const env = { SystemRoot: "C:\\Windows", PATH: pathBin, PATHEXT: ".EXE" };
+	let wslProbeReply = "";
+	const runPs = async (script: string, values: Record<string, string> = {}) => {
+		if (values.PANCODE_WIN_SHORTCUT_PATH === legacyMenu)
+			return JSON.stringify({ target: legacyTarget, args: legacyArgs });
+		if (script.includes("--list --verbose")) return wslProbeReply;
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		return "";
+	};
+
+	await installWindowsLauncher(directory, launch, folders, "win32", runPs, env);
+	const menuPath = join(programs, "PanCode.lnk");
+	assert.deepEqual(await readdir(programs), ["PanCode.lnk"], "0.9.8 PanCode (Windows).lnk is removed with no duplicate");
+	const shortcut1 = JSON.parse(await readFile(menuPath, "utf8")) as Record<string, string>;
+	assert.equal(shortcut1.PANCODE_WIN_TARGET, pathPanterm);
+	assert.equal(shortcut1.PANCODE_WIN_APP_ID, "dev.pancode.PanCode");
+	assert.equal(shortcut1.PANCODE_WIN_PIN_FOLDER, pinFolder);
+	assert.equal(shortcut1.PANCODE_WIN_PREVIOUS_TARGET, legacyTarget);
+	assert.equal(shortcut1.PANCODE_WIN_PREVIOUS_ARGS, legacyArgs);
+	const manifest1 = JSON.parse(await readFile(join(directory, "windows.json"), "utf8")) as { appDirectory: string };
+	const cfg1 = await readFile(join(manifest1.appDirectory, "panterm", "config.toml"), "utf8");
+	assert.ok(cfg1.includes(stableLauncher.replaceAll("\\", "\\\\")), "native fallback runs native PanCode");
+
+	// Place PanTerm at the install-location contract and report a WSL2 distro with PanCode installed.
+	const contractPanterm = join(local, "PanCode", "PanTerm", "panterm.exe");
+	await mkdir(join(local, "PanCode", "PanTerm"), { recursive: true });
+	await writeFile(contractPanterm, "pe-contract");
+	wslProbeReply = JSON.stringify({ distro: "Ubuntu-24.04", user: "dev", command: "/home/dev/.local/bin/pancode" });
+
+	await installWindowsLauncher(directory, launch, folders, "win32", runPs, env);
+	assert.deepEqual(await readdir(programs), ["PanCode.lnk"]);
+	const shortcut2 = JSON.parse(await readFile(menuPath, "utf8")) as Record<string, string>;
+	assert.equal(shortcut2.PANCODE_WIN_TARGET, contractPanterm, "contract PanTerm wins over PATH fallback");
+	assert.equal(shortcut2.PANCODE_WIN_PREVIOUS_TARGET, pathPanterm, "pin migration tracks target change to contract");
+	const cfg2 = await readFile(join(manifest1.appDirectory, "panterm", "config.toml"), "utf8");
+	assert.match(cfg2, /program = "wsl\.exe"/);
+	assert.ok(cfg2.includes('"-d", "Ubuntu-24.04", "-u", "dev"'));
+	assert.ok(cfg2.includes('"/home/dev/.local/bin/pancode"'));
+});
+
+test("findWindowsPanterm checks %LOCALAPPDATA%\\PanCode\\PanTerm\\panterm.exe before Windows PATH fallback", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-wsl-panterm-find-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const mountRoot = join(root, "mnt");
+	const pathDir = join(mountRoot, "c", "tools");
+	const contractDir = join(mountRoot, "c", "Users", "alice", "AppData", "Local", "PanCode", "PanTerm");
+	await mkdir(pathDir, { recursive: true });
+	await writeFile(join(pathDir, "panterm.exe"), "pe-path");
+	await chmod(join(pathDir, "panterm.exe"), 0o755);
+	const env = { PATH: pathDir };
+	const localAppData = "C:\\Users\\alice\\AppData\\Local";
+	assert.equal(findWindowsPanterm(env, localAppData, mountRoot), "C:\\tools\\panterm.exe");
+	await mkdir(contractDir, { recursive: true });
+	await writeFile(join(contractDir, "panterm.exe"), "pe-contract");
+	assert.equal(
+		findWindowsPanterm(env, localAppData, mountRoot),
+		"C:\\Users\\alice\\AppData\\Local\\PanCode\\PanTerm\\panterm.exe",
+	);
+	assert.equal(findWindowsPanterm({ PATH: "" }, undefined, mountRoot), null);
 });
