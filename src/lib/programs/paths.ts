@@ -26,11 +26,6 @@ export function programVersionDir(id: string, version: string): string {
 	return join(programsRoot(), id, version);
 }
 
-/** `<data>/tools/<id>/<version>/<binary>`, without creating it. */
-function vendoredBinaryPath(id: string, version: string, binary: string): string {
-	return join(programVersionDir(id, version), process.platform === "win32" ? `${binary}.exe` : binary);
-}
-
 /**
  * The operator's toolchain root, set by the extension runs service for a run started with its own home. A vendored
  * tool is an installation artifact, not session data, so a run whose own data root starts empty resolves the
@@ -48,13 +43,17 @@ export function operatorProgramsRoot(): string {
 	return borrowedToolchainRoot() ?? programsRoot();
 }
 
+/** Every toolchain root to search, this process's own `<data>/tools` before the operator's read-only root. */
+export function programRoots(): string[] {
+	const own = programsRoot();
+	const borrowed = borrowedToolchainRoot();
+	return borrowed === null || borrowed === own ? [own] : [own, borrowed];
+}
+
 /** Every place a vendored binary at this pin may already be: this process's own `<data>/tools`, then the operator's. */
 export function vendoredBinaryCandidates(id: string, version: string, binary: string): string[] {
-	const own = vendoredBinaryPath(id, version, binary);
-	const root = borrowedToolchainRoot();
-	if (root === null) return [own];
-	const operator = join(root, id, version, process.platform === "win32" ? `${binary}.exe` : binary);
-	return operator === own ? [own] : [own, operator];
+	const file = process.platform === "win32" ? `${binary}.exe` : binary;
+	return programRoots().map((root) => join(root, id, version, file));
 }
 
 /** `<data>/tools`, creating the data root the way every other writer does. */

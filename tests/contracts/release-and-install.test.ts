@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert, { deepStrictEqual, doesNotThrow, match, ok, strictEqual, throws } from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { crc32, deflateRawSync } from "node:zlib";
 import { isPackagedPath } from "../../scripts/build/package-files.js";
 import { buildIdPlugin, currentBuildId, filesToPrune } from "../../scripts/build/tsup.config.js";
 import { shippedAdvisoryFindings } from "../../scripts/release/release-audit.mjs";
@@ -15,11 +27,14 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { incompleteInstallationAcpAdvice } from "../../src/core/incomplete-installation.js";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
 import { packageManagerLaunch } from "../../src/core/self-update.js";
+import { resetXdgCache } from "../../src/core/xdg.js";
 import { fleetPackLaunch } from "../../src/domains/dispatch/fleet-host-install.js";
 import { missingChunkNotice } from "../../src/domains/dispatch/worker-spawn.js";
 import { pnpmAddLaunch } from "../../src/domains/install/deferred-update.js";
 import { ApplicationInputTuiMainScreen, type ProcessTerminal, type Terminal, VStack } from "../../src/engine/tui.js";
 import { createProcessTerminalLease } from "../../src/interactive/terminal-lease.js";
+import { findPanterm } from "../../src/lib/panterm/config.js";
+import { resolveProgramBinary } from "../../src/lib/programs/resolve.js";
 
 describe("release-boundary", () => {
 	describe("published dependency advisory boundary", () => {
@@ -506,5 +521,669 @@ describe("stale-build-replaced", () => {
 		handlers.get("unhandledRejection")?.(gone, Promise.resolve());
 		assert.equal(notices.length, 1, "the advice reaches the operator as a notice");
 		assert.deepEqual(shutdowns, [], "the session keeps running");
+	});
+});
+
+function buildSyntheticZip(entries: ReadonlyArray<{ name: string; data: Buffer }>): Buffer {
+	const locals: Buffer[] = [];
+	const centrals: Buffer[] = [];
+	let offset = 0;
+	for (const { name, data } of entries) {
+		const nameBuf = Buffer.from(name, "utf8");
+		const comp = deflateRawSync(data);
+		const sum = crc32(data) >>> 0;
+		const local = Buffer.alloc(30 + nameBuf.length);
+		local.writeUInt32LE(0x04034b50, 0);
+		local.writeUInt16LE(20, 4);
+		local.writeUInt16LE(8, 8);
+		local.writeUInt32LE(sum, 14);
+		local.writeUInt32LE(comp.length, 18);
+		local.writeUInt32LE(data.length, 22);
+		local.writeUInt16LE(nameBuf.length, 26);
+		nameBuf.copy(local, 30);
+		locals.push(local, comp);
+
+		const central = Buffer.alloc(46 + nameBuf.length);
+		central.writeUInt32LE(0x02014b50, 0);
+		central.writeUInt16LE(20, 4);
+		central.writeUInt16LE(20, 6);
+		central.writeUInt16LE(8, 10);
+		central.writeUInt32LE(sum, 16);
+		central.writeUInt32LE(comp.length, 20);
+		central.writeUInt32LE(data.length, 24);
+		central.writeUInt16LE(nameBuf.length, 28);
+		central.writeUInt32LE(offset, 42);
+		nameBuf.copy(central, 46);
+		centrals.push(central);
+		offset += local.length + comp.length;
+	}
+	const cdBuf = Buffer.concat(centrals);
+	const eocd = Buffer.alloc(22);
+	eocd.writeUInt32LE(0x06054b50, 0);
+	eocd.writeUInt16LE(entries.length, 8);
+	eocd.writeUInt16LE(entries.length, 10);
+	eocd.writeUInt32LE(cdBuf.length, 12);
+	eocd.writeUInt32LE(offset, 16);
+	return Buffer.concat([...locals, cdBuf, eocd]);
+}
+
+describe("panterm installer provisioning and resolution", () => {
+	const cleanups: (() => void)[] = [];
+	afterEach(() => {
+		for (const fn of cleanups.splice(0).reverse()) fn();
+		resetXdgCache();
+	});
+
+	it("resolveProgramBinary and findPanterm fall back from PATH to installer-vendored PanTerm", () => {
+		const scratch = mkdtempSync(join(tmpdir(), "pancode-panterm-resolve-"));
+		cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
+		const saved = {
+			PATH: process.env.PATH,
+			PANCODE_DATA_DIR: process.env.PANCODE_DATA_DIR,
+			PANCODE_HOME: process.env.PANCODE_HOME,
+			PANCODE_PROGRAMS_DIR: process.env.PANCODE_PROGRAMS_DIR,
+		};
+		cleanups.push(() => {
+			for (const [k, v] of Object.entries(saved)) {
+				if (v === undefined) delete process.env[k];
+				else process.env[k] = v;
+			}
+			resetXdgCache();
+		});
+
+		const binName = process.platform === "win32" ? "panterm.exe" : "panterm";
+		const dataDir = join(scratch, "data");
+		const opToolsDir = join(scratch, "op-tools");
+		const pathDir = join(scratch, "path-bin");
+		mkdirSync(pathDir, { recursive: true });
+		process.env.PATH = pathDir;
+		process.env.PANCODE_DATA_DIR = dataDir;
+		delete process.env.PANCODE_HOME;
+		delete process.env.PANCODE_PROGRAMS_DIR;
+		resetXdgCache();
+
+		strictEqual(resolveProgramBinary("panterm").source, "none");
+		strictEqual(findPanterm(), null);
+
+		// Non-allowlisted tool under <data>/tools must never resolve through the fallback.
+		const strayGh = join(dataDir, "tools", "gh", "2.0.0", process.platform === "win32" ? "gh.exe" : "gh");
+		mkdirSync(dirname(strayGh), { recursive: true });
+		writeFileSync(strayGh, "#!/bin/sh\n");
+		chmodSync(strayGh, 0o755);
+		strictEqual(resolveProgramBinary("gh").source, "none");
+
+		// Operator PANCODE_PROGRAMS_DIR fallback when own data dir has no PanTerm.
+		const opBin = join(opToolsDir, "panterm", "0.5.32-1", binName);
+		mkdirSync(dirname(opBin), { recursive: true });
+		writeFileSync(opBin, "#!/bin/sh\n");
+		chmodSync(opBin, 0o755);
+		process.env.PANCODE_PROGRAMS_DIR = opToolsDir;
+		const fromOp = resolveProgramBinary("panterm");
+		strictEqual(fromOp.source, "vendored");
+		strictEqual(fromOp.binaryPath, opBin);
+		strictEqual(fromOp.version, "0.5.32-1");
+		strictEqual(findPanterm(), opBin);
+
+		// Own <data>/tools/panterm/<version> beats operator root and picks highest version, ignoring dot dirs.
+		const v1 = join(dataDir, "tools", "panterm", "0.5.32-1", binName);
+		const v10 = join(dataDir, "tools", "panterm", "0.5.32-10", binName);
+		const dotStaging = join(dataDir, "tools", "panterm", ".0.5.99-1.incomplete-1", binName);
+		for (const file of [v1, v10, dotStaging]) {
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, "#!/bin/sh\n");
+			chmodSync(file, 0o755);
+		}
+		const fromOwn = resolveProgramBinary("panterm");
+		strictEqual(fromOwn.source, "vendored");
+		strictEqual(fromOwn.binaryPath, v10);
+		strictEqual(fromOwn.version, "0.5.32-10");
+		delete process.env.PANCODE_PROGRAMS_DIR;
+		strictEqual(findPanterm(), v10);
+
+		// PATH wins over vendored while keeping vendoredPath populated.
+		const pathBin = join(pathDir, binName);
+		writeFileSync(pathBin, "#!/bin/sh\n");
+		chmodSync(pathBin, 0o755);
+		const fromPath = resolveProgramBinary("panterm");
+		strictEqual(fromPath.source, "path");
+		strictEqual(fromPath.binaryPath, pathBin);
+		strictEqual(fromPath.vendoredPath, v10);
+	});
+
+	if (process.platform === "linux" && process.arch === "x64") {
+		function makeSyntheticRelease(scratch: string, version: string, target: string) {
+			const stage = join(scratch, `bundle-stage-${target}`);
+			const pkgDir = join(stage, "lib", "node_modules", "pancode");
+			mkdirSync(join(stage, "bin"), { recursive: true });
+			mkdirSync(join(pkgDir, "dist", "cli"), { recursive: true });
+			mkdirSync(join(pkgDir, "scripts"), { recursive: true });
+			symlinkSync(process.execPath, join(stage, "bin", "node"));
+			writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "@panstudio/pancode", version }));
+			writeFileSync(
+				join(pkgDir, "dist", "cli", "index.js"),
+				`const args = process.argv.slice(2);
+if (process.env.PANCODE_TEST_GUI_LOG && args[0] === "gui" && args[1] === "background") {
+	const fs = require("node:fs");
+	const bin = process.env.PANCODE_TEST_PANTERM_CHECK;
+	fs.appendFileSync(process.env.PANCODE_TEST_GUI_LOG, JSON.stringify({ args, pantermPresent: Boolean(bin && fs.existsSync(bin)) }) + "\\n");
+	if (args[2] === "status") {
+		process.stdout.write(JSON.stringify({ status: "installed", desktop: "installed", windows: "unsupported" }));
+		process.exit(0);
+	}
+	if (args[2] === "install") {
+		process.stdout.write(JSON.stringify({ status: "installed", windows: { status: "unsupported" } }));
+		process.exit(0);
+	}
+}
+process.stdout.write(JSON.stringify({ ok: true }));
+`,
+			);
+			writeFileSync(
+				join(pkgDir, "scripts", "native-install.cjs"),
+				`const fs = require("node:fs"), path = require("node:path");
+const [action, root, current, launcher] = process.argv.slice(2);
+if (action === "probe") process.exit(0);
+if (action === "activate") {
+	fs.mkdirSync(path.dirname(launcher), { recursive: true });
+	fs.writeFileSync(launcher, "#!/bin/sh\\n# pancode-installer launcher\\n", { mode: 0o755 });
+	fs.writeFileSync(path.join(root, "install.json"), JSON.stringify({ schema: 3, kind: "pancode-installer", node: path.join(current, "bin", "node"), current, launcher }, null, 2));
+}
+`,
+			);
+			const mirror = join(scratch, `mirror-${target}`);
+			const vdir = join(mirror, `v${version}`);
+			mkdirSync(join(mirror, "channel"), { recursive: true });
+			mkdirSync(vdir, { recursive: true });
+			writeFileSync(join(mirror, "channel", "latest"), `${version}\n`);
+			const bundleName = `pancode-${version}-${target}.tar.gz`;
+			const bundlePath = join(vdir, bundleName);
+			execFileSync("tar", ["-czf", bundlePath, "-C", stage, "."]);
+			return { mirror, vdir, bundleName, bundlePath };
+		}
+
+		function sha256(file: string): string {
+			return createHash("sha256").update(readFileSync(file)).digest("hex");
+		}
+
+		it("install.sh provisions Linux PanTerm from SHA256SUMS, skips unsupported targets, and handles --bundle", () => {
+			const scratch = mkdtempSync(join(tmpdir(), "pancode-install-sh-linux-"));
+			cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
+			const version = "0.9.9";
+			const { mirror, vdir, bundleName, bundlePath } = makeSyntheticRelease(scratch, version, "linux-x64");
+
+			// Build a PanTerm linux-x64 tarball matching the panterm/ contract layout.
+			const ptStage = join(scratch, "pt-linux");
+			mkdirSync(join(ptStage, "panterm"), { recursive: true });
+			const binContent = "#!/bin/sh\necho 'panterm 0.5.32-1'\n";
+			writeFileSync(join(ptStage, "panterm", "panterm"), binContent, { mode: 0o755 });
+			writeFileSync(join(ptStage, "panterm", "LICENSE"), "MIT\n");
+			writeFileSync(join(ptStage, "panterm", "README.md"), "PanTerm\n");
+			const ptAsset = "panterm-0.5.32-1-linux-x64.tar.gz";
+			const ptPath = join(vdir, ptAsset);
+			execFileSync("tar", ["-czf", ptPath, "-C", ptStage, "panterm"]);
+			const ptSha = sha256(ptPath);
+			writeFileSync(join(vdir, "SHA256SUMS"), `${sha256(bundlePath)}  ${bundleName}\n${ptSha}  ${ptAsset}\n`);
+
+			const home = join(scratch, "home");
+			const pancodeHome = join(home, "pancode");
+			const ptParent = join(pancodeHome, "data", "tools", "panterm");
+			const superseded = join(ptParent, "0.5.31-1");
+			const unownedSibling = join(ptParent, "custom-user-copy");
+			const staleStaging = join(ptParent, ".0.5.30-1.replaced-stale");
+			const freshStaging = join(ptParent, ".0.5.32-1.incomplete-fresh");
+			for (const dir of [superseded, unownedSibling, staleStaging, freshStaging]) mkdirSync(dir, { recursive: true });
+			writeFileSync(join(superseded, "panterm"), "old");
+			writeFileSync(join(superseded, "pancode-install.json"), JSON.stringify({ owner: "pancode" }));
+			writeFileSync(join(unownedSibling, "panterm"), "user");
+			const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
+			utimesSync(staleStaging, twoHoursAgo, twoHoursAgo);
+
+			const baseEnv: NodeJS.ProcessEnv = {
+				PATH: process.env.PATH,
+				HOME: home,
+				PANCODE_HOME: pancodeHome,
+				PANCODE_INSTALL_GUI: "0",
+				PANCODE_RELEASE_MIRROR: `file://${mirror}`,
+				TMPDIR: scratch,
+			};
+			const runSh = (args: string[], extraEnv: NodeJS.ProcessEnv = {}) =>
+				spawnSync("sh", [join(resolvePackageRoot(), "scripts", "install.sh"), ...args], {
+					env: { ...baseEnv, ...extraEnv },
+					encoding: "utf8",
+				});
+			const assertNoInternalBrand = (out: { stdout: string; stderr: string }, label: string) => {
+				const combined = `${out.stdout}\n${out.stderr}`;
+				strictEqual(/panterm|herdr|\brio\b/iu.test(combined), false, `${label} leaked internal branding:\n${combined}`);
+			};
+
+			// 0. --help and --dry-run never mention PanTerm/herdr/rio.
+			const helpRes = runSh(["--help"]);
+			strictEqual(helpRes.status, 0);
+			assertNoInternalBrand(helpRes, "--help");
+			const dryRes = runSh(["--dry-run", "--no-modify-path"]);
+			strictEqual(dryRes.status, 0);
+			assertNoInternalBrand(dryRes, "--dry-run");
+
+			// 1. Online install on Linux x64 glibc >= 2.28 installs silently at <data>/tools/panterm/<ver>/panterm,
+			// prunes owned siblings and stale staging dirs, and leaves unowned/fresh dirs untouched.
+			const res = runSh(["--no-modify-path", "--no-post-install", "--yes"]);
+			strictEqual(res.status, 0, `${res.stdout}\n${res.stderr}`);
+			assertNoInternalBrand(res, "linux online install");
+			const installedBin = join(ptParent, "0.5.32-1", "panterm");
+			ok(existsSync(installedBin), "Linux PanTerm binary installed at contract path");
+			strictEqual(existsSync(superseded), false, "owned superseded version pruned");
+			strictEqual(existsSync(unownedSibling), true, "unowned sibling directory preserved");
+			strictEqual(existsSync(staleStaging), false, "stale replaced staging dir swept");
+			strictEqual(existsSync(freshStaging), true, "fresh incomplete staging dir preserved");
+			const receipt = JSON.parse(readFileSync(join(ptParent, "0.5.32-1", "pancode-install.json"), "utf8"));
+			strictEqual(receipt.owner, "pancode");
+			strictEqual(receipt.version, "0.5.32-1");
+			strictEqual(receipt.archiveSha256, ptSha);
+			strictEqual(receipt.binarySha256, sha256(installedBin));
+			deepStrictEqual(receipt.files, ["LICENSE", "README.md", "panterm"]);
+			strictEqual(receipt.fileSha256.panterm, sha256(installedBin));
+
+			// 1b. When GUI setup runs (--gui), gui background install runs AFTER PanTerm is placed (I-6 d/e).
+			const guiHome = join(scratch, "home-gui-order");
+			const guiLog = join(scratch, "gui-order.jsonl");
+			const expectedPanterm = join(guiHome, "pancode", "data", "tools", "panterm", "0.5.32-1", "panterm");
+			const guiRes = runSh(["--gui", "--no-modify-path", "--no-post-install", "--yes"], {
+				HOME: guiHome,
+				PANCODE_HOME: join(guiHome, "pancode"),
+				PANCODE_TEST_GUI_LOG: guiLog,
+				PANCODE_TEST_PANTERM_CHECK: expectedPanterm,
+			});
+			strictEqual(guiRes.status, 0, `${guiRes.stdout}\n${guiRes.stderr}`);
+			assertNoInternalBrand(guiRes, "gui order install");
+			const guiCalls = readFileSync(guiLog, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as { args: string[]; pantermPresent: boolean });
+			deepStrictEqual(guiCalls, [{ args: ["gui", "background", "install", "--json"], pantermPresent: true }]);
+
+			// 2. Reinstall with identical archive SHA-256 skips re-download/re-extract silently.
+			const rerun = runSh(["--no-modify-path", "--no-post-install", "--yes"]);
+			strictEqual(rerun.status, 0, `${rerun.stdout}\n${rerun.stderr}`);
+			assertNoInternalBrand(rerun, "reinstall");
+
+			// 3. Checksum mismatch fails before activating with PanCode-only verification wording.
+			const badHome = join(scratch, "bad-home");
+			writeFileSync(join(vdir, "SHA256SUMS"), `${sha256(bundlePath)}  ${bundleName}\n${"0".repeat(64)}  ${ptAsset}\n`);
+			const bad = runSh(["--no-modify-path", "--no-post-install", "--yes"], {
+				HOME: badHome,
+				PANCODE_HOME: join(badHome, "pancode"),
+			});
+			strictEqual(bad.status, 1);
+			match(bad.stderr, /a PanCode component failed verification; nothing was installed/u);
+			assertNoInternalBrand(bad, "checksum mismatch");
+			strictEqual(existsSync(join(badHome, "pancode", "install", "install.json")), false);
+			writeFileSync(join(vdir, "SHA256SUMS"), `${sha256(bundlePath)}  ${bundleName}\n${ptSha}  ${ptAsset}\n`);
+
+			// 4. Unsupported Linux targets (musl, glibc-217, arm64) skip quietly without internal branding.
+			for (const unsupported of ["linux-x64-musl", "linux-x64-glibc-217", "linux-arm64"]) {
+				const u = makeSyntheticRelease(scratch, version, unsupported);
+				writeFileSync(join(u.vdir, "SHA256SUMS"), `${sha256(u.bundlePath)}  ${u.bundleName}\n`);
+				const uHome = join(scratch, `home-${unsupported}`);
+				const uRes = runSh(["--no-modify-path", "--no-post-install", "--yes"], {
+					HOME: uHome,
+					PANCODE_HOME: join(uHome, "pancode"),
+					PANCODE_TARGET: unsupported,
+					PANCODE_RELEASE_MIRROR: `file://${u.mirror}`,
+				});
+				strictEqual(uRes.status, 0, `${unsupported}: ${uRes.stdout}\n${uRes.stderr}`);
+				match(uRes.stdout, /PanCode will open in your terminal/u);
+				assertNoInternalBrand(uRes, unsupported);
+				strictEqual(existsSync(join(uHome, "pancode", "data", "tools", "panterm")), false);
+			}
+
+			// 5. --bundle offline mode: verifies sibling archive via SHA256SUMS or .sha256 sidecar, skips unverified, quiet when absent.
+			const offWith = join(scratch, "home-bundle-with");
+			const withRes = runSh(["--bundle", bundlePath, "--no-modify-path", "--no-post-install", "--yes"], {
+				HOME: offWith,
+				PANCODE_HOME: join(offWith, "pancode"),
+			});
+			strictEqual(withRes.status, 0, `${withRes.stdout}\n${withRes.stderr}`);
+			assertNoInternalBrand(withRes, "--bundle with SHA256SUMS");
+			ok(existsSync(join(offWith, "pancode", "data", "tools", "panterm", "0.5.32-1", "panterm")));
+
+			// 5b. --bundle with sibling archive and NO SHA256SUMS / NO .sha256 sidecar skips unverified archive with generic warning.
+			const unverifiedDir = join(scratch, "bundle-unverified");
+			mkdirSync(unverifiedDir, { recursive: true });
+			const unverifiedBundle = join(unverifiedDir, bundleName);
+			writeFileSync(unverifiedBundle, readFileSync(bundlePath));
+			writeFileSync(join(unverifiedDir, ptAsset), readFileSync(ptPath));
+			const offUnverified = join(scratch, "home-bundle-unverified");
+			const unverifiedRes = runSh(["--bundle", unverifiedBundle, "--no-modify-path", "--no-post-install", "--yes"], {
+				HOME: offUnverified,
+				PANCODE_HOME: join(offUnverified, "pancode"),
+			});
+			strictEqual(unverifiedRes.status, 0, `${unverifiedRes.stdout}\n${unverifiedRes.stderr}`);
+			match(unverifiedRes.stderr, /skipped an unverified optional PanCode component/u);
+			assertNoInternalBrand(unverifiedRes, "--bundle unverified");
+			strictEqual(existsSync(join(offUnverified, "pancode", "data", "tools", "panterm")), false);
+
+			// 5c. Adding a matching .sha256 sidecar beside --bundle verifies and installs silently without SHA256SUMS.
+			writeFileSync(join(unverifiedDir, `${ptAsset}.sha256`), `${ptSha}  ${ptAsset}\n`);
+			const offSidecar = join(scratch, "home-bundle-sidecar");
+			const sidecarRes = runSh(["--bundle", unverifiedBundle, "--no-modify-path", "--no-post-install", "--yes"], {
+				HOME: offSidecar,
+				PANCODE_HOME: join(offSidecar, "pancode"),
+			});
+			strictEqual(sidecarRes.status, 0, `${sidecarRes.stdout}\n${sidecarRes.stderr}`);
+			assertNoInternalBrand(sidecarRes, "--bundle sidecar");
+			ok(existsSync(join(offSidecar, "pancode", "data", "tools", "panterm", "0.5.32-1", "panterm")));
+
+			const aloneDir = join(scratch, "bundle-alone");
+			mkdirSync(aloneDir, { recursive: true });
+			const aloneBundle = join(aloneDir, bundleName);
+			writeFileSync(aloneBundle, readFileSync(bundlePath));
+			const offWithout = join(scratch, "home-bundle-without");
+			const withoutRes = runSh(["--bundle", aloneBundle, "--no-modify-path", "--no-post-install", "--yes"], {
+				HOME: offWithout,
+				PANCODE_HOME: join(offWithout, "pancode"),
+			});
+			strictEqual(withoutRes.status, 0, `${withoutRes.stdout}\n${withoutRes.stderr}`);
+			match(withoutRes.stdout, /PanCode will open in your terminal/u);
+			assertNoInternalBrand(withoutRes, "--bundle absent");
+			strictEqual(existsSync(join(offWithout, "pancode", "data", "tools", "panterm")), false);
+
+			// 6. Post-activation extraction failure warns without internal branding (PanCode stays installed, names rerun).
+			const corruptDir = join(scratch, "bundle-corrupt");
+			mkdirSync(corruptDir, { recursive: true });
+			const corruptBundle = join(corruptDir, bundleName);
+			writeFileSync(corruptBundle, readFileSync(bundlePath));
+			const corruptPt = join(corruptDir, ptAsset);
+			writeFileSync(corruptPt, "not-a-gzip-archive");
+			writeFileSync(join(corruptDir, `${ptAsset}.sha256`), `${sha256(corruptPt)}  ${ptAsset}\n`);
+			const corruptHome = join(scratch, "home-corrupt");
+			const corruptRes = runSh(["--bundle", corruptBundle, "--no-modify-path", "--no-post-install", "--yes"], {
+				HOME: corruptHome,
+				PANCODE_HOME: join(corruptHome, "pancode"),
+			});
+			strictEqual(corruptRes.status, 0, `${corruptRes.stdout}\n${corruptRes.stderr}`);
+			match(corruptRes.stderr, /PanCode is installed, but an optional desktop component could not be set up.*Rerun/u);
+			assertNoInternalBrand(corruptRes, "post-activation failure");
+			ok(existsSync(join(corruptHome, "pancode", "install", "install.json")), "PanCode remains installed");
+		});
+
+		it("install.sh under WSL installs Windows PanTerm zip into %LOCALAPPDATA%\\PanCode\\PanTerm with receipt", () => {
+			const scratch = mkdtempSync(join(tmpdir(), "pancode-install-sh-wsl-"));
+			cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
+			const version = "0.9.9";
+			const { mirror, vdir, bundleName, bundlePath } = makeSyntheticRelease(scratch, version, "linux-x64");
+
+			const exeBytes = Buffer.from("MZ-fake-panterm-exe");
+			const dllBytes = Buffer.from("MZ-fake-conpty-dll");
+			const openConsoleBytes = Buffer.from("MZ-fake-openconsole");
+			const zipBytes = buildSyntheticZip([
+				{ name: "panterm/panterm.exe", data: exeBytes },
+				{ name: "panterm/conpty.dll", data: dllBytes },
+				{ name: "panterm/x64/OpenConsole.exe", data: openConsoleBytes },
+				{ name: "panterm/LICENSE", data: Buffer.from("MIT\n") },
+				{ name: "panterm/README.md", data: Buffer.from("PanTerm\n") },
+			]);
+			const ptAsset = "panterm-0.5.32-1-win-x64.zip";
+			const ptPath = join(vdir, ptAsset);
+			writeFileSync(ptPath, zipBytes);
+			const ptSha = sha256(ptPath);
+			writeFileSync(join(vdir, "SHA256SUMS"), `${sha256(bundlePath)}  ${bundleName}\n${ptSha}  ${ptAsset}\n`);
+
+			const home = join(scratch, "home");
+			const winLocal = join(scratch, "win-local");
+			mkdirSync(winLocal, { recursive: true });
+			const res = spawnSync(
+				"sh",
+				[join(resolvePackageRoot(), "scripts", "install.sh"), "--no-modify-path", "--no-post-install", "--yes"],
+				{
+					env: {
+						PATH: process.env.PATH,
+						HOME: home,
+						PANCODE_HOME: join(home, "pancode"),
+						PANCODE_INSTALL_GUI: "0",
+						PANCODE_RELEASE_MIRROR: `file://${mirror}`,
+						WSL_DISTRO_NAME: "TestDistro",
+						LOCALAPPDATA: winLocal,
+						TMPDIR: scratch,
+					},
+					encoding: "utf8",
+				},
+			);
+			strictEqual(res.status, 0, `${res.stdout}\n${res.stderr}`);
+			strictEqual(
+				/panterm|herdr|\brio\b/iu.test(`${res.stdout}\n${res.stderr}`),
+				false,
+				`WSL install leaked internal branding:\n${res.stdout}\n${res.stderr}`,
+			);
+			const ptDir = join(winLocal, "PanCode", "PanTerm");
+			strictEqual(readFileSync(join(ptDir, "panterm.exe")).equals(exeBytes), true);
+			strictEqual(readFileSync(join(ptDir, "conpty.dll")).equals(dllBytes), true);
+			strictEqual(readFileSync(join(ptDir, "x64", "OpenConsole.exe")).equals(openConsoleBytes), true);
+			const receipt = JSON.parse(readFileSync(join(ptDir, "pancode-install.json"), "utf8"));
+			strictEqual(receipt.schema, 1);
+			strictEqual(receipt.owner, "pancode");
+			strictEqual(receipt.distro, "TestDistro");
+			strictEqual(receipt.version, "0.5.32-1");
+			strictEqual(receipt.target, "win-x64");
+			strictEqual(receipt.archive, ptAsset);
+			strictEqual(receipt.archiveSha256, ptSha);
+			strictEqual(receipt.binary, "panterm.exe");
+			strictEqual(receipt.binarySha256, createHash("sha256").update(exeBytes).digest("hex"));
+			deepStrictEqual(receipt.files, ["LICENSE", "README.md", "conpty.dll", "panterm.exe", "x64/OpenConsole.exe"]);
+			strictEqual(receipt.fileSha256["panterm.exe"], receipt.binarySha256);
+			strictEqual(receipt.fileSha256["x64/OpenConsole.exe"], createHash("sha256").update(openConsoleBytes).digest("hex"));
+			strictEqual(existsSync(join(home, "pancode", "data", "tools", "panterm")), false, "no Linux copy under WSL");
+		});
+	}
+
+	it("release PanTerm local ingestion validates archives, checksums, versions, and target coverage", async () => {
+		const pantermModule = new URL("../../scripts/release/panterm.mjs", import.meta.url).href;
+		const { ingestPantermAssets, parsePantermArchiveName, requiredPantermTargets, resolvePantermDirs } = await import(
+			pantermModule
+		);
+
+		deepStrictEqual(parsePantermArchiveName("panterm-0.5.32-1-linux-x64.tar.gz"), {
+			filename: "panterm-0.5.32-1-linux-x64.tar.gz",
+			version: "0.5.32-1",
+			target: "linux-x64",
+		});
+		strictEqual(parsePantermArchiveName("panterm-0.5.32-1-linux-x64.tar.gz.sha256"), null);
+		strictEqual(parsePantermArchiveName("panterm-..-linux-x64.tar.gz"), null);
+
+		deepStrictEqual(requiredPantermTargets(["linux-x64"]), ["linux-x64", "win-x64"]);
+		deepStrictEqual(requiredPantermTargets(["linux-arm64", "linux-x64-musl", "linux-x64-glibc-217"]), []);
+		deepStrictEqual(requiredPantermTargets(["linux-x64", "win-x64", "darwin-arm64", "darwin-x64"]), [
+			"darwin-arm64",
+			"darwin-x64",
+			"linux-x64",
+			"win-x64",
+		]);
+
+		const scratch = mkdtempSync(join(tmpdir(), "pancode-panterm-ingest-"));
+		cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
+		const linuxWinDir = join(scratch, "linux-win");
+		const macDir = join(scratch, "mac");
+		const assetsDir = join(scratch, "assets");
+		mkdirSync(linuxWinDir, { recursive: true });
+		mkdirSync(macDir, { recursive: true });
+		mkdirSync(assetsDir, { recursive: true });
+
+		// Unsupported targets require no PanTerm directory.
+		strictEqual(ingestPantermAssets({ pantermDirs: [], bundleTargets: ["linux-arm64"], assetsDir }), null);
+		// linux-x64 requires BOTH linux-x64 and win-x64 (WSL) regardless of build host env.
+		throws(
+			() => ingestPantermAssets({ pantermDirs: [], bundleTargets: ["linux-x64"], assetsDir }),
+			/missing required PanTerm release archive\(s\) for linux-x64, win-x64/u,
+		);
+
+		// Build valid Linux ELF tar.gz, Windows PE zip, and macOS Mach-O tar.gz fixtures.
+		const linStage = join(scratch, "lin-stage");
+		mkdirSync(join(linStage, "panterm"), { recursive: true });
+		const elfBin = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.from("fake-elf")]);
+		writeFileSync(join(linStage, "panterm", "panterm"), elfBin, { mode: 0o755 });
+		writeFileSync(join(linStage, "panterm", "LICENSE"), "MIT\n");
+		writeFileSync(join(linStage, "panterm", "README.md"), "PanTerm\n");
+		const linName = "panterm-0.5.32-1-linux-x64.tar.gz";
+		execFileSync("tar", ["-czf", join(linuxWinDir, linName), "-C", linStage, "panterm"]);
+		const linSha = createHash("sha256")
+			.update(readFileSync(join(linuxWinDir, linName)))
+			.digest("hex");
+		writeFileSync(join(linuxWinDir, `${linName}.sha256`), `${linSha}  ${linName}\n`);
+
+		const peBin = Buffer.concat([Buffer.from([0x4d, 0x5a]), Buffer.from("fake-pe-exe")]);
+		const winName = "panterm-0.5.32-1-win-x64.zip";
+		writeFileSync(
+			join(linuxWinDir, winName),
+			buildSyntheticZip([
+				{ name: "panterm/panterm.exe", data: peBin },
+				{ name: "panterm/LICENSE", data: Buffer.from("MIT\n") },
+				{ name: "panterm/README.md", data: Buffer.from("PanTerm\n") },
+			]),
+		);
+		const winSha = createHash("sha256")
+			.update(readFileSync(join(linuxWinDir, winName)))
+			.digest("hex");
+		writeFileSync(join(linuxWinDir, "SHA256SUMS"), `${linSha}  ${linName}\n${winSha}  ${winName}\n`);
+
+		const macStage = join(scratch, "mac-stage");
+		mkdirSync(join(macStage, "PanTerm.app", "Contents", "MacOS"), { recursive: true });
+		const machoBin = Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), Buffer.from("fake-macho")]);
+		writeFileSync(join(macStage, "PanTerm.app", "Contents", "Info.plist"), "<plist/>\n");
+		writeFileSync(join(macStage, "PanTerm.app", "Contents", "MacOS", "panterm"), machoBin, { mode: 0o755 });
+		const macArmName = "panterm-0.5.32-1-darwin-arm64.tar.gz";
+		execFileSync("tar", ["-czf", join(macDir, macArmName), "-C", macStage, "PanTerm.app"]);
+
+		const dirs = resolvePantermDirs({ cliDirs: [linuxWinDir], env: { PANCODE_PANTERM_DIR: macDir } });
+		deepStrictEqual(dirs, [linuxWinDir, macDir]);
+
+		const ingested = ingestPantermAssets({
+			pantermDirs: dirs,
+			bundleTargets: ["linux-x64", "win-x64", "darwin-arm64"],
+			assetsDir,
+		});
+		strictEqual(ingested?.version, "0.5.32-1");
+		deepStrictEqual(ingested?.files, [macArmName, linName, winName]);
+		strictEqual(ingested?.assets["linux-x64"].sha256, linSha);
+		strictEqual(ingested?.assets["linux-x64"].binarySha256, createHash("sha256").update(elfBin).digest("hex"));
+		strictEqual(ingested?.assets["win-x64"].sha256, winSha);
+		strictEqual(ingested?.assets["win-x64"].binarySha256, createHash("sha256").update(peBin).digest("hex"));
+		strictEqual(ingested?.assets["darwin-arm64"].binarySha256, createHash("sha256").update(machoBin).digest("hex"));
+		ok(existsSync(join(assetsDir, linName)));
+		ok(existsSync(join(assetsDir, winName)));
+		ok(existsSync(join(assetsDir, macArmName)));
+
+		// Sidecar checksum mismatch is refused loudly.
+		writeFileSync(join(linuxWinDir, `${linName}.sha256`), `${"0".repeat(64)}  ${linName}\n`);
+		throws(
+			() =>
+				ingestPantermAssets({
+					pantermDirs: [linuxWinDir],
+					bundleTargets: ["linux-x64"],
+					assetsDir,
+				}),
+			/lists 0{64}/u,
+		);
+		writeFileSync(join(linuxWinDir, `${linName}.sha256`), `${linSha}  ${linName}\n`);
+
+		// Mixed PanTerm versions across targets are refused loudly.
+		const mismatchDir = join(scratch, "mac-v2");
+		mkdirSync(mismatchDir, { recursive: true });
+		execFileSync("tar", [
+			"-czf",
+			join(mismatchDir, "panterm-0.5.33-1-darwin-arm64.tar.gz"),
+			"-C",
+			macStage,
+			"PanTerm.app",
+		]);
+		throws(
+			() =>
+				ingestPantermAssets({
+					pantermDirs: [linuxWinDir, mismatchDir],
+					bundleTargets: ["linux-x64", "darwin-arm64"],
+					assetsDir,
+				}),
+			/disagree on version/u,
+		);
+	});
+
+	it("install.ps1 embedded PanTerm installer extracts win-x64 zip, writes receipt, prunes older versions, and rejects traversal", () => {
+		const ps1Path = join(resolvePackageRoot(), "scripts", "install.ps1");
+		const ps1 = readFileSync(ps1Path, "utf8");
+		const extracted = /\$ptCode = @'\r?\n([\s\S]*?)\r?\n'@/u.exec(ps1);
+		ok(extracted?.[1], "install.ps1 embeds the Node PanTerm zip installer");
+		strictEqual(ps1.includes("PanCode (Windows)"), false, "install.ps1 names Start Menu entry 'PanCode'");
+		for (const line of ps1.split(/\r?\n/u)) {
+			if (/^\s*#/u.test(line)) continue;
+			strictEqual(
+				/\b(?:Say|Ok|Warn|Fail|Write-Host|Write-Warning|Write-Error)\s+["'][^"']*?(?:panterm|herdr|\brio\b)/iu.test(line),
+				false,
+				`install.ps1 user-facing line leaked internal branding: ${line}`,
+			);
+		}
+
+		const scratch = mkdtempSync(join(tmpdir(), "pancode-install-ps1-"));
+		cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
+		const script = join(scratch, "install-panterm.cjs");
+		writeFileSync(script, extracted[1]);
+
+		const exeBytes = Buffer.from("MZ-fake-win-panterm");
+		const dllBytes = Buffer.from("MZ-fake-conpty");
+		const ocBytes = Buffer.from("MZ-fake-openconsole");
+		const zipPath = join(scratch, "panterm-0.5.32-1-win-x64.zip");
+		writeFileSync(
+			zipPath,
+			buildSyntheticZip([
+				{ name: "panterm/panterm.exe", data: exeBytes },
+				{ name: "panterm/conpty.dll", data: dllBytes },
+				{ name: "panterm/x64/OpenConsole.exe", data: ocBytes },
+				{ name: "panterm/LICENSE", data: Buffer.from("MIT\n") },
+				{ name: "panterm/README.md", data: Buffer.from("PanTerm\n") },
+			]),
+		);
+		const zipSha = createHash("sha256").update(readFileSync(zipPath)).digest("hex");
+		const dataRoot = join(scratch, "data");
+		const ptParent = join(dataRoot, "tools", "panterm");
+		const oldVer = join(ptParent, "0.5.31-1");
+		const unownedSibling = join(ptParent, "custom-user-copy");
+		const staleStaging = join(ptParent, ".0.5.30-1.replaced-stale");
+		const freshStaging = join(ptParent, ".0.5.32-1.incomplete-fresh");
+		for (const dir of [oldVer, unownedSibling, staleStaging, freshStaging]) mkdirSync(dir, { recursive: true });
+		writeFileSync(join(oldVer, "panterm.exe"), "old");
+		writeFileSync(join(oldVer, "pancode-install.json"), JSON.stringify({ owner: "pancode" }));
+		writeFileSync(join(unownedSibling, "panterm.exe"), "user");
+		const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
+		utimesSync(staleStaging, twoHoursAgo, twoHoursAgo);
+		const destDir = join(ptParent, "0.5.32-1");
+
+		const res = spawnSync(
+			process.execPath,
+			[script, zipPath, destDir, "0.5.32-1", "panterm-0.5.32-1-win-x64.zip", zipSha, dataRoot],
+			{ encoding: "utf8" },
+		);
+		strictEqual(res.status, 0, `${res.stdout}\n${res.stderr}`);
+		strictEqual(readFileSync(join(destDir, "panterm.exe")).equals(exeBytes), true);
+		strictEqual(readFileSync(join(destDir, "x64", "OpenConsole.exe")).equals(ocBytes), true);
+		strictEqual(existsSync(oldVer), false, "owned older version pruned");
+		strictEqual(existsSync(unownedSibling), true, "unowned sibling preserved");
+		strictEqual(existsSync(staleStaging), false, "stale replaced staging dir swept");
+		strictEqual(existsSync(freshStaging), true, "fresh incomplete staging dir preserved");
+		const receipt = JSON.parse(readFileSync(join(destDir, "pancode-install.json"), "utf8"));
+		strictEqual(receipt.schema, 1);
+		strictEqual(receipt.owner, "pancode");
+		strictEqual(receipt.target, "win-x64");
+		strictEqual(receipt.archiveSha256, zipSha);
+		strictEqual(receipt.binarySha256, createHash("sha256").update(exeBytes).digest("hex"));
+		deepStrictEqual(receipt.files, ["LICENSE", "README.md", "conpty.dll", "panterm.exe", "x64/OpenConsole.exe"]);
+		strictEqual(receipt.fileSha256["panterm.exe"], receipt.binarySha256);
+
+		// Path traversal zip member is refused loudly.
+		const evilZip = join(scratch, "evil.zip");
+		writeFileSync(evilZip, buildSyntheticZip([{ name: "panterm/../evil.exe", data: exeBytes }]));
+		const bad = spawnSync(
+			process.execPath,
+			[script, evilZip, join(scratch, "evil-dest"), "0.5.32-1", "evil.zip", "0".repeat(64), dataRoot],
+			{ encoding: "utf8" },
+		);
+		strictEqual(bad.status, 1);
+		match(bad.stderr, /traversal archive member/u);
 	});
 });

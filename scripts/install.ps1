@@ -8,8 +8,9 @@
 #
 # -Bundle (or PANCODE_BUNDLE) installs that archive and makes no network call:
 # SDK components configured connections need are not restored (-IncludeClaudeSdk
-# is refused), and terminal panes are set up only
-# from a pane host already installed or a local PANCODE_PROGRAMS_MIRROR directory.
+# is refused), terminal panes are set up only from a pane host already installed
+# or a local PANCODE_PROGRAMS_MIRROR directory, and any sibling desktop component
+# archive verified by SHA256SUMS or a .sha256 sidecar next to the bundle is installed.
 #
 # The Windows counterpart of scripts/install.sh, with the same layout so
 # `pancode doctor`, `upgrade` and `uninstall` read both the same way:
@@ -167,6 +168,37 @@ function Install-Pancode {
 	}
 	$installRoot = Get-AbsolutePath $installRoot
 	$binDir = Get-AbsolutePath $binDir
+	function Get-PancodeDataDir {
+		if ($env:PANCODE_DATA_DIR -and $env:PANCODE_DATA_DIR.Trim()) { return (Get-AbsolutePath $env:PANCODE_DATA_DIR.Trim()) }
+		if ($env:PANCODE_HOME -and $env:PANCODE_HOME.Trim()) { return (Get-AbsolutePath (Join-Path $env:PANCODE_HOME.Trim() "data")) }
+		$appData = if ($env:APPDATA -and $env:APPDATA.Trim()) { $env:APPDATA.Trim() } else { Join-Path $env:USERPROFILE "AppData\Roaming" }
+		return (Get-AbsolutePath (Join-Path $appData "pancode\data"))
+	}
+	$pantermSupported = ($build -eq "win-x64")
+	$pantermDataRoot = Get-PancodeDataDir
+	function Test-PantermAlreadyInstalled([string]$Dir, [string]$BinName, [string]$ExpectedArchiveSha) {
+		$receiptPath = Join-Path $Dir "pancode-install.json"
+		$binPath = Join-Path $Dir $BinName
+		if (-not (Test-Path -LiteralPath $receiptPath) -or -not (Test-Path -LiteralPath $binPath)) { return $false }
+		try {
+			$receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+			if (-not $receipt -or $receipt.owner -ne "pancode") { return $false }
+			if ([string]$receipt.archiveSha256 -ne $ExpectedArchiveSha) { return $false }
+			if (-not $receipt.binarySha256) { return $false }
+			$binSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $binPath).Hash.ToLowerInvariant()
+			return $binSha -eq ([string]$receipt.binarySha256).ToLowerInvariant()
+		} catch {
+			return $false
+		}
+	}
+	function Get-PantermVersionFromAsset([string]$AssetName) {
+		if ($AssetName -notmatch '^panterm-([0-9A-Za-z][0-9A-Za-z._-]*)-win-x64\.zip$') {
+			Fail "a PanCode component failed verification; nothing was installed"
+		}
+		$ver = $Matches[1]
+		if ($ver.Contains("..")) { Fail "a PanCode component failed verification; nothing was installed" }
+		return $ver
+	}
 	if (($installRoot + $binDir) -match '[%\r\n"]') { Fail "Windows installer paths cannot contain percent, newline or quote characters" }
 	# The helper is given the .cmd path, the launcher where no native exe is built, and installs pancode.exe beside it.
 	$launcher = Join-Path $binDir "pancode.cmd"
@@ -201,6 +233,9 @@ function Install-Pancode {
 			Say "would then set up PanCode's terminal pane host without a download: pancode panes install"
 		} else {
 			Say "would then install PanCode's terminal pane host: pancode panes install"
+		}
+		if (-not $pantermSupported) {
+			Say "PanCode will open in your terminal"
 		}
 		if ($modifyPath) {
 			Say "would add $binDir to your user PATH if not already present (use -NoModifyPath or PANCODE_MODIFY_PATH=0 to skip)"
@@ -348,6 +383,109 @@ function Install-Pancode {
 			if ($actual -ne $expected) { Fail "$asset has SHA-256 $actual, but the release lists $expected; nothing was installed" }
 			Ok "verified $asset (sha256 $expected)"
 		}
+
+		# Fetch (or locate beside -Bundle) and verify PanTerm before activating PanCode,
+		# so a missing or corrupted release asset fails before the active PanCode install moves.
+		$pantermArchive = $null
+		$pantermAsset = $null
+		$pantermVersion = $null
+		$pantermExpectedSha = $null
+		$pantermInstallDir = $null
+		$pantermReused = $false
+		$pantermChanged = $false
+		if (-not $pantermSupported) {
+			Say "PanCode will open in your terminal"
+		} elseif (-not $Options.Bundle) {
+			$ptMatches = @()
+			foreach ($line in Get-Content -LiteralPath $sums) {
+				$cleanLine = $line.TrimEnd("`r")
+				if ($cleanLine -match '^(\S+)\s+\*?(panterm-[0-9A-Za-z][0-9A-Za-z._-]*-win-x64\.zip)$') {
+					$rawSha = $Matches[1].ToLowerInvariant()
+					if ($rawSha -notmatch '^[0-9a-f]{64}$') { Fail "a PanCode component failed verification; nothing was installed" }
+					$ptMatches += [pscustomobject]@{ Sha = $rawSha; Asset = $Matches[2] }
+				}
+			}
+			if ($ptMatches.Count -eq 0) {
+				$resolvedBase = ($resolved -split '-')[0]
+				if ([version]$resolvedBase -ge [version]"0.9.9") {
+					Fail "a PanCode component is missing from the release for $resolved; nothing was installed"
+				}
+			} elseif ($ptMatches.Count -gt 1) {
+				Fail "a PanCode component failed verification; nothing was installed"
+			} else {
+				$pantermExpectedSha = $ptMatches[0].Sha
+				$pantermAsset = $ptMatches[0].Asset
+				$pantermVersion = Get-PantermVersionFromAsset $pantermAsset
+				$pantermInstallDir = Join-Path $pantermDataRoot "tools\panterm\$pantermVersion"
+				if (Test-PantermAlreadyInstalled $pantermInstallDir "panterm.exe" $pantermExpectedSha) {
+					$pantermReused = $true
+				} else {
+					$pantermArchive = Join-Path $work $pantermAsset
+					try { Get-File "$ReleaseBase/v$resolved/$pantermAsset" $pantermArchive } catch { Fail "could not download a PanCode component ($(Get-DownloadFailure $_)); nothing was installed" }
+					$ptActual = (Get-FileHash -Algorithm SHA256 -LiteralPath $pantermArchive).Hash.ToLowerInvariant()
+					if ($ptActual -ne $pantermExpectedSha) { Fail "a PanCode component failed verification; nothing was installed" }
+				}
+			}
+		} else {
+			$bundleDir = Split-Path -Parent $bundleSource
+			$ptCandidates = @(Get-ChildItem -LiteralPath $bundleDir -File -Filter "panterm-*-win-x64.zip" -ErrorAction SilentlyContinue)
+			if ($ptCandidates.Count -gt 1) {
+				Fail "multiple copies of an optional PanCode component were found beside $bundleSource; keep only one and rerun"
+			} elseif ($ptCandidates.Count -eq 0) {
+				Say "PanCode will open in your terminal"
+			} else {
+				$pantermArchive = $ptCandidates[0].FullName
+				$pantermAsset = $ptCandidates[0].Name
+				$pantermVersion = Get-PantermVersionFromAsset $pantermAsset
+				$ptActual = (Get-FileHash -Algorithm SHA256 -LiteralPath $pantermArchive).Hash.ToLowerInvariant()
+				$bundleSums = Join-Path $bundleDir "SHA256SUMS"
+				$ptSidecar = "$pantermArchive.sha256"
+				$ptSumsSha = $null
+				$ptSidecarSha = $null
+				if (Test-Path -LiteralPath $bundleSums) {
+					foreach ($line in Get-Content -LiteralPath $bundleSums) {
+						$cleanLine = $line.TrimEnd("`r")
+						if ($cleanLine -match "^(\S+)\s+\*?$([regex]::Escape($pantermAsset))$") {
+							$rawSha = $Matches[1].ToLowerInvariant()
+							if ($rawSha -notmatch '^[0-9a-f]{64}$') { Fail "a PanCode component failed verification; nothing was installed" }
+							$ptSumsSha = $rawSha
+							break
+						}
+					}
+				}
+				if (Test-Path -LiteralPath $ptSidecar) {
+					$sidecarLine = (Get-Content -LiteralPath $ptSidecar | Where-Object { $_.Trim() } | Select-Object -First 1)
+					if (-not $sidecarLine -or $sidecarLine.TrimEnd("`r") -notmatch '^([0-9A-Fa-f]{64})(?:\s+\*?(.+))?$') {
+						Fail "a PanCode component failed verification; nothing was installed"
+					}
+					$ptSidecarSha = $Matches[1].ToLowerInvariant()
+					$sidecarName = if ($Matches[2]) { $Matches[2].Trim() } else { "" }
+					if ($sidecarName -and $sidecarName -ne $pantermAsset) {
+						Fail "a PanCode component failed verification; nothing was installed"
+					}
+				}
+				if ($ptSumsSha -and $ptSidecarSha -and $ptSumsSha -ne $ptSidecarSha) {
+					Fail "a PanCode component failed verification; nothing was installed"
+				}
+				$ptExpected = $null
+				if ($ptSumsSha) {
+					$ptExpected = $ptSumsSha
+				} elseif ($ptSidecarSha) {
+					$ptExpected = $ptSidecarSha
+				} else {
+					Warn "skipped an unverified optional PanCode component beside $bundleSource; PanCode will open in your terminal"
+					$pantermArchive = $null
+				}
+				if ($pantermArchive) {
+					if ($ptActual -ne $ptExpected) { Fail "a PanCode component failed verification; nothing was installed" }
+					$pantermExpectedSha = $ptActual
+					$pantermInstallDir = Join-Path $pantermDataRoot "tools\panterm\$pantermVersion"
+					if (Test-PantermAlreadyInstalled $pantermInstallDir "panterm.exe" $pantermExpectedSha) {
+						$pantermReused = $true
+					}
+				}
+			}
+		}
 		# Each version prefix records the digest of the bundle it came from, so reinstalling that bundle
 		# activates the prefix again instead of unpacking a second copy beside it.
 		$bundleDigest = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundleFile).Hash.ToLowerInvariant()
@@ -485,6 +623,273 @@ function Install-Pancode {
 			Warn "terminal panes are not set up yet. PanCode runs in the plain terminal until you run: pancode panes install"
 		}
 
+		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before GUI
+		# background/Start Menu setup so the Start Menu entry finds and targets PanTerm (I-6 d/e).
+		if ($pantermSupported -and -not $pantermReused -and $pantermArchive) {
+			$ptScript = Join-Path $work "install-panterm.cjs"
+			$ptCode = @'
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const zlib = require("node:zlib");
+
+const [archivePath, destDir, version, asset, archiveSha256, dataRoot] = process.argv.slice(2);
+const binName = "panterm.exe";
+
+function sha256(buf) {
+	return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+function cleanArchiveRel(raw) {
+	if (!raw || raw.includes("\0") || raw.includes("\\")) throw new Error("unsafe archive member: " + raw);
+	const norm = raw.replace(/^\.\//, "");
+	if (norm.startsWith("/") || /^[A-Za-z]:/.test(norm)) throw new Error("absolute archive member: " + raw);
+	const parts = norm.split("/");
+	if (parts.some((p) => p === ".." || p === ".")) throw new Error("traversal archive member: " + raw);
+	if (parts[0] !== "panterm") throw new Error("unexpected archive root: " + raw);
+	const rel = parts.slice(1).join("/");
+	if (!rel) return null;
+	if (parts.slice(1).some((p) => !p)) throw new Error("malformed archive member: " + raw);
+	return rel;
+}
+
+function readZip(file) {
+	const buf = fs.readFileSync(file);
+	const minEnd = Math.max(0, buf.length - 22 - 65535);
+	let eocd = -1;
+	for (let i = buf.length - 22; i >= minEnd; i--) {
+		if (buf.readUInt32LE(i) === 0x06054b50) {
+			const commentLen = buf.readUInt16LE(i + 20);
+			if (i + 22 + commentLen === buf.length) { eocd = i; break; }
+		}
+	}
+	if (eocd < 0) throw new Error("invalid zip archive (missing EOCD): " + file);
+	const entryCount = buf.readUInt16LE(eocd + 10);
+	const cdSize = buf.readUInt32LE(eocd + 12);
+	const cdOffset = buf.readUInt32LE(eocd + 16);
+	if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+		throw new Error("ZIP64 archives are not supported");
+	}
+	const files = new Map();
+	let pos = cdOffset;
+	for (let i = 0; i < entryCount; i++) {
+		if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
+			throw new Error("corrupt zip central directory: " + file);
+		}
+		const flags = buf.readUInt16LE(pos + 8);
+		const method = buf.readUInt16LE(pos + 10);
+		const crc = buf.readUInt32LE(pos + 16);
+		const compSize = buf.readUInt32LE(pos + 20);
+		const uncompSize = buf.readUInt32LE(pos + 24);
+		const nameLen = buf.readUInt16LE(pos + 28);
+		const extraLen = buf.readUInt16LE(pos + 30);
+		const commentLen = buf.readUInt16LE(pos + 32);
+		const extAttr = buf.readUInt32LE(pos + 38);
+		const localOffset = buf.readUInt32LE(pos + 42);
+		const rawName = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+		pos += 46 + nameLen + extraLen + commentLen;
+		if ((flags & 1) !== 0) throw new Error("encrypted zip entry unsupported: " + rawName);
+		const unixType = (extAttr >>> 16) & 0o170000;
+		if (unixType === 0o120000) throw new Error("symlink entry refused in zip: " + rawName);
+		if (rawName.endsWith("/")) {
+			const trimmed = rawName.replace(/^\.\//, "").replace(/\/+$/, "");
+			if (trimmed && trimmed !== ".") cleanArchiveRel(trimmed);
+			continue;
+		}
+		const rel = cleanArchiveRel(rawName);
+		if (!rel) continue;
+		if (files.has(rel)) throw new Error("duplicate archive entry: " + rel);
+		if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
+			throw new Error("corrupt zip local header for: " + rawName);
+		}
+		const lNameLen = buf.readUInt16LE(localOffset + 26);
+		const lExtraLen = buf.readUInt16LE(localOffset + 28);
+		const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+		if (dataStart + compSize > buf.length) throw new Error("truncated zip entry: " + rawName);
+		const comp = buf.subarray(dataStart, dataStart + compSize);
+		let data;
+		if (method === 0) data = Buffer.from(comp);
+		else if (method === 8) data = zlib.inflateRawSync(comp);
+		else throw new Error("unsupported zip compression method " + method + " for " + rawName);
+		if (data.length !== uncompSize) throw new Error("size mismatch in zip entry: " + rawName);
+		if ((zlib.crc32(data) >>> 0) !== crc) throw new Error("CRC32 mismatch in zip entry: " + rawName);
+		files.set(rel, data);
+	}
+	return files;
+}
+
+const files = readZip(archivePath);
+const binBytes = files.get(binName);
+if (!binBytes || binBytes.length === 0) {
+	throw new Error("archive is missing required executable");
+}
+const binarySha256 = sha256(binBytes);
+const sortedRel = [...files.keys()].sort();
+const fileSha256 = Object.fromEntries(sortedRel.map((rel) => [rel, sha256(files.get(rel))]));
+const receipt = {
+	schema: 1,
+	owner: "pancode",
+	id: "panterm",
+	version,
+	target: "win-x64",
+	archive: asset,
+	archiveSha256,
+	binary: binName,
+	binarySha256,
+	files: sortedRel,
+	fileSha256,
+	installedAt: new Date().toISOString(),
+};
+const receiptJson = JSON.stringify(receipt, null, 2) + "\n";
+
+if (!fs.existsSync(dataRoot)) {
+	fs.mkdirSync(dataRoot, { recursive: true });
+	try { fs.writeFileSync(path.join(dataRoot, ".pancode-root"), "data\n", { flag: "wx" }); } catch {}
+}
+const parent = path.dirname(destDir);
+fs.mkdirSync(parent, { recursive: true });
+
+const sweepOld = (dir) => {
+	for (const entry of fs.readdirSync(dir)) {
+		const full = path.join(dir, entry);
+		let st;
+		try { st = fs.lstatSync(full); } catch { continue; }
+		if (st.isDirectory()) sweepOld(full);
+		else if (/\.old$/i.test(entry)) {
+			try { fs.rmSync(full, { force: true }); } catch {}
+		}
+	}
+};
+
+const writeAtomicWin = (targetFile, data) => {
+	fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+	const tmp = targetFile + "." + process.pid + ".tmp";
+	try {
+		fs.writeFileSync(tmp, data);
+		try {
+			fs.renameSync(tmp, targetFile);
+		} catch (err) {
+			if (!["EBUSY", "EPERM", "EACCES"].includes(err && err.code) || !fs.existsSync(targetFile)) throw err;
+			const aside = targetFile + "." + process.pid + ".old";
+			fs.renameSync(targetFile, aside);
+			try {
+				fs.renameSync(tmp, targetFile);
+			} catch (err2) {
+				try { fs.renameSync(aside, targetFile); } catch {}
+				throw err2;
+			}
+		}
+	} finally {
+		fs.rmSync(tmp, { force: true });
+	}
+};
+
+const installInPlace = () => {
+	const existingReceiptPath = path.join(destDir, "pancode-install.json");
+	let existingReceipt = null;
+	if (fs.existsSync(existingReceiptPath)) {
+		try {
+			const parsed = JSON.parse(fs.readFileSync(existingReceiptPath, "utf8"));
+			if (parsed && parsed.owner === "pancode") existingReceipt = parsed;
+		} catch {}
+	}
+	fs.mkdirSync(destDir, { recursive: true });
+	sweepOld(destDir);
+	for (const rel of sortedRel) {
+		writeAtomicWin(path.join(destDir, ...rel.split("/")), files.get(rel));
+	}
+	if (existingReceipt && Array.isArray(existingReceipt.files)) {
+		const nextSet = new Set(sortedRel);
+		for (const prev of existingReceipt.files) {
+			const prevPath = typeof prev === "string" ? prev : (prev && typeof prev.path === "string" ? prev.path : "");
+			if (!prevPath || nextSet.has(prevPath) || prevPath.includes("..") || prevPath.startsWith("/")) continue;
+			try { fs.rmSync(path.join(destDir, ...prevPath.split("/")), { force: true }); } catch {}
+		}
+	}
+	writeAtomicWin(existingReceiptPath, Buffer.from(receiptJson, "utf8"));
+};
+
+const stamp = process.pid + "-" + Date.now().toString(36);
+const staging = path.join(parent, "." + version + ".incomplete-" + stamp);
+const retired = path.join(parent, "." + version + ".replaced-" + stamp);
+let retiredOld = false;
+let fallbackInPlace = false;
+try {
+	fs.mkdirSync(staging, { recursive: true });
+	for (const rel of sortedRel) {
+		const out = path.join(staging, ...rel.split("/"));
+		fs.mkdirSync(path.dirname(out), { recursive: true });
+		fs.writeFileSync(out, files.get(rel));
+	}
+	fs.writeFileSync(path.join(staging, "pancode-install.json"), receiptJson);
+	if (fs.existsSync(destDir)) {
+		try {
+			fs.renameSync(destDir, retired);
+			retiredOld = true;
+		} catch (err) {
+			if (["EBUSY", "EPERM", "EACCES"].includes(err && err.code)) {
+				fallbackInPlace = true;
+			} else {
+				throw err;
+			}
+		}
+	}
+	if (!fallbackInPlace) {
+		fs.renameSync(staging, destDir);
+		if (retiredOld) {
+			try { fs.rmSync(retired, { recursive: true, force: true }); } catch {}
+			retiredOld = false;
+		}
+	}
+} catch (err) {
+	fs.rmSync(staging, { recursive: true, force: true });
+	if (retiredOld && !fs.existsSync(destDir)) {
+		try { fs.renameSync(retired, destDir); } catch {}
+	}
+	throw err;
+}
+if (fallbackInPlace) {
+	fs.rmSync(staging, { recursive: true, force: true });
+	installInPlace();
+}
+const STALE_MS = 3600000;
+const now = Date.now();
+for (const entry of fs.readdirSync(parent)) {
+	if (entry === version) continue;
+	const full = path.join(parent, entry);
+	let st;
+	try { st = fs.lstatSync(full); } catch { continue; }
+	if (!st.isDirectory()) continue;
+	if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
+		if (now - st.mtimeMs >= STALE_MS) {
+			try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
+		}
+		continue;
+	}
+	if (entry.startsWith(".")) continue;
+	try {
+		const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
+		if (siblingReceipt && siblingReceipt.owner === "pancode") {
+			fs.rmSync(full, { recursive: true, force: true });
+		}
+	} catch {}
+}
+'@
+			$ptRerun = if ($Options.Bundle) { "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle '$bundleSource'" } else { "irm https://pancode.dev/install.ps1 | iex" }
+			try {
+				[IO.File]::WriteAllText($ptScript, $ptCode, [Text.UTF8Encoding]::new($false))
+				$ptResult = Invoke-NativeCapture $node @($ptScript, $pantermArchive, $pantermInstallDir, $pantermVersion, $pantermAsset, $pantermExpectedSha, $pantermDataRoot)
+				$installedPantermBin = Join-Path $pantermInstallDir "panterm.exe"
+				if ($ptResult.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $installedPantermBin)) {
+					Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
+				} else {
+					$pantermChanged = $true
+				}
+			} catch {
+				Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
+			}
+		}
+
 		# Read and write the raw registry value: [Environment]::SetEnvironmentVariable
 		# would store it as REG_SZ and stop %USERPROFILE%-style entries expanding.
 		function Path-Contains([string]$Path, [string]$Directory) {
@@ -516,12 +921,14 @@ function Install-Pancode {
 
 		$guiReady = $false
 		if ($installGui -ne "0" -and ($installGui -eq "1" -or (Test-DesktopSession))) {
-			$guiReady = $installGui -eq "ask" -and (& {
+			$guiReady = $installGui -eq "ask" -and (-not $pantermChanged) -and (& {
 				try {
 					$statusResult = Invoke-NativeCapture $node @($entry, "gui", "background", "status")
 					if ($statusResult.ExitCode -ne 0) { return $false }
 					$status = $statusResult.StdOut | ConvertFrom-Json
 					if (-not $status -or $status.status -ne "installed") { return $false }
+					if ($status.desktop -and $status.desktop -ne "installed") { return $false }
+					if ($status.windows -eq "absent") { return $false }
 					if ($status.directory -and (Test-Path -LiteralPath (Join-Path $status.directory "server.json"))) {
 						$pkg = [string](Get-Content -LiteralPath (Join-Path $status.directory "server.json") -Raw | ConvertFrom-Json).packageRoot
 						return [bool]$pkg -and ([IO.Path]::GetFullPath($pkg)).StartsWith((Join-Path $installRoot "versions").TrimEnd("\") + "\", [StringComparison]::OrdinalIgnoreCase)
@@ -535,7 +942,7 @@ function Install-Pancode {
 				$guiErrText = [string]$guiResult.StdErr
 				if ($guiExit -eq 0) {
 					$guiReady = $true
-					Ok "background service ready; open PanCode from the Start Menu (PanCode (Windows)), or run: pancode gui"
+					Ok "background service ready; open PanCode from the Start Menu (PanCode), or run: pancode gui"
 					Say "the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 				} elseif ($guiErrText -match "belongs to another installation") {
 					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
@@ -597,7 +1004,7 @@ function Install-Pancode {
 		$choice = Read-Host "Choice [1]"
 		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
 		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[Gg]") {
-			Say "open PanCode any time from the Start Menu (PanCode (Windows))."
+			Say "open PanCode any time from the Start Menu (PanCode)."
 			$opened = try { Invoke-NativeCapture $node @($entry, "gui", "background", "open") } catch { $null }
 			if ($opened -and $opened.StdOut) { [Console]::Out.Write($opened.StdOut) }
 			if ($opened -and $opened.StdErr) {
@@ -605,7 +1012,7 @@ function Install-Pancode {
 				if (-not $opened.StdErr.EndsWith("`n")) { [Console]::Error.WriteLine() }
 			}
 			if (-not $opened -or $opened.ExitCode -ne 0) {
-				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode (Windows)) or run: pancode gui"
+				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode) or run: pancode gui"
 			}
 		} elseif ($choice -eq "2" -or $choice -match "^[Tt]") {
 			& $launcher

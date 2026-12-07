@@ -31,6 +31,7 @@ import { parseArgs } from "node:util";
 import { egressSetupPinProblems, egressSetupPins } from "../build/build-egress-setup.mjs";
 import { pnpmArgv } from "../ci/pnpm.mjs";
 import { buildBundles, hostTarget, runtime, TARGETS } from "./bundle.mjs";
+import { ingestPantermAssets, resolvePantermDirs } from "./panterm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const INSTALLERS = ["install.sh", "install.ps1", "install.cmd"];
@@ -158,7 +159,7 @@ function buildNpmPackage({ out }) {
 	return record;
 }
 
-export async function buildRelease({ out, targets, site, fromNpm }) {
+export async function buildRelease({ out, targets, site, fromNpm, pantermDirs }) {
 	const { commit, dirty, pkg } = readReleaseContext();
 	const assets = join(out, "assets");
 	rmSync(out, { recursive: true, force: true });
@@ -197,8 +198,13 @@ export async function buildRelease({ out, targets, site, fromNpm }) {
 		cache: join(tmpdir(), "pancode-node-cache"),
 		mtime,
 	});
+	const panterm = ingestPantermAssets({
+		pantermDirs: resolvePantermDirs({ cliDirs: pantermDirs ?? [] }),
+		bundleTargets: targets,
+		assetsDir: assets,
+	});
 
-	const names = [tarballName, ...bundles, ...INSTALLERS].sort();
+	const names = [tarballName, ...bundles, ...(panterm ? panterm.files : []), ...INSTALLERS].sort();
 	writeFileSync(join(assets, "SHA256SUMS"), names.map((name) => `${sha256(join(assets, name))}  ${name}\n`).join(""));
 	writeFileSync(join(out, "release-notes.md"), releaseNotes());
 	if (site) {
@@ -218,6 +224,7 @@ export async function buildRelease({ out, targets, site, fromNpm }) {
 		integrity,
 		// The SHA-256 of assets/egress-setup/linux-<arch>/egress-setup inside the tarball and every bundle.
 		egressSetup: egressSetupPins(),
+		...(panterm ? { panterm: { version: panterm.version, assets: panterm.assets } } : {}),
 		targets,
 		assets: [...names, "SHA256SUMS"],
 	};
@@ -235,11 +242,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 			"no-site": { type: "boolean", default: false },
 			"npm-only": { type: "boolean", default: false },
 			"from-npm": { type: "string" },
+			"panterm-dir": { type: "string", multiple: true },
 		},
 	});
 	if (!values.out || (values["npm-only"] && values["from-npm"])) {
 		console.error(
-			"usage: build.mjs --out <dir> [--npm-only | --from-npm <dir>] [--targets host|all|<target>,<target>] [--no-site]",
+			"usage: build.mjs --out <dir> [--npm-only | --from-npm <dir>] [--targets host|all|<target>,<target>] [--panterm-dir <dir>]... [--no-site]",
 		);
 		process.exit(2);
 	}
@@ -256,6 +264,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 			targets,
 			site: !values["no-site"],
 			fromNpm: values["from-npm"] ? resolve(values["from-npm"]) : undefined,
+			pantermDirs: values["panterm-dir"],
 		});
 		console.log(
 			`Built ${release.name}@${release.version} from ${release.commit.slice(0, 12)}${release.dirty ? " (uncommitted changes)" : ""}: ${release.assets.length} assets in ${join(resolve(values.out), "assets")}`,

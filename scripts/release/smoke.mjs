@@ -112,7 +112,9 @@ if (!named || !existsSync(join(assets, "SHA256SUMS"))) {
 	process.exit(2);
 }
 const target = process.env.PANCODE_TARGET || hostTarget();
-const bundleFile = readdirSync(assets).find((name) => name.endsWith(`-${target}.tar.gz`));
+const bundleFile = readdirSync(assets).find(
+	(name) => name.startsWith("pancode-") && name.endsWith(`-${target}.tar.gz`),
+);
 if (!bundleFile) throw new Error(`${assets} holds no ${target} bundle`);
 const version = bundleFile.slice("pancode-".length, -`-${target}.tar.gz`.length);
 
@@ -125,7 +127,9 @@ const mirror = join(scratch, "mirror");
 mkdirSync(join(mirror, "channel"), { recursive: true });
 mkdirSync(home);
 mkdirSync(join(mirror, `v${version}`));
-for (const name of [bundleFile, "SHA256SUMS"]) cpSync(join(assets, name), join(mirror, `v${version}`, name));
+const pantermFiles = readdirSync(assets).filter((name) => name.startsWith("panterm-"));
+for (const name of [bundleFile, ...pantermFiles, "SHA256SUMS"])
+	cpSync(join(assets, name), join(mirror, `v${version}`, name));
 writeFileSync(join(mirror, "channel", "latest"), `${version}\n`);
 const next = nextRelease(join(assets, bundleFile), version, target, scratch, mirror);
 const server = await serve(mirror);
@@ -183,7 +187,9 @@ const guiSupported =
 
 const macApp = join(home, "Applications", "PanCode.app");
 const macAgent = (unit) => join(home, "Library", "LaunchAgents", `${unit}.plist`);
-const winShortcut = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "PanCode (Windows).lnk");
+const winStartMenuDir = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs");
+const winShortcut = join(winStartMenuDir, "PanCode.lnk");
+const winLegacyShortcut = join(winStartMenuDir, "PanCode (Windows).lnk");
 const winLocalGui = join(env.LOCALAPPDATA, "pancode", "gui");
 const linuxDesktopFiles = ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.desktop.owner.json"].map((name) =>
 	join(home, ".local", "share", "applications", name),
@@ -279,6 +285,8 @@ function verifyGuiArtifacts(unit) {
 		if (printed.status !== 0) throw new Error(`LaunchAgent ${unit} is not loaded:\n${printed.stderr}`);
 	} else if (windows) {
 		if (!existsSync(winShortcut)) throw new Error(`missing Start Menu shortcut ${winShortcut}`);
+		if (existsSync(winLegacyShortcut))
+			throw new Error(`legacy Start Menu shortcut ${winLegacyShortcut} must not remain after install`);
 		if (!existsSync(join(bgDir, "windows.json"))) throw new Error("missing windows.json ownership manifest");
 		if (!windowsTaskRegistered(unit)) throw new Error(`scheduled task \\PanCode\\${unit} is not registered`);
 	} else if (linux) {
@@ -295,7 +303,7 @@ function verifyGuiArtifacts(unit) {
 function verifyZeroGuiResidue(unit) {
 	const paths = [
 		bgDir,
-		...(macos ? [macApp, macAgent(unit)] : windows ? [winShortcut, winLocalGui] : linuxDesktopFiles),
+		...(macos ? [macApp, macAgent(unit)] : windows ? [winShortcut, winLegacyShortcut, winLocalGui] : linuxDesktopFiles),
 	];
 	for (const file of paths) if (existsSync(file)) throw new Error(`uninstall left ${file}`);
 	if (macos && launchctlPrint(unit).status === 0) throw new Error(`LaunchAgent ${unit} remained loaded after uninstall`);
