@@ -144,34 +144,43 @@ test("win32 doctor skips live WSL GUI launcher dirs and names only the native or
 	}
 
 	// (5) Linux systemd default.target.wants entries are symlinks: follow them to check a live sibling unit, and warn once its owner disappears.
+	const prevXdgConfig = process.env.XDG_CONFIG_HOME;
+	const prevXdgData = process.env.XDG_DATA_HOME;
+	const xdgConfigHome = join(profile, ".config");
+	const xdgDataHome = join(profile, ".local", "share");
+	process.env.XDG_CONFIG_HOME = xdgConfigHome;
+	process.env.XDG_DATA_HOME = xdgDataHome;
 	const siblingBg = join(profile, "sibling-bg");
-	const wantsDir = join(
-		process.env.XDG_CONFIG_HOME || join(profile, ".config"),
-		"systemd",
-		"user",
-		"default.target.wants",
-	);
+	const wantsDir = join(xdgConfigHome, "systemd", "user", "default.target.wants");
 	const siblingUnitTarget = join(profile, "sibling-unit.service");
 	const siblingUnitName = "pancode-gui-0123456789ab.service";
 	const wantsLink = join(wantsDir, siblingUnitName);
-	mkdirSync(siblingBg, { recursive: true });
-	mkdirSync(wantsDir, { recursive: true });
-	writeFileSync(join(siblingBg, "owner.json"), "{}");
-	writeFileSync(
-		siblingUnitTarget,
-		`[Service]\nExecStart="/usr/bin/node" "/app/server.js" "background" "start" "--persistent" "${join(siblingBg, "server.json")}"\n`,
-	);
-	symlinkSync(siblingUnitTarget, wantsLink);
-	strictEqual(
-		(await orphanDetails("linux")).length,
-		0,
-		"live sibling unit linked in default.target.wants must not warn",
-	);
+	try {
+		mkdirSync(siblingBg, { recursive: true });
+		mkdirSync(wantsDir, { recursive: true });
+		writeFileSync(join(siblingBg, "owner.json"), "{}");
+		writeFileSync(
+			siblingUnitTarget,
+			`[Service]\nExecStart="/usr/bin/node" "/app/server.js" "background" "start" "--persistent" "${join(siblingBg, "server.json")}"\n`,
+		);
+		symlinkSync(siblingUnitTarget, wantsLink);
+		strictEqual(
+			(await orphanDetails("linux")).length,
+			0,
+			"live sibling unit linked in default.target.wants must not warn",
+		);
 
-	rmSync(join(siblingBg, "owner.json"));
-	const linuxOrphans = await orphanDetails("linux");
-	strictEqual(linuxOrphans.length, 1);
-	ok(linuxOrphans[0]?.includes(wantsLink), linuxOrphans[0]);
+		rmSync(join(siblingBg, "owner.json"));
+		const linuxOrphans = await orphanDetails("linux");
+		strictEqual(linuxOrphans.length, 1);
+		ok(linuxOrphans[0]?.includes(wantsLink), linuxOrphans[0]);
+	} finally {
+		rmSync(wantsLink, { force: true });
+		if (prevXdgConfig === undefined) delete process.env.XDG_CONFIG_HOME;
+		else process.env.XDG_CONFIG_HOME = prevXdgConfig;
+		if (prevXdgData === undefined) delete process.env.XDG_DATA_HOME;
+		else process.env.XDG_DATA_HOME = prevXdgData;
+	}
 });
 
 // `run --read-only` enters read-only mode for the rest of this process, so it runs last.
