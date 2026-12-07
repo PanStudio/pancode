@@ -69,14 +69,24 @@ function makeThinMachO(cpuType: number, seed: string): Buffer {
 	return Buffer.concat([header, Buffer.from(`panterm-${seed}\n`)]);
 }
 
-function makeFatMachO(cpuTypes: number[], seed: string): Buffer {
-	const header = Buffer.alloc(8 + cpuTypes.length * 20);
+function makeFatMachO(cpuTypes: number[], seed: string, corruptSlice = false): Buffer {
+	const headerLen = 8 + cpuTypes.length * 20;
+	const header = Buffer.alloc(headerLen);
 	header.writeUInt32BE(0xcafebabe, 0); // FAT_MAGIC (big-endian)
 	header.writeUInt32BE(cpuTypes.length, 4);
+	const slices: Buffer[] = [];
+	let cursor = headerLen;
 	for (let i = 0; i < cpuTypes.length; i++) {
-		header.writeUInt32BE(cpuTypes[i] ?? 0, 8 + i * 20);
+		const cpu = cpuTypes[i] ?? 0;
+		const slice = corruptSlice ? Buffer.from("not-a-macho-slice\n") : makeThinMachO(cpu, `${seed}-${i}`);
+		const base = 8 + i * 20;
+		header.writeUInt32BE(cpu, base);
+		header.writeUInt32BE(cursor, base + 8);
+		header.writeUInt32BE(slice.length, base + 12);
+		slices.push(slice);
+		cursor += slice.length;
 	}
-	return Buffer.concat([header, Buffer.from(`panterm-fat-${seed}\n`)]);
+	return Buffer.concat([header, ...slices]);
 }
 
 function makeFakeBundle(dir: string, version: string, target: string): string {
@@ -714,6 +724,46 @@ describe("install.sh macOS PanTerm provisioning", () => {
 		);
 		assertNoInternalJargon(wrongCpuRes, "wrong cputype");
 		assert.equal(existsSync(join(dataWrongCpu, "tools/panterm/0.5.32-1")), false);
+
+		// 4b. Fat Mach-O whose matching slice is not a valid thin Mach-O header is refused.
+		const badFatDir = join(root, "offline-bad-fat");
+		mkdirSync(badFatDir, { recursive: true });
+		const badFatBundle = join(badFatDir, `pancode-0.9.9-${target}.tar.gz`);
+		const badFatPt = makeFakePantermArchive(
+			root,
+			"0.5.32-1",
+			target,
+			"badfat",
+			makeFatMachO([CPU_TYPE_ARM64], "corrupt", true),
+		);
+		const badFatArchive = join(badFatDir, `panterm-0.5.32-1-${target}.tar.gz`);
+		copyFileSync(bundle099, badFatBundle);
+		copyFileSync(badFatPt.archive, badFatArchive);
+		writeFileSync(`${badFatArchive}.sha256`, `${sha256File(badFatArchive)}  panterm-0.5.32-1-${target}.tar.gz\n`);
+		const dataBadFat = join(root, "data-bad-fat");
+		const badFatRes = runInstall(
+			[
+				"--bundle",
+				badFatBundle,
+				"--install-dir",
+				join(root, "install-bad-fat"),
+				"--bin-dir",
+				join(root, "bin-bad-fat"),
+				"--yes",
+				"--no-gui",
+				"--no-post-install",
+				"--no-modify-path",
+			],
+			{ HOME: homeBad, PANCODE_DATA_DIR: dataBadFat },
+			darwinArmBin,
+		);
+		assert.equal(badFatRes.status, 0, `${badFatRes.stdout}\n${badFatRes.stderr}`);
+		assert.match(
+			String(badFatRes.stderr),
+			/optional desktop component could not be set up; PanCode will open in your terminal/,
+		);
+		assertNoInternalJargon(badFatRes, "corrupt fat slice");
+		assert.equal(existsSync(join(dataBadFat, "tools/panterm/0.5.32-1")), false);
 
 		// 5. Disallowed PAX xattr key (SCHILY.xattr.com.apple.quarantine) is refused with zero residue.
 		const paxDir = join(root, "offline-pax-xattr");
