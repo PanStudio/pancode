@@ -159,13 +159,13 @@ export const panesToolSurface = {
 		where: Type.Optional(
 			StringEnum([...PANE_PLACEMENTS], {
 				description:
-					"open or handoff: placement (beside, below, tab, or background). Default beside. tab and background need no column width.",
+					"open or handoff: placement (beside, below, tab, or background). Default beside. New tabs and background skip the horizontal split floor; reusing an existing tab splits it under that floor.",
 			}),
 		),
 		tab: Type.Optional(
 			Type.String({
 				description:
-					"open (with where=tab): tab name to create or reuse; with where=beside|below: existing owned tab to split. handoff (with where=tab): optional new tab name (defaults from cwd and disambiguates on repeat). arrange: optional owned tab name.",
+					"open (with where=tab): tab name to create (no split) or reuse (splits under the horizontal floor); with where=beside|below: existing owned tab to split. handoff (with where=tab): optional new tab name (defaults from cwd and disambiguates on repeat without splitting). arrange: optional owned tab name.",
 			}),
 		),
 		share: Type.Optional(

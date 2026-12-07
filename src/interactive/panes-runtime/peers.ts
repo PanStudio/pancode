@@ -68,10 +68,13 @@ function handoffPanes(owned: ReadonlyArray<MuxPaneRecord>): ReadonlyArray<MuxPan
 	return owned.filter((record) => record.label.endsWith(PANE_HANDOFF_LABEL_SUFFIX));
 }
 
-/** Expand a leading `~` or `~/` to the user's home directory without altering other characters. */
-function expandHomeDir(selected: string): string {
+/** Expand a leading `~` or `~/` (and `~\` on Windows) to the user's home directory without altering other characters. */
+export function expandHomeDir(selected: string, platform: NodeJS.Platform = process.platform): string {
 	if (selected === "~") return homedir();
-	if (selected.startsWith("~/") || selected.startsWith("~\\")) return resolve(homedir(), selected.slice(2));
+	if (selected.startsWith("~/") || (platform === "win32" && selected.startsWith("~\\"))) {
+		const rest = selected.slice(2).replace(platform === "win32" ? /^[/\\]+/u : /^\/+/u, "");
+		return rest.length > 0 ? resolve(homedir(), rest) : homedir();
+	}
 	return selected;
 }
 
@@ -83,30 +86,32 @@ async function pickUniqueTabName(
 	excludeName?: string,
 ): Promise<string> {
 	const excludedLower = excludeName?.toLowerCase();
-	const available = async (candidate: string): Promise<boolean> => {
+	const resolveAvailable = async (candidate: string): Promise<string | null> => {
 		const checked = validatePaneName(candidate);
-		if (!checked.ok) return false;
-		if (excludedLower !== undefined && checked.name.toLowerCase() === excludedLower) return false;
-		return (await findNameCollision(mux, checked.name)) === null;
+		if (!checked.ok) return null;
+		if (excludedLower !== undefined && checked.name.toLowerCase() === excludedLower) return null;
+		return (await findNameCollision(mux, checked.name)) === null ? checked.name : null;
 	};
 	const trimmed = desired.trim().slice(0, 48);
-	if (await available(trimmed)) return trimmed;
+	const direct = await resolveAvailable(trimmed);
+	if (direct !== null) return direct;
 	const hasControl = [...trimmed].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f);
-	const stem = trimmed.length > 0 && !hasControl ? trimmed.slice(0, 40) : `${peer}-tab`;
+	const rawStem = trimmed.slice(0, 40).trimEnd();
+	const stem = rawStem.length > 0 && !hasControl ? rawStem : `${peer}-tab`;
 	for (let index = 2; index < 100; index += 1) {
-		const candidate = `${stem}-${index}`;
-		if (await available(candidate)) return candidate;
+		const candidate = await resolveAvailable(`${stem}-${index}`);
+		if (candidate !== null) return candidate;
 	}
 	return `${peer}-${Date.now()}`;
 }
 
 /** Pick a unique pane name for a handoff placed in a named tab when `name` is omitted. */
 async function pickTabHandoffName(mux: MuxContract, peer: PanePeerId, tabName: string): Promise<string> {
-	const scoped = `${peer} (${tabName.slice(0, 36)})`;
-	if (validatePaneName(scoped).ok && (await checkOpenNames(mux, scoped, tabName)) === null) return scoped;
+	const scoped = validatePaneName(`${peer} (${tabName.slice(0, 36).trimEnd()})`);
+	if (scoped.ok && (await checkOpenNames(mux, scoped.name, tabName)) === null) return scoped.name;
 	for (let index = 2; index < 100; index += 1) {
-		const candidate = `${peer} (${tabName.slice(0, 30)}) ${index}`;
-		if (validatePaneName(candidate).ok && (await checkOpenNames(mux, candidate, tabName)) === null) return candidate;
+		const candidate = validatePaneName(`${peer} (${tabName.slice(0, 30).trimEnd()}) ${index}`);
+		if (candidate.ok && (await checkOpenNames(mux, candidate.name, tabName)) === null) return candidate.name;
 	}
 	return `${peer}-${Date.now()}`;
 }

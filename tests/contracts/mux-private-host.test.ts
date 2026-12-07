@@ -18,8 +18,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { panesFindings, panesModeFinding } from "../../src/cli/doctor-panes.js";
@@ -31,7 +31,9 @@ import { sha256Hex } from "../../src/core/hash.js";
 import {
 	disabledToolHerdrSocket,
 	isInsidePancodePaneHost,
+	isLaunchedInPancodePaneHost,
 	isPancodeHostSocket,
+	PANCODE_PRIVATE_HOST_ENV,
 } from "../../src/core/pane-host-socket.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
@@ -64,6 +66,7 @@ import {
 } from "../../src/domains/panes/workspace/platform-posix.js";
 import { inspectCurrentYaziProfile } from "../../src/domains/panes/yazi/profile.js";
 import { resolveYaziBinaries } from "../../src/domains/panes/yazi/session.js";
+import { expandHomeDir } from "../../src/interactive/panes-runtime/peers.js";
 import { createPanesRuntime } from "../../src/interactive/panes-runtime.js";
 import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/install.js";
 import { findPinnedProgram } from "../../src/lib/programs/registry.js";
@@ -1108,6 +1111,23 @@ describe("host identity and exit markers", () => {
 		equal(pancodeHostSessionOf("/tmp/pancode.sock"), null);
 		equal(isInsidePancodePaneHost({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/x/${SESSION}.sock` }), true);
 		equal(isInsidePancodePaneHost({ HERDR_ENV: "1", HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock" }), false);
+		equal(isLaunchedInPancodePaneHost({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/x/${SESSION}.sock` }), false);
+		equal(
+			isLaunchedInPancodePaneHost({
+				[PANCODE_PRIVATE_HOST_ENV]: "1",
+				HERDR_ENV: "1",
+				HERDR_SOCKET_PATH: `/x/${SESSION}.sock`,
+			}),
+			true,
+		);
+		equal(
+			isLaunchedInPancodePaneHost({
+				[PANCODE_PRIVATE_HOST_ENV]: "1",
+				HERDR_ENV: "1",
+				HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock",
+			}),
+			false,
+		);
 		const posixDisabled = disabledToolHerdrSocket(`/run/user/1/pancode/${SESSION}.sock`);
 		equal(posixDisabled, "/run/user/1/pancode/0123456789ab/none/tool.sock");
 		equal(isPancodeHostSocket(posixDisabled), false);
@@ -1846,6 +1866,46 @@ describe("handoff placement, repeat tabs, column floor and peer targeting (I-15)
 		equal(spaced.status, "opened");
 		if (spaced.status === "opened") equal(spaced.cwd?.endsWith("folder "), true);
 
+		// Long folder name sliced at 48 chars across trailing spaces returns the validated, trimmed tab spelling.
+		const paddedStem = "a".repeat(45);
+		const paddedDir = join(scratch, `${paddedStem}   tail`);
+		mkdirSync(paddedDir, { recursive: true });
+		const padded = await h.panesOps.handoff({ peer: "pancode", where: "tab", cwd: paddedDir });
+		equal(padded.status, "opened");
+		if (padded.status === "opened") equal(padded.tab, paddedStem);
+
+		// Background handoff opens parked on the narrow anchor without splitting, and refuses combining with tab.
+		const bgRefused = await h.panesOps.handoff({
+			peer: "pancode",
+			where: "background",
+			tab: "projects",
+			cwd: projectsDir,
+		});
+		equal(bgRefused.status, "refused");
+		const splitsBeforeBg = h.splits.length;
+		const bgTool = await h.panesTool.run(
+			{ action: "handoff", peer: "pancode", where: "background", cwd: projectsDir },
+			{},
+		);
+		equal(bgTool.kind, "ok");
+		if (bgTool.kind === "ok") {
+			match(bgTool.output, /\(parked\)/u);
+			const details = bgTool.details as Record<string, unknown>;
+			equal(details.where, "background");
+			equal(details.tab, undefined);
+		}
+		equal(h.splits.length, splitsBeforeBg);
+		ok(h.tabs.some((tab) => tab.label === "pancode parked"));
+
+		// expandHomeDir keeps ~// under home and restricts backslash separator to win32.
+		equal(expandHomeDir("~", "linux"), homedir());
+		equal(expandHomeDir("~//work", "linux"), resolve(homedir(), "work"));
+		equal(expandHomeDir("~///", "linux"), homedir());
+		equal(expandHomeDir("~\\work", "linux"), "~\\work");
+		equal(expandHomeDir("~\\work", "win32"), resolve(homedir(), "work"));
+		equal(expandHomeDir("~\\\\work", "win32"), resolve(homedir(), "work"));
+		equal(expandHomeDir("folder ", "linux"), "folder ");
+
 		// Explicit beside split into a narrow named tab (108 cols) enforces the 60-col floor.
 		const narrowTabSplit = await h.panesOps.handoff({
 			peer: "pancode",
@@ -1882,28 +1942,52 @@ describe("handoff placement, repeat tabs, column floor and peer targeting (I-15)
 		equal(h.splits.length, 1);
 	});
 
-	it("keeps newest-wins peer targeting after repeated default handoffs", async (t) => {
+	it("keeps exact display-name precedence over canonical label and newest-wins within each tier", async (t) => {
 		const scratch = scratchDir(t, "pancode-handoff-newest-");
-		const h = createFakeMuxHarness(260, scratch);
+		const projectsDir = join(scratch, "projects");
+		mkdirSync(projectsDir, { recursive: true });
+		const h = createFakeMuxHarness(380, scratch);
 		await h.runtime.start();
 		t.after(async () => {
 			await h.runtime.stop();
 		});
 
 		const first = await h.panesOps.handoff({ peer: "claude-code", cwd: scratch });
-		equal(first.status, "opened");
 		const second = await h.panesOps.handoff({ peer: "claude-code", cwd: scratch });
-		equal(second.status, "opened");
-		ok(first.status === "opened" && second.status === "opened");
+		const named = await h.panesOps.handoff({ peer: "claude-code", name: "reviewer", cwd: scratch });
+		const tabbed = await h.panesOps.handoff({ peer: "claude-code", where: "tab", cwd: projectsDir });
+		ok(
+			first.status === "opened" && second.status === "opened" && named.status === "opened" && tabbed.status === "opened",
+		);
 		notEqual(first.paneId, second.paneId);
 		equal(first.name, "claude-code handoff");
 		equal(second.name, "claude-code handoff");
 
-		const readLatest = await h.panesOps.read("claude-code handoff");
-		equal(readLatest.status, "read");
-		if (readLatest.status === "read") {
-			equal(readLatest.paneId, second.paneId);
-			equal(readLatest.text, `pane:${second.paneId}`);
+		// Exact display name beats newer panes that only share the canonical label; newest wins among exact matches.
+		const readCanonical = await h.panesOps.read("claude-code handoff");
+		equal(readCanonical.status, "read");
+		if (readCanonical.status === "read") {
+			equal(readCanonical.paneId, second.paneId);
+			equal(readCanonical.text, `pane:${second.paneId}`);
 		}
+		const readNamed = await h.panesOps.read("reviewer");
+		equal(readNamed.status, "read");
+		if (readNamed.status === "read") equal(readNamed.paneId, named.paneId);
+		const readTabbed = await h.panesOps.read("claude-code (projects)");
+		equal(readTabbed.status, "read");
+		if (readTabbed.status === "read") equal(readTabbed.paneId, tabbed.paneId);
+
+		// When no peer has the canonical label as its display name, canonical label matches newest-first.
+		const hNamed = createFakeMuxHarness(260, scratch);
+		await hNamed.runtime.start();
+		t.after(async () => {
+			await hNamed.runtime.stop();
+		});
+		const alpha = await hNamed.panesOps.handoff({ peer: "claude-code", name: "alpha", cwd: scratch });
+		const beta = await hNamed.panesOps.handoff({ peer: "claude-code", name: "beta", cwd: scratch });
+		ok(alpha.status === "opened" && beta.status === "opened");
+		const fallbackLatest = await hNamed.panesOps.read("claude-code handoff");
+		equal(fallbackLatest.status, "read");
+		if (fallbackLatest.status === "read") equal(fallbackLatest.paneId, beta.paneId);
 	});
 });

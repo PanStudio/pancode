@@ -5,6 +5,12 @@ import { basename, dirname } from "node:path";
 const HOST_HASH = /^pancode-[0-9a-f]{12}$/u;
 
 /**
+ * Env marker set by PanCode's own private-host launcher so child-command socket
+ * isolation keys on launcher provenance rather than socket filename alone.
+ */
+export const PANCODE_PRIVATE_HOST_ENV = "PANCODE_PRIVATE_PANE_HOST";
+
+/**
  * True when a pane host socket path is one of PanCode's own hosts, on either
  * layout: POSIX `<runtime>/pancode-<hash>.sock`, Windows
  * `<herdr config>/sessions/pancode-<hash>/herdr.sock`. Both separators are
@@ -23,6 +29,17 @@ export function isInsidePancodePaneHost(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 ): env is Readonly<Record<string, string | undefined>> & { readonly HERDR_SOCKET_PATH: string } {
 	return env.HERDR_ENV === "1" && isPancodeHostSocket(env.HERDR_SOCKET_PATH);
+}
+
+/**
+ * True when this process carries PanCode's private-host launcher provenance
+ * alongside a live PanCode host socket. Used to scope child tool socket
+ * redirection without keying on socket filename alone.
+ */
+export function isLaunchedInPancodePaneHost(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): env is Readonly<Record<string, string | undefined>> & { readonly HERDR_SOCKET_PATH: string } {
+	return env[PANCODE_PRIVATE_HOST_ENV] === "1" && isInsidePancodePaneHost(env);
 }
 
 /**
