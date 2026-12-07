@@ -238,15 +238,13 @@ PY
 # Isolate every cache, toolchain, temp dir, and cargo target directory inside WORK_DIR.
 export TMPDIR="$WORK_DIR/tmp"
 export CARGO_HOME="$WORK_DIR/cargo-home"
-export RUSTUP_HOME="$WORK_DIR/rustup-home"
-export XWIN_CACHE_DIR="$WORK_DIR/xwin-cache"
 export XDG_CACHE_HOME="$WORK_DIR/xdg-cache"
 export CARGO_TARGET_DIR="$WORK_DIR/target"
 DL_DIR="$WORK_DIR/dl"
 TOOLS_DIR="$WORK_DIR/tools"
 SRC_DIR="$WORK_DIR/src"
 
-mkdir -p "$TMPDIR" "$CARGO_HOME" "$RUSTUP_HOME" "$XWIN_CACHE_DIR" "$XDG_CACHE_HOME" "$CARGO_TARGET_DIR" "$DL_DIR" "$TOOLS_DIR/bin"
+mkdir -p "$TMPDIR" "$CARGO_HOME" "$XDG_CACHE_HOME" "$CARGO_TARGET_DIR" "$DL_DIR" "$TOOLS_DIR"
 
 # Unset git-hook / worktree env vars so cloning upstream operates cleanly.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
@@ -320,8 +318,8 @@ done
 cp "$LOCK_FILE" "$SRC_DIR/panterm.lock"
 cp "$SCRIPT_DIR/brand/panterm.ico" "$SRC_DIR/frontends/rioterm/src/router/resources/images/panterm-logo.ico"
 
-DEJAVU_ARCHIVE="$DL_DIR/dejavu-fonts-ttf.tar.bz2"
-NF_ARCHIVE="$DL_DIR/NerdFontsSymbolsOnly.tar.xz"
+DEJAVU_ARCHIVE="$DL_DIR/dejavu-fonts-ttf-${DEJAVU_SHA256}.tar.bz2"
+NF_ARCHIVE="$DL_DIR/NerdFontsSymbolsOnly-${NF_SHA256}.tar.xz"
 fetch_verified "$DEJAVU_URL" "$DEJAVU_ARCHIVE" "$DEJAVU_SHA256"
 fetch_verified "$NF_URL" "$NF_ARCHIVE" "$NF_SHA256"
 
@@ -343,7 +341,7 @@ python3 "$SCRIPT_DIR/scripts/check-glyphs.py" \
 	--font "$FONT_STAGE/DejaVuSans.ttf" \
 	--font "$FONT_STAGE/SymbolsNerdFontMono-Regular.ttf"
 
-# 6. Install the exact Rust toolchain declared by upstream's rust-toolchain.toml into RUSTUP_HOME.
+# 6. Install the exact Rust toolchain declared by upstream's rust-toolchain.toml into a keyed RUSTUP_HOME.
 RUST_CHANNEL="$(python3 - "$SRC_DIR/rust-toolchain.toml" <<'PY'
 import sys, tomllib
 with open(sys.argv[1], "rb") as f:
@@ -351,6 +349,9 @@ with open(sys.argv[1], "rb") as f:
 PY
 )"
 [[ -n "$RUST_CHANNEL" ]] || die "could not read toolchain.channel from $SRC_DIR/rust-toolchain.toml"
+RUST_TOOLCHAIN_TOML_SHA256="$(sha256sum "$SRC_DIR/rust-toolchain.toml" | awk '{print $1}')"
+export RUSTUP_HOME="$TOOLS_DIR/rust-${RUST_CHANNEL}-${RUST_TOOLCHAIN_TOML_SHA256}"
+mkdir -p "$RUSTUP_HOME"
 log "ensuring Rust toolchain $RUST_CHANNEL in $RUSTUP_HOME"
 if ! "$RUSTUP_BIN" toolchain list | awk '{print $1}' | grep -qx "${RUST_CHANNEL}-x86_64-unknown-linux-gnu"; then
 	"$RUSTUP_BIN" toolchain install "$RUST_CHANNEL" --profile minimal --no-self-update
@@ -372,25 +373,33 @@ if [[ "$TARGET" == "x86_64-pc-windows-msvc" ]]; then
 		"$RUSTUP_BIN" target add --toolchain "$RUST_CHANNEL" "$TARGET"
 	fi
 
-	# Fetch and extract pinned cargo-xwin.
-	CARGO_XWIN_ARCHIVE="$DL_DIR/cargo-xwin-${CARGO_XWIN_VERSION}.tar.gz"
+	# Fetch and extract pinned cargo-xwin into a version+sha256-keyed cache directory.
+	CARGO_XWIN_ARCHIVE="$DL_DIR/cargo-xwin-${CARGO_XWIN_VERSION}-${CARGO_XWIN_SHA256}.tar.gz"
+	CARGO_XWIN_DIR="$TOOLS_DIR/cargo-xwin-${CARGO_XWIN_VERSION}-${CARGO_XWIN_SHA256}"
 	fetch_verified "$CARGO_XWIN_URL" "$CARGO_XWIN_ARCHIVE" "$CARGO_XWIN_SHA256"
-	if [[ ! -x "$TOOLS_DIR/bin/cargo-xwin" ]]; then
-		tar -xzf "$CARGO_XWIN_ARCHIVE" -C "$TOOLS_DIR/bin" cargo-xwin
-		chmod +x "$TOOLS_DIR/bin/cargo-xwin"
+	if [[ ! -f "$CARGO_XWIN_DIR/.panterm-ready" || ! -x "$CARGO_XWIN_DIR/cargo-xwin" ]]; then
+		log "extracting pinned cargo-xwin ${CARGO_XWIN_VERSION}"
+		stage="${CARGO_XWIN_DIR}.stage.$$"
+		rm -rf "$stage" "$CARGO_XWIN_DIR"
+		mkdir -p "$stage"
+		tar -xzf "$CARGO_XWIN_ARCHIVE" -C "$stage" cargo-xwin
+		chmod +x "$stage/cargo-xwin"
+		: > "$stage/.panterm-ready"
+		mv "$stage" "$CARGO_XWIN_DIR"
 	fi
 
-	# Fetch and extract only the required LLVM tools and lib/clang from the official tarball.
-	LLVM_ARCHIVE="$DL_DIR/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz"
-	LLVM_DIR="$TOOLS_DIR/llvm"
+	# Fetch and extract only the required LLVM tools and lib/clang into a version+sha256-keyed cache directory.
+	LLVM_ARCHIVE="$DL_DIR/LLVM-${LLVM_VERSION}-${LLVM_SHA256}-Linux-X64.tar.xz"
+	LLVM_DIR="$TOOLS_DIR/llvm-${LLVM_VERSION}-${LLVM_SHA256}"
 	LLVM_PREFIX="LLVM-${LLVM_VERSION}-Linux-X64"
 	LLVM_MAJOR="${LLVM_VERSION%%.*}"
 	fetch_verified "$LLVM_URL" "$LLVM_ARCHIVE" "$LLVM_SHA256"
-	if [[ ! -x "$LLVM_DIR/bin/clang-cl" || ! -x "$LLVM_DIR/bin/llvm-rc" || ! -x "$LLVM_DIR/bin/llvm-readobj" ]]; then
+	if [[ ! -f "$LLVM_DIR/.panterm-ready" || ! -x "$LLVM_DIR/bin/clang-cl" || ! -x "$LLVM_DIR/bin/llvm-rc" || ! -x "$LLVM_DIR/bin/llvm-readobj" ]]; then
 		log "extracting selected LLVM ${LLVM_VERSION} tools and lib/clang"
-		rm -rf "$LLVM_DIR"
-		mkdir -p "$LLVM_DIR"
-		tar -xJf "$LLVM_ARCHIVE" -C "$LLVM_DIR" --strip-components=1 \
+		stage="${LLVM_DIR}.stage.$$"
+		rm -rf "$stage" "$LLVM_DIR"
+		mkdir -p "$stage"
+		tar -xJf "$LLVM_ARCHIVE" -C "$stage" --strip-components=1 \
 			"$LLVM_PREFIX/bin/clang-${LLVM_MAJOR}" \
 			"$LLVM_PREFIX/bin/clang" \
 			"$LLVM_PREFIX/bin/clang-cl" \
@@ -405,13 +414,18 @@ if [[ "$TARGET" == "x86_64-pc-windows-msvc" ]]; then
 			"$LLVM_PREFIX/bin/llvm-readobj" \
 			"$LLVM_PREFIX/bin/llvm-objdump" \
 			"$LLVM_PREFIX/lib/clang"
+		: > "$stage/.panterm-ready"
+		mv "$stage" "$LLVM_DIR"
 	fi
 
 	# Fetch pinned ConPTY NuGet package.
-	CONPTY_NUPKG="$DL_DIR/Microsoft.Windows.Console.ConPTY.${CONPTY_VERSION}.nupkg"
+	CONPTY_NUPKG="$DL_DIR/Microsoft.Windows.Console.ConPTY.${CONPTY_VERSION}-${CONPTY_SHA256}.nupkg"
 	fetch_verified "$CONPTY_URL" "$CONPTY_NUPKG" "$CONPTY_SHA256"
 
-	export PATH="$TOOLS_DIR/bin:$LLVM_DIR/bin:$TOOLCHAIN_BIN:$PATH"
+	export XWIN_CACHE_DIR="$WORK_DIR/xwin-cache/vs${LOCK_XWIN_VERSION}-sdk${LOCK_XWIN_SDK_VERSION}-crt${LOCK_XWIN_CRT_VERSION}"
+	mkdir -p "$XWIN_CACHE_DIR"
+
+	export PATH="$CARGO_XWIN_DIR:$LLVM_DIR/bin:$TOOLCHAIN_BIN:$PATH"
 	export CARGO="$TOOLCHAIN_BIN/cargo"
 	export RUSTC="$TOOLCHAIN_BIN/rustc"
 	export RUSTUP_TOOLCHAIN="$RUST_CHANNEL"
@@ -428,7 +442,7 @@ if [[ "$TARGET" == "x86_64-pc-windows-msvc" ]]; then
 	BUILD_START="$(date +%s)"
 	(
 		cd "$SRC_DIR"
-		"$TOOLS_DIR/bin/cargo-xwin" build --release -p rioterm --features wgpu --locked --target "$TARGET"
+		"$CARGO_XWIN_DIR/cargo-xwin" build --release -p rioterm --features wgpu --locked --target "$TARGET"
 	)
 	BUILD_END="$(date +%s)"
 	log "cargo-xwin build completed in $((BUILD_END - BUILD_START))s"
@@ -532,40 +546,50 @@ else
 		command -v "$cmd" >/dev/null 2>&1 || die "required Linux ELF inspection tool not found on PATH: $cmd"
 	done
 
-	GLSLANG_ARCHIVE="$DL_DIR/glslang-${GLSLANG_VERSION}-linux-x86_64-release.tar.gz"
-	GLSLANG_DIR="$TOOLS_DIR/glslang"
+	GLSLANG_ARCHIVE="$DL_DIR/glslang-${GLSLANG_VERSION}-${GLSLANG_SHA256}-linux-x86_64-release.tar.gz"
+	GLSLANG_DIR="$TOOLS_DIR/glslang-${GLSLANG_VERSION}-${GLSLANG_SHA256}"
 	fetch_verified "$GLSLANG_URL" "$GLSLANG_ARCHIVE" "$GLSLANG_SHA256"
-	if [[ ! -x "$GLSLANG_DIR/bin/glslangValidator" ]]; then
+	if [[ ! -f "$GLSLANG_DIR/.panterm-ready" || ! -x "$GLSLANG_DIR/bin/glslangValidator" ]]; then
 		log "extracting pinned glslang ${GLSLANG_VERSION} (GLSL -> SPIR-V shader compiler)"
-		rm -rf "$GLSLANG_DIR"
-		mkdir -p "$GLSLANG_DIR"
-		tar -xzf "$GLSLANG_ARCHIVE" -C "$GLSLANG_DIR" bin/glslang bin/glslangValidator
+		stage="${GLSLANG_DIR}.stage.$$"
+		rm -rf "$stage" "$GLSLANG_DIR"
+		mkdir -p "$stage"
+		tar -xzf "$GLSLANG_ARCHIVE" -C "$stage" bin/glslang bin/glslangValidator
+		: > "$stage/.panterm-ready"
+		mv "$stage" "$GLSLANG_DIR"
 	fi
 
-	ZIGBUILD_ARCHIVE="$DL_DIR/cargo-zigbuild-${CARGO_ZIGBUILD_VERSION}-x86_64-unknown-linux-musl.tar.xz"
-	ZIGBUILD_DIR="$TOOLS_DIR/zigbuild"
+	ZIGBUILD_ARCHIVE="$DL_DIR/cargo-zigbuild-${CARGO_ZIGBUILD_VERSION}-${CARGO_ZIGBUILD_SHA256}-x86_64-unknown-linux-musl.tar.xz"
+	ZIGBUILD_DIR="$TOOLS_DIR/cargo-zigbuild-${CARGO_ZIGBUILD_VERSION}-${CARGO_ZIGBUILD_SHA256}"
 	fetch_verified "$CARGO_ZIGBUILD_URL" "$ZIGBUILD_ARCHIVE" "$CARGO_ZIGBUILD_SHA256"
-	if [[ ! -x "$ZIGBUILD_DIR/cargo-zigbuild" ]]; then
+	if [[ ! -f "$ZIGBUILD_DIR/.panterm-ready" || ! -x "$ZIGBUILD_DIR/cargo-zigbuild" ]]; then
 		log "extracting pinned cargo-zigbuild ${CARGO_ZIGBUILD_VERSION}"
-		rm -rf "$ZIGBUILD_DIR"
-		mkdir -p "$ZIGBUILD_DIR"
-		tar -xJf "$ZIGBUILD_ARCHIVE" -C "$ZIGBUILD_DIR" --strip-components=1
-		chmod +x "$ZIGBUILD_DIR/cargo-zigbuild"
+		stage="${ZIGBUILD_DIR}.stage.$$"
+		rm -rf "$stage" "$ZIGBUILD_DIR"
+		mkdir -p "$stage"
+		tar -xJf "$ZIGBUILD_ARCHIVE" -C "$stage" --strip-components=1
+		chmod +x "$stage/cargo-zigbuild"
+		: > "$stage/.panterm-ready"
+		mv "$stage" "$ZIGBUILD_DIR"
 	fi
 
-	ZIG_ARCHIVE="$DL_DIR/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-	ZIG_DIR="$TOOLS_DIR/zig"
+	ZIG_ARCHIVE="$DL_DIR/zig-x86_64-linux-${ZIG_VERSION}-${ZIG_SHA256}.tar.xz"
+	ZIG_DIR="$TOOLS_DIR/zig-${ZIG_VERSION}-${ZIG_SHA256}"
 	fetch_verified "$ZIG_URL" "$ZIG_ARCHIVE" "$ZIG_SHA256"
-	if [[ ! -x "$ZIG_DIR/zig" ]]; then
+	if [[ ! -f "$ZIG_DIR/.panterm-ready" || ! -x "$ZIG_DIR/zig" ]]; then
 		log "extracting pinned zig ${ZIG_VERSION} (glibc ${LINUX_GLIBC_FLOOR} sysroot + static libc++)"
-		rm -rf "$ZIG_DIR"
-		mkdir -p "$ZIG_DIR"
-		tar -xJf "$ZIG_ARCHIVE" -C "$ZIG_DIR" --strip-components=1
+		stage="${ZIG_DIR}.stage.$$"
+		rm -rf "$stage" "$ZIG_DIR"
+		mkdir -p "$stage"
+		tar -xJf "$ZIG_ARCHIVE" -C "$stage" --strip-components=1
+		: > "$stage/.panterm-ready"
+		mv "$stage" "$ZIG_DIR"
 	fi
 
-	export ZIG_GLOBAL_CACHE_DIR="$WORK_DIR/zig-cache/global"
-	export ZIG_LOCAL_CACHE_DIR="$WORK_DIR/zig-cache/local"
-	export CARGO_ZIGBUILD_CACHE_DIR="$WORK_DIR/zig-cache/cargo-zigbuild"
+	ZIG_CACHE_ROOT="$WORK_DIR/zig-cache/${ZIG_VERSION}-${ZIG_SHA256}"
+	export ZIG_GLOBAL_CACHE_DIR="$ZIG_CACHE_ROOT/global"
+	export ZIG_LOCAL_CACHE_DIR="$ZIG_CACHE_ROOT/local"
+	export CARGO_ZIGBUILD_CACHE_DIR="$ZIG_CACHE_ROOT/cargo-zigbuild-${CARGO_ZIGBUILD_VERSION}-${CARGO_ZIGBUILD_SHA256}"
 	mkdir -p "$ZIG_GLOBAL_CACHE_DIR" "$ZIG_LOCAL_CACHE_DIR" "$CARGO_ZIGBUILD_CACHE_DIR"
 
 	export PATH="$ZIGBUILD_DIR:$ZIG_DIR:$TOOLCHAIN_BIN:$PATH"
