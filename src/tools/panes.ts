@@ -385,6 +385,18 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: "panes: brief must be text" };
 				if (args.cwd !== undefined && typeof args.cwd !== "string")
 					return { kind: "error", message: "panes: cwd must be text" };
+				if (args.name !== undefined && typeof args.name !== "string")
+					return { kind: "error", message: "panes: name must be text" };
+				if (
+					args.where !== undefined &&
+					(typeof args.where !== "string" || !(PANE_PLACEMENTS as ReadonlyArray<string>).includes(args.where))
+				) {
+					return { kind: "error", message: `panes: where must be one of ${PANE_PLACEMENTS.join(", ")}` };
+				}
+				if (args.tab !== undefined && typeof args.tab !== "string")
+					return { kind: "error", message: "panes: tab must be text" };
+				if (args.share !== undefined && typeof args.share !== "number")
+					return { kind: "error", message: "panes: share must be a number" };
 				if (typeof args.brief === "string") {
 					const refusal = deps.flow?.refusal() ?? flowHandoffRefusal("panes-handoff", deps.flow?.carried() ?? null);
 					if (refusal !== null) return { kind: "error", message: refusal };
@@ -393,12 +405,31 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					peer: peer as PanePeerId,
 					...(typeof args.brief === "string" ? { brief: args.brief } : {}),
 					...(typeof args.cwd === "string" ? { cwd: args.cwd } : {}),
+					...(typeof args.name === "string" ? { name: args.name } : {}),
+					...(typeof args.where === "string" ? { where: args.where as MuxPanePlacement } : {}),
+					...(typeof args.tab === "string" ? { tab: args.tab } : {}),
+					...(typeof args.share === "number" ? { share: args.share } : {}),
 				});
 				if (result.status === "opened") {
+					const name = result.name ?? result.label;
+					const location =
+						result.where === "background" ? " (parked)" : result.tab !== undefined ? ` in tab '${result.tab}'` : "";
+					const shareNote = shareCapNote(result);
 					return {
 						kind: "ok",
-						output: `opened ${peer} in pane '${result.label}'; interactive handoff in ${result.cwd}; no managed run record is produced.`,
-						details: { action: "handoff", peer, name: result.label, workspace: result.cwd, managed: false },
+						output: `opened ${peer} in pane '${name}'${location}${shareNote}; interactive handoff in ${result.cwd}; no managed run record is produced.`,
+						details: {
+							action: "handoff",
+							peer,
+							name,
+							workspace: result.cwd,
+							managed: false,
+							...(result.tab !== undefined ? { tab: result.tab } : {}),
+							...(result.where !== undefined ? { where: result.where } : {}),
+							...(result.share !== undefined ? { share: result.share } : {}),
+							...(result.shareCapped ? { shareCapped: true } : {}),
+							...(result.stacked ? { stacked: true } : {}),
+						},
 					};
 				}
 				return { kind: "error", message: `panes: ${result.status === "missing-binary" ? result.detail : result.reason}` };

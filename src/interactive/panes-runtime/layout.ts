@@ -136,7 +136,9 @@ export function matchFuzzyPeerPane(owned: ReadonlyArray<MuxPaneRecord>, target: 
 	const needle = trimmed.toLowerCase();
 	const newestFirst = [...owned].reverse();
 	return (
-		newestFirst.find((record) => paneDisplayName(record).toLowerCase() === needle) ??
+		newestFirst.find(
+			(record) => paneDisplayName(record).toLowerCase() === needle || record.label.toLowerCase() === needle,
+		) ??
 		newestFirst.find((record) => record.ref.paneId.toLowerCase() === needle) ??
 		newestFirst.find((record) => record.label.toLowerCase().includes(needle)) ??
 		newestFirst.find((record) => record.purpose === needle) ??
@@ -158,7 +160,7 @@ export interface PanesLayoutOperationsContext {
 }
 
 /** Check whether `candidate` collides with any live pane, exited pane, owned tab, parked logical tab, or anchor tab. */
-async function findNameCollision(
+export async function findNameCollision(
 	mux: MuxContract,
 	candidate: string,
 	options: { excludePaneId?: string; excludeTabId?: string; allowExistingTab?: boolean } = {},

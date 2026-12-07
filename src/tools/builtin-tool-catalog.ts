@@ -471,7 +471,8 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		},
 	},
 	[ToolNames.Panes]: {
-		objective: "Focus, open, close, and inventory the terminal panes PanCode owns beside this session.",
+		objective:
+			"Open, focus, arrange, close, and inventory panes and tabs in this PanCode window, including another PanCode/Panos tab or coding peer.",
 		uiLabel: "Panes",
 		// show and list land on the same state twice; open starts a second pane
 		// and close is a no-op the second time, so the surface as a whole is not.
@@ -482,10 +483,12 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		},
 		promptHint:
 			'When the operator asks to see a dispatched agent ("show me the tester"), call panes(action="show", target=<agent id>). ' +
+			'When asked to open a tab with PanCode or Panos in a folder, call panes(action="handoff", peer="pancode", where="tab", cwd=<folder>) and omit brief (omit tab unless naming a specific new tab; tab and background placements open without splitting and need no column width). ' +
 			'When asked to open a pane and run Claude, use panes(action="handoff", peer="claude-code") and omit brief unless a task was supplied. ' +
-			'brief is the CLI initial user prompt, not instructions for starting it. open with preset="shell" opens a bare utility shell. ' +
+			'brief is the CLI initial user prompt, not instructions for starting it. open with view="shell" opens a bare utility shell. ' +
 			"Only handoff panes support send/read/wait; utility panes cannot be driven or reused through this tool. " +
-			"If asked to use an existing utility pane, explain that limit before opening a different handoff pane; do not claim it was reused.",
+			"If asked to use an existing utility pane, explain that limit before opening a different handoff pane; do not claim it was reused. " +
+			'Always use panes (never bash) for tabs and panes in this window, and speak in PanCode terms ("tab", "pane") without naming internal pane-host software.',
 	},
 	[ToolNames.Limitation]: {
 		objective: "Record a needed check that could not run here, and why.",

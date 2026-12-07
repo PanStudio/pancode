@@ -25,13 +25,21 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { panesFindings, panesModeFinding } from "../../src/cli/doctor-panes.js";
 import { programFindings } from "../../src/cli/doctor-programs.js";
 import { workspaceEligibility, workspaceExitNotice } from "../../src/cli/workspace-launch.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { detectEditorTerminal, EDITOR_TERMINAL_PANES_SETTING } from "../../src/core/editor-terminal.js";
 import { sha256Hex } from "../../src/core/hash.js";
-import { isInsidePancodePaneHost } from "../../src/core/pane-host-socket.js";
+import {
+	disabledToolHerdrSocket,
+	isInsidePancodePaneHost,
+	isPancodeHostSocket,
+} from "../../src/core/pane-host-socket.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
+import { createMuxRuntime } from "../../src/domains/panes/contract.js";
 import { loadOuterHerdrReporter } from "../../src/domains/panes/index.js";
+import type { MuxClient } from "../../src/domains/panes/socket-client.js";
+import type { MuxPane, MuxTab } from "../../src/domains/panes/types.js";
 import {
 	renderWorkspaceConfig,
 	rerenderWorkspaceConfig,
@@ -56,10 +64,12 @@ import {
 } from "../../src/domains/panes/workspace/platform-posix.js";
 import { inspectCurrentYaziProfile } from "../../src/domains/panes/yazi/profile.js";
 import { resolveYaziBinaries } from "../../src/domains/panes/yazi/session.js";
+import { createPanesRuntime } from "../../src/interactive/panes-runtime.js";
 import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/install.js";
 import { findPinnedProgram } from "../../src/lib/programs/registry.js";
 import { describeResolution, programStatus, resolveProgramBinary } from "../../src/lib/programs/resolve.js";
 import { panesInactiveWords } from "../../src/session-control/slash-commands.js";
+import { createPanesTool } from "../../src/tools/panes.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { makeShortSocketDir } from "../harness/short-socket-dir.js";
 
@@ -1098,6 +1108,14 @@ describe("host identity and exit markers", () => {
 		equal(pancodeHostSessionOf("/tmp/pancode.sock"), null);
 		equal(isInsidePancodePaneHost({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/x/${SESSION}.sock` }), true);
 		equal(isInsidePancodePaneHost({ HERDR_ENV: "1", HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock" }), false);
+		const posixDisabled = disabledToolHerdrSocket(`/run/user/1/pancode/${SESSION}.sock`);
+		equal(posixDisabled, "/run/user/1/pancode/0123456789ab/none/tool.sock");
+		equal(isPancodeHostSocket(posixDisabled), false);
+		const winDisabled = disabledToolHerdrSocket(
+			`C:\\Users\\me\\AppData\\Roaming\\herdr\\sessions\\${SESSION}\\herdr.sock`,
+		);
+		equal(winDisabled, `C:\\Users\\me\\AppData\\Roaming\\herdr\\sessions\\${SESSION}\\none\\tool.sock`);
+		equal(isPancodeHostSocket(winDisabled), false);
 	});
 
 	it("names markers after the socket and sanitizes the pane id", () => {
@@ -1525,5 +1543,367 @@ describe("toolchain mirror", () => {
 		equal(refused.ok, false);
 		match(refused.message, /download failed/);
 		equal(existsSync(refused.dir), false);
+	});
+});
+
+describe("handoff placement, repeat tabs, column floor and peer targeting (I-15)", () => {
+	function createFakeMuxHarness(initialAnchorWidth: number, cwd: string) {
+		let nextTab = 2;
+		let nextPane = 2;
+		const anchorPane: MuxPane = {
+			paneId: "w1:p1",
+			tabId: "w1:t1",
+			workspaceId: "w1",
+			focused: true,
+			agentState: "unknown",
+			revision: 1,
+			label: "pancode",
+			title: "pancode",
+			cwd,
+			agent: null,
+			tokens: {},
+		};
+		const tabs: MuxTab[] = [
+			{ tabId: "w1:t1", workspaceId: "w1", number: 1, label: "main", focused: true, paneCount: 1, agentState: "unknown" },
+		];
+		const panes: MuxPane[] = [anchorPane];
+		const tabWidths = new Map<string, number>([["w1:t1", initialAnchorWidth]]);
+		const tabCreates: Array<{ workspaceId?: string; label?: string; cwd?: string }> = [];
+		const splits: Array<{ direction: "right" | "down"; targetPaneId?: string; ratio?: number }> = [];
+		const serverInfo = { version: "0.9.5", protocol: 22 };
+		const emptyFactSum = {
+			measured: 0,
+			estimated: 0,
+			unknownCount: 0,
+			absentCount: 0,
+			coverage: { measured: 0, estimated: 0, unknown: 0 },
+		};
+
+		const paneFor = (paneId?: string): MuxPane => {
+			const found = paneId ? panes.find((entry) => entry.paneId === paneId) : panes[0];
+			if (!found) throw new Error(`missing pane ${paneId ?? "default"}`);
+			return found;
+		};
+
+		const client: MuxClient = {
+			socketPath: `/run/user/1/pancode/${SESSION}.sock`,
+			connected: () => true,
+			server: () => serverInfo,
+			cachedSnapshot: () => null,
+			async ping() {
+				return serverInfo;
+			},
+			async snapshot() {
+				return {
+					server: serverInfo,
+					focusedPaneId: "w1:p1",
+					focusedTabId: "w1:t1",
+					focusedWorkspaceId: "w1",
+					tabs: tabs.map((tab) => ({ ...tab })),
+					panes: panes.map((pane) => ({ ...pane })),
+				};
+			},
+			async paneCurrent() {
+				return anchorPane;
+			},
+			async paneList() {
+				return panes.map((pane) => ({ ...pane }));
+			},
+			async paneSplit(request) {
+				splits.push({
+					direction: request.direction,
+					...(request.targetPaneId !== undefined ? { targetPaneId: request.targetPaneId } : {}),
+					...(request.ratio !== undefined ? { ratio: request.ratio } : {}),
+				});
+				const target = paneFor(request.targetPaneId);
+				const paneId = `w1:p${nextPane++}`;
+				const created: MuxPane = {
+					paneId,
+					tabId: target.tabId,
+					workspaceId: target.workspaceId,
+					focused: false,
+					agentState: "unknown",
+					revision: 1,
+					label: null,
+					title: null,
+					cwd: request.cwd ?? cwd,
+					agent: null,
+					tokens: {},
+				};
+				panes.push(created);
+				const tab = tabs.find((entry) => entry.tabId === target.tabId);
+				if (tab) tab.paneCount += 1;
+				return created;
+			},
+			async paneRename(paneId, label) {
+				const found = panes.find((entry) => entry.paneId === paneId);
+				if (found) found.label = label;
+			},
+			async paneClose(paneId) {
+				const index = panes.findIndex((entry) => entry.paneId === paneId);
+				if (index >= 0) panes.splice(index, 1);
+			},
+			async paneMove() {
+				throw new Error("unexpected paneMove");
+			},
+			async tabCreate(request) {
+				tabCreates.push({
+					...(request.workspaceId !== undefined ? { workspaceId: request.workspaceId } : {}),
+					...(request.label !== undefined ? { label: request.label } : {}),
+					...(request.cwd !== undefined ? { cwd: request.cwd } : {}),
+				});
+				const tabNumber = nextTab++;
+				const tabId = `w1:t${tabNumber}`;
+				const paneId = `w1:p${nextPane++}`;
+				const workspaceId = request.workspaceId ?? "w1";
+				const tab: MuxTab = {
+					tabId,
+					workspaceId,
+					number: tabNumber,
+					label: request.label ?? "",
+					focused: false,
+					paneCount: 1,
+					agentState: "unknown",
+				};
+				const rootPane: MuxPane = {
+					paneId,
+					tabId,
+					workspaceId,
+					focused: false,
+					agentState: "unknown",
+					revision: 1,
+					label: null,
+					title: null,
+					cwd: request.cwd ?? cwd,
+					agent: null,
+					tokens: {},
+				};
+				tabs.push(tab);
+				panes.push(rootPane);
+				tabWidths.set(tabId, initialAnchorWidth);
+				return { tab, rootPane };
+			},
+			async tabList() {
+				return tabs.map((tab) => ({ ...tab }));
+			},
+			async tabFocus() {},
+			async paneSwap() {
+				return { changed: false, reason: null };
+			},
+			async paneLayout(paneId) {
+				const target = paneFor(paneId);
+				const tabPanes = panes.filter((entry) => entry.tabId === target.tabId);
+				const width = tabWidths.get(target.tabId) ?? initialAnchorWidth;
+				const paneWidth = Math.floor(width / Math.max(1, tabPanes.length));
+				return {
+					workspaceId: target.workspaceId,
+					tabId: target.tabId,
+					zoomed: false,
+					focusedPaneId: tabPanes.find((entry) => entry.focused)?.paneId ?? null,
+					area: { x: 0, y: 0, width, height: 30 },
+					panes: tabPanes.map((entry, index) => ({
+						paneId: entry.paneId,
+						focused: entry.focused,
+						rect: { x: index * paneWidth, y: 0, width: paneWidth, height: 30 },
+					})),
+					splits: [],
+				};
+			},
+			async paneFocus() {},
+			async paneZoom() {
+				return { changed: false, focusChanged: false };
+			},
+			async layoutExport() {
+				return {
+					workspaceId: "w1",
+					tabId: "w1:t1",
+					zoomed: false,
+					focusedPaneId: "w1:p1",
+					root: { type: "pane", paneId: "w1:p1", label: "pancode" },
+				};
+			},
+			async layoutSetSplitRatio() {
+				return {
+					workspaceId: "w1",
+					tabId: "w1:t1",
+					zoomed: false,
+					focusedPaneId: "w1:p1",
+					root: { type: "pane", paneId: "w1:p1", label: "pancode" },
+				};
+			},
+			async paneResize() {
+				return { changed: false };
+			},
+			async paneSendText() {},
+			async paneSendKeys() {},
+			async agentPrompt() {},
+			async paneRead(request) {
+				return { paneId: request.paneId, text: `pane:${request.paneId}`, truncated: false };
+			},
+			async paneWaitForOutput() {
+				throw new Error("unexpected paneWaitForOutput");
+			},
+			async workspaceList() {
+				return [{ workspaceId: "w1", label: "main", focused: true, paneCount: panes.length, agentState: "unknown" }];
+			},
+			async workspaceCreate() {
+				throw new Error("unexpected workspaceCreate");
+			},
+			async workspaceFocus() {},
+			async tabRename() {},
+			async workspaceClose() {},
+			async serverStop() {},
+			async serverReloadConfig() {},
+			async paneReportAgent() {},
+			async paneReportAgentSession() {},
+			async paneReleaseAgent() {},
+			async paneReportMetadata() {},
+			async subscribe() {
+				return { close() {} };
+			},
+			async close() {},
+		};
+
+		const runtime = createMuxRuntime({
+			detection: {
+				reason: "connected to test pane host",
+				socketPath: client.socketPath,
+				self: { paneId: "w1:p1", tabId: "w1:t1", workspaceId: "w1" },
+				server: serverInfo,
+			},
+			client,
+		});
+		const panesOps = createPanesRuntime({
+			mux: runtime.contract,
+			getSettings: () => DEFAULT_SETTINGS,
+			getDispatchSnapshot: () => ({
+				generatedAt: "2026-12-07T00:00:00.000Z",
+				running: [],
+				retrying: [],
+				totals: { tokens: emptyFactSum, cost: { usd: emptyFactSum, free: true }, runtimeSeconds: 0 },
+			}),
+			getCwd: () => cwd,
+			resolveBinaryPath: (binary) => `/usr/bin/${binary}`,
+		});
+		const panesTool = createPanesTool({ panes: panesOps });
+		return { runtime, panesOps, panesTool, tabs, panes, tabWidths, tabCreates, splits };
+	}
+
+	it("opens a new same-window tab when beside hits the 60-col floor, disambiguates repeat opens without splitting, omits share on unsplit tabs, preserves trailing-space cwd, and enforces the floor on named-tab splits", async (t) => {
+		const scratch = scratchDir(t, "pancode-handoff-tabs-");
+		const projectsDir = join(scratch, "projects");
+		const spacedDir = join(scratch, "folder ");
+		mkdirSync(projectsDir, { recursive: true });
+		mkdirSync(spacedDir, { recursive: true });
+
+		const h = createFakeMuxHarness(108, scratch);
+		await h.runtime.start();
+		t.after(async () => {
+			await h.runtime.stop();
+		});
+
+		// Narrow anchor (108 cols -> 54 < 60): default beside handoff refuses cleanly.
+		const narrowRefused = await h.panesOps.handoff({ peer: "pancode", cwd: projectsDir });
+		equal(narrowRefused.status, "refused");
+		if (narrowRefused.status === "refused") match(narrowRefused.reason, /at least 60/u);
+		equal(h.splits.length, 0);
+		equal(h.tabCreates.length, 0);
+
+		// New same-window tab succeeds on the same narrow window and omits share on the unsplit tab.
+		const firstTool = await h.panesTool.run(
+			{ action: "handoff", peer: "pancode", where: "tab", cwd: projectsDir, share: 0.4 },
+			{},
+		);
+		equal(firstTool.kind, "ok");
+		if (firstTool.kind === "ok") {
+			match(firstTool.output, /in tab 'projects'/u);
+			equal(firstTool.output.includes("% width"), false);
+			const details = firstTool.details as Record<string, unknown>;
+			equal(details.tab, "projects");
+			equal(details.share, undefined);
+		}
+		equal(h.tabCreates.length, 1);
+		equal(h.tabCreates[0]?.workspaceId, "w1");
+		equal(h.tabCreates[0]?.label, "projects");
+		equal(h.splits.length, 0);
+
+		// Repeat request with the SAME explicit tab name opens a new tab instead of splitting the existing one.
+		const repeatNamed = await h.panesOps.handoff({ peer: "pancode", where: "tab", tab: "projects", cwd: projectsDir });
+		equal(repeatNamed.status, "opened");
+		if (repeatNamed.status === "opened") equal(repeatNamed.tab, "projects-2");
+		equal(h.tabCreates.length, 2);
+		equal(h.splits.length, 0);
+
+		// Repeat request omitting tab also opens a new tab without splitting.
+		const repeatAuto = await h.panesOps.handoff({ peer: "pancode", where: "tab", cwd: projectsDir });
+		equal(repeatAuto.status, "opened");
+		if (repeatAuto.status === "opened") equal(repeatAuto.tab, "projects-3");
+		equal(h.tabCreates.length, 3);
+		equal(h.splits.length, 0);
+
+		// Trailing spaces in cwd are preserved (only leading ~ is expanded).
+		const spaced = await h.panesOps.handoff({ peer: "pancode", where: "tab", cwd: spacedDir });
+		equal(spaced.status, "opened");
+		if (spaced.status === "opened") equal(spaced.cwd?.endsWith("folder "), true);
+
+		// Explicit beside split into a narrow named tab (108 cols) enforces the 60-col floor.
+		const narrowTabSplit = await h.panesOps.handoff({
+			peer: "pancode",
+			where: "beside",
+			tab: "projects",
+			cwd: projectsDir,
+		});
+		equal(narrowTabSplit.status, "refused");
+		if (narrowTabSplit.status === "refused") match(narrowTabSplit.reason, /at least 60/u);
+		equal(h.splits.length, 0);
+
+		// `open` reusing a narrow existing tab with where="tab" also enforces the 60-col floor.
+		const narrowOpenTabSplit = await h.panesOps.open({
+			view: "shell",
+			where: "tab",
+			tab: "projects",
+			name: "extra-shell",
+		});
+		equal(narrowOpenTabSplit.status, "refused");
+		if (narrowOpenTabSplit.status === "refused") match(narrowOpenTabSplit.reason, /at least 60/u);
+		equal(h.splits.length, 0);
+
+		// Once that tab is wide enough (140 cols), an explicit beside split into it succeeds.
+		const projectsTab = h.tabs.find((tab) => tab.label === "projects");
+		ok(projectsTab);
+		h.tabWidths.set(projectsTab.tabId, 140);
+		const wideTabSplit = await h.panesOps.handoff({
+			peer: "pancode",
+			where: "beside",
+			tab: "projects",
+			cwd: projectsDir,
+		});
+		equal(wideTabSplit.status, "opened");
+		equal(h.splits.length, 1);
+	});
+
+	it("keeps newest-wins peer targeting after repeated default handoffs", async (t) => {
+		const scratch = scratchDir(t, "pancode-handoff-newest-");
+		const h = createFakeMuxHarness(260, scratch);
+		await h.runtime.start();
+		t.after(async () => {
+			await h.runtime.stop();
+		});
+
+		const first = await h.panesOps.handoff({ peer: "claude-code", cwd: scratch });
+		equal(first.status, "opened");
+		const second = await h.panesOps.handoff({ peer: "claude-code", cwd: scratch });
+		equal(second.status, "opened");
+		ok(first.status === "opened" && second.status === "opened");
+		notEqual(first.paneId, second.paneId);
+		equal(first.name, "claude-code handoff");
+		equal(second.name, "claude-code handoff");
+
+		const readLatest = await h.panesOps.read("claude-code handoff");
+		equal(readLatest.status, "read");
+		if (readLatest.status === "read") {
+			equal(readLatest.paneId, second.paneId);
+			equal(readLatest.text, `pane:${second.paneId}`);
+		}
 	});
 });
