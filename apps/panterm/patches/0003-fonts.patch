@@ -1,28 +1,37 @@
-From 5a75a570b87527629442bdd27b03024ff6a40872 Mon Sep 17 00:00:00 2001
+From 54316c922f782dfb565222a3aadafb47cb66baf2 Mon Sep 17 00:00:00 2001
 From: PanTerm Builder <panterm@pancode.dev>
-Date: Sun, 6 Dec 2026 17:57:22 -0600
-Subject: [PATCH] panterm: DirectWrite MapCharacters fallback and embedded
- PanCode glyph coverage
+Date: Sun, 6 Dec 2026 20:15:00 -0600
+Subject: [PATCH] panterm: embed JetBrainsMono Nerd Font Mono primary, DejaVu
+ fallback, and DirectWrite MapCharacters
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 What PanCode gets:
+- Replaces upstream's 2-file variable CascadiaCodeNF default with four static
+  ttfautohint JetBrainsMono Nerd Font Mono v3.4.0 faces (Regular, Bold, Italic,
+  BoldItalic) in `sugarloaf/src/font/panterm_embedded.rs` and sets
+  `DEFAULT_FONT_FAMILY = "jetbrainsmononerdfontmono"` so PanTerm ships a modern
+  Nerd Font Mono primary with contextual programming ligatures, all 10,410
+  Nerd Fonts 3.4.0 Mono icons, and native `∀` (U+2200) without linking Cascadia
+  Code bytes into release binaries.
+- Keeps DejaVuSansMono 2.37 and DejaVuSans 2.37 as embedded fallbacks so every
+  code point in PanCode's source-derived repertoire (enforced by
+  `apps/panterm/scripts/check-glyphs.py`) paints on the first frame with zero
+  missing glyphs.
 - Eliminates the ~540 ms Windows first-paint fallback stall for all Unicode
-  code points (not just one glyph) by replacing the `font-kit` system-font walk
-  in `sugarloaf/src/font/windows.rs` with a single cached DirectWrite
-  `IDWriteFontFallback::MapCharacters` call via `dwrote` (already in
-  `Cargo.lock`, with `default-features = false`).
-- Guarantees zero missing PanCode glyphs on first paint without consulting
-  system fonts by embedding DejaVuSansMono 2.37, DejaVuSans 2.37, and
-  SymbolsNerdFontMono 3.4.0 via `sugarloaf/src/font/panterm_embedded.rs`
-  (covering all 18 gaps between `CascadiaCodeNF.ttf` and PanCode's source-
-  derived repertoire, enforced by `apps/panterm/scripts/check-glyphs.py`).
+  code points by replacing the `font-kit` system-font walk in
+  `sugarloaf/src/font/windows.rs` with a single cached DirectWrite
+  `IDWriteFontFallback::MapCharacters` call via `dwrote`.
 
 ---
  Cargo.lock                             |   1 +
  sugarloaf/Cargo.toml                   |   3 +
- sugarloaf/src/font/mod.rs              |  11 ++
- sugarloaf/src/font/panterm_embedded.rs |  28 +++++
+ sugarloaf/src/font/constants.rs        |  16 +--
+ sugarloaf/src/font/mod.rs              |  32 +++--
+ sugarloaf/src/font/panterm_embedded.rs |  36 ++++++
  sugarloaf/src/font/windows.rs          | 168 ++++++++++++++-----------
- 5 files changed, 140 insertions(+), 71 deletions(-)
+ 6 files changed, 164 insertions(+), 92 deletions(-)
  create mode 100644 sugarloaf/src/font/panterm_embedded.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
@@ -51,20 +60,53 @@ index 8256543..f526c08 100644
  [dev-dependencies]
  rio-window = { workspace = true }
  png = "0.17.16"
+diff --git a/sugarloaf/src/font/constants.rs b/sugarloaf/src/font/constants.rs
+index 7f5c0f8..db66583 100644
+--- a/sugarloaf/src/font/constants.rs
++++ b/sugarloaf/src/font/constants.rs
+@@ -5,21 +5,21 @@ macro_rules! font {
+     };
+ }
+ 
+-pub const DEFAULT_FONT_FAMILY: &str = "cascadiacode";
++pub const DEFAULT_FONT_FAMILY: &str = "jetbrainsmononerdfontmono";
+ 
+-/// Cascadia Code Nerd Font, upright, variable `wght` axis (200–700).
+-/// Used for Regular and Bold slots — same outlines, different `wght` value.
++/// Upstream Cascadia Code Nerd Font constants retained for unit tests only;
++/// production PanTerm binaries embed JetBrainsMono Nerd Font Mono from
++/// `panterm_embedded` and do not link Cascadia Code bytes.
++#[cfg(test)]
+ pub const FONT_CASCADIA_CODE_NF: &[u8] =
+     font!("./resources/CascadiaCode/CascadiaCodeNF.ttf");
+ 
+-/// Cascadia Code Nerd Font, italic, variable `wght` axis (200–700).
+-/// Used for Italic and Bold-Italic slots — same outlines, different `wght` value.
++#[cfg(test)]
+ pub const FONT_CASCADIA_CODE_NF_ITALIC: &[u8] =
+     font!("./resources/CascadiaCode/CascadiaCodeNFItalic.ttf");
+ 
+-/// Default `wght` axis value used when a slot wants regular weight.
++#[cfg(test)]
+ pub const WGHT_REGULAR: f32 = 400.0;
+ 
+-/// `wght` axis value used when a slot wants bold weight (matches the
+-/// Cascadia Code variable font's bold instance).
++#[cfg(test)]
+ pub const WGHT_BOLD: f32 = 700.0;
 diff --git a/sugarloaf/src/font/mod.rs b/sugarloaf/src/font/mod.rs
-index ba4199d..724b583 100644
+index ba4199d..f6dd79a 100644
 --- a/sugarloaf/src/font/mod.rs
 +++ b/sugarloaf/src/font/mod.rs
-@@ -12,6 +12,8 @@ pub mod loader;
+@@ -12,6 +12,7 @@ pub mod loader;
  #[cfg(target_os = "macos")]
  pub mod macos;
  pub mod metrics;
-+#[cfg(not(target_arch = "wasm32"))]
 +mod panterm_embedded;
  // Lives in rio-fonts so librio's CPU renderers share the same table;
  // re-exported here to keep the sugarloaf-internal path stable.
  pub use rio_fonts::nerd_font as nerd_font_attributes;
-@@ -982,6 +984,15 @@ impl FontLibraryData {
+@@ -982,6 +983,15 @@ impl FontLibraryData {
              }
          }
  
@@ -80,39 +122,86 @@ index ba4199d..724b583 100644
          // On macOS, append CoreText's default cascade list for the primary
          // font. Dynamic fallback: we let CoreText name every font it would
          // normally fall back to (emoji, CJK, symbols, script typefaces) so
+@@ -1080,7 +1090,7 @@ impl FontLibraryData {
+ 
+     #[cfg(target_arch = "wasm32")]
+     pub fn load(&mut self, _font_spec: SugarloafFonts) -> Vec<SugarloafFont> {
+-        self.insert(FontData::from_slice(FONT_CASCADIA_CODE_NF).unwrap());
++        self.insert(FontData::from_static_slice(panterm_embedded::FONT_PRIMARY_REGULAR).unwrap());
+ 
+         vec![]
+     }
+@@ -2308,21 +2318,17 @@ fn find_font(
+     FindResult::NotFound(font_spec)
+ }
+ 
+-/// Load a bundled fallback face for `slot` from the embedded Cascadia Code
+-/// variable font: regular and bold load
+-/// the same upright variable file, italic and bold-italic load the same
+-/// italic variable file, and the bold slots set the `wght` axis to 700.
++/// Load a bundled primary face for `slot` from the four static
++/// JetBrainsMono Nerd Font Mono faces embedded by PanTerm.
+ fn load_fallback_from_memory(slot: Slot) -> FontData {
+-    use constants::{FONT_CASCADIA_CODE_NF, FONT_CASCADIA_CODE_NF_ITALIC, WGHT_BOLD};
+-
+-    let (data, wght) = match slot {
+-        Slot::Regular => (FONT_CASCADIA_CODE_NF, None),
+-        Slot::Bold => (FONT_CASCADIA_CODE_NF, Some(WGHT_BOLD)),
+-        Slot::Italic => (FONT_CASCADIA_CODE_NF_ITALIC, None),
+-        Slot::BoldItalic => (FONT_CASCADIA_CODE_NF_ITALIC, Some(WGHT_BOLD)),
++    let data = match slot {
++        Slot::Regular => panterm_embedded::FONT_PRIMARY_REGULAR,
++        Slot::Bold => panterm_embedded::FONT_PRIMARY_BOLD,
++        Slot::Italic => panterm_embedded::FONT_PRIMARY_ITALIC,
++        Slot::BoldItalic => panterm_embedded::FONT_PRIMARY_BOLD_ITALIC,
+     };
+ 
+-    FontData::from_static_slice_with_wght(data, wght).unwrap()
++    FontData::from_static_slice(data).unwrap()
+ }
+ 
+ #[cfg(test)]
 diff --git a/sugarloaf/src/font/panterm_embedded.rs b/sugarloaf/src/font/panterm_embedded.rs
 new file mode 100644
-index 0000000..a3509b2
+index 0000000..09800c2
 --- /dev/null
 +++ b/sugarloaf/src/font/panterm_embedded.rs
-@@ -0,0 +1,28 @@
-+//! Embedded fallback fonts covering PanCode's full visible glyph repertoire.
+@@ -0,0 +1,36 @@
++//! Embedded primary and fallback fonts covering PanCode's full visible glyph repertoire.
 +//!
 +//! Files under `resources/PanTerm/` are staged and SHA-256 verified by
 +//! `apps/panterm/build.sh` from `apps/panterm/upstream.lock`, and coverage is
 +//! verified against PanCode's source before compilation by
 +//! `apps/panterm/scripts/check-glyphs.py`.
 +
++/// JetBrains Mono 2.304 patched with Nerd Fonts 3.4.0 (Mono, static ttfautohint faces).
++/// SIL OFL 1.1 + MIT Nerd Fonts patch; covers all 10,410 Nerd Fonts 3.4.0 Mono icons
++/// (including `U+EE9C`), contextual programming ligatures (`calt`), and `∀` (U+2200).
++pub const FONT_PRIMARY_REGULAR: &[u8] =
++    include_bytes!("./resources/PanTerm/JetBrainsMonoNerdFontMono-Regular.ttf");
++
++pub const FONT_PRIMARY_BOLD: &[u8] =
++    include_bytes!("./resources/PanTerm/JetBrainsMonoNerdFontMono-Bold.ttf");
++
++pub const FONT_PRIMARY_ITALIC: &[u8] =
++    include_bytes!("./resources/PanTerm/JetBrainsMonoNerdFontMono-Italic.ttf");
++
++pub const FONT_PRIMARY_BOLD_ITALIC: &[u8] =
++    include_bytes!("./resources/PanTerm/JetBrainsMonoNerdFontMono-BoldItalic.ttf");
++
 +/// DejaVu Sans Mono 2.37 (Bitstream Vera / Public Domain): monospace fallback
-+/// covering 16 of the 17 standard Unicode gaps in CascadiaCodeNF, including
-+/// `∀` (U+2200) in the `▐∀▌` brand mark.
++/// covering PanCode arrows and symbols absent from JetBrains Mono.
 +pub const FONT_DEJAVU_SANS_MONO: &[u8] =
 +    include_bytes!("./resources/PanTerm/DejaVuSansMono.ttf");
 +
 +/// DejaVu Sans 2.37 (Bitstream Vera / Public Domain): covers `⟳` (U+27F3) and
-+/// remaining mathematical/symbol glyphs absent from monospace faces.
++/// Braille fallback when `use-drawable-chars` is disabled.
 +pub const FONT_DEJAVU_SANS: &[u8] =
 +    include_bytes!("./resources/PanTerm/DejaVuSans.ttf");
 +
-+/// Symbols Nerd Font Mono 3.4.0 (MIT): covers PanCode's opt-in Nerd Font glyph
-+/// U+EE9C (`nf-fa-brain`) and modern Nerd Font icon code points.
-+pub const FONT_SYMBOLS_NERD_MONO: &[u8] =
-+    include_bytes!("./resources/PanTerm/SymbolsNerdFontMono-Regular.ttf");
-+
-+pub const EMBEDDED_FALLBACK_FONTS: [&[u8]; 3] = [
++pub const EMBEDDED_FALLBACK_FONTS: [&[u8]; 2] = [
 +    FONT_DEJAVU_SANS_MONO,
 +    FONT_DEJAVU_SANS,
-+    FONT_SYMBOLS_NERD_MONO,
 +];
 diff --git a/sugarloaf/src/font/windows.rs b/sugarloaf/src/font/windows.rs
 index 2d596b2..677e541 100644

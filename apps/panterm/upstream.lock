@@ -86,9 +86,30 @@ conpty_dll_sha256 = "e971856f89748dc3b458125e9afdd79b5e9574a7c937676116d3cbbd3b7
 openconsole_x64_member = "build/native/runtimes/x64/OpenConsole.exe"
 openconsole_x64_sha256 = "b17e48b07ef153b420f0a6e178bacd31fb4c3390e21ae746586213fc0719a775"
 
+[fonts.jetbrains_mono]
+# JetBrains Mono 2.304 patched with Nerd Fonts 3.4.0 (Mono, 4 static ttfautohint faces).
+# SIL OFL 1.1 (brand/fonts/LICENSE-JetBrainsMono.txt) + MIT Nerd Fonts patch
+# (brand/fonts/LICENSE-NerdFonts.txt) + component notices (brand/fonts/NOTICE-NerdFonts-Components.txt).
+# Primary embedded monospace family (Regular, Bold, Italic, BoldItalic) with contextual
+# programming ligatures (`calt`) and 10,410/10,410 Nerd Fonts 3.4.0 Mono icons.
+version = "2.304-nf3.4.0"
+url = "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.tar.xz"
+sha256 = "ef552a3e638f25125c6ad4c51176a6adcdce295ab1d2ffacf0db060caf8c1582"
+regular_member = "JetBrainsMonoNerdFontMono-Regular.ttf"
+regular_sha256 = "f01031f40e48dc29e1112e6b0b0450a2c6cd097f3f35cfff05c55cb311f8034c"
+bold_member = "JetBrainsMonoNerdFontMono-Bold.ttf"
+bold_sha256 = "5bdd4a873f3cd32f882d2c55545089123926e27707d5880fc9eaf84eb01b6686"
+italic_member = "JetBrainsMonoNerdFontMono-Italic.ttf"
+italic_sha256 = "ccd88b36d325e6a905edc8dd3f2522718d9690d9bed3fbb4684c7e746c34f846"
+bold_italic_member = "JetBrainsMonoNerdFontMono-BoldItalic.ttf"
+bold_italic_sha256 = "d931df2928b3216892d35980cddcad9edade1b9c9cd2e09a6c2937139f474742"
+license_member = "OFL.txt"
+license_sha256 = "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad"
+
 [fonts.dejavu]
 # Bitstream Vera / Arev / DejaVu public-domain licence (brand/fonts/LICENSE-DejaVu.txt).
-# Covers all 17 standard Unicode gaps between PanCode's repertoire and Rio's embedded CascadiaCodeNF.ttf.
+# Covers the remaining PanCode Unicode symbols absent from JetBrainsMono Nerd Font Mono
+# (17 arrows/geometric/star symbols + Braille fallback when use-drawable-chars is off).
 version = "2.37"
 url = "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2"
 sha256 = "fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7"
@@ -96,12 +117,3 @@ mono_member = "dejavu-fonts-ttf-2.37/ttf/DejaVuSansMono.ttf"
 mono_sha256 = "b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582"
 sans_member = "dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf"
 sans_sha256 = "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
-
-[fonts.nerd_symbols]
-# MIT licence (brand/fonts/LICENSE-NerdFonts.txt).
-# Covers PanCode's opt-in Nerd Font glyph U+EE9C (nf-fa-brain) and modern Nerd Font symbols.
-version = "3.4.0"
-url = "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.tar.xz"
-sha256 = "7f8c090da3b0eaa7108646bf34cbbb6ed13d5358a72460522108b06c7ecd716a"
-mono_member = "SymbolsNerdFontMono-Regular.ttf"
-mono_sha256 = "f0f624d9b474bea1662cf7e862d44aebe1ae1f6c7f9cb7a0ca5d0e5ac9561c60"

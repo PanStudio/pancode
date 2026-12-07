@@ -1,18 +1,19 @@
-# Embedded Fallback Fonts
+# Embedded Fonts
 
-PanTerm embeds three redistributed open-licence fonts alongside upstream Rio's
-embedded `CascadiaCodeNF.ttf` / `CascadiaCodeNFItalic.ttf` so PanCode's entire
-visible glyph repertoire (including `∀` U+2200, UI arrows, symbols, and
-opt-in Nerd Font icons) renders on first paint with zero system font discovery.
+PanTerm embeds **JetBrainsMono Nerd Font Mono** (Regular, Bold, Italic, BoldItalic;
+JetBrains Mono 2.304 patched with Nerd Fonts 3.4.0) as its primary monospace family,
+together with two DejaVu 2.37 fallback faces so PanCode's entire visible glyph
+repertoire renders on first paint with zero system font discovery and zero missing
+code points.
 
-The archives are pinned by URL and SHA-256 in `../upstream.lock` and verified
-before use by `../build.sh` (font binaries are not committed to Git):
+The archives and extracted font members are pinned by URL and SHA-256 in
+`../upstream.lock` and verified before use by `../build.sh` (font binaries are not
+committed to Git):
 
 | Font file | Upstream release | Licence | Role |
 | --- | --- | --- | --- |
-| `CascadiaCodeNF.ttf` / `CascadiaCodeNFItalic.ttf` | Upstream Rio (`sugarloaf/src/font/resources/CascadiaCode/`) | SIL OFL 1.1 (`LICENSE-CascadiaCode.txt`, copied from upstream source into every artifact) | Primary embedded monospace family |
-| `DejaVuSansMono.ttf` | DejaVu Fonts 2.37 | Bitstream Vera / Arev / Public Domain (`LICENSE-DejaVu.txt`) | Monospace fallback covering 16 of 17 standard Unicode gaps including `∀` (U+2200) |
-| `DejaVuSans.ttf` | DejaVu Fonts 2.37 | Bitstream Vera / Arev / Public Domain (`LICENSE-DejaVu.txt`) | Symbol fallback covering `⟳` (U+27F3) and broad mathematical/geometric Unicode |
-| `SymbolsNerdFontMono-Regular.ttf` | Nerd Fonts 3.4.0 | MIT (`LICENSE-NerdFonts.txt`) + component icon notices (`NOTICE-NerdFonts-Components.txt`: Font Awesome, Codicons, Material Design Icons, Octicons, Devicons, Pomicons, Powerline, Weather Icons, etc.) | Nerd Font symbol fallback covering `U+EE9C` (`nf-fa-brain`) and modern Nerd Font glyphs |
+| `JetBrainsMonoNerdFontMono-{Regular,Bold,Italic,BoldItalic}.ttf` | JetBrains Mono 2.304 / Nerd Fonts 3.4.0 | SIL OFL 1.1 (`LICENSE-JetBrainsMono.txt`) + MIT Nerd Fonts patch (`LICENSE-NerdFonts.txt`) + component icon notices (`NOTICE-NerdFonts-Components.txt`: Font Awesome, Codicons, Material Design Icons, Octicons, Devicons, Pomicons, Powerline, Weather Icons, etc.) | Primary embedded monospace family (4 static `ttfautohint` faces, contextual programming ligatures, all 10,410 Nerd Fonts 3.4.0 Mono icons including `U+EE9C`, and native `∀` U+2200) |
+| `DejaVuSansMono.ttf` | DejaVu Fonts 2.37 | Bitstream Vera / Arev / Public Domain (`LICENSE-DejaVu.txt`) | Monospace fallback covering 17 PanCode arrows/symbols absent from JetBrains Mono (`↳`, `↵`, `↺`, `↻`, `⇢`, `★`, `✱`, etc.) |
+| `DejaVuSans.ttf` | DejaVu Fonts 2.37 | Bitstream Vera / Arev / Public Domain (`LICENSE-DejaVu.txt`) | Symbol fallback covering `⟳` (U+27F3) and Braille fallback when `use-drawable-chars` is disabled |
 
 Coverage is verified on every build by `../scripts/check-glyphs.py`.
