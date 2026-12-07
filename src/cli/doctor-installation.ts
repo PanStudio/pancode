@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
 import { readBoundedFileSync } from "../core/bounded-file.js";
@@ -26,7 +26,7 @@ function pathPresent(path: string): boolean {
 
 const MAX_INSTALLATION_FILE_BYTES = 1_048_576;
 
-function readBytes(path: string): Buffer | null {
+function readStrictBytes(path: string): Buffer | null {
 	try {
 		return readBoundedFileSync(
 			path,
@@ -39,8 +39,16 @@ function readBytes(path: string): Buffer | null {
 	}
 }
 
+function readStrictText(path: string): string | null {
+	return readStrictBytes(path)?.toString("utf8") ?? null;
+}
+
 function readText(path: string): string | null {
-	return readBytes(path)?.toString("utf8") ?? null;
+	try {
+		return readStrictText(realpathSync(path));
+	} catch {
+		return null;
+	}
 }
 
 function listMatching(dir: string, match: (name: string) => boolean): string[] {
@@ -89,7 +97,7 @@ function isWslGuiLauncherDir(localGuiDir: string, entry: string): boolean {
 	}
 	const appIdPath = join(dir, "app-id");
 	if (!isRegularFile(appIdPath, 256) || !isRegularFile(join(dir, "open.ps1"))) return false;
-	return readText(appIdPath)?.trim() === `dev.pancode.PanCode.${entry}`;
+	return readStrictText(appIdPath)?.trim() === `dev.pancode.PanCode.${entry}`;
 }
 
 function serviceOwnerLive(file: string, pattern: RegExp, decode?: (value: string) => string): boolean {
@@ -209,7 +217,7 @@ function windowsDriveToWsl(windowsPath: string, mountRoot = "/mnt"): string | nu
 
 function readMenuOwnerSummary(localAppDir: string | null, menuPath: unknown): string | null {
 	if (localAppDir === null) return null;
-	const raw = readText(join(dirname(localAppDir), "menu-owner.json"));
+	const raw = readStrictText(join(dirname(localAppDir), "menu-owner.json"));
 	if (raw === null) return null;
 	try {
 		const parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -228,7 +236,7 @@ function readMenuOwnerSummary(localAppDir: string | null, menuPath: unknown): st
 		const selfId = basename(localAppDir);
 		let verified = typeof menuPath !== "string";
 		if (typeof menuPath === "string" && existsSync(menuPath)) {
-			const menuBytes = readBytes(menuPath);
+			const menuBytes = readStrictBytes(menuPath);
 			verified = menuBytes !== null && createHash("sha256").update(menuBytes).digest("hex") === parsed.menuSha256;
 		}
 		if (!verified) return `owner: ${ownerMode} (unverified)`;
@@ -239,7 +247,7 @@ function readMenuOwnerSummary(localAppDir: string | null, menuPath: unknown): st
 }
 
 function describePantermConfigTarget(configPath: string): string | null {
-	const text = readText(configPath);
+	const text = readStrictText(configPath);
 	if (text === null) return null;
 	if (/^\s*program\s*=\s*"wsl\.exe"/mu.test(text)) {
 		const distro = /"-d",\s*"([^"]+)"/u.exec(text)?.[1];
@@ -254,7 +262,7 @@ function windowsLauncherDoctorFindings(
 	platform: NodeJS.Platform = process.platform,
 ): DoctorFinding[] {
 	const manifestPath = join(stateDir, "gui/background/windows.json");
-	const raw = readText(manifestPath);
+	const raw = readStrictText(manifestPath);
 	if (raw === null) return [];
 	let parsed: {
 		owner?: unknown;

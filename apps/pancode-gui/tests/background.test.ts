@@ -1422,6 +1422,42 @@ test("doctor --fix (inspectBackground) still repairs Linux config.toml when Wind
 		callsBeforeInvalidSibling,
 		"invalid windows.json must not call installWindowsLauncher under live sibling",
 	);
+
+	// 2c. Invalid windows.json when PowerShell folder lookup fails: ownership is unknown, so Linux repair skips installWindowsLauncher.
+	let failedFolderCalls = 0;
+	const failingFoldersPs = async () => {
+		failedFolderCalls += 1;
+		throw new Error("powershell folder lookup failed");
+	};
+	assert.equal(
+		await windowsMenuOwnedBySibling(wslDir, {
+			platform: "linux",
+			runPs: failingFoldersPs,
+			env: wslEnv,
+			wslOptions: { mountRoot, wsl: true },
+		}),
+		"unknown",
+	);
+	failedFolderCalls = 0;
+	await rm(linuxPantermCfg);
+	const unknownOwnerRows = await inspectBackground(wslDir, wslLaunch, true, "linux", {
+		control: wslSvc.control,
+		ready,
+		waitReady: ready,
+		runWindowsPowerShell: failingFoldersPs,
+		env: wslEnv,
+		wslOptions: { mountRoot, wsl: true },
+	});
+	const unknownOwnerRow = unknownOwnerRows.find((row) => row.name === "GUI background");
+	assert.equal(unknownOwnerRow?.repaired, true);
+	assert.equal(unknownOwnerRow?.level, "warn");
+	assert.match(unknownOwnerRow?.detail ?? "", /ownership could not be checked/i);
+	assert.doesNotMatch(unknownOwnerRow?.detail ?? "", /panterm|herdr|\brio\b/iu);
+	assert.equal(failedFolderCalls, 1, "must only attempt the folder check, never installWindowsLauncher");
+	assert.ok(await stat(linuxPantermCfg), "Linux config.toml should still be repaired when Windows owner is unknown");
+	assert.deepEqual(await readFile(wslMenu), siblingMenuBytes);
+	assert.equal(await readFile(originalOwnerPath, "utf8"), siblingOwner);
+
 	await writeFile(windowsJsonPath, savedValidManifest);
 
 	// 3. Unreadable windows.json (EACCES, symlink, oversized): doctor reports warning without throwing and never repairs windows.json, while still repairing Linux config.toml.
@@ -1472,7 +1508,7 @@ test("doctor --fix (inspectBackground) still repairs Linux config.toml when Wind
 			env: wslEnv,
 			wslOptions: { mountRoot, wsl: true },
 		}),
-		true,
+		"sibling",
 		"direct menu-owner check still sees live sibling when windows.json is unreadable",
 	);
 	await rm(linuxPantermCfg);

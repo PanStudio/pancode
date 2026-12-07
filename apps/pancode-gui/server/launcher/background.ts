@@ -492,7 +492,7 @@ export async function inspectBackground(
 	const windowsUnreadable = status.windows === "unreadable";
 	const windowsBlocked = windowsModified || windowsUnreadable;
 	const windowsNeedsRepair = status.windows === "absent" || status.windows === "missing" || status.windows === "invalid";
-	const windowsOwnedBySibling =
+	const windowsSiblingState =
 		platform === "linux" && !windowsBlocked
 			? await windowsMenuOwnedBySibling(directory, {
 					platform,
@@ -501,11 +501,11 @@ export async function inspectBackground(
 					...(options.env ? { env: options.env } : {}),
 					...(options.wslOptions ? { wslOptions: options.wslOptions } : {}),
 				})
-			: false;
-	const repairWindows =
-		!windowsBlocked &&
-		!windowsOwnedBySibling &&
-		(windowsNeedsRepair || ((foreign || moved) && status.windows !== "unsupported"));
+			: "none";
+	const windowsOwnedBySibling = windowsSiblingState === "sibling";
+	const windowsOwnerUnknown = windowsSiblingState === "unknown";
+	const windowsCandidateForRepair = windowsNeedsRepair || ((foreign || moved) && status.windows !== "unsupported");
+	const repairWindows = !windowsBlocked && !windowsOwnedBySibling && !windowsOwnerUnknown && windowsCandidateForRepair;
 	const desktopNeedsRepair = platform !== "win32" && status.desktop !== "installed";
 	const otherNeedsRepair = foreign || moved || desktopNeedsRepair || !status.ready;
 	const needsRepair = otherNeedsRepair || repairWindows;
@@ -538,7 +538,11 @@ export async function inspectBackground(
 		? "Windows Start Menu launcher files were modified; restore or remove them, then run `pancode doctor --fix`"
 		: windowsUnreadable
 			? "Windows Start Menu launcher record is unreadable; check permissions or remove windows.json"
-			: null;
+			: windowsOwnerUnknown && windowsCandidateForRepair
+				? fix
+					? "Windows Start Menu launcher ownership could not be checked; skipped Windows launcher repair"
+					: "Windows Start Menu launcher ownership could not be checked; run `pancode gui background install` when Windows is reachable"
+				: null;
 	const detail =
 		windowsNotice !== null
 			? repaired
