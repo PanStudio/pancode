@@ -45,6 +45,7 @@ import {
 } from "../core/settings-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
+import { type HostSettingOrigin, hostInterfaceValues } from "../core/terminal-host.js";
 import type { ConfigContract } from "../domains/config/contract.js";
 import { diffSettings } from "../domains/config/index.js";
 import { configureRunEventJournal } from "../domains/dispatch/run-event-journal.js";
@@ -237,7 +238,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	};
 	// Which layer set one setting's effective value, for the settings center's origin column: a session override or
 	// the file layer that set this key, never the layer that set a sibling field of its route (bt-deep 7).
-	const settingOrigin = (path: string): SettingsOrigin | "session" => {
+	const settingOrigin = (path: string): SettingsOrigin | "session" | HostSettingOrigin => {
 		// A session route change lives in the session's routing state, not its overrides.
 		if (
 			isRoutingPath(path) &&
@@ -246,7 +247,18 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			return "session";
 		}
 		if (sessionOverrides.has(path)) return "session";
-		return settingsSourceFor(config?.sources?.() ?? {}, path);
+		const sources = config?.sources?.() ?? {};
+		const origin = settingsSourceFor(sources, path);
+		if (
+			origin === "built-in" &&
+			Object.hasOwn(
+				hostInterfaceValues((key) => sources[key] !== undefined),
+				path,
+			)
+		) {
+			return "panterm";
+		}
+		return origin;
 	};
 	/**
 	 * The first projection, then the session and config subscriptions, each

@@ -353,7 +353,13 @@ export async function runPancodeCommand(
 			const { createProcessTerminalLease, instantShellEnabled } = await import("../interactive/terminal-lease.js");
 			if (instantShellEnabled()) {
 				let stage0FrameId: number | null = null;
-				const shellSettings = startupSettings ?? readLayeredSettings(process.cwd()).settings;
+				const { withHostInterface } = await import("../core/terminal-host.js");
+				const shellSources = startupSettingsSources ?? readLayeredSettings(process.cwd()).sources;
+				// The probe above has named the terminal, so PanTerm's interface values apply from the first frame.
+				const shellSettings = withHostInterface(
+					startupSettings ?? readLayeredSettings(process.cwd()).settings,
+					(path) => shellSources[path] !== undefined,
+				);
 				terminalLease = createProcessTerminalLease({
 					settings:
 						options.autonomy === undefined
