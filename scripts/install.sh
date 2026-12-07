@@ -733,11 +733,11 @@ panterm_already_installed() {
 	if [ "$panterm_mode" = darwin ]; then
 		[ ! -L "$pt_receipt" ] || return 1
 		pt_entries="$(awk '
-			/"fileSha256"[[:space:]]*:[[:space:]]*\{/ { in_map = 1; next }
-			in_map && /^[[:space:]]*\}/ { in_map = 0; next }
+			/"fileSha256"[ \t]*:[ \t]*\{/ { in_map = 1; next }
+			in_map && /^[ \t]*\}/ { in_map = 0; next }
 			in_map {
 				line = $0
-				sub(/^[[:space:]]*"/, "", line)
+				sub(/^[ \t]*"/, "", line)
 				sep = index(line, "\": \"")
 				if (sep == 0) next
 				rel = substr(line, 1, sep - 1)
@@ -1157,20 +1157,39 @@ function parsePaxRecords(payload) {
 	return out;
 }
 
-function isMachOForTarget(buf, targetName) {
-	const expectedCpu = targetName === "darwin-arm64" ? 0x0100000c : (targetName === "darwin-x64" ? 0x01000007 : 0);
-	if (!expectedCpu || !buf || buf.length < 8) return false;
+function isThinMachOForCpu(buf, expectedCpu) {
+	if (!buf || buf.length < 8) return false;
 	const magic = buf.readUInt32BE(0);
 	if (magic === 0xcffaedfe) return buf.readUInt32LE(4) === expectedCpu;
 	if (magic === 0xfeedfacf) return buf.readUInt32BE(4) === expectedCpu;
+	return false;
+}
+
+function isMachOForTarget(buf, targetName) {
+	const expectedCpu = targetName === "darwin-arm64" ? 0x0100000c : (targetName === "darwin-x64" ? 0x01000007 : 0);
+	if (!expectedCpu || !buf || buf.length < 8) return false;
+	if (isThinMachOForCpu(buf, expectedCpu)) return true;
+	const magic = buf.readUInt32BE(0);
 	if (magic === 0xcafebabe || magic === 0xcafebabf || magic === 0xbebafeca || magic === 0xbfbafeca) {
 		const be = magic === 0xcafebabe || magic === 0xcafebabf;
-		const entrySize = (magic === 0xcafebabf || magic === 0xbfbafeca) ? 32 : 20;
+		const is64 = magic === 0xcafebabf || magic === 0xbfbafeca;
+		const entrySize = is64 ? 32 : 20;
 		const count = be ? buf.readUInt32BE(4) : buf.readUInt32LE(4);
-		if (count === 0 || count > 64 || 8 + count * entrySize > buf.length) return false;
+		const headerEnd = 8 + count * entrySize;
+		if (count === 0 || count > 64 || headerEnd > buf.length) return false;
 		for (let i = 0; i < count; i++) {
-			const cpu = be ? buf.readUInt32BE(8 + i * entrySize) : buf.readUInt32LE(8 + i * entrySize);
-			if (cpu === expectedCpu) return true;
+			const base = 8 + i * entrySize;
+			const cpu = be ? buf.readUInt32BE(base) : buf.readUInt32LE(base);
+			if (cpu !== expectedCpu) continue;
+			const sliceOffset = is64
+				? Number(be ? buf.readBigUInt64BE(base + 8) : buf.readBigUInt64LE(base + 8))
+				: (be ? buf.readUInt32BE(base + 8) : buf.readUInt32LE(base + 8));
+			const sliceSize = is64
+				? Number(be ? buf.readBigUInt64BE(base + 16) : buf.readBigUInt64LE(base + 16))
+				: (be ? buf.readUInt32BE(base + 12) : buf.readUInt32LE(base + 12));
+			if (!Number.isSafeInteger(sliceOffset) || !Number.isSafeInteger(sliceSize)) continue;
+			if (sliceOffset < headerEnd || sliceSize < 8 || sliceOffset + sliceSize > buf.length) continue;
+			if (isThinMachOForCpu(buf.subarray(sliceOffset, sliceOffset + sliceSize), expectedCpu)) return true;
 		}
 		return false;
 	}
@@ -1326,6 +1345,10 @@ function swapAndPruneVersionDir(staging, destDir, parent, version, dataRoot) {
 			retiredOld = true;
 		}
 		fs.renameSync(staging, destDir);
+		try {
+			const parentFd = fs.openSync(parent, "r");
+			try { fs.fsyncSync(parentFd); } finally { fs.closeSync(parentFd); }
+		} catch {}
 		if (retiredOld) {
 			fs.rmSync(retired, { recursive: true, force: true });
 			retiredOld = false;
@@ -1433,7 +1456,17 @@ if (mode === "darwin") {
 			fileSha256,
 			installedAt: new Date().toISOString(),
 		};
-		fs.writeFileSync(path.join(staging, "pancode-install.json"), JSON.stringify(receipt, null, 2) + "\n", { mode: 0o644 });
+		const receiptFd = fs.openSync(path.join(staging, "pancode-install.json"), "w", 0o644);
+		try {
+			fs.writeFileSync(receiptFd, JSON.stringify(receipt, null, 2) + "\n");
+			fs.fsyncSync(receiptFd);
+		} finally {
+			fs.closeSync(receiptFd);
+		}
+		try {
+			const dirFd = fs.openSync(staging, "r");
+			try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+		} catch {}
 	} catch (err) {
 		fs.rmSync(staging, { recursive: true, force: true });
 		throw err;
