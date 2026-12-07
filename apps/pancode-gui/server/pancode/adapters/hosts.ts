@@ -2,10 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { readSettings } from "../../../../../src/core/config.js";
 import { readStrictLayeredSettings } from "../../../../../src/core/settings-layers.js";
 import type { HostMutation } from "../../../contracts/hosts.js";
 import { Host, HostId } from "../../../contracts/hosts.js";
 import { CliRunner } from "../../services/cli-runner.js";
+import { fingerprint } from "../../services/operations.js";
 import { AppProblem } from "../../services/problem.js";
 import type { HostEndpoint } from "../../worker/protocol.js";
 
@@ -30,6 +32,7 @@ export async function readHosts(cwd: string): Promise<Host[]> {
 		const record = item.record === null ? null : object(item.record);
 		const projected = Value.Clean(Host, {
 			id: host.id,
+			endpointKey: fingerprint(projectEndpoint(host)),
 			host: host.host,
 			user: host.user ?? null,
 			port: host.port ?? null,
@@ -67,24 +70,33 @@ const Endpoint = Type.Object(
 );
 
 /** Proxy authorization needs the configured endpoints, not a CLI process or a project readiness inspection. */
-export function readHostEndpoints(cwd: string): HostEndpoint[] {
-	const { settings, issues } = readStrictLayeredSettings(cwd);
-	if (issues.length || settings.fleet.hosts.length > 10_000)
+export function readHostEndpoints(cwd?: string): HostEndpoint[] {
+	const project = cwd ? readStrictLayeredSettings(cwd) : null;
+	const hosts = (project?.settings ?? readSettings()).fleet.hosts;
+	if (
+		hosts.length > 10_000 ||
+		project?.issues.some(
+			({ path, kind }) =>
+				/^(?:\(root\)|fleet(?:$|\.hosts(?:$|\.|\[)))/u.test(path) || kind === "syntax" || kind === "unreadable",
+		)
+	)
 		throw new AppProblem("unavailable", "Cannot verify the registered machine endpoints.");
-	return settings.fleet.hosts.map((host) => {
-		const endpoint = Value.Clean(Endpoint, {
-			id: host.id,
-			host: host.host,
-			user: host.user ?? null,
-			port: host.port ?? null,
-			identityFile: host.identityFile ?? null,
-			connectTimeoutSec: null,
-			pancodeEntry: host.pancodeEntry ?? null,
-		});
-		if (!Value.Check(Endpoint, endpoint))
-			throw new AppProblem("unavailable", "PanCode returned an invalid machine endpoint.");
-		return endpoint;
+	return hosts.map((host) => projectEndpoint({ ...host }));
+}
+
+function projectEndpoint(host: Record<string, unknown>): HostEndpoint {
+	const endpoint = Value.Clean(Endpoint, {
+		id: host.id,
+		host: host.host,
+		user: host.user ?? null,
+		port: host.port ?? null,
+		identityFile: host.identityFile ?? null,
+		connectTimeoutSec: null,
+		pancodeEntry: host.pancodeEntry ?? null,
 	});
+	if (!Value.Check(Endpoint, endpoint))
+		throw new AppProblem("unavailable", "PanCode returned an invalid machine endpoint.");
+	return endpoint;
 }
 
 export async function mutateHost(cwd: string, mutation: HostMutation) {

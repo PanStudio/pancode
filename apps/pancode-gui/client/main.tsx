@@ -34,7 +34,8 @@ const credentials = createCredentials(
 	matchMedia("(display-mode: standalone)").matches ? "Installed app window" : "Browser window",
 );
 listenForForget(credentials.revoke);
-const client = createClient(launch, fetch, prefix, credentials);
+const endpoint = prefix ? new URLSearchParams(location.hash.slice(1)).get("endpoint") : null;
+const client = createClient(launch, fetch, prefix, credentials, endpoint);
 const local = prefix ? createClient(launch, fetch, "", credentials) : client;
 const queries = new QueryClient({
 	// A few seconds of freshness stops two views that mount together from asking for the same thing twice.

@@ -20,9 +20,9 @@ export type HostRoute =
 export interface HostAttachmentsApi {
 	/** Reconciles live routes against registered endpoints before returning their current states. */
 	list(): Promise<HostAttachment[]>;
-	attach(id: string): Promise<HostAttachment>;
+	attach(id: string, expectedKey: string): Promise<HostAttachment>;
 	/** Null for a host this app has not attached; pending while it is not ready. */
-	route(id: string): HostRoute | null;
+	route(id: string, expected: string | null): HostRoute | null;
 	/** Stop and drop the attachment of a host removed from the registry. */
 	forget(id: string): void;
 }
@@ -61,10 +61,10 @@ export function hostsRoutes(app: Hono, hub: EventHub, machines?: HostsService, a
 		if (!attachments) throw new AppProblem("unsupported", "Host attachment is not enabled on this host.");
 		return attachments;
 	};
-	const registeredRoute = async (id: string) => {
+	const registeredRoute = async (id: string, expected: string | null) => {
 		const supervisor = attached();
 		await supervisor.list();
-		return supervisor.route(id);
+		return supervisor.route(id, expected);
 	};
 	register(app, hub, routes.hosts, ({ params }) => service().list(params.id));
 	register(app, hub, routes.hostMutation, async ({ params, body }, context) => ({
@@ -75,21 +75,26 @@ export function hostsRoutes(app: Hono, hub: EventHub, machines?: HostsService, a
 		operationId: await service().mutate(null, body, idempotencyKey(context)),
 	}));
 	register(app, hub, routes.hostAttachments, async () => ({ attachments: await attached().list() }));
-	register(app, hub, routes.hostAttach, ({ params }) => attached().attach(params.id));
+	register(app, hub, routes.hostAttach, async ({ params, body }) => {
+		if (body.workspaceId) await service().checkOpen(body.workspaceId, params.id, body.endpointKey);
+		return attached().attach(params.id, body.endpointKey);
+	});
 	// The host's own API, through its forward. The local auth middleware has already checked this app's
 	// origin and the browser client's credential; only machines that are registered and ready are
 	// reachable. Each local client is its own client on the host too, so the host attributes and
 	// arbitrates its sessions per window exactly as it would for its own windows.
 	app.all("/m/:id/api/*", async (context) => {
 		const id = context.req.param("id");
-		const route = MACHINE_ID.test(id) ? await registeredRoute(id) : null;
+		const url = new URL(context.req.url);
+		const expected = url.searchParams.get("pancodeEndpoint");
+		url.searchParams.delete("pancodeEndpoint");
+		const route = MACHINE_ID.test(id) ? await registeredRoute(id, expected) : null;
 		if (!route) throw new AppProblem("not_found", `Host ${id} is not attached. Open it from Hosts first.`);
 		if (route.kind === "pending")
 			throw new AppProblem(
 				"unavailable",
 				`Host ${id} is ${route.state.replace("-", " ")}; PanCode on it is not reachable yet.`,
 			);
-		const url = new URL(context.req.url);
 		const path = url.pathname.slice(`/m/${id}`.length);
 		// Compare the path the host routes, decoded and without a trailing slash, so an encoded name cannot pass.
 		const routed = decodeRequestPath(path).replace(/\/+$/u, "");
@@ -124,7 +129,7 @@ export function hostsRoutes(app: Hono, hub: EventHub, machines?: HostsService, a
 			credential = null;
 		}
 		// An exchange can outlast the attachment that started it. Never send that credential or body on a new route.
-		const current = await registeredRoute(id);
+		const current = await registeredRoute(id, expected);
 		if (
 			credential === null ||
 			current?.kind !== "ready" ||

@@ -204,6 +204,7 @@
 												"type": "object",
 												"required": [
 													"id",
+													"endpointKey",
 													"host",
 													"user",
 													"port",
@@ -224,6 +225,10 @@
 													"id": {
 														"type": "string",
 														"pattern": "^(?!local$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+													},
+													"endpointKey": {
+														"type": "string",
+														"pattern": "^[a-f0-9]{64}$"
 													},
 													"host": {
 														"type": "string"
@@ -677,6 +682,7 @@
 												"type": "object",
 												"required": [
 													"id",
+													"endpointKey",
 													"host",
 													"user",
 													"port",
@@ -697,6 +703,10 @@
 													"id": {
 														"type": "string",
 														"pattern": "^(?!local$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+													},
+													"endpointKey": {
+														"type": "string",
+														"pattern": "^[a-f0-9]{64}$"
 													},
 													"host": {
 														"type": "string"
@@ -1122,7 +1132,7 @@
 										"attachments": {
 											"type": "array",
 											"items": {
-												"$ref": "#/components/schemas/Object_attempt_detail_host_85e8c3d2"
+												"$ref": "#/components/schemas/Object_attempt_destination_detail_7233494a"
 											}
 										}
 									},
@@ -1203,7 +1213,17 @@
 						"application/json": {
 							"schema": {
 								"type": "object",
-								"properties": {},
+								"required": ["endpointKey"],
+								"properties": {
+									"endpointKey": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{64}$"
+									},
+									"workspaceId": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+									}
+								},
 								"additionalProperties": false
 							}
 						}
@@ -1215,7 +1235,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_attempt_detail_host_85e8c3d2"
+									"$ref": "#/components/schemas/Object_attempt_destination_detail_7233494a"
 								}
 							}
 						},
@@ -35244,7 +35264,7 @@
 								"const": "host.attach"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_attempt_detail_host_85e8c3d2"
+								"$ref": "#/components/schemas/Object_attempt_destination_detail_7233494a"
 							}
 						}
 					},
@@ -36854,11 +36874,22 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_attempt_detail_host_85e8c3d2": {
+			"Object_attempt_destination_detail_7233494a": {
 				"type": "object",
-				"required": ["id", "host", "state", "since", "detail", "attempt", "retryAt", "remote"],
+				"required": [
+					"id",
+					"endpointKey",
+					"destination",
+					"host",
+					"state",
+					"since",
+					"detail",
+					"attempt",
+					"retryAt",
+					"remote"
+				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_58b857e7"
+					"$ref": "#/components/schemas/Shape_22e1dac1"
 				},
 				"additionalProperties": false
 			},
@@ -42874,6 +42905,55 @@
 					"$ref": "#/components/schemas/Array_bcad48bc"
 				}
 			},
+			"Shape_22e1dac1": {
+				"id": {
+					"type": "string",
+					"pattern": "^(?!local$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+				},
+				"endpointKey": {
+					"type": "string",
+					"pattern": "^[a-f0-9]{64}$"
+				},
+				"destination": {
+					"type": "string"
+				},
+				"host": {
+					"type": "string"
+				},
+				"state": {
+					"$ref": "#/components/schemas/Union_9440a4a5"
+				},
+				"since": {
+					"type": "string"
+				},
+				"detail": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"attempt": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"retryAt": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"remote": {
+					"$ref": "#/components/schemas/Union_e42b027a"
+				}
+			},
 			"Shape_233bb951": {
 				"type": {
 					"type": "string",
@@ -43775,48 +43855,6 @@
 				},
 				"missing": {
 					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
-				}
-			},
-			"Shape_58b857e7": {
-				"id": {
-					"type": "string",
-					"pattern": "^(?!local$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
-				},
-				"host": {
-					"type": "string"
-				},
-				"state": {
-					"$ref": "#/components/schemas/Union_9440a4a5"
-				},
-				"since": {
-					"type": "string"
-				},
-				"detail": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"attempt": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"retryAt": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"remote": {
-					"$ref": "#/components/schemas/Union_e42b027a"
 				}
 			},
 			"Shape_58cf6ac5": {

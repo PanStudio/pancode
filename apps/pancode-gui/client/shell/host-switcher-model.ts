@@ -12,6 +12,7 @@ export type AttachTone = "neutral" | "running" | "success" | "warn" | "fail";
 export interface HostChoice {
 	readonly id: string;
 	readonly label: string;
+	readonly endpointKey: string | null;
 	readonly host: string;
 	readonly state: HostAttachmentState | "local";
 	readonly detail: string | null;
@@ -28,14 +29,23 @@ export function hostChoices(
 	entryHost: string | undefined,
 ): HostChoice[] {
 	return [
-		{ id: "local", label: entryLabel(entryHost), host: "", state: "local", detail: null, current: current === null },
+		{
+			id: "local",
+			label: entryLabel(entryHost),
+			endpointKey: null,
+			host: "",
+			state: "local",
+			detail: null,
+			current: current === null,
+		},
 		...[...attachments]
 			.sort((a, b) => a.id.localeCompare(b.id))
 			.map(
 				(attachment): HostChoice => ({
 					id: attachment.id,
 					label: attachment.id,
-					host: attachment.host,
+					endpointKey: attachment.endpointKey,
+					host: attachment.destination,
 					state: attachment.state,
 					detail: attachment.detail,
 					current: attachment.id === current,
@@ -98,12 +108,13 @@ export function attachmentsSettling(attachments: readonly HostAttachment[]): boo
  */
 export function pendingOutcome(
 	attachments: readonly HostAttachment[],
-	pending: string | null,
+	pending: { id: string; endpointKey: string } | null,
 ): { kind: "go"; destination: string } | { kind: "stop" } | { kind: "wait" } {
 	if (pending === null) return { kind: "stop" };
-	const row = attachments.find((attachment) => attachment.id === pending);
-	if (!row) return { kind: "wait" };
-	if (row.state === "ready") return { kind: "go", destination: hostDestination(pending) };
+	const row = attachments.find((attachment) => attachment.id === pending.id);
+	if (!row || row.endpointKey !== pending.endpointKey) return { kind: "stop" };
+	if (row.state === "ready")
+		return { kind: "go", destination: `${hostDestination(pending.id)}#endpoint=${row.endpointKey}` };
 	if (row.state === "failed" || row.state === "version-mismatch" || row.state === "detached") return { kind: "stop" };
 	return { kind: "wait" };
 }

@@ -28,6 +28,7 @@ export function createClient(
 	fetcher: typeof fetch = fetch,
 	prefix = "",
 	credentials: Credentials = createCredentials(launch, fetcher),
+	endpoint: string | null = null,
 ) {
 	let epoch: string | undefined;
 	return {
@@ -51,6 +52,7 @@ export function createClient(
 				throw error instanceof CredentialProblem ? new ApiProblem(error.problem) : error;
 			}
 			const query = new URLSearchParams({ ticket });
+			if (endpoint !== null) query.set("pancodeEndpoint", endpoint);
 			if (after !== undefined) query.set("after", after);
 			return `${prefix}${routes.events.path}?${query}`;
 		},
@@ -71,6 +73,7 @@ export function createClient(
 				encodeURIComponent(String((input.params as Record<string, unknown>)[name])),
 			);
 			const query = new URLSearchParams();
+			if (endpoint !== null) query.set("pancodeEndpoint", endpoint);
 			const idempotency = crypto.randomUUID();
 			for (const [name, value] of Object.entries(input.query as Record<string, unknown>)) {
 				if (value !== undefined) query.set(name, String(value));

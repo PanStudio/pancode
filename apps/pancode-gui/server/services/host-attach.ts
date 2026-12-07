@@ -20,6 +20,7 @@ import {
 } from "../ssh-model.js";
 import type { HostEndpoint } from "../worker/protocol.js";
 import type { EventHub } from "./event-hub.js";
+import { fingerprint } from "./operations.js";
 import { AppProblem } from "./problem.js";
 
 export interface HostAttachDeps {
@@ -200,11 +201,15 @@ export class HostAttachments implements HostAttachmentsApi {
 		return endpoints.map((endpoint) => this.entries.get(endpoint.id)?.attachment ?? this.detached(endpoint));
 	}
 
-	async attach(id: string): Promise<HostAttachment> {
+	async attach(id: string, expectedKey?: string): Promise<HostAttachment> {
 		if (this.stopped) throw new AppProblem("unavailable", "PanCode is stopping.");
+		// An Open must not authorize against a registry read already in flight before the click.
+		if (this.reading) await this.reading;
 		const endpoint = (await this.registry()).find((candidate) => candidate.id === id);
 		if (this.stopped) throw new AppProblem("unavailable", "PanCode is stopping.");
 		if (!endpoint) throw new AppProblem("not_found", `No fleet host is registered as ${id}.`);
+		if (expectedKey !== undefined && fingerprint(endpoint) !== expectedKey)
+			throw new AppProblem("conflict", "The registered SSH destination changed. Refresh Hosts before opening it.");
 		const current = this.entries.get(id);
 		if (current && (current.attachment.state === "ready" || current.attachment.state === "connecting"))
 			return current.attachment;
@@ -235,9 +240,11 @@ export class HostAttachments implements HostAttachmentsApi {
 		this.publish(entry);
 	}
 
-	route(id: string): HostRoute | null {
+	route(id: string, expected: string | null = null): HostRoute | null {
 		const entry = this.entries.get(id);
 		if (!entry || this.stopped) return null;
+		if (expected !== null && entry.attachment.endpointKey !== expected)
+			throw new AppProblem("conflict", "The registered destination changed. Select the host again before continuing.");
 		const state = entry.attachment.state;
 		if (state !== "ready") return { kind: "pending", state };
 		const live = entry.live;
@@ -280,6 +287,8 @@ export class HostAttachments implements HostAttachmentsApi {
 	private detached(endpoint: HostEndpoint): HostAttachment {
 		return {
 			id: endpoint.id,
+			endpointKey: fingerprint(endpoint),
+			destination: `${endpoint.user ? `${endpoint.user}@` : ""}${endpoint.host}${endpoint.port !== null ? ` · port ${endpoint.port}` : ""}`,
 			host: endpoint.host,
 			state: "detached",
 			since: this.startedAt,

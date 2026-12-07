@@ -162,6 +162,12 @@ export function appLinks(app: AppRecord, path: string) {
 	};
 	return {
 		local: () => link(`http://127.0.0.1:${app.port}`),
-		network: async () => (app.listen === null ? null : link(networkOrigin(app.listen, app.port))),
+		network: async () => {
+			if (app.listen === null) return null;
+			const origin = new URL(networkOrigin(app.listen, app.port));
+			// As for a managed app, loopback must confirm this network authority at issuance.
+			const ticket = await launchTicket(app.port, app.token, origin.host);
+			return ticket ? `${origin.origin}${path}#ticket=${ticket}` : null;
+		},
 	};
 }

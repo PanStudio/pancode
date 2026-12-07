@@ -7,6 +7,7 @@ import { Id } from "./common.js";
 const closed = { additionalProperties: false };
 const nullableText = Type.Union([Type.String(), Type.Null()]);
 export const HostId = Type.String({ pattern: "^(?!local$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" });
+export const EndpointKey = Type.String({ pattern: "^[a-f0-9]{64}$" });
 export const HostAdd = Type.Object(
 	{
 		id: HostId,
@@ -41,6 +42,7 @@ const HostChecks = Type.Object(
 export const Host = Type.Object(
 	{
 		id: HostId,
+		endpointKey: EndpointKey,
 		host: Type.String(),
 		user: nullableText,
 		port: Type.Union([Type.Integer(), Type.Null()]),
@@ -100,6 +102,8 @@ export type HostAttachmentState = Static<typeof HostAttachmentState>;
 export const HostAttachment = Type.Object(
 	{
 		id: HostId,
+		endpointKey: EndpointKey,
+		destination: Type.String(),
 		host: Type.String(),
 		state: HostAttachmentState,
 		/** When the state was entered. */

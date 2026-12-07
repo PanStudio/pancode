@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { Empty, Id } from "./common.js";
-import { HostAttachment, HostAttachments, HostId, HostMutation, Hosts } from "./hosts.js";
+import { EndpointKey, HostAttachment, HostAttachments, HostId, HostMutation, Hosts } from "./hosts.js";
 import { Accepted } from "./operations.js";
 import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
@@ -50,6 +50,7 @@ export const installationRoutes = {
 		...post,
 		status: 200,
 		params: Type.Object({ id: HostId }, { additionalProperties: false }),
+		body: Type.Object({ endpointKey: EndpointKey, workspaceId: Type.Optional(Id) }, { additionalProperties: false }),
 		response: HostAttachment,
 		summary: "Start or resume this app's attachment to the host's own GUI over SSH, answering the current state.",
 		...runtimeRoutes.hostAttach,

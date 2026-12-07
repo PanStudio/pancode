@@ -13,7 +13,8 @@ import { attachmentsSettling, pendingOutcome } from "./host-switcher-model.js";
  */
 export function useHostAttach(local: Client, enabled = true) {
 	const queries = useQueryClient();
-	const [pending, setPending] = useState<string | null>(null);
+	type Target = { id: string; endpointKey: string; workspaceId?: string };
+	const [pending, setPending] = useState<Target | null>(null);
 	const attachments = useQuery({
 		queryKey: ["host-attachments"],
 		queryFn: ({ signal }) => local.call(routes.hostAttachments, emptyInput, undefined, signal),
@@ -25,8 +26,8 @@ export function useHostAttach(local: Client, enabled = true) {
 		meta: { errorSurface: "inline" },
 	});
 	const attach = useMutation({
-		mutationFn: (id: string) => local.call(routes.hostAttach, { ...emptyInput, params: { id } }),
-		onSuccess: (attachment: HostAttachment) => {
+		mutationFn: ({ id, ...body }: Target) => local.call(routes.hostAttach, { ...emptyInput, params: { id }, body }),
+		onSuccess: (attachment: HostAttachment, target: Target) => {
 			queries.setQueryData<HostAttachments>(["host-attachments"], (current) =>
 				current
 					? {
@@ -36,10 +37,15 @@ export function useHostAttach(local: Client, enabled = true) {
 						}
 					: { attachments: [attachment] },
 			);
+			if (attachment.endpointKey === target.endpointKey) setPending(target);
 		},
-		onError: () => setPending(null),
+		onError: () => {
+			setPending(null);
+			void queries.invalidateQueries({ queryKey: ["host-attachments"] });
+			void queries.invalidateQueries({ queryKey: ["hosts"] });
+		},
 	});
-	const rows = attachments.data?.attachments ?? [];
+	const rows = attachments.isError ? [] : (attachments.data?.attachments ?? []);
 	useEffect(() => {
 		const outcome = pendingOutcome(rows, pending);
 		if (outcome.kind === "go") {
@@ -49,13 +55,12 @@ export function useHostAttach(local: Client, enabled = true) {
 	}, [rows, pending]);
 	return {
 		attachments: rows,
-		error: attachments.error,
+		error: attach.error ?? attachments.error,
 		loading: attachments.isPending,
-		pending,
-		open: (id: string) => {
-			if (pending !== null) return;
-			setPending(id);
-			attach.mutate(id);
+		pending: pending?.id ?? (attach.isPending ? attach.variables.id : null),
+		open: (id: string, endpointKey: string, workspaceId?: string) => {
+			if (pending !== null || attach.isPending) return;
+			attach.mutate({ id, endpointKey, ...(workspaceId ? { workspaceId } : {}) });
 		},
 	};
 }

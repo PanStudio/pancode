@@ -82,9 +82,8 @@ export function HostSwitcher({
 							disabled={choice.current || pending !== null}
 							title={choice.detail ?? undefined}
 							onClick={() => {
-								if (choice.state === "local" || choice.state === "ready")
-									window.location.assign(hostDestination(choice.state === "local" ? null : choice.id));
-								else open(choice.id);
+								if (choice.state === "local") window.location.assign(hostDestination(null));
+								else if (choice.endpointKey) open(choice.id, choice.endpointKey);
 							}}
 						>
 							<Icon name={choice.current ? "check" : "system"} />
@@ -103,7 +102,7 @@ export function HostSwitcher({
 				{loading ? <p className="wb-note">Reading hosts…</p> : null}
 				{error ? (
 					<p className="wb-note" role="alert">
-						Hosts unavailable.
+						{error.message}
 					</p>
 				) : null}
 				{!loading && !error && attachments.length === 0 ? (

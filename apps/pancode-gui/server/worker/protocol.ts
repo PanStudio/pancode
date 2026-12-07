@@ -44,7 +44,7 @@ export type HostEndpoint = {
 export type RuntimeInfo = { entry: string; packageRoot: string; execArgv: string[]; threadId: number };
 export interface Methods {
 	"hosts.list": { params: { cwd: string }; result: Host[] };
-	"hosts.endpoints": { params: { cwd: string }; result: HostEndpoint[] };
+	"hosts.endpoints": { params: { cwd?: string }; result: HostEndpoint[] };
 	"hosts.mutate": { params: { cwd: string; mutation: HostMutation }; result: { id: string; message: string } };
 	"setup.status": { params: { cwd?: string }; result: unknown };
 	"runtime.info": { params: Record<string, never>; result: RuntimeInfo };

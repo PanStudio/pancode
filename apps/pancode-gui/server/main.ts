@@ -289,8 +289,8 @@ export async function main(args = process.argv.slice(2)) {
 	/** What the `--listen` listener answers to once it is bound; a loopback-only server keeps none. */
 	let network: string[] = [];
 	const attachments = new HostAttachments({
-		// The registry is user-level; the state directory is a canonical cwd the CLI runner accepts.
-		endpoints: async () => reads.call("hosts.endpoints", { cwd: await realpath(stateRoot) }, { deadlineMs: 65_000 }),
+		// Open uses only the installation's registered endpoints, never a project override.
+		endpoints: () => reads.call("hosts.endpoints", {}),
 		local: () => ({ pancode: getVersionInfo().pancode, build: runningBuildId }),
 		hub,
 		env,

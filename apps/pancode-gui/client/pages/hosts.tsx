@@ -206,35 +206,35 @@ function HostDetail({
 	attachment: HostAttachment | undefined;
 	opening: boolean;
 	/** Absent while this window already shows a host, whose registry is not this machine's. */
-	onOpen: ((id: string) => void) | undefined;
+	onOpen: ((id: string, endpointKey: string) => void) | undefined;
 }) {
 	const [confirm, setConfirm] = useState<"check" | "remove" | null>(null);
 	const { projectRoot } = view;
 	const status = hostStatus(machine, view);
+	const workerDestination = `${machine.user ? `${machine.user}@` : ""}${machine.host}${machine.port !== null ? ` · port ${machine.port}` : ""}`;
 	// The status line already carries the service's reason for a blocked host.
 	const detailReason = machine.reason && !status.next?.includes(machine.reason) ? machine.reason : null;
 	const attachState = attachment?.state ?? "detached";
 	const open = openAction(attachState, opening);
+	const agrees = attachment !== undefined && attachment.endpointKey === machine.endpointKey;
 	const attachStatus = attachmentStatus(opening ? "connecting" : attachState);
 	const install = attachment ? attachInstallCommand(attachment) : null;
 	return (
 		<article className="machines-detail" aria-label={`Host ${machine.id}`}>
 			<div className="machines-section-heading">
 				<div>
-					<span className="machines-kicker">Registered host</span>
+					<span className="machines-kicker">{onOpen ? "Registered attachment destination" : "Worker destination"}</span>
 					<h2>{machine.id}</h2>
 				</div>
 				<Icon name="system" />
 			</div>
 			<p className="machines-address">
-				{machine.user ? `${machine.user}@` : ""}
-				{machine.host}
-				{machine.port !== null ? ` · port ${machine.port}` : ""}
+				{onOpen ? (attachment?.destination ?? "No verified attachment destination") : workerDestination}
 			</p>
 			<dl className="machines-facts">
 				<div>
-					<dt>Registration</dt>
-					<dd>Saved in your PanCode settings</dd>
+					<dt>{projectRoot ? "Project worker destination" : "Worker destination"}</dt>
+					<dd>{workerDestination}</dd>
 				</div>
 				<div>
 					<dt>Worker capacity</dt>
@@ -311,7 +311,14 @@ function HostDetail({
 			{onOpen ? (
 				<div className="machines-evidence">
 					<span className="machines-kicker">Open its PanCode</span>
-					<StatusMark tone={attachStatus.tone} label={attachStatus.label} live={attachStatus.tone === "running"} />
+					{agrees ? (
+						<StatusMark tone={attachStatus.tone} label={attachStatus.label} live={attachStatus.tone === "running"} />
+					) : (
+						<p className="machines-reason">
+							Open is unavailable until the inventory and registered SSH destination agree. Refresh records after checking the
+							settings.
+						</p>
+					)}
 					<p className="machines-caption">
 						Open switches this window to the PanCode installed on {machine.id}, with its own projects, tasks and settings. It
 						works only once this host is reachable and runs this same PanCode build; the project readiness above does not show
@@ -327,7 +334,14 @@ function HostDetail({
 			) : null}
 			<div className="machines-actions">
 				{onOpen ? (
-					<button type="button" className="machines-primary" disabled={open.disabled} onClick={() => onOpen(machine.id)}>
+					<button
+						type="button"
+						className="machines-primary"
+						disabled={!agrees || open.disabled}
+						onClick={() => {
+							if (agrees) onOpen(attachment.id, attachment.endpointKey);
+						}}
+					>
 						<Icon name="external" /> {open.label}
 					</button>
 				) : null}
@@ -530,6 +544,7 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 	}, [operation.data, request, epochChanged, queries, store]);
 	const busy = saved.sending || (request !== null && !request.settled);
 	const machines = inventory.data?.hosts ?? [];
+	const registered = new Map(attach.attachments.map((row) => [row.id, row]));
 	// The server's ageMs plus the time held, both ends on this browser's clock, as dataUpdatedAt is.
 	const heldMs = inventory.dataUpdatedAt > 0 ? Date.now() - inventory.dataUpdatedAt : 0;
 	const view: HostView = { heldMs, projectRoot: inventory.data?.projectRoot ?? null };
@@ -583,6 +598,7 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 						: "A registered host is available to every project. Whether it can run workers is answered per project, so open a workspace first."}
 				</p>
 			</div>
+			{attach.error && <p role="alert">{attach.error.message}</p>}
 			{inventory.error && (
 				<div className="machines-operation" role="alert">
 					<p>The saved host registry could not be read. {inventory.error.message}</p>
@@ -760,7 +776,14 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 						</section>
 						<div className="machines-section-heading machines-registry-heading">
 							<h2>Registered hosts</h2>
-							<button type="button" disabled={inventory.isFetching} onClick={() => void inventory.refetch()}>
+							<button
+								type="button"
+								disabled={inventory.isFetching}
+								onClick={() => {
+									void inventory.refetch();
+									void queries.invalidateQueries({ queryKey: ["host-attachments"] });
+								}}
+							>
 								{inventory.isFetching ? "Refreshing…" : "Refresh records"}
 							</button>
 						</div>
@@ -845,7 +868,11 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 														{machine.maxWorkers} {machine.maxWorkers === 1 ? "worker" : "workers"}
 													</span>
 												</span>
-												<span className="machines-row-host">{machine.host}</span>
+												<span className="machines-row-host">
+													{client.machine
+														? machine.host
+														: (registered.get(machine.id)?.destination ?? "No verified attachment destination")}
+												</span>
 												<StatusMark tone={status.tone} label={status.label} />
 												<span className="machines-row-age">{hostAge(machine, view)}</span>
 											</button>
@@ -859,9 +886,13 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 										view={view}
 										busy={busy}
 										onAction={act}
-										attachment={attach.attachments.find((row) => row.id === selected.id)}
+										attachment={!inventory.error ? registered.get(selected.id) : undefined}
 										opening={attach.pending === selected.id}
-										onOpen={client.machine === null ? attach.open : undefined}
+										onOpen={
+											client.machine === null
+												? (hostId, endpointKey) => attach.open(hostId, endpointKey, id || undefined)
+												: undefined
+										}
 									/>
 								)}
 							</div>
