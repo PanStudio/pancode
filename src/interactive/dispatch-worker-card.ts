@@ -484,12 +484,24 @@ export function dispatchCardBody(
 		bodyLines.push(...cardWrappedValueLines(theme, "detail", theme.fg("annotation", detail), contentWidth));
 	const phase = row.telemetry?.settled?.phaseTiming;
 	const routeDecisionMs = row.telemetry?.settled?.routeDecision?.durationMs;
+	const hostChecks =
+		row.telemetry?.result?.state === "resolved" ? row.telemetry.result.value.hostVerification?.checks : undefined;
+	const ranChecks = hostChecks?.filter((check) => check.notRun === undefined && check.durationMs > 0) ?? [];
+	const hostChecksMs = ranChecks.reduce((sum, check) => sum + check.durationMs, 0);
 	const timingUnits = [
 		...(phase?.queueWaitMs != null && (phase.queueWaitMs >= 1000 || (options.expanded === true && phase.queueWaitMs > 0))
 			? [theme.fg("body", `queued ${formatElapsed(phase.queueWaitMs)}`)]
 			: []),
 		...(options.expanded === true && phase?.totalEndToEndMs != null && phase.totalEndToEndMs > 0
 			? [theme.fg("body", `end-to-end ${formatElapsed(phase.totalEndToEndMs)}`)]
+			: []),
+		...(options.expanded === true && hostChecksMs > 0
+			? [
+					theme.fg(
+						"body",
+						`host checks ${formatElapsed(hostChecksMs)}${ranChecks.length > 1 ? ` (${ranChecks.length})` : ""}`,
+					),
+				]
 			: []),
 		...(options.expanded === true && routeDecisionMs !== undefined && routeDecisionMs > 0
 			? [theme.fg("annotation", `route ${formatElapsed(routeDecisionMs)}`)]

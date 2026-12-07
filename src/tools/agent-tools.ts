@@ -177,6 +177,10 @@ export interface ToolFinishEvent {
 	toolCallId?: string;
 	posture: "operating";
 	durationMs: number;
+	/** Time the call spent parked awaiting operator approval; absent when zero. */
+	parkedMs?: number;
+	/** Time spent in middleware hooks around this call; absent when zero. */
+	hookMs?: number;
 	outcome: ToolOutcome;
 	terminate?: boolean;
 	reason?: string;
@@ -314,19 +318,25 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 		callerOnHookTime?.(ms);
 	};
 	const executedMs = (): number =>
-		Math.max(0, Math.round(performance.now() - startedAtClock) - parkedMs - Math.round(hookMs));
+		Math.max(0, Math.round(performance.now() - startedAtClock) - Math.round(parkedMs) - Math.round(hookMs));
 	// The registry scopes its own work the same way, so the record joins its session, turn, tool call and the model
 	// call that asked for it (#434).
 	const telemetryCtx = withToolTelemetryContext(invokeOpts, telemetryContext);
 	const finish = (outcome: ToolOutcome, extra: Parameters<typeof emitFinish>[4], result?: ToolResult): void => {
-		emitFinish(telemetry, spec.name, executedMs, outcome, extra);
+		const roundedParkedMs = Math.round(parkedMs);
+		const roundedHookMs = Math.round(hookMs);
+		emitFinish(telemetry, spec.name, executedMs, outcome, {
+			...extra,
+			...(roundedParkedMs > 0 ? { parkedMs: roundedParkedMs } : {}),
+			...(roundedHookMs > 0 ? { hookMs: roundedHookMs } : {}),
+		});
 		recordToolSettled(
 			telemetryCtx,
 			spec.name,
 			outcome,
 			executedMs(),
-			parkedMs,
-			Math.round(hookMs),
+			roundedParkedMs,
+			roundedHookMs,
 			extra,
 			result,
 			toolSettledFacets(spec.name, args, result, extra?.skillActivation),
@@ -550,6 +560,8 @@ function emitFinish(
 		denial?: ToolDenial;
 		skillActivation?: SkillActivation;
 		toolCallId?: string;
+		parkedMs?: number;
+		hookMs?: number;
 		executionStarted?: true;
 		executionDecisions?: ReadonlyArray<SafetyDecision>;
 	},
@@ -559,6 +571,8 @@ function emitFinish(
 		tool,
 		posture: "operating",
 		durationMs: executedMs(),
+		...(extra?.parkedMs !== undefined && extra.parkedMs > 0 ? { parkedMs: extra.parkedMs } : {}),
+		...(extra?.hookMs !== undefined && extra.hookMs > 0 ? { hookMs: extra.hookMs } : {}),
 		outcome,
 	};
 	if (extra?.toolCallId !== undefined) event.toolCallId = extra.toolCallId;

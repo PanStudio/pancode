@@ -763,7 +763,11 @@ export function renderDeckDrawer(
 		const pushSessionRow = (): void => {
 			if (!toolsLine || rows.length >= preTraceLimit) return;
 			const sessionTag = innerW < 68 ? "SESS" : "SESSION";
-			rows.push(taggedRow(theme, sessionTag, "sectionHeading", toolsLine, theme.fg("metadata", "session"), innerW));
+			const sessionRight =
+				telemetry.kind === "ready" && telemetry.sessionToolTime !== undefined
+					? theme.fg("annotation", `${telemetry.sessionToolTime} in tools`)
+					: theme.fg("metadata", "session");
+			rows.push(taggedRow(theme, sessionTag, "sectionHeading", toolsLine, sessionRight, innerW));
 		};
 
 		if (policy.provenance) {

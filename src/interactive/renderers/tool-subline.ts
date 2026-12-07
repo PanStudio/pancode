@@ -149,6 +149,8 @@ const REFUSED_OBJECT_FLOOR = 32;
 
 export interface StatusMeta {
 	durationMs?: number | undefined;
+	parkedMs?: number | undefined;
+	hookMs?: number | undefined;
 	elapsedMs?: number | undefined;
 	outcome?: ToolExecutionFinished["outcome"];
 	/** Refusal reason, rendered only alongside a non-executed outcome. */
@@ -217,8 +219,20 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
 		const elapsed = liveElapsed(meta.elapsedMs, budget);
 		return ` ${theme.fg("activity", GLYPH.running)}${elapsed === null ? "" : toolMeta(` ${elapsed}`)}${live}`;
 	}
+	const overheadNotes: string[] = [];
+	if (budget !== "never") {
+		const parked = meta.parkedMs !== undefined && meta.parkedMs >= 1000 ? optionalCompactMs(meta.parkedMs) : null;
+		const hooks = meta.hookMs !== undefined && meta.hookMs >= 1000 ? optionalCompactMs(meta.hookMs) : null;
+		if (parked !== null) overheadNotes.push(`${parked} approval`);
+		if (hooks !== null) overheadNotes.push(`${hooks} hooks`);
+	}
 	const duration = budgetedDuration(meta.durationMs, budget);
-	const durationSuffix = duration ? toolMeta(`${SEP}${duration}`) : "";
+	const durationText = duration
+		? overheadNotes.length > 0
+			? `${duration} (${overheadNotes.join(", ")})`
+			: duration
+		: overheadNotes.join(", ");
+	const durationSuffix = durationText ? toolMeta(`${SEP}${durationText}`) : "";
 	if (status === "ok") return ` ${green(STATUS_OK_GLYPH)}${durationSuffix}`;
 	if (status === "unfinished") return ` ${yellow(GLYPH.warn)}${durationSuffix}`;
 	if (status === "cancelled") return ` ${toolMeta(GLYPH.cancelled)}${durationSuffix}`;
@@ -636,7 +650,14 @@ export function previewActionRows(
 	const status = sublineStatus(call);
 	const meta: StatusMeta =
 		"result" in call
-			? { durationMs: call.durationMs, outcome: call.outcome, blockReason: call.blockReason, policy }
+			? {
+					durationMs: call.durationMs,
+					parkedMs: call.parkedMs,
+					hookMs: call.hookMs,
+					outcome: call.outcome,
+					blockReason: call.blockReason,
+					policy,
+				}
 			: { elapsedMs: call.elapsedMs, live, policy };
 	let parts = sublineParts(call, status, meta, width);
 	// A narrow row gives up who requested the call before any of the command it ran.
@@ -669,7 +690,14 @@ export function renderToolSubline(
 	const status = sublineStatus(call);
 	const meta: StatusMeta =
 		"result" in call
-			? { durationMs: call.durationMs, outcome: call.outcome, blockReason: call.blockReason, policy }
+			? {
+					durationMs: call.durationMs,
+					parkedMs: call.parkedMs,
+					hookMs: call.hookMs,
+					outcome: call.outcome,
+					blockReason: call.blockReason,
+					policy,
+				}
 			: { elapsedMs: call.elapsedMs, policy };
 	// A failed call always shows its bounded body, which carries the diagnosis;
 	// the row states the outcome once and never excerpts the body onto itself.

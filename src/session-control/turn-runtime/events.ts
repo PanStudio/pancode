@@ -87,6 +87,8 @@ function enrichToolExecutionEnd(
 			? {}
 			: {
 					outcome: admission.outcome,
+					...(admission.parkedMs !== undefined && admission.parkedMs > 0 ? { parkedMs: admission.parkedMs } : {}),
+					...(admission.hookMs !== undefined && admission.hookMs > 0 ? { hookMs: admission.hookMs } : {}),
 					// The registry's per-call classification and admission
 					// decision. Headless receipts count safety decisions and
 					// tell a successful write from any other success with

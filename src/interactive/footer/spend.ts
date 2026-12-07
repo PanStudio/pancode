@@ -6,6 +6,7 @@ import { type FactMetric, factRef } from "../../core/telemetry/dto-refs.js";
 import type { EconomyQuantities } from "../../core/telemetry/economy.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import { renderCompactCount, renderCount } from "../../core/telemetry/render.js";
+import { usageLineFigure, usageSaysNothing } from "../../core/views/usage-words.js";
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import { RATE_MIN_WINDOW_MS } from "../../session-control/assistant-generation-timing.js";
 import { type ReasoningUsageView, reasoningFromQuantity } from "../status/reasoning.js";
@@ -61,6 +62,8 @@ interface FooterSpend {
 	} | null;
 	/** The newest main call's speed once it settles; the streaming turn's live rate is the footer's own. */
 	speed: FooterSpeed | null;
+	/** Cumulative session tool execution time from telemetry overhead; absent when unmeasured or zero. */
+	sessionToolTime?: string;
 	/** The session's economics total as the S10 projection folds it, which the receipt chips render; fees stay out. */
 	economy?: EconomyQuantities;
 	/** The connections the projection's calls drew on, which link the quota accounts whose window leads the receipt. */
@@ -92,6 +95,14 @@ const knownValue = (quantity: Quantity): { value: number; estimated: boolean } |
 	"kind" in quantity.fact && (quantity.fact.kind === "measured" || quantity.fact.kind === "estimated")
 		? { value: quantity.fact.value, estimated: quantity.fact.kind === "estimated" }
 		: null;
+
+function positiveDuration(quantity: Quantity | null | undefined): string | null {
+	if (!quantity || !contributed(quantity)) return null;
+	const knownVal = factKnownValue(quantity.fact);
+	if (!Number.isFinite(knownVal) || knownVal <= 0) return null;
+	const figure = usageLineFigure(quantity);
+	return usageSaysNothing(figure) ? null : figure;
+}
 
 function footerSpeed(call: CallRowV1): FooterSpeed {
 	const output = call.usage ? knownValue(call.usage.output) : null;
@@ -136,6 +147,7 @@ export function footerTelemetry(view: TelemetryView | null | undefined): FooterT
 		return quantity ? measuredCount(quantity) : null;
 	};
 	const economy = view.economy();
+	const sessionToolTime = positiveDuration(session.overhead.tool);
 	const spend: FooterTelemetry = {
 		kind: "ready",
 		tokens: contributed(session.totals.tokens) ? renderCompactCount(session.totals.tokens.fact) : null,
@@ -194,6 +206,7 @@ export function footerTelemetry(view: TelemetryView | null | undefined): FooterT
 				})()
 			: null,
 		speed: main ? footerSpeed(main) : null,
+		...(sessionToolTime !== null ? { sessionToolTime } : {}),
 		economy: economy.total,
 		economyConnections: economy.groups.connection.map((group) => group.key),
 	};

@@ -137,6 +137,8 @@ export function renderToolExecution(
 	const status = settledStatus(finished);
 	const statusMeta: StatusMeta = {
 		durationMs: finished.durationMs,
+		parkedMs: finished.parkedMs,
+		hookMs: finished.hookMs,
 		outcome: finished.outcome,
 		blockReason: finished.blockReason,
 	};
@@ -202,6 +204,8 @@ export function renderToolResultOnly(
 	const status = settledStatus(finished);
 	const statusMeta: StatusMeta = {
 		durationMs: finished.durationMs,
+		parkedMs: finished.parkedMs,
+		hookMs: finished.hookMs,
 		outcome: finished.outcome,
 		blockReason: finished.blockReason,
 	};

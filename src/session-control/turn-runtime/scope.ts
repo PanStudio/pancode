@@ -32,6 +32,8 @@ export type SettledToolOutcome = Pick<
 	| "outcome"
 	| "reason"
 	| "durationMs"
+	| "parkedMs"
+	| "hookMs"
 	| "actionClass"
 	| "decision"
 	| "deniedPark"

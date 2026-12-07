@@ -125,6 +125,8 @@ export function createChatToolEvents(scope: ChatPanelScope) {
 			// carry them so the ledger line and replay render identical facts.
 			const enriched = event as {
 				durationMs?: unknown;
+				parkedMs?: unknown;
+				hookMs?: unknown;
 				resultSummary?: unknown;
 				outcome?: unknown;
 				blockReason?: unknown;
@@ -167,6 +169,12 @@ export function createChatToolEvents(scope: ChatPanelScope) {
 				// would measure rehydration, not the tool.
 				const elapsed = Math.max(0, now() - tool.startedAtMs);
 				if (elapsed > 0) tool.durationMs = elapsed;
+			}
+			if (typeof enriched.parkedMs === "number" && Number.isFinite(enriched.parkedMs) && enriched.parkedMs > 0) {
+				tool.parkedMs = enriched.parkedMs;
+			}
+			if (typeof enriched.hookMs === "number" && Number.isFinite(enriched.hookMs) && enriched.hookMs > 0) {
+				tool.hookMs = enriched.hookMs;
 			}
 			if (
 				enriched.resultSummary !== null &&
