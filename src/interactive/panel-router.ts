@@ -31,16 +31,12 @@ const PANEL_OVERLAY_STATES: ReadonlySet<OverlayState> = new Set<OverlayState>([
 	"dispatch-board",
 	"collectives",
 	"tasks",
+	"board",
 	"view",
 	"memory",
 	"context-view",
 	"usage",
 ]);
-
-function isBoardFilter(initialFilter: string | undefined): boolean {
-	const trimmed = (initialFilter ?? "").trim().toLowerCase();
-	return trimmed === "board" || trimmed.startsWith("board:");
-}
 
 export interface PanelRouterDeps {
 	getOverlayState: () => OverlayState;
@@ -53,18 +49,15 @@ export interface PanelRouterDeps {
 }
 
 export interface PanelRouter {
-	/** Active top-bar panel derived from live overlay state and board/views selection. */
+	/** Active top-bar panel derived from live overlay state. */
 	activePanel(): PanelId;
 	/** True while the screen is on Chat or an internal panel, never over a blocking modal. */
 	canSwitch(): boolean;
 	/** Jump directly to `panel`; returns false when a blocking modal holds the screen. */
 	select(panel: PanelId): boolean;
-	/** Record how `/view` opened so Board vs Views highlights accurately. */
-	noteViewOpened(initialFilter?: string): void;
 }
 
 export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
-	let viewPanelKind: "board" | "views" = "views";
 	let lastPanel: PanelId = "chat";
 
 	const canSwitch = (): boolean => {
@@ -75,7 +68,6 @@ export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
 	const activePanel = (): PanelId => {
 		const state = deps.getOverlayState();
 		if (state === "closed") {
-			if (lastPanel !== "chat") viewPanelKind = "views";
 			lastPanel = "chat";
 			return "chat";
 		}
@@ -87,11 +79,11 @@ export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
 			lastPanel = "tasks";
 			return "tasks";
 		}
-		if (state === "view") {
-			lastPanel = viewPanelKind;
-			return viewPanelKind;
+		if (state === "board") {
+			lastPanel = "board";
+			return "board";
 		}
-		if (state === "memory" || state === "context-view" || state === "usage") {
+		if (state === "view" || state === "memory" || state === "context-view" || state === "usage") {
 			lastPanel = "views";
 			return "views";
 		}
@@ -107,9 +99,9 @@ export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
 			case "tasks":
 				return state === "tasks";
 			case "board":
-				return state === "view" && viewPanelKind === "board";
+				return state === "board";
 			case "views":
-				return state === "view" && viewPanelKind === "views";
+				return state === "view";
 		}
 	};
 
@@ -122,7 +114,6 @@ export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
 		if (deps.getOverlayState() !== "closed") return true;
 		switch (target) {
 			case "chat":
-				viewPanelKind = "views";
 				lastPanel = "chat";
 				break;
 			case "agents":
@@ -134,12 +125,10 @@ export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
 				lastPanel = "tasks";
 				break;
 			case "board":
-				viewPanelKind = "board";
 				deps.openBoard();
 				lastPanel = "board";
 				break;
 			case "views":
-				viewPanelKind = "views";
 				deps.openViews();
 				lastPanel = "views";
 				break;
@@ -152,8 +141,5 @@ export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
 		activePanel,
 		canSwitch,
 		select,
-		noteViewOpened(initialFilter?: string): void {
-			viewPanelKind = isBoardFilter(initialFilter) ? "board" : "views";
-		},
 	};
 }

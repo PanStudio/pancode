@@ -151,6 +151,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 			deps.requestRender();
 			return result;
 		},
+		...(deps.openBoard ? { openBoard: deps.openBoard } : {}),
 		openView: deps.openView,
 		...(deps.panes ? { panes: deps.panes } : {}),
 		...(deps.attach ? { attach: deps.attach } : {}),

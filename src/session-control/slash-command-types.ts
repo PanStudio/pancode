@@ -618,6 +618,8 @@ interface SessionCommandContext {
 	openMemory?: () => void;
 	/** Opt-in import from the newest structured handoff; absent when the host has no task bank. */
 	seedTaskMemory?: () => TaskMemorySeedCommandResult;
+	/** Open or close the in-process Board panel (`/board`). Absent outside interactive mode. */
+	openBoard?: (action: "toggle" | "hide" | "close" | { view: string }) => BoardSlashOutcome;
 	/** Open `/view`, the full observability artifact viewer. */
 	openView?: (filter?: string) => void;
 	/**
@@ -782,3 +784,9 @@ export interface BuiltinSlashCommand {
 	/** Execute `command` against `ctx`. Called only for kinds declared in `kinds`. */
 	handle(command: SlashCommand, ctx: SlashCommandContext): undefined | "rejected";
 }
+
+export type BoardSlashOutcome =
+	| { status: "opened" }
+	| { status: "closed" }
+	| { status: "busy" }
+	| { status: "not-found"; view: string; views: ReadonlyArray<string> };

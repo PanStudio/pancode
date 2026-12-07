@@ -496,7 +496,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			}
 		}
 		if (!deps.isSearchFocused?.() && overlayOwnsInput(deps.getOverlayState()) && deps.canSwitchPanel?.() === true) {
-			for (const id of PANEL_ACTION_ORDER) {
+			for (const id of [...PANEL_ACTION_ORDER, "pancode.board.toggle" as const]) {
 				if (deps.matchesAction(data, id) && deps.dispatchAction(id)) return { consume: true };
 			}
 		}

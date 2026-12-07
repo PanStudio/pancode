@@ -77,7 +77,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		closeOverlay: () => scope.overlayLifecycle?.closeOverlay(),
 		openAgents: () => scope.overlayLifecycle?.toggleDispatchBoardOverlay(),
 		openTasks: () => scope.overlayLifecycle?.openTasksOverlayState(),
-		openBoard: () => scope.overlayLifecycle?.openViewOverlayState("board"),
+		openBoard: () => scope.overlayLifecycle?.openBoardOverlayState(),
 		openViews: () => scope.overlayLifecycle?.openViewOverlayState(),
 		onPanelChanged: () => tui.requestRender(),
 	});

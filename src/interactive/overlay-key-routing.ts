@@ -29,6 +29,7 @@ export type OverlayState =
 	| "tasks"
 	| "decisions"
 	| "memory"
+	| "board"
 	| "view"
 	| "model"
 	| "model-scope"
@@ -377,6 +378,7 @@ export function routeOverlayKey(
 		!isKeyRepeat(data) &&
 		(deps.canToggleOwner?.() ?? true) &&
 		((overlayState === "dispatch-board" && matches(data, "pancode.dispatchBoard.toggle")) ||
+			(overlayState === "board" && matches(data, "pancode.board.toggle")) ||
 			(overlayState === "tasks" && matches(data, "pancode.tasks.open")) ||
 			(overlayState === "tree" && matches(data, "pancode.session.tree")) ||
 			(overlayState === "model" && matches(data, "pancode.model.select")) ||
@@ -425,6 +427,7 @@ export function routeOverlayKey(
 	if (overlayState === "tasks") return false;
 	if (overlayState === "decisions") return false;
 	if (overlayState === "memory") return false;
+	if (overlayState === "board") return false;
 	if (overlayState === "view") return false;
 	if (overlayState === "model") return false;
 	// The scope dialog owns Esc itself: cancelling it must leave the model where

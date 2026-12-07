@@ -152,7 +152,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 	"pancode.board.toggle": {
 		defaultKeys: "alt+k",
 		label: "Board",
-		description: "Board dock: show or hide the analysis views (twice quickly closes); /view board without panes",
+		description: "Toggle the in-process Board panel (/board)",
 		command: "/board",
 		scope: "composer",
 		kind: "toggle",

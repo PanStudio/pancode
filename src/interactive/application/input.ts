@@ -15,7 +15,7 @@ import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { TuiAltScreen } from "../../engine/tui.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
-import { pressBoardKey, pressFilesKey } from "../interactive-dock-keys.js";
+import { pressFilesKey } from "../interactive-dock-keys.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
@@ -228,7 +228,10 @@ export function createAppInput(scope: ApplicationScope) {
 			backgroundActiveDispatch,
 			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
 			toggleWorkersDock: () => pressWorkersKey("composer"),
-			toggleBoard: () => pressBoardKey(deps, notify, dockKeys, "composer"),
+			toggleBoard: () => {
+				if (panelRouter.activePanel() === "board") panelRouter.select("chat");
+				else panelRouter.select("board");
+			},
 			selectPanel: (panel) => panelRouter.select(panel),
 			canSwitchPanel: () => panelRouter.canSwitch(),
 		},

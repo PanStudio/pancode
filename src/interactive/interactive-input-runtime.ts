@@ -901,6 +901,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		tasks: "Tasks",
 		decisions: "Decisions",
 		memory: "Memory",
+		board: "Board",
 		view: "View",
 		model: "Model",
 		"model-scope": "Model cycle set",
