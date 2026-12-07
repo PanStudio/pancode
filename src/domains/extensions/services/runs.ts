@@ -421,6 +421,7 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 			let answersDir: string | null = null;
 			let answersPath: string | null = null;
 			if (run.answers !== null) {
+				makeDirectorySync(deps.tempRoot, 0o700);
 				answersDir = mkdtempSync(join(deps.tempRoot, "run-answers-"));
 				answersPath = join(answersDir, "answers.txt");
 				writeFileSync(answersPath, run.answers, { encoding: "utf8", mode: 0o600 });

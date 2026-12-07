@@ -14,18 +14,22 @@
  */
 import {
 	closeSync,
-	cpSync,
+	copyFileSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
+	readlinkSync,
+	realpathSync,
+	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 	writeSync,
 } from "node:fs";
 import os from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ExtensionRunCommandResult, ExtensionRunEnd, ExtensionWorkPlace } from "@pancode/sdk/extension";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { resolvePackageRoot } from "../core/package-root.js";
@@ -109,6 +113,14 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 function isSameOrInside(child: string, parent: string): boolean {
 	const rel = relative(parent, child);
 	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function physicalPath(target: string): string {
+	try {
+		return realpathSync(target);
+	} catch {
+		return canonicalizeRawPath(target, "/") ?? resolve(target);
+	}
 }
 
 function processEnv(): Record<string, string> {
@@ -253,28 +265,71 @@ function readProbe(probe: CampaignProbe, result: ExtensionRunCommandResult): Cam
 	}
 }
 
+const FIXTURE_SKIP_SUFFIXES = [
+	join(".pancode", "data", "campaign"),
+	join(".pancode", "data", "arena"),
+	join(".pancode", "data", "research"),
+	join(".pancode", "worktrees"),
+] as const;
+
+function shouldSkipFixturePath(source: string, absExclude: string, physExclude: string, absProject: string): boolean {
+	const absSource = resolve(source);
+	if (isSameOrInside(absSource, absExclude) || isSameOrInside(absSource, absProject)) return true;
+	const physSource = physicalPath(absSource);
+	if (isSameOrInside(physSource, physExclude)) return true;
+	return FIXTURE_SKIP_SUFFIXES.some((suffix) => absSource.endsWith(`${sep}${suffix}`));
+}
+
 /**
  * Copy a fixture directory into `project`, skipping the campaign output root itself
- * (so running against the current workspace never recurses into `.pancode/data/campaign`)
- * and replacing masked special files with empty files.
+ * (so running against the current workspace never recurses into `.pancode/data/campaign`
+ * or trips `cpSync`'s destination-inside-source refusal) and replacing masked special
+ * files with empty files.
  */
 function copyFixture(fixture: string, project: string, excludeRoot: string): void {
 	const absExclude = resolve(excludeRoot);
-	const masked: string[] = [];
-	cpSync(fixture, project, {
-		recursive: true,
-		filter: (source, destination) => {
-			const absSource = resolve(source);
-			if (isSameOrInside(absSource, absExclude)) return false;
-			if (absSource.endsWith(join(".pancode", "data", "campaign"))) return false;
-			if (absSource.endsWith(join(".pancode", "data", "arena"))) return false;
-			const stat = lstatSync(source);
-			if (stat.isFile() || stat.isDirectory() || stat.isSymbolicLink()) return true;
-			masked.push(destination);
-			return false;
-		},
-	});
-	for (const destination of masked) writeFileSync(destination, "");
+	const physExclude = physicalPath(absExclude);
+	const absProject = resolve(project);
+	const copyTree = (srcDir: string, destDir: string): void => {
+		makeDirectorySync(destDir);
+		for (const name of readdirSync(srcDir)) {
+			const srcPath = join(srcDir, name);
+			if (shouldSkipFixturePath(srcPath, absExclude, physExclude, absProject)) continue;
+			const destPath = join(destDir, name);
+			const stat = lstatSync(srcPath);
+			if (stat.isDirectory()) {
+				const existing = lstatSync(destPath, { throwIfNoEntry: false });
+				if (existing !== undefined && !existing.isDirectory()) {
+					rmSync(destPath, { recursive: true, force: true });
+				}
+				copyTree(srcPath, destPath);
+			} else if (stat.isSymbolicLink()) {
+				if (lstatSync(destPath, { throwIfNoEntry: false }) !== undefined) {
+					rmSync(destPath, { recursive: true, force: true });
+				}
+				const target = readlinkSync(srcPath);
+				if (process.platform === "win32") {
+					const targetIsDir = statSync(srcPath, { throwIfNoEntry: false })?.isDirectory() === true;
+					symlinkSync(target, destPath, targetIsDir ? "junction" : "file");
+				} else {
+					symlinkSync(target, destPath);
+				}
+			} else if (stat.isFile()) {
+				const existing = lstatSync(destPath, { throwIfNoEntry: false });
+				if (existing !== undefined && (existing.isSymbolicLink() || existing.isDirectory())) {
+					rmSync(destPath, { recursive: true, force: true });
+				}
+				copyFileSync(srcPath, destPath);
+			} else {
+				const existing = lstatSync(destPath, { throwIfNoEntry: false });
+				if (existing !== undefined && (existing.isSymbolicLink() || existing.isDirectory())) {
+					rmSync(destPath, { recursive: true, force: true });
+				}
+				writeFileSync(destPath, "");
+			}
+		}
+	};
+	copyTree(fixture, project);
 }
 
 function buildRunEnvPolicy(workspace: string): RunEnvPolicy {
@@ -414,6 +469,15 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 		}
 		const id = newCampaignId();
 		const out = request.out !== null ? resolve(workspace, request.out) : join(campaignDataDir(workspace), id);
+		if (resolve(out) === resolve(fixture) || physicalPath(out) === physicalPath(fixture)) {
+			throw new Error(`--out ${out} cannot be the same directory as --fixture`);
+		}
+		if (request.grader !== null) {
+			const grader = resolve(workspace, request.grader);
+			if (isSameOrInside(out, grader) || isSameOrInside(physicalPath(out), physicalPath(grader))) {
+				throw new Error(`--out ${out} is inside --grader ${grader}`);
+			}
+		}
 		const outLstat = lstatSync(out, { throwIfNoEntry: false });
 		if (outLstat !== undefined) {
 			const outStat = statSync(out, { throwIfNoEntry: false });
@@ -594,6 +658,8 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 				const resolved = resolveRunPlace(place);
 				return { cwd: resolved.cwd, root: resolved.workspaceRoot };
 			};
+			const tempRoot = join(os.tmpdir(), "pancode-tui-campaign");
+			makeDirectorySync(tempRoot, 0o700);
 			const runs = createExtensionRunService({
 				ceilings: {
 					maxConcurrent: 1,
@@ -607,7 +673,7 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 				envPolicy: buildRunEnvPolicy(workspace),
 				yoloRefusal: () => containedYoloRefusal("campaign entries"),
 				resolvePlace: resolveRunPlace,
-				tempRoot: join(os.tmpdir(), "pancode-tui-campaign"),
+				tempRoot,
 				readOnly: () => options?.standingTurnConstraints?.()?.readOnly === true,
 				...(options?.standingTurnConstraints !== undefined ? { toolConstraints: options.standingTurnConstraints } : {}),
 				homes: {
