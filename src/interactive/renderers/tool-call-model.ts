@@ -77,6 +77,8 @@ export interface ToolExecutionFinished {
 	result: unknown;
 	isError: boolean;
 	durationMs?: number | undefined;
+	parkedMs?: number | undefined;
+	hookMs?: number | undefined;
 	actor?: "operator" | "harness" | undefined;
 	requestedBy?: string | undefined;
 	/** Persisted summary (bytes, truncated, offloadPath, observation counts). */

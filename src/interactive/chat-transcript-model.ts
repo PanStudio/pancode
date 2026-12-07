@@ -255,6 +255,10 @@ export type ToolSegment = {
 	startedAtMs?: number;
 	/** Completed call duration in milliseconds (event-supplied or measured locally). */
 	durationMs?: number;
+	/** Time spent parked awaiting operator approval; absent when zero. */
+	parkedMs?: number;
+	/** Time spent in middleware hooks around this call; absent when zero. */
+	hookMs?: number;
 	/** Persisted result summary (bytes, truncated, offloadPath, observation) from the chat loop. */
 	resultSummary?: Record<string, unknown> | undefined;
 	/**

@@ -48,6 +48,8 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 				outcome: event.outcome,
 				...(event.reason === undefined ? {} : { reason: event.reason }),
 				durationMs: event.durationMs,
+				...(event.parkedMs !== undefined && event.parkedMs > 0 ? { parkedMs: event.parkedMs } : {}),
+				...(event.hookMs !== undefined && event.hookMs > 0 ? { hookMs: event.hookMs } : {}),
 				...(event.actionClass === undefined ? {} : { actionClass: event.actionClass }),
 				...(event.decision === undefined ? {} : { decision: event.decision }),
 				...(event.deniedPark === true ? { deniedPark: true } : {}),
