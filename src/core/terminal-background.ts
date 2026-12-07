@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { detectEditorTerminal } from "./editor-terminal.js";
+import { reportTerminalVersion } from "./terminal-host.js";
 import { colorDisabled } from "./terminal-preferences.js";
 import { type Rgb, relativeLuminance, type ThemeBackground, xtermRgb } from "./theme-token-hex.js";
 
@@ -192,6 +193,8 @@ function colorFromOsc11(reply: string): Rgb | null {
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
 const DA1_REPLY = /\u001b\[\?([\d;]*)c/gu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
+const XTVERSION_REPLY = /\u001bP>\|([^\u001b]*)\u001b\\/gu;
 
 /**
  * Whether a Primary Device Attributes (DA1) reply advertises Sixel graphics (parameter `4`),
@@ -214,10 +217,6 @@ export function terminalSupportsSixel(): boolean | null {
 	return reportedSixel;
 }
 
-function hasEnvValue(value: string | undefined): boolean {
-	return typeof value === "string" && value.trim().length > 0;
-}
-
 /**
  * The image protocol `PI_IMAGE_PROTOCOL` forces, read exactly as pi-tui's `terminal-image.js` reads it
  * (lowercased, not trimmed): `"kitty"` or `"iterm2"`, `"none"` for `none` or `0`, else null when pi-tui
@@ -232,55 +231,12 @@ export function recognizedImageProtocolOverride(
 	return null;
 }
 
-/** Whether `env` runs inside a herdr pane (`TERM_PROGRAM=herdr` or truthy `HERDR_ENV`). */
-export function isInsideHerdr(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-	if ((env.TERM_PROGRAM ?? "").trim().toLowerCase() === "herdr") return true;
-	const herdrEnv = (env.HERDR_ENV ?? "").trim().toLowerCase();
-	return herdrEnv.length > 0 && herdrEnv !== "0" && herdrEnv !== "false";
-}
-
-/**
- * Whether the outer terminal hosting herdr is known to display Kitty graphics forwarded
- * from a pane. herdr's embedded `libghostty` answers Kitty queries itself, while herdr
- * only forwards placements to outer terminals that speak Kitty; Windows Terminal, VS Code,
- * SSH sessions, and unknown terminals leave reserved rows blank.
- *
- * herdr strips `KITTY_WINDOW_ID`, `WEZTERM_PANE`, and `WT_SESSION` when spawning panes,
- * so sibling signals that survive pane spawn are checked too while explicit non-Kitty
- * hosts (`WT_SESSION`, `WT_PROFILE_ID`, editor terminals) and remote sessions are rejected.
- */
-export function herdrOuterTerminalSupportsKitty(
-	env: Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-	// The SSH check `open-browser.ts` `isSshSession` makes, inlined: this module runs before the first frame and
-	// stays off that module's process-spawning import closure.
-	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return false;
-	if (detectEditorTerminal(env) !== null) return false;
-	if (
-		hasEnvValue(env.VSCODE_INJECTION) ||
-		hasEnvValue(env.VSCODE_IPC_HOOK_CLI) ||
-		hasEnvValue(env.WT_SESSION) ||
-		hasEnvValue(env.WT_PROFILE_ID)
-	) {
-		return false;
-	}
-	return (
-		hasEnvValue(env.KITTY_WINDOW_ID) ||
-		hasEnvValue(env.KITTY_INSTALLATION_DIR) ||
-		hasEnvValue(env.KITTY_PID) ||
-		hasEnvValue(env.GHOSTTY_RESOURCES_DIR) ||
-		hasEnvValue(env.WEZTERM_PANE) ||
-		hasEnvValue(env.WEZTERM_EXECUTABLE) ||
-		hasEnvValue(env.WARP_SESSION_ID) ||
-		hasEnvValue(env.WARP_TERMINAL_SESSION_UUID)
-	);
-}
-
 /**
  * Ask the terminal for its background before anything else owns stdin. The
- * OSC 11 query is followed by DA1, which every terminal answers, so a terminal
- * that ignores OSC 11 costs one round trip rather than the timeout. Bytes that
- * are not one of the two replies, such as keys typed during the probe, are
+ * OSC 11 query is followed by XTVERSION, whose reply names the terminal to
+ * terminal-host.ts, and DA1, which every terminal answers, so a terminal that
+ * ignores either query costs one round trip rather than the timeout. Bytes that
+ * are not one of the three replies, such as keys typed during the probe, are
  * handed back to stdin for the editor.
  */
 export async function probeTerminalBackground(
@@ -323,14 +279,15 @@ export async function probeTerminalBackground(
 		stdin.setRawMode(true);
 		stdin.on("data", onData);
 		stdin.resume();
-		// With a forced theme in VS Code, skip OSC 11 and ask DA1 alone for image support.
-		stdout.write(themeForced ? "\u001b[c" : "\u001b]11;?\u0007\u001b[c");
+		// With a forced theme in VS Code, skip OSC 11 and ask XTVERSION and DA1 alone for image support.
+		stdout.write(themeForced ? "\u001b[>0q\u001b[c" : "\u001b]11;?\u0007\u001b[>0q\u001b[c");
 	});
 	stdin.pause();
 	stdin.setRawMode(wasRaw);
 	const sixel = da1SupportsSixel(reply);
 	if (sixel !== null) reportedSixel = sixel;
-	const rest = reply.replace(OSC11_REPLY, "").replace(DA1_REPLY, "");
+	for (const [, version = ""] of reply.matchAll(XTVERSION_REPLY)) reportTerminalVersion(version);
+	const rest = reply.replace(OSC11_REPLY, "").replace(XTVERSION_REPLY, "").replace(DA1_REPLY, "");
 	if (rest.length > 0) stdin.unshift(Buffer.from(rest, "latin1"));
 	if (!themeForced) {
 		const color = colorFromOsc11(reply);

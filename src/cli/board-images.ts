@@ -9,12 +9,8 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import {
-	herdrOuterTerminalSupportsKitty,
-	isInsideHerdr,
-	recognizedImageProtocolOverride,
-	terminalBackgroundColor,
-} from "../core/terminal-background.js";
+import { recognizedImageProtocolOverride, terminalBackgroundColor } from "../core/terminal-background.js";
+import { hostImageProtocol } from "../core/terminal-host.js";
 import type { ColorDepth } from "../core/terminal-preferences.js";
 import { displayImageMimeType } from "../core/tool-result-images.js";
 import type { BoardRow } from "../core/views/board-layout.js";
@@ -31,16 +27,14 @@ const CACHE_LIMIT = 16;
 export type BoardPaneRow = BoardRow | { painted: string; spans?: undefined; open?: undefined };
 
 /**
- * Whether Kitty images reach the screen: pi-tui says the terminal speaks Kitty, and inside herdr the terminal around
- * herdr is one that draws them, since herdr answers Kitty itself and forwards the picture only to such a terminal.
- * A `PI_IMAGE_PROTOCOL` value pi-tui recognizes decides on its own.
+ * Whether Kitty images reach the screen: a `PI_IMAGE_PROTOCOL` value pi-tui recognizes decides on its own; otherwise
+ * the host decides from what pi-tui detected (terminal-host.ts): inside herdr the terminal around herdr must draw
+ * them, since herdr answers Kitty itself and forwards the picture only to such a terminal, and PanTerm draws them.
  */
 function kittyReachesScreen(env: NodeJS.ProcessEnv = process.env): boolean {
-	if (getCapabilities().images !== "kitty") return false;
-	const override = recognizedImageProtocolOverride(env);
-	if (override !== null) return override === "kitty";
-	if (!isInsideHerdr(env)) return true;
-	return herdrOuterTerminalSupportsKitty(env);
+	const detected = getCapabilities().images;
+	if (recognizedImageProtocolOverride(env) !== null) return detected === "kitty";
+	return hostImageProtocol(detected, env) === "kitty";
 }
 
 interface ImageSource {
