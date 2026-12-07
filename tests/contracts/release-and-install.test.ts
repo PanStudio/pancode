@@ -894,4 +894,138 @@ if (action === "activate") {
 			strictEqual(existsSync(join(home, "pancode", "data", "tools", "panterm")), false, "no Linux copy under WSL");
 		});
 	}
+
+	it("release PanTerm local ingestion validates archives, checksums, versions, and target coverage", async () => {
+		const pantermModule = new URL("../../scripts/release/panterm.mjs", import.meta.url).href;
+		const { ingestPantermAssets, parsePantermArchiveName, requiredPantermTargets, resolvePantermDirs } = await import(
+			pantermModule
+		);
+
+		deepStrictEqual(parsePantermArchiveName("panterm-0.5.32-1-linux-x64.tar.gz"), {
+			filename: "panterm-0.5.32-1-linux-x64.tar.gz",
+			version: "0.5.32-1",
+			target: "linux-x64",
+		});
+		strictEqual(parsePantermArchiveName("panterm-0.5.32-1-linux-x64.tar.gz.sha256"), null);
+		strictEqual(parsePantermArchiveName("panterm-..-linux-x64.tar.gz"), null);
+
+		deepStrictEqual(requiredPantermTargets(["linux-x64"], {}), ["linux-x64"]);
+		deepStrictEqual(requiredPantermTargets(["linux-x64"], { WSL_DISTRO_NAME: "Ubuntu-24.04" }), ["linux-x64", "win-x64"]);
+		deepStrictEqual(requiredPantermTargets(["linux-arm64", "linux-x64-musl", "linux-x64-glibc-217"], {}), []);
+		deepStrictEqual(requiredPantermTargets(["linux-x64", "win-x64", "darwin-arm64", "darwin-x64"], {}), [
+			"darwin-arm64",
+			"darwin-x64",
+			"linux-x64",
+			"win-x64",
+		]);
+
+		const scratch = mkdtempSync(join(tmpdir(), "pancode-panterm-ingest-"));
+		cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
+		const linuxWinDir = join(scratch, "linux-win");
+		const macDir = join(scratch, "mac");
+		const assetsDir = join(scratch, "assets");
+		mkdirSync(linuxWinDir, { recursive: true });
+		mkdirSync(macDir, { recursive: true });
+		mkdirSync(assetsDir, { recursive: true });
+
+		// Unsupported targets require no PanTerm directory.
+		strictEqual(ingestPantermAssets({ pantermDirs: [], bundleTargets: ["linux-arm64"], assetsDir, env: {} }), null);
+		// Supported target without any PanTerm directory fails loudly.
+		throws(
+			() => ingestPantermAssets({ pantermDirs: [], bundleTargets: ["linux-x64"], assetsDir, env: {} }),
+			/missing required PanTerm release archive\(s\) for linux-x64/u,
+		);
+
+		// Build valid Linux ELF tar.gz, Windows PE zip, and macOS Mach-O tar.gz fixtures.
+		const linStage = join(scratch, "lin-stage");
+		mkdirSync(join(linStage, "panterm"), { recursive: true });
+		const elfBin = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.from("fake-elf")]);
+		writeFileSync(join(linStage, "panterm", "panterm"), elfBin, { mode: 0o755 });
+		writeFileSync(join(linStage, "panterm", "LICENSE"), "MIT\n");
+		writeFileSync(join(linStage, "panterm", "README.md"), "PanTerm\n");
+		const linName = "panterm-0.5.32-1-linux-x64.tar.gz";
+		execFileSync("tar", ["-czf", join(linuxWinDir, linName), "-C", linStage, "panterm"]);
+		const linSha = createHash("sha256")
+			.update(readFileSync(join(linuxWinDir, linName)))
+			.digest("hex");
+		writeFileSync(join(linuxWinDir, `${linName}.sha256`), `${linSha}  ${linName}\n`);
+
+		const peBin = Buffer.concat([Buffer.from([0x4d, 0x5a]), Buffer.from("fake-pe-exe")]);
+		const winName = "panterm-0.5.32-1-win-x64.zip";
+		writeFileSync(
+			join(linuxWinDir, winName),
+			buildSyntheticZip([
+				{ name: "panterm/panterm.exe", data: peBin },
+				{ name: "panterm/LICENSE", data: Buffer.from("MIT\n") },
+				{ name: "panterm/README.md", data: Buffer.from("PanTerm\n") },
+			]),
+		);
+		const winSha = createHash("sha256")
+			.update(readFileSync(join(linuxWinDir, winName)))
+			.digest("hex");
+		writeFileSync(join(linuxWinDir, "SHA256SUMS"), `${linSha}  ${linName}\n${winSha}  ${winName}\n`);
+
+		const macStage = join(scratch, "mac-stage");
+		mkdirSync(join(macStage, "PanTerm.app", "Contents", "MacOS"), { recursive: true });
+		const machoBin = Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), Buffer.from("fake-macho")]);
+		writeFileSync(join(macStage, "PanTerm.app", "Contents", "Info.plist"), "<plist/>\n");
+		writeFileSync(join(macStage, "PanTerm.app", "Contents", "MacOS", "panterm"), machoBin, { mode: 0o755 });
+		const macArmName = "panterm-0.5.32-1-darwin-arm64.tar.gz";
+		execFileSync("tar", ["-czf", join(macDir, macArmName), "-C", macStage, "PanTerm.app"]);
+
+		const dirs = resolvePantermDirs({ cliDirs: [linuxWinDir], env: { PANCODE_PANTERM_DIR: macDir } });
+		deepStrictEqual(dirs, [linuxWinDir, macDir]);
+
+		const ingested = ingestPantermAssets({
+			pantermDirs: dirs,
+			bundleTargets: ["linux-x64", "win-x64", "darwin-arm64"],
+			assetsDir,
+			env: {},
+		});
+		strictEqual(ingested?.version, "0.5.32-1");
+		deepStrictEqual(ingested?.files, [macArmName, linName, winName]);
+		strictEqual(ingested?.assets["linux-x64"].sha256, linSha);
+		strictEqual(ingested?.assets["linux-x64"].binarySha256, createHash("sha256").update(elfBin).digest("hex"));
+		strictEqual(ingested?.assets["win-x64"].sha256, winSha);
+		strictEqual(ingested?.assets["win-x64"].binarySha256, createHash("sha256").update(peBin).digest("hex"));
+		strictEqual(ingested?.assets["darwin-arm64"].binarySha256, createHash("sha256").update(machoBin).digest("hex"));
+		ok(existsSync(join(assetsDir, linName)));
+		ok(existsSync(join(assetsDir, winName)));
+		ok(existsSync(join(assetsDir, macArmName)));
+
+		// Sidecar checksum mismatch is refused loudly.
+		writeFileSync(join(linuxWinDir, `${linName}.sha256`), `${"0".repeat(64)}  ${linName}\n`);
+		throws(
+			() =>
+				ingestPantermAssets({
+					pantermDirs: [linuxWinDir],
+					bundleTargets: ["linux-x64"],
+					assetsDir,
+					env: {},
+				}),
+			/lists 0{64}/u,
+		);
+		writeFileSync(join(linuxWinDir, `${linName}.sha256`), `${linSha}  ${linName}\n`);
+
+		// Mixed PanTerm versions across targets are refused loudly.
+		const mismatchDir = join(scratch, "mac-v2");
+		mkdirSync(mismatchDir, { recursive: true });
+		execFileSync("tar", [
+			"-czf",
+			join(mismatchDir, "panterm-0.5.33-1-darwin-arm64.tar.gz"),
+			"-C",
+			macStage,
+			"PanTerm.app",
+		]);
+		throws(
+			() =>
+				ingestPantermAssets({
+					pantermDirs: [linuxWinDir, mismatchDir],
+					bundleTargets: ["linux-x64", "darwin-arm64"],
+					assetsDir,
+					env: {},
+				}),
+			/disagree on version/u,
+		);
+	});
 });

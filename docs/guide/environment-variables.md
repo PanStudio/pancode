@@ -146,6 +146,7 @@ Written without backticks because `check-hygiene` scans `src/` and `scripts/buil
 | PANCODE_WEB_CLI | [process-policy.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/process-policy.ts) | Absolute PanCode CLI path the desktop app server starts as its ACP child (falls back to `dist/cli/index.js`, then `pancode` on PATH; see [gui.md](gui.md)). |
 | PANCODE_REAL_SYSTEMD | [process-policy.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/process-policy.ts) | `1` permits enabling systemd user unit pointing into a temporary directory. |
 | PANCODE_RELEASE_TARBALL | [ci.mjs](https://github.com/PanStudio/pancode/blob/main/scripts/ci/ci.mjs) | Path of the built npm tarball the package tests install; set by `pnpm run ci` and the CI test jobs. |
+| PANCODE_PANTERM_DIR | [panterm.mjs](https://github.com/PanStudio/pancode/blob/main/scripts/release/panterm.mjs) | Local directory (or `path.delimiter`-separated list of directories) holding prebuilt `panterm-<version>-<target>.(tar.gz\|zip)` archives ingested into release builds alongside `--panterm-dir`. |
 
 Desktop app test fixtures also read PANCODE_WEB_COMMAND_LOG, PANCODE_WEB_COMMAND_SCENARIO, PANCODE_WEB_FIXTURE_LOG, PANCODE_WEB_FIXTURE_SCENARIO, PANCODE_WEB_FIXTURE_ROUTE, PANCODE_WEB_FIXTURE_PROMPT_TURNS, PANCODE_WEB_FIXTURE_REPLAY_TURNS, PANCODE_WEB_FIXTURE_LIBRARY_RELOAD, and PANCODE_TEST_OPENAI_KEY (unused in production builds).
 

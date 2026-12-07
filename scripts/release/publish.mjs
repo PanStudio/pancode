@@ -73,6 +73,14 @@ export function readRelease(directory, commit, changelog = readFileSync(join(roo
 	);
 	for (const name of release.assets.filter((asset) => asset !== "SHA256SUMS"))
 		if (sums.get(name) !== sha256(join(directory, "assets", name))) problems.push(`${name} does not match SHA256SUMS`);
+	if (release.panterm?.assets) {
+		for (const [target, entry] of Object.entries(release.panterm.assets)) {
+			if (!release.assets.includes(entry.file))
+				problems.push(`PanTerm ${target} asset ${entry.file} is missing from release.assets`);
+			else if (sums.get(entry.file) !== entry.sha256)
+				problems.push(`PanTerm ${target} asset ${entry.file} does not match release.panterm sha256`);
+		}
+	}
 	const integrity = `sha512-${createHash("sha512")
 		.update(readFileSync(join(directory, "assets", release.tarball)))
 		.digest("base64")}`;
