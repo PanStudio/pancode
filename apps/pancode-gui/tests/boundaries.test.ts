@@ -75,6 +75,7 @@ const httpModules = new Map([
 			"findPanterm",
 			"findWindowsPanterm",
 			"pantermConfigDir",
+			"pantermConfigFiles",
 			"pantermShell",
 			"writePantermConfig",
 		]),

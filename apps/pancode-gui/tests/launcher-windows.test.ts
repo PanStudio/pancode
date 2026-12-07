@@ -617,6 +617,42 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 	assert.equal(migratePins.length, 1);
 	assert.equal(migratePins[0]?.PANCODE_WIN_PREVIOUS_TARGET, contractPanterm);
 	assert.equal(migratePins[0]?.PANCODE_WIN_PREVIOUS_ARGS, legacyPtArgs);
+
+	// A native refresh that fails on pin update (after rewriting panterm/config.toml, launch.ps1, icon and PanCode.lnk)
+	// rolls every PanCode-written file back so windows.json stays valid instead of flagging the install as modified.
+	const priorNativeCfg = await readFile(join(legacyPtAppDir, "panterm", "config.toml"), "utf8");
+	const priorNativeLaunch = await readFile(join(legacyPtAppDir, "launch.ps1"), "utf8");
+	const priorNativeMenu = await readFile(legacyPtMenu);
+	const priorNativeOwner = await readFile(join(local, "pancode", "gui", "menu-owner.json"));
+	const priorNativeEntries = (await readdir(legacyPtAppDir)).sort();
+	const altIcon = fileURLToPath(new URL("../client/public/favicon.png", import.meta.url));
+	const failingNativePinPs = async (script: string, values: Record<string, string> = {}) => {
+		if (script.includes("--list --verbose"))
+			return JSON.stringify({ distro: "Ubuntu-24.04", user: "dev", command: "/home/dev/.local/bin/pancode" });
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		else if (values.PANCODE_WIN_PIN_FOLDER) {
+			assert.notEqual(await readFile(join(legacyPtAppDir, "panterm", "config.toml"), "utf8"), priorNativeCfg);
+			throw new Error("native pin update exploded");
+		}
+		return "";
+	};
+	await assert.rejects(
+		installWindowsLauncher(
+			legacyPtDir,
+			{ ...launch, icon: altIcon },
+			[legacyPtPrograms, "", local, legacyPtPin],
+			"win32",
+			failingNativePinPs,
+			env,
+		),
+		/native pin update exploded/,
+	);
+	assert.equal(await readFile(join(legacyPtAppDir, "panterm", "config.toml"), "utf8"), priorNativeCfg);
+	assert.equal(await readFile(join(legacyPtAppDir, "launch.ps1"), "utf8"), priorNativeLaunch);
+	assert.deepEqual(await readFile(legacyPtMenu), priorNativeMenu);
+	assert.deepEqual(await readFile(join(local, "pancode", "gui", "menu-owner.json")), priorNativeOwner);
+	assert.deepEqual((await readdir(legacyPtAppDir)).sort(), priorNativeEntries);
+	assert.equal(await windowsLauncherStatus(legacyPtDir, "win32"), "installed");
 });
 
 test("WSL launcher with Windows PanTerm points PanCode.lnk at stable launch.ps1 with native console fallback", async (t) => {
@@ -707,6 +743,54 @@ test("WSL launcher with Windows PanTerm points PanCode.lnk at stable launch.ps1 
 	assert.ok(launchPs.includes("conhost.exe"));
 	assert.ok(launchPs.includes(`-d Ubuntu-24.04 -u ${userInfo().username} --cd ~ --exec ${stableLauncher}`));
 	assert.equal(await windowsLauncherStatus(bgDir, "linux"), "installed");
+
+	// A WSL refresh that fails after writing panterm/config.toml and scripts (either at shortcut staging or pin update)
+	// restores every PanCode-written file so windowsLauncherStatus stays installed instead of modified.
+	const priorWslCfg = await readFile(join(manifest.appLocalDirectory, "panterm", "config.toml"), "utf8");
+	const priorWslLaunch = await readFile(join(manifest.appLocalDirectory, "launch.ps1"), "utf8");
+	const priorWslMenu = await readFile(join(programsLocal, "PanCode.lnk"));
+	const priorWslBoot = await readFile(join(startupLocal, "PanCode (background).lnk"));
+	const priorWslOwner = await readFile(join(localLocal, "pancode", "gui", "menu-owner.json"));
+	const stableLauncher2 = join(root, "bin/pancode-v2");
+	await writeFile(stableLauncher2, "#!/bin/sh\n");
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({
+			schema: 3,
+			kind: "pancode-installer",
+			current: versionDir,
+			node: versionNode,
+			launcher: stableLauncher2,
+		}),
+	);
+	const failingWslPinPs = async (_script: string, values: Record<string, string> = {}) => {
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(resolvePath(values.PANCODE_WIN_MENU_PATH), JSON.stringify(values));
+		if (values.PANCODE_WIN_STARTUP_PATH) await writeFile(resolvePath(values.PANCODE_WIN_STARTUP_PATH), "startup-v2");
+		if (values.PANCODE_WIN_PIN_FOLDER) {
+			assert.notEqual(await readFile(join(manifest.appLocalDirectory, "panterm", "config.toml"), "utf8"), priorWslCfg);
+			throw new Error("wsl pin update exploded");
+		}
+		return "";
+	};
+	await assert.rejects(
+		installWindowsLauncher(
+			bgDir,
+			{ node: process.execPath, entry: serverEntry, icon },
+			folders,
+			"linux",
+			failingWslPinPs,
+			{ WSL_DISTRO_NAME: "Ubuntu-24.04", PATH: "" },
+			{ mountRoot, wsl: true },
+		),
+		/wsl pin update exploded/,
+	);
+	assert.equal(await readFile(join(manifest.appLocalDirectory, "panterm", "config.toml"), "utf8"), priorWslCfg);
+	assert.equal(await readFile(join(manifest.appLocalDirectory, "launch.ps1"), "utf8"), priorWslLaunch);
+	assert.deepEqual(await readFile(join(programsLocal, "PanCode.lnk")), priorWslMenu);
+	assert.deepEqual(await readFile(join(startupLocal, "PanCode (background).lnk")), priorWslBoot);
+	assert.deepEqual(await readFile(join(localLocal, "pancode", "gui", "menu-owner.json")), priorWslOwner);
+	assert.equal(await windowsLauncherStatus(bgDir, "linux"), "installed");
+
 	// Removing Windows PanTerm leaves the WSL Start Menu launcher intact (it falls back to conhost without rerun).
 	await rm(join(contractDir, "panterm.exe"));
 	assert.equal(await windowsLauncherStatus(bgDir, "linux"), "installed");
