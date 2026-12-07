@@ -483,7 +483,7 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		},
 		promptHint:
 			'When the operator asks to see a dispatched agent ("show me the tester"), call panes(action="show", target=<agent id>). ' +
-			'When asked to open a tab with PanCode or Panos in a folder, call panes(action="handoff", peer="pancode", where="tab", cwd=<folder>) and omit brief (omit tab unless naming a specific new tab; tab and background placements open without splitting and need no column width). ' +
+			'When asked to open a tab with PanCode or Panos in a folder, call panes(action="handoff", peer="pancode", where="tab", cwd=<folder>) and omit brief (omit tab unless naming a specific new tab; new tabs and background skip the split floor, while reusing an existing tab splits). ' +
 			'When asked to open a pane and run Claude, use panes(action="handoff", peer="claude-code") and omit brief unless a task was supplied. ' +
 			'brief is the CLI initial user prompt, not instructions for starting it. open with view="shell" opens a bare utility shell. ' +
 			"Only handoff panes support send/read/wait; utility panes cannot be driven or reused through this tool. " +

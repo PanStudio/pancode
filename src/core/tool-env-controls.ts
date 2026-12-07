@@ -12,7 +12,7 @@ import {
 import { sha256Hex } from "./hash.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { resolvePackageRoot } from "./package-root.js";
-import { disabledToolHerdrSocket, isInsidePancodePaneHost } from "./pane-host-socket.js";
+import { disabledToolHerdrSocket, isLaunchedInPancodePaneHost, PANCODE_PRIVATE_HOST_ENV } from "./pane-host-socket.js";
 import { relaunchScript } from "./relaunch-script.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { pancodeStateDir, pancodeStatePath } from "./xdg.js";
@@ -77,19 +77,21 @@ function toolTmuxDir(): string | null {
 }
 
 /**
- * Drops the host terminal's coordinates from a tool command's environment, in place. Inside PanCode's own private pane
- * host, `HERDR_SOCKET_PATH` is pointed at a disabled socket inside that host's private runtime dir so a bare `herdr`
- * cannot fall back to the operator's outer default socket (I-15); plain terminals, SSH and operator-owned pane hosts
- * stay unredirected. Under tmux, a private socket directory stops a bare `tmux` from reaching the host server.
+ * Drops the host terminal's coordinates from a tool command's environment, in place. Inside PanCode's own launched
+ * private pane host (`PANCODE_PRIVATE_PANE_HOST=1` plus a PanCode host socket), `HERDR_SOCKET_PATH` is pointed at a
+ * disabled socket inside that host's private runtime dir so a bare `herdr` cannot fall back to the operator's outer
+ * default socket (I-15); plain terminals, SSH and operator-owned pane hosts stay unredirected. Under tmux, a private
+ * socket directory stops a bare `tmux` from reaching the host server.
  */
 export function dropHostTerminalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-	const privateHostSocket = isInsidePancodePaneHost(process.env)
+	const privateHostSocket = isLaunchedInPancodePaneHost(process.env)
 		? process.env.HERDR_SOCKET_PATH
-		: isInsidePancodePaneHost(env)
+		: isLaunchedInPancodePaneHost(env)
 			? env.HERDR_SOCKET_PATH
 			: null;
 	for (const key of Object.keys(env)) if (key.startsWith("HERDR_")) Reflect.deleteProperty(env, key);
 	for (const key of HOST_TERMINAL_ENV_KEYS) Reflect.deleteProperty(env, key);
+	Reflect.deleteProperty(env, PANCODE_PRIVATE_HOST_ENV);
 	if (privateHostSocket !== null) env.HERDR_SOCKET_PATH = disabledToolHerdrSocket(privateHostSocket);
 	if (process.env.TMUX !== undefined && process.env.TMUX !== "") {
 		const dir = toolTmuxDir();

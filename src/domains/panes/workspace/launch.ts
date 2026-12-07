@@ -52,6 +52,7 @@ import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { relaunchPancodeProcessEnv } from "../../../core/agent-environment.js";
 import type { OutputStyle } from "../../../core/defaults.js";
+import { PANCODE_PRIVATE_HOST_ENV } from "../../../core/pane-host-socket.js";
 import { processBirthToken, processIdentityAlive } from "../../../core/process-identity.js";
 import { StateFileLockTimeoutError, withStateFileLock } from "../../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
@@ -154,9 +155,9 @@ type WorkspaceLaunchResult =
 function workspaceHostEnv(env: NodeJS.ProcessEnv, layout: HostLayout): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
 	for (const [key, value] of Object.entries(env)) {
-		if (!key.startsWith("HERDR_") && key !== "PANCODE_MANAGED_PANE") out[key] = value;
+		if (!key.startsWith("HERDR_") && key !== "PANCODE_MANAGED_PANE" && key !== PANCODE_PRIVATE_HOST_ENV) out[key] = value;
 	}
-	return { ...out, ...layout.hostEnv };
+	return { ...out, ...layout.hostEnv, [PANCODE_PRIVATE_HOST_ENV]: "1" };
 }
 
 /**
@@ -593,7 +594,7 @@ async function openWorkspace(host: Host): Promise<Opened> {
 			};
 		}
 		const launch = host.platform.paneLaunch(host.options.pancodeArgv);
-		const paneEnv = { ...host.options.pancodeEnv, ...launch.env };
+		const paneEnv = { [PANCODE_PRIVATE_HOST_ENV]: "1", ...host.options.pancodeEnv, ...launch.env };
 		// A pane that starts PanCode itself does so the moment it exists, and a PanCode that ends at once writes its marker
 		// before this launcher hears back. Stale markers therefore go before the pane exists: all of them on a server
 		// this launch started, whose pane ids begin again.
