@@ -4,7 +4,13 @@ import { randomUUID } from "node:crypto";
 import { readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
-import { findWindowsPanterm, makeDirectory, pantermShell, writePantermConfig } from "../pancode/http-shims.js";
+import {
+	findPanterm,
+	findWindowsPanterm,
+	makeDirectory,
+	pantermShell,
+	writePantermConfig,
+} from "../pancode/http-shims.js";
 import { isWsl, runWindowsPowerShell } from "../process-policy.js";
 import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
@@ -45,6 +51,12 @@ const menuShortcutLines = [
 	"$a.Save()",
 ];
 const nativeShortcutScript = menuShortcutLines.join("; ");
+/** The native entry that opens PanTerm also carries the app id PanTerm's windows and notifications use. */
+const nativePantermShortcutScript = [
+	...menuShortcutLines,
+	"Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE",
+	"[PancodeIdentity]::SetShortcut($env:PANCODE_WIN_MENU_PATH,$env:PANCODE_WIN_APP_ID)",
+].join("; ");
 const shortcutScript = [
 	...menuShortcutLines,
 	"Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE",
@@ -415,33 +427,64 @@ async function installNativeWindowsLauncher(
 	if (!ownsMenu && !repairing && (await bytes(menu)) !== null) throw unverifiedShortcutError(menu);
 	const target = nativeWindowsHostTarget(env);
 	const launcher = await resolveStableLauncher(launch.entry);
-	const menuArgs = nativeWindowsLaunchArguments(launch, directory, launcher);
-	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
-	if (repairing) {
-		const expectedTarget = target.toLowerCase();
-		const tail = nativeBackgroundOpenTail(directory);
-		await assertRepairableShortcut(
-			menu,
-			menu,
-			(actual) => actual.target.toLowerCase() === expectedTarget && actual.args.endsWith(tail),
-			runPs,
-		);
-	}
 	const appDirectory =
 		existing?.mode === "win32" && !folders?.[2]
 			? existing.appDirectory
 			: join(local, "pancode", "gui", sha256Hex(directory).slice(0, 16));
+	// With PanTerm installed, the Start Menu entry opens PanTerm running PanCode's terminal app under the app id
+	// PanTerm's windows and notifications carry; otherwise a headless console host opens the background app.
+	const panterm = findPanterm();
+	const terminal = panterm === null ? null : await terminalCommand(launch);
+	const viaPanterm = panterm !== null && terminal !== null ? { panterm, terminal } : null;
+	const pantermDirectory = join(appDirectory, "panterm");
+	const menuTarget = viaPanterm?.panterm ?? target;
+	const menuArgs =
+		viaPanterm === null
+			? nativeWindowsLaunchArguments(launch, directory, launcher)
+			: `--config-dir ${windowsArgument(pantermDirectory)}`;
+	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
+	if (repairing) {
+		const expectedTarget = menuTarget.toLowerCase();
+		const tail = nativeBackgroundOpenTail(directory);
+		await assertRepairableShortcut(
+			menu,
+			menu,
+			(actual) =>
+				actual.target.toLowerCase() === expectedTarget &&
+				(viaPanterm === null ? actual.args.endsWith(tail) : actual.args === menuArgs),
+			runPs,
+		);
+	}
 	const { icon, created } = await writeWindowsIcon(appDirectory, launch.icon);
 	const ownsIcon = existing?.files.some((file) => file.path === icon) ?? false;
+	const identitySource = join(appDirectory, "identity.cs");
+	const pantermFiles =
+		viaPanterm === null
+			? []
+			: [
+					...writePantermConfig(pantermDirectory, pantermShell({ kind: "host", command: viaPanterm.terminal })),
+					identitySource,
+				];
+	if (viaPanterm !== null) await publish(identitySource, windowsIdentitySource);
 	try {
-		await runPs(nativeShortcutScript, {
+		await runPs(viaPanterm === null ? nativeShortcutScript : nativePantermShortcutScript, {
 			PANCODE_WIN_MENU_PATH: menu,
-			PANCODE_WIN_TARGET: target,
-			PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
+			PANCODE_WIN_TARGET: menuTarget,
+			PANCODE_WIN_MENU_STYLE: viaPanterm === null ? hiddenHostStyle : "1",
 			PANCODE_WIN_MENU_ARGS: menuArgs,
 			PANCODE_WIN_ICON: `${icon},0`,
+			...(viaPanterm === null ? {} : { PANCODE_WIN_IDENTITY_SOURCE: identitySource, PANCODE_WIN_APP_ID: launcherId }),
 		});
 	} catch (error) {
+		for (const file of pantermFiles)
+			if (!existing?.files.some((owned) => owned.path === file))
+				await unlink(file).catch(() => {
+					/* Best-effort cleanup; keep the original shortcut error. */
+				});
+		for (const folder of [join(pantermDirectory, "themes"), pantermDirectory])
+			await rmdir(folder).catch(() => {
+				/* Best-effort cleanup; a directory PanTerm keeps state in stays. */
+			});
 		if (created && !ownsIcon) {
 			await unlink(icon).catch(() => {
 				/* Best-effort cleanup; keep the original shortcut error. */
@@ -454,15 +497,15 @@ async function installNativeWindowsLauncher(
 		}
 		throw error;
 	}
-	const files = await recordOwnedFiles([menu, icon], existing);
+	const files = await recordOwnedFiles([menu, icon, ...pantermFiles], existing);
 	const record: NativeManifest = {
 		v: 1,
 		owner,
 		mode: "win32",
-		launch: sha256Hex(`${target}\n${menuArgs}`),
+		launch: sha256Hex(`${menuTarget}\n${menuArgs}`),
 		files,
 		menuPath: menu,
-		target,
+		target: menuTarget,
 		menuArgs,
 		appDirectory,
 	};
