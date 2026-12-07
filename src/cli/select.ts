@@ -25,7 +25,7 @@
 import { emitKeypressEvents } from "node:readline";
 import chalk from "chalk";
 
-import { column, terminalColumns, truncate, wrapPlain } from "./text-layout.js";
+import { column, displayWidth, terminalColumns, truncate, wrapCells } from "./text-layout.js";
 
 export interface SelectChoice<T> {
 	value: T;
@@ -84,10 +84,7 @@ interface MultiSelectOptions<T> extends Omit<SelectOptions<T>, "initialIndex"> {
 	confirmLabel?: string;
 }
 
-export type MultiSelectResult<T> =
-	| { kind: "selected"; values: T[] }
-	| { kind: "back" }
-	| { kind: "quit"; cancelled?: true };
+export type MultiSelectResult<T> = { kind: "selected"; values: T[] } | { kind: "back" } | { kind: "quit" };
 
 export interface TextPromptOptions {
 	heading?: PromptHeading;
@@ -125,9 +122,9 @@ const ANSI_PATTERN = new RegExp(`${ESC}\\[[0-9;?]*[A-Za-z]`, "gu");
 const LEADING_STYLE = new RegExp(`^(?:${ESC}\\[[0-9;]*m)+`, "u");
 const TRAILING_STYLE = new RegExp(`(?:${ESC}\\[[0-9;]*m)+$`, "u");
 
-/** Printed width of a styled string, which is not its length once it carries color. */
+/** Printed terminal cell width of a styled string (ANSI-stripped, grapheme- and East-Asian-width aware). */
 function printedWidth(text: string): number {
-	return text.replace(ANSI_PATTERN, "").length;
+	return displayWidth(text);
 }
 
 interface Keypress {
@@ -139,11 +136,10 @@ interface Keypress {
 }
 
 /**
- * Lines above the list that are not choices, wrapped to the room beside the
- * rail, so the viewport can be sized to what is left. A heading line is styled
- * as a whole (bold question, dim note), so its leading and trailing styles are
- * carried onto every row it wraps to; at 60 columns the dim note under the
- * first question ran past the edge and the terminal broke it mid-word.
+ * Lines above the list that are not choices, wrapped by display cell width to the room beside the rail so the
+ * viewport can be sized to exact physical rows. A heading line is styled as a whole (bold question, dim note), so its
+ * leading and trailing styles are carried onto every row it wraps to; overlong paths and wide Unicode strings break
+ * cleanly within `room` cells instead of wrapping past the terminal edge.
  */
 function headingLines(heading: PromptHeading | undefined, room = Number.POSITIVE_INFINITY): string[] {
 	if (heading === undefined) return [];
@@ -153,18 +149,18 @@ function headingLines(heading: PromptHeading | undefined, room = Number.POSITIVE
 		const open = LEADING_STYLE.exec(line)?.[0] ?? "";
 		const close = TRAILING_STYLE.exec(line)?.[0] ?? "";
 		const plain = line.replace(ANSI_PATTERN, "");
-		return wrapPlain(plain, Math.max(10, room)).map((row) => `${open}${row}${close}`);
+		return wrapCells(plain, Math.max(1, room)).map((row) => `${open}${row}${close}`);
 	});
 }
 
-/** The key legend packed between entries onto as few rows as `room` allows, never breaking `Enter select` apart. */
+/** The key legend packed between entries onto as few rows as `room` cells allow, never breaking `Enter select` apart. */
 function legendRows(parts: ReadonlyArray<string>, room: number): string[] {
 	const safeRoom = Math.max(8, room);
 	const rows: string[] = [];
 	for (const part of parts) {
 		const clipped = truncate(part, safeRoom);
 		const last = rows.at(-1);
-		if (last !== undefined && last.length + 3 + clipped.length <= safeRoom)
+		if (last !== undefined && printedWidth(last) + 3 + printedWidth(clipped) <= safeRoom)
 			rows[rows.length - 1] = `${last} · ${clipped}`;
 		else rows.push(clipped);
 	}
@@ -218,8 +214,14 @@ async function readKeys<R>(
 	}
 }
 
+/** Physical terminal rows occupied by one rendered line at `cols` columns. */
+function physicalRowsForLine(line: string, cols: number): number {
+	const width = printedWidth(line);
+	return width <= cols ? 1 : Math.ceil(width / Math.max(1, cols));
+}
+
 /**
- * Draw one frame in place: up over what was drawn, then clear to the end of the
+ * Draw one frame in place: up over what was drawn (in physical terminal rows), then clear to the end of the
  * screen. A full clear would take the transcript above the prompt with it.
  */
 function makeFrame(output: NodeJS.WriteStream): {
@@ -232,7 +234,10 @@ function makeFrame(output: NodeJS.WriteStream): {
 		draw(lines) {
 			if (drawn > 0) output.write(`${ESC}[${drawn}A${ESC}[0J`);
 			output.write(`${lines.join("\n")}\n`);
-			drawn = lines.length;
+			const cols = terminalColumns(output);
+			let rows = 0;
+			for (const line of lines) rows += physicalRowsForLine(line, cols);
+			drawn = rows;
 		},
 		erase() {
 			if (drawn > 0) output.write(`${ESC}[${drawn}A${ESC}[0J`);
@@ -281,16 +286,18 @@ function choiceRows<T>(spec: ChoiceRowSpec<T>, index: number, windowStart: numbe
 	const formatSelected = spec.formatSelected ?? ((text: string) => chalk.cyan.bold(text));
 	// Measured every frame, so a window resized mid-menu lays out correctly on
 	// the next keypress rather than at the width the menu opened on.
-	const room = Math.max(10, terminalColumns(output) - railWidth);
+	const room = Math.max(1, terminalColumns(output) - railWidth);
 	const hasHints = choices.some((choice) => choice.hint !== undefined);
-	// Labels take the width they need while the hints keep a readable column; a fixed cap cut
+	// Labels take the display-cell width they need while the hints keep a readable column; a fixed cap cut
 	// long model names short in a wide terminal.
-	const labelCap = spec.maxLabelWidth ?? Math.max(30, room - markerWidth - 2 - 24);
-	const labelWidth = Math.min(labelCap, Math.max(...choices.map((choice) => choice.label.length)));
+	const maxLabelRoom = Math.max(1, room - markerWidth);
+	const labelCap = Math.min(maxLabelRoom, spec.maxLabelWidth ?? Math.max(30, room - markerWidth - 2 - 24));
+	const labelWidth = Math.min(labelCap, Math.max(0, ...choices.map((choice) => printedWidth(choice.label))));
 	const hintRoom = room - markerWidth - labelWidth - 2;
 	const end = Math.min(choices.length, windowStart + viewport);
 	const lines: string[] = [];
-	if (showScrollIndicators && windowStart > 0) lines.push(`${rail}${chalk.dim(`  ↑ ${windowStart} more`)}`);
+	if (showScrollIndicators && windowStart > 0)
+		lines.push(`${rail}${chalk.dim(truncate(`  ↑ ${windowStart} more`, room))}`);
 	let lastSection: string | undefined;
 	for (let position = windowStart; position < end; position++) {
 		const choice = choices[position];
@@ -301,18 +308,18 @@ function choiceRows<T>(spec: ChoiceRowSpec<T>, index: number, windowStart: numbe
 			lastSection = choice.section;
 		}
 		const active = position === index;
-		// Widths are computed on the unstyled text and the color applied
+		// Widths are computed on the unstyled text (in terminal cells) and the color applied
 		// afterwards. Truncating the styled string counted escape bytes as
 		// columns, so the highlighted row, which carries the most escapes, was
 		// cut several characters shorter than every other row.
 		const aligned = hasHints && hintRoom >= 12;
-		const label = aligned ? column(choice.label, labelWidth) : truncate(choice.label, room - markerWidth);
+		const label = aligned ? column(choice.label, labelWidth) : truncate(choice.label, maxLabelRoom);
 		const hint = aligned && choice.hint !== undefined ? truncate(choice.hint, hintRoom) : "";
 		const styledLabel = active ? formatSelected(label) : label;
 		lines.push(`${rail}${marker(position)}${styledLabel}${hint.length > 0 ? `  ${chalk.dim(hint)}` : ""}`.trimEnd());
 	}
 	if (showScrollIndicators && end < choices.length)
-		lines.push(`${rail}${chalk.dim(`  ↓ ${choices.length - end} more`)}`);
+		lines.push(`${rail}${chalk.dim(truncate(`  ↓ ${choices.length - end} more`, room))}`);
 	return lines;
 }
 
@@ -392,8 +399,9 @@ function fitSelectLayout<T>(input: {
 		if (maxFrameRows - fixedRows() < minDesiredChoiceRows) showLegendSep = false;
 		if (maxFrameRows - fixedRows() < minDesiredChoiceRows) showHeadSep = false;
 	}
-	// On extremely short terminals, keep at least one choice line and one legend line inside the frame budget.
-	const minRequiredRows = Math.max(1, choices.length === 0 ? 1 : 1);
+	// On extremely short terminals, keep at least one choice line inside the frame budget; drop the legend only if
+	// even 1 choice + 1 legend cannot fit.
+	const minRequiredRows = 1;
 	if (fixedRows() + minRequiredRows > maxFrameRows && legendLines.length > 1) {
 		legendLines = legendLines.slice(0, 1);
 	}
@@ -401,6 +409,11 @@ function fitSelectLayout<T>(input: {
 		const nonEmpty = head.filter((line) => line.trim().length > 0);
 		head = nonEmpty.slice(0, Math.max(0, maxFrameRows - minRequiredRows - searchRows - legendLines.length));
 		showHeadSep = false;
+	}
+	if (fixedRows() + minRequiredRows > maxFrameRows) {
+		showLegendSep = false;
+		showHeadSep = false;
+		if (fixedRows() + minRequiredRows > maxFrameRows) legendLines = [];
 	}
 	const choiceBudget = Math.max(1, maxFrameRows - fixedRows());
 
@@ -501,9 +514,7 @@ export async function promptSelect<T>(options: SelectOptions<T>): Promise<Select
 	if (choices.length === 0) return { kind: "back" };
 
 	const rail = options.railPrefix ?? "";
-	// The rail prefix carries color, so its printed length is not its string
-	// length; the caller's indentation is two spaces plus one glyph either way.
-	const railWidth = 3;
+	const railWidth = printedWidth(rail);
 	const frame = makeFrame(output);
 
 	let index = Math.min(Math.max(options.initialIndex ?? 0, 0), choices.length - 1);
@@ -518,7 +529,7 @@ export async function promptSelect<T>(options: SelectOptions<T>): Promise<Select
 
 	const render = (): void => {
 		const rows = typeof output.rows === "number" && output.rows > 0 ? output.rows : 24;
-		const room = Math.max(10, terminalColumns(output) - railWidth);
+		const room = Math.max(1, terminalColumns(output) - railWidth);
 		const rawHead = headingLines(options.heading, room);
 		// On the top screen escape and q do the same thing, and listing both as
 		// "quit" reads as two different exits.
@@ -543,7 +554,7 @@ export async function promptSelect<T>(options: SelectOptions<T>): Promise<Select
 		for (const line of layout.head) lines.push(`${rail}${line}`.trimEnd());
 		if (layout.showHeadSep) lines.push(rail.trimEnd());
 		if (options.searchable) lines.push(`${rail}${truncate(`Filter: ${query || "(type to search)"}`, room)}`);
-		if (choices.length === 0) lines.push(`${rail}No matching models`);
+		if (choices.length === 0) lines.push(`${rail}${truncate("No matching models", room)}`);
 		const formatMarker = options.formatMarker ?? ((active: boolean) => `${active ? chalk.cyan("❯") : " "} `);
 		if (choices.length > 0) {
 			lines.push(
@@ -689,7 +700,7 @@ export async function promptMultiSelect<T>(options: MultiSelectOptions<T>): Prom
 	if (choices.length === 0) return { kind: "selected", values: [] };
 
 	const rail = options.railPrefix ?? "";
-	const railWidth = 3;
+	const railWidth = printedWidth(rail);
 	const frame = makeFrame(output);
 	const checked = choices.map((choice) => choice.checked === true);
 
@@ -698,7 +709,7 @@ export async function promptMultiSelect<T>(options: MultiSelectOptions<T>): Prom
 
 	const render = (): void => {
 		const rows = typeof output.rows === "number" && output.rows > 0 ? output.rows : 24;
-		const room = Math.max(10, terminalColumns(output) - railWidth);
+		const room = Math.max(1, terminalColumns(output) - railWidth);
 		const rawHead = headingLines(options.heading, room);
 		const legend = ["↑↓ move", "Space toggle", `Enter ${options.confirmLabel ?? "confirm"}`];
 		if (options.backLabel !== undefined) legend.push(`Esc ${options.backLabel}`);
@@ -750,7 +761,7 @@ export async function promptMultiSelect<T>(options: MultiSelectOptions<T>): Prom
 		render,
 		(_str, key, finish) => {
 			if (key.ctrl && (key.name === "c" || key.name === "d")) {
-				finish({ kind: "quit", cancelled: true });
+				finish({ kind: "quit" });
 				return;
 			}
 			switch (key.name) {
@@ -807,7 +818,7 @@ export async function promptMultiSelect<T>(options: MultiSelectOptions<T>): Prom
 				}
 			}
 		},
-		() => ({ kind: "quit", cancelled: true }),
+		() => ({ kind: "quit" }),
 	);
 	if (options.clearOnExit) frame.erase();
 	return result;

@@ -62,7 +62,10 @@ export interface MuxHostPlatform {
 	 * prompt, or a null line when the pane's first process starts it from those variables. A typed line reaches the
 	 * operator's own shell, so it must stay out of their history or do nothing there.
 	 */
-	paneLaunch(argv: ReadonlyArray<string>): { env: Record<string, string>; line: string | null };
+	paneLaunch(
+		argv: ReadonlyArray<string>,
+		options?: { clearEnv?: ReadonlyArray<string> },
+	): { env: Record<string, string>; line: string | null };
 	/** Make the attached herdr client let go of the terminal. */
 	detach(attach: ChildProcess): void;
 	/** Put the terminal back after the client exited, when the platform's detach could not. */

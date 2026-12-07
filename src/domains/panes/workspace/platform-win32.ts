@@ -143,7 +143,7 @@ const PANE_RUN = "PANCODE_PANE_RUN";
 export function win32PaneLaunch(
 	argv: ReadonlyArray<string>,
 	stdoutPath?: string,
-	options: { keepShell?: boolean } = {},
+	options: { keepShell?: boolean; clearEnv?: ReadonlyArray<string> } = {},
 ): { env: Record<string, string>; line: string } | null {
 	const [command, ...args] = argv;
 	if (command === undefined) return null;
@@ -155,9 +155,17 @@ export function win32PaneLaunch(
 		const argumentList = args.length > 0 ? ` -ArgumentList ${psLiteral(windowsCommandLine(args))}` : "";
 		run = `Start-Process -FilePath ${psLiteral(command)}${argumentList} -NoNewWindow -Wait -RedirectStandardOutput ${psLiteral(stdoutPath)}`;
 	}
+	const clearVars = (options.clearEnv ?? []).filter((name) => /^[A-Za-z_][A-Za-z0-9_]*$/u.test(name));
+	const clearSuffix =
+		clearVars.length > 0 ? `Remove-Item ${clearVars.map((name) => `Env:${name}`).join(",")} -ErrorAction Ignore` : null;
+	const body = options.keepShell
+		? clearSuffix !== null
+			? `try { ${run} } finally { ${clearSuffix} }`
+			: run
+		: `try { ${run} } finally { exit }`;
 	return {
 		env: {
-			[PANE_RUN]: `Remove-Item Env:${PANE_RUN}; Clear-Host; ${options.keepShell ? run : `try { ${run} } finally { exit }`}`,
+			[PANE_RUN]: `Remove-Item Env:${PANE_RUN}; Clear-Host; ${body}`,
 		},
 		line: `if ($env:${PANE_RUN}) { iex $env:${PANE_RUN} }`,
 	};
@@ -185,8 +193,13 @@ export function createWin32HostPlatform(options: Win32HostOptions = {}): MuxHost
 				cleanupArgs: ["session", "delete", session],
 			};
 		},
-		paneLaunch(argv) {
-			return win32PaneLaunch(argv, undefined, { keepShell: true }) ?? { env: {}, line: "" };
+		paneLaunch(argv, launchOptions) {
+			return (
+				win32PaneLaunch(argv, undefined, {
+					keepShell: true,
+					...(launchOptions?.clearEnv !== undefined ? { clearEnv: launchOptions.clearEnv } : {}),
+				}) ?? { env: {}, line: "" }
+			);
 		},
 		detach(attach: ChildProcess) {
 			if (attach.exitCode !== null || attach.signalCode !== null) return;

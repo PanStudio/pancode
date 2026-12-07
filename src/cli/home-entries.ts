@@ -14,7 +14,8 @@ import { isLauncherWindow } from "../core/terminal-host.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import { listRecentSessionWorkspaces, listSessionMetasForCwd } from "../domains/session/history.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { discoverProjectFolders, workspaceConcern } from "./workspace-check.js";
+import { discoverProjectFolders } from "./workspace-check.js";
+import { workspaceConcern } from "./workspace-concern.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -36,6 +37,10 @@ export interface HomeScreenEligibilityInput {
 	canSelect: boolean;
 	/** `--resume` or `--continue` already names where to go. */
 	resume: boolean;
+	/** True when this process is completing a `/restart` handoff (never interrupt restart with Home). */
+	restartHandoff?: boolean;
+	/** Pre-consumed launcher window verdict (when the caller already read and deleted the one-launch marker). */
+	launcherWindow?: boolean;
 	/** `interface.home`. */
 	setting: "auto" | "off";
 	/** The launch environment; never read from the process here. */
@@ -47,14 +52,15 @@ export interface HomeScreenEligibilityInput {
 
 /**
  * Whether this launch opens on the home screen: an interactive terminal launch outside PanCode's own pane host, with no
- * session already named and the setting not off, that is either PanCode's own window or starts in the home or a system
- * folder. A launch in a project folder starts there directly.
+ * session already named, not a `/restart` handoff, and the setting not off, that is either PanCode's own window or
+ * starts in the home or a system folder. A launch in a project folder starts there directly.
  */
 export function homeScreenEligible(input: HomeScreenEligibilityInput): boolean {
 	if (input.headless || input.acp || !input.terminalLease || !input.canSelect) return false;
 	if (isInsidePancodePaneHost(input.env)) return false;
-	if (input.resume || input.setting === "off") return false;
-	return isLauncherWindow(input.env) || workspaceConcern(input.cwd, input.home) !== null;
+	if (input.resume || input.restartHandoff === true || input.setting === "off") return false;
+	const launcher = input.launcherWindow ?? isLauncherWindow(input.env);
+	return launcher || workspaceConcern(input.cwd, input.home) !== null;
 }
 
 export type HomeEntry =
@@ -69,7 +75,16 @@ export type HomeEntry =
 			lastActivityAt: string | null;
 			hint?: string;
 	  }
-	| { kind: "resume"; id: string; dir: string; label: string; project: string; lastActivityAt: string | null }
+	| {
+			kind: "resume";
+			id: string;
+			dir: string;
+			/** Original `meta.cwd` spelling that owns the session's bucket (may be a symlink alias to `dir`). */
+			recordedCwd?: string;
+			label: string;
+			project: string;
+			lastActivityAt: string | null;
+	  }
 	| { kind: "open-folder"; label: string; hint: string }
 	| { kind: "new-project"; label: string; hint: string }
 	| { kind: "start-here"; dir: string; label: string; hint: string };
@@ -226,6 +241,7 @@ function resumeEntries(
 				kind: "resume",
 				id: meta.id,
 				dir: project.entry.dir,
+				...(typeof meta.cwd === "string" && meta.cwd.length > 0 ? { recordedCwd: meta.cwd } : {}),
 				label: name.length > 0 ? name : meta.id.slice(0, SHORT_ID_LENGTH),
 				project: project.entry.label,
 				lastActivityAt: meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? null,

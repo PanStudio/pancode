@@ -20,6 +20,7 @@ import {
 } from "./pane-host-socket.js";
 import { relaunchScript } from "./relaunch-script.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
+import { LAUNCHER_WINDOW_ENV } from "./terminal-host.js";
 import { pancodeStateDir, pancodeStatePath } from "./xdg.js";
 
 /**
@@ -36,7 +37,13 @@ export const MAX_EXTENSION_RUN_DEPTH = 2;
 // an inherited CDPATH sends a relative cd somewhere the command does not name,
 // while admission resolves cds from the command's text alone. ENV stays: no
 // non-interactive shell sources it, and apps read it as ENV=production.
-const PANCODE_CONTROL_ENV_KEYS = ["PANCODE_INTERACTIVE", APPROVED_WORKSPACE_ENV, "BASH_ENV", "CDPATH"] as const;
+const PANCODE_CONTROL_ENV_KEYS = [
+	"PANCODE_INTERACTIVE",
+	APPROVED_WORKSPACE_ENV,
+	LAUNCHER_WINDOW_ENV,
+	"BASH_ENV",
+	"CDPATH",
+] as const;
 
 /** The keys PanCode writes into a command's environment from its live state; only `process.env` may carry inherited ones. */
 export const GENERATED_TOOL_ENV_KEYS = [

@@ -30,6 +30,7 @@ import { APPROVED_WORKSPACE_ENV } from "../../../core/pane-host-socket.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { shellQuote } from "../../../core/shell-quote.js";
 import { TERMINAL_HANDOVER_VARS } from "../../../core/terminal-background.js";
+import { LAUNCHER_WINDOW_ENV } from "../../../core/terminal-host.js";
 import { pancodeCacheDir, pancodeStateDir } from "../../../core/xdg.js";
 import type { HostLayout, MuxHostPlatform } from "./platform.js";
 
@@ -293,8 +294,8 @@ export function renderPosixShellShim(platform: NodeJS.Platform): string {
 		...restore,
 		`unset ${SHIM_SAVED_XDG.map((name) => `${SHIM_PREFIX}${name}`).join(" ")}`,
 		...launch,
-		// What the launcher said about the terminal or workspace approval was for that one start; the shell and whatever it runs ask again.
-		`unset ${[...TERMINAL_HANDOVER_VARS, APPROVED_WORKSPACE_ENV].join(" ")}`,
+		// What the launcher said about the terminal, window launch, or workspace approval was for that one start; the shell and whatever it runs ask again.
+		`unset ${[...TERMINAL_HANDOVER_VARS, APPROVED_WORKSPACE_ENV, LAUNCHER_WINDOW_ENV].join(" ")}`,
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
 		"shell=${SHELL:-/bin/sh}",
 		'case "$shell" in',

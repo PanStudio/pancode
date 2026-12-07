@@ -6,8 +6,9 @@ import path from "node:path";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { canSelect, promptSelect, promptText } from "./select.js";
+import { type WorkspaceConcern, workspaceConcern } from "./workspace-concern.js";
 
-type WorkspaceConcern = "home" | "system" | null;
+export { workspaceConcern };
 
 interface ConfirmStartupWorkspaceOptions {
 	afterSetup?: boolean;
@@ -47,36 +48,6 @@ const PROJECT_MARKERS = [
 
 const MAX_SCAN_ENTRIES = 200;
 const MAX_SUGGESTED_PROJECTS = 8;
-
-/** Inputs are canonical paths so a symlink cannot hide a broad workspace. */
-export function workspaceConcern(cwd: string, home: string): WorkspaceConcern {
-	if (cwd === home || ["/home", "/Users"].includes(path.dirname(cwd)) || cwd === "/root") return "home";
-	// macOS keeps /etc, /tmp and /var in /private behind links from the root, so
-	// their canonical paths start there. Judge them by the names the lists use.
-	const named = /^\/private\/(?:etc|tmp|var)(?:\/|$)/u.test(cwd) ? cwd.slice("/private".length) : cwd;
-	const under = (root: string) => named === root || named.startsWith(`${root}${path.sep}`);
-	const shared = ["/home", "/Users", "/private", "/tmp", "/var/tmp", "/opt", "/srv", "/mnt", "/media"];
-	if (named === path.parse(named).root || shared.includes(named)) return "system";
-	if (["/var/tmp", "/var/folders", "/usr/local/src"].some(under)) return null;
-	return [
-		"/etc",
-		"/usr",
-		"/bin",
-		"/sbin",
-		"/lib",
-		"/lib64",
-		"/boot",
-		"/dev",
-		"/proc",
-		"/sys",
-		"/run",
-		"/var",
-		"/System",
-		"/Library",
-	].some(under)
-		? "system"
-		: null;
-}
 
 export function expandFolderInput(raw: string, base: string, canonicalHome: string): string {
 	const trimmed = raw.trim();

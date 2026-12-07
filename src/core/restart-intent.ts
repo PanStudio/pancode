@@ -29,6 +29,53 @@ function restartWriterPid(env: NodeJS.ProcessEnv = process.env, pid = process.pi
 	return env[RESTART_EXEC_ENV] === String(pid) ? pid : ppid;
 }
 
+function parseRestartIntent(raw: string): RestartIntent | null {
+	let intent: Partial<RestartIntent> | null = null;
+	try {
+		intent = JSON.parse(raw);
+	} catch {
+		// Malformed intent JSON is ignored (and deleted on consume).
+		return null;
+	}
+	const valid =
+		intent !== null &&
+		typeof intent === "object" &&
+		!Array.isArray(intent) &&
+		typeof intent.sessionId === "string" &&
+		/^[a-zA-Z0-9_-]{1,128}$/u.test(intent.sessionId) &&
+		typeof intent.cwd === "string" &&
+		typeof intent.createdAt === "string" &&
+		/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(intent.createdAt) &&
+		Number.isSafeInteger(intent.pid) &&
+		(intent.pid ?? 0) > 0 &&
+		Number.isFinite(Date.parse(intent.createdAt));
+	return valid ? (intent as RestartIntent) : null;
+}
+
+/**
+ * Read-only check for a live restart handoff targeting this process and working directory, so pre-boot gates
+ * (Home screen, workspace confirmation) never interrupt a `/restart` handoff before `consumeRestartIntent` runs.
+ */
+export function hasPendingRestartIntent(
+	stateDir: string,
+	cwd: string,
+	now = Date.now(),
+	expectedParentPid = restartWriterPid(),
+): boolean {
+	const file = restartIntentPath(stateDir);
+	let raw: string;
+	try {
+		raw = readFileSync(file, "utf8");
+	} catch {
+		return false;
+	}
+	const intent = parseRestartIntent(raw);
+	if (intent === null) return false;
+	if (intent.cwd !== cwd || intent.pid !== expectedParentPid) return false;
+	const age = now - Date.parse(intent.createdAt);
+	return age >= 0 && age < 60_000;
+}
+
 /** Called only after interactive boot has loaded the session domain, never by Stage 0. */
 export function consumeRestartIntent(
 	stateDir: string,
@@ -44,30 +91,13 @@ export function consumeRestartIntent(
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw error;
 	}
-	let intent: Partial<RestartIntent> | null = null;
-	try {
-		intent = JSON.parse(raw);
-	} catch {
-		// A malformed file is consumed, too: it must not keep affecting later boots.
-	}
-	const valid =
-		intent !== null &&
-		typeof intent === "object" &&
-		!Array.isArray(intent) &&
-		typeof intent.sessionId === "string" &&
-		/^[a-zA-Z0-9_-]{1,128}$/u.test(intent.sessionId) &&
-		typeof intent.cwd === "string" &&
-		typeof intent.createdAt === "string" &&
-		/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(intent.createdAt) &&
-		Number.isSafeInteger(intent.pid) &&
-		(intent.pid ?? 0) > 0 &&
-		Number.isFinite(Date.parse(intent.createdAt));
-	if (valid && intent?.cwd !== cwd) return undefined;
+	const intent = parseRestartIntent(raw);
+	if (intent !== null && intent.cwd !== cwd) return undefined;
 	// Only the writer's direct child may consume the handoff; other boots must leave it intact (#420).
-	if (valid && intent?.pid !== expectedParentPid) return undefined;
+	if (intent !== null && intent.pid !== expectedParentPid) return undefined;
 	// Delete before returning the id, so even a failed resume cannot loop.
 	rmSync(file, { force: true });
-	if (!valid || !intent?.createdAt) return undefined;
+	if (intent === null) return undefined;
 	const age = now - Date.parse(intent.createdAt);
 	return age >= 0 && age < 60_000 ? intent.sessionId : undefined;
 }

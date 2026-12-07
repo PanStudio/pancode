@@ -7,6 +7,7 @@ import { pancodeStateDir } from "../../core/xdg.js";
 import {
 	atomicWrite,
 	cwdHash,
+	formatUnreadableSessionMessage,
 	type PancodeSessionOwner,
 	readSessionFileEntries,
 	readSessionMeta,
@@ -254,22 +255,39 @@ export function sessionWithMissingCwd(id: string): SessionMeta | null {
 }
 
 /**
- * The session whose exact id is `id`, when its recorded directory still exists and resolves via `realpathSync` to the
- * same canonical folder as `cwd` (for example recorded under a symlink alias and resumed from the canonical path).
+ * Validate a session picked on the pre-boot home screen before leaving Home (and when a Home-launched pane host
+ * hands off a symlink-recorded session). Verifies `meta.json` matches `id`, its recorded directory resolves to
+ * `expectedRealCwd`, and the session's transcript (`current.jsonl`) parses cleanly via `readListingEntry`.
  */
-export function sessionForRealCwd(id: string, cwd: string): SessionMeta | null {
+export function validateReadableSessionForHome(
+	id: string,
+	expectedRealCwd: string,
+	recordedCwd?: string,
+): { ok: true; meta: SessionMeta } | { ok: false; unreadable: boolean; message: string } {
 	let meta: SessionMeta;
 	try {
 		meta = readSessionMeta(id) as SessionMeta;
 	} catch {
-		return null;
+		return { ok: false, unreadable: false, message: "Session is no longer available." };
 	}
-	if (meta.id !== id) return null;
+	if (meta.id !== id) return { ok: false, unreadable: false, message: "Session is no longer available." };
 	try {
-		return realpathSync(meta.cwd) === realpathSync(cwd) ? meta : null;
+		if (realpathSync(meta.cwd) !== expectedRealCwd) {
+			return { ok: false, unreadable: false, message: "Session belongs to another folder." };
+		}
+		if (recordedCwd !== undefined && realpathSync(recordedCwd) !== expectedRealCwd) {
+			return { ok: false, unreadable: false, message: "Session folder changed." };
+		}
 	} catch {
-		return null;
+		return { ok: false, unreadable: false, message: "Session folder is no longer available." };
 	}
+	const sessionDir = join(pancodeStateDir(), "sessions", cwdHash(meta.cwd), meta.id);
+	const item = readListingEntry(meta.cwd, sessionDir, meta.id);
+	if (item.kind === "session") return { ok: true, meta: item.meta };
+	if (item.kind === "unreadable") {
+		return { ok: false, unreadable: true, message: formatUnreadableSessionMessage(item.entry) };
+	}
+	return { ok: false, unreadable: false, message: "Session is no longer available." };
 }
 
 /**
@@ -371,9 +389,10 @@ interface RecentSessionWorkspacesOptions {
 }
 
 /**
- * Recent workspaces for the pre-boot home screen, capped early by bucket directory mtime and read in one pass over
- * `meta.json` only (zero per-session `statSync` calls and zero `current.jsonl` reads). Rejected buckets (home, system,
- * deleted folders) stop after their first readable `meta.json`.
+ * Recent workspaces for the pre-boot home screen, ordered by each bucket's newest session `lastActivityAt` (`endedAt`
+ * else `createdAt`) and read in one pass over `meta.json` only (zero `current.jsonl` reads). Every bucket is checked
+ * rather than cutting off by bucket directory mtime (which does not update when an existing session is resumed), while
+ * rejected buckets (home, system, deleted folders) stop immediately after their first readable `meta.json`.
  */
 export function listRecentSessionWorkspaces(options: RecentSessionWorkspacesOptions): RecentSessionWorkspace[] {
 	const root = join(pancodeStateDir(), "sessions");
@@ -383,27 +402,14 @@ export function listRecentSessionWorkspaces(options: RecentSessionWorkspacesOpti
 	} catch {
 		return [];
 	}
-	const buckets: Array<{ name: string; dir: string; mtimeMs: number }> = [];
+	const found: Array<RecentSessionWorkspace & { bucketKey: string }> = [];
+	const sessionsCap = options.sessionsPerWorkspace ?? 0;
 	for (const bucket of bucketEntries) {
 		if (!bucket.isDirectory()) continue;
 		const bucketDir = join(root, bucket.name);
-		try {
-			buckets.push({ name: bucket.name, dir: bucketDir, mtimeMs: statSync(bucketDir).mtimeMs });
-		} catch {
-			// Skip buckets removed between readdir and stat.
-		}
-	}
-	buckets.sort((a, b) => b.mtimeMs - a.mtimeMs);
-	const found: RecentSessionWorkspace[] = [];
-	const acceptedKeys = new Set<string>();
-	const sessionsCap = options.sessionsPerWorkspace ?? 0;
-	let cutoffMtimeMs: number | null = null;
-	for (const bucket of buckets) {
-		// Once `limit` distinct workspaces are found, finish only buckets within the same 1 s mtime window.
-		if (cutoffMtimeMs !== null && bucket.mtimeMs < cutoffMtimeMs - 1_000) break;
 		let sessionEntries: Dirent[];
 		try {
-			sessionEntries = readdirSync(bucket.dir, { withFileTypes: true });
+			sessionEntries = readdirSync(bucketDir, { withFileTypes: true });
 		} catch {
 			continue;
 		}
@@ -413,7 +419,7 @@ export function listRecentSessionWorkspaces(options: RecentSessionWorkspacesOpti
 		const metas: SessionMeta[] = [];
 		for (const session of sessionEntries) {
 			if (!session.isDirectory()) continue;
-			const read = readSessionMetaFile(join(bucket.dir, session.name, "meta.json"), session.name);
+			const read = readSessionMetaFile(join(bucketDir, session.name, "meta.json"), session.name);
 			if (!read.ok) continue;
 			const meta = read.meta as SessionMeta;
 			if (cwdHash(meta.cwd) !== bucket.name) continue;
@@ -440,13 +446,25 @@ export function listRecentSessionWorkspaces(options: RecentSessionWorkspacesOpti
 			sessions: metas.length,
 			lastActivityAt: newest.lastActivityAt ?? newest.createdAt,
 			recentSessions: sessionsCap > 0 ? metas.slice(0, sessionsCap) : [],
+			bucketKey,
 		});
-		acceptedKeys.add(bucketKey);
-		if (cutoffMtimeMs === null && acceptedKeys.size >= options.limit) cutoffMtimeMs = bucket.mtimeMs;
 	}
-	return found.sort((a, b) =>
-		a.lastActivityAt === b.lastActivityAt ? 0 : a.lastActivityAt > b.lastActivityAt ? -1 : 1,
-	);
+	found.sort((a, b) => (a.lastActivityAt === b.lastActivityAt ? 0 : a.lastActivityAt > b.lastActivityAt ? -1 : 1));
+	const selectedKeys = new Set<string>();
+	const result: RecentSessionWorkspace[] = [];
+	for (const item of found) {
+		if (!selectedKeys.has(item.bucketKey)) {
+			if (selectedKeys.size >= options.limit) continue;
+			selectedKeys.add(item.bucketKey);
+		}
+		result.push({
+			cwd: item.cwd,
+			sessions: item.sessions,
+			lastActivityAt: item.lastActivityAt,
+			recentSessions: item.recentSessions,
+		});
+	}
+	return result;
 }
 
 /**

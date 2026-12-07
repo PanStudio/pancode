@@ -1,13 +1,29 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { makeDirectorySync } from "./make-directory.js";
+import { processBirthToken, processIdentityAlive } from "./process-identity.js";
 import { pancodeStateDir } from "./xdg.js";
 
 const HOST_HASH = /^pancode-[0-9a-f]{12}$/u;
 const APPROVAL_TOKEN_RE = /^[0-9a-f-]{36}$/u;
+const APPROVAL_FILE_RE = /^approved-[0-9a-f-]{36}\.json(?:\.claimed-\d+)?$/u;
+
+/** Lifetime of a one-shot broad-workspace approval handed from launcher to newly spawned PanCode pane. */
+const APPROVED_WORKSPACE_TTL_MS = 30_000;
 
 /**
  * Env marker set by PanCode's own private-host launcher so child-command socket
@@ -35,24 +51,110 @@ export function isPancodeHostSocket(socketPath: string | undefined): socketPath 
  */
 export const APPROVED_WORKSPACE_ENV = "PANCODE_APPROVED_WORKSPACE";
 
-function approvalTokenPath(token: string, stateDir: string): string {
-	return join(stateDir, "mux", `approved-${token}.json`);
+function normalizeSocketPath(socketPath: string): string {
+	return socketPath.replace(/\\/gu, "/");
 }
 
 /**
- * Issue a one-shot workspace approval token in `<state>/mux/` bound to `canonicalCwd`.
- * Callers pass `token` through `PANCODE_APPROVED_WORKSPACE` to the pane they launch and call `cleanup()` once
- * the launch settles so an unconsumed token never lingers.
+ * Resolve `<stateDir>/mux` only when `mux` is a real directory (never a symlink) whose realpath stays strictly
+ * inside `stateDir`. Returns null when missing (with `create: false`) or when symlink containment is violated.
+ */
+function ensureContainedMuxDir(stateDir: string, create: boolean): string | null {
+	if (create) makeDirectorySync(stateDir, 0o700);
+	let realState: string;
+	try {
+		if (!statSync(stateDir).isDirectory()) return null;
+		realState = realpathSync(stateDir);
+	} catch {
+		return null;
+	}
+	const muxDir = join(realState, "mux");
+	try {
+		const info = lstatSync(muxDir);
+		if (info.isSymbolicLink() || !info.isDirectory()) return null;
+	} catch (error) {
+		if (!create || (error as NodeJS.ErrnoException).code !== "ENOENT") return null;
+		try {
+			mkdirSync(muxDir, { mode: 0o700 });
+		} catch (mkdirErr) {
+			if ((mkdirErr as NodeJS.ErrnoException).code !== "EEXIST") return null;
+		}
+		try {
+			const info = lstatSync(muxDir);
+			if (info.isSymbolicLink() || !info.isDirectory()) return null;
+		} catch {
+			return null;
+		}
+	}
+	try {
+		return realpathSync(muxDir) === muxDir ? muxDir : null;
+	} catch {
+		return null;
+	}
+}
+
+function sweepExpiredApprovalTokens(muxDir: string, now: number): void {
+	let entries: string[];
+	try {
+		entries = readdirSync(muxDir);
+	} catch {
+		return;
+	}
+	for (const name of entries) {
+		if (!APPROVAL_FILE_RE.test(name)) continue;
+		const full = join(muxDir, name);
+		try {
+			const info = lstatSync(full);
+			if (info.isSymbolicLink() || !info.isFile()) continue;
+			const parsed = JSON.parse(readFileSync(full, "utf8")) as { expiresAt?: unknown };
+			const expired = typeof parsed.expiresAt !== "number" || !Number.isFinite(parsed.expiresAt) || now > parsed.expiresAt;
+			if (expired) rmSync(full, { force: true });
+		} catch {
+			// Best-effort sweep of expired or unreadable stale tokens.
+		}
+	}
+}
+
+export interface IssueApprovedWorkspaceOptions {
+	stateDir?: string;
+	/** Exact private pane host socket path the newly created pane belongs to. */
+	socketPath: string;
+	ttlMs?: number;
+	now?: number;
+	launcher?: { host: string; pid: number; birthToken: string | null };
+}
+
+/**
+ * Issue a short-lived, one-shot workspace approval token in `<state>/mux/` bound to `canonicalCwd`, the private
+ * pane host `socketPath`, and the issuing launcher process. Issued only when creating a new workspace pane, never on
+ * reattach. Call `cleanup()` on launch failure or exit so unconsumed tokens never linger.
  */
 export function issueApprovedWorkspaceToken(
 	canonicalCwd: string,
-	stateDir: string = pancodeStateDir(),
+	options: IssueApprovedWorkspaceOptions,
 ): { token: string; cleanup: () => void } {
+	const stateDir = options.stateDir ?? pancodeStateDir();
+	const now = options.now ?? Date.now();
+	const ttlMs = options.ttlMs ?? APPROVED_WORKSPACE_TTL_MS;
+	const muxDir = ensureContainedMuxDir(stateDir, true);
+	if (muxDir === null) throw new Error("PanCode state/mux directory failed symlink containment check.");
+	sweepExpiredApprovalTokens(muxDir, now);
 	const token = randomUUID();
-	const dir = join(stateDir, "mux");
-	makeDirectorySync(dir, 0o700);
-	const file = approvalTokenPath(token, stateDir);
-	writeFileSync(file, `${JSON.stringify({ cwd: canonicalCwd })}\n`, { mode: 0o600, flag: "wx" });
+	const file = join(muxDir, `approved-${token}.json`);
+	const launcher = options.launcher ?? {
+		host: hostname(),
+		pid: process.pid,
+		birthToken: processBirthToken(process.pid),
+	};
+	const payload = {
+		cwd: canonicalCwd,
+		socketPath: normalizeSocketPath(options.socketPath),
+		expiresAt: now + ttlMs,
+		launcherHost: launcher.host,
+		launcherPid: launcher.pid,
+		launcherBirth: launcher.birthToken,
+	};
+	writeFileSync(file, `${JSON.stringify(payload)}\n`, { mode: 0o600, flag: "wx" });
 	return {
 		token,
 		cleanup: () => {
@@ -67,13 +169,13 @@ export function issueApprovedWorkspaceToken(
 
 /**
  * Consume the one-shot workspace approval handed by the outer launcher. Always deletes `PANCODE_APPROVED_WORKSPACE`
- * from `env` so neither child processes nor later launches inherit it, and atomically claims and deletes the backing
- * token file so it cannot be forged or replayed (including across persistent pane shells on Windows). Returns true
- * only when inside PanCode's own pane host with an interactive terminal lease and the token matches `canonicalCwd`.
+ * from `env` so neither child processes nor later launches inherit it, verifies `<state>/mux` symlink containment,
+ * atomically claims and deletes the backing token file, and checks private-host launcher provenance, socket binding,
+ * canonical cwd, TTL expiry, and live issuer identity.
  */
 export function consumeApprovedWorkspaceToken(
 	canonicalCwd: string | null,
-	options: { insidePaneHost: boolean; terminalLease: boolean; stateDir?: string },
+	options: { insidePaneHost: boolean; terminalLease: boolean; stateDir?: string; now?: number },
 	env: NodeJS.ProcessEnv = process.env,
 ): boolean {
 	const token = env[APPROVED_WORKSPACE_ENV];
@@ -83,22 +185,64 @@ export function consumeApprovedWorkspaceToken(
 		!token ||
 		!APPROVAL_TOKEN_RE.test(token) ||
 		!options.insidePaneHost ||
-		!options.terminalLease
+		!options.terminalLease ||
+		!isLaunchedInPancodePaneHost(env)
 	) {
 		return false;
 	}
 	const stateDir = options.stateDir ?? pancodeStateDir();
-	const file = approvalTokenPath(token, stateDir);
+	const muxDir = ensureContainedMuxDir(stateDir, false);
+	if (muxDir === null) return false;
+	const file = join(muxDir, `approved-${token}.json`);
+	try {
+		const info = lstatSync(file);
+		if (info.isSymbolicLink() || !info.isFile()) return false;
+	} catch {
+		return false;
+	}
 	// Atomic rename before read guarantees at most one process ever consumes the token.
-	const claimed = `${file}.claimed-${process.pid}`;
+	const claimed = join(muxDir, `approved-${token}.claimed-${process.pid}`);
 	try {
 		renameSync(file, claimed);
 	} catch {
 		return false;
 	}
 	try {
-		const parsed = JSON.parse(readFileSync(claimed, "utf8")) as { cwd?: unknown };
-		return parsed.cwd === canonicalCwd;
+		const claimedInfo = lstatSync(claimed);
+		if (claimedInfo.isSymbolicLink() || !claimedInfo.isFile()) return false;
+		const parsed = JSON.parse(readFileSync(claimed, "utf8")) as {
+			cwd?: unknown;
+			socketPath?: unknown;
+			expiresAt?: unknown;
+			launcherHost?: unknown;
+			launcherPid?: unknown;
+			launcherBirth?: unknown;
+		};
+		const now = options.now ?? Date.now();
+		if (parsed.cwd !== canonicalCwd) return false;
+		if (
+			typeof parsed.socketPath !== "string" ||
+			normalizeSocketPath(parsed.socketPath) !== normalizeSocketPath(env.HERDR_SOCKET_PATH)
+		) {
+			return false;
+		}
+		if (typeof parsed.expiresAt !== "number" || !Number.isFinite(parsed.expiresAt) || now > parsed.expiresAt) {
+			return false;
+		}
+		if (
+			typeof parsed.launcherHost !== "string" ||
+			typeof parsed.launcherPid !== "number" ||
+			!Number.isSafeInteger(parsed.launcherPid) ||
+			parsed.launcherPid <= 0
+		) {
+			return false;
+		}
+		const alive = processIdentityAlive({
+			host: parsed.launcherHost,
+			pid: parsed.launcherPid,
+			birthToken: typeof parsed.launcherBirth === "string" ? parsed.launcherBirth : null,
+		});
+		return alive !== false;
 	} catch {
 		return false;
 	} finally {

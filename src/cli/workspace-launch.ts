@@ -29,7 +29,7 @@ import { dirname, join, resolve } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
 import { detectEditorTerminal, type EditorTerminal } from "../core/editor-terminal.js";
 import { makeDirectorySync } from "../core/make-directory.js";
-import { APPROVED_WORKSPACE_ENV, isPancodeHostSocket, issueApprovedWorkspaceToken } from "../core/pane-host-socket.js";
+import { isPancodeHostSocket } from "../core/pane-host-socket.js";
 import { relaunchScript } from "../core/relaunch-script.js";
 import type { BootOptions } from "../entry/boot-options.js";
 
@@ -245,6 +245,8 @@ interface WorkspaceHandoverOptions {
 	launchCwd?: string;
 	/** Canonical broad workspace path explicitly approved in the outer launcher; handed via one-shot token. */
 	approvedWorkspace?: string;
+	/** Override pane reattachment policy (false for explicit Home screen actions so a new session never reattaches). */
+	reattach?: boolean;
 }
 
 let activeHandover: WorkspaceHandoverOptions = {};
@@ -295,31 +297,24 @@ export async function maybeLaunchWorkspace(
 	// and the session, learns from this process whether the window around them is PanTerm.
 	Object.assign(process.env, outerTerminalHandover());
 	const launchCwd = handover.launchCwd ?? process.cwd();
-	const approval =
-		handover.approvedWorkspace !== undefined ? issueApprovedWorkspaceToken(handover.approvedWorkspace) : null;
-	let result: Awaited<ReturnType<typeof launchWorkspace>>;
-	try {
-		result = await launchWorkspace({
-			herdrPath: herdr.binaryPath,
-			herdrVersion: herdr.version,
-			// OpenSSH exports these; note SSH_CONNECTION can linger inside tmux started over SSH.
-			ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY),
-			outputStyle: settings.interface.outputDetail,
-			cwd: process.cwd(),
-			pancodeArgv: pancodeArgv(options, process.argv.slice(2), launchCwd),
-			pancodeEnv: {
-				...pancodePaneEnv(process.env, settings.connections),
-				...terminalHandover(),
-				...(approval !== null ? { [APPROVED_WORKSPACE_ENV]: approval.token } : {}),
-			},
-			// Explicit resume/continue launches must honour the requested session id rather than reattaching to a different
-			// live detached pane in the same folder.
-			reattach: options.resume === undefined,
-			notice: (line) => process.stderr.write(`PanCode: ${line}.\n`),
-		});
-	} finally {
-		approval?.cleanup();
-	}
+	const result = await launchWorkspace({
+		herdrPath: herdr.binaryPath,
+		herdrVersion: herdr.version,
+		// OpenSSH exports these; note SSH_CONNECTION can linger inside tmux started over SSH.
+		ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY),
+		outputStyle: settings.interface.outputDetail,
+		cwd: process.cwd(),
+		pancodeArgv: pancodeArgv(options, process.argv.slice(2), launchCwd),
+		pancodeEnv: {
+			...pancodePaneEnv(process.env, settings.connections),
+			...terminalHandover(),
+		},
+		...(handover.approvedWorkspace !== undefined ? { approvedWorkspace: handover.approvedWorkspace } : {}),
+		// Explicit resume/continue launches and explicit Home actions must not reattach to an unrelated detached pane
+		// in the same folder; plain launches keep reattach.
+		reattach: handover.reattach ?? options.resume === undefined,
+		notice: (line) => process.stderr.write(`PanCode: ${line}.\n`),
+	});
 	if (result.status === "refused") {
 		process.stderr.write(`PanCode: ${result.reason}.\n`);
 		return 1;

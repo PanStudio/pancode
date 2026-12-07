@@ -3,10 +3,22 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { relaunchPancodeProcessEnv } from "./agent-environment.js";
+import { APPROVED_WORKSPACE_ENV } from "./pane-host-socket.js";
 import { relaunchScript } from "./relaunch-script.js";
 import { RESTART_EXEC_ENV, restartIntentPath } from "./restart-intent.js";
 import { markRestartHandoff } from "./restart-status.js";
+import { LAUNCHER_WINDOW_ENV } from "./terminal-host.js";
 import type { getTerminationCoordinator } from "./termination.js";
+
+/** Drop one-shot launcher, approval, and stale exec-restart markers before handing off a restarted image. */
+function restartHandoffEnv(execPid?: string): NodeJS.ProcessEnv {
+	const env = relaunchPancodeProcessEnv();
+	delete env[LAUNCHER_WINDOW_ENV];
+	delete env[APPROVED_WORKSPACE_ENV];
+	delete env[RESTART_EXEC_ENV];
+	if (execPid !== undefined) env[RESTART_EXEC_ENV] = execPid;
+	return env;
+}
 
 /** Keep the shell's foreground job alive while the restarted child owns the terminal. */
 /**
@@ -43,7 +55,7 @@ function execRestart(
 	if (typeof execve !== "function" || platform === "win32") return false;
 	const [script, ...args] = process.argv.slice(1);
 	const argv = script === undefined ? [] : [relaunchScript(script), ...args];
-	const env = { ...relaunchPancodeProcessEnv(), [RESTART_EXEC_ENV]: String(process.pid) };
+	const env = restartHandoffEnv(String(process.pid));
 	try {
 		markRestartHandoff();
 		execve(process.execPath, [process.execPath, ...process.execArgv, ...argv], env);
@@ -70,7 +82,7 @@ export function armRestartHandoff(
 				const started = performance.now();
 				const child = spawn(process.execPath, [...process.execArgv, ...argv], {
 					cwd: process.cwd(),
-					env: relaunchPancodeProcessEnv(),
+					env: restartHandoffEnv(),
 					stdio: "inherit",
 				});
 				const interrupt = (): void => {}; // Ctrl+C already reaches the foreground child.

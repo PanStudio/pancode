@@ -13,6 +13,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { LAUNCHER_WINDOW_ENV } from "../../core/terminal-host.js";
 import {
 	BRAND_GROUND,
 	type PaletteColor,
@@ -40,7 +41,7 @@ export type PantermLaunchTarget =
 	| { kind: "wsl"; distro: string; user: string; command: ReadonlyArray<string> };
 
 /** What PanTerm sets for its children on its own host, restated where `wsl.exe` does not carry it across. */
-const PANTERM_CHILD_ENV = ["TERM_PROGRAM=PanTerm", "COLORTERM=truecolor"] as const;
+const PANTERM_CHILD_ENV = ["TERM_PROGRAM=PanTerm", "COLORTERM=truecolor", `${LAUNCHER_WINDOW_ENV}=1`] as const;
 
 export function pantermShell(target: PantermLaunchTarget): PantermShell {
 	const [program, ...args] = target.command;

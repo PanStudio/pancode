@@ -246,6 +246,7 @@ function macosLauncherScript(
 			`\tpick_panterm_in_root ${toolsDirQuoted} || true`,
 			"fi",
 			`if [ -n "$panterm" ] && [ -f ${configFileQuoted} ]; then`,
+			"\texport PANCODE_LAUNCHER_WINDOW=1",
 			`\texec "$panterm" '--config-dir' ${configDirQuoted}`,
 			"fi",
 			"if [ -t 0 ] && [ -t 1 ]; then",

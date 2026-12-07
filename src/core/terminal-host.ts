@@ -24,6 +24,13 @@ const PANTERM = "PanTerm";
 const OUTER_TERMINAL_VAR = "PANCODE_OUTER_TERMINAL";
 const OUTER_REFRESH_VAR = "PANCODE_OUTER_REFRESH_MHZ";
 
+/**
+ * One-launch marker set only by PanCode's window launcher (desktop entry, macOS app, Start Menu launcher, and WSL
+ * window shell) so a newly opened PanCode window lands on Home without trusting an inherited `TERM_PROGRAM=PanTerm`.
+ * Consumed and deleted from `process.env` at boot and never forwarded to panes, tool commands, or restart handoffs.
+ */
+export const LAUNCHER_WINDOW_ENV = "PANCODE_LAUNCHER_WINDOW";
+
 export interface TerminalHost {
 	/** How PanTerm was recognized, or null when PanCode does not draw into PanTerm. */
 	readonly panterm: string | null;
@@ -159,16 +166,28 @@ export function isInsideHerdr(env: Env = process.env): boolean {
 }
 
 /**
- * Whether this PanCode is the program PanCode's own window started: `TERM_PROGRAM=PanTerm`, outside any pane host,
- * editor integrated terminal (VS Code, JetBrains, Zed), or SSH session. The XTVERSION route does not count, because it
- * also answers over SSH. `env` is always the caller's, so a test run from a PanCode window cannot leak its own
- * variables in.
+ * Whether this PanCode was started directly by PanCode's window launcher: carries the one-launch
+ * `PANCODE_LAUNCHER_WINDOW=1` marker outside any pane host, multiplexer, editor integrated terminal (VS Code,
+ * JetBrains, Zed), or SSH session. Inherited `TERM_PROGRAM=PanTerm` alone never qualifies, so a shell or plain
+ * project launch inside or beneath a PanCode window skips Home. `env` is always the caller's, so a test run from a
+ * PanCode window cannot leak its own variables in.
  */
 export function isLauncherWindow(env: Env): boolean {
 	if (herdrSignal(env) !== null) return false;
+	if (env.TMUX || env.ZELLIJ || env.STY) return false;
 	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return false;
 	if (detectEditorTerminal(env) !== null) return false;
-	return isPanTerm(env.TERM_PROGRAM);
+	return env[LAUNCHER_WINDOW_ENV] === "1";
+}
+
+/**
+ * Read and immediately delete the one-launch window marker from `env` so only the launched PanCode process observes
+ * it and no child pane host, shell, tool command, or `/restart` handoff inherits it.
+ */
+export function consumeLauncherWindowMarker(env: NodeJS.ProcessEnv = process.env): boolean {
+	const active = isLauncherWindow(env);
+	Reflect.deleteProperty(env, LAUNCHER_WINDOW_ENV);
+	return active;
 }
 
 /**

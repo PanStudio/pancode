@@ -7,13 +7,20 @@ import { validateSettingsFile } from "../core/config.js";
 import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { initializePancodeHome } from "../core/init.js";
-import { consumeApprovedWorkspaceToken, isInsidePancodePaneHost } from "../core/pane-host-socket.js";
+import {
+	consumeApprovedWorkspaceToken,
+	isInsidePancodePaneHost,
+	isLaunchedInPancodePaneHost,
+} from "../core/pane-host-socket.js";
 import { presetRoute } from "../core/presets.js";
+import { hasPendingRestartIntent } from "../core/restart-intent.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { withRunOverrides } from "../core/run-overrides.js";
 import { presetLeaves } from "../core/session-routing.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
 import { readLayeredSettings, readStrictLayeredSettings, type SettingsOrigin } from "../core/settings-layers.js";
+import { consumeLauncherWindowMarker } from "../core/terminal-host.js";
+import { pancodeStatePath } from "../core/xdg.js";
 import type { BootOptions } from "../entry/boot-options.js";
 import { applyRouteOverlay } from "../entry/route-overlay.js";
 import {
@@ -217,8 +224,12 @@ export async function runPancodeCommand(
 	dependencies: Partial<PancodeCommandDependencies> = {},
 ): Promise<number> {
 	const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
+	// Consume and delete the one-launch window marker unconditionally so no child pane, tool, subshell, or restart
+	// handoff ever inherits it.
+	const launcherWindow = consumeLauncherWindowMarker(process.env);
 	const launchCwd = process.cwd();
 	let options = requested;
+	const restartHandoff = !options.headless && !options.acp && hasPendingRestartIntent(pancodeStatePath(), launchCwd);
 	if (options.sessionFile !== undefined || (options.skillPaths !== undefined && options.skillPaths.length > 0)) {
 		// Resolve relative CLI path flags against the original launch directory before any home-screen or picker chdir.
 		options = {
@@ -235,7 +246,7 @@ export async function runPancodeCommand(
 		const requestedId = options.resume.id;
 		const [
 			{ resolveSessionTarget },
-			{ listSessionListing, sessionForRealCwd, sessionWithMissingCwd },
+			{ listSessionListing, sessionWithMissingCwd, validateReadableSessionForHome },
 			{ formatUnreadableSessionMessage },
 		] = await Promise.all([
 			import("../domains/session/names.js"),
@@ -244,17 +255,27 @@ export async function runPancodeCommand(
 		]);
 		const listing = listSessionListing(process.cwd());
 		const match = resolveSessionTarget(listing.sessions, requestedId);
-		// A session recorded under a symlink alias resolves by canonical cwd; one whose directory is gone still resumes by exact id (C199).
-		const id =
-			"id" in match
-				? match.id
-				: (sessionForRealCwd(requestedId, process.cwd())?.id ?? sessionWithMissingCwd(requestedId)?.id);
+		let id = "id" in match ? match.id : undefined;
 		if (id === undefined) {
 			const unreadable = listing.unreadable.find((entry) => entry.id === requestedId);
 			if (unreadable) {
 				process.stderr.write(`pancode: ${formatUnreadableSessionMessage(unreadable)}\n`);
 				return 1;
 			}
+			// A session recorded under a symlink alias is only admitted from a Home-launched pane host handoff, and
+			// only after verifying its transcript is readable; ordinary CLI resume keeps exact-cwd + missing-cwd rules.
+			if (isLaunchedInPancodePaneHost()) {
+				const { realpathSync } = await import("node:fs");
+				const viaHome = validateReadableSessionForHome(requestedId, realpathSync(process.cwd()));
+				if (viaHome.ok) id = viaHome.meta.id;
+				else if (viaHome.unreadable) {
+					process.stderr.write(`pancode: ${viaHome.message}\n`);
+					return 1;
+				}
+			}
+			id ??= sessionWithMissingCwd(requestedId)?.id;
+		}
+		if (id === undefined) {
 			if ("miss" in match) process.stderr.write(`pancode: ${match.miss}\n`);
 			return 2;
 		}
@@ -313,7 +334,7 @@ export async function runPancodeCommand(
 		const [{ realpathSync }, { homedir }, { workspaceConcern }] = await Promise.all([
 			import("node:fs"),
 			import("node:os"),
-			import("./workspace-check.js"),
+			import("./workspace-concern.js"),
 		]);
 		canonicalCwd = realpathSync(launchCwd);
 		canonicalHome = realpathSync(homedir());
@@ -325,9 +346,9 @@ export async function runPancodeCommand(
 			terminalLease: interactive,
 		});
 		if (workspaceApprovedByLauncher && concern !== null) approvedBroadWorkspace = canonicalCwd;
-		// Plain project folders (`concern === null`) skip pre-setup settings reads and workspace confirmation altogether.
-		// Broad folders (`home`/`system`) only defer when either the home screen or first-run setup will handle them.
-		if (concern !== null && !workspaceApprovedByLauncher) {
+		// Plain project folders (`concern === null`) skip pre-setup settings reads, select.js, and workspace confirmation.
+		// Broad folders (`home`/`system`) defer when Home, first-run setup, or a live `/restart` handoff handles them.
+		if (concern !== null && !workspaceApprovedByLauncher && !restartHandoff) {
 			const mayOpenHome =
 				interactive && !insidePaneHost && options.resume === undefined && (await import("./select.js")).canSelect();
 			deferHomeCheck = mayOpenHome && !homeSettingOff();
@@ -339,7 +360,13 @@ export async function runPancodeCommand(
 			if (!deferWorkspaceCheck && !deferHomeCheck) {
 				const { confirmStartupWorkspace } = await import("./workspace-check.js");
 				if (!(await confirmStartupWorkspace(canonicalCwd))) return 1;
-				approvedBroadWorkspace = canonicalCwd;
+				if (process.cwd() !== launchCwd) {
+					canonicalCwd = realpathSync(process.cwd());
+					concern = workspaceConcern(canonicalCwd, canonicalHome);
+					approvedBroadWorkspace = concern !== null ? canonicalCwd : undefined;
+				} else {
+					approvedBroadWorkspace = canonicalCwd;
+				}
 			}
 		}
 	} else {
@@ -366,8 +393,11 @@ export async function runPancodeCommand(
 		routeState.startupSettingsSources = layered.sources;
 		return layered.settings;
 	};
+	let existingHome = false;
+	let routeGateEvaluated = false;
+	let willOpenHome = false;
 	if (interactive) {
-		const existingHome = homeIsReturning();
+		existingHome = homeIsReturning();
 		initializePancodeHome();
 		installModule = await import("../domains/install/index.js");
 		installModule.repairSettingsAfterUpgrade();
@@ -375,15 +405,50 @@ export async function runPancodeCommand(
 		// established best-effort diagnostics, but every subsequent boot phase
 		// consumes this same effective snapshot.
 		routeState.startupSettings = readStartupSettings();
-		const gateExit = await evaluateInteractiveRouteGate(
-			options,
-			deps,
-			existingHome,
-			installModule,
-			readStartupSettings,
-			routeState,
-		);
-		if (gateExit !== null) return gateExit;
+		const homeSetting = routeState.startupSettings.interface.home;
+		// Decide from cheap inputs first: plain project launches skip select.js, home-entries.js, and home-screen.js.
+		if (
+			!insidePaneHost &&
+			options.resume === undefined &&
+			!restartHandoff &&
+			homeSetting !== "off" &&
+			canonicalCwd !== undefined &&
+			canonicalHome !== undefined &&
+			(launcherWindow || concern !== null)
+		) {
+			const { canSelect } = await import("./select.js");
+			if (canSelect()) {
+				const { homeScreenEligible } = await import("./home-entries.js");
+				willOpenHome = homeScreenEligible({
+					headless: Boolean(options.headless),
+					acp: Boolean(options.acp),
+					terminalLease: true,
+					canSelect: true,
+					resume: false,
+					restartHandoff: false,
+					launcherWindow,
+					setting: homeSetting,
+					env: process.env,
+					cwd: canonicalCwd,
+					home: canonicalHome,
+				});
+			}
+		}
+		// Returning users opening on Home must not be blocked by the launch directory's route gate before picking a
+		// project that may have its own usable route; run the route gate after Home chooses a destination. First-run
+		// setup (`!existingHome`) and non-Home launches still evaluate the route gate immediately.
+		if (!(existingHome && willOpenHome)) {
+			const gateExit = await evaluateInteractiveRouteGate(
+				options,
+				deps,
+				existingHome,
+				installModule,
+				readStartupSettings,
+				routeState,
+			);
+			if (gateExit !== null) return gateExit;
+			routeGateEvaluated = true;
+		}
 	} else if (!options.headless && !options.acp) {
 		try {
 			const effective = readLayeredSettings(process.cwd()).settings;
@@ -396,75 +461,74 @@ export async function runPancodeCommand(
 		}
 	}
 	let homeHandled = false;
-	const homeSetting = routeState.startupSettings?.interface.home ?? "auto";
+	let fromHome = false;
 	if (
-		interactive &&
-		!insidePaneHost &&
-		options.resume === undefined &&
-		homeSetting !== "off" &&
+		willOpenHome &&
+		routeState.startupSettings?.interface.home !== "off" &&
 		canonicalCwd !== undefined &&
 		canonicalHome !== undefined
 	) {
-		const { isLauncherWindow } = await import("../core/terminal-host.js");
-		// Decide from cheap inputs first: plain project launches skip select.js, home-entries.js, and home-screen.js.
-		if (isLauncherWindow(process.env) || concern !== null) {
-			const { canSelect } = await import("./select.js");
-			if (canSelect()) {
-				const [{ homeScreenEligible }, { runHomeScreen }] = await Promise.all([
-					import("./home-entries.js"),
-					import("./home-screen.js"),
-				]);
-				if (
-					homeScreenEligible({
-						headless: Boolean(options.headless),
-						acp: Boolean(options.acp),
-						terminalLease: true,
-						canSelect: true,
-						resume: false,
-						setting: homeSetting,
-						env: process.env,
-						cwd: canonicalCwd,
-						home: canonicalHome,
-					})
-				) {
-					const beforeHome = process.cwd();
-					const outcome = await runHomeScreen({ cwd: canonicalCwd, home: canonicalHome });
-					if (outcome.kind === "exit") return 0;
-					if (outcome.kind === "cancel") return 1;
-					homeHandled = true;
-					if (outcome.kind === "start-here" && concern !== null) approvedBroadWorkspace = canonicalCwd;
-					if (process.cwd() !== beforeHome) {
-						const [{ realpathSync }, { workspaceConcern }] = await Promise.all([
-							import("node:fs"),
-							import("./workspace-check.js"),
-						]);
-						canonicalCwd = realpathSync(process.cwd());
-						concern = workspaceConcern(canonicalCwd, canonicalHome);
-						approvedBroadWorkspace = concern !== null ? canonicalCwd : undefined;
-						projectWarning = null;
-						routeState.startupSettings = readStartupSettings();
-						if (installModule !== undefined) {
-							const gateExit = await evaluateInteractiveRouteGate(
-								options,
-								deps,
-								true,
-								installModule,
-								readStartupSettings,
-								routeState,
-							);
-							if (gateExit !== null) return gateExit;
-						}
-					}
-					if (outcome.kind === "resume") {
-						options = { ...options, resume: { kind: "id", id: outcome.id } };
-					}
-				}
+		const { runHomeScreen } = await import("./home-screen.js");
+		const beforeHome = process.cwd();
+		const outcome = await runHomeScreen({ cwd: canonicalCwd, home: canonicalHome, launcherWindow });
+		if (outcome.kind === "exit") return 0;
+		if (outcome.kind === "cancel") return 1;
+		homeHandled = true;
+		fromHome = true;
+		if (outcome.kind === "start-here") {
+			const [{ realpathSync }, { workspaceConcern }] = await Promise.all([
+				import("node:fs"),
+				import("./workspace-concern.js"),
+			]);
+			canonicalCwd = realpathSync(process.cwd());
+			concern = workspaceConcern(canonicalCwd, canonicalHome);
+			approvedBroadWorkspace = concern !== null ? canonicalCwd : undefined;
+		} else if (process.cwd() !== beforeHome) {
+			const [{ realpathSync }, { workspaceConcern }] = await Promise.all([
+				import("node:fs"),
+				import("./workspace-concern.js"),
+			]);
+			canonicalCwd = realpathSync(process.cwd());
+			concern = workspaceConcern(canonicalCwd, canonicalHome);
+			// Only explicit `start-here` (after its broad-folder confirmation) approves a broad workspace. If a TOCTOU
+			// symlink swap moved an open/resume target into home or a system folder, require explicit confirmation.
+			approvedBroadWorkspace = undefined;
+			if (concern !== null) {
+				homeHandled = false;
+				deferHomeCheck = true;
 			}
+			projectWarning = null;
+			routeState.startupSettings = readStartupSettings();
+			routeGateEvaluated = false;
+		}
+		if (!routeGateEvaluated && installModule !== undefined) {
+			const gateExit = await evaluateInteractiveRouteGate(
+				options,
+				deps,
+				true,
+				installModule,
+				readStartupSettings,
+				routeState,
+			);
+			if (gateExit !== null) return gateExit;
+			routeGateEvaluated = true;
+		}
+		if (outcome.kind === "resume") {
+			options = { ...options, resume: { kind: "id", id: outcome.id } };
 		}
 	}
-	if (!homeHandled && concern !== null && !workspaceApprovedByLauncher && (deferWorkspaceCheck || deferHomeCheck)) {
+	if (
+		!homeHandled &&
+		!restartHandoff &&
+		concern !== null &&
+		!workspaceApprovedByLauncher &&
+		(deferWorkspaceCheck || deferHomeCheck)
+	) {
 		const beforeWorkspaceCheck = process.cwd();
-		const { confirmStartupWorkspace, workspaceConcern } = await import("./workspace-check.js");
+		const [{ confirmStartupWorkspace }, { workspaceConcern }] = await Promise.all([
+			import("./workspace-check.js"),
+			import("./workspace-concern.js"),
+		]);
 		if (!(await confirmStartupWorkspace(beforeWorkspaceCheck, { afterSetup: routeState.setupRan }))) {
 			if (!routeState.setupRan) return 1;
 			process.stdout.write(wrapToTerminal("Your model is set up. cd into a project folder and run pancode there."));
@@ -503,6 +567,7 @@ export async function runPancodeCommand(
 			{
 				launchCwd,
 				...(approvedBroadWorkspace !== undefined ? { approvedWorkspace: approvedBroadWorkspace } : {}),
+				...(fromHome ? { reattach: false } : {}),
 			},
 			() => maybeLaunchWorkspace(options, startupSettings),
 		);
