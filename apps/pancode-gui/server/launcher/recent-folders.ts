@@ -130,27 +130,23 @@ async function readSessionWorkspaces(stateDir: string): Promise<Array<{ path: st
 
 /**
  * Recent project folders from PanCode's GUI recents and session ledger, newest first, filtered to existing directories
- * without control characters. Never throws on missing or corrupt state files.
+ * whose resolved paths contain no control characters. Never throws on missing or corrupt state files.
  */
-export async function recentProjectFolders(
-	options: { stateDir?: string; limit?: number; existingOnly?: boolean } = {},
-): Promise<string[]> {
+export async function recentProjectFolders(options: { stateDir?: string; limit?: number } = {}): Promise<string[]> {
 	const stateDir = options.stateDir ?? resolvePancodeDirs().state;
 	const limit = Math.max(0, options.limit ?? RECENT_LAUNCHER_LIMIT);
 	if (limit === 0) return [];
-	const existingOnly = options.existingOnly ?? true;
 	const combined = [...(await readGuiWorkspaces(stateDir)), ...(await readSessionWorkspaces(stateDir))];
 	const merged = new Map<string, string>();
 	for (const row of combined) {
-		let key = row.path;
-		if (existingOnly) {
-			try {
-				const canonical = await realpath(row.path);
-				if (!(await stat(canonical)).isDirectory()) continue;
-				key = canonical;
-			} catch {
-				continue;
-			}
+		let key: string;
+		try {
+			const canonical = await realpath(row.path);
+			if (!canonical || hasControlChars(canonical) || !isAbsoluteFolderPath(canonical)) continue;
+			if (!(await stat(canonical)).isDirectory()) continue;
+			key = canonical;
+		} catch {
+			continue;
 		}
 		const prev = merged.get(key);
 		if (prev === undefined || row.openedAt > prev) merged.set(key, row.openedAt);

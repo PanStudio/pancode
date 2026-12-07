@@ -22,7 +22,7 @@ import {
 	windowsDeleteJumpListScript,
 	windowsEmbeddedLaunchScript,
 	windowsJumpListScript,
-	type windowsJumpListSpec,
+	windowsJumpListSpec,
 	windowsLauncherStatus,
 	windowsToWsl,
 	wslLaunchArguments,
@@ -335,15 +335,15 @@ test("native Windows upgrade failure removes only the new icon and keeps the own
 	const f = await nativeFailureFixture(t);
 	await installWindowsLauncher(f.directory, f.launch, f.folders, "win32", f.writingPs, f.env);
 	const record = await readFile(join(f.directory, "windows.json"), "utf8");
-	const [ownedIcon] = await readdir(f.appDirectory);
+	const priorEntries = (await readdir(f.appDirectory)).sort();
+	const ownedIcon = priorEntries.find((name) => /^pancode-[0-9a-f]{8}\.ico$/.test(name));
 	assert.ok(ownedIcon);
-	assert.match(ownedIcon, /^pancode-[0-9a-f]{8}\.ico$/);
 	const ownedBytes = await readFile(join(f.appDirectory, ownedIcon));
 	await assert.rejects(
 		installWindowsLauncher(f.directory, { ...f.launch, icon: f.icon2 }, f.folders, "win32", f.throwingPs, f.env),
 		/powershell exploded/,
 	);
-	assert.deepEqual(await readdir(f.appDirectory), [ownedIcon], "only the new icon is removed");
+	assert.deepEqual((await readdir(f.appDirectory)).sort(), priorEntries, "only the new icon is removed");
 	assert.deepEqual(await readFile(join(f.appDirectory, ownedIcon)), ownedBytes);
 	assert.equal(await readFile(join(f.directory, "windows.json"), "utf8"), record);
 	assert.equal(await windowsLauncherStatus(f.directory, "win32"), "installed");
@@ -352,15 +352,15 @@ test("native Windows upgrade failure removes only the new icon and keeps the own
 test("native Windows refresh failure with the same icon preserves the owned icon", async (t) => {
 	const f = await nativeFailureFixture(t);
 	await installWindowsLauncher(f.directory, f.launch, f.folders, "win32", f.writingPs, f.env);
-	const [ownedIcon] = await readdir(f.appDirectory);
+	const priorEntries = (await readdir(f.appDirectory)).sort();
+	const ownedIcon = priorEntries.find((name) => /^pancode-[0-9a-f]{8}\.ico$/.test(name));
 	assert.ok(ownedIcon);
-	assert.match(ownedIcon, /^pancode-[0-9a-f]{8}\.ico$/);
 	const ownedBytes = await readFile(join(f.appDirectory, ownedIcon));
 	await assert.rejects(
 		installWindowsLauncher(f.directory, f.launch, f.folders, "win32", f.throwingPs, f.env),
 		/powershell exploded/,
 	);
-	assert.deepEqual(await readdir(f.appDirectory), [ownedIcon]);
+	assert.deepEqual((await readdir(f.appDirectory)).sort(), priorEntries);
 	assert.deepEqual(await readFile(join(f.appDirectory, ownedIcon)), ownedBytes);
 	assert.equal(await windowsLauncherStatus(f.directory, "win32"), "installed");
 });
@@ -1292,9 +1292,13 @@ test("menu-owner lock defers to a live same-hostname lock from the other environ
 	await utimes(lockPath, fresh, fresh);
 
 	let psCalls = 0;
+	let menuCalls = 0;
 	const runPs = async (_script: string, values: Record<string, string> = {}) => {
 		psCalls += 1;
-		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		if (values.PANCODE_WIN_MENU_PATH) {
+			menuCalls += 1;
+			await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		}
 		return "";
 	};
 	const env = { SystemRoot: "C:\\Windows", PATH: "" };
@@ -1316,7 +1320,7 @@ test("menu-owner lock defers to a live same-hostname lock from the other environ
 	// Releasing the foreign lock lets the waiting installWindowsLauncher finish cleanly.
 	await rm(lockPath);
 	await pendingInstall;
-	assert.equal(psCalls, 1);
+	assert.equal(menuCalls, 1);
 	assert.equal(await windowsLauncherStatus(bgDir, "win32"), "installed");
 	await assert.rejects(stat(lockPath), { code: "ENOENT" });
 
@@ -1325,7 +1329,7 @@ test("menu-owner lock defers to a live same-hostname lock from the other environ
 	const expired = new Date(Date.now() - 45_000);
 	await utimes(lockPath, expired, expired);
 	await installWindowsLauncher(bgDir, launch, [programs, "", local], "win32", runPs, env);
-	assert.equal(psCalls, 2);
+	assert.equal(menuCalls, 2);
 	await assert.rejects(stat(lockPath), { code: "ENOENT" });
 });
 
@@ -1503,18 +1507,12 @@ test("Windows Jump List registers New PanCode window, Open a folder…, and rece
 	assert.equal(jumpListDeletes[0]?.PANCODE_WIN_APP_ID, "dev.pancode.PanCode");
 	await assert.rejects(stat(join(winManifest.appDirectory, "jump-list.json")), { code: "ENOENT" });
 
-	// 4. Fresh install failure AFTER Jump List registration deletes the Jump List during rollback.
-	const failDir = join(root, "bg-fail-after-jl");
-	await mkdir(failDir, { recursive: true });
-	const savedDeletes = jumpListDeletes.length;
-	const failPs = async (script: string, values: Record<string, string> = {}) => {
+	// 4. Jump List COM/PowerShell failure is best-effort: keeps the committed launcher and returns a warning.
+	const warnDir = join(root, "bg-jl-warn");
+	await mkdir(warnDir, { recursive: true });
+	const warnPs = async (script: string, values: Record<string, string> = {}) => {
 		if (script.includes("--list --verbose")) return "";
-		if (script === windowsJumpListScript) {
-			jumpListSets.push(values);
-			// Delete PanCode.lnk right after Jump List registration so recordOwnedFiles fails before manifest publish.
-			await rm(join(programsLocal, "PanCode.lnk"));
-			return "";
-		}
+		if (script === windowsJumpListScript) throw new Error("COM E_ACCESSDENIED");
 		if (script === windowsDeleteJumpListScript) {
 			jumpListDeletes.push(values);
 			return "";
@@ -1522,17 +1520,129 @@ test("Windows Jump List registers New PanCode window, Open a folder…, and rece
 		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
 		return "";
 	};
-	await assert.rejects(
-		installWindowsLauncher(
-			failDir,
-			launch,
-			[programsLocal, "", localLocal, pinLocal],
-			"win32",
-			failPs,
-			{ SystemRoot: "C:\\Windows", PATH: "" },
-			{ recentFolders: winRecent },
-		),
-		/did not create the launcher shortcut/,
+	const warnResult = await installWindowsLauncher(
+		warnDir,
+		launch,
+		[programsLocal, "", localLocal, pinLocal],
+		"win32",
+		warnPs,
+		{ SystemRoot: "C:\\Windows", PATH: "" },
+		{ recentFolders: winRecent },
 	);
-	assert.equal(jumpListDeletes.length, savedDeletes + 1, "rollback must delete newly registered Jump List");
+	assert.equal(warnResult.status, "installed");
+	assert.ok("warning" in warnResult && typeof warnResult.warning === "string");
+	assert.match(warnResult.warning, /Windows Jump List could not be updated: COM E_ACCESSDENIED/);
+	assert.equal(await windowsLauncherStatus(warnDir, "win32"), "installed");
+
+	// 5. Missing identity.cs on uninstall still deletes the Jump List via embedded source and PanCode's own app id;
+	//    a manifest claiming a foreign jumpList.appId is rejected as invalid.
+	const warnManifestPath = join(warnDir, "windows.json");
+	const warnManifestRaw = await readFile(warnManifestPath, "utf8");
+	const warnManifest = JSON.parse(warnManifestRaw) as {
+		appDirectory: string;
+		jumpList: { appId: string; file: string; taskCount: number; recentCount: number };
+	};
+	await writeFile(
+		warnManifestPath,
+		JSON.stringify({ ...warnManifest, jumpList: { ...warnManifest.jumpList, appId: "Foreign.App" } }),
+	);
+	assert.equal(await windowsLauncherStatus(warnDir, "win32"), "invalid");
+	await writeFile(warnManifestPath, warnManifestRaw);
+	await rm(join(warnManifest.appDirectory, "identity.cs"));
+	const deletesBeforeMissingIdentity = jumpListDeletes.length;
+	assert.equal(await uninstallWindowsLauncher(warnDir, warnPs), "absent");
+	assert.equal(jumpListDeletes.length, deletesBeforeMissingIdentity + 1);
+	assert.equal(jumpListDeletes.at(-1)?.PANCODE_WIN_APP_ID, "dev.pancode.PanCode");
+	assert.equal(jumpListDeletes.at(-1)?.PANCODE_WIN_IDENTITY_SOURCE, undefined);
+	assert.ok(jumpListDeletes.at(-1)?.PANCODE_WIN_IDENTITY_CODE?.includes("DeleteJumpList"));
+
+	// 6. Plain-console / GUI fallback launchers (without PanTerm) still register a Jump List with static actions
+	//    (both native win32 and WSL), pure fallbackLaunch specs register "New PanCode window", and typographic single
+	//    quotes (U+2018/U+2019) are escaped in generated PowerShell scripts.
+	await rm(contractPanterm);
+	const fallbackDir = join(root, "bg-fallback-jl");
+	const bareEntry = join(root, "bare-server.js");
+	await mkdir(fallbackDir, { recursive: true });
+	await writeFile(bareEntry, "export {};\n");
+	const setsBeforeFallback = jumpListSets.length;
+	const fallbackRes = await installWindowsLauncher(
+		fallbackDir,
+		{ node: process.execPath, entry: bareEntry, icon },
+		[programsLocal, "", localLocal, pinLocal],
+		"win32",
+		runPs,
+		{ SystemRoot: "C:\\Windows", PATH: "" },
+		{ recentFolders: winRecent },
+	);
+	assert.equal(fallbackRes.status, "installed");
+	assert.equal(jumpListSets.length, setsBeforeFallback + 1);
+	const fallbackManifest = JSON.parse(await readFile(join(fallbackDir, "windows.json"), "utf8")) as {
+		appDirectory: string;
+		jumpList?: { appId: string; taskCount: number; recentCount: number };
+	};
+	assert.equal(fallbackManifest.jumpList?.appId, "dev.pancode.PanCode");
+	assert.equal(fallbackManifest.jumpList?.taskCount, 2);
+	assert.equal(fallbackManifest.jumpList?.recentCount, 2);
+	const fallbackSpec = JSON.parse(
+		await readFile(join(fallbackManifest.appDirectory, "jump-list.json"), "utf8"),
+	) as ReturnType<typeof windowsJumpListSpec>;
+	assert.deepEqual(
+		fallbackSpec.tasks.map((item) => item.title),
+		["New PanCode window", "Open a folder\u2026"],
+	);
+	assert.match(fallbackSpec.tasks[0]?.args ?? "", /background open --directory/);
+	assert.match(fallbackSpec.tasks[1]?.args ?? "", /-PickFolder/);
+	assert.equal(await uninstallWindowsLauncher(fallbackDir, runPs), "absent");
+
+	// WSL without PanTerm also registers a Jump List under its per-install app id.
+	const wslFallbackDir = join(root, "bg-wsl-fallback-jl");
+	await mkdir(wslFallbackDir, { recursive: true });
+	const setsBeforeWslFallback = jumpListSets.length;
+	const deletesBeforeWslFallback = jumpListDeletes.length;
+	await installWindowsLauncher(
+		wslFallbackDir,
+		launch,
+		[programsWin, startupWin, localWin, pinWin],
+		"linux",
+		runPs,
+		{ WSL_DISTRO_NAME: "Ubuntu-24.04", PATH: "" },
+		{ mountRoot, wsl: true, recentFolders: wslRecent },
+	);
+	assert.equal(jumpListSets.length, setsBeforeWslFallback + 1);
+	const wslFallbackManifest = JSON.parse(await readFile(join(wslFallbackDir, "windows.json"), "utf8")) as {
+		appId: string;
+		jumpList?: { appId: string; taskCount: number; recentCount: number };
+	};
+	assert.equal(wslFallbackManifest.jumpList?.appId, wslFallbackManifest.appId);
+	assert.equal(wslFallbackManifest.jumpList?.taskCount, 2);
+	assert.equal(await uninstallWindowsLauncher(wslFallbackDir, runPs), "absent");
+	assert.equal(jumpListDeletes.length, deletesBeforeWslFallback + 1);
+	assert.equal(jumpListDeletes.at(-1)?.PANCODE_WIN_APP_ID, wslFallbackManifest.appId);
+
+	// Pure GUI fallback spec without a launch script still exposes "New PanCode window".
+	const guiOnlySpec = windowsJumpListSpec({
+		appId: "dev.pancode.PanCode",
+		target: "C:\\Windows\\System32\\conhost.exe",
+		iconWin: "C:\\Users\\dev\\pancode.ico",
+		fallbackLaunch: { target: "C:\\Windows\\System32\\conhost.exe", args: "--headless node server.js" },
+	});
+	assert.deepEqual(
+		guiOnlySpec.tasks.map((item) => item.title),
+		["New PanCode window"],
+	);
+	assert.deepEqual(guiOnlySpec.recent, []);
+
+	const curlyScript = windowsEmbeddedLaunchScript({
+		mode: "win32",
+		pantermDir: "C:\\Users\\O\u2019Brien\\panterm",
+		localAppData: "C:\\Users\\O\u2019Brien\\Local",
+		fallbackCommand: ["C:\\Users\\O\u2019Brien\\pancode.exe"],
+		wslShell: { distro: "Ubuntu", user: "dev", command: ["/home/dev/o\u2019brien/pancode"] },
+	});
+	assert.ok(curlyScript.includes("O\u2019\u2019Brien"), "U+2019 must be doubled in PowerShell single-quoted literals");
+	assert.ok(curlyScript.includes("o\u2019\u2019brien"), "U+2019 must be doubled in WSL command literals");
+	assert.ok(
+		curlyScript.includes("Folder no longer exists:"),
+		"vanished recent folder must emit a one-line notice before falling back",
+	);
 });

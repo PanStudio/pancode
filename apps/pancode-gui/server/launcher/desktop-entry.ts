@@ -28,6 +28,8 @@ export type LaunchPaths = {
 export interface DesktopEntryOptions {
 	/** Recent project folders surfaced as right-click Desktop Actions when `pantermLauncher` is used. */
 	recentFolders?: readonly string[];
+	/** Emit right-click Desktop Actions (default true; pass false only when verifying a pre-actions owned entry). */
+	includeActions?: boolean;
 }
 export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) {
 	if (!Object.values(paths).every((value) => value === undefined || isAbsolute(value)))
@@ -37,8 +39,9 @@ export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) 
 	if ((paths.panterm === undefined) !== (paths.pantermConfig === undefined))
 		throw new Error("The embedded terminal entry needs both its executable and its configuration directory.");
 	if (paths.icon) desktopArgument(paths.icon);
+	const includeActions = options?.includeActions ?? true;
 	const recentFolders: string[] = [];
-	if (options?.recentFolders !== undefined) {
+	if (includeActions && options?.recentFolders !== undefined) {
 		if (!Array.isArray(options.recentFolders)) throw new Error("Recent folder paths must be absolute.");
 		for (const folder of options.recentFolders.slice(0, RECENT_LAUNCHER_LIMIT)) {
 			if (typeof folder !== "string" || !isAbsolute(folder)) throw new Error("Recent folder paths must be absolute.");
@@ -59,8 +62,10 @@ export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) 
 							? ["background", "open", "--directory", paths.background]
 							: ["--open", "--idle-exit", "60000"]),
 					];
-	const actions =
-		paths.pantermLauncher !== undefined
+	const execLine = argv.map(desktopArgument).join(" ");
+	const actions = !includeActions
+		? []
+		: paths.pantermLauncher !== undefined
 			? [
 					{
 						id: "new-window",
@@ -78,13 +83,19 @@ export function desktopEntry(paths: LaunchPaths, options?: DesktopEntryOptions) 
 						exec: `${desktopArgument(paths.pantermLauncher as string)} ${desktopArgument("--dir")} ${desktopArgument(folder)}`,
 					})),
 				]
-			: [];
+			: [
+					{
+						id: "new-window",
+						name: "New PanCode window",
+						exec: execLine,
+					},
+				];
 	return [
 		"[Desktop Entry]",
 		"Type=Application",
 		"Name=PanCode",
 		"Comment=Build and explore with PanCode",
-		`Exec=${argv.map(desktopArgument).join(" ")}`,
+		`Exec=${execLine}`,
 		`Icon=${paths.icon ? paths.icon.replace(/\\/g, "\\\\") : "applications-development"}`,
 		"Terminal=false",
 		"Categories=Development;",

@@ -516,12 +516,18 @@ test("Linux Desktop Actions register New PanCode window, Open a folder…, and r
 	// Seed gui/workspaces.json + session ledger with overlapping, deleted, and hash-mismatched entries.
 	const { createHash } = await import("node:crypto");
 	const bucketFor = (dir: string) => createHash("sha256").update(dir).digest("hex").slice(0, 16);
+	// A symlink whose resolved target contains a control character must be skipped without failing install.
+	const ctrlTarget = join(root, "bad\x1ftarget");
+	const ctrlSymlink = join(root, "innocent-link");
+	await mkdir(ctrlTarget, { recursive: true });
+	await symlink(ctrlTarget, ctrlSymlink);
 	await writeFile(
 		join(stateDir, "gui", "workspaces.json"),
 		JSON.stringify([
 			{ id: "1", path: workApi, name: "api", openedAt: "2026-12-07T10:00:00.000Z" },
 			{ id: "2", path: deletedProj, name: "deleted", openedAt: "2026-12-07T12:00:00.000Z" },
 			{ id: "3", path: "/bad\ncontrol", name: "bad", openedAt: "2026-12-07T13:00:00.000Z" },
+			{ id: "4", path: ctrlSymlink, name: "symlink-to-ctrl", openedAt: "2026-12-07T15:00:00.000Z" },
 		]),
 	);
 	const sess1 = join(stateDir, "sessions", bucketFor(spacedProj), "s1");
@@ -633,12 +639,14 @@ test("Linux Desktop Actions register New PanCode window, Open a folder…, and r
 		`PWD=${spacedProj}|ARGS=--config-dir ${cfgDir} --working-dir ${spacedProj}`,
 	);
 
-	// Missing directory falls back without --working-dir instead of failing.
+	// Missing directory emits a one-line notice and falls back without --working-dir instead of failing.
 	res = spawnSync("/bin/sh", [launchSh, "--dir", deletedProj], {
 		env: { PATH: `${binDir}:/usr/bin:/bin`, LAUNCH_LOG: logFile },
 		encoding: "utf8",
 	});
 	assert.equal(res.status, 0, res.stderr);
+	assert.match(res.stderr, /Folder no longer exists:/u);
+	assert.doesNotMatch(res.stderr, /panterm|herdr|\brio\b/iu);
 	assert.doesNotMatch(await readFile(logFile, "utf8"), /--working-dir/);
 
 	// --pick-folder with zenity returning a folder, then cancelling.
@@ -684,9 +692,40 @@ test("Linux Desktop Actions register New PanCode window, Open a folder…, and r
 	await assert.rejects(uninstallLauncher(prefix, "linux"), /ownership/i);
 	await assert.rejects(installLauncher(prefix, desktopCfg.paths, "linux", undefined, undefined, [workApi]));
 	await writeFile(installed.entry, desktopText);
-	const refreshed = await installLauncher(prefix, desktopCfg.paths, "linux", undefined, undefined, [workApi]);
+	// Passing a symlink to a control-character folder directly into installLauncher skips it instead of failing.
+	const refreshed = await installLauncher(prefix, desktopCfg.paths, "linux", undefined, undefined, [
+		ctrlSymlink,
+		workApi,
+	]);
 	assert.equal(refreshed.status, "installed");
 	assert.match(await readFile(installed.entry, "utf8"), /^Actions=new-window;open-folder;recent-0;$/mu);
+
+	// An untouched pre-actions entry from an earlier PanCode build stays owned ("installed") and upgrades in place.
+	const manifestObj = JSON.parse(await readFile(installed.manifest, "utf8")) as {
+		version: number;
+		owner: string;
+		sha256: string;
+		pantermLauncherSha256?: string;
+		launch: Parameters<typeof desktopEntry>[0];
+	};
+	const legacyEntry = desktopEntry(manifestObj.launch, { includeActions: false });
+	assert.ok(!legacyEntry.includes("Actions="));
+	await writeFile(installed.entry, legacyEntry);
+	await writeFile(
+		installed.manifest,
+		`${JSON.stringify({
+			version: 1,
+			owner: manifestObj.owner,
+			sha256: createHash("sha256").update(legacyEntry).digest("hex"),
+			...(manifestObj.pantermLauncherSha256 ? { pantermLauncherSha256: manifestObj.pantermLauncherSha256 } : {}),
+			launch: manifestObj.launch,
+		})}\n`,
+	);
+	assert.equal((await launcherStatus(prefix, "linux")).status, "installed");
+	const upgraded = await installLauncher(prefix, desktopCfg.paths, "linux", undefined, undefined, [workApi]);
+	assert.equal(upgraded.status, "installed");
+	assert.match(await readFile(installed.entry, "utf8"), /^Actions=new-window;open-folder;recent-0;$/mu);
+
 	assert.equal((await uninstallLauncher(prefix, "linux")).status, "absent");
 	await assert.rejects(readFile(installed.entry), { code: "ENOENT" });
 	await assert.rejects(readFile(installed.manifest), { code: "ENOENT" });

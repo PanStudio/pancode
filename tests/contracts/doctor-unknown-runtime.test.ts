@@ -338,8 +338,40 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	writeFileSync(wslPanterm, "pe-contract");
 	writeFileSync(wslConhost, "conhost-exe");
 	writeFileSync(join(wslAppLocal, "launch.ps1"), "# launcher\n");
-	writeFileSync(join(wslAppLocal, "identity.cs"), "// identity\n");
-	writeFileSync(join(wslAppLocal, "jump-list.json"), '{"v":1,"tasks":[],"recent":[]}\n');
+	const identityBytes = Buffer.from("// identity\n");
+	const jumpListPayloadBytes = Buffer.from(
+		`${JSON.stringify(
+			{
+				v: 1,
+				owner: "pancode-gui-windows",
+				appId: "dev.pancode.PanCode",
+				tasks: [
+					{ title: "New PanCode window", target: "conhost.exe", args: "-NewWindow", description: "New", icon: "a.ico" },
+					{ title: "Open a folder\u2026", target: "conhost.exe", args: "-PickFolder", description: "Pick", icon: "a.ico" },
+				],
+				recent: [
+					{
+						title: "proj-a",
+						target: "conhost.exe",
+						args: "-Directory /home/dev/proj-a",
+						description: "/home/dev/proj-a",
+						icon: "a.ico",
+					},
+					{
+						title: "proj-b",
+						target: "conhost.exe",
+						args: "-Directory /home/dev/proj-b",
+						description: "/home/dev/proj-b",
+						icon: "a.ico",
+					},
+				],
+			},
+			null,
+			2,
+		)}\n`,
+	);
+	writeFileSync(join(wslAppLocal, "identity.cs"), identityBytes);
+	writeFileSync(join(wslAppLocal, "jump-list.json"), jumpListPayloadBytes);
 	writeFileSync(
 		join(wslAppLocal, "panterm", "config.toml"),
 		'[shell]\nprogram = "wsl.exe"\nargs = ["-d", "Debian", "-u", "dev", "--cd", "~", "--exec", "env", "TERM_PROGRAM=PanTerm", "/home/dev/.local/bin/pancode"]\n',
@@ -347,6 +379,7 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	const wslMenuBytes = Buffer.from("wsl-menu-lnk");
 	writeFileSync(wslMenu, wslMenuBytes);
 	const { createHash } = await import("node:crypto");
+	const sha = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
 	writeFileSync(
 		join(dirname(wslAppLocal), "menu-owner.json"),
 		JSON.stringify({
@@ -354,7 +387,7 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 			owner: "pancode-gui-windows",
 			id: "fedcba9876543210",
 			mode: "wsl",
-			menuSha256: createHash("sha256").update(wslMenuBytes).digest("hex"),
+			menuSha256: sha(wslMenuBytes),
 		}),
 	);
 	writeFileSync(
@@ -365,7 +398,10 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 			mode: "wsl",
 			distro: "Debian",
 			launch: "0".repeat(64),
-			files: [],
+			files: [
+				{ path: join(wslAppLocal, "identity.cs"), sha256: sha(identityBytes) },
+				{ path: join(wslAppLocal, "jump-list.json"), sha256: sha(jumpListPayloadBytes) },
+			],
 			menuPath: wslMenu,
 			pinFolder: "",
 			target: "C:\\Windows\\System32\\conhost.exe",
@@ -392,6 +428,14 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	match(wslRow.detail, /jump list: 2 tasks, 2 recent/u);
 	ok(!/panterm|herdr|\brio\b/iu.test(wslRow.detail), wslRow.detail);
 
+	// Tampered jump-list.json (hash mismatch) warns instead of trusting filenames.
+	writeFileSync(join(wslAppLocal, "jump-list.json"), `${jumpListPayloadBytes.toString("utf8")}// tampered\n`);
+	const tamperedJumpRow = await findLinuxRow();
+	ok(tamperedJumpRow);
+	strictEqual(tamperedJumpRow.level, "warn");
+	match(tamperedJumpRow.detail, /do not match their recorded hash/u);
+	ok(!/panterm|herdr|\brio\b/iu.test(tamperedJumpRow.detail), tamperedJumpRow.detail);
+
 	// Missing jump-list.json flags incomplete launcher files and advises doctor --fix.
 	rmSync(join(wslAppLocal, "jump-list.json"));
 	const missingJumpRow = await findLinuxRow();
@@ -400,7 +444,7 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	match(missingJumpRow.detail, /launcher files .* are incomplete/u);
 	match(missingJumpRow.detail, /pancode doctor --fix/u);
 	ok(!/panterm|herdr|\brio\b/iu.test(missingJumpRow.detail), missingJumpRow.detail);
-	writeFileSync(join(wslAppLocal, "jump-list.json"), '{"v":1,"tasks":[],"recent":[]}\n');
+	writeFileSync(join(wslAppLocal, "jump-list.json"), jumpListPayloadBytes);
 
 	// When a sibling launcher owns PanCode.lnk, doctor names that owner clearly.
 	writeFileSync(

@@ -274,6 +274,7 @@ function windowsLauncherDoctorFindings(
 		appDirectory?: unknown;
 		appLocalDirectory?: unknown;
 		folders?: unknown;
+		files?: unknown;
 		jumpList?: unknown;
 	};
 	try {
@@ -319,24 +320,80 @@ function windowsLauncherDoctorFindings(
 			? resolveWindowsPantermLocation(env, localAppData, mountRoot)
 			: resolvePantermLocation({ platform: "win32", env, ...(localAppData ? { localAppData } : {}) });
 	const terminalSource = foundPanterm === null ? "not installed" : foundPanterm.source;
+	const trackedFiles: Array<{ path: string; sha256: string }> = Array.isArray(parsed.files)
+		? parsed.files.filter(
+				(entry): entry is { path: string; sha256: string } =>
+					entry !== null &&
+					typeof entry === "object" &&
+					typeof (entry as { path?: unknown }).path === "string" &&
+					typeof (entry as { sha256?: unknown }).sha256 === "string" &&
+					/^[0-9a-f]{64}$/u.test((entry as { sha256: string }).sha256),
+			)
+		: [];
+	const verifyTracked = (filePath: string): { kind: "ok"; bytes: Buffer } | { kind: "missing" | "tampered" } => {
+		if (!existsSync(filePath)) return { kind: "missing" };
+		const rawBytes = readStrictBytes(filePath);
+		if (rawBytes === null) return { kind: "tampered" };
+		const recorded = trackedFiles.find((file) =>
+			mode === "win32" ? file.path.toLowerCase() === filePath.toLowerCase() : file.path === filePath,
+		);
+		if (!recorded) return { kind: "tampered" };
+		const actualSha = createHash("sha256").update(rawBytes).digest("hex");
+		return actualSha === recorded.sha256 ? { kind: "ok", bytes: rawBytes } : { kind: "tampered" };
+	};
 	const jumpList =
 		parsed.jumpList !== null &&
 		typeof parsed.jumpList === "object" &&
 		typeof (parsed.jumpList as { appId?: unknown }).appId === "string"
 			? (parsed.jumpList as { appId: string; taskCount?: unknown; recentCount?: unknown })
 			: null;
-	const jumpListMissing =
-		jumpList !== null &&
-		localAppDir !== null &&
-		(!existsSync(join(localAppDir, "jump-list.json")) || !existsSync(join(localAppDir, "identity.cs")));
-	const jumpListSummary =
-		jumpList !== null
-			? (() => {
-					const tasks = typeof jumpList.taskCount === "number" ? jumpList.taskCount : 2;
-					const recent = typeof jumpList.recentCount === "number" ? jumpList.recentCount : 0;
-					return `jump list: ${tasks} tasks${recent > 0 ? `, ${recent} recent` : ""}`;
-				})()
-			: null;
+	let jumpListMissing = false;
+	let jumpListTampered = false;
+	let jumpListSummary: string | null = null;
+	if (jumpList !== null && localAppDir !== null) {
+		const specCheck = verifyTracked(join(localAppDir, "jump-list.json"));
+		const identityCheck = verifyTracked(join(localAppDir, "identity.cs"));
+		if (specCheck.kind === "missing" || identityCheck.kind === "missing") {
+			jumpListMissing = true;
+		} else if (specCheck.kind === "ok" && identityCheck.kind === "ok") {
+			try {
+				const payload = JSON.parse(specCheck.bytes.toString("utf8")) as {
+					v?: unknown;
+					owner?: unknown;
+					appId?: unknown;
+					tasks?: unknown;
+					recent?: unknown;
+				};
+				const validAppId =
+					jumpList.appId === "dev.pancode.PanCode" || /^dev\.pancode\.PanCode\.[a-f0-9]{16}$/u.test(jumpList.appId);
+				if (
+					validAppId &&
+					payload.v === 1 &&
+					payload.owner === "pancode-gui-windows" &&
+					payload.appId === jumpList.appId &&
+					Array.isArray(payload.tasks) &&
+					Array.isArray(payload.recent) &&
+					(typeof jumpList.taskCount !== "number" || payload.tasks.length === jumpList.taskCount) &&
+					(typeof jumpList.recentCount !== "number" || payload.recent.length === jumpList.recentCount)
+				) {
+					const tasks = payload.tasks.length;
+					const recent = payload.recent.length;
+					jumpListSummary = `jump list: ${tasks} ${tasks === 1 ? "task" : "tasks"}${recent > 0 ? `, ${recent} recent` : ""}`;
+				} else {
+					jumpListTampered = true;
+				}
+			} catch {
+				jumpListTampered = true;
+			}
+		} else {
+			jumpListTampered = true;
+		}
+	}
+	if (jumpList !== null && jumpListSummary === null) {
+		const tasks = typeof jumpList.taskCount === "number" ? jumpList.taskCount : 2;
+		const recent = typeof jumpList.recentCount === "number" ? jumpList.recentCount : 0;
+		jumpListSummary = `jump list: ${tasks} ${tasks === 1 ? "task" : "tasks"}${recent > 0 ? `, ${recent} recent` : ""}`;
+	}
 	const launchScriptMissing =
 		targetIsEmbeddedLauncher && localAppDir !== null && !existsSync(join(localAppDir, "launch.ps1"));
 	const configMissing =
@@ -345,10 +402,12 @@ function windowsLauncherDoctorFindings(
 	const targetMissing = targetCheckPath !== null && !existsSync(targetCheckPath);
 	const metaParts = (terminalPart: string) =>
 		[ownerSummary, terminalPart, jumpListSummary].filter((part): part is string => part !== null).join("; ");
-	if (targetMissing || launchScriptMissing || configMissing || jumpListMissing) {
+	if (targetMissing || launchScriptMissing || configMissing || jumpListMissing || jumpListTampered) {
 		const problem = targetMissing
 			? `PanCode.lnk recorded target (${chosenTarget}) no longer exists`
-			: `PanCode.lnk launcher files (${chosenTarget}) are incomplete`;
+			: jumpListTampered && !launchScriptMissing && !configMissing && !jumpListMissing
+				? `PanCode.lnk Jump List files (${chosenTarget}) do not match their recorded hash`
+				: `PanCode.lnk launcher files (${chosenTarget}) are incomplete`;
 		return [
 			{
 				ok: true,

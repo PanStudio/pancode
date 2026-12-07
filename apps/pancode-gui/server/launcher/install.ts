@@ -19,6 +19,7 @@ import { desktopEntry, type LaunchPaths, launcherId, launcherUnsupported } from 
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 import { defaultMacosApplicationsDir, installMacosApp, macosAppStatus, uninstallMacosApp } from "./macos-app.js";
 import { linuxDesktopEntryConfig, terminalCommand } from "./panterm.js";
+import { RECENT_LAUNCHER_LIMIT } from "./recent-folders.js";
 
 const names = { entry: `${launcherId}.desktop`, manifest: `${launcherId}.desktop.owner.json` };
 const defaultMacosManifestDir = () => join(resolvePancodeDirs().state, "gui/background");
@@ -84,15 +85,21 @@ export async function launcherStatus(
 		available = false;
 	try {
 		const value = JSON.parse(manifest ?? "null");
+		const matchesCurrent =
+			desktopEntry(
+				value.launch,
+				value.recentFolders !== undefined ? { recentFolders: value.recentFolders } : undefined,
+			) === entry;
+		const matchesPreActions =
+			!matchesCurrent &&
+			value.recentFolders === undefined &&
+			desktopEntry(value.launch, { includeActions: false }) === entry;
 		owned =
 			entry !== null &&
 			value?.version === 1 &&
 			value?.owner === launcherId &&
 			value?.sha256 === sha256Hex(entry) &&
-			desktopEntry(
-				value.launch,
-				value.recentFolders !== undefined ? { recentFolders: value.recentFolders } : undefined,
-			) === entry;
+			(matchesCurrent || matchesPreActions);
 		if (owned && typeof value.launch?.pantermLauncher === "string" && typeof value.pantermLauncherSha256 === "string") {
 			const launcherText = await read(value.launch.pantermLauncher);
 			if (launcherText !== null && sha256Hex(launcherText) !== value.pantermLauncherSha256) owned = false;
@@ -162,9 +169,18 @@ export async function installLauncher(
 		await installMacosApp(dir, prefix, paths, platform, publishTargets ? () => void publishTargets() : undefined);
 		return launcherStatus(prefix, platform, dir);
 	}
-	const recentFolders = recentFoldersOption?.length
-		? await Promise.all(recentFoldersOption.map((folder) => realpath(folder).catch(() => folder)))
-		: undefined;
+	const resolvedRecent: string[] = [];
+	if (recentFoldersOption?.length) {
+		for (const folder of recentFoldersOption) {
+			if (resolvedRecent.length >= RECENT_LAUNCHER_LIMIT) break;
+			if (typeof folder !== "string" || !folder) continue;
+			const canonical = await realpath(folder).catch(() => folder);
+			if (!isAbsolute(canonical) || [...canonical].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+				continue;
+			if (!resolvedRecent.includes(canonical)) resolvedRecent.push(canonical);
+		}
+	}
+	const recentFolders = resolvedRecent.length > 0 ? resolvedRecent : undefined;
 	const launch: LaunchPaths = {
 		node: await realpath(paths.node),
 		...(paths.loader ? { loader: await realpath(paths.loader) } : {}),

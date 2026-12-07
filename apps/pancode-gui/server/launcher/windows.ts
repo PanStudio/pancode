@@ -11,6 +11,7 @@ import {
 	makeDirectory,
 	pantermConfigFiles,
 	pantermShell,
+	psSingleQuoted,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
 	withStateFileLock,
@@ -113,12 +114,12 @@ const menuShortcutLines = [
 	"$a.WindowStyle=[int]$env:PANCODE_WIN_MENU_STYLE",
 	"$a.Save()",
 ];
-const nativeShortcutScript = menuShortcutLines.join("; ");
 /**
- * The native entry that opens PanTerm also carries the app id PanTerm's windows and notifications use. It is written
- * to a staged path and moved into place only after the app id is set, so a failure leaves no half-made shortcut.
+ * Every native Start Menu entry carries PanCode's app id so Windows groups windows, notifications, and the Jump List
+ * under one entry. It is written to a staged path and moved into place only after the app id is set, so a failure
+ * leaves no half-made shortcut.
  */
-const nativePantermShortcutScript = [
+const nativeIdentityShortcutScript = [
 	...menuShortcutLines,
 	"Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE",
 	"[PancodeIdentity]::SetShortcut($env:PANCODE_WIN_MENU_PATH,$env:PANCODE_WIN_APP_ID)",
@@ -152,10 +153,10 @@ export const windowsJumpListScript = [
 	"$recent=@($spec.recent)",
 	"[PancodeIdentity]::SetJumpList([string]$spec.appId,[string[]]@($tasks | ForEach-Object { [string]$_.title }),[string[]]@($tasks | ForEach-Object { [string]$_.target }),[string[]]@($tasks | ForEach-Object { [string]$_.args }),[string[]]@($tasks | ForEach-Object { [string]$_.description }),[string[]]@($tasks | ForEach-Object { [string]$_.icon }),[string[]]@($recent | ForEach-Object { [string]$_.title }),[string[]]@($recent | ForEach-Object { [string]$_.target }),[string[]]@($recent | ForEach-Object { [string]$_.args }),[string[]]@($recent | ForEach-Object { [string]$_.description }),[string[]]@($recent | ForEach-Object { [string]$_.icon }))",
 ].join("; ");
-/** Deletes the registered PanCode Jump List on uninstall or fresh-install rollback. */
+/** Deletes the registered PanCode Jump List on uninstall (falls back to embedded source if `identity.cs` is missing). */
 export const windowsDeleteJumpListScript = [
 	"$ErrorActionPreference='Stop'",
-	"Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE",
+	"if ($env:PANCODE_WIN_IDENTITY_SOURCE) { Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE } else { Add-Type -TypeDefinition $env:PANCODE_WIN_IDENTITY_CODE }",
 	"[PancodeIdentity]::DeleteJumpList($env:PANCODE_WIN_APP_ID)",
 ].join("; ");
 
@@ -568,11 +569,10 @@ export function wslLaunchArguments(
 }
 /** A Windows host captures WSL's failure, including failure to start the distribution itself. */
 export function visibleWslScript(args: string) {
-	const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
 	const script = [
 		"$ErrorActionPreference='Stop'",
 		"try { $p=New-Object System.Diagnostics.Process; $p.StartInfo.FileName=Join-Path $env:WINDIR 'System32\\wsl.exe'",
-		`$p.StartInfo.Arguments=${literal(args)}`,
+		`$p.StartInfo.Arguments=${psSingleQuoted(args)}`,
 		"$p.StartInfo.UseShellExecute=$false; $p.StartInfo.CreateNoWindow=$true; $p.StartInfo.RedirectStandardOutput=$true; $p.StartInfo.RedirectStandardError=$true",
 		"[void]$p.Start(); $out=$p.StandardOutput.ReadToEndAsync(); $err=$p.StandardError.ReadToEndAsync()",
 		"if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'WSL did not finish launching PanCode within 60 seconds.' }",
@@ -634,42 +634,54 @@ export interface WindowsJumpListSpec {
 
 /**
  * Builds the PanCode Jump List payload registered for `appId` (Start Menu entry and pinned taskbar icon):
- * "New PanCode window", "Open a folder…", and up to five recent project folders.
+ * "New PanCode window", and (when `launchScriptWin` is available) "Open a folder…" plus up to five recent project folders.
  */
 export function windowsJumpListSpec(options: {
 	appId: string;
 	target: string;
-	launchScriptWin: string;
 	iconWin: string;
-	recentFolders: readonly string[];
+	launchScriptWin?: string;
+	fallbackLaunch?: { target: string; args: string };
+	recentFolders?: readonly string[];
 	env?: NodeJS.ProcessEnv;
 }): WindowsJumpListSpec {
 	const env = options.env ?? {};
-	const tasks: WindowsJumpListItem[] = [
-		{
+	const tasks: WindowsJumpListItem[] = [];
+	if (options.fallbackLaunch !== undefined) {
+		tasks.push({
+			title: "New PanCode window",
+			target: options.fallbackLaunch.target,
+			args: options.fallbackLaunch.args,
+			description: "Open a new PanCode window",
+			icon: options.iconWin,
+		});
+	} else if (options.launchScriptWin !== undefined) {
+		tasks.push({
 			title: "New PanCode window",
 			target: options.target,
 			args: headlessPowerShellArguments(options.launchScriptWin, env, ["-NewWindow"]),
 			description: "Open a new PanCode window",
 			icon: options.iconWin,
-		},
-		{
+		});
+	}
+	const validRecent: Array<{ folder: string; args: string }> = [];
+	if (options.launchScriptWin !== undefined) {
+		tasks.push({
 			title: "Open a folder\u2026",
 			target: options.target,
 			args: headlessPowerShellArguments(options.launchScriptWin, env, ["-PickFolder"], { sta: true }),
 			description: "Choose a folder to open in PanCode",
 			icon: options.iconWin,
-		},
-	];
-	const validRecent: Array<{ folder: string; args: string }> = [];
-	for (const folder of options.recentFolders) {
-		if (validRecent.length >= RECENT_LAUNCHER_LIMIT) break;
-		if (!folder || validRecent.some((entry) => entry.folder === folder)) continue;
-		try {
-			const args = headlessPowerShellArguments(options.launchScriptWin, env, ["-Directory", folder]);
-			validRecent.push({ folder, args });
-		} catch {
-			/* Skip folders with control characters or paths that exceed the 1023-char Windows shortcut limit. */
+		});
+		for (const folder of options.recentFolders ?? []) {
+			if (validRecent.length >= RECENT_LAUNCHER_LIMIT) break;
+			if (!folder || validRecent.some((entry) => entry.folder === folder)) continue;
+			try {
+				const args = headlessPowerShellArguments(options.launchScriptWin, env, ["-Directory", folder]);
+				validRecent.push({ folder, args });
+			} catch {
+				/* Skip folders with control characters or paths that exceed the 1023-char Windows shortcut limit. */
+			}
 		}
 	}
 	const folderList = validRecent.map((entry) => entry.folder);
@@ -704,7 +716,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 	const literal = (value: string) => {
 		if ([...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
 			throw new Error("Launcher paths cannot contain control characters.");
-		return `'${value.replaceAll("'", "''")}'`;
+		return psSingleQuoted(value);
 	};
 	if (spec.fallbackCommand.length === 0) throw new Error("The PanCode launcher needs a fallback command.");
 	const sysRoot = spec.systemRoot ?? "C:\\Windows";
@@ -744,9 +756,11 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 				"  if($wslDir -match '^\\\\\\\\(?:wsl\\.localhost|wsl\\$)\\\\([^\\\\]+)(?:\\\\(.*))?$'){ if($Matches[1] -ieq $wslDistro){ $sub=if($Matches[2]){$Matches[2].Replace('\\','/')}else{''}; $wslDir='/' + $sub.TrimStart('/') } }",
 				"  $wslArgv=$null",
 				"  if($wslDir.StartsWith('/')){",
-				`    $wslArgv=@(${literal(wslExeWin)},'-d',$wslDistro,'-u',$wslUser,'--cd','~','--exec','/bin/sh','-c','cd "$1" 2>/dev/null || cd "$HOME"; shift; exec "$@"','_',$wslDir) + $wslCmd`,
+				`    $wslArgv=@(${literal(wslExeWin)},'-d',$wslDistro,'-u',$wslUser,'--cd','~','--exec','/bin/sh','-c','cd "$1" 2>/dev/null || { printf "Folder no longer exists: %s -- opening PanCode in your home folder.\\n" "$1" >&2; cd "$HOME"; }; shift; exec "$@"','_',$wslDir) + $wslCmd`,
 				"  } elseif(Test-Path -LiteralPath $wslDir -PathType Container){",
 				`    $wslArgv=@(${literal(wslExeWin)},'-d',$wslDistro,'-u',$wslUser,'--cd',$wslDir,'--exec') + $wslCmd`,
+				"  } else {",
+				"    [Console]::Error.WriteLine(('Folder no longer exists: ' + $targetDir + ' -- opening PanCode in your home folder.'))",
 				"  }",
 				"  if($null -ne $wslArgv){",
 				"    # PanTerm's Windows ConPTY backend joins `-e` args with spaces before CreateProcessW, so keep one quoting layer for ConPTY.",
@@ -759,7 +773,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 				"$runPtArgs=$ptArgs",
 				"$runFallbackArgs=$fallbackArgs",
 				"$workDir=$null",
-				"if($targetDir -and (Test-Path -LiteralPath $targetDir -PathType Container)){ $workDir=$targetDir; $runPtArgs=$ptArgs + ' --working-dir ' + (Quote-WinArg $targetDir) }",
+				"if($targetDir){ if(Test-Path -LiteralPath $targetDir -PathType Container){ $workDir=$targetDir; $runPtArgs=$ptArgs + ' --working-dir ' + (Quote-WinArg $targetDir) } else { [Console]::Error.WriteLine(('Folder no longer exists: ' + $targetDir + ' -- opening PanCode in your default folder.')) } }",
 			];
 	const script = [
 		"param([switch]$NewWindow,[switch]$PickFolder,[string]$Directory='')",
@@ -818,12 +832,16 @@ function isOwnedList(value: unknown): value is Owned[] {
 	);
 }
 
+function isPancodeAppId(value: string): boolean {
+	return value === launcherId || /^dev\.pancode\.PanCode\.[a-f0-9]{16}$/u.test(value);
+}
+
 function isValidJumpListRecord(value: unknown): value is JumpListRecord {
 	if (value === null || typeof value !== "object") return false;
 	const record = value as Record<string, unknown>;
 	return (
 		typeof record.appId === "string" &&
-		record.appId.length > 0 &&
+		isPancodeAppId(record.appId) &&
 		typeof record.file === "string" &&
 		record.file.length > 0 &&
 		typeof record.taskCount === "number" &&
@@ -863,16 +881,28 @@ async function readManifestStateAt(file: string): Promise<ManifestRead> {
 			isOwnedList(value.files) &&
 			(value.jumpList === undefined || isValidJumpListRecord(value.jumpList))
 		) {
-			if (value.mode === "win32") return { kind: "valid", manifest: value as unknown as NativeManifest };
+			if (value.mode === "win32") {
+				if (value.jumpList !== undefined && (value.jumpList as JumpListRecord).appId !== launcherId)
+					return { kind: "invalid", file };
+				return { kind: "valid", manifest: value as unknown as NativeManifest };
+			}
 			if (
 				value.mode === "wsl" &&
 				typeof value.distro === "string" &&
 				typeof value.pinFolder === "string" &&
 				typeof value.appId === "string" &&
+				isPancodeAppId(value.appId) &&
 				Array.isArray(value.folders) &&
 				value.folders.length >= 3
-			)
+			) {
+				if (
+					value.jumpList !== undefined &&
+					(value.jumpList as JumpListRecord).appId !== launcherId &&
+					(value.jumpList as JumpListRecord).appId !== value.appId
+				)
+					return { kind: "invalid", file };
 				return { kind: "valid", manifest: value as unknown as WslManifest };
+			}
 		}
 	} catch {
 		/* A malformed record never grants ownership. */
@@ -1398,20 +1428,16 @@ async function checkSiblingPancodeShortcut(
 	env: NodeJS.ProcessEnv,
 	runPs: RunWindowsPowerShell,
 	mountRoot = "/mnt",
-): Promise<{ actual: { target: string; args: string } | null; siblingId?: string } | null> {
+): Promise<{ actual: { target: string; args: string } | null } | null> {
 	if (await isOwnedBySiblingPancodeLauncher(menuLocalPath, guiRoot, selfId, mountRoot)) {
-		const claim = await readMenuOwner(guiRoot);
-		return {
-			actual: await readShortcutTarget(menuDisplayPath, runPs),
-			...(claim && claim.id !== selfId ? { siblingId: claim.id } : {}),
-		};
+		return { actual: await readShortcutTarget(menuDisplayPath, runPs) };
 	}
 	const actual = await readShortcutTarget(menuDisplayPath, runPs);
 	if (actual === null) return null;
 	const targetBase = win32.basename(actual.target).toLowerCase();
 	const argsLower = actual.args.replaceAll("/", "\\").toLowerCase();
 	const wslSiblingIds = await liveWslSiblingIds(guiRoot, selfId);
-	const matchedWslSiblingId = wslSiblingIds.find((id) => {
+	const matchesWslSibling = wslSiblingIds.some((id) => {
 		const token = `\\pancode\\gui\\${id}\\`;
 		return (
 			(targetBase === "panterm.exe" && argsLower.includes(`${token}panterm`)) ||
@@ -1420,7 +1446,7 @@ async function checkSiblingPancodeShortcut(
 				(argsLower.includes(`${token}open.ps1`) || argsLower.includes(`${token}launch.ps1`)))
 		);
 	});
-	if (matchedWslSiblingId !== undefined) return { actual, siblingId: matchedWslSiblingId };
+	if (matchesWslSibling) return { actual };
 	const conhost = nativeWindowsHostTarget(env).toLowerCase();
 	if (actual.target.toLowerCase() === conhost && argsLower.includes("background open --directory")) {
 		const bgDir = extractBackgroundDirectoryArg(actual.args);
@@ -1532,7 +1558,7 @@ async function installNativeWindowsLauncher(
 	// native Windows console if the embedded terminal is later removed, surviving version bumps and prunes without reinstall.
 	const panterm = findPanterm({ platform: "win32", env, localAppData: local });
 	const wslTarget = panterm === null ? null : await detectWslPancode(runPs);
-	const terminal = panterm === null || wslTarget !== null ? null : await terminalCommand(launch);
+	const terminal = wslTarget !== null ? null : await terminalCommand(launch);
 	const shell =
 		panterm === null
 			? null
@@ -1577,16 +1603,13 @@ async function installNativeWindowsLauncher(
 			const ownsMenu = existing?.files.some((file) => file.path === menu) ?? false;
 			const existingMenuPresent = (await bytes(menu)) !== null;
 			let adoptedSibling: { target: string; args: string } | null = null;
-			let adoptedSiblingId: string | undefined;
 			if (!ownsMenu && existingMenuPresent) {
 				if (await isSelfMenuClaim(menu, guiRoot, selfId)) {
 					adoptedSibling = await readShortcutTarget(menu, runPs);
 				} else {
 					const sibling = await checkSiblingPancodeShortcut(menu, menu, guiRoot, selfId, env, runPs);
-					if (sibling !== null) {
-						adoptedSibling = sibling.actual;
-						adoptedSiblingId = sibling.siblingId;
-					} else if (!repairing) throw unverifiedShortcutError(menu);
+					if (sibling !== null) adoptedSibling = sibling.actual;
+					else if (!repairing) throw unverifiedShortcutError(menu);
 				}
 			}
 			if (repairing && adoptedSibling === null && !(await isSelfMenuClaim(menu, guiRoot, selfId))) {
@@ -1596,7 +1619,6 @@ async function installNativeWindowsLauncher(
 				? null
 				: await findHashVerifiedLegacyNativeMenu(legacyMenu, legacyMenu, local, "/mnt", runPs);
 			const rollback = createFileRollback();
-			let jumpListMutation: "registered" | "deleted" | null = null;
 			const identitySource = join(appDirectory, "identity.cs");
 			const jumpListFile = join(appDirectory, jumpListFileName);
 			try {
@@ -1605,31 +1627,32 @@ async function installNativeWindowsLauncher(
 				const dataToolsDir = env.PANCODE_DATA_DIR?.trim()
 					? join(env.PANCODE_DATA_DIR.trim(), "tools")
 					: join(resolvePancodeDirs().data, "tools");
-				let pantermFiles: string[] = [];
-				let jumpListRecord: JumpListRecord | undefined;
+				const stateDirFromEnv = env.PANCODE_STATE_DIR?.trim()
+					? env.PANCODE_STATE_DIR.trim()
+					: env.PANCODE_HOME?.trim()
+						? join(env.PANCODE_HOME.trim(), "state")
+						: undefined;
+				const hasActionScript = viaPanterm !== null || fallbackCommand !== null;
+				const resolvedRecent = hasActionScript
+					? (recentFoldersOption ??
+						(await recentProjectFolders(stateDirFromEnv ? { stateDir: stateDirFromEnv } : undefined)))
+					: [];
+				const jumpListPayload = windowsJumpListSpec({
+					appId: launcherId,
+					target: menuTarget,
+					iconWin: icon,
+					...(hasActionScript ? { launchScriptWin: launchScript } : {}),
+					...(viaPanterm === null ? { fallbackLaunch: { target: menuTarget, args: menuArgs } } : {}),
+					recentFolders: resolvedRecent,
+					env,
+				});
+				const extraFiles: string[] = [identitySource, jumpListFile];
+				await rollback.publish(identitySource, windowsIdentitySource);
 				if (viaPanterm !== null) {
-					const stateDirFromEnv = env.PANCODE_STATE_DIR?.trim()
-						? env.PANCODE_STATE_DIR.trim()
-						: env.PANCODE_HOME?.trim()
-							? join(env.PANCODE_HOME.trim(), "state")
-							: undefined;
-					const resolvedRecent =
-						recentFoldersOption ?? (await recentProjectFolders(stateDirFromEnv ? { stateDir: stateDirFromEnv } : undefined));
-					const jumpListPayload = windowsJumpListSpec({
-						appId: launcherId,
-						target: menuTarget,
-						launchScriptWin: launchScript,
-						iconWin: icon,
-						recentFolders: resolvedRecent,
-						env,
-					});
-					pantermFiles = [
-						...(await writeTrackedPantermConfig(pantermDirectory, viaPanterm.shell, rollback)),
-						identitySource,
-						launchScript,
-						jumpListFile,
-					];
-					await rollback.publish(identitySource, windowsIdentitySource);
+					extraFiles.push(...(await writeTrackedPantermConfig(pantermDirectory, viaPanterm.shell, rollback)));
+				}
+				if (hasActionScript && fallbackCommand !== null) {
+					extraFiles.push(launchScript);
 					await rollback.publish(
 						launchScript,
 						windowsEmbeddedLaunchScript({
@@ -1638,20 +1661,20 @@ async function installNativeWindowsLauncher(
 							localAppData: local,
 							dataToolsDir,
 							systemRoot,
-							fallbackCommand: viaPanterm.fallbackCommand,
+							fallbackCommand,
 							...(wslTarget !== null
 								? { wslShell: { distro: wslTarget.distro, user: wslTarget.user, command: [wslTarget.command] } }
 								: {}),
 						}),
 					);
-					await rollback.publish(jumpListFile, `${JSON.stringify(jumpListPayload, null, 2)}\n`);
-					jumpListRecord = {
-						appId: launcherId,
-						file: jumpListFile,
-						taskCount: jumpListPayload.tasks.length,
-						recentCount: jumpListPayload.recent.length,
-					};
 				}
+				await rollback.publish(jumpListFile, `${JSON.stringify(jumpListPayload, null, 2)}\n`);
+				const jumpListRecord: JumpListRecord = {
+					appId: launcherId,
+					file: jumpListFile,
+					taskCount: jumpListPayload.tasks.length,
+					recentCount: jumpListPayload.recent.length,
+				};
 				const existingPrevious =
 					existing?.mode === "win32" && (existing.target !== menuTarget || existing.menuArgs !== menuArgs)
 						? { target: existing.target, args: existing.menuArgs }
@@ -1667,13 +1690,14 @@ async function installNativeWindowsLauncher(
 				// WScript.Shell names a shortcut by its .lnk extension, so the staged entry keeps it.
 				const staged = join(dirname(menu), `${basename(menu, ".lnk")}.${randomUUID()}.lnk`);
 				try {
-					await runPs(viaPanterm === null ? nativeShortcutScript : nativePantermShortcutScript, {
+					await runPs(nativeIdentityShortcutScript, {
 						PANCODE_WIN_MENU_PATH: staged,
 						PANCODE_WIN_TARGET: menuTarget,
 						PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
 						PANCODE_WIN_MENU_ARGS: menuArgs,
 						PANCODE_WIN_ICON: `${icon},0`,
-						...(viaPanterm === null ? {} : { PANCODE_WIN_IDENTITY_SOURCE: identitySource, PANCODE_WIN_APP_ID: launcherId }),
+						PANCODE_WIN_IDENTITY_SOURCE: identitySource,
+						PANCODE_WIN_APP_ID: launcherId,
 					});
 				} finally {
 					rollback.recordMaybeMutated(staged, null, "staged Start Menu shortcut");
@@ -1721,24 +1745,12 @@ async function installNativeWindowsLauncher(
 										PANCODE_WIN_ALT_PREVIOUS_ARGS: altPreviousTarget.args,
 									}
 								: {}),
-							...(viaPanterm === null ? {} : { PANCODE_WIN_IDENTITY_SOURCE: identitySource, PANCODE_WIN_APP_ID: launcherId }),
+							PANCODE_WIN_IDENTITY_SOURCE: identitySource,
+							PANCODE_WIN_APP_ID: launcherId,
 						});
 					} finally {
 						for (const { path, prior } of pinSnapshots) rollback.recordMaybeMutated(path, prior, "taskbar pin");
 					}
-				}
-				if (jumpListRecord !== undefined) {
-					await runPs(windowsJumpListScript, {
-						PANCODE_WIN_IDENTITY_SOURCE: identitySource,
-						PANCODE_WIN_JUMP_LIST_PATH: jumpListFile,
-					});
-					jumpListMutation = "registered";
-				} else if (existing?.jumpList && (await bytes(identitySource)) !== null) {
-					await runPs(windowsDeleteJumpListScript, {
-						PANCODE_WIN_IDENTITY_SOURCE: identitySource,
-						PANCODE_WIN_APP_ID: existing.jumpList.appId,
-					});
-					jumpListMutation = "deleted";
 				}
 				if (supersededLegacy !== null) {
 					const priorLegacy = await rollback.capture(supersededLegacy.path);
@@ -1754,7 +1766,7 @@ async function installNativeWindowsLauncher(
 					if (removedLegacy && priorLegacy !== null)
 						rollback.recordMutation(supersededLegacy.path, priorLegacy, "legacy Start Menu shortcut");
 				}
-				const files = await recordOwnedFiles([menu, icon, ...pantermFiles], existing, rollback);
+				const files = await recordOwnedFiles([menu, icon, ...extraFiles], existing, rollback);
 				const record: NativeManifest = {
 					v: 1,
 					owner,
@@ -1766,35 +1778,23 @@ async function installNativeWindowsLauncher(
 					target: menuTarget,
 					menuArgs,
 					appDirectory,
-					...(jumpListRecord !== undefined ? { jumpList: jumpListRecord } : {}),
+					jumpList: jumpListRecord,
 				};
 				await publish(manifestFile, `${JSON.stringify(record, null, 2)}\n`);
 				committed = true;
-				return { status: "installed" as const, files: files.map((file) => file.path) };
+				// Jump List registration is best-effort: keep the committed launcher and surface a warning on COM/PS failure.
+				let warning: string | undefined;
+				try {
+					await runPs(windowsJumpListScript, {
+						PANCODE_WIN_IDENTITY_SOURCE: identitySource,
+						PANCODE_WIN_JUMP_LIST_PATH: jumpListFile,
+					});
+				} catch (jumpErr) {
+					warning = `Windows Jump List could not be updated: ${rollbackErrorSummary(jumpErr)}`;
+				}
+				return { status: "installed" as const, files: files.map((file) => file.path), ...(warning ? { warning } : {}) };
 			} catch (error) {
 				if (!committed) {
-					const extraErrors: Error[] = [];
-					const priorSiblingJumpList =
-						!existing?.jumpList && adoptedSiblingId !== undefined
-							? {
-									identity: join(guiRoot, adoptedSiblingId, "identity.cs"),
-									spec: join(guiRoot, adoptedSiblingId, jumpListFileName),
-								}
-							: null;
-					const siblingHasJumpList =
-						priorSiblingJumpList !== null &&
-						(await bytes(priorSiblingJumpList.spec)) !== null &&
-						(await bytes(priorSiblingJumpList.identity)) !== null;
-					if (jumpListMutation === "registered" && !existing?.jumpList && !siblingHasJumpList) {
-						try {
-							await runPs(windowsDeleteJumpListScript, {
-								PANCODE_WIN_IDENTITY_SOURCE: identitySource,
-								PANCODE_WIN_APP_ID: launcherId,
-							});
-						} catch (rollbackErr) {
-							extraErrors.push(rollbackFailure("remove", "Windows Jump List", jumpListFile, rollbackErr));
-						}
-					}
 					const rollbackErrors = await rollback.restore([
 						...(viaPanterm !== null && !pantermThemesExisted
 							? [{ path: join(pantermDirectory, "themes"), label: "terminal theme folder" }]
@@ -1804,27 +1804,7 @@ async function installNativeWindowsLauncher(
 							: []),
 						...(appDirectoryExisted ? [] : [{ path: appDirectory, label: "launcher folder" }]),
 					]);
-					const restoreTarget = existing?.jumpList
-						? { identity: identitySource, spec: existing.jumpList.file }
-						: siblingHasJumpList
-							? priorSiblingJumpList
-							: null;
-					if (
-						jumpListMutation !== null &&
-						restoreTarget !== null &&
-						(await bytes(restoreTarget.spec)) !== null &&
-						(await bytes(restoreTarget.identity)) !== null
-					) {
-						try {
-							await runPs(windowsJumpListScript, {
-								PANCODE_WIN_IDENTITY_SOURCE: restoreTarget.identity,
-								PANCODE_WIN_JUMP_LIST_PATH: restoreTarget.spec,
-							});
-						} catch (rollbackErr) {
-							extraErrors.push(rollbackFailure("restore", "Windows Jump List", restoreTarget.spec, rollbackErr));
-						}
-					}
-					throw combineRollbackError(error, [...rollbackErrors, ...extraErrors]);
+					throw combineRollbackError(error, rollbackErrors);
 				}
 				throw error;
 			}
@@ -1880,7 +1860,7 @@ export async function installWindowsLauncher(
 	// to a native Windows console running WSL PanCode if PanTerm is later removed, without reinstall; the Startup entry
 	// still wakes WSL for the background app.
 	const panterm = findWindowsPanterm(env, local, mountRoot);
-	const terminal = panterm === null ? null : await terminalCommand(launch);
+	const terminal = await terminalCommand(launch);
 	const viaPanterm = panterm !== null && terminal !== null ? { panterm, terminal } : null;
 	const pantermDirectory = `${windowsDirectory}\\panterm`;
 	const menuTarget = viaPanterm === null ? target : nativeWindowsHostTarget(env);
@@ -1909,7 +1889,6 @@ export async function installWindowsLauncher(
 			await makeDirectory(dirname(boot));
 			const ownsMenu = existing?.files.some((file) => file.path === menu) ?? false;
 			let adoptedSibling: { target: string; args: string } | null = null;
-			let adoptedSiblingId: string | undefined;
 			if (!ownsMenu && (await bytes(menu)) !== null) {
 				if (await isSelfMenuClaim(menu, guiRoot, selfId)) {
 					adoptedSibling = await readShortcutTarget(`${programs}\\${menuName}`, runPs);
@@ -1923,10 +1902,8 @@ export async function installWindowsLauncher(
 						runPs,
 						mountRoot,
 					);
-					if (sibling !== null) {
-						adoptedSibling = sibling.actual;
-						adoptedSiblingId = sibling.siblingId;
-					} else if (!repairing) throw unverifiedShortcutError(`${programs}\\${menuName}`);
+					if (sibling !== null) adoptedSibling = sibling.actual;
+					else if (!repairing) throw unverifiedShortcutError(`${programs}\\${menuName}`);
 				}
 			}
 			if (!existing && !repairing && (await bytes(boot)) !== null)
@@ -1947,7 +1924,6 @@ export async function installWindowsLauncher(
 				runPs,
 			);
 			const rollback = createFileRollback();
-			let jumpListMutation: "registered" | "deleted" | null = null;
 			const identitySource = join(localAppDirectory, "identity.cs");
 			const jumpListFile = join(localAppDirectory, jumpListFileName);
 			try {
@@ -1963,31 +1939,33 @@ export async function installWindowsLauncher(
 				await rollback.publish(identitySource, windowsIdentitySource);
 				await rollback.publish(appScript, `\uFEFF${windowsAppScript}`);
 				await rollback.publish(identityFile, appId);
-				let pantermFiles: string[] = [];
-				let jumpListRecord: JumpListRecord | undefined;
+				const jumpListAppId = viaPanterm === null ? appId : launcherId;
+				const stateDirFromEnv = env.PANCODE_STATE_DIR?.trim()
+					? env.PANCODE_STATE_DIR.trim()
+					: env.PANCODE_HOME?.trim()
+						? join(env.PANCODE_HOME.trim(), "state")
+						: undefined;
+				const hasActionScript = terminal !== null;
+				const resolvedRecent = hasActionScript
+					? (wslOptions?.recentFolders ??
+						(await recentProjectFolders(stateDirFromEnv ? { stateDir: stateDirFromEnv } : undefined)))
+					: [];
+				const jumpListPayload = windowsJumpListSpec({
+					appId: jumpListAppId,
+					target: nativeWindowsHostTarget(env),
+					iconWin: `${windowsDirectory}\\${iconName}`,
+					...(hasActionScript ? { launchScriptWin: `${windowsDirectory}\\launch.ps1` } : {}),
+					...(viaPanterm === null ? { fallbackLaunch: { target: menuTarget, args: menuArgs } } : {}),
+					recentFolders: resolvedRecent,
+					env,
+				});
+				const extraFiles: string[] = [jumpListFile];
 				if (viaPanterm !== null) {
 					const wslPantermShell = pantermShell({ kind: "wsl", distro, user, command: viaPanterm.terminal });
-					const stateDirFromEnv = env.PANCODE_STATE_DIR?.trim()
-						? env.PANCODE_STATE_DIR.trim()
-						: env.PANCODE_HOME?.trim()
-							? join(env.PANCODE_HOME.trim(), "state")
-							: undefined;
-					const resolvedRecent =
-						wslOptions?.recentFolders ??
-						(await recentProjectFolders(stateDirFromEnv ? { stateDir: stateDirFromEnv } : undefined));
-					const jumpListPayload = windowsJumpListSpec({
-						appId: launcherId,
-						target: menuTarget,
-						launchScriptWin: `${windowsDirectory}\\launch.ps1`,
-						iconWin: `${windowsDirectory}\\${iconName}`,
-						recentFolders: resolvedRecent,
-						env,
-					});
-					pantermFiles = [
-						...(await writeTrackedPantermConfig(localPantermDirectory, wslPantermShell, rollback)),
-						launchScript,
-						jumpListFile,
-					];
+					extraFiles.push(...(await writeTrackedPantermConfig(localPantermDirectory, wslPantermShell, rollback)));
+				}
+				if (terminal !== null) {
+					extraFiles.push(launchScript);
 					await rollback.publish(
 						launchScript,
 						windowsEmbeddedLaunchScript({
@@ -2003,19 +1981,19 @@ export async function installWindowsLauncher(
 								"--cd",
 								"~",
 								"--exec",
-								...viaPanterm.terminal,
+								...terminal,
 							],
-							wslShell: { distro, user, command: viaPanterm.terminal },
+							wslShell: { distro, user, command: terminal },
 						}),
 					);
-					await rollback.publish(jumpListFile, `${JSON.stringify(jumpListPayload, null, 2)}\n`);
-					jumpListRecord = {
-						appId: launcherId,
-						file: jumpListFile,
-						taskCount: jumpListPayload.tasks.length,
-						recentCount: jumpListPayload.recent.length,
-					};
 				}
+				await rollback.publish(jumpListFile, `${JSON.stringify(jumpListPayload, null, 2)}\n`);
+				const jumpListRecord: JumpListRecord = {
+					appId: jumpListAppId,
+					file: jumpListFile,
+					taskCount: jumpListPayload.tasks.length,
+					recentCount: jumpListPayload.recent.length,
+				};
 				const existingPrevious =
 					existing?.mode === "wsl" && (existing.target !== menuTarget || existing.menuArgs !== menuArgs)
 						? { target: existing.target, args: existing.menuArgs }
@@ -2040,7 +2018,7 @@ export async function installWindowsLauncher(
 						PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
 						PANCODE_WIN_STARTUP_TARGET: target,
 						PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
-						PANCODE_WIN_APP_ID: viaPanterm === null ? appId : launcherId,
+						PANCODE_WIN_APP_ID: jumpListAppId,
 						PANCODE_WIN_MENU_ARGS: menuArgs,
 						PANCODE_WIN_STARTUP_ARGS: startupArgs,
 						PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
@@ -2074,7 +2052,7 @@ export async function installWindowsLauncher(
 							PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
 							PANCODE_WIN_PIN_FOLDER: pinFolder,
 							PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
-							PANCODE_WIN_APP_ID: viaPanterm === null ? appId : launcherId,
+							PANCODE_WIN_APP_ID: jumpListAppId,
 							...(previousTarget
 								? { PANCODE_WIN_PREVIOUS_TARGET: previousTarget.target, PANCODE_WIN_PREVIOUS_ARGS: previousTarget.args }
 								: {}),
@@ -2088,19 +2066,6 @@ export async function installWindowsLauncher(
 					} finally {
 						for (const { path, prior } of pinSnapshots) rollback.recordMaybeMutated(path, prior, "taskbar pin");
 					}
-				}
-				if (jumpListRecord !== undefined) {
-					await runPs(windowsJumpListScript, {
-						PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
-						PANCODE_WIN_JUMP_LIST_PATH: `${windowsDirectory}\\${jumpListFileName}`,
-					});
-					jumpListMutation = "registered";
-				} else if (existing?.jumpList && (await bytes(identitySource)) !== null) {
-					await runPs(windowsDeleteJumpListScript, {
-						PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
-						PANCODE_WIN_APP_ID: existing.jumpList.appId,
-					});
-					jumpListMutation = "deleted";
 				}
 				if (supersededLegacy !== null) {
 					const priorLegacy = await rollback.capture(supersededLegacy.path);
@@ -2117,7 +2082,7 @@ export async function installWindowsLauncher(
 						rollback.recordMutation(supersededLegacy.path, priorLegacy, "legacy Start Menu shortcut");
 				}
 				const files = await recordOwnedFiles(
-					[menu, boot, icon, openScript, startScript, identitySource, appScript, identityFile, ...pantermFiles],
+					[menu, boot, icon, openScript, startScript, identitySource, appScript, identityFile, ...extraFiles],
 					existing,
 					rollback,
 				);
@@ -2136,38 +2101,32 @@ export async function installWindowsLauncher(
 					appLocalDirectory: localAppDirectory,
 					appId,
 					folders: [programs, startup, local, pinFolder ?? ""],
-					...(jumpListRecord !== undefined ? { jumpList: jumpListRecord } : {}),
+					jumpList: jumpListRecord,
 				};
 				await publish(manifestFile, `${JSON.stringify(record, null, 2)}\n`);
 				committed = true;
-				return { status: "installed" as const, files: files.map((file) => file.path) };
+				// Jump List registration is best-effort: keep the committed launcher and surface a warning on COM/PS failure.
+				let warning: string | undefined;
+				try {
+					await runPs(windowsJumpListScript, {
+						PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
+						PANCODE_WIN_JUMP_LIST_PATH: `${windowsDirectory}\\${jumpListFileName}`,
+					});
+					if (existing?.jumpList && existing.jumpList.appId !== jumpListAppId) {
+						const oldAppId = existing.jumpList.appId === appId ? appId : launcherId;
+						await runPs(windowsDeleteJumpListScript, {
+							PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
+							PANCODE_WIN_APP_ID: oldAppId,
+						}).catch(() => {
+							/* Best-effort cleanup of superseded PanCode Jump List id. */
+						});
+					}
+				} catch (jumpErr) {
+					warning = `Windows Jump List could not be updated: ${rollbackErrorSummary(jumpErr)}`;
+				}
+				return { status: "installed" as const, files: files.map((file) => file.path), ...(warning ? { warning } : {}) };
 			} catch (error) {
 				if (!committed) {
-					const extraErrors: Error[] = [];
-					const winGuiRoot = windowsDirectory.slice(0, -selfId.length);
-					const priorSiblingJumpList =
-						!existing?.jumpList && adoptedSiblingId !== undefined
-							? {
-									localIdentity: join(guiRoot, adoptedSiblingId, "identity.cs"),
-									localSpec: join(guiRoot, adoptedSiblingId, jumpListFileName),
-									winIdentity: `${winGuiRoot}${adoptedSiblingId}\\identity.cs`,
-									winSpec: `${winGuiRoot}${adoptedSiblingId}\\${jumpListFileName}`,
-								}
-							: null;
-					const siblingHasJumpList =
-						priorSiblingJumpList !== null &&
-						(await bytes(priorSiblingJumpList.localSpec)) !== null &&
-						(await bytes(priorSiblingJumpList.localIdentity)) !== null;
-					if (jumpListMutation === "registered" && !existing?.jumpList && !siblingHasJumpList) {
-						try {
-							await runPs(windowsDeleteJumpListScript, {
-								PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
-								PANCODE_WIN_APP_ID: launcherId,
-							});
-						} catch (rollbackErr) {
-							extraErrors.push(rollbackFailure("remove", "Windows Jump List", jumpListFile, rollbackErr));
-						}
-					}
 					const rollbackErrors = await rollback.restore([
 						...(viaPanterm !== null && !localPantermThemesExisted
 							? [{ path: join(localPantermDirectory, "themes"), label: "terminal theme folder" }]
@@ -2177,32 +2136,7 @@ export async function installWindowsLauncher(
 							: []),
 						...(localAppDirectoryExisted ? [] : [{ path: localAppDirectory, label: "launcher folder" }]),
 					]);
-					const restoreTarget = existing?.jumpList
-						? {
-								localIdentity: identitySource,
-								localSpec: existing.jumpList.file,
-								winIdentity: `${windowsDirectory}\\identity.cs`,
-								winSpec: `${windowsDirectory}\\${jumpListFileName}`,
-							}
-						: siblingHasJumpList
-							? priorSiblingJumpList
-							: null;
-					if (
-						jumpListMutation !== null &&
-						restoreTarget !== null &&
-						(await bytes(restoreTarget.localSpec)) !== null &&
-						(await bytes(restoreTarget.localIdentity)) !== null
-					) {
-						try {
-							await runPs(windowsJumpListScript, {
-								PANCODE_WIN_IDENTITY_SOURCE: restoreTarget.winIdentity,
-								PANCODE_WIN_JUMP_LIST_PATH: restoreTarget.winSpec,
-							});
-						} catch (rollbackErr) {
-							extraErrors.push(rollbackFailure("restore", "Windows Jump List", restoreTarget.localSpec, rollbackErr));
-						}
-					}
-					throw combineRollbackError(error, [...rollbackErrors, ...extraErrors]);
+					throw combineRollbackError(error, rollbackErrors);
 				}
 				throw error;
 			}
@@ -2272,15 +2206,21 @@ export async function uninstallWindowsLauncher(directory: string, runPs: RunWind
 				);
 			}
 			if (!menuHandedToSibling && manifest.jumpList) {
+				const deleteAppId =
+					manifest.mode === "wsl" && manifest.jumpList.appId === manifest.appId ? manifest.appId : launcherId;
 				const identityLocal = join(base, "identity.cs");
-				if (manifest.files.some((file) => file.path === identityLocal) && (await bytes(identityLocal)) !== null) {
-					const identityWin =
-						manifest.mode === "wsl" ? `${manifest.appDirectory}\\identity.cs` : join(manifest.appDirectory, "identity.cs");
-					await runPs(windowsDeleteJumpListScript, {
-						PANCODE_WIN_IDENTITY_SOURCE: identityWin,
-						PANCODE_WIN_APP_ID: manifest.jumpList.appId,
-					});
-				}
+				const recordedIdentity = manifest.files.find((file) => file.path === identityLocal);
+				const identityBytes = recordedIdentity !== undefined ? await bytes(identityLocal) : null;
+				const verifiedOnDisk =
+					recordedIdentity !== undefined && identityBytes !== null && sha256Hex(identityBytes) === recordedIdentity.sha256;
+				const identityWin =
+					manifest.mode === "wsl" ? `${manifest.appDirectory}\\identity.cs` : join(manifest.appDirectory, "identity.cs");
+				await runPs(windowsDeleteJumpListScript, {
+					...(verifiedOnDisk
+						? { PANCODE_WIN_IDENTITY_SOURCE: identityWin }
+						: { PANCODE_WIN_IDENTITY_CODE: windowsIdentitySource }),
+					PANCODE_WIN_APP_ID: deleteAppId,
+				});
 			}
 			if (manifest.mode === "wsl") {
 				const identity = join(base, "app-id");
