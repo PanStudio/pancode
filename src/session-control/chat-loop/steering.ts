@@ -3,6 +3,7 @@
 import type { ThinkingLevel } from "../../core/defaults.js";
 import type { SideCallAuth } from "../../core/oauth-retry.js";
 import { pricingBasisFields } from "../../core/telemetry/pricing.js";
+import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import {
@@ -263,7 +264,10 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		if (!state.runtime) return;
 		const triage = deps.getSettings().chat.steering.triage;
 		const controller = new AbortController();
-		const deadline = setTimeout(() => controller.abort(), triage.timeoutMs);
+		const deadline = setTimeout(
+			() => controller.abort(timeoutAbortReason("steering triage", triage.timeoutMs)),
+			triage.timeoutMs,
+		);
 		deadline.unref?.();
 		try {
 			const resolved = await resolveTriageModel(controller.signal);

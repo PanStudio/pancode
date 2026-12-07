@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { SemanticModality } from "../../../core/defaults.js";
+import { timeoutAbortReason } from "../../../core/timeout-reason.js";
 import {
 	canonicalEndpointKey,
 	foregroundStreamUsage,
@@ -50,11 +51,11 @@ export function createEmbeddingService(options: { route: EmbeddingRoute }): Embe
 				throw new EmbeddingError("paused", "Embedding admission paused for active inference");
 			const controller = new AbortController();
 			let abortCode: "cancelled" | "timeout" | "paused" = "cancelled";
-			const abort = () => controller.abort();
+			const abort = () => controller.abort(request.signal?.reason);
 			request.signal?.addEventListener("abort", abort, { once: true });
 			const timer = setTimeout(() => {
 				abortCode = "timeout";
-				controller.abort();
+				controller.abort(timeoutAbortReason("embedding request", timeoutMs));
 			}, timeoutMs);
 			busy = true;
 			const release = background
@@ -62,7 +63,7 @@ export function createEmbeddingService(options: { route: EmbeddingRoute }): Embe
 						limit: 1,
 						preempt: () => {
 							abortCode = "paused";
-							controller.abort();
+							controller.abort(new DOMException("embedding preempted by foreground stream", "AbortError"));
 						},
 					})
 				: registerForegroundStream(key);

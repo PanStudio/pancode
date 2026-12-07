@@ -6,6 +6,7 @@
  * cannot establish that the model does not support reasoning.
  */
 import { performance } from "node:perf_hooks";
+import { timeoutAbortReason } from "../../../core/timeout-reason.js";
 
 const PROMPT = "What is 2+2? Think briefly, then answer.";
 
@@ -58,11 +59,11 @@ export async function probeOpenAICompatReasoning(opts: ProbeReasoningOptions): P
 	let timedOut = false;
 	const timer = setTimeout(() => {
 		timedOut = true;
-		controller.abort();
+		controller.abort(timeoutAbortReason("reasoning capability probe", opts.timeoutMs));
 	}, opts.timeoutMs);
-	const onExternalAbort = () => controller.abort();
+	const onExternalAbort = () => controller.abort(opts.signal?.reason);
 	if (opts.signal) {
-		if (opts.signal.aborted) controller.abort();
+		if (opts.signal.aborted) controller.abort(opts.signal.reason);
 		else opts.signal.addEventListener("abort", onExternalAbort, { once: true });
 	}
 

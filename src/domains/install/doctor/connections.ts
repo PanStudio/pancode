@@ -18,6 +18,7 @@ import {
 	settingsSourceFor,
 } from "../../../core/settings-layers.js";
 import { repairSettingsCoercions } from "../../../core/settings-repair.js";
+import { timeoutAbortReason } from "../../../core/timeout-reason.js";
 import { resolvePancodeDirs } from "../../../core/xdg.js";
 import { findExecutableOnPath } from "../../../lib/programs/resolve.js";
 import {
@@ -233,7 +234,7 @@ async function probeAdvertisedModels(
 					))(),
 				new Promise<ProbeResult>((resolve) => {
 					timer = setTimeout(() => {
-						controller.abort();
+						controller.abort(timeoutAbortReason("doctor model probe", DOCTOR_MODEL_PROBE_TIMEOUT_MS));
 						resolve({ ok: false, error: `passive check timed out after ${DOCTOR_MODEL_PROBE_TIMEOUT_MS}ms` });
 					}, DOCTOR_MODEL_PROBE_TIMEOUT_MS);
 				}),

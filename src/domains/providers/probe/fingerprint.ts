@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { timeoutAbortReason } from "../../../core/timeout-reason.js";
+
 interface NativeRuntimeFingerprint {
 	runtimeId: "lmstudio" | "ollama";
 	displayName: string;
@@ -11,7 +13,10 @@ async function fetchWithTimeout(
 	headers: Record<string, string>,
 ): Promise<Response | null> {
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	const timer = setTimeout(
+		() => controller.abort(timeoutAbortReason("native runtime fingerprint probe", timeoutMs)),
+		timeoutMs,
+	);
 	try {
 		return await fetch(url, { signal: controller.signal, headers });
 	} catch {

@@ -6,6 +6,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import { sha256Hex } from "../../core/hash.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
+import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import { pancodeCacheDir } from "../../core/xdg.js";
 import type { ExtractionResult } from "./ingestion.js";
 import type { Checkpoint, Generation } from "./storage.js";
@@ -329,14 +330,12 @@ export class SemanticIndex {
 		if (signal?.aborted) forward();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
+			const timeoutMs = task === "query" ? this.limits.queryTimeoutMs : this.limits.documentTimeoutMs;
 			const timeout = new Promise<never>((_, reject) => {
-				timer = setTimeout(
-					() => {
-						controller.abort();
-						reject(new Error("Semantic embedding timeout"));
-					},
-					task === "query" ? this.limits.queryTimeoutMs : this.limits.documentTimeoutMs,
-				);
+				timer = setTimeout(() => {
+					controller.abort(timeoutAbortReason("semantic embedding", timeoutMs));
+					reject(new Error("Semantic embedding timeout"));
+				}, timeoutMs);
 			});
 			const result = await Promise.race([
 				this.options.embed(inputs, { task, profile: structuredClone(this.profile), signal: controller.signal }),

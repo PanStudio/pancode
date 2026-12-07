@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isTimeoutError, timeoutAbortReason } from "../../core/timeout-reason.js";
 import { isRecord } from "../../core/type-guards.js";
 import { explicitAgentHome, interopDisabled, isPancodeHomeRelocated } from "../../core/xdg.js";
 import {
@@ -67,7 +68,10 @@ export async function fetchUsageJson(
 		retryAfterSeconds: number | null = null,
 	): UsageJsonResult => ({ ok: false, status, message, retryAfterSeconds });
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), dependencies.timeoutMs);
+	const timer = setTimeout(
+		() => controller.abort(timeoutAbortReason("quota usage fetch", dependencies.timeoutMs)),
+		dependencies.timeoutMs,
+	);
 	try {
 		let response: Response;
 		try {
@@ -164,7 +168,7 @@ export function asIsoString(value: unknown): string | null {
 
 function describeError(error: unknown, timeoutMs: number): string {
 	if (error instanceof Error) {
-		return error.name === "AbortError" ? `timeout after ${timeoutMs}ms` : error.message;
+		return error.name === "AbortError" || isTimeoutError(error) ? `timeout after ${timeoutMs}ms` : error.message;
 	}
 	return String(error);
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { SemanticFilters, SemanticSearchResult, SemanticSourceKind } from "../../domains/semantic/index.js";
 import { SEMANTIC_SOURCE_KINDS } from "../../domains/semantic/types.js";
@@ -104,18 +105,18 @@ export async function runSemanticScope(
 		rejectAborted = reject;
 	});
 	const cancel = () => {
-		controller.abort();
+		controller.abort(options?.signal?.reason);
 		rejectAborted?.(new Error("semantic search cancelled"));
 	};
 	options?.signal?.addEventListener("abort", cancel, { once: true });
 	const timer = setTimeout(() => {
-		controller.abort();
+		controller.abort(timeoutAbortReason("semantic search", SEMANTIC_TOOL_TIMEOUT_MS));
 		rejectAborted?.(new Error("semantic search exceeded its time budget"));
 	}, SEMANTIC_TOOL_TIMEOUT_MS);
 	commitObservationReservation(reservation);
 	try {
 		if (options?.signal?.aborted) {
-			controller.abort();
+			controller.abort(options.signal.reason);
 			return { kind: "error", message: "context: semantic search cancelled" };
 		}
 		const paths = createObservationPathFilter(cwd, options?.allowsObservationPath);

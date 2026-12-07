@@ -25,6 +25,7 @@ import type {
 } from "ollama";
 import type { ModelAdmissionReporter } from "../../core/model-admission.js";
 import { residencyConnectionKey } from "../../core/residency-connection-key.js";
+import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import {
 	type AppliedThinking,
 	resolveModelRuntimeCapabilitiesForModel,
@@ -359,7 +360,8 @@ async function releasePancodeLoadedOllamaModels(
 	options: { timeoutMs?: number; scope?: ReleaseScope } = {},
 ): Promise<void> {
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? EXIT_RELEASE_MS);
+	const timeoutMs = options.timeoutMs ?? EXIT_RELEASE_MS;
+	const timer = setTimeout(() => controller.abort(timeoutAbortReason("ollama model release", timeoutMs)), timeoutMs);
 	timer.unref();
 	const releaseConnection = async (connectionKey: string, owned: Set<string>): Promise<void> => {
 		const endpoint = ownedEndpointsByConnection.get(connectionKey);

@@ -40,6 +40,7 @@ import { readPancodeVersion, resolvePackageRoot } from "../../core/package-root.
 import { ensureProjectIgnore } from "../../core/project-root.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import type { SandboxMode, UnixSocketMode } from "../../core/sandbox/types.js";
+import { isTimeoutError, timeoutAbortReason } from "../../core/timeout-reason.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { isBuiltinToolName } from "../../core/tool-names.js";
 import type { EmbeddingResponse } from "../providers/embedding/types.js";
@@ -732,11 +733,16 @@ export class ExtensionRuntimeProcessV2 {
 		}
 		const controller = new AbortController();
 		this.serviceCalls.set(m.id, { controller, parentRequestId: m.parentRequestId, kind });
-		const timer = timeoutMs === null ? undefined : setTimeout(() => controller.abort(), timeoutMs);
+		const timer =
+			timeoutMs === null
+				? undefined
+				: setTimeout(() => controller.abort(timeoutAbortReason(`${label} service call`, timeoutMs)), timeoutMs);
 		try {
 			const work = run(controller.signal);
 			const value = await (WORK_KINDS.has(kind) ? abortable(work, controller.signal, label) : work);
-			if (controller.signal.aborted) throw new Error(`${label} request cancelled or timed out`);
+			if (controller.signal.aborted) {
+				throw isTimeoutError(controller.signal.reason) ? controller.signal.reason : new Error(`${label} request cancelled`);
+			}
 			reply({ value });
 		} finally {
 			clearTimeout(timer);

@@ -14,6 +14,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
+import { timeoutAbortReason } from "../core/timeout-reason.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import {
 	classifyOperatorStatement,
@@ -258,7 +259,10 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		const placement = capture.placement;
 		if (placement === undefined) return;
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), 20_000);
+		const timer = setTimeout(
+			() => controller.abort(timeoutAbortReason("operator memory classification", 20_000)),
+			20_000,
+		);
 		timer.unref?.();
 		void classifyOperatorStatement(client, capture.text, basename(store.cwd()), controller.signal)
 			.then(async (verdict) => {

@@ -16,6 +16,7 @@
  */
 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
+import { timeoutAbortReason } from "../core/timeout-reason.js";
 import {
 	generateSemanticSessionTitle,
 	prepareSemanticTitleInput,
@@ -179,7 +180,10 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		abortInFlight();
 		const controller = new AbortController();
 		inFlight = controller;
-		const timer = setTimeout(() => controller.abort(), TITLE_CALL_TIMEOUT_MS);
+		const timer = setTimeout(
+			() => controller.abort(timeoutAbortReason("semantic session title", TITLE_CALL_TIMEOUT_MS)),
+			TITLE_CALL_TIMEOUT_MS,
+		);
 		timer.unref?.();
 
 		void generateSemanticSessionTitle(client, input, controller.signal)
