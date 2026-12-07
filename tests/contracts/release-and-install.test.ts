@@ -24,7 +24,12 @@ import { isPackagedPath } from "../../scripts/build/package-files.js";
 import { buildIdPlugin, currentBuildId, filesToPrune } from "../../scripts/build/tsup.config.js";
 import { shippedAdvisoryFindings } from "../../scripts/release/release-audit.mjs";
 import { readmeInstallVersion, releaseVersionErrors } from "../../scripts/release/release-version-policy.mjs";
-import { buildDeferredRemovalScript, type DeferredDataCleanup, runUninstallCommand } from "../../src/cli/uninstall.js";
+import {
+	buildDeferredRemovalScript,
+	type DeferredDataCleanup,
+	runUninstallCommand,
+	writeDeferredRemovalScriptFile,
+} from "../../src/cli/uninstall.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { incompleteInstallationAcpAdvice } from "../../src/core/incomplete-installation.js";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
@@ -1400,18 +1405,55 @@ if (action === "activate") {
 				for (const owned of INSTALLER_OWNED_ENTRIES) {
 					ok(scheduled[0]?.paths.includes(join(seeded.installRoot, owned)), `install entry ${owned} scheduled`);
 				}
-				match(out.text(), /Data will be removed when this command exits/u);
+				match(out.text(), /Data will be removed once this command and any open PanCode terminal window exit/u);
 				strictEqual(/panterm|herdr|\brio\b/iu.test(out.text()), false, out.text());
 			} finally {
 				scope.restore();
 			}
 		}
 
-		// 3. Native Windows with --keep-binary and locked panterm.exe (EPERM): defers only <v> with emptyRoot=null.
+		// 3. Native Windows with --keep-binary: EPERM/EACCES is treated as a lock only after retrying once.
+		// 3a. Transient EPERM that succeeds on retry removes data synchronously without deferring.
+		{
+			const scope = await isolatePancodeEnv("pancode-uninstall-win-eperm-retry-ok-");
+			try {
+				const seeded = seedHome(scope.dir, "win32");
+				let attempts = 0;
+				let scheduledCalls = 0;
+				const out = captureStream();
+				const code = await runUninstallCommand(["--keep-binary", "--yes"], {
+					platform: "win32",
+					env: {},
+					inspectInstallation: () => seeded.installation,
+					prepareGuiUninstall: noopGui,
+					startedUnderPancodeAgent: () => false,
+					stream: out.stream,
+					removeTree: (target) => {
+						attempts += 1;
+						if (attempts === 1) {
+							throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${target}'`), { code: "EPERM" });
+						}
+						rmSync(target, { recursive: true, force: true });
+					},
+					scheduleRemovalAfterExit: () => {
+						scheduledCalls += 1;
+					},
+				});
+				strictEqual(code, 0, out.text());
+				strictEqual(attempts, 2, "EPERM must retry once before treating as lock");
+				strictEqual(scheduledCalls, 0, "successful EPERM retry must not defer cleanup");
+				strictEqual(existsSync(seeded.dataDir), false, "data root deleted synchronously after retry");
+			} finally {
+				scope.restore();
+			}
+		}
+
+		// 3b. Persistent EPERM after retry defers only <v> with emptyRoot=null.
 		{
 			const scope = await isolatePancodeEnv("pancode-uninstall-win-keepbin-");
 			try {
 				const seeded = seedHome(scope.dir, "win32");
+				let attempts = 0;
 				const scheduled: Array<{
 					paths: ReadonlyArray<string>;
 					emptyRoot: string | null;
@@ -1426,6 +1468,7 @@ if (action === "activate") {
 					startedUnderPancodeAgent: () => false,
 					stream: out.stream,
 					removeTree: (target) => {
+						attempts += 1;
 						throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${target}'`), { code: "EPERM" });
 					},
 					scheduleRemovalAfterExit: (paths, emptyRoot, dataCleanup = null) => {
@@ -1433,6 +1476,7 @@ if (action === "activate") {
 					},
 				});
 				strictEqual(code, 0, out.text());
+				strictEqual(attempts, 2, "persistent EPERM must retry once before deferring");
 				strictEqual(scheduled.length, 1);
 				deepStrictEqual(scheduled[0], {
 					paths: [],
@@ -1490,10 +1534,13 @@ if (action === "activate") {
 					startedUnderPancodeAgent: () => false,
 					stream: out.stream,
 					errorStream: errOut.stream,
-					removeTree: (target) => {
-						throw Object.assign(new Error(`EIO: disk read error, unlink '${join(target, "panterm.exe")}'`), {
-							code: "EIO",
-						});
+					removeTree: () => {
+						throw Object.assign(
+							new Error(
+								`EIO: disk read error (priority 1), unlink 'C:\\Users\\Jane Doe\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0.5.32-1\\panterm.exe'`,
+							),
+							{ code: "EIO" },
+						);
 					},
 					scheduleRemovalAfterExit: () => {
 						scheduledCalls += 1;
@@ -1502,7 +1549,13 @@ if (action === "activate") {
 				strictEqual(code, 1);
 				strictEqual(scheduledCalls, 0, "non-lock failure must not schedule self-deletion of launcher/runtime");
 				strictEqual(existsSync(join(seeded.installRoot, ".install-lock")), false, "install lock released for rerun");
-				ok(errOut.text().includes(seeded.dataDir), `failure report should name data root:\n${errOut.text()}`);
+				ok(errOut.text().includes(`'${seeded.dataDir}'`), `quoted path with spaces redacted whole:\n${errOut.text()}`);
+				ok(errOut.text().includes("priority 1"), `unrelated words preserved:\n${errOut.text()}`);
+				strictEqual(
+					errOut.text().includes("Jane Doe"),
+					false,
+					`quoted internal path with spaces must be redacted whole:\n${errOut.text()}`,
+				);
 				strictEqual(
 					/panterm|herdr|\brio\b/iu.test(`${out.text()}\n${errOut.text()}`),
 					false,
@@ -1514,8 +1567,8 @@ if (action === "activate") {
 		}
 
 		// 5. buildDeferredRemovalScript never uses Remove-Item -Recurse, handles ReparsePoint non-recursively,
-		// defers only the locked version dir (never the whole data root), keeps install-lock cleanup independent,
-		// and stays within Windows cmd.exe's 8191-character command line limit even with realistic full Windows paths.
+		// avoids case-insensitive PowerShell variable collisions, waits on processes running from the locked version
+		// dir with a long bound, and writeDeferredRemovalScriptFile writes UTF-8-BOM .ps1 files for -File execution.
 		const combinedPs = buildDeferredRemovalScript(
 			[
 				"C:\\Users\\a'b.longusername\\AppData\\Local\\pancode\\bin\\pancode.exe",
@@ -1534,21 +1587,21 @@ if (action === "activate") {
 			4242,
 		);
 		strictEqual(/Remove-Item\b[^\n]*-Recurse/iu.test(combinedPs), false, "must never call Remove-Item -Recurse");
-		match(combinedPs, /\$FA::ReparsePoint/u);
-		match(combinedPs, /\$D::Delete\(\$p,\$false\)/u);
-		match(combinedPs, /\$owner=4242;/u);
+		match(combinedPs, /\$fileAttrs::ReparsePoint/u);
+		match(combinedPs, /\$dirApi::Delete\(\$entryPath, \$false\)/u);
+		match(combinedPs, /\$ownerPid = 4242/u);
+		match(combinedPs, /\$holderWaitSeconds = 3600/u);
+		match(combinedPs, /Win32_Process/u);
 		match(
 			combinedPs,
-			/\$et=@\('C:\\Users\\a''b\.longusername\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0\.5\.32-1'\)/u,
+			/\$extraTargets = @\('C:\\Users\\a''b\.longusername\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0\.5\.32-1'\)/u,
 		);
-		match(combinedPs, /\$at=@\(\$it\+\$et\)/u);
 		match(combinedPs, /C:\\Users\\a''b\.longusername\\AppData\\Local\\pancode\\install\\\.install-lock/u);
-		match(combinedPs, /if\(-not \$rd -and -not \(\$it\|Where-Object/u);
-		match(combinedPs, /if\(-not \$xd -and -not \(\$et\|Where-Object/u);
-		const encodedCmdLen =
-			`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(combinedPs, "utf16le").toString("base64")}`
-				.length;
-		ok(encodedCmdLen < 7500, `encoded PowerShell command (${encodedCmdLen} chars) must stay under cmd.exe 8191 limit`);
+		// Guard against PowerShell case-insensitive variable clobbering of type aliases ($dirApi/$fileApi/$fileAttrs/$pathApi).
+		for (const alias of ["fileAttrs", "dirApi", "fileApi", "pathApi"]) {
+			const assigns = combinedPs.match(new RegExp(`\\$${alias}\\s*=`, "giu")) ?? [];
+			strictEqual(assigns.length, 1, `$${alias} must be assigned exactly once case-insensitively`);
+		}
 
 		const dataOnlyPs = buildDeferredRemovalScript(
 			[],
@@ -1561,11 +1614,47 @@ if (action === "activate") {
 		);
 		strictEqual(/Remove-Item\b[^\n]*-Recurse/iu.test(dataOnlyPs), false);
 		strictEqual(dataOnlyPs.includes(".install-lock"), false);
-		match(dataOnlyPs, /\$et=@\('C:\\Users\\alice\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0\.5\.32-1'\)/u);
+		match(
+			dataOnlyPs,
+			/\$extraTargets = @\('C:\\Users\\alice\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0\.5\.32-1'\)/u,
+		);
 
-		// 6. WSL: removes Windows-side LOCALAPPDATA PanCode/PanTerm only when owned, never follows junctions/symlinks,
-		// honors --keep-data, supports powershell.exe + wslpath fallback, and reports a skip when interop is off.
-		const seedWslWinCopy = (localAppData: string, owner: string | null = "pancode") => {
+		{
+			const scriptScope = mkdtempSync(join(tmpdir(), "pancode-ps1-file-"));
+			try {
+				const withRoot = writeDeferredRemovalScriptFile(
+					[join(scriptScope, "versions")],
+					scriptScope,
+					{ versionDirs: [join(scriptScope, "data", "tools", "panterm", "0.5.32-1")], pruneEmptyDataRoot: true },
+					4242,
+				);
+				strictEqual(dirname(withRoot.scriptPath), scriptScope, "script written under install root");
+				strictEqual(withRoot.selfTempDir, null);
+				ok(withRoot.scriptPath.endsWith(".ps1"));
+				const bytes = readFileSync(withRoot.scriptPath);
+				deepStrictEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], "UTF-8 BOM written for PowerShell 5.1");
+
+				const withoutRoot = writeDeferredRemovalScriptFile(
+					[],
+					null,
+					{ versionDirs: [join(scriptScope, "data", "tools", "panterm", "0.5.32-1")], pruneEmptyDataRoot: true },
+					4242,
+				);
+				ok(withoutRoot.selfTempDir !== null && existsSync(withoutRoot.scriptPath));
+				rmSync(withoutRoot.selfTempDir, { recursive: true, force: true });
+			} finally {
+				rmSync(scriptScope, { recursive: true, force: true });
+			}
+		}
+
+		// 6. WSL: removes Windows-side LOCALAPPDATA PanCode/PanTerm only when owned by the current WSL distro,
+		// never follows junctions/symlinks, honors --keep-data, supports powershell.exe + wslpath fallback,
+		// and reports a skip naming %LOCALAPPDATA%\PanCode when interop is off.
+		const seedWslWinCopy = (
+			localAppData: string,
+			owner: string | null = "pancode",
+			distro: string | null = "Ubuntu-24.04",
+		) => {
 			const panCodeDir = join(localAppData, "PanCode");
 			const winPtDir = join(panCodeDir, "PanTerm");
 			mkdirSync(join(winPtDir, "x64"), { recursive: true });
@@ -1575,7 +1664,14 @@ if (action === "activate") {
 			if (owner !== null) {
 				writeFileSync(
 					join(winPtDir, "pancode-install.json"),
-					JSON.stringify({ schema: 1, owner, id: "panterm", version: "0.5.32-1", target: "win-x64" }),
+					JSON.stringify({
+						schema: 1,
+						owner,
+						id: "panterm",
+						version: "0.5.32-1",
+						target: "win-x64",
+						...(distro !== null ? { distro } : {}),
+					}),
 				);
 			}
 			return { panCodeDir, winPtDir };
@@ -1718,7 +1814,55 @@ if (action === "activate") {
 			}
 		}
 
-		// 6c. WSL unowned receipt & symlinked PanTerm directory: both refused via lstat and left untouched.
+		// 6c. WSL unowned receipt, mismatched distro, missing distro, & symlinked PanTerm directory: all left untouched.
+		{
+			const scope = await isolatePancodeEnv("pancode-uninstall-wsl-other-distro-");
+			try {
+				const seeded = seedHome(scope.dir, "linux");
+				const winLocal = join(scope.dir, "win-local-other-distro");
+				const { winPtDir } = seedWslWinCopy(winLocal, "pancode", "Debian");
+				const out = captureStream();
+				const code = await runUninstallCommand(["--yes"], {
+					platform: "linux",
+					env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal },
+					inspectInstallation: () => seeded.installation,
+					prepareGuiUninstall: noopGui,
+					startedUnderPancodeAgent: () => false,
+					stream: out.stream,
+				});
+				strictEqual(code, 0, out.text());
+				ok(existsSync(join(winPtDir, "panterm.exe")), "another WSL distro's Windows copy preserved");
+				match(out.text(), /owned by another WSL distribution/u);
+				strictEqual(/panterm|herdr|\brio\b/iu.test(out.text()), false, out.text());
+			} finally {
+				scope.restore();
+			}
+		}
+
+		{
+			const scope = await isolatePancodeEnv("pancode-uninstall-wsl-no-distro-");
+			try {
+				const seeded = seedHome(scope.dir, "linux");
+				const winLocal = join(scope.dir, "win-local-no-distro");
+				const { winPtDir } = seedWslWinCopy(winLocal, "pancode", null);
+				const out = captureStream();
+				const code = await runUninstallCommand(["--yes"], {
+					platform: "linux",
+					env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal },
+					inspectInstallation: () => seeded.installation,
+					prepareGuiUninstall: noopGui,
+					startedUnderPancodeAgent: () => false,
+					stream: out.stream,
+				});
+				strictEqual(code, 0, out.text());
+				ok(existsSync(join(winPtDir, "panterm.exe")), "receipt missing distro field preserved");
+				match(out.text(), /not owned by PanCode/u);
+				strictEqual(/panterm|herdr|\brio\b/iu.test(out.text()), false, out.text());
+			} finally {
+				scope.restore();
+			}
+		}
+
 		{
 			const scope = await isolatePancodeEnv("pancode-uninstall-wsl-unowned-");
 			try {
@@ -1751,7 +1895,10 @@ if (action === "activate") {
 				const realOutside = join(scope.dir, "outside-owned-decoy");
 				mkdirSync(realOutside, { recursive: true });
 				writeFileSync(join(realOutside, "panterm.exe"), "MZ-decoy");
-				writeFileSync(join(realOutside, "pancode-install.json"), JSON.stringify({ owner: "pancode", id: "panterm" }));
+				writeFileSync(
+					join(realOutside, "pancode-install.json"),
+					JSON.stringify({ owner: "pancode", id: "panterm", distro: "Ubuntu-24.04" }),
+				);
 				mkdirSync(join(winLocal, "PanCode"), { recursive: true });
 				symlinkSync(realOutside, join(winLocal, "PanCode", "PanTerm"));
 
@@ -1773,7 +1920,7 @@ if (action === "activate") {
 			}
 		}
 
-		// 6d. WSL with Windows interop off: reports a skip cleanly, exits 0, removes Linux state, brand-clean.
+		// 6d. WSL with Windows interop off: reports a skip naming %LOCALAPPDATA%\PanCode, exits 0, removes Linux state, brand-clean.
 		{
 			const scope = await isolatePancodeEnv("pancode-uninstall-wsl-no-interop-");
 			try {
@@ -1791,6 +1938,7 @@ if (action === "activate") {
 				strictEqual(code, 0, out.text());
 				strictEqual(existsSync(seeded.dataDir), false, "Linux data root still removed when interop is off");
 				match(out.text(), /Windows interop unavailable/u);
+				match(out.text(), /%LOCALAPPDATA%\\PanCode/u);
 				strictEqual(/panterm|herdr|\brio\b/iu.test(out.text()), false, out.text());
 			} finally {
 				scope.restore();

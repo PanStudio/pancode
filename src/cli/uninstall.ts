@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { execFileSync, spawn } from "node:child_process";
 import {
+	chmodSync,
 	closeSync,
 	existsSync,
 	fchmodSync,
@@ -9,6 +10,7 @@ import {
 	fsyncSync,
 	lstatSync,
 	mkdirSync,
+	mkdtempSync,
 	openSync,
 	readdirSync,
 	readFileSync,
@@ -21,7 +23,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { PANCODE_GIT_COMMITS_ENABLED_ENV, setGitCommitAttributionEnabled } from "../core/git-commit-attribution.js";
@@ -241,72 +243,294 @@ export interface DeferredDataCleanup {
 	pruneEmptyDataRoot: boolean;
 }
 
+export interface DeferredRemovalScriptOptions {
+	/** Private scratch directory holding the script when `emptyRoot` is null; pruned on exit. */
+	selfTempDir?: string | null;
+	/** Max seconds to wait while a process whose executable lives under a locked version dir is still running. */
+	holderWaitSeconds?: number;
+}
+
 /**
  * PowerShell 5.1 script for detached post-exit cleanup on Windows.
  *
  * Uses .NET `[IO.File]::GetAttributes` + `[IO.Directory]::Delete($p, $false)` so
  * NTFS junctions and symlinks (`ReparsePoint`) are removed non-recursively and
  * never followed out of the tree (Windows PowerShell 5.1 `Remove-Item -Recurse`
- * follows directory junctions). `installPaths` gate `.install-lock` and `emptyRoot`
- * independently from `dataCleanup` so a running embedded terminal cannot stall
- * install-lock cleanup once the CLI exits.
+ * follows directory junctions). All variable names are kept case-insensitively
+ * distinct because PowerShell variable names ignore case.
+ *
+ * Phase 1 removes `installPaths`, `.install-lock`, this `.ps1` script (when stored
+ * inside `emptyRoot`), and `emptyRoot` immediately once `ownerPid` exits.
+ * Phase 2 removes locked `dataCleanup.versionDirs`, waiting up to `holderWaitSeconds`
+ * while any process whose executable lives under those directories is still running,
+ * then prunes empty ancestors non-recursively.
  */
 export function buildDeferredRemovalScript(
 	installPaths: ReadonlyArray<string>,
 	emptyRoot: string | null,
 	dataCleanup: DeferredDataCleanup | null = null,
 	ownerPid: number = process.pid,
+	options: DeferredRemovalScriptOptions = {},
 ): string {
 	const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
 	const extraPaths = (dataCleanup?.versionDirs ?? []).map((dir) => dir.replace(/[\\/]+$/u, "") || dir);
 	const pruneData = dataCleanup?.pruneEmptyDataRoot === true && extraPaths.length > 0;
-	const helpers =
-		"$FA=[IO.FileAttributes];$D=[IO.Directory];$F=[IO.File];" +
-		"function GA($p){try{$F::GetAttributes($p)}catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{$null}};" +
-		"function TE($p){try{$null -ne (GA $p)}catch{$true}};" +
-		"function NF($p){$a=GA $p;if($null -eq $a){return};$d=($a -band $FA::Directory) -ne 0;" +
-		"if(($a -band $FA::ReparsePoint) -ne 0){if($d){$D::Delete($p,$false)}else{$F::Delete($p)};return};" +
-		"if($d){foreach($c in $D::EnumerateFileSystemEntries($p)){try{NF $c}catch{}};$D::Delete($p,$false)}" +
-		"else{if(($a -band $FA::ReadOnly) -ne 0){$F::SetAttributes($p,$FA::Normal)};$F::Delete($p)}};" +
-		"function ED($p){$a=GA $p;if($null -eq $a -or ($a -band $FA::Directory) -eq 0 -or ($a -band $FA::ReparsePoint) -ne 0){return};" +
-		"foreach($c in $D::EnumerateFileSystemEntries($p)){return};$D::Delete($p,$false)};";
-	const dataRootHelper = !pruneData
-		? ""
-		: "function DR($p){$a=GA $p;if($null -eq $a -or ($a -band $FA::Directory) -eq 0 -or ($a -band $FA::ReparsePoint) -ne 0){return};" +
-			"$es=@($D::EnumerateFileSystemEntries($p));" +
-			"if($es.Count -eq 1 -and [IO.Path]::GetFileName($es[0]) -ieq '.pancode-root'){" +
-			"$ma=GA $es[0];if($null -ne $ma -and ($ma -band ($FA::Directory -bor $FA::ReparsePoint)) -eq 0){" +
-			"if(($ma -band $FA::ReadOnly) -ne 0){$F::SetAttributes($es[0],$FA::Normal)};$F::Delete($es[0])}};ED $p};";
-	const waitOwner = `$ErrorActionPreference='Stop';${helpers}${dataRootHelper}$owner=${ownerPid};while(Get-Process -Id $owner -EA 0){Start-Sleep -Milliseconds 250};Start-Sleep 1;`;
-	const installList = installPaths.map(literal).join(",");
-	const extraList = extraPaths.map(literal).join(",");
-	const lockStep =
-		emptyRoot === null
-			? ""
-			: (() => {
-					const lockPath = emptyRoot.includes("\\")
-						? `${emptyRoot.replace(/\\+$/u, "")}\\.install-lock`
-						: join(emptyRoot, ".install-lock");
-					return `if(-not $rd -and -not ($it|Where-Object{TE $_})){try{NF ${literal(lockPath)};ED ${literal(emptyRoot)};$rd=$true}catch{}};`;
-				})();
-	const pruneStep = !pruneData
-		? ""
-		: "if(-not $xd -and -not ($et|Where-Object{TE $_})){try{$pt=[IO.Path]::GetDirectoryName($et[0]);$td=[IO.Path]::GetDirectoryName($pt);$dr=[IO.Path]::GetDirectoryName($td);if([IO.Path]::GetFileName($pt) -ieq 'panterm' -and [IO.Path]::GetFileName($td) -ieq 'tools'){ED $pt;ED $td;DR $dr};$xd=$true}catch{}};";
-	const tail =
-		emptyRoot === null
-			? ""
-			: ";if(-not $rd){[Console]::Error.WriteLine('Deferred cleanup incomplete; retained install lock for recovery')}";
-	return (
-		waitOwner +
-		`$it=@(${installList});$et=@(${extraList});$at=@($it+$et);` +
-		`$rd=${emptyRoot === null ? "$true" : "$false"};$xd=${pruneData ? "$false" : "$true"};` +
-		`for($i=0;$i -lt 30;$i++){` +
-		`foreach($p in $at){if(TE $p){try{NF $p}catch{}}};` +
-		lockStep +
-		pruneStep +
-		`if($rd -and $xd -and -not ($at|Where-Object{TE $_})){break};` +
-		`Start-Sleep 1}${tail}`
+	const holderWaitSeconds = Math.max(1, Math.floor(options.holderWaitSeconds ?? 3600));
+	const selfTempDir = options.selfTempDir ?? null;
+	const emptyRootNormalized = emptyRoot === null ? null : emptyRoot.replace(/[\\/]+$/u, "") || emptyRoot;
+	const lockPath =
+		emptyRootNormalized === null
+			? null
+			: emptyRootNormalized.includes("\\")
+				? `${emptyRootNormalized}\\.install-lock`
+				: join(emptyRootNormalized, ".install-lock");
+
+	const lines: string[] = [
+		"$ErrorActionPreference = 'Stop'",
+		"$fileAttrs = [IO.FileAttributes]",
+		"$dirApi = [IO.Directory]",
+		"$fileApi = [IO.File]",
+		"$pathApi = [IO.Path]",
+		"",
+		"function Get-EntryAttrs([string]$entryPath) {",
+		"\ttry {",
+		"\t\treturn $fileApi::GetAttributes($entryPath)",
+		"\t} catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {",
+		"\t\treturn $null",
+		"\t}",
+		"}",
+		"",
+		"function Test-EntryExists([string]$entryPath) {",
+		"\ttry {",
+		"\t\treturn $null -ne (Get-EntryAttrs $entryPath)",
+		"\t} catch {",
+		"\t\treturn $true",
+		"\t}",
+		"}",
+		"",
+		"function Remove-TreeNoFollow([string]$entryPath) {",
+		"\t$attrs = Get-EntryAttrs $entryPath",
+		"\tif ($null -eq $attrs) { return }",
+		"\t$isDir = ($attrs -band $fileAttrs::Directory) -ne 0",
+		"\tif (($attrs -band $fileAttrs::ReparsePoint) -ne 0) {",
+		"\t\tif ($isDir) { $dirApi::Delete($entryPath, $false) } else { $fileApi::Delete($entryPath) }",
+		"\t\treturn",
+		"\t}",
+		"\tif ($isDir) {",
+		"\t\tforeach ($childPath in $dirApi::EnumerateFileSystemEntries($entryPath)) {",
+		"\t\t\ttry { Remove-TreeNoFollow $childPath } catch {}",
+		"\t\t}",
+		"\t\tif (($attrs -band $fileAttrs::ReadOnly) -ne 0) {",
+		"\t\t\ttry { $fileApi::SetAttributes($entryPath, ($attrs -band (-bnot $fileAttrs::ReadOnly))) } catch {}",
+		"\t\t}",
+		"\t\t$dirApi::Delete($entryPath, $false)",
+		"\t} else {",
+		"\t\tif (($attrs -band $fileAttrs::ReadOnly) -ne 0) {",
+		"\t\t\t$fileApi::SetAttributes($entryPath, $fileAttrs::Normal)",
+		"\t\t}",
+		"\t\t$fileApi::Delete($entryPath)",
+		"\t}",
+		"}",
+		"",
+		"function Remove-EmptyDir([string]$dirPath) {",
+		"\t$attrs = Get-EntryAttrs $dirPath",
+		"\tif ($null -eq $attrs -or ($attrs -band $fileAttrs::Directory) -eq 0 -or ($attrs -band $fileAttrs::ReparsePoint) -ne 0) { return }",
+		"\tforeach ($childPath in $dirApi::EnumerateFileSystemEntries($dirPath)) { return }",
+		"\tif (($attrs -band $fileAttrs::ReadOnly) -ne 0) {",
+		"\t\ttry { $fileApi::SetAttributes($dirPath, ($attrs -band (-bnot $fileAttrs::ReadOnly))) } catch {}",
+		"\t}",
+		"\t$dirApi::Delete($dirPath, $false)",
+		"}",
+	];
+
+	if (pruneData) {
+		lines.push(
+			"",
+			"function Remove-DataRootIfEmpty([string]$rootPath) {",
+			"\t$attrs = Get-EntryAttrs $rootPath",
+			"\tif ($null -eq $attrs -or ($attrs -band $fileAttrs::Directory) -eq 0 -or ($attrs -band $fileAttrs::ReparsePoint) -ne 0) { return }",
+			"\t$entries = @($dirApi::EnumerateFileSystemEntries($rootPath))",
+			"\tif ($entries.Count -eq 1 -and $pathApi::GetFileName($entries[0]) -ieq '.pancode-root') {",
+			"\t\t$markerAttrs = Get-EntryAttrs $entries[0]",
+			"\t\tif ($null -ne $markerAttrs -and ($markerAttrs -band ($fileAttrs::Directory -bor $fileAttrs::ReparsePoint)) -eq 0) {",
+			"\t\t\tif (($markerAttrs -band $fileAttrs::ReadOnly) -ne 0) {",
+			"\t\t\t\t$fileApi::SetAttributes($entries[0], $fileAttrs::Normal)",
+			"\t\t\t}",
+			"\t\t\t$fileApi::Delete($entries[0])",
+			"\t\t}",
+			"\t}",
+			"\tRemove-EmptyDir $rootPath",
+			"}",
+		);
+	}
+
+	if (extraPaths.length > 0) {
+		lines.push(
+			"",
+			"function Test-HolderRunning([string[]]$prefixes) {",
+			"\t$procs = $null",
+			"\ttry {",
+			"\t\t$procs = Get-CimInstance -ClassName Win32_Process -ErrorAction Stop",
+			"\t} catch {",
+			"\t\ttry {",
+			"\t\t\t$procs = Get-WmiObject -Class Win32_Process -ErrorAction SilentlyContinue",
+			"\t\t} catch {",
+			"\t\t\t$procs = $null",
+			"\t\t}",
+			"\t}",
+			"\tif ($null -eq $procs) { return $false }",
+			"\tforeach ($proc in $procs) {",
+			"\t\t$exePath = $proc.ExecutablePath",
+			"\t\tif ([string]::IsNullOrWhiteSpace($exePath)) { continue }",
+			"\t\tforeach ($prefix in $prefixes) {",
+			"\t\t\tif ($exePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }",
+			"\t\t}",
+			"\t}",
+			"\treturn $false",
+			"}",
+		);
+	}
+
+	lines.push(
+		"",
+		`$ownerPid = ${ownerPid}`,
+		`$installTargets = @(${installPaths.map(literal).join(", ")})`,
+		`$extraTargets = @(${extraPaths.map(literal).join(", ")})`,
+		`$emptyRootPath = ${emptyRootNormalized === null ? "$null" : literal(emptyRootNormalized)}`,
+		`$lockPath = ${lockPath === null ? "$null" : literal(lockPath)}`,
+		`$selfTempDir = ${selfTempDir === null ? "$null" : literal(selfTempDir)}`,
+		`$pruneData = ${pruneData ? "$true" : "$false"}`,
+		`$holderWaitSeconds = ${holderWaitSeconds}`,
+		`$rootDone = ${emptyRootNormalized === null ? "$true" : "$false"}`,
+		`$dataDone = ${pruneData ? "$false" : "$true"}`,
+		"",
+		"try {",
+		"\twhile (Get-Process -Id $ownerPid -ErrorAction SilentlyContinue) {",
+		"\t\tStart-Sleep -Milliseconds 250",
+		"\t}",
+		"\tStart-Sleep -Seconds 1",
 	);
+
+	if (installPaths.length > 0 || emptyRootNormalized !== null) {
+		lines.push(
+			"",
+			"\tfor ($attempt = 0; $attempt -lt 30; $attempt++) {",
+			"\t\tforeach ($target in $installTargets) {",
+			"\t\t\tif (Test-EntryExists $target) {",
+			"\t\t\t\ttry { Remove-TreeNoFollow $target } catch {}",
+			"\t\t\t}",
+			"\t\t}",
+			"\t\tif (-not $rootDone -and -not ($installTargets | Where-Object { Test-EntryExists $_ })) {",
+			"\t\t\ttry {",
+			"\t\t\t\tRemove-TreeNoFollow $lockPath",
+			"\t\t\t\tif ($PSCommandPath -and $pathApi::GetDirectoryName($PSCommandPath).TrimEnd('\\', '/') -ieq $emptyRootPath.TrimEnd('\\', '/')) {",
+			"\t\t\t\t\tRemove-TreeNoFollow $PSCommandPath",
+			"\t\t\t\t}",
+			"\t\t\t\tRemove-EmptyDir $emptyRootPath",
+			"\t\t\t\t$rootDone = $true",
+			"\t\t\t} catch {}",
+			"\t\t}",
+			"\t\tif ($rootDone -and -not ($installTargets | Where-Object { Test-EntryExists $_ })) { break }",
+			"\t\tStart-Sleep -Seconds 1",
+			"\t}",
+		);
+		if (emptyRootNormalized !== null) {
+			lines.push(
+				"\tif (-not $rootDone) {",
+				"\t\t[Console]::Error.WriteLine('Deferred cleanup incomplete; retained install lock for recovery')",
+				"\t}",
+			);
+		}
+	}
+
+	if (extraPaths.length > 0) {
+		lines.push(
+			"",
+			"\t$holderPrefixes = @($extraTargets | ForEach-Object { $_.TrimEnd('\\', '/') + '\\' })",
+			"\t$deadline = [DateTime]::UtcNow.AddSeconds($holderWaitSeconds)",
+			"\t$postHolderTries = 0",
+			"\twhile ([DateTime]::UtcNow -lt $deadline) {",
+			"\t\tforeach ($target in $extraTargets) {",
+			"\t\t\tif (Test-EntryExists $target) {",
+			"\t\t\t\ttry { Remove-TreeNoFollow $target } catch {}",
+			"\t\t\t}",
+			"\t\t}",
+			"\t\t$remaining = @($extraTargets | Where-Object { Test-EntryExists $_ })",
+			"\t\tif ($remaining.Count -eq 0) {",
+			"\t\t\tif ($pruneData -and -not $dataDone) {",
+			"\t\t\t\ttry {",
+			"\t\t\t\t\t$pantermDir = $pathApi::GetDirectoryName($extraTargets[0])",
+			"\t\t\t\t\t$toolsDir = $pathApi::GetDirectoryName($pantermDir)",
+			"\t\t\t\t\t$dataRootDir = $pathApi::GetDirectoryName($toolsDir)",
+			"\t\t\t\t\tif ($pathApi::GetFileName($pantermDir) -ieq 'panterm' -and $pathApi::GetFileName($toolsDir) -ieq 'tools') {",
+			"\t\t\t\t\t\tRemove-EmptyDir $pantermDir",
+			"\t\t\t\t\t\tRemove-EmptyDir $toolsDir",
+			"\t\t\t\t\t\tRemove-DataRootIfEmpty $dataRootDir",
+			"\t\t\t\t\t}",
+			"\t\t\t\t\t$dataDone = $true",
+			"\t\t\t\t} catch {}",
+			"\t\t\t}",
+			"\t\t\tif ($dataDone) { break }",
+			"\t\t\t$postHolderTries++",
+			"\t\t\tif ($postHolderTries -ge 30) { break }",
+			"\t\t\tStart-Sleep -Seconds 1",
+			"\t\t\tcontinue",
+			"\t\t}",
+			"\t\tif (Test-HolderRunning $holderPrefixes) {",
+			"\t\t\t$postHolderTries = 0",
+			"\t\t\tStart-Sleep -Seconds 2",
+			"\t\t} else {",
+			"\t\t\t$postHolderTries++",
+			"\t\t\tif ($postHolderTries -ge 30) { break }",
+			"\t\t\tStart-Sleep -Seconds 1",
+			"\t\t}",
+			"\t}",
+		);
+	}
+
+	lines.push(
+		"} finally {",
+		"\tif ($PSCommandPath -and (Test-EntryExists $PSCommandPath)) {",
+		"\t\ttry { Remove-TreeNoFollow $PSCommandPath } catch {}",
+		"\t}",
+		"\tif ($selfTempDir -and (Test-EntryExists $selfTempDir)) {",
+		"\t\ttry { Remove-EmptyDir $selfTempDir } catch {}",
+		"\t}",
+		"}",
+	);
+
+	return `${lines.join("\r\n")}\r\n`;
+}
+
+/**
+ * Write the deferred cleanup PowerShell script to a `.ps1` file under `emptyRoot`
+ * (or a private scratch directory under `tmpdir()` when `emptyRoot` is null) so
+ * execution uses `-File` and never hits cmd.exe's 8191-character command line limit.
+ */
+export function writeDeferredRemovalScriptFile(
+	paths: ReadonlyArray<string>,
+	emptyRoot: string | null,
+	dataCleanup: DeferredDataCleanup | null = null,
+	ownerPid: number = process.pid,
+	options: Omit<DeferredRemovalScriptOptions, "selfTempDir"> = {},
+): { scriptPath: string; selfTempDir: string | null } {
+	let scriptDir: string;
+	let selfTempDir: string | null = null;
+	if (emptyRoot !== null) {
+		scriptDir = emptyRoot;
+	} else {
+		selfTempDir = mkdtempSync(join(tmpdir(), "pancode-uninstall-"));
+		scriptDir = selfTempDir;
+	}
+	const scriptPath = join(scriptDir, `.uninstall-deferred-${ownerPid}-${Date.now().toString(36)}.ps1`);
+	const script = buildDeferredRemovalScript(paths, emptyRoot, dataCleanup, ownerPid, {
+		...options,
+		selfTempDir,
+	});
+	// PowerShell 5.1 reads UTF-8 files without a BOM as the legacy ANSI codepage;
+	// writing a UTF-8 BOM preserves non-ASCII characters in Windows user paths.
+	writeFileSync(scriptPath, `\uFEFF${script}`, "utf8");
+	return { scriptPath, selfTempDir };
 }
 
 /**
@@ -321,50 +545,94 @@ function scheduleRemovalAfterExit(
 	emptyRoot: string | null,
 	dataCleanup: DeferredDataCleanup | null = null,
 ): void {
-	const script = buildDeferredRemovalScript(paths, emptyRoot, dataCleanup);
+	const { scriptPath } = writeDeferredRemovalScriptFile(paths, emptyRoot, dataCleanup);
+	const escapedScript = scriptPath.replaceAll('"', '""');
 	spawn(
 		"cmd.exe",
-		[
-			"/d",
-			"/s",
-			"/c",
-			`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`,
-		],
+		["/d", "/s", "/c", `"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${escapedScript}""`],
 		{
 			detached: true,
 			stdio: "ignore",
 			windowsHide: true,
+			windowsVerbatimArguments: true,
 		},
 	).unref();
 }
 
-const WINDOWS_LOCK_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
+const WINDOWS_RETRY_LOCK_CODES = new Set(["EPERM", "EACCES"]);
 
-function isWindowsLockError(error: unknown): boolean {
-	const code = (error as NodeJS.ErrnoException | null)?.code;
-	return typeof code === "string" && WINDOWS_LOCK_CODES.has(code);
+function makeTreeWritableNoFollow(target: string): void {
+	let st: ReturnType<typeof lstatSync>;
+	try {
+		st = lstatSync(target);
+	} catch {
+		return;
+	}
+	if (st.isSymbolicLink()) return;
+	if (st.isDirectory()) {
+		try {
+			chmodSync(target, 0o700);
+		} catch {
+			// Best-effort permission relaxation before retry.
+		}
+		let entries: string[];
+		try {
+			entries = readdirSync(target);
+		} catch {
+			return;
+		}
+		for (const name of entries) {
+			makeTreeWritableNoFollow(join(target, name));
+		}
+		return;
+	}
+	try {
+		chmodSync(target, 0o600);
+	} catch {
+		// Best-effort permission relaxation before retry.
+	}
 }
+
+const INTERNAL_COMPONENT_PATH_RE = /(?:[\\/]tools[\\/](?:panterm|herdr)|[\\/]PanCode[\\/]PanTerm)(?:$|[\\/])/iu;
 
 /** Strip internal terminal paths and names from user-facing failure reasons. */
 function redactEmbeddedTerminalText(text: string, replacementPath: string): string {
 	return text
-		.replace(/[A-Za-z]:[\\/][^'"\s,]*[\\/]tools[\\/]panterm(?:[\\/][^'"\s,]*)?/giu, replacementPath)
-		.replace(/\/[^'"\s,]*\/tools\/panterm(?:\/[^'"\s,]*)?/giu, replacementPath)
-		.replace(/[A-Za-z]:[\\/][^'"\s,]*[\\/]PanCode[\\/]PanTerm(?:[\\/][^'"\s,]*)?/giu, replacementPath)
-		.replace(/\/[^'"\s,]*\/PanCode\/PanTerm(?:\/[^'"\s,]*)?/giu, replacementPath)
-		.replace(/\bpanterm\b|\bherdr\b|\brio\b/giu, "desktop component")
-		.replace(/panterm/giu, "desktop component");
+		.replace(/'([^'\r\n]+)'/gu, (match, inner: string) =>
+			INTERNAL_COMPONENT_PATH_RE.test(inner) ? `'${replacementPath}'` : match,
+		)
+		.replace(/"([^"\r\n]+)"/gu, (match, inner: string) =>
+			INTERNAL_COMPONENT_PATH_RE.test(inner) ? `"${replacementPath}"` : match,
+		)
+		.replace(
+			/(?:[A-Za-z]:[\\/]|\/)[^\r\n'",]*?(?:[\\/]tools[\\/](?:panterm|herdr)|[\\/]PanCode[\\/]PanTerm)(?:[\\/][^\s'",]*)?/giu,
+			replacementPath,
+		)
+		.replace(/\b(?:panterm|herdr)(?:\.exe|\.app)?\b/giu, "desktop component");
 }
 
-function readOwnedPantermReceipt(dir: string): boolean {
+type PantermReceiptStatus = "owned" | "other-distro" | "unowned";
+
+function inspectPantermReceipt(dir: string, expectedWslDistro?: string): PantermReceiptStatus {
 	const receiptPath = join(dir, "pancode-install.json");
 	try {
 		const st = lstatSync(receiptPath);
-		if (!st.isFile() || st.isSymbolicLink()) return false;
-		const parsed = JSON.parse(readFileSync(receiptPath, "utf8")) as { owner?: unknown; id?: unknown };
-		return parsed?.owner === "pancode" && (parsed.id === undefined || parsed.id === "panterm");
+		if (!st.isFile() || st.isSymbolicLink()) return "unowned";
+		const parsed = JSON.parse(readFileSync(receiptPath, "utf8")) as {
+			owner?: unknown;
+			id?: unknown;
+			distro?: unknown;
+		};
+		if (parsed?.owner !== "pancode" || (parsed.id !== undefined && parsed.id !== "panterm")) {
+			return "unowned";
+		}
+		if (expectedWslDistro !== undefined) {
+			if (typeof parsed.distro !== "string") return "unowned";
+			if (parsed.distro !== expectedWslDistro) return "other-distro";
+		}
+		return "owned";
 	} catch {
-		return false;
+		return "unowned";
 	}
 }
 
@@ -384,7 +652,7 @@ function isRealDir(dir: string): boolean {
  */
 function isOwnedWindowsPantermVersionDir(sub: string): boolean {
 	if (!isRealDir(sub)) return false;
-	if (readOwnedPantermReceipt(sub)) return true;
+	if (inspectPantermReceipt(sub) === "owned") return true;
 	try {
 		for (const name of readdirSync(sub)) {
 			const lower = name.toLowerCase();
@@ -450,7 +718,7 @@ function removeDataRoot(
 	const pantermToolsDir = join(toolsDir, "panterm");
 	const sanitizeFailure = (failure: RemovalFailure): RemovalFailure => ({
 		label: failure.label,
-		path: /panterm|herdr|\brio\b/iu.test(failure.path) ? dataDir : failure.path,
+		path: INTERNAL_COMPONENT_PATH_RE.test(failure.path) ? dataDir : failure.path,
 		reason: redactEmbeddedTerminalText(failure.reason, dataDir),
 	});
 	if (platform !== "win32") {
@@ -467,20 +735,35 @@ function removeDataRoot(
 	const failures: RemovalFailure[] = [];
 	const lockedVersionDirs: string[] = [];
 	for (const versionDir of ownedVersionDirs) {
+		let err: unknown = null;
 		try {
 			removeTree(versionDir);
-		} catch (error) {
-			const code = (error as NodeJS.ErrnoException | null)?.code;
-			if (code === "ENOENT" || code === "ENOTDIR") continue;
-			if (isWindowsLockError(error)) {
-				lockedVersionDirs.push(versionDir);
-			} else {
-				failures.push({
-					label: "data",
-					path: dataDir,
-					reason: redactEmbeddedTerminalText(error instanceof Error ? error.message : String(error), dataDir),
-				});
+		} catch (firstError) {
+			err = firstError;
+			const firstCode = (firstError as NodeJS.ErrnoException | null)?.code;
+			if (typeof firstCode === "string" && WINDOWS_RETRY_LOCK_CODES.has(firstCode)) {
+				// EPERM/EACCES on Windows can be a read-only attribute or transient handle;
+				// relax writable bits without following symlinks and retry once before deferring.
+				makeTreeWritableNoFollow(versionDir);
+				try {
+					removeTree(versionDir);
+					err = null;
+				} catch (retryError) {
+					err = retryError;
+				}
 			}
+		}
+		if (err === null) continue;
+		const code = (err as NodeJS.ErrnoException | null)?.code;
+		if (code === "ENOENT" || code === "ENOTDIR") continue;
+		if (code === "EBUSY" || (typeof code === "string" && WINDOWS_RETRY_LOCK_CODES.has(code))) {
+			lockedVersionDirs.push(versionDir);
+		} else {
+			failures.push({
+				label: "data",
+				path: dataDir,
+				reason: redactEmbeddedTerminalText(err instanceof Error ? err.message : String(err), dataDir),
+			});
 		}
 	}
 
@@ -618,8 +901,15 @@ type WslWindowsComponentPlan =
 	| { kind: "absent" }
 	| { kind: "interop-unavailable" }
 	| { kind: "keep"; targetDir: string; displayPath: string; bytes: number }
-	| { kind: "unowned"; displayPath: string }
-	| { kind: "remove"; targetDir: string; parentDir: string; displayPath: string; bytes: number };
+	| { kind: "unowned"; displayPath: string; detail: string }
+	| {
+			kind: "remove";
+			targetDir: string;
+			parentDir: string;
+			displayPath: string;
+			expectedDistro: string;
+			bytes: number;
+	  };
 
 async function inspectWslWindowsComponent(
 	keepData: boolean,
@@ -629,6 +919,7 @@ async function inspectWslWindowsComponent(
 	findPs: (env: NodeJS.ProcessEnv) => string | null,
 ): Promise<WslWindowsComponentPlan> {
 	if (platform !== "linux" || !(env.WSL_DISTRO_NAME || env.WSL_INTEROP)) return { kind: "not-wsl" };
+	const expectedDistro = env.WSL_DISTRO_NAME ?? "";
 	const localAppData = await resolveWslLocalAppData(env, runCmd, findPs);
 	if (localAppData === null) {
 		return keepData ? { kind: "absent" } : { kind: "interop-unavailable" };
@@ -638,25 +929,35 @@ async function inspectWslWindowsComponent(
 	try {
 		const parentStat = lstatSync(parentDir);
 		if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
-			return { kind: "unowned", displayPath: parentDir };
+			return { kind: "unowned", displayPath: parentDir, detail: "not owned by PanCode; left in place" };
 		}
 	} catch (error) {
 		if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return { kind: "absent" };
-		return { kind: "unowned", displayPath: parentDir };
+		return { kind: "unowned", displayPath: parentDir, detail: "not owned by PanCode; left in place" };
 	}
 	try {
 		const targetStat = lstatSync(targetDir);
 		if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
-			return { kind: "unowned", displayPath: parentDir };
+			return { kind: "unowned", displayPath: parentDir, detail: "not owned by PanCode; left in place" };
 		}
 	} catch (error) {
 		if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return { kind: "absent" };
-		return { kind: "unowned", displayPath: parentDir };
+		return { kind: "unowned", displayPath: parentDir, detail: "not owned by PanCode; left in place" };
 	}
-	if (!readOwnedPantermReceipt(targetDir)) return { kind: "unowned", displayPath: parentDir };
+	const receiptStatus = inspectPantermReceipt(targetDir, expectedDistro);
+	if (receiptStatus === "other-distro") {
+		return {
+			kind: "unowned",
+			displayPath: parentDir,
+			detail: "owned by another WSL distribution; left in place",
+		};
+	}
+	if (receiptStatus !== "owned") {
+		return { kind: "unowned", displayPath: parentDir, detail: "not owned by PanCode; left in place" };
+	}
 	const size = measurePath(targetDir);
 	if (keepData) return { kind: "keep", targetDir, displayPath: parentDir, bytes: size.bytes };
-	return { kind: "remove", targetDir, parentDir, displayPath: parentDir, bytes: size.bytes };
+	return { kind: "remove", targetDir, parentDir, displayPath: parentDir, expectedDistro, bytes: size.bytes };
 }
 
 /** Delete a path using lstat so symlinks and NTFS junctions are unlinked and never followed. */
@@ -680,16 +981,21 @@ function removeEntryNoFollow(target: string): void {
 
 /**
  * Remove the WSL-placed Windows embedded terminal after re-verifying ownership
- * with lstat. Deletes `pancode-install.json` last so a locked executable leaves
- * ownership intact for a retry after the window closes.
+ * and distro with lstat. Deletes `pancode-install.json` last so a locked
+ * executable leaves ownership intact for a retry after the window closes.
  */
-function removeWslWindowsComponent(targetDir: string, parentDir: string, displayPath: string): RemovalFailure | null {
+function removeWslWindowsComponent(
+	targetDir: string,
+	parentDir: string,
+	displayPath: string,
+	expectedDistro: string,
+): RemovalFailure | null {
 	try {
 		const parentStat = lstatSync(parentDir);
 		if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) return null;
 		const targetStat = lstatSync(targetDir);
 		if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) return null;
-		if (!readOwnedPantermReceipt(targetDir)) return null;
+		if (inspectPantermReceipt(targetDir, expectedDistro) !== "owned") return null;
 		for (const name of readdirSync(targetDir)) {
 			if (name === "pancode-install.json") continue;
 			removeEntryNoFollow(join(targetDir, name));
@@ -1237,9 +1543,9 @@ function planUninstall(
 					? [
 							{
 								label: "Windows component",
-								path: "Windows user data",
+								path: "%LOCALAPPDATA%\\PanCode",
 								status: "skip",
-								detail: "Windows interop unavailable; skipped",
+								detail: "Windows interop unavailable; delete %LOCALAPPDATA%\\PanCode from Windows if present",
 							},
 						]
 					: wslComponent.kind === "unowned"
@@ -1248,7 +1554,7 @@ function planUninstall(
 									label: "Windows component",
 									path: wslComponent.displayPath,
 									status: "skip",
-									detail: "not owned by PanCode; left in place",
+									detail: wslComponent.detail,
 								},
 							]
 						: [];
@@ -1650,15 +1956,24 @@ export async function runUninstallCommand(
 			deferredData = dataResult.deferred;
 			if (dataResult.failures.length === 0) {
 				presenter.completedStep(
-					dataResult.deferred !== null ? "Data will be removed when this command exits" : "Removed Data",
+					dataResult.deferred !== null
+						? "Data will be removed once this command and any open PanCode terminal window exit"
+						: "Removed Data",
 				);
 			}
 		}
 
 		if (wslComponent.kind === "interop-unavailable") {
-			presenter.warn("Skipped Windows desktop component removal (Windows interop unavailable)");
+			presenter.warn(
+				"Skipped Windows desktop component removal (Windows interop unavailable); delete %LOCALAPPDATA%\\PanCode from Windows if present",
+			);
 		} else if (!args.keepData && wslComponent.kind === "remove") {
-			const failure = removeWslWindowsComponent(wslComponent.targetDir, wslComponent.parentDir, wslComponent.displayPath);
+			const failure = removeWslWindowsComponent(
+				wslComponent.targetDir,
+				wslComponent.parentDir,
+				wslComponent.displayPath,
+				wslComponent.expectedDistro,
+			);
 			if (failure) failures.push(failure);
 			else presenter.completedStep("Removed Windows desktop component");
 		}

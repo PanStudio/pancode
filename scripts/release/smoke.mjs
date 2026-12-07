@@ -242,12 +242,52 @@ function assertBrandClean(output, label) {
 	if (INTERNAL_BRAND_RE.test(combined)) throw new Error(`${label} leaked internal terminal branding:\n${combined}`);
 }
 
+function windowsToWslPath(raw) {
+	const cleaned = typeof raw === "string" ? raw.replaceAll("\r", "").trim() : "";
+	if (!cleaned) return null;
+	if (cleaned.startsWith("/")) return cleaned.replace(/\/+$/u, "") || "/";
+	const wslpath = spawnSync("wslpath", ["-u", cleaned], { encoding: "utf8", timeout: 5_000 });
+	if (wslpath.status === 0) {
+		const converted = (wslpath.stdout ?? "").split(/\r?\n/u)[0]?.trim() ?? "";
+		if (converted.startsWith("/")) return converted.replace(/\/+$/u, "") || "/";
+	}
+	const driveMatch = /^([A-Za-z]):[\\/](.*)$/u.exec(cleaned);
+	if (!driveMatch?.[1]) return null;
+	const drive = driveMatch[1].toLowerCase();
+	const rest = (driveMatch[2] ?? "").replaceAll("\\", "/").replace(/\/+$/u, "");
+	return rest ? `/mnt/${drive}/${rest}` : `/mnt/${drive}`;
+}
+
+let cachedWslLocalAppData;
+function resolveWslLocalAppData() {
+	if (cachedWslLocalAppData !== undefined) return cachedWslLocalAppData;
+	const fromEnv = windowsToWslPath(env.LOCALAPPDATA);
+	if (fromEnv !== null) {
+		cachedWslLocalAppData = fromEnv;
+		return fromEnv;
+	}
+	const defaultPs = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+	const psBin = existsSync(defaultPs) ? defaultPs : "powershell.exe";
+	const res = spawnSync(
+		psBin,
+		["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('LocalApplicationData')"],
+		{ env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 },
+	);
+	if (res.status === 0) {
+		const winLocal = (res.stdout ?? "").split(/\r?\n/u)[0]?.replaceAll("\r", "").trim() ?? "";
+		cachedWslLocalAppData = windowsToWslPath(winLocal);
+		return cachedWslLocalAppData;
+	}
+	cachedWslLocalAppData = null;
+	return null;
+}
+
 function resolveEmbeddedTerminalSpec() {
 	// Match the exact platform, arch, glibc and placement gates install.sh / install.ps1 apply.
 	if (linux && isWslHost && process.arch === "x64" && target === "linux-x64") {
-		const localAppData = typeof env.LOCALAPPDATA === "string" ? env.LOCALAPPDATA.trim() : "";
+		const localAppData = resolveWslLocalAppData();
 		if (!localAppData) {
-			return { spec: null, skipReason: "WSL LOCALAPPDATA unset" };
+			return { spec: null, skipReason: "WSL Windows interop / LOCALAPPDATA unavailable" };
 		}
 		return {
 			spec: {
